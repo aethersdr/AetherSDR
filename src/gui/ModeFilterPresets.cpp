@@ -1,5 +1,6 @@
 #include "ModeFilterPresets.h"
 
+#include "ModeFamily.h"
 #include "VoiceModeGate.h"   // isCwMode
 #include "core/backends/RadioCapabilities.h"
 
@@ -103,8 +104,10 @@ bool squelchAvailableInMode(const QString& mode, const SquelchLevelScale* scale,
     }
     // Digital/RTTY feed decoders and SQL gates weak FSK (#2504); a radio holds
     // CW squelch itself. Only an all-mode radio squelch lifts that rule.
+    // RAD2 lands in the digital family via ModeFamily::isDigital(), same
+    // reasoning as widthsForMode()/edgesForWidth() above.
     return (modeIndependentSquelch && !externalReplacement)
-        || !(mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY" || isCwMode(mode));
+        || !(AetherSDR::ModeFamily::isDigital(mode) || mode == "RTTY" || isCwMode(mode));
 }
 
 QVector<int> widthsForMode(const QString& mode, const ReceiveFilterControl* control)
@@ -156,7 +159,7 @@ const QVector<int>& widthsForMode(const QString& mode)
     if (mode == "USB" || mode == "LSB") return usb;
     if (mode == "AM" || mode == "SAM") return am;
     if (isCwMode(mode)) return cw;
-    if (mode == "DIGU" || mode == "DIGL" || mode == "NT") return dig;
+    if (AetherSDR::ModeFamily::isDigital(mode)) return dig;
     if (mode == "RTTY") return rtty;
     if (mode == "DFM") return dfm;
     if (isFmMode(mode)) {
@@ -169,7 +172,8 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
 {
     int lo = 0, hi = 0;
 
-    if (mode == "DIGU") {
+    if (AetherSDR::ModeFamily::usesDiguOffsetPresets(mode)) {
+        // §10.4 G3 — RAD2 lands here too, for the same reason as RxApplet.
         // For widths < 3000 Hz, center the filter on the stored digu_offset.
         // SmartSDR behavior (fw v1.4.0.0): offset is the audio center frequency;
         // filter spans [offset - width/2, offset + width/2], clamped so lo >= 95.
