@@ -1381,6 +1381,7 @@ set(CORE_SOURCES
     src/core/DeepFilterFilter.cpp
     src/core/NnrFilter.cpp
     src/core/RADEEngine.cpp
+    src/core/RADEV2Engine.cpp                # RADE V2 codec core (ENABLE_RADE_V2)
     src/core/AsyncLogWriter.cpp
     src/core/LogManager.cpp
     src/core/SupportBundle.cpp
