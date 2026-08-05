@@ -1039,6 +1039,12 @@ set(CORE_SOURCES
     src/core/backends/rtl/RtlAudioMixer.cpp
     src/core/backends/rtl/RtlRfExtractor.cpp
     src/core/backends/rtl/RtlReceiverRegistry.cpp # RFC #5468 prepared receiver ownership; no USB dependency
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/txlinearity/TxLinearitySafety.cpp
+    src/core/txlinearity/FlexDaxIqCapture.cpp
+    src/core/txlinearity/TxLinearityController.cpp
     ${AETHER_SETTINGS_SOURCES}
     src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
@@ -1456,6 +1462,8 @@ add_subdirectory(third_party/QGeoView/lib EXCLUDE_FROM_ALL)
 
 set(GUI_SOURCES
     src/gui/ControlAvailabilityRegistry.cpp
+    src/gui/TxLinearityDialog.cpp
+    src/gui/TxLinearitySpectrumView.cpp
     src/gui/MainWindow.cpp
     src/gui/MainWindowHelpers.cpp
     src/gui/WindowGeometryRestore.cpp

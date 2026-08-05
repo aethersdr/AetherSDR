@@ -13215,6 +13215,24 @@ target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network
 add_test(NAME cquam_model_test COMMAND cquam_model_test)
 set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
 
+# TX linearity measurement core. Hardware-free: every expected value comes in
+# closed form from the amplifier model in tests/TxLinearityTestSignals.h.
+add_executable(tx_linearity_spectrum_test tests/tx_linearity_spectrum_test.cpp)
+target_include_directories(tx_linearity_spectrum_test PRIVATE src tests)
+target_link_libraries(tx_linearity_spectrum_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_spectrum_test COMMAND tx_linearity_spectrum_test)
+set_tests_properties(tx_linearity_spectrum_test PROPERTIES TIMEOUT 60)
+add_executable(tx_linearity_imd_test tests/tx_linearity_imd_test.cpp)
+target_include_directories(tx_linearity_imd_test PRIVATE src tests)
+target_link_libraries(tx_linearity_imd_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_imd_test COMMAND tx_linearity_imd_test)
+set_tests_properties(tx_linearity_imd_test PROPERTIES TIMEOUT 60)
+add_executable(tx_linearity_safety_test tests/tx_linearity_safety_test.cpp)
+target_include_directories(tx_linearity_safety_test PRIVATE src tests)
+target_link_libraries(tx_linearity_safety_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_safety_test COMMAND tx_linearity_safety_test)
+set_tests_properties(tx_linearity_safety_test PROPERTIES TIMEOUT 60)
+
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
 target_include_directories(radiomodel_spot_status_test PRIVATE src tests)
