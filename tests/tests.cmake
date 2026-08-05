@@ -13232,6 +13232,11 @@ target_include_directories(tx_linearity_safety_test PRIVATE src tests)
 target_link_libraries(tx_linearity_safety_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_linearity_safety_test COMMAND tx_linearity_safety_test)
 set_tests_properties(tx_linearity_safety_test PROPERTIES TIMEOUT 60)
+add_executable(tx_linearity_settings_test tests/tx_linearity_settings_test.cpp)
+target_include_directories(tx_linearity_settings_test PRIVATE src tests)
+target_link_libraries(tx_linearity_settings_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_linearity_settings_test COMMAND tx_linearity_settings_test)
+set_tests_properties(tx_linearity_settings_test PROPERTIES TIMEOUT 60)
 
 # Socket-free Flex status parsing through RadioModel's real routing seam.
 add_executable(radiomodel_spot_status_test tests/radiomodel_spot_status_test.cpp)
@@ -14322,6 +14327,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    tx_linearity_settings_test
     status_bar_clock_test
     spot_feed_silence_test
     hl2_codec_mic_test
