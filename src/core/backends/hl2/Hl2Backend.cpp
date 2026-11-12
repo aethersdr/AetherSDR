@@ -8394,11 +8394,11 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     }
 
     // Records the wish only; the connect edge arms it once the restored
-    // baseline is applied. Absent means off: default-on for a profile that
-    // never expressed a wish is a separate decision (#5535). A stored
-    // `autoEnabled: true` arms, including one saved while arming was refused.
-    m_autoRfGainWanted =
-        rfGain.value(QStringLiteral("autoEnabled")).toBool(false);
+    // baseline is applied. Absent (or not a boolean) means the default, armed
+    // (#5535); a stored `autoEnabled` wins either way, including a `true`
+    // saved while arming was refused.
+    m_autoRfGainWanted = rfGain.value(QStringLiteral("autoEnabled"))
+                             .toBool(kAutoRfGainArmedByDefault);
     const QJsonObject lnaByBand =
         rfGain.value(QStringLiteral("lnaDbByBand")).toObject();
     for (auto it = lnaByBand.constBegin(); it != lnaByBand.constEnd(); ++it)
