@@ -31,7 +31,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/CallsignLookupService.h` | 3 | universal — Orchestrates QRZ/cty.dat callsign lookups + cache; radio-agnostic spot/logging integration. | unconverted |
 | `core/CallsignUtils.h` | 2 | universal — Stateless callsign parsing/validation helpers; radio-agnostic. | unconverted |
 | `core/CatPort.h` | 2 | ui-support — CAT server (TCP+PTY, rigctld/TS-2000/FlexCAT dialects) for external apps; desktop integration, needs a home | unconverted |
-| `core/ClientCessb.h` | 2 | universal — Client TX final peak control (WDSP compressor + CESSB osctrl between bandpasses, used standalone; clip, ceiling, passband following the TX filter + envelope peak); radio-agnostic engine DSP feature. | unconverted |
+| `core/ClientCessb.h` | 2 | universal — Client TX final peak control (WDSP compressor + CESSB osctrl between bandpasses + TX ALC backstop, used standalone; clip, ceiling, passband following the TX filter + envelope peak); radio-agnostic engine DSP feature. | unconverted |
 | `core/ClientCfc.h` | 6 | universal — Client TX-chain CFC multiband compressor (WDSP cfcomp used standalone; curves, pre-comp, post-EQ, FFT size + live compression); radio-agnostic engine DSP feature. | unconverted |
 | `core/ClientComp.h` | 13 | universal — Client-side TX dynamics DSP (compressor/limiter/drive/phase rotator + GR meters); radio-agnostic engine DSP. | unconverted |
 | `core/ClientDisplaySettings.h` | 1 | ui-support — Radio-scoped client persistence for locally shaped display state (waterfall cadence, FFT FPS, the dBm range) under the ClientDisplay feature document; UI settings plumbing, not radio-owned display state. | unconverted |
