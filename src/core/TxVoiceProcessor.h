@@ -21,6 +21,7 @@ class ClientReverb;
 class ClientCfc;
 class ClientLeveler;
 class ClientCessb;
+class ClientMbLimiter;
 class ClientTube;
 class ClientTxTestTone;
 class RNNoiseFilter;
@@ -72,6 +73,9 @@ public:
         // Not a chain stage: the final peak control runs after the chain,
         // ahead of Final Output, whatever the chain order.
         ClientCessb* cessb{nullptr};
+        // Also not a chain stage: the multiband limiter runs after the chain,
+        // just ahead of the peak control.
+        ClientMbLimiter* mbLimiter{nullptr};
         ClientFinalLimiter* finalLimiter{nullptr};
         ClientTxTestTone* testTone{nullptr};
         // RNNoiseFilter is deliberately absent: it is the one processor whose
@@ -167,12 +171,12 @@ public:
 
     // Configured-path delay expressed in 48 kHz DSP frames. Includes exact
     // serial ingress/egress SRC group delay, RNNoise's nominal one-frame delay,
-    // the enabled CFC and LVLR blocks, enabled Peak control and the final
-    // limiter's look-ahead while it is enabled. RNNoise's callback-sized
-    // streaming adapter can add startup silence for irregular block
-    // partitions, so its term is not an exact wall-clock guarantee. Reverb
-    // pre-delay is an artistic wet-path parameter rather than whole-signal
-    // latency.
+    // the enabled CFC and LVLR blocks, the enabled MB limiter and Peak
+    // control, and the final limiter's look-ahead while it is enabled.
+    // RNNoise's callback-sized streaming adapter can add startup silence for
+    // irregular block partitions, so its term is not an exact wall-clock
+    // guarantee. Reverb pre-delay is an artistic wet-path parameter rather
+    // than whole-signal latency.
     int latencyFrames() const noexcept;
 
 private:
