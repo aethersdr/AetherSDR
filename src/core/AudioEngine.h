@@ -71,6 +71,7 @@ class ClientTube;
 class ClientPudu;
 class ClientPuduMonitor;
 class ClientReverb;
+class ClientCfc;
 class ClientFinalLimiter;
 class ClientTxTestTone;
 class RxClientEffects;
@@ -510,6 +511,7 @@ public:
     // Client-side TX reverb — Freeverb-based room/hall effect, final
     // optional stage in the PooDoo™ chain.
     ClientReverb* clientReverbTx() { return m_clientReverbTx.get(); }
+    ClientCfc* clientCfcTx() { return m_clientCfcTx.get(); }
 
     // Final brickwall limiter — sits at the very tail of the TX audio
     // path, after every user-configurable chain stage AND after PC mic
@@ -569,6 +571,7 @@ public:
         Tube   = 5,
         Enh    = 6,   // PUDU slot
         Reverb = 7,
+        Cfc    = 8,   // WDSP CFC multiband compressor (RFC #4836)
     };
     static constexpr int kMaxTxChainStages = TxChainLayout::kSlots;
 
@@ -699,6 +702,10 @@ public:
     // floating editor) can refresh from a single notification path
     // instead of polling on a timer.
     void saveClientReverbSettings();
+    // Client-side TX CFC, one nested-JSON key (ClientCfcJson). Save emits
+    // clientCfcStateChanged().
+    void loadClientCfcSettings();
+    void saveClientCfcSettings();
     void loadClientFinalLimiterSettings();
     void saveClientFinalLimiterSettings() const;
     // Aetherial Tube Pre-Amp TX state — nested-JSON shape under one key
@@ -980,6 +987,8 @@ signals:
     // changes — UI surfaces (strip panel + docked applet) listen and
     // refresh from a single notification path instead of polling.
     void clientReverbStateChanged();
+    // Fired by saveClientCfcSettings(): the CFC panel and applet refresh.
+    void clientCfcStateChanged();
 
 private slots:
     void onTxAudioReady();
@@ -1573,6 +1582,7 @@ private:
     std::unique_ptr<ClientPudu> m_clientPuduRx;
     // Client-side TX reverb.
     std::unique_ptr<ClientReverb> m_clientReverbTx;
+    std::unique_ptr<ClientCfc> m_clientCfcTx;
     std::unique_ptr<ClientFinalLimiter> m_clientFinalLimiterTx;
     std::unique_ptr<ClientTxTestTone>   m_clientTxTestTone;
     std::unique_ptr<WsprBeacon>         m_wsprBeacon;
