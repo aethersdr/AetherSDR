@@ -104,6 +104,7 @@
 #include "ClientPuduEditor.h"
 #include "ClientReverbApplet.h"
 #include "ClientCfcApplet.h"
+#include "ClientLevelerApplet.h"
 #include "AetherialAudioStrip.h"
 #include "StripFinalOutputPanel.h"
 #include "ClientChainApplet.h"
@@ -3203,6 +3204,10 @@ void MainWindow::onTxChainStageEnabledChanged(
     } else if (stage == AudioEngine::TxChainStage::Cfc) {
         if (m_appletPanel->clientCfcApplet()) {
             m_appletPanel->clientCfcApplet()->refreshEnableFromEngine();
+        }
+    } else if (stage == AudioEngine::TxChainStage::Leveler) {
+        if (m_appletPanel->clientLevelerApplet()) {
+            m_appletPanel->clientLevelerApplet()->refreshEnableFromEngine();
         }
     }
     // Cross-paint: nudge whichever chain widget didn't initiate the
