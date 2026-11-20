@@ -1680,6 +1680,15 @@ target_link_libraries(noise_blanker_kind_model_test PRIVATE aethercore Qt6::Core
 add_test(NAME noise_blanker_kind_model_test COMMAND noise_blanker_kind_model_test)
 set_tests_properties(noise_blanker_kind_model_test PROPERTIES TIMEOUT 120)
 
+# The blanker signals fire only on a real change (#7475): an unchanged echo of
+# nb, nbKind or nbFill through applyChanges emits nothing, a changed one emits
+# once, and a bare nb=true echo still cannot downgrade a host kind.
+# Socket-free: a SliceModel and its signals.
+add_executable(slice_nb_emit_test tests/slice_nb_emit_test.cpp)
+target_include_directories(slice_nb_emit_test PRIVATE src tests)
+target_link_libraries(slice_nb_emit_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME slice_nb_emit_test COMMAND slice_nb_emit_test)
+
 # The NB2 write path is capability-gated like its read counterpart. `get hostnb`
 # already refuses without RadioCapabilities::hasHostNoiseBlanker; without the
 # same check on `slice dsp nb2` a bridge caller puts a Flex or Icom slice into
@@ -12578,6 +12587,7 @@ set(AETHER_SETTINGS_CONSUMERS
     anan_backend_test
     anan_noise_blanker_readback_test
     noise_blanker_kind_model_test
+    slice_nb_emit_test
     automation_nb2_capability_test
     tci_rx_audio_test
     tci_extension_set_test
