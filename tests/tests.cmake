@@ -8794,6 +8794,14 @@ if(Qt6WebSockets_FOUND)
     add_test(NAME tci_server_review_test COMMAND tci_server_review_test)
     set_tests_properties(tci_server_review_test PROPERTIES TIMEOUT 45)
 
+    # TCI dds SET moves the receiver's pan centre through RadioModel and is
+    # answered with the centre in force. Socket-free; the transport is injected.
+    add_executable(tci_dds_set_test tests/tci_dds_set_test.cpp)
+    target_include_directories(tci_dds_set_test PRIVATE src tests)
+    target_link_libraries(tci_dds_set_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
+    add_test(NAME tci_dds_set_test COMMAND tci_dds_set_test)
+
     # The opt-in extension set: enable, capability list, per-client gate.
     # Socket-free; the transport is injected.
     add_executable(tci_extension_set_test tests/tci_extension_set_test.cpp)
@@ -12580,6 +12588,7 @@ set(AETHER_SETTINGS_CONSUMERS
     noise_blanker_kind_model_test
     automation_nb2_capability_test
     tci_rx_audio_test
+    tci_dds_set_test
     tci_extension_set_test
     tci_extension_zero_traffic_test
     tci_ext_hl2_hw_test

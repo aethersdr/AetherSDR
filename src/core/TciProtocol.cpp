@@ -564,6 +564,7 @@ QString TciProtocol::handleCommand(const QString& cmd)
     m_pendingTxGain = -1;
     m_centerLockRequest.reset();
     m_vfoRequest.reset();
+    m_ddsRequest.reset();
     m_splitRequest.reset();
     m_trxRequest.reset();
     m_cwTextSend.reset();
@@ -692,6 +693,13 @@ std::optional<TciProtocol::VfoRequest> TciProtocol::takeVfoRequest()
 {
     std::optional<VfoRequest> request = std::move(m_vfoRequest);
     m_vfoRequest.reset();
+    return request;
+}
+
+std::optional<TciProtocol::DdsRequest> TciProtocol::takeDdsRequest()
+{
+    std::optional<DdsRequest> request = std::move(m_ddsRequest);
+    m_ddsRequest.reset();
     return request;
 }
 
@@ -1845,8 +1853,11 @@ QString TciProtocol::cmdDds(const QStringList& args, bool isSet)
         return QStringLiteral("dds:%1,%2;").arg(trx).arg(ddsCenterHz(m_model, s));
     }
 
-    if (args.size() < 2) return {};
-    // DDS set changes the panadapter center, not the VFO — acknowledge only
+    // Set: the panadapter centre, not the VFO. TciServer applies it and answers.
+    if (args.size() != 2) return {};
+    long long hz = 0;
+    if (!argToLongLong(args, 1, hz) || hz <= 0) return {};
+    m_ddsRequest = DdsRequest { trx, hz };
     return {};
 }
 

@@ -85,6 +85,7 @@ struct TciClientInfo {
 class TciServer : public QObject {
     Q_OBJECT
     friend class TciServerReviewTest;
+    friend class TciDdsSetTest;
     friend class TciSliceLifecycleTestAccess;
     friend class TciRxAudioTest;
     friend class TciHostIqTest;
@@ -418,6 +419,7 @@ private:
     // against a client transcript.
     QString sliceTag(int sliceId) const;
     void handleVfoRequest(TciClient* client, const TciProtocol::VfoRequest& request);
+    void handleDdsRequest(TciClient* client, const TciProtocol::DdsRequest& request);
     void handleSplitRequest(TciClient* client, const TciProtocol::SplitRequest& request);
     void handleTrxRequest(TciClient* client, const TciProtocol::TrxRequest& request);
     void handleTrxRequest(TciClient* client, const TciProtocol::TrxRequest& request,
@@ -627,6 +629,8 @@ private:
     QHash<int, TciIqDecimator> m_hostIqDecimators;   // sliceId → its decimator
     std::vector<float> m_hostIqOut;                  // reused output buffer
     QHash<QString, long long> m_lastDdsCenterHz; // panId → last broadcast dds center, gates zoom-only re-emits (#3910)
+    // dds SETs awaiting a confirmed backend's geometry report, answered on it.
+    QHash<QString, QList<QPair<QPointer<TciClient>, int>>> m_ddsAnswerDue;
     TciRoutingState m_routingState;
     // #4567: stable sliceId→trx receiver bindings. Acquired on sliceAdded,
     // released 500 ms after a genuine slice close (recreates reclaim their

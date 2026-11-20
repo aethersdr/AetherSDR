@@ -21,6 +21,7 @@
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/PanadapterModel.h"
+#include "core/backends/PanDisplayRequest.h"
 #include "models/DaxIqModel.h"
 #include "models/MeterModel.h"
 #include "models/TransmitModel.h"
@@ -672,11 +673,17 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                     return;
                 }
                 const long long hz = TciProtocol::mhzToHz(centerMhz);
+                const QList<QPair<QPointer<TciClient>, int>> due = m_ddsAnswerDue.take(pan->panId());
                 // infoChanged also fires on bandwidth-only (zoom) changes, so
                 // gate on an actual IQ-center move. Update the gate even with
                 // no clients so it cannot drift from model state (#3910,
-                // #3913 review).
+                // #3913 review). A dds SET this report left in place is answered.
                 if (m_lastDdsCenterHz.value(pan->panId(), -1) == hz) {
+                    for (const auto& [client, trx] : due) {
+                        if (client) {
+                            replyText(client, QStringLiteral("dds:%1,%2;").arg(trx).arg(hz));
+                        }
+                    }
                     return;
                 }
                 m_lastDdsCenterHz.insert(pan->panId(), hz);
@@ -691,6 +698,8 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
             });
         };
         connect(m_model, &RadioModel::panadapterAdded, this, wirePan);
+        connect(m_model, &RadioModel::panadapterRemoved, this,
+                [this](const QString& panId) { m_ddsAnswerDue.remove(panId); });
         for (auto* pan : m_model->panadapters()) {
             wirePan(pan);
         }
@@ -1878,6 +1887,9 @@ void TciServer::onTextMessage(const QString& msg)
         if (const auto request = client.protocol->takeVfoRequest()) {
             handleVfoRequest(ws, *request);
         }
+        if (const auto request = client.protocol->takeDdsRequest()) {
+            handleDdsRequest(ws, *request);
+        }
         if (const auto request = client.protocol->takeSplitRequest()) {
             handleSplitRequest(ws, *request);
         }
@@ -2521,6 +2533,39 @@ void TciServer::reportVfoBRouteFailure(TciClient* client,
                     .arg(request.trx)
                     .arg(TciProtocol::mhzToHz(fallback->frequency())));
         }
+    }
+}
+
+// The receiver's pan centre, through RadioModel as the desktop and the
+// automation bridge move it (clamps included). A move is answered by the dds:
+// every recenter broadcasts (wirePan); a set that leaves the centre in place,
+// or a radio that declares no centre control, is answered with the centre in force.
+void TciServer::handleDdsRequest(TciClient* client, const TciProtocol::DdsRequest& request)
+{
+    const QPointer<TciClient> socket(client);
+    const QPointer<SliceModel> slice(m_model ? sliceForTrxStrict(request.trx) : nullptr);
+    if (!socket || !slice) {
+        return;
+    }
+    const long long before = TciProtocol::ddsCenterHz(m_model, slice);
+    PanadapterModel* pan = m_model->panadapter(slice->panId());
+    const auto control = m_model->backendCapabilities().panDisplayControl;
+    if (pan && request.centerHz != before && control && control->supports(PanDisplayField::Geometry)
+        && control->geometry.contains(PanGeometryComponent::Center)) {
+        const QString panId = pan->panId();
+        const bool confirmed = m_model->confirmsReceiveControls();
+        m_model->requestPanCenter(panId, static_cast<double>(request.centerHz) / 1.0e6);
+        if (!socket || !slice) {
+            return;
+        }
+        if (confirmed && TciProtocol::ddsCenterHz(m_model, slice) == before) {
+            m_ddsAnswerDue[panId].append({socket, request.trx});
+            return;
+        }
+    }
+    const long long after = TciProtocol::ddsCenterHz(m_model, slice);
+    if (after == before) {
+        replyText(socket, QStringLiteral("dds:%1,%2;").arg(request.trx).arg(after));
     }
 }
 

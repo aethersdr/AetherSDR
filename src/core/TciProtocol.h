@@ -29,6 +29,13 @@ public:
         long long frequencyHz { 0 };
     };
 
+    // dds SET: the receiver's panadapter centre, applied by TciServer.
+    struct DdsRequest
+    {
+        int trx { -1 };
+        long long centerHz { 0 };
+    };
+
     struct SplitRequest
     {
         int trx { -1 };
@@ -85,6 +92,7 @@ public:
     // Returns empty if no broadcast needed.
     QString pendingNotification();
     std::optional<VfoRequest> takeVfoRequest();
+    std::optional<DdsRequest> takeDdsRequest();
     std::optional<SplitRequest> takeSplitRequest();
     std::optional<TrxRequest> takeTrxRequest();
     std::optional<TuneRequest> takeTuneRequest();
@@ -339,6 +347,7 @@ private:
     const TciTrxMap* m_trxMap{nullptr};
     QString m_pendingNotification;
     std::optional<VfoRequest> m_vfoRequest;
+    std::optional<DdsRequest> m_ddsRequest;
     std::optional<SplitRequest> m_splitRequest;
     std::optional<TrxRequest> m_trxRequest;
     std::optional<TuneRequest> m_tuneRequest;
