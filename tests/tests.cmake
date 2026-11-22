@@ -457,6 +457,16 @@ target_include_directories(control_protocol_codec_test PRIVATE src)
 target_link_libraries(control_protocol_codec_test PRIVATE Qt6::Core)
 add_test(NAME control_protocol_codec_test COMMAND control_protocol_codec_test)
 
+# AetherD data plane, first slice: one subscriber's latest-frame-wins spectrum
+# tap and its binary frame codec. QtCore only; no socket, model or backend.
+add_executable(control_spectrum_frame_tap_test
+    tests/control_spectrum_frame_tap_test.cpp
+    src/core/control/SpectrumFrameTap.cpp
+)
+target_include_directories(control_spectrum_frame_tap_test PRIVATE src)
+target_link_libraries(control_spectrum_frame_tap_test PRIVATE Qt6::Core)
+add_test(NAME control_spectrum_frame_tap_test COMMAND control_spectrum_frame_tap_test)
+
 # Socket-free session authorization and revocation; only the real protocol
 # service/store/session are compiled. No sockets, radio models, or settings.
 add_executable(control_authorization_test
