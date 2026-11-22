@@ -1034,6 +1034,7 @@ set(CORE_SOURCES
     src/core/AudioEngine.cpp
     src/core/TxCaptureBuffer.cpp
     src/core/TxMicChannelNormalizer.cpp
+    src/core/OsInputVolume.cpp
     src/core/TxVoiceProcessor.cpp
     src/core/ChannelStripPresets.cpp
     src/core/AetherRxProfiles.cpp
