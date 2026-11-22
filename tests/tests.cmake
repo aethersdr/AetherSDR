@@ -4705,6 +4705,12 @@ target_include_directories(tx_voice_key_notice_test PRIVATE src)
 target_link_libraries(tx_voice_key_notice_test PRIVATE Qt6::Core)
 add_test(NAME tx_voice_key_notice_test COMMAND tx_voice_key_notice_test)
 
+# The quiet-microphone verdict from a fake capture meter; no audio device.
+add_executable(quiet_mic_detector_test tests/quiet_mic_detector_test.cpp)
+target_include_directories(quiet_mic_detector_test PRIVATE src)
+target_link_libraries(quiet_mic_detector_test PRIVATE Qt6::Core)
+add_test(NAME quiet_mic_detector_test COMMAND quiet_mic_detector_test)
+
 # The system input level helper over an injected property backend; it reads and
 # sets no real device.
 add_executable(os_input_volume_test tests/os_input_volume_test.cpp)
