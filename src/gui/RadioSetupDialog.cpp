@@ -5763,6 +5763,19 @@ void repopulateAudioDeviceCombo(QComboBox* combo,
 
 } // namespace
 
+void RadioSetupDialog::setInputLevelSource(InputLevelSource source)
+{
+    m_inputLevelSource = std::move(source);
+    refreshInputLevel();
+}
+
+void RadioSetupDialog::refreshInputLevel()
+{
+    if (m_inputLevelRefresh) {
+        m_inputLevelRefresh();
+    }
+}
+
 QWidget* RadioSetupDialog::buildAudioTab()
 {
     auto* page = new QWidget;
@@ -6059,6 +6072,66 @@ QWidget* RadioSetupDialog::buildAudioTab()
     outRow->addWidget(outLabel);
     outRow->addWidget(outCombo, 1);
     pcLayout->addLayout(outRow);
+
+    // System input level of the microphone above. Hidden where the platform
+    // cannot report it, and until the owner supplies a source.
+    {
+        auto* levelRow = new QWidget;
+        levelRow->setObjectName(QStringLiteral("micInputLevelRow"));
+        auto* levelLayout = new QHBoxLayout(levelRow);
+        levelLayout->setContentsMargins(0, 0, 0, 0);
+        auto* levelLabel = new QLabel("Input Level:");
+        applyLabelStyle(levelLabel);
+        levelLabel->setFixedWidth(90);
+        auto* levelValue = new QLabel;
+        levelValue->setObjectName(QStringLiteral("micInputLevelValue"));
+        setTone(levelValue, Tone::Value);
+        auto* soundBtn = new QPushButton("Open sound settings");
+        soundBtn->setToolTip("Open the system's sound settings for the microphone.");
+        setButtonRole(soundBtn, ButtonRole::Select);
+        auto* raiseBtn = new QPushButton("Raise input level...");
+        raiseBtn->setObjectName(QStringLiteral("micInputLevelRaise"));
+        setButtonRole(raiseBtn, ButtonRole::Select);
+        levelLayout->addWidget(levelLabel);
+        levelLayout->addWidget(levelValue);
+        levelLayout->addStretch(1);
+        levelLayout->addWidget(soundBtn);
+        levelLayout->addWidget(raiseBtn);
+        pcLayout->addWidget(levelRow);
+        connect(soundBtn, &QPushButton::clicked, this, &RadioSetupDialog::soundSettingsRequested);
+        connect(raiseBtn, &QPushButton::clicked, this, &RadioSetupDialog::raiseInputLevelRequested);
+
+        m_inputLevelRefresh = [this, levelRow, levelValue, raiseBtn] {
+            levelRow->setVisible(m_inputLevelSource.supported);
+            if (!m_inputLevelSource.supported) {
+                return;
+            }
+            QString text = m_inputLevelSource.levelText();
+            if (text.isEmpty()) {
+                text = tr("not reported by this device");
+            }
+            levelValue->setText(text);
+            levelValue->setAccessibleName(tr("System input level %1").arg(text));
+            const bool canRaise = m_inputLevelSource.canRaise();
+            raiseBtn->setEnabled(canRaise);
+            const QString why = canRaise
+                ? tr("Set a higher system input level, after you confirm it.")
+                : tr("Unavailable: there is no higher level to set from here. A transmission "
+                     "with a quiet microphone measures how much more is needed.");
+            raiseBtn->setToolTip(why);
+            raiseBtn->setAccessibleDescription(why);
+        };
+        // The system can change the level at any time; re-read while it is shown.
+        auto* levelTimer = new QTimer(levelRow);
+        levelTimer->setInterval(1000);
+        connect(levelTimer, &QTimer::timeout, levelRow, [this, levelRow] {
+            if (levelRow->isVisible()) {
+                m_inputLevelRefresh();
+            }
+        });
+        levelTimer->start();
+        m_inputLevelRefresh();
+    }
 
     auto* promptCheck = new QCheckBox("Prompt on Audio Device Changes");
     promptCheck->setToolTip("Show the Audio Device Detected dialog when a new PC audio device appears.");

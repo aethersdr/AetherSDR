@@ -1488,6 +1488,7 @@ set(GUI_SOURCES
     src/gui/CanonSurface.cpp
     src/gui/PanadapterHeader.cpp
     src/gui/FramelessMessageBox.cpp
+    src/gui/MicInputLevelController.cpp
     src/gui/ProfileManagerDialog.cpp
     src/gui/SettingsBrowserDialog.cpp
     src/gui/ProfileImportExportDialog.cpp

@@ -123,6 +123,7 @@
 #include "AntennaGeniusApplet.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
+#include "MicInputLevelController.h"
 #include "AgcCalibrationDialog.h"
 #include "AudioDeviceChangeDialog.h"
 #include "NetworkDiagnosticsDialog.h"
@@ -3704,6 +3705,17 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
     });
     connect(dlg, &RadioSetupDialog::txBandSettingsRequested,
             m_txBandAction, &QAction::trigger);
+    connect(dlg, &RadioSetupDialog::raiseInputLevelRequested,
+            this, &MainWindow::openRaiseInputLevel);
+    connect(dlg, &RadioSetupDialog::soundSettingsRequested,
+            this, &MainWindow::openSystemSoundSettings);
+    if (m_micInputLevel) {
+        dlg->setInputLevelSource({m_micInputLevel->supported(),
+                                  [this] { return m_micInputLevel->currentLevelText(); },
+                                  [this] { return m_micInputLevel->proposal().has_value(); }});
+        connect(m_micInputLevel, &MicInputLevelController::raiseFinished,
+                dlg, &RadioSetupDialog::refreshInputLevel);
+    }
     // Agent automation bridge toggle (#3646). The dialog persists the click as
     // the operator's intent; the async bind outcome then corrects it (#4181,
     // AutomationBridgeSettings::recordStartOutcome()). AETHER_AUTOMATION

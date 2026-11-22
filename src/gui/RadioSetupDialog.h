@@ -6,6 +6,7 @@
 
 #include <QHash>
 #include <QPointer>
+#include <QString>
 #include <QStringList>
 #include <QVector>
 #include <array>
@@ -94,8 +95,20 @@ public:
     // been built (m_automationBridgeBtn == nullptr).
     void reportAutomationBridgeStartResult(bool ok);
 
+    // The system input level shown under PC Audio Devices. Read-only: the
+    // owner of the source asks for confirmation and makes any change.
+    struct InputLevelSource {
+        bool supported{false};
+        std::function<QString()> levelText;   // empty: the device reports none
+        std::function<bool()> canRaise;
+    };
+    void setInputLevelSource(InputLevelSource source);
+    void refreshInputLevel();
+
 signals:
     void txBandSettingsRequested();
+    void raiseInputLevelRequested();
+    void soundSettingsRequested();
     void serialSettingsChanged();
     // The LP-100A poll interval the connection now uses, for the applet tooltip.
     void lpMeterPollIntervalChanged(int ms);
@@ -406,6 +419,8 @@ private:
     // with or without closing the dialog. A QMediaDevices watcher on the page
     // drives the same lambda so the pane also updates while it is open.
     std::function<void()>     m_audioDeviceReseed;
+    InputLevelSource          m_inputLevelSource;
+    std::function<void()>     m_inputLevelRefresh;   // set once the Audio page is built
     QMetaObject::Connection   m_droopStatusConnection;
     // The HL2 Hardware page's reseed on extensionStatus("hl2", "hw").
     QMetaObject::Connection   m_hl2HwStatusConnection;
