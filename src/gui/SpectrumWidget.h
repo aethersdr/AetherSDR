@@ -56,6 +56,7 @@ class SpectralEnvelope;
 struct DecombScratch;
 class VfoWidget;
 class PanadapterRenderScheduler;
+struct PanadapterOverlayAction;
 struct PanadapterOverlayMessage;
 class PanadapterMessageOverlay;
 
@@ -255,6 +256,10 @@ public:
     void showNoticeCard(const QString& detail,
                         const QString& id,
                         int durationMs = 5000);
+    void showNoticeCard(const QString& detail,
+                        const QString& id,
+                        int durationMs,
+                        const QVector<PanadapterOverlayAction>& actions);
 
     // Feed a new FFT frame. bins are scaled dBm values. heldForPresentation:
     // Receive Sync queued it; `get tracedebug <pan> bins` refuses it.
@@ -1221,7 +1226,8 @@ private:
     // the title; everything a warning card IS -- dismissible, Warning tone, a
     // floor of 1 ms -- is decided here once.
     void raiseWarningCard(const QString& id, const QString& title,
-                          const QString& detail, int durationMs);
+                          const QString& detail, int durationMs,
+                          const QVector<PanadapterOverlayAction>& actions);
     // Shared body for setSpotMarkersOnPan / loadSpotMarkersOnPan: flips
     // m_spotMarkersOnPan, clears hover/hit state on false, marks overlay
     // dirty. Returns true if the value changed. (#5711)

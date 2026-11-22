@@ -7497,11 +7497,12 @@ void SpectrumWidget::showInterlockNotification(const QString& message,
     const bool txFailed = key.startsWith(QStringLiteral("tx-failed:"));
     raiseWarningCard(QStringLiteral("interlock.active"),
                      txFailed ? tr("TX failed") : txBlock ? tr("Transmit disabled") : tr("Notice"),
-                     text, durationMs);
+                     text, durationMs, {});
 }
 
 void SpectrumWidget::raiseWarningCard(const QString& id, const QString& title,
-                                     const QString& detail, int durationMs)
+                                     const QString& detail, int durationMs,
+                                     const QVector<PanadapterOverlayAction>& actions)
 {
     PanadapterOverlayMessage overlay;
     overlay.id = id;
@@ -7510,12 +7511,21 @@ void SpectrumWidget::raiseWarningCard(const QString& id, const QString& title,
     overlay.timeoutMs = qMax(1, durationMs);
     overlay.dismissible = true;
     overlay.tone = PanadapterOverlayMessageTone::Warning;
+    overlay.actions = actions;
     upsertOverlayMessage(std::move(overlay));
 }
 
 void SpectrumWidget::showNoticeCard(const QString& detail,
                                     const QString& id,
                                     int durationMs)
+{
+    showNoticeCard(detail, id, durationMs, {});
+}
+
+void SpectrumWidget::showNoticeCard(const QString& detail,
+                                    const QString& id,
+                                    int durationMs,
+                                    const QVector<PanadapterOverlayAction>& actions)
 {
     const QString text = detail.trimmed();
     if (text.isEmpty() || id.trimmed().isEmpty()) {
@@ -7530,7 +7540,7 @@ void SpectrumWidget::showNoticeCard(const QString& detail,
     //
     // Never "Transmit disabled". Nothing here is refusing to key, and a card
     // that says otherwise teaches the operator to distrust the one that means it.
-    raiseWarningCard(id.trimmed(), tr("Notice"), text, durationMs);
+    raiseWarningCard(id.trimmed(), tr("Notice"), text, durationMs, actions);
 }
 
 void SpectrumWidget::showTxFilterNotification(const QString& title,
@@ -7544,7 +7554,7 @@ void SpectrumWidget::showTxFilterNotification(const QString& title,
     // and so it never collides with "interlock.active" -- the two describe
     // different things and either must be able to appear without evicting the
     // other.
-    raiseWarningCard(QStringLiteral("txfilter.audio-loss"), title, detail, durationMs);
+    raiseWarningCard(QStringLiteral("txfilter.audio-loss"), title, detail, durationMs, {});
 }
 
 void SpectrumWidget::drawConnectionAnimation(QPainter& p, const QRect& contentRect)
