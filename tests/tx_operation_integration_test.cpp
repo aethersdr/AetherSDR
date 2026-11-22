@@ -1,3 +1,4 @@
+#include "FlexCommandTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "FlexRadioStatusTestSupport.h"
 // Socket-free production-path tests. Only an injected transport recorder is
@@ -113,12 +114,13 @@ public:
     }
     static void bindAudioEncoder(RadioModel& radio, FlexBackend& encoder)
     {
-        encoder.setAudioCommandSink(radio.audioCommandSink());
+        FlexCommandTestAccess::bind(radio, encoder);
     }
     static std::function<void(int, const QString&)> takeDaxCreateReply(RadioModel& radio)
     {
-        if (radio.m_pendingCallbacks.isEmpty()) { return {}; }
-        return radio.m_pendingCallbacks.take(radio.m_pendingCallbacks.cbegin().key());
+        QCoreApplication::sendPostedEvents(radio.m_connection, QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(&FlexCommandTestAccess::session(radio), QEvent::MetaCall);
+        return FlexCommandTestAccess::takeFirstReply(radio);
     }
     static bool tciPromotion(TciServer& server, int sliceId)
     {
@@ -279,6 +281,12 @@ public:
         io.m_clients[socket.id()].keepAlive = TciKeepAlive(*now);
     }
     static void tciKeepAliveTick(TciServer& server) { server.m_io->checkKeepAlive(); }
+    // The worker's own close path: live goes false and the producer is
+    // invalidated before the controller hears clientClosed.
+    static void dropNativeTciClient(TciServer& server, TciClient& socket)
+    {
+        server.m_io->socketDisconnected(socket.id());
+    }
     static void wireTciDisconnect(TciServer& server, TciClient& socket)
     {
         QObject::connect(&socket, &TciClient::disconnected, &server, &TciServer::onClientDisconnected);
@@ -290,7 +298,7 @@ public:
     }
     static bool cwxDrainArmed(const RadioModel& radio) { return radio.m_cwxDrainArmed; }
     static bool txSessionClosing(const RadioModel& radio) { return radio.m_txSessionClosing; }
-    static qsizetype pendingReplies(const RadioModel& radio) { return radio.m_pendingCallbacks.size(); }
+    static qsizetype pendingReplies(const RadioModel& radio) { return FlexCommandTestAccess::pending(const_cast<RadioModel&>(radio)); }
     static TxCoordinator& coordinator(RadioModel& radio) { return radio.m_txCoordinator; }
     // Host transmit time-out (RFC #7021): injected clock, hand-emitted keyed edge.
     static void txTimeoutClock(RadioModel& radio, qint64* now)
@@ -329,39 +337,31 @@ public:
     }
     static void bindTxEncoder(RadioModel& radio, FlexBackend& encoder)
     {
-        encoder.setTxCommandSink([&radio](const QString& command, const TxCoordinator::Command& fence) {
-            return radio.sendTxKeyingCommand(command, fence);
-        });
+        FlexCommandTestAccess::bind(radio, encoder);
     }
     static void bindCwxEncoder(RadioModel& radio, FlexBackend& encoder)
     {
-        encoder.setCwxConfigurationSink([&radio](const QString& wire, const RadioControlFence& current) {
-            return radio.sendCwxConfigurationCommand(wire, current);
-        });
-        encoder.setCwxCommandSink([&radio](const QString& wire, const TxCoordinator::Command& command,
-                                          const RadioControlFence& current, FlexBackend::CommandReply reply) {
-            return radio.sendTxTcpCommand(wire, command.operation, command.keying,
-                [completion = command.completion] { completion.finish(); }, std::move(reply), current);
-        });
+        FlexCommandTestAccess::bind(radio, encoder);
     }
     static void injectTcp(RadioModel& radio, RadioConnection& connection, QStringList& commands);
-    static void teardownWithPendingReply(RadioModel& radio, RadioModel::ResponseCallback callback)
+    static void teardownWithPendingReply(RadioModel& radio, FlexCommandTestAccess::Reply callback)
     {
-        radio.m_pendingCallbacks.insert(1234, std::move(callback));
+        FlexCommandTestAccess::insertReply(FlexCommandTestAccess::session(radio), 1234, std::move(callback));
         radio.teardownBackend();
     }
     static void insertPendingReply(RadioModel& radio, quint32 sequence,
-                                   RadioModel::ResponseCallback callback)
+                                   FlexCommandTestAccess::Reply callback)
     {
-        radio.m_pendingCallbacks.insert(sequence, std::move(callback));
+        FlexCommandTestAccess::insertReply(FlexCommandTestAccess::session(radio), sequence, std::move(callback));
     }
     static qsizetype pendingReplyCount(const RadioModel& radio)
     {
-        return radio.m_pendingCallbacks.size();
+        return FlexCommandTestAccess::pending(const_cast<RadioModel&>(radio));
     }
     static void disconnect(RadioModel& radio)
     {
         radio.onDisconnected();
+        FlexCommandTestAccess::session(radio).retire(QStringLiteral("Disconnected."));
     }
     static RadioConnection* connection(RadioModel& radio)
     {
@@ -369,15 +369,21 @@ public:
     }
     static quint32 firstPendingReplySequence(const RadioModel& radio)
     {
-        return radio.m_pendingCallbacks.isEmpty() ? 0 : radio.m_pendingCallbacks.cbegin().key();
+        return FlexCommandTestAccess::firstSequence(const_cast<RadioModel&>(radio));
     }
     static void primeInertSession(RadioModel& radio)
     {
+        QMetaObject::invokeMethod(radio.m_connection, [connection = radio.m_connection] {
+            if (!connection->m_commandSinkForTest) {
+                connection->m_commandSinkForTest = [](quint32, const QString&) {};
+            }
+        }, Qt::BlockingQueuedConnection);
         radio.m_connection->m_state.store(ConnectionState::Connected);
         radio.m_txSessionClosing = false;
         radio.m_sessionCommands = SessionCommandGuard::create();
         radio.m_sessionWire = radio.m_connection;
         radio.m_sessionWireGeneration = radio.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::session(radio);
     }
     static void beginMultiFlexProbe(RadioModel& radio)
     {
@@ -416,6 +422,7 @@ public:
         radio.m_connection->m_commandSinkForTest =
             [&commands](quint32, const QString& c) { commands << c; };
         radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::session(radio);
         radio.m_connection->m_handle.store(0x71);
         AudioStreamDelta audio;
         audio.streamId = 0x12345678;
@@ -583,13 +590,14 @@ public:
 namespace AetherSDR {
 void TxOperationIntegrationTestAccess::injectTcp(RadioModel& radio, RadioConnection& connection, QStringList& commands)
 {
+    connection.m_state.store(ConnectionState::Connected);
     connection.m_commandSinkForTest = [&commands](quint32, const QString& command) { commands << command; };
     radio.m_family = QStringLiteral("flex");
     radio.m_connection = &connection;
     auto* backend = static_cast<RecordingBackend*>(radio.m_backend.get());
     if (!backend->cwControls) { backend->cwControls = std::make_unique<FlexCwControls>(nullptr); }
     backend->cwControls->setTxSink([&radio](const QString& command, const TxCoordinator::Command& fence) {
-        return radio.sendTxKeyingCommand(command, fence);
+        return FlexCommandTestAccess::tx(radio, command, fence);
     });
 }
 void TxOperationIntegrationTestAccess::captureCwLifecycle(RadioModel& radio, QStringList& commands)
@@ -625,7 +633,7 @@ void TxOperationIntegrationTestAccess::injectNetCwTransport(RadioModel& radio, P
     backend->cwControls->m_stream = &stream;
     backend->cwControls->m_streamId = 0x12345678;
     backend->cwControls->setTxSink([&radio](const QString& command, const TxCoordinator::Command& fence) {
-        return radio.sendTxKeyingCommand(command, fence);
+        return FlexCommandTestAccess::tx(radio, command, fence);
     });
 }
 } // namespace AetherSDR
@@ -843,7 +851,7 @@ void flexSharedProtocolEligibility()
 {
     FlexBackend backend;
     quint32 sequence = 100;
-    backend.setIndependentTxSequenceProvider([&sequence] { return ++sequence; });
+    backend.setIndependentTxSequenceProviderForTest([&sequence] { return ++sequence; });
     for (QStringView model : {u"FLEX-6300", u"FLEX-6400", u"FLEX-6400M", u"FLEX-6500",
              u"FLEX-6600", u"FLEX-6600M", u"FLEX-6700", u"FLEX-8400", u"FLEX-8400M",
              u"FLEX-8600", u"FLEX-8600M"}) {
@@ -859,7 +867,7 @@ void flexSharedProtocolEligibility()
     TxOperationIntegrationTestAccess::flexPrologue(backend, QStringLiteral("2.0.0.0"));
     check(backend.independentTxControl().activities == 0, "unknown TCP API has no independent backend TX activity");
     TxOperationIntegrationTestAccess::flexPrologue(backend, QStringLiteral("1.4.0.0"));
-    backend.setIndependentTxSequenceProvider({});
+    backend.setIndependentTxSequenceProviderForTest({});
     check(backend.independentTxControl().activities == 0, "shared command sequence provider is still required");
 }
 
@@ -1328,13 +1336,13 @@ void flexEncoding()
     TxTestAuthority authority;
     QStringList commands;
     FlexBackend backend;
-    backend.setCommandSink([&](const QString& command) { commands << command; });
+    backend.setCommandSinkForTest([&](const QString& command) { commands << command; });
     backend.setKeying(true, authority.operation);
     backend.setTune(true, 10, authority.operation);
     backend.setAtu(true, authority.operation);
     check(commands.isEmpty(), "primary Flex keying never falls back to an unfenced generic sink");
     std::vector<bool> keying;
-    backend.setTxCommandSink([&](const QString& command, const TxCoordinator::Command& fence) {
+    backend.setTxCommandSinkForTest([&](const QString& command, const TxCoordinator::Command& fence) {
         commands << command;
         keying.push_back(fence.keying);
         return true;
@@ -1557,7 +1565,7 @@ void pendingCallbackDisconnectExpiry()
         const bool invoked = QMetaObject::invokeMethod(
             connection, "commandResponse", Qt::BlockingQueuedConnection,
             Q_ARG(quint32, sequence), Q_ARG(int, code), Q_ARG(QString, body));
-        QCoreApplication::sendPostedEvents(&radio, QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(&FlexCommandTestAccess::session(radio), QEvent::MetaCall);
         return invoked;
     };
 
@@ -3659,11 +3667,11 @@ struct DaxTciFixture {
         f.backend->caps.hasDaxStreams = true;
         f.backend->caps.hasMultiClientSessions = true;
         f.backend->caps.audioStreamControl = audioEncoder.capabilities().audioStreamControl;
-        TxOperationIntegrationTestAccess::bindAudioEncoder(f.radio, audioEncoder);
         f.backend->audioWriter = [this](const AudioStreamRequest& request, const AudioStreamCompletion& completion) {
             return audioEncoder.requestAudioStream(request, completion);
         };
         TxOperationIntegrationTestAccess::injectTcp(f.radio, identity, wire);
+        TxOperationIntegrationTestAccess::bindAudioEncoder(f.radio, audioEncoder);
         TxOperationIntegrationTestAccess::bindTciOwnershipIdentity(f.radio, &identity);
         applyFlexSliceStatus(f.radio, 0, {
             {QStringLiteral("in_use"), QStringLiteral("1")},
@@ -3721,6 +3729,9 @@ void tciCreatesOnlyAnAbsentDaxStream()
     for (const bool selected : {false, true}) {
         for (const bool statusFirst : {false, true}) {
             DaxTciFixture f(true, QStringLiteral("USB"), true, false, false);
+            QStringList notices;
+            QObject::connect(&f.f.radio, &RadioModel::interlockNotificationRequested, &f.f.radio,
+                [&](const QString& message, const QString&, const QString&) { notices << message; });
             const DaxTxAudioPermit absent = f.f.radio.daxTxAudioPermit();
             check(absent.allowsStreamCreation() && !absent.permits() && !absent.permitsStream(0),
                 "an absent-stream snapshot permits allocation but cannot carry media");
@@ -3748,12 +3759,28 @@ void tciCreatesOnlyAnAbsentDaxStream()
                 }), "creation retires its input snapshot and never takes selection automatically");
             check(TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client).valid() == selected,
                 "a deselected creation retires its original TCI request");
+            std::printf("    %s, %s: notices=%lld\n", selected ? "selected" : "deselected",
+                        statusFirst ? "status first" : "ACK first", static_cast<long long>(notices.size()));
+            check(selected ? notices.isEmpty()
+                           : notices.size() == 1 && notices.front().startsWith(QLatin1String("TCI"))
+                                 && notices.front().contains(QLatin1String("DAX TX stream")),
+                  selected ? "a stream created selected raises no refusal notice"
+                  : statusFirst ? "a stream created deselected says why when its status beats the ACK (#4640)"
+                                : "a stream created deselected says why when its ACK comes first (#4640)");
         }
     }
     DaxTciFixture existing(false);
+    QStringList refusalNotices;
+    QObject::connect(&existing.f.radio, &RadioModel::interlockNotificationRequested, &existing.f.radio,
+        [&](const QString& message, const QString&, const QString&) { refusalNotices << message; });
     existing.text(QStringLiteral("trx:0,true,tci;"));
     check(existing.wire.isEmpty() && !existing.f.commands.contains(QStringLiteral("mox:on")),
         "a confirmed deselected stream is refused without creation or selection");
+    std::printf("    TCI refusal notices=%lld \"%s\"\n", static_cast<long long>(refusalNotices.size()),
+                refusalNotices.isEmpty() ? "" : qPrintable(refusalNotices.front()));
+    check(refusalNotices.size() == 1 && refusalNotices.front().startsWith(QLatin1String("TCI"))
+          && refusalNotices.front().contains(QLatin1String("DAX TX stream")),
+        "that TCI refusal tells the operator the DAX TX stream is not selected (#4640)");
     DaxTciFixture invalid(true, QStringLiteral("DIGU"), true, false, false);
     invalid.text(QStringLiteral("trx:999,true,tci;"));
     check(invalid.wire.isEmpty() && !invalid.f.commands.contains(QStringLiteral("mox:on")),
@@ -3768,6 +3795,50 @@ void tciCreatesOnlyAnAbsentDaxStream()
     if (create) { create(0, QStringLiteral("0x4a000001")); }
     check(!original.valid() && !released.f.commands.contains(QStringLiteral("mox:on")),
         "a deselected status before ACK permanently retires that input even if selection returns");
+}
+
+QStringList* g_daxRefusalLines = nullptr;
+QtMessageHandler g_daxRefusalForward = nullptr;
+void captureDaxRefusalLine(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    if (g_daxRefusalLines && qstrcmp(context.category, "aether.dax") == 0
+        && message.contains(QLatin1String("DAX-audio key-up refused"))) {
+        *g_daxRefusalLines << message;
+    } else if (g_daxRefusalForward) {
+        g_daxRefusalForward(type, context, message);
+    }
+}
+
+// A client retrying a refused key-up in a loop logs one line per notice.
+void tciDeselectedRefusalLogsPerNotice()
+{
+    constexpr qsizetype kRetries = 20;
+    DaxTciFixture f(false);
+    QStringList notices;
+    QStringList replies;
+    QStringList lines;
+    QObject::connect(&f.f.radio, &RadioModel::interlockNotificationRequested, &f.f.radio,
+        [&](const QString& message, const QString&, const QString&) { notices << message; });
+    f.client.textSink = [&](const QString& message) {
+        replies << message;
+        return static_cast<qint64>(message.size());
+    };
+    g_daxRefusalLines = &lines;
+    g_daxRefusalForward = qInstallMessageHandler(captureDaxRefusalLine);
+    for (qsizetype i = 0; i < kRetries; ++i) { f.text(QStringLiteral("trx:0,true,tci;")); }
+    qInstallMessageHandler(g_daxRefusalForward);
+    g_daxRefusalForward = nullptr;
+    g_daxRefusalLines = nullptr;
+    f.client.textSink = {};
+    std::printf("    %lld retries: refusals=%lld notices=%lld log lines=%lld\n",
+                static_cast<long long>(kRetries),
+                static_cast<long long>(replies.count(QStringLiteral("trx:0,false;"))),
+                static_cast<long long>(notices.size()), static_cast<long long>(lines.size()));
+    check(f.wire.isEmpty() && !f.f.commands.contains(QStringLiteral("mox:on"))
+          && replies.count(QStringLiteral("trx:0,false;")) == kRetries,
+        "every retry is still refused with trx:0,false and no radio command");
+    check(!notices.isEmpty() && lines.size() == notices.size() && lines.size() < kRetries,
+        "a retry loop logs one refusal line per notice, not one per request");
 }
 
 void tciDaxCreationKeepsOriginalRequest()
@@ -4238,6 +4309,145 @@ void tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath()
     delete client.data();
 }
 
+void tciCwTextEndsWithItsClient()
+{
+    // #6187: a client that closes right after cw_macros_stop loses the stop,
+    // and one that just vanishes never sends it. Either way its CW text must
+    // end with it. Worker close path, no socket and no peer.
+    const auto pump = [] {
+        for (int i = 0; i < 4; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+    const auto connectClient = [](TciServer& server, RadioModel& radio) {
+        QPointer<TciClient> client = new TciClient;   // onClientDisconnected deleteLater()s it
+        TxOperationIntegrationTestAccess::addNativeTciClient(server, *client, radio);
+        TxOperationIntegrationTestAccess::wireTciDisconnect(server, *client);
+        return client;
+    };
+    using A = TxOperationIntegrationTestAccess;
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,CQ CQ CQ;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ CQ CQ")}), "fixture: the client's CW text went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ CQ CQ"), QStringLiteral("cwx:abort")}),
+              "a client that closes mid-message has its CW text stopped");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_msg:CQ;"));
+        pump();
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ"), QStringLiteral("cwx:abort")}),
+              "cw_msg text ends with its client too");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        QPointer<TciClient> bystander = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,TEST;"));
+        pump();
+        A::dropNativeTciClient(server, *bystander);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:TEST")}),
+              "another client closing leaves this client's CW text alone");
+        A::dropNativeTciClient(server, *sender);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:TEST"), QStringLiteral("cwx:abort")}),
+              "and the sender closing stops it");
+        delete sender.data();
+        delete bystander.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        check(f.commands == QStringList({QStringLiteral("cwx:OP")}), "fixture: the operator's own CW text went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP")}),
+              "a client that sent no CW text does not stop the operator's when it closes");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,MINE;"));
+        pump();
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        A::dropNativeTciClient(server, *client);
+        pump();
+        // The radio's one text buffer now holds the operator's text as well,
+        // and a clear would take that with it. The model's rule, as for rigctld.
+        check(f.commands == QStringList({QStringLiteral("cwx:MINE"), QStringLiteral("cwx:OP")}),
+              "once the operator has added text of their own, a client closing does not clear the buffer");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        // Accepted, but the client is gone before the model is asked.
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,LATE;"));
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.filter(QStringLiteral("cwx:LATE")).isEmpty(),
+              "CW text from a client that has already closed is not sent");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,ONE;"));
+        pump();
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros_stop;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:abort")}),
+              "cw_macros_stop still stops the text");
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,TWO;"));
+        pump();
+        check(f.commands.size() == 3 && f.commands.last() == QStringLiteral("cwx:TWO"),
+              "and the client can send again after its stop");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.size() == 4 && f.commands.last() == QStringLiteral("cwx:abort"),
+              "the text sent after a stop ends with its client as well");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("trx:0,true;"));
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,OVER;"));
+        pump();
+        // trx:false retires the client's captured inputs; the text is still in the radio.
+        A::nativeTciText(server, *client, QStringLiteral("trx:0,false;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("mox:on"), QStringLiteral("cwx:OVER"), QStringLiteral("mox:off")}),
+              "fixture: trx:false ends the over and leaves the text in the radio");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.size() == 4 && f.commands.last() == QStringLiteral("cwx:abort"),
+              "text sent inside a trx over still ends with its client after trx:false");
+        delete client.data();
+    }
+}
+
 void tciProducerLifetimes()
 {
     // Drive the production server handler with disconnected WebSocket
@@ -4664,6 +4874,7 @@ int main(int argc, char** argv)
     protocolCwxLifetimes();
 #ifdef HAVE_WEBSOCKETS
     tciCreatesOnlyAnAbsentDaxStream();
+    tciDeselectedRefusalLogsPerNotice();
     tciDaxCreationKeepsOriginalRequest();
     daxSelectionRecoversAfterAnOver();
     tciTxAntennaSetAfterAnOver();
@@ -4679,6 +4890,7 @@ int main(int argc, char** argv)
     tciProducerLifetimes();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
+    tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();
     tciPromotionRechecksPermissionAfterReply();
 #endif

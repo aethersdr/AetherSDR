@@ -61,7 +61,7 @@ The normal RTL limit remains one receiver. Additional inputs are for the process
 
 On FlexRadio, a digital program's audio from **AetherSDR TX** uses this client's DAX TX stream. Before transmitting, select your local TX slice and check that **TX stream** in **DAX Audio** reads **Selected** without **Audio blocked**. If it reads **Not selected** (for example, because another MultiFlex client's stream holds TX), click it while the radio is idle and wait for **Selected**. Put the TX slice in a digital mode (DIGU or DIGL) and initiate transmission separately in your program. Voice modes use your microphone.
 
-With MultiFlex, another client can select its own DAX TX stream. AetherSDR's label follows the radio's report, and deselection blocks its DAX transmit audio. Click **Selected** while idle to deselect AetherSDR's stream. These actions do not change the TX slice or global DAX input, key the radio, start audio, or restore a previous transmission. A later transmission needs a new operator action.
+With MultiFlex, another client can select its own DAX TX stream. AetherSDR's label follows the radio's report, and deselection blocks its DAX transmit audio. While the stream is deselected, a TCI key-up that carries audio is refused, with a notice on the panadapter saying the DAX TX stream is not selected. Click **Selected** while idle to deselect AetherSDR's stream. These actions do not change the TX slice or global DAX input, key the radio, start audio, or restore a previous transmission. A later transmission needs a new operator action.
 
 After a transmission ends, the toggle becomes available when the radio reports
 a settled receive state and local transmit preparation and cleanup have finished.
@@ -156,12 +156,18 @@ The slice has no DAX channel, or the program is reading a different device.
 
 ### Transmit audio does not reach the radio
 
-The program sends to the wrong device, the TX slice is in a voice mode, or this app's DAX TX stream is not selected.
+The program sends to the wrong device, the TX slice is in a voice mode, or the wrong DAX TX stream is selected.
+
+**With SmartSDR DAX on Windows:** set the program's audio output to SmartSDR DAX's TX device and key over CAT (rigctld or SmartSDR-CAT). CAT keys the radio without AetherSDR's **TX stream**, so leave that toggle **Not selected**. Selecting it takes DAX TX away from SmartSDR DAX, and the radio then transmits no power.
+
+**With AetherSDR's own DAX:**
 
 1. Set the program's audio output to **AetherSDR TX**.
 2. Put the TX slice in a digital mode (DIGU or DIGL).
 3. With the radio idle and your local TX slice selected, click the **TX stream** toggle. Wait for **Selected** without **Audio blocked**, then initiate a new transmission in your program.
 4. If taking is disabled, read its tooltip for the current reason. Resolve an active transmission or profile load before requesting a handoff.
+
+On a FlexRadio, **MOX** or a PTT footswitch can key a DIGU or DIGL slice. With DAX enabled in the radio's TX settings, the radio uses its selected DAX TX stream. With DAX disabled, it uses the configured mic input. On other radios, the DIGU/DIGL voice preflight still applies, with RADE digital voice exempt.
 
 ### A DAX row is missing
 

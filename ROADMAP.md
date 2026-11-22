@@ -7,7 +7,7 @@ as direction changes.
 
 For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## Current cycle: post-v26.11.3
+## Current cycle: post-v26.12.1
 
 ### In flight
 
@@ -62,17 +62,18 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   transfer, and TUNE/DVK/NAVTEX controls; aetherd gained receive-only remote
   clients over wss/tailnet with scoped credentials and pairing (slice 1), ANAN
   G2 receive control on a headless engine, and a graceful stop that releases
-  the radio. These are
+  the radio. v26.11.4 let a headless aetherd reach the HL2's receive DSP and
+  RF gain, made the signal release family-neutral and extended EB3 over
+  `src/aetherd`. These are
   scoped M4 increments, not completion of the daemon or the thin UI. Remaining:
   per-client propagation, transmit for SmartLink and the other families,
   transmit audio transport, and a replacement thin UI client — UI code still
   consumes models directly, and that remains correct until that client exists.
-- **Icom networked radios — early; the IC-7300MK2 is supported** — `IcomCIV` speaks CI-V inside the RS-BA1
+- **Icom networked radios — the IC-705 and IC-7300MK2 are supported; other models experimental** — `IcomCIV` speaks CI-V inside the RS-BA1
   UDP transport, brought up in v26.8.2 against a live **IC-705** (RX, scope,
   transmit, and FT8 both decoding and spotting on PSK Reporter) and an
   **IC-7300** (RX, scope and stability; transmit unverified). Only the IC-705
-  and IC-7300MK2 are `verified` against their own CI-V guides ([RFC #5517](https://github.com/aethersdr/AetherSDR/issues/5517),
-  approved, promotes the IC-7300MK2 to Supported); an unknown model
+  and IC-7300MK2 are `verified` against their own CI-V guides. An unknown model
   gets no scope and no transmit rather than optimistic defaults. v26.8.3 gave
   the backend a **command plane**: every meter read, control write,
   reconciliation poll and PTT transition goes through one CI-V scheduler with
@@ -85,10 +86,9 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   address with a broadcast `19 00` query. **WSPR** transmits (20 PSK Reporter
   reception reports on the air), **PC Audio** switches the model-specific DATA OFF
   modulation input, and the built-in CW decoder opens on normalized `CWU`.
-  v26.9.5 implemented RFC #5517 in the app: an IC-7300MK2 identified by CI-V
-  over built-in Ethernet/RS-BA1 connects as a **supported** radio, with no
-  experimental badge or disclaimer, while every other model keeps the
-  experimental treatment. v26.10.1 applied TUNE power live while TUNE is
+  The app recognizes the IC-705 and IC-7300MK2 as supported radios after CI-V
+  identification ([IC-705 certification](https://github.com/aethersdr/AetherSDR/issues/7595),
+  [IC-7300MK2 RFC](https://github.com/aethersdr/AetherSDR/issues/5517)). v26.10.1 applied TUNE power live while TUNE is
   keyed, kept an RF power change made during TUNE, stopped VOX, the monitor,
   the speech processor, CW speed and break-in raising a false drop notice, and
   corrected the IC-9700, IC-7610 and IC-785x to advertise the one panadapter
@@ -104,7 +104,8 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   IC-7760 and IC-7851 support through one shared MAIN/SUB control, scope and
   audio path (hardware evidence from an IC-7851, receive only; IC-7610 and
   IC-7760 still to be confirmed), and native Band and Segment Zoom on
-  scope-capable models. Remaining: transmit confirmation on additional Icom
+  scope-capable models. v26.11.4 gives the IC-9700 its own mode list, read
+  from its own CI-V guide. Remaining: transmit confirmation on additional Icom
   models, the per-model SET-menu item numbers the MOD Input check needs, audio
   gain/mute/pan, an automation verb making the modulation
   sources assertable without parsing Radio Health text, and the once-a-second
@@ -137,8 +138,10 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   v26.11.3 gave each receiver its own state record, ahead of a second
   receiver, and let a headless aetherd tune the G2 over its measured 10 kHz to
   61.43 MHz span with mode, filter, AGC threshold, noise blanker, noise
-  reduction, RIT, the step attenuator as RF gain and the radio's own speaker. The codec is multi-DDC capable but `AnanBackend` still drives one
-  receiver; remaining is the second receiver on its own DDC, then transmit.
+  reduction, RIT, the step attenuator as RF gain and the radio's own speaker.
+  v26.11.4 bounds FM receive audio with WDSP's FM limiter. The codec is
+  multi-DDC capable but `AnanBackend` still drives one receiver; remaining is
+  the second receiver on its own DDC, then transmit.
 - **RTL-SDR — experimental, receive-only** — `librtlsdr` discovery with one
   panadapter and one host-demodulated slice (AM, FM, SSB, CW) on builds carrying
   the libraries, from v26.9.2. v26.9.3 added a bounded receiver lifecycle
@@ -222,7 +225,11 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   the gateware as major.minor. v26.11.3 offers ANT or RF1 (PA off) for
   transmit and says "not measured" on RF1's gauges, halves the TX DSP block,
   fixes keying refusals after an over, keeps restart state per mode and per
-  receiver, and names SQUARE SDR 2 and SQUARE 3. Keyed rendering and hardware-PTT validation remain outstanding.
+  receiver, and names SQUARE SDR 2 and SQUARE 3. v26.11.4 adds PureSignal
+  adaptive predistortion, caps keyed receive gain at +8 dB with PureSignal off,
+  removes the pan's DC with a running estimate, adds noise reduction and auto
+  notch, keys host modulation from the radio's own PTT, reads PA current and
+  the IO board status, and streams receiver IQ to TCI clients. Keyed rendering and hardware-PTT validation remain outstanding.
   **The Hermes-Lite 2 is now Supported** ([#7257](https://github.com/aethersdr/AetherSDR/issues/7257), approved):
   board id 6 over Ethernet / openHPSDR Protocol 1, gateware 74, in the desktop
   application. aetherd, other gateware, other boards and the wider Hermes-Lite
@@ -292,7 +299,6 @@ selection, not the whole set; some are partly delivered, such as #6964 and
 **Panadapter and display**
 
 - [#5711](https://github.com/aethersdr/AetherSDR/issues/5711) — Per-panadapter spot marker visibility toggle
-- [#5586](https://github.com/aethersdr/AetherSDR/issues/5586) — WSJT-X Rx/Tx frequency overlay on the panadapter/waterfall
 - [#5350](https://github.com/aethersdr/AetherSDR/issues/5350) — Optional mini-waterfall for Mini-Pan
 - [#5348](https://github.com/aethersdr/AetherSDR/issues/5348) — Radio-native VFO flag layout — carry a second receiver where a second panadapter cannot go
 - [#4925](https://github.com/aethersdr/AetherSDR/issues/4925) — Retain Band, Segment, or custom panadapter span across tuning and restart
@@ -324,7 +330,6 @@ selection, not the whole set; some are partly delivered, such as #6964 and
 - [#6106](https://github.com/aethersdr/AetherSDR/issues/6106) — Backend-owned hardware profiles for openHPSDR Protocol 2 radios
 - [#6712](https://github.com/aethersdr/AetherSDR/issues/6712) — RF-KIT applet: optional TUNE button, ATU indicator, Error banner and one-click RESET
 - [#6725](https://github.com/aethersdr/AetherSDR/issues/6725) — ANAN-G2: diversity reception on the synchronized DDC0/DDC1 pair
-- [#6863](https://github.com/aethersdr/AetherSDR/issues/6863) — TCI IQ from host-demodulating backends: a per-slice IQ tap on IRadioBackend
 - [#7092](https://github.com/aethersdr/AetherSDR/issues/7092) — KPA500 four-state main-screen status indicator
 - [#7159](https://github.com/aethersdr/AetherSDR/issues/7159) — Data2G in AetherModem: a native, open HF data modem (ARQ and broadcast)
 - [#7296](https://github.com/aethersdr/AetherSDR/issues/7296) — HF Gateway in AetherModem: one station answering Mercury, Data2G and other HF data modems
@@ -418,15 +423,26 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 
 - [#6394](https://github.com/aethersdr/AetherSDR/issues/6394) — Raw-spectrum waterfall row ownership and interval integration
 - [#5223](https://github.com/aethersdr/AetherSDR/issues/5223) — Decouple panadapter zoom from the radio's sample rate
+- [#7431](https://github.com/aethersdr/AetherSDR/issues/7431) — MQTT panadapter overlay: stacked layout, per-topic labels and publisher-chosen line colors
 
 **Radios, protocol and devices**
 
 - [#4840](https://github.com/aethersdr/AetherSDR/issues/4840) — IC-9700 support for dual VFOs / slices for satellite use
+- [#7506](https://github.com/aethersdr/AetherSDR/issues/7506) — Experimental Icom IC-7110 receive support with MAIN tuning and a selectable MAIN/SUB scope
+- [#7432](https://github.com/aethersdr/AetherSDR/issues/7432) — Show the Antenna Genius's selected antenna name on the radio's ANT1/ANT2 buttons
+
+**Audio, DSP and transmit**
+
+- [#7408](https://github.com/aethersdr/AetherSDR/issues/7408) — RTTY decoder: make REV swap mark and space, so one press fixes an inverted station
+- [#7433](https://github.com/aethersdr/AetherSDR/issues/7433) — Auto ESC: one-click diversity phase/gain sweep, with optional memory per beam heading
 
 **Interface and workflow**
 
 - [#5616](https://github.com/aethersdr/AetherSDR/issues/5616) — Use Case Profile/Settings Manager — combine radio profiles and client presets under one switchable label
 - [#3689](https://github.com/aethersdr/AetherSDR/issues/3689) — Net Reminder Scheduler — post-merge follow-ups (#3684)
+- [#7508](https://github.com/aethersdr/AetherSDR/issues/7508) — Full-hairline Orbit badge for agent control and activity beside Band/Segment Zoom
+- [#7434](https://github.com/aethersdr/AetherSDR/issues/7434) — Export and import workspace canvases as .aetherws files
+- [#7430](https://github.com/aethersdr/AetherSDR/issues/7430) — Publish the clicked spot (call, frequency, bearing, distance) over MQTT for rotator and station controllers
 
 **Project infrastructure**
 
@@ -434,9 +450,34 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 
 ### Recently shipped
 
-Highlights from the current cycle (v26.11.x). Earlier releases and the
-complete list are in [`CHANGELOG.md`](CHANGELOG.md):
+Highlights from the current cycle (v26.12.x). Earlier releases and the
+complete list are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **AetherFT8** — an experimental receive-only decoder runs on a FlexRadio
+  and feeds decoded stations to SpotHub and the panadapter (v26.12.1).
+- **Icom IC-705** — promoted to Supported in the networked Icom chooser
+  (v26.12.1).
+- **Station antenna switching** — RX ANT and TX ANT menus can select ports
+  on external switches, starting with the microHAM Trio (v26.12.1).
+- **Panadapter Lock view** — hold the displayed frequency range while
+  tuning (v26.12.1).
+- **Receive-only remote aetherd engines** — a desktop can discover and pair
+  with a remote engine over the LAN (v26.12.1).
+
+#### November highlights
+
+- **PureSignal on the Hermes-Lite 2** — WDSP's adaptive predistortion, with an
+  applet and a warning when the feedback attenuation runs out (v26.11.4).
+- **A host transmit time-out** — on by default at 180 s, it bounds this
+  station's transmissions, whatever keyed them, and latches until every input
+  lets go. RFC #7021 (v26.11.4).
+- **WSJT-X Rx/Tx markers** — each WSJT-X instance's receive and transmit
+  offsets as live brackets on the panadapter and waterfall. RFC #5586 (v26.11.4).
+- **Copy Assist live preview** — provisional text while the model decodes.
+  RFC #7193 (v26.11.4).
+- **TCI IQ from the HL2 and an AetherSDR extension set** — opt-in controls for
+  RF gain, antennas, span, the TX passband and HL2 hardware. RFCs #6863 and
+  #7181 (v26.11.4).
 - **Radio connection workspace** — Locations, operator profiles and SmartLink
   accounts in one workspace, two recent-radio shortcuts with a drawer for the
   rest, and a confirmed handoff between radios. RFC #6561 (v26.11.3).

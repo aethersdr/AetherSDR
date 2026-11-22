@@ -263,12 +263,17 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     // transmitDriveControl absent: no transmitter, so no drive to own (#5518).
     c.hasRadioPttReadback = false;  // receive-only: nothing to key, nothing to read back
     c.radioPttObservation = std::nullopt;
+    c.txSliceControl = std::nullopt;
     c.hasFmRepeaterOffset = false;
     c.hasCwTune = false;
     c.twoToneGenerator = std::nullopt;  // receive only; there is no transmitter.
     c.boardIdentity = std::nullopt;     // a USB dongle reports no gateware.
     c.firmwareUpdateSource = std::nullopt;  // no published firmware list is read.
     c.panZoomModes = std::nullopt;      // no command plane, no per-pan zoom flags.
+    // No static fraction describes what holds: the default full-width view has
+    // one legal center, so a slice tuned past it drags the capture, and in
+    // AM/CW the capture jumps off DC even for an on-screen tune.
+    c.panViewHold = std::nullopt;
     c.hasAmCarrierLevel = false;
     c.voxControl = std::nullopt;  // receive only
     c.speechProcessorControl = std::nullopt;

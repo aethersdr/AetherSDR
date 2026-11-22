@@ -10,7 +10,7 @@
 
 AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each a native build, no Wine or virtual machines. A native aarch64 build also runs on Raspberry Pi and other embedded ARM devices. Built from the ground up with Qt6 and C++20, it speaks the SmartSDR protocol natively and aims to replicate the full SmartSDR experience.
 
-**Current version: 26.11.3** — CalVer (`YY.M.patch[.hotfix]`). | [Download](https://github.com/aethersdr/AetherSDR/releases/latest) | [Discussions](https://github.com/aethersdr/AetherSDR/discussions) | [What's New](https://github.com/aethersdr/AetherSDR/releases)
+**Current version: 26.12.1** — CalVer (`YY.M.patch[.hotfix]`). | [Download](https://github.com/aethersdr/AetherSDR/releases/latest) | [Discussions](https://github.com/aethersdr/AetherSDR/discussions) | [What's New](https://github.com/aethersdr/AetherSDR/releases)
 
 > **Native builds for Linux, macOS, and Windows** — Linux AppImage (x86-64 + aarch64), macOS DMG (Apple Silicon + Intel), Windows installer and portable ZIP. Every platform is built, tested in CI, and released together.
 
@@ -31,11 +31,12 @@ AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each 
 - **AetherModem packet radio** — KISS-over-TCP TNC, connected-mode AX.25 BBS, a personal mailbox, a WIDE1-1 fill-in digipeater, and an **APRS client** (station table, GPS beacon, messaging) on a Direwolf-derived VHF demodulator, plus a receive-only **HF Data** monitor for Data2G
 - **AetherLab** — an experimental vector network analyzer workspace for the RigExpert Stick Pro over USB, a proof of concept with hardware sweeps qualified on one Stick Pro 108 on macOS: SWR, return loss, impedance and series/parallel R, X, L and C with markers and JSON session export
 - **AetherSweep** — in-panadapter SWR analyzer with log scale, threshold-band shading and interpolated bandwidth at SWR ≤ 1.5 / 2.0
+- **AetherFT8** — an experimental receive-only FT8 decoder that runs on a FlexRadio and sends its decodes to SpotHub and the panadapter when AetherSDR is connected
 - **AetherWSPR** — a receive-only WSPR receiver that runs on the radio itself (FLEX-8000 and Aurora as a container, FLEX-6000 as a legacy waveform), with its spots in SpotHub, on the panadapter and on AetherMap, and optional WSPRnet upload
 - **SpotHub** — DX Cluster, RBN, WSJT-X, POTA, FreeDV Reporter, N1MM+/DXLog contest bandmap, the EiBi shortwave schedule and the KiwiSDR DX Community database, with auto-mode switch and per-feed colouring
 - **Local voice keyer** — twelve PC-microphone recordings up to 30 seconds each, with preview, import/export and F1–F12 playback; radio DVK remains available separately
 - **CW operator suite** — ggmorse plus download-on-demand DeepCW and DeepFist receive decoders where ONNX Runtime is available (ggmorse only on Intel macOS), MIDI/keyboard straight-key and iambic paddles with full QSK, optional Quindar tones
-- **Copy Assist (speech-to-text)** — on-device transcription of received voice via whisper.cpp, docked under the waterfall with confidence colour-coding, optionally from the audio before noise reduction. CPU or GPU (Vulkan/Metal, auto-detected), download-on-demand models, optional remote OpenAI-compatible endpoint. Not in the Intel macOS build — see [`docs/asr-copy-assist.md`](docs/asr-copy-assist.md)
+- **Copy Assist (speech-to-text)** — on-device transcription of received voice via whisper.cpp, docked under the waterfall with confidence color-coding and an optional live preview (English-only streaming, or Apple's recognizer on macOS 26 and later), optionally from the audio before noise reduction. CPU or GPU (Vulkan/Metal, auto-detected), download-on-demand models, optional remote OpenAI-compatible endpoint. Not in the Intel macOS build — see [`docs/asr-copy-assist.md`](docs/asr-copy-assist.md)
 - **FreeDV RADE** — AI digital-voice codec with a client-side neural encoder/decoder
 - **AetherMap (PSK Reporter) overlays** — optional global precipitation (LibreWXR, with NOAA, ECCC and EUMETNET OPERA regional radar backups and a per-provider legend), NOAA/NWS weather radar with observation playback ([`docs`](docs/psk-reporter-weather-radar.md)) and a NASA/GSFC VIIRS night-lights layer that fades through civil twilight ([`docs`](docs/psk-reporter-city-lights.md)), on both the 2D map and 3D globe
 - **SmartLink remote, remote over CGNAT, and a TCI server** — Auth0/TLS WAN operation; an in-radio Tailscale node, signed in with a QR code, that carries AetherSDR to a FLEX-8000 or Aurora radio behind CGNAT, and to a FLEX-6000 as a legacy waveform (not yet run end to end from AetherSDR); and CAT + audio + IQ + CW + spots + tune and receiver events over a single TCI WebSocket announcing protocol 2.1
@@ -111,23 +112,25 @@ supported on its own (both below); FlexRadio remains the primary target:
   receiver, backend-side FFT averaging, the CL1 external 10 MHz reference, a
   choice of ANT or RF1 (PA off) for transmit, per-radio state restore (AGC
   mode and threshold, TUNE power per band, FFT averaging, FPS and dBm range,
-  receivers B–D with their own setpoints, and manual notches), and the N2ADR
-  IO board's status registers.
-- **Networked Icom** — **early**. CI-V over the RS-BA1 UDP transport, brought up
-  on the IC-705 (receive, scope, transmit, FT8) and completed against a live
-  IC-7300MK2 (controls, meters, ATU, WSPR, PC Audio routing and the CW decoder).
+  receivers B–D with their own setpoints, and manual notches), the N2ADR
+  IO board's status registers, PureSignal adaptive predistortion, receive
+  noise reduction and auto notch, PA current in amps, and receiver IQ for TCI
+  clients.
+- **Networked Icom** — the **IC-705** ([RFC #7595](https://github.com/aethersdr/AetherSDR/issues/7595))
+  and the **IC-7300MK2** ([RFC #5517](https://github.com/aethersdr/AetherSDR/issues/5517))
+  are **Supported**. Add the radio in **File → Connect to Radio...** and select
+  its saved entry to reconnect. AetherSDR uses CI-V and the RS-BA1 protocol directly.
   The connect path asks the radio for its own CI-V address rather than assuming
-  one. On the IC-7300MK2 and IC-705, and on the IC-9700, which is not yet
-  verified, the panadapter runs in SCROLL-F, tuning in place and scrolling at
-  its margins as on a Flex, with Center and Fixed selectable. Only the IC-705
-  and IC-7300MK2 are verified against their own CI-V guides
-  — an unrecognised model gets no scope and no transmit rather than optimistic
-  defaults. The IC-7610, IC-7760 and IC-7851 are **experimental**, with shared
+  one. On the IC-7300MK2 and IC-705, and on the **experimental** IC-9700, the
+  panadapter runs in SCROLL-F, tuning in place and scrolling at
+  its margins as on a Flex, with Center and Fixed selectable. The IC-7110 is
+  **experimental, receive-only**: it supports MAIN tuning and one selectable MAIN/SUB scope
+  and is **not hardware-confirmed**. An unrecognised model gets no scope or
+  transmit. The IC-7610, IC-7760 and IC-7851 are **experimental**, with shared
   dual-receiver MAIN/SUB control, scope and audio confirmed on an IC-7851;
   transmit is enabled on them but has not been qualified on hardware.
-  Scope-capable models get native Band and Segment Zoom. The **IC-7300MK2 over
-  built-in Ethernet/RS-BA1 is supported** as of v26.9.5 ([RFC #5517](https://github.com/aethersdr/AetherSDR/issues/5517));
-  every other Icom model keeps the early, experimental treatment.
+  The IC-905 is **experimental**: it is in the model chooser but not verified.
+  Scope-capable models get native Band and Segment Zoom.
 - **ANAN-G2** — **experimental, receive-only**. openHPSDR Protocol 2 discovery
   with a single receive path, spectrum and audio, live tuning and zoom, live DDC
   rate changes, and DDC0 edge-droop compensation derived from the Saturn
@@ -285,8 +288,8 @@ Currently in flight:
   receive-only remote clients with pairing; per-client propagation, transmit for the other
   families and a thin client to replace direct model access have not.
 - **Non-Flex backends** — Hermes-Lite 2 (supported in the desktop application;
-  aetherd and other gateware or boards experimental), networked Icom (early;
-  the IC-7300MK2 over RS-BA1 is supported), and ANAN-G2 and RTL-SDR
+  aetherd and other gateware or boards experimental), networked Icom
+  (IC-705 and IC-7300MK2 supported; other models experimental), and ANAN-G2 and RTL-SDR
   (experimental, receive-only). Current coverage and
   remaining work for each is under [Supported Hardware](#supported-hardware).
 - **Workspace canvas** — an experimental alternative shell; remaining work is

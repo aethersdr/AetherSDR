@@ -495,6 +495,18 @@ struct RadioCapabilities {
     };
     std::optional<PanZoomModes> panZoomModes;
 
+    // How much of the published pan span stays still while a slice tunes
+    // inside it: what Lock view (gui/PanViewLockPolicy.h) can promise. Absent
+    // refuses, so the lock button is dimmed with the reason instead of
+    // pretending. Per-family rationale: docs/architecture/radio-capabilities-map.md.
+    struct PanViewHold {
+        // Fraction (0, 1] of the published pan bandwidth, centered on the pan
+        // center, inside which a tuned slice never moves the view. 1.0 = the
+        // whole span. No default: an engaging backend must state its own.
+        double holdableSpanFraction;
+    };
+    std::optional<PanViewHold> panViewHold;
+
 
     // Tunable receive range in Hz; both zero = not reported (clients keep their prior
     // assumption). Lets band controls refuse bands the receiver cannot reach.
@@ -968,6 +980,17 @@ struct RadioCapabilities {
     struct RadioPttObservation {};
     std::optional<RadioPttObservation> radioPttObservation;
 
+    // How requestTxSlice() treats a move of transmit to another slice while the
+    // radio is keyed. Refused: the backend refuses it (#7553; reply code
+    // RadioControlReply::kRefusedWhileKeyed), and
+    // RadioModel::keyedTxSliceChangeRefused() lets a caller ask first. Absent =
+    // nothing declared, read as Allowed. HL2: Refused.
+    struct TxSliceControl {
+        enum class ChangeWhileKeyed { Allowed, Refused };
+        ChangeWhileKeyed changeWhileKeyed{ChangeWhileKeyed::Allowed};
+    };
+    std::optional<TxSliceControl> txSliceControl;
+
     // Reachable RX filter widths in Hz; empty = continuous or unknown (the UI keeps
     // its configurable list). Set by radios with a short fixed IF set (IC-705
     // FIL1/FIL2/FIL3).
@@ -1005,7 +1028,8 @@ struct RadioCapabilities {
     std::optional<CwProfileControl> cwProfileControl;
 
     // Per-slice RX audio and per-pan IQ as separate streams routed to virtual audio
-    // devices for external decoders (Flex DAX). UI visibility only; the crash guard
+    // devices for external decoders (Flex DAX). Gates the DAX UI and, with the
+    // radio modulating, TransmitInhibitPolicy::moxKeysRadioDax(). The crash guard
     // is the separate panStream() null-check in MainWindow::startDax().
     bool hasDaxStreams = false;
     // Discrete DAX IQ request rates in Hz. Empty means unsupported or unknown.

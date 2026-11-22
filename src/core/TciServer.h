@@ -98,6 +98,7 @@ class TciServer : public QObject {
     friend class TciTxPassbandExtensionTest;
     friend class TciRxGainExtensionTest;
     friend class TciSpanExtensionTest;
+    friend class TciTxPowerExtensionTest;
 
 public:
     explicit TciServer(RadioModel* model, QObject* parent = nullptr);
@@ -356,6 +357,19 @@ private:
     bool broadcastSpan();
     void armSpanAnswerTimer();
     void broadcastBinary(const QByteArray& data);
+    // Extension group `tx_power_max` (TciTxPowerExtension.h).
+    struct TxPowerMax {
+        int trx{-1};    // -1: not offered
+        int watts{0};   // TransmitModel::maxPowerLevel()
+        bool operator==(const TxPowerMax&) const = default;
+    };
+    void registerTxPowerMaxGroup();
+    void wireTxPowerMaxSlice(SliceModel* slice);
+    TxPowerMax currentTxPowerMax() const;
+    bool txPowerMaxOffered() const;
+    QString txPowerMaxLine(const TxPowerMax& state) const;
+    TciExtensionSet::Result handleTxPowerMax(const QStringList& args);
+    bool broadcastTxPowerMax();
     // Extension groups `rx_antenna` and `tx_antenna` (TciAntennaExtension.h).
     enum class AntennaLine { RxList, RxSelection, TxList, TxSelection };
     static constexpr int kAntennaLineKinds = 4;
@@ -414,6 +428,10 @@ private:
     void tuneSliceAndConfirm(
         TciClient* client, int trx, int channel, int sliceId, long long frequencyHz);
     void promoteTxSliceAndContinue(int sliceId, std::function<void(bool)> continuation);
+    // As above, with the backend's reply passed up: a caller that must tell a
+    // keyed refusal (RadioControlReply::kRefusedWhileKeyed) from any other.
+    void promoteTxSliceWithReply(int sliceId,
+                                 std::function<void(bool, const RadioControlReply&)> continuation);
     void reapCreatedVfoBSlice(int sliceId);
     void createTxSliceForVfoB(TciClient* client,
         const TciProtocol::VfoRequest& request,
@@ -443,6 +461,10 @@ private:
     void onRadioTransmitConfirmed(bool transmitting);
     void broadcastActualTxState(bool transmitting);
     void handleTuneRequest(TciClient* client, const TciProtocol::TuneRequest& request);
+    // cw_msg / cw_macros text goes out under the client's own TX request.
+    void handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& request);
+    // Stops the CW text this client sent and no one else's (#6187).
+    void abortTciCwText(ClientState& client);
     void handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request);
     void scheduleTuneBroadcast();
     void broadcastTuneState();
@@ -465,6 +487,10 @@ private:
     struct ClientState {
         TxCoordinator::Producer txProducer;
         TxCoordinator::Request pttRequest;
+        // CW text this client sent. The last one takes new text; an older one
+        // stays only while its text is still going out (a trx:false in between
+        // retires the request without stopping the text).
+        QList<TxCoordinator::Request> cwTextRequests;
         // The key-down's request, held until its key-up: keyer: (#5873).
         // keyerHeld, not keyerRequest.valid(): a revoked request still owes its key-up.
         TxCoordinator::Request keyerRequest;
@@ -657,6 +683,29 @@ private:
         RadioControlSession session{};
     };
     QHash<int, CreatedVfoBPan> m_createdVfoBPans;
+    // #7589: TCI's own teardown of a created VFO-B route (client gone, or
+    // split:false) whose TX move back to VFO A was refused because the radio
+    // was keyed. The route stays bound TciCreated while it is owed; the finish
+    // (TX to VFO A, reap, held confirmation) runs at the head of
+    // drainDeferredRoutingAndPtt(), once isRadioTransmitting() is false and
+    // before any deferred route command.
+    struct OwedRouteFinish {
+        int rxSliceId{-1};
+        int createdSliceId{-1};
+        QPointer<SliceModel> rx;
+        QPointer<SliceModel> created;
+        RadioControlSession session{};
+        int trx{0};
+        std::optional<QString> confirmation;   // a held split:false
+    };
+    std::optional<OwedRouteFinish> m_owedRouteFinish;
+    QTimer* m_owedRouteRetryTimer{nullptr};
+    int m_owedRouteRetries{0};
+    void oweRouteFinish(const OwedRouteFinish& owed);
+    void startOwedRouteFinish();
+    void dropOwedRoute();
+    void giveUpOwedRoute();
+    void claimOwedRoute(int txSliceId, bool reassertsSplit = false);
     struct PendingTrxRequest
     {
         QPointer<TciClient> client;
@@ -711,6 +760,10 @@ private:
     // a notice carries what moved; a dispatched set owes its trx a line even
     // when the radio kept the span it had.
     std::unique_ptr<TciExtensionNotice> m_spanNotice;
+    // Extension set, transmit ceiling: the last state sent to enabled clients,
+    // kept with none enabled too.
+    std::unique_ptr<TciExtensionNotice> m_txPowerMaxNotice;
+    TxPowerMax        m_txPowerMaxAnnounced;
     QTimer*           m_spanAnswerTimer{nullptr};  // the nearest owed deadline
     QHash<int, qint64> m_spanAnnounced;
     QString           m_spanRatesAnnounced;

@@ -2,6 +2,10 @@
 #include "core/AppSettings.h"
 #include "models/ConnectionWorkspace.h"
 #include "core/backends/flex/SmartLinkClient.h"
+#include "core/backends/icom/IcomCredentials.h"
+#ifdef HAVE_WEBSOCKETS
+#include "core/backends/aetherd/RemoteEngineStore.h"
+#endif
 #include "gui/ConnectionPanel.h"
 
 #include <QApplication>
@@ -72,6 +76,14 @@ struct ConnectionPanelSmartLinkTestAccess {
     static QString icomCredentialId(const ConnectionPanel& panel) { return panel.m_activeIcomCredentialId; }
     static bool legacyIcomCredential(const ConnectionPanel& panel) { return panel.m_allowLegacyIcomCredential; }
     static QString wanLabel(const ConnectionPanel& panel, const WanRadioInfo& radio) { return panel.formatWanRadioLabel(radio); }
+    static void connectWan(ConnectionPanel& panel, const WanRadioInfo& radio)
+    {
+        panel.m_wanRadios = {radio};
+        panel.m_wanList->clear();
+        panel.m_wanList->addItem(QStringLiteral("wan"));
+        panel.m_wanList->setCurrentRow(0);
+        panel.onWanConnectClicked();
+    }
 };
 }
 
@@ -695,6 +707,127 @@ int main(int argc, char** argv)
         panel.selectManualConnection();
         panel.findChild<QPushButton*>("connectionBackToStation")->click();
         check("Back to Locations retains the saved radio selection", panel.findChild<QComboBox*>("connectionWorkspacePath")->currentData().toJsonObject().value("id").toString() == "frozen-manual");
+
+        ConnectionPanel reconnect;
+        const QJsonObject savedTarget = reconnect.connectionTarget("frozen-manual");
+        reconnect.connectTarget(savedTarget);
+        reconnect.findChild<QLineEdit*>("connectionManualIcomUser")->setText("operator");
+        reconnect.findChild<QLineEdit*>("connectionManualIcomPassword")->setText("test-password");
+        QSignalSpy requests(&reconnect, &ConnectionPanel::connectRequested);
+        reconnect.probeRadio("192.0.2.42");
+        check("saved Icom dispatches the requested connection", requests.count() == 1);
+        // MainWindow adopts the target before setConnected commits Icom authentication.
+        reconnect.rememberSuccessfulTarget(reconnect.connectionTarget("frozen-manual"));
+        reconnect.selectWorkspaceProfile("stations", other);
+        const auto connections = [&](const QString& station) {
+            return ConnectionWorkspace::find(reconnect.workspaceSnapshot().value("stations").toArray(),
+                                             station).value("connections").toArray();
+        };
+        const QJsonArray otherBefore = connections(other);
+        reconnect.setConnected(true);
+        const QJsonArray saved = connections(home);
+        const QJsonObject entry = ConnectionWorkspace::find(saved, "frozen-manual");
+        check("saved Icom reconnect updates one path in the original Location",
+              saved.size() == 1 && connections(other) == otherBefore
+              && entry.value("name") == "Cabin Icom" && entry.value("serial") == "icom:192.0.2.42"
+              && !entry.value("credentialId").toString().isEmpty());
+
+        // A staged Icom attempt that never reached setConnected(false), then a
+        // SmartLink connect: the WAN session must not commit the Icom path.
+        ConnectionPanel wan;
+        wan.connectTarget(savedTarget);
+        wan.findChild<QLineEdit*>("connectionManualIcomUser")->setText("wan-operator");
+        wan.findChild<QLineEdit*>("connectionManualIcomPassword")->setText("unproven-password");
+        wan.probeRadio("192.0.2.42");
+        const auto wanPath = [&] {
+            const QJsonArray saved = ConnectionWorkspace::find(wan.workspaceSnapshot().value("stations").toArray(),
+                                                               home).value("connections").toArray();
+            return ConnectionWorkspace::find(saved, "frozen-manual");
+        };
+        const QJsonObject beforeWan = wanPath();
+        WanRadioInfo smartLinkRadio;
+        smartLinkRadio.serial = "1234-5678-9012-3456";
+        ConnectionPanelSmartLinkTestAccess::connectWan(wan, smartLinkRadio);
+        wan.setConnected(true);
+        check("a SmartLink connect does not commit a staged Icom attempt's path",
+              !beforeWan.isEmpty() && wanPath() == beforeWan);
+        IcomCredentials::clearSession();
+    }
+    {
+        // Connect by IP starts without a selected path. An older profile can
+        // already contain the unconfirmed original and a copy from first login.
+        const QJsonObject before = ConnectionWorkspace::load();
+        QJsonObject state = before;
+        QJsonArray stations = state.value("stations").toArray();
+        QJsonObject station = stations.first().toObject();
+        const QString stationId = station.value("id").toString();
+        const QString host = QStringLiteral("192.0.2.42");
+        const QJsonObject original{{"id", "original"}, {"name", "Cabin IC-705"}, {"kind", "manual"},
+            {"family", "icom"}, {"host", host}, {"username", "operator"}};
+        QJsonObject copy = original;
+        copy["id"] = "copy";
+        copy["name"] = host;
+        copy["serial"] = "icom:" + host;
+        copy["route"] = QJsonObject{{"icom", QJsonObject{{"base_port", 50001}}},
+            {"bind", QJsonObject{{"mode", "auto"}, {"last_successful_ipv4", "192.0.2.99"}}}};
+        auto variant = [&](const QString& id, const QString& key, const QJsonValue& value) {
+            QJsonObject path = original;
+            path["id"] = id;
+            path[key] = value;
+            return path;
+        };
+        const QJsonArray alternatives{
+            variant("second-user", "username", "portable"),
+            variant("forwarded", "route", QJsonObject{{"icom", QJsonObject{{"base_port", 52001}}}}),
+            variant("wired", "route", QJsonObject{{"bind", QJsonObject{{"mode", "explicit"}, {"interface_id", "en0"}}}}),
+            variant("custom-address", "civ", "__custom__"),
+            variant("alias", "name", "Field profile")};
+        QJsonObject unconfirmed = original;
+        unconfirmed.remove("username");
+        QJsonArray paths{unconfirmed, copy};
+        for (const auto& path : alternatives) { paths.append(path); }
+        station["connections"] = paths;
+        stations[0] = station;
+        state["stations"] = stations;
+        state["selectedStation"] = stationId;
+        const QString prefix = "saved:" + stationId + ':';
+        state["lastConnection"] = QJsonObject{{"stationId", stationId}, {"pathId", "copy"}};
+        state["preferredPaths"] = QJsonObject{{prefix + "copy", "copy"}};
+        ConnectionWorkspace::save(state);
+        ConnectionPanel panel;
+        panel.selectManualConnection();
+        panel.findChild<QLineEdit*>("connectionManualIcomUser")->setText("operator");
+        panel.findChild<QLineEdit*>("connectionManualIcomPassword")->setText("test-password");
+        panel.automationConnectByIp(host, "icom");
+        const QString connectedPath = panel.setConnected(true, "icom:" + host);
+        const QJsonObject saved = ConnectionWorkspace::load();
+        const QJsonArray records = ConnectionWorkspace::find(saved.value("stations").toArray(), stationId)
+            .value("connections").toArray();
+        const QJsonObject kept = ConnectionWorkspace::find(records, "original");
+        check("IP login keeps the original Icom tab and its saved name",
+              connectedPath == "original" && records.size() == alternatives.size() + 1
+              && kept.value("name") == "Cabin IC-705"
+              && kept.value("serial") == "icom:" + host && !kept.value("credentialId").toString().isEmpty());
+        check("IP login repairs references to the duplicate path",
+              !ConnectionWorkspace::find(records, "copy").contains("id")
+              && saved.value("lastConnection").toObject().value("pathId") == "original"
+              && saved.value("preferredPaths").toObject().value(prefix + "original") == "original");
+        for (const auto& alternate : alternatives) {
+            check("distinct saved Icom connections survive login",
+                  ConnectionWorkspace::find(records, alternate.toObject().value("id").toString()) == alternate.toObject());
+        }
+        panel.setConnected(false);
+        panel.findChild<QPushButton*>("connectionAddRadio")->click();
+        panel.findChild<QLineEdit*>("connectionManualIp")->setText(host);
+        panel.findChild<QPushButton*>("connectionSaveManual")->click();
+        const QJsonArray resaved = ConnectionWorkspace::find(ConnectionWorkspace::load().value("stations").toArray(),
+                                                             stationId).value("connections").toArray();
+        const QJsonObject offline = ConnectionWorkspace::find(resaved, "original");
+        check("Save connection without signing in again keeps the authenticated path",
+              resaved.size() == records.size() && offline.value("name") == kept.value("name")
+              && offline.value("serial") == kept.value("serial") && offline.value("credentialId") == kept.value("credentialId"));
+        ConnectionWorkspace::save(before);
+        IcomCredentials::clearSession();
     }
     {
         QJsonObject state = ConnectionWorkspace::load();
@@ -817,6 +950,34 @@ int main(int argc, char** argv)
             check("a typed password survives editing the user name", pass->text() == "typed");
         }
     }
+#ifdef HAVE_WEBSOCKETS
+    {
+        const QString engineId = QString(64, u'a');
+        const QString tailnetSerial = engineId + aetherd::RemoteEngineCredentials::kTailnetSuffix;
+        const QVariant lastSerial = settings.value("LastConnectedRadioSerial");
+        const QVariant autoConnect = settings.value("AutoConnectToLastRadio", "True");
+        settings.setValue("LastConnectedRadioSerial", tailnetSerial);
+        settings.setValue("AutoConnectToLastRadio", "True");
+        aetherd::RemoteEngineStore::save({engineId, "engine", "wss://192.0.2.7:8443",
+                                         "ws://100.101.102.103:8443", QString(64, u'b')});
+        ConnectionPanel panel;
+        RadioInfo offered;
+        QObject::connect(&panel, &ConnectionPanel::remoteEngineRestored, &panel,
+                         [&](const RadioInfo& radio) { offered = radio; });
+        QCoreApplication::processEvents();
+        check("startup hands off the remembered remote engine's selected route",
+              offered.serial == tailnetSerial && offered.address == QHostAddress("100.101.102.103")
+                  && offered.family == "aetherd");
+
+        aetherd::RemoteEngineStore::forget(engineId);
+        ConnectionPanel unpaired;
+        QSignalSpy unavailable(&unpaired, &ConnectionPanel::startupConnectUnavailable);
+        QCoreApplication::processEvents();
+        check("startup reports a saved remote engine with no credential", unavailable.size() == 1);
+        settings.setValue("LastConnectedRadioSerial", lastSerial);
+        settings.setValue("AutoConnectToLastRadio", autoConnect);
+    }
+#endif
     check("newer settings schema can be staged for guard test",
         settings.setRadioFeature("local", "", "ConnectionWorkspace", 2, document));
     check("newer schema is never loaded as an older document", ConnectionWorkspace::load().isEmpty());
