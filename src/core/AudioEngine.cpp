@@ -8900,6 +8900,37 @@ void AudioEngine::accumulatePcMicMeterInt16Stereo(const QByteArray& int16stereo)
     }
 }
 
+void AudioEngine::accumulateMicCapturePeak(const TxMicChannelNormalizer::Diagnostics& diagnostics)
+{
+    if (diagnostics.frames <= 0 || diagnostics.inputSampleRate <= 0) {
+        return;
+    }
+    // RADE encodes the microphone even in DAX TX mode.
+    const bool daxOwnsTx = m_daxTxMode && !m_radeMode.load(std::memory_order_acquire);
+    if (daxOwnsTx || m_txMicHeld.load(std::memory_order_acquire)) {
+        m_micCapturePeak = 0.0f;
+        m_micCaptureMs = 0.0;
+        return;
+    }
+    float peak = std::max(diagnostics.leftPeak, diagnostics.rightPeak);
+    if (diagnostics.selectedMode == TxMicChannelNormalizer::ChannelMode::Left) {
+        peak = diagnostics.leftPeak;
+    } else if (diagnostics.selectedMode == TxMicChannelNormalizer::ChannelMode::Right) {
+        peak = diagnostics.rightPeak;
+    }
+    m_micCapturePeak = std::max(m_micCapturePeak, peak);
+    m_micCaptureMs += 1000.0 * diagnostics.frames / diagnostics.inputSampleRate;
+    if (m_micCaptureMs < kMicCaptureWindowMs) {
+        return;
+    }
+    const TxAudioSource source = m_clientTxTestTone && m_clientTxTestTone->isEnabled()
+        ? TxAudioSource::EngineGenerated : TxAudioSource::Microphone;
+    emit micCapturePeakMeasured(TxMicChannelNormalizer::dbfs(m_micCapturePeak),
+                                qRound(m_micCaptureMs), source);
+    m_micCapturePeak = 0.0f;
+    m_micCaptureMs = 0.0;
+}
+
 void AudioEngine::logTxInputChannelDiagnostics(const TxMicChannelNormalizer::Diagnostics& diagnostics,
                                                const char* route)
 {
@@ -9858,6 +9889,7 @@ void AudioEngine::onTxAudioReady()
         return;
     }
     logTxInputChannelDiagnostics(channelDiagnostics, "TX mic");
+    accumulateMicCapturePeak(channelDiagnostics);
 
     // RADE remains a fixed 24 kHz island. Voice skips this block and enters
     // TxVoiceProcessor at the negotiated device rate. Do not call
