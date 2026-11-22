@@ -29,6 +29,9 @@
 #include "TitleBar.h"
 #include "ClientChainApplet.h"
 #include "MainWindowHelpers.h"
+#include "MicInputLevelController.h"
+#include "PanadapterMessageOverlay.h"
+#include "RadioSetupDialog.h"
 #include "core/AetherDspModePolicy.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
@@ -36,11 +39,16 @@
 #include "core/ClientEq.h"
 #include "core/HostVoiceChainPolicy.h"
 #include "core/LogManager.h"
+#include "core/OsInputVolume.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+#include "models/VoiceKeyer.h"
+#include "models/VoiceKeyerController.h"
 
 #include <QAccessible>
 #include <QAccessibleEvent>
+#include <QAudioDevice>
+#include <QMediaDevices>
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QTimer>
@@ -242,6 +250,103 @@ void MainWindow::noticeVoiceKeyWithoutInput()
     statusBar()->showMessage(message, 10000);
 }
 
+void MainWindow::wireMicInputLevel()
+{
+    m_micInputLevel = new MicInputLevelController(
+        OsInputVolume::createForPlatform(),
+        [this]() -> MicInputLevelController::Device {
+            QAudioDevice device = m_audio ? m_audio->inputDevice() : QAudioDevice();
+            if (device.isNull()) {
+                device = QMediaDevices::defaultAudioInput();
+            }
+            return {device.id(), device.description()};
+        },
+        this);
+    // Measured on the audio thread; queued here, where the key state lives.
+    connect(m_audio, &AudioEngine::micCapturePeakMeasured, this,
+            [this](float peakDbfs, int durationMs, TxAudioSource source) {
+        m_micInputLevel->addCaptureBlock(peakDbfs, durationMs, source, computerMicVoiceKeyed());
+    });
+    connect(&m_radioModel, &RadioModel::operatorTransmitChanged, this, [this](bool keyed) {
+        if (!keyed) {
+            m_micInputLevel->transmitEnded();
+        }
+    });
+    connect(m_micInputLevel, &MicInputLevelController::microphoneQuiet,
+            this, &MainWindow::showMicInputNotice);
+    connect(m_micInputLevel, &MicInputLevelController::raiseFinished, this,
+            [this](bool ok, const QString& message) {
+        Q_UNUSED(ok)
+        statusBar()->showMessage(message, 10000);
+    });
+}
+
+bool MainWindow::computerMicVoiceKeyed() const
+{
+    const TransmitModel& tx = m_radioModel.transmitModel();
+    const bool rade = m_audio && m_audio->isRadeMode();
+    const SliceModel* txSlice = m_radioModel.txSlice();
+    const QString txMode = txSlice ? txSlice->mode() : tx.txSliceMode();
+    const bool voiceKeyerPlaying = m_voiceKeyer && m_voiceKeyer->bound()
+        && m_voiceKeyer->bound()->status() == VoiceKeyer::Playback;
+    const bool pcAudioOn = AppSettings::instance()
+        .value("PcAudioEnabled", "True").toString() == "True";
+    return isMicVoiceKey(m_radioModel.isOperatorTransmitting(),
+                         tx.activePttSource() == TransmitModel::PttSource::Wspr, txMode, rade)
+        && computerMicFeedsTransmit(m_radioModel.backendCapabilities(), tx.micSelection(),
+                                    tx.daxOn(), pcAudioOn, voiceKeyerPlaying, rade);
+}
+
+void MainWindow::showMicInputNotice(const QString& message, bool canRaise)
+{
+    qCInfo(lcAudio).noquote() << "MainWindow:" << message;
+    // Painted on the panadapter, which a screen reader cannot read (#3957).
+    if (QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent announcement(this, message);
+        announcement.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
+        QAccessible::updateAccessibility(&announcement);
+    }
+    SpectrumWidget* where = nullptr;
+    if (m_panStack) {
+        const SliceModel* txSlice = m_radioModel.txSlice();
+        if (txSlice && !txSlice->panId().isEmpty()) {
+            where = m_panStack->spectrum(txSlice->panId());
+        }
+        if (!where) {
+            where = m_panStack->activeSpectrum();
+        }
+    }
+    if (!where) {
+        statusBar()->showMessage(message, 10000);
+        return;
+    }
+    QVector<PanadapterOverlayAction> actions;
+    actions.append({tr("Open sound settings"), [this] { openSystemSoundSettings(); }});
+    if (canRaise) {
+        actions.append({tr("Raise input level..."), [this] { openRaiseInputLevel(); }});
+    }
+    where->showNoticeCard(message, QStringLiteral("txaudio.quiet-microphone"), 20000, actions);
+}
+
+void MainWindow::openRaiseInputLevel()
+{
+    QWidget* parent = this;
+    if (m_radioSetupDialog && m_radioSetupDialog->isActiveWindow()) {
+        parent = m_radioSetupDialog;
+    }
+    if (!m_micInputLevel->openRaiseDialog(parent)) {
+        statusBar()->showMessage(tr("There is no higher input level to set."), 10000);
+    }
+}
+
+void MainWindow::openSystemSoundSettings()
+{
+    if (!MicInputLevelController::openSystemSoundSettings()) {
+        statusBar()->showMessage(
+            tr("AetherSDR could not open the sound settings. Open them from the system."), 10000);
+    }
+}
+
 QString MainWindow::activeAetherDspMethod() const
 {
     if (!m_audio) {
@@ -337,6 +442,8 @@ void MainWindow::updateAetherDspModePolicy()
 
 void MainWindow::wirePooDooTiles()
 {
+    wireMicInputLevel();
+
     // ── PooDoo RX chain status tiles (Phase 0 chassis) ─────────────────────
     // RADIO tile = PC Audio enabled (standard SSB / remote_audio_rx stream).
     // DSP tile   = any client-side NR active (NR4 / DFNR / BNR).
