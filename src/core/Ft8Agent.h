@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QtGlobal>
 
+#include <limits>
 #include <optional>
 
 namespace AetherSDR {
@@ -181,8 +182,8 @@ QString adminToken(const QByteArray& json);
 // The body POST /v1/config takes.
 QByteArray configJson(const Ft8Config& config);
 
-// The receiver answers LAN callers only: a private, link-local or Tailscale
-// (100.64.0.0/10) IPv4 address.
+// The receiver answers LAN callers only: radioAgentReachable()
+// (RadioAgentAddress.h), the rule every receiver on the radio shares.
 bool reachableAddress(const QHostAddress& address);
 // The same for the connected radio. Over SmartLink its address is left from
 // the last LAN session, and may be another radio's.
@@ -221,9 +222,24 @@ DxSpot styled(DxSpot spot, const WsprSpotHubSettings& settings);
 bool feedStartsWithRadio(const WsprSpotHubSettings& settings, bool radioRunsWaveforms,
                          bool overWan, const QHostAddress& address);
 
-// The decodes with a cycle at or after `since`, newest cycle written back to
-// `next` so the caller advances. Same shape as wspr::spotsSince.
-QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next);
+// The start of the newest cycle in a status, 0 when it lists none. The
+// receiver records a cycle and its decodes together, so this is the latest
+// time a decode in the same status can honestly carry.
+qint64 newestCycle(const QList<Ft8Cycle>& cycles);
+
+// The decodes with a cycle at or after `since` and no later than `notAfter`,
+// newest cycle written back to `next` so the caller advances. Same shape as
+// wspr::spotsSince, plus the ceiling.
+//
+// ⚠ The feed passes newestCycle() of the same status as `notAfter`. A decode
+// stamped later than every cycle the receiver lists is held back: it is not
+// returned and does not move `next`. Without the ceiling one decode stamped in
+// the future moved the mark there, and every later poll asked for decodes
+// from a time the receiver had not reached, so the feed stayed empty until it
+// was restarted. A decode held back only because its cycle was not listed yet
+// is still at or after the mark, and is returned by the poll that lists it.
+QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next,
+                          qint64 notAfter = std::numeric_limits<qint64>::max());
 
 // Where a starting feed takes spots from: the cycle in progress and the one
 // before it. A spot carries its cycle's radio-clock start, so seeding at the

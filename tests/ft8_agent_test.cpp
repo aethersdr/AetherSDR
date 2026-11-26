@@ -427,6 +427,40 @@ void testSpotsSince()
     check(ft8::spotsSince(all, next, &next).isEmpty(), "polling again sends nothing");
     check(next == 131, "and the mark stays where it was");
     check(ft8::spotsSince(all, 0, nullptr).size() == 4, "no mark to write is allowed");
+
+    // The ceiling: the newest cycle the same status lists.
+    QList<Ft8Cycle> cycles;
+    check(ft8::newestCycle(cycles) == 0, "a status with no cycles has no newest cycle");
+    for (qint64 t : {115, 130, 100}) {
+        Ft8Cycle c;
+        c.start = t;
+        cycles.append(c);
+    }
+    check(ft8::newestCycle(cycles) == 130, "the newest cycle is the latest start, in any order");
+
+    // One decode stamped far in the future, among honest ones.
+    Ft8Spot future;
+    future.cycleStart = 99999999999;
+    QList<Ft8Spot> withFuture = all;
+    withFuture.insert(1, future);
+    next = 0;
+    const QList<Ft8Spot> honest = ft8::spotsSince(withFuture, 100, &next, ft8::newestCycle(cycles));
+    check(honest.size() == 4 && next == 131,
+          "a decode stamped after the receiver's newest cycle is held back and does not move the mark");
+    Ft8Spot later;
+    later.cycleStart = 145;
+    check(ft8::spotsSince({future, later}, next, &next, 145).size() == 1 && next == 146,
+          "so the next cycle's decodes still arrive");
+
+    // A decode whose cycle the status does not list yet is held, not lost.
+    next = 0;
+    check(ft8::spotsSince(all, 100, &next, 115).size() == 3 && next == 116,
+          "a decode ahead of the listed cycles waits");
+    check(ft8::spotsSince(all, next, &next, 130).size() == 1 && next == 131,
+          "and is sent by the poll that lists its cycle");
+    next = 50;
+    check(ft8::spotsSince(all, 50, &next, 0).isEmpty() && next == 50,
+          "a status that lists no cycles sends nothing and leaves the mark");
 }
 
 void testFeedStart()
