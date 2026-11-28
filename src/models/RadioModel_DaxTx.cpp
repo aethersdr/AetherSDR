@@ -1,5 +1,6 @@
 #include "RadioModel.h"
 
+#include "core/LogManager.h"
 #include "core/backends/IRadioBackend.h"
 #include "models/SliceModel.h"
 
@@ -41,6 +42,27 @@ bool RadioModel::daxTxStreamReady() const
     return isConnected() && m_daxTxStreamId != 0 && m_daxTxClientHandle != 0
         && m_daxTxClientHandle == ourClientHandle() && m_daxTxKnown && m_daxTxActive
         && !m_daxTxUncertain && m_daxTxAudioPermit.permitsStream(m_daxTxStreamId);
+}
+
+bool RadioModel::noticeDaxTxKeyRefused(const QString& requester)
+{
+    const bool confirmedDeselected = isConnected() && m_daxTxStreamId != 0
+        && m_daxTxClientHandle != 0 && m_daxTxClientHandle == ourClientHandle()
+        && m_daxTxKnown && !m_daxTxActive && !m_daxTxUncertain
+        && !m_daxTxCreatePending && !m_daxTxOwnershipIntent;
+    if (!confirmedDeselected) {
+        return false;
+    }
+    qCWarning(lcDax).noquote()
+        << "RadioModel: DAX-audio key-up refused, this client's DAX TX stream is not selected"
+        << QStringLiteral("requester=%1").arg(requester)
+        << QStringLiteral("stream=%1").arg(streamToken(m_daxTxStreamId));
+    emitInterlockNotification(
+        tr("%1 transmit refused: AetherSDR's DAX TX stream is not selected. "
+           "Select TX stream in DAX Audio, then transmit again.").arg(requester),
+        QStringLiteral("dax-tx-not-selected"),
+        txSlice() ? txSlice()->panId() : QString());
+    return true;
 }
 
 bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,

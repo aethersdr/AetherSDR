@@ -3729,9 +3729,17 @@ void tciCreatesOnlyAnAbsentDaxStream()
         }
     }
     DaxTciFixture existing(false);
+    QStringList refusalNotices;
+    QObject::connect(&existing.f.radio, &RadioModel::interlockNotificationRequested, &existing.f.radio,
+        [&](const QString& message, const QString&, const QString&) { refusalNotices << message; });
     existing.text(QStringLiteral("trx:0,true,tci;"));
     check(existing.wire.isEmpty() && !existing.f.commands.contains(QStringLiteral("mox:on")),
         "a confirmed deselected stream is refused without creation or selection");
+    std::printf("    TCI refusal notices=%lld \"%s\"\n", static_cast<long long>(refusalNotices.size()),
+                refusalNotices.isEmpty() ? "" : qPrintable(refusalNotices.front()));
+    check(refusalNotices.size() == 1 && refusalNotices.front().startsWith(QLatin1String("TCI"))
+          && refusalNotices.front().contains(QLatin1String("DAX TX stream")),
+        "that TCI refusal tells the operator the DAX TX stream is not selected (#4640)");
     DaxTciFixture invalid(true, QStringLiteral("DIGU"), true, false, false);
     invalid.text(QStringLiteral("trx:999,true,tci;"));
     check(invalid.wire.isEmpty() && !invalid.f.commands.contains(QStringLiteral("mox:on")),

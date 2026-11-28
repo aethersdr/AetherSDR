@@ -2928,6 +2928,9 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
                     });
                 if (preparing) { return; }
             }
+            // The client only gets trx:<n>,false. Tell the operator why when
+            // the cause is a deselected stream (#4640).
+            (void)m_model->noticeDaxTxKeyRefused(QStringLiteral("TCI"));
             refuse();
             return;
         }
