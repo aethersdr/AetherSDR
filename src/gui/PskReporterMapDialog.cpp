@@ -2154,15 +2154,20 @@ QString PskReporterMapDialog::beaconTimeoutProblem() const
     }
     const int radioMs = m_radioModel->transmitModel().interlockTimeout();
     const TxTimeoutSettings host = m_radioModel->txTimeoutSettings();
+    static_assert(WsprBeacon::kMinimumInterlockTimeoutMs % 1000 == 0,
+                  "the refusal texts state the minimum in whole seconds");
+    constexpr int minimumS = WsprBeacon::kMinimumInterlockTimeoutMs / 1000;
     switch (WsprBeacon::timeoutShortfall(radioMs, host.enabled, host.timeoutS)) {
     case WsprBeacon::TimeoutShortfall::Radio:
         return tr("Radio TX timeout is %1 s; set Radio Setup → Transmit → Timeout (sec) "
-                  "to at least 120 s")
-            .arg(radioMs / 1000);
+                  "to at least %2 s")
+            .arg(radioMs / 1000)
+            .arg(minimumS);
     case WsprBeacon::TimeoutShortfall::Host:
         return tr("Transmit time-out is %1 s; set Radio Setup → Transmit → Transmit "
-                  "time-out (this computer) to at least 120 s, or turn it off")
-            .arg(host.timeoutS);
+                  "time-out (this computer) to at least %2 s, or turn it off")
+            .arg(host.timeoutS)
+            .arg(minimumS);
     case WsprBeacon::TimeoutShortfall::None:
         break;
     }
@@ -2355,8 +2360,9 @@ void PskReporterMapDialog::updateBeaconState()
     // moved band is not.
     //
     // Either time-out can change between arming and the slot. It is re-checked
-    // only once the transmitter is idle: the refusal restores the borrowed TX
-    // filter, which must not reach the radio during another producer's over.
+    // only once TransmitModel is idle (neither transmitting nor tuning): the
+    // refusal restores the borrowed TX filter, which must not reach the radio
+    // during another producer's over.
     const bool transmitterBusy = m_radioModel->transmitModel().isTransmitting()
         || m_radioModel->transmitModel().isTuning();
     const QString timeoutProblem = transmitterBusy ? QString() : beaconTimeoutProblem();
