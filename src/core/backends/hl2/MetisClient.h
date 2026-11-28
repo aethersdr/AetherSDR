@@ -197,7 +197,9 @@ public:
     // sender filter (m_host:m_port only) drops. So a loopback target is probed
     // from loopback interfaces only. A session binds 127.0.0.1 for an IPv4 loopback
     // target, the target itself when it is one of this host's IPv4 addresses
-    // (hostAddresses; the two-argument form reads them), else the reported route.
+    // (hostAddresses; the two-argument form reads them), else the reported route,
+    // or the IPv4 wildcard when none was reported. ::1 is not treated as loopback
+    // here: it gets the route or the wildcard.
     [[nodiscard]] static bool discoveryWalksInterface(bool upAndRunning, bool isLoopbackInterface,
                                                       const QHostAddress& target);
     [[nodiscard]] static QHostAddress sessionBindAddress(const QHostAddress& host,

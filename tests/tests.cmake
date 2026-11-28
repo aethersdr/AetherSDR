@@ -2446,8 +2446,11 @@ target_include_directories(hl2_metis_link_counters_test PRIVATE src)
 target_link_libraries(hl2_metis_link_counters_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_metis_link_counters_test COMMAND hl2_metis_link_counters_test)
 
-# A session to a peer on this host (hpsdrsim at 127.0.0.1) binds loopback so
-# its replies pass MetisClient's sender filter; LAN targets are unchanged.
+# A session to a peer on this host binds an address its replies pass
+# MetisClient's sender filter from: loopback for hpsdrsim at 127.0.0.1, the
+# target itself for one of this host's own IPv4 addresses (#7477). Other targets
+# keep the reported route, or the IPv4 wildcard. No socket: an interface
+# listing only.
 add_executable(hl2_sim_loopback_bind_test tests/hl2_sim_loopback_bind_test.cpp)
 target_include_directories(hl2_sim_loopback_bind_test PRIVATE src)
 target_link_libraries(hl2_sim_loopback_bind_test PRIVATE aethercore Qt6::Core Qt6::Network)

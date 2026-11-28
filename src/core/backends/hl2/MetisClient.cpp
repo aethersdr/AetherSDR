@@ -429,8 +429,9 @@ bool MetisClient::start(const Params& params)
     m_socket->setReadBufferSize(1 << 21);   // absorb the continuous EP6 torrent
     connect(m_socket, &QUdpSocket::readyRead, this, &MetisClient::onReadyRead);
 
-    // Counters belong to the session. The local address reads "*" until onReadyRead()
-    // resolves it from a datagram's destination; a wildcard bind cannot tell it sooner.
+    // Counters belong to the session. Whatever the bind, the local address reads "*"
+    // until onReadyRead() takes it from an accepted datagram that reports its
+    // destination.
     m_link = LinkCounters{};
     m_link.localEndpoint = QStringLiteral("*:%1").arg(m_socket->localPort());
     m_linkEndpointResolved = false;
@@ -2773,10 +2774,10 @@ void MetisClient::onReadyRead()
                 || dg.senderPort() != m_port)) {
             continue;
         }
-        // The local address the kernel actually delivered on, which a wildcard
-        // bind cannot tell us (see start()). Latched once: it is a routing fact
-        // about this socket, and re-testing it per datagram would cost a string
-        // compare on the hot path for an answer that does not change.
+        // The local address the kernel actually delivered on, which start() leaves
+        // as "*" whatever the bind. Latched once: it is a routing fact about this
+        // socket, and re-testing it per datagram would cost a string compare on
+        // the hot path for an answer that does not change.
         if (!m_linkEndpointResolved) {
             const QHostAddress dest = dg.destinationAddress();
             if (!dest.isNull()) {

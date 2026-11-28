@@ -1,7 +1,8 @@
-// A session to a peer on this host (hpsdrsim at 127.0.0.1) binds loopback, so
-// its replies come from the address the sender filter accepts. Socket-free:
-// the route choice is a pure function of the target, tested directly; no bind,
-// no peer.
+// A session to a peer on this host binds an address its replies pass the sender
+// filter from: 127.0.0.1 for hpsdrsim at 127.0.0.1, the target itself for one of
+// this host's own IPv4 addresses (#7477). Socket-free: the three-argument form is
+// a pure function of the target, the reported route and an address list; the
+// two-argument form reads this host's interfaces for that list. No bind, no peer.
 
 #include "core/backends/hl2/MetisClient.h"
 
@@ -65,14 +66,21 @@ int main()
     check(MetisClient::sessionBindAddress(broadcast, nic, own) == nic,
           "a broadcast target keeps the reported route");
     // The two-argument form reads this host's own addresses (an interface listing,
-    // no socket). Checked against the first non-loopback IPv4 one, when there is one,
-    // with no route reported: code that ignores the listing returns the wildcard.
+    // no socket). Checked against the first non-loopback IPv4 one, with no route
+    // reported: code that ignores the listing returns the wildcard. A host with no
+    // such address (an isolated build sandbox) cannot run the check, and says so.
+    bool checkedOwnAddress = false;
     for (const QHostAddress& a : QNetworkInterface::allAddresses()) {
         if (a.protocol() != QAbstractSocket::IPv4Protocol || a.isLoopback())
             continue;
         check(MetisClient::sessionBindAddress(a, {}) == a,
               "the two-argument form binds this host's own IPv4 address when targeted");
+        checkedOwnAddress = true;
         break;
+    }
+    if (!checkedOwnAddress) {
+        std::printf("[SKIP] the two-argument form against this host: it has no "
+                    "non-loopback IPv4 address\n");
     }
 
     check(MetisClient::discoveryWalksInterface(true, true, sim),
