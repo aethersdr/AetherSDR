@@ -664,12 +664,56 @@ public:
         server.m_io->receiveBinary(42, frame);
         const QJsonObject after = txAudio();
         std::printf("    TCI txAudio: %s\n", QJsonDocument(after).toJson(QJsonDocument::Compact).constData());
-        return idle
+        const bool notTxClient = idle
             && after.value(QStringLiteral("frames_in")).toInteger() == 2
             && after.value(QStringLiteral("frames_forwarded")).toInteger() == 0
             && after.value(QStringLiteral("dropped")).toObject()
                    .value(QStringLiteral("not_tx_client")).toInteger() == 2
             && after.value(QStringLiteral("last_drop")).toString() == QStringLiteral("not_tx_client");
+
+        // The client holds transmit, but the coordinator no longer admits its audio.
+        server.m_io->m_txClient = 42;
+        server.m_io->m_tciTxContext = TxCoordinator::Context{};
+        server.m_io->receiveBinary(42, frame);
+        const bool contextClosed = txAudio().value(QStringLiteral("dropped")).toObject()
+                   .value(QStringLiteral("tx_context_closed")).toInteger() == 1
+            && txAudio().value(QStringLiteral("last_drop")).toString() == QStringLiteral("tx_context_closed");
+
+        // Admitted, but not a usable TX audio frame: too short, then the wrong type.
+        TxCoordinator coordinator([](const auto&, auto) {});
+        const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+        const TxCoordinator::Producer producer = coordinator.registerProducer();
+        const TxCoordinator::Operation operation =
+            coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+        server.m_io->m_tciTxContext = coordinator.mediaContext(producer, operation);
+        server.m_io->receiveBinary(42, frame.left(8));
+        header.type = 1;
+        QByteArray rxTyped(reinterpret_cast<const char*>(&header), sizeof(header));
+        rxTyped.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+        server.m_io->receiveBinary(42, rxTyped);
+        const QJsonObject last = txAudio();
+        std::printf("    TCI txAudio: %s\n", QJsonDocument(last).toJson(QJsonDocument::Compact).constData());
+        const bool malformed = last.value(QStringLiteral("dropped")).toObject()
+                   .value(QStringLiteral("malformed")).toInteger() == 2
+            && last.value(QStringLiteral("last_drop")).toString() == QStringLiteral("malformed")
+            && last.value(QStringLiteral("frames_in")).toInteger() == 5;
+
+        // And a good frame from the admitted client is forwarded, not dropped.
+        server.m_io->receiveBinary(42, frame);
+        const bool forwarded = txAudio().value(QStringLiteral("frames_forwarded")).toInteger() == 1;
+        server.m_io->m_txClient = 0;
+        server.m_io->m_tciTxContext = TxCoordinator::Context{};
+
+        // AudioEngine carries the same counters, so one read covers both layers.
+        AudioEngine audio;
+        server.setAudioEngine(&audio);
+        const QJsonObject viaAudio = audio.daxTxFeedDiagnostics().value(QStringLiteral("tci")).toObject();
+        const bool shared = viaAudio.value(QStringLiteral("frames_in")).toInteger() == 6
+            && viaAudio.value(QStringLiteral("frames_forwarded")).toInteger() == 1;
+        server.setAudioEngine(nullptr);
+        std::printf("    not_tx_client=%d tx_context_closed=%d malformed=%d forwarded=%d shared=%d\n",
+                    notTxClient, contextClosed, malformed, forwarded, shared);
+        return notTxClient && contextClosed && malformed && forwarded && shared;
     }
 
     static bool chronoStallCountsCatchUpAndLatePolls()
@@ -3688,7 +3732,7 @@ int main(int argc, char** argv)
                 chronoIdle ? "PASS" : "FAIL");
     std::printf("%s  TX_CHRONO stall counts late polls and catch-up bursts\n",
                 chronoCatchUp ? "PASS" : "FAIL");
-    std::printf("%s  TX audio from a client without transmit is counted as not_tx_client (#4640)\n",
+    std::printf("%s  TCI TX audio drops are counted by reason: not_tx_client, tx_context_closed, malformed (#4640)\n",
                 txAudioDrops ? "PASS" : "FAIL");
     std::printf("%s  TCI TX hands transmit dax back as found (#6538)\n",
                 daxRestored ? "PASS" : "FAIL");

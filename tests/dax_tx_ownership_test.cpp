@@ -7,6 +7,9 @@
 #include "core/RigctlProtocol.h"
 #include "core/SmartCatProtocol.h"
 #include "core/AudioEngine.h"
+#include "core/DaxTxChain.h"
+#include "core/DaxTxFeedCounters.h"
+#include "core/WsprBeacon.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "models/RadioModel.h"
@@ -65,6 +68,8 @@ class AudioEngineRatesTestAccess {
 public:
     static void remote(AudioEngine& audio, const TxCoordinator::Context& context)
     { audio.sendVoiceTxPacket(QByteArray(128 * 2 * sizeof(qint16), '\0'), 0x4b000001, context); }
+    static void packet(AudioEngine& audio, const TxCoordinator::Context& context)
+    { audio.emitDaxTxPacket(QByteArray(28, '\0'), context); }
 };
 }
 
@@ -670,7 +675,162 @@ void feedDropsAreCountedByReason()
           && feed().value("packets_sent").toInt() == 1 && feed().value("blocks_in").toInt() == 6,
           "a host-modulated block counts its hand-off, and its refusal as no_tx_context");
     f.audio.setHostModulation(false);
+
+    // Radio DAX route (transmit dax=1): a microphone over owns transmit.
+    f.audio.setDaxTxUseRadioRoute(true);
+    f.audio.setDaxTxMode(false);
+    f.audio.setTransmitting(true);
+    f.audio.feedDaxTxAudio(pcm, context);
+    show("microphone over active");
+    check(dropped("mic_voice_active") == 1
+          && feed().value("last_drop").toString() == QLatin1String("mic_voice_active"),
+          "audio fed during a microphone over is counted as mic_voice_active");
+    f.audio.setTransmitting(false);
+
+    // An oversized block is refused whole.
+    f.audio.feedDaxTxAudio(QByteArray(2 * 1024 * 1024, '\0'), context);
+    show("oversized block");
+    check(dropped("input_rejected") == 1
+          && feed().value("last_drop").toString() == QLatin1String("input_rejected"),
+          "an oversized block is counted as input_rejected");
+    f.audio.setDaxTxUseRadioRoute(false);
+
+    // The built-in WSPR beacon owns the stream for its frame.
+    f.audio.wsprBeacon()->start(WsprBeacon::Symbols{}, 1500.0, -20.0f);
+    f.audio.feedDaxTxAudio(pcm, context);
+    f.audio.wsprBeacon()->stop();
+    show("WSPR beacon active");
+    check(dropped("wspr_active") == 1
+          && feed().value("last_drop").toString() == QLatin1String("wspr_active"),
+          "audio fed while the WSPR beacon is sending is counted as wspr_active");
+
+    // Deselected again: the modem producers' own gate, and the final permit.
+    f.action(QStringLiteral("release")); f.reply(f.writes.size() - 1); f.stream(false);
+    const int notSelectedBefore = dropped("stream_not_selected");
+    f.audio.sendModemTxAudio(pcm, context);
+    check(dropped("stream_not_selected") == notSelectedBefore + 1,
+          "a modem producer on a deselected stream is counted as stream_not_selected");
+    AudioEngineRatesTestAccess::packet(f.audio, context);
+    show("deselected again");
+    check(dropped("packet_not_permitted") == 1
+          && feed().value("last_drop").toString() == QLatin1String("packet_not_permitted"),
+          "a built packet refused at the final stream permit is counted as packet_not_permitted");
+    for (const QString& reason : feed().value("dropped").toObject().keys()) {
+        check(dropped(qPrintable(reason)) >= 1, "every engine drop reason was exercised");
+    }
     f.audio.setRadioTransmitting(false, false);
+}
+
+// A steady stream of identical drops logs once; a new reason, or audio getting
+// through, starts a new episode.
+void dropLogIsOncePerEpisode()
+{
+    DaxTxFeedCounters c;
+    const auto gate = DaxTxFeedDrop::StreamNotSelected;
+    const auto keyed = DaxTxFeedDrop::RadioNotTransmitting;
+    check(c.noteDrop(gate, 0), "the first drop is logged");
+    check(!c.noteDrop(keyed, 1000) && c.noteDrop(keyed, 6000),
+          "a different reason is logged, but not inside the interval");
+    bool repeats = false;
+    for (qint64 ms = 10000; ms < 610000; ms += 10000) { repeats = c.noteDrop(keyed, ms) || repeats; }
+    check(!repeats, "ten minutes of the same drop log nothing more");
+    c.notePacketSent();
+    check(c.noteDrop(keyed, 700000), "the same reason after audio got through is a new episode");
+    check(c.drops(gate) == 1 && c.drops(keyed) == 63, "every drop is counted whether or not it is logged");
+}
+
+QJsonObject chainState(std::initializer_list<QPair<QString, QJsonValue>> overrides = {})
+{
+    QJsonObject state{
+        {"connected", true}, {"applicable", true}, {"stream_id", "0x4a000001"},
+        {"stream_created", true}, {"create_pending", false}, {"selection_known", true},
+        {"selection_pending", false}, {"uncertain", false}, {"stream_selected", true},
+        {"foreign_owner", ""}, {"dax_on", true}, {"radio_transmitting", true},
+        {"radio_dax_route", true}};
+    for (const auto& o : overrides) { state[o.first] = o.second; }
+    return state;
+}
+
+// One verdict per first-missing stage, from state alone (#4640).
+void chainNamesFirstMissingStage()
+{
+    const QJsonObject flowing{{"blocks_in", 40}, {"packets_sent", 160}, {"last_drop", ""}};
+    const auto expect = [](const QJsonObject& chain, const char* stage, const char* inVerdict, const char* claim) {
+        std::printf("    %s\n", qPrintable(chain.value("verdict").toString()));
+        check(chain.value("first_missing").toString() == QLatin1String(stage)
+              && chain.value("verdict").toString().contains(QLatin1String(inVerdict)), claim);
+    };
+    expect(DaxTxChain::build(chainState(), flowing), "", "all stages present",
+           "a keyed, selected stream with packets sent has nothing missing");
+    expect(DaxTxChain::build(chainState({{"stream_created", false}, {"stream_selected", false}}), flowing),
+           "stream_created", "no DAX TX stream yet", "an absent stream is the first missing stage");
+    expect(DaxTxChain::build(chainState({{"stream_created", false}, {"create_pending", true}}), flowing),
+           "stream_created", "being created", "a stream in creation reads as pending, not as a fault");
+    expect(DaxTxChain::build(chainState({{"stream_selected", false}}), flowing),
+           "stream_selected", "not selected", "a deselected stream is the first missing stage");
+    const QJsonObject foreign = DaxTxChain::build(
+        chainState({{"stream_selected", false}, {"foreign_owner", "0x0badcafe"}}), flowing);
+    expect(foreign, "stream_selected", "client 0x0badcafe holds", "a foreign owner is named in the verdict");
+    check(foreign.value("foreign_owner").toString() == QLatin1String("0x0badcafe"),
+          "and reported as foreign_owner");
+    expect(DaxTxChain::build(chainState({{"stream_selected", false}, {"uncertain", true}}), flowing),
+           "stream_selected", "not confirmed", "an unconfirmed selection says so");
+    expect(DaxTxChain::build(chainState({{"dax_on", false}}), flowing),
+           "dax_source_on", "transmit dax=0", "the radio on its microphone is the first missing stage");
+    expect(DaxTxChain::build(chainState({{"dax_on", false}, {"radio_dax_route", false}}), flowing),
+           "", "all stages present", "transmit dax=0 is not a fault on the low-latency route");
+    expect(DaxTxChain::build(chainState({{"radio_transmitting", false}}), flowing),
+           "radio_transmitting", "in receive", "a radio in receive is the first missing stage");
+    expect(DaxTxChain::build(chainState(), QJsonObject{{"blocks_in", 12}, {"packets_sent", 0},
+                                                       {"last_drop", "mic_voice_active"}}),
+           "audio_reaching_radio", "last drop: mic_voice_active",
+           "audio that arrived and was not sent names its last drop");
+    const QJsonObject tciOnly{{"blocks_in", 0}, {"packets_sent", 0}, {"last_drop", ""},
+        {"tci", QJsonObject{{"frames_in", 86}, {"frames_forwarded", 0}, {"last_drop", "not_tx_client"}}}};
+    expect(DaxTxChain::build(chainState(), tciOnly), "audio_reaching_radio",
+           "86 TCI frames arrived, none passed on; last drop: not_tx_client",
+           "audio that stopped in the TCI layer names that layer's last drop");
+    expect(DaxTxChain::build(chainState(), QJsonObject{}), "audio_reaching_radio", "no transmit audio has arrived",
+           "no audio at all says so");
+    check(!DaxTxChain::build(chainState({{"applicable", false}}), flowing).value("applicable").toBool()
+          && !DaxTxChain::build(QJsonObject{}, flowing).value("applicable").toBool(),
+          "a radio without DAX streams, or no radio, is not applicable");
+}
+
+// The model supplies that state, and the bridge and the bundle publish the verdict.
+void chainIsPublishedFromTheModel()
+{
+    Fixture f;
+    check(f.model.daxTxChainState().value("stream_created").toBool() == false
+          && DaxTxChain::build(f.model.daxTxChainState(), f.audio.daxTxFeedDiagnostics())
+                 .value("first_missing").toString() == QLatin1String("stream_created"),
+          "a fresh session's first missing stage is stream_created");
+    f.stream(false);
+    f.stream(true, QStringLiteral("0x0badcafe"), 0x4a000002);
+    const QJsonObject state = f.model.daxTxChainState();
+    std::printf("    model state: %s\n", QJsonDocument(state).toJson(QJsonDocument::Compact).constData());
+    check(state.value("stream_created").toBool() && !state.value("stream_selected").toBool()
+          && state.value("foreign_owner").toString() == QLatin1String("0x0badcafe"),
+          "another client's selected dax_tx stream is reported as the foreign owner");
+    const QJsonObject bridge = AutomationServerTestAccess::call(f.bridge, {{"cmd", "get"}, {"model", "daxtx"}});
+    check(bridge.value("daxtx").toObject() == f.model.daxTxOwnershipSnapshot(),
+          "the verdict sits beside the ownership snapshot and leaves it unchanged");
+    const QJsonObject chain = bridge.value("txChain").toObject();
+    std::printf("    get daxtx txChain: %s\n", qPrintable(chain.value("verdict").toString()));
+    check(chain.value("first_missing").toString() == QLatin1String("stream_selected")
+          && chain.value("verdict").toString().contains(QLatin1String("0x0badcafe"))
+          && chain.value("feed").toObject().contains(QLatin1String("blocks_in")),
+          "get daxtx carries the verdict, the foreign owner and the counters");
+    const QJsonObject narrowed = AutomationServerTestAccess::call(
+        f.bridge, {{"cmd", "get"}, {"model", "daxtx"}, {"property", "txChain"}});
+    check(narrowed.value("ok").toBool() && narrowed.value("value").toObject() == chain,
+          "the txChain property returns the verdict alone");
+    const QJsonObject bundleState = f.model.troubleshootingSnapshot().value("dax_tx").toObject();
+    check(bundleState.value("foreign_owner").toString() == QLatin1String("0x0badcafe"),
+          "the troubleshooting snapshot carries the same state for the support bundle");
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    check(f.model.daxTxChainState().value("stream_selected").toBool(),
+          "a radio-confirmed take reads as stream_selected");
 }
 
 int main(int argc, char** argv)
@@ -683,6 +843,7 @@ int main(int argc, char** argv)
     failuresAndClients(); mediaAndSourceFlags(); lifecycle(); creationAndBusy();
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
-    feedDropsAreCountedByReason();
+    feedDropsAreCountedByReason(); dropLogIsOncePerEpisode();
+    chainNamesFirstMissingStage(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }

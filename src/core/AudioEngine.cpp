@@ -10148,7 +10148,7 @@ void AudioEngine::emitDaxTxPacket(const QByteArray& packet, const TxCoordinator:
         m_daxTxFeed.notePacketSent();
         emit txPacketReady(packet, context, m_daxTxAudioPermit);
     } else {
-        m_daxTxFeed.noteDrop(DaxTxFeedDrop::PacketNotPermitted);
+        noteDaxTxFeedDrop(DaxTxFeedDrop::PacketNotPermitted);
     }
 }
 
@@ -10359,13 +10359,21 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
         return;
     }
 
-    if (!m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) { return; }
+    // The modem producers (AX.25, RADE, voice keyer, TX playback) are counted
+    // with the rest of the DAX path (#4640).
+    if (!float32pcm.isEmpty()) { m_daxTxFeed.noteBlock(); }
+    if (!m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
+        noteDaxTxFeedDrop(DaxTxFeedDrop::StreamNotSelected);
+        return;
+    }
     if (!selectTxContext(context)) {
+        noteDaxTxFeedDrop(DaxTxFeedDrop::NoTxContext);
         return;
     }
 
     // Gate modem audio on PTT (prevents radio pre-buffer build-up)
     if (!m_transmitting) {
+        noteDaxTxFeedDrop(DaxTxFeedDrop::RadioNotTransmitting);
         qCWarning(lcAudio) << "AudioEngine: sendModemTxAudio PTT gate closed —"
                            << float32pcm.size() << "bytes dropped (EOO race?)";
         return;
@@ -10571,6 +10579,39 @@ void AudioEngine::setDaxTxUseRadioRoute(bool on)
                    << "stream=0x" + QString::number(m_txStreamId, 16);
 }
 
+void AudioEngine::noteDaxTxFeedDrop(DaxTxFeedDrop drop)
+{
+    if (!m_daxTxFeed.noteDrop(drop, TxCoordinator::monotonicMs())) {
+        return;
+    }
+    // One line per episode, not per block; see TxAudioDropCounters.
+    const QString line = QStringLiteral("AudioEngine: DAX TX audio dropped before the radio,")
+        + QLatin1Char(' ') + QStringLiteral("reason=%1").arg(DaxTxFeedCounters::name(drop))
+        + QLatin1Char(' ') + QStringLiteral("count=%1").arg(m_daxTxFeed.drops(drop))
+        + QLatin1Char(' ') + QStringLiteral("blocks_in=%1").arg(m_daxTxFeed.blocks())
+        + QLatin1Char(' ') + QStringLiteral("packets_sent=%1").arg(m_daxTxFeed.packetsSent());
+    if (DaxTxFeedCounters::expectedWhenIdle(drop)) { qCInfo(lcDax).noquote() << line; }
+    else { qCWarning(lcDax).noquote() << line; }
+}
+
+QJsonObject AudioEngine::daxTxFeedDiagnostics() const
+{
+    QJsonObject feed = m_daxTxFeed.toJson();
+    std::shared_ptr<const TciTxAudioCounters> tci;
+    {
+        QMutexLocker lock(&m_tciTxAudioCountersMutex);
+        tci = m_tciTxAudioCounters;
+    }
+    feed[QStringLiteral("tci")] = tci ? QJsonValue(tci->toJson()) : QJsonValue();
+    return feed;
+}
+
+void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters> counters)
+{
+    QMutexLocker lock(&m_tciTxAudioCountersMutex);
+    m_tciTxAudioCounters = std::move(counters);
+}
+
 void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
     // The built-in WSPR source owns the DAX TX stream for its one-shot frame.
@@ -10579,7 +10620,7 @@ void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::C
     if (m_wsprBeacon && m_wsprBeacon->isActive()) {
         if (!inPcm.isEmpty()) {
             m_daxTxFeed.noteBlock();
-            m_daxTxFeed.noteDrop(DaxTxFeedDrop::WsprActive);
+            noteDaxTxFeedDrop(DaxTxFeedDrop::WsprActive);
         }
         return;
     }
@@ -10599,7 +10640,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     // WSJT-X keyed the rig and transmitted silence. See setHostModulation().
     m_daxTxFeed.noteBlock();
     if (!m_hostModulation && !m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
-        m_daxTxFeed.noteDrop(DaxTxFeedDrop::StreamNotSelected);
+        noteDaxTxFeedDrop(DaxTxFeedDrop::StreamNotSelected);
         return;
     }
 
@@ -10674,13 +10715,13 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
             m_daxTxFeed.noteHostBlock();
             emit txTransportPcmReady(out, source, context);
         } else {
-            m_daxTxFeed.noteDrop(DaxTxFeedDrop::NoTxContext);
+            noteDaxTxFeedDrop(DaxTxFeedDrop::NoTxContext);
         }
         return;
     }
 
     if (!selectTxContext(context)) {
-        m_daxTxFeed.noteDrop(DaxTxFeedDrop::NoTxContext);
+        noteDaxTxFeedDrop(DaxTxFeedDrop::NoTxContext);
         return;
     }
     const bool useRadioDaxRoute = forceRadioDaxRoute || m_daxTxUseRadioRoute;
@@ -10695,7 +10736,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         if (!m_radioTransmitting) {
             m_daxPreTxBuffer.clear();
             m_txFloatAccumulator.clear();
-            m_daxTxFeed.noteDrop(DaxTxFeedDrop::RadioNotTransmitting);
+            noteDaxTxFeedDrop(DaxTxFeedDrop::RadioNotTransmitting);
             return;
         }
 
@@ -10711,7 +10752,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
 
     // Radio-native DAX route (dax=1): block DAX audio only when mic voice TX is active.
     if (!forceRadioDaxRoute && m_transmitting && !m_daxTxMode) {
-        m_daxTxFeed.noteDrop(DaxTxFeedDrop::MicVoiceActive);
+        noteDaxTxFeedDrop(DaxTxFeedDrop::MicVoiceActive);
         return;
     }
     m_daxPreTxBuffer.clear();
@@ -10734,7 +10775,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         // block was refused as oversized, which is a real fault that would
         // otherwise drop TX audio with nothing in the log at any level.
         if (daxDiagnostics.inputRejected) {
-            m_daxTxFeed.noteDrop(DaxTxFeedDrop::InputRejected);
+            noteDaxTxFeedDrop(DaxTxFeedDrop::InputRejected);
             qCWarning(lcAudio) << "AudioEngine: rejected oversized DAX TX block"
                                << "bytes:" << daxDiagnostics.inputBytes
                                << "rate:" << daxDiagnostics.inputSampleRate

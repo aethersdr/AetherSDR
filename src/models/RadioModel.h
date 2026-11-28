@@ -758,6 +758,11 @@ public:
                                const DaxTxAudioPermit& captured,
                                std::function<void(const DaxTxAudioPermit&)> completion);
     QJsonObject daxTxOwnershipSnapshot() const;
+    // What the model knows about each stage of the DAX TX chain, for
+    // DaxTxChain::build(): the stream, its radio-reported owner and selection,
+    // another client's selected dax_tx stream if there is one, the radio's
+    // `transmit dax` flag and the interlock's transmit state (#4640).
+    QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
     bool daxTxStreamReady() const;

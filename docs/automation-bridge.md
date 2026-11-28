@@ -827,7 +827,7 @@ connects).
 
 | `model` | `selector` | returns |
 |---|---|---|
-| `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters, and `daxTxFeed`: transmit audio blocks in on the DAX path, packets sent (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks dropped inside the engine by reason, with the last drop reason. `blocks_in` also counts audio the engine generates itself on that path: the WSPR beacon and the AX.25 modem) |
+| `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters) |
 | `dsp` | — | client-side AetherDSP noise-reduction state, **plus a `backend` object** carrying the backend-owned DSP read-back (`family` and a `chains` list, each entry naming its `chain` and its `level`) when the active backend reports one — see [`get dsp`](#get-dsp) |
 | `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` (measured forward power, Watts, **display-smoothed** — the same number as `get meters`.`fwdPower`; `get meters`.`fwdPowerInstant` is the unsmoothed sample, which is what a gate reading back a drive change wants) and `paTemp` are **null** unless a live sample says otherwise; neither reports a fabricated zero. The operator's requested drive is `get transmit`.`rfPower`, which is a different quantity. |
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
@@ -3439,6 +3439,36 @@ Every field supports the same `property` narrowing, including booleans,
 identity strings and reasons. Bare lines use `get daxtx [property]`; there is
 no stream selector.
 
+The reply also carries `txChain`, beside `daxtx` and not inside it (`daxtx` is
+unchanged, and the `txChain` property returns the block alone). `txChain` is the
+DAX TX chain's own verdict, the same block the support bundle
+carries as `audio_devices.tx_chain`. It answers "audio is being sent and there
+is no RF" by naming the first stage that is missing:
+
+| Stage | True when |
+|---|---|
+| `stream_created` | this client has a `dax_tx` stream |
+| `stream_selected` | the radio reports that stream as this client's and selected |
+| `dax_source_on` | the radio's `transmit dax` flag is on (or the low-latency route is in use) |
+| `radio_transmitting` | the interlock reports transmit |
+| `audio_reaching_radio` | at least one packet has been sent since the app started |
+
+`first_missing` is the first stage that is false, `verdict` says it in a
+sentence, and `foreign_owner` is the handle of another client that holds a
+selected `dax_tx` stream, when there is one. The stream and key stages describe
+the moment of the read; the audio stage is counters since the app started.
+
+`feed` holds those counters: blocks in on the DAX path, packets sent
+(FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
+dropped inside the audio engine by reason (`wspr_active`,
+`stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
+`mic_voice_active`, `input_rejected`, `packet_not_permitted`), with
+`last_drop`. `blocks_in` also counts audio the engine generates itself on that
+path: the WSPR beacon and the AX.25 modem. `feed.tci` is the TCI layer's count
+of frames that never got that far (`not_tx_client`, `tx_context_closed`,
+`malformed`); it is null until a TCI server has started. A new drop reason is
+logged once per episode under `aether.dax` or `aether.cat`, not once per block.
+
 | Field | Meaning |
 |---|---|
 | `available` | The current session supports DAX TX stream ownership. |
@@ -3817,11 +3847,12 @@ and broad UDP/socket loss.
 `txAudio` in the same snapshot counts TX audio frames from TCI clients:
 `frames_in`, `frames_forwarded` to the audio engine, and `dropped` by reason
 (`not_tx_client`: the sender does not hold transmit, which includes a refused
-key-up; `tx_context_closed`; `malformed`), with `last_drop`. Read it beside
-`get audio`'s `daxTxFeed`, which counts what the audio engine then did with the
-forwarded frames. A client whose audio shows only as `not_tx_client` never
-reached the radio. Every forwarded frame is one `blocks_in` there, including
-one dropped as `wspr_active` while the built-in WSPR beacon is sending.
+key-up; `tx_context_closed`; `malformed`), with `last_drop`. The same counts
+are `feed.tci` in [`get daxtx`](#get-daxtx)'s `txChain`, beside what the audio
+engine then did with the forwarded frames. A client whose audio shows only as
+`not_tx_client` never reached the radio. Every forwarded frame is one
+`blocks_in` there, including one dropped as `wspr_active` while the built-in
+WSPR beacon is sending.
 
 For Icom, `unkeySettleCount` counts the bounded TCI presentation barriers used
 after an owned unkey. A growing `suppressedRekeyCount` means delayed CI-V

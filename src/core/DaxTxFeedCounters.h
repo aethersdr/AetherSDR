@@ -10,24 +10,78 @@
 
 namespace AetherSDR {
 
-// Why a block of DAX/TCI transmit audio went no further than AudioEngine.
-// Each value is one early return in feedDaxTxAudio(), feedDaxTxAudioInternal(),
-// or the final permit check in emitDaxTxPacket(). Until these were counted, every one of
-// them looked the same from outside: the TX meter moves and no RF comes out
-// (#4640).
+// Counters for transmit audio that stops before the radio (#4640). Two layers
+// hold one each: the TCI IO worker and AudioEngine. Both are written on a
+// realtime or IO thread and read from the GUI thread, so every field is atomic
+// and the counts only ever grow.
+//
+// noteDrop() also says when a drop is worth a log line. A program that plays
+// audio while the radio is in receive drops a block every few milliseconds, so
+// the rule is one line per episode, not one per interval: a line is due when
+// the reason differs from the last one logged, or audio got through since, and
+// at least kLogIntervalMs has passed. A steady stream of identical drops logs
+// once and then stays quiet until something changes.
+template <typename Reason, std::size_t N>
+class TxAudioDropCounters {
+public:
+    static constexpr qint64 kLogIntervalMs = 5000;
+
+    void noteIn() { m_in.fetch_add(1, std::memory_order_relaxed); }
+    void noteOut() { m_out.fetch_add(1, std::memory_order_relaxed); }
+
+    // True when this drop should be logged. nowMs is any monotonic clock.
+    bool noteDrop(Reason reason, qint64 nowMs)
+    {
+        const auto index = static_cast<std::size_t>(reason);
+        if (index >= N) { return false; }
+        m_drops[index].fetch_add(1, std::memory_order_relaxed);
+        m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
+        const quint64 out = m_out.load(std::memory_order_relaxed);
+        const bool newEpisode = m_loggedReason.load(std::memory_order_relaxed) != static_cast<int>(index)
+            || m_loggedOut.load(std::memory_order_relaxed) != out;
+        if (!newEpisode || nowMs - m_loggedAtMs.load(std::memory_order_relaxed) < kLogIntervalMs) {
+            return false;
+        }
+        m_loggedReason.store(static_cast<int>(index), std::memory_order_relaxed);
+        m_loggedOut.store(out, std::memory_order_relaxed);
+        m_loggedAtMs.store(nowMs, std::memory_order_relaxed);
+        return true;
+    }
+
+    quint64 in() const { return m_in.load(std::memory_order_relaxed); }
+    quint64 out() const { return m_out.load(std::memory_order_relaxed); }
+    quint64 drops(Reason reason) const
+    {
+        const auto index = static_cast<std::size_t>(reason);
+        return index < N ? m_drops[index].load(std::memory_order_relaxed) : 0;
+    }
+    int lastDrop() const { return m_lastDrop.load(std::memory_order_relaxed); }
+
+private:
+    std::atomic<quint64> m_in{0};
+    std::atomic<quint64> m_out{0};
+    std::array<std::atomic<quint64>, N> m_drops{};
+    std::atomic<int> m_lastDrop{-1};
+    std::atomic<int> m_loggedReason{-1};
+    std::atomic<quint64> m_loggedOut{0};
+    std::atomic<qint64> m_loggedAtMs{-kLogIntervalMs};
+};
+
+// Why a block of transmit audio on the DAX path went no further than
+// AudioEngine. Each value is one early return in feedDaxTxAudio(),
+// feedDaxTxAudioInternal() or sendModemTxAudio(), or the final permit check in
+// emitDaxTxPacket().
 enum class DaxTxFeedDrop {
     WsprActive,            // the built-in WSPR beacon owns the stream for its frame
     StreamNotSelected,     // no confirmed, selected dax_tx stream for this client
     NoTxContext,           // the transmit coordinator did not admit this audio
-    RadioNotTransmitting,  // low-latency route: the radio is not keyed
+    RadioNotTransmitting,  // the radio is not keyed for this audio (low-latency route, modem PTT gate)
     MicVoiceActive,        // radio DAX route: a microphone voice over owns TX
     InputRejected,         // the block was refused as oversized
     PacketNotPermitted,    // built, then refused at the final stream permit
     Count
 };
 
-// Counts are per AudioEngine and only ever grow. Written on the audio path,
-// read from the GUI thread for diagnostics, so every field is atomic.
 class DaxTxFeedCounters {
 public:
     static QLatin1String name(DaxTxFeedDrop drop)
@@ -44,37 +98,34 @@ public:
         }
         return QLatin1String("unknown");
     }
+    // Audio a program plays while the radio is in receive is expected, not a
+    // fault, so its line is informational.
+    static bool expectedWhenIdle(DaxTxFeedDrop drop) { return drop == DaxTxFeedDrop::RadioNotTransmitting; }
 
-    void noteBlock() { m_blocks.fetch_add(1, std::memory_order_relaxed); }
-    void notePacketSent() { m_packetsSent.fetch_add(1, std::memory_order_relaxed); }
+    void noteBlock() { m_counts.noteIn(); }
+    void notePacketSent() { m_counts.noteOut(); }
     // A host-modulating radio (Hermes-Lite 2) has no packet plane: the block is
     // handed to the backend's modulator whole.
-    void noteHostBlock() { m_hostBlocks.fetch_add(1, std::memory_order_relaxed); }
-    void noteDrop(DaxTxFeedDrop drop)
+    void noteHostBlock()
     {
-        const auto index = static_cast<std::size_t>(drop);
-        if (index >= m_drops.size()) { return; }
-        m_drops[index].fetch_add(1, std::memory_order_relaxed);
-        m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
+        m_hostBlocks.fetch_add(1, std::memory_order_relaxed);
+        m_counts.noteOut();
     }
+    bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs) { return m_counts.noteDrop(drop, nowMs); }
 
-    quint64 blocks() const { return m_blocks.load(std::memory_order_relaxed); }
-    quint64 packetsSent() const { return m_packetsSent.load(std::memory_order_relaxed); }
+    quint64 blocks() const { return m_counts.in(); }
     quint64 hostBlocks() const { return m_hostBlocks.load(std::memory_order_relaxed); }
-    quint64 drops(DaxTxFeedDrop drop) const
-    {
-        const auto index = static_cast<std::size_t>(drop);
-        return index < m_drops.size() ? m_drops[index].load(std::memory_order_relaxed) : 0;
-    }
+    quint64 packetsSent() const { return m_counts.out() - hostBlocks(); }
+    quint64 drops(DaxTxFeedDrop drop) const { return m_counts.drops(drop); }
 
     QJsonObject toJson() const
     {
         QJsonObject dropped;
-        for (std::size_t i = 0; i < m_drops.size(); ++i) {
-            dropped[name(static_cast<DaxTxFeedDrop>(i))] =
-                static_cast<qint64>(m_drops[i].load(std::memory_order_relaxed));
+        for (std::size_t i = 0; i < kReasons; ++i) {
+            const auto reason = static_cast<DaxTxFeedDrop>(i);
+            dropped[name(reason)] = static_cast<qint64>(drops(reason));
         }
-        const int last = m_lastDrop.load(std::memory_order_relaxed);
+        const int last = m_counts.lastDrop();
         return {
             {QStringLiteral("blocks_in"), static_cast<qint64>(blocks())},
             {QStringLiteral("packets_sent"), static_cast<qint64>(packetsSent())},
@@ -86,11 +137,64 @@ public:
     }
 
 private:
-    std::atomic<quint64> m_blocks{0};
-    std::atomic<quint64> m_packetsSent{0};
+    static constexpr std::size_t kReasons = static_cast<std::size_t>(DaxTxFeedDrop::Count);
+    TxAudioDropCounters<DaxTxFeedDrop, kReasons> m_counts;
     std::atomic<quint64> m_hostBlocks{0};
-    std::array<std::atomic<quint64>, static_cast<std::size_t>(DaxTxFeedDrop::Count)> m_drops{};
-    std::atomic<int> m_lastDrop{-1};
+};
+
+// Why a TX audio frame from a TCI client went no further than
+// TciIoWorker::receiveBinary().
+enum class TciTxAudioDrop {
+    NotTxClient,      // the sender does not hold transmit; includes a refused key-up
+    TxContextClosed,  // the transmit coordinator no longer admits this client's audio
+    Malformed,        // not a usable TX audio frame
+    Count
+};
+
+class TciTxAudioCounters {
+public:
+    static QLatin1String name(TciTxAudioDrop drop)
+    {
+        switch (drop) {
+        case TciTxAudioDrop::NotTxClient:     return QLatin1String("not_tx_client");
+        case TciTxAudioDrop::TxContextClosed: return QLatin1String("tx_context_closed");
+        case TciTxAudioDrop::Malformed:       return QLatin1String("malformed");
+        case TciTxAudioDrop::Count:           break;
+        }
+        return QLatin1String("unknown");
+    }
+    // A client that streams audio without holding transmit is expected between
+    // overs; the refused key-up itself is reported where it is refused.
+    static bool expectedWhenIdle(TciTxAudioDrop drop) { return drop == TciTxAudioDrop::NotTxClient; }
+
+    void noteFrame() { m_counts.noteIn(); }
+    void noteForwarded() { m_counts.noteOut(); }
+    bool noteDrop(TciTxAudioDrop drop, qint64 nowMs) { return m_counts.noteDrop(drop, nowMs); }
+
+    quint64 frames() const { return m_counts.in(); }
+    quint64 forwarded() const { return m_counts.out(); }
+    quint64 drops(TciTxAudioDrop drop) const { return m_counts.drops(drop); }
+
+    QJsonObject toJson() const
+    {
+        QJsonObject dropped;
+        for (std::size_t i = 0; i < kReasons; ++i) {
+            const auto reason = static_cast<TciTxAudioDrop>(i);
+            dropped[name(reason)] = static_cast<qint64>(drops(reason));
+        }
+        const int last = m_counts.lastDrop();
+        return {
+            {QStringLiteral("frames_in"), static_cast<qint64>(frames())},
+            {QStringLiteral("frames_forwarded"), static_cast<qint64>(forwarded())},
+            {QStringLiteral("dropped"), dropped},
+            {QStringLiteral("last_drop"), last < 0
+                ? QString() : QString(name(static_cast<TciTxAudioDrop>(last)))},
+        };
+    }
+
+private:
+    static constexpr std::size_t kReasons = static_cast<std::size_t>(TciTxAudioDrop::Count);
+    TxAudioDropCounters<TciTxAudioDrop, kReasons> m_counts;
 };
 
 } // namespace AetherSDR
