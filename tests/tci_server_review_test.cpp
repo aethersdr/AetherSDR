@@ -38,6 +38,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <QJsonDocument>
 #include <cstdio>
 #include <memory>
 #include <utility>
@@ -638,6 +639,37 @@ public:
             && chrono.value(QStringLiteral("catchUpFrames")).toInteger() == 0
             && chrono.value(QStringLiteral("active")).toBool() == false
             && chrono.contains(QStringLiteral("periodMs"));
+    }
+
+    // TX audio from a client that does not hold transmit stops in the IO
+    // worker, before AudioEngine. Before, that was a bare return (#4640).
+    static bool txAudioDropsAreCountedByReason()
+    {
+        RadioModel model;
+        TciServer server(&model);
+        TciAudioHeader header{};
+        header.sampleRate = 48000;
+        header.format = 3;
+        header.length = 8;
+        header.type = 2;
+        header.channels = 2;
+        QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+        frame.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+        const auto txAudio = [&] {
+            return server.routingSnapshot().value(QStringLiteral("txAudio")).toObject();
+        };
+        const bool idle = txAudio().value(QStringLiteral("frames_in")).toInteger() == 0
+            && txAudio().value(QStringLiteral("last_drop")).toString().isEmpty();
+        server.m_io->receiveBinary(42, frame);   // client 42 holds no transmit
+        server.m_io->receiveBinary(42, frame);
+        const QJsonObject after = txAudio();
+        std::printf("    TCI txAudio: %s\n", QJsonDocument(after).toJson(QJsonDocument::Compact).constData());
+        return idle
+            && after.value(QStringLiteral("frames_in")).toInteger() == 2
+            && after.value(QStringLiteral("frames_forwarded")).toInteger() == 0
+            && after.value(QStringLiteral("dropped")).toObject()
+                   .value(QStringLiteral("not_tx_client")).toInteger() == 2
+            && after.value(QStringLiteral("last_drop")).toString() == QStringLiteral("not_tx_client");
     }
 
     static bool chronoStallCountsCatchUpAndLatePolls()
@@ -3543,6 +3575,8 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::chronoStallSnapshotIsIdle();
     const bool chronoCatchUp
         = AetherSDR::TciServerReviewTest::chronoStallCountsCatchUpAndLatePolls();
+    const bool txAudioDrops
+        = AetherSDR::TciServerReviewTest::txAudioDropsAreCountedByReason();
     const bool initProtocol
         = AetherSDR::TciServerReviewTest::initBurstAnnouncesTci21();
     const bool daxRestored
@@ -3654,6 +3688,8 @@ int main(int argc, char** argv)
                 chronoIdle ? "PASS" : "FAIL");
     std::printf("%s  TX_CHRONO stall counts late polls and catch-up bursts\n",
                 chronoCatchUp ? "PASS" : "FAIL");
+    std::printf("%s  TX audio from a client without transmit is counted as not_tx_client (#4640)\n",
+                txAudioDrops ? "PASS" : "FAIL");
     std::printf("%s  TCI TX hands transmit dax back as found (#6538)\n",
                 daxRestored ? "PASS" : "FAIL");
     std::printf("%s  init burst announces TCI protocol 2.1\n",
@@ -3710,7 +3746,7 @@ int main(int argc, char** argv)
         && routeLogStaleCache && routeLogSampleOrder && routeLogSanitizes
         && native24kPayload && fourIqStreams && sharedPanChannel
         && borrowRefused && iqRearms && iqClientScoped && txPermission && modePermission
-        && chronoIdle && chronoCatchUp && daxRestored && initProtocol
+        && chronoIdle && chronoCatchUp && txAudioDrops && daxRestored && initProtocol
         && dsbMode && rxCtunEx && guiSplit && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
         ? 0 : 1;
 }

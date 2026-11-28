@@ -7,6 +7,9 @@
 #include "TciKeepAlive.h"
 #include "TciRxConverter.h"
 #include "TxCoordinator.h"
+#include <array>
+#include <atomic>
+#include <cstddef>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
@@ -96,6 +99,10 @@ public:
     void resetTxChronoStallStats();
     void acknowledgeLevel(int channel);
     QJsonObject cachedChronoSnapshot() const;
+    // TX audio frames received from clients, how many went on to AudioEngine,
+    // and how many stopped here and why. Atomic, so any thread may read it
+    // (#4640).
+    QJsonObject txAudioSnapshot() const;
     static quint64 rxRouteKey(bool dax, int id)
     { return (quint64(dax) << 32) | static_cast<quint32>(id); }
 
@@ -216,6 +223,13 @@ private:
     bool m_accepting{true};
     QTimer m_txChronoTimer;
     quint64 m_txClient{0};
+    // Why a TX audio frame went no further than receiveBinary().
+    enum class TxAudioDrop { NotTxClient, TxContextClosed, Malformed, Count };
+    void noteTxAudioDrop(TxAudioDrop drop);
+    std::atomic<quint64> m_txAudioFramesIn{0};
+    std::atomic<quint64> m_txAudioFramesForwarded{0};
+    std::array<std::atomic<quint64>, static_cast<std::size_t>(TxAudioDrop::Count)> m_txAudioDrops{};
+    std::atomic<int> m_txAudioLastDrop{-1};
     int m_txChronoTrx{0};
     TxCoordinator::Context m_tciTxContext;
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};

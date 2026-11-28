@@ -1486,6 +1486,7 @@ QJsonObject TciServer::routingSnapshot() const
         {QStringLiteral("lastDisconnect"), lastDisconnect},
         {QStringLiteral("endpoints"), endpoints},
         {QStringLiteral("chrono"), txChronoStallSnapshot()},
+        {QStringLiteral("txAudio"), m_io->txAudioSnapshot()},
     };
 }
 

@@ -827,7 +827,7 @@ connects).
 
 | `model` | `selector` | returns |
 |---|---|---|
-| `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters) |
+| `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters, and `daxTxFeed`: DAX/TCI transmit audio blocks in, packets sent, and blocks dropped inside the engine by reason, with the last drop reason) |
 | `dsp` | — | client-side AetherDSP noise-reduction state, **plus a `backend` object** carrying the backend-owned DSP read-back (`family` and a `chains` list, each entry naming its `chain` and its `level`) when the active backend reports one — see [`get dsp`](#get-dsp) |
 | `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` (measured forward power, Watts, **display-smoothed** — the same number as `get meters`.`fwdPower`; `get meters`.`fwdPowerInstant` is the unsmoothed sample, which is what a gate reading back a drive change wants) and `paTemp` are **null** unless a live sample says otherwise; neither reports a fabricated zero. The operator's requested drive is `get transmit`.`rfPower`, which is a different quantity. |
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
@@ -3813,6 +3813,14 @@ the request to the radio path but radio-authoritative keyed state never returned
 Read that snapshot beside `civ incident`: together they distinguish WebSocket
 ingress, TCI routing, CI-V scheduling, the serial data pipe, the RS-BA1 lease,
 and broad UDP/socket loss.
+
+`txAudio` in the same snapshot counts TX audio frames from TCI clients:
+`frames_in`, `frames_forwarded` to the audio engine, and `dropped` by reason
+(`not_tx_client`: the sender does not hold transmit, which includes a refused
+key-up; `tx_context_closed`; `malformed`), with `last_drop`. Read it beside
+`get audio`'s `daxTxFeed`, which counts what the audio engine then did with the
+forwarded frames. A client whose audio shows only as `not_tx_client` never
+reached the radio.
 
 For Icom, `unkeySettleCount` counts the bounded TCI presentation barriers used
 after an owned unkey. A growing `suppressedRekeyCount` means delayed CI-V

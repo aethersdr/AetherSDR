@@ -611,6 +611,51 @@ void moxKeysFlexDigitalMode()
     }
 }
 
+// DAX/TCI transmit audio that stops inside AudioEngine is counted by the gate
+// that stopped it. Before, each of these was a bare return (#4640).
+void feedDropsAreCountedByReason()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');  // one low-latency packet
+    const auto feed = [&] { return f.audio.daxTxFeedDiagnostics(); };
+    const auto dropped = [&](const char* reason) {
+        return feed().value("dropped").toObject().value(QLatin1String(reason)).toInt();
+    };
+    const auto show = [&](const char* when) {
+        std::printf("    %s: %s\n", when, QJsonDocument(feed()).toJson(QJsonDocument::Compact).constData());
+    };
+
+    f.stream(false);
+    f.audio.feedDaxTxAudio(pcm, context);
+    show("stream deselected");
+    check(feed().value("blocks_in").toInt() == 1 && dropped("stream_not_selected") == 1
+          && feed().value("last_drop").toString() == QLatin1String("stream_not_selected")
+          && f.packets.empty(),
+          "audio fed to a deselected stream is counted as stream_not_selected");
+
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.feedDaxTxAudio(pcm, context);
+    show("selected, radio in receive");
+    check(dropped("radio_not_transmitting") == 1 && dropped("stream_not_selected") == 1
+          && feed().value("last_drop").toString() == QLatin1String("radio_not_transmitting")
+          && f.packets.empty(),
+          "audio fed while the radio is in receive is counted as radio_not_transmitting");
+
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.feedDaxTxAudio(pcm, context);
+    show("selected, radio transmitting");
+    check(f.packets.size() == 1 && feed().value("packets_sent").toInt() == 1
+          && feed().value("blocks_in").toInt() == 3
+          && dropped("radio_not_transmitting") == 1 && dropped("stream_not_selected") == 1,
+          "audio that reaches the radio counts a sent packet and no further drop");
+    f.audio.setRadioTransmitting(false, false);
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settings(QStringLiteral("dax-tx-ownership-test"));
@@ -621,5 +666,6 @@ int main(int argc, char** argv)
     failuresAndClients(); mediaAndSourceFlags(); lifecycle(); creationAndBusy();
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
+    feedDropsAreCountedByReason();
     return failures ? 1 : 0;
 }

@@ -10145,7 +10145,10 @@ void AudioEngine::setDaxTxAudioRoute(quint32 streamId, const DaxTxAudioPermit& p
 void AudioEngine::emitDaxTxPacket(const QByteArray& packet, const TxCoordinator::Context& context)
 {
     if (m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
+        m_daxTxFeed.notePacketSent();
         emit txPacketReady(packet, context, m_daxTxAudioPermit);
+    } else {
+        m_daxTxFeed.noteDrop(DaxTxFeedDrop::PacketNotPermitted);
     }
 }
 
@@ -10590,7 +10593,11 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     // its modulator runs here, fed from the final-monitor tap below. Gating this
     // path on the stream id dropped every TCI/DAX frame on such a radio, so
     // WSJT-X keyed the rig and transmitted silence. See setHostModulation().
-    if (!m_hostModulation && !m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) { return; }
+    m_daxTxFeed.noteBlock();
+    if (!m_hostModulation && !m_daxTxAudioPermit.permitsStream(m_txStreamId.load())) {
+        m_daxTxFeed.noteDrop(DaxTxFeedDrop::StreamNotSelected);
+        return;
+    }
 
     // Mark TCI as the active TX-audio source. While this timer is fresh,
     // onTxAudioReady() suppresses the local mic capture path so the two
@@ -10666,6 +10673,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     }
 
     if (!selectTxContext(context)) {
+        m_daxTxFeed.noteDrop(DaxTxFeedDrop::NoTxContext);
         return;
     }
     const bool useRadioDaxRoute = forceRadioDaxRoute || m_daxTxUseRadioRoute;
@@ -10680,6 +10688,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         if (!m_radioTransmitting) {
             m_daxPreTxBuffer.clear();
             m_txFloatAccumulator.clear();
+            m_daxTxFeed.noteDrop(DaxTxFeedDrop::RadioNotTransmitting);
             return;
         }
 
@@ -10694,7 +10703,10 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     }
 
     // Radio-native DAX route (dax=1): block DAX audio only when mic voice TX is active.
-    if (!forceRadioDaxRoute && m_transmitting && !m_daxTxMode) return;
+    if (!forceRadioDaxRoute && m_transmitting && !m_daxTxMode) {
+        m_daxTxFeed.noteDrop(DaxTxFeedDrop::MicVoiceActive);
+        return;
+    }
     m_daxPreTxBuffer.clear();
 
     // Convert float32 stereo → int16 mono (reduced BW format, PCC 0x0123).
@@ -10715,6 +10727,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         // block was refused as oversized, which is a real fault that would
         // otherwise drop TX audio with nothing in the log at any level.
         if (daxDiagnostics.inputRejected) {
+            m_daxTxFeed.noteDrop(DaxTxFeedDrop::InputRejected);
             qCWarning(lcAudio) << "AudioEngine: rejected oversized DAX TX block"
                                << "bytes:" << daxDiagnostics.inputBytes
                                << "rate:" << daxDiagnostics.inputSampleRate

@@ -119,6 +119,32 @@ QJsonObject TciIoWorker::cachedChronoSnapshot() const
     return m_diagnostics;
 }
 
+void TciIoWorker::noteTxAudioDrop(TxAudioDrop drop)
+{
+    const auto index = static_cast<std::size_t>(drop);
+    m_txAudioDrops[index].fetch_add(1, std::memory_order_relaxed);
+    m_txAudioLastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
+}
+
+QJsonObject TciIoWorker::txAudioSnapshot() const
+{
+    static constexpr const char* kNames[] = {"not_tx_client", "tx_context_closed", "malformed"};
+    QJsonObject dropped;
+    for (std::size_t i = 0; i < m_txAudioDrops.size(); ++i) {
+        dropped[QLatin1String(kNames[i])] =
+            static_cast<qint64>(m_txAudioDrops[i].load(std::memory_order_relaxed));
+    }
+    const int last = m_txAudioLastDrop.load(std::memory_order_relaxed);
+    return {
+        {QStringLiteral("frames_in"),
+            static_cast<qint64>(m_txAudioFramesIn.load(std::memory_order_relaxed))},
+        {QStringLiteral("frames_forwarded"),
+            static_cast<qint64>(m_txAudioFramesForwarded.load(std::memory_order_relaxed))},
+        {QStringLiteral("dropped"), dropped},
+        {QStringLiteral("last_drop"), last < 0 ? QString() : QString::fromLatin1(kNames[last])},
+    };
+}
+
 TciIoWorker::~TciIoWorker() { stop(); }
 
 bool TciIoWorker::start(quint16 requestedPort)
@@ -949,18 +975,35 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
 {
     heardFrom(id);
     const TxCoordinator::Context context = m_tciTxContext;
-    if (id != m_txClient || !context.permitsDispatch(TxCoordinator::monotonicMs())) { return; }
-    if (data.size() < static_cast<int>(sizeof(TciAudioHeader))) return;
+    m_txAudioFramesIn.fetch_add(1, std::memory_order_relaxed);
+    if (id != m_txClient) {
+        noteTxAudioDrop(TxAudioDrop::NotTxClient);
+        return;
+    }
+    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        noteTxAudioDrop(TxAudioDrop::TxContextClosed);
+        return;
+    }
+    if (data.size() < static_cast<int>(sizeof(TciAudioHeader))) {
+        noteTxAudioDrop(TxAudioDrop::Malformed);
+        return;
+    }
 
     // Parse header
     TciAudioHeader hdr;
     std::memcpy(&hdr, data.constData(), sizeof(hdr));
 
     // Only accept TX_AUDIO_STREAM (type 2)
-    if (hdr.type != 2) return;
+    if (hdr.type != 2) {
+        noteTxAudioDrop(TxAudioDrop::Malformed);
+        return;
+    }
 
     const int payloadBytes = data.size() - static_cast<int>(sizeof(TciAudioHeader));
-    if (payloadBytes <= 0) return;
+    if (payloadBytes <= 0) {
+        noteTxAudioDrop(TxAudioDrop::Malformed);
+        return;
+    }
 
     const char* payload = data.constData() + sizeof(TciAudioHeader);
 
@@ -973,7 +1016,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         int validFloats = static_cast<int>(hdr.length);
         int availFloats = payloadBytes / static_cast<int>(sizeof(float));
         if (validFloats > availFloats) validFloats = availFloats;
-        if (validFloats <= 0) return;
+        if (validFloats <= 0) { noteTxAudioDrop(TxAudioDrop::Malformed); return; }
 
         pcm = QByteArray(payload,
                          validFloats * static_cast<int>(sizeof(float)));
@@ -981,7 +1024,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         int validSamples = static_cast<int>(hdr.length);
         int availSamples = payloadBytes / static_cast<int>(sizeof(qint16));
         if (validSamples > availSamples) validSamples = availSamples;
-        if (validSamples <= 0) return;
+        if (validSamples <= 0) { noteTxAudioDrop(TxAudioDrop::Malformed); return; }
 
         auto* src = reinterpret_cast<const qint16*>(payload);
         pcm.resize(validSamples * static_cast<int>(sizeof(float)));
@@ -990,7 +1033,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
             dst[i] = src[i] / 32768.0f;
     }
 
-    if (pcm.isEmpty()) return;
+    if (pcm.isEmpty()) { noteTxAudioDrop(TxAudioDrop::Malformed); return; }
 
     int inputFramesSrcRate = 0;   // input frames at the client-declared rate (#3914)
     bool duplicatedStereo = false;
@@ -1053,7 +1096,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
             inputFramesSrcRate = stereoFrames;
             pcm = m_txResampler->processStereoToStereo(fSrc, stereoFrames);
         }
-        if (pcm.isEmpty()) return;
+        if (pcm.isEmpty()) { noteTxAudioDrop(TxAudioDrop::Malformed); return; }
     }
 
     auto* dst = reinterpret_cast<float*>(pcm.data());
@@ -1120,7 +1163,10 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         logTxAudioSummary("running");
 
     if (context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        m_txAudioFramesForwarded.fetch_add(1, std::memory_order_relaxed);
         emit txPcmReady(pcm, context);
+    } else {
+        noteTxAudioDrop(TxAudioDrop::TxContextClosed);
     }
 }
 

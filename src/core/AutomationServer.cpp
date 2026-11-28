@@ -5299,6 +5299,8 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         if (!snapshotOk) {
             return err(QStringLiteral("audio engine snapshot unavailable"));
         }
+        // Atomic counters, safe to read from this thread (#4640).
+        data[QStringLiteral("daxTxFeed")] = audio->daxTxFeedDiagnostics();
         if (!property.isEmpty()) {
             if (!data.contains(property)) {
                 return err(QStringLiteral("unknown property '") + property
