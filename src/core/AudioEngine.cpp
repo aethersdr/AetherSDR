@@ -10577,6 +10577,10 @@ void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::C
     // Ignore concurrent external DAX/TCI samples instead of interleaving two
     // unrelated packet producers.
     if (m_wsprBeacon && m_wsprBeacon->isActive()) {
+        if (!inPcm.isEmpty()) {
+            m_daxTxFeed.noteBlock();
+            m_daxTxFeed.noteDrop(DaxTxFeedDrop::WsprActive);
+        }
         return;
     }
     feedDaxTxAudioInternal(inPcm, true, false, TxAudioSource::ClientLeveled, context);
@@ -10667,7 +10671,10 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         // a beacon transmits at the level it was generated, so the tag must be right.
         emit txFinalMonitorPcmReady(out, source);
         if (selectTxContext(context)) {
+            m_daxTxFeed.noteHostBlock();
             emit txTransportPcmReady(out, source, context);
+        } else {
+            m_daxTxFeed.noteDrop(DaxTxFeedDrop::NoTxContext);
         }
         return;
     }

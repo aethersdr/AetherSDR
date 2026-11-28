@@ -653,6 +653,23 @@ void feedDropsAreCountedByReason()
           && feed().value("blocks_in").toInt() == 3
           && dropped("radio_not_transmitting") == 1 && dropped("stream_not_selected") == 1,
           "audio that reaches the radio counts a sent packet and no further drop");
+
+    f.audio.feedDaxTxAudio(pcm, TxCoordinator::Context{});
+    show("no transmit context");
+    check(dropped("no_tx_context") == 1 && feed().value("packets_sent").toInt() == 1
+          && feed().value("last_drop").toString() == QLatin1String("no_tx_context"),
+          "audio the transmit coordinator did not admit is counted as no_tx_context");
+
+    // A host-modulating radio has no packet plane. Its hand-off and its
+    // refusal are counted too, so the block never reads "in, and then nothing".
+    f.audio.setHostModulation(true);
+    f.audio.feedDaxTxAudio(pcm, context);
+    f.audio.feedDaxTxAudio(pcm, TxCoordinator::Context{});
+    show("host modulation");
+    check(feed().value("blocks_to_host_modulator").toInt() == 1 && dropped("no_tx_context") == 2
+          && feed().value("packets_sent").toInt() == 1 && feed().value("blocks_in").toInt() == 6,
+          "a host-modulated block counts its hand-off, and its refusal as no_tx_context");
+    f.audio.setHostModulation(false);
     f.audio.setRadioTransmitting(false, false);
 }
 

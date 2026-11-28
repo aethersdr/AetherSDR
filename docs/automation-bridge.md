@@ -827,7 +827,7 @@ connects).
 
 | `model` | `selector` | returns |
 |---|---|---|
-| `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters, and `daxTxFeed`: DAX/TCI transmit audio blocks in, packets sent, and blocks dropped inside the engine by reason, with the last drop reason) |
+| `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters, and `daxTxFeed`: transmit audio blocks in on the DAX path, packets sent (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks dropped inside the engine by reason, with the last drop reason. `blocks_in` also counts audio the engine generates itself on that path: the WSPR beacon and the AX.25 modem) |
 | `dsp` | — | client-side AetherDSP noise-reduction state, **plus a `backend` object** carrying the backend-owned DSP read-back (`family` and a `chains` list, each entry naming its `chain` and its `level`) when the active backend reports one — see [`get dsp`](#get-dsp) |
 | `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` (measured forward power, Watts, **display-smoothed** — the same number as `get meters`.`fwdPower`; `get meters`.`fwdPowerInstant` is the unsmoothed sample, which is what a gate reading back a drive change wants) and `paTemp` are **null** unless a live sample says otherwise; neither reports a fabricated zero. The operator's requested drive is `get transmit`.`rfPower`, which is a different quantity. |
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
@@ -3820,7 +3820,8 @@ and broad UDP/socket loss.
 key-up; `tx_context_closed`; `malformed`), with `last_drop`. Read it beside
 `get audio`'s `daxTxFeed`, which counts what the audio engine then did with the
 forwarded frames. A client whose audio shows only as `not_tx_client` never
-reached the radio.
+reached the radio. Every forwarded frame is one `blocks_in` there, including
+one dropped as `wspr_active` while the built-in WSPR beacon is sending.
 
 For Icom, `unkeySettleCount` counts the bounded TCI presentation barriers used
 after an owned unkey. A growing `suppressedRekeyCount` means delayed CI-V

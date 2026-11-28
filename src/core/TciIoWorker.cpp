@@ -129,6 +129,8 @@ void TciIoWorker::noteTxAudioDrop(TxAudioDrop drop)
 QJsonObject TciIoWorker::txAudioSnapshot() const
 {
     static constexpr const char* kNames[] = {"not_tx_client", "tx_context_closed", "malformed"};
+    static_assert(std::size(kNames) == static_cast<std::size_t>(TxAudioDrop::Count),
+                  "one name per TxAudioDrop reason");
     QJsonObject dropped;
     for (std::size_t i = 0; i < m_txAudioDrops.size(); ++i) {
         dropped[QLatin1String(kNames[i])] =
