@@ -358,9 +358,12 @@ cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
 keyer:0,false;                    # key up
+keyer:0,true,60;                  # key down for 60 ms, then up
 ```
 
-A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+A key-down with a duration in milliseconds is one Morse element, as CwKeyer sends them: the key comes up by itself after that time. The same client's next `keyer:` command replaces it. A duration of 0 or less is an ordinary key-down. A duration above 5000 ms, or one that is not a number, is taken as a key-up.
+
+A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does not key again; it only replaces the pending timed release, if any. When something else lifted the key, the client sends its key-up before its next key-down keys again.
 
 ### AetherSDR extension set
 

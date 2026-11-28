@@ -1767,10 +1767,21 @@ QString TciProtocol::cmdKeyer(const QStringList& args)
     if (!m_model || args.size() < 2) return {};
     // Same fail-closed exemption as cmdTune: an unparseable state must mean
     // KEY UP, never "ignore and leave the key down" (Constitution VI).
-    const bool down = (args[1].trimmed().toLower() == QLatin1String("true"));
+    bool down = (args[1].trimmed().toLower() == QLatin1String("true"));
+    int durationMs = 0;
+    const QString duration = args.size() > 2 ? args[2].trimmed() : QString();
+    if (down && !duration.isEmpty()) {
+        // A duration that cannot be honoured is a key-up, never a latch.
+        bool ok = false;
+        durationMs = duration.toInt(&ok);
+        if (!ok || durationMs > kKeyerMaxDurationMs) {
+            down = false;
+            durationMs = 0;
+        }
+    }
     // TciServer applies it with this client's TX producer, so a key-up can
     // only release a key this client pressed (#5873).
-    m_keyerRequest = KeyerRequest{down};
+    m_keyerRequest = KeyerRequest{down, std::max(durationMs, 0)};
     return {};
 }
 

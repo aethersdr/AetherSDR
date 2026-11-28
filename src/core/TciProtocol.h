@@ -63,12 +63,15 @@ public:
         bool locked { false };
     };
 
-    // keyer: keys the TX slice's CW, as it did before it was arbitrated; its
-    // trx and duration arguments are not used.
+    // keyer:<trx>,<state>[,<ms>] keys the TX slice's CW; trx is not used. A
+    // key-down with ms > 0 is one timed element (CwKeyer sends no key-up after
+    // it): TciServer releases it after ms. No ms, or ms <= 0, is untimed.
     struct KeyerRequest
     {
         bool down { false };
+        int durationMs { 0 };
     };
+    // A longer duration is a key-up: a 1 WPM dah (3.6 s) still fits.
     static constexpr int kKeyerMaxDurationMs = 5000;
 
     explicit TciProtocol(RadioModel* model, TciRoutingState* routingState = nullptr,
