@@ -69,6 +69,7 @@ public:
     {
         bool down { false };
     };
+    static constexpr int kKeyerMaxDurationMs = 5000;
 
     explicit TciProtocol(RadioModel* model, TciRoutingState* routingState = nullptr,
                          const TciTrxMap* trxMap = nullptr);

@@ -4667,6 +4667,126 @@ void tciKeyerPracticeToneKeepsItsOwner()
     check(edges == QList<bool>({true, false}), "a client that disconnects holding a practice tone ends it");
 }
 
+// CwKeyer sends each paddle element as keyer:0,true,<ms>; with no key-up.
+// The duration ends the element: the key comes up after <ms> through the same
+// owner path as the client's own key-up, and any later keyer command from that
+// client replaces or cancels the pending release.
+void tciKeyerDurationEndsTheElement()
+{
+    using AetherTest::pumpFor;
+    using AetherTest::waitFor;
+    {
+        Fixture f;
+        TciClient remote;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(server, remote, f.radio);
+        TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true,40;"));
+        check(f.commands.contains("cw:on"), "a timed TCI key-down keys the CW");
+        check(waitFor([&f] { return f.commands.contains("cw:off"); }, 3000),
+              "a timed TCI key-down releases the key after its duration");
+    }
+
+    RadioModel radio;
+    radio.setBackendForTest(std::make_unique<SimBackend>(), QStringLiteral("sim"));
+    TransmitDelta practice;
+    practice.txSliceMode = QStringLiteral("CW");
+    practice.cwBreakIn = false;
+    practice.cwSidetone = true;
+    radio.transmitModel().applyChanges(practice);
+    QList<bool> edges;
+    QObject::connect(&radio, &RadioModel::cwKeyDownChanged, [&edges](bool down) { edges << down; });
+    TciServer server(&radio);
+    TciClient owner;
+    TciClient other;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(owner, "keyer:0,true,40;");
+    check(edges == QList<bool>({true}), "a timed element keys down");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "a timed element comes up by itself after its duration");
+
+    // A key-up before the timer fires releases now; the stale timer never
+    // releases a later untimed key-down.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,false;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "a key-up cancels the pending release; a later key-down outlives the old timer");
+    send(owner, "keyer:0,false;");
+
+    // An untimed key-down from the same client cancels the pending release.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "an untimed key-down cancels the pending timed release");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "the client's own key-up still releases it");
+
+    // A second timed key-down replaces the first one's release.
+    edges.clear();
+    send(owner, "keyer:0,true,40;");
+    send(owner, "keyer:0,true,4000;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "a later timed key-down replaces the pending release");
+    send(owner, "keyer:0,false;");
+
+    // Another client's timed element never ends, or starts, the owner's key.
+    edges.clear();
+    send(owner, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "another client's timed element leaves the owner's key alone");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "fixture: the owner's key is up");
+
+    // Zero or negative is untimed, as before.
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(300);
+    check(edges == QList<bool>({true}), "a zero duration is an untimed key-down");
+    send(owner, "keyer:0,false;");
+
+    // Fail closed: a duration that cannot be honoured is a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,abc;");
+    const QString tooLong = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs + 1);
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges.isEmpty(), "an unparseable or over-long duration never keys down");
+    send(owner, "keyer:0,true;");
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges == QList<bool>({true, false}), "an over-long duration releases a held key");
+    edges.clear();
+    const QString longest = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs);
+    TxOperationIntegrationTestAccess::tciText(owner, longest);
+    check(edges == QList<bool>({true}), "the longest allowed duration keys down");
+    send(owner, "keyer:0,false;");
+
+    // A client that disconnects with a timed element pending releases it once.
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, radio);
+    edges.clear();
+    send(*leaving, "keyer:0,true,150;");
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(edges == QList<bool>({true, false}), "a disconnect releases a pending timed element");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "the gone client's timer never releases another client's key");
+    send(owner, "keyer:0,false;");
+    check(!radio.isRadioTransmitting(), "practice keying over TCI never transmits");
+}
+
 void tciPermissionRequiresConfirmedOwnership()
 {
     QStringList sent;
@@ -4933,6 +5053,7 @@ int main(int argc, char** argv)
     tciProducerLifetimes();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
+    tciKeyerDurationEndsTheElement();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
     tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();
