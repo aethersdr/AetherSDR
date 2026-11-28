@@ -301,10 +301,15 @@ QHostAddress MetisClient::sessionBindAddress(const QHostAddress& host, const QHo
 QHostAddress MetisClient::sessionBindAddress(const QHostAddress& host, const QHostAddress& requested,
                                              const QList<QHostAddress>& hostAddresses)
 {
-    if (host.protocol() == QAbstractSocket::IPv4Protocol && host.isLoopback())
+    // An IPv4-mapped target (::ffff:a.b.c.d) binds as its IPv4 form. Only the bind:
+    // the session still sends to the target as given. :: and Any unwrap to 0.0.0.0,
+    // which is neither loopback nor an interface address, so they keep the route.
+    bool isIPv4 = false;
+    const QHostAddress v4(host.toIPv4Address(&isIPv4));
+    if (isIPv4 && v4.isLoopback())
         return QHostAddress(QHostAddress::LocalHost);
-    if (host.protocol() == QAbstractSocket::IPv4Protocol && hostAddresses.contains(host))
-        return host;
+    if (isIPv4 && hostAddresses.contains(v4))
+        return v4;
     return requested.isNull() ? QHostAddress(QHostAddress::AnyIPv4) : requested;
 }
 

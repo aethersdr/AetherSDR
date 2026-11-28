@@ -65,6 +65,38 @@ int main()
           "::1 still keeps the wildcard bind, although it is one of this host's addresses");
     check(MetisClient::sessionBindAddress(broadcast, nic, own) == nic,
           "a broadcast target keeps the reported route");
+
+    // An IPv4-mapped target (::ffff:a.b.c.d, as typed) binds as its IPv4 form.
+    const QHostAddress mappedLan(QStringLiteral("::ffff:192.168.36.55"));
+    const QHostAddress mappedSim(QStringLiteral("::ffff:127.0.0.1"));
+    const QHostAddress mappedRadio(QStringLiteral("::ffff:192.168.8.2"));
+    check(mappedLan.protocol() == QAbstractSocket::IPv6Protocol
+              && mappedSim.protocol() == QAbstractSocket::IPv6Protocol
+              && mappedRadio.protocol() == QAbstractSocket::IPv6Protocol,
+          "the mapped fixtures parse as IPv6 addresses");
+    check(MetisClient::sessionBindAddress(mappedLan, nic, own) == lan,
+          "a mapped form of one of this host's own addresses binds its IPv4 address");
+    check(MetisClient::sessionBindAddress(mappedLan, {}, own) == lan,
+          "the mapped own address binds its IPv4 address with no route reported too");
+    check(MetisClient::sessionBindAddress(mappedSim, lan, own)
+              == QHostAddress(QHostAddress::LocalHost),
+          "::ffff:127.0.0.1 binds loopback, as 127.0.0.1 does");
+    check(MetisClient::sessionBindAddress(mappedSim, {}, own)
+              == QHostAddress(QHostAddress::LocalHost),
+          "::ffff:127.0.0.1 binds loopback with no route reported too");
+    check(MetisClient::sessionBindAddress(mappedRadio, nic, own) == nic,
+          "a mapped address that is not one of this host's keeps the reported route");
+    check(MetisClient::sessionBindAddress(mappedRadio, {}, own)
+              == QHostAddress(QHostAddress::AnyIPv4),
+          "a mapped address that is not one of this host's takes the wildcard with no "
+          "route reported");
+    // toIPv4Address() also unwraps the unspecified addresses, to 0.0.0.0.
+    check(MetisClient::sessionBindAddress(QHostAddress(QHostAddress::AnyIPv6), nic, own) == nic
+              && MetisClient::sessionBindAddress(QHostAddress(QHostAddress::Any), nic, own) == nic,
+          ":: and Any keep the reported route");
+    check(MetisClient::sessionBindAddress(QHostAddress(QHostAddress::AnyIPv6), {}, own)
+              == QHostAddress(QHostAddress::AnyIPv4),
+          "and :: takes the wildcard with no route reported");
     // The two-argument form reads this host's own addresses (an interface listing,
     // no socket). Checked against the first non-loopback IPv4 one, with no route
     // reported: code that ignores the listing returns the wildcard. A host with no
