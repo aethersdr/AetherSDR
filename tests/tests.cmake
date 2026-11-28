@@ -4019,6 +4019,13 @@ target_include_directories(tx_chain_settings_test PRIVATE src tests)
 target_link_libraries(tx_chain_settings_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME tx_chain_settings_test COMMAND tx_chain_settings_test)
 
+# RFC #7524 option 2: with nothing stored, the HL2's voice goes through
+# AetherTX's compressor; any stored choice wins, on every radio.
+add_executable(hl2_aethertx_default_test tests/hl2_aethertx_default_test.cpp)
+target_include_directories(hl2_aethertx_default_test PRIVATE src tests)
+target_link_libraries(hl2_aethertx_default_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_aethertx_default_test COMMAND hl2_aethertx_default_test)
+
 add_executable(tx_voice_processor_test
     tests/tx_voice_processor_test.cpp
 )
@@ -12626,6 +12633,7 @@ set(AETHER_SETTINGS_CONSUMERS
     stage_tab_bar_drag_test
     aether_tx_profiles_test
     tx_chain_settings_test
+    hl2_aethertx_default_test
     aether_rx_profiles_test
     theme_manager_test
     canon_window_test

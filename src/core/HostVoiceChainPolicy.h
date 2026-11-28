@@ -8,9 +8,43 @@
 // A graphic EQ restored from settings (EqualizerModel::State) is not ownership:
 // nothing is written until a host-modulating connect re-pushes it. The strip
 // persists ClientEq/ClientComp under its own keys, which the graphic EQ never
-// writes; PROC state does not persist.
+// writes. PROC's level does not persist; its on/off does only on a radio that
+// relies on AetherTX's compressor (RadioCapabilities::HostTxVoiceDefault).
 
 namespace AetherSDR {
+
+// The operator's stored choice for AetherTX's compressor
+// (`ClientCompTxEnabled`): written by every strip, chain, BYPASS and profile
+// path that turns it on, off or edits it; absent on an install where none has.
+enum class StoredTxCompressorChoice { None, Off, On };
+
+// Is the compressor on for this radio? A stored choice always wins; with none,
+// a radio that relies on it (`radioWantsCompressor`, the HL2) gets it on and
+// every other radio AetherTX's own default, off.
+constexpr bool hostTxCompressorOn(StoredTxCompressorChoice stored,
+                                  bool radioWantsCompressor) noexcept
+{
+    switch (stored) {
+    case StoredTxCompressorChoice::Off: return false;
+    case StoredTxCompressorChoice::On:  return true;
+    case StoredTxCompressorChoice::None: break;
+    }
+    return radioWantsCompressor;
+}
+
+// What the operator moving PROC on such a radio leaves stored. Off is stored,
+// so it survives a restart. On clears a stored Off, so the radio's default (on)
+// applies again and another radio keeps AetherTX's (off); a stored On, which the
+// strip wrote, stays.
+constexpr StoredTxCompressorChoice storedChoiceAfterProc(
+    bool procOn, StoredTxCompressorChoice stored) noexcept
+{
+    if (!procOn) {
+        return StoredTxCompressorChoice::Off;
+    }
+    return stored == StoredTxCompressorChoice::Off ? StoredTxCompressorChoice::None
+                                                   : stored;
+}
 
 // May a connection edge re-push the operator's PROC and graphic-EQ state onto
 // the shared objects?

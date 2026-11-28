@@ -623,6 +623,16 @@ public:
     void saveClientCompRxSettings() const;
     void saveClientCompSettings() const;
 
+    // A connected radio's default for AetherTX's compressor
+    // (RadioCapabilities::HostTxVoiceDefault): with no stored choice it is
+    // switched on for a radio that relies on it and off for any other, in memory
+    // only, so the default is never mistaken for a choice. A stored choice is
+    // left alone. Returns whether the compressor's enable changed.
+    bool applyHostTxVoiceDefault(bool radioWantsCompressor);
+    // PROC moved by the operator on a radio that relies on the compressor:
+    // stores Off, or clears a stored Off (HostVoiceChainPolicy.h).
+    void storeHostTxCompressorProcChoice(bool procOn);
+
     // Client-side RX gate — persistence mirrors the compressor. AetherTX
     // has no gate (RN2 replaces it) and no de-esser; migrateRetiredTxStages()
     // carries an enabled TX gate over to RN2 once, and

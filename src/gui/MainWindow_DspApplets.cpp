@@ -956,6 +956,12 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
     if (comp->isEnabled() != on)
         comp->setEnabled(on);
 
+    // On a radio that relies on this compressor (the HL2) it starts on with
+    // nothing stored, so switching PROC off has to survive a restart.
+    const auto voiceDefault = m_radioModel.backendCapabilities().hostTxVoiceDefault;
+    if (operatorIntent && voiceDefault && voiceDefault->compressor)
+        m_audio->storeHostTxCompressorProcChoice(on);
+
     m_lastAppliedProcEnable = on;
     m_lastAppliedProcLevel = level;
 

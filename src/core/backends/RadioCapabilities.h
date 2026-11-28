@@ -813,6 +813,19 @@ struct RadioCapabilities {
     };
     std::optional<SpeechProcessorControl> speechProcessorControl;
 
+    // AetherTX stages this radio relies on for its voice: a radio with no voice
+    // processing of its own, modulated on this host (RFC #7524, option 2). A
+    // field set true starts that stage ON while the operator has stored no
+    // choice for it; a stored choice always wins, and a radio without the
+    // record gets AetherTX's own default (off). Read by
+    // AudioEngine::applyHostTxVoiceDefault() on every connected capability edge.
+    struct HostTxVoiceDefault {
+        // AetherTX's compressor: the strip's Compressor, and PROC on the P/CW
+        // applet of a host-modulating radio.
+        bool compressor = false;
+    };
+    std::optional<HostTxVoiceDefault> hostTxVoiceDefault;
+
     // The radio can temporarily monitor the transmit frequency while the
     // operator holds a control. This is Icom's XFC (CI-V 1C 02), not a
     // persistent repeater-reverse setting: releasing it returns reception to

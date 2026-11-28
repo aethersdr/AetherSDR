@@ -2876,6 +2876,9 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.hasPaCurrentTelemetry = false;
     // PROC runs in this host's ClientComp (hostModulates), not in the radio.
     c.speechProcessorControl = std::nullopt;
+    // The HL2 has no voice processing of its own: with nothing stored, its
+    // voice goes through AetherTX's compressor (RFC #7524, option 2).
+    c.hostTxVoiceDefault = RadioCapabilities::HostTxVoiceDefault{/*compressor*/ true};
     c.voxControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = std::nullopt;

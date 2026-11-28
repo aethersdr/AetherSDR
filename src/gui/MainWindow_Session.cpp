@@ -12,6 +12,7 @@
 
 #include "AetherialAudioStrip.h"
 #include "AppletPanel.h"
+#include "ClientCompApplet.h"
 #include "ConnectedStationsDialog.h"
 #include "ConnectionPanel.h"
 #include "ExperimentalRadioSupport.h"
@@ -1520,6 +1521,20 @@ void MainWindow::wireRadioModel()
             this, [this] { refreshPanZoomControls(); });
     connect(&m_radioModel, &RadioModel::capabilitiesChanged,
             this, &MainWindow::onViewLockCapabilitiesChanged);
+    // AetherTX's compressor follows the connected radio while the operator has
+    // stored no choice: on for a radio that relies on it (RFC #7524, option 2).
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged, m_audio,
+            [this](bool connected, const RadioCapabilities& capabilities) {
+        if (!connected) {
+            return;
+        }
+        const auto voiceDefault = capabilities.hostTxVoiceDefault;
+        if (m_audio->applyHostTxVoiceDefault(voiceDefault && voiceDefault->compressor)
+            && m_appletPanel) {
+            if (auto* applet = m_appletPanel->clientCompTxApplet())
+                applet->refreshEnableFromEngine();
+        }
+    });
     connect(&m_radioModel, &RadioModel::capabilitiesChanged, m_audio,
             [this](bool connected, const RadioCapabilities& capabilities) {
         const auto policy = connected ? capabilities.receiveAudioPlayout : std::nullopt;

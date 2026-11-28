@@ -5,6 +5,7 @@
 #include <QSignalBlocker>
 #include "core/backends/RadioCapabilities.h"
 #include "AppSettings.h"
+#include "HostVoiceChainPolicy.h"
 #include "AudioSummaryLogger.h"
 #include "AudioDeviceNegotiator.h"
 #include "CwSidetoneBackendPolicy.h"
@@ -7111,6 +7112,47 @@ void AudioEngine::saveClientCompSettings() const
         if (!n.isEmpty()) names.append(n);
     }
     s.setValue("ClientCompTxChainStages", names.join(","));
+}
+
+namespace {
+constexpr auto kClientCompTxEnabledKey = "ClientCompTxEnabled";
+
+StoredTxCompressorChoice storedTxCompressorChoice()
+{
+    auto& s = AppSettings::instance();
+    if (!s.contains(kClientCompTxEnabledKey)) {
+        return StoredTxCompressorChoice::None;
+    }
+    return s.value(kClientCompTxEnabledKey, "False").toString() == "True"
+        ? StoredTxCompressorChoice::On
+        : StoredTxCompressorChoice::Off;
+}
+}  // namespace
+
+bool AudioEngine::applyHostTxVoiceDefault(bool radioWantsCompressor)
+{
+    if (!m_clientCompTx) return false;
+    const StoredTxCompressorChoice stored = storedTxCompressorChoice();
+    if (stored != StoredTxCompressorChoice::None) {
+        return false;   // loadClientCompSettings() already applied it
+    }
+    const bool on = hostTxCompressorOn(stored, radioWantsCompressor);
+    if (m_clientCompTx->isEnabled() == on) return false;
+    m_clientCompTx->setEnabled(on);   // not saved: a default is not a choice
+    qCInfo(lcAudio) << "AudioEngine: no stored compressor choice; this radio's default is"
+                    << (on ? "on" : "off");
+    return true;
+}
+
+void AudioEngine::storeHostTxCompressorProcChoice(bool procOn)
+{
+    auto& s = AppSettings::instance();
+    switch (storedChoiceAfterProc(procOn, storedTxCompressorChoice())) {
+    case StoredTxCompressorChoice::Off: s.setValue(kClientCompTxEnabledKey, "False"); break;
+    case StoredTxCompressorChoice::On:  s.setValue(kClientCompTxEnabledKey, "True"); break;
+    case StoredTxCompressorChoice::None: s.remove(kClientCompTxEnabledKey); break;
+    }
+    s.save();
 }
 
 void AudioEngine::loadClientCompRxSettings()

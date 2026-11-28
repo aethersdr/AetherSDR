@@ -342,6 +342,10 @@ Levels the signal: brings quiet syllables up and holds loud ones back.
 - **Limiter / Ceiling:** the compressor's own brickwall peak limiter and its
   ceiling (−24 to 0 dB, default −1 dB). The **Limiter** button glows red while
   it is clamping. This is separate from the **LIM** limiter on Final Output.
+- **On a Hermes-Lite 2** the compressor is on until you choose otherwise: the
+  radio has no voice processing of its own. Once you switch it on or off or
+  change it, your choice is kept for every radio. See
+  [Hermes-Lite 2](./hermes-lite-2.md#transmit).
 
 | Knob | Range | What it does |
 |---|---|---|
