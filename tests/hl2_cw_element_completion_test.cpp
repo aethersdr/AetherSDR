@@ -26,6 +26,7 @@
 // fall is whole when the paddles go idle with MOX held (#7568), also when a
 // key-up without a release reaches the writer after its instant (#7570).
 
+#include "TestSanitizerBuild.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/TxCoordinator.h"
@@ -176,13 +177,6 @@ static bool within(std::int64_t got, std::int64_t want, std::int64_t tol) { retu
 // The host-text rigs are paced off the wall clock, so under ASan/TSan (2-3x
 // slower) the first dit's fall can land a few samples late (#7621). Widen only
 // that length tolerance there.
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-#  define AETHER_TEST_SANITIZED 1
-#elif defined(__has_feature)
-#  if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-#    define AETHER_TEST_SANITIZED 1
-#  endif
-#endif
 #ifdef AETHER_TEST_SANITIZED
 constexpr std::int64_t kHostTextDitTol = 12;
 #else
