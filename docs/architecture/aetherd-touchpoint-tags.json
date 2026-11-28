@@ -1930,5 +1930,11 @@
   "note": "The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp.",
   "split": "",
   "confidence": "high"
+ },
+ "core/HostSpeechProcessorPreset.h": {
+  "tag": "universal",
+  "note": "PROC's NOR/DX/DX+ values for the client ClientComp on a host-modulating radio, and the HL2's default compressor setting; radio-agnostic DSP parameters.",
+  "split": "",
+  "confidence": "high"
  }
 }
