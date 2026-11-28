@@ -5,6 +5,7 @@
 #include <QSignalBlocker>
 #include "core/backends/RadioCapabilities.h"
 #include "AppSettings.h"
+#include "HostSpeechProcessorPreset.h"
 #include "HostVoiceChainPolicy.h"
 #include "AudioSummaryLogger.h"
 #include "AudioDeviceNegotiator.h"
@@ -7138,6 +7139,23 @@ bool AudioEngine::applyHostTxVoiceDefault(bool radioWantsCompressor)
     }
     const bool on = hostTxCompressorOn(stored, radioWantsCompressor);
     if (m_clientCompTx->isEnabled() == on) return false;
+    // The radio's default runs PROC's NOR (variant10c, ON8ST 2026-11-28); the
+    // values it replaced come back when another radio turns it off again.
+    if (on) {
+        m_hostTxDefaultCompSaved = HostTxDefaultCompSaved{
+            m_clientCompTx->thresholdDb(), m_clientCompTx->ratio(), m_clientCompTx->makeupDb(),
+            m_clientCompTx->attackMs(), m_clientCompTx->releaseMs(), m_clientCompTx->kneeDb()};
+        applyHostSpeechProcessorPreset(*m_clientCompTx, 0);
+    } else if (m_hostTxDefaultCompSaved) {
+        const HostTxDefaultCompSaved& v = *m_hostTxDefaultCompSaved;
+        m_clientCompTx->setThresholdDb(v.thresholdDb);
+        m_clientCompTx->setRatio(v.ratio);
+        m_clientCompTx->setMakeupDb(v.makeupDb);
+        m_clientCompTx->setAttackMs(v.attackMs);
+        m_clientCompTx->setReleaseMs(v.releaseMs);
+        m_clientCompTx->setKneeDb(v.kneeDb);
+        m_hostTxDefaultCompSaved.reset();
+    }
     m_clientCompTx->setEnabled(on);   // not saved: a default is not a choice
     qCInfo(lcAudio) << "AudioEngine: no stored compressor choice; this radio's default is"
                     << (on ? "on" : "off");

@@ -1510,6 +1510,11 @@ private:
     // the source of truth for "currently bypassed" (see issue #2892:
     // clicking BYPASS when all stages are already disabled yields an
     // empty snapshot, so the snapshot alone cannot represent state).
+    // The compressor values applyHostTxVoiceDefault() replaced with PROC's NOR.
+    struct HostTxDefaultCompSaved {
+        float thresholdDb, ratio, makeupDb, attackMs, releaseMs, kneeDb;
+    };
+    std::optional<HostTxDefaultCompSaved> m_hostTxDefaultCompSaved;
     QVector<TxChainStage> m_txBypassSnapshot;
     // RN2 TX is functionally a chain member but lives outside the
     // user-orderable TxChainStage enum (it runs ahead of the chain in

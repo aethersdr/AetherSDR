@@ -57,7 +57,7 @@ private slots:
     void aStoredOffStaysOffOnTheHl2();
     void aStoredOnStaysOnOnAnotherRadio();
     void procOffOnTheHl2SurvivesARestartAndProcOnClearsIt();
-    void theDefaultRunsAetherTxsOwnCompressorValues();
+    void theDefaultRunsProcNorAndAnotherRadioGetsItsValuesBack();
 };
 
 void Hl2AetherTxDefaultTest::initTestCase()
@@ -160,9 +160,9 @@ void Hl2AetherTxDefaultTest::procOffOnTheHl2SurvivesARestartAndProcOnClearsIt()
     clearStored();
 }
 
-// variant10-criterion.md `aethertx-plain`: the default switches the compressor
-// on and changes none of its values.
-void Hl2AetherTxDefaultTest::theDefaultRunsAetherTxsOwnCompressorValues()
+// variant10c-criterion.md `aethertx-nor` (ON8ST 2026-11-28): the default runs
+// PROC's NOR; another radio afterwards gets the values back that it replaced.
+void Hl2AetherTxDefaultTest::theDefaultRunsProcNorAndAnotherRadioGetsItsValuesBack()
 {
     clearStored();
     AudioEngine engine;
@@ -170,17 +170,27 @@ void Hl2AetherTxDefaultTest::theDefaultRunsAetherTxsOwnCompressorValues()
     const ClientComp* comp = engine.clientCompTx();
     QVERIFY(comp->isEnabled());
     QCOMPARE(comp->thresholdDb(), -18.0f);
-    QCOMPARE(comp->ratio(), 3.0f);
-    QCOMPARE(comp->attackMs(), 20.0f);
-    QCOMPARE(comp->releaseMs(), 200.0f);
+    QCOMPARE(comp->ratio(), 2.5f);
+    QCOMPARE(comp->attackMs(), 5.0f);
+    QCOMPARE(comp->releaseMs(), 120.0f);
     QCOMPARE(comp->kneeDb(), 6.0f);
-    QCOMPARE(comp->makeupDb(), 0.0f);
+    QCOMPARE(comp->makeupDb(), 4.0f);
     QCOMPARE(comp->driveDb(), 0.0f);
     QVERIFY(comp->limiterEnabled());
     QCOMPARE(comp->limiterCeilingDb(), -1.0f);
     QCOMPARE(comp->phaseRotatorStages(), 0);
     QVERIFY(!engine.clientEqTx()->isEnabled());   // Thetis's default: TX EQ off
     QVERIFY(!engine.rn2TxEnabled());               // no TX noise reduction
+
+    // Another radio: off, and AetherTX's own values back (AudioEngine.cpp's
+    // loadClientCompSettings defaults).
+    QVERIFY(engine.applyHostTxVoiceDefault(false));
+    QVERIFY(!comp->isEnabled());
+    QCOMPARE(comp->ratio(), 3.0f);
+    QCOMPARE(comp->attackMs(), 20.0f);
+    QCOMPARE(comp->releaseMs(), 200.0f);
+    QCOMPARE(comp->makeupDb(), 0.0f);
+    QVERIFY(!AppSettings::instance().contains(kKey));
 }
 
 int main(int argc, char** argv)

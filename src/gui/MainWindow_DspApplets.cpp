@@ -34,6 +34,7 @@
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
+#include "core/HostSpeechProcessorPreset.h"
 #include "core/HostVoiceChainPolicy.h"
 #include "core/LogManager.h"
 #include "models/RadioModel.h"
@@ -931,27 +932,8 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
     const bool levelChanged = level != m_lastAppliedProcLevel;
     const bool switchedOn = on && !m_lastAppliedProcEnable;
     if (operatorIntent && on && (levelChanged || switchedOn)) {
-        // NOR / DX / DX+. Progressively lower thresholds and higher ratios, with
-        // makeup chosen to keep the average level rising with the setting rather
-        // than merely squashing peaks — "more processing" has to sound louder or
-        // the control reads as broken.
-        //
-        // The makeup comes from this stage alone: the modulator's ALC
-        // (Hl2TxAlc), downstream, only reduces level.
-        struct Preset { float thresholdDb; float ratio; float makeupDb; };
-        static constexpr Preset kPresets[3] = {
-            { -18.0f, 2.5f,  4.0f },   // NOR
-            { -24.0f, 4.0f,  8.0f },   // DX
-            { -30.0f, 6.0f, 12.0f },   // DX+
-        };
-        const Preset& p = kPresets[level];
-        comp->setThresholdDb(p.thresholdDb);
-        comp->setRatio(p.ratio);
-        comp->setMakeupDb(p.makeupDb);
-        // Fast enough to catch a syllable, slow enough not to pump on speech.
-        comp->setAttackMs(5.0f);
-        comp->setReleaseMs(120.0f);
-        comp->setKneeDb(6.0f);
+        // NOR / DX / DX+ (core/HostSpeechProcessorPreset.h).
+        applyHostSpeechProcessorPreset(*comp, level);
     }
     if (comp->isEnabled() != on)
         comp->setEnabled(on);
