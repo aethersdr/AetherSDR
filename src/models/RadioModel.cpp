@@ -1035,6 +1035,12 @@ void RadioModel::setupBackend(const QString& family)
             pan->setZoomPlacement(placement);
         }
     });
+    connect(m_backend.get(), &IRadioBackend::panViewHoldChanged, this,
+            [this](const QString& panId, bool holds) {
+        if (auto* pan = resolveBackendPan(panId)) {
+            pan->setViewHolds(holds);
+        }
+    });
     connect(m_backend.get(), &IRadioBackend::panRxAntennaChanged, this,
             [this](const QString& panId, const QString& ant) {
         if (auto* pan = resolveBackendPan(panId)) pan->setRxAntenna(ant);
@@ -5426,6 +5432,10 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     const bool daxInput = backendCapabilities().hasDaxStreams
         && (source == TransmitModel::PttSource::Dax || source == TransmitModel::PttSource::Wspr);
     if (tx && daxInput && !daxTxStreamReady()) {
+        // A confirmed-deselected stream says why it refused (#4640).
+        if (source == TransmitModel::PttSource::Dax) {
+            (void)noticeDaxTxKeyRefused(QStringLiteral("DAX"));
+        }
         return false;
     }
     TxCoordinator::Intent intent;

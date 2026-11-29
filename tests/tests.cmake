@@ -2446,8 +2446,11 @@ target_include_directories(hl2_metis_link_counters_test PRIVATE src)
 target_link_libraries(hl2_metis_link_counters_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_metis_link_counters_test COMMAND hl2_metis_link_counters_test)
 
-# A session to a peer on this host (hpsdrsim at 127.0.0.1) binds loopback so
-# its replies pass MetisClient's sender filter; LAN targets are unchanged.
+# A session to a peer on this host binds an address its replies pass
+# MetisClient's sender filter from: loopback for hpsdrsim at 127.0.0.1, the
+# target itself for one of this host's own IPv4 addresses (#7477). Other targets
+# keep the reported route, or the IPv4 wildcard. No socket: an interface
+# listing only.
 add_executable(hl2_sim_loopback_bind_test tests/hl2_sim_loopback_bind_test.cpp)
 target_include_directories(hl2_sim_loopback_bind_test PRIVATE src)
 target_link_libraries(hl2_sim_loopback_bind_test PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -3355,6 +3358,23 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
     add_test(NAME tx_waterfall_mask_filter_drag_test
         COMMAND tx_waterfall_mask_filter_drag_test)
     set_tests_properties(tx_waterfall_mask_filter_drag_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    # Lock view on a real SpectrumWidget: locked gestures change nothing, a
+    # dragged slice stops at the hold window. Its own executable for the same
+    # reason as above (no librtlsdr needed). Socket-free: no MainWindow.
+    add_executable(pan_view_lock_widget_test
+        tests/pan_view_lock_widget_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+    add_test(NAME pan_view_lock_widget_test COMMAND pan_view_lock_widget_test)
+    set_tests_properties(pan_view_lock_widget_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
 endif()
 
@@ -5285,6 +5305,26 @@ else()
 endif()
 add_test(NAME wspr_agent_test COMMAND wspr_agent_test)
 
+# The FT8 receiver on the radio (tools/ft8-agent): its status and settings
+# JSON parse, malformed replies are refused, another agent's status is
+# refused outright, the settings body round-trips, and each bundled package
+# matches its pin. Socket-free; writes only to a QTemporaryDir.
+add_executable(ft8_agent_test
+    tests/ft8_agent_test.cpp
+    src/core/Ft8Agent.cpp
+    src/core/LegacyWaveformPackage.cpp
+    src/core/ZipArchive.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_agent_test PRIVATE src)
+target_link_libraries(ft8_agent_test PRIVATE Qt6::Core Qt6::Network)
+if (USE_SYSTEM_ZLIB)
+    target_link_libraries(ft8_agent_test PRIVATE PkgConfig::zlib)
+else()
+    target_link_libraries(ft8_agent_test PRIVATE zlibstatic)
+endif()
+add_test(NAME ft8_agent_test COMMAND ft8_agent_test)
+
 # The Remote Access sign-in QR code: encodes the URL scannably (quiet zone,
 # finder patterns, theme-invariant colors), socket-free.
 add_executable(qr_code_image_test
@@ -5668,6 +5708,29 @@ add_executable(pan_recenter_policy_test
 )
 target_include_directories(pan_recenter_policy_test PRIVATE src)
 add_test(NAME pan_recenter_policy_test COMMAND pan_recenter_policy_test)
+
+# Lock view — pins that a locked pan holds its visible range for every tune
+# except an explicit jump off-screen, and that a slice drag stops at the edge.
+add_executable(pan_view_lock_policy_test
+    tests/pan_view_lock_policy_test.cpp
+)
+target_include_directories(pan_view_lock_policy_test PRIVATE src)
+add_test(NAME pan_view_lock_policy_test COMMAND pan_view_lock_policy_test)
+
+# Lock view's MainWindow call sites, as source contracts: no default-graph
+# test constructs MainWindow. The widget's gestures are run by the opt-in
+# pan_view_lock_widget_test, the decisions by pan_view_lock_policy_test.
+add_executable(pan_view_lock_wiring_test tests/pan_view_lock_wiring_test.cpp)
+target_link_libraries(pan_view_lock_wiring_test PRIVATE Qt6::Core)
+target_compile_definitions(pan_view_lock_wiring_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME pan_view_lock_wiring_test COMMAND pan_view_lock_wiring_test)
+
+# Lock view persistence blob — pure JSON parse/serialize, no AppSettings.
+add_executable(view_lock_settings_test tests/view_lock_settings_test.cpp)
+target_include_directories(view_lock_settings_test PRIVATE src)
+target_link_libraries(view_lock_settings_test PRIVATE Qt6::Core)
+add_test(NAME view_lock_settings_test COMMAND view_lock_settings_test)
 
 # A smaller pan layout counts only the closes the model accepted, stops at the
 # first refusal, and reflows, saves and reports the layout for the pans that
@@ -8732,6 +8795,12 @@ if(Qt6WebSockets_FOUND)
     target_link_libraries(tci_ext_span_test PRIVATE
         aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
     add_test(NAME tci_ext_span_test COMMAND tci_ext_span_test)
+    # The extension set's transmit ceiling (aethersdr_tx_power_max).
+    add_executable(tci_ext_tx_power_max_test tests/tci_ext_tx_power_max_test.cpp)
+    target_include_directories(tci_ext_tx_power_max_test PRIVATE src tests)
+    target_link_libraries(tci_ext_tx_power_max_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
+    add_test(NAME tci_ext_tx_power_max_test COMMAND tci_ext_tx_power_max_test)
 endif()
 
 # aetherd RFC 2.3 — MeterModel touchpoint: meter-status wire decode.
@@ -12440,6 +12509,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tci_ext_rx_gain_test
     tci_ext_antennas_test
     tci_ext_span_test
+    tci_ext_tx_power_max_test
     tci_applet_test
     tci_rx_applet_test
     tci_host_iq_test

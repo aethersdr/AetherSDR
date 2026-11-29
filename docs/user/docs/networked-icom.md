@@ -101,6 +101,8 @@ The panadapter is the radio's own scope, and the radio owns the scope mode. On t
 
 **AetherSDR's window is the radio's Fixed Edges preset 4.** In Scroll-F and in Fixed chosen from the Display panel, every pan and zoom rewrites preset 4 for the band segment you are on; presets 1–3 are never written. If the radio is in Fixed on one of presets 1–3 (chosen on its front panel), the panadapter shows that preset as it is, no Scope button is lit, and a drag or zoom is refused with the view put back; click **Fixed** to switch the radio to preset 4 with the same window, after which the window is yours to pan and zoom. In Scroll-F on one of presets 1–3, the radio stays on that preset until the window first has to move: a drag or zoom in AetherSDR, or a dial move that reaches the edge of the window, switches the radio to preset 4 and writes there. The window cannot cross one of the radio's band-segment boundaries (for example 8.000 MHz on HF), so near a boundary it shifts rather than centers.
 
+[Lock view](./panadapter-controls.md#lock-view) is available in Scroll-F and Fixed, and dimmed in Center.
+
 Tuning works the same way as on other radios: click, drag the tuned-frequency marker, scroll the wheel, type a frequency, or recall a memory. A tune that leaves the window brings the window with it. The original IC-7300 has Center only, and the Scope row is dimmed with that reason. On the IC-9700 the panadapter follows one scope, MAIN or SUB, and that is the one read and initialized; in Dual scope the other scope is not drawn.
 
 ### PC Audio and data modes
@@ -199,12 +201,13 @@ version or distinguish IC-7850 from IC-7851. The connected tab and status bar
 use the identified model after the CI-V reply arrives.
 
 Select **AF** under the radio's **LAN AF/IF Output** menu for PC listening.
-An IF selection is reported and receive audio is withheld. If the AF/IF read
-remains unanswered for five seconds, AetherSDR warns that PC receive audio is
-withheld until AF is confirmed. Check the radio menu and CI-V connection; a
-later AF reply resumes audio without reconnecting. Stereo LAN receive
-audio is split into separate decoder feeds and a speaker mix; per-slice gain,
-mute and balance adjust the local monitor. MAIN-left/SUB-right channel identity
+AetherSDR requests this setting early in startup and waits for AF before playing
+audio. It reports a confirmed IF selection immediately. If the setting is still
+unknown five seconds after AetherSDR sends the query, it warns once. Check the
+radio menu and CI-V connection. A later AF reply resumes audio without reconnecting.
+
+Stereo LAN receive audio is split into separate decoder feeds and a speaker mix.
+Per-slice gain, mute and balance adjust the local monitor. MAIN-left/SUB-right channel identity
 is verified on the lab IC-7851; it is an initial implementation assumption on
 the IC-7610 and IC-7760.
 The shared stereo playback queue prefills 200 ms and uses a 400 ms buffer cap
@@ -238,6 +241,8 @@ IC-7851, ANT4 configured for receive only is selected as **RX-ANT** and the
 underlying ANT1, ANT2, or ANT3 remains the transmit connector. The radio's
 front-panel changes and band recalls update the pickers automatically.
 Antenna switching waits for confirmed receive status.
+Antenna routing follows Icom's CI-V guides and is not yet hardware-confirmed
+on the IC-7610 or IC-7760.
 
 Diversity, receiver-specific DSP, calibrated meters and other model
 differences are outside this initial support.

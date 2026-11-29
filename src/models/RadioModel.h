@@ -761,6 +761,12 @@ public:
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
     bool daxTxStreamReady() const;
+    // A DAX-audio key-up refused because this client's dax_tx stream is
+    // confirmed deselected tells the operator why, as an interlock notice and
+    // a log line (#4640). `requester` names who asked ("TCI", "DAX"). Silent,
+    // and false, while the stream is absent, being selected or unconfirmed, or
+    // being created, unless `createdForThisKeyUp` and the radio reported tx=0.
+    bool noticeDaxTxKeyRefused(const QString& requester, bool createdForThisKeyUp = false);
     // The radio's `transmit dax` flag is ONE bit for the whole radio, shared
     // with every client: it picks DAX TX or the microphone as the source of
     // the next transmission. Every in-process producer that needs it on holds
