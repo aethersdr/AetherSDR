@@ -110,6 +110,7 @@ def licenses():
     musl = pathlib.Path(lib_dir, 'libc', 'musl', 'COPYRIGHT').read_text(encoding='utf-8')
     ft8 = (HERE / 'ft8_lib' / 'LICENSE').read_text(encoding='utf-8')
     kissfft = (HERE / 'ft8_lib' / 'fft' / 'COPYING').read_text(encoding='utf-8')
+    gpl = (HERE.parent.parent / 'LICENSE').read_text(encoding='utf-8')
     rule = '=' * 64 + '\n'
     osd = ('tools/ft8-agent/osd/osd174_91.c is a C port of lib/ft8/osd174_91.f90\n'
            'from WSJT-X (https://sourceforge.net/projects/wsjt/).\n\n'
@@ -130,11 +131,13 @@ def licenses():
             'repository, with its transmit-side encoder removed. ft8_lib bundles\n'
             'kissfft (Mark Borgerding, BSD-3-Clause). The binaries also include\n'
             'a C port of the osd174_91 ordered-statistics decoder from WSJT-X,\n'
-            'and are linked statically with musl libc. Each notice follows.\n\n'
+            'and are linked statically with musl libc. Each notice follows,\n'
+            'then the text of the GNU GPL v3.\n\n'
             + rule + 'osd174_91 (from WSJT-X)\n' + rule + osd + '\n'
             + rule + 'ft8_lib\n' + rule + ft8 + '\n'
             + rule + 'kissfft\n' + rule + kissfft + '\n'
-            + rule + 'musl libc\n' + rule + musl)
+            + rule + 'musl libc\n' + rule + musl + '\n'
+            + rule + 'GNU General Public License, version 3\n' + rule + gpl)
 
 
 def mkimage():

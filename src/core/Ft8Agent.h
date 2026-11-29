@@ -132,14 +132,14 @@ struct Ft8Package {
         const char* sha256;
         qint64 size;
     };
-    static constexpr const char* kVersion = "0.1.8";
+    static constexpr const char* kVersion = "0.1.9";
     // FLEX-6000: a legacy waveform, whose settings persist on /user.
     static constexpr Pin kLegacy{":/waveforms/AetherFT8.ssdr_waveform", "AetherFT8.ssdr_waveform",
-                                 "1f3e225a970c134f01bd08e6a9a01c3e1038bb11e1d70a97fe48a2000f0d0280", 117909};
+                                 "387b6f477c928b676bfbc67b81a8492ab58fb3d90973bc588dfdd45d52422a3c", 129969};
     // FLEX-8000 and Aurora: a container, because a legacy waveform has only
     // RAM there and the container's writable layer survives a reboot.
     static constexpr Pin kContainer{":/waveforms/AetherFT8.tar.gz", "AetherFT8.tar.gz",
-                                    "a753fea49693c34ac196423964af55333162c2d21625238cbbf4cac4cefa9557", 137739};
+                                    "9df6fbaa569ac4f1bcd8352b3b057110fb39d5bead6d27c4c80af068e52ad959", 149857};
 };
 
 // GET and POST /v1/config. A strict subset of WsprConfig: no hopping, no

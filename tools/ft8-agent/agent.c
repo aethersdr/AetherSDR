@@ -70,7 +70,7 @@
 #include "ft8_lib/common/monitor.h"
 #include "ft8_lib/common/wave.h"
 
-#define AGENT_VERSION "0.1.8"
+#define AGENT_VERSION "0.1.9"
 #define STATUS_PORT 48997   /* 48994 radio health, 48995 WSPR, 48997 here */
 #define AUDIO_RATE 24000
 /* ft8_lib works at 12 kHz, which is the WSJT-X convention and what its own
@@ -561,7 +561,9 @@ typedef struct {
     float dt;
     long long hz;
     char call[16], grid[8], band[8];
-    char msg[32];          /* the decoded message, e.g. "CQ DX K1ABC FN42".
+    char msg[48];          /* the decoded message, e.g. "CQ DX K1ABC FN42";
+                            * room for call_to, call_de and extra with two
+                            * spaces between them (13 + 13 + 19 + 2).
                             * WSPR has no equivalent -- every WSPR transmission
                             * has the same three-field form, where an FT8
                             * message is one side of an exchange. */
@@ -1113,10 +1115,12 @@ static void status_json(buf_t *b, long long since)
      * diagnose than it needed to be. */
     bputs(b, ",\"state_path\":");
     bjson_str(b, G.state_path[0] ? G.state_path : "");
-    /* The DAX channel actually BOUND, which is read once at startup. The
-     * configured value can differ after a config change until a restart,
-     * and that difference is exactly the trap: on a FLEX-6300 the default
-     * channel 4 yields silence while audio still reads true. */
+    /* The DAX channel actually BOUND. A config change rebuilds the slice
+     * and stream on the new channel, but this can still differ from the
+     * configured value while that happens, or when the radio refused the
+     * configured channel and another was taken. The difference is the trap:
+     * on a FLEX-6300 the default channel 4 yields silence while audio still
+     * reads true. */
     bprintf(b, ",\"dax_channel_bound\":%d,\"vita_packets\":%lld", G.dax_bound, G.vita_packets);
     /* Cycles that were never captured because the decode of an earlier one
      * was still running when their first second passed. decode_ms over the
@@ -1462,6 +1466,10 @@ typedef struct {
      * word that our slice is where we tuned it. */
     int want_tune;
     long long tune_hz;
+    /* Our last `slice set <n> rxant=`. A refusal leaves the slice on the
+     * radio's default antenna, so it is logged like a refused tune. */
+    int want_rxant;
+    char rxant_asked[16];
     /* Each slice's DAX channel, from the radio's statuses and from the reply
      * to our own `slice set … dax=`. A DAX channel feeds one slice: another
      * client that picks ours moves it to their slice, and our stream then
@@ -1493,6 +1501,12 @@ static int dax_fallback(int tried)
 }
 
 static int api_send(api_t *a, const char *fmt, ...);
+
+static void set_rxant(api_t *a, const char *ant)
+{
+    snprintf(a->rxant_asked, sizeof a->rxant_asked, "%s", ant);
+    a->want_rxant = api_send(a, "slice set %d rxant=%s", a->slice, ant);
+}
 
 static int dax_in_use_elsewhere(const api_t *a, int channel)
 {
@@ -1864,7 +1878,7 @@ static void retune_slice(api_t *a, long long dial_hz, const char *ant, int dax)
     a->tune_hz = dial_hz;
     receive_only(a);
     mute_slice(a);
-    if (ant[0]) api_send(a, "slice set %d rxant=%s", a->slice, ant);
+    if (ant[0]) set_rxant(a, ant);
     reclaim_dax(a, dax);
 }
 
@@ -1913,6 +1927,9 @@ static void api_line(api_t *a, char *l, const config_t *cfg)
             a->want_tune = 0;
             if (code) logf_("slice tune refused: %08lx %s", code, msg);
             else if (a->slice >= 0 && a->slice < MAX_SLICES) a->rf_hz[a->slice] = a->tune_hz;
+        } else if (seq == a->want_rxant) {
+            a->want_rxant = 0;
+            if (code) logf_("antenna %s refused: %08lx %s", a->rxant_asked, code, msg);
         } else if (seq == a->want_slice) {
             a->want_slice = 0;
             if (code) { logf_("slice create refused: %08lx %s", code, msg); return; }
@@ -1930,7 +1947,7 @@ static void api_line(api_t *a, char *l, const config_t *cfg)
              * A FLEX-6300 made the slice on ANT1 when the create said
              * rxant=ANT2 (measured twice, 4.3.16), and nothing later sets
              * it while the slice sits on its dial. */
-            if (cfg->rxant[0]) api_send(a, "slice set %d rxant=%s", a->slice, cfg->rxant);
+            if (cfg->rxant[0]) set_rxant(a, cfg->rxant);
             /* A new slice always starts from the CONFIGURED channel, not
              * whatever dax_try was left from the last slice. */
             dax_ask(a, cfg->dax_channel);
@@ -3918,6 +3935,10 @@ int main(int argc, char *argv[])
     g_term_hook = release_on_term;
     decode_t dc = {.busy = 0};
     long long capture_t = 0;   /* cycle being recorded, 0 none */
+    /* The cycle whose decode just returned, 0 none. Its cost is counted at
+     * the next pass, where a capture could next start, not when the decode
+     * returns: a decode ending at 0.95 s into a cycle can still lose it. */
+    long long miss_from = 0;
     long long capture_dial = 0; /* what it was tuned to when it started: */
     char capture_band[8] = "";  /* by its end the slice may be moving on */
     long long tuned_for = 0;   /* cycle the slice is tuned for */
@@ -3937,7 +3958,7 @@ int main(int argc, char *argv[])
         G.cfg_dirty = 0;
         pthread_mutex_unlock(&G.mu);
         if (dirty && a.fd >= 0 && a.slice >= 0 && cfg.rxant[0])
-            api_send(&a, "slice set %d rxant=%s", a.slice, cfg.rxant);
+            set_rxant(&a, cfg.rxant);
         if (dirty && a.fd >= 0 && a.slice >= 0
             && (cfg.dax_channel != old_dax || (old_rxant[0] && !cfg.rxant[0]))) {
             /* A new DAX channel needs a new slice and stream, and only a new
@@ -3975,6 +3996,17 @@ int main(int argc, char *argv[])
         long long cyc = (long long)now / CYCLE_SECONDS * CYCLE_SECONDS;
         long long next = cyc + CYCLE_SECONDS;
         int synced = clock_synced();
+
+        if (miss_from) {
+            long long missed = cycles_missed(miss_from, now);
+            if (missed > 0) {
+                logf_("cycle %lld: its decode ran into the next cycle; %lld not captured", miss_from, missed);
+                pthread_mutex_lock(&G.mu);
+                G.skipped_cycles += missed;
+                pthread_mutex_unlock(&G.mu);
+            }
+            miss_from = 0;
+        }
 
         /* Slice for the next cycle: made, or checked, once the capture has
          * ended, so that a retune settles before the cycle starts and the
@@ -4075,13 +4107,7 @@ int main(int argc, char *argv[])
                 dc.mem_avail_kb = mem_available_kb();
                 record_cycle(&dc);
                 dc.busy = 0;
-                long long missed = cycles_missed(capture_t, now_s());
-                if (missed > 0) {
-                    logf_("cycle %lld: its decode ran into the next cycle; %lld not captured", capture_t, missed);
-                    pthread_mutex_lock(&G.mu);
-                    G.skipped_cycles += missed;
-                    pthread_mutex_unlock(&G.mu);
-                }
+                miss_from = capture_t;
             }
             capture_t = 0;
         }
