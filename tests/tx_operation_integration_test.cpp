@@ -3712,6 +3712,9 @@ void tciCreatesOnlyAnAbsentDaxStream()
     for (const bool selected : {false, true}) {
         for (const bool statusFirst : {false, true}) {
             DaxTciFixture f(true, QStringLiteral("USB"), true, false, false);
+            QStringList notices;
+            QObject::connect(&f.f.radio, &RadioModel::interlockNotificationRequested, &f.f.radio,
+                [&](const QString& message, const QString&, const QString&) { notices << message; });
             const DaxTxAudioPermit absent = f.f.radio.daxTxAudioPermit();
             check(absent.allowsStreamCreation() && !absent.permits() && !absent.permitsStream(0),
                 "an absent-stream snapshot permits allocation but cannot carry media");
@@ -3739,12 +3742,28 @@ void tciCreatesOnlyAnAbsentDaxStream()
                 }), "creation retires its input snapshot and never takes selection automatically");
             check(TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client).valid() == selected,
                 "a deselected creation retires its original TCI request");
+            std::printf("    %s, %s: notices=%lld\n", selected ? "selected" : "deselected",
+                        statusFirst ? "status first" : "ACK first", static_cast<long long>(notices.size()));
+            check(selected ? notices.isEmpty()
+                           : notices.size() == 1 && notices.front().startsWith(QLatin1String("TCI"))
+                                 && notices.front().contains(QLatin1String("DAX TX stream")),
+                  selected ? "a stream created selected raises no refusal notice"
+                  : statusFirst ? "a stream created deselected says why when its status beats the ACK (#4640)"
+                                : "a stream created deselected says why when its ACK comes first (#4640)");
         }
     }
     DaxTciFixture existing(false);
+    QStringList refusalNotices;
+    QObject::connect(&existing.f.radio, &RadioModel::interlockNotificationRequested, &existing.f.radio,
+        [&](const QString& message, const QString&, const QString&) { refusalNotices << message; });
     existing.text(QStringLiteral("trx:0,true,tci;"));
     check(existing.wire.isEmpty() && !existing.f.commands.contains(QStringLiteral("mox:on")),
         "a confirmed deselected stream is refused without creation or selection");
+    std::printf("    TCI refusal notices=%lld \"%s\"\n", static_cast<long long>(refusalNotices.size()),
+                refusalNotices.isEmpty() ? "" : qPrintable(refusalNotices.front()));
+    check(refusalNotices.size() == 1 && refusalNotices.front().startsWith(QLatin1String("TCI"))
+          && refusalNotices.front().contains(QLatin1String("DAX TX stream")),
+        "that TCI refusal tells the operator the DAX TX stream is not selected (#4640)");
     DaxTciFixture invalid(true, QStringLiteral("DIGU"), true, false, false);
     invalid.text(QStringLiteral("trx:999,true,tci;"));
     check(invalid.wire.isEmpty() && !invalid.f.commands.contains(QStringLiteral("mox:on")),
@@ -3759,6 +3778,50 @@ void tciCreatesOnlyAnAbsentDaxStream()
     if (create) { create(0, QStringLiteral("0x4a000001")); }
     check(!original.valid() && !released.f.commands.contains(QStringLiteral("mox:on")),
         "a deselected status before ACK permanently retires that input even if selection returns");
+}
+
+QStringList* g_daxRefusalLines = nullptr;
+QtMessageHandler g_daxRefusalForward = nullptr;
+void captureDaxRefusalLine(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    if (g_daxRefusalLines && qstrcmp(context.category, "aether.dax") == 0
+        && message.contains(QLatin1String("DAX-audio key-up refused"))) {
+        *g_daxRefusalLines << message;
+    } else if (g_daxRefusalForward) {
+        g_daxRefusalForward(type, context, message);
+    }
+}
+
+// A client retrying a refused key-up in a loop logs one line per notice.
+void tciDeselectedRefusalLogsPerNotice()
+{
+    constexpr qsizetype kRetries = 20;
+    DaxTciFixture f(false);
+    QStringList notices;
+    QStringList replies;
+    QStringList lines;
+    QObject::connect(&f.f.radio, &RadioModel::interlockNotificationRequested, &f.f.radio,
+        [&](const QString& message, const QString&, const QString&) { notices << message; });
+    f.client.textSink = [&](const QString& message) {
+        replies << message;
+        return static_cast<qint64>(message.size());
+    };
+    g_daxRefusalLines = &lines;
+    g_daxRefusalForward = qInstallMessageHandler(captureDaxRefusalLine);
+    for (qsizetype i = 0; i < kRetries; ++i) { f.text(QStringLiteral("trx:0,true,tci;")); }
+    qInstallMessageHandler(g_daxRefusalForward);
+    g_daxRefusalForward = nullptr;
+    g_daxRefusalLines = nullptr;
+    f.client.textSink = {};
+    std::printf("    %lld retries: refusals=%lld notices=%lld log lines=%lld\n",
+                static_cast<long long>(kRetries),
+                static_cast<long long>(replies.count(QStringLiteral("trx:0,false;"))),
+                static_cast<long long>(notices.size()), static_cast<long long>(lines.size()));
+    check(f.wire.isEmpty() && !f.f.commands.contains(QStringLiteral("mox:on"))
+          && replies.count(QStringLiteral("trx:0,false;")) == kRetries,
+        "every retry is still refused with trx:0,false and no radio command");
+    check(!notices.isEmpty() && lines.size() == notices.size() && lines.size() < kRetries,
+        "a retry loop logs one refusal line per notice, not one per request");
 }
 
 void tciDaxCreationKeepsOriginalRequest()
@@ -4635,6 +4698,7 @@ int main(int argc, char** argv)
     protocolCwxLifetimes();
 #ifdef HAVE_WEBSOCKETS
     tciCreatesOnlyAnAbsentDaxStream();
+    tciDeselectedRefusalLogsPerNotice();
     tciDaxCreationKeepsOriginalRequest();
     daxSelectionRecoversAfterAnOver();
     tciTxAntennaSetAfterAnOver();

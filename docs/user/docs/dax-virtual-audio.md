@@ -61,7 +61,7 @@ The normal RTL limit remains one receiver. Additional inputs are for the process
 
 On FlexRadio, a digital program's audio from **AetherSDR TX** uses this client's DAX TX stream. Before transmitting, select your local TX slice and check that **TX stream** in **DAX Audio** reads **Selected** without **Audio blocked**. If it reads **Not selected** (for example, because another MultiFlex client's stream holds TX), click it while the radio is idle and wait for **Selected**. Put the TX slice in a digital mode (DIGU or DIGL) and initiate transmission separately in your program. Voice modes use your microphone.
 
-With MultiFlex, another client can select its own DAX TX stream. AetherSDR's label follows the radio's report, and deselection blocks its DAX transmit audio. Click **Selected** while idle to deselect AetherSDR's stream. These actions do not change the TX slice or global DAX input, key the radio, start audio, or restore a previous transmission. A later transmission needs a new operator action.
+With MultiFlex, another client can select its own DAX TX stream. AetherSDR's label follows the radio's report, and deselection blocks its DAX transmit audio. While the stream is deselected, a TCI key-up that carries audio is refused, with a notice on the panadapter saying the DAX TX stream is not selected. Click **Selected** while idle to deselect AetherSDR's stream. These actions do not change the TX slice or global DAX input, key the radio, start audio, or restore a previous transmission. A later transmission needs a new operator action.
 
 After a transmission ends, the toggle becomes available when the radio reports
 a settled receive state and local transmit preparation and cleanup have finished.
@@ -88,7 +88,7 @@ Two things do not create it:
 - **CAT keying.** A rigctld or SmartSDR-CAT key-up keys the radio without AetherSDR's stream. That is how a program using SmartSDR DAX transmits.
 - **The mic source.** The **MIC**/**PC** selection decides where voice audio comes from. It does not decide whether the DAX TX stream is created, and both streams can exist together.
 
-When the stream exists but reads **Not selected**, AetherSDR never selects it for a TCI or other DAX-audio key-up, which is refused until you select it. The built-in WSPR beacon is the exception: it selects the stream for its frame and hands it back afterwards.
+When the stream exists but reads **Not selected**, AetherSDR never selects it for a TCI or other DAX-audio key-up; [Transmit audio](#transmit-audio) above describes the refusal and its notice. The built-in WSPR beacon is the exception: it selects the stream for its frame and hands it back afterwards.
 
 To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason.
 

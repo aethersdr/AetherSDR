@@ -915,6 +915,61 @@ void chainIsPublishedFromTheModel()
           "a radio-confirmed take reads as stream_selected");
 }
 
+// A DAX-audio key-up refused because this client's stream is deselected says
+// so (#4640).
+void deselectedStreamRefusalSaysWhy()
+{
+    const auto run = [](bool deselected, const char* claim) {
+        Fixture f;
+        if (deselected) { f.stream(false); }
+        std::vector<QString> keys;
+        f.backend->setTxCommandSinkForTest([&](const QString& command, const TxCoordinator::Command&) {
+            keys.push_back(command);
+            return true;
+        });
+        QStringList notices;
+        QObject::connect(&f.model, &RadioModel::interlockNotificationRequested, &f.model,
+                         [&](const QString& message, const QString&, const QString&) { notices << message; });
+        const TxCoordinator::Producer producer = f.model.registerTxProducer(&f.audio);
+        const TxCoordinator::Request first = producer.request();
+        const bool keyed = f.model.setProducerTransmit(first, true, TransmitModel::PttSource::Dax);
+        const TxCoordinator::Request second = producer.request();
+        (void)f.model.setProducerTransmit(second, true, TransmitModel::PttSource::Dax);
+        QCoreApplication::processEvents();
+        std::printf("    stream %s: keyed=%d key commands=%zu notices=%lld \"%s\"\n",
+                    deselected ? "deselected" : "absent", keyed, keys.size(),
+                    static_cast<long long>(notices.size()),
+                    notices.isEmpty() ? "" : qPrintable(notices.front()));
+        check(!keyed && keys.empty(), "the DAX-audio key-up is still refused");
+        check(deselected ? (notices.size() == 1 && notices.front().contains(QLatin1String("DAX TX stream"))
+                            && notices.front().contains(QLatin1String("not selected")))
+                         : notices.isEmpty(), claim);
+        f.backend->setTxCommandSinkForTest({});
+    };
+    run(true, "a deselected stream's refusal names the DAX TX stream, once for a repeated key-up");
+    run(false, "an absent stream, which a producer may still be creating, raises no notice");
+}
+
+// Silent while a take is in flight or its outcome is unconfirmed.
+void pendingSelectionRefusalIsSilent()
+{
+    for (const bool timedOut : {false, true}) {
+        Fixture f;
+        f.stream(false);
+        (void)f.action(QStringLiteral("take"));
+        if (timedOut) { DaxTxOwnershipTestAccess::timeout(f.model); }
+        QStringList notices;
+        QObject::connect(&f.model, &RadioModel::interlockNotificationRequested, &f.model,
+                         [&](const QString& message, const QString&, const QString&) { notices << message; });
+        const TxCoordinator::Producer producer = f.model.registerTxProducer(&f.audio);
+        const bool keyed = f.model.setProducerTransmit(producer.request(), true, TransmitModel::PttSource::Dax);
+        QCoreApplication::processEvents();
+        check(!keyed && notices.isEmpty(), timedOut
+              ? "a refusal while selection is unconfirmed after a timeout raises no notice"
+              : "a refusal while a take is in flight raises no notice");
+    }
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settings(QStringLiteral("dax-tx-ownership-test"));
@@ -925,6 +980,7 @@ int main(int argc, char** argv)
     failuresAndClients(); mediaAndSourceFlags(); lifecycle(); creationAndBusy();
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
+    deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); dropLogIsOncePerEpisode();
     chainNamesFirstMissingStage(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;

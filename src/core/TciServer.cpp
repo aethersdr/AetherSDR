@@ -2919,6 +2919,9 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
                         if (!state || !state->pttRequest.sameRequest(txRequest)
                             || !txRequest.valid() || !permit.permits() || !rxIdentity
                             || receiver->sliceForTrxStrict(receiver->effectiveTrx(requester, trx)) != rxIdentity) {
+                            if (receiver->m_model) {
+                                (void)receiver->m_model->noticeDaxTxKeyRefused(QStringLiteral("TCI"), true);
+                            }
                             refuse();
                             return;
                         }
@@ -2929,6 +2932,9 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
                     });
                 if (preparing) { return; }
             }
+            // The client only gets trx:<n>,false. Tell the operator why when
+            // the cause is a deselected stream (#4640).
+            (void)m_model->noticeDaxTxKeyRefused(QStringLiteral("TCI"));
             refuse();
             return;
         }
