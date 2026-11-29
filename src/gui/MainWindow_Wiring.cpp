@@ -8219,9 +8219,12 @@ void MainWindow::wireMeters()
             [updateKpa500Style]() { updateKpa500Style(false); });
     // maintenanceAvailabilityChanged fires when m_transmitting flips (the busy()
     // component). maintenanceBusyChanged fires when a maintenance operation starts
-    // or ends (the maintenanceBusy() component of controlAvailable()). Both must
-    // be connected so the cursor/tooltip update immediately without waiting for the
-    // next 200 ms status poll. (#7549)
+    // or ends (the maintenanceBusy() component of controlAvailable()). Both are
+    // connected so the cursor/tooltip update immediately on those transitions.
+    // Note: m_powerCheckOnly and m_powerOffRequested have no change signal of
+    // their own; the cursor may lag by up to one status-poll interval (~200 ms)
+    // when those flags flip. The click gate (controlAvailable()) is unaffected —
+    // both paths read the live value at event time. (#7549)
     connect(&m_kpa500Conn, &Kpa500Connection::maintenanceAvailabilityChanged, this,
             [updateKpa500Style]() { updateKpa500Style(false); });
     connect(&m_kpa500Conn, &Kpa500Connection::maintenanceBusyChanged, this,
