@@ -51,10 +51,10 @@ Ft8SpotFeed::Ft8SpotFeed(QObject* parent)
 
 qint64 Ft8SpotFeed::firstCycle() const
 {
-    // From now on, not from the receiver's whole history: a receiver that has
-    // been up for hours holds hundreds of spots, and replaying them as fresh
-    // would put stale decodes on the panadapter at startup.
-    return QDateTime::currentSecsSinceEpoch();
+    // From the current cycles on, not from the receiver's whole history: a
+    // receiver that has been up for hours holds hundreds of spots, and
+    // replaying them as fresh would put stale decodes on the panadapter.
+    return ft8::feedStart(QDateTime::currentSecsSinceEpoch());
 }
 
 void Ft8SpotFeed::onStatus(const Ft8Status& status)

@@ -37,12 +37,6 @@ bool validCall(const QString& s)
     return re.match(s).hasMatch();
 }
 
-bool validGrid(const QString& s)
-{
-    static const QRegularExpression re(QStringLiteral("^([A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?)?$"));
-    return re.match(s).hasMatch();
-}
-
 std::optional<QJsonObject> object(const QByteArray& json)
 {
     QJsonParseError err{};
@@ -210,6 +204,9 @@ QByteArray configJson(const Ft8Config& config)
     o.insert(QStringLiteral("band"), config.band);
     o.insert(QStringLiteral("rxant"), config.rxant);
     o.insert(QStringLiteral("dax_channel"), config.daxChannel);
+    // Configure offers one band and says the receiver stays on it, so a hop
+    // schedule set some other way is turned off (kSupportsHopping).
+    o.insert(QStringLiteral("hopping"), false);
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
 }
 
@@ -306,7 +303,8 @@ DxSpot toDxSpot(const Ft8Spot& spot, const QString& receiver)
     // carries a real dB figure. This one does not, so it does not.
     d.comment = QStringLiteral("FT8 score %1").arg(spot.score);
     if (!spot.message.isEmpty()) {
-        d.comment += QStringLiteral(" — ") + spot.message;
+        // ASCII only: the comment goes to the radio in `spot add`.
+        d.comment += QStringLiteral(" - ") + spot.message;
     }
     d.utcTime = QDateTime::fromSecsSinceEpoch(spot.cycleStart, QTimeZone::UTC).time();
     d.source = QStringLiteral("FT8");
@@ -333,6 +331,17 @@ QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* nex
         *next = newest + 1;
     }
     return fresh;
+}
+
+qint64 feedStart(qint64 nowSecs)
+{
+    return nowSecs / kCycleSeconds * kCycleSeconds - kCycleSeconds;
+}
+
+bool validGrid(const QString& grid)
+{
+    static const QRegularExpression re(QStringLiteral("^([A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?)?$"));
+    return re.match(grid).hasMatch();
 }
 
 }  // namespace ft8

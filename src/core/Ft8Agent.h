@@ -225,5 +225,15 @@ bool feedStartsWithRadio(const WsprSpotHubSettings& settings, bool radioRunsWave
 // `next` so the caller advances. Same shape as wspr::spotsSince.
 QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next);
 
+// Where a starting feed takes spots from: the cycle in progress and the one
+// before it. A spot carries its cycle's radio-clock start, so seeding at the
+// host's "now" drops the cycle under way and, with the host clock ahead,
+// everything until the radio catches up.
+qint64 feedStart(qint64 nowSecs);
+
+// A grid square the receiver accepts: four or six Maidenhead characters, or
+// empty for the radio's own.
+bool validGrid(const QString& grid);
+
 }  // namespace ft8
 }  // namespace AetherSDR

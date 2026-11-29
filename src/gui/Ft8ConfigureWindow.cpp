@@ -460,6 +460,13 @@ void Ft8ConfigureWindow::apply()
     if (!m_loaded || m_busy) {
         return;
     }
+    if (!ft8::validGrid(m_gridEdit->text().trimmed())) {
+        setMessage(tr("The grid square isn't complete. Use four or six characters, such as FN42 or FN42hl, "
+                      "or leave it empty for the radio's GPS grid."),
+                   QStringLiteral("error"));
+        m_gridEdit->setFocus();
+        return;
+    }
     if (m_claimed && m_token.isEmpty()) {
         setMessage(tr("Another computer set this receiver up, so this one can't change its settings. "
                       "Reinstall the FT8 receiver from the Waveforms window to start over."),

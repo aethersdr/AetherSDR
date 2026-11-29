@@ -194,6 +194,9 @@ void testConfigRoundTrip()
     const QJsonObject o = QJsonDocument::fromJson(ft8::configJson(c)).object();
     check(o.value(QStringLiteral("dax_channel")).toInt() == 3, "dax_channel is the receiver's key");
     check(o.value(QStringLiteral("rxant")).toString() == QLatin1String("ANT2"), "rxant is the receiver's key");
+    // Configure offers one band, so a hop schedule set some other way must not survive an Apply.
+    check(o.value(QStringLiteral("hopping")).isBool() && !o.value(QStringLiteral("hopping")).toBool(),
+          "every save turns hopping off");
 
     // And what we send must come back as what we sent.
     const QByteArray reply = "{\"config\":" + ft8::configJson(c) + ",\"claimed\":true}";
@@ -367,6 +370,11 @@ void testPanadapterSpot()
     check(!d.hasSnr && d.snr == 0, "the score is NOT published as an SNR");
     check(d.comment.contains(QStringLiteral("score 25")), "the score is in the comment, named as a score");
     check(d.comment.contains(QStringLiteral("W0SJE 9Z4BM RR73")), "the message is in the comment");
+    bool ascii = true;
+    for (QChar ch : d.comment) {
+        ascii = ascii && ch.unicode() < 0x80;
+    }
+    check(ascii, "the comment is ASCII, since it goes to the radio in `spot add`");
     check(d.dxGrid == QStringLiteral("FK90"), "the grid is cut to four characters");
     check(d.utcTime == QTime(3, 24, 15), "the time is the cycle's start, in UTC");
 }
@@ -421,6 +429,32 @@ void testSpotsSince()
     check(ft8::spotsSince(all, 0, nullptr).size() == 4, "no mark to write is allowed");
 }
 
+void testFeedStart()
+{
+    // Start pressed 10 s into the cycle that began at 15000, whose spots
+    // carry t=15000.
+    const qint64 start = ft8::feedStart(1000 * 15 + 10);
+    check(start == 1000 * 15 - 15, "a feed starts from the cycle before the one under way");
+    QList<Ft8Spot> spots;
+    for (qint64 t : {1000 * 15 - 30, 1000 * 15 - 15, 1000 * 15}) {
+        Ft8Spot s;
+        s.cycleStart = t;
+        spots.append(s);
+    }
+    check(ft8::spotsSince(spots, start, nullptr).size() == 2,
+          "the cycle under way and the one before it are shown, older ones are not");
+    check(ft8::feedStart(1000 * 15) == 1000 * 15 - 15, "on a cycle boundary the previous cycle is still included");
+}
+
+void testValidGrid()
+{
+    check(ft8::validGrid(QString()), "an empty grid means the radio's own");
+    check(ft8::validGrid(QStringLiteral("FN42")) && ft8::validGrid(QStringLiteral("FN42hl")),
+          "four or six characters are a grid");
+    check(!ft8::validGrid(QStringLiteral("FN4")) && !ft8::validGrid(QStringLiteral("FN42h")),
+          "a half-typed grid is not sent");
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -442,6 +476,8 @@ int main(int argc, char** argv)
     testSpotHubStyle();
     testFeedIsOptIn();
     testSpotsSince();
+    testFeedStart();
+    testValidGrid();
     std::printf("\n%s (%d failure%s)\n", g_failed ? "FAILED" : "ALL PASSED", g_failed,
                 g_failed == 1 ? "" : "s");
     return g_failed ? 1 : 0;
