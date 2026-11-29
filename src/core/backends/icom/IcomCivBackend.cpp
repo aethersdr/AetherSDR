@@ -1058,6 +1058,7 @@ void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
     }
 
     m_standbyPhase = StandbyPhase::ReadSetting;
+    retirePcmStreams();
     for (QTimer* timer : {m_meterTimer, m_linkTimer, m_civDetectTimer}) {
         if (timer) { timer->stop(); }
     }
@@ -4538,6 +4539,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
 
 void IcomCivBackend::onAudio(const std::vector<float>& mono)
 {
+    // The standby preflight keeps CI-V alive after Disconnect, but retires
+    // receive audio immediately, including the legacy signal consumers.
+    if (m_standbyPhase != StandbyPhase::Idle) { return; }
+
     // Audio can precede CI-V identity. Until it arrives the negotiated feed
     // could be a selected-band radio's IF or a mix of both receivers.
     if (!m_connected || m_civReported == 0 || m_civAmbiguous) { return; }

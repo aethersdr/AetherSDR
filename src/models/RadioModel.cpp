@@ -4647,7 +4647,7 @@ void RadioModel::disconnectFromRadio(bool requestStandby)
     ++m_connectionIntentRevision;
     const RadioDisconnectRequest cleanup{
         m_rxAudio.streamId, RadioDisconnectRequest::Completion::Wait,
-        requestStandby && IcomSettings::wakeOnConnect()};
+        requestStandby && IcomSettings::standbyOnDisconnect()};
     retireObservationSession();
     resetSessionControls();
     resetAdministration();

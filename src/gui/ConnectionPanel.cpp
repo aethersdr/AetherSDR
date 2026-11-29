@@ -1294,23 +1294,35 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     });
     preferencesLayout->addWidget(m_autoConnectCheck);
 
-    auto* wakeOnConnect = new QCheckBox(tr("Wake Icom on connect and enter standby on disconnect"), this);
+    auto* wakeOnConnect = new QCheckBox(tr("Wake Icom on connect"), this);
     wakeOnConnect->setObjectName(QStringLiteral("connectionWakeOnConnect"));
-    wakeOnConnect->setAccessibleName(wakeOnConnect->text());
+    wakeOnConnect->setAccessibleName(tr("Wake Icom on connect"));
     wakeOnConnect->setAccessibleDescription(tr(
-        "Wakes a supported Icom if it does not answer identification. On an IC-705 "
-        "or IC-7300MK2, Disconnect requests standby when the radio is idle "
-        "and its remote power-off setting allows standby."));
+        "If Icom identity does not answer, wake the selected supported model once. "
+        "Supports IC-705, IC-7300MK2 and IC-9700, including automatic detection."));
     wakeOnConnect->setToolTip(tr(
-        "Wake support: IC-705, IC-7300MK2 and IC-9700. Standby on Disconnect: "
-        "IC-705 and IC-7300MK2 with Power OFF Setting (for Remote Control) set "
-        "to Standby/Shutdown. For a custom CI-V address, select the model in Connect by IP."));
+        "Wake a supported Icom from standby only if it does not answer identification. "
+        "For a custom CI-V address, select the model in Connect by IP. "
+        "Does not put the radio to sleep on disconnect."));
     wakeOnConnect->setChecked(IcomSettings::wakeOnConnect());
     AetherSDR::ThemeManager::instance().applyStyleSheet(wakeOnConnect, lowBandwidthCheckStyle);
     connect(wakeOnConnect, &QCheckBox::toggled, this, [](bool on) {
         IcomSettings::setWakeOnConnect(on);
     });
     preferencesLayout->addWidget(wakeOnConnect);
+
+    auto* standbyOnDisconnect = new QCheckBox(tr("Enter standby on Disconnect"), this);
+    standbyOnDisconnect->setObjectName(QStringLiteral("connectionStandbyOnDisconnect"));
+    standbyOnDisconnect->setAccessibleName(standbyOnDisconnect->text());
+    const QString standbyHelp = tr(
+        "Requests standby when you disconnect an idle IC-705 or IC-7300MK2 "
+        "with its Power OFF Setting (for Remote Control) set to Standby/Shutdown.");
+    standbyOnDisconnect->setAccessibleDescription(standbyHelp);
+    standbyOnDisconnect->setToolTip(standbyHelp);
+    standbyOnDisconnect->setChecked(IcomSettings::standbyOnDisconnect());
+    AetherSDR::ThemeManager::instance().applyStyleSheet(standbyOnDisconnect, lowBandwidthCheckStyle);
+    connect(standbyOnDisconnect, &QCheckBox::toggled, this, &IcomSettings::setStandbyOnDisconnect);
+    preferencesLayout->addWidget(standbyOnDisconnect);
 
     // Demo mode (RFC #4288): offer the synthetic "AetherSDR Demo — Simulator"
     // entry in the radio list. Default on for discoverability; the choice

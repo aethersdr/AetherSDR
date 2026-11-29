@@ -4,6 +4,7 @@
 // replies enter onCivFrame directly. No socket, peer, or event-loop wait.
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
+#include "core/backends/icom/IcomStream.h"
 #include "TxTestAuthority.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -29,6 +30,16 @@ using namespace AetherSDR::icom;
 
 namespace AetherSDR::icom {
 
+struct IcomStreamTestAccess {
+    static IcomStream* ready(QObject* parent)
+    {
+        auto* stream = new IcomStream(parent);
+        stream->m_testWriter = [](std::span<const std::uint8_t>) {};
+        stream->m_ready = true;
+        return stream;
+    }
+};
+
 struct IcomCivBackendTestAccess {
     static void prepare(IcomCivBackend& b, const char* modelName,
                         std::uint64_t generation = 1)
@@ -43,6 +54,14 @@ struct IcomCivBackendTestAccess {
         b.m_sessionGeneration = generation;
         b.m_mode = CivMode::Usb;
         b.m_frequencyHz = 14'100'000;
+    }
+    static void ownStream(IcomCivBackend& b)
+    {
+        IcomSession& session = *b.m_session;
+        session.m_control = IcomStreamTestAccess::ready(&session);
+        session.m_serial = IcomStreamTestAccess::ready(&session);
+        session.m_advertisedCivAddress = b.m_model->civAddress;
+        session.m_connected = session.m_authOk = session.m_haveRadioId = session.m_streamGranted = true;
     }
     static void deliver(IcomCivBackend& b, CivFrame frame, std::uint64_t generation = 1,
                         std::uint8_t destination = kControllerAddress)
@@ -2390,6 +2409,94 @@ void testStandbyDisconnectGuards()
     runPreflight(true, false);
 }
 
+void testOwnedStandbyDisconnect()
+{
+    using Access = IcomCivBackendTestAccess;
+    const auto sentCount = [](const IcomCivBackend& backend, std::uint8_t command,
+                              std::uint8_t sub, const std::vector<std::uint8_t>& data) {
+        const auto issued = Access::issued(backend);
+        return std::count_if(issued.begin(), issued.end(), [&](const CivFrame& frame) {
+            return frame.cmd == command && frame.hasSub && frame.sub == sub && frame.data == data;
+        });
+    };
+    IcomCivBackend b;
+    Access::prepare(b, "IC-7300MK2");
+    Access::forgetIdentity(b);
+    Access::sessionConnected(b);
+    Access::deliver(b, frame(cmd::kReadId, 0, {0xB6}));
+    Access::forget(b);
+    Access::ownStream(b);
+
+    QSignalSpy status(&b, &IRadioBackend::disconnectStatus);
+    QSignalSpy disconnected(&b, &IRadioBackend::disconnected);
+    QSignalSpy monitor(&b, &IRadioBackend::audioFrameReady);
+    QSignalSpy slices(&b, &IRadioBackend::sliceAudioFrameReady);
+    const std::vector<float> mono(4096, 0.25f);
+    Access::audio(b, mono);
+    const PcmFrame queued = monitor.isEmpty() ? PcmFrame{} : qvariant_cast<PcmFrame>(monitor.last().first());
+    check(queued.current() && !slices.isEmpty(), "speaker and slice audio are live before standby");
+    monitor.clear();
+    slices.clear();
+
+    b.disconnectRadio({.requestStandby = true});
+    Access::audio(b, mono);
+    check(!queued.current() && monitor.isEmpty() && slices.isEmpty(),
+          "standby entry retires queued RX audio and stops publishing new frames");
+    check(sentCount(b, cmd::kSetting, settingSub::kMenu, {0x01, 0x09}) == 1
+              && sentCount(b, cmd::kPower, 0, {}) == 0,
+          "owned standby reads the MK2 power-off setting first");
+    Access::deliver(b, frame(cmd::kSetting, settingSub::kMenu, {0x01, 0x09, 0x01}));
+    Access::deliver(b, frame(cmd::kControl, control::kPtt, {0x00}));
+    Access::deliver(b, frame(kCivOk, std::nullopt, {})); // ACK from a safety write
+    check(sentCount(b, cmd::kControl, control::kPtt, {0x00}) == 1
+              && sentCount(b, cmd::kControl, control::kPtt, {}) == 2
+              && sentCount(b, cmd::kPower, 0, {}) == 0,
+          "the first RX reply sends safety writes, then only the second RX reply can authorize power-off");
+    if (b.isConnected()) {
+        Access::deliver(b, frame(cmd::kControl, control::kPtt, {0x00}));
+    }
+    check(sentCount(b, cmd::kPower, 0, {}) == 1 && disconnected.isEmpty(),
+          "the second directed RX reply sends power-off once and waits for the ACK");
+    TxTestAuthority authority;
+    b.setKeying(true, authority.operation);
+    if (b.isConnected()) {
+        Access::deliver(b, frame(cmd::kControl, control::kPtt, {0x00}));
+        QCoreApplication::processEvents();
+    }
+    check(sentCount(b, cmd::kControl, control::kPtt, {0x01}) == 0 && disconnected.isEmpty(),
+          "standby pending refuses keying and a typed reply cannot complete power-off");
+    if (b.isConnected()) {
+        Access::deliver(b, frame(kCivOk, std::nullopt, {}));
+        QCoreApplication::processEvents();
+    }
+    check(disconnected.count() == 1 && !status.isEmpty()
+              && status.last().first().toString().contains(QStringLiteral("accepted"))
+              && sentCount(b, cmd::kControl, control::kPtt, {0x00}) == 1,
+          "a power ACK reports acceptance and disconnects once without repeating the safety writes");
+
+    IcomCivBackend keyed;
+    Access::prepare(keyed, "IC-7300MK2");
+    Access::ownStream(keyed);
+    Access::expectPttConfirmation(keyed, false);
+    QSignalSpy keyedDisconnected(&keyed, &IRadioBackend::disconnected);
+    keyed.disconnectRadio({.requestStandby = true});
+    check(sentCount(keyed, cmd::kSetting, settingSub::kMenu, {0x01, 0x09}) == 0
+              && keyedDisconnected.count() == 1,
+          "a keyed radio skips the standby preflight and disconnects normally");
+
+    IcomCivBackend ic705;
+    Access::prepare(ic705, "IC-705");
+    Access::ownStream(ic705);
+    QSignalSpy ic705Disconnected(&ic705, &IRadioBackend::disconnected);
+    ic705.disconnectRadio({.requestStandby = true});
+    check(sentCount(ic705, cmd::kSetting, settingSub::kMenu, {0x00, 0x73}) == 1,
+          "IC-705 standby reads SET 0073");
+    Access::deliver(ic705, frame(cmd::kSetting, settingSub::kMenu, {0x00, 0x73, 0x00}));
+    QCoreApplication::processEvents();
+    check(sentCount(ic705, cmd::kPower, 0, {}) == 0 && ic705Disconnected.count() == 1,
+          "IC-705 Shutdown only skips power-off and disconnects once");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("icom-backend-seam-test"));
@@ -2403,6 +2510,7 @@ int main(int argc, char** argv)
 
     testStaleGenerationDropped();
     testStandbyDisconnectGuards();
+    testOwnedStandbyDisconnect();
     testSwrMinimumHold();
     testIc705PreampFrequencyRanges();
     testRangePreampReadPrecedesQueuedMeters();
