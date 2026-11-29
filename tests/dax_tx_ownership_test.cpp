@@ -612,7 +612,7 @@ void moxKeysFlexDigitalMode()
 }
 
 // A DAX-audio key-up refused because this client's stream is deselected says
-// so. Before, the refusal returned ahead of every notification (#4640).
+// so (#4640).
 void deselectedStreamRefusalSaysWhy()
 {
     const auto run = [](bool deselected, const char* claim) {
@@ -646,6 +646,26 @@ void deselectedStreamRefusalSaysWhy()
     run(false, "an absent stream, which a producer may still be creating, raises no notice");
 }
 
+// Silent while a take is in flight or its outcome is unconfirmed.
+void pendingSelectionRefusalIsSilent()
+{
+    for (const bool timedOut : {false, true}) {
+        Fixture f;
+        f.stream(false);
+        (void)f.action(QStringLiteral("take"));
+        if (timedOut) { DaxTxOwnershipTestAccess::timeout(f.model); }
+        QStringList notices;
+        QObject::connect(&f.model, &RadioModel::interlockNotificationRequested, &f.model,
+                         [&](const QString& message, const QString&, const QString&) { notices << message; });
+        const TxCoordinator::Producer producer = f.model.registerTxProducer(&f.audio);
+        const bool keyed = f.model.setProducerTransmit(producer.request(), true, TransmitModel::PttSource::Dax);
+        QCoreApplication::processEvents();
+        check(!keyed && notices.isEmpty(), timedOut
+              ? "a refusal while selection is unconfirmed after a timeout raises no notice"
+              : "a refusal while a take is in flight raises no notice");
+    }
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settings(QStringLiteral("dax-tx-ownership-test"));
@@ -656,6 +676,6 @@ int main(int argc, char** argv)
     failuresAndClients(); mediaAndSourceFlags(); lifecycle(); creationAndBusy();
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
-    deselectedStreamRefusalSaysWhy();
+    deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     return failures ? 1 : 0;
 }

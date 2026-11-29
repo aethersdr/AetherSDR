@@ -5432,8 +5432,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     const bool daxInput = backendCapabilities().hasDaxStreams
         && (source == TransmitModel::PttSource::Dax || source == TransmitModel::PttSource::Wspr);
     if (tx && daxInput && !daxTxStreamReady()) {
-        // This return used to come before every notification, so a deselected
-        // stream refused the key-up with nothing said (#4640).
+        // A confirmed-deselected stream says why it refused (#4640).
         if (source == TransmitModel::PttSource::Dax) {
             (void)noticeDaxTxKeyRefused(QStringLiteral("DAX"));
         }
