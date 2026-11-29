@@ -95,7 +95,7 @@ and later), `build.py` produces archives with a different size and hash and **id
 contents**. That is not a change in the tree. To confirm it, compare the contents:
 
 - every member of `AetherFT8.ssdr_waveform` has the same CRC and size as in the pinned
-  package (`python3 -m zipfile -l`, or `unzip -v`);
+  package (`unzip -v` lists both; `python3 -m zipfile -l` shows sizes only);
 - the gunzipped layer of `AetherFT8.tar.gz` hashes to the same `diff_id` as the pinned
   container's.
 

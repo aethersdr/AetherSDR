@@ -120,7 +120,8 @@ struct Ft8Status {
 // by size and SHA-256 and checked before anything is sent to the radio, so
 // a damaged resource installs nothing. WsprPackage has the same shape.
 //
-// ⚠ Rebuild with `tools/ft8-agent/build.py` ON LINUX, copy both results to
+// ⚠ Rebuild with `tools/ft8-agent/build.py` ON LINUX, with a stock-zlib Python
+// (see "Re-pinning" in tools/ft8-agent/README.md), copy both results to
 // resources/waveforms/, and bump the version, hashes and sizes here
 // together. A package built on Windows installs and then silently never
 // runs -- only the zip container differs, and nothing reports the problem.
