@@ -141,6 +141,13 @@ struct Hl2HardwareOptions {
         return codec != Codec::None;
     }
 
+    // Whether the gateware's own CW sidetone registers (0x0f/0x10) exist. Read
+    // from HL2 gateware 74.2 localaudio.v, which only the AK4951 board builds.
+    [[nodiscard]] constexpr bool hasGatewareSidetone() const noexcept
+    {
+        return codec == Codec::Ak4951;
+    }
+
     // The speaker level as a multiplier, already clamped. 0.0 when there is no
     // codec, so a caller that forgets to check hasLocalCodec() produces silence
     // rather than sending samples to a radio whose audio slot is EADDR.

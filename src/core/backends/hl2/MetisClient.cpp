@@ -1204,6 +1204,19 @@ void MetisClient::setLocalCodec(bool present)
     }
 }
 
+void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
+{
+    const bool changed = present != m_params.gatewareSidetone
+        || volume != m_params.sidetoneVolume || pitchHz != m_params.sidetonePitchHz;
+    m_params.gatewareSidetone = present;
+    m_params.sidetoneVolume = volume;
+    m_params.sidetonePitchHz = pitchHz;
+    if (changed && present) {
+        queueOneShotIfRunning(ccCwSidetoneVolume(volume));
+        queueOneShotIfRunning(ccCwSidetonePitch(pitchHz));
+    }
+}
+
 void MetisClient::submitSpeakerAudio(const QByteArray& interleavedInt16)
 {
     if (!m_params.hasCodec)
@@ -2258,8 +2271,11 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         // `slotCount`, not `slots`: Qt #defines `slots` to nothing.
         // Plus the 0x09 route bank once this session's route has left ANT
         // (m_txRouteInRotation); a session that never did has no such slot.
+        // Then, on an AK4951 board only, the two gateware sidetone banks.
         const std::size_t nFreq = m_ccRxFreq.size();
-        const std::size_t slotCount = nFreq + 2 + (m_txRouteInRotation ? 1 : 0);
+        const std::size_t routeSlots = m_txRouteInRotation ? 1 : 0;
+        const std::size_t sidetoneSlots = m_params.gatewareSidetone ? 2 : 0;
+        const std::size_t slotCount = nFreq + 2 + routeSlots + sidetoneSlots;
         const std::size_t slot = m_roundRobin % slotCount;
         if (slot < nFreq)
             b = m_ccRxFreq[slot];
@@ -2267,8 +2283,12 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
             b = currentGainBank();
         else if (slot == nFreq + 1)
             b = m_ccTxLnaGain;
-        else
+        else if (slot == nFreq + 2 && routeSlots != 0)
             b = txDriveBank();
+        else if (slot == nFreq + 2 + routeSlots)
+            b = ccCwSidetoneVolume(m_params.sidetoneVolume);
+        else
+            b = ccCwSidetonePitch(m_params.sidetonePitchHz);
         ++m_roundRobin;
     }
     // MOX rides in C0 bit 0 of EVERY frame, so BOTH sub-frames carry it -- the
