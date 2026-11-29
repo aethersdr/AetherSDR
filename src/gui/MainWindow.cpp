@@ -6674,11 +6674,13 @@ void MainWindow::buildUI()
 
     m_kpa500Container = new QWidget;
     m_kpa500Container->setObjectName(QStringLiteral("kpa500Indicator"));
-    m_kpa500Container->setCursor(Qt::PointingHandCursor);
+    // Cursor and tooltip are set by updateKpa500Style() in wireMeters() based on
+    // live state; do not hard-code PointingHandCursor here. (#7549)
     m_kpa500Container->setToolTip("Elecraft KPA500");
     m_kpa500Container->setAccessibleName("KPA500: Unknown");
-    m_kpa500Container->setProperty("aetherStateCycle",
-        QStringLiteral("Press to toggle OPERATE/STANDBY or clear fault"));
+    // aetherStateCycle not set: the action wording is per-state (switch to
+    // Standby / Operate / clear fault), so updateKpa500Style() sets the
+    // accessible description directly rather than using the generic pattern. (#7549)
     m_kpa500Container->installEventFilter(this);
     keyboardOperable(m_kpa500Container);
     m_kpa500Container->setVisible(false);

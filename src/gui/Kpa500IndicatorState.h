@@ -52,4 +52,17 @@ inline Kpa500IndicatorState kpa500IndicatorState(
     return            {QStringLiteral("–"),       QStringLiteral("color.text.secondary")};
 }
 
+// Action gate for the clickable indicator (#7549).
+// Returns true when a left-click on the main-panel indicator should be
+// honoured: the label is one of the three actionable states AND the
+// connection is fully available for commands.
+// controlBlocked = !Kpa500Connection::controlAvailable()
+inline bool kpa500IsActionable(const QString& label, bool controlBlocked)
+{
+    if (controlBlocked) return false;
+    return label == QStringLiteral("OPERATE")
+        || label == QStringLiteral("STANDBY")
+        || label == QStringLiteral("FAULT");
+}
+
 } // namespace AetherSDR

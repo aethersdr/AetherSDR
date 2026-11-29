@@ -205,7 +205,7 @@ the radio disconnects. Closing the amplifier connection hides it.
 | **OFF** | Confirmed power off | Muted |
 | **–** | The amplifier is not responding or the required readback is unknown or stale | Muted |
 
-The indicator reports status; use the applet to change amplifier settings.
+The indicator is clickable when the amplifier is not transmitting and no maintenance operation is in progress: **OPERATE** switches to Standby, **STANDBY** switches to Operate, and **FAULT** clears the fault. **TX**, **OFF** and **–** are not clickable. The applet provides full amplifier control.
 
 The applet shows power with a peak marker, SWR, temperature,
 voltage, current, confirmed band and amplifier state. **Standby**, **Operate**,

@@ -1181,7 +1181,11 @@ void MainWindow::activateStatusIndicator(QObject* obj)
     }
     if (obj == m_kpa500Container) {
         // OPERATE → STANDBY, STANDBY → OPERATE, FAULT → clearFault. (#7549)
-        // TX is interlocked; OFF and "–" are not in the click cycle.
+        // Guard on controlAvailable(): mirrors the full setOperate/clearFault guard
+        // so the cursor/tooltip and the action are always in sync. Covers busy(),
+        // maintenanceBusy(), m_powerCheckOnly and m_powerOffRequested. (#7549)
+        if (!m_kpa500Conn.controlAvailable())
+            return;
         const bool live = m_kpa500Conn.isConnected() && m_kpa500Conn.isResponding();
         const auto [label, token] = kpa500IndicatorState(
             m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters());
@@ -1192,7 +1196,7 @@ void MainWindow::activateStatusIndicator(QObject* obj)
         } else if (label == QStringLiteral("FAULT")) {
             m_kpa500Conn.clearFault();
         }
-        // TX: RF live — click silently ignored. OFF: not in cycle. "–": not responding.
+        // OFF and "–" are not in the click cycle.
         return;
     }
     if (obj == m_txIndicator) {

@@ -268,16 +268,21 @@ void Kpa500Connection::setAutoReconnect(bool on)
     }
 }
 
+bool Kpa500Connection::controlAvailable() const
+{
+    return !maintenanceBusy() && m_responding && !m_powerCheckOnly && !m_powerOffRequested && !busy();
+}
+
 void Kpa500Connection::setOperate(bool on)
 {
-    if (maintenanceBusy() || !m_responding || m_powerCheckOnly || m_powerOffRequested || busy()) { return; }
+    if (!controlAvailable()) { return; }
     sendRaw(on ? Kpa500::buildOperate() : Kpa500::buildStandby());
     sendRaw(Kpa500::buildQuery("OS"));
 }
 
 void Kpa500Connection::clearFault()
 {
-    if (maintenanceBusy() || !m_responding || m_powerCheckOnly || m_powerOffRequested || busy()) { return; }
+    if (!controlAvailable()) { return; }
     sendRaw(Kpa500::buildClearFault());
     sendRaw(Kpa500::buildQuery("FL"));
 }

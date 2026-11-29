@@ -184,6 +184,28 @@ int main(int argc, char** argv)
               && tx_r.colorToken  == "color.accent.danger");
     }
 
+    // ── kpa500IsActionable — action gate for the clickable indicator (#7549) ─────
+    // The gate must reflect controlAvailable(), not just busy() or the display-TX
+    // threshold (nigelfenton Point 1: at 3 W forward the label stays OPERATE but
+    // the click must be suppressed; Point 2: same applies during maintenance and
+    // while m_powerOffRequested). Second arg: suppressed = !controlAvailable().
+    {
+        // controlAvailable() — controlBlocked=false → actionable states open.
+        check("OPERATE + !controlBlocked → actionable",   kpa500IsActionable("OPERATE",  false));
+        check("STANDBY + !controlBlocked → actionable",   kpa500IsActionable("STANDBY",  false));
+        check("FAULT   + !controlBlocked → actionable",   kpa500IsActionable("FAULT",    false));
+
+        // !controlAvailable() — controlBlocked=true → ALL states blocked.
+        check("OPERATE + controlBlocked → not actionable", !kpa500IsActionable("OPERATE", true));
+        check("STANDBY + controlBlocked → not actionable", !kpa500IsActionable("STANDBY", true));
+        check("FAULT   + controlBlocked → not actionable", !kpa500IsActionable("FAULT",   true));
+
+        // States outside the click cycle are never actionable.
+        check("TX  → never actionable",          !kpa500IsActionable("TX",      false));
+        check("OFF → never actionable",           !kpa500IsActionable("OFF",     false));
+        check("–   → never actionable",           !kpa500IsActionable("–",       false));
+    }
+
     std::printf("\n%s\n", g_failed == 0 ? "All tests passed." : "SOME TESTS FAILED.");
     return g_failed;
 }
