@@ -10373,9 +10373,9 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
 
     // Gate modem audio on PTT (prevents radio pre-buffer build-up)
     if (!m_transmitting) {
+        // One line per episode from the counter, in place of a warning for
+        // every block (EOO race?).
         noteDaxTxFeedDrop(DaxTxFeedDrop::RadioNotTransmitting);
-        qCWarning(lcAudio) << "AudioEngine: sendModemTxAudio PTT gate closed —"
-                           << float32pcm.size() << "bytes dropped (EOO race?)";
         return;
     }
 

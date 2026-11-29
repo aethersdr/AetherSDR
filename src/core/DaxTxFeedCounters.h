@@ -26,8 +26,16 @@ class TxAudioDropCounters {
 public:
     static constexpr qint64 kLogIntervalMs = 5000;
 
+    // What happened to the most recent block: the counts run from app start,
+    // so "some audio got out once" does not say audio is getting out now.
+    enum class Outcome : int { None, Out, Dropped };
+
     void noteIn() { m_in.fetch_add(1, std::memory_order_relaxed); }
-    void noteOut() { m_out.fetch_add(1, std::memory_order_relaxed); }
+    void noteOut()
+    {
+        m_out.fetch_add(1, std::memory_order_relaxed);
+        m_lastOutcome.store(static_cast<int>(Outcome::Out), std::memory_order_relaxed);
+    }
 
     // True when this drop should be logged. nowMs is any monotonic clock.
     bool noteDrop(Reason reason, qint64 nowMs)
@@ -36,6 +44,7 @@ public:
         if (index >= N) { return false; }
         m_drops[index].fetch_add(1, std::memory_order_relaxed);
         m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
+        m_lastOutcome.store(static_cast<int>(Outcome::Dropped), std::memory_order_relaxed);
         const quint64 out = m_out.load(std::memory_order_relaxed);
         const bool newEpisode = m_loggedReason.load(std::memory_order_relaxed) != static_cast<int>(index)
             || m_loggedOut.load(std::memory_order_relaxed) != out;
@@ -56,8 +65,23 @@ public:
         return index < N ? m_drops[index].load(std::memory_order_relaxed) : 0;
     }
     int lastDrop() const { return m_lastDrop.load(std::memory_order_relaxed); }
+    Outcome lastOutcome() const
+    {
+        return static_cast<Outcome>(m_lastOutcome.load(std::memory_order_relaxed));
+    }
+    // "none", `outName` or "dropped", for the published counts.
+    QString lastOutcomeName(QLatin1String outName) const
+    {
+        switch (lastOutcome()) {
+        case Outcome::Out:     return QString(outName);
+        case Outcome::Dropped: return QStringLiteral("dropped");
+        case Outcome::None:    break;
+        }
+        return QStringLiteral("none");
+    }
 
 private:
+    std::atomic<int> m_lastOutcome{static_cast<int>(Outcome::None)};
     std::atomic<quint64> m_in{0};
     std::atomic<quint64> m_out{0};
     std::array<std::atomic<quint64>, N> m_drops{};
@@ -103,7 +127,11 @@ public:
     static bool expectedWhenIdle(DaxTxFeedDrop drop) { return drop == DaxTxFeedDrop::RadioNotTransmitting; }
 
     void noteBlock() { m_counts.noteIn(); }
-    void notePacketSent() { m_counts.noteOut(); }
+    void notePacketSent()
+    {
+        m_packets.fetch_add(1, std::memory_order_relaxed);
+        m_counts.noteOut();
+    }
     // A host-modulating radio (Hermes-Lite 2) has no packet plane: the block is
     // handed to the backend's modulator whole.
     void noteHostBlock()
@@ -115,30 +143,37 @@ public:
 
     quint64 blocks() const { return m_counts.in(); }
     quint64 hostBlocks() const { return m_hostBlocks.load(std::memory_order_relaxed); }
-    quint64 packetsSent() const { return m_counts.out() - hostBlocks(); }
+    // Its own counter, not out() minus hostBlocks(): two separate loads can
+    // straddle a hand-off and read as -1.
+    quint64 packetsSent() const { return m_packets.load(std::memory_order_relaxed); }
     quint64 drops(DaxTxFeedDrop drop) const { return m_counts.drops(drop); }
 
     QJsonObject toJson() const
     {
         QJsonObject dropped;
+        quint64 droppedTotal = 0;
         for (std::size_t i = 0; i < kReasons; ++i) {
             const auto reason = static_cast<DaxTxFeedDrop>(i);
             dropped[name(reason)] = static_cast<qint64>(drops(reason));
+            droppedTotal += drops(reason);
         }
         const int last = m_counts.lastDrop();
         return {
             {QStringLiteral("blocks_in"), static_cast<qint64>(blocks())},
             {QStringLiteral("packets_sent"), static_cast<qint64>(packetsSent())},
             {QStringLiteral("blocks_to_host_modulator"), static_cast<qint64>(hostBlocks())},
+            {QStringLiteral("blocks_dropped"), static_cast<qint64>(droppedTotal)},
             {QStringLiteral("dropped"), dropped},
             {QStringLiteral("last_drop"), last < 0
                 ? QString() : QString(name(static_cast<DaxTxFeedDrop>(last)))},
+            {QStringLiteral("last_outcome"), m_counts.lastOutcomeName(QLatin1String("sent"))},
         };
     }
 
 private:
     static constexpr std::size_t kReasons = static_cast<std::size_t>(DaxTxFeedDrop::Count);
     TxAudioDropCounters<DaxTxFeedDrop, kReasons> m_counts;
+    std::atomic<quint64> m_packets{0};
     std::atomic<quint64> m_hostBlocks{0};
 };
 
@@ -189,6 +224,7 @@ public:
             {QStringLiteral("dropped"), dropped},
             {QStringLiteral("last_drop"), last < 0
                 ? QString() : QString(name(static_cast<TciTxAudioDrop>(last)))},
+            {QStringLiteral("last_outcome"), m_counts.lastOutcomeName(QLatin1String("forwarded"))},
         };
     }
 

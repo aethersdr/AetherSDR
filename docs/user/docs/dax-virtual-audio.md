@@ -76,21 +76,21 @@ the transmitter.
 
 ### When AetherSDR creates its DAX TX stream
 
-AetherSDR does not create its DAX TX stream when it connects. Until something below asks for one, **TX stream** reads **Not selected** and there is no stream to select. On a FlexRadio, the stream is created by:
+AetherSDR creates its DAX TX stream when something below asks for one. Until then, **TX stream** reads **Not selected** and there is no stream to select. On a FlexRadio, the stream is created by:
 
 - **The TX stream toggle.** Clicking **Not selected** creates the stream if there is none and selects it. This does not key the radio.
 - **A TCI key-up that carries audio.** The stream is created at the key-up, not when the program connects or changes mode. The key-up waits for the radio to confirm the new stream, for up to three seconds.
-- **The DAX bridge on Linux and macOS.** With **DAX** enabled, the stream is created when the TX slice goes to a digital mode (DIGU or DIGL). On Windows there is no built-in bridge, so this route does not apply.
-- **AetherSDR's own audio sources**, when they start a transmission: RADE, AetherModem (AX.25), the WSPR beacon, the voice keyer and TX Playback.
+- **The DAX bridge on Linux and macOS.** The stream is created when **DAX** is switched on, in any mode. The **Enabled** setting is remembered, so if DAX was left on, that is about three seconds after connecting. The TX slice going to a digital mode (DIGU or DIGL) starts the bridge too. On Windows there is no built-in bridge, so this route does not apply.
+- **AetherSDR's own audio sources.** AetherModem (AX.25), the WSPR beacon, the voice keyer and TX Playback create it when they start a transmission. RADE creates it when RADE is switched on for a slice.
 
 Two things do not create it:
 
 - **CAT keying.** A rigctld or SmartSDR-CAT key-up keys the radio without AetherSDR's stream. That is how a program using SmartSDR DAX transmits.
 - **The mic source.** The **MIC**/**PC** selection decides where voice audio comes from. It does not decide whether the DAX TX stream is created, and both streams can exist together.
 
-A stream that exists but is **Not selected** is never selected for you: a TCI or other DAX-audio key-up is refused until you select it.
+When the stream exists but reads **Not selected**, AetherSDR never selects it for a TCI or other DAX-audio key-up, which is refused until you select it. The built-in WSPR beacon is the exception: it selects the stream for its frame and hands it back afterwards.
 
-To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in a support bundle. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off, the radio in receive, or audio arriving and not being sent, with the reason.
+To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason.
 
 ### Wiring WSJT-X (Linux and macOS)
 

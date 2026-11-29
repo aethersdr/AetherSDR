@@ -3441,32 +3441,35 @@ no stream selector.
 
 The reply also carries `txChain`, beside `daxtx` and not inside it (`daxtx` is
 unchanged, and the `txChain` property returns the block alone). `txChain` is the
-DAX TX chain's own verdict, the same block the support bundle
-carries as `audio_devices.tx_chain`. It answers "audio is being sent and there
+DAX TX chain's own verdict, the same block the Help → Slice Troubleshooting…
+report carries as `audio_devices.tx_chain`. It answers "audio is being sent and there
 is no RF" by naming the first stage that is missing:
 
 | Stage | True when |
 |---|---|
 | `stream_created` | this client has a `dax_tx` stream |
 | `stream_selected` | the radio reports that stream as this client's and selected |
-| `dax_source_on` | the radio's `transmit dax` flag is on (or the low-latency route is in use) |
+| `dax_source_on` | while transmitting: the radio's `transmit dax` flag is on, or the low-latency route is in use. In receive it is not judged (`judged` is false), because a DAX-audio key-up sets the flag for itself |
 | `radio_transmitting` | the interlock reports transmit |
-| `audio_reaching_radio` | at least one packet has been sent since the app started |
+| `audio_reaching_radio` | the most recent block on the DAX path went out (`feed.last_outcome` is `sent`) |
 
 `first_missing` is the first stage that is false, `verdict` says it in a
 sentence, and `foreign_owner` is the handle of another client that holds a
 selected `dax_tx` stream, when there is one. The stream and key stages describe
-the moment of the read; the audio stage is counters since the app started.
+the moment of the read. The counters run from app start, so the audio stage is
+judged on the most recent block alone: a good over earlier in the session does
+not hide a failing one.
 
 `feed` holds those counters: blocks in on the DAX path, packets sent
 (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
 dropped inside the audio engine by reason (`wspr_active`,
 `stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
 `mic_voice_active`, `input_rejected`, `packet_not_permitted`), with
-`last_drop`. `blocks_in` also counts audio the engine generates itself on that
+`blocks_dropped`, `last_drop` and `last_outcome` (`none`, `sent` or `dropped`). `blocks_in` also counts audio the engine generates itself on that
 path: the WSPR beacon and the AX.25 modem. `feed.tci` is the TCI layer's count
 of frames that never got that far (`not_tx_client`, `tx_context_closed`,
-`malformed`); it is null until a TCI server has started. A new drop reason is
+`malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
+is null only when the app has no TCI server object. A new drop reason is
 logged once per episode under `aether.dax` or `aether.cat`, not once per block.
 
 | Field | Meaning |

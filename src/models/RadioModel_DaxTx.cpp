@@ -212,6 +212,7 @@ QJsonObject RadioModel::daxTxChainState() const
         {QStringLiteral("connected"), isConnected()},
         {QStringLiteral("applicable"), m_backend && backendCapabilities().canTransmit
             && backendCapabilities().hasDaxStreams},
+        {QStringLiteral("can_transmit"), m_backend && backendCapabilities().canTransmit},
         {QStringLiteral("stream_id"), streamToken(m_daxTxStreamId)},
         {QStringLiteral("stream_created"), m_daxTxStreamId != 0},
         {QStringLiteral("create_pending"), m_daxTxCreatePending},

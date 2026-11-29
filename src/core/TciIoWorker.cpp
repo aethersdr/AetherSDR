@@ -1085,7 +1085,9 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
             inputFramesSrcRate = stereoFrames;
             pcm = m_txResampler->processStereoToStereo(fSrc, stereoFrames);
         }
-        if (pcm.isEmpty()) { noteTxAudioDrop(TciTxAudioDrop::Malformed); return; }
+        // A very short frame can leave the resampler with no output yet. That
+        // is a well-formed frame, so it is not counted as a drop.
+        if (pcm.isEmpty()) { return; }
     }
 
     auto* dst = reinterpret_cast<float*>(pcm.data());
