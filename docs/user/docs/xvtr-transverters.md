@@ -104,18 +104,38 @@ follow-up and will allow transmitting on a transverter band at a safe power.
 TCI clients see `tx_enable:<trx>,false;` while a transverter is active, and
 `true` again when it is cleared, so a client can disable its own TX controls.
 
-While the radio is transmitting or sending a TUNE carrier, a tune onto a
-transverter band is refused with the notice "Unkey before tuning to the *name*
-transverter band", and the radio stays where it is. Unkey first, then tune.
+While the radio is keyed, a tune onto a transverter band is refused with the
+notice "Unkey before tuning to the *name* transverter band", and the radio stays
+where it is. Keyed means a MOX or TUNE from AetherSDR, the radio's own PTT,
+footswitch or front-panel key, or a CW text (CWX) message the radio may still be
+sending. A CWX message counts as keyed from the moment it is sent until the
+longest time it could take at the current speed, plus a second; clearing the
+message ends that at once. Unkey first, then tune.
+
+The same tune is refused while VOX is on, with the notice "Turn VOX off before
+tuning to the *name* transverter band": on the transverter's IF, VOX would key
+the radio on audio. Turn VOX off, then tune.
+
+AetherSDR sees the radio's own key through its regular poll (every 250 ms on
+the IC-705), so a tune sent within that time of a front-panel key-up or key-down
+is judged on the last reading.
 
 TCI reports the transmit frequency through the TX LO (`tx_frequency` is
 2400.040 MHz for a 10489.540 MHz QO-100 downlink).
 
-While client transverters are configured, TCI's `vfo_limits` upper limit is
-raised to the top of the highest transverter band (10490 MHz for the QO-100
-example), so a client that keeps to the advertised range can still tune it.
-A client that is already connected gets the new `vfo_limits` when the list
-changes. Without client transverters the limits are unchanged.
+While client transverters are configured, the upper limit in TCI's
+`vfo_limits` is raised to the top of the highest transverter band (10490 MHz
+for the QO-100 example), both in the start-up burst and in the answer to a
+`vfo_limits` query. The value is not re-sent after start-up: TCI defines
+`vfo_limits` as a start-up message, so a client that connected before you
+changed the list sees the new limit when it reconnects or queries. Without
+client transverters the limits are unchanged.
+
+The range is advertised as one block from the radio's bottom edge to the top
+transverter band, although the radio cannot tune the gap between them; a tune
+into that gap is refused with a notice. WSJT-X 3.0.2 and JTDX do not act on
+`vfo_limits` at all; they reach 10489.540 MHz because they apply their own
+limits.
 
 ## Using transverter bands
 

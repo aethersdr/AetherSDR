@@ -2596,7 +2596,13 @@ private:
                                            std::function<void()> finished = {});
     ReceiveDispatch dispatchCwxRequest(const CwTextRequest& request, TxCoordinator::Operation operation,
                                        int epoch, int nChars, RadioControlFence current);
-    bool dispatchCwxText(const QString& text, TxCoordinator::Operation operation);
+    bool dispatchCwxText(const QString& text, TxCoordinator::Operation operation, int wpm);
+    // A radio-side text keyer (CI-V) is handed the whole message at once and
+    // reports nothing while it plays, so the model ends the Cwx activity at
+    // hand-off. Until this time (txMonotonicMs) the message may still be
+    // keying the radio between break-in gaps; 0 when nothing is playing.
+    qint64 m_cwxMayPlayUntilMs{0};
+    bool cwxMayStillBePlaying() const;
     void finishCwxDispatch(int epoch, bool untrackedMacro, TxCoordinator::Intent intent);
     TxCoordinator::Completion trackCwxQueue(const TxCoordinator::Operation& operation);
     bool hostCwTextRoute() const;

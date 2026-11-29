@@ -2753,8 +2753,7 @@ RadioModel::RadioModel(QObject* parent)
         return dispatchCwxRequest(request, m_cwxCommandOperation, epoch, nChars, std::move(current));
     });
     m_cwxModel.setTextSender([this](const QString& text, int wpm) {
-        Q_UNUSED(wpm);
-        return dispatchCwxText(text, m_cwxCommandOperation);
+        return dispatchCwxText(text, m_cwxCommandOperation, wpm);
     });
     m_cwxModel.setMacroTemplateStore({
         [this](int idx) { return CwxMacroTemplateSettings::load(settingsScope(), idx); },
@@ -2781,6 +2780,7 @@ RadioModel::RadioModel(QObject* parent)
             && backendCapabilities().hasRadioSideCwKeyer) {
             m_backend->abortCwText(operation.permitsCleanup() ? operation : m_txCoordinator.cleanupFence(),
                                    trackTxQueue(operation));
+            m_cwxMayPlayUntilMs = 0;   // the radio's message is stopped
         }
         endLocalTxActivity(intent);
     });
@@ -4962,7 +4962,13 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
     // active transverter, the stored list and the capabilities untouched.
     probe = m_clientXvtrs;
     const std::optional<double> radioMhz = probe.toRadioMhz(requestedMhz);
-    if (m_transmitModel.isTransmitting() || m_transmitModel.isTuning()) {
+    // Keyed by anything: this client's MOX or TUNE, the radio's own PTT,
+    // footswitch or front-panel key (observed into m_mox by the poll), a TX
+    // activity in flight, or a CI-V text keyer message that may still be
+    // playing after its hand-off.
+    const bool keyed = m_transmitModel.isTransmitting() || m_transmitModel.isTuning()
+        || m_transmitModel.isMox() || activeTxActivities() != 0 || cwxMayStillBePlaying();
+    if (keyed) {
         // Receive-only (#6472 ruling 4): the key-on refusal cannot see a tune
         // made after key-on, and a keyed radio must not be moved onto a
         // transverter's IF.
@@ -4978,6 +4984,20 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
                 QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
             return std::nullopt;
         }
+    }
+    if (m_transmitModel.voxEnable() && radioMhz && probe.active()
+        && probe.activeIndex() != m_clientXvtrs.activeIndex()) {
+        // VOX already on would key the radio on audio once it sits on the
+        // transverter's IF. Refuse rather than turn VOX off (11-20 ruling:
+        // refuse, do not change the operator's state).
+        qCDebug(lcProtocol).noquote()
+            << QStringLiteral("RadioModel: tune %1 MHz refused, VOX on and %2 is receive-only")
+                   .arg(requestedMhz, 0, 'f', 6).arg(probe.active()->name);
+        emitInterlockNotification(
+            tr("Turn VOX off before tuning to the %1 transverter band; it is receive-only.")
+                .arg(probe.active()->name),
+            QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
+        return std::nullopt;
     }
     if (!radioMhz) {
         // backendCapabilities() widens the tuning limit to reach the RF
@@ -9111,6 +9131,7 @@ void RadioModel::onDisconnected()
     m_producerCwPaddleInputs.clear();
     m_cwxActive = false;
     m_cwxDrainArmed = false;
+    m_cwxMayPlayUntilMs = 0;
     // Reset the CWX drain watch and bump its epoch so a watch armed mid-macro
     // at disconnect can't wedge the monotonic guard after reconnect. (#3949)
     m_cwxModel.resetDrainWatch();

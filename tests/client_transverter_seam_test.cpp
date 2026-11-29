@@ -33,6 +33,13 @@ struct RadioModelWakeTestAccess {
     {
         return radio.ensureOwnedPanadapter(modelPanId, nullptr);
     }
+    static unsigned txActivities(const RadioModel& radio) { return radio.activeTxActivities(); }
+    static bool cwxMayStillBePlaying(const RadioModel& radio) { return radio.cwxMayStillBePlaying(); }
+    // Stands in for the clock reaching the end of the CWX play bound.
+    static void expireCwxPlayWindow(RadioModel& radio) { radio.m_cwxMayPlayUntilMs = 1; }
+    // An inconsistent state no production path reaches (teardown and the
+    // qualification refresh both clear the list): pins the pan-centre guard.
+    static void dropQualificationOnly(RadioModel& radio) { radio.m_clientXvtrsAvailable = false; }
 };
 } // namespace AetherSDR
 
@@ -61,7 +68,26 @@ public:
     int tuneOns{0};
     int tuneOffs{0};
     int atuStarts{0};
+    int cwTexts{0};
+    int cwAborts{0};
+    QString lastCwText;
     RadioCapabilities capabilities() const override { return caps; }
+    // A CI-V text keyer: the message is handed over and the write completes at
+    // once, so the model's Cwx activity ends while the radio would still play.
+    QString sendCwText(const QString& text, const AetherSDR::TxCoordinator::Operation&,
+                       const AetherSDR::TxCoordinator::Completion& completion) override
+    {
+        ++cwTexts;
+        lastCwText = text;
+        completion.finish();
+        return {};
+    }
+    void abortCwText(const AetherSDR::TxCoordinator::Operation&,
+                     const AetherSDR::TxCoordinator::Completion& completion) override
+    {
+        ++cwAborts;
+        completion.finish();
+    }
     bool isConnected() const override { return connected; }
     void connectRadio(const RadioConnectRequest&) override { connected = true; }
     void disconnectRadio() override { connected = false; }
@@ -147,6 +173,7 @@ struct Fixture {
         backend->caps.family = QStringLiteral("icom");
         backend->caps.canTransmit = true;
         backend->caps.hasTuner = true;
+        backend->caps.hasRadioSideCwKeyer = true;
         if (qualified) {
             backend->caps.clientTransverters = ClientTransverterSupport{};
         } else {
@@ -336,6 +363,138 @@ static void tuningOntoATransverterWhileKeyedIsRefused()
     f.slice->setFrequency(10489.540);
     check(near(f.backend->lastTuneHz, 28.540e6) && f.active("QO-100"),
           "once unkeyed the same tune is translated and activates the transverter");
+}
+
+// 11-29 review blocker 1(a): a key the radio reports (its own PTT, footswitch
+// or front-panel key) is not this client's MOX, but the radio is keyed.
+static void tuningOntoATransverterWhileTheRadioReportsKeyedIsRefused()
+{
+    Fixture f;
+    f.backend->reportFrequency(14.200);
+    TransmitDelta keyed;
+    keyed.mox = true;
+    f.radio.applyBackendTransmitDeltaForTest(keyed);
+    check(f.radio.transmitModel().isMox() && !f.radio.transmitModel().isTransmitting()
+              && f.backend->keys == 0,
+          "the radio's own key is observed, and this client keyed nothing");
+    const int tunes = f.backend->tunes;
+    f.slice->setFrequency(10489.540);
+    check(f.backend->tunes == tunes && f.active(nullptr),
+          "a tune onto a transverter band while the radio reports keyed reaches no backend tune");
+    check(f.interlocks.contains(QStringLiteral("xvtr-rx-only:QO-100")),
+          "the refusal names the transverter");
+    check(near(f.slice->frequency(), 14.200), "the slice goes back to what the radio reported");
+    f.slice->setFrequency(14.074);
+    check(f.backend->tunes == tunes + 1 && near(f.backend->lastTuneHz, 14.074e6),
+          "a native tune while the radio is keyed is still sent");
+    TransmitDelta released;
+    released.mox = false;
+    f.radio.applyBackendTransmitDeltaForTest(released);
+    f.slice->setFrequency(10489.540);
+    check(near(f.backend->lastTuneHz, 28.540e6) && f.active("QO-100"),
+          "once the radio reports unkeyed the same tune activates the transverter");
+    check(f.backend->keys == 0, "nothing was keyed by the model");
+}
+
+// 11-29 review blocker 1(b): a CI-V text keyer message is handed over whole,
+// and the model's Cwx activity ends at hand-off while the radio still plays.
+static void tuningOntoATransverterWhileACwxMessageMayPlayIsRefused()
+{
+    Fixture f;
+    f.backend->reportFrequency(14.030);
+    f.radio.cwxModel().send(QStringLiteral("CQ CQ DE VU2CPL"));
+    QCoreApplication::processEvents();
+    check(f.backend->cwTexts == 1, "the CWX message reaches the radio's text keyer");
+    check(RadioModelWakeTestAccess::txActivities(f.radio) == 0
+              && !f.radio.transmitModel().isMox(),
+          "after hand-off the model shows no TX activity and no key");
+    check(RadioModelWakeTestAccess::cwxMayStillBePlaying(f.radio),
+          "but the message may still be playing");
+    const int tunes = f.backend->tunes;
+    f.slice->setFrequency(10489.540);
+    check(f.backend->tunes == tunes && f.active(nullptr),
+          "a tune onto a transverter band while the message may play reaches no backend tune");
+    check(f.interlocks.contains(QStringLiteral("xvtr-rx-only:QO-100")),
+          "the refusal names the transverter");
+    RadioModelWakeTestAccess::expireCwxPlayWindow(f.radio);
+    check(!RadioModelWakeTestAccess::cwxMayStillBePlaying(f.radio),
+          "past the play bound the message is over");
+    f.slice->setFrequency(10489.540);
+    check(near(f.backend->lastTuneHz, 28.540e6) && f.active("QO-100"),
+          "then the same tune activates the transverter");
+}
+
+static void clearingACwxMessageEndsItsPlayWindow()
+{
+    Fixture f;
+    f.backend->reportFrequency(14.030);
+    f.radio.cwxModel().send(QStringLiteral("TEST"));
+    QCoreApplication::processEvents();
+    check(RadioModelWakeTestAccess::cwxMayStillBePlaying(f.radio), "the message may be playing");
+    f.radio.cwxModel().clearBuffer();
+    QCoreApplication::processEvents();
+    check(f.backend->cwAborts >= 1, "clearing aborts the radio's message");
+    check(!RadioModelWakeTestAccess::cwxMayStillBePlaying(f.radio),
+          "and ends its play window at once");
+    f.slice->setFrequency(10489.540);
+    check(near(f.backend->lastTuneHz, 28.540e6) && f.active("QO-100"),
+          "so a tune onto the transverter band is admitted");
+}
+
+// 11-29 review finding 5: VOX that is already on must not ride into a
+// receive-only band, where it would key the radio on audio.
+static void tuningOntoATransverterWithVoxOnIsRefused()
+{
+    Fixture f;
+    f.backend->reportFrequency(14.200);
+    f.radio.transmitModel().setVoxEnable(true);
+    check(f.radio.transmitModel().voxEnable(), "VOX turns on on a native band");
+    const int tunes = f.backend->tunes;
+    f.slice->setFrequency(10489.540);
+    check(f.backend->tunes == tunes && f.active(nullptr),
+          "a tune onto a transverter band with VOX on reaches no backend tune");
+    check(f.interlocks.contains(QStringLiteral("xvtr-rx-only:QO-100")),
+          "the refusal names the transverter");
+    check(f.radio.transmitModel().voxEnable(), "VOX is left as the operator set it");
+    f.radio.transmitModel().setVoxEnable(false);
+    f.slice->setFrequency(10489.540);
+    check(near(f.backend->lastTuneHz, 28.540e6) && f.active("QO-100"),
+          "with VOX off the same tune activates the transverter");
+}
+
+// 11-29 review blocker 3: the radio reports its transmit frequency on the IF,
+// and the TX-side readers must see it through the TX LO.
+static void aReportedTransmitFrequencyIsTranslatedThroughTheTxLo()
+{
+    Fixture f;
+    TransmitDelta native;
+    native.transmitFreq = 14.200;
+    f.radio.applyBackendTransmitDeltaForTest(native);
+    check(near(f.radio.transmitModel().transmitFreq(), 14.200),
+          "on a native band the reported transmit frequency is kept");
+    f.slice->setFrequency(10489.540);
+    check(f.active("QO-100"), "QO-100 is active");
+    TransmitDelta onIf;
+    onIf.transmitFreq = 28.540;
+    f.radio.applyBackendTransmitDeltaForTest(onIf);
+    check(near(f.radio.transmitModel().transmitFreq(), 2400.040),
+          "on the transverter the IF transmit frequency is shown through the TX LO");
+}
+
+// 11-29 review finding 4: the pan-centre shift follows qualification, not
+// only the list.
+static void thePanCentreShiftFollowsQualification()
+{
+    Fixture f;
+    f.slice->setFrequency(10489.540);
+    f.radio.requestBackendPanCenter(QStringLiteral("0"), 10489.750e6,
+                                    IRadioBackend::PanCenterIntent::Range);
+    check(near(f.backend->lastPanCenterHz, 28.750e6), "a qualified pan centre goes to the IF");
+    RadioModelWakeTestAccess::dropQualificationOnly(f.radio);
+    f.radio.requestBackendPanCenter(QStringLiteral("0"), 14.100e6,
+                                    IRadioBackend::PanCenterIntent::Range);
+    check(near(f.backend->lastPanCenterHz, 14.100e6),
+          "without qualification the centre is sent raw, even with a list left over");
 }
 
 static void tuningOntoATransverterDuringTuneIsRefused()
@@ -761,6 +920,12 @@ int main(int argc, char** argv)
     nativeBandStillKeys();
     tuningOntoATransverterWhileKeyedIsRefused();
     tuningOntoATransverterDuringTuneIsRefused();
+    tuningOntoATransverterWhileTheRadioReportsKeyedIsRefused();
+    tuningOntoATransverterWhileACwxMessageMayPlayIsRefused();
+    clearingACwxMessageEndsItsPlayWindow();
+    tuningOntoATransverterWithVoxOnIsRefused();
+    aReportedTransmitFrequencyIsTranslatedThroughTheTxLo();
+    thePanCentreShiftFollowsQualification();
     theNextBackendInheritsNothing();
     qualificationFollowsTheIdentifiedModel();
     aNamesakeDoesNotTakeOverTheActiveTransverter();
