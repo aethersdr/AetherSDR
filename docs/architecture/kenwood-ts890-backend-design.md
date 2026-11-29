@@ -1,9 +1,9 @@
-# TS-890S Ethernet receive backend — design proposal
+# TS-890S Ethernet receive backend — approved RX design
 
-**Status:** Proposed, not approved or implemented by this document.
+**Status:** Approved with conditions on November 29, 2026. Implementation awaits the shared host.
 **Scope:** One TS-890S receive session over KNS Ethernet; no transmit, memories,
 remote power control, or new native setup pages in the first landing.
-**Family RFC:** [#7377](https://github.com/aethersdr/AetherSDR/issues/7377), approval pending.
+**Family RFC:** [#7377](https://github.com/aethersdr/AetherSDR/issues/7377), [maintainer ruling](https://github.com/aethersdr/AetherSDR/issues/7377#issuecomment-7259956143).
 **Architecture:** An out-of-process backend, dependent on RFC #7277's shared
 protocol and host. No exception to the #5554 backend freeze is requested.
 
@@ -23,15 +23,19 @@ reference implementation. Its commit `75ec733bf18b58ac03734ff23dfc7c6ae53ad437`
 is the implementation/evidence snapshot considered here, not a merge candidate
 endorsed by this design. In particular, its compiled TX paths, shared TX changes,
 new setup widgets and raw lab artifacts are not proposed for the first landing.
-The family RFC must be approved before implementation; documentation approval
-alone does not approve new UX, a process protocol or a freeze exemption.
+The family scope and source precedence are approved. The private provenance review
+still gates any reuse of #7118 code or fixtures. Until the author confirms clean
+inputs privately in writing, use it only as a behavioral reference. Following
+clearance, list the confirmed clean inputs here before any port. An adverse answer
+means closing #7118 and implementing independently from Kenwood manuals and wire
+observations.
 
 ## 2. Protocol authority and provenance
 
 ### Sources and precedence
 
 1. Kenwood's public [PC Control Command Reference, January 30, 2019](https://www.kenwood.com/i/products/info/amateur/pdf/ts890_pc_command_en_rev1.pdf)
-   is the command authority. Its individual command entries define parameter
+   is the command authority (B5A-2944-00/01, 77 pages; SHA-256 pinned by the maintainer: `e106050c990747234bc9bf6d5b5ca7619ebebdb0ce6f36fe3009a1304e37ea77`). Its individual command entries define parameter
    domains; its LAN procedure defines authentication and liveness.
 2. Kenwood's [KNS Setting Manual, August 30, 2018](https://www.kenwood.com/i/products/info/amateur/ts_890/pdf/ts890_kns_manual_e.pdf)
    defines network setup and built-in VoIP operation. The
@@ -59,16 +63,13 @@ its pcm-player license. No source code, UI assets or dependencies from these
 projects are included by this document. Any later reuse requires its own
 license/notice review. Protocol design uses public documentation, open-source
 references and qualified wire observations, never proprietary binary inspection
-or decompiler output (Constitution IV). The previously referenced local
-`Kenwood-TS-890-Client-TCI-Server-v2` checkout was not found during this study;
-no new claim rests on it. Earlier parity notes and screenshots are historical
-research, not an unnamed authoritative reference application.
+or decompiler output (Constitution IV).
 
 ### Evidence that changes the design
 
 - **Documented:** KNS uses `##CN` then `##ID`, semicolon framing and a
-  communication timeout. Default TCP control is 60000; built-in receive VoIP
-  uses UDP 60001. Ports and framing are not an encrypted channel.
+  communication timeout. The historical firmware-1.01 configuration used TCP 60000
+  and UDP 60001; these port values are recorded here as observations. Ports and framing are not an encrypted channel.
 - **Firmware-observed, historical:** firmware 1.01 returned APF Off as `AP00`
   and On as `AP01`. Open890RC explicitly describes the conflict with the
   manual's shifted enumeration. The future backend must pin that exception
@@ -78,7 +79,7 @@ research, not an unnamed authoritative reference application.
   Readback of an index alone cannot resolve its physical width. Pin a
   firmware-qualified table using a known off-centre carrier and confirmed
   scope edges; do not infer width from the UI label or import a table blindly.
-- **Implementation evidence:** the reference decodes 640 scope levels and
+- **Implementation evidence:** the historical firmware-1.01 path decoded 640 scope levels and
   RTP-framed 16 kHz mono PCM. These are bounded protocol/transport assumptions
   to revalidate across the process boundary, not raw IQ or calibrated RF data.
 - **Historical operator evidence:** receive audio was audible; tuning, scope,
@@ -102,8 +103,10 @@ Baseline for this assessment: upstream `9002b51bb2ae4a50fe6776e69aa5e3c82a98868a
 
 [RFC #7277](https://github.com/aethersdr/AetherSDR/issues/7277) now has a
 [maintainer ruling](https://github.com/aethersdr/AetherSDR/issues/7277#issuecomment-6885056767) approving its migration direction: aetherd owns credentials
-and settings; receive DSP is centralized in aetherd. D2 explicitly says
-“Backends deliver IQ, and WDSP runs in aetherd.” Restart resumes a session
+and settings. The [D2 amendment](https://github.com/aethersdr/AetherSDR/issues/7277#issuecomment-7259959883)
+retains host WDSP for raw IQ. Radio-demodulated families deliver native PCM
+and spectrum without host demodulation. Icom is the first such consumer.
+Restart resumes a session
 without a TX grant; packages use the signed updater. These decisions are
 binding direction, not proof the worker protocol/host has landed. Its simulator
 prototype and protocol acceptance gates remain prerequisites. The remote-engine
@@ -130,17 +133,14 @@ Proposed ownership, subject to that shared contract:
   connection. Packaging/signing and atomic activation follow shared #7277
   infrastructure on Linux, macOS and Windows; no ad hoc helper installer.
 
-Initial connection uses an explicitly configured endpoint through the approved
-connector/host surface. No new discovery probe, login panel or automatic
-power-on is introduced here; any missing connector surface is a separately
-approved prerequisite.
+The connection uses a backend-declared family-neutral network login descriptor
+(host, port, account type, ID, password, save). @s53zo owns a separate small UX
+RFC covering the descriptor, migration of Icom Manual-connect rows and one generic
+credential policy entry. No Kenwood-specific rows. Under Principle VII, aetherd
+validates every IPC message and shared-memory index before using it, including
+incarnation, bounds and lengths. This belongs to the shared #7277 host.
 
-KNS supplies demodulated PCM and scope data, not IQ. Supporting it therefore
-requires the maintainer to interpret or extend D2 explicitly for radio-demodulated,
-non-IQ backends; that permission is not implied by this design or the current
-ruling. Until that decision and its shared protocol support land, this path is
-blocked. The proposed extension carries native PCM/spectrum rather than
-inventing IQ from PCM or running a second demodulator. If approved, use the
+KNS uses the approved native PCM/spectrum path. Delivery awaits the
 shared bounded audio ring and latest-complete-spectrum delivery, with sample rate,
 sequence, timestamp and incarnation metadata. On overflow, report audio gaps
 and discard obsolete display frames; never grow queues without limit or replay
@@ -168,13 +168,13 @@ the new process implementation.
 |---|---|---|---|
 | Identity, login, liveness | Connect descriptor, connection/error observations | `ID` (`ID024`), `##CN`, `##ID`, bounded keepalive | D/S/H; first RX landing, reject other models |
 | Absolute tuning and RX VFO | `SliceTuneRequest`, frequency delta, existing VFO entry | `FA`, `FB`, `FR`, `IF` | D/S/H; first landing, radio readback confirms frequency |
-| Native relative tuning | Approved typed native intent/extension only | `FC` multipliers 1/2/5/10/50/100; `UD` step count on RX-selected VFO | D/S/H; retain backend plan, explicit UX approval before adding an action; existing wheel/keyboard/STEP unchanged |
+| Native relative tuning | Approved typed native intent/extension only | `FC` multipliers 1/2/5/10/50/100; `UD` step count on RX-selected VFO | D/S/H; deferred to a separate UX PR; existing wheel/keyboard/STEP unchanged |
 | Modes and passband | `ReceiveModeControl`, `SliceFilterRequest`, existing mode/filter controls | `OM`, `SL`, `SH`, `FW`, filter-bank context | D/S/H representative modes; first landing only for tested mode/width combinations |
 | RF gain, squelch, AGC | Existing receive records and `SliceAgcRequest` | `RG`, `SQ`, `GC`, `GT` | D/S; first landing after readback/effect tests; no invented AGC-threshold mapping |
 | Native NB/NR/notch/APF | `SliceDspRequest` and existing available controls | `NB1/2`, `NR`, `NT`, `BC`, `AP0` | D/S, APF H; publish only exact supported semantics; native advanced parameters deferred |
 | CW receive pitch, RIT state | Existing pitch/RIT controls and confirmed deltas | `PT`, `RT` On/Off only; shared offset readback | D/S; first landing after effect/restoration tests; `RU`/`RD` offset writes and `RT2` shift deferred, XIT and keyer excluded |
 | Scope and waterfall | Existing pan requests/signals and render route | `DD0`, `##DD2`, `BS3/4/5`, edge/context readbacks | D/S/H; first landing, fixed geometry keeps waterfall stationary while VFO moves; zoom obeys native spans |
-| Receive meter | `MeterModel` and existing meter consumers | `SM` | D/S/H; 0–70 native deflection dots, not invented dBm/S-unit calibration; invalidate on TX/unknown, fresh RX sample required; representation contract requires agreement |
+| Receive meter | `MeterModel` and existing meter consumers | `SM` | D/S/H; 0–70 native deflection dots, not invented dBm/S-unit calibration; invalidate on TX/unknown, fresh RX sample required; unavailable until the shared native-units record lands |
 | PC receive audio | Existing engine PCM/playback consumer, host gain/mute | `##VP` and receive RTP/PCM | S/H plus KNS manual; first landing; no TX audio socket/encoder or DATA SEND mutation |
 | Preamp/ATT, antenna selection | Existing front-end/antenna controls | `PA`, `RA`, `AN` | D/S; first landing only where individual fields preserve unrelated TX/routing fields |
 | Advanced filter-bank/reset, APF shift/width/gain, EQ, routing, scan/auto-mode, display/beeps, decoders | Proposed native pages in #7118 | Native commands in reference inventory | Mostly D/S, limited H; deferred to separately approved UX/feature PRs |
@@ -186,9 +186,10 @@ A capability is absent until its actual verb/observation and conversion are
 implemented and validated. Existing controls remain visible but unavailable
 with accessible reasons where required by the GUI guide. No family-name branch
 above the seam, new global default, changed shortcut or new native widget is
-part of this landing. Native units/relative amplitude must be represented by
-an approved neutral contract; if existing consumers cannot display them honestly,
-that is a separate reviewed prerequisite, not a reason to falsify calibration.
+part of this landing. The D2 amendment owner builds one neutral meter-scale and
+relative-spectrum record with Icom as first consumer. Until then the TS-890S
+S-meter is unavailable. Scope estimation is permitted only for auto-contrast;
+absolute amplitude labels require calibrated measurements.
 
 RIT and XIT share an offset register: `RU`/`RD` change both stored offsets,
 even when XIT is Off. First scope therefore reads the shared offset but does
@@ -198,7 +199,8 @@ and truthful presentation of its TX-state effect, not merely an XIT-Off guard.
 
 `SM` reports S-meter deflection only during confirmed RX; during TX it reports
 power. Invalidate receive level and freshness immediately on observed TX or
-unknown receive state. Do not relabel a power sample as an RX level. Re-enable
+unknown receive state. Observe TX/RX through AI auto-information answers; poll
+`IF` for initial state and resynchronization. Inbound TX answers are never outbound verbs. Do not relabel a power sample as an RX level. Re-enable
 only after fresh, qualified RX-state and meter observations in the current
 session; reject ambiguous or late pre-transition replies. Socket-free tests
 must cover external TX, unknown state, late replies and return to RX without
@@ -220,6 +222,52 @@ inject every TX producer and exercise an account granting TX, unknown state,
 reconnect and malformed IPC. They must observe no forbidden wire command;
 mutating the final allowlist/refusal must make those tests fail. Read-only
 observation of an externally keyed radio grants no write authority.
+
+### Final writer allowlist
+
+Each row cites the **named command entry** in the pinned PC Command Reference
+and uses the §4 evidence tags. The writer constructs exactly one terminated
+frame from typed fields. Reads omit the value, never the required selector.
+A table-index parameter admits only entries defined for the observed mode and
+validated firmware profile. An empty profile admits no writes for that field.
+
+| Reference entry / verb | Admitted operation and parameter domain | Evidence |
+|---|---|---|
+| `##CN`, `##ID` | Greeting without arguments; then one login with role 0 (administrator) or 1 (user), two two-digit byte counts and the matching 1–32-byte ID and password. Reject separators and control bytes. | D/S |
+| `ID`, `IF`, `SM`, `RF`, `XV`, `TS` | Parameterless reads only for identity, RX state, meter, shared offset, transverter and TF-SET context respectively; refuse coordinate writes when context is unknown. | D/S |
+| `##KND`, `##VP` | Read session limit without arguments. Read VoIP state or write 1 (high-quality start), 0 (stop). | D/S |
+| `AI`, `DD0` | Read state or set AI to 2 for status; DD0 stream switch 0/1. Receive `##DD2` frames only. | D/S |
+| `FA`, `FB`, `FR` | Read either register; write eleven decimal Hz digits in validated RX range to the RX-selected register; read FR or select 0/1 (A/B). | D/S/H |
+| `OM`, `SL`, `SH` | Operating-side selector 0, read or set validated mode code; RX filter selector 0 with documented mode-specific low/high index. Unsupported width or filter context disables the write. | D/S |
+| `RG`, `SQ`, `GC`, `GT` | Read or set RG/SQ 000–255; GC only a validated AGC speed; GT read only (returns all three preset time constants). No reset. | D/S |
+| `NB1`, `NB2`, `NR`, `NT`, `BC`, `AP0` | Read or set NB1/NB2 enable; NR off/1/2; manual notch enable; beat cancel off/1/2; APF enable only in eligible CW context with validated firmware encoding. | D/S; APF H |
+| `PT`, `RT` | CW pitch index 000–160 for 300–1100 Hz in 5 Hz steps; RT read or set 0/1 only. | D/S |
+| `BS3`, `BS4`, `BS5`, `BSM`, `BSK`, `BSO` | Mode 0–2, firmware-qualified span index, fixed-range selector 1–3; read current settings and BSM edges for range 0–3. BSK and BSO read only. | D/S/H |
+| `PA`, `RA`, `AN` | Read or set PA 0–2, RA 0–3. AN read; write one selector at a time: P1 = 1/2 or P2 = 0/1, every other field = 9 (unchanged). P3 always 9. | D/S |
+
+The guide must explain that selecting ANT1 or ANT2 also selects the antenna
+used when the operator transmits from the radio front panel. A matrix row
+does not authorize other encodings: FW and native FC/UD writes stay unavailable
+without an admitted, validated encoding and the required UX ruling for FC/UD.
+
+**Named refusals.** Refuse outbound TX, KY, AC, CM1, PB1 (playback), VX, DV,
+BI, LA2, MS, PC, every EX write, SR, PS, every memory-family operation, RU,
+RD, RC, RT2, FR3, any AN P3 change (Drive Out), every ##KN* setter and the
+##KNA credential read. Refuse unknown commands and compound frames. Test each
+refusal independently, including parameter boundaries and secret-bearing reads.
+Removing *each individual refusal* must fail a mutation test, even when a
+second guard would also block delivery. No raw Kenwood automation bridge verb,
+including under `AETHER_AUTOMATION_ALLOW_TX`, or free-text `invokeExtension`.
+
+The radio accepts a single KNS LAN session. Report a refused ##CN as busy;
+after a worker restart give up after bounded backoff without displacing the
+other operator. Use the side-effect-free IF read before the 10-second idle
+timeout. Respect the configured ##KND limit and inbound ##ST elapsed/limit
+report; make expiry visible and suppress automatic reconnect at expiry,
+including after a worker restart. If expiry cannot be distinguished from a
+lost connection at the deadline, require explicit operator reconnection.
+The guide must instruct registered users to have registered-user access
+enabled (##KN7) and operators to enable built-in VoIP at the radio.
 
 Bound TCP message/tail lengths, datagrams, arrays and work per event-loop turn.
 Validate scope levels/geometry and full RTP structure before sample access;
@@ -246,8 +294,10 @@ reuse a valuable password. This belongs in the eventual connection user guide.
 
 Only aetherd's credential owner accesses QtKeychain. Persistence needs explicit
 consent, session-only fallback without secure storage, a scoped credential-policy
-entry, redacted export and checked write results. Opt-out/Forget must delete a
+entry in `SettingsCredentialPolicy.h` keyed by endpoint, account type and ID, redacted export and checked write results. Opt-out/Forget must delete a
 previously stored secret; endpoint/user/role changes must not orphan it silently.
+Redact entire `##ID` and `##KN*` frames from logs, recordings and error dumps.
+Display a notice when the radio reports TX Authorized via `##TI`.
 Credential replies retain the originating connection incarnation and revision.
 
 aetherd owns one versioned connection/preference object and atomic writes. The
@@ -317,42 +367,40 @@ Flex/HL2/Icom rather than Kenwood. Do not simply add a family name to a runner
 that assumes different ownership, controls or units. Tool changes and tests
 land separately; this document changes none.
 
-## 8. Delivery sequence and decisions
+## 8. Delivery, ownership and qualification
 
-1. **This design and family RFC:** approve authority/precedence, bounded RX
-   matrix and exclusions. Keep #7118 as reference. No executable/build/CI edits.
-2. **Shared #7277 prerequisites:** approved protocol, simulator process proof,
-   supervision, settings/credentials, native PCM/spectrum data plane, compatible
-   packaging and the desktop/engine route. Each belongs to its upstream owner;
-   Kenwood does not implement a parallel host or widen the seam opportunistically.
-3. **RX worker/parser:** port only admitted command/stream logic, remove all TX
-   and persistent-store access, pin boundary/allowlist/lifetime regressions.
-4. **Engine integration and existing controls:** use the approved common host;
-   justify every unavoidable shared change and new UI→engine touchpoint. Separate
-   generic fixes from family integration; no common UX changes. Address #7118's
-   credential deletion and VoIP drain findings before reuse. External-client
-   support stays limited to verified generic behavior; its TCI volume and rigctl
-   no-change-width findings must not be inherited.
-5. **Certification and experimental docs:** first land and verify §7's required
-   restoration and RX-only tooling gates; then execute §7 on the actual process
-   candidate, then maintainers decide experimental availability. Native setup
-   pages and other advanced UX get separate approval/PRs. TX requires its own
-   hardware evidence, protocol-failure safety and Principle VI review.
+The [November 20 ruling](https://github.com/aethersdr/AetherSDR/pull/7378#issuecomment-7026988992)
+and [November 29 decisions](https://github.com/aethersdr/AetherSDR/issues/7377#issuecomment-7259956143)
+approve §2 and §4 with every row absent until validated. Kenwood's migration
+slot is alongside or after Icom. Scheduling waits for a #7277 step-1 owner.
+No Kenwood code lands in-tree before the shared protocol and host land.
 
-Decisions requested before step 3:
+1. @s53zo prepares the separate family-neutral login UX RFC. The D2 owner
+   provides the shared native-units record. Native FC/UD gets a separate UX PR.
+2. Build the worker only after the host and provenance gates. No new
+   `IRadioBackend` virtual, `RadioCapabilities` bool, vendor header above the
+   seam, touchpoint growth, or TCI, rigctl or SmartCAT dialect change.
+   The base TCI contract applies. Keep TX and advanced setup outside this package.
+3. Use injected transports and cite the manual entry in every wire test. Do
+   not port #7118's synthetic-peer `kenwood_network_test`. Only provenance-cleared
+   frames may become injected fixtures. Run process tests on the #7277 simulator.
+4. Before live tests, verify [restoration fencing (#7653)](https://github.com/aethersdr/AetherSDR/issues/7653)
+   and [RX-only phase isolation (#7654)](https://github.com/aethersdr/AetherSDR/issues/7654).
+   They are independent generic tooling contributions.
+5. For experimental publication, pass the §7 RX phases on one desktop platform
+   on both current and previous firmware. Measure the full 12 minutes. Build
+   and pass socket-free tests on Linux, macOS and Windows, plus a Raspberry Pi 5
+   build. Label each platform without a live run **not hardware-confirmed**.
 
-- Approve the first RX matrix and defer the reference's advanced setup pages;
-  specify whether native FC/UD actions belong in a later UX PR.
-- Name the shared #7277 milestone/API the worker should target, its owner and
-  Kenwood's migration slot; the published order does not name this new family.
-- Explicitly interpret or extend #7277 D2 ("Backends deliver IQ") to permit
-  native PCM/scope from radio-demodulated, non-IQ backends. Separately confirm
-  native-meter/relative-spectrum representation and whether the required shared
-  contracts or consumer changes need their own prerequisite RFC approval.
-- Confirm experimental firmware/platform acceptance criteria and the mechanism
-  for narrowly recorded firmware exceptions. Historical 1.01 evidence does not
-  establish all currently available firmware or Intel/Windows behavior.
+[Kenwood's release history](https://www.kenwood.com/i/products/info/amateur/ts_890/ts890_update_e.html)
+lists 1.07 and 1.06. Recheck the pair before qualification. @s53zo coordinates
+two consenting hardware sessions on the same desktop platform with radios
+already running the required releases. Neither station is committed yet;
+record owner consent, firmware and candidate hash for each before scheduling.
+The historical 1.01 Mac session covers neither release.
 
-These are approval questions, not permissions inferred from green CI. This
-proposal neither declares the integration complete nor changes the existing
-client experience for any radio.
+@s53zo is the package maintainer. Proposed retirement interval: after two
+successive Kenwood firmware releases without refreshed radiocert evidence,
+mark the package unmaintained and withdraw it from experimental distribution
+until the current pair qualifies again. Outstanding dependencies are the host
+owner and API, hardware volunteers, and private provenance confirmation.
