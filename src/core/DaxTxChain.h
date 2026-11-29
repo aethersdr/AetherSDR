@@ -98,13 +98,23 @@ inline QJsonObject build(const QJsonObject& state, const QJsonObject& feed)
                 ? QStringLiteral("transmit dax=0: the radio takes the microphone, not this stream")
                 : QStringLiteral("transmit dax=0, low-latency route: audio goes as microphone packets");
 
-    const bool audioOk = lastOutcome == QLatin1String("sent");
+    // The TCI layer sits in front of the engine. When its last frame was
+    // dropped after the engine's last block, the engine's "sent" is stale. A
+    // client streaming without holding transmit (not_tx_client) is not a
+    // fault of the over in progress, so it does not count here.
+    const bool tciStoppedSince = tciLastDropped && tciLastDrop != QLatin1String("not_tx_client")
+        && tci.value(QStringLiteral("last_outcome_seq")).toInteger()
+               > feed.value(QStringLiteral("last_outcome_seq")).toInteger();
+    const bool audioOk = lastOutcome == QLatin1String("sent") && !tciStoppedSince;
     QString audioDetail;
     if (audioOk) {
         audioDetail = QStringLiteral("the last block went out; %1 packets sent since start").arg(sent);
         if (tciLastDropped) {
             audioDetail += QStringLiteral("; the TCI layer's last frame was dropped as %1").arg(tciLastDrop);
         }
+    } else if (tciStoppedSince) {
+        audioDetail = QStringLiteral("the TCI layer dropped its last frame as %1, after the last block that went out")
+            .arg(tciLastDrop);
     } else if (lastOutcome == QLatin1String("dropped")) {
         audioDetail = QStringLiteral("the last block was dropped as %1; %2 of %3 blocks dropped, %4 packets sent since start")
             .arg(lastDrop.isEmpty() ? QStringLiteral("unknown") : lastDrop)

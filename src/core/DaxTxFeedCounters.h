@@ -21,6 +21,10 @@ namespace AetherSDR {
 // the reason differs from the last one logged, or audio got through since, and
 // at least kLogIntervalMs has passed. A steady stream of identical drops logs
 // once and then stays quiet until something changes.
+// One sequence across every counter set, so a reader can tell which layer's
+// last outcome is the newer one.
+inline std::atomic<quint64> g_txAudioOutcomeSequence{0};
+
 template <typename Reason, std::size_t N>
 class TxAudioDropCounters {
 public:
@@ -35,6 +39,7 @@ public:
     {
         m_out.fetch_add(1, std::memory_order_relaxed);
         m_lastOutcome.store(static_cast<int>(Outcome::Out), std::memory_order_relaxed);
+        stampOutcome();
     }
 
     // True when this drop should be logged. nowMs is any monotonic clock.
@@ -45,6 +50,7 @@ public:
         m_drops[index].fetch_add(1, std::memory_order_relaxed);
         m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
         m_lastOutcome.store(static_cast<int>(Outcome::Dropped), std::memory_order_relaxed);
+        stampOutcome();
         const quint64 out = m_out.load(std::memory_order_relaxed);
         const bool newEpisode = m_loggedReason.load(std::memory_order_relaxed) != static_cast<int>(index)
             || m_loggedOut.load(std::memory_order_relaxed) != out;
@@ -69,6 +75,8 @@ public:
     {
         return static_cast<Outcome>(m_lastOutcome.load(std::memory_order_relaxed));
     }
+    // 0 until there is an outcome; larger is newer, across both layers.
+    quint64 lastOutcomeSequence() const { return m_lastOutcomeSeq.load(std::memory_order_relaxed); }
     // "none", `outName` or "dropped", for the published counts.
     QString lastOutcomeName(QLatin1String outName) const
     {
@@ -81,6 +89,12 @@ public:
     }
 
 private:
+    void stampOutcome()
+    {
+        m_lastOutcomeSeq.store(g_txAudioOutcomeSequence.fetch_add(1, std::memory_order_relaxed) + 1,
+                               std::memory_order_relaxed);
+    }
+    std::atomic<quint64> m_lastOutcomeSeq{0};
     std::atomic<int> m_lastOutcome{static_cast<int>(Outcome::None)};
     std::atomic<quint64> m_in{0};
     std::atomic<quint64> m_out{0};
@@ -167,6 +181,7 @@ public:
             {QStringLiteral("last_drop"), last < 0
                 ? QString() : QString(name(static_cast<DaxTxFeedDrop>(last)))},
             {QStringLiteral("last_outcome"), m_counts.lastOutcomeName(QLatin1String("sent"))},
+            {QStringLiteral("last_outcome_seq"), static_cast<qint64>(m_counts.lastOutcomeSequence())},
         };
     }
 
@@ -225,6 +240,7 @@ public:
             {QStringLiteral("last_drop"), last < 0
                 ? QString() : QString(name(static_cast<TciTxAudioDrop>(last)))},
             {QStringLiteral("last_outcome"), m_counts.lastOutcomeName(QLatin1String("forwarded"))},
+            {QStringLiteral("last_outcome_seq"), static_cast<qint64>(m_counts.lastOutcomeSequence())},
         };
     }
 

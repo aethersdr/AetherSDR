@@ -3451,7 +3451,7 @@ is no RF" by naming the first stage that is missing:
 | `stream_selected` | the radio reports that stream as this client's and selected |
 | `dax_source_on` | while transmitting: the radio's `transmit dax` flag is on, or the low-latency route is in use. In receive it is not judged (`judged` is false), because a DAX-audio key-up sets the flag for itself |
 | `radio_transmitting` | the interlock reports transmit |
-| `audio_reaching_radio` | the most recent block on the DAX path went out (`feed.last_outcome` is `sent`) |
+| `audio_reaching_radio` | the most recent block on the DAX path went out (`feed.last_outcome` is `sent`), and the TCI layer has not dropped a frame since for a reason other than `not_tx_client` (`last_outcome_seq` orders the two layers) |
 
 `first_missing` is the first stage that is false, `verdict` says it in a
 sentence, and `foreign_owner` is the handle of another client that holds a

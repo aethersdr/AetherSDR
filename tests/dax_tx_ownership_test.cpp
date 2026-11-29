@@ -858,6 +858,40 @@ void chainJudgesTheLatestAudio()
           "audio getting through again clears it");
     f.audio.setRadioTransmitting(false, false);
 
+    // The TCI layer sits in front of the engine. A frame it dropped after the
+    // engine's last good block makes that "sent" stale; an older drop, or a
+    // client streaming without holding transmit, does not.
+    const auto layered = [](qint64 engineSeq, const char* tciDrop, qint64 tciSeq) {
+        return DaxTxChain::build(chainState(), QJsonObject{
+            {"blocks_in", 40}, {"packets_sent", 160}, {"last_outcome", "sent"}, {"last_outcome_seq", engineSeq},
+            {"tci", QJsonObject{{"frames_in", 90}, {"frames_forwarded", 40}, {"last_drop", tciDrop},
+                                {"last_outcome", "dropped"}, {"last_outcome_seq", tciSeq}}}});
+    };
+    const QJsonObject stale = layered(5, "tx_context_closed", 9);
+    std::printf("    TCI dropped after the last sent block: %s\n", qPrintable(stale.value("verdict").toString()));
+    check(stale.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
+          && stale.value("verdict").toString().contains(QLatin1String("TCI layer dropped its last frame as tx_context_closed")),
+          "a TCI-layer drop newer than the engine's last sent block fails the audio stage");
+    check(layered(9, "tx_context_closed", 5).value("first_missing").toString().isEmpty(),
+          "a TCI-layer drop older than the engine's last sent block does not");
+    check(layered(5, "not_tx_client", 9).value("first_missing").toString().isEmpty(),
+          "a client streaming without holding transmit does not fail another source's over");
+    DaxTxFeedCounters engine;
+    TciTxAudioCounters tciLayer;
+    engine.notePacketSent();
+    (void)tciLayer.noteDrop(TciTxAudioDrop::TxContextClosed, 0);
+    QJsonObject realFeed = engine.toJson();
+    realFeed["tci"] = tciLayer.toJson();
+    check(tciLayer.toJson().value("last_outcome_seq").toInteger() > engine.toJson().value("last_outcome_seq").toInteger()
+          && DaxTxChain::build(chainState(), realFeed).value("first_missing").toString()
+                 == QLatin1String("audio_reaching_radio"),
+          "the real counters order the two layers: a later TCI drop is the newer outcome");
+    engine.notePacketSent();
+    realFeed = engine.toJson();
+    realFeed["tci"] = tciLayer.toJson();
+    check(DaxTxChain::build(chainState(), realFeed).value("first_missing").toString().isEmpty(),
+          "and a block sent after it clears the stage again");
+
     // A host hand-off between two reads cannot make packets_sent negative.
     DaxTxFeedCounters c;
     c.noteHostBlock();

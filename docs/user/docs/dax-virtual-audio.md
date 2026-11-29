@@ -88,7 +88,7 @@ Two things do not create it:
 - **CAT keying.** A rigctld or SmartSDR-CAT key-up keys the radio without AetherSDR's stream. That is how a program using SmartSDR DAX transmits.
 - **The mic source.** The **MIC**/**PC** selection decides where voice audio comes from. It does not decide whether the DAX TX stream is created, and both streams can exist together.
 
-When the stream exists but reads **Not selected**, AetherSDR never selects it for a TCI or other DAX-audio key-up; [Transmit audio](#transmit-audio) above describes the refusal and its notice. The built-in WSPR beacon is the exception: it selects the stream for its frame and hands it back afterwards.
+When the stream exists but reads **Not selected**, AetherSDR does not select it for you; [Transmit audio](#transmit-audio) above describes what is refused while it is deselected. The built-in WSPR beacon is the exception: it selects the stream for its frame and hands it back afterwards.
 
 To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason.
 

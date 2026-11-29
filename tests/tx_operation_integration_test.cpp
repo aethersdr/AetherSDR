@@ -3824,6 +3824,56 @@ void tciDeselectedRefusalLogsPerNotice()
         "a retry loop logs one refusal line per notice, not one per request");
 }
 
+QStringList* g_txChainWarnings = nullptr;
+QStringList* g_txChainInfos = nullptr;
+QtMessageHandler g_txChainForward = nullptr;
+void captureTxChainLine(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    const bool ours = qstrcmp(context.category, "aether.dax") == 0 || qstrcmp(context.category, "aether.cat") == 0;
+    if (ours && type == QtWarningMsg && g_txChainWarnings) { *g_txChainWarnings << message; }
+    else if (ours && type == QtInfoMsg && g_txChainInfos) { *g_txChainInfos << message; }
+    else if (g_txChainForward) { g_txChainForward(type, context, message); }
+}
+
+// The refusal already warns once (#7646). The audio a client goes on sending
+// after it is counted, and must not add a second warning for the same refusal.
+void tciRefusedKeyUpAudioAddsNoSecondWarning()
+{
+    constexpr int kFrames = 50;
+    DaxTciFixture f(false);
+    TciAudioHeader header{};
+    header.sampleRate = 48000;
+    header.format = 3;
+    header.length = 8;
+    header.type = 2;
+    header.channels = 2;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+    QStringList warnings;
+    QStringList infos;
+    g_txChainWarnings = &warnings;
+    g_txChainInfos = &infos;
+    g_txChainForward = qInstallMessageHandler(captureTxChainLine);
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    for (int i = 0; i < kFrames; ++i) {
+        TxOperationIntegrationTestAccess::tciReceiveBinary(f.server, f.client.id(), frame);
+    }
+    qInstallMessageHandler(g_txChainForward);
+    g_txChainForward = nullptr;
+    g_txChainWarnings = g_txChainInfos = nullptr;
+    const QJsonObject txAudio = TxOperationIntegrationTestAccess::tciTxAudio(f.server);
+    std::printf("    refused key-up then %d frames: warnings=%lld infos=%lld not_tx_client=%d\n", kFrames,
+                static_cast<long long>(warnings.size()), static_cast<long long>(infos.size()),
+                txAudio.value("dropped").toObject().value("not_tx_client").toInt());
+    for (const QString& line : warnings) { std::printf("      warning: %s\n", qPrintable(line)); }
+    check(txAudio.value("dropped").toObject().value("not_tx_client").toInt() == kFrames
+          && txAudio.value("frames_forwarded").toInt() == 0,
+          "audio sent after a refused key-up is counted as not_tx_client");
+    check(warnings.size() == 1 && warnings.front().contains(QLatin1String("DAX-audio key-up refused")),
+          "the refusal is the only warning: the dropped audio adds none");
+    check(infos.size() <= 1, "the dropped audio logs at most one informational line");
+}
+
 void tciDaxCreationKeepsOriginalRequest()
 {
     for (int interruption = 0; interruption < 7; ++interruption) {
@@ -4699,6 +4749,7 @@ int main(int argc, char** argv)
 #ifdef HAVE_WEBSOCKETS
     tciCreatesOnlyAnAbsentDaxStream();
     tciDeselectedRefusalLogsPerNotice();
+    tciRefusedKeyUpAudioAddsNoSecondWarning();
     tciDaxCreationKeepsOriginalRequest();
     daxSelectionRecoversAfterAnOver();
     tciTxAntennaSetAfterAnOver();
