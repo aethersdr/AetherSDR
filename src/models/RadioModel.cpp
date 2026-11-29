@@ -5432,6 +5432,10 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     const bool daxInput = backendCapabilities().hasDaxStreams
         && (source == TransmitModel::PttSource::Dax || source == TransmitModel::PttSource::Wspr);
     if (tx && daxInput && !daxTxStreamReady()) {
+        // A confirmed-deselected stream says why it refused (#4640).
+        if (source == TransmitModel::PttSource::Dax) {
+            (void)noticeDaxTxKeyRefused(QStringLiteral("DAX"));
+        }
         return false;
     }
     TxCoordinator::Intent intent;
