@@ -154,6 +154,14 @@ public:
         m_counts.noteOut();
     }
     bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs) { return m_counts.noteDrop(drop, nowMs); }
+    // The radio's rising transmit edge. An outcome stamped before it belongs
+    // to an earlier over and says nothing about this one.
+    void noteKeyUp()
+    {
+        m_keyedSeq.store(g_txAudioOutcomeSequence.fetch_add(1, std::memory_order_relaxed) + 1,
+                         std::memory_order_relaxed);
+    }
+    quint64 keyedSequence() const { return m_keyedSeq.load(std::memory_order_relaxed); }
 
     quint64 blocks() const { return m_counts.in(); }
     quint64 hostBlocks() const { return m_hostBlocks.load(std::memory_order_relaxed); }
@@ -182,12 +190,14 @@ public:
                 ? QString() : QString(name(static_cast<DaxTxFeedDrop>(last)))},
             {QStringLiteral("last_outcome"), m_counts.lastOutcomeName(QLatin1String("sent"))},
             {QStringLiteral("last_outcome_seq"), static_cast<qint64>(m_counts.lastOutcomeSequence())},
+            {QStringLiteral("keyed_seq"), static_cast<qint64>(keyedSequence())},
         };
     }
 
 private:
     static constexpr std::size_t kReasons = static_cast<std::size_t>(DaxTxFeedDrop::Count);
     TxAudioDropCounters<DaxTxFeedDrop, kReasons> m_counts;
+    std::atomic<quint64> m_keyedSeq{0};
     std::atomic<quint64> m_packets{0};
     std::atomic<quint64> m_hostBlocks{0};
 };

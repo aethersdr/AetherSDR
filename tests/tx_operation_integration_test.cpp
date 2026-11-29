@@ -42,6 +42,7 @@
 
 #include <QCoreApplication>
 #include <QJsonDocument>
+#include <QLoggingCategory>
 #include <QEvent>
 #include <QEventLoop>
 #include <QElapsedTimer>
@@ -3854,10 +3855,13 @@ void tciRefusedKeyUpAudioAddsNoSecondWarning()
     g_txChainWarnings = &warnings;
     g_txChainInfos = &infos;
     g_txChainForward = qInstallMessageHandler(captureTxChainLine);
+    // aether.cat shows warnings only by default; let its info line through.
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.cat.info=true"));
     f.text(QStringLiteral("trx:0,true,tci;"));
     for (int i = 0; i < kFrames; ++i) {
         TxOperationIntegrationTestAccess::tciReceiveBinary(f.server, f.client.id(), frame);
     }
+    QLoggingCategory::setFilterRules(QString());
     qInstallMessageHandler(g_txChainForward);
     g_txChainForward = nullptr;
     g_txChainWarnings = g_txChainInfos = nullptr;
@@ -3871,7 +3875,8 @@ void tciRefusedKeyUpAudioAddsNoSecondWarning()
           "audio sent after a refused key-up is counted as not_tx_client");
     check(warnings.size() == 1 && warnings.front().contains(QLatin1String("DAX-audio key-up refused")),
           "the refusal is the only warning: the dropped audio adds none");
-    check(infos.size() <= 1, "the dropped audio logs at most one informational line");
+    check(infos.size() == 1 && infos.front().contains(QLatin1String("reason=not_tx_client")),
+          "the dropped audio logs one informational line for the episode");
 }
 
 void tciDaxCreationKeepsOriginalRequest()

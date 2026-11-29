@@ -16,11 +16,13 @@ namespace AetherSDR {
 // Pure, so every stage can be tested without a radio or a socket.
 //
 // The stream and key stages describe the moment of the snapshot. The counters
-// run from app start, so the audio stage is judged on the most recent block
-// alone: one good over earlier in the session must not hide a failing one.
-// The radio's `transmit dax` flag is judged only while the radio transmits. A
-// DAX-audio key-up sets it for itself and hands it back afterwards, so at rest
-// it says nothing about the next over.
+// run from app start, so the audio stage is judged on the most recent outcome
+// since the last key-up: neither a good over earlier in the session nor a
+// block dropped in receive says anything about the over in progress.
+// The radio's `transmit dax` flag is judged only while the radio transmits.
+// TCI and AetherSDR's own sources set it at key-up and hand it back; a CAT,
+// footswitch or MOX over uses it as it stands. At rest it does not predict
+// the next over.
 namespace DaxTxChain {
 
 inline QJsonObject stage(const QString& name, bool ok, const QString& detail, bool judged = true)
@@ -91,39 +93,57 @@ inline QJsonObject build(const QJsonObject& state, const QJsonObject& feed)
     const bool sourceOk = !sourceJudged || daxOn || !radioRoute;
     const QString sourceFlag = daxOn ? QStringLiteral("transmit dax=1") : QStringLiteral("transmit dax=0");
     const QString sourceDetail = !sourceJudged
-        ? QStringLiteral("%1, not judged in receive: a DAX-audio key-up sets it for itself").arg(sourceFlag)
+        ? QStringLiteral("%1, not judged in receive: TCI and AetherSDR's own sources set it at key-up; "
+                         "a CAT, footswitch or MOX over uses it as it stands").arg(sourceFlag)
         : daxOn
             ? sourceFlag
             : radioRoute
                 ? QStringLiteral("transmit dax=0: the radio takes the microphone, not this stream")
                 : QStringLiteral("transmit dax=0, low-latency route: audio goes as microphone packets");
 
+    // Outcomes are judged only when they are newer than the last key-up
+    // (`keyed_seq`): an over that has sent AetherSDR no audio must not inherit
+    // the last block of an earlier over, or a block dropped in receive.
+    const qint64 keyedSeq = feed.value(QStringLiteral("keyed_seq")).toInteger();
+    const qint64 engineSeq = feed.value(QStringLiteral("last_outcome_seq")).toInteger();
+    const qint64 tciSeq = tci.value(QStringLiteral("last_outcome_seq")).toInteger();
+    const bool engineFresh = engineSeq > keyedSeq
+        && (lastOutcome == QLatin1String("sent") || lastOutcome == QLatin1String("dropped"));
+    const bool engineSent = engineFresh && lastOutcome == QLatin1String("sent");
+    const bool tciDroppedFresh = tciLastDropped && tciSeq > keyedSeq;
     // The TCI layer sits in front of the engine. When its last frame was
     // dropped after the engine's last block, the engine's "sent" is stale. A
     // client streaming without holding transmit (not_tx_client) is not a
     // fault of the over in progress, so it does not count here.
-    const bool tciStoppedSince = tciLastDropped && tciLastDrop != QLatin1String("not_tx_client")
-        && tci.value(QStringLiteral("last_outcome_seq")).toInteger()
-               > feed.value(QStringLiteral("last_outcome_seq")).toInteger();
-    const bool audioOk = lastOutcome == QLatin1String("sent") && !tciStoppedSince;
+    const bool tciStoppedSince = tciDroppedFresh && tciLastDrop != QLatin1String("not_tx_client")
+        && (!engineFresh || tciSeq > engineSeq);
+    const bool audioOk = engineSent && !tciStoppedSince;
+    const QString since = keyedSeq > 0 ? QStringLiteral("since the key-up") : QStringLiteral("since start");
     QString audioDetail;
     if (audioOk) {
         audioDetail = QStringLiteral("the last block went out; %1 packets sent since start").arg(sent);
-        if (tciLastDropped) {
+        if (tciDroppedFresh) {
             audioDetail += QStringLiteral("; the TCI layer's last frame was dropped as %1").arg(tciLastDrop);
         }
     } else if (tciStoppedSince) {
-        audioDetail = QStringLiteral("the TCI layer dropped its last frame as %1, after the last block that went out")
-            .arg(tciLastDrop);
-    } else if (lastOutcome == QLatin1String("dropped")) {
+        audioDetail = engineSent
+            ? QStringLiteral("the TCI layer dropped its last frame as %1, after the last block that went out")
+                  .arg(tciLastDrop)
+            : QStringLiteral("the TCI layer dropped its last frame as %1; nothing has gone out %2")
+                  .arg(tciLastDrop, since);
+    } else if (engineFresh) {
         audioDetail = QStringLiteral("the last block was dropped as %1; %2 of %3 blocks dropped, %4 packets sent since start")
             .arg(lastDrop.isEmpty() ? QStringLiteral("unknown") : lastDrop)
             .arg(feed.value(QStringLiteral("blocks_dropped")).toInteger()).arg(blocksIn).arg(sent);
-    } else if (tciIn > 0 && tciForwarded == 0) {
-        audioDetail = QStringLiteral("%1 TCI frames arrived, none passed on; last drop: %2")
-            .arg(tciIn).arg(tciLastDrop.isEmpty() ? QStringLiteral("none recorded") : tciLastDrop);
+    } else if (tciDroppedFresh) {
+        audioDetail = tciForwarded == 0
+            ? QStringLiteral("%1 TCI frames arrived, none passed on; last drop: %2").arg(tciIn).arg(tciLastDrop)
+            : QStringLiteral("the TCI layer dropped its last frame as %1; no block has reached the audio engine %2")
+                  .arg(tciLastDrop, since);
     } else {
-        audioDetail = QStringLiteral("no transmit audio has arrived since start");
+        audioDetail = keyedSeq > 0
+            ? QStringLiteral("no transmit audio has reached AetherSDR since the key-up")
+            : QStringLiteral("no transmit audio has arrived since start");
     }
 
     const QJsonArray stages{

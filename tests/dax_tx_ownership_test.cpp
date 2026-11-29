@@ -757,7 +757,7 @@ QJsonObject chainState(std::initializer_list<QPair<QString, QJsonValue>> overrid
 void chainNamesFirstMissingStage()
 {
     const QJsonObject flowing{{"blocks_in", 40}, {"packets_sent", 160}, {"last_drop", ""},
-                              {"last_outcome", "sent"}};
+                              {"last_outcome", "sent"}, {"last_outcome_seq", 2}, {"keyed_seq", 1}};
     const auto expect = [](const QJsonObject& chain, const char* stage, const char* inVerdict, const char* claim) {
         std::printf("    %s\n", qPrintable(chain.value("verdict").toString()));
         check(chain.value("first_missing").toString() == QLatin1String(stage)
@@ -786,7 +786,8 @@ void chainNamesFirstMissingStage()
            "radio_transmitting", "in receive", "a radio in receive is the first missing stage");
     expect(DaxTxChain::build(chainState(), QJsonObject{{"blocks_in", 12}, {"packets_sent", 0},
                                                        {"blocks_dropped", 12}, {"last_drop", "mic_voice_active"},
-                                                       {"last_outcome", "dropped"}}),
+                                                       {"last_outcome", "dropped"}, {"last_outcome_seq", 2},
+                                                       {"keyed_seq", 1}}),
            "audio_reaching_radio", "dropped as mic_voice_active",
            "audio that arrived and was not sent names its last drop");
     // At rest after a TCI over: the engine is left on the radio DAX route and
@@ -799,10 +800,12 @@ void chainNamesFirstMissingStage()
     const QJsonObject restSource = atRest.value("stages").toArray().at(2).toObject();
     check(restSource.value("stage").toString() == QLatin1String("dax_source_on")
           && !restSource.value("judged").toBool() && restSource.value("ok").toBool()
-          && restSource.value("detail").toString().contains(QLatin1String("not judged in receive")),
+          && restSource.value("detail").toString().contains(QLatin1String("not judged in receive"))
+          && restSource.value("detail").toString().contains(QLatin1String("CAT, footswitch or MOX")),
           "and the DAX flag stage says it was not judged");
     const QJsonObject tciOnly{{"blocks_in", 0}, {"packets_sent", 0}, {"last_drop", ""},
-        {"tci", QJsonObject{{"frames_in", 86}, {"frames_forwarded", 0}, {"last_drop", "not_tx_client"}}}};
+        {"tci", QJsonObject{{"frames_in", 86}, {"frames_forwarded", 0}, {"last_drop", "not_tx_client"},
+                            {"last_outcome", "dropped"}, {"last_outcome_seq", 1}}}};
     expect(DaxTxChain::build(chainState(), tciOnly), "audio_reaching_radio",
            "86 TCI frames arrived, none passed on; last drop: not_tx_client",
            "audio that stopped in the TCI layer names that layer's last drop");
@@ -856,6 +859,53 @@ void chainJudgesTheLatestAudio()
     f.audio.feedDaxTxAudio(pcm, context);
     check(verdict("audio through again").value("first_missing").toString().isEmpty(),
           "audio getting through again clears it");
+
+    // A new over that sends AetherSDR no audio is not judged by the last block
+    // of the over before it.
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadioTransmitting(true, false);
+    const QJsonObject silentOver = verdict("unkey, re-key, nothing fed");
+    check(silentOver.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
+          && silentOver.value("verdict").toString().contains(QLatin1String("no transmit audio has reached AetherSDR since the key-up")),
+          "a keyed over with no audio after a good one names audio_reaching_radio, not all stages present");
+    f.audio.feedDaxTxAudio(pcm, context);
+    check(verdict("then a good block").value("first_missing").toString().isEmpty(),
+          "and its first good block clears it");
+
+    // Nor by a block dropped in receive before the key-up.
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.feedDaxTxAudio(pcm, context);
+    check(f.audio.daxTxFeedDiagnostics().value("last_drop").toString() == QLatin1String("radio_not_transmitting"),
+          "a trailing block at rest is dropped as radio_not_transmitting");
+    f.audio.setRadioTransmitting(true, false);
+    const QJsonObject staleDrop = verdict("re-key after a block dropped at rest");
+    check(staleDrop.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
+          && staleDrop.value("verdict").toString().contains(QLatin1String("since the key-up"))
+          && !staleDrop.value("verdict").toString().contains(QLatin1String("radio_not_transmitting")),
+          "a drop from before the key-up is not given as this over's reason");
+
+    // Nor by the TCI layer's drops in the over before.
+    const auto tciCounters = std::make_shared<TciTxAudioCounters>();
+    f.audio.setTciTxAudioCounters(tciCounters);
+    f.audio.feedDaxTxAudio(pcm, context);
+    (void)tciCounters->noteDrop(TciTxAudioDrop::Malformed, 0);
+    check(verdict("keyed, TCI layer drops after a sent block").value("verdict").toString()
+              .contains(QLatin1String("TCI layer dropped its last frame as malformed")),
+          "a TCI-layer drop in this over fails the audio stage with its reason");
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadioTransmitting(true, false);
+    const QJsonObject staleTci = verdict("unkey, re-key, nothing this over");
+    check(staleTci.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
+          && staleTci.value("verdict").toString().contains(QLatin1String("since the key-up"))
+          && !staleTci.value("verdict").toString().contains(QLatin1String("malformed")),
+          "the TCI layer's drops in the over before are not given as this over's reason");
+    check(f.audio.daxTxFeedDiagnostics().value("keyed_seq").toInteger()
+              > f.audio.daxTxFeedDiagnostics().value("last_outcome_seq").toInteger(),
+          "the feed publishes the key-up's sequence number, newer than the last outcome");
+    f.audio.setRadioTransmitting(true, false);
+    check(verdict("a repeated transmit report").value("verdict").toString() == staleTci.value("verdict").toString(),
+          "a repeated transmit report is not a new key-up");
+    f.audio.setTciTxAudioCounters({});
     f.audio.setRadioTransmitting(false, false);
 
     // The TCI layer sits in front of the engine. A frame it dropped after the
@@ -911,6 +961,8 @@ void chainIsPublishedFromTheModel()
     f.stream(false);
     f.stream(true, QStringLiteral("0x0badcafe"), 0x4a000002);
     const QJsonObject state = f.model.daxTxChainState();
+    check(state.contains(QLatin1String("can_transmit")) && state.value("can_transmit").toBool(),
+          "the model state says whether the radio can transmit");
     std::printf("    model state: %s\n", QJsonDocument(state).toJson(QJsonDocument::Compact).constData());
     check(state.value("stream_created").toBool() && !state.value("stream_selected").toBool()
           && state.value("foreign_owner").toString() == QLatin1String("0x0badcafe"),

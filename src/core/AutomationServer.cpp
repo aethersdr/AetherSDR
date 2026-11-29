@@ -6625,8 +6625,8 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                    + QStringLiteral(" (use audio|dsp|hostnb|sync|radio|transmit|cwx|equalizer|meters|slice|slices|pan|pans|flags|panstats|renderstats|eqstats|tracedebug|display|clients|daxtx|kiwi|wavestats|clock)"));
     }
 
-    // `get daxtx` also carries the DAX TX chain verdict, the block the support
-    // bundle has as tx_chain (#4640). It sits beside `daxtx`, never inside it:
+    // `get daxtx` also carries the DAX TX chain verdict, the block the Slice
+    // Troubleshooting report has as tx_chain (#4640). It sits beside `daxtx`, never inside it:
     // `daxtx` stays exactly daxTxOwnershipSnapshot(), as `daxTx status` returns.
     const bool daxTxModel = model == QLatin1String("daxtx");
     QJsonObject txChain;

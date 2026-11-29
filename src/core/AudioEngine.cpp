@@ -10373,8 +10373,7 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
 
     // Gate modem audio on PTT (prevents radio pre-buffer build-up)
     if (!m_transmitting) {
-        // One line per episode from the counter, in place of a warning for
-        // every block (EOO race?).
+        // One line per episode from the counter, not a warning for every block.
         noteDaxTxFeedDrop(DaxTxFeedDrop::RadioNotTransmitting);
         return;
     }
@@ -10519,6 +10518,8 @@ void AudioEngine::setRadioTransmitting(bool tx, bool ownedByUs)
         return;
 
     if (tx) {
+        // The tx_chain verdict judges audio outcomes newer than this key-up.
+        m_daxTxFeed.noteKeyUp();
         // The radio really is transmitting OUR over — attributed to us and not
         // a tune carrier — so if our keyer has fired this over it is a genuine
         // CW over and the pump may own the recorder's TX slot. The interlock's
