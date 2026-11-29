@@ -61,7 +61,7 @@ The normal RTL limit remains one receiver. Additional inputs are for the process
 
 On FlexRadio, a digital program's audio from **AetherSDR TX** uses this client's DAX TX stream. Before transmitting, select your local TX slice and check that **TX stream** in **DAX Audio** reads **Selected** without **Audio blocked**. If it reads **Not selected** (for example, because another MultiFlex client's stream holds TX), click it while the radio is idle and wait for **Selected**. Put the TX slice in a digital mode (DIGU or DIGL) and initiate transmission separately in your program. Voice modes use your microphone.
 
-With MultiFlex, another client can select its own DAX TX stream. AetherSDR's label follows the radio's report, and deselection blocks its DAX transmit audio. Click **Selected** while idle to deselect AetherSDR's stream. These actions do not change the TX slice or global DAX input, key the radio, start audio, or restore a previous transmission. A later transmission needs a new operator action.
+With MultiFlex, another client can select its own DAX TX stream. AetherSDR's label follows the radio's report, and deselection blocks its DAX transmit audio. While the stream is deselected, a TCI key-up that carries audio is refused, with a notice on the panadapter saying the DAX TX stream is not selected. Click **Selected** while idle to deselect AetherSDR's stream. These actions do not change the TX slice or global DAX input, key the radio, start audio, or restore a previous transmission. A later transmission needs a new operator action.
 
 After a transmission ends, the toggle becomes available when the radio reports
 a settled receive state and local transmit preparation and cleanup have finished.

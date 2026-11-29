@@ -295,8 +295,21 @@ bool MetisClient::discoveryWalksInterface(bool upAndRunning, bool isLoopbackInte
 
 QHostAddress MetisClient::sessionBindAddress(const QHostAddress& host, const QHostAddress& requested)
 {
-    if (host.protocol() == QAbstractSocket::IPv4Protocol && host.isLoopback())
+    return sessionBindAddress(host, requested, QNetworkInterface::allAddresses());
+}
+
+QHostAddress MetisClient::sessionBindAddress(const QHostAddress& host, const QHostAddress& requested,
+                                             const QList<QHostAddress>& hostAddresses)
+{
+    // An IPv4-mapped target (::ffff:a.b.c.d) binds as its IPv4 form. Only the bind:
+    // the session still sends to the target as given. :: and Any unwrap to 0.0.0.0,
+    // which is neither loopback nor an interface address, so they keep the route.
+    bool isIPv4 = false;
+    const QHostAddress v4(host.toIPv4Address(&isIPv4));
+    if (isIPv4 && v4.isLoopback())
         return QHostAddress(QHostAddress::LocalHost);
+    if (isIPv4 && hostAddresses.contains(v4))
+        return v4;
     return requested.isNull() ? QHostAddress(QHostAddress::AnyIPv4) : requested;
 }
 
@@ -421,8 +434,9 @@ bool MetisClient::start(const Params& params)
     m_socket->setReadBufferSize(1 << 21);   // absorb the continuous EP6 torrent
     connect(m_socket, &QUdpSocket::readyRead, this, &MetisClient::onReadyRead);
 
-    // Counters belong to the session. The bind is a wildcard, so the local address
-    // reads "*" until onReadyRead() resolves it from a datagram's destination.
+    // Counters belong to the session. Whatever the bind, the local address reads "*"
+    // until onReadyRead() takes it from an accepted datagram that reports its
+    // destination.
     m_link = LinkCounters{};
     m_link.localEndpoint = QStringLiteral("*:%1").arg(m_socket->localPort());
     m_linkEndpointResolved = false;
@@ -2765,10 +2779,10 @@ void MetisClient::onReadyRead()
                 || dg.senderPort() != m_port)) {
             continue;
         }
-        // The local address the kernel actually delivered on, which a wildcard
-        // bind cannot tell us (see start()). Latched once: it is a routing fact
-        // about this socket, and re-testing it per datagram would cost a string
-        // compare on the hot path for an answer that does not change.
+        // The local address the kernel actually delivered on, which start() leaves
+        // as "*" whatever the bind. Latched once: it is a routing fact about this
+        // socket, and re-testing it per datagram would cost a string compare on
+        // the hot path for an answer that does not change.
         if (!m_linkEndpointResolved) {
             const QHostAddress dest = dg.destinationAddress();
             if (!dest.isNull()) {

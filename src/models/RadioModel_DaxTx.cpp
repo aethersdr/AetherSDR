@@ -1,5 +1,6 @@
 #include "RadioModel.h"
 
+#include "core/LogManager.h"
 #include "core/backends/IRadioBackend.h"
 #include "models/SliceModel.h"
 
@@ -41,6 +42,34 @@ bool RadioModel::daxTxStreamReady() const
     return isConnected() && m_daxTxStreamId != 0 && m_daxTxClientHandle != 0
         && m_daxTxClientHandle == ourClientHandle() && m_daxTxKnown && m_daxTxActive
         && !m_daxTxUncertain && m_daxTxAudioPermit.permitsStream(m_daxTxStreamId);
+}
+
+bool RadioModel::noticeDaxTxKeyRefused(const QString& requester, bool createdForThisKeyUp)
+{
+    // The stream this key-up created can report tx=0 before its create reply,
+    // and that report already decided the refusal.
+    const bool confirmedDeselected = isConnected() && m_daxTxStreamId != 0
+        && m_daxTxClientHandle != 0 && m_daxTxClientHandle == ourClientHandle()
+        && m_daxTxKnown && !m_daxTxActive && !m_daxTxUncertain
+        && (createdForThisKeyUp || !m_daxTxCreatePending) && !m_daxTxOwnershipIntent;
+    if (!confirmedDeselected) {
+        return false;
+    }
+    // One line per notice: emitInterlockNotification() holds a repeat of this
+    // key back for 5 s, so a client retrying in a loop logs no faster.
+    const QString key = QStringLiteral("dax-tx-not-selected");
+    if (key != m_lastInterlockNotificationKey
+        || QDateTime::currentMSecsSinceEpoch() - m_lastInterlockNotificationMs >= 5000) {
+        qCWarning(lcDax).noquote()
+            << "RadioModel: DAX-audio key-up refused, this client's DAX TX stream is not selected"
+            << QStringLiteral("requester=%1").arg(requester)
+            << QStringLiteral("stream=%1").arg(streamToken(m_daxTxStreamId));
+    }
+    emitInterlockNotification(
+        tr("%1 transmit refused: AetherSDR's DAX TX stream is not selected. "
+           "Select TX stream in DAX Audio, then transmit again.").arg(requester),
+        key, txSlice() ? txSlice()->panId() : QString());
+    return true;
 }
 
 bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,
