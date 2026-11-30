@@ -1725,26 +1725,19 @@ void MainWindow::wireRadioModel()
     // If no slice is removed within the grace, the radio did not rebuild it.
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, [this](const QString& panId) {
-        const quint64 generation =
-            m_bandRecallTypedTune.dispatched(panId, QDateTime::currentMSecsSinceEpoch());
+        const quint64 generation = m_bandRecallTypedTune.dispatched(panId, typedTuneNowMs());
         if (generation == 0) {
             return;
         }
-        QTimer::singleShot(m_bandRecallTypedTune.noRebuildGraceMs(), this,
-                           [this, panId, generation]() {
-            expireTypedTuneAfterBandRecall(panId, generation);
-        });
+        armTypedTuneExpiry(panId, generation, m_bandRecallTypedTune.noRebuildGraceMs());
     });
     connect(&m_radioModel, &RadioModel::sliceRemoved, this, [this](int sliceId) {
-        const auto rebuilding =
-            m_bandRecallTypedTune.sliceRemoved(sliceId, QDateTime::currentMSecsSinceEpoch());
+        const auto rebuilding = m_bandRecallTypedTune.sliceRemoved(sliceId, typedTuneNowMs());
         if (!rebuilding) {
             return;
         }
-        QTimer::singleShot(m_bandRecallTypedTune.rebuildMaxMs(), this,
-                           [this, panId = rebuilding->panId, generation = rebuilding->generation]() {
-            expireTypedTuneAfterBandRecall(panId, generation);
-        });
+        armTypedTuneExpiry(rebuilding->panId, rebuilding->generation,
+                           m_bandRecallTypedTune.rebuildMaxMs());
     });
     connect(&m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) {

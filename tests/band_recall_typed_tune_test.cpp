@@ -42,7 +42,7 @@ int main()
     // The 20 m case: band write at 0, slice removed at 369 ms, back at 374 ms.
     {
         auto policy = makePolicy();
-        const quint64 gen = policy.request(kPan, 0, 14.200, 144.200, QStringLiteral("typed"));
+        const quint64 gen = policy.request(kPan, 0, 14.200, 144.200, QStringLiteral("typed"), 0);
         check(gen != 0 && policy.pending(kPan), "a typed tune that needs a band stack is held");
         check(policy.pendingSliceId(kPan) == 0
                   && policy.pendingSliceId(QStringLiteral("0x40000001")) == -1,
@@ -66,7 +66,7 @@ int main()
     // The transverter case: removed at 79 ms, back at 3138 ms.
     {
         auto policy = makePolicy();
-        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.dispatched(kPan, 0);
         policy.sliceRemoved(0, 79);
         check(policy.expire(kPan, gen, 250, false).verdict == Verdict::None,
@@ -81,7 +81,7 @@ int main()
     // A radio that does not rebuild the slice.
     {
         auto policy = makePolicy();
-        const quint64 gen = policy.request(kPan, 0, 7.150, 144.200, QStringLiteral("typed"));
+        const quint64 gen = policy.request(kPan, 0, 7.150, 144.200, QStringLiteral("typed"), 0);
         policy.dispatched(kPan, 1000);
         check(policy.expire(kPan, gen, 1000 + kNoRebuildGraceMs - 1, true).verdict == Verdict::None,
               "no rebuild yet: wait out the grace");
@@ -94,7 +94,7 @@ int main()
     // No slice to tune: the caller has to say so, never stay silent.
     {
         auto policy = makePolicy();
-        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.dispatched(kPan, 0);
         policy.sliceRemoved(0, 100);
         check(policy.expire(kPan, gen, 100 + kRebuildMaxMs - 1, false).verdict == Verdict::None,
@@ -104,14 +104,14 @@ int main()
               "a slice that never comes back loses the tune, and the verdict says so");
 
         auto other = makePolicy();
-        const quint64 gen2 = other.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        const quint64 gen2 = other.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         other.dispatched(kPan, 0);
         other.sliceRemoved(0, 100);
         check(other.expire(kPan, gen2, 100 + kRebuildMaxMs, true).verdict == Verdict::Lost,
               "removed and never added back is lost, whatever is under that id now");
 
         auto gone = makePolicy();
-        const quint64 gen3 = gone.request(kPan, 0, 7.150, 144.200, QStringLiteral("typed"));
+        const quint64 gen3 = gone.request(kPan, 0, 7.150, 144.200, QStringLiteral("typed"), 0);
         gone.dispatched(kPan, 0);
         check(gone.expire(kPan, gen3, kNoRebuildGraceMs, false).verdict == Verdict::Lost,
               "no rebuild and no slice is lost too");
@@ -120,9 +120,9 @@ int main()
     // The band write can be held back (a profile load) and sent later.
     {
         auto policy = makePolicy();
-        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
-        check(policy.expire(kPan, gen, 60000, true).verdict == Verdict::None,
-              "before the band write is sent no time-out applies");
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
+        check(policy.expire(kPan, gen, 3000, true).verdict == Verdict::None,
+              "while the band write is held back the tune waits");
         check(!policy.sliceRemoved(0, 500) && !policy.sliceAdded(0) && policy.pending(kPan),
               "a slice removed and added before the band write is not the rebuild");
         policy.dispatched(kPan, 5000);
@@ -134,7 +134,7 @@ int main()
     // The band write never reached the wire.
     {
         auto policy = makePolicy();
-        policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         const auto lost = policy.dispatchFailed(kPan);
         check(lost && lost->mhz == 144.200 && !policy.pending(kPan),
               "a band write that failed gives the tune back as lost");
@@ -146,10 +146,12 @@ int main()
     // Only the tune's own slice and pan count.
     {
         auto policy = makePolicy();
-        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         check(policy.dispatched(QStringLiteral("0x40000001"), 0) == 0,
               "a band write on another pan does not start this tune's clock");
-        check(policy.expire(kPan, gen, 60000, true).verdict == Verdict::None, "so it cannot expire");
+        const auto waiting = policy.expire(kPan, gen, 1000, true);
+        check(waiting.verdict == Verdict::None && waiting.retryInMs == kRebuildMaxMs - 1000,
+              "so it is still waiting for its own");
         policy.dispatched(kPan, 0);
         check(!policy.sliceRemoved(1, 50) && !policy.sliceAdded(1),
               "another slice's removal and return are not this tune's rebuild");
@@ -159,9 +161,9 @@ int main()
     // A newer typed tune replaces the older one.
     {
         auto policy = makePolicy();
-        const quint64 first = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        const quint64 first = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.dispatched(kPan, 0);
-        const quint64 second = policy.request(kPan, 0, 432.100, 14.100, QStringLiteral("typed"));
+        const quint64 second = policy.request(kPan, 0, 432.100, 14.100, QStringLiteral("typed"), 0);
         check(second != first, "each request has its own generation");
         policy.dispatched(kPan, 100);
         check(policy.expire(kPan, first, 100 + kNoRebuildGraceMs, true).verdict == Verdict::None,
@@ -174,14 +176,14 @@ int main()
     // Cancelling.
     {
         auto policy = makePolicy();
-        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.cancel(kPan, gen + 1);
         check(policy.pending(kPan), "cancelling another generation leaves this one");
         policy.cancel(kPan, gen);
         check(!policy.pending(kPan) && policy.dispatched(kPan, 0) == 0,
               "a request that led to no band write is dropped");
 
-        policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.dispatched(kPan, 0);
         policy.cancelSlice(1);
         check(policy.pending(kPan), "a tune of another slice does not cancel it");
@@ -189,16 +191,90 @@ int main()
         check(!policy.pending(kPan) && !policy.sliceAdded(0),
               "a later tune of the same slice supersedes the held one");
 
-        policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"));
+        policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.clear();
         check(!policy.pending(kPan), "the end of the session drops what is held");
+    }
+
+    // #7666 review: another band write on the pan is a newer choice.
+    {
+        auto policy = makePolicy();
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(0, 80);
+        // The operator presses a band button before the slice is back.
+        policy.cancelPan(kPan);
+        check(!policy.pending(kPan), "a band button on the pan drops the held typed tune");
+        check(policy.dispatched(kPan, 900) == 0, "its band write arms nothing");
+        check(!policy.sliceAdded(0), "and the slice it re-creates gets no typed frequency");
+        check(policy.expire(kPan, gen, 60000, true).verdict == Verdict::None,
+              "nor does the dropped tune's time-out do anything");
+    }
+    {
+        auto policy = makePolicy();
+        policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
+        policy.request(QStringLiteral("0x40000001"), 1, 7.150, 3.700, QStringLiteral("typed"), 0);
+        policy.cancelPan(kPan);
+        check(!policy.pending(kPan) && policy.pending(QStringLiteral("0x40000001")),
+              "a band choice on one pan leaves another pan's typed tune alone");
+    }
+
+    // A band write arms the tune once: a second one does not restart the wait
+    // or forget that the slice was removed.
+    {
+        auto policy = makePolicy();
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
+        check(policy.dispatched(kPan, 0) == gen, "(armed)");
+        policy.sliceRemoved(0, 80);
+        check(policy.dispatched(kPan, 1000) == 0, "a second band write with no new request does not re-arm");
+        const auto expiry = policy.expire(kPan, gen, 80 + kRebuildMaxMs, true);
+        check(expiry.verdict == Verdict::Lost,
+              "the removal is still remembered, and still counted from when it happened");
+    }
+
+    // A timer that fires early is told how long is left, and loses nothing.
+    {
+        auto policy = makePolicy();
+        const quint64 gen = policy.request(kPan, 0, 7.150, 144.200, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 1000);
+        const auto early = policy.expire(kPan, gen, 1000 + kNoRebuildGraceMs - 75, true);
+        check(early.verdict == Verdict::None && early.retryInMs == 75 && policy.pending(kPan),
+              "a timer 75 ms early is told to come back in 75 ms, and the tune is still held");
+        check(policy.expire(kPan, gen, 1000 + kNoRebuildGraceMs, true).verdict == Verdict::Tune,
+              "and the re-armed timer gets the verdict");
+
+        auto rebuilding = makePolicy();
+        const quint64 gen2 = rebuilding.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
+        rebuilding.dispatched(kPan, 0);
+        rebuilding.sliceRemoved(0, 500);
+        // The no-rebuild timer fires at its own time, during the rebuild wait.
+        const auto during = rebuilding.expire(kPan, gen2, kNoRebuildGraceMs, false);
+        check(during.verdict == Verdict::None && during.retryInMs == 500 + kRebuildMaxMs - kNoRebuildGraceMs,
+              "the first wait's timer firing during the second is told when the second ends");
+        check(rebuilding.expire(kPan, gen2, 500 + kRebuildMaxMs, false).verdict == Verdict::Lost,
+              "and that is when the lost tune is reported");
+        check(rebuilding.expire(kPan, gen2, 500 + kRebuildMaxMs + 1, false).retryInMs == 0,
+              "with nothing held there is nothing to come back for");
+    }
+
+    // The band write never goes out and never fails: held back, then voided.
+    {
+        auto policy = makePolicy();
+        const quint64 gen = policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 2000);
+        const auto waiting = policy.expire(kPan, gen, 2000 + kRebuildMaxMs - 1, true);
+        check(waiting.verdict == Verdict::None && waiting.retryInMs == 1, "a held-back band write is waited for");
+        const auto expiry = policy.expire(kPan, gen, 2000 + kRebuildMaxMs, true);
+        check(expiry.verdict == Verdict::NotSent && expiry.tune.mhz == 144.200 && !policy.pending(kPan),
+              "one that is never sent ends as not sent, and the caller is told which tune");
+        check(policy.dispatched(kPan, 2000 + kRebuildMaxMs + 500) == 0,
+              "a band write that goes out after that arms nothing");
     }
 
     // Nothing to hold.
     {
         auto policy = makePolicy();
-        check(policy.request(QString(), 0, 144.200, 14.100, QStringLiteral("typed")) == 0
-                  && policy.request(kPan, -1, 144.200, 14.100, QStringLiteral("typed")) == 0,
+        check(policy.request(QString(), 0, 144.200, 14.100, QStringLiteral("typed"), 0) == 0
+                  && policy.request(kPan, -1, 144.200, 14.100, QStringLiteral("typed"), 0) == 0,
               "a tune with no pan or no slice is not held");
     }
 

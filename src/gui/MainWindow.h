@@ -566,6 +566,11 @@ private:
     // slice the radio re-created, or reported when there is none to send it on.
     void applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& tune);
     void expireTypedTuneAfterBandRecall(const QString& panId, quint64 generation);
+    // One wait of the held typed tune: a precise timer, since a coarse one may
+    // fire early (re-armed by expireTypedTuneAfterBandRecall if it does).
+    void armTypedTuneExpiry(const QString& panId, quint64 generation, qint64 afterMs);
+    // Monotonic milliseconds for m_bandRecallTypedTune; not a wall clock.
+    qint64 typedTuneNowMs();
     void reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why);
     // Shared band selection for overlay band buttons and band_* shortcut/MIDI
     // actions (#4543). Flex: sends a band-stack recall (display pan set <panId>
@@ -1879,6 +1884,7 @@ private:
     // has re-created the slice. See the header.
     BandRecallTypedTune m_bandRecallTypedTune{
         kBandRecallTypedTuneMaxMs, kBandRecallTypedTuneMaxMs};
+    QElapsedTimer m_bandRecallTypedTuneClock;
     static constexpr int kConnectSliceEnumerationGraceMs = 3000;
     ConnectSliceEnumerationGuard m_connectSliceEnumeration{
         kConnectSliceEnumerationGraceMs};

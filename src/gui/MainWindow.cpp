@@ -7970,6 +7970,9 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
                 // band= write is silently destroyed and the recall lands on
                 // the wrong band stack. requestPanBand defers it instead; the
                 // dispatch signal starts the reconstruction guard at replay.
+                // A memory recall is a newer choice than a typed tune still
+                // waiting on this pan (#7664).
+                m_bandRecallTypedTune.cancelPan(slicePanId);
                 m_radioModel.requestPanBand(slicePanId, stackKeyResult.key);
                 QTimer::singleShot(300, this, [this, slicePanId]() {
                     reassertUnmutedSliceAudioForPan(slicePanId);
@@ -7987,6 +7990,8 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
 
     m_pendingMemoryRevealSliceId = sliceId;
     m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
+    // The recall retunes this slice whether or not it preselected a band.
+    m_bandRecallTypedTune.cancelSlice(sliceId);
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8950,7 +8955,8 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     const quint64 typedTuneGeneration =
         (intent == TuneIntent::CommandedTargetCenter)
             ? m_bandRecallTypedTune.request(typedTunePanId, slice->sliceId(), mhz, oldFreqMhz,
-                                            QString::fromUtf8(source ? source : ""))
+                                            QString::fromUtf8(source ? source : ""),
+                                            typedTuneNowMs())
             : 0;
     const BandStackPreselectResult bandPreselect =
         (intent == TuneIntent::CommandedTargetCenter)
@@ -8958,6 +8964,11 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
             : BandStackPreselectResult::NotNeeded;
     if (bandPreselect != BandStackPreselectResult::Selected) {
         m_bandRecallTypedTune.cancel(typedTunePanId, typedTuneGeneration);
+    } else if (typedTuneGeneration != 0) {
+        // Bounds the wait for the band write itself: one held back by a
+        // profile load and then voided is never dispatched and never fails.
+        armTypedTuneExpiry(typedTunePanId, typedTuneGeneration,
+                           m_bandRecallTypedTune.rebuildMaxMs());
     }
     if (bandPreselect == BandStackPreselectResult::Unsupported) {
         m_centerLockTuneHoldBySlice.remove(slice->sliceId());
@@ -9013,10 +9024,18 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
 void MainWindow::expireTypedTuneAfterBandRecall(const QString& panId, quint64 generation)
 {
     const BandRecallTypedTune::Expiry expiry = m_bandRecallTypedTune.expire(
-        panId, generation, QDateTime::currentMSecsSinceEpoch(),
+        panId, generation, typedTuneNowMs(),
         m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr);
     switch (expiry.verdict) {
     case BandRecallTypedTune::Verdict::None:
+        if (expiry.retryInMs > 0) {
+            // The timer fired before its wait was over, or an earlier wait's
+            // timer fired during a later wait: come back when this one ends.
+            armTypedTuneExpiry(panId, generation, expiry.retryInMs);
+        }
+        return;
+    case BandRecallTypedTune::Verdict::NotSent:
+        reportTypedTuneLost(expiry.tune, "the band change was not sent");
         return;
     case BandRecallTypedTune::Verdict::Tune:
         // The radio did not rebuild the slice for this band write.
@@ -9026,6 +9045,21 @@ void MainWindow::expireTypedTuneAfterBandRecall(const QString& panId, quint64 ge
         reportTypedTuneLost(expiry.tune, "the radio did not bring the slice back in time");
         return;
     }
+}
+
+void MainWindow::armTypedTuneExpiry(const QString& panId, quint64 generation, qint64 afterMs)
+{
+    QTimer::singleShot(static_cast<int>(afterMs), Qt::PreciseTimer, this, [this, panId, generation]() {
+        expireTypedTuneAfterBandRecall(panId, generation);
+    });
+}
+
+qint64 MainWindow::typedTuneNowMs()
+{
+    if (!m_bandRecallTypedTuneClock.isValid()) {
+        m_bandRecallTypedTuneClock.start();
+    }
+    return m_bandRecallTypedTuneClock.elapsed();
 }
 
 void MainWindow::reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why)

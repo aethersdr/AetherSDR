@@ -25,9 +25,18 @@ namespace AetherSDR {
 //     outlast the slowest removal: a tune sent before a late rebuild is
 //     replaced by the band's saved frequency;
 //   * removed and not back within rebuildMaxMs: the tune is lost, and the
-//     caller says so.
+//     caller says so;
+//   * the band write not sent within rebuildMaxMs of the request (held back
+//     by a profile load and then voided): lost too, and said.
 //
-// Pure policy: no timers, no clock (the caller passes nowMs) and no model.
+// Another band write on the pan (a band button, a memory recall) is a newer
+// choice than the typed tune: the caller drops the held tune with cancelPan()
+// before requesting it. A band write only ever arms the tune once.
+//
+// Pure policy: no timers, no clock and no model. The caller passes nowMs from
+// a MONOTONIC clock, and arms a timer for each wait; expire() says how long is
+// left when a timer fires early, so the caller can re-arm instead of losing
+// the tune to timer jitter.
 // band_recall_typed_tune_test.
 class BandRecallTypedTune {
 public:
@@ -44,11 +53,15 @@ public:
         None,   // not due, or nothing pending for that pan and generation
         Tune,   // the radio did not rebuild the slice: tune it now
         Lost,   // no slice to tune: tell the operator
+        NotSent,  // the band write never went out: tell the operator
     };
 
     struct Expiry {
         Verdict verdict{Verdict::None};
         Tune    tune;
+        // With None: how long until this wait is over, 0 when nothing is
+        // waiting. The caller re-arms its timer with it.
+        qint64  retryInMs{0};
     };
 
     BandRecallTypedTune(int noRebuildGraceMs, int rebuildMaxMs)
@@ -61,13 +74,14 @@ public:
     // write is requested: the write's dispatch signal can fire inside that
     // request. One pending tune per pan; a newer one replaces the older.
     quint64 request(const QString& panId, int sliceId, double mhz, double oldFreqMhz,
-                    const QString& source)
+                    const QString& source, qint64 nowMs)
     {
         if (panId.isEmpty() || sliceId < 0) {
             return 0;
         }
         Entry entry;
         entry.tune = Tune{panId, sliceId, mhz, oldFreqMhz, source, ++m_generation};
+        entry.sinceMs = nowMs;
         m_pending.insert(panId, entry);
         return entry.tune.generation;
     }
@@ -81,6 +95,12 @@ public:
         }
     }
 
+    // Another band write is about to be requested for this pan (a band button,
+    // a memory recall): the operator's newer band choice replaces the held
+    // typed tune. Without this the other write's dispatch and rebuild would
+    // release the typed frequency onto the band chosen after it.
+    void cancelPan(const QString& panId) { m_pending.remove(panId); }
+
     // The operator tuned this slice again: the newer tune is the one that counts.
     void cancelSlice(int sliceId)
     {
@@ -90,15 +110,16 @@ public:
     }
 
     // The band write is about to reach the wire. Starts the clock. Returns the
-    // generation to pass to expire(), or 0 when this pan has no pending tune.
+    // generation to pass to expire(), or 0 when this pan has no pending tune
+    // or its tune is armed already: a second band write on the pan does not
+    // restart the wait or forget that the slice was removed.
     quint64 dispatched(const QString& panId, qint64 nowMs)
     {
         const auto it = m_pending.find(panId);
-        if (it == m_pending.end()) {
+        if (it == m_pending.end() || it->dispatched) {
             return 0;
         }
         it->dispatched = true;
-        it->removed = false;
         it->sinceMs = nowMs;
         return it->tune.generation;
     }
@@ -147,23 +168,33 @@ public:
         return std::nullopt;
     }
 
-    // A time-out the caller armed at dispatched() or sliceRemoved() fired.
-    // sliceExists: the slice is in the model now.
+    // A time-out the caller armed at request(), dispatched() or sliceRemoved()
+    // fired. sliceExists: the slice is in the model now. A timer that fires
+    // before its wait is over gets None and the time left.
     Expiry expire(const QString& panId, quint64 generation, qint64 nowMs, bool sliceExists)
     {
         const auto it = m_pending.find(panId);
-        if (it == m_pending.end() || it->tune.generation != generation || !it->dispatched) {
+        if (it == m_pending.end() || it->tune.generation != generation) {
             return {};
         }
-        const qint64 waitMs = it->removed ? m_rebuildMaxMs : m_noRebuildGraceMs;
-        if (nowMs - it->sinceMs < waitMs) {
-            return {};
+        const qint64 waitMs = !it->dispatched ? m_rebuildMaxMs
+                              : it->removed   ? m_rebuildMaxMs
+                                              : m_noRebuildGraceMs;
+        const qint64 leftMs = waitMs - (nowMs - it->sinceMs);
+        if (leftMs > 0) {
+            Expiry early;
+            early.retryInMs = leftMs;
+            return early;
         }
         Expiry expiry;
         expiry.tune = it->tune;
-        // Removed and never added back means there is no slice, whatever the
-        // caller sees under that id now.
-        expiry.verdict = (!it->removed && sliceExists) ? Verdict::Tune : Verdict::Lost;
+        if (!it->dispatched) {
+            expiry.verdict = Verdict::NotSent;
+        } else {
+            // Removed and never added back means there is no slice, whatever
+            // the caller sees under that id now.
+            expiry.verdict = (!it->removed && sliceExists) ? Verdict::Tune : Verdict::Lost;
+        }
         m_pending.erase(it);
         return expiry;
     }
@@ -186,7 +217,7 @@ private:
         Tune   tune;
         bool   dispatched{false};
         bool   removed{false};
-        qint64 sinceMs{0};   // the band write, then the slice removal
+        qint64 sinceMs{0};   // the request, then the band write, then the slice removal
     };
 
     QHash<QString, Entry> m_pending;
