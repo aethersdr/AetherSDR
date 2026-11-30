@@ -67,8 +67,9 @@ void Ft8SpotFeed::onStatus(const Ft8Status& status)
     // Read every poll, not cached: a color or lifetime changed in SpotHub
     // applies from the next poll.
     const WsprSpotHubSettings style = wspr::loadSpotHubSettings(QLatin1String(kFt8SpotHubKey));
-    // Bounded by the receiver's own newest cycle, not by this computer's
-    // clock: see ft8::spotsSince.
+    // Bounded by the newest cycle in the same reply: a guard against a reply
+    // that lists a decode with no cycle. It does not help when the radio's
+    // clock was stepped back; see ft8::spotsSince.
     const QList<Ft8Spot> fresh = ft8::spotsSince(status.spots, m_since, &m_since,
                                                  ft8::newestCycle(status.cycles));
     for (const Ft8Spot& s : fresh) {

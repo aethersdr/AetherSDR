@@ -231,13 +231,24 @@ qint64 newestCycle(const QList<Ft8Cycle>& cycles);
 // newest cycle written back to `next` so the caller advances. Same shape as
 // wspr::spotsSince, plus the ceiling.
 //
-// ⚠ The feed passes newestCycle() of the same status as `notAfter`. A decode
+// The feed passes newestCycle() of the same status as `notAfter`. A decode
 // stamped later than every cycle the receiver lists is held back: it is not
-// returned and does not move `next`. Without the ceiling one decode stamped in
-// the future moved the mark there, and every later poll asked for decodes
-// from a time the receiver had not reached, so the feed stayed empty until it
-// was restarted. A decode held back only because its cycle was not listed yet
-// is still at or after the mark, and is returned by the poll that lists it.
+// returned and does not move `next`. A decode held back only because its cycle
+// was not listed yet is still at or after the mark, and is returned by the
+// poll that lists it.
+//
+// ⚠ This guards against a reply that is not self-consistent, and nothing more.
+// AetherFT8 writes a cycle and its decodes together under one lock and filters
+// both by the same `since` (tools/ft8-agent/agent.c, record_cycle and
+// status_json), so a real status never has a decode later than its newest
+// cycle and the ceiling does not act.
+//
+// It does NOT cover the feed's real stall: a radio clock that ran ahead and was
+// then stepped back. That cycle and its decodes carry the same future time, so
+// the mark moves there, every later reply is empty, and the feed shows nothing
+// until the radio's clock passes that time or the feed is restarted. Seeing
+// that needs more than one reply: the mark is ahead of a receiver that is
+// decoding. wspr::spotsSince is exposed the same way.
 QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next,
                           qint64 notAfter = std::numeric_limits<qint64>::max());
 

@@ -428,7 +428,11 @@ void testSpotsSince()
     check(next == 131, "and the mark stays where it was");
     check(ft8::spotsSince(all, 0, nullptr).size() == 4, "no mark to write is allowed");
 
-    // The ceiling: the newest cycle the same status lists.
+    // The ceiling: the newest cycle the same status lists. AetherFT8 records
+    // a cycle with its decodes, so the replies below, with a decode and no
+    // cycle for it, are ones it does not send. They pin the guard for a reply
+    // that is not self-consistent; they say nothing about a radio clock that
+    // was stepped back, which the ceiling does not cover (Ft8Agent.h).
     QList<Ft8Cycle> cycles;
     check(ft8::newestCycle(cycles) == 0, "a status with no cycles has no newest cycle");
     for (qint64 t : {115, 130, 100}) {
@@ -438,7 +442,7 @@ void testSpotsSince()
     }
     check(ft8::newestCycle(cycles) == 130, "the newest cycle is the latest start, in any order");
 
-    // One decode stamped far in the future, among honest ones.
+    // A decode with no cycle listed for it, stamped far in the future.
     Ft8Spot future;
     future.cycleStart = 99999999999;
     QList<Ft8Spot> withFuture = all;
@@ -446,7 +450,7 @@ void testSpotsSince()
     next = 0;
     const QList<Ft8Spot> honest = ft8::spotsSince(withFuture, 100, &next, ft8::newestCycle(cycles));
     check(honest.size() == 4 && next == 131,
-          "a decode stamped after the receiver's newest cycle is held back and does not move the mark");
+          "a decode with no cycle listed for it is held back and does not move the mark");
     Ft8Spot later;
     later.cycleStart = 145;
     check(ft8::spotsSince({future, later}, next, &next, 145).size() == 1 && next == 146,

@@ -98,8 +98,9 @@ QMetaObject::Connection reserveReceiverSlice(RadioAgentSpotFeed* feed, RadioMode
 // One read of a receiver's status that reserves the slice it names, under
 // `label`, and then calls `done`: before registering with the radio, and
 // again whenever a slice appears. Takes ownership of `client`. `done` runs
-// exactly once, on an answer, a refusal or after `timeoutMs`, and at once
-// over SmartLink or at an address the receiver can't be reached on.
+// at most once, on an answer, a refusal or after `timeoutMs`, and at once
+// over SmartLink or at an address the receiver can't be reached on. It does
+// not run when the RadioModel is destroyed while the read is out.
 //
 // ⚠ The reservation is fenced to the control session the read began in. A
 // reply that arrives after a reconnect names a slice of the old session, and
