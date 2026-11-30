@@ -161,7 +161,9 @@ int panCountForLayoutId(const QString& layoutId);
 QVector<XvtrPolicy::Transverter> xvtrPolicyBandsFrom(
     const QMap<int, RadioModel::XvtrInfo>& xvtrs);
 QString xvtrListSummary(const QVector<XvtrPolicy::Transverter>& xvtrs);
-QString xvtrForBandSummary(const QString& bandName,
+// For the band-switch log: the transverter the stack key selects (`X<index>`),
+// else the one named after the band, else "(none)".
+QString xvtrForBandSummary(const QString& bandName, const QString& stackKey,
                            const QVector<XvtrPolicy::Transverter>& xvtrs);
 
 // ─── Pan pixel dimensions ────────────────────────────────────────────────────

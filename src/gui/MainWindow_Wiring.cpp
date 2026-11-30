@@ -4157,7 +4157,7 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
             << " key=" << stackKey
             << " freq_hint_mhz=" << QString::number(freqMhz, 'f', 6)
             << " mode_hint=" << mode
-            << " xvtr=" << xvtrForBandSummary(bandName, xvtrs);
+            << " xvtr=" << xvtrForBandSummary(bandName, stackKey, xvtrs);
         // A band stack restore is radio-authoritative and may carry a dBm
         // range different from a just-released scale drag. Abandon that
         // client request before the band command so the restored range
