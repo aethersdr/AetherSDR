@@ -65,6 +65,14 @@ void WsprSpotFeed::onStatus(const WsprStatus& status)
     emit statusReceived(status);
     m_receiverCall = status.callsign;
     m_receiverGrid = status.grid;
+    QList<qint64> cycleStarts;
+    cycleStarts.reserve(status.cycles.size());
+    for (const WsprCycle& c : status.cycles) {
+        cycleStarts.append(c.start);
+    }
+    if (!trackMark(radioAgentDecoding(status.state, status.clockSynced), cycleStarts)) {
+        return;   // the reply to a re-seed: history, not new decodes
+    }
     // Read every poll, not cached: a color or lifetime changed in SpotHub
     // applies from the next poll.
     const WsprSpotHubSettings style = wspr::loadSpotHubSettings();

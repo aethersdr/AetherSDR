@@ -1,8 +1,10 @@
 #pragma once
 
 #include "DxSpot.h"
+#include "RadioAgentFeedMark.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -26,6 +28,7 @@ struct RadioAgent {
     const char* name;    // "WSPR", "FT8": the receiver as messages name it
     quint16 port;
     int pollMs;          // how often its spot feed asks for new decodes
+    int cycleSeconds;    // how often it records a cycle, decodes or none
 };
 
 // Plain HTTP to one receiver on the radio, not SmartSDR wire.
@@ -130,11 +133,21 @@ protected:
 
     RadioAgentClient* client() const { return m_client; }
 
+    // Every status the subclass reads goes through here first (#7667).
+    // `decoding`: radioAgentDecoding() of the status. `cycleStarts`: every
+    // cycle it lists. Returns false when the subclass must take no decodes
+    // from this status: it answered a re-seed, so everything in it is history.
+    // May move m_since back to just past the receiver's newest cycle.
+    bool trackMark(bool decoding, const QList<qint64>& cycleStarts);
+
     qint64 m_since{0};           // the first cycle start not yet emitted
 
 private:
     void poll();
 
+    // Whether m_since is ahead of the receiver; see the header.
+    RadioAgentFeedMark m_mark;
+    QElapsedTimer m_clock;       // monotonic, for m_mark: not a wall clock
     RadioAgentClient* m_client{nullptr};
     QTimer* m_timer{nullptr};
     bool m_running{false};
