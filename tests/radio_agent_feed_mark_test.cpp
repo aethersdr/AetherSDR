@@ -43,12 +43,18 @@ int main()
 {
     check(radioAgentDecoding(QStringLiteral("capturing"), true)
               && radioAgentDecoding(QStringLiteral("decoding"), true),
-          "capturing and decoding on a synced clock count as decoding");
-    check(!radioAgentDecoding(QStringLiteral("decoding"), false)
+          "capturing and decoding on a synced clock count as a running receiver");
+    check(radioAgentDecoding(QStringLiteral("waiting_cycle"), true),
+          "so does waiting_cycle: the receiver between one decode and the next capture");
+    check(!radioAgentDecoding(QStringLiteral("starting"), true)
+              && !radioAgentDecoding(QStringLiteral("connecting"), true)
               && !radioAgentDecoding(QStringLiteral("waiting_clock"), true)
-              && !radioAgentDecoding(QStringLiteral("waiting_cycle"), true)
+              && !radioAgentDecoding(QStringLiteral("starting_audio"), true)
               && !radioAgentDecoding(QString(), true),
-          "an unsynced clock, or a receiver still starting, does not");
+          "a receiver that is still starting does not");
+    check(!radioAgentDecoding(QStringLiteral("decoding"), false)
+              && !radioAgentDecoding(QStringLiteral("waiting_cycle"), false),
+          "nor does any state on an unsynced clock");
 
     // The everyday case: a quiet band. Cycles keep arriving, with no decodes.
     {
@@ -99,6 +105,43 @@ int main()
 
         const auto next = mark.onReply(true, {1015}, 1001, kStalledMs + 10000);
         check(next.takeDecodes && !next.reseeded && !next.newMark, "the next cycle's decodes are taken as usual");
+    }
+
+    // #7668 review: the FT8 feed polls once a cycle, so its polls can sit in
+    // the slot where a healthy receiver reports waiting_cycle. As the status
+    // handlers call it: radioAgentDecoding(state, synced) decides `decoding`.
+    {
+        const auto reply = [](RadioAgentFeedMark& mark, const char* state, qint64 at, qint64 now) {
+            return mark.onReply(radioAgentDecoding(QLatin1String(state), true), {}, at, now);
+        };
+        RadioAgentFeedMark everyPoll(kFt8CycleS);
+        everyPoll.start(0);
+        for (qint64 now = 15000; now < kStalledMs; now += 15000) {
+            reply(everyPoll, "waiting_cycle", 5000, now);
+        }
+        check(!everyPoll.reseeding(), "(three polls, all in the waiting_cycle slot: not yet)");
+        reply(everyPoll, "waiting_cycle", 5000, kStalledMs);
+        check(everyPoll.reseeding(),
+              "a feed whose every poll lands in the waiting_cycle slot is still judged after four cycles");
+
+        RadioAgentFeedMark mixed(kFt8CycleS);
+        mixed.start(0);
+        const char* states[] = {"capturing", "waiting_cycle", "decoding", "waiting_cycle"};
+        int i = 0;
+        for (qint64 now = 5000; now < kStalledMs; now += 5000) {
+            reply(mixed, states[i++ % 4], 5000, now);
+        }
+        check(!mixed.reseeding(), "(capturing, waiting_cycle and decoding mixed: not before four cycles)");
+        reply(mixed, "waiting_cycle", 5000, kStalledMs);
+        check(mixed.reseeding(), "waiting_cycle replies among the others do not restart the wait");
+
+        RadioAgentFeedMark starting(kFt8CycleS);
+        starting.start(0);
+        for (qint64 now = 5000; now <= 3 * kStalledMs; now += 5000) {
+            reply(starting, (now / 5000) % 2 ? "decoding" : "starting_audio", 5000, now);
+        }
+        check(!starting.reseeding(),
+              "a receiver that keeps dropping back to starting_audio does restart it: it is not running");
     }
 
     // Cycles older than the mark are not evidence the mark is reachable.

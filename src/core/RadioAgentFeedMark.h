@@ -11,10 +11,25 @@ namespace AetherSDR {
 
 // True when a receiver's status says it is recording cycles on a clock it
 // trusts: the only time "no cycle arrived" means anything.
+//
+// `waiting_cycle` counts. A healthy receiver reports it for the rest of each
+// cycle once its decode is done, until the next capture starts (agent.c sets
+// it whenever it is synced and streaming, with no capture or decode under
+// way): about 2 s in 15 for FT8. The FT8 feed polls once a cycle, so its polls
+// can sit in that slot, and a state that reset the wait there would keep a
+// stalled feed from ever being noticed. The states that say nothing are the
+// ones before the receiver is running: starting, connecting, waiting_clock and
+// starting_audio.
+//
+// The cost: a receiver that is running but skipping cycles (its slice moved
+// off the dial) also reports waiting_cycle, and so can be judged stalled. That
+// re-seed asks for its history, finds no cycle behind the mark, and changes
+// nothing; the back-off spaces the repeats.
 inline bool radioAgentDecoding(const QString& state, bool clockSynced)
 {
     return clockSynced
-        && (state == QLatin1String("capturing") || state == QLatin1String("decoding"));
+        && (state == QLatin1String("capturing") || state == QLatin1String("decoding")
+            || state == QLatin1String("waiting_cycle"));
 }
 
 // Notices that a spot feed's mark is ahead of the receiver, and recovers.
@@ -36,6 +51,8 @@ inline bool radioAgentDecoding(const QString& state, bool clockSynced)
 // everything (`since` 0) and takes the mark from the receiver's own newest
 // cycle, not from this computer's clock. Nothing in that reply is shown: it is
 // history, and replaying it as fresh would put stale decodes on the panadapter.
+// That includes the newest cycle's own decodes, which are at most one cycle
+// old: the mark is set just past that cycle, so the feed resumes with the next.
 //
 // ⚠ What this does not do. After a stepped-back radio clock the cycle recorded
 // in the future is still the receiver's newest until its history drops it

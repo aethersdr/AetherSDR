@@ -216,7 +216,7 @@ bool RadioAgentSpotFeed::trackMark(bool decoding, const QList<qint64>& cycleStar
     const char* name = m_client->agent().name;
     if (!wasReseeding && m_mark.reseeding()) {
         qCWarning(lcWaveform).noquote().nospace()
-            << name << " spot feed: the receiver is decoding and has listed no cycle at or after "
+            << name << " spot feed: the receiver is running and has recorded no cycle at or after "
             << m_since << "; asking it for its newest cycle";
     }
     if (outcome.newMark) {
