@@ -11424,8 +11424,18 @@ target_link_libraries(unified_title_bar_test PRIVATE
 )
 set_target_properties(unified_title_bar_test PROPERTIES AUTOMOC ON)
 add_test(NAME unified_title_bar_test COMMAND unified_title_bar_test)
+# On Windows the offscreen Qt platform plugin resolves no fonts at all, so every
+# text measurement comes back ~2x too wide and the "four radios fit whole in an
+# 1800 px bar" check fails even though the layout is correct (#6880). Point the
+# offscreen plugin at the system fonts so the metrics are real. Other platforms
+# resolve fonts fine offscreen and need no override.
+set(_aether_unified_title_bar_env "QT_QPA_PLATFORM=offscreen")
+if(WIN32)
+    string(APPEND _aether_unified_title_bar_env ";QT_QPA_FONTDIR=$ENV{WINDIR}/Fonts")
+endif()
 set_tests_properties(unified_title_bar_test PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    ENVIRONMENT "${_aether_unified_title_bar_env}")
+unset(_aether_unified_title_bar_env)
 
 if(APPLE)
     add_executable(mac_native_window_title_test
