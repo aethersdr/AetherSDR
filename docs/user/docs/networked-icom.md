@@ -272,6 +272,8 @@ The radio is not accepting network control from AetherSDR. The message names the
 2. Check **Icom user:** and **Icom password:** against the network user configured on the radio.
 3. Behind a NAT router, check that **Icom ports:** matches the three forwarded UDP ports.
 
+If a saved Icom timed out, choose **Retry** in the **Connection failed** dialog once the radio is reachable.
+
 ### The radio is in standby and does not answer
 
 AetherSDR does not wake the radio unless you ask it to.
