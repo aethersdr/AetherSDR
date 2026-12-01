@@ -6906,7 +6906,6 @@ void MainWindow::onConnectionStateChanged(bool connected)
         m_connectSliceEnumeration.cancelArm();
     }
 
-    m_connPanel->setConnected(connected);
     updateExperimentalRadioSupport(connected);
     // The link flag is per radio: reread it for the session's radio on each edge.
     reloadLinkPanDisplayRates();

@@ -862,6 +862,9 @@ void MainWindow::wireDiscovery()
         scheduleRadioTabRefresh();
     });
     connect(&m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+        if (m_shuttingDown) { return; }
+        // Resolve the tab after authentication has committed the actual saved path.
+        const QString savedPath = m_connPanel->setConnected(connected, m_radioModel.serial());
         if (connected) {
             // A pending choice is adopted only when the radio that connected is
             // the one chosen; the previous radio's retry must never wear its tab.
@@ -882,13 +885,16 @@ void MainWindow::wireDiscovery()
                 supersededTarget = m_pendingRadioTarget;
             }
             if (pendingMatches) {
-                const QJsonObject resolved = m_connPanel->connectionTarget(m_pendingRadioTarget.value("path").toObject().value("id").toString());
+                const QJsonObject resolved = m_connPanel->connectionTarget(savedPath.isEmpty()
+                    ? pendingPath.value("id").toString() : savedPath);
                 m_activeRadioTarget = resolved.isEmpty() ? m_connPanel->connectionTarget(m_radioModel.serial()) : resolved;
                 m_activeRadioTarget["operator"] = m_pendingRadioTarget.value("operator");
                 m_pendingRadioTarget = {};
                 m_radioSwitchPhase.clear();
                 m_failedRadioTarget = {};
                 m_previousRadioTarget = {};
+            } else if (!savedPath.isEmpty()) {
+                m_activeRadioTarget = m_connPanel->connectionTarget(savedPath);
             } else {
                 const QJsonObject last = m_connPanel->connectionTarget(m_connPanel->workspaceSnapshot().value("lastConnection").toObject().value("pathId").toString());
                 m_activeRadioTarget = last.value("path").toObject().value("serial").toString() == m_radioModel.serial()
