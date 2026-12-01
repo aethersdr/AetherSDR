@@ -281,10 +281,12 @@ AetherSDR implements the TCI 2.0 command set, including:
 Notes:
 
 - CW text a client sends with `cw_msg` or `cw_macros` ends when that client
-  disconnects, whether or not it sent `cw_macros_stop` first. Text from another
-  client or from the CWX panel is not cleared by that: if such text was added
-  after the client's, the radio's buffer is left alone and plays out.
-  `cw_macros_stop` itself stops all CW text, as before.
+  disconnects, whether or not it sent `cw_macros_stop` first. The radio has one
+  CW text buffer, so other text (from the CWX panel or another client) shares
+  it, and the order decides what happens. If the other text was queued before
+  the client's, it is cleared along with the client's. If it was added after,
+  the buffer is left alone and plays out, the rest of the client's text with
+  it. `cw_macros_stop` itself stops all CW text, as before.
 - `cw_macros_delay` is unsupported and produces no value or confirmation. It
   specifies a delay before transmission; the radio's CW break-in delay is a
   different setting and is unaffected.

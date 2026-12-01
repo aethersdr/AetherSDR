@@ -4401,6 +4401,44 @@ void tciCwTextEndsWithItsClient()
         Fixture f;
         TciServer server(&f.radio);
         QPointer<TciClient> client = connectClient(server, f.radio);
+        // The other order. The client is the latest sender, so its text is
+        // stopped, and the radio's one buffer cannot give up the client's text
+        // and keep the operator's: the earlier text goes with it.
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,MINE;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP"), QStringLiteral("cwx:MINE")}),
+              "fixture: the operator's text, then the client's, went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP"), QStringLiteral("cwx:MINE"), QStringLiteral("cwx:abort")}),
+              "a client that sent the latest CW text clears the buffer when it closes, earlier operator text included");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> first = connectClient(server, f.radio);
+        QPointer<TciClient> second = connectClient(server, f.radio);
+        A::nativeTciText(server, *first, QStringLiteral("cw_macros:0,ONE;"));
+        pump();
+        A::nativeTciText(server, *second, QStringLiteral("cw_macros:0,TWO;"));
+        pump();
+        A::dropNativeTciClient(server, *first);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:TWO")}),
+              "with two clients' text queued, the earlier sender closing leaves the buffer alone");
+        A::dropNativeTciClient(server, *second);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:TWO"), QStringLiteral("cwx:abort")}),
+              "and the later sender closing clears it");
+        delete first.data();
+        delete second.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
         // Accepted, but the client is gone before the model is asked.
         A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,LATE;"));
         A::dropNativeTciClient(server, *client);
