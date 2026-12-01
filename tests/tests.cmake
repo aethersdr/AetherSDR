@@ -2627,6 +2627,15 @@ target_link_libraries(split_qsy_settings_test PRIVATE Qt6::Core)
 add_test(NAME split_qsy_settings_test COMMAND split_qsy_settings_test)
 set_tests_properties(split_qsy_settings_test PROPERTIES TIMEOUT 30)
 
+# SPLIT on a radio with one receiver per pan, the HL2 (#7669): the entry policy,
+# plus a source pin on the MainWindow wiring no test target links. No radio.
+add_executable(split_entry_policy_test tests/split_entry_policy_test.cpp)
+target_include_directories(split_entry_policy_test PRIVATE src)
+target_link_libraries(split_entry_policy_test PRIVATE Qt6::Core)
+target_compile_definitions(split_entry_policy_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME split_entry_policy_test COMMAND split_entry_policy_test)
+
 # ThemeManager — RFC #3076 Phase 1.  Verifies the built-in default-dark
 # theme loads from Qt resources, scalar tokens resolve, missing tokens
 # don't crash, and the stylesheet template resolver substitutes correctly.
