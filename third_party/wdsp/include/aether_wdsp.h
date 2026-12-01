@@ -418,14 +418,6 @@ enum AetherWdspRxMeter
     AETHER_WDSP_RXA_AGC_GAIN = 4
 };
 double GetRXAMeter(int channel, int meterType);
-// TXA meter readouts (TXA.h txaMeterType), written once per DSP block. ALC_GAIN
-// is TXA's ALC gain at the block's end in dB, positive = reduction, 0 = idle.
-enum AetherWdspTxMeter
-{
-    AETHER_WDSP_TXA_ALC_GAIN = 14
-};
-double GetTXAMeter(int channel, int meterType);
-
 // TXA meter readouts (TXA.h txaMeterType), written once per DSP block by the
 // channel worker and -400 before the first block and after a flush. ALC_GAIN is
 // the ALC's gain at the block's END: positive dB = reduction. PK/AV are dB re

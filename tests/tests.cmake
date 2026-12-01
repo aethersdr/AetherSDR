@@ -8944,6 +8944,14 @@ if(AETHER_HL2_TX_TXA)
     target_link_libraries(hl2_tx_voice_identity_test PRIVATE aethercore Qt6::Core)
     add_test(NAME hl2_tx_voice_identity_test COMMAND hl2_tx_voice_identity_test)
 
+    # The #7524 ruling's routing and ships-off conditions on Hl2TxDsp: voice
+    # modes and voice sources get the radio's stages, digital and CW bypass
+    # them, and nothing is requested on a fresh install or after an update.
+    add_executable(hl2_tx_voice_routing_test tests/hl2_tx_voice_routing_test.cpp)
+    target_include_directories(hl2_tx_voice_routing_test PRIVATE src tests)
+    target_link_libraries(hl2_tx_voice_routing_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME hl2_tx_voice_routing_test COMMAND hl2_tx_voice_routing_test)
+
     # Measurement tool, not a test (no add_test): the radio-stage release
     # transients and the radio-vs-strip level match (hl2-lab
     # runs/maxi-release-steps-2026-11). Real-time paced, minutes long.
