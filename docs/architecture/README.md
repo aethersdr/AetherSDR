@@ -84,5 +84,10 @@ predate the backend live in `tools/hl2/`.
   opcode subset and tuning-word derivation from FlexRadio's GPL source and
   public datasheets, and the capture program that must fill the transport gap.
 
+- [`kenwood-ts890-backend-design.md`](kenwood-ts890-backend-design.md) — conditionally approved
+  RX-only TS-890S KNS Ethernet backend: protocol authority, out-of-process
+  dependencies under RFC #7277, capability scope and bounded certification.
+  RFC #7377 is approved with conditions. Delivery awaits the shared host; #7118 is a behavioral reference.
+
 Code-level reviewers should also skim the corresponding header files
 in `src/core/` and `src/models/`.
