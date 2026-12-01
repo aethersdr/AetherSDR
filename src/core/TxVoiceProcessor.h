@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TxChainLayout.h"
+#include "TxStripFacts.h"
 
 #include <QByteArray>
 
@@ -133,6 +134,24 @@ public:
     const QByteArray& normalizedFloat48Stereo() const noexcept;
     const QByteArray& postChannelStripFloat48Stereo() const noexcept;
 
+    // What the channel strip really ran on the last block it processed, by
+    // transmit voice function (TxProcessingPolicy.h): EQ, ClientComp's phase
+    // rotator, and its compression (enabled, or drive into the limiter). A
+    // block that did not reach the strip leaves passesStrip false.
+    const TxStripFacts& lastStripFacts() const noexcept { return m_lastStripFacts; }
+    // Functions the radio holds to the end of the current over (bit
+    // txIndex(f)): the strip skips them although the operator has them on,
+    // and its facts mark them suppressed instead of ran (TxProcessingPolicy.h,
+    // aetherTxSuppressed). Written from any thread, read once per block.
+    void setRadioHeldFunctions(std::uint8_t mask) noexcept
+    {
+        m_radioHeld.store(mask, std::memory_order_relaxed);
+    }
+    std::uint8_t radioHeldFunctions() const noexcept
+    {
+        return m_radioHeld.load(std::memory_order_relaxed);
+    }
+
     int inputRate() const noexcept { return m_inputRate; }
     bool isPrepared() const noexcept { return m_prepared; }
 
@@ -180,6 +199,8 @@ private:
     uint64_t m_packedStages{0};
     uint64_t m_ditherState{kDitherSeed};
     Processors m_processors;
+    TxStripFacts m_lastStripFacts;
+    std::atomic<std::uint8_t> m_radioHeld{0};
 
     std::unique_ptr<Resampler> m_inputResampler;
     std::unique_ptr<Resampler> m_outputLeftResampler;

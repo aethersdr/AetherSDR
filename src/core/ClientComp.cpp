@@ -244,11 +244,19 @@ float ClientComp::staticCurveGainDb(float envDb) const noexcept
 
 void ClientComp::process(float* interleaved, int frames, int channels) noexcept
 {
+    process(interleaved, frames, channels, false, false);
+}
+
+void ClientComp::process(float* interleaved, int frames, int channels,
+                         bool skipRotator, bool skipCompression) noexcept
+{
     if (frames <= 0) return;
     if (channels != 1 && channels != 2) return;
 
     recacheIfDirty();
-    const bool enabled = m_atomics.enabled.load(std::memory_order_acquire);
+    const bool enabled = !skipCompression
+        && m_atomics.enabled.load(std::memory_order_acquire);
+    const float driveLin = skipCompression ? 1.0f : m_cached.driveLin;
 
     // Pre-comp PAPR shaping (#2887). The rotator runs first to
     // symmetrize asymmetric voice peaks; the drive gain then pushes
@@ -259,11 +267,11 @@ void ClientComp::process(float* interleaved, int frames, int channels) noexcept
     // bypassed (Drive + Limiter alone is the simplest broadcast PAPR
     // setup). Their work happens *before* the input peak meter so the
     // GR readout reflects the comp's workload at the boosted level.
-    if (m_cached.phaseRotatorStages > 0 && m_phaseRotator) {
+    if (!skipRotator && m_cached.phaseRotatorStages > 0 && m_phaseRotator) {
         m_phaseRotator->process(interleaved, frames, channels);
     }
-    if (m_cached.driveLin != 1.0f) {
-        const float gain = m_cached.driveLin;
+    if (driveLin != 1.0f) {
+        const float gain = driveLin;
         const int n = frames * channels;
         for (int i = 0; i < n; ++i) interleaved[i] *= gain;
     }
@@ -307,7 +315,7 @@ void ClientComp::process(float* interleaved, int frames, int channels) noexcept
             // pushes more material into the curve AND adds equal gain
             // back at the output, so the user's fixed Makeup setting
             // stays a clean "post-everything trim" knob.
-            gainLin = dbToLin(gainDb) * makeup * m_cached.driveLin;
+            gainLin = dbToLin(gainDb) * makeup * driveLin;
         }
         l *= gainLin;
         r *= gainLin;

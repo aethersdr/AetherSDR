@@ -184,6 +184,10 @@ public:
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                        TxAudioSource source,
                        const TxCoordinator::Context& context) override;
+    void submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                            TxAudioSource source,
+                            const TxCoordinator::Context& context,
+                            const TxStripFacts& strip) override;
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     void setTxFilter(int lowHz, int highHz) override;

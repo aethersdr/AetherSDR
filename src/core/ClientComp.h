@@ -65,6 +65,12 @@ public:
 
     // Audio thread — process in place.  channels must be 1 or 2.
     void process(float* interleaved, int frames, int channels) noexcept;
+    // The same, with parts left out for this block while the radio holds the
+    // function (TxVoiceProcessor::setRadioHeldFunctions): `skipRotator` skips
+    // the phase rotator, `skipCompression` the drive and the curve (the
+    // limiter, a full-scale guard, still runs). Both false = process() above.
+    void process(float* interleaved, int frames, int channels,
+                 bool skipRotator, bool skipCompression) noexcept;
 
     // Audio thread — flush envelope state (e.g. on TX start).
     void reset() noexcept;

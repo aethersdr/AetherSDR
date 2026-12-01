@@ -16,6 +16,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #include <process.h>
@@ -1328,6 +1329,301 @@ double WdspChannel::txAlcReductionDbForTest() const noexcept
     return GetTXAMeter(m_channelId, AETHER_WDSP_TXA_ALC_GAIN);
 }
 
+double WdspChannel::txMeter(TxMeter which) const noexcept
+{
+    if (m_config.direction != Direction::Transmit)
+        return -std::numeric_limits<double>::infinity();
+    int type = AETHER_WDSP_TXA_MIC_PK;
+    switch (which) {
+    case TxMeter::MicPeak:    type = AETHER_WDSP_TXA_MIC_PK;   break;
+    case TxMeter::AlcPeak:    type = AETHER_WDSP_TXA_ALC_PK;   break;
+    case TxMeter::AlcAverage: type = AETHER_WDSP_TXA_ALC_AV;   break;
+    case TxMeter::AlcGain:    type = AETHER_WDSP_TXA_ALC_GAIN; break;
+    case TxMeter::OutputPeak: type = AETHER_WDSP_TXA_OUT_PK;   break;
+    case TxMeter::MicAverage:     type = AETHER_WDSP_TXA_MIC_AV;    break;
+    case TxMeter::EqPeak:         type = AETHER_WDSP_TXA_EQ_PK;     break;
+    case TxMeter::EqAverage:      type = AETHER_WDSP_TXA_EQ_AV;     break;
+    case TxMeter::LevelerPeak:    type = AETHER_WDSP_TXA_LVLR_PK;   break;
+    case TxMeter::LevelerAverage: type = AETHER_WDSP_TXA_LVLR_AV;   break;
+    case TxMeter::LevelerGain:    type = AETHER_WDSP_TXA_LVLR_GAIN; break;
+    case TxMeter::CfcPeak:        type = AETHER_WDSP_TXA_CFC_PK;    break;
+    case TxMeter::CfcAverage:     type = AETHER_WDSP_TXA_CFC_AV;    break;
+    case TxMeter::CfcGain:        type = AETHER_WDSP_TXA_CFC_GAIN;  break;
+    case TxMeter::CompPeak:       type = AETHER_WDSP_TXA_COMP_PK;   break;
+    case TxMeter::CompAverage:    type = AETHER_WDSP_TXA_COMP_AV;   break;
+    }
+    return GetTXAMeter(m_channelId, type);
+}
+
+namespace {
+
+bool finiteIn(double v, double lo, double hi) noexcept
+{
+    return std::isfinite(v) && v >= lo && v <= hi;
+}
+
+}  // namespace
+
+bool WdspChannel::txVoiceStagesValid(const TxVoiceStages& stages, int dspRate,
+                                     std::string* error) noexcept
+{
+    const double nyquist = 0.5 * static_cast<double>(dspRate);
+    const auto refuse = [error](const char* why) {
+        setError(error, why);
+        return false;
+    };
+    if (dspRate <= 0) {
+        return refuse("TX voice stages need a positive DSP rate");
+    }
+    const TxPhaseRotator& phrot = stages.phaseRotator;
+    if (!finiteIn(phrot.cornerHz, kTxPhaseRotatorMinCornerHz, kTxPhaseRotatorMaxCornerHz)
+        || phrot.stages < 1 || phrot.stages > kTxPhaseRotatorMaxStages) {
+        return refuse("TX phase rotator corner must be 50..2000 Hz and stages 1..16");
+    }
+    const TxEq& eq = stages.eq;
+    if (!finiteIn(eq.preampDb, -kTxEqMaxGainDb, kTxEqMaxGainDb)
+        || eq.bands.size() > kTxEqMaxBands
+        || (eq.enabled && eq.bands.size() < kTxEqMinBands)) {
+        return refuse("TX EQ needs 4..64 bands and a preamp within +-24 dB");
+    }
+    for (std::size_t i = 0; i < eq.bands.size(); ++i) {
+        const TxEqBand& band = eq.bands[i];
+        if (!finiteIn(band.hz, 0.0, nyquist) || !finiteIn(band.gainDb, -kTxEqMaxGainDb, kTxEqMaxGainDb)
+            || (i > 0 && band.hz <= eq.bands[i - 1].hz)) {
+            return refuse("TX EQ bands must ascend within 0..dspRate/2 Hz, gains within +-24 dB");
+        }
+    }
+    const TxLeveler& lvl = stages.leveler;
+    if (!finiteIn(lvl.maxGainDb, 0.0, kTxLevelerMaxGainDb) || lvl.attackMs < 1
+        || lvl.attackMs > kTxLevelerMaxAttackMs || lvl.decayMs < 1
+        || lvl.decayMs > kTxLevelerMaxDecayMs) {
+        return refuse("TX leveler needs max gain 0..20 dB, attack 1..10 ms, decay 1..5000 ms");
+    }
+    const TxCfc& cfc = stages.cfc;
+    if (!finiteIn(cfc.precompDb, 0.0, kTxCfcMaxPrecompDb)
+        || !finiteIn(cfc.postEqPreDb, -kTxCfcMaxPostEqDb, kTxCfcMaxPostEqDb)
+        || cfc.points.size() > kTxCfcMaxPoints || (cfc.enabled && cfc.points.empty())) {
+        return refuse("TX CFC needs 1..64 points, precomp 0..16 dB, post-EQ preamp within +-24 dB");
+    }
+    for (std::size_t i = 0; i < cfc.points.size(); ++i) {
+        const TxCfcPoint& point = cfc.points[i];
+        // calc_compG divides by (fmax - F[last]): a point at dspRate/2 is NaN.
+        if (!std::isfinite(point.hz) || point.hz <= 0.0 || point.hz >= nyquist
+            || (i > 0 && point.hz <= cfc.points[i - 1].hz)
+            || !finiteIn(point.compressDb, 0.0, kTxCfcMaxCompressDb)
+            || !finiteIn(point.postEqDb, -kTxCfcMaxPostEqDb, kTxCfcMaxPostEqDb)) {
+            return refuse("TX CFC points must ascend strictly inside 0..dspRate/2 Hz, "
+                          "compression 0..16 dB, post-EQ within +-24 dB");
+        }
+    }
+    if (!finiteIn(stages.compressor.gainDb, 0.0, kTxCompressorMaxGainDb)) {
+        return refuse("TX compressor gain must be 0..20 dB");
+    }
+    return true;
+}
+
+bool WdspChannel::txVoiceStagesFitBlock(const TxVoiceStages& stages,
+                                        std::size_t dspBlockSize) noexcept
+{
+    // create_txa's CFC: fsize max(16384, size), overlap 4 (TXA.c). A block of
+    // at most a quarter of the FFT keeps calc_cfcomp's overlap-add in range.
+    constexpr std::size_t kCfcMaxBlock = 4096;
+    return !stages.cfc.enabled
+        || (dspBlockSize != 0 && (dspBlockSize & (dspBlockSize - 1)) == 0
+            && dspBlockSize <= kCfcMaxBlock);
+}
+
+void WdspChannel::applyTxVoiceStagesLocked(const TxVoiceStages& from,
+                                           const TxVoiceStages& to) noexcept
+{
+    const int ch = m_channelId;
+    const bool fromCessb = from.compressor.enabled && from.compressor.cessb;
+    const bool toCessb = to.compressor.enabled && to.compressor.cessb;
+
+    // Off first, CESSB before the compressor so bp2 never runs without bp1.
+    if (fromCessb && !toCessb) {
+        SetTXAosctrlRun(ch, 0);
+    }
+    if (from.compressor.enabled && !to.compressor.enabled) {
+        SetTXACompressorRun(ch, 0);
+    }
+    if (from.cfc.enabled && !to.cfc.enabled) {
+        SetTXACFCOMPRun(ch, 0);
+        if (from.cfc.postEqEnabled) {
+            SetTXACFCOMPPeqRun(ch, 0);
+        }
+    }
+    if (from.leveler.enabled && !to.leveler.enabled) {
+        SetTXALevelerSt(ch, 0);
+    }
+    if (from.eq.enabled && !to.eq.enabled) {
+        SetTXAEQRun(ch, 0);
+    }
+    if (from.phaseRotator.enabled && !to.phaseRotator.enabled) {
+        SetTXAPHROTRun(ch, 0);
+    }
+
+    // Parameters of every enabled stage: all of them on the off -> on edge,
+    // only what changed otherwise (a corner or stage-count change zeroes the
+    // all-pass state, so it is not repeated needlessly).
+    const TxPhaseRotator& phrot = to.phaseRotator;
+    if (phrot.enabled) {
+        const bool fresh = !from.phaseRotator.enabled;
+        if (fresh || phrot.cornerHz != from.phaseRotator.cornerHz) {
+            SetTXAPHROTCorner(ch, phrot.cornerHz);
+        }
+        if (fresh || phrot.stages != from.phaseRotator.stages) {
+            SetTXAPHROTNstages(ch, phrot.stages);
+        }
+    }
+    const TxEq& eq = to.eq;
+    if (eq.enabled && (!from.eq.enabled || eq.bands != from.eq.bands
+                       || eq.preampDb != from.eq.preampDb)) {
+        std::vector<double> f(eq.bands.size() + 1, 0.0);
+        std::vector<double> g(eq.bands.size() + 1, 0.0);
+        g[0] = eq.preampDb;
+        for (std::size_t i = 0; i < eq.bands.size(); ++i) {
+            f[i + 1] = eq.bands[i].hz;
+            g[i + 1] = eq.bands[i].gainDb;
+        }
+        SetTXAEQProfile(ch, static_cast<int>(eq.bands.size()), f.data(), g.data());
+    }
+    const TxLeveler& lvl = to.leveler;
+    if (lvl.enabled) {
+        const bool fresh = !from.leveler.enabled;
+        if (fresh || lvl.maxGainDb != from.leveler.maxGainDb) {
+            SetTXALevelerTop(ch, lvl.maxGainDb);
+        }
+        if (fresh || lvl.attackMs != from.leveler.attackMs) {
+            SetTXALevelerAttack(ch, lvl.attackMs);
+        }
+        if (fresh || lvl.decayMs != from.leveler.decayMs) {
+            SetTXALevelerDecay(ch, lvl.decayMs);
+        }
+    }
+    const TxCfc& cfc = to.cfc;
+    if (cfc.enabled) {
+        const bool fresh = !from.cfc.enabled;
+        if (fresh || cfc.points != from.cfc.points) {
+            std::vector<double> f, g, e;
+            f.reserve(cfc.points.size());
+            g.reserve(cfc.points.size());
+            e.reserve(cfc.points.size());
+            for (const TxCfcPoint& point : cfc.points) {
+                f.push_back(point.hz);
+                g.push_back(point.compressDb);
+                e.push_back(point.postEqDb);
+            }
+            SetTXACFCOMPprofile(ch, static_cast<int>(f.size()), f.data(), g.data(), e.data());
+        }
+        if (fresh || cfc.precompDb != from.cfc.precompDb) {
+            SetTXACFCOMPPrecomp(ch, cfc.precompDb);
+        }
+        if (fresh || cfc.postEqPreDb != from.cfc.postEqPreDb) {
+            SetTXACFCOMPPrePeq(ch, cfc.postEqPreDb);
+        }
+        if (fresh || cfc.postEqEnabled != from.cfc.postEqEnabled) {
+            SetTXACFCOMPPeqRun(ch, cfc.postEqEnabled ? 1 : 0);
+        }
+    }
+    const TxCompressor& comp = to.compressor;
+    if (comp.enabled && (!from.compressor.enabled || comp.gainDb != from.compressor.gainDb)) {
+        SetTXACompressorGain(ch, comp.gainDb);
+    }
+
+    // Run flags last, compressor before CESSB.
+    if (phrot.enabled && !from.phaseRotator.enabled) {
+        SetTXAPHROTRun(ch, 1);
+    }
+    if (eq.enabled && !from.eq.enabled) {
+        SetTXAEQRun(ch, 1);
+    }
+    if (lvl.enabled && !from.leveler.enabled) {
+        SetTXALevelerSt(ch, 1);
+    }
+    if (cfc.enabled && !from.cfc.enabled) {
+        SetTXACFCOMPRun(ch, 1);
+    }
+    if (comp.enabled && !from.compressor.enabled) {
+        SetTXACompressorRun(ch, 1);
+    }
+    if (toCessb && !fromCessb) {
+        SetTXAosctrlRun(ch, 1);
+    }
+}
+
+bool WdspChannel::setTxVoiceStages(const TxVoiceStages& stages) noexcept
+{
+    if (m_config.direction != Direction::Transmit
+        || !txVoiceStagesValid(stages, m_config.dspSampleRate, nullptr)
+        || !txVoiceStagesFitBlock(stages, m_config.dspBlockSize)) {
+        return false;
+    }
+    // Unchanged: return before the fence and g_setupMutex, which the HL2's
+    // EP2-pacing I/O thread would otherwise wait on.
+    if (stages == m_config.txStages) {
+        return true;
+    }
+    if (!beginControlOperation()) {
+        return false;
+    }
+    {
+        // EQ profiles and bp1/bp2 redesigns plan FFTW.
+        const std::scoped_lock setupLock(g_setupMutex);
+        applyTxVoiceStagesLocked(m_config.txStages, stages);
+    }
+    m_config.txStages = stages;
+    endControlOperation();
+    return true;
+}
+
+bool WdspChannel::setTxPhaseRotator(const TxPhaseRotator& stage) noexcept
+{
+    TxVoiceStages next = m_config.txStages;
+    next.phaseRotator = stage;
+    return setTxVoiceStages(next);
+}
+
+bool WdspChannel::setTxEq(const TxEq& stage) noexcept
+{
+    TxVoiceStages next = m_config.txStages;
+    next.eq = stage;
+    return setTxVoiceStages(next);
+}
+
+bool WdspChannel::setTxLeveler(const TxLeveler& stage) noexcept
+{
+    TxVoiceStages next = m_config.txStages;
+    next.leveler = stage;
+    return setTxVoiceStages(next);
+}
+
+bool WdspChannel::setTxCfc(const TxCfc& stage) noexcept
+{
+    TxVoiceStages next = m_config.txStages;
+    next.cfc = stage;
+    return setTxVoiceStages(next);
+}
+
+bool WdspChannel::setTxCompressor(const TxCompressor& stage) noexcept
+{
+    TxVoiceStages next = m_config.txStages;
+    next.compressor = stage;
+    return setTxVoiceStages(next);
+}
+
+std::optional<WdspChannel::TxPhaseRotatorState> WdspChannel::txPhaseRotatorState() const noexcept
+{
+    if (m_config.direction != Direction::Transmit || !m_open) {
+        return std::nullopt;
+    }
+    TxPhaseRotatorState s;
+    GetTXAPHROTAsymmetry(m_channelId, &s.inPositive, &s.inNegative, &s.inRatio,
+                         &s.outPositive, &s.outNegative, &s.outRatio, &s.cornerHz,
+                         &s.autoStep);
+    return s;
+}
+
 std::size_t WdspChannel::outputBlockSize() const noexcept
 {
     return m_outputBlockSize;
@@ -1577,6 +1873,18 @@ bool WdspChannel::validateConfig(const Config& config, std::string* error) noexc
         || (config.wbfmReceive->deemphasis != WbfmReceive::Deemphasis::Us75
             && config.wbfmReceive->deemphasis != WbfmReceive::Deemphasis::Us50))) {
         setError(error, "Invalid WDSP broadcast receive profile");
+        return false;
+    }
+    if (config.direction == Direction::Receive && config.txStages != TxVoiceStages{}) {
+        setError(error, "WDSP TX voice stages belong to a transmit channel");
+        return false;
+    }
+    if (config.direction == Direction::Transmit
+        && (!txVoiceStagesValid(config.txStages, config.dspSampleRate, error)
+            || !txVoiceStagesFitBlock(config.txStages, config.dspBlockSize))) {
+        if (error != nullptr && error->empty()) {
+            *error = "WDSP CFC needs a power-of-two DSP block of at most 4096";
+        }
         return false;
     }
     if (config.direction == Direction::Transmit && config.mode == Mode::Wbfm) {
@@ -1946,6 +2254,8 @@ bool WdspChannel::open() noexcept
         // (2048, linear) this changes nothing: create_txa already builds 2048.
         TXASetNC(m_channelId, m_config.filterTaps);
         TXASetMP(m_channelId, m_config.minimumPhase ? 1 : 0);
+        // Disabled stages get no call here: the default is create_txa()'s.
+        applyTxVoiceStagesLocked(TxVoiceStages{}, m_config.txStages);
     }
     // Cache what this open measured, right now, while we still hold the setup
     // lock -- a kill or a crash before exit must not throw the measurement away.

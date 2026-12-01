@@ -457,6 +457,11 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo) noexcept
     auto* samples = reinterpret_cast<float*>(float48Stereo.data());
     const int frames = float48Stereo.size()
         / (kChannels * static_cast<int>(sizeof(float)));
+    m_lastStripFacts = TxStripFacts{true, 0, 0};
+    const std::uint8_t held = m_radioHeld.load(std::memory_order_relaxed);
+    const auto radioHolds = [held](TxVoiceFunction f) {
+        return (held >> txIndex(f) & 1u) != 0;
+    };
     for (int index = 0; index < kMaxStages; ++index) {
         const Stage stage = TxChainLayout::slot<Stage>(m_packedStages, index);
         switch (stage) {
@@ -464,7 +469,12 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo) noexcept
                 return;
             case Stage::Eq:
                 if (m_processors.eq && m_processors.eq->isEnabled()) {
-                    m_processors.eq->process(samples, frames, kChannels);
+                    if (radioHolds(TxVoiceFunction::Eq)) {
+                        m_lastStripFacts.markSuppressed(TxVoiceFunction::Eq);
+                    } else {
+                        m_processors.eq->process(samples, frames, kChannels);
+                        m_lastStripFacts.markRan(TxVoiceFunction::Eq);
+                    }
                 }
                 if (m_processors.eqTap) {
                     m_processors.eqTap(m_processors.eqTapContext, samples, frames);
@@ -476,7 +486,28 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo) noexcept
                         || m_processors.comp->driveDb() > 0.0f
                         || m_processors.comp->phaseRotatorStages() > 0
                         || m_processors.comp->limiterEnabled())) {
-                    m_processors.comp->process(samples, frames, kChannels);
+                    // Read before process(), which re-reads them: a flag
+                    // flipped from the UI between the two is at most one
+                    // block early or late.
+                    const bool rotator =
+                        aetherTxRotatorRunning(m_processors.comp->phaseRotatorStages());
+                    const bool compression =
+                        aetherTxCompressorRunning(m_processors.comp->isEnabled(),
+                                                  m_processors.comp->driveDb(),
+                                                  m_processors.comp->limiterEnabled());
+                    const bool skipRotator = rotator && radioHolds(TxVoiceFunction::PhaseRotator);
+                    const bool skipCompression =
+                        compression && radioHolds(TxVoiceFunction::Compressor);
+                    m_processors.comp->process(samples, frames, kChannels, skipRotator,
+                                               skipCompression);
+                    if (rotator) {
+                        skipRotator ? m_lastStripFacts.markSuppressed(TxVoiceFunction::PhaseRotator)
+                                    : m_lastStripFacts.markRan(TxVoiceFunction::PhaseRotator);
+                    }
+                    if (compression) {
+                        skipCompression ? m_lastStripFacts.markSuppressed(TxVoiceFunction::Compressor)
+                                        : m_lastStripFacts.markRan(TxVoiceFunction::Compressor);
+                    }
                 }
                 break;
             case Stage::Gate:

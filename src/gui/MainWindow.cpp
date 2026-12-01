@@ -1651,10 +1651,15 @@ MainWindow::MainWindow(QWidget* parent)
     // hop. Recorder/monitor consumers stay on the unguarded tap.
     connect(m_audio, &AudioEngine::txTransportPcmReady,
             this, [this](const QByteArray& pcm, TxAudioSource source,
-                         const TxCoordinator::Context& context) {
+                         const TxCoordinator::Context& context,
+                         const TxStripFacts& strip) {
         m_radioModel.submitTxAudio(pcm, AudioEngine::DEFAULT_SAMPLE_RATE,
-                                   source, context);
+                                   source, context, strip);
     });
+    // The strip skips what the radio's modulator holds to the end of the over
+    // (TxVoiceProcessor::setRadioHeldFunctions; atomic, so a direct call).
+    connect(&m_radioModel, &RadioModel::txRadioHeldFunctionsChanged, m_audio,
+            [this](quint8 mask) { m_audio->setTxRadioHeldFunctions(mask); });
     wireModemAudioCompletion();
     wireTxAudioAuthority();
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,

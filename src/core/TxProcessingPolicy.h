@@ -1,0 +1,163 @@
+#pragma once
+
+// Who runs each transmit voice function: nobody, the radio's modulator (WDSP
+// TXA stages) or the AetherTX strip. One owner per function, never two, and the
+// radio's stages change only between overs. Pure, like HostVoiceChainPolicy.h.
+
+#include "core/TxVoiceModeGate.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace AetherSDR {
+
+enum class TxVoiceFunction : std::uint8_t {
+    PhaseRotator = 0, Eq, Leveler, Cfc, Compressor, Cessb,
+};
+inline constexpr std::size_t kTxVoiceFunctionCount = 6;
+
+constexpr std::size_t txIndex(TxVoiceFunction f) noexcept
+{
+    return static_cast<std::size_t>(f);
+}
+
+enum class TxFunctionOwner : std::uint8_t { Off = 0, Radio, AetherTx };
+
+// `aetherTxRunning` is what the strip would really run for audio that passes it,
+// before suppression: not "enabled and not BYPASS". BYPASS clears the stages'
+// enables once, so a stage switched on again runs, and ClientComp's rotator and
+// drive never stop. See aetherTxRotatorRunning / aetherTxCompressorRunning.
+struct TxFunctionInputs {
+    bool aetherTxRunning = false;
+    bool radioWanted = false;      // false where the radio cannot offer the stage
+};
+using TxProcessingInputs = std::array<TxFunctionInputs, kTxVoiceFunctionCount>;
+using TxProcessingOwners = std::array<TxFunctionOwner, kTxVoiceFunctionCount>;
+
+// ClientComp::process: the rotator and the drive run whatever its enable says.
+// Drive into ClientComp's limiter is a clipper, so it counts as compression.
+constexpr bool aetherTxRotatorRunning(int phaseRotatorStages) noexcept
+{
+    return phaseRotatorStages > 0;
+}
+constexpr bool aetherTxCompressorRunning(bool enabled, float driveDb, bool limiter) noexcept
+{
+    return enabled || (driveDb > 0.0f && limiter);
+}
+
+// The audio of one over. Build it with txTransmission() so the gate and the
+// path cannot disagree. An over has one source: a different one starts another.
+struct TxTransmission {
+    TxAudioSource source = TxAudioSource::EngineGenerated;
+    bool sourcePassesStrip = false;   // where the audio really goes
+    bool voiceAllowed = false;
+    bool running = false;             // an over is running, keyed audio flowing
+};
+
+// `sourcePassesStrip`: captured microphone audio yes, TCI/DAX only when routed
+// through the strip. EngineGenerated and unknown sources never do.
+inline TxTransmission txTransmission(const QString& mode, TxAudioSource source,
+                                     bool sourcePassesStrip, bool running,
+                                     const QStringList& knownModes,
+                                     const QStringList& receiveOnlyModes)
+{
+    const bool passes = sourcePassesStrip
+        && (source == TxAudioSource::Microphone || source == TxAudioSource::ClientLeveled);
+    return {source, passes,
+            txVoiceStagesAllowed(mode, source, passes, knownModes, receiveOnlyModes), running};
+}
+
+// The owners the operator's choices ask for, before latching. The strip can own
+// only what its audio passes. CESSB is valid only behind a compressor of the
+// same owner, so it goes Off without one.
+constexpr TxProcessingOwners txProcessingTargets(const TxProcessingInputs& in,
+                                                 const TxTransmission& tx) noexcept
+{
+    TxProcessingOwners out{};
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+        out[i] = in[i].aetherTxRunning && tx.sourcePassesStrip ? TxFunctionOwner::AetherTx
+               : in[i].radioWanted && tx.voiceAllowed          ? TxFunctionOwner::Radio
+                                                               : TxFunctionOwner::Off;
+    }
+    TxFunctionOwner& cessb = out[txIndex(TxVoiceFunction::Cessb)];
+    if (cessb != out[txIndex(TxVoiceFunction::Compressor)])
+        cessb = TxFunctionOwner::Off;
+    return out;
+}
+
+struct TxFunctionDecision {
+    TxFunctionOwner owner = TxFunctionOwner::Off;    // in effect now
+    TxFunctionOwner target = TxFunctionOwner::Off;   // at the next over start
+    [[nodiscard]] constexpr bool deferredUntilUnkey() const noexcept { return owner != target; }
+    [[nodiscard]] constexpr bool operator==(const TxFunctionDecision&) const = default;
+};
+using TxProcessingDecision = std::array<TxFunctionDecision, kTxVoiceFunctionCount>;
+
+// Latch `target` against the owners in effect. `overRunning` is false unkeyed
+// and at an over start (Hl2TxDsp::reset): everything applies. During an over a
+// radio stage neither starts nor stops; Off <-> AetherTx is the strip's own live
+// toggle and applies at once; and a closed voice gate releases the radio at
+// once, because a step is better than compressing data or a beacon.
+constexpr TxProcessingDecision txProcessingLatch(const TxProcessingOwners& current,
+                                                 TxProcessingOwners target,
+                                                 bool voiceAllowed,
+                                                 bool overRunning) noexcept
+{
+    constexpr auto kCessb = txIndex(TxVoiceFunction::Cessb);
+    constexpr auto kComp = txIndex(TxVoiceFunction::Compressor);
+    TxProcessingDecision out{};
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+        if (target[i] == TxFunctionOwner::Radio && !voiceAllowed)
+            target[i] = TxFunctionOwner::Off;
+        out[i].target = target[i];
+        const bool radioRuns = current[i] == TxFunctionOwner::Radio && voiceAllowed;
+        if (!overRunning) {
+            out[i].owner = target[i];
+        } else if (radioRuns) {
+            out[i].owner = TxFunctionOwner::Radio;
+        } else if (target[i] == TxFunctionOwner::Radio) {
+            out[i].owner = TxFunctionOwner::Off;      // starts with the next over
+        } else {
+            out[i].owner = target[i];
+        }
+    }
+    // CESSB never runs without its compressor, whichever of the two was held.
+    if (out[kCessb].owner != out[kComp].owner)
+        out[kCessb].owner = TxFunctionOwner::Off;
+    return out;
+}
+
+// The owners in effect and the over they belong to.
+struct TxProcessingState {
+    TxProcessingOwners owners{};
+    TxAudioSource source = TxAudioSource::EngineGenerated;
+};
+
+// One step, for every change of input: decides, and records what is now in
+// effect. A source change is an over boundary, so nothing is held across it.
+// The modulator must then reset (Hl2TxDsp::reset), or a stage starts mid-stream.
+constexpr TxProcessingDecision txProcessingStep(TxProcessingState& state,
+                                                const TxProcessingInputs& in,
+                                                const TxTransmission& tx) noexcept
+{
+    const bool sameOver = tx.running && tx.source == state.source;
+    const TxProcessingDecision d = txProcessingLatch(
+        state.owners, txProcessingTargets(in, tx), tx.voiceAllowed, sameOver);
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i)
+        state.owners[i] = d[i].owner;
+    state.source = tx.source;
+    return d;
+}
+
+// Must the strip skip this stage for this over's audio although the operator
+// has it on? True while the radio holds the function to the end of the over,
+// and for CESSB whose compressor has another owner. With nothing wanted from
+// the radio it is false for every other stage: the strip behaves as today.
+constexpr bool aetherTxSuppressed(const TxFunctionInputs& in, const TxTransmission& tx,
+                                  const TxFunctionDecision& d) noexcept
+{
+    return in.aetherTxRunning && tx.sourcePassesStrip && d.owner != TxFunctionOwner::AetherTx;
+}
+
+}  // namespace AetherSDR

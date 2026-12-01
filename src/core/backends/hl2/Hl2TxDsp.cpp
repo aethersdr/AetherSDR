@@ -83,6 +83,10 @@ WdspChannel::Config Hl2TxDsp::modulatorChannelConfig(const Config& config)
     // WdspChannel::open() pushes both, and turns TXA's default-on CTCSS off.
     c.txAmCarrierLevel = config.amCarrierLevel;
     c.txFmDeviationHz = config.fmDeviationHz;
+    // The source is not known until an over starts; processAudioBlock decides
+    // again for it before the channel runs.
+    c.txStages = effectiveTxVoiceStages(config.txStages, config.mode,
+                                        TxAudioSource::Microphone);
     return c;
 }
 
@@ -115,6 +119,8 @@ bool Hl2TxDsp::buildModulator(std::string* error)
     }
 
     ++m_modulatorGeneration;
+    m_ownedStages = c.txStages;
+    m_releaseMask = 0;
     m_zeroQ.assign(c.inputBlockSize, 0.0f);
     m_outI.assign(m_channel->outputBlockSize(), 0.0f);
     m_outQ.assign(m_channel->outputBlockSize(), 0.0f);
@@ -166,6 +172,11 @@ void Hl2TxDsp::resetModulatorState()
         qCWarning(lcTxMod) << "HL2 TXA modulator: discard refused; transmit disabled until reconfigured";
     }
     m_modulatorRunning = false;
+    // Unkeyed now, with history flushed: the place a change requested during
+    // the over takes effect, and where released stages drop their run flags.
+    decideTxVoiceStages();
+    // The over is over: the strip may run anything again.
+    publishRadioHeld(0);
     // Blocks still waiting for their exchange belong to the over that just
     // ended; the next over must not open with them, nor with a stall deadline
     // started in the previous over.
@@ -191,6 +202,8 @@ void Hl2TxDsp::modulate(std::span<const float> audio)
     // Started on the first block of an over (reset() is the only transition
     // this stage sees); WDSP's mute envelope ramps up from there.
     if (!m_modulatorRunning) {
+        // processAudioBlock decided this over's stages; unchanged is a no-op.
+        decideTxVoiceStages();
         if (!m_channel->setRunning(true)) {
             qCWarning(lcTxMod) << "HL2 TXA modulator: start refused; this over "
                                   "will not reach the wire";
@@ -289,6 +302,8 @@ void Hl2TxDsp::exchangeDueBlocks()
             continue;
         }
         m_headWait.invalidate();
+        // A released stage moves one step toward neutral per block exchanged.
+        advanceReleaseRamp();
         // Mono audio in I, zeros in Q: xpanel inselect = 2 zeroes Q (measured).
         const WdspChannel::ProcessResult r =
             m_channel->processIq(std::span<const float>(m_exchangePending.data() + off, block), m_zeroQ,
@@ -542,6 +557,8 @@ bool Hl2TxDsp::configure(const Config& config, std::string* error)
         return false;
     }
     m_configured = true;
+    // The new channel opened with the microphone's share; record the owners.
+    decideTxVoiceStages();
     return true;
 }
 
@@ -552,6 +569,177 @@ void Hl2TxDsp::setMode(WdspChannel::Mode mode)
     // sideband rides on the sign of the passband, so a mode change has to
     // re-push the passband too. applyModeAndFilter() does both.
     applyModeAndFilter();
+    // The owner step follows the mode: unkeyed at once; keyed, a closed voice
+    // gate stops the radio's stages at once and a start waits for the next over.
+    decideTxVoiceStages();
+}
+
+WdspChannel::TxVoiceStages Hl2TxDsp::effectiveTxVoiceStages(
+    const WdspChannel::TxVoiceStages& requested, WdspChannel::Mode mode,
+    TxAudioSource source)
+{
+    return effectiveTxVoiceStages(requested, mode, source, TxStripFacts::assumedFor(source));
+}
+
+WdspChannel::TxVoiceStages Hl2TxDsp::effectiveTxVoiceStages(
+    const WdspChannel::TxVoiceStages& requested, WdspChannel::Mode mode,
+    TxAudioSource source, const TxStripFacts& strip)
+{
+    TxProcessingState fresh;
+    return hl2TxVoiceOwnerStep(fresh, requested, WdspChannel::TxVoiceStages{}, mode, source,
+                               strip, /*overRunning=*/false, AETHER_HL2_TX_TXA != 0)
+        .stages;
+}
+
+bool Hl2TxDsp::setTxVoiceStages(const WdspChannel::TxVoiceStages& stages)
+{
+    if (!WdspChannel::txVoiceStagesValid(stages, m_config.outputSampleRateHz)) {
+        return false;
+    }
+#if !AETHER_HL2_TX_TXA
+    if (stages.anyEnabled()) {
+        return false;
+    }
+#endif
+    m_config.txStages = stages;
+    decideTxVoiceStages();
+    return true;
+}
+
+const WdspChannel::TxVoiceStages* Hl2TxDsp::appliedTxVoiceStages() const noexcept
+{
+#if AETHER_HL2_TX_TXA
+    return m_channel ? &m_channel->config().txStages : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+void Hl2TxDsp::decideTxVoiceStages()
+{
+#if AETHER_HL2_TX_TXA
+    // reset() below re-enters through resetModulatorState(); the guard makes
+    // that a no-op, and this call then applies the step to the stopped channel.
+    if (!m_channel || m_deciding) {
+        return;
+    }
+    m_deciding = true;
+    const WdspChannel::TxVoiceStages before = m_ownedStages;
+    const Hl2TxVoiceOwnerStep step = hl2TxVoiceOwnerStep(
+        m_txOwners, m_config.txStages, before, m_config.mode,
+        m_lastSource, m_lastStrip, m_modulatorRunning, true);
+    m_txVoiceDecision = step.decision;
+    if (step.overBoundary) {
+        // A different source is a different over: nothing may start mid-stream.
+        ++m_txVoiceOverBoundaries;
+        qCInfo(lcTxMod) << "HL2 TXA modulator: transmit source changed mid-over;"
+                           " reset so the voice stages change between overs";
+        reset();
+    }
+    if (!m_modulatorRunning || step.overBoundary) {
+        // Between overs: run flags follow the owners; nothing is releasing.
+        m_releaseMask = 0;
+    } else {
+        // Mid-over release: keep the stage running, ramp it to neutral. The
+        // phase rotator has no neutral (Hl2TxVoiceOwners.h): its flag drops.
+        for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+            const auto f = static_cast<TxVoiceFunction>(i);
+            if ((step.releasedMidOver & txFunctionBit(f)) == 0 || !txStageRampsOnRelease(f)) {
+                continue;
+            }
+            m_releaseMask = static_cast<std::uint8_t>(m_releaseMask | txFunctionBit(f));
+            m_releaseStep[i] = 0;
+            switch (f) {
+            case TxVoiceFunction::Eq:         m_releaseBase.eq = before.eq; break;
+            case TxVoiceFunction::Leveler:    m_releaseBase.leveler = before.leveler; break;
+            case TxVoiceFunction::Cfc:        m_releaseBase.cfc = before.cfc; break;
+            case TxVoiceFunction::Compressor: m_releaseBase.compressor = before.compressor; break;
+            default: break;
+            }
+        }
+    }
+    m_ownedStages = step.stages;
+    pushChannelTxVoiceStages();
+    m_deciding = false;
+#endif
+}
+
+#if AETHER_HL2_TX_TXA
+WdspChannel::TxVoiceStages Hl2TxDsp::channelTxVoiceStages() const
+{
+    WdspChannel::TxVoiceStages out = m_ownedStages;
+    if (m_releaseMask == 0) {
+        return out;
+    }
+    const int blocks = std::max(0, m_config.txStageReleaseRampBlocks);
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+        const auto f = static_cast<TxVoiceFunction>(i);
+        const std::uint8_t bit = txFunctionBit(f);
+        if ((m_releaseMask & bit) == 0) {
+            continue;
+        }
+        const double fraction = blocks == 0 ? 1.0
+            : static_cast<double>(m_releaseStep[i]) / static_cast<double>(blocks);
+        const WdspChannel::TxVoiceStages ramped = hl2TxNeutralised(m_releaseBase, bit, fraction);
+        switch (f) {
+        case TxVoiceFunction::Eq:         out.eq = ramped.eq; break;
+        case TxVoiceFunction::Leveler:    out.leveler = ramped.leveler; break;
+        case TxVoiceFunction::Cfc:        out.cfc = ramped.cfc; break;
+        case TxVoiceFunction::Compressor:
+            out.compressor = ramped.compressor;
+            out.compressor.cessb = false;
+            break;
+        default: break;
+        }
+    }
+    return out;
+}
+
+void Hl2TxDsp::pushChannelTxVoiceStages()
+{
+    if (m_channel && !m_channel->setTxVoiceStages(channelTxVoiceStages())) {
+        ++m_txStageFailures;
+        qCWarning(lcTxMod) << "HL2 TXA modulator: voice-stage change refused;"
+                              " the channel keeps its previous stages";
+    }
+}
+#endif
+
+void Hl2TxDsp::advanceReleaseRamp()
+{
+#if AETHER_HL2_TX_TXA
+    if (m_releaseMask == 0) {
+        return;
+    }
+    const int blocks = std::max(0, m_config.txStageReleaseRampBlocks);
+    bool moved = false;
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+        if ((m_releaseMask >> i & 1u) != 0 && m_releaseStep[i] < blocks) {
+            ++m_releaseStep[i];
+            moved = true;
+        }
+    }
+    if (moved) {
+        pushChannelTxVoiceStages();
+    }
+#endif
+}
+
+void Hl2TxDsp::publishRadioHeld(std::uint8_t mask)
+{
+    if (mask != m_radioHeld) {
+        m_radioHeld = mask;
+        emit radioHeldFunctionsChanged(mask);
+    }
+}
+
+const WdspChannel::TxVoiceStages* Hl2TxDsp::radioOwnedTxVoiceStages() const noexcept
+{
+#if AETHER_HL2_TX_TXA
+    return m_channel ? &m_ownedStages : nullptr;
+#else
+    return nullptr;
+#endif
 }
 
 void Hl2TxDsp::setFilter(double lowHz, double highHz)
@@ -625,6 +813,14 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
                                  TxAudioSource source,
                                  const TxCoordinator::Context& context)
 {
+    processAudioBlock(mono, source, context, TxStripFacts::assumedFor(source));
+}
+
+void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
+                                 TxAudioSource source,
+                                 const TxCoordinator::Context& context,
+                                 const TxStripFacts& strip)
+{
     if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -658,6 +854,27 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
         m_inBuffer.clear();
     }
     m_lastSource = source;
+    // This block's own owner decision, before any of it is modulated. A source
+    // change mid-over that changes the stages resets the modulator here.
+    m_lastStrip = strip;
+    decideTxVoiceStages();
+    if (!m_configured) {
+        return;   // the boundary's discard was refused (resetModulatorState)
+    }
+    // Keyed audio is flowing: what the radio owns now, it holds to the end of
+    // the over, and the strip skips it until then (sticky within the over).
+    {
+        std::uint8_t owned = 0;
+        for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+            if (m_txVoiceDecision[i].owner == TxFunctionOwner::Radio) {
+                owned = static_cast<std::uint8_t>(owned | (1u << i));
+            }
+        }
+        // A function the strip ran on this block is the strip's from now on
+        // (the radio's was released, or never ran): it must not be held.
+        const std::uint8_t stripRan = strip.passesStrip ? strip.ranMask : 0;
+        publishRadioHeld(static_cast<std::uint8_t>((m_radioHeld | owned) & ~stripRan));
+    }
 
     m_inBuffer.insert(m_inBuffer.end(), mono.begin(), mono.end());
 
@@ -730,7 +947,8 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
         // stalled or underrunning worker, not a filter. Publish nothing then,
         // so the card cannot name the passband for a loss it did not measure.
         const unsigned long long faults = modulatorFaultBlocks();
-        if (faults == m_filterWindowFaultMark) {
+        const WdspChannel::TxVoiceStages* stages = appliedTxVoiceStages();
+        if (faults == m_filterWindowFaultMark && (stages == nullptr || !stages->anyEnabled())) {
             const auto db = [](float v) { return v > 0.0f ? 20.0f * std::log10(v) : -140.0f; };
             emit filterLevels(db(m_filterInPeak), db(m_filterOutPeak));
         }

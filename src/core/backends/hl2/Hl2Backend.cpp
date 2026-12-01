@@ -649,6 +649,9 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         // The gain the ALC applies, a separate meter from TX:ALC (a level):
         // they move in opposite directions. Mirrored into m_alcGainDb for
         // healthSnapshot() and published as TX:ALCGAIN for MeterModel.
+    // What the modulator holds to the end of the over, for the strip to skip.
+    connect(m_txDsp, &Hl2TxDsp::radioHeldFunctionsChanged, this,
+            &IRadioBackend::txRadioHeldFunctionsChanged);
     connect(m_txDsp, &Hl2TxDsp::alcGain, this, [this](float db) {
         m_alcGainDb = db;
         emit meterUpdate(QStringLiteral("TX:ALCGAIN"), db);
@@ -2646,20 +2649,12 @@ RadioCapabilities Hl2Backend::capabilities() const
     // Reported from the gate, not hardcoded: the engine's TX guard keys off this,
     // so a build with transmit disabled must look RX-only from above the seam.
     c.canTransmit = m_txAllowed;
-    // Modes this radio demodulates but does not modulate. SAM is a receive
-    // detector (TXA would send plain AM), WDSP TX has no WBFM mode, and there
-    // is no DRM encoder. Both spellings of an alias are listed because
-    // refuseKeyInReceiveOnlyMode() compares the slice's string. The list also
-    // refuses TUNE in these modes: it has no per-activity granularity.
-    c.receiveOnlyModes = {QStringLiteral("SAM"),  QStringLiteral("WBFM"),
-                          QStringLiteral("WFM"),  QStringLiteral("DRM")};
-    // AM, DSB and FM (NFM is the same TXA mode) are modulated by the TXA build
-    // only. The phasing modulator only distinguishes sidebands and would send
-    // them as USB, so that build keeps refusing them.
-    if (!AETHER_HL2_TX_TXA) {
-        c.receiveOnlyModes << QStringLiteral("AM")  << QStringLiteral("DSB")
-                           << QStringLiteral("FM")  << QStringLiteral("NFM");
-    }
+    // Modes this radio demodulates but does not modulate (Hl2ModeVocabulary.h,
+    // shared with the transmit voice-stage gate). The phasing modulator only
+    // distinguishes sidebands and would send AM/DSB/FM as USB, so that build
+    // refuses them too. The list also refuses TUNE in these modes: it has no
+    // per-activity granularity.
+    c.receiveOnlyModes = txReceiveOnlyModeStrings(AETHER_HL2_TX_TXA != 0);
     c.hostModulates = true;
     // Same tap, same seam — see RadioCapabilities::takesTxAudioOverSeam.
     c.takesTxAudioOverSeam = true;             // PC runs the modulator; no on-radio mic jacks
@@ -3318,6 +3313,21 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     // a default-constructed Config would have said. Assigned from `tc` and not
     // from the default so it stays correct the day this Config sets the field.
     m_alcTargetPeak = tc.alcTargetPeak;
+    // The voice stages the operator wants from the radio: this radio's own
+    // TxProcessing row, all off without one. The owner policy decides per
+    // block which of them run (Hl2TxVoiceOwners.h). A document the channel
+    // would refuse must not cost the transmitter: then nothing is requested.
+    {
+        const WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(
+            TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial)));
+        std::string why;
+        if (WdspChannel::txVoiceStagesValid(wanted, tc.outputSampleRateHz, &why)) {
+            tc.txStages = wanted;
+        } else {
+            qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
+                                  " no voice stages requested:" << QString::fromStdString(why);
+        }
+    }
 
     // Echo the passband the modulator is configured with, so the Phone applet
     // shows a restored value. Emitted now rather than after the async open:
@@ -6321,6 +6331,15 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudioBlock(int16Stereo, sampleRateHz, source, context,
+                       TxStripFacts::assumedFor(source));
+}
+
+void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                                    TxAudioSource source,
+                                    const TxCoordinator::Context& context,
+                                    const TxStripFacts& strip)
+{
     if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -6368,8 +6387,8 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
         mono[static_cast<std::size_t>(n)] = 0.5f * (l + r);
     }
     QMetaObject::invokeMethod(m_txDsp,
-                              [dsp = m_txDsp, mono = std::move(mono), source, context] {
-        dsp->processAudioBlock(mono, source, context);
+                              [dsp = m_txDsp, mono = std::move(mono), source, context, strip] {
+        dsp->processAudioBlock(mono, source, context, strip);
     }, Qt::QueuedConnection);
 }
 
