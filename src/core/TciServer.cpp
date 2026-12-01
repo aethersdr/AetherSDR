@@ -5842,7 +5842,7 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
         if (!m_model) {
             return;
         }
-        // Never key for a client that has gone away; a stop always applies.
+        // Never key for a client that has gone away.
         if (request.tune && !(client && client->live())) {
             return;
         }
@@ -5859,6 +5859,11 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
             if (!joining && !tx.isTuning()) {
                 m_tuneClient.clear();
             }
+        } else if (m_tuneClient && m_tuneClient != client && m_tuneClient->live()) {
+            // Another live client's tune is that client's to stop (#5873). The
+            // operator's tune stays stoppable: an AH-4 type controller stops an
+            // SDR-started tune and restarts it itself (#6200).
+            qCInfo(lcCat) << "TCI: tune stop ignored: another client started the tune";
         } else {
             tx.stopTune();
         }
