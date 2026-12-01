@@ -84,8 +84,9 @@ button, a typed frequency or a spot. It stays active while the radio's IF stays
 inside the IF range. Tuning up to 1 MHz past either end of the RF range holds
 the radio at that edge. A frequency that is outside the radio's own range and
 outside every transverter's RF range is refused with a notice, and the radio
-does not move. Tuning to one of the radio's own frequencies, or turning the radio's
-dial out of the IF range, returns to the radio's own frequencies.
+does not move. The transverter stays active until the radio reports a frequency
+outside its IF range. Tune to a native frequency outside that range to leave
+the transverter band.
 
 Transverter bands on a networked Icom are **receive-only**. While one is
 active, **MOX**, **TUNE** and the antenna tuner are refused with the notice
@@ -101,8 +102,10 @@ AetherSDR has nothing to protect. This interlock is a stopgap. The real
 protection is a **Max Power** limit per transverter, which is planned as a
 follow-up and will allow transmitting on a transverter band at a safe power.
 
-TCI clients see `tx_enable:<trx>,false;` while a transverter is active, and
-`true` again when it is cleared, so a client can disable its own TX controls.
+TCI clients see `tx_enable:<trx>,false;` while a transverter is active. After
+tuning away, AetherSDR releases the interlock and updates TCI when the radio
+reports a frequency outside the IF range. If the radio stays on the IF, MOX
+and TUNE stay blocked.
 
 While the radio is keyed, a tune onto a transverter band is refused with the
 notice "Unkey before tuning to the *name* transverter band", and the radio stays

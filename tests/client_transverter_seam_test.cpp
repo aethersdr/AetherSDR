@@ -250,11 +250,31 @@ static void leavingTheWindowDeactivates()
 {
     Fixture f;
     f.slice->setFrequency(10489.540);
+    f.backend->reportFrequency(28.540);
     f.slice->setFrequency(14.074);
-    check(near(f.backend->lastTuneHz, 14.074e6) && f.active(nullptr),
-          "a native tune is sent raw and clears the transverter");
+    check(near(f.backend->lastTuneHz, 14.074e6) && f.active("QO-100"),
+          "a native tune is sent raw while the radio is still on the IF");
+    check(near(f.radio.transmitFrequencyMhz(f.slice), 2400.040),
+          "an optimistic native tune does not change the reported transmit RF");
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 0 && !TciProtocol::transmitPermitted(&f.radio, f.slice),
+          "MOX and TCI remain inhibited with no exit readback");
+    f.backend->reportFrequency(0.0);
+    f.backend->reportFrequency(28.540);
+    check(f.active("QO-100") && near(f.slice->frequency(), 10489.540)
+              && !TciProtocol::transmitPermitted(&f.radio, f.slice),
+          "an unknown frequency or a repeat of the old IF cannot confirm exit");
+
+    f.backend->reportFrequency(14.074);
+    check(f.active(nullptr) && near(f.slice->frequency(), 14.074)
+              && TciProtocol::transmitPermitted(&f.radio, f.slice) && f.backend->keys == 0,
+          "confirmed exit restores normal TX permission without replaying blocked MOX");
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1, "a fresh MOX request can key on the confirmed native band");
+    f.radio.transmitModel().setMox(false);
 
     f.slice->setFrequency(10489.540);
+    f.backend->reportFrequency(28.540);
     f.backend->reportFrequency(7.100);
     check(f.active(nullptr) && near(f.slice->frequency(), 7.100),
           "the radio's dial leaving the IF window shows the native frequency");
@@ -334,6 +354,7 @@ static void nativeBandStillKeys()
     Fixture f;
     f.slice->setFrequency(10489.540);
     f.slice->setFrequency(14.074);
+    f.backend->reportFrequency(14.074);
     f.radio.transmitModel().setMox(true);
     check(f.backend->keys == 1 && f.interlocks.isEmpty(),
           "off the transverter band MOX keys once with no interlock");
@@ -653,6 +674,16 @@ static void aRefusedConfirmedTuneActivatesNothing()
                                                IRadioBackend::ReceiveTuneView::Preserve)
               && f.backend->receiveTunes == before && f.active("QO-100"),
           "a request nothing reaches is refused before the backend and changes nothing");
+    const auto preserve = IRadioBackend::ReceiveTuneView::Preserve;
+    f.backend->reportFrequency(28.540);
+    f.backend->admitReceiveTune = false;
+    check(!f.radio.requestConfirmedReceiveTune(0, 14.074, preserve) && f.active("QO-100"),
+          "a rejected confirmed exit keeps the transverter active");
+    f.backend->admitReceiveTune = true;
+    check(f.radio.requestConfirmedReceiveTune(0, 14.074, preserve) && f.active("QO-100"),
+          "admitting a confirmed exit still waits for the radio");
+    f.backend->reportFrequency(14.074);
+    check(f.active(nullptr), "an out-of-window report confirms the exit");
 }
 
 // Review finding 6: turning VOX on is a client command.
@@ -668,6 +699,7 @@ static void voxCannotBeTurnedOnOnATransverter()
     }
     check(told, "the operator is told why");
     f.slice->setFrequency(14.074);
+    f.backend->reportFrequency(14.074);
     f.radio.transmitModel().setVoxEnable(true);
     check(f.radio.transmitModel().voxEnable(), "off the transverter band VOX turns on");
 }
@@ -783,6 +815,8 @@ static void internalTunerIsLockedOut()
     f.radio.transmitModel().atuStart();
     check(f.backend->atuStarts == 0, "no ATU start reaches the backend on a transverter");
     f.slice->setFrequency(14.074);
+    check(!f.radio.transmitModel().atuAvailable(), "ATU stays unavailable without a native readback");
+    f.backend->reportFrequency(14.074);
     check(f.radio.transmitModel().atuAvailable(), "leaving the transverter restores the internal ATU");
 }
 
@@ -797,6 +831,9 @@ static void headlessTargetsUseTheSameSeam()
     check(f.backend->panCenters == 1 && near(f.backend->lastPanCenterHz, 28.750e6),
           "a headless pan centre is shifted to the IF");
     f.radio.requestBackendSliceTune(0, {7.100e6, SliceTuneRequest::PanIntent::PreservePan});
+    check(f.active("QO-100") && near(f.backend->lastTuneHz, 7.100e6),
+          "a headless exit sends the native tune and waits for a radio report");
+    f.backend->reportFrequency(7.100);
     f.radio.requestBackendPanCenter(QStringLiteral("0"), 7.150e6,
                                     IRadioBackend::PanCenterIntent::Range);
     check(near(f.backend->lastPanCenterHz, 7.150e6), "a native pan centre is sent raw");

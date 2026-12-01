@@ -3048,7 +3048,8 @@ public:
     // Seam entry points for the headless control plane, which tunes a slice or
     // pan without a SliceModel intent. They carry the same RF->IF translation
     // as the desktop path; calling the backend directly would send RF raw.
-    void requestBackendSliceTune(int sliceId, const SliceTuneRequest& request);
+    // Returns a local refusal message, or an empty string after dispatch.
+    QString requestBackendSliceTune(int sliceId, const SliceTuneRequest& request);
     void requestBackendPanCenter(const QString& backendPanId, double hz,
                                  IRadioBackend::PanCenterIntent intent);
 
@@ -3063,13 +3064,10 @@ private:
     void clearClientTransverterState();
     void saveClientTransverters();
     void noteClientTransverterActivation(int previousIndex);
-    // Empty when the radio cannot reach the request; the operator is told and
-    // nothing is sent.
-    std::optional<double> clientTransverterRadioMhz(double requestedMhz);
-    // The same judgement on a copy, for a caller with admission checks of its
-    // own to run before anything changes; commit applies an admitted probe.
+    // Evaluate on a copy so a local refusal leaves the selection unchanged.
     std::optional<double> probeClientTransverterRadioMhz(double requestedMhz,
-                                                         ClientTransverterSet& probe);
+                                                         ClientTransverterSet& probe,
+                                                         QString& refusal);
     void commitClientTransverterProbe(const ClientTransverterSet& probe);
     void cacheClientTransverterNativeRange();
     QString clientTransverterReceiveOnlyMessage(const ClientTransverter& t) const;

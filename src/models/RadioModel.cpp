@@ -1751,7 +1751,8 @@ void RadioModel::wireBackendReceiverState()
         // with its own RadioConnection already uses model keys ("0x40000000"), and every
         // slice-to-pane association keys off that equality (#4671).
         SliceDelta mapped = delta;
-        if (usesClientTransverters() && mapped.frequency) {
+        if (usesClientTransverters() && mapped.frequency
+            && std::isfinite(*mapped.frequency) && *mapped.frequency > 0.0) {
             const int before = m_clientXvtrs.activeIndex();
             m_xvtrReportedRadioMhz.insert(sliceId, *mapped.frequency);
             mapped.frequency = m_clientXvtrs.toDisplayMhz(*mapped.frequency);
@@ -4938,16 +4939,6 @@ void RadioModel::cacheClientTransverterNativeRange()
     m_clientXvtrs.setNativeRangeMhz(native.tuningMinHz / 1.0e6, native.tuningMaxHz / 1.0e6);
 }
 
-std::optional<double> RadioModel::clientTransverterRadioMhz(double requestedMhz)
-{
-    ClientTransverterSet probe;
-    const std::optional<double> radioMhz = probeClientTransverterRadioMhz(requestedMhz, probe);
-    if (radioMhz) {
-        commitClientTransverterProbe(probe);
-    }
-    return radioMhz;
-}
-
 void RadioModel::commitClientTransverterProbe(const ClientTransverterSet& probe)
 {
     const int before = m_clientXvtrs.activeIndex();
@@ -4956,7 +4947,8 @@ void RadioModel::commitClientTransverterProbe(const ClientTransverterSet& probe)
 }
 
 std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requestedMhz,
-                                                                 ClientTransverterSet& probe)
+                                                                 ClientTransverterSet& probe,
+                                                                 QString& refusal)
 {
     // Judged on a copy: a refusal here, or by the caller after it, leaves the
     // active transverter, the stored list and the capabilities untouched.
@@ -4978,10 +4970,9 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
                 << QStringLiteral("RadioModel: tune %1 MHz refused, transmitting and %2 is "
                                   "receive-only").arg(requestedMhz, 0, 'f', 6)
                        .arg(probe.active()->name);
-            emitInterlockNotification(
-                tr("Unkey before tuning to the %1 transverter band; it is receive-only.")
-                    .arg(probe.active()->name),
-                QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
+            refusal = tr("Unkey before tuning to the %1 transverter band; it is receive-only.")
+                .arg(probe.active()->name);
+            emitInterlockNotification(refusal, QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
             return std::nullopt;
         }
     }
@@ -4993,10 +4984,9 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
         qCDebug(lcProtocol).noquote()
             << QStringLiteral("RadioModel: tune %1 MHz refused, VOX on and %2 is receive-only")
                    .arg(requestedMhz, 0, 'f', 6).arg(probe.active()->name);
-        emitInterlockNotification(
-            tr("Turn VOX off before tuning to the %1 transverter band; it is receive-only.")
-                .arg(probe.active()->name),
-            QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
+        refusal = tr("Turn VOX off before tuning to the %1 transverter band; it is receive-only.")
+            .arg(probe.active()->name);
+        emitInterlockNotification(refusal, QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
         return std::nullopt;
     }
     if (!radioMhz) {
@@ -5006,10 +4996,9 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
         qCDebug(lcProtocol).noquote()
             << QStringLiteral("RadioModel: tune %1 MHz refused, outside the radio and every "
                               "transverter band").arg(requestedMhz, 0, 'f', 6);
-        emitInterlockNotification(
-            tr("%1 MHz is outside this radio's tuning range and every transverter band.")
-                .arg(requestedMhz, 0, 'f', 6),
-            QStringLiteral("xvtr-tune-range"));
+        refusal = tr("%1 MHz is outside this radio's tuning range and every transverter band.")
+            .arg(requestedMhz, 0, 'f', 6);
+        emitInterlockNotification(refusal, QStringLiteral("xvtr-tune-range"));
         return std::nullopt;
     }
     if (const ClientTransverter* t = probe.active();
@@ -5038,24 +5027,43 @@ double RadioModel::transmitFrequencyMhz(const SliceModel* slice) const
     if (!slice) {
         return 0.0;
     }
-    const ClientTransverter* t = usesClientTransverters() ? m_clientXvtrs.active() : nullptr;
-    return t ? slice->frequency() - t->rxLoMhz + t->txLo() : slice->frequency();
+    const ClientTransverter* t = activeClientTransverter();
+    const double displayMhz = slice->frequency();
+    if (!t) {
+        return displayMhz;
+    }
+    if (displayMhz >= t->rfLowMhz() && displayMhz <= t->rfHighMhz()) {
+        return displayMhz - t->rxLoMhz + t->txLo();
+    }
+    // The optimistic slice may already show the native destination, while
+    // the radio's last observation is still on the transverter IF.
+    const auto reported = m_xvtrReportedRadioMhz.constFind(slice->sliceId());
+    return reported != m_xvtrReportedRadioMhz.constEnd() ? *reported + t->txLo() : 0.0;
 }
 
-void RadioModel::requestBackendSliceTune(int sliceId, const SliceTuneRequest& request)
+QString RadioModel::requestBackendSliceTune(int sliceId, const SliceTuneRequest& request)
 {
     if (!m_backend) {
-        return;
+        return tr("Radio connection is not ready.");
     }
     SliceTuneRequest radio = request;
     if (usesClientTransverters()) {
-        const std::optional<double> mhz = clientTransverterRadioMhz(request.frequencyHz / 1.0e6);
+        ClientTransverterSet probe;
+        QString refusal;
+        const std::optional<double> mhz =
+            probeClientTransverterRadioMhz(request.frequencyHz / 1.0e6, probe, refusal);
         if (!mhz) {
-            return;
+            return refusal;
+        }
+        // Arm receive-only on entry. On exit only an observed frequency
+        // outside the IF window can release it, even if the write fails.
+        if (probe.active()) {
+            commitClientTransverterProbe(probe);
         }
         radio.frequencyHz = *mhz * 1.0e6;
     }
     m_backend->requestSliceTune(sliceId, radio);
+    return {};
 }
 
 void RadioModel::requestBackendPanCenter(const QString& backendPanId, double hz,
@@ -6810,7 +6818,8 @@ bool RadioModel::requestConfirmedReceiveTune(int sliceId, double mhz, IRadioBack
     const bool xvtr = usesClientTransverters();
     ClientTransverterSet probe;
     if (xvtr) {
-        const std::optional<double> radioMhz = probeClientTransverterRadioMhz(mhz, probe);
+        QString refusal;
+        const std::optional<double> radioMhz = probeClientTransverterRadioMhz(mhz, probe, refusal);
         if (!radioMhz) {
             return false;
         }
@@ -6821,7 +6830,8 @@ bool RadioModel::requestConfirmedReceiveTune(int sliceId, double mhz, IRadioBack
         : backendCapabilities().sliceFrequencyControl;
     if (control.authority == SliceFrequencyControl::Authority::Unknown
         || mhz * 1e6 < control.minimumHz || mhz * 1e6 > control.maximumHz) { return false; }
-    if (!xvtr) {
+    // An exit remains interlocked until an observation leaves the IF window.
+    if (!xvtr || !probe.active()) {
         return m_backend->requestReceiveTune(sliceId, mhz * 1e6, view);
     }
     // Committed before the dispatch, so a report that arrives during it is
@@ -11022,19 +11032,9 @@ SliceModel* RadioModel::receiveCommandSource() const
 void RadioModel::dispatchSliceTune(const SliceTuneRequest& request)
 {
     if (SliceModel* source = receiveCommandSource()) {
-        if (usesClientTransverters()) {
-            const std::optional<double> mhz =
-                clientTransverterRadioMhz(request.frequencyHz / 1.0e6);
-            if (!mhz) {
-                showLastReportedSliceFrequency(source);
-                return;
-            }
-            SliceTuneRequest radio = request;
-            radio.frequencyHz = *mhz * 1.0e6;
-            m_backend->requestSliceTune(source->sliceId(), radio);
-            return;
+        if (!requestBackendSliceTune(source->sliceId(), request).isEmpty()) {
+            showLastReportedSliceFrequency(source);
         }
-        m_backend->requestSliceTune(source->sliceId(), request);
     }
 }
 

@@ -40,9 +40,8 @@ struct ClientTransverter {
 // The one RF<->IF translation point between RadioModel and a non-Flex backend.
 // A transverter is ACTIVE once the operator tunes into its RF window (typed
 // frequency, band button, spot click) and stays active while the radio's IF
-// stays inside its IF window. Tuning outside every RF window, or the radio's
-// own dial leaving the IF window, drops back to native frequencies, so the
-// display can never show a converted frequency the hardware is not on.
+// stays inside its IF window. RadioModel adopts a native selection after the
+// radio reports that it has left the IF window.
 class ClientTransverterSet {
 public:
     void setTransverters(const QVector<ClientTransverter>& list);
@@ -54,7 +53,7 @@ public:
     const QVector<ClientTransverter>& transverters() const { return m_list; }
 
     // Outbound: the frequency the operator asked for (RF or native) to the
-    // frequency the radio must tune. Activates or clears the transverter.
+    // frequency the radio must tune. Selects the proposed transverter, if any.
     // Empty when the radio cannot reach the request at all: outside its own
     // range, outside every RF window, and further than kEdgeHoldReachMhz past
     // the active window (a wheel step or drag off the edge is held; a tune to
