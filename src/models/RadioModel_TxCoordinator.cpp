@@ -1231,7 +1231,15 @@ bool RadioModel::dispatchCwxText(const QString& text, TxCoordinator::Operation o
         // units a character (the longest, a figure of five dashes, with its
         // letter gap), plus a second for break-in hang and the CI-V round
         // trip. Messages queue on the radio, so the bound extends the last.
-        const int speed = std::max(5, wpm > 0 ? wpm : m_transmitModel.cwSpeed());
+        // A CI-V keyer sends at the radio's own KEY SPEED, which can be below
+        // the CWX speed (the knob turned since the last report), so the slower
+        // of the two keeps this an upper bound.
+        const int radioWpm = m_transmitModel.cwSpeed();
+        int speed = wpm > 0 ? wpm : radioWpm;
+        if (radioWpm > 0) {
+            speed = std::min(speed, radioWpm);
+        }
+        speed = std::max(5, speed);
         const qint64 playMs = qint64(text.size()) * 22 * 1200 / speed + 1000;
         m_cwxMayPlayUntilMs = std::max(m_cwxMayPlayUntilMs, txMonotonicMs()) + playMs;
     }

@@ -37,6 +37,10 @@ struct RadioModelWakeTestAccess {
     static bool cwxMayStillBePlaying(const RadioModel& radio) { return radio.cwxMayStillBePlaying(); }
     // Stands in for the clock reaching the end of the CWX play bound.
     static void expireCwxPlayWindow(RadioModel& radio) { radio.m_cwxMayPlayUntilMs = 1; }
+    static qint64 cwxPlayWindowMs(const RadioModel& radio)
+    {
+        return radio.m_cwxMayPlayUntilMs - RadioModel::txMonotonicMs();
+    }
     // An inconsistent state no production path reaches (teardown and the
     // qualification refresh both clear the list): pins the pan-centre guard.
     static void dropQualificationOnly(RadioModel& radio) { radio.m_clientXvtrsAvailable = false; }
@@ -422,6 +426,28 @@ static void tuningOntoATransverterWhileACwxMessageMayPlayIsRefused()
     f.slice->setFrequency(10489.540);
     check(near(f.backend->lastTuneHz, 28.540e6) && f.active("QO-100"),
           "then the same tune activates the transverter");
+}
+
+// on8st review of 933b9f230: the radio keys a CI-V message at its own KEY
+// SPEED, so a CWX speed above it must not shorten the play bound.
+static void theCwxPlayBoundUsesTheSlowerOfCwxAndRadioSpeed()
+{
+    Fixture f;
+    f.backend->reportFrequency(14.030);
+    f.radio.transmitModel().setCwSpeed(12);
+    f.radio.cwxModel().adoptSpeed(30);
+    QCoreApplication::processEvents();
+    const QString text = QStringLiteral("CQ CQ DE VU2CPL");
+    f.radio.cwxModel().send(text);
+    QCoreApplication::processEvents();
+    check(f.backend->cwTexts == 1, "the CWX message reaches the radio's text keyer");
+    // At 12 WPM: 15 characters x 22 dots x 100 ms + 1 s = 34 s.
+    const qint64 atRadioSpeed = qint64(text.size()) * 22 * 1200 / 12 + 1000;
+    const qint64 window = RadioModelWakeTestAccess::cwxPlayWindowMs(f.radio);
+    std::printf("  play window %lld ms, bound at radio speed %lld ms\n",
+                static_cast<long long>(window), static_cast<long long>(atRadioSpeed));
+    check(window >= atRadioSpeed - 50,
+          "the play bound covers the message at the radio's slower KEY SPEED");
 }
 
 static void clearingACwxMessageEndsItsPlayWindow()
@@ -922,6 +948,7 @@ int main(int argc, char** argv)
     tuningOntoATransverterDuringTuneIsRefused();
     tuningOntoATransverterWhileTheRadioReportsKeyedIsRefused();
     tuningOntoATransverterWhileACwxMessageMayPlayIsRefused();
+    theCwxPlayBoundUsesTheSlowerOfCwxAndRadioSpeed();
     clearingACwxMessageEndsItsPlayWindow();
     tuningOntoATransverterWithVoxOnIsRefused();
     aReportedTransmitFrequencyIsTranslatedThroughTheTxLo();
