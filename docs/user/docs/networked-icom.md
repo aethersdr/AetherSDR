@@ -266,7 +266,7 @@ An interrupted application shutdown can leave an old network session on the radi
 
 ### Connect by IP fails with a handshake error
 
-The radio is not accepting network control from AetherSDR. The message names the target and the likely cause.
+If the radio does not respond, check its power and network connection. If it connects but the CI-V or audio stream does not start, check the port shown in the message against the radio’s network settings.
 
 1. Check that network (remote) control is enabled on the radio.
 2. Check **Icom user:** and **Icom password:** against the network user configured on the radio.

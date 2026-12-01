@@ -1017,7 +1017,7 @@
       "source": [
         {
           "file": "src/core/backends/icom/IcomStream.cpp",
-          "line": 160,
+          "line": 144,
           "text": "radio is not answering RS-BA1 on that port."
         }
       ]
