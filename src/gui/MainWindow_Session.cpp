@@ -586,7 +586,8 @@ void MainWindow::failRadioSwitch(const QString& reason)
         addRetry(tr("Reconnect to %1").arg(previous.value("name").toString()), previous,
             QStringLiteral("radioSwitchReconnectPrevious"));
     }
-    prompt->resize(420, 190);
+    prompt->setMinimumWidth(420);
+    prompt->adjustSize();
     prompt->show();
     scheduleRadioTabRefresh();
 }
@@ -861,6 +862,9 @@ void MainWindow::wireDiscovery()
         scheduleRadioTabRefresh();
     });
     connect(&m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+        if (m_shuttingDown) { return; }
+        // Resolve the tab after authentication has committed the actual saved path.
+        const QString savedPath = m_connPanel->setConnected(connected, m_radioModel.serial());
         if (connected) {
             // A pending choice is adopted only when the radio that connected is
             // the one chosen; the previous radio's retry must never wear its tab.
@@ -881,13 +885,16 @@ void MainWindow::wireDiscovery()
                 supersededTarget = m_pendingRadioTarget;
             }
             if (pendingMatches) {
-                const QJsonObject resolved = m_connPanel->connectionTarget(m_pendingRadioTarget.value("path").toObject().value("id").toString());
+                const QJsonObject resolved = m_connPanel->connectionTarget(savedPath.isEmpty()
+                    ? pendingPath.value("id").toString() : savedPath);
                 m_activeRadioTarget = resolved.isEmpty() ? m_connPanel->connectionTarget(m_radioModel.serial()) : resolved;
                 m_activeRadioTarget["operator"] = m_pendingRadioTarget.value("operator");
                 m_pendingRadioTarget = {};
                 m_radioSwitchPhase.clear();
                 m_failedRadioTarget = {};
                 m_previousRadioTarget = {};
+            } else if (!savedPath.isEmpty()) {
+                m_activeRadioTarget = m_connPanel->connectionTarget(savedPath);
             } else {
                 const QJsonObject last = m_connPanel->connectionTarget(m_connPanel->workspaceSnapshot().value("lastConnection").toObject().value("pathId").toString());
                 m_activeRadioTarget = last.value("path").toObject().value("serial").toString() == m_radioModel.serial()
@@ -1721,6 +1728,29 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::noteBandRecallForPan);
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, &MainWindow::prepareKiwiSdrBandRecallForPan);
+    // A typed tune waiting for this band write starts its wait here (#7664).
+    // If no slice is removed within the grace, the radio did not rebuild it.
+    connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
+            this, [this](const QString& panId) {
+        const quint64 generation = m_bandRecallTypedTune.dispatched(panId, typedTuneNowMs());
+        if (generation == 0) {
+            return;
+        }
+        armTypedTuneExpiry(panId, generation, m_bandRecallTypedTune.noRebuildGraceMs());
+    });
+    connect(&m_radioModel, &RadioModel::sliceRemoved, this, [this](int sliceId) {
+        const auto rebuilding = m_bandRecallTypedTune.sliceRemoved(sliceId, typedTuneNowMs());
+        if (!rebuilding) {
+            return;
+        }
+        armTypedTuneExpiry(rebuilding->panId, rebuilding->generation,
+                           m_bandRecallTypedTune.rebuildMaxMs());
+    });
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+        if (!connected) {
+            m_bandRecallTypedTune.clear();
+        }
+    });
     connect(&m_radioModel, &RadioModel::panBandDispatchFailed,
             this, [this](const QString& panId) {
         // The band write never reached the wire, so re-arm the mute handoff
@@ -1735,6 +1765,10 @@ void MainWindow::wireRadioModel()
         // only this recall's arm — a still-live window from an earlier
         // successful recall on the same pan is restored, not dropped.
         m_bandRecallSelection.cancelArm(panId);
+        // No rebuild is coming, so the typed tune waiting for one is lost.
+        if (const auto lost = m_bandRecallTypedTune.dispatchFailed(panId)) {
+            reportTypedTuneLost(*lost, "the band change was not sent");
+        }
     });
     // Re-bind a KiwiSDR replacement across a band-stack slice recreation (#4158).
     // A band recall DROPS then RE-CREATES the slice (same id, new band). The
@@ -1754,6 +1788,19 @@ void MainWindow::wireRadioModel()
         // Kiwi slice that lives on a non-active pan can't steal the active slice.
         setKiwiSdrVirtualAntennaForSliceInternal(s->sliceId(), profileId,
                                                  /*selectSlice=*/false);
+    });
+    // The slice a band recall re-created: send the typed frequency that was
+    // waiting for it (#7664). Queued, so every sliceAdded handler has run and
+    // the slice's widgets exist before the tune and its reveal.
+    connect(&m_radioModel, &RadioModel::sliceAdded, this, [this](SliceModel* s) {
+        if (!s) {
+            return;
+        }
+        if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId())) {
+            QTimer::singleShot(0, this, [this, tune = *tune]() {
+                applyTypedTuneAfterBandRecall(tune);
+            });
+        }
     });
     connect(&m_radioModel, &RadioModel::memoryChanged,
             this, &MainWindow::syncMemorySpot);

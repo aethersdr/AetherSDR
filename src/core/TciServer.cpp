@@ -836,7 +836,9 @@ void TciServer::stopIo()
     m_routeTransitionInFlight = false;
     ++m_routeTransitionGeneration;
     for (ClientState& client : m_clients) {
+        releaseTciKeyer(client);
         client.txProducer.invalidate();
+        abortTciCwText(client);
         if (client.socket) {
             client.socket->lifetime->live.store(false, std::memory_order_release);
             client.socket->disconnect(this);
@@ -1183,9 +1185,15 @@ void TciServer::onClientDisconnected()
 
     for (int i = 0; i < m_clients.size(); ++i) {
         if (m_clients[i].socket == ws) {
+            // A key this client holds is released with its own request while
+            // that request is still valid (#5873).
+            releaseTciKeyer(m_clients[i]);
             // Invalidate at disconnect, before cleanup can reenter and before
             // deleteLater destroys the socket; queued media must stop now.
             m_clients[i].txProducer.invalidate();
+            // A client that is gone cannot stop its own CW text, and a stop it
+            // sent just before closing may never have been dispatched (#6187).
+            abortTciCwText(m_clients[i]);
             m_lastDisconnect = disconnectSnapshot(m_clients[i], ws);
             m_lastDisconnectAtMs = m_tciPttTelemetryClock.elapsed();
             if (m_pendingTrxRequest && m_pendingTrxRequest->client == ws) {
@@ -1879,8 +1887,14 @@ void TciServer::onTextMessage(const QString& msg)
         if (const auto request = client.protocol->takeTuneRequest()) {
             handleTuneRequest(ws, *request);
         }
+        if (const auto request = client.protocol->takeCwTextSend()) {
+            handleCwTextSend(ws, *request);
+        }
         if (const auto request = client.protocol->takeCenterLockRequest()) {
             if (m_centerLockSet) m_centerLockSet(request->sliceId, request->locked);
+        }
+        if (const auto request = client.protocol->takeKeyerRequest()) {
+            handleKeyerRequest(ws, *request);
         }
 
         // If the command changed radio state, broadcast to all other clients
@@ -5775,6 +5789,50 @@ void TciServer::broadcastActualTxState(bool transmitting)
     }
 }
 
+void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
+{
+    ClientState* state = clientStateFor(client);
+    if (!state || !m_model) {
+        return;
+    }
+    QList<TxCoordinator::Request>& requests = state->cwTextRequests;
+    requests.removeIf([this](const TxCoordinator::Request& request) {
+        return !request.valid() && !m_model->producerRequestHasWork(request);
+    });
+    if (requests.isEmpty() || !requests.constLast().valid()) {
+        requests.append(state->txProducer.request());
+    }
+    // Queued, as the speed and stop verbs are, so one client's commands reach
+    // the model in the order it sent them. A request whose client has gone by
+    // then is refused by the model: its producer is no longer valid.
+    QMetaObject::invokeMethod(m_model.data(), [model = m_model.data(), send, request = requests.constLast()]() {
+        // Capability check runs HERE, on the model's thread, with the model's
+        // state as it is when the text is sent.
+        if (!model->hasRadioSideCwKeyer()) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb
+                                       << "ignored — radio has no radio-side CW keyer";
+            return;
+        }
+        const QString rejection = model->cwTextValidationError(send.text);
+        if (!rejection.isEmpty()) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb << "ignored:" << rejection;
+            return;
+        }
+        (void)model->requestProducerCwx(request, send.text);
+    }, Qt::QueuedConnection);
+}
+
+void TciServer::abortTciCwText(ClientState& client)
+{
+    const QList<TxCoordinator::Request> requests = std::exchange(client.cwTextRequests, {});
+    if (!m_model) {
+        return;
+    }
+    for (const TxCoordinator::Request& request : requests) {
+        m_model->abortProducerCwx(request);
+    }
+}
+
 void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequest& request)
 {
     if (!m_model) {
@@ -5807,6 +5865,69 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
         m_tuneRequesters.append({client, request.trx});
         scheduleTuneBroadcast();
     }, Qt::QueuedConnection);
+}
+
+// keyer: keys through this client's TX producer. The key-up reuses the
+// key-down's request, so it can only release a key this client pressed, never
+// the operator's or another client's (#5873). A key-down refused while host CW
+// text plays leaves nothing held, so its key-up is ignored (#7347 ruling); one
+// the radio declined while practising holds its practice sidetone instead.
+void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request)
+{
+    if (!m_model || !client) {
+        return;
+    }
+    // Captured here, at the input boundary, before the queued hop: the request
+    // the I/O worker took for this key-down (ingressRequest is cleared once the
+    // text has been handled), so a release that revoked it refuses it.
+    TxCoordinator::Request input;
+    if (request.down) {
+        ClientState* state = clientStateFor(client);
+        if (!state || !client->live() || state->keyerHeld) {
+            return;
+        }
+        input = client->ingressRequest ? *client->ingressRequest : state->txProducer.request();
+    }
+    QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), request, input]() {
+        if (!m_model || !client) {
+            return;
+        }
+        ClientState* state = clientStateFor(client);
+        if (!state) {
+            return;
+        }
+        if (!request.down) {
+            releaseTciKeyer(*state);
+            return;
+        }
+        if (!client->live() || state->keyerHeld) {
+            return;
+        }
+        state->keyerRequest = input;
+        state->keyerHeld = true;
+        const bool toneBefore = m_model->cwPracticeToneOn();
+        // A declined key-down that started the practice sidetone still owns
+        // it: only this client's key-up or disconnect ends the tone.
+        if (!m_model->sendProducerRemoteCwKey(true, QStringLiteral("tci:keyer"), input)
+            && (toneBefore || !m_model->cwPracticeToneOn())) {
+            state->keyerRequest = {};
+            state->keyerHeld = false;
+        }
+    }, Qt::QueuedConnection);
+}
+
+void TciServer::releaseTciKeyer(ClientState& state)
+{
+    if (!state.keyerHeld) {
+        return;
+    }
+    // Revoked or invalidated requests are released too; the model decides
+    // whether the request still owns a CwKey intent.
+    state.keyerHeld = false;
+    const TxCoordinator::Request request = std::exchange(state.keyerRequest, {});
+    if (m_model) {
+        (void)m_model->sendProducerRemoteCwKey(false, QStringLiteral("tci:keyer"), request);
+    }
 }
 
 // A TCI-started tune has no TxCoordinator producer, so nothing else ends it

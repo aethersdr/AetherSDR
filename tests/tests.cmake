@@ -3901,6 +3901,16 @@ target_link_libraries(band_recall_selection_guard_test PRIVATE Qt6::Core)
 add_test(NAME band_recall_selection_guard_test
     COMMAND band_recall_selection_guard_test)
 
+# The typed frequency a band recall was asked for, held until the radio has
+# re-created the slice (#7664). Header-only.
+add_executable(band_recall_typed_tune_test
+    tests/band_recall_typed_tune_test.cpp
+)
+target_include_directories(band_recall_typed_tune_test PRIVATE src)
+target_link_libraries(band_recall_typed_tune_test PRIVATE Qt6::Core)
+add_test(NAME band_recall_typed_tune_test
+    COMMAND band_recall_typed_tune_test)
+
 add_executable(declared_bands_test
     tests/declared_bands_test.cpp
     src/models/DeclaredBands.cpp
@@ -5285,6 +5295,16 @@ else()
 endif()
 add_test(NAME gpsd_sky_client_test COMMAND gpsd_sky_client_test)
 
+# Whether a spot feed's mark is ahead of the receiver, and the re-seed (#7667).
+# Header-only.
+add_executable(radio_agent_feed_mark_test
+    tests/radio_agent_feed_mark_test.cpp
+)
+target_include_directories(radio_agent_feed_mark_test PRIVATE src)
+target_link_libraries(radio_agent_feed_mark_test PRIVATE Qt6::Core)
+add_test(NAME radio_agent_feed_mark_test
+    COMMAND radio_agent_feed_mark_test)
+
 # The WSPR receiver on the radio (tools/wspr-agent): status and settings
 # JSON parse and are bounded, the settings body round-trips, a spot becomes
 # a SpotHub DxSpot, only LAN or tailnet addresses are tried, and the bundled
@@ -5304,6 +5324,26 @@ else()
     target_link_libraries(wspr_agent_test PRIVATE zlibstatic)
 endif()
 add_test(NAME wspr_agent_test COMMAND wspr_agent_test)
+
+# The FT8 receiver on the radio (tools/ft8-agent): its status and settings
+# JSON parse, malformed replies are refused, another agent's status is
+# refused outright, the settings body round-trips, and each bundled package
+# matches its pin. Socket-free; writes only to a QTemporaryDir.
+add_executable(ft8_agent_test
+    tests/ft8_agent_test.cpp
+    src/core/Ft8Agent.cpp
+    src/core/LegacyWaveformPackage.cpp
+    src/core/ZipArchive.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_agent_test PRIVATE src)
+target_link_libraries(ft8_agent_test PRIVATE Qt6::Core Qt6::Network)
+if (USE_SYSTEM_ZLIB)
+    target_link_libraries(ft8_agent_test PRIVATE PkgConfig::zlib)
+else()
+    target_link_libraries(ft8_agent_test PRIVATE zlibstatic)
+endif()
+add_test(NAME ft8_agent_test COMMAND ft8_agent_test)
 
 # The Remote Access sign-in QR code: encodes the URL scannably (quiet zone,
 # finder patterns, theme-invariant colors), socket-free.
