@@ -19,7 +19,9 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <string>
+#include <vector>
 
 using namespace AetherSDR;
 
@@ -1574,6 +1576,38 @@ void testRangeSelector() {
     const bool raisedKeeps = !clamp.setCeiling(500, false) && clamp.multiplier() == 2.0;
     report("a lower ceiling clamps the range; a higher one keeps the measured range",
            settledLow && lowered && raisedKeeps);
+
+    // Reflected demand (reflected power in forward units, x5 on this face).
+    // A 500 W radio at 500 W into SWR 5 reflects 222 W: 1111 W of demand, past
+    // the radio's 600 W ceiling. Forward power never leaves the ceiling, but
+    // the reflected needle may take the range to the top of the ladder.
+    Selector reflected;
+    reflected.setCeiling(500, false);
+    report("reflected demand above the radio's ceiling reaches the ladder (500 W @ SWR 5 -> 2 kW)",
+           reflected.observe(500.0, 5.0 * 222.2, 0) && reflected.multiplier() == 100.0 &&
+               reflected.ceilingMultiplier() == 30.0);
+    report("forward power alone still pins at the ceiling",
+           !pinned.observe(500.0, 0.0, kHold) && pinned.multiplier() == 10.0);
+    const bool heldUp = !reflected.observe(500.0, 5.0 * 20.0, kHold / 2) &&
+                        reflected.multiplier() == 100.0 && reflected.holdPending();
+    report("once the match improves, the range returns to the ceiling after the hold",
+           heldUp && reflected.observe(500.0, 5.0 * 20.0, kHold / 2 + kHold) &&
+               reflected.multiplier() == 30.0);
+
+    Selector low;
+    low.setCeiling(100, false);
+    low.observe(30.0, 0.0, 0);
+    low.observe(30.0, 0.0, kHold);
+    const bool onForty = low.multiplier() == 2.0;
+    report("reflected demand up-ranges immediately even when forward fits (30 W @ SWR 4 -> 100 W)",
+           onForty && low.observe(30.0, 5.0 * 10.8, kHold * 2) && low.multiplier() == 5.0);
+    low.observe(10.0, 0.0, kHold * 3);
+    const bool lowHoldStarted = low.holdPending();
+    report("reflected demand above the down threshold voids a pending down-range",
+           lowHoldStarted && !low.observe(10.0, 5.0 * 8.5, kHold * 3 + 100) &&
+               !low.holdPending() && low.multiplier() == 5.0);
+    report("a reflected demand alone, with forward below the signal floor, carries nothing",
+           !low.observe(0.2, 5.0 * 50.0, kHold * 4) && low.multiplier() == 5.0);
 }
 
 // #6433: the reason for the range switch. On whatever range the switch settles,
@@ -1587,6 +1621,12 @@ void testRangeReadability() {
     const auto clearance = [&geometry](double forward, double reflected, double multiplier) {
         const QPointF crossing = geometry.needleIntersection(forward, reflected, multiplier);
         return maskBoundaryYAtX(geometry, crossing.x()) - crossing.y();
+    };
+    // What the widget passes the selector: reflected power in forward units.
+    const double reflectedToForward =
+        geometry.forwardFullScaleWatts(1.0) / geometry.reflectedFullScaleWatts(1.0);
+    const auto reflectedDemandFor = [&](double forward, double swr) {
+        return reflectedFor(forward, swr) * reflectedToForward;
     };
 
     double worstFraction = 1.0;
@@ -1611,7 +1651,7 @@ void testRangeReadability() {
                 }
             }
             for (const qint64 end = t + 3 * kHold; t <= end; t += 100) {
-                selector.observe(forward, t);
+                selector.observe(forward, reflectedDemandFor(forward, 1.5), t);
             }
             const double multiplier = selector.multiplier();
             const double fraction = forward / geometry.forwardFullScaleWatts(multiplier);
@@ -1632,6 +1672,62 @@ void testRangeReadability() {
            worst150 > 20.0, "worst_clearance_px=" + std::to_string(worst150));
     report("auto-range keeps the SWR 1.35 crossing above the mask at every power",
            worst135 > 0.0, "worst_clearance_px=" + std::to_string(worst135));
+
+    // The top of the face. Reflected full scale is a fifth of forward, so a
+    // range chosen for the forward needle alone pins the reflected needle at
+    // high SWR, and the needles then cross on a LOWER SWR than the load has.
+    // On every range the switch settles, the reflected needle must stay off
+    // its end stop whenever the ladder has a range that holds it.
+    std::string pinnedAt;
+    double worstPinnedSwr = 0.0;
+    // Ranging up for the reflected needle leaves the forward needle lower on
+    // its scale than the 36% floor above; the crossing of an SWR that high
+    // must still clear the mask.
+    const double lowPowerLimit = 0.36 * geometry.forwardFullScaleWatts(1.0);
+    double worstHighSwrClearance = std::numeric_limits<double>::infinity();
+    std::string worstHighSwrAt;
+    for (const int radioWatts : {5, 20, 100, 500}) {
+        for (const double swr : {2.0, 3.0, 4.0, 8.0, 20.0}) {
+            for (double forward = 1.0; forward <= radioWatts; forward *= 1.1) {
+                CrossNeedleRangeSelector selector(geometry.rangeMultipliers,
+                                                  geometry.forwardFullScaleWatts(1.0));
+                selector.setCeiling(radioWatts, false);
+                for (qint64 t = 0; t <= 3 * kHold; t += 100) {
+                    selector.observe(forward, reflectedDemandFor(forward, swr), t);
+                }
+                const double reflected = reflectedFor(forward, swr);
+                const double reflectedFullScale =
+                    geometry.reflectedFullScaleWatts(selector.multiplier());
+                const double topReflected = CrossNeedleRangeSelector::kUpRangeFraction *
+                                            geometry.reflectedFullScaleWatts(
+                                                geometry.rangeMultipliers.last());
+                // Below 36% of the bottom range (about 7 W) the forward needle
+                // is low whatever the switch does: D4's known low-power limit.
+                if (reflected <= reflectedFullScale && forward >= lowPowerLimit) {
+                    const double c = clearance(forward, reflected, selector.multiplier());
+                    if (c < worstHighSwrClearance) {
+                        worstHighSwrClearance = c;
+                        worstHighSwrAt = std::to_string(forward) + " W @ SWR " +
+                                         std::to_string(swr) + " on x" +
+                                         std::to_string(selector.multiplier());
+                    }
+                }
+                if (reflected > reflectedFullScale && reflected <= topReflected &&
+                    swr > worstPinnedSwr) {
+                    worstPinnedSwr = swr;
+                    pinnedAt = std::to_string(radioWatts) + " W radio, " +
+                               std::to_string(forward) + " W @ SWR " + std::to_string(swr) +
+                               " on x" + std::to_string(selector.multiplier());
+                }
+            }
+        }
+    }
+    report("auto-range never pins the reflected needle while a range holds it (SWR 2-20)",
+           pinnedAt.empty(), pinnedAt);
+    report("an SWR 2-20 crossing stays above the mask on the range the switch settles",
+           worstHighSwrClearance > 20.0,
+           "worst_clearance_px=" + std::to_string(worstHighSwrClearance) + " at " +
+               worstHighSwrAt);
 
     // The defect itself: 150 W at SWR 1.35 on a 500 W radio. The old fixed
     // 2 kW range hid the crossing; the 200 W range the switch picks shows it.
@@ -1836,6 +1932,59 @@ void testWidgetAutoRange() {
                !pause.rangeHoldTimerActive());
 }
 
+// #6433 is "incorrect low indication for reflected power". The range must
+// never put the reflected needle on its end stop, where the needles cross on
+// a lower SWR than the load presents. Drives the real widget, with the real
+// hold timer, at a 10 Hz meter cadence; all cases run side by side.
+void testWidgetHighSwr() {
+    const CrossNeedleMeterGeometry geometry = CrossNeedleMeterGeometry::loadResource();
+    struct Case {
+        int radioWatts;
+        float forwardWatts;
+        double swr;
+    };
+    const QVector<Case> cases = {
+        {100, 90.0f, 3.0}, {100, 90.0f, 4.0}, {100, 90.0f, 8.0}, {100, 50.0f, 8.0},
+        {100, 20.0f, 8.0}, {500, 500.0f, 5.0}, {500, 150.0f, 5.0}, {100, 90.0f, 1.5},
+    };
+    std::vector<std::unique_ptr<CrossNeedleMeterWidget>> meters;
+    for (const Case &c : cases) {
+        auto meter = std::make_unique<CrossNeedleMeterWidget>();
+        meter->setPowerScale(c.radioWatts, false);
+        meter->setTransmitting(true);
+        meters.push_back(std::move(meter));
+    }
+    for (int tick = 0; tick < 30; ++tick) {
+        for (int i = 0; i < cases.size(); ++i) {
+            const double reflected =
+                CrossNeedleMeterGeometry::reflectedPowerWatts(cases[i].forwardWatts, cases[i].swr);
+            meters[i]->setTxPowers(cases[i].forwardWatts, static_cast<float>(reflected));
+        }
+        processEventsFor(100);
+    }
+    for (int i = 0; i < cases.size(); ++i) {
+        const Case &c = cases[i];
+        const double multiplier = meters[i]->rangeMultiplier();
+        // Where the needles' targets cross: each is clamped to its full scale.
+        const double reflected = CrossNeedleMeterGeometry::reflectedPowerWatts(c.forwardWatts, c.swr);
+        const double drawnForward =
+            std::min<double>(c.forwardWatts, geometry.forwardFullScaleWatts(multiplier));
+        const double drawnReflected =
+            std::min(reflected, geometry.reflectedFullScaleWatts(multiplier));
+        const double drawn = CrossNeedleMeterGeometry::swrFromPowers(drawnForward, drawnReflected);
+        const std::string name = std::to_string(c.radioWatts) + " W radio, " +
+                                 std::to_string(static_cast<int>(c.forwardWatts)) + " W @ SWR " +
+                                 std::to_string(c.swr).substr(0, 3) +
+                                 ": the needles cross on the load's SWR";
+        report(name.c_str(), std::abs(drawn - c.swr) <= 0.1,
+               "drawn_swr=" + std::to_string(drawn) + " range_x" + std::to_string(multiplier));
+    }
+    // Control: at low SWR the forward needle decides, as before (90 W -> 100 W).
+    report("at SWR 1.5 a 100 W radio at 90 W still settles on its 100 W range",
+           meters.back()->rangeMultiplier() == 5.0,
+           "range_x" + std::to_string(meters.back()->rangeMultiplier()));
+}
+
 int main(int argc, char **argv) {
     TestSettingsProfile settingsProfile(QStringLiteral("aether-cross-needle-meter-test"));
     if (!settingsProfile.isValid()) {
@@ -1853,6 +2002,7 @@ int main(int argc, char **argv) {
     testRangeReadability();
     testScaleNumbers();
     testWidgetAutoRange();
+    testWidgetHighSwr();
 
     std::printf("\n%s\n", g_failed == 0 ? "All tests passed."
                                         : (std::to_string(g_failed) + " test(s) failed.").c_str());

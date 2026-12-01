@@ -97,7 +97,8 @@ class CrossNeedleMeterWidget : public QWidget {
     void drawRotatedText(QPainter &painter, const QPointF &center, const QString &text,
                          double degrees) const;
     void updateTargets(bool snap);
-    // Feeds the live forward power to the range switch while transmitting.
+    // Feeds the live forward and reflected power to the range switch while
+    // transmitting.
     // Returns true when the active range changed.
     bool observeRange();
     void scheduleRangeHold();

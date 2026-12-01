@@ -47,13 +47,23 @@ double CrossNeedleRangeSelector::fullScaleAt(int index) const {
     return m_forwardFullScaleWatts * m_ladder[index];
 }
 
-int CrossNeedleRangeSelector::fittingIndex(double watts, double headroom) const {
-    for (int i = 0; i <= m_ceilingIndex; ++i) {
+int CrossNeedleRangeSelector::fittingIndex(double watts, double headroom, int limit) const {
+    for (int i = 0; i <= limit; ++i) {
         if (headroom * fullScaleAt(i) >= watts) {
             return i;
         }
     }
-    return m_ceilingIndex;
+    return limit;
+}
+
+int CrossNeedleRangeSelector::neededIndex(double forwardWatts, double reflectedDemandWatts,
+                                          double headroom) const {
+    const int forward = fittingIndex(forwardWatts, headroom, m_ceilingIndex);
+    if (reflectedDemandWatts <= 0.0) {
+        return forward;
+    }
+    const int top = static_cast<int>(m_ladder.size()) - 1;
+    return std::max(forward, fittingIndex(reflectedDemandWatts, headroom, top));
 }
 
 qint64 CrossNeedleRangeSelector::holdRemainingMs(qint64 nowMs) const {
@@ -96,23 +106,25 @@ bool CrossNeedleRangeSelector::setCeiling(int maxWatts, bool amplifierActive) {
     return m_index != previous;
 }
 
-bool CrossNeedleRangeSelector::observe(double forwardWatts, qint64 nowMs) {
+bool CrossNeedleRangeSelector::observe(double forwardWatts, double reflectedDemandWatts,
+                                       qint64 nowMs) {
     if (!std::isfinite(forwardWatts) || forwardWatts < kSignalFloorWatts) {
         return false;
     }
     m_observed = true;
+    const double reflected =
+        std::isfinite(reflectedDemandWatts) ? std::max(0.0, reflectedDemandWatts) : 0.0;
 
-    if (forwardWatts > kUpRangeFraction * fullScaleAt(m_index)) {
+    const int up = neededIndex(forwardWatts, reflected, kUpRangeFraction);
+    if (up > m_index) {
         cancelHold();
-        const int up = fittingIndex(forwardWatts, kUpRangeFraction);
-        if (up == m_index) {
-            return false; // already at the ceiling: the needle pins, as before
-        }
         m_index = up;
         return true;
     }
 
-    const int down = fittingIndex(forwardWatts, kDownRangeHeadroom);
+    // At or below the up threshold on the current range, or pinned at the
+    // highest range this sample may use: the needle pins, as before.
+    const int down = neededIndex(forwardWatts, reflected, kDownRangeHeadroom);
     if (down >= m_index) {
         // This sample needs the current range: any pending down-range is void.
         cancelHold();

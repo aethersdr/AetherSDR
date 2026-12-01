@@ -13,18 +13,27 @@ namespace AetherSDR {
 // convergence under the lower SWR mask (docs/cross-needle-meter-math.md, D1),
 // so a forward needle sitting low on a large range puts low-SWR crossings
 // under the mask. A hardware meter solves this with a range switch; this class
-// is that switch, driven by the measured forward power.
+// is that switch, driven by the measured power on BOTH needles.
+//
+// Reflected full scale is a fixed fraction of forward full scale, so a range
+// chosen for the forward needle alone can put the reflected needle on its end
+// stop at high SWR. The needles then cross on a lower SWR than the load
+// presents, which is the hazard #6433 reported. The caller therefore passes the
+// reflected power expressed in forward units (reflected x forward full scale /
+// reflected full scale); the switch ranges on whichever needle needs more room.
 //
 // Policy:
 //   * The ceiling is the smallest range that holds the radio's maximum power
 //     below kUpRangeFraction of full scale (100 W radio: 200 W; 500 W radio:
-//     600 W), or the top range while an amplifier feeds the meter. The range
-//     never exceeds it.
-//   * Up-range immediately, to the smallest range that fits, as soon as the
-//     forward power exceeds kUpRangeFraction of the current full scale. A
-//     needle on its end stop reads nothing above it, so a radio at its rated
-//     power (100 W into a 100 W range) moves up to the next range.
-//   * Down-range only after the forward power has stayed at or below
+//     600 W), or the top range while an amplifier feeds the meter. Forward
+//     power never takes the range above it. Reflected demand may take it up to
+//     the top of the ladder: the reflected scale is a fifth of the forward one,
+//     so a radio's own power can need a larger range at high SWR.
+//   * Up-range immediately, to the smallest range that fits, as soon as either
+//     needle passes kUpRangeFraction of its full scale. A needle on its end
+//     stop reads nothing above it, so a radio at its rated power (100 W into a
+//     100 W range) moves up to the next range.
+//   * Down-range only after both needles have stayed at or below
 //     kDownRangeHeadroom of a lower range's full scale for kDownRangeHoldMs.
 //     The gap between the up and down fractions prevents hunting on a steady
 //     carrier; the hold time keeps SSB peaks from hunting.
@@ -55,11 +64,20 @@ class CrossNeedleRangeSelector {
     // Returns true when the active range changed. Re-asserting an unchanged
     // ceiling is a no-op and leaves a pending down-range running.
     bool setCeiling(int maxWatts, bool amplifierActive);
-    bool observe(double forwardWatts, qint64 nowMs);
+    // reflectedDemandWatts is the reflected power in forward units (see the
+    // class comment); 0 ranges on forward power alone. The forward sample alone
+    // decides whether the sample carries information (kSignalFloorWatts).
+    bool observe(double forwardWatts, qint64 nowMs) { return observe(forwardWatts, 0.0, nowMs); }
+    bool observe(double forwardWatts, double reflectedDemandWatts, qint64 nowMs);
     void cancelHold();
 
   private:
-    int fittingIndex(double watts, double headroom) const;
+    // Smallest range index up to `limit` whose full scale, times headroom,
+    // holds `watts`; `limit` when none does.
+    int fittingIndex(double watts, double headroom, int limit) const;
+    // The range both needles need at this headroom: forward capped at the
+    // ceiling, reflected demand at the top of the ladder.
+    int neededIndex(double forwardWatts, double reflectedDemandWatts, double headroom) const;
     double fullScaleAt(int index) const;
 
     QVector<double> m_ladder;

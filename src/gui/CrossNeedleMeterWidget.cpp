@@ -265,7 +265,19 @@ bool CrossNeedleMeterWidget::observeRange() {
         // A late meter packet after RX carries no range information.
         return false;
     }
-    const bool changed = m_rangeSelector.observe(m_forwardWatts, m_rangeClock.elapsed());
+    // Range on whichever needle needs more room. The reflected scale is a fixed
+    // fraction of the forward one, so at high SWR a range chosen for forward
+    // power alone puts the reflected needle on its end stop, and the needles
+    // cross on a lower SWR than the load presents (#6433). Reflected power
+    // cannot exceed forward; a reading that does is not trusted to range on.
+    const double forwardFullScale = m_geometry.forwardFullScaleWatts(1.0);
+    const double reflectedFullScale = m_geometry.reflectedFullScaleWatts(1.0);
+    const double reflectedDemand =
+        reflectedFullScale > 0.0
+            ? std::min(m_reflectedWatts, m_forwardWatts) * forwardFullScale / reflectedFullScale
+            : 0.0;
+    const bool changed =
+        m_rangeSelector.observe(m_forwardWatts, reflectedDemand, m_rangeClock.elapsed());
     scheduleRangeHold();
     return changed;
 }
