@@ -1848,6 +1848,21 @@ void testScaleNumbers() {
                CrossNeedleMeterGeometry::scaleLabelText(geometry.reflectedScale, unnumbered,
                                                         10.0)
                    .isEmpty());
+
+    // Numbers wider than any shipped range prints (x10000, a 200 kW face) force
+    // the second stage: once the size floor is reached, the lowest-priority
+    // numbers drop, the round ones stay, and nothing crowds beyond the x1 face.
+    const CrossNeedleMeterGeometry::ScaleNumberLayout crowded =
+        geometry.scaleNumberLayout(geometry.forwardScale, 10000.0, font);
+    const QStringList crowdedText = texts(crowded);
+    report("numbers too wide to shrink clear: low-priority ones drop, zero/half/full stay",
+           crowded.pixelSize == minimumPixels &&
+               crowdedText.size() < authored(geometry.forwardScale).size() &&
+               crowdedText.contains(QStringLiteral("0")) &&
+               crowdedText.contains(QStringLiteral("100000")) &&
+               crowdedText.contains(QStringLiteral("200000")) &&
+               deepestOverlap(crowded) <= authoredCrowding + 0.25,
+           crowdedText.join(QLatin1Char(' ')).toStdString());
 }
 
 // #6433: the widget wires live power to the range switch and reprints its face.
@@ -1930,6 +1945,22 @@ void testWidgetAutoRange() {
     report("the next sample above the floor completes the overdue hold (600 W -> 200 W)",
            pause.rangeMultiplier() == 10.0 && !pause.rangeHoldPending() &&
                !pause.rangeHoldTimerActive());
+
+    // Unkey ends the over's pending down-range. A hold left running would
+    // complete on the first sample of the next over, skipping that over's wait.
+    CrossNeedleMeterWidget unkey;
+    unkey.setPowerScale(500, false);
+    unkey.setTransmitting(true);
+    unkey.setTxPowers(150.0f, 3.33f);
+    const bool heldWhileKeyed = unkey.rangeHoldPending() && unkey.rangeHoldTimerActive();
+    unkey.setTransmitting(false);
+    report("unkey cancels a pending down-range and stops its timer",
+           heldWhileKeyed && !unkey.rangeHoldPending() && !unkey.rangeHoldTimerActive());
+    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
+    unkey.setTransmitting(true);
+    unkey.setTxPowers(150.0f, 3.33f);
+    report("the next over waits out its own hold before ranging down",
+           unkey.rangeMultiplier() == 30.0 && unkey.rangeHoldPending());
 
     // A meter-source handoff (radio -> KXPA100, both on a 200 W ceiling) must
     // not inherit the previous source's pending down-range. MainWindow zeroes
