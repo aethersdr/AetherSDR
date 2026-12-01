@@ -4747,7 +4747,7 @@ void tciKeyerDurationEndsTheElement()
     send(owner, "keyer:0,false;");
     check(edges == QList<bool>({true, false}), "fixture: the owner's key is up");
 
-    // Zero or negative is untimed, as before.
+    // Zero is untimed, as before (the spec's own first press is keyer:0,true,0;).
     edges.clear();
     send(owner, "keyer:0,true,0;");
     pumpFor(300);
@@ -4768,6 +4768,75 @@ void tciKeyerDurationEndsTheElement()
     TxOperationIntegrationTestAccess::tciText(owner, longest);
     check(edges == QList<bool>({true}), "the longest allowed duration keys down");
     send(owner, "keyer:0,false;");
+    // A negative duration is junk under either reading: a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,-1;");
+    check(edges.isEmpty(), "a negative duration never keys down");
+    send(owner, "keyer:0,true;");
+    send(owner, "keyer:0,true,-1;");
+    check(edges == QList<bool>({true, false}), "a negative duration releases a held key");
+
+    // A client is read as TCI 2.1 only from its first release that carries a
+    // duration: a release without one leaves its presses timed.
+    {
+        auto* late = new TciClient; // the server deletes it on disconnect
+        TxOperationIntegrationTestAccess::addTciTextClient(server, *late, radio);
+        edges.clear();
+        send(*late, "keyer:0,true,40;");
+        send(*late, "keyer:0,false;");
+        send(*late, "keyer:0,true,40;");
+        check(waitFor([&edges] { return edges.size() == 4; }, 3000)
+                  && edges == QList<bool>({true, false, true, false}),
+              "a release without a duration leaves the client's presses timed");
+        edges.clear();
+        send(*late, "keyer:0,false,40;");
+        send(*late, "keyer:0,true,40;");
+        pumpFor(300);
+        check(edges == QList<bool>({true}),
+              "after its first timed release a client's press duration is a pause, not a hold");
+        send(*late, "keyer:0,true,-1;");
+        check(edges == QList<bool>({true, false}),
+              "a 2.1 client's negative duration still fails closed");
+        emit late->disconnected();
+        for (int i = 0; i < 5; ++i) {
+            QCoreApplication::processEvents();
+        }
+    }
+
+    // TCI 2.1 (docs/specs/tci, KEYER): arg3 is the duration of the state the
+    // event ends. On a press it is the pause before it, not how long to hold.
+    // The spec's own sequence: press, release after 60 ms, press after a 60 ms
+    // pause, then a dah held 180 ms.
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(60);
+    send(owner, "keyer:0,false,60;");
+    pumpFor(60);
+    send(owner, "keyer:0,true,60;");
+    pumpFor(150);
+    check(edges == QList<bool>({true, false, true}),
+          "spec 2.1: a press after a 60 ms pause stays down until the client's release");
+    send(owner, "keyer:0,false,180;");
+    check(edges.size() >= 3 && !edges.last(), "fixture: the client's release takes the key up");
+    // A press after a pause of more than 5 s (between words or overs).
+    edges.clear();
+    send(owner, "keyer:0,true,6000;");
+    check(edges == QList<bool>({true}), "spec 2.1: a press after a 6 s pause keys down");
+    send(owner, "keyer:0,false,60;");
+    // The 5000 ms bound is on a hold, not a pause: a 2.1 press after an hour
+    // keys down and stays down until its release.
+    edges.clear();
+    send(owner, "keyer:0,true,3600000;");
+    pumpFor(200);
+    check(edges == QList<bool>({true}), "a 2.1 client's press after a pause over 5000 ms keys down and holds");
+    send(owner, "keyer:0,false,200;");
+    check(edges == QList<bool>({true, false}), "fixture: the 2.1 client's release takes the key up");
+    // Another client keeps its own reading: its timed element still ends itself.
+    edges.clear();
+    send(other, "keyer:0,true,40;");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "one client's 2.1 releases leave another client's presses timed");
 
     // A client that disconnects with a timed element pending releases it once.
     auto* leaving = new TciClient;
