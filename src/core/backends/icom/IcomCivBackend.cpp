@@ -1103,8 +1103,12 @@ void IcomCivBackend::disconnectRadio()
         }
     }
     if (m_session) {
+        // A chooser error handler can disconnect from inside a stream callback.
+        // Close the sockets now, but keep its session and child QObjects alive
+        // until Qt has returned from that callback.
+        disconnect(m_session.get(), nullptr, this, nullptr);
         m_session->stop();
-        m_session.reset();
+        m_session.release()->deleteLater();
     }
     m_rxResampler.reset();
     m_scope.reset();
