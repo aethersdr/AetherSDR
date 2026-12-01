@@ -360,7 +360,7 @@ keyer:0,true;                     # key down
 keyer:0,false;                    # key up
 ```
 
-A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up.
+A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
 
 ### AetherSDR extension set
 
