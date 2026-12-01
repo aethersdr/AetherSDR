@@ -586,7 +586,8 @@ void MainWindow::failRadioSwitch(const QString& reason)
         addRetry(tr("Reconnect to %1").arg(previous.value("name").toString()), previous,
             QStringLiteral("radioSwitchReconnectPrevious"));
     }
-    prompt->resize(420, 190);
+    prompt->setMinimumWidth(420);
+    prompt->adjustSize();
     prompt->show();
     scheduleRadioTabRefresh();
 }
