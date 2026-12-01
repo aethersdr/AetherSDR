@@ -354,6 +354,7 @@ reading from the radio, which means it cannot measure SWR, is reported as 10.0.
 
 ```
 cw_macros:0,CQ CQ CQ DE N0CALL;   # send text
+cw_msg:0,_,VU2CPL$2,5NN 22;       # send a message: prefix, callsign, suffix
 cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
@@ -361,6 +362,13 @@ keyer:0,false;                    # key up
 ```
 
 A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+
+`cw_msg` follows TCI 2.1:
+
+- The long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>;` keys the three parts joined with one space. `_` is an empty prefix, and `CALL$2` keys the callsign twice. A new message stops whatever is keying and starts at once.
+- The short form `cw_msg:<callsign>;` only corrects the callsign of a message whose callsign has not gone out yet. It never starts a transmission. Loggers such as RUMlogNG send it on every keystroke in the call field. AetherSDR hands the whole message to the radio's keyer at once, so a correction is ignored and the callsign keys as first sent.
+- In `cw_msg` and `cw_macros` text, `^`, `~` and `*` are turned back into `:`, `,` and `;`, as the spec escapes them.
+- Not supported: the `<` / `>` speed steps and `|SK|` prosigns inside the text, and the `callsign_send` notification.
 
 ### AetherSDR extension set
 

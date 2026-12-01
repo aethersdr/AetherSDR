@@ -1195,13 +1195,83 @@ QString TciProtocol::cmdCwMacrosSpeed(const QStringList& args, bool /*isSet*/)
 
 QString TciProtocol::cmdCwMsg(const QStringList& args)
 {
-    if (args.isEmpty()) return {};
-    // cw_msg:text — send CW macro text
-    QString text = args.join(',');  // rejoin in case text had commas
-    if (text.isEmpty()) return {};
+    if (!m_model || args.isEmpty()) {
+        return {};
+    }
+    // `cw_msg:<callsign>` corrects the callsign of a message whose callsign
+    // has not been keyed yet (TCI 2.1 §3.2.2). Clients send it on every
+    // keystroke in their call field (RUMlogNG's contest window does), so it
+    // must never start a transmission. The whole message is handed to the
+    // radio's keyer at once, so there is no unkeyed callsign left to edit:
+    // the correction is ignored, which the spec allows once the callsign is
+    // sent.
+    if (args.size() == 1) {
+        qCDebug(lcCat) << "TCI: cw_msg callsign correction ignored:" << args.first();
+        return {};
+    }
+    const int trxCount = m_trxMap ? m_trxMap->trxCount(m_model)
+                                  : static_cast<int>(m_model->slices().size());
+    const QString text = cwMsgTextFromArgs(args, trxCount);
+    if (text.isEmpty()) {
+        qCWarning(lcCat) << "TCI: cw_msg ignored \u2014 empty message or "
+                            "invalid receiver index";
+        return {};
+    }
     // TciServer sends it under this client's TX request (takeCwTextSend).
-    m_cwTextSend = CwTextSend{QStringLiteral("cw_msg"), text};
+    // A new message replaces whatever is keying, macro or message
+    // (TCI 2.1 §3.5), so it stops that first.
+    m_cwTextSend = CwTextSend{QStringLiteral("cw_msg"), text, true};
     return {};
+}
+
+QString TciProtocol::decodeCwTextEscapes(const QString& text)
+{
+    QString out = text;
+    out.replace(QLatin1Char('^'), QLatin1Char(':'));
+    out.replace(QLatin1Char('~'), QLatin1Char(','));
+    out.replace(QLatin1Char('*'), QLatin1Char(';'));
+    return out;
+}
+
+QString TciProtocol::cwMsgTextFromArgs(const QStringList& args, int trxCount)
+{
+    if (args.size() < 2) {
+        return {};   // the callsign correction, or nothing
+    }
+    int trx = 0;
+    if (!argToInt(args, 0, trx) || trx < 0 || trx >= std::max(trxCount, 1)) {
+        return {};
+    }
+    QString prefix = args.value(1).trimmed();
+    if (prefix == QLatin1String("_")) {
+        prefix.clear();
+    }
+    QString callsign = args.value(2).trimmed();
+    const qsizetype dollar = callsign.lastIndexOf(QLatin1Char('$'));
+    if (dollar >= 0) {
+        bool ok = false;
+        const int times = callsign.mid(dollar + 1).toInt(&ok);
+        if (ok && times >= 1 && times <= 9) {
+            const QString call = callsign.left(dollar).trimmed();
+            QStringList repeated;
+            for (int i = 0; i < times; ++i) {
+                repeated << call;
+            }
+            callsign = repeated.join(QLatin1Char(' '));
+        }
+    }
+    // The suffix is the rest; a literal comma arrives escaped, but rejoin in
+    // case a client sent one bare.
+    const QString suffix = args.mid(3).join(QLatin1Char(',')).trimmed();
+
+    QStringList parts;
+    for (const QString& part : {prefix, callsign, suffix}) {
+        const QString clean = decodeCwTextEscapes(part).simplified();
+        if (!clean.isEmpty()) {
+            parts << clean;
+        }
+    }
+    return parts.join(QLatin1Char(' '));
 }
 
 // ── Lock ───────────────────────────────────────────────────────────────────
@@ -1751,7 +1821,7 @@ QString TciProtocol::cmdCwMacros(const QStringList& args)
     // later. Only validated text crosses the queued boundary.
     const int trxCount = m_trxMap ? m_trxMap->trxCount(m_model)
                                   : static_cast<int>(m_model->slices().size());
-    const QString text = cwMacrosTextFromArgs(args, trxCount);
+    const QString text = decodeCwTextEscapes(cwMacrosTextFromArgs(args, trxCount));
     if (text.isEmpty()) {
         qCWarning(lcCat) << "TCI: cw_macros ignored \u2014 empty text or "
                             "invalid receiver index";
