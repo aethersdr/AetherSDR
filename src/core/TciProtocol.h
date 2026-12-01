@@ -63,15 +63,18 @@ public:
         bool locked { false };
     };
 
-    // keyer:<trx>,<state>[,<ms>] keys the TX slice's CW; trx is not used. A
-    // key-down with ms > 0 is one timed element (CwKeyer sends no key-up after
-    // it): TciServer releases it after ms. No ms, or ms <= 0, is untimed.
+    // keyer:<trx>,<state>[,<ms>] keys the TX slice's CW; trx is not used.
+    // Until this client sends a release with ms > 0, a key-down with ms > 0 is
+    // one timed element (CwKeyer sends no key-up after it): TciServer releases
+    // it after ms. After one, the client is read as TCI 2.1: a press's ms is
+    // the pause before it and the press is untimed. No ms, or 0, is untimed.
     struct KeyerRequest
     {
         bool down { false };
         int durationMs { 0 };
     };
-    // A longer duration is a key-up: a 1 WPM dah (3.6 s) still fits.
+    // A longer element is a key-up: a 1 WPM dah (3.6 s) still fits. It does
+    // not bound a TCI 2.1 press, whose duration is a pause.
     static constexpr int kKeyerMaxDurationMs = 5000;
 
     explicit TciProtocol(RadioModel* model, TciRoutingState* routingState = nullptr,
@@ -343,6 +346,8 @@ private:
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
     std::optional<KeyerRequest> m_keyerRequest;
+    // Set by this client's first keyer: release carrying a duration (TCI 2.1).
+    bool        m_keyerReleasesCarryDuration{false};
     int         m_pendingMasterVolume{-1};   // -1 = no change requested
     int         m_pendingTxGain{-1};         // -1 = no change requested
     int         m_activeTrx{-1};             // -1 = focus not yet known (#4160)
