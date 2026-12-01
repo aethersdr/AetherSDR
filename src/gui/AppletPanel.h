@@ -114,6 +114,8 @@ public:
                                          bool reflectedPowerMeasured);
     void setMeterTransmitting(bool transmitting);
     void setMeterPowerScale(int maxWatts, bool amplifierActive);
+    // The shared TX meter source changed; call before setMeterPowerScale().
+    void meterSourceChanged();
     TunerApplet*  tunerApplet()   { return m_tunerApplet; }
     AmpApplet*    ampApplet()     { return m_ampApplet; }
     DemoApplet*   demoApplet()    { return m_demoApplet; }

@@ -59,6 +59,9 @@ class CrossNeedleMeterWidget : public QWidget {
     void setTxMeters(float forwardWatts, float swr);
     void setTransmitting(bool transmitting);
     void setPowerScale(int maxWatts, bool amplifierActive);
+    // The shared TX meter source changed (radio, amplifier, KXPA100, ...): drop
+    // the previous source's pending down-range. Call before setPowerScale().
+    void meterSourceChanged();
     void setFaceTheme(FaceTheme theme);
     void setRangeLegendVisible(bool visible);
 

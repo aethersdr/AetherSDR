@@ -260,6 +260,16 @@ void CrossNeedleMeterWidget::setPowerScale(int maxWatts, bool amplifierActive) {
     }
 }
 
+void CrossNeedleMeterWidget::meterSourceChanged() {
+    // A pending down-range is evidence from the previous source's samples. The
+    // new source may share the ceiling (a 100 W radio and a KXPA100 both top
+    // out at 200 W), so setPowerScale() would keep it as a routine status poll;
+    // the new source must earn its own hold. The range itself is kept.
+    m_rangeSelector.cancelHold();
+    m_rangeHoldTimer.stop();
+    publishAutomationProperties();
+}
+
 bool CrossNeedleMeterWidget::observeRange() {
     if (!m_transmitting && !m_automationFixture) {
         // A late meter packet after RX carries no range information.

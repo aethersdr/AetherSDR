@@ -8075,6 +8075,7 @@ void MainWindow::wireMeters()
         if (selection.source != m_sharedTxMeterSource) {
             m_sharedTxMeterSource = selection.source;
             m_appletPanel->setMeterTxValues(0.0f, 1.0f);
+            m_appletPanel->meterSourceChanged();
             m_ampRelayTxStamp.invalidate();
 #ifdef HAVE_HIDAPI
             m_tmate2TxWatts = 0.0f;

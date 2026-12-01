@@ -1930,6 +1930,29 @@ void testWidgetAutoRange() {
     report("the next sample above the floor completes the overdue hold (600 W -> 200 W)",
            pause.rangeMultiplier() == 10.0 && !pause.rangeHoldPending() &&
                !pause.rangeHoldTimerActive());
+
+    // A meter-source handoff (radio -> KXPA100, both on a 200 W ceiling) must
+    // not inherit the previous source's pending down-range. MainWindow zeroes
+    // the reading, tells the meter, then re-asserts the (unchanged) ceiling.
+    CrossNeedleMeterWidget handoff;
+    handoff.setPowerScale(100, false);
+    handoff.setTransmitting(true);
+    handoff.setTxPowers(30.0f, 0.3f); // 30 W on the radio: a hold toward 40 W
+    const bool radioHold = handoff.rangeHoldPending();
+    processEventsFor(1300);
+    handoff.setTxMeters(0.0f, 1.0f);
+    handoff.meterSourceChanged();
+    handoff.setPowerScale(100, false);
+    report("a meter-source handoff drops the previous source's pending down-range",
+           radioHold && !handoff.rangeHoldPending() && !handoff.rangeHoldTimerActive() &&
+               handoff.rangeMultiplier() == 10.0);
+    processEventsFor(300); // past the radio's original deadline
+    handoff.setTxPowers(20.0f, 0.2f); // first sample from the amplifier
+    report("the new source waits out its own hold (stays on 200 W)",
+           handoff.rangeMultiplier() == 10.0 && handoff.rangeHoldPending());
+    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
+    report("the new source's own hold then completes (200 W -> 40 W)",
+           handoff.rangeMultiplier() == 2.0 && !handoff.rangeHoldPending());
 }
 
 // #6433 is "incorrect low indication for reflected power". The range must
