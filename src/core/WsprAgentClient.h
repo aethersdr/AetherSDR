@@ -14,7 +14,7 @@ class RadioModel;
 
 // AetherWSPR as a RadioAgent: its port, and a poll every 30 s (a WSPR cycle
 // is two minutes).
-inline constexpr RadioAgent kWsprRadioAgent{"WSPR", kWsprPort, 30000};
+inline constexpr RadioAgent kWsprRadioAgent{"WSPR", kWsprPort, 30000, 120};
 
 // Talks to the WSPR receiver on the radio (WsprAgent.h). The request and its
 // safety properties are RadioAgentClient's; this reads WSPR's JSON.

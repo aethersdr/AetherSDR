@@ -1,5 +1,6 @@
 #include "RadioAgentClient.h"
 
+#include "LogManager.h"
 #include "models/RadioModel.h"
 
 #include <QAbstractSocket>
@@ -150,9 +151,11 @@ void RadioAgentClient::handle(QNetworkReply* reply, const QString& operation)
 
 RadioAgentSpotFeed::RadioAgentSpotFeed(RadioAgentClient* client, QObject* parent)
     : QObject(parent)
+    , m_mark(client->agent().cycleSeconds)
     , m_client(client)
     , m_timer(new QTimer(this))
 {
+    m_clock.start();
     m_client->setParent(this);
     m_timer->setInterval(m_client->agent().pollMs);
     connect(m_timer, &QTimer::timeout, this, &RadioAgentSpotFeed::poll);
@@ -178,6 +181,7 @@ void RadioAgentSpotFeed::start(const QHostAddress& radio)
     }
     m_client->setRadioAddress(radio);
     m_since = firstCycle();
+    m_mark.start(m_clock.elapsed());
     m_running = true;
     m_timer->start();
     emit started();
@@ -198,8 +202,34 @@ void RadioAgentSpotFeed::stop()
 void RadioAgentSpotFeed::poll()
 {
     if (m_running) {
-        m_client->fetchStatus(m_since);
+        // The mark, or 0 when it has been found ahead of the receiver and the
+        // feed is taking a new one from the receiver's own history (#7667).
+        m_client->fetchStatus(m_mark.requestSince(m_since));
     }
+}
+
+bool RadioAgentSpotFeed::trackMark(bool decoding, const QList<qint64>& cycleStarts)
+{
+    const bool wasReseeding = m_mark.reseeding();
+    const RadioAgentFeedMark::Outcome outcome =
+        m_mark.onReply(decoding, cycleStarts, m_since, m_clock.elapsed());
+    const char* name = m_client->agent().name;
+    if (!wasReseeding && m_mark.reseeding()) {
+        qCWarning(lcWaveform).noquote().nospace()
+            << name << " spot feed: the receiver is running and has recorded no cycle at or after "
+            << m_since << "; asking it for its newest cycle";
+    }
+    if (outcome.newMark) {
+        qCWarning(lcWaveform).noquote().nospace()
+            << name << " spot feed: the mark was ahead of the receiver, moved from " << m_since
+            << " to " << *outcome.newMark;
+        m_since = *outcome.newMark;
+    } else if (outcome.reseeded) {
+        qCWarning(lcWaveform).noquote().nospace()
+            << name << " spot feed: the receiver's newest cycle is not behind the mark " << m_since
+            << "; left as it is";
+    }
+    return outcome.takeDecodes;
 }
 
 QMetaObject::Connection reserveReceiverSlice(RadioAgentSpotFeed* feed, RadioModel* radio,

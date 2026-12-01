@@ -5285,6 +5285,16 @@ else()
 endif()
 add_test(NAME gpsd_sky_client_test COMMAND gpsd_sky_client_test)
 
+# Whether a spot feed's mark is ahead of the receiver, and the re-seed (#7667).
+# Header-only.
+add_executable(radio_agent_feed_mark_test
+    tests/radio_agent_feed_mark_test.cpp
+)
+target_include_directories(radio_agent_feed_mark_test PRIVATE src)
+target_link_libraries(radio_agent_feed_mark_test PRIVATE Qt6::Core)
+add_test(NAME radio_agent_feed_mark_test
+    COMMAND radio_agent_feed_mark_test)
+
 # The WSPR receiver on the radio (tools/wspr-agent): status and settings
 # JSON parse and are bounded, the settings body round-trips, a spot becomes
 # a SpotHub DxSpot, only LAN or tailnet addresses are tried, and the bundled
