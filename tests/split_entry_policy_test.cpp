@@ -148,6 +148,9 @@ int main()
 
     const QByteArray disable = body(mainWindow, "void MainWindow::disableSplit(");
     check(disable.contains("closeSplitCreatedPan()"), "ending split closes the pan split opened");
+    check(disable.indexOf("keyedTxSliceChangeRefused(") >= 0
+              && disable.indexOf("keyedTxSliceChangeRefused(") < disable.indexOf("m_splitActive = false"),
+          "a split on its own TX receiver does not end while keyed (#7553)");
     const QByteArray closePan = body(mainWindow, "void MainWindow::closeSplitCreatedPan(");
     check(closePan.contains("removePanadapter(") && closePan.contains("keyedTxPanCloseRefused("),
           "the created pan is closed through the model, never while it is the keyed TX pan");

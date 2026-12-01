@@ -3,19 +3,21 @@ title: "Split Operation"
 slug: "/split-operation"
 description: "Split operation means listening on one frequency and transmitting on another, the usual way to work a DX station or a pile-up."
 status: "Supported"
-applies_to: ["FlexRadio"]
+applies_to: ["FlexRadio", "Hermes-Lite 2"]
 ---
 
 :::info[Status]
 
-**Status:** Supported · **Applies to:** FlexRadio
+**Status:** Supported · **Applies to:** FlexRadio, Hermes-Lite 2
 
 :::
 
 Split operation means listening on one frequency and transmitting on another,
 the usual way to work a DX station or a pile-up. AetherSDR does it with two
-slices: your receive slice and a transmit slice beside it on the same
-panadapter.
+slices: your receive slice and a transmit slice. On a FlexRadio the transmit
+slice sits beside the receive slice on the same panadapter. On a Hermes-Lite 2,
+where every receiver has its own panadapter, the transmit slice is a second
+receiver on a new panadapter.
 
 ## Using split
 
@@ -36,6 +38,14 @@ panadapter.
   transmits, so you can jump to the DX station's listening frequency and back.
 - Click the red **SPLIT** badge again to end the split. The transmit slice is
   removed.
+
+On a **Hermes-Lite 2**, step 2 opens a second receiver with its own panadapter
+instead, tuned to the transmit frequency in the receive slice's mode, and
+transmit moves to it. Ending the split moves transmit back to the receive slice
+and closes that panadapter. The second receiver takes one of the board's
+receivers, so split needs a free one, and fewer are free at wider spans.
+Transmit cannot move while you are keyed, so split starts and ends only
+between overs.
 
 AetherSDR waits for the radio to identify and publish the new slice before
 assigning it as the split transmitter. Ending split while creation is pending
@@ -149,9 +159,10 @@ with a notice instead of silently doing nothing.
 
 The connected radio can't do split, so AetherSDR refuses rather than doing nothing silently.
 
-1. Use split on a FlexRadio with a free slice. Demo is receive-only and cannot
-   create a split transmitter. Other radio families do not offer independent
-   same-pan split creation through this control.
+1. Use split on a FlexRadio or a Hermes-Lite 2 that is allowed to transmit,
+   with a free slice or receiver. Demo is receive-only and cannot create a
+   split transmitter. A radio that can neither add a slice to a panadapter nor
+   open a receiver with its own panadapter cannot split through this control.
 
 ### Split setup failed
 

@@ -692,6 +692,11 @@ private:
     void enterSplit(int rxSliceId, std::optional<double> offsetMhz = std::nullopt);
     // Why enterSplit(rxSliceId) would refuse, or empty when it would not.
     QString splitEntryBlocker(int rxSliceId) const;
+    // Split on a radio with one receiver per pan (#7669): a second receiver,
+    // tuned to txFreqMhz, becomes the TX slice.
+    void enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz);
+    // Closes the pan enterSplitOnNewReceiver() opened, when it still exists.
+    void closeSplitCreatedPan();
     // Split Up N kHz (#311): retunes the TX slice, never the RX slice; with no
     // split yet, enters one at RX + N on rxSliceId (the active slice if -1).
     void applySplitOffsetKHz(double offsetKHz, int rxSliceId = -1);
@@ -2123,6 +2128,8 @@ private:
     quint64 m_splitCreateTicket{0};
     quint64 m_splitCreateRevision{0};
     CreatedSliceReceipt m_splitCreatedSlice;
+    // The pan split opened for its TX receiver (one receiver per pan, #7669).
+    QPointer<PanadapterModel> m_splitCreatedPan;
     QPointer<SliceModel> m_splitRxIdentity;
     int  m_splitRxSliceId{-1};
     int  m_splitTxSliceId{-1};

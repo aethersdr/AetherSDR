@@ -40,12 +40,19 @@ struct Decision {
 constexpr Decision decide(const Inputs& in) noexcept
 {
     if (in.splitActive) { return {Route::Refused, Refusal::AlreadyActive}; }
-    if (!in.connected || !in.canTransmit || !in.canCreateSlices) {
-        return {Route::Refused, Refusal::Unsupported};
-    }
+    if (!in.connected || !in.canTransmit) { return {Route::Refused, Refusal::Unsupported}; }
+    // One receiver per pan (HL2): the TX side is a second receiver with its own
+    // pan, the route TCI split already takes. It needs native pan creation.
+    const Route route = in.canCreateSlices ? Route::SliceOnSamePan
+                      : in.canCreatePan    ? Route::ReceiverOnNewPan
+                                           : Route::Refused;
+    if (route == Route::Refused) { return {Route::Refused, Refusal::Unsupported}; }
     if (in.slices >= in.maxSlices) { return {Route::Refused, Refusal::NoFreeSlice}; }
     if (!in.rxSliceExists) { return {Route::Refused, Refusal::NoSlice}; }
-    return {Route::SliceOnSamePan, Refusal::None};
+    // Asked before anything is opened: a receiver opened for a TX move the radio
+    // then refuses would be left behind for nothing (#7553).
+    if (in.txMoveRefusedWhileKeyed) { return {Route::Refused, Refusal::TransmitKeyed}; }
+    return {route, Refusal::None};
 }
 
 } // namespace AetherSDR::SplitEntryPolicy
