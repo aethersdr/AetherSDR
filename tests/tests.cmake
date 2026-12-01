@@ -3901,6 +3901,16 @@ target_link_libraries(band_recall_selection_guard_test PRIVATE Qt6::Core)
 add_test(NAME band_recall_selection_guard_test
     COMMAND band_recall_selection_guard_test)
 
+# The typed frequency a band recall was asked for, held until the radio has
+# re-created the slice (#7664). Header-only.
+add_executable(band_recall_typed_tune_test
+    tests/band_recall_typed_tune_test.cpp
+)
+target_include_directories(band_recall_typed_tune_test PRIVATE src)
+target_link_libraries(band_recall_typed_tune_test PRIVATE Qt6::Core)
+add_test(NAME band_recall_typed_tune_test
+    COMMAND band_recall_typed_tune_test)
+
 add_executable(declared_bands_test
     tests/declared_bands_test.cpp
     src/models/DeclaredBands.cpp

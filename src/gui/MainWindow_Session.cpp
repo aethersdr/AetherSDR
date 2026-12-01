@@ -1728,6 +1728,29 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::noteBandRecallForPan);
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, &MainWindow::prepareKiwiSdrBandRecallForPan);
+    // A typed tune waiting for this band write starts its wait here (#7664).
+    // If no slice is removed within the grace, the radio did not rebuild it.
+    connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
+            this, [this](const QString& panId) {
+        const quint64 generation = m_bandRecallTypedTune.dispatched(panId, typedTuneNowMs());
+        if (generation == 0) {
+            return;
+        }
+        armTypedTuneExpiry(panId, generation, m_bandRecallTypedTune.noRebuildGraceMs());
+    });
+    connect(&m_radioModel, &RadioModel::sliceRemoved, this, [this](int sliceId) {
+        const auto rebuilding = m_bandRecallTypedTune.sliceRemoved(sliceId, typedTuneNowMs());
+        if (!rebuilding) {
+            return;
+        }
+        armTypedTuneExpiry(rebuilding->panId, rebuilding->generation,
+                           m_bandRecallTypedTune.rebuildMaxMs());
+    });
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+        if (!connected) {
+            m_bandRecallTypedTune.clear();
+        }
+    });
     connect(&m_radioModel, &RadioModel::panBandDispatchFailed,
             this, [this](const QString& panId) {
         // The band write never reached the wire, so re-arm the mute handoff
@@ -1742,6 +1765,10 @@ void MainWindow::wireRadioModel()
         // only this recall's arm — a still-live window from an earlier
         // successful recall on the same pan is restored, not dropped.
         m_bandRecallSelection.cancelArm(panId);
+        // No rebuild is coming, so the typed tune waiting for one is lost.
+        if (const auto lost = m_bandRecallTypedTune.dispatchFailed(panId)) {
+            reportTypedTuneLost(*lost, "the band change was not sent");
+        }
     });
     // Re-bind a KiwiSDR replacement across a band-stack slice recreation (#4158).
     // A band recall DROPS then RE-CREATES the slice (same id, new band). The
@@ -1761,6 +1788,19 @@ void MainWindow::wireRadioModel()
         // Kiwi slice that lives on a non-active pan can't steal the active slice.
         setKiwiSdrVirtualAntennaForSliceInternal(s->sliceId(), profileId,
                                                  /*selectSlice=*/false);
+    });
+    // The slice a band recall re-created: send the typed frequency that was
+    // waiting for it (#7664). Queued, so every sliceAdded handler has run and
+    // the slice's widgets exist before the tune and its reveal.
+    connect(&m_radioModel, &RadioModel::sliceAdded, this, [this](SliceModel* s) {
+        if (!s) {
+            return;
+        }
+        if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId())) {
+            QTimer::singleShot(0, this, [this, tune = *tune]() {
+                applyTypedTuneAfterBandRecall(tune);
+            });
+        }
     });
     connect(&m_radioModel, &RadioModel::memoryChanged,
             this, &MainWindow::syncMemorySpot);
