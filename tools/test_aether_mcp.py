@@ -95,6 +95,66 @@ def test_field_mapping():
     check("grab_widget honors caller-supplied path (#4249)",
           r.get("path") == "/tmp/shot.png", str(r))
 
+    # grab_widget must not attach a stale capture, and must clean up (#7675)
+    def _grab_reply(reply, write=b"\x89PNG-new"):
+        def fake(obj, timeout=None):
+            _captured.append(obj)
+            if write is not None and reply.get("ok") is not False:
+                Path(obj["path"]).write_bytes(write)
+            return dict(reply, path=obj["path"]) if reply.get("ok") is not False else reply
+        return fake
+
+    aether_mcp.bridge_request = _grab_reply({"ok": False, "error": "widget not found: RX Controls"})
+    _captured.clear()
+    res = aether_mcp.handle_tool("grab_widget", {"target": "RX Controls"})
+    check("grab_widget error attaches no image",
+          all(c.get("type") != "image" for c in res["content"]), str(res))
+    check("grab_widget error leaves the temp file cleaned up",
+          not os.path.exists(_captured[0]["path"]), str(_captured))
+
+    stale = Path(tempfile.gettempdir()) / "aether-mcp-stale-7675.png"
+    stale.write_bytes(b"stale-image")
+    _captured.clear()
+    res = aether_mcp.handle_tool("grab_widget", {"target": "RX Controls",
+                                                 "path": str(stale)})
+    check("grab_widget error ignores a stale file at a caller path",
+          all(c.get("type") != "image" for c in res["content"]), str(res))
+    check("grab_widget error leaves a caller path untouched",
+          stale.read_bytes() == b"stale-image")
+    stale.unlink()
+
+    aether_mcp.bridge_request = _grab_reply({"ok": True})
+    paths = []
+    for _ in range(2):
+        _captured.clear()
+        res = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget"})
+        paths.append(_captured[0]["path"])
+        check("grab_widget success attaches the image",
+              any(c.get("type") == "image" for c in res["content"]), str(res))
+    check("grab_widget default paths are unique per call",
+          paths[0] != paths[1], str(paths))
+    check("grab_widget removes its default temp file after inlining",
+          not any(os.path.exists(p) for p in paths), str(paths))
+
+    own = Path(tempfile.gettempdir()) / "aether-mcp-own-7675.png"
+    _captured.clear()
+    res = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget",
+                                                 "path": str(own)})
+    check("grab_widget leaves a caller-supplied path in place",
+          own.exists(), str(res))
+    own.unlink(missing_ok=True)
+
+    with patch.object(aether_mcp, "MAX_INLINE_IMAGE_BYTES", 3):
+        _captured.clear()
+        res = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget"})
+        big = _captured[0]["path"]
+        check("grab_widget keeps an oversized default capture for the caller",
+              os.path.exists(big) and "too large" in res["content"][0]["text"],
+              str(res))
+        if os.path.exists(big):
+            os.remove(big)
+    aether_mcp.bridge_request = _fake_bridge_request
+
     reqs = run_tool("dump_tree", {})
     check("dump_tree sends cmd=dumpTree", reqs[-1].get("cmd") == "dumpTree", str(reqs))
 
