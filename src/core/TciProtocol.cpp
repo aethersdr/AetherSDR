@@ -549,6 +549,7 @@ QString TciProtocol::handleCommand(const QString& cmd)
     m_vfoRequest.reset();
     m_splitRequest.reset();
     m_trxRequest.reset();
+    m_cwTextSend.reset();
 
     if (cmd.isEmpty()) return {};
 
@@ -695,6 +696,13 @@ std::optional<TciProtocol::TuneRequest> TciProtocol::takeTuneRequest()
 {
     std::optional<TuneRequest> request = std::move(m_tuneRequest);
     m_tuneRequest.reset();
+    return request;
+}
+
+std::optional<TciProtocol::CwTextSend> TciProtocol::takeCwTextSend()
+{
+    std::optional<CwTextSend> request = std::move(m_cwTextSend);
+    m_cwTextSend.reset();
     return request;
 }
 
@@ -1167,22 +1175,8 @@ QString TciProtocol::cmdCwMsg(const QStringList& args)
     // cw_msg:text — send CW macro text
     QString text = args.join(',');  // rejoin in case text had commas
     if (text.isEmpty()) return {};
-    QMetaObject::invokeMethod(m_model, [model = m_model, text]() {
-        // Capability check runs HERE, on the model's thread, not in the caller:
-        // this method is driven by the TCI client socket and RadioModel state is
-        // not ours to read from it.
-        if (!model->hasRadioSideCwKeyer()) {
-            qCWarning(lcCat) << "TCI: cw_msg ignored \u2014 radio has no radio-side "
-                                "CW keyer";
-            return;
-        }
-        const QString rejection = model->cwTextValidationError(text);
-        if (!rejection.isEmpty()) {
-            qCWarning(lcCat) << "TCI: cw_msg ignored:" << rejection;
-            return;
-        }
-        model->cwxModel().send(text);
-    }, Qt::QueuedConnection);
+    // TciServer sends it under this client's TX request (takeCwTextSend).
+    m_cwTextSend = CwTextSend{QStringLiteral("cw_msg"), text};
     return {};
 }
 
@@ -1740,19 +1734,8 @@ QString TciProtocol::cmdCwMacros(const QStringList& args)
         return {};
     }
 
-    QMetaObject::invokeMethod(m_model, [model = m_model, text]() {
-        if (!model->hasRadioSideCwKeyer()) {
-            qCWarning(lcCat) << "TCI: cw_macros ignored \u2014 radio has no "
-                                "radio-side CW keyer";
-            return;
-        }
-        const QString rejection = model->cwTextValidationError(text);
-        if (!rejection.isEmpty()) {
-            qCWarning(lcCat) << "TCI: cw_macros ignored:" << rejection;
-            return;
-        }
-        model->cwxModel().send(text);
-    }, Qt::QueuedConnection);
+    // TciServer sends it under this client's TX request (takeCwTextSend).
+    m_cwTextSend = CwTextSend{QStringLiteral("cw_macros"), text};
     return {};
 }
 
