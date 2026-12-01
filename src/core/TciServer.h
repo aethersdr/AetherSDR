@@ -460,6 +460,10 @@ private:
     void onRadioTransmitConfirmed(bool transmitting);
     void broadcastActualTxState(bool transmitting);
     void handleTuneRequest(TciClient* client, const TciProtocol::TuneRequest& request);
+    // cw_msg / cw_macros text goes out under the client's own TX request.
+    void handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& request);
+    // Stops the CW text this client sent and no one else's (#6187).
+    void abortTciCwText(ClientState& client);
     void scheduleTuneBroadcast();
     void broadcastTuneState();
     void stopTciOwnedTune();
@@ -480,6 +484,10 @@ private:
     struct ClientState {
         TxCoordinator::Producer txProducer;
         TxCoordinator::Request pttRequest;
+        // CW text this client sent. The last one takes new text; an older one
+        // stays only while its text is still going out (a trx:false in between
+        // retires the request without stopping the text).
+        QList<TxCoordinator::Request> cwTextRequests;
         DaxTxAudioPermit pttDaxPermit{DaxTxAudioPermit::blocked()};
         bool pttWantsAudio{false};
         std::optional<DaxTxAudioPermit> ingressDaxPermit;

@@ -837,6 +837,7 @@ void TciServer::stopIo()
     ++m_routeTransitionGeneration;
     for (ClientState& client : m_clients) {
         client.txProducer.invalidate();
+        abortTciCwText(client);
         if (client.socket) {
             client.socket->lifetime->live.store(false, std::memory_order_release);
             client.socket->disconnect(this);
@@ -1186,6 +1187,9 @@ void TciServer::onClientDisconnected()
             // Invalidate at disconnect, before cleanup can reenter and before
             // deleteLater destroys the socket; queued media must stop now.
             m_clients[i].txProducer.invalidate();
+            // A client that is gone cannot stop its own CW text, and a stop it
+            // sent just before closing may never have been dispatched (#6187).
+            abortTciCwText(m_clients[i]);
             m_lastDisconnect = disconnectSnapshot(m_clients[i], ws);
             m_lastDisconnectAtMs = m_tciPttTelemetryClock.elapsed();
             if (m_pendingTrxRequest && m_pendingTrxRequest->client == ws) {
@@ -1878,6 +1882,9 @@ void TciServer::onTextMessage(const QString& msg)
         }
         if (const auto request = client.protocol->takeTuneRequest()) {
             handleTuneRequest(ws, *request);
+        }
+        if (const auto request = client.protocol->takeCwTextSend()) {
+            handleCwTextSend(ws, *request);
         }
         if (const auto request = client.protocol->takeCenterLockRequest()) {
             if (m_centerLockSet) m_centerLockSet(request->sliceId, request->locked);
@@ -5772,6 +5779,50 @@ void TciServer::broadcastActualTxState(bool transmitting)
     if (transmitting && txSlice) {
         broadcast(
             QStringLiteral("tx_frequency:%1;").arg(TciProtocol::mhzToHz(txSlice->frequency())));
+    }
+}
+
+void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
+{
+    ClientState* state = clientStateFor(client);
+    if (!state || !m_model) {
+        return;
+    }
+    QList<TxCoordinator::Request>& requests = state->cwTextRequests;
+    requests.removeIf([this](const TxCoordinator::Request& request) {
+        return !request.valid() && !m_model->producerRequestHasWork(request);
+    });
+    if (requests.isEmpty() || !requests.constLast().valid()) {
+        requests.append(state->txProducer.request());
+    }
+    // Queued, as the speed and stop verbs are, so one client's commands reach
+    // the model in the order it sent them. A request whose client has gone by
+    // then is refused by the model: its producer is no longer valid.
+    QMetaObject::invokeMethod(m_model.data(), [model = m_model.data(), send, request = requests.constLast()]() {
+        // Capability check runs HERE, on the model's thread, with the model's
+        // state as it is when the text is sent.
+        if (!model->hasRadioSideCwKeyer()) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb
+                                       << "ignored — radio has no radio-side CW keyer";
+            return;
+        }
+        const QString rejection = model->cwTextValidationError(send.text);
+        if (!rejection.isEmpty()) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb << "ignored:" << rejection;
+            return;
+        }
+        (void)model->requestProducerCwx(request, send.text);
+    }, Qt::QueuedConnection);
+}
+
+void TciServer::abortTciCwText(ClientState& client)
+{
+    const QList<TxCoordinator::Request> requests = std::exchange(client.cwTextRequests, {});
+    if (!m_model) {
+        return;
+    }
+    for (const TxCoordinator::Request& request : requests) {
+        m_model->abortProducerCwx(request);
     }
 }
 

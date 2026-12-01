@@ -257,6 +257,12 @@ public:
         io.m_clients[socket.id()].keepAlive = TciKeepAlive(*now);
     }
     static void tciKeepAliveTick(TciServer& server) { server.m_io->checkKeepAlive(); }
+    // The worker's own close path: live goes false and the producer is
+    // invalidated before the controller hears clientClosed.
+    static void dropNativeTciClient(TciServer& server, TciClient& socket)
+    {
+        server.m_io->socketDisconnected(socket.id());
+    }
     static void wireTciDisconnect(TciServer& server, TciClient& socket)
     {
         QObject::connect(&socket, &TciClient::disconnected, &server, &TciServer::onClientDisconnected);
@@ -4279,6 +4285,145 @@ void tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath()
     delete client.data();
 }
 
+void tciCwTextEndsWithItsClient()
+{
+    // #6187: a client that closes right after cw_macros_stop loses the stop,
+    // and one that just vanishes never sends it. Either way its CW text must
+    // end with it. Worker close path, no socket and no peer.
+    const auto pump = [] {
+        for (int i = 0; i < 4; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+    const auto connectClient = [](TciServer& server, RadioModel& radio) {
+        QPointer<TciClient> client = new TciClient;   // onClientDisconnected deleteLater()s it
+        TxOperationIntegrationTestAccess::addNativeTciClient(server, *client, radio);
+        TxOperationIntegrationTestAccess::wireTciDisconnect(server, *client);
+        return client;
+    };
+    using A = TxOperationIntegrationTestAccess;
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,CQ CQ CQ;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ CQ CQ")}), "fixture: the client's CW text went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ CQ CQ"), QStringLiteral("cwx:abort")}),
+              "a client that closes mid-message has its CW text stopped");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_msg:CQ;"));
+        pump();
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ"), QStringLiteral("cwx:abort")}),
+              "cw_msg text ends with its client too");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        QPointer<TciClient> bystander = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,TEST;"));
+        pump();
+        A::dropNativeTciClient(server, *bystander);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:TEST")}),
+              "another client closing leaves this client's CW text alone");
+        A::dropNativeTciClient(server, *sender);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:TEST"), QStringLiteral("cwx:abort")}),
+              "and the sender closing stops it");
+        delete sender.data();
+        delete bystander.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        check(f.commands == QStringList({QStringLiteral("cwx:OP")}), "fixture: the operator's own CW text went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP")}),
+              "a client that sent no CW text does not stop the operator's when it closes");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,MINE;"));
+        pump();
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        A::dropNativeTciClient(server, *client);
+        pump();
+        // The radio's one text buffer now holds the operator's text as well,
+        // and a clear would take that with it. The model's rule, as for rigctld.
+        check(f.commands == QStringList({QStringLiteral("cwx:MINE"), QStringLiteral("cwx:OP")}),
+              "once the operator has added text of their own, a client closing does not clear the buffer");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        // Accepted, but the client is gone before the model is asked.
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,LATE;"));
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.filter(QStringLiteral("cwx:LATE")).isEmpty(),
+              "CW text from a client that has already closed is not sent");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,ONE;"));
+        pump();
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros_stop;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:abort")}),
+              "cw_macros_stop still stops the text");
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,TWO;"));
+        pump();
+        check(f.commands.size() == 3 && f.commands.last() == QStringLiteral("cwx:TWO"),
+              "and the client can send again after its stop");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.size() == 4 && f.commands.last() == QStringLiteral("cwx:abort"),
+              "the text sent after a stop ends with its client as well");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("trx:0,true;"));
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,OVER;"));
+        pump();
+        // trx:false retires the client's captured inputs; the text is still in the radio.
+        A::nativeTciText(server, *client, QStringLiteral("trx:0,false;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("mox:on"), QStringLiteral("cwx:OVER"), QStringLiteral("mox:off")}),
+              "fixture: trx:false ends the over and leaves the text in the radio");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.size() == 4 && f.commands.last() == QStringLiteral("cwx:abort"),
+              "text sent inside a trx over still ends with its client after trx:false");
+        delete client.data();
+    }
+}
+
 void tciProducerLifetimes()
 {
     // Drive the production server handler with disconnected WebSocket
@@ -4615,6 +4760,7 @@ int main(int argc, char** argv)
     tciHostModulationIgnoresDaxSelection();
     tciProducerLifetimes();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
+    tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();
     tciPromotionRechecksPermissionAfterReply();
 #endif
