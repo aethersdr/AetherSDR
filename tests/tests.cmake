@@ -8230,6 +8230,18 @@ add_test(NAME cwx_panel_test COMMAND cwx_panel_test)
 set_tests_properties(cwx_panel_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# CW decoder pane: the RX/TX separator space (#2417) is inserted as plain text,
+# not collapsed away as an HTML whitespace fragment (#7302).
+add_executable(cw_decode_text_run_test
+    tests/cw_decode_text_run_test.cpp
+    src/gui/CwDecodeTextRun.h
+)
+target_include_directories(cw_decode_text_run_test PRIVATE src)
+target_link_libraries(cw_decode_text_run_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+add_test(NAME cw_decode_text_run_test COMMAND cw_decode_text_run_test)
+set_tests_properties(cw_decode_text_run_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # DvkModel behind the VoiceKeyer interface (RFC #4214): SmartSDR wire
 # text unchanged, radio status reaches listeners through the interface's
 # signals, WAV import/export goes out as requests gated by the busy probe.
