@@ -43,11 +43,21 @@ Inputs flex()
 }
 
 // An HL2 as Hl2Backend::capabilities() declares it: no slice creation, native
-// pan creation, maxSlices the receiver ceiling.
+// pan creation, split on a new receiver declared, maxSlices the receiver ceiling.
 Inputs hl2()
 {
     Inputs in = flex();
     in.canCreateSlices = false;
+    in.canSplitOnNewReceiver = true;
+    return in;
+}
+
+// An Icom (IC-7610/7851/7760): the same slice and pan shape as an HL2, but its
+// backend does not declare split on a new receiver.
+Inputs icom()
+{
+    Inputs in = hl2();
+    in.canSplitOnNewReceiver = false;
     return in;
 }
 
@@ -81,6 +91,21 @@ int main()
     check(is(decide(hl2()), Route::ReceiverOnNewPan, Refusal::None),
           "HL2: split opens a second receiver on its own pan");
 
+    check(is(decide(icom()), Route::Refused, Refusal::Unsupported),
+          "Icom shape without the declaration: split is unsupported, as before #7669");
+    {
+        Inputs in = icom();
+        in.slices = 4;
+        in.txMoveRefusedWhileKeyed = true;
+        check(is(decide(in), Route::Refused, Refusal::Unsupported),
+              "Icom shape: 'cannot split' wins over every later refusal");
+    }
+    {
+        Inputs in = flex();
+        in.canSplitOnNewReceiver = false;
+        check(is(decide(in), Route::SliceOnSamePan, Refusal::None),
+              "Flex route does not depend on the declaration");
+    }
     {
         Inputs in = hl2();
         in.slices = 4;
@@ -131,7 +156,9 @@ int main()
     bool ok = true;
     const QByteArray wiring = readSource("src/gui/MainWindow_Wiring.cpp", ok);
     const QByteArray mainWindow = readSource("src/gui/MainWindow.cpp", ok);
-    check(ok, "MainWindow sources are readable");
+    const QByteArray hl2Backend = readSource("src/core/backends/hl2/Hl2Backend.cpp", ok);
+    const QByteArray icomBackend = readSource("src/core/backends/icom/IcomCivBackend.cpp", ok);
+    check(ok, "MainWindow and backend sources are readable");
 
     const QByteArray enter = body(wiring, "void MainWindow::enterSplit(");
     const QByteArray blocker = body(wiring, "QString MainWindow::splitEntryBlocker(");
@@ -140,6 +167,13 @@ int main()
     check(decision.contains("SplitEntryPolicy::decide(") && enter.contains("splitEntryDecision(")
               && blocker.contains("splitEntryDecision("),
           "enterSplit() and splitEntryBlocker() ask the same policy");
+    check(decision.contains("in.canSplitOnNewReceiver = ")
+              && decision.contains("SplitOnNewReceiver::Supported"),
+          "the policy's declaration input is read from the pan lifecycle record");
+    check(hl2Backend.contains("splitOnNewReceiver = PanLifecycleControl::SplitOnNewReceiver::Supported"),
+          "Hl2Backend declares split on a new receiver");
+    check(!icomBackend.contains("SplitOnNewReceiver::Supported"),
+          "IcomCivBackend does not declare split on a new receiver");
     check(enter.contains("Route::ReceiverOnNewPan") && enter.contains("enterSplitOnNewReceiver("),
           "enterSplit() takes the receiver route when the policy says so");
     check(onNewPan.contains("createPanadapter()") && onNewPan.contains("setTxSlice(true)")

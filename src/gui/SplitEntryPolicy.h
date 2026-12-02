@@ -26,6 +26,7 @@ struct Inputs {
     bool canTransmit{false};
     bool canCreateSlices{false};
     bool canCreatePan{false};          // pan lifecycle declares Create
+    bool canSplitOnNewReceiver{false}; // pan lifecycle declares splitOnNewReceiver
     bool txMoveRefusedWhileKeyed{false}; // keyed now, and the radio refuses a TX move
     int slices{0};
     int maxSlices{1};
