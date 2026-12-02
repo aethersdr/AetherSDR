@@ -465,6 +465,15 @@ private:
     void handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& request);
     // Stops the CW text this client sent and no one else's (#6187).
     void abortTciCwText(ClientState& client);
+    // The client's request for CW text: the last one while it is still valid,
+    // else a fresh one from its producer. None once the client has gone.
+    std::optional<TxCoordinator::Request> cwTextRequestFor(TciClient* client);
+    // A replacing cw_msg waits for the stop before it (TCI 2.1 §3.5), then
+    // goes out under its client's request; any stop or the client closing
+    // cancels it.
+    void sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString& text,
+                               quint64 generation, quint64 clears, quint64 stops,
+                               int attemptsLeft);
     void handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request);
     void scheduleTuneBroadcast();
     void broadcastTuneState();

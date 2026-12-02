@@ -365,7 +365,7 @@ A `keyer:` key-up releases only the key that same client pressed. It never relea
 
 `cw_msg` follows TCI 2.1:
 
-- The long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>;` keys the three parts joined with one space. `_` is an empty prefix, and `CALL$2` keys the callsign twice. A new message stops whatever is keying and starts at once.
+- The long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>;` keys the three parts joined with one space. `_` is an empty prefix, and `CALL$2` keys the callsign twice (1 to 9 times; any other `$...` and the message is not sent). A new message stops whatever is keying and starts as soon as the radio has taken the stop, normally within tens of milliseconds (after 2 s it is sent anyway and may be refused, with a warning in the log). With nothing keying there is nothing to stop and it starts at once. Any stop also cancels a message still waiting for one: `cw_macros_stop` from any TCI client, **Esc** in AetherSDR's CWX panel, a TX stop or emergency stop, or the TX timeout. A message still waiting is also dropped when the client that sent it disconnects, like the rest of that client's CW text.
 - The short form `cw_msg:<callsign>;` only corrects the callsign of a message whose callsign has not gone out yet. It never starts a transmission. Loggers such as RUMlogNG send it on every keystroke in the call field. AetherSDR hands the whole message to the radio's keyer at once, so a correction is ignored and the callsign keys as first sent.
 - In `cw_msg` and `cw_macros` text, `^`, `~` and `*` are turned back into `:`, `,` and `;`, as the spec escapes them.
 - Not supported: the `<` / `>` speed steps and `|SK|` prosigns inside the text, and the `callsign_send` notification.

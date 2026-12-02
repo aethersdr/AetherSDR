@@ -308,8 +308,8 @@ public:
 
     // TCI 2.1 §3.2.2 CW message, long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>`.
     // Returns the text to key: the parts trimmed and joined with one space,
-    // «_» as an empty prefix, «CALL$N» as the callsign N times (1-9), escapes
-    // decoded. Empty when the receiver index is not a live one, when the
+    // «_» as an empty prefix, «CALL$N» as the callsign N times (1-9; any
+    // other «$...» fails closed), escapes decoded. Empty when the receiver index is not a live one, when the
     // command is the one-argument callsign correction `cw_msg:<callsign>`
     // (which must never start a transmission), or when nothing is left to
     // key. Pure so the parse can be tested without a radio-side CW keyer.

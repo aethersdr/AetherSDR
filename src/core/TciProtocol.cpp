@@ -1249,16 +1249,20 @@ QString TciProtocol::cwMsgTextFromArgs(const QStringList& args, int trxCount)
     QString callsign = args.value(2).trimmed();
     const qsizetype dollar = callsign.lastIndexOf(QLatin1Char('$'));
     if (dollar >= 0) {
+        // `CALL$N` repeats the call N times. Anything else after the `$`
+        // (`$10`, `$X`, a bare `$`) fails closed rather than keying a `$`.
         bool ok = false;
-        const int times = callsign.mid(dollar + 1).toInt(&ok);
-        if (ok && times >= 1 && times <= 9) {
-            const QString call = callsign.left(dollar).trimmed();
-            QStringList repeated;
-            for (int i = 0; i < times; ++i) {
-                repeated << call;
-            }
-            callsign = repeated.join(QLatin1Char(' '));
+        const QString count = callsign.mid(dollar + 1);
+        const int times = count.toInt(&ok);
+        if (!ok || count.size() != 1 || times < 1 || times > 9) {
+            return {};
         }
+        const QString call = callsign.left(dollar).trimmed();
+        QStringList repeated;
+        for (int i = 0; i < times; ++i) {
+            repeated << call;
+        }
+        callsign = repeated.join(QLatin1Char(' '));
     }
     // The suffix is the rest; a literal comma arrives escaped, but rejoin in
     // case a client sent one bare.
@@ -1840,7 +1844,7 @@ QString TciProtocol::cmdCwMacrosStop()
         if (!model->hasRadioSideCwKeyer()) {
             return;
         }
-        model->cwxModel().clearBuffer();
+        model->cwxModel().clearBuffer();   // also cancels a cw_msg waiting for admission
     }, Qt::QueuedConnection);
     return {};
 }

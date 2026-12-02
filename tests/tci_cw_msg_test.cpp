@@ -29,6 +29,12 @@ int main()
           "the spec example keys «TU RA6LH 599 004»");
     check(msg(QStringLiteral("0,TU,RA6LH$2,599 004")) == QStringLiteral("TU RA6LH RA6LH 599 004"),
           "«CALL$2» keys the callsign twice");
+    check(msg(QStringLiteral("0,TU,RA6LH$10,599")).isEmpty(),
+          "a repeat count past 9 fails closed instead of keying «$10»");
+    check(msg(QStringLiteral("0,TU,RA6LH$X,599")).isEmpty(),
+          "a non-numeric repeat fails closed instead of keying «$X»");
+    check(msg(QStringLiteral("0,TU,RA6LH$,599")).isEmpty(), "a bare «$» fails closed");
+    check(msg(QStringLiteral("0,TU,RA6LH$0,599")).isEmpty(), "a repeat count of 0 fails closed");
     check(msg(QStringLiteral("0,TU ,RA6LH, 599")) == QStringLiteral("TU RA6LH 599"),
           "a space the client already put at a joint is not doubled");
     check(msg(QStringLiteral("1,_,VU2CPL,")) == QStringLiteral("VU2CPL"),

@@ -534,6 +534,7 @@ void CwxModel::erase(int numChars)
 
 void CwxModel::clearBuffer()
 {
+    ++m_clearCount;   // before the re-entry guard: a nested stop is still a stop
     if (m_clearing) {
         return;
     }
