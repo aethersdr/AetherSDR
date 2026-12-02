@@ -686,8 +686,8 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
     // conservative profile. Each model opts into its own command vocabulary.
     static const IcomModelProfile kIc705Profile{
         .supportedBringup = true,
-        .pollCwSquelchAndTxBandwidth = true,
         .hasGpsHardware = true,
+        .pollCwSquelchAndTxBandwidth = true,
         // IC-705 guide: 14 0E "0000=0 ~ 0255=10", confirmed across 0..10 on hardware.
         .speechProcessorLevelMaximum = 10,
         .speechProcessorLabel = "COMP",
