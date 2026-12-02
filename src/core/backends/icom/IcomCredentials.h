@@ -44,6 +44,12 @@ public:
     // nothing has been loaded or typed this session.
     [[nodiscard]] static QString sessionPassword();
 
+    // Headless/automation password explicitly supplied in the process
+    // environment (AETHER_ICOM_PASSWORD), distinct from cached legacy keychain
+    // credentials so fresh-profile automation connects without leaking saved
+    // credentials across radios.
+    [[nodiscard]] static QString environmentPassword();
+
     // Set the cache WITHOUT touching the keychain. For a password the operator
     // typed but has not asked to remember.
     static void setSessionPassword(const QString& password);
