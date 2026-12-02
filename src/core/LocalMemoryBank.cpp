@@ -48,6 +48,7 @@ void LocalMemoryBank::setFilePath(const QString& path)
     // Anything pending belongs to the OLD file — write it there before moving,
     // or switching paths (only tests do today) would silently discard it.
     flush();
+    ++m_generation;
     m_filePath = path;
     m_loaded = false;
     m_entries.clear();

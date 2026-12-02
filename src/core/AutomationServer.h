@@ -37,6 +37,7 @@ class QTimer;
 namespace AetherSDR {
 
 class RadioModel;
+class MemoryAutomation;
 class SliceModel;
 class AudioEngine;
 class QsoRecorder;
@@ -651,6 +652,7 @@ private:
     QJsonObject doBandscope(const QString& action);
     QJsonObject doDroopCal(const QString& action, const QString& value);
     QJsonObject doTargetTune(const QString& value);
+    QPointer<MemoryAutomation> m_memoryAutomation;
     QJsonObject doMemory(const QString& action, const QString& arg);
     // Demo fault injection (RFC #4288 #4): route a fault to backend->
     // invokeExtension("sim", …). No-op error on non-Sim backends.

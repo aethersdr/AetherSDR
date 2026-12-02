@@ -205,6 +205,21 @@ def _map_action_value(usage=None):
     return mapper
 
 
+def _map_action_params(rest):
+    """Map an action and an optional quoted JSON object without splitting its values."""
+    if len(rest) not in (1, 2):
+        sys.exit("error: expected an action and optionally one JSON params object")
+    params = {}
+    if len(rest) == 2:
+        try:
+            params = json.loads(rest[1])
+        except ValueError as exc:
+            sys.exit(f"error: invalid JSON params: {exc}")
+        if not isinstance(params, dict):
+            sys.exit("error: params must be a JSON object")
+    return {"action": rest[0], "params": params}
+
+
 def _map_grab(rest):
     _need(rest, 1, "grab requires a target widget name")
     req = {"target": rest[0]}
@@ -250,6 +265,12 @@ def _map_clickat(rest):
             sys.exit("error: clickAt <target> <x> <y> — x and y must be integers")
         return {"target": rest[0], "value": f"{rest[1]} {rest[2]}"}
     raise SystemExit("error: clickAt needs <x> <y> or <target> <x> <y>")
+
+
+def _map_memory(rest):
+    if rest and rest[0] == "activate":
+        return _map_action_value()(rest)
+    return _map_action_params(rest)
 
 
 def _map_dragat(rest):
@@ -400,7 +421,7 @@ MAPPERS = {
     "connect": _map_action_value("connect needs <list|show|hide|local|ip|wait> [args]"),
     "slice": _map_action_value("slice needs an action"),
     "interlock": _map_action_value("interlock needs probe"),
-    "memory": _map_action_value("memory needs <activate> <index> [panId]"),
+    "memory": _map_memory,
     "waveform": _map_action_value(
         "waveform needs <start|stop|unregister|resync> [args]"),
     "pan": _map_action_value("pan needs <create|add|center|close|remove> [value]"),

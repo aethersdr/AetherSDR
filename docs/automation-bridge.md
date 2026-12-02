@@ -2097,10 +2097,38 @@ connected). On the local bank there is no radio-side `memory apply`, so
 through SliceModel's operator-issue setters — the same path the panel controls
 use, so the write reaches the radio through the backend seam.
 
-`activate` is currently the only action. Saving, listing, and removing memories
-still require driving the GUI (the Memory dialog's Import/Export use NATIVE file
-dialogs, which the bridge cannot reach at all) — see the verb suggestions at the
-end of this document.
+Use the structured MCP tools or send `{"cmd":"memory","action":"list","params":{}}`
+to work with saved channels without recalling them. Each result includes the
+destination store. A Flex store belongs to that radio. The shared local bank
+belongs to AetherSDR, including entries imported from an Icom radio. Editing a
+local copy writes only the local bank.
+
+| MCP tool / bridge action | Parameters |
+|---|---|
+| `memory_list` / `list` | Optional exact `group`, integer `minHz` and `maxHz`, and original `store` ID |
+| `memory_get` / `get` | Opaque entry `id` |
+| `memory_create` / `create` | `store` from the list, a unique `requestId`, and `fields` with `name`, `group`, `frequencyHz` and `mode` |
+| `memory_update` / `update` | Entry `id`, observed `revision`, and the `fields` to patch |
+| `memory_delete` / `delete` | Entry `id` and observed `revision` |
+
+The CLI uses the same actions and parameters. Pass one quoted JSON object so
+channel and group names retain their spaces. For example:
+
+```sh
+python3 tools/automation_probe.py memory list '{"group":"Portland Metro"}'
+python3 tools/automation_probe.py memory update '{"id":"<entry-id>","revision":"<revision>","fields":{"group":"Beaverton Repeaters"}}'
+```
+
+Frequency and repeater offset are integer Hz. Each store reports its permitted
+`writableFields`. List and get work in Observe only. The Flex list is a
+subscription snapshot and reports `complete: false`; a link loss also sets
+`stale`. A write holds the socket reply for up to five seconds. A confirmed
+radio write has matching status readback; a confirmed local write has flushed
+to the bank. Stale revisions and changed destinations stop the edit. On an
+`unverified` result, list the **same store** and reconcile the candidate slot
+and requested fields before deciding whether to retry. Reuse the same create
+request ID when retrying the original request. The bridge never cleans up an
+uncertain slot. Changes to data leave the slice and PTT alone.
 
 ### `slice`
 Slice lifecycle, mode, diversity, Center Lock, Slice Link, TX assignment,
@@ -5420,7 +5448,7 @@ audio devices require separate hardware validation.
 | `bandscope` | — | bandscope [status\|on\|off] — Hermes-Lite 2 wideband bandscope gate (endpoint 0x04); uncalibrated pre-DDC ADC headroom, reported in `health` |
 | `droopcal` | — | droopcal [status\|start\|stop\|apply\|discard] — ANAN-G2 DDC droop calibration sweep (radios with a measured DDC edge droop) |
 | `targettune` | — | targettune <mhz> — absolute tune through band-stack preselection |
-| `memory` | — | memory activate <index> [panId] — recall a radio memory |
+| `memory` | — | memory activate <index> [panId] \| list\|get\|create\|update\|delete — manage saved channels |
 | `cwx` | — | cwx <send\|speed\|stop> [args] — CWX keyer (send is TX-gated) |
 | `sim` | — | sim <swr\|dropslice\|stallscope\|disconnect\|malformed\|clear> [arg] — demo fault injection (RFC #4288; only valid when the demo is connected) |
 | `record` | — | record <start\|stop\|status\|path\|dir> [args] |
@@ -5471,27 +5499,11 @@ audio devices require separate hardware validation.
 Gaps found while proving a feature against real hardware, kept here so the next
 person hits a note instead of the wall.
 
-### `memory save|list|remove`
+### Memory file transfers
 
-`memory` can only `activate`. Everything else about a memory channel has to be
-driven through the GUI: quick-save is a modal dialog whose QLineEdit has no
-`objectName` (it is reachable only via the scoped `QDialog/QLineEdit` form), and
-the Memory dialog's **Import…/Export… open NATIVE file dialogs, which the bridge
-cannot drive at all**. So the CSV round trip — the thing most likely to regress,
-because it is a chained `create`→`set` per record — has no automated proof at
-the GUI level today.
-
-Proposed:
-
-| Verb | Purpose |
-|---|---|
-| `memory save <name>` | Save the active slice as a memory; returns the new index. Covers `createMemoryFromSlice()` without the modal. |
-| `memory list` | Dump the memory cache as JSON — lets a test assert on channels without screenshotting a table. |
-| `memory remove <index>` | Delete a slot; makes tests self-cleaning instead of leaving channels in the operator's bank. |
-| `memory import <path>` / `memory export <path>` | Take a path directly, bypassing the native file dialog. The only way to get the CSV flows under automation. |
-
-All four are RX/config, no TX gate. `memory list` in particular would have
-replaced several screenshots in this feature's verification.
+The structured memory tools manage individual channels. The GUI currently
+owns CSV import and export through native file dialogs. CHIRP export and a
+bulk file preview/apply workflow are tracked separately from these actions.
 
 ### Persist observation and FFT provenance limits
 
