@@ -138,6 +138,8 @@ struct IcomCivBackendTestAccess {
             && b.m_civScheduler.stats().timeouts == 0;
     }
 
+    static void publishControls(IcomCivBackend& b) { b.publishModelControls(); }
+
     static bool antennaConfirmation(IcomCivBackend& b)
     {
         const auto write = cmdSetRxAntenna(b.m_session->civAddress(), true);
@@ -624,6 +626,26 @@ int main(int argc, char** argv)
             IcomCivBackendTestAccess::prepareSession(transaction, *model);
             check(IcomCivBackendTestAccess::antennaReplyCompletesRead(transaction),
                   "bare antenna read completes on subcommand-bearing reply without timeout");
+        }
+        {
+            IcomCivBackend pub;
+            IcomCivBackendTestAccess::prepareSession(pub, *model);
+            QStringList rxList;
+            QStringList txList;
+            QObject::connect(&pub, &IRadioBackend::sliceChanged, [&](int, const SliceDelta& delta) {
+                if (delta.rxAntennaList) { rxList = *delta.rxAntennaList; }
+                if (delta.txAntennaList) { txList = *delta.txAntennaList; }
+            });
+            IcomCivBackendTestAccess::publishControls(pub);
+            if (supported) {
+                check(rxList == QStringList({QStringLiteral("ANT1"), QStringLiteral("RX-ANT")})
+                          && txList == QStringList({QStringLiteral("ANT1")}),
+                      "IC-7300MK2 publishes ANT1 and RX-ANT");
+            } else {
+                check(rxList == QStringList({QStringLiteral("ANT1")})
+                          && txList == QStringList({QStringLiteral("ANT1")}),
+                      "single-port Icom publishes only ANT1 so unsupported RX-ANT writes refuse");
+            }
         }
     }
     // Icom has no squelch enable: the 14 03 threshold is the control. The

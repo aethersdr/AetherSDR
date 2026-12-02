@@ -1742,6 +1742,15 @@ void IcomCivBackend::publishModelControls()
         s.txAntenna = QStringLiteral("ANT1");
         // Selection is adopted only from a validated 12 reply, never from
         // the construction default or a client-side saved antenna.
+    } else if (m_model && m_model->isKnown() && !hasDualReceivers()) {
+        // Publish the single port so UI, bridge, and TCI surfaces refuse
+        // nonexistent RX-ANT / ANT2 selections instead of mutating SliceModel.
+        s.rxAntennaList = QStringList{QStringLiteral("ANT1")};
+        s.rxAntenna = QStringLiteral("ANT1");
+        if (m_model->hasTransmit) {
+            s.txAntennaList = QStringList{QStringLiteral("ANT1")};
+            s.txAntenna = QStringLiteral("ANT1");
+        }
     }
     emit sliceChanged(sliceId(), s);
     publishPreampControls();
