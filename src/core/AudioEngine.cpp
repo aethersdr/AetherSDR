@@ -4198,6 +4198,7 @@ bool AudioEngine::startRxStream()
     m_rxBufferMs.store(0.0);
     m_rxBufferPeakMs.store(0.0);
     m_rxBufferUnderrunCount.store(0);
+    m_rxJitterPrebuffering.store(m_rxJitterPrefillMs.load() > 0);
     m_rxBufferSampleRate.store(DEFAULT_SAMPLE_RATE);
     m_rxZombieTickCount = 0;
     m_rxStaleTickCount = 0;
