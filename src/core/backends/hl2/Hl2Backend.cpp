@@ -2478,6 +2478,8 @@ RadioCapabilities Hl2Backend::capabilities() const
         {PanLifecycleAction::Create, PanLifecycleAction::Remove}};
     // removePanadapter() refuses closing the TX pan while keyed (D1, #7553).
     c.panLifecycleControl->txPanCloseWhileKeyed = PanLifecycleControl::TxPanCloseWhileKeyed::Refused;
+    // SPLIT opens a second receiver for transmit (#7669).
+    c.panLifecycleControl->splitOnNewReceiver = PanLifecycleControl::SplitOnNewReceiver::Supported;
     // No Flex stream plane: receive audio is native and graphic EQ is host-side.
     c.audioStreamControl = std::nullopt;
     c.radioGraphicEqControl = std::nullopt;

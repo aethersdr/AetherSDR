@@ -8731,6 +8731,9 @@ AetherSDR::SplitEntryPolicy::Decision splitEntryDecision(const RadioModel& model
     in.canCreateSlices = caps.canCreateSlices;
     in.canCreatePan = caps.panLifecycleControl
         && caps.panLifecycleControl->supports(PanLifecycleAction::Create);
+    in.canSplitOnNewReceiver = caps.panLifecycleControl
+        && caps.panLifecycleControl->splitOnNewReceiver
+            == PanLifecycleControl::SplitOnNewReceiver::Supported;
     in.txMoveRefusedWhileKeyed = model.isRadioTransmitting() && caps.txSliceControl
         && caps.txSliceControl->changeWhileKeyed
             == RadioCapabilities::TxSliceControl::ChangeWhileKeyed::Refused;

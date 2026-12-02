@@ -43,10 +43,11 @@ constexpr Decision decide(const Inputs& in) noexcept
     if (in.splitActive) { return {Route::Refused, Refusal::AlreadyActive}; }
     if (!in.connected || !in.canTransmit) { return {Route::Refused, Refusal::Unsupported}; }
     // One receiver per pan (HL2): the TX side is a second receiver with its own
-    // pan, the route TCI split already takes. It needs native pan creation.
+    // pan, the route TCI split already takes. It needs native pan creation and
+    // a backend that declares the route.
     const Route route = in.canCreateSlices ? Route::SliceOnSamePan
-                      : in.canCreatePan    ? Route::ReceiverOnNewPan
-                                           : Route::Refused;
+                      : (in.canCreatePan && in.canSplitOnNewReceiver) ? Route::ReceiverOnNewPan
+                                                                       : Route::Refused;
     if (route == Route::Refused) { return {Route::Refused, Refusal::Unsupported}; }
     if (in.slices >= in.maxSlices) { return {Route::Refused, Refusal::NoFreeSlice}; }
     if (!in.rxSliceExists) { return {Route::Refused, Refusal::NoSlice}; }
