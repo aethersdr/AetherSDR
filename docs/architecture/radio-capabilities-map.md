@@ -253,10 +253,10 @@ native DAX. See [native DAX receive routing](../native-dax-receive.md).
 `receiveAudioPlayout` gives the host playback prefill and queue cap the
 backend wants for the primary receive PCM queue. `MainWindow` hands it to
 `AudioEngine::setReceiveJitterBuffer()` on each capability change and clears it
-on disconnect. Icom sets 200 ms prefill and a 400 ms cap when the session
-negotiated stereo LAN receive (MAIN/SUB radios); every other backend, and Icom
-with mono receive, explicitly leaves it absent, so no extra prefill or cap applies.
-It is serialized in the daemon catalogue as timing metadata only.
+on disconnect. Icom sets 200 ms prefill and a 400 ms cap whenever an RS-BA1 LAN
+receive session is active (mono and stereo models alike); every other backend,
+and Icom while disconnected, explicitly leaves it absent, so no extra prefill or
+cap applies. It is serialized in the daemon catalogue as timing metadata only.
 
 | Backend | Value |
 |---|---|
@@ -264,7 +264,7 @@ It is serialized in the daemon catalogue as timing metadata only.
 | HL2 | absent |
 | ANAN | absent |
 | RTL | absent |
-| Icom | 200/400 ms with stereo LAN receive; absent otherwise |
+| Icom | 200/400 ms with active LAN receive session; absent when disconnected |
 | Demo | absent |
 
 ### Native squelch

@@ -390,7 +390,9 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.receiveFilterControl = std::nullopt;
     c.receiveAudioControl = std::nullopt;
     c.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
-    c.receiveAudioPlayout = m_session && m_session->rxChannels() == 2
+    // RS-BA1 UDP audio traverses Wi-Fi/LAN links with periodic burst stalls;
+    // prefill and cap the host playout queue for both mono and stereo sessions.
+    c.receiveAudioPlayout = m_session && m_session->rxChannels() > 0
         ? std::optional{ReceiveAudioPlayout{200, 400}} : std::nullopt;
     c.dspParameterReset = std::nullopt;
     c.receivePanCenterControl = std::nullopt;
