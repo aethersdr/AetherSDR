@@ -4124,7 +4124,9 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
             }
         }
         if (obj.contains("params")) {
-            if (!obj.value("params").isObject()) { return err(QStringLiteral("params must be an object")); }
+            if (!obj.value("params").isObject()) {
+                return err(QStringLiteral("params must be an object"));
+            }
             a.params = obj.value("params").toObject();
         }
         a.target   = obj.value(QStringLiteral("target")).toString();

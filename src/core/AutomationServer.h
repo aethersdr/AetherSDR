@@ -652,7 +652,6 @@ private:
     QJsonObject doBandscope(const QString& action);
     QJsonObject doDroopCal(const QString& action, const QString& value);
     QJsonObject doTargetTune(const QString& value);
-    QPointer<MemoryAutomation> m_memoryAutomation;
     QJsonObject doMemory(const QString& action, const QString& arg);
     // Demo fault injection (RFC #4288 #4): route a fault to backend->
     // invokeExtension("sim", …). No-op error on non-Sim backends.
@@ -778,6 +777,7 @@ private:
     // still bounding an abandoned synthetic press.
     static constexpr int kPointerGestureLeaseMs = 60000;
     QPointer<RadioModel> m_radioModel;           // for get(); may be null
+    QPointer<MemoryAutomation> m_memoryAutomation;
     QPointer<AudioEngine> m_audioEngine;          // for get audio; may be null
     QPointer<QsoRecorder> m_qsoRecorder;          // for record(); may be null
     QPointer<AetherClockModel> m_clockModel;      // for get clock; may be null
