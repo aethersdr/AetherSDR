@@ -7,7 +7,7 @@ as direction changes.
 
 For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## Current cycle: post-v26.11.4
+## Current cycle: post-v26.12.1
 
 ### In flight
 
@@ -450,8 +450,21 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 
 ### Recently shipped
 
-Highlights from the current cycle (v26.11.x). Earlier releases and the
-complete list are in [`CHANGELOG.md`](CHANGELOG.md):
+Highlights from the current cycle (v26.12.x). Earlier releases and the
+complete list are in [`CHANGELOG.md`](CHANGELOG.md).
+
+- **AetherFT8** — an experimental receive-only decoder runs on a FlexRadio
+  and feeds decoded stations to SpotHub and the panadapter (v26.12.1).
+- **Icom IC-705** — promoted to Supported in the networked Icom chooser
+  (v26.12.1).
+- **Station antenna switching** — RX ANT and TX ANT menus can select ports
+  on external switches, starting with the microHAM Trio (v26.12.1).
+- **Panadapter Lock view** — hold the displayed frequency range while
+  tuning (v26.12.1).
+- **Receive-only remote aetherd engines** — a desktop can discover and pair
+  with a remote engine over the LAN (v26.12.1).
+
+#### November highlights
 
 - **PureSignal on the Hermes-Lite 2** — WDSP's adaptive predistortion, with an
   applet and a warning when the feedback attenuation runs out (v26.11.4).

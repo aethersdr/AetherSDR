@@ -64,6 +64,14 @@ void Ft8SpotFeed::onStatus(const Ft8Status& status)
     }
     emit statusReceived(status);
     m_receiverCall = status.callsign;
+    QList<qint64> cycleStarts;
+    cycleStarts.reserve(status.cycles.size());
+    for (const Ft8Cycle& c : status.cycles) {
+        cycleStarts.append(c.start);
+    }
+    if (!trackMark(radioAgentDecoding(status.state, status.clockSynced), cycleStarts)) {
+        return;   // the reply to a re-seed: history, not new decodes
+    }
     // Read every poll, not cached: a color or lifetime changed in SpotHub
     // applies from the next poll.
     const WsprSpotHubSettings style = wspr::loadSpotHubSettings(QLatin1String(kFt8SpotHubKey));

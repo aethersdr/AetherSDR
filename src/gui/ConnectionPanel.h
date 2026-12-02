@@ -81,7 +81,9 @@ public:
     QSize screenFitFrameSize() const;
     QPoint constrainedFrameTopLeft(const QPoint& preferredFrameTopLeft,
                                    const QRect& availableGeometry) const;
-    void setConnected(bool connected);
+    // A successful manual Icom login can promote or consolidate a saved path.
+    // Return its stable ID so the title bar adopts the same record.
+    QString setConnected(bool connected, const QString& radioSerial = {});
     void setStatusText(const QString& text);
     void probeRadio(const QString& ip, bool restoreSavedFamily = false);
 
@@ -331,7 +333,9 @@ private:
     void rememberWorkspaceRadio(const RadioInfo& info, const QString& kind);
     void rememberWorkspaceWan(const WanRadioInfo& info);
     QJsonObject manualWorkspaceConnection(const QString& host);
-    void storeWorkspaceConnection(const QJsonObject& connection, const QString& stationId = {}, bool preserveName = true);
+    enum class WorkspaceSave { PreserveName, Edit, IcomLogin };
+    QString storeWorkspaceConnection(QJsonObject connection, const QString& stationId = {},
+                                  WorkspaceSave save = WorkspaceSave::PreserveName);
     bool prepareWorkspaceLogin(const QString& email);
     void refreshWorkspaceAccounts();
     bool activateWorkspaceAccount(const QString& id);

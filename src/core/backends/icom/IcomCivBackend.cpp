@@ -395,6 +395,13 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.dspParameterReset = std::nullopt;
     c.receivePanCenterControl = std::nullopt;
     c.receivePanBandwidthControl = std::nullopt;
+    // One active transverter is model-wide state, so only a model that shows
+    // one receiver is qualified: a second receiver's report would clear it.
+    // The IC-9700 has two receivers but no dual-receiver profile, so the slice
+    // count is checked here too, not only in RadioModel (#7660).
+    if (!hasDualReceivers() && c.maxSlices <= 1) {
+        c.clientTransverters = ClientTransverterSupport{};
+    }
 
     const std::span<const IcomBand> bands = bandsFor(m);
     c.declaredBandRanges.reserve(static_cast<int>(bands.size()));
@@ -1103,8 +1110,12 @@ void IcomCivBackend::disconnectRadio()
         }
     }
     if (m_session) {
+        // A chooser error handler can disconnect from inside a stream callback.
+        // Close the sockets now, but keep its session and child QObjects alive
+        // until Qt has returned from that callback.
+        disconnect(m_session.get(), nullptr, this, nullptr);
         m_session->stop();
-        m_session.reset();
+        m_session.release()->deleteLater();
     }
     m_rxResampler.reset();
     m_scope.reset();
