@@ -3592,6 +3592,9 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         });
     m_automation->setReceiveSyncSnapshotHandler(
         [this]() { return automationReceiveSyncSnapshot(); });
+    m_automation->setNetReminderHandler([this](const QString& action, const QJsonObject& params) {
+        return handleNetReminder(action, params);
+    });
     m_automation->setKiwiSdrSnapshotHandler(
         [this]() { return automationKiwiSdrSnapshot(); });
     m_automation->setTxTimerSnapshotHandler(

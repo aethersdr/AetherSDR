@@ -489,7 +489,51 @@ def prune_tree(node, needle):
 # MCP tools
 # --------------------------------------------------------------------------
 
+NET_FIELDS = {
+    "name": {"type": "string"}, "rrule": {"type": "string", "description": "Empty for one-time, or a supported DAILY, WEEKLY or MONTHLY RRULE."},
+    "startDate": {"type": "string", "description": "Local YYYY-MM-DD date. Required for one-time and interval schedules."},
+    "timeOfDay": {"type": "string", "description": "Local HH:MM"},
+    "timezone": {"type": "string", "description": "IANA time zone such as America/Los_Angeles"},
+    "reminderLeadMinutes": {"type": "integer", "minimum": 0},
+    "durationMinutes": {"type": "integer", "minimum": 0},
+    "enabled": {"type": "boolean"}, "notes": {"type": "string"},
+    "sourceUrl": {"type": "string", "description": "Club or repeater operator's http(s) schedule URL"},
+    "preset": {"type": "object", "additionalProperties": False, "properties": {
+        "freq": {"type": "number", "description": "Receiver dial frequency in MHz"},
+        "mode": {"type": "string"}, "step": {"type": "integer"},
+        "rxFilterLow": {"type": "integer"}, "rxFilterHigh": {"type": "integer"},
+        "offsetDir": {"type": "string"}, "repeaterOffset": {"type": "number"},
+        "toneMode": {"type": "string"}, "toneValue": {"type": "number"},
+        "squelch": {"type": "boolean"}, "squelchLevel": {"type": "integer"},
+    }},
+}
+
+def net_reminder_tool(action, description, required, optional=()):
+    props = {"id": {"type": "string", "description": "Stable reminder ID. For add, choose a lowercase UUID and reuse it on retry."},
+             "revision": {"type": "string", "description": "Opaque revision returned by list or get"},
+             "occurrenceUtc": {"type": "string", "description": "Optional ISO 8601 scheduled start with UTC offset"},
+             "fields": {"type": "object", "properties": NET_FIELDS, "additionalProperties": False}}
+    if action == "add":
+        add_fields = dict(NET_FIELDS, preset=dict(NET_FIELDS["preset"], required=["freq", "mode"]))
+        props["fields"] = dict(props["fields"], properties=add_fields, required=[
+            "name", "rrule", "timeOfDay", "timezone", "reminderLeadMinutes", "preset"])
+    return {"name": "net_reminder_" + action, "description": description, "inputSchema": {
+        "type": "object", "additionalProperties": False, "required": list(required),
+        "properties": {key: props[key] for key in (*required, *optional)}}}
+
+NET_TOOLS = [
+    net_reminder_tool("list", "List saved nets, revisions, upcoming starts and reminder times. Works offline.", ()),
+    net_reminder_tool("get", "Read a saved net by ID.", ("id",)),
+    net_reminder_tool("add", "Save a selected net. Confirm the current club schedule, time zone and source before adding. Different nets may share a frequency.", ("id", "fields")),
+    net_reminder_tool("edit", "Patch the supplied fields of one reminder at the expected revision.", ("id", "revision", "fields")),
+    net_reminder_tool("delete", "Remove one reminder by ID and expected revision.", ("id", "revision")),
+    net_reminder_tool("open", "Show and select a reminder in Net Scheduler, without tuning.", ("id",), ("occurrenceUtc",)),
+]
+
+NET_TOOL_ACTIONS = {tool["name"]: tool["name"][len("net_reminder_"):] for tool in NET_TOOLS}
+
 TOOLS = [
+    *NET_TOOLS,
     {
         "name": "set_agent_activity",
         "description": (
@@ -1208,6 +1252,9 @@ def handle_tool(name, args):
         # The registry's shortcut verb reads `id` (or `target`), not `value` —
         # a JSON request bypasses the bare-line positional parser.
         return text_result(bridge_request({"cmd": "shortcut", "id": args["id"]}))
+
+    if name in NET_TOOL_ACTIONS:
+        return text_result(bridge_request({"cmd": "net", "action": NET_TOOL_ACTIONS[name], "params": args}))
 
     if name == "get_log":
         # log verb: action="tail", value="<n> [since=<seq>]".

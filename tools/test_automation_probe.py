@@ -50,6 +50,20 @@ def test_audio_capture_mapping():
     }, "audioCapture read retains its JSON path field")
 
 
+def test_net_mapping():
+    mapper = automation_probe.MAPPERS["net"]
+    check(mapper(["list"]) == {"action": "list", "params": {}}, "net list needs no parameters")
+    params = {"id": "net-a", "revision": "v1", "fields": {"name": "Tuesday ARES net", "preset": {"mode": "FM"}}}
+    check(mapper(["edit", json.dumps(params)]) == {"action": "edit", "params": params},
+          "net edit preserves the nested patch and spaces")
+    for invalid in ([], ["add", "[]"], ["get", "{"], ["edit", "{}", "extra"]):
+        try:
+            mapper(invalid)
+        except SystemExit:
+            continue
+        raise AssertionError(f"net mapper accepted {invalid}")
+
+
 def test_token_attachment():
     captured = {}
     bridge = automation_probe.Bridge.__new__(automation_probe.Bridge)
@@ -79,5 +93,6 @@ if __name__ == "__main__":
     test_drag_at_mapping()
     test_memory_mapping()
     test_audio_capture_mapping()
+    test_net_mapping()
     test_token_attachment()
     print("automation probe request-mapping checks passed")

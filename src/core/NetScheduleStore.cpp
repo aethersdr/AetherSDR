@@ -5,11 +5,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
+#include <QUrl>
 #include <QUuid>
 
 namespace AetherSDR {
-
-namespace {
 
 // --- MemoryEntry preset <-> JSON ----------------------------------------
 //
@@ -17,7 +16,14 @@ namespace {
 // MemoryEntry's defaults. group/owner/index are radio-slot concepts and
 // deliberately omitted from the portable net format.
 
-bool safePresetToken(const QString& value)
+bool NetScheduleStore::safeSourceUrl(const QString& source)
+{
+    const QUrl url(source, QUrl::StrictMode);
+    return source.isEmpty() || (url.isValid() && !url.host().isEmpty()
+        && (url.scheme() == "https" || url.scheme() == "http"));
+}
+
+bool NetScheduleStore::safePresetToken(const QString& value)
 {
     // Mode names can include future waveforms. Match the slice-create token
     // alphabet without requiring the mode to be in this client's registry.
@@ -36,7 +42,7 @@ bool safePresetToken(const QString& value)
     return true;
 }
 
-QJsonObject presetToJson(const MemoryEntry& m)
+static QJsonObject presetToJson(const MemoryEntry& m)
 {
     QJsonObject o;
     o["freq"] = m.freq;
@@ -52,14 +58,14 @@ QJsonObject presetToJson(const MemoryEntry& m)
         o["toneMode"] = m.toneMode;
     if (m.toneValue != 0.0)
         o["toneValue"] = m.toneValue;
-    if (m.squelch) {
+    if (m.squelch)
         o["squelch"] = true;
+    if (m.squelch || m.squelchLevel != MemoryEntry{}.squelchLevel)
         o["squelchLevel"] = m.squelchLevel;
-    }
     return o;
 }
 
-MemoryEntry presetFromJson(const QJsonObject& o)
+static MemoryEntry presetFromJson(const QJsonObject& o)
 {
     MemoryEntry m;
     m.freq = o.value("freq").toDouble(m.freq);
@@ -76,10 +82,14 @@ MemoryEntry presetFromJson(const QJsonObject& o)
     return m;
 }
 
-QJsonObject entryToJson(const NetEntry& e)
+QJsonObject NetScheduleStore::entryToJson(const NetEntry& e)
 {
     QJsonObject o;
     o["id"] = e.id;
+    if (!e.revision.isEmpty())
+        o["revision"] = e.revision;
+    if (!e.sourceUrl.isEmpty())
+        o["sourceUrl"] = e.sourceUrl;
     o["name"] = e.name;
     o["enabled"] = e.enabled;
     o["rrule"] = e.rrule;
@@ -95,10 +105,12 @@ QJsonObject entryToJson(const NetEntry& e)
     return o;
 }
 
-NetEntry entryFromJson(const QJsonObject& o)
+NetEntry NetScheduleStore::entryFromJson(const QJsonObject& o)
 {
     NetEntry e;
     e.id = o.value("id").toString();
+    e.revision = o.value("revision").toString();
+    e.sourceUrl = o.value("sourceUrl").toString();
     e.name = o.value("name").toString();
     e.enabled = o.value("enabled").toBool(true);
     e.rrule = o.value("rrule").toString();
@@ -111,8 +123,6 @@ NetEntry entryFromJson(const QJsonObject& o)
     e.preset = presetFromJson(o.value("preset").toObject());
     return e;
 }
-
-} // namespace
 
 QString NetScheduleStore::newId()
 {
@@ -169,7 +179,9 @@ NetScheduleStore::ParseResult NetScheduleStore::parse(const QByteArray& bytes)
         if (!v.isObject())
             continue;
         NetEntry e = entryFromJson(v.toObject());
-        bool valid = true;
+        bool valid = safeSourceUrl(e.sourceUrl);
+        if (!valid)
+            result.errors << QString("Net %1: sourceUrl must be an HTTP or HTTPS URL").arg(index + 1);
         const auto checkToken = [&](const QString& value, const QString& field) {
             if (!safePresetToken(value)) {
                 result.errors << QString("Net %1: preset.%2 must be empty or a token of at most "

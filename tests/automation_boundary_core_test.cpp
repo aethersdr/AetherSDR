@@ -626,6 +626,36 @@ void dexpOmittedOnSim()
 }
 
 
+// Cover the real parser and permission gate without starting its listener.
+void netReminderBridge()
+{
+    AutomationServer server;
+    const QJsonObject params{{"id", "saved-net"}};
+    const auto request = [&](const QString& action, const QJsonValue& args) {
+        return Access::request(server, QJsonObject{{"cmd", "net"}, {"action", action}, {"params", args}});
+    };
+    check(request("open", params)["reason"] == "no_gui", "net open reports an unavailable GUI");
+    int calls = 0;
+    server.setNetReminderHandler([&](const QString& action, const QJsonObject& received) {
+        ++calls;
+        return QJsonObject{{"ok", true}, {"action", action}, {"params", received}};
+    });
+    const QJsonObject fields{{"name", "City net"}, {"preset", QJsonObject{{"mode", "FM"}}}};
+    const QJsonObject addParams{{"id", "saved-net"}, {"fields", fields}};
+    const auto added = request("add", addParams);
+    check(ok(added) && added["params"].toObject() == addParams, "net add preserves nested fields", added);
+    check(!ok(request("add", QJsonArray{})), "net rejects a non-object params envelope");
+    server.setReadOnly(true);
+    for (const QString& action : {"list", "get", "open"}) {
+        check(ok(request(action, params)), "observe-only permits net " + action);
+    }
+    for (const QString& action : {"add", "edit", "delete"}) {
+        const auto refused = request(action, params);
+        check(!ok(refused), "observe-only refuses net " + action, refused);
+    }
+    check(calls == 4, "refused net requests never reach the schedule owner");
+}
+
 // titlebar / applet (#6198 review): validate synchronously, activate on the
 // next main-loop turn — never inside the socket read callback, where a tab
 // click can raise a window and `close` runs closeEvent (#3646). The reply
@@ -702,6 +732,7 @@ int main(int argc, char** argv)
     deferredConnectFailures();
     fmRepeaterAndTransmit();
     dexpOmittedOnSim();
+    netReminderBridge();
     titleBarAndAppletDeferral();
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return failures == 0 ? 0 : 1;

@@ -1268,6 +1268,7 @@ set(CORE_SOURCES
     src/core/NetRecurrence.cpp
     src/core/NetSchedulePlanner.cpp
     src/core/NetScheduleStore.cpp
+    src/core/NetScheduleService.cpp
     src/core/NetScheduler.cpp
     src/core/WfmDemodulator.cpp
     src/core/WfmDsp.cpp

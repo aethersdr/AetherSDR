@@ -184,6 +184,15 @@ def test_field_mapping():
           r.get("cmd") == "memprofile" and r.get("action") == "snapshot"
           and "value" not in r, str(r))
 
+    for action in ('list', 'get', 'add', 'edit', 'delete', 'open'):
+        tool = "net_reminder_" + action
+        schema = next(item for item in aether_mcp.TOOLS if item["name"] == tool)["inputSchema"]
+        args = {key: ({"name": "Club"} if key == "fields" else "sample")
+                for key in schema["required"]}
+        check(tool + " forwards structured fields", run_tool(tool, args) == [
+            {"cmd": "net", "action": action, "params": args}])
+        check(tool + " rejects unknown schema fields", schema["additionalProperties"] is False)
+
     reqs = run_tool("bridge_command", {"request": {"cmd": "whoami"}})
     check("bridge_command passes raw request", reqs[-1].get("cmd") == "whoami", str(reqs))
 

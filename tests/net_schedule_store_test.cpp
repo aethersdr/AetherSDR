@@ -1,9 +1,15 @@
+#include "core/NetSchedulePlanner.h"
+#include "core/NetScheduleService.h"
 #include "core/NetScheduleStore.h"
 
 #include <QByteArray>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTemporaryDir>
 
 #include <iostream>
 
@@ -43,6 +49,110 @@ NetEntry sampleNet()
     e.preset.squelch = true;
     e.preset.squelchLevel = 20;
     return e;
+}
+
+bool serviceRoundTrip()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("schedule.json");
+    NetScheduleService service(path);
+    const QString id = NetScheduleStore::newId();
+    const QJsonObject fields{{"name","Test club"},{"rrule","FREQ=WEEKLY;BYDAY=TU"},{"timeOfDay","19:30"},
+        {"timezone","America/Los_Angeles"},{"reminderLeadMinutes",15},{"sourceUrl","https://example.org/schedule"},
+        {"preset",QJsonObject{{"freq",146.52},{"mode","FM"}}}};
+    const QJsonObject params{{"id",id},{"fields",fields}};
+    const auto added = service.execute("add",params);
+    const auto entry = added["entry"].toObject();
+    const auto revision = entry["revision"].toString();
+    bool ok = expect(added["ok"].toBool() && !revision.isEmpty(), "confirmed weekly schedule has revision");
+    ok &= expect(entry["nextOccurrenceUtc"] != entry["nextReminderUtc"], "start and announcement differ");
+    ok &= expect(service.execute("add",params)["entry"] == entry && service.entries().size() == 1, "retry preserves entry");
+    auto invalid = fields;
+    invalid["sourceUrl"] = "file:///tmp/test";
+    ok &= expect(!service.execute("add",{{"id",NetScheduleStore::newId()},{"fields",invalid}})["ok"].toBool(),
+                 "file URLs are refused");
+    for (const QString& missing : {"timezone","timeOfDay","rrule","reminderLeadMinutes","preset"}) {
+        invalid = fields;
+        invalid.remove(missing);
+        ok &= expect(!service.execute("add",{{"id",NetScheduleStore::newId()},{"fields",invalid}})["ok"].toBool(),
+                     "missing schedule field refused");
+    }
+    for (const auto& patch : QList<QJsonObject>{
+             {{"rrule", "FREQ=WEEKLY;BYDAY=TU,XX"}},
+             {{"rrule", "FREQ=DAILY;COUNT=3"}},
+             {{"rrule", "FREQ=DAILY;INTERVAL=2"}},
+             {{"rrule", ""}},
+             {{"timezone", "Unknown/City"}},
+             {{"timeOfDay", "9:30"}},
+             {{"preset", QJsonObject{{"freq", 146.52}, {"mode", "FM bad"}}}},
+         }) {
+        QJsonObject rejected = fields;
+        for (auto it = patch.begin(); it != patch.end(); ++it)
+            rejected.insert(it.key(), it.value());
+        const auto result = service.execute("add", {{"id", NetScheduleStore::newId()}, {"fields", rejected}});
+        ok &= expect(result["reason"] == "invalid_field", "malformed schedule refused before saving");
+    }
+    QJsonObject changedFields = fields;
+    changedFields["name"] = "another club at the same repeater";
+    ok &= expect(service.execute("add", {{"id", id}, {"fields", changedFields}})["reason"] == "id_conflict",
+                 "an idempotency conflict cannot replace the original");
+    const QString legacyPath = dir.filePath("legacy.json");
+    QFile legacyFile(legacyPath);
+    ok &= expect(legacyFile.open(QIODevice::WriteOnly), "open legacy fixture");
+    legacyFile.write(NetScheduleStore::serialize({sampleNet()}));
+    legacyFile.close();
+    const NetScheduleService legacy(legacyPath);
+    const NetScheduleService legacyReopened(legacyPath);
+    ok &= expect(!legacy.entries().first().revision.isEmpty()
+                 && legacy.entries().first().revision == legacyReopened.entries().first().revision,
+                 "legacy revisions survive read-only restarts");
+    const QList<NetEntry> reviewed = service.entries();
+    auto updated = service.execute("edit",{{"id",id},{"revision",revision},{"fields",QJsonObject{{"name","City net"}}}});
+    ok &= expect(updated["ok"].toBool() && updated["entry"].toObject()["revision"] != revision, "edit bumps revision");
+    ok &= expect(service.execute("delete",{{"id",id},{"revision",revision}})["reason"] == "stale_revision",
+                 "stale revision cannot delete edited row");
+    NetEntry imported = reviewed.first();
+    imported.name = "Name from imported file";
+    NetEntry sibling = imported;
+    sibling.id = NetScheduleStore::newId();
+    const auto conflict = service.importEntries(reviewed, {sibling, imported});
+    ok &= expect(conflict["reason"] == "stale_revision" && service.entries().size() == 1,
+                 "a stale import rejects every proposed entry");
+
+    // The notification planner uses the club's wall-clock time on both sides of DST.
+    const auto winter = nextReminderAcross(service.entries(), QDateTime::fromString("2026-03-01T00:00:00Z", Qt::ISODate));
+    const auto summer = nextReminderAcross(service.entries(), QDateTime::fromString("2026-03-08T00:00:00Z", Qt::ISODate));
+    ok &= expect(winter.reminderUtc.toString(Qt::ISODate) == "2026-03-04T03:15:00Z"
+                 && summer.reminderUtc.toString(Qt::ISODate) == "2026-03-11T02:15:00Z",
+                 "saved 19:30 Pacific net announces at 19:15 on either side of DST");
+    NetScheduleService reopened(path);
+    ok &= expect(reopened.entries().size() == 1 && reopened.entries().first().name == "City net"
+                 && reopened.entries().first().sourceUrl == "https://example.org/schedule", "survives restart");
+    const QString current = updated["entry"].toObject()["revision"].toString();
+    ok &= expect(service.execute("delete",{{"id",id},{"revision",current}})["ok"].toBool()
+                 && service.entries().isEmpty(), "delete removes saved entry");
+    ok &= expect(!nextReminderAcross(service.entries(), QDateTime::currentDateTimeUtc()).isValid(),
+                 "a deleted net has no pending notification");
+    QJsonObject oneTime = fields;
+    oneTime["rrule"] = "";
+    oneTime["startDate"] = QDate::currentDate().addDays(3).toString(Qt::ISODate);
+    const auto once = service.execute("add", {{"id", id}, {"fields", oneTime}});
+    const auto pending = nextReminderAcross(service.entries(), QDateTime::currentDateTimeUtc());
+    ok &= expect(once["ok"].toBool() && pending.isValid()
+                 && once["entry"].toObject()["nextReminderUtc"] == pending.reminderUtc.toString(Qt::ISODate),
+                 "one-time net uses the same planner as a recurring net");
+    const NetEntry beforeFailure = service.entries().first();
+    int changes = 0;
+    QObject::connect(&service, &NetScheduleService::changed, [&changes] { ++changes; });
+    // Moving the schedule aside and occupying its pathname with a directory
+    // forces QSaveFile::commit to fail regardless of test-user privileges.
+    ok &= expect(QFile::rename(path, path + ".saved") && QDir().mkdir(path), "force an unwritable destination");
+    ok &= expect(service.write("delete", beforeFailure, beforeFailure.revision)["reason"] == "persist_failed"
+                 && service.entries().size() == 1 && changes == 0, "failed delete cannot disarm a scheduled net");
+    NetScheduleService broken(dir.filePath("absent/subdir/schedule.json"));
+    ok &= expect(broken.execute("add",params)["reason"] == "persist_failed" && broken.entries().isEmpty(),
+                 "save failure leaves scheduler state untouched");
+    return ok;
 }
 
 } // namespace
@@ -185,5 +295,6 @@ int main()
         ok &= expect(added.size() == 2, "new id is inserted regardless of policy");
     }
 
+    ok &= serviceRoundTrip();
     return ok ? 0 : 1;
 }

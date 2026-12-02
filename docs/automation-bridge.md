@@ -2079,6 +2079,57 @@ unchanged — same thresholds, same shared helper, `targettune` in the message:
 request was accepted and dispatched, not a confirmation that the radio landed
 there. Read the frequency back with [`get slices`](#get) if you need to know.
 
+### `net`
+
+Manage the operator's local reminder schedule through the same service and atomic save as
+the Net Scheduler window. No radio connection is required. JSON requests carry `cmd: "net"`,
+an `action` and a `params` object. Read operations and navigation work in observe-only mode.
+
+| Action | Parameters | Result |
+|---|---|---|
+| `list` | none | Entries with IDs, opaque revisions, local and UTC next start, and next enabled alert |
+| `get` | `id` | One entry |
+| `add` | client-generated UUID `id`, `fields` | Saved entry or the existing identical entry on retry |
+| `edit`, `delete` | `id`, `revision`; edit also takes `fields` | Confirmed write, or `stale_revision`, `not_found`, or `persist_failed` |
+| `open` | `id`, optional ISO instant `occurrenceUtc` | Raise the scheduler and select the net and occurrence |
+
+The CLI uses the same action with a single quoted JSON object, for example
+`python3 tools/automation_probe.py net list` or
+`python3 tools/automation_probe.py net get '{"id":"<id from list>"}'`.
+
+The corresponding MCP tools are `net_reminder_list|get|add|edit|delete|open`. An add requires
+`name`, `timeOfDay` (HH:MM), IANA `timezone`, `rrule`, `reminderLeadMinutes`, and a
+`preset` containing receiver dial frequency `freq` in **MHz** and `mode`. Use an empty
+rule with `startDate` for a one-time net. Supply an anchor date for intervals greater
+than one. Optional `sourceUrl` records an HTTP(S) club schedule and `notes` records
+operator details. A patch merges supplied preset fields and preserves the rest.
+
+For example, after the operator selects a weekly net, an agent can call
+`net_reminder_add` with the following arguments (illustrative club and schedule).
+
+```json
+{
+  "id": "5245e49b-3362-43a0-afce-41f23ff3287d",
+  "fields": {
+    "name": "Tuesday club net",
+    "rrule": "FREQ=WEEKLY;BYDAY=TU",
+    "timeOfDay": "19:30",
+    "timezone": "America/Los_Angeles",
+    "reminderLeadMinutes": 15,
+    "preset": {"freq": 146.94, "mode": "FM"},
+    "sourceUrl": "https://example.org/club/nets"
+  }
+}
+```
+
+Retain the UUID across retries. A changed payload on the same UUID returns
+`id_conflict`. On a stale edit, get the latest entry and review the changed
+fields before retrying. Read `entry.nextOccurrenceLocal` for the next net
+start, and `entry.nextReminderUtc` for the next enabled alert. Either may be
+null when no future event is scheduled. `open` selects the reminder and
+returns `no_gui` when navigation is unavailable. The operator can use **Tune
+Now** in the scheduler.
+
 ### `memory`
 Recall a radio memory through `MainWindow::activateMemorySpot()`, including its
 cross-band preselection and delayed reveal behavior. The optional `panId`
@@ -5373,7 +5424,7 @@ socket-free production-router tests; live firmware, visible GUI meters and
 audio devices require separate hardware validation.
 
 <!-- BEGIN GENERATED VERB TABLE (tools/gen_bridge_docs.py) -->
-<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 84 verbs. -->
+<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 85 verbs. -->
 
 | Verb | Aliases | Description |
 |---|---|---|
@@ -5460,6 +5511,7 @@ audio devices require separate hardware validation.
 | `telemetry` | — | telemetry target <ip\|off> — aim a discovered radio's offline health source WITHOUT connecting (read-only) |
 | `log` | — | log <categories\|get\|set\|reset\|tail\|subscribe\|unsubscribe> [args] |
 | `mark` | — | mark <text> — timestamped annotation in the log ring |
+| `net` | — | net list\|get\|add\|edit\|delete\|open — manage local net reminders |
 | `qrz` | — | qrz <status\|cached\|lookup\|spottext> [args] |
 
 <!-- END GENERATED VERB TABLE -->
