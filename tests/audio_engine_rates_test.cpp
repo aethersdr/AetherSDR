@@ -909,6 +909,21 @@ void queueBudgetsAndDeviceTransitions()
         check(fixture.output.data().size() == afterStarvation,
               "actual device and software starvation restarts bounded stereo prefill");
     }
+    // Without jitter prefill (e.g. single-receiver IC-705 at 48 kHz), an empty
+    // software queue while the audio sink still holds queued playback audio is
+    // not an underrun; only empty software AND empty device queue count.
+    for (int rate : {24000, 48000}) {
+        Fixture fixture(rate);
+        const quint64 before = fixture.engine.rxBufferUnderrunCount();
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, rate / 10 * kFrameBytes);
+        check(fixture.engine.rxBufferUnderrunCount() == before,
+              "empty software queue while playback sink holds audio does not count as underrun");
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, 0);
+        check(fixture.engine.rxBufferUnderrunCount() == before + 1,
+              "empty software and empty playback sink still increments underrun count");
+    }
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
         fixture.engine.setRxBufferCapMs(100);

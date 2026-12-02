@@ -2166,7 +2166,7 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
                     source->prebuffering = true;
                 }
             }
-        } else if (m_rxJitterPrefillMs.load() <= 0) {
+        } else if (m_rxJitterPrefillMs.load() <= 0 && playbackQueuedBytes <= 0) {
             m_rxBufferUnderrunCount.fetch_add(1);
         }
         if (flexPresentationDelayMs > 0) {
