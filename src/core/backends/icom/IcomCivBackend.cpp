@@ -395,6 +395,13 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.dspParameterReset = std::nullopt;
     c.receivePanCenterControl = std::nullopt;
     c.receivePanBandwidthControl = std::nullopt;
+    // One active transverter is model-wide state, so only a model that shows
+    // one receiver is qualified: a second receiver's report would clear it.
+    // The IC-9700 has two receivers but no dual-receiver profile, so the slice
+    // count is checked here too, not only in RadioModel (#7660).
+    if (!hasDualReceivers() && c.maxSlices <= 1) {
+        c.clientTransverters = ClientTransverterSupport{};
+    }
 
     const std::span<const IcomBand> bands = bandsFor(m);
     c.declaredBandRanges.reserve(static_cast<int>(bands.size()));

@@ -572,6 +572,24 @@ void testCapabilityFlags()
           "profile.show has no GPS block for a model without GPS");
 }
 
+// Client transverters are declared only for a model that shows one receiver
+// (#6472, #7660): the IC-9700 has two receivers without a dual-receiver profile.
+void testClientTransverterQualification()
+{
+    for (const char* model : {"IC-705", "IC-7300", "IC-7300MK2", "IC-905", "IC-7110"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        check(backend.capabilities().clientTransverters.has_value(),
+              (QByteArray(model) + " declares client transverters").constData());
+    }
+    for (const char* model : {"IC-9700", "IC-7610", "IC-7760", "IC-7851"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        check(!backend.capabilities().clientTransverters.has_value(),
+              (QByteArray(model) + " does not declare client transverters").constData());
+    }
+}
+
 // TUNE borrows the drive register and every unkey path puts it back.
 void testTuneDriveRestore()
 {
@@ -2408,6 +2426,7 @@ int main(int argc, char** argv)
     testIc9700PreampWireState();
     testWaiterLifetime(app);
     testCapabilityFlags();
+    testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();
     testWfmRefusesTransmit();
