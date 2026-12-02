@@ -1,6 +1,7 @@
 #include "Ft8Agent.h"
 
 #include "DxSpot.h"
+#include "RadioAgentAddress.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -248,11 +249,7 @@ bool feedStartsWithRadio(const WsprSpotHubSettings& settings, bool radioRunsWave
 
 bool reachableAddress(const QHostAddress& address)
 {
-    if (address.isNull() || address.protocol() != QAbstractSocket::IPv4Protocol) {
-        return false;
-    }
-    static const QPair<QHostAddress, int> tailnet = QHostAddress::parseSubnet(QStringLiteral("100.64.0.0/10"));
-    return address.isPrivateUse() || address.isLinkLocal() || address.isInSubnet(tailnet);
+    return radioAgentReachable(address);
 }
 
 QString writeBundledPackage(const Ft8Package::Pin& pin, const QString& dir, QString* error)
@@ -313,12 +310,21 @@ DxSpot toDxSpot(const Ft8Spot& spot, const QString& receiver)
     return d;
 }
 
-QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next)
+qint64 newestCycle(const QList<Ft8Cycle>& cycles)
+{
+    qint64 newest = 0;
+    for (const Ft8Cycle& c : cycles) {
+        newest = qMax(newest, c.start);
+    }
+    return newest;
+}
+
+QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next, qint64 notAfter)
 {
     QList<Ft8Spot> fresh;
     qint64 newest = since - 1;
     for (const Ft8Spot& s : spots) {
-        if (s.cycleStart >= since) {
+        if (s.cycleStart >= since && s.cycleStart <= notAfter) {
             fresh.append(s);
             newest = qMax(newest, s.cycleStart);
         }
