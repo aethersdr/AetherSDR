@@ -23,6 +23,7 @@ Usage:
     AETHER_AUTOMATION=1 ./AetherSDR &        # launch the app with the bridge on
     python tools/automation_probe.py         # demo: snapshot + panadapter grab
     python tools/automation_probe.py ping
+    python tools/automation_probe.py batch proof.json
     python tools/automation_probe.py verbs
     python tools/automation_probe.py connect list
     python tools/automation_probe.py connect show
@@ -424,6 +425,7 @@ def main():
         epilog="Any bridge verb is accepted; run `automation_probe.py verbs` to list\n"
                "what the running app understands. examples:\n"
                "  automation_probe.py demo\n"
+               "  automation_probe.py batch proof.json  # or batch - for stdin\n"
                "  automation_probe.py verbs\n"
                "  automation_probe.py connect list\n"
                "  automation_probe.py connect local first\n"
@@ -458,12 +460,37 @@ def main():
                     help="bridge verb, or: demo (dumpTree + panadapter grab), "
                          "actions [text-filter] (client-side QAction search)")
     ap.add_argument("rest", nargs="*",
-                    help="verb arguments (positional, same shapes as the bare "
+                    help="batch takes a JSON plan file or stdin (-). Other verbs take positional arguments "
+                         "(same shapes as the bare "
                          "socket protocol; see `verbs` and docs/automation-bridge.md)")
+    ap.add_argument("--verbose", action="store_true", help="batch: write each bridge reply to stderr")
     ap.add_argument("--socket", help="override the bridge socket path")
     ap.add_argument("--out", default=".", help="output dir for demo artifacts")
     args = ap.parse_args()
 
+    if args.command == "batch":
+        from automation_batch import batch_connection, run_batch, validate_plan
+
+        if len(args.rest) > 1:
+            ap.error("batch takes a JSON plan filename or - for stdin")
+        try:
+            if args.rest and args.rest[0] != "-":
+                with open(args.rest[0], encoding="utf-8") as source:
+                    steps = validate_plan(json.load(source))
+            else:
+                steps = validate_plan(json.load(sys.stdin))
+        except (ValueError, OSError) as exc:
+            ap.error(str(exc))
+        endpoint = args.socket or discover_socket()
+        if not endpoint:
+            ap.error("no bridge socket found; launch the app or pass --socket")
+        with batch_connection(lambda: Bridge(endpoint)) as request:
+            result = run_batch(steps, request, args.verbose)
+        print(json.dumps(result, ensure_ascii=True))
+        sys.exit(0 if result["ok"] else 1)
+
+    if args.verbose:
+        ap.error("--verbose applies to batch")
     sock_path = args.socket or discover_socket()
     if not sock_path:
         sys.exit("error: no bridge socket found. Launch the app with "
