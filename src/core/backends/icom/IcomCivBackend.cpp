@@ -7856,8 +7856,17 @@ bool IcomCivBackend::scrubDrive(const icom::ControlSpec& c)
     if (id == QLatin1String("freq")) {
         // The DECODED frequency, not our last intent: this is read at connect,
         // so it is populated even in a session where nothing has tuned yet.
-        if (m_frequencyHz <= 0)
+        if (m_frequencyHz <= 0) {
             return false;
+        }
+        // Writing 0x05 (even to the current frequency) clears active FM tone
+        // access (16 5D / 16 42) in IC-705 firmware, violating scrub's read-only
+        // no-mutation contract.
+        const bool fmToneEngaged = (m_repeaterAccess && *m_repeaterAccess != 0)
+            || (m_repeaterToneOn && *m_repeaterToneOn);
+        if (m_mode == CivMode::Fm && fmToneEngaged) {
+            return false;
+        }
         setSliceFrequency(slice, static_cast<double>(m_frequencyHz));
         return true;
     }
