@@ -631,6 +631,31 @@ int main(int argc, char** argv)
         conn.disconnect();
     }
 
+    {
+        // A failed /data read drops the fault; the same fault comes back on the next clean read.
+        const QByteArray fault = R"({"band":{"value":20,"unit":"m"},"frequency":{"value":14200,"unit":"kHz"},"status":"High SWR"})";
+        StubAmp amp;
+        amp.routes["GET /data"] = {200, fault};
+        RfkitConnection conn;
+        QSignalSpy connectedSpy(&conn, &RfkitConnection::connected);
+        QSignalSpy statusSpy(&conn, &RfkitConnection::statusUpdated);
+        conn.connectNetwork(QStringLiteral("127.0.0.1"), amp.port());
+        spin([&] { return connectedSpy.count() > 0; });
+        const auto lastText = [&]() -> QString {
+            if (statusSpy.isEmpty()) { return QStringLiteral("<none>"); }
+            const auto st = statusSpy.last().at(0).value<Rfkit::Status>();
+            return st.data ? st.data->status : QStringLiteral("<no data>");
+        };
+        spin([&] { return lastText() == QStringLiteral("High SWR"); });
+        amp.routes["GET /data"] = {500, R"({"status":"error","reason":"boom"})"};
+        report("a failed /data read drops the status text",
+               spin([&] { return lastText() == QStringLiteral("<no data>"); }));
+        amp.routes["GET /data"] = {200, fault};
+        report("the same fault is shown again on the next clean read",
+               spin([&] { return lastText() == QStringLiteral("High SWR"); }));
+        conn.disconnect();
+    }
+
     std::printf("\n%d RF-KIT connection test(s) failed.\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }
