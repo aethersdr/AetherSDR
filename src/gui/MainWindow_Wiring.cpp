@@ -8184,6 +8184,16 @@ void MainWindow::wireMeters()
             m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to switch to Operate"));
         } else if (clickAction == Kpa500ClickAction::ClearFault) {
             m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to clear fault"));
+        } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
+            // State is in the click cycle but control is blocked — mirror the description.
+            QString reason;
+            if (m_kpa500Conn.maintenanceBusy())
+                reason = tr("Unavailable during amplifier maintenance");
+            else if (m_kpa500Conn.busy())
+                reason = tr("Unavailable while transmitting");
+            else
+                reason = tr("Unavailable");
+            m_kpa500Container->setToolTip(tr("Elecraft KPA500\n") + reason);
         } else {
             m_kpa500Container->setToolTip(tr("Elecraft KPA500"));
         }
@@ -8197,9 +8207,15 @@ void MainWindow::wireMeters()
             desc = tr("Click to clear fault");
         } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
             // State is in the click cycle but control is blocked — give the reason.
-            desc = m_kpa500Conn.maintenanceBusy()
-                ? tr("Unavailable during amplifier maintenance")
-                : tr("Unavailable while transmitting");
+            // Use busy() to identify the transmit case; other blocking conditions
+            // (power-off pending, power-check mode, non-responding link) get a
+            // neutral message rather than the misleading "while transmitting". (#7549)
+            if (m_kpa500Conn.maintenanceBusy())
+                desc = tr("Unavailable during amplifier maintenance");
+            else if (m_kpa500Conn.busy())
+                desc = tr("Unavailable while transmitting");
+            else
+                desc = tr("Unavailable");
         }
         if (m_kpa500Container->accessibleDescription() != desc) {
             m_kpa500Container->setAccessibleDescription(desc);
