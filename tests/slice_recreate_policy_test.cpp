@@ -142,8 +142,52 @@ void testRestoredPanCenterWinsOverLastFrequency()
 
 }  // namespace
 
+// #7685: an FT8 receiver on the radio holds slice A on 14.074 and the radio
+// puts it on our restored pan, so the pan is centered on the receiver. The
+// operator's last frequency was 7.074. The slice must open there, on the same
+// pan (never a second one).
+void testReceiverCenteredPanUsesLastFrequency()
+{
+    Inputs in;
+    in.hasRestoredPan = true;
+    in.restoredPanCenterMhz = 14.074000;   // the receiver's dial
+    in.lastFreqMhz = 7.074000;
+    in.lastMode = QStringLiteral("DIGU");
+    in.radioProgramHoldsSlice = true;
+
+    Decision d = decide(in);
+    check(d.action == Action::ReuseRestoredPan,
+          "7685: receiver on the radio: the restored pan is still reused");
+    check(freqEq(d.freqMhz, 7.074000),
+          "7685: receiver on the radio: the slice opens on LastFrequency");
+    check(!freqEq(d.freqMhz, 14.074000),
+          "7685: receiver on the radio: the slice does not open on the receiver's frequency");
+    check(d.mode == QStringLiteral("DIGU"), "7685: mode from LastMode");
+
+    // No LastFrequency saved: the pan center is all there is.
+    in.lastFreqMhz = 0.0;
+    d = decide(in);
+    check(freqEq(d.freqMhz, 14.074000),
+          "7685: receiver on the radio, no LastFrequency: fall back to the pan center");
+
+    // No receiver: #3212 stands, the pan center wins.
+    in.lastFreqMhz = 7.074000;
+    in.radioProgramHoldsSlice = false;
+    d = decide(in);
+    check(freqEq(d.freqMhz, 14.074000),
+          "7685: no receiver: the pan center still wins over LastFrequency (#3212)");
+
+    // No restored pan: the flag changes nothing.
+    in.hasRestoredPan = false;
+    in.radioProgramHoldsSlice = true;
+    d = decide(in);
+    check(d.action == Action::CreateNewPan && freqEq(d.freqMhz, 7.074000),
+          "7685: no restored pan: a new pan on LastFrequency, as before");
+}
+
 int main()
 {
+    testReceiverCenteredPanUsesLastFrequency();
     testIssue3212BundleScenario();
     testNoRestoredPanCreatesNew();
     testNoRestoredPanNoSettingsUsesDefaults();

@@ -12839,6 +12839,9 @@ void RadioModel::ensureDefaultSlicePreferringRestoredPan()
         in.hasRestoredPan = true;
         in.restoredPanCenterMhz = restored->centerMhz();
     }
+    // A reserved slice belongs to a program on the radio. With no slice of our
+    // own, the restored pan is centered on that program's frequency (#7685).
+    in.radioProgramHoldsSlice = !m_reservedSlices.isEmpty();
 
     const SliceRecreatePolicy::Decision d = SliceRecreatePolicy::decide(in);
     const QString freqStr = QString::number(d.freqMhz, 'f', 6);
