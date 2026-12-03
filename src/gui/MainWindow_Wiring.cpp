@@ -8168,58 +8168,46 @@ void MainWindow::wireMeters()
         const auto clickAction = kpa500ClickAction(label, !m_kpa500Conn.controlAvailable());
         const Qt::CursorShape wantedCursor = clickAction != Kpa500ClickAction::None
             ? Qt::PointingHandCursor : Qt::ArrowCursor;
-        // Skip full re-paint only when both the display label and actionability
-        // are unchanged — controlAvailable() can change without the label changing
-        // (e.g. forward power 0→3 W while OPERATE). (#7549)
+        // Compute action text once — shared by the tooltip and accessible description
+        // so the two cannot drift. Blocked states in the click cycle show the reason;
+        // transmitActive() identifies the transmit case so other blocking conditions
+        // (power-off pending, power-check mode, non-responding link) get a neutral
+        // message rather than the misleading "while transmitting". (#7549)
+        QString actionText;
+        if (clickAction == Kpa500ClickAction::Standby) {
+            actionText = tr("Click to switch to Standby");
+        } else if (clickAction == Kpa500ClickAction::Operate) {
+            actionText = tr("Click to switch to Operate");
+        } else if (clickAction == Kpa500ClickAction::ClearFault) {
+            actionText = tr("Click to clear fault");
+        } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
+            // State is in the click cycle but control is blocked — give the reason.
+            if (m_kpa500Conn.maintenanceBusy())
+                actionText = tr("Unavailable during amplifier maintenance");
+            else if (m_kpa500Conn.transmitActive())
+                actionText = tr("Unavailable while transmitting");
+            else
+                actionText = tr("Unavailable");
+        }
+        // Skip full re-paint when label, cursor, and action text are all unchanged.
+        // actionText catches reason changes (e.g. maintenance→transmit) where the
+        // cursor stays at arrow and the label stays the same. (#7549)
         if (!force && m_kpa500StateLabel->text() == label
-                && m_kpa500Container->cursor().shape() == wantedCursor) {
+                && m_kpa500Container->cursor().shape() == wantedCursor
+                && m_kpa500Container->accessibleDescription() == actionText) {
             return;
         }
         setIndicatorStyle(m_kpa500Indicator, m_kpa500StateLabel, label, token);
         m_kpa500Container->setCursor(wantedCursor);
-        // Tooltip shows what a click will do; plain name when blocked or not in the click cycle.
-        if (clickAction == Kpa500ClickAction::Standby) {
-            m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to switch to Standby"));
-        } else if (clickAction == Kpa500ClickAction::Operate) {
-            m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to switch to Operate"));
-        } else if (clickAction == Kpa500ClickAction::ClearFault) {
-            m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to clear fault"));
-        } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
-            // State is in the click cycle but control is blocked — mirror the description.
-            QString reason;
-            if (m_kpa500Conn.maintenanceBusy())
-                reason = tr("Unavailable during amplifier maintenance");
-            else if (m_kpa500Conn.transmitActive())
-                reason = tr("Unavailable while transmitting");
-            else
-                reason = tr("Unavailable");
-            m_kpa500Container->setToolTip(tr("Elecraft KPA500\n") + reason);
-        } else {
+        // Tooltip: "Elecraft KPA500" with the action or reason on the second line,
+        // or just the plain name when no action is available.
+        if (!actionText.isEmpty())
+            m_kpa500Container->setToolTip(tr("Elecraft KPA500\n%1").arg(actionText));
+        else
             m_kpa500Container->setToolTip(tr("Elecraft KPA500"));
-        }
         // Accessible description per-state (docs/a11y.md, #7549).
-        QString desc;
-        if (clickAction == Kpa500ClickAction::Standby) {
-            desc = tr("Click to switch to Standby");
-        } else if (clickAction == Kpa500ClickAction::Operate) {
-            desc = tr("Click to switch to Operate");
-        } else if (clickAction == Kpa500ClickAction::ClearFault) {
-            desc = tr("Click to clear fault");
-        } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
-            // State is in the click cycle but control is blocked — give the reason.
-            // Use busy() to identify the transmit case; other blocking conditions
-            // (power-off pending, power-check mode, non-responding link) get a
-            // neutral message rather than the misleading "while transmitting". (#7549)
-            if (m_kpa500Conn.maintenanceBusy())
-                desc = tr("Unavailable during amplifier maintenance");
-            else if (m_kpa500Conn.transmitActive())
-                desc = tr("Unavailable while transmitting");
-            else
-                desc = tr("Unavailable");
-        }
-        if (m_kpa500Container->accessibleDescription() != desc) {
-            m_kpa500Container->setAccessibleDescription(desc);
-        }
+        if (m_kpa500Container->accessibleDescription() != actionText)
+            m_kpa500Container->setAccessibleDescription(actionText);
         // Accessibility: state word in the name, not just color (docs/a11y.md).
         m_kpa500Container->setAccessibleName(
             QStringLiteral("KPA500: %1").arg(

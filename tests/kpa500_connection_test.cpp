@@ -321,23 +321,25 @@ public:
               !follow.controlAvailable() && writes.isEmpty());
         follow.setTransmitting(false);
 
-        // 3. Power-off requested.
-        follow.setPower(false);
-        writes.clear();
-        follow.setOperate(true);
-        check("Power-off pending suppresses controlAvailable() and setOperate() writes nothing",
-              !follow.controlAvailable() && writes.isEmpty());
-        follow.m_parser.feed("^ON0;");
-
-        // 4. Amplifier connected but not yet responding (e.g. just reconnected,
-        //    no valid reply received yet). Kpa500ConnectionTest is a friend so
-        //    m_responding is directly accessible. (#7549)
+        // 3. Amplifier connected but not yet responding (e.g. just reconnected,
+        //    no valid reply received yet). Runs before the power-off case,
+        //    while the amplifier is still idle, so only m_responding blocks.
+        //    Kpa500ConnectionTest is a friend so m_responding is directly
+        //    accessible. (#7549)
         follow.m_responding = false;
         writes.clear();
         follow.setOperate(true);
         check("Non-responding link suppresses controlAvailable() and setOperate() writes nothing",
               !follow.controlAvailable() && writes.isEmpty());
         follow.m_responding = true;
+
+        // 4. Power-off requested.
+        follow.setPower(false);
+        writes.clear();
+        follow.setOperate(true);
+        check("Power-off pending suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_parser.feed("^ON0;");
 
         follow.disconnect();
         writes.clear();
