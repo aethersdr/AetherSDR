@@ -463,17 +463,13 @@ QString xvtrListSummary(const QVector<XvtrPolicy::Transverter>& xvtrs)
     return entries.isEmpty() ? QStringLiteral("(none)") : entries.join(QStringLiteral("; "));
 }
 
-QString xvtrForBandSummary(const QString& bandName, const QString& stackKey,
+QString xvtrForBandSummary(const QString& stackKey,
                            const QVector<XvtrPolicy::Transverter>& xvtrs)
 {
-    // The key is what was sent, so it names the transverter that answered even
-    // when it is not named after the band (#7662).
+    // Only an X<index> key selects a transverter; a native, utility or
+    // declared key means none answered, whatever its name (#7662).
     for (const auto& xvtr : xvtrs) {
         if (stackKey == QStringLiteral("X%1").arg(xvtr.index))
-            return xvtrSummary(xvtr);
-    }
-    for (const auto& xvtr : xvtrs) {
-        if (xvtr.name == bandName)
             return xvtrSummary(xvtr);
     }
     return QStringLiteral("(none)");
