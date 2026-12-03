@@ -16,9 +16,11 @@ namespace AetherSDR {
 // document, so this is a clean-room input under constitution Principle IV.
 // See docs/architecture/rfkit-amplifier-design.md for the design note.
 //
-// Additional protocol authority, for one request only (accepted by the
-// maintainer, RFC #6712, under Principle IV): the community-modified
-// restServer.py that adds PUT /tuner {"tuner_mode":"START"}. It is not a
+// Additional protocol authority (accepted by the maintainer, RFC #6712, under
+// Principle IV): the community-modified restServer.py that adds
+// PUT /tuner {"tuner_mode":"START"}. The same server is where the AUTO_TUNING_*
+// tuner modes and the /data status text (status = str(errorState)) were read
+// from. It is not a
 // manufacturer document, and its limits are these:
 //   - one server variant was inspected; others may differ;
 //   - the amplifier's updater overwrites the modification;

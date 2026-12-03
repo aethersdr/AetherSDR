@@ -72,7 +72,6 @@ public:
     struct Reply {
         int status{200};
         QByteArray body;
-        QByteArray allow{};  // sent as an Allow header when not empty
     };
 
     StubAmp()
@@ -105,7 +104,7 @@ public:
             R"({"temperature":{"value":40,"unit":"C"},"voltage":{"value":50,"unit":"V"},)"
             R"("current":{"value":10,"unit":"A"},"forward":{"value":800,"max_value":1500,"unit":"W"},)"
             R"("reflected":{"value":20,"max_value":300,"unit":"W"},"swr":{"value":1.3,"max_value":10,"unit":""}})"};
-        routes["GET /data"] = {200, R"({"band":{"value":20,"unit":"m"},"frequency":{"value":14200,"unit":"kHz"},"status":"OK"})"};
+        routes["GET /data"] = {200, R"({"band":{"value":20,"unit":"m"},"frequency":{"value":14200,"unit":"kHz"},"status":""})"};
         routes["GET /tuner"] = {200, R"({"mode":"AUTO","setup":"CL"})"};
         routes["GET /operate-mode"] = {200, R"({"operate_mode":"STANDBY"})"};
         routes["GET /operational-interface"] = {200, R"({"operational_interface":"CAT"})"};
@@ -163,7 +162,6 @@ private:
                 if (!guard) { return; }
                 const qsizetype promised = reply.body.size() + (truncateReplies ? 64 : 0);
                 QByteArray out = "HTTP/1.1 " + QByteArray::number(reply.status) + " X\r\n"
-                    + (reply.allow.isEmpty() ? QByteArray() : "Allow: " + reply.allow + "\r\n")
                     + "Content-Type: application/json\r\nContent-Length: "
                     + QByteArray::number(promised) + "\r\n\r\n" + reply.body;
                 guard->write(out);

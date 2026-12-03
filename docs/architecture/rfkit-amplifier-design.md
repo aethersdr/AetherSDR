@@ -169,8 +169,7 @@ never transmits (Principle VI).
   runs the modified server (TUNE)** in the RF-KIT device settings (off by
   default, `Rfkit/ModifiedServer`). Nothing is ever sent to find out whether the
   server has the route: an amplifier with the setting off sees no new traffic,
-  and this applet never touches its sleep timer. (An earlier draft probed with
-  `OPTIONS /tuner`; the maintainer ruled that out.) On the server inspected, a
+  and this applet never touches its sleep timer. On the server inspected, a
   PUT handler resets the amplifier's sleep timer and wakes a sleeping amplifier,
   and the first request after sleep can take about 5 s, so the TUNE button greys
   until the amplifier answers.
@@ -206,9 +205,10 @@ never transmits (Principle VI).
 - The amplifier's name is operator-set text, so it sits in an elided label that
   gives way to the connection pill and shows the whole name in a tooltip.
 - A TUNE button is hidden unless the operator ticked the modified-server
-  setting. It is enabled in every tuner state except BYPASS and OFF (where the
-  amplifier's server refuses a tune), disables itself on click until the next
-  status arrives (one start per click), and reads TUNING (amber) only from the
+  setting. It is enabled only while the tuner reads AUTO or MANUAL and the
+  amplifier is connected (the server refuses a tune in BYPASS and OFF),
+  disables itself on click until the next status arrives (one start per
+  click), and reads TUNING (amber) only from the
   amplifier's own tuner readback. A blue outline hints that the forward power
   from `/power` is inside the 4 to 39 W the manual gives for tuning (section 7.2;
   10 W recommended, noted in the tooltip); it is a hint only, derived from the
