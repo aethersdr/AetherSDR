@@ -306,7 +306,7 @@ Notes:
 
 ### Tune notifications
 
-`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops. `tune:-1,true` keys nothing.
+`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops, and another client's `tune:<trx>,false` leaves it running and is answered with `tune:<trx>,true;`. Any client can still stop a tune started in AetherSDR or by the radio. `tune:-1,true` keys nothing.
 
 ### Sensor telemetry
 
