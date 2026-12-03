@@ -619,7 +619,7 @@ void moxKeysFlexDigitalMode()
 }
 
 // DAX/TCI transmit audio that stops inside AudioEngine is counted by the gate
-// that stopped it. Before, each of these was a bare return (#4640).
+// that stopped it (#4640).
 void feedDropsAreCountedByReason()
 {
     Fixture f;
@@ -774,6 +774,10 @@ void chainNamesFirstMissingStage()
     const QJsonObject foreign = DaxTxChain::build(
         chainState({{"stream_selected", false}, {"foreign_owner", "0x0badcafe"}}), flowing);
     expect(foreign, "stream_selected", "client 0x0badcafe holds", "a foreign owner is named in the verdict");
+    expect(DaxTxChain::build(chainState({{"stream_created", false}, {"stream_selected", false},
+                                         {"foreign_owner", "0x0badcafe"}}), flowing),
+           "stream_created", "client 0x0badcafe holds the selected one",
+           "with no stream of its own, the verdict names the client that holds the selected one");
     check(foreign.value("foreign_owner").toString() == QLatin1String("0x0badcafe"),
           "and reported as foreign_owner");
     expect(DaxTxChain::build(chainState({{"stream_selected", false}, {"uncertain", true}}), flowing),
@@ -902,8 +906,12 @@ void chainJudgesTheLatestAudio()
     check(f.audio.daxTxFeedDiagnostics().value("keyed_seq").toInteger()
               > f.audio.daxTxFeedDiagnostics().value("last_outcome_seq").toInteger(),
           "the feed publishes the key-up's sequence number, newer than the last outcome");
+    // A block goes out first: a second stamp would be newer than it.
+    f.audio.feedDaxTxAudio(pcm, context);
+    const qint64 keyedBefore = f.audio.daxTxFeedDiagnostics().value("keyed_seq").toInteger();
     f.audio.setRadioTransmitting(true, false);
-    check(verdict("a repeated transmit report").value("verdict").toString() == staleTci.value("verdict").toString(),
+    check(f.audio.daxTxFeedDiagnostics().value("keyed_seq").toInteger() == keyedBefore
+          && verdict("a repeated transmit report").value("first_missing").toString().isEmpty(),
           "a repeated transmit report is not a new key-up");
     f.audio.setTciTxAudioCounters({});
     f.audio.setRadioTransmitting(false, false);
@@ -999,6 +1007,28 @@ void chainIsPublishedFromTheModel()
     f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
     check(f.model.daxTxChainState().value("stream_selected").toBool(),
           "a radio-confirmed take reads as stream_selected");
+
+    // Keyed with transmit dax=0 on the engine's low-latency route: both
+    // readers must pass the engine's route in, or the flag reads as a fault.
+    f.model.handleStatusForTest(QStringLiteral("interlock"),
+        {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
+         {QStringLiteral("tx_client_handle"), QStringLiteral("0x12345678")}});
+    const QJsonObject keyedState = f.model.daxTxChainState();
+    check(keyedState.value("radio_transmitting").toBool() && !keyedState.value("dax_on").toBool()
+          && !f.audio.daxTxUseRadioRoute(),
+          "keyed, transmit dax=0, low-latency route");
+    const auto sourceStage = [](const QJsonObject& chain) {
+        const QJsonObject source = chain.value("stages").toArray().at(2).toObject();
+        std::printf("    dax_source_on: %s\n", qPrintable(source.value("detail").toString()));
+        return source.value("stage").toString() == QLatin1String("dax_source_on")
+            && source.value("judged").toBool() && source.value("ok").toBool();
+    };
+    check(sourceStage(AutomationServerTestAccess::call(f.bridge, {{"cmd", "get"}, {"model", "daxtx"}})
+                          .value("txChain").toObject()),
+          "get daxtx judges the DAX flag against the engine's route");
+    check(sourceStage(DeviceDiagnostics::buildAudioDevicesSnapshot(&f.audio, f.model.troubleshootingSnapshot())
+                          .value("tx_chain").toObject()),
+          "and so does the Slice Troubleshooting report");
 }
 
 // A DAX-audio key-up refused because this client's stream is deselected says

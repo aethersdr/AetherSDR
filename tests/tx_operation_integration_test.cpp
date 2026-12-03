@@ -4745,8 +4745,8 @@ void teardownReleasesHeldMoxOnce()
 
 #ifdef HAVE_WEBSOCKETS
 // TX audio that stops in the TCI IO worker, before AudioEngine, is counted by
-// the gate that stopped it. Before, each was a bare return (#4640). The server
-// is never started, so no socket is opened.
+// the gate that stopped it (#4640). The server is never started, so no socket
+// is opened.
 void tciTxAudioDropsAreCountedByReason()
 {
     using Access = TxOperationIntegrationTestAccess;

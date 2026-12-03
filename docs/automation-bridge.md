@@ -3457,8 +3457,13 @@ is no RF" by naming the first stage that is missing:
 sentence, and `foreign_owner` is the handle of another client that holds a
 selected `dax_tx` stream, when there is one. The stream and key stages describe
 the moment of the read. The counters run from app start, so the audio stage is
-judged on the most recent block alone: a good over earlier in the session does
-not hide a failing one.
+judged on the most recent outcome since the key-up: neither a good over earlier
+in the session nor a block dropped in receive speaks for the over in progress.
+It is not judged on age: one good block followed by silence still reads as
+present until the next key-up.
+
+When this client has no stream and another client holds the selected one, the
+`stream_created` detail names that client instead of advising a new stream.
 
 `feed` holds those counters: blocks in on the DAX path, packets sent
 (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
@@ -3466,8 +3471,11 @@ dropped inside the audio engine by reason (`wspr_active`,
 `stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
 `mic_voice_active`, `input_rejected`, `packet_not_permitted`), with
 `blocks_dropped`, `last_drop`, `last_outcome` (`none`, `sent` or `dropped`),
-`last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio the engine generates itself on that
-path: the WSPR beacon and the AX.25 modem. `feed.tci` is the TCI layer's count
+`last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
+beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
+means the packet left the audio engine: one refused at the very end of an over
+is still counted. On Linux and macOS, bridge audio stopped before the engine
+(RADE active, or the engine's DAX TX mode off) is not counted by either layer. `feed.tci` is the TCI layer's count
 of frames that never got that far (`not_tx_client`, `tx_context_closed`,
 `malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
 is null only when the app has no TCI server object. A new drop reason is

@@ -10,17 +10,10 @@
 
 namespace AetherSDR {
 
-// Counters for transmit audio that stops before the radio (#4640). Two layers
-// hold one each: the TCI IO worker and AudioEngine. Both are written on a
-// realtime or IO thread and read from the GUI thread, so every field is atomic
-// and the counts only ever grow.
-//
-// noteDrop() also says when a drop is worth a log line. A program that plays
-// audio while the radio is in receive drops a block every few milliseconds, so
-// the rule is one line per episode, not one per interval: a line is due when
-// the reason differs from the last one logged, or audio got through since, and
-// at least kLogIntervalMs has passed. A steady stream of identical drops logs
-// once and then stays quiet until something changes.
+// Counters for transmit audio that stops before the radio (#4640), one set in
+// the TCI IO worker and one in AudioEngine. Written on a realtime or IO thread
+// and read from the GUI thread, so every field is atomic.
+
 // One sequence across every counter set, so a reader can tell which layer's
 // last outcome is the newer one.
 inline std::atomic<quint64> g_txAudioOutcomeSequence{0};
@@ -42,7 +35,10 @@ public:
         stampOutcome();
     }
 
-    // True when this drop should be logged. nowMs is any monotonic clock.
+    // True when this drop should be logged: once per episode, not per block.
+    // A line is due when the reason differs from the last one logged, or audio
+    // got through since, and kLogIntervalMs has passed. nowMs is any monotonic
+    // clock.
     bool noteDrop(Reason reason, qint64 nowMs)
     {
         const auto index = static_cast<std::size_t>(reason);

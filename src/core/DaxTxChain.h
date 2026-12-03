@@ -7,22 +7,10 @@
 namespace AetherSDR {
 
 // The DAX TX chain's own verdict (#4640): which stage between "a program plays
-// transmit audio" and "the radio has it" is the first one missing.
-//
-// It measures nothing new. `state` is RadioModel::daxTxChainState(): the
-// stream, its radio-reported owner and selection, the radio's `transmit dax`
-// flag and the interlock's transmit state. `feed` is
-// AudioEngine::daxTxFeedDiagnostics(): the drop counters of both audio layers.
-// Pure, so every stage can be tested without a radio or a socket.
-//
-// The stream and key stages describe the moment of the snapshot. The counters
-// run from app start, so the audio stage is judged on the most recent outcome
-// since the last key-up: neither a good over earlier in the session nor a
-// block dropped in receive says anything about the over in progress.
-// The radio's `transmit dax` flag is judged only while the radio transmits.
-// TCI and AetherSDR's own sources set it at key-up and hand it back; a CAT,
-// footswitch or MOX over uses it as it stands. At rest it does not predict
-// the next over.
+// transmit audio" and "the radio has it" is the first one missing. Pure:
+// `state` is RadioModel::daxTxChainState(), `feed` is
+// AudioEngine::daxTxFeedDiagnostics(). The rules for each stage are in
+// docs/automation-bridge.md, under `txChain`.
 namespace DaxTxChain {
 
 inline QJsonObject stage(const QString& name, bool ok, const QString& detail, bool judged = true)
@@ -71,7 +59,9 @@ inline QJsonObject build(const QJsonObject& state, const QJsonObject& feed)
     if (!created) {
         createdDetail = state.value(QStringLiteral("create_pending")).toBool()
             ? QStringLiteral("the stream is being created")
-            : QStringLiteral("no DAX TX stream yet; a DAX-audio key-up or the TX stream toggle creates it");
+            : !foreignOwner.isEmpty()
+                ? QStringLiteral("AetherSDR has no DAX TX stream; client %1 holds the selected one").arg(foreignOwner)
+                : QStringLiteral("no DAX TX stream yet; a DAX-audio key-up or the TX stream toggle creates it");
     }
 
     QString selectedDetail = QStringLiteral("selected, confirmed by the radio");
@@ -88,7 +78,8 @@ inline QJsonObject build(const QJsonObject& state, const QJsonObject& feed)
         }
     }
 
-    // In receive the flag is not judged: see the note at the top.
+    // In receive the flag is not judged: a key-up may set it, so at rest it
+    // does not predict the next over.
     const bool sourceJudged = keyed;
     const bool sourceOk = !sourceJudged || daxOn || !radioRoute;
     const QString sourceFlag = daxOn ? QStringLiteral("transmit dax=1") : QStringLiteral("transmit dax=0");
