@@ -1647,6 +1647,21 @@ void RadioSetupDialog::buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackPa
     });
     addFormRow(detail, tr("TUNE"), tuneEnabled);
 
+    // Removing the amplifier forgets the opt-in too: a re-added (possibly stock
+    // or updater-reverted) amplifier starts with TUNE off, the ruled default.
+    const auto previousAfterRemoval = ui.afterRemoval;
+    ui.afterRemoval = [this, previousAfterRemoval, tuneEnabled]() {
+        if (previousAfterRemoval) {
+            previousAfterRemoval();
+        }
+        PeripheralSettings::clearDeviceField("Rfkit", "ModifiedServer");
+        const QSignalBlocker blocked(tuneEnabled);
+        tuneEnabled->setChecked(false);
+        if (m_rfkit) {
+            m_rfkit->setTuneEnabled(false);
+        }
+    };
+
     m_peripheralRowSavers.append([u]() {
         if (!u->addressEdit || !u->addressEdit->text().trimmed().isEmpty()) {
             return;

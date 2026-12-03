@@ -397,9 +397,10 @@ The **RF-KIT Amplifier** applet:
   never touches its sleep timer. A failed tune is not reported by the amplifier,
   so AetherSDR cannot show a result. If the amplifier is asleep, TUNE wakes it,
   which can take several seconds while the button stays grey. The button is
-  enabled in every tuner state except ATU BYP and ATU OFF, where the amplifier
-  refuses a tune, and reads **TUNING** while the amplifier
-  reports a tune in progress. **The amplifier only tunes while a tune carrier is
+  available while the tuner is in Auto or Manual (the amplifier refuses a tune
+  when the tuner is bypassed or off). It is disabled while the amplifier
+  reports a tune in progress, when it reads **TUNING**, while the tuner state is
+  unknown, and while the amplifier is disconnected. **The amplifier only tunes while a tune carrier is
   being transmitted, and AetherSDR does not transmit one:** start the radio's
   own TUNE first, then press TUNE here. The button turns amber while the
   amplifier reports a tune in progress.
@@ -414,11 +415,12 @@ The **RF-KIT Amplifier** applet:
   transmission in that range, including MOX, because the amplifier cannot tell a
   tune from other transmit; the amplifier's own Tune button behaves the same
   way. The hint never blocks
-  anything: TUNE stays clickable in every state and the amplifier makes the final
-  decision. The manual's procedure is to put the amplifier in standby first. The
+  anything: it does not change whether TUNE is available, and the amplifier makes
+  the final decision. The manual's procedure is to put the amplifier in standby first. The
   tuner can be switched off per band on the amplifier (Menu → Settings → Tuner →
   Tuner On/Off), which is when you will see **ATU OFF**.
-- The amplifier's own status text and, when it reports one, an error banner.
+- A red error banner when the amplifier reports an error: the status text from
+  `/data`, and the operational-interface error on its own line.
 - **OPERATE / STANDBY**, **TUNE** and **RESET** share one row at one width. The
   OPERATE label changes only when the amplifier confirms.
 - **ANT** buttons for the internal antennas (1–4). Antennas the amplifier

@@ -95,10 +95,10 @@ int main()
     // ── /data ─────────────────────────────────────────────────────────────
     {
         const auto d = parseData(
-            R"({"band":{"value":20,"unit":"m"},"frequency":{"value":14200,"unit":"kHz"},"status":"OK"})");
+            R"({"band":{"value":20,"unit":"m"},"frequency":{"value":14200,"unit":"kHz"},"status":"High SWR"})");
         report("parseData decodes band, frequency and status",
                d.has_value() && d->band.value == 20 && d->band.unit == "m"
-                   && d->frequency.value == 14200 && d->status == "OK");
+                   && d->frequency.value == 14200 && d->status == "High SWR");
     }
     report("parseData rejects a document without a frequency",
            !parseData(R"({"band":{"value":20,"unit":"m"},"status":"OK"})").has_value());

@@ -6081,7 +6081,8 @@ add_test(NAME rfkit_protocol_test COMMAND rfkit_protocol_test)
 # out-of-range antennas before the wire, a non-RF-KIT peer, an oversized
 # response, an invalid address, and link loss after repeated failures. A
 # loopback mock of the vendor's documented, versioned HTTP API (RFKIT API
-# 0.9.0), the case docs/agents/tests-ci.md allows. Socket-owning: binds one
+# 0.9.0) plus the community server's PUT /tuner start route (RFC #6712), the
+# case docs/agents/tests-ci.md allows. Socket-owning: binds one
 # ephemeral 127.0.0.1 TCP listener per scenario and skips (exit 77) if it
 # cannot. Isolated settings dir per the CMake contract: LogManager pulls in
 # AppSettings.

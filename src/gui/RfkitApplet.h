@@ -19,8 +19,9 @@ class HGauge;
 //
 // The vendor's REST API exposes the tuner read-only, so by default the tuner
 // appears here as a status line and an indicator. A TUNE button appears only
-// when the amplifier's server was found to accept a tune request (an
-// amplifier whose restServer.py has been modified to add one); it asks, and
+// when the operator has said, in Radio Setup, that the amplifier runs a
+// modified REST server (restServer.py with a tune start); nothing is ever
+// sent to find out. The button asks, and
 // the tuner state shown is always the amplifier's own readback. What the
 // vendor API does let the operator change — operate/standby, the active
 // antenna, and clearing an error — are the other controls below. The operational interface
@@ -52,8 +53,8 @@ private:
     void refreshAntennas();
     QString extIndicatorDescription() const;
     void refreshTuneButton();
-    // Paints the header's tuner pill: green when the tuner is in use, red when
-    // bypassed or off, neutral when unknown or disconnected.
+    // Paints the ATU pill: green when the tuner is in use, red only for ATU NO
+    // TUNE, neutral for bypassed, off, unknown or disconnected.
     void setTunerPill(Rfkit::TunerPill pill);
     // True when the amplifier is reporting something: a non-empty status text
     // (idle is the empty string) or an operational-interface error.
@@ -84,7 +85,7 @@ private:
     QLabel* m_faultLabel{nullptr};
 
     QPushButton* m_operateBtn{nullptr};
-    QLabel* m_tunerPill{nullptr};      // read-only tuner state, beside the connection pill
+    QLabel* m_tunerPill{nullptr};      // read-only tuner state, at the start of the ATU line
     QPushButton* m_tuneBtn{nullptr};   // asks for a tune; only shown when supported
     QPushButton* m_resetErrorBtn{nullptr};
     // One button per internal antenna (the API allows 1-4), plus a read-only

@@ -39,6 +39,7 @@ public:
     explicit ElidedLabel(QWidget* parent) : QLabel(parent)
     {
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        setTextFormat(Qt::PlainText);  // operator-typed text, never rich text
     }
     void setFullText(const QString& text)
     {
@@ -309,7 +310,7 @@ RfkitApplet::RfkitApplet(QWidget* parent)
     vbox->addLayout(infoGrid);
 
     // Tuner status line: read-only. A TUNE button (below) appears only when the
-    // amplifier's server was found to accept a tune request.
+    // operator ticked the modified-server setting in Radio Setup.
     // The tuner state leads the line as a read-only indicator, styled like the
     // KPA1500's ATU IN: a status, not a control, so it is a label that cannot
     // be clicked or focused.
@@ -331,6 +332,7 @@ RfkitApplet::RfkitApplet(QWidget* parent)
 
     // ── Fault banner (own row, only shown when the device reports an error) ─
     m_faultLabel = new QLabel(this);
+    m_faultLabel->setTextFormat(Qt::PlainText);  // the amplifier's own text, never rich text
     m_faultLabel->setWordWrap(true);
     theme.applyStyleSheet(m_faultLabel,
         "QLabel { color: {{color.accent.danger}}; font-size: 10px; font-weight: bold; }");
@@ -412,7 +414,8 @@ RfkitApplet::RfkitApplet(QWidget* parent)
             tr("Clear the RF-KIT's error state? Make sure the cause of the error has been "
                "resolved first."),
             QMessageBox::Yes | QMessageBox::No);
-        if (reply == QMessageBox::Yes) {
+        // The fault may have cleared while the dialog was open.
+        if (reply == QMessageBox::Yes && errorShowing()) {
             emit errorResetRequested();
         }
     });
@@ -636,7 +639,7 @@ void RfkitApplet::refreshTuneButton()
 bool RfkitApplet::errorShowing() const
 {
     const bool statusText = m_status.data && !m_status.data->status.trimmed().isEmpty();
-    const bool ifaceError = m_status.interfaceState && !m_status.interfaceState->error.isEmpty();
+    const bool ifaceError = m_status.interfaceState && !m_status.interfaceState->error.trimmed().isEmpty();
     return statusText || ifaceError;
 }
 
