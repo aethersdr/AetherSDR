@@ -557,7 +557,8 @@ TOOLS = [
             "GPU panadapter content is captured correctly via "
             "framebuffer readback. Special targets: 'pan', "
             "'pan-visible', 'pan-composite' with `selector` = pan "
-            "index. Returns the image inline (and the saved file path)."),
+            "index. Returns the saved file path and, when readable and small "
+            "enough, the image inline."),
         "inputSchema": {"type": "object", "properties": {
             "target": {"type": "string"},
             "selector": {"type": "string",
@@ -1159,8 +1160,8 @@ def handle_tool(name, args):
 
     if name == "grab_widget":
         target = args["target"]
-        # A wrapper-generated default path is unique per call (mkstemp) and is
-        # ours to delete; a caller-supplied path belongs to the caller (#4249).
+        # Clean up generated placeholders on failure; retain captures and
+        # never delete caller-supplied paths (#4249).
         own_file = not args.get("path")
         if own_file:
             fd, out = tempfile.mkstemp(prefix="aether-mcp-grab-", suffix=".png")
@@ -1178,6 +1179,7 @@ def handle_tool(name, args):
                 # The bridge wrote no capture; never attach whatever file
                 # happens to sit at the path.
                 return {"content": content}
+            keep = True
             path = resp.get("path", out)
             try:
                 size = os.path.getsize(path)
@@ -1187,8 +1189,6 @@ def handle_tool(name, args):
                                         "data": base64.b64encode(f.read()).decode(),
                                         "mimeType": "image/png"})
                 else:
-                    # The caller is told to read the file, so keep it.
-                    keep = True
                     content[0]["text"] += (f"\n(image {size} bytes — too large "
                                            f"to inline, read it from {path})")
             except OSError as e:
