@@ -422,9 +422,9 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.hasRadioPttReadback = true;
     c.radioPttObservation = std::nullopt;   // the full readback above covers it
     c.txSliceControl = std::nullopt;
-    // Official CI-V guides for both network targets define command 17 text
-    // keying and 17 FF abort. Keep other model profiles dark until verified.
-    c.hasRadioSideCwKeyer = profile.cwTextKeyer.has_value();
+    // The IC-7110 has a documented CI-V text keyer, but its app profile is
+    // receive-only until TX routing and regional limits are qualified.
+    c.hasRadioSideCwKeyer = c.canTransmit && profile.cwTextKeyer.has_value();
     c.cwTextControl = std::nullopt;
     c.hostCwKeyingControl = std::nullopt;
     c.cwTextKeyerName = QStringLiteral("CWK");
