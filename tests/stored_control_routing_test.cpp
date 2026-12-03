@@ -1,3 +1,4 @@
+#include "models/MemoryAutomation.h"
 #include "TestSettingsProfile.h"
 #include "RadioSetupControlFixture.h"
 #include "core/AppSettings.h"
@@ -7,6 +8,7 @@
 #include "models/TransmitModel.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QEventLoop>
 #include <QTimer>
@@ -21,7 +23,8 @@ using namespace AetherSDR;
 namespace AetherSDR {
 class StoredControlTestAccess {
 public:
-    static void memory(RadioModel& model, const MemoryDelta& delta) { model.applyMemoryChanges(delta); }
+    static void serial(RadioModel& model, const QString& value) { model.m_lastInfo.serial = value; }
+    static void memory(RadioModel& model, const MemoryDelta& delta) { model.applyMemoryChanges(delta, true); }
     static void profile(RadioModel& model, const ProfileDelta& delta) { model.applyProfileChanges(delta); }
     static void line(RadioModel& model, const QString& text) { model.handleLineForTest(text); }
     static void capabilitiesChanged(RadioModel& model) { model.refreshCwProfilesOnCapabilityChange(); }
@@ -404,6 +407,175 @@ void reentrantPublication()
     accepted({RadioControlReply::Kind::Accepted, 0, {}});
     check(completions == 1, "reentrant cancellation completes once");
 }
+void bridgeMemorySessionSwitch()
+{
+    RadioModel model;
+    RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+    StoredControlTestAccess::serial(model, "TEST-A");
+    MemoryAutomation service(model);
+    QJsonObject listed;
+    service.execute("list", {}, [&](const QJsonObject& r) { listed = r; });
+    const QString store = listed.value("store").toObject().value("id").toString();
+    int replies = 0;
+    QJsonObject final;
+    service.execute("create", {{"store", store}, {"requestId", "session-switch"},
+        {"fields", QJsonObject{{"name","Session fence"}, {"group","Test"}, {"frequencyHz",146520000}, {"mode","FM"}}}},
+        [&](const QJsonObject& r) { ++replies; final = r; });
+    check(backend->commands == QStringList{"memory create"}, "held create reached only store A");
+    if (backend->replies.empty()) { return; }
+    const auto delayed = backend->replies.front();
+    RadioSetupControlTestAccess::replaceConnectionGeneration(model);
+    delayed({RadioControlReply::Kind::Accepted, 0, "42"});
+    QCoreApplication::processEvents();
+    check(replies == 1 && final.value("outcome") == "cancelled", "late A result cannot complete a B write");
+    check(backend->commands == QStringList{"memory create"}, "no populate or cleanup reached B");
+}
+
+// Acknowledging the allocation reserves a candidate. Hold its population reply
+// beyond the production deadline to exercise the same deferred completion as
+// a lost radio reply. No transport or physical radio participates.
+void bridgeLostCreate()
+{
+    RadioModel model;
+    RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+    StoredControlTestAccess::serial(model, "TEST-A");
+    MemoryAutomation service(model);
+    QJsonObject list;
+    service.execute("list", {}, [&](const QJsonObject& reply) { list = reply; });
+    const auto storeId = list["store"].toObject()["id"];
+    const QJsonObject fields{{"name", "Lost create"}, {"group", "Test"}, {"frequencyHz", 146520000}, {"mode", "FM"}};
+    const QJsonObject params{{"store", storeId}, {"requestId", "lost-create"}, {"fields", fields}};
+    QJsonObject result;
+    QJsonObject missingAllocation;
+    QEventLoop loop;
+    int completions = 0;
+    const auto received = [&] { if (++completions == 2) { loop.quit(); } };
+    service.execute("create", params, [&](const QJsonObject& reply) {
+        result = reply;
+        received();
+    });
+    if (backend->replies.size() != 1) {
+        check(false, "pending create has exactly one allocation request");
+        return;
+    }
+    backend->replyLast({RadioControlReply::Kind::Accepted, 0, "42"});
+    if (backend->replies.size() != 2) {
+        check(false, "population is pending");
+        return;
+    }
+    const auto latePopulation = backend->replies.back();
+    auto second = params;
+    second["requestId"] = "lost-allocation";
+    service.execute("create", second, [&](const QJsonObject& reply) {
+        missingAllocation = reply;
+        received();
+    });
+    const auto lateAllocation = backend->replies.back();
+    QTimer::singleShot(7000, &loop, &QEventLoop::quit);
+    loop.exec();
+    check(completions == 2 && result["outcome"] == "unverified" && result["candidateIndex"].toInt(-1) == 42,
+          "lost population reports an unverified original candidate");
+    QJsonObject replay;
+    service.execute("create", params, [&](const QJsonObject& reply) { replay = reply; });
+    check(replay == result, "retry preserves the known candidate");
+    service.execute("create", second, [&](const QJsonObject& reply) { replay = reply; });
+    latePopulation({RadioControlReply::Kind::Accepted, 0, {}});
+    lateAllocation({RadioControlReply::Kind::Accepted, 0, "43"});
+    check(replay == missingAllocation && replay["outcome"] == "unverified" && !replay.contains("candidateIndex"),
+          "lost allocation has no guessed candidate");
+    check(completions == 2 && backend->commands.size() == 3 && !model.memories().contains(43),
+          "late replies never duplicate, populate or delete an orphan");
+}
+
+void bridgeRadioReadback()
+{
+    RadioModel model;
+    RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+    StoredControlTestAccess::serial(model, "TEST-A");
+    MemoryDelta delta;
+    delta.index = 7;
+    delta.name = "Original";
+    delta.group = "Original group";
+    StoredControlTestAccess::memory(model, delta);
+    MemoryAutomation service(model);
+    QJsonObject list;
+    service.execute("list", {}, [&](const QJsonObject& reply) { list = reply; });
+    const auto row = list["entries"].toArray().first().toObject();
+    const QJsonObject params{{"id", row["id"]}, {"revision", row["revision"]},
+                             {"fields", QJsonObject{{"name", "Updated"}}}};
+    QJsonObject result;
+    service.execute("update", params, [&](const QJsonObject& reply) { result = reply; });
+    backend->replyLast({RadioControlReply::Kind::Accepted, 0, {}});
+    check(result.isEmpty() && model.memories().value(7).name == "Original",
+          "unverified ACK does not publish requested values for reconciliation");
+    model.handleMemoryStatus(7, {{"name", "Updated"}});
+    QCoreApplication::processEvents();
+    check(result.isEmpty(), "GUI cache fill-in cannot stand in for a backend observation");
+    MemoryDelta unrelated;
+    unrelated.index = 7;
+    unrelated.group = "Other group";
+    StoredControlTestAccess::memory(model, unrelated);
+    QCoreApplication::processEvents();
+    check(result.isEmpty(), "a partial echo cannot confirm an unobserved field");
+    delta.name = "Updated";
+    delta.group.reset();
+    StoredControlTestAccess::memory(model, delta);
+    QCoreApplication::processEvents();
+    const auto edited = result["entry"].toObject();
+    check(result["outcome"] == "confirmed" && edited["fields"].toObject()["group"] == "Other group",
+          "matching authoritative status confirms the patch and preserves concurrent fields");
+
+    result = {};
+    service.execute("delete", {{"id", edited["id"]}, {"revision", edited["revision"]}},
+                    [&](const QJsonObject& reply) { result = reply; });
+    backend->replyLast({RadioControlReply::Kind::Accepted, 0, {}});
+    check(result.isEmpty() && model.memories().contains(7), "deletion waits for the radio to remove the entry");
+    delta.removed = true;
+    StoredControlTestAccess::memory(model, delta);
+    QCoreApplication::processEvents();
+    check(result["outcome"] == "confirmed" && !model.memories().contains(7),
+          "radio removal status verifies the exact deleted slot");
+}
+
+void bridgeBankProof()
+{
+    seed();
+    RadioModel model;
+    MemoryAutomation service(model);
+    auto call = [&](const QString& action, const QJsonObject& params) {
+        auto result = std::make_shared<QJsonObject>();
+        service.execute(action,params,[result](const QJsonObject& r) { *result = r; });
+        QCoreApplication::processEvents();
+        return *result;
+    };
+    const auto list = call("list", {});
+    const QString store = list["store"].toObject()["id"].toString();
+    const QJsonObject fields{{"name","Club repeater"},{"group","Original group"},{"frequencyHz",146520000},{"mode","FM"}};
+    const QJsonObject params{{"store",store},{"requestId","initial-add"},{"fields",fields}};
+    const auto created = call("create",params);
+    const auto row = created["entry"].toObject();
+    check(created["ok"].toBool() && !row["id"].toString().isEmpty(), "new channel persisted");
+    check(call("create",params)["entry"] == row && model.memories().size()==1,"create retry cannot allocate twice");
+    auto changed = call("update",{{"id",row["id"]},{"revision",row["revision"]},{"fields",QJsonObject{{"group","City"}}}});
+    auto edited = changed["entry"].toObject();
+    check(edited["fields"].toObject()["name"] == "Club repeater" && edited["fields"].toObject()["group"] == "City",
+          "patch changes group only");
+    check(call("delete",{{"id",row["id"]},{"revision",row["revision"]}})["reason"]=="stale_revision","stale delete refused");
+    check(call("delete",{{"id",row["id"]},{"revision",edited["revision"]}})["ok"].toBool()
+          && model.memories().isEmpty(),"delete is verified");
+    check(call("get",{{"id",row["id"]}})["reason"]=="not_found","deleted entry unavailable");
+
+    // Simulate a second writer superseding the loaded document. The bank's
+    // normal compare-and-flush guard must prevent a false confirmation.
+    const auto foreign = QJsonDocument::fromJson(LocalMemoryStore::serialize({}, "other writer")).object();
+    check(AppSettings::instance().setRadioFeature("local", "", "MemoryBank", 1, foreign), "foreign bank seeded");
+    auto conflict = params;
+    conflict["requestId"] = "foreign-writer";
+    const auto failed = call("create", conflict);
+    check(failed["outcome"] == "refused" && failed["reason"] == "persist_failed"
+          && AppSettings::instance().radioFeatureExact("local", "", "MemoryBank") == foreign,
+          "a failed durable save never confirms or replaces the foreign bank");
+}
 void asynchronous()
 {
     RadioModel model;
@@ -533,6 +705,10 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     if (!profile.isValid()) { return 2; }
     AppSettings::instance().load();
+    bridgeMemorySessionSwitch();
+    bridgeLostCreate();
+    bridgeRadioReadback();
+    bridgeBankProof();
     profilePolicyUsesBackendDispatch();
     encoders(); cwProfileState(); cwProfileRawStatus(); cwProfileLateCapability(); localBank(); unreadableBank(); earlySlotReuse(); reentrantPublication(); asynchronous();
     return failures == 0 ? 0 : 1;
