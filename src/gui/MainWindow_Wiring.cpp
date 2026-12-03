@@ -8189,7 +8189,7 @@ void MainWindow::wireMeters()
             QString reason;
             if (m_kpa500Conn.maintenanceBusy())
                 reason = tr("Unavailable during amplifier maintenance");
-            else if (m_kpa500Conn.busy())
+            else if (m_kpa500Conn.transmitActive())
                 reason = tr("Unavailable while transmitting");
             else
                 reason = tr("Unavailable");
@@ -8212,7 +8212,7 @@ void MainWindow::wireMeters()
             // neutral message rather than the misleading "while transmitting". (#7549)
             if (m_kpa500Conn.maintenanceBusy())
                 desc = tr("Unavailable during amplifier maintenance");
-            else if (m_kpa500Conn.busy())
+            else if (m_kpa500Conn.transmitActive())
                 desc = tr("Unavailable while transmitting");
             else
                 desc = tr("Unavailable");

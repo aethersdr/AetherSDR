@@ -84,6 +84,10 @@ public:
     // True when setOperate() and clearFault() will act on the command — the
     // single source of truth for the indicator click gate. (#7549)
     bool controlAvailable() const;
+    // True while the radio is transmitting or the amp reports forward power;
+    // used by the UI to supply the "Unavailable while transmitting" reason
+    // without exposing the full busy() predicate. (#7549)
+    bool transmitActive() const { return busy(); }
     QString maintenanceUnavailableReason(bool writing) const;
     void readConfiguration();
     void readFaultHistory();
