@@ -359,6 +359,7 @@ bool RfkitConnection::applyReply(const Request& request, const QByteArray& body)
             malformed();
             // An unreadable status is an unknown status, not the last good one.
             m_status.data.reset();
+            m_lastBody.remove(p);  // the same text next time must publish again
             return true;
         }
         m_status.data = *v;
@@ -441,6 +442,7 @@ void RfkitConnection::dropStaleData(const Request& request)
     if (request.method == Request::Method::Get
         && request.path == path(Rfkit::kPathData) && m_status.data) {
         m_status.data.reset();
+        m_lastBody.remove(request.path);  // the same text next time must publish again
         emit statusUpdated(m_status);
     }
 }
