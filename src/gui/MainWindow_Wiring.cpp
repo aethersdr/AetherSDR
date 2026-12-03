@@ -8165,40 +8165,45 @@ void MainWindow::wireMeters()
         const bool live = m_kpa500Conn.isConnected() && m_kpa500Conn.isResponding();
         const auto [label, token] = kpa500IndicatorState(
             m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters());
-        const bool actionable = kpa500IsActionable(label, !m_kpa500Conn.controlAvailable());
-        const Qt::CursorShape wantedCursor = actionable ? Qt::PointingHandCursor : Qt::ArrowCursor;
+        const auto clickAction = kpa500ClickAction(label, !m_kpa500Conn.controlAvailable());
+        const Qt::CursorShape wantedCursor = clickAction != Kpa500ClickAction::None
+            ? Qt::PointingHandCursor : Qt::ArrowCursor;
         // Skip full re-paint only when both the display label and actionability
-        // are unchanged — busy() can change without the label changing (e.g.
-        // forward power 0→3 W while OPERATE). (#7549)
+        // are unchanged — controlAvailable() can change without the label changing
+        // (e.g. forward power 0→3 W while OPERATE). (#7549)
         if (!force && m_kpa500StateLabel->text() == label
                 && m_kpa500Container->cursor().shape() == wantedCursor) {
             return;
         }
         setIndicatorStyle(m_kpa500Indicator, m_kpa500StateLabel, label, token);
         m_kpa500Container->setCursor(wantedCursor);
-        // Tooltip shows what a click will do; plain name when busy or not actionable.
-        if (actionable && label == QStringLiteral("OPERATE"))
+        // Tooltip shows what a click will do; plain name when blocked or not in the click cycle.
+        if (clickAction == Kpa500ClickAction::Standby) {
             m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to switch to Standby"));
-        else if (actionable && label == QStringLiteral("STANDBY"))
+        } else if (clickAction == Kpa500ClickAction::Operate) {
             m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to switch to Operate"));
-        else if (actionable && label == QStringLiteral("FAULT"))
+        } else if (clickAction == Kpa500ClickAction::ClearFault) {
             m_kpa500Container->setToolTip(tr("Elecraft KPA500\nClick to clear fault"));
-        else
+        } else {
             m_kpa500Container->setToolTip(tr("Elecraft KPA500"));
-        // Accessible description — per-state to match the tooltip (docs/a11y.md, #7549).
-        // Not driven by aetherStateCycle (which uses a single static string); the
-        // KPA500 action wording differs per state so we write it here directly.
-        QString desc;
-        if (actionable) {
-            if (label == QStringLiteral("OPERATE"))
-                desc = tr("Click to switch to Standby");
-            else if (label == QStringLiteral("STANDBY"))
-                desc = tr("Click to switch to Operate");
-            else if (label == QStringLiteral("FAULT"))
-                desc = tr("Click to clear fault");
         }
-        if (m_kpa500Container->accessibleDescription() != desc)
+        // Accessible description per-state (docs/a11y.md, #7549).
+        QString desc;
+        if (clickAction == Kpa500ClickAction::Standby) {
+            desc = tr("Click to switch to Standby");
+        } else if (clickAction == Kpa500ClickAction::Operate) {
+            desc = tr("Click to switch to Operate");
+        } else if (clickAction == Kpa500ClickAction::ClearFault) {
+            desc = tr("Click to clear fault");
+        } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
+            // State is in the click cycle but control is blocked — give the reason.
+            desc = m_kpa500Conn.maintenanceBusy()
+                ? tr("Unavailable during amplifier maintenance")
+                : tr("Unavailable while transmitting");
+        }
+        if (m_kpa500Container->accessibleDescription() != desc) {
             m_kpa500Container->setAccessibleDescription(desc);
+        }
         // Accessibility: state word in the name, not just color (docs/a11y.md).
         m_kpa500Container->setAccessibleName(
             QStringLiteral("KPA500: %1").arg(
@@ -8217,18 +8222,12 @@ void MainWindow::wireMeters()
             [updateKpa500Style](const AetherSDR::Kpa500::Status&) { updateKpa500Style(false); });
     connect(&m_kpa500Conn, &Kpa500Connection::respondingChanged, this,
             [updateKpa500Style]() { updateKpa500Style(false); });
-    // maintenanceAvailabilityChanged fires when m_transmitting flips (the busy()
-    // component). maintenanceBusyChanged fires when a maintenance operation starts
-    // or ends (the maintenanceBusy() component of controlAvailable()). Both are
-    // connected so the cursor/tooltip update immediately on those transitions.
-    // Note: m_powerCheckOnly and m_powerOffRequested have no change signal of
-    // their own; the cursor may lag by up to one status-poll interval (~200 ms)
-    // when those flags flip. The click gate (controlAvailable()) is unaffected —
-    // both paths read the live value at event time. (#7549)
-    connect(&m_kpa500Conn, &Kpa500Connection::maintenanceAvailabilityChanged, this,
+    // controlAvailabilityChanged fires whenever controlAvailable() may have changed:
+    // on transmit state, maintenance busy/done, and power-check mode transitions.
+    // The cursor, tooltip and description update immediately; the click gate reads
+    // the live value regardless. (#7549)
+    connect(&m_kpa500Conn, &Kpa500Connection::controlAvailabilityChanged, this,
             [updateKpa500Style]() { updateKpa500Style(false); });
-    connect(&m_kpa500Conn, &Kpa500Connection::maintenanceBusyChanged, this,
-            [updateKpa500Style](bool) { updateKpa500Style(false); });
 
     // Drain current and PA heatsink temperature, relayed by the radio as the
     // PGXL's ID and TEMP meters. The applet prefers these while they are

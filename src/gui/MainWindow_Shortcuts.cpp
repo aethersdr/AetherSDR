@@ -1083,10 +1083,10 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
     // Status-bar indicators: a press and the keyboard (StatusIndicator's
     // Return/Enter/Space and the accessible Press action) run one action.
     if (event->type() == QEvent::MouseButtonPress && isStatusIndicator(obj)) {
-        // Left button only for these two: TX must not key from a stray
-        // right-click, and the firmware row must not open a browser out from
-        // under a context menu.
-        if ((obj == m_txIndicator || obj == m_radioVersionLabel)
+        // Left button only: TX must not key from a stray right-click, the
+        // firmware row must not open a browser from under a context menu, and
+        // the amplifier must not enter Operate from a stray right-click.
+        if ((obj == m_txIndicator || obj == m_radioVersionLabel || obj == m_kpa500Container)
             && static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton) {
             return true;
         }
@@ -1181,22 +1181,16 @@ void MainWindow::activateStatusIndicator(QObject* obj)
     }
     if (obj == m_kpa500Container) {
         // OPERATE → STANDBY, STANDBY → OPERATE, FAULT → clearFault. (#7549)
-        // Guard on controlAvailable(): mirrors the full setOperate/clearFault guard
-        // so the cursor/tooltip and the action are always in sync. Covers busy(),
-        // maintenanceBusy(), m_powerCheckOnly and m_powerOffRequested. (#7549)
-        if (!m_kpa500Conn.controlAvailable())
-            return;
+        // kpa500ClickAction() folds controlAvailable() into the None case.
         const bool live = m_kpa500Conn.isConnected() && m_kpa500Conn.isResponding();
-        const auto [label, token] = kpa500IndicatorState(
-            m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters());
-        if (label == QStringLiteral("OPERATE")) {
-            m_kpa500Conn.setOperate(false);
-        } else if (label == QStringLiteral("STANDBY")) {
-            m_kpa500Conn.setOperate(true);
-        } else if (label == QStringLiteral("FAULT")) {
-            m_kpa500Conn.clearFault();
+        const QString label = kpa500IndicatorState(
+            m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters()).label;
+        switch (kpa500ClickAction(label, !m_kpa500Conn.controlAvailable())) {
+        case Kpa500ClickAction::Standby:    m_kpa500Conn.setOperate(false); break;
+        case Kpa500ClickAction::Operate:    m_kpa500Conn.setOperate(true);  break;
+        case Kpa500ClickAction::ClearFault: m_kpa500Conn.clearFault();      break;
+        case Kpa500ClickAction::None:       break;
         }
-        // OFF and "–" are not in the click cycle.
         return;
     }
     if (obj == m_txIndicator) {

@@ -81,12 +81,8 @@ public:
 
 
     bool maintenanceBusy() const { return m_maintenanceOperation != MaintenanceOperation::None; }
-    // True when any forward power is present or the radio reports transmitting.
-    bool busy() const;
     // True when setOperate() and clearFault() will act on the command — the
     // single source of truth for the indicator click gate. (#7549)
-    // Equivalent to: !maintenanceBusy() && m_responding && !m_powerCheckOnly
-    //                && !m_powerOffRequested && !busy()
     bool controlAvailable() const;
     QString maintenanceUnavailableReason(bool writing) const;
     void readConfiguration();
@@ -115,6 +111,9 @@ signals:
     void bandTrackingChanged(const QString& text);
     void maintenanceBusyChanged(bool busy);
     void maintenanceAvailabilityChanged();
+    // Emitted whenever controlAvailable() may have changed: transmit state,
+    // maintenance busy/done, and power-check mode transitions. (#7549)
+    void controlAvailabilityChanged();
     void maintenanceProgress(int done, int total);
     void configurationRead(const QByteArray& data);
     void faultHistoryRead(const QByteArray& data);
@@ -146,6 +145,7 @@ private:
     void updateBand();
     void report(const QString& line);
     void expireTelemetry();
+    bool busy() const;
     void enterPowerCheckMode();
 
     enum class MaintenanceOperation { None, ConfigurationRead, FaultHistoryRead, BannerRead,

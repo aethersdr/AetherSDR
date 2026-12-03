@@ -6674,8 +6674,7 @@ void MainWindow::buildUI()
 
     m_kpa500Container = new QWidget;
     m_kpa500Container->setObjectName(QStringLiteral("kpa500Indicator"));
-    // Cursor and tooltip are set by updateKpa500Style() in wireMeters() based on
-    // live state; do not hard-code PointingHandCursor here. (#7549)
+    // Cursor and tooltip are set dynamically by updateKpa500Style(). (#7549)
     m_kpa500Container->setToolTip("Elecraft KPA500");
     m_kpa500Container->setAccessibleName("KPA500: Unknown");
     // aetherStateCycle not set: the action wording is per-state (switch to

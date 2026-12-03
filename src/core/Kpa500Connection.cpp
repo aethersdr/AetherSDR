@@ -87,6 +87,7 @@ Kpa500Connection::Kpa500Connection(QObject* parent)
                 m_connectCmdIndex = m_fastIndex = m_slowIndex = 0;
                 m_connectCmdsDone = false;
                 report("POWER ON confirmed; normal telemetry polling resumed");
+                emit controlAvailabilityChanged();
             }
             m_powerCheckPending = false;
         }
@@ -533,7 +534,8 @@ void Kpa500Connection::setPower(bool on)
     if (maintenanceBusy() || !m_connected || busy()) { report("POWER blocked: maintenance, disconnected or transmitting"); return; }
     m_powerOffRequested = !on;
     m_sentBand = m_failedBand = m_manualBand = -1;
-    enterPowerCheckMode();
+    enterPowerCheckMode();         // emits controlAvailabilityChanged if newly entering
+    emit controlAvailabilityChanged(); // covers m_powerOffRequested change regardless
     m_powerCheckPending = false;
     m_lastPowerCheckAt = m_clock.elapsed();
     if (on) {
@@ -568,7 +570,10 @@ void Kpa500Connection::setTransmitting(bool transmitting)
 {
     const bool transmittingChanged = m_transmitting != transmitting;
     m_transmitting = transmitting;
-    if (transmittingChanged) { emit maintenanceAvailabilityChanged(); }
+    if (transmittingChanged) {
+        emit maintenanceAvailabilityChanged();
+        emit controlAvailabilityChanged();
+    }
     if (transmitting && maintenanceBusy()) {
         failMaintenance(tr("Amplifier maintenance stopped because the radio is transmitting."));
     }
@@ -582,7 +587,10 @@ void Kpa500Connection::setTxContext(int band, const QString& source, bool transm
     m_txSource = source;
     const bool transmittingChanged = m_transmitting != transmitting;
     m_transmitting = transmitting;
-    if (transmittingChanged) { emit maintenanceAvailabilityChanged(); }
+    if (transmittingChanged) {
+        emit maintenanceAvailabilityChanged();
+        emit controlAvailabilityChanged();
+    }
     if (transmitting && maintenanceBusy()) {
         failMaintenance(tr("Amplifier maintenance stopped because the radio is transmitting."));
     }
@@ -705,6 +713,7 @@ bool Kpa500Connection::beginMaintenance(MaintenanceOperation operation, int star
     m_sentBand = m_failedBand = m_manualBand = -1;
     report("MAINTENANCE started; normal polling and controls paused");
     emit maintenanceBusyChanged(true);
+    emit controlAvailabilityChanged();
     if (!maintenanceBusy()) {
         return false;
     }
@@ -956,6 +965,7 @@ void Kpa500Connection::resetMaintenance()
         m_slowPollTimer.start();
     }
     emit maintenanceBusyChanged(false);
+    emit controlAvailabilityChanged();
 }
 
 void Kpa500Connection::finishMaintenance()
@@ -1004,6 +1014,7 @@ void Kpa500Connection::enterPowerCheckMode()
     m_lastPowerCheckAt = m_clock.elapsed();
     m_sentBand = m_failedBand = m_manualBand = -1;
     report("POLL quiet mode; checking power every 5 seconds");
+    emit controlAvailabilityChanged();
 }
 
 void Kpa500Connection::expireTelemetry()

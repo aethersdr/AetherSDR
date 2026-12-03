@@ -297,6 +297,38 @@ public:
         check("Wake delay is followed only by a power check", writes == QStringList{"P", "^ON;"});
         follow.m_parser.feed("^ON1;");
         check("Explicit wake resumes only after ON readback", !follow.m_powerCheckOnly && follow.lastStatus().powerOn == true);
+
+        // ── controlAvailable() TX interlock ──────────────────────────────────
+        // Confirm that each blocking condition suppresses controlAvailable() and
+        // prevents setOperate() from writing. Covers the UI click gate (#7549).
+        // Boot to a fully responding idle state.
+        follow.m_parser.feed("^OS0;^WS000 000;");
+        check("controlAvailable() true in idle responding state", follow.controlAvailable());
+
+        // 1. RF present (3 W, below the 5 W display-TX threshold, so label stays STANDBY).
+        follow.m_parser.feed("^WS003 010;");
+        writes.clear();
+        follow.setOperate(true);
+        check("3 W RF suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_parser.feed("^WS000 000;");
+
+        // 2. Radio reports transmitting.
+        follow.setTransmitting(true);
+        writes.clear();
+        follow.setOperate(true);
+        check("Radio TX suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.setTransmitting(false);
+
+        // 3. Power-off requested.
+        follow.setPower(false);
+        writes.clear();
+        follow.setOperate(true);
+        check("Power-off pending suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_parser.feed("^ON0;");
+
         follow.disconnect();
         writes.clear();
         follow.setPower(true);
