@@ -1,13 +1,18 @@
 #pragma once
 
 #include "DxSpot.h"
+#include "RadioAgentAddress.h"
+#include "RadioAgentFeedMark.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QPointer>
 #include <QString>
+
+#include <functional>
 
 class QNetworkReply;
 class QTimer;
@@ -26,6 +31,7 @@ struct RadioAgent {
     const char* name;    // "WSPR", "FT8": the receiver as messages name it
     quint16 port;
     int pollMs;          // how often its spot feed asks for new decodes
+    int cycleSeconds;    // how often it records a cycle, decodes or none
 };
 
 // Plain HTTP to one receiver on the radio, not SmartSDR wire.
@@ -85,16 +91,30 @@ private:
     QPointer<QNetworkReply> m_statusReply;   // one status poll at a time
 };
 
-// The receiver answers LAN callers, and a tailnet shim publishes it: a
-// private, link-local or Tailscale (100.64.0.0/10) IPv4 address.
-bool radioAgentReachable(const QHostAddress& address);
-
 class RadioModel;
 class RadioAgentSpotFeed;
 // Every status the feed reads reserves the slice the receiver names (#7139),
 // under `label`, so a missed read after a new slice heals on the next poll.
 QMetaObject::Connection reserveReceiverSlice(RadioAgentSpotFeed* feed, RadioModel* radio,
                                              const QString& label);
+
+// One read of a receiver's status that reserves the slice it names, under
+// `label`, and then calls `done`: before registering with the radio, and
+// again whenever a slice appears. Takes ownership of `client`. `done` runs
+// at most once, on an answer, a refusal or after `timeoutMs`, and at once
+// over SmartLink or at an address the receiver can't be reached on. It does
+// not run when the RadioModel is destroyed while the read is out.
+//
+// ⚠ The reservation is fenced to the control session the read began in. A
+// reply that arrives after a reconnect names a slice of the old session, and
+// reserving that index in the new one would hide one of our own slices.
+void readReceiverSliceOnce(RadioAgentClient* client, RadioModel* radio, const QString& label,
+                           const QHostAddress& address, std::function<void()> done, int timeoutMs);
+// readReceiverSliceOnce without the reachability check and the request: wires
+// `client`'s answer to the fenced reservation. Separate so a test can drive
+// the answer through the client's reply handler with nothing on the wire.
+void armReceiverSliceRead(RadioAgentClient* client, RadioModel* radio, const QString& label,
+                          std::function<void()> done, int timeoutMs);
 
 // Polls one receiver for its decodes and turns them into SpotHub and
 // panadapter spots. The polling is shared; the subclass reads the status
@@ -130,11 +150,21 @@ protected:
 
     RadioAgentClient* client() const { return m_client; }
 
+    // Every status the subclass reads goes through here first (#7667).
+    // `decoding`: radioAgentDecoding() of the status. `cycleStarts`: every
+    // cycle it lists. Returns false when the subclass must take no decodes
+    // from this status: it answered a re-seed, so everything in it is history.
+    // May move m_since back to just past the receiver's newest cycle.
+    bool trackMark(bool decoding, const QList<qint64>& cycleStarts);
+
     qint64 m_since{0};           // the first cycle start not yet emitted
 
 private:
     void poll();
 
+    // Whether m_since is ahead of the receiver; see the header.
+    RadioAgentFeedMark m_mark;
+    QElapsedTimer m_clock;       // monotonic, for m_mark: not a wall clock
     RadioAgentClient* m_client{nullptr};
     QTimer* m_timer{nullptr};
     bool m_running{false};

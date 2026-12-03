@@ -33,7 +33,7 @@ A second press at the same zoom does nothing; Icom zoom is not a toggle. FlexRad
 
 - **View → Single-Click to Tune** (off by default) makes a single click tune instead of a double-click.
 - Clicking an empty part of a panadapter that has no slice on it adds a new slice there.
-- Dragging a slice to the edge of the pan keeps panning the display.
+- Dragging a slice to the edge of the pan keeps panning the display, unless [Lock view](#lock-view) is on. While it is on, dragging the display or the frequency scale and Ctrl+scroll do nothing.
 - On a trackpad, vertical scrolling tunes, sideways swipes are ignored, and pinch-to-zoom changes the span where the system delivers a zoom gesture.
 - If the wheel tunes the wrong way for your mouse or trackball, turn on **Radio Setup → Appearance & Behavior → Reverse mouse-wheel tuning direction**.
 - Dragging any slider shows its value in a small popup.
@@ -49,6 +49,8 @@ On a touchscreen the panadapter and the rest of the app are fully operable by to
 | **Two-finger pinch** | Zoom the span, anchored under your fingers |
 | **Press and hold** (about ⅔ of a second) | Acts as a right-click — opens the context menu |
 | **Drag** in a list or menu | Flick-scroll it, with momentum; a tap still selects the item |
+
+While [Lock view](#lock-view) is on, dragging the spectrum or waterfall and pinching do not change the range.
 
 Touch-scroll works in every scrollable list and menu. The exception is the drag-to-rearrange lists — the applet panel down the left edge and the favorites picker — where a drag moves items instead of scrolling.
 
@@ -79,6 +81,8 @@ Right-click the spectrum or waterfall:
 | **Link Slice ▸** | Links two slices so tuning one retunes the other. See [Multi-Slice Operation](./multi-slice-operation.md). |
 | **Waterfall Time Markers ▸** | Off, 15 seconds, 30 seconds, 1, 5, 10 or 15 minutes (below). |
 | **Show Tune Guides** | Checkable display option. |
+| **Show WSJT-X Rx/Tx Frequency** | Shows or hides the live Rx/Tx bracket markers for this pan's WSJT-X instance. Per pan; does not affect other panadapters. |
+| **Show Spot Markers** | Shows or hides spot labels (DX cluster, decoded stations, Signal History and QRM History) on this panadapter. Per pan; for DX cluster and decoded-station labels the global Spots setting must also be on. |
 | **Extended Frequency Line** | Extends each slice's frequency line down through the waterfall. |
 | **Extended Passband** | Extends each slice's passband shading down through the waterfall. |
 | **Extended TNF** | Extends each notch down through the waterfall. |
@@ -94,6 +98,7 @@ Center Lock keeps a panadapter centered on one slice as it tunes, independently 
 - With one slice on the pan, the menu item reads **Center Lock Slice A** (checkable).
 - With several slices, a **Center Lock** submenu lists them, active slice first.
 - The lock survives band changes. When it is released, the pan shows "Center Lock released".
+- Closing the pan (its ✕ or **Close Active Panadapter**) forgets its lock. A close that is refused, for example the TX pan while transmitting on the Hermes-Lite 2, keeps the lock.
 - It can also be toggled from a keyboard shortcut (**Center Lock Active Slice**), MIDI, FlexControl and RC-28.
 
 > **Upgrading from an older version:** Center Lock replaces the title-bar Pan Lock button.
@@ -132,6 +137,25 @@ The strip along the bottom of the spectrum shows band segments, colored by use. 
 - **Region:** ARRL (US), IARU Region 1, IARU Region 2, IARU Region 3, RAC (Canada) or SSA (Sweden).
 
 The ARRL and RAC plans mark license classes by brightness. The ARRL plan's 60 m band follows the FCC order effective 13 February 2026. The selected plan is remembered.
+
+### Lock view
+
+Lock view freezes a panadapter's frequency range, so the slice moves across a still display instead of the display following the slice. Toggle it with the padlock button at the bottom left of each panadapter, beside the − and + zoom buttons. Each panadapter has its own setting, and it is remembered for that radio.
+
+- Dragging a slice stops at the edge of the display; the band does not scroll.
+- Tuning with the scroll wheel, keyboard, FlexControl, MIDI or RC-28 does not move the display. If the slice tunes off the edge, the off-screen indicator shows where it went; click it to bring the slice back into view.
+- Clicking the spectrum or a spot, typing a frequency or recalling a memory tunes in place when the frequency is already on screen, and so does a band button on radios without band stacks. Near the edge, a click lands on the nearest step that is still on screen.
+- On a FlexRadio a band button recalls that band's saved view. A typed frequency or memory that is on screen but across a band edge tunes in place, without recalling that band's saved antenna, mode and filter.
+- Going somewhere off screen still moves the display: a band button, a memory, a spot or DX click, a typed frequency, or a logging program over CAT/TCI. The lock stays on at the new range.
+- The range itself is frozen too: dragging the display or the frequency scale, Ctrl+scroll, pinch-to-zoom and the zoom shortcuts do nothing, the − + S B zoom buttons are dimmed, and **Center Slice** is unavailable. Unlock to change the range.
+- Lock view and Center Lock do opposite things, so turning one on turns the other off for that panadapter.
+- Closing a panadapter with its **✕**, or choosing a layout with fewer panadapters, forgets its Lock view setting.
+- A padlock turned on or off while no radio is connected applies to the next radio you connect and is remembered for it.
+- While WFM is running on a slice, the display still follows it once it leaves the WFM capture window.
+- On a Hermes-Lite 2 the radio recenters itself once the slice is near the edge, so Lock view holds only the middle 80% of the display: a dragged slice stops there, and tuning past it moves the display. With RIT on, the radio judges the edge on the RIT frequency, so the held range is smaller by the RIT offset. If RIT alone carried the slice past the edge, turning RIT off leaves the display centered on the dial frequency, not on the range you locked; the radio does this with Lock view off too.
+- On a networked Icom, Lock view works while the scope is in **Scroll-F** or **Fixed** and the button is dimmed in **Center**, where the window follows every tune. Switching back to Scroll-F or Fixed brings a saved lock back. In Scroll-F, tuning off the edge still pages the window, because the radio does that itself. Turning the radio's own dial into the outer tenth of the window also moves it.
+- On ANAN and RTL-SDR radios the button is dimmed, because the panadapter can move with the slice.
+- Another MultiFlex station tuning your slice can still move the display.
 
 ### Off-screen VFO indicator
 
@@ -276,8 +300,9 @@ Click **Display** in the overlay menu. The panel is divided into sections and sc
 | **Heat Map** | On by default | Colors the spectrum trace by signal strength instead of one color. |
 | **Grid** | On by default | Frequency and dB grid lines. |
 | **Wt Avg** | Off by default | Weighted averaging that favors recent frames. |
+| **Link Rates** | Off by default | While on, moving **FFT FPS** or **WtrFall Rate** on any pan sets every open pan to that rate. Turning it on changes no rate by itself; **Clone to all Pans** makes them match now. AetherSDR remembers it per radio. A pan showing a KiwiSDR waterfall keeps its own waterfall rate. **Reset to Defaults** still resets only its own pan. |
 | **FFT AVG** | 0–100 | Frame averaging. Higher is smoother but slower to react; 0 is unaveraged. |
-| **FFT FPS** | 5–60, default 25 | Spectrum frame rate. While the spectrum is updating, the waterfall scroll and the SmartMTR value labels redraw at this rate too, together with the trace, so a lower FFT FPS also makes them move in coarser steps. |
+| **FFT FPS** | 5–60, default 25 | Spectrum frame rate. While the spectrum is updating, the waterfall scroll and the SmartMTR value labels redraw at this rate too, together with the trace, so a lower FFT FPS also makes them move in coarser steps. With **Link Rates** on, it sets every open pan. |
 | **FFT Smooth** | Off–16 px, default Off | Smooths the trace across frequency by averaging each point with its neighbors this many pixels either side, in linear power, so a dB average doesn't drag the noise floor down; the smoothed floor reads its true average power, about 1–1.5 dB above the middle of the unsmoothed noise. FFT AVG smooths over time; this smooths across the band. Only the trace is affected, not the waterfall. |
 | **De-comb Hz** | Off–600 Hz, default Off | Zoomed in on SSB, the trace and waterfall show each voice as a comb of its pitch harmonics, 100–250 Hz apart. De-comb draws a smooth curve over that comb (a cepstral envelope), keeping the signal's outline and peak level. The value is the widest harmonic spacing it removes: about 300 Hz covers most voices; raise it if a high voice still shows a comb. It rounds a signal's steep edges by about half this width, and carriers closer together than it blur into one. It works on signals more than about 8 dB above the noise; the noise floor itself is left as drawn, and the waterfall is not changed. At wide spans, where the comb isn't resolved, it does nothing. |
 | **FFT Line** | Off–5.0 px, default 1.0 px | Trace thickness, with its own color button. |
@@ -292,7 +317,7 @@ Click **Display** in the overlay menu. The panel is divided into sections and sc
 | **NB Blank** + **Off/On** | 5–95, default 15 | Suppresses impulse-noise stripes in the waterfall. Higher values blank less. |
 | **Black Level** + **Off / SW / HW** | 0–100, default 50 | Waterfall black point. The button cycles automatic black level: **SW** estimates the noise floor in AetherSDR and the slider sets the offset from it; **HW** uses the radio's own level (FlexRadio only; other radios cycle Off ↔ SW); **Off** is manual. |
 | **WtrFall Gain** | 0–100, default 50 | Waterfall color gain. |
-| **WtrFall Rate** | 1–100, default 100 | Scroll speed: 1 is slowest, 100 fastest. |
+| **WtrFall Rate** | 1–100, default 100 | Scroll speed: 1 is slowest, 100 fastest. With **Link Rates** on, it sets every open pan, and so does dragging the waterfall time scale. |
 
 #### BACKGROUND
 
@@ -378,7 +403,8 @@ Display settings belong to the panadapter you opened them from.
 The slice is outside the visible span.
 
 1. Click the off-screen indicator at the edge of the spectrum. The slice becomes active and comes into view.
-2. To keep a pan on one slice as it tunes, right-click and choose **Center Lock**.
+2. If the padlock button at the bottom left is lit, [Lock view](#lock-view) is on and the display does not follow tuning. Turn it off to let the display follow the slice again.
+3. To keep a pan on one slice as it tunes, right-click and choose **Center Lock**.
 
 ### A floating panadapter won't restore properly
 

@@ -38,8 +38,20 @@ class Ft8ConfigureWindow : public CanonWindow {
 public:
     explicit Ft8ConfigureWindow(RadioModel* model, QWidget* parent = nullptr);
 
+    // Shows the one Configure window, making it under `parent` when none is
+    // open and raising the open one otherwise. SpotHub and the Waveforms
+    // window both open it here: with a window each, two could edit the same
+    // receiver and the second Apply would overwrite the first unseen.
+    static Ft8ConfigureWindow* showFor(RadioModel* model, QWidget* parent);
+
 private:
     void load();
+    // Rebuild ANTENNA and DAX CHANNEL from what the radio lists and what the
+    // receiver has saved (ft8::antennaChoices, ft8::daxChoices), keeping the
+    // selection. Run on every change to either input, so an entry the radio
+    // doesn't offer is in the list exactly while it is the saved one.
+    void fillAntennas();
+    void fillDaxChannels();
     void showConfig(const Ft8Config& config, bool claimed);
     void showStatus(const Ft8Status& status);
     void closeEvent(QCloseEvent* event) override;

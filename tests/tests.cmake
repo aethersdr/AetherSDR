@@ -3901,6 +3901,16 @@ target_link_libraries(band_recall_selection_guard_test PRIVATE Qt6::Core)
 add_test(NAME band_recall_selection_guard_test
     COMMAND band_recall_selection_guard_test)
 
+# The typed frequency a band recall was asked for, held until the radio has
+# re-created the slice (#7664). Header-only.
+add_executable(band_recall_typed_tune_test
+    tests/band_recall_typed_tune_test.cpp
+)
+target_include_directories(band_recall_typed_tune_test PRIVATE src)
+target_link_libraries(band_recall_typed_tune_test PRIVATE Qt6::Core)
+add_test(NAME band_recall_typed_tune_test
+    COMMAND band_recall_typed_tune_test)
+
 add_executable(declared_bands_test
     tests/declared_bands_test.cpp
     src/models/DeclaredBands.cpp
@@ -5285,6 +5295,16 @@ else()
 endif()
 add_test(NAME gpsd_sky_client_test COMMAND gpsd_sky_client_test)
 
+# Whether a spot feed's mark is ahead of the receiver, and the re-seed (#7667).
+# Header-only.
+add_executable(radio_agent_feed_mark_test
+    tests/radio_agent_feed_mark_test.cpp
+)
+target_include_directories(radio_agent_feed_mark_test PRIVATE src)
+target_link_libraries(radio_agent_feed_mark_test PRIVATE Qt6::Core)
+add_test(NAME radio_agent_feed_mark_test
+    COMMAND radio_agent_feed_mark_test)
+
 # The WSPR receiver on the radio (tools/wspr-agent): status and settings
 # JSON parse and are bounded, the settings body round-trips, a spot becomes
 # a SpotHub DxSpot, only LAN or tailnet addresses are tried, and the bundled
@@ -6565,6 +6585,22 @@ add_executable(xvtr_policy_test
 target_include_directories(xvtr_policy_test PRIVATE src)
 target_link_libraries(xvtr_policy_test PRIVATE Qt6::Core)
 add_test(NAME xvtr_policy_test COMMAND xvtr_policy_test)
+
+# Client-side transverter RF<->IF translation for non-Flex backends
+add_executable(client_transverter_test
+    tests/client_transverter_test.cpp
+    src/models/ClientTransverter.cpp
+)
+target_include_directories(client_transverter_test PRIVATE src)
+target_link_libraries(client_transverter_test PRIVATE Qt6::Core)
+add_test(NAME client_transverter_test COMMAND client_transverter_test)
+# The same translation at the RadioModel seam (#6472): an injected backend
+# records the IF it is tuned to and feeds reports back; the receive-only
+# interlock and the tuner lockout are asserted on it. No sockets, never keys.
+add_executable(client_transverter_seam_test tests/client_transverter_seam_test.cpp)
+target_include_directories(client_transverter_seam_test PRIVATE src tests)
+target_link_libraries(client_transverter_seam_test PRIVATE aethercore Qt6::Core)
+add_test(NAME client_transverter_seam_test COMMAND client_transverter_seam_test)
 
 # #3449 — VITA-49 waterfall tile frequency decode (no 1 GHz ceiling)
 add_executable(vita_tile_frequency_test
@@ -8193,6 +8229,18 @@ target_link_libraries(cwx_panel_test PRIVATE
 )
 add_test(NAME cwx_panel_test COMMAND cwx_panel_test)
 set_tests_properties(cwx_panel_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# CW decoder pane: the RX/TX separator space (#2417) is inserted as plain text,
+# not collapsed away as an HTML whitespace fragment (#7302).
+add_executable(cw_decode_text_run_test
+    tests/cw_decode_text_run_test.cpp
+    src/gui/CwDecodeTextRun.h
+)
+target_include_directories(cw_decode_text_run_test PRIVATE src)
+target_link_libraries(cw_decode_text_run_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+add_test(NAME cw_decode_text_run_test COMMAND cw_decode_text_run_test)
+set_tests_properties(cw_decode_text_run_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # DvkModel behind the VoiceKeyer interface (RFC #4214): SmartSDR wire
@@ -12545,6 +12593,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_ioboard_status_dialog_test
     radio_setup_show_tx_waterfall_test
     atu_seam_gate_test
+    client_transverter_seam_test
     transmit_seam_drop_notice_test
     model_control_routing_test
     radio_nickname_test

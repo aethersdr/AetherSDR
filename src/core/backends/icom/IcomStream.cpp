@@ -139,30 +139,19 @@ void IcomStream::beginHandshake()
             }
             if (++m_handshakeAttempts >= kHandshakeAttempts) {
                 m_handshakeTimer->stop();
-                // The handshake has no failure packet, so a deadline is the only report. Port
-                // mismatch leads the causes (custom port triplets, #5230); a probe to the
-                // default port can answer while RS-BA1 listens elsewhere. Only the Control
-                // stream lists the session-wide causes: media streams handshake only after
-                // m_authOk and a granted stream request, so Network Control, credentials and
-                // exclusivity are already proven for them.
-                const QString causes = (m_config.role == Role::Control)
-                    ? QStringLiteral(
-                        "Check the radio's Network menu: that its port for this "
-                        "stream matches the one above, that Network Control is "
-                        "ON, that the user/password are set, and that no other "
-                        "client holds the session")
-                    : QStringLiteral(
-                        "The control stream connected, so Network Control and "
-                        "the credentials are good — check that this stream's "
-                        "port on the radio matches the one above");
-                emit failed(QStringLiteral(
-                    "no answer from %1:%2 (%3 stream) after %4 attempts — the "
-                    "radio is not answering RS-BA1 on that port. %5")
-                        .arg(m_config.host.toString())
-                        .arg(m_config.remotePort)
-                        .arg(QString::fromLatin1(roleName(m_config.role)))
-                        .arg(kHandshakeAttempts)
-                        .arg(causes));
+                const QString stream = QString::fromLatin1(roleName(m_config.role));
+                qCWarning(lcIcomStream).noquote() << QStringLiteral(
+                    "%1:%2 (%3 stream, %4 attempts): radio is not answering RS-BA1 on that port.")
+                    .arg(m_config.host.toString()).arg(m_config.remotePort).arg(stream)
+                    .arg(kHandshakeAttempts);
+                if (m_config.role == Role::Control) {
+                    emit failed(tr("No response from %1. Check the radio’s power and network connection.")
+                                    .arg(m_config.host.toString()));
+                } else {
+                    emit failed(tr("The radio connected, but its %1 stream didn’t start. "
+                                   "Check port %2 in the radio’s network settings.")
+                                    .arg(stream).arg(m_config.remotePort));
+                }
                 return;
             }
             // Name the target address and port on every retry line. Stays INF: a retry is

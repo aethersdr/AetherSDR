@@ -390,11 +390,20 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.receiveFilterControl = std::nullopt;
     c.receiveAudioControl = std::nullopt;
     c.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
-    c.receiveAudioPlayout = m_session && m_session->rxChannels() == 2
+    // RS-BA1 UDP audio traverses Wi-Fi/LAN links with periodic burst stalls;
+    // prefill and cap the host playout queue for both mono and stereo sessions.
+    c.receiveAudioPlayout = m_session && m_session->rxChannels() > 0
         ? std::optional{ReceiveAudioPlayout{200, 400}} : std::nullopt;
     c.dspParameterReset = std::nullopt;
     c.receivePanCenterControl = std::nullopt;
     c.receivePanBandwidthControl = std::nullopt;
+    // One active transverter is model-wide state, so only a model that shows
+    // one receiver is qualified: a second receiver's report would clear it.
+    // The IC-9700 has two receivers but no dual-receiver profile, so the slice
+    // count is checked here too, not only in RadioModel (#7660).
+    if (!hasDualReceivers() && c.maxSlices <= 1) {
+        c.clientTransverters = ClientTransverterSupport{};
+    }
 
     const std::span<const IcomBand> bands = bandsFor(m);
     c.declaredBandRanges.reserve(static_cast<int>(bands.size()));
@@ -1103,8 +1112,12 @@ void IcomCivBackend::disconnectRadio()
         }
     }
     if (m_session) {
+        // A chooser error handler can disconnect from inside a stream callback.
+        // Close the sockets now, but keep its session and child QObjects alive
+        // until Qt has returned from that callback.
+        disconnect(m_session.get(), nullptr, this, nullptr);
         m_session->stop();
-        m_session.reset();
+        m_session.release()->deleteLater();
     }
     m_rxResampler.reset();
     m_scope.reset();
@@ -1731,6 +1744,15 @@ void IcomCivBackend::publishModelControls()
         s.txAntenna = QStringLiteral("ANT1");
         // Selection is adopted only from a validated 12 reply, never from
         // the construction default or a client-side saved antenna.
+    } else if (m_model && m_model->isKnown() && !hasDualReceivers()) {
+        // Publish the single port so UI, bridge, and TCI surfaces refuse
+        // nonexistent RX-ANT / ANT2 selections instead of mutating SliceModel.
+        s.rxAntennaList = QStringList{QStringLiteral("ANT1")};
+        s.rxAntenna = QStringLiteral("ANT1");
+        if (m_model->hasTransmit) {
+            s.txAntennaList = QStringList{QStringLiteral("ANT1")};
+            s.txAntenna = QStringLiteral("ANT1");
+        }
     }
     emit sliceChanged(sliceId(), s);
     publishPreampControls();

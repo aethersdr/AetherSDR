@@ -31,6 +31,7 @@
 #include "core/AudioEngine.h"
 #include "core/ReceivePresentationSync.h"
 #include "gui/BandRecallSelectionGuard.h"  // band-recall slice-selection window
+#include "gui/BandRecallTypedTune.h"       // typed tune held across a band recall
 #include "gui/ConnectSliceEnumerationGuard.h"
 #include "gui/CenterLockRebindTracker.h"
 #include "gui/DaxRestorePolicy.h"       // #4558 last-session DAX restore window
@@ -561,6 +562,16 @@ private:
                                                        const char* source);
     void applyTuneRequest(SliceModel* slice, double mhz,
                           TuneIntent intent, const char* source);
+    // The typed tune a band-stack recall was asked for (#7664): sent on the
+    // slice the radio re-created, or reported when there is none to send it on.
+    void applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& tune);
+    void expireTypedTuneAfterBandRecall(const QString& panId, quint64 generation);
+    // One wait of the held typed tune: a precise timer, since a coarse one may
+    // fire early (re-armed by expireTypedTuneAfterBandRecall if it does).
+    void armTypedTuneExpiry(const QString& panId, quint64 generation, qint64 afterMs);
+    // Monotonic milliseconds for m_bandRecallTypedTune; not a wall clock.
+    qint64 typedTuneNowMs();
+    void reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why);
     // Shared band selection for overlay band buttons and band_* shortcut/MIDI
     // actions (#4543). Flex: sends a band-stack recall (display pan set <panId>
     // band=<key>) and the radio restores freq/mode/filters/antenna; freqMhz/mode
@@ -1862,6 +1873,18 @@ private:
     // write is dropped, and must outlast a slow rebuild. See the header.
     BandRecallSelectionGuard m_bandRecallSelection{
         kBandRecallRecreateGraceMs, kBandRecallSelectionGuardMaxMs};
+    // How long a typed tune waits for a band recall's slice rebuild: for the
+    // slice to be removed, and then for it to come back. On a FLEX-6300 on a
+    // LAN the removal came 46 ms to 2.4 s after the band write and the slice
+    // was back up to 3.1 s after it (#7664). One limit for both waits: a
+    // shorter one for the removal tuned the old slice 1.5 s in, and the radio
+    // then rebuilt it on the band's saved frequency.
+    static constexpr int kBandRecallTypedTuneMaxMs = 8000;
+    // The typed frequency a band recall was asked for, held until the radio
+    // has re-created the slice. See the header.
+    BandRecallTypedTune m_bandRecallTypedTune{
+        kBandRecallTypedTuneMaxMs, kBandRecallTypedTuneMaxMs};
+    QElapsedTimer m_bandRecallTypedTuneClock;
     static constexpr int kConnectSliceEnumerationGraceMs = 3000;
     ConnectSliceEnumerationGuard m_connectSliceEnumeration{
         kConnectSliceEnumerationGraceMs};

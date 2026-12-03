@@ -4169,6 +4169,9 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         // write is silently destroyed. requestPanBand defers it instead;
         // panBandAboutToDispatch starts every slice/Center Lock/Kiwi recall
         // guard immediately before the command actually reaches the wire.
+        // A band choice is newer than a typed tune still waiting on this pan
+        // (#7664): without this, this write's rebuild would release it.
+        m_bandRecallTypedTune.cancelPan(panId);
         m_radioModel.requestPanBand(panId, stackKey);
         QTimer::singleShot(300, this, [this, panId]() {
             reassertUnmutedSliceAudioForPan(panId);

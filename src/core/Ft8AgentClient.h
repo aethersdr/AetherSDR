@@ -16,7 +16,7 @@ class RadioModel;
 // it; each poll asks only for cycles since the last, so the reply stays small,
 // and the radio is a 1-core Cortex-A8 already near its decode budget, so this
 // deliberately does not go faster than the cycle rate.
-inline constexpr RadioAgent kFt8RadioAgent{"FT8", kFt8Port, 15000};
+inline constexpr RadioAgent kFt8RadioAgent{"FT8", kFt8Port, 15000, kCycleSeconds};
 
 // Talks to the FT8 receiver on the radio (Ft8Agent.h). The request and its
 // safety properties are RadioAgentClient's, shared with WsprAgentClient;

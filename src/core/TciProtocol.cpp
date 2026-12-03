@@ -10,6 +10,7 @@
 #include "models/SliceModel.h"
 #include "models/PanadapterModel.h"
 #include "models/TransmitModel.h"
+#include "models/ClientTransverter.h"
 #include "models/EqualizerModel.h"
 #include "models/SpotModel.h"
 #include "models/DaxIqModel.h"
@@ -49,7 +50,23 @@ bool TciProtocol::transmitPermitted(const RadioModel* model, const SliceModel* s
     return model && slice && model->isConnected() && model->backendCanTransmit()
         && model->sliceOwnedByUs(slice->sliceId())
         && !modeIsReceiveOnly(model->backendCapabilities(), slice->mode())
+        // A client transverter is receive-only (#6472). It is one model-wide
+        // state on a single-receiver radio, so it covers every receiver.
+        && !model->activeClientTransverter()
         && model->panTransmitInhibitReason(slice->panId()).isEmpty();
+}
+
+QString TciProtocol::vfoLimits(const RadioModel* model, qint64 defaultMinHz, qint64 defaultMaxHz)
+{
+    qint64 maxHz = defaultMaxHz;
+    if (model && model->usesClientTransverters()) {
+        for (const ClientTransverter& t : model->clientTransverters().transverters()) {
+            if (t.isUsable()) {
+                maxHz = std::max(maxHz, static_cast<qint64>(std::llround(t.rfHighMhz() * 1.0e6)));
+            }
+        }
+    }
+    return QStringLiteral("vfo_limits:%1,%2;").arg(defaultMinHz).arg(maxHz);
 }
 
 QString TciProtocol::sanitizeSliceLetter(const QString& letter)
@@ -349,7 +366,7 @@ QString TciProtocol::generateInitBurst()
     // state including stream parameters, as ExpertSDR3 does: SDC / CW Skimmer
     // latch settings on READY, so an early READY gives them defaults (notably a
     // wrong iq_samplerate). eesdr-tci imposes no pre-READY grammar.
-    burst += QStringLiteral("vfo_limits:1000,75000000;");
+    burst += vfoLimits(m_model, kInitVfoMinHz, kInitVfoMaxHz);
     burst += QStringLiteral("if_limits:-48000,48000;");
 
     const auto slices = m_model ? m_model->slices() : QList<SliceModel*>{};
@@ -549,6 +566,7 @@ QString TciProtocol::handleCommand(const QString& cmd)
     m_vfoRequest.reset();
     m_splitRequest.reset();
     m_trxRequest.reset();
+    m_cwTextSend.reset();
 
     if (cmd.isEmpty()) return {};
 
@@ -610,7 +628,7 @@ QString TciProtocol::handleCommand(const QString& cmd)
     if (name == "digu_offset")      return cmdDiguOffset(args, isSet);
     if (name == "set_in_focus")     return cmdSetInFocus();
     if (name == "tx_frequency")     return cmdTxFrequency();
-    if (name == "vfo_limits")       return QStringLiteral("vfo_limits:30000,54000000;");
+    if (name == "vfo_limits")       return vfoLimits(m_model, 30'000, 54'000'000);
     if (name == "if_limits")        return QStringLiteral("if_limits:-10000,10000;");
     if (name == "vfo_lock")         return cmdLock(args, isSet);  // alias
 
@@ -695,6 +713,20 @@ std::optional<TciProtocol::TuneRequest> TciProtocol::takeTuneRequest()
 {
     std::optional<TuneRequest> request = std::move(m_tuneRequest);
     m_tuneRequest.reset();
+    return request;
+}
+
+std::optional<TciProtocol::CwTextSend> TciProtocol::takeCwTextSend()
+{
+    std::optional<CwTextSend> request = std::move(m_cwTextSend);
+    m_cwTextSend.reset();
+    return request;
+}
+
+std::optional<TciProtocol::KeyerRequest> TciProtocol::takeKeyerRequest()
+{
+    std::optional<KeyerRequest> request = std::move(m_keyerRequest);
+    m_keyerRequest.reset();
     return request;
 }
 
@@ -1167,22 +1199,8 @@ QString TciProtocol::cmdCwMsg(const QStringList& args)
     // cw_msg:text — send CW macro text
     QString text = args.join(',');  // rejoin in case text had commas
     if (text.isEmpty()) return {};
-    QMetaObject::invokeMethod(m_model, [model = m_model, text]() {
-        // Capability check runs HERE, on the model's thread, not in the caller:
-        // this method is driven by the TCI client socket and RadioModel state is
-        // not ours to read from it.
-        if (!model->hasRadioSideCwKeyer()) {
-            qCWarning(lcCat) << "TCI: cw_msg ignored \u2014 radio has no radio-side "
-                                "CW keyer";
-            return;
-        }
-        const QString rejection = model->cwTextValidationError(text);
-        if (!rejection.isEmpty()) {
-            qCWarning(lcCat) << "TCI: cw_msg ignored:" << rejection;
-            return;
-        }
-        model->cwxModel().send(text);
-    }, Qt::QueuedConnection);
+    // TciServer sends it under this client's TX request (takeCwTextSend).
+    m_cwTextSend = CwTextSend{QStringLiteral("cw_msg"), text};
     return {};
 }
 
@@ -1740,19 +1758,8 @@ QString TciProtocol::cmdCwMacros(const QStringList& args)
         return {};
     }
 
-    QMetaObject::invokeMethod(m_model, [model = m_model, text]() {
-        if (!model->hasRadioSideCwKeyer()) {
-            qCWarning(lcCat) << "TCI: cw_macros ignored \u2014 radio has no "
-                                "radio-side CW keyer";
-            return;
-        }
-        const QString rejection = model->cwTextValidationError(text);
-        if (!rejection.isEmpty()) {
-            qCWarning(lcCat) << "TCI: cw_macros ignored:" << rejection;
-            return;
-        }
-        model->cwxModel().send(text);
-    }, Qt::QueuedConnection);
+    // TciServer sends it under this client's TX request (takeCwTextSend).
+    m_cwTextSend = CwTextSend{QStringLiteral("cw_macros"), text};
     return {};
 }
 
@@ -1778,9 +1785,9 @@ QString TciProtocol::cmdKeyer(const QStringList& args)
     // Same fail-closed exemption as cmdTune: an unparseable state must mean
     // KEY UP, never "ignore and leave the key down" (Constitution VI).
     const bool down = (args[1].trimmed().toLower() == QLatin1String("true"));
-    QMetaObject::invokeMethod(m_model, [model = m_model, down]() {
-        model->sendRemoteCwKey(down, QStringLiteral("tci:keyer"));
-    }, Qt::QueuedConnection);
+    // TciServer applies it with this client's TX producer, so a key-up can
+    // only release a key this client pressed (#5873).
+    m_keyerRequest = KeyerRequest{down};
     return {};
 }
 
@@ -2194,7 +2201,7 @@ QString TciProtocol::cmdTxFrequency()
     // Find TX slice frequency
     for (auto* s : m_model->slices()) {
         if (s->isTxSlice()) {
-            long long hz = static_cast<long long>(std::round(s->frequency() * 1e6));
+            long long hz = static_cast<long long>(std::round(m_model->transmitFrequencyMhz(s) * 1e6));
             return QStringLiteral("tx_frequency:%1;").arg(hz);
         }
     }

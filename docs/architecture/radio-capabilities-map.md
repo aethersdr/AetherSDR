@@ -253,10 +253,10 @@ native DAX. See [native DAX receive routing](../native-dax-receive.md).
 `receiveAudioPlayout` gives the host playback prefill and queue cap the
 backend wants for the primary receive PCM queue. `MainWindow` hands it to
 `AudioEngine::setReceiveJitterBuffer()` on each capability change and clears it
-on disconnect. Icom sets 200 ms prefill and a 400 ms cap when the session
-negotiated stereo LAN receive (MAIN/SUB radios); every other backend, and Icom
-with mono receive, explicitly leaves it absent, so no extra prefill or cap applies.
-It is serialized in the daemon catalogue as timing metadata only.
+on disconnect. Icom sets 200 ms prefill and a 400 ms cap whenever an RS-BA1 LAN
+receive session is active (mono and stereo models alike); every other backend,
+and Icom while disconnected, explicitly leaves it absent, so no extra prefill or
+cap applies. It is serialized in the daemon catalogue as timing metadata only.
 
 | Backend | Value |
 |---|---|
@@ -264,7 +264,7 @@ It is serialized in the daemon catalogue as timing metadata only.
 | HL2 | absent |
 | ANAN | absent |
 | RTL | absent |
-| Icom | 200/400 ms with stereo LAN receive; absent otherwise |
+| Icom | 200/400 ms with active LAN receive session; absent when disconnected |
 | Demo | absent |
 
 ### Native squelch
@@ -423,6 +423,7 @@ translated without changing any tier.
 | `rxFilterControl` | empty | empty | empty | `MainWindow::applyCapabilitiesToUi` → `RxApplet::setRadioFilterControl` **and** `VfoWidget::setRadioFilterControl` | Stable radio-owned preset identity plus the mode's continuous width limits. Icom publishes FIL1/FIL2/FIL3 in radio order; changing the selected slot's 1A 03 width updates its tooltip/passband content without renaming or reordering the button. An empty preset list preserves the legacy width-only behavior for every other family |
 | `hasTxFilterControls` | ✅ | ✅ | ❌ | `MainWindow::applyCapabilitiesToUi` → `PhoneApplet::setTxFilterControlsAvailable` | Independent TX low/high cutoff controls. Icom: true only for model profiles with a verified low/high edge register; false hides the complete row (including IC-9700, whose documented SSB TX bandwidth is WIDE/MID/NAR rather than independent cutoffs) |
 | `txFilterLowEdgesHz` / `txFilterHighEdgesHz` | empty | empty | empty | `MainWindow::applyCapabilitiesToUi` → `PhoneApplet::setTxFilterEdges` | The discrete TX passband edges a radio can actually reach, ascending. **Empty = continuous or unknown**. Icom publishes per-model tables only where the model's own CI-V guide defines the WIDE/MID/NAR/SSB-D settings; the Phone applet steps through those values and rejects an exact typed value outside the list |
+| `clientTransverters` | ❌ | ❌ | ❌ | `RadioModel::usesClientTransverters` → the `ClientTransverterSet` seam; `RadioSetupDialog` Transverters page; `MainWindow` band buttons | Optional record (`ClientTransverterSupport`, no fields), engaged when the radio keeps no transverter list and the backend is qualified for client-held ones (#6472). RadioModel translates RF↔IF for slice tunes, pan centres and the headless control targets, so the backend stays IF-native. Receive-only: `refuseKeyInReceiveOnlyMode()` refuses key-on while one is active. Icom: ✅ on single-receiver models only; the active transverter is one model-wide state, so RadioModel also ignores the record on a backend with more than one slice. Flex: ❌, its radio-held `xvtr` objects stay authoritative. HL2, ANAN: ❌ until each is shown working |
 | `canReboot` | ✅ | ❌ | ❌ | `RadioSetupDialog` | Shows the Reboot row and enables its button only while connected. Icom: ❌ because power-off over Wi-Fi is a one-way trip, not a remote reboot. |
 | `hasRadioDialLock` | ❌ | ❌ | ❌ | `RadioModel` → every `SliceModel` lock surface | Radio-authoritative global dial lock. Icom: ✅ for the profiled IC-705, IC-7300MK2, and IC-9700 `16 50` paths; front-panel/readback state fans out to RX Controls and every slice VFO |
 | `hasRemoteOnControl` | ✅ | ❌ | ❌ | `RadioSetupDialog`, `RadioModel::setRemoteOnEnabled` | Shows the Remote On row and permits the corresponding radio command. Icom: ❌. |

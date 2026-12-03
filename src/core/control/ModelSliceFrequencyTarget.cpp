@@ -72,13 +72,24 @@ public:
                 }
             }
         }
+        if (!inRange && m_radio->usesClientTransverters()) {
+            // The augmented ranges may contain just the transverters when
+            // the radio's native receive coverage is continuous.
+            const RadioCapabilities native = m_radio->backend()->capabilities();
+            const SliceFrequencyControl& nativeControl = native.sliceFrequencyControl;
+            inRange = native.declaredBandRanges.isEmpty()
+                && hz >= nativeControl.minimumHz && hz <= nativeControl.maximumHz;
+        }
         if (!inRange) {
             return refusal("request.out_of_range", "hz is outside the supported receive coverage");
         }
         // Do not call the optimistic desktop/CAT setters. No event-loop
         // yielding or saved pointer crosses validation and this typed dispatch.
-        m_radio->backend()->requestSliceTune(sliceId,
+        const QString rejection = m_radio->requestBackendSliceTune(sliceId,
             {static_cast<double>(hz), SliceTuneRequest::PanIntent::PreservePan});
+        if (!rejection.isEmpty()) {
+            return ProtocolError{QStringLiteral("request.conflict"), rejection, {}, false};
+        }
         return std::nullopt;
     }
 
