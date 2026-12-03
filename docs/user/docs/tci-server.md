@@ -261,7 +261,7 @@ The init burst announces `device:AetherSDR;` and `protocol:ExpertSDR3,2.1;`, fol
 
 ### Protocol coverage
 
-AetherSDR implements the TCI 2.0 command set, including:
+AetherSDR implements the TCI 2.1 command set, including:
 
 | Category | Commands |
 |----------|----------|
@@ -358,9 +358,13 @@ cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
 keyer:0,false;                    # key up
+keyer:0,true,60;                  # key down, see below for the 60
+keyer:0,false,60;                 # key up after a 60 ms hold (TCI 2.1)
 ```
 
-A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+The third argument is read per client. In TCI 2.1 it is the length of the state the event ends: on a key-down the pause before it, on a key-up how long the key was held. A client that has sent a key-up with a duration above 0 is read as TCI 2.1 from then on: its key-down stays down until its key-up, whatever pause it carries. Until then, as CwKeyer sends them, a key-down with a duration is one Morse element: the key comes up by itself after that time, and the same client's next `keyer:` command replaces it. A duration of 0, or none, is an ordinary key-down under both readings. A negative duration, or one that is not a number, is taken as a key-up; so is a duration above 5000 ms on a key-down that is read as an element.
+
+A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does not key again; it only replaces the pending timed release, if any. When something else lifted the key, the client sends its key-up before its next key-down keys again.
 
 ### AetherSDR extension set
 
