@@ -1,5 +1,5 @@
-// TCI 2.1 §3.2.2 CW message parsing, replayed from a RUMlogNG contest-window
-// trace on a FLEX-6600 (2026-11-30). Pure: no radio, no socket.
+// TCI 2.1 §3.2.2 CW message parsing, as a logger's contest window sends it.
+// Pure: no radio, no socket.
 #include "core/TciProtocol.h"
 
 #include <QStringList>
@@ -24,7 +24,7 @@ QString msg(const QString& wireArgs, int trxCount = 2)
 int main()
 {
     check(msg(QStringLiteral("0,_,VU2TMP, 5NN22 ")) == QStringLiteral("VU2TMP 5NN22"),
-          "«_» is an empty prefix and the parts join with one space (RUMlogNG ESM send)");
+          "«_» is an empty prefix and the parts join with one space (an ESM send)");
     check(msg(QStringLiteral("0,TU,RA6LH,599 004")) == QStringLiteral("TU RA6LH 599 004"),
           "the spec example keys «TU RA6LH 599 004»");
     check(msg(QStringLiteral("0,TU,RA6LH$2,599 004")) == QStringLiteral("TU RA6LH RA6LH 599 004"),
@@ -34,6 +34,7 @@ int main()
     check(msg(QStringLiteral("0,TU,RA6LH$X,599")).isEmpty(),
           "a non-numeric repeat fails closed instead of keying «$X»");
     check(msg(QStringLiteral("0,TU,RA6LH$,599")).isEmpty(), "a bare «$» fails closed");
+    check(msg(QStringLiteral("0,TU,$2,599")).isEmpty(), "a repeat of an empty callsign fails closed");
     check(msg(QStringLiteral("0,TU,RA6LH$0,599")).isEmpty(), "a repeat count of 0 fails closed");
     check(msg(QStringLiteral("0,TU ,RA6LH, 599")) == QStringLiteral("TU RA6LH 599"),
           "a space the client already put at a joint is not doubled");

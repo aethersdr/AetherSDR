@@ -1887,6 +1887,9 @@ void TciServer::onTextMessage(const QString& msg)
         if (const auto request = client.protocol->takeTuneRequest()) {
             handleTuneRequest(ws, *request);
         }
+        if (client.protocol->takeCwMacrosStop()) {
+            noteCwMacrosStop(ws);
+        }
         if (const auto request = client.protocol->takeCwTextSend()) {
             handleCwTextSend(ws, *request);
         }
@@ -5790,32 +5793,14 @@ void TciServer::broadcastActualTxState(bool transmitting)
 }
 
 namespace {
-// Bumped by every cw_msg, so a message still waiting below is dropped when a
-// newer message overtakes it. Shared by all TCI clients, like the radio's
-// keyer: a newer message from any client replaces this one. GUI thread only,
-// where TciServer and RadioModel live.
-quint64 g_cwMsgGeneration = 0;
 constexpr int kCwMsgAdmissionRetryMs = 10;
 constexpr int kCwMsgAdmissionAttempts = 200;   // 2 s
+constexpr qint64 kCwMsgAdmissionWindowMs = kCwMsgAdmissionRetryMs * kCwMsgAdmissionAttempts;
 
-// The stop a replacing cw_msg issues closes TX admission until it returns:
-// TxCoordinator::acquire() refuses while a stop is unacknowledged or while
-// its `cwx clear` write is still queued. A send in the same turn is refused
-// and lost (RUMlogNG on a FLEX-6600, 2026-12-01: `cwx clear` and no
-// `cwx send`). Wait for both to clear, briefly, then send. Past the bound,
-// send anyway, so a refusal is logged rather than the message vanishing.
-//
-// Any stop while it waits cancels it (Constitution VI: no keying after the
-// operator, a safety path or the client's own departure stopped TX):
-//  - an operator's Esc in the CWX panel, a control action, a TCI
-//    cw_macros_stop from any client or RadioModel's own clear go through
-//    CwxModel::clearBuffer(), so its clearCount() moves;
-//  - Stop / emergency stop, the TX timeout, a coordinator cancel, revoke,
-//    expiry or reset and a session reset move RadioModel::transmitStopCount(),
-//    even when no CWX text is active to clear;
-//  - the sending client closing, or TCI stopping, invalidates its producer:
-//    the message is sent only under that client's own request, looked up
-//    when the wait ends, so a client that has gone sends nothing (#6187).
+// Any stop or clear moves one of these, so a waiting cw_msg is cancelled:
+// clearCount() by every CwxModel::clearBuffer() (CWX panel Esc, a control
+// action, any client's cw_macros_stop), transmitStopCount() by Stop,
+// emergency stop, the TX timeout and every coordinator cancel or reset.
 struct CwMsgStops {
     quint64 clears{0};
     quint64 stops{0};
@@ -5847,13 +5832,47 @@ std::optional<TxCoordinator::Request> TciServer::cwTextRequestFor(TciClient* cli
     return requests.constLast();
 }
 
+bool TciServer::cwxTextFromClient(TciClient* client)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (!state || !m_model) {
+        return false;
+    }
+    return std::any_of(state->cwTextRequests.cbegin(), state->cwTextRequests.cend(),
+                       [this](const TxCoordinator::Request& request) {
+        return m_model->cwxTextFrom(request);
+    });
+}
+
+void TciServer::noteCwMacrosStop(TciClient* client)
+{
+    // Queued behind the protocol's own queued clear, so these counts include it.
+    QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client)] {
+        ClientState* state = client ? clientStateFor(client.data()) : nullptr;
+        if (!state || !m_model) {
+            return;
+        }
+        const CwMsgStops now = CwMsgStops::of(*m_model);
+        state->ownCwClosure = ClientState::CwClosure{now.clears, now.stops, TxCoordinator::monotonicMs()};
+    }, Qt::QueuedConnection);
+}
+
 void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString& text,
                                       quint64 generation, quint64 clears, quint64 stops,
                                       int attemptsLeft)
 {
     const QPointer<RadioModel> model = m_model.data();
-    if (!model || !client || generation != g_cwMsgGeneration
-        || !(CwMsgStops::of(*model) == CwMsgStops{clears, stops})) {
+    ClientState* state = client ? clientStateFor(client.data()) : nullptr;
+    if (!model || !state) {
+        qCInfo(lcCat) << "TCI: cw_msg dropped — its client has gone";
+        return;
+    }
+    if (generation != state->cwMsgGeneration) {
+        qCInfo(lcCat) << "TCI: cw_msg cancelled while waiting — a newer message from its client replaced it";
+        return;
+    }
+    if (!(CwMsgStops::of(*model) == CwMsgStops{clears, stops})) {
+        qCInfo(lcCat) << "TCI: cw_msg cancelled while waiting — transmit was stopped or the CW text cleared";
         return;
     }
     const bool blocked = model->transmitRecovering() || model->transmitWritesInFlight();
@@ -5868,13 +5887,13 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString&
     // the one this message arrived under. None once the client has gone.
     const std::optional<TxCoordinator::Request> request = cwTextRequestFor(client.data());
     if (!request) {
-        qCInfo(lcCat) << "TCI: cw_msg dropped \u2014 its client has gone";
+        qCInfo(lcCat) << "TCI: cw_msg dropped — its client has gone";
         return;
     }
     // The checks handleCwTextSend made may be up to 2 s old: the session or
     // the radio's keyer can have changed since. acquire() still gates the send.
     if (!model->hasRadioSideCwKeyer()) {
-        qCWarning(lcCat) << "TCI: cw_msg dropped \u2014 radio has no radio-side CW keyer";
+        qCWarning(lcCat) << "TCI: cw_msg dropped — radio has no radio-side CW keyer";
         return;
     }
     const QString rejection = model->cwTextValidationError(text);
@@ -5883,8 +5902,7 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString&
         return;
     }
     if (blocked) {
-        qCWarning(lcCat) << "TCI: cw_msg sent after 2 s with the preceding stop "
-                            "still open; it may be refused";
+        qCWarning(lcCat) << "TCI: cw_msg sent while transmit is still closed; it may be refused";
     }
     (void)model->requestProducerCwx(*request, text);
 }
@@ -5892,16 +5910,17 @@ void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString&
 void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
 {
     if (send.replaces) {
-        // A new message replaces whatever is keying, macro or message
-        // (TCI 2.1 §3.5): stop it, then key this one once the stop is done.
-        // Queued like the text below, so it keeps this client's order.
+        // Queued like the text below. A cw_macros this client sends while the
+        // message waits for admission is not held behind it: it goes first
+        // or is refused.
         QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), text = send.text]() {
             RadioModel* model = m_model.data();
-            if (!model || !client) {
+            ClientState* state = client ? clientStateFor(client.data()) : nullptr;
+            if (!model || !state) {
                 return;
             }
             if (!model->hasRadioSideCwKeyer()) {
-                qCWarning(lcCat) << "TCI: cw_msg ignored \u2014 radio has no radio-side CW keyer";
+                qCWarning(lcCat) << "TCI: cw_msg ignored — radio has no radio-side CW keyer";
                 return;
             }
             const QString rejection = model->cwTextValidationError(text);
@@ -5909,17 +5928,29 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
                 qCWarning(lcCat) << "TCI: cw_msg ignored:" << rejection;
                 return;
             }
-            const quint64 generation = ++g_cwMsgGeneration;
-            // With nothing keying (after a cw_macros_stop, say) there is
-            // nothing to stop, and a needless stop would only hold it back.
-            if (model->cwxActive()) {
+            const quint64 generation = ++state->cwMsgGeneration;
+            // A new message replaces this client's own text (TCI 2.1 §3.5),
+            // never the operator's CWX text or another client's: against
+            // those it is sent once, like cw_macros, and refused or queued.
+            if (model->cwxActive() && cwxTextFromClient(client.data())) {
                 model->cwxModel().clearBuffer();
+                state = client ? clientStateFor(client.data()) : nullptr;
+                if (!state) {
+                    return;
+                }
+                const CwMsgStops cleared = CwMsgStops::of(*model);
+                state->ownCwClosure = ClientState::CwClosure{cleared.clears, cleared.stops,
+                                                             TxCoordinator::monotonicMs()};
             }
-            // Counts read after this message's own clear, so that clear does
-            // not cancel it.
-            const CwMsgStops stops = CwMsgStops::of(*model);
-            sendCwMsgWhenAdmitted(client, text, generation, stops.clears, stops.stops,
-                                  kCwMsgAdmissionAttempts);
+            // Read after this message's own clear, so that clear does not
+            // cancel it. It waits for admission only behind this client's
+            // own stop or clear, with nothing else stopped or cleared since.
+            const CwMsgStops now = CwMsgStops::of(*model);
+            const std::optional<ClientState::CwClosure>& own = state->ownCwClosure;
+            const bool ownClosure = own && own->clears == now.clears && own->stops == now.stops
+                && TxCoordinator::monotonicMs() - own->atMs <= kCwMsgAdmissionWindowMs;
+            sendCwMsgWhenAdmitted(client, text, generation, now.clears, now.stops,
+                                  ownClosure ? kCwMsgAdmissionAttempts : 0);
         }, Qt::QueuedConnection);
         return;
     }

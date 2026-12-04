@@ -115,6 +115,12 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
         || m_transmitModel.isMox() || m_transmitModel.isTuning();
 }
 
+bool RadioModel::cwxTextFrom(const TxCoordinator::Request& request) const
+{
+    const TxCoordinator::Intent intent = m_txCoordinator.requestIntent(request);
+    return intent.isActivity(TxActivity::Cwx) && intent.sameIntent(m_cwxCommandIntent);
+}
+
 bool RadioModel::txProducerHasWork(const TxCoordinator::Producer& producer) const
 {
     const auto requests = m_txCoordinator.producerRequests(producer);

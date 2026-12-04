@@ -463,14 +463,19 @@ private:
     void handleTuneRequest(TciClient* client, const TciProtocol::TuneRequest& request);
     // cw_msg / cw_macros text goes out under the client's own TX request.
     void handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& request);
+    // Records this client's cw_macros_stop, once its queued clear has run.
+    void noteCwMacrosStop(TciClient* client);
+    // True while the CW text keying was sent by this client.
+    bool cwxTextFromClient(TciClient* client);
     // Stops the CW text this client sent and no one else's (#6187).
     void abortTciCwText(ClientState& client);
     // The client's request for CW text: the last one while it is still valid,
     // else a fresh one from its producer. None once the client has gone.
     std::optional<TxCoordinator::Request> cwTextRequestFor(TciClient* client);
-    // A replacing cw_msg waits for the stop before it (TCI 2.1 §3.5), then
-    // goes out under its client's request; any stop or the client closing
-    // cancels it.
+    // A cw_msg sent behind its own client's stop or clear waits for that
+    // stop to finish, then goes out under its client's request. Any other
+    // stop or clear, a newer message from that client, or the client
+    // closing cancels it.
     void sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString& text,
                                quint64 generation, quint64 clears, quint64 stops,
                                int attemptsLeft);
@@ -500,6 +505,18 @@ private:
         // stays only while its text is still going out (a trx:false in between
         // retires the request without stopping the text).
         QList<TxCoordinator::Request> cwTextRequests;
+        // Bumped by each cw_msg from this client: a newer one drops its
+        // waiting one. Another client's message never does.
+        quint64 cwMsgGeneration{0};
+        // Stop and clear counts right after this client's own cw_macros_stop
+        // or replacing clear, and when. A cw_msg waits for admission only
+        // while nothing else has stopped or cleared since.
+        struct CwClosure {
+            quint64 clears{0};
+            quint64 stops{0};
+            qint64 atMs{0};
+        };
+        std::optional<CwClosure> ownCwClosure;
         // The key-down's request, held until its key-up: keyer: (#5873).
         // keyerHeld, not keyerRequest.valid(): a revoked request still owes its key-up.
         TxCoordinator::Request keyerRequest;

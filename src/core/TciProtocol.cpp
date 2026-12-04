@@ -567,6 +567,7 @@ QString TciProtocol::handleCommand(const QString& cmd)
     m_splitRequest.reset();
     m_trxRequest.reset();
     m_cwTextSend.reset();
+    m_cwMacrosStop = false;
 
     if (cmd.isEmpty()) return {};
 
@@ -721,6 +722,11 @@ std::optional<TciProtocol::CwTextSend> TciProtocol::takeCwTextSend()
     std::optional<CwTextSend> request = std::move(m_cwTextSend);
     m_cwTextSend.reset();
     return request;
+}
+
+bool TciProtocol::takeCwMacrosStop()
+{
+    return std::exchange(m_cwMacrosStop, false);
 }
 
 std::optional<TciProtocol::KeyerRequest> TciProtocol::takeKeyerRequest()
@@ -1200,11 +1206,10 @@ QString TciProtocol::cmdCwMsg(const QStringList& args)
     }
     // `cw_msg:<callsign>` corrects the callsign of a message whose callsign
     // has not been keyed yet (TCI 2.1 §3.2.2). Clients send it on every
-    // keystroke in their call field (RUMlogNG's contest window does), so it
-    // must never start a transmission. The whole message is handed to the
-    // radio's keyer at once, so there is no unkeyed callsign left to edit:
-    // the correction is ignored, which the spec allows once the callsign is
-    // sent.
+    // keystroke in their call field, so it must never start a transmission.
+    // Correction is not supported: the whole message goes to the radio's
+    // keyer at once, and the correction is ignored even before the callsign
+    // has been keyed.
     if (args.size() == 1) {
         qCDebug(lcCat) << "TCI: cw_msg callsign correction ignored:" << args.first();
         return {};
@@ -1213,8 +1218,8 @@ QString TciProtocol::cmdCwMsg(const QStringList& args)
                                   : static_cast<int>(m_model->slices().size());
     const QString text = cwMsgTextFromArgs(args, trxCount);
     if (text.isEmpty()) {
-        qCWarning(lcCat) << "TCI: cw_msg ignored \u2014 empty message or "
-                            "invalid receiver index";
+        qCWarning(lcCat) << "TCI: cw_msg ignored \u2014 empty message, "
+                            "invalid receiver index or a bad $N repeat";
         return {};
     }
     // TciServer sends it under this client's TX request (takeCwTextSend).
@@ -1258,6 +1263,9 @@ QString TciProtocol::cwMsgTextFromArgs(const QStringList& args, int trxCount)
             return {};
         }
         const QString call = callsign.left(dollar).trimmed();
+        if (call.isEmpty()) {
+            return {};
+        }
         QStringList repeated;
         for (int i = 0; i < times; ++i) {
             repeated << call;
@@ -1846,6 +1854,7 @@ QString TciProtocol::cmdCwMacrosStop()
         }
         model->cwxModel().clearBuffer();   // also cancels a cw_msg waiting for admission
     }, Qt::QueuedConnection);
+    m_cwMacrosStop = true;
     return {};
 }
 
