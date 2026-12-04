@@ -557,11 +557,13 @@ TOOLS = [
             "GPU panadapter content is captured correctly via "
             "framebuffer readback. Special targets: 'pan', "
             "'pan-visible', 'pan-composite' with `selector` = pan "
-            "index. Returns the image inline (and the saved file path)."),
+            "index. Returns capture metadata and an optional inline preview."),
         "inputSchema": {"type": "object", "properties": {
             "target": {"type": "string"},
             "selector": {"type": "string",
                          "description": "pan index, only for pan/pan-visible/pan-composite"},
+            "inline": {"type": "boolean", "default": True,
+                       "description": "Include a preview for small images. Set false for file-only evidence."},
             "path": {"type": "string",
                      "description": ("output PNG path; defaults to a temp file. The "
                                      "returned JSON's `path` is authoritative — the app "
@@ -1158,6 +1160,9 @@ def handle_tool(name, args):
         return text_result(resp)
 
     if name == "grab_widget":
+        inline = args.get("inline", True)
+        if not isinstance(inline, bool):
+            return error_result("inline must be a boolean")
         target = args["target"]
         out = (args.get("path")
                or os.path.join(tempfile.gettempdir(),
@@ -1166,7 +1171,9 @@ def handle_tool(name, args):
         if args.get("selector"):
             req["selector"] = str(args["selector"])
         resp = bridge_request(req)
-        path = resp.get("path", out) if isinstance(resp, dict) else out
+        if not inline or resp.get("ok") is not True:
+            return text_result(resp)
+        path = resp.get("path", out)
         content = [{"type": "text", "text": json.dumps(resp)}]
         try:
             size = os.path.getsize(path)
