@@ -13630,6 +13630,7 @@ QJsonObject RadioModel::troubleshootingSnapshot() const
     transmit["profiles"] = profiles;
 
     snapshot["transmit"] = transmit;
+    snapshot["dax_tx"] = daxTxChainState();
 
     QJsonArray panadapters;
     for (auto it = m_panadapters.cbegin(); it != m_panadapters.cend(); ++it)

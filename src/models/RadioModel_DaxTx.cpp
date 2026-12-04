@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QDateTime>
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace AetherSDR {
@@ -237,6 +238,43 @@ QJsonObject RadioModel::daxTxOwnershipSnapshot() const
         {QStringLiteral("canRelease"), releaseReason.isEmpty()},
         {QStringLiteral("takeReason"), takeReason},
         {QStringLiteral("releaseReason"), releaseReason}
+    };
+}
+
+QJsonObject RadioModel::daxTxChainState() const
+{
+    const quint32 ours = ourClientHandle();
+    const std::optional<bool> reportedDax = m_transmitModel.reportedDax();
+    const bool ownerKnown = m_daxTxClientHandle != 0;
+    const bool ownedByUs = ownerKnown && m_daxTxClientHandle == ours;
+    // Another client's selected stream: our id reported with a foreign owner,
+    // or a second dax_tx stream the radio reports as tx=1.
+    quint32 foreign = ownerKnown && !ownedByUs ? m_daxTxClientHandle : 0;
+    for (auto it = m_daxStreamDebug.cbegin(); foreign == 0 && it != m_daxStreamDebug.cend(); ++it) {
+        const DaxStreamDebugState& stream = it.value();
+        if (stream.type == QLatin1String("dax_tx") && stream.clientHandle != 0
+            && stream.clientHandle != ours && stream.txKnown && stream.tx) {
+            foreign = stream.clientHandle;
+        }
+    }
+    return {
+        {QStringLiteral("connected"), isConnected()},
+        {QStringLiteral("applicable"), m_backend && backendCapabilities().canTransmit
+            && backendCapabilities().hasDaxStreams},
+        {QStringLiteral("can_transmit"), m_backend && backendCapabilities().canTransmit},
+        {QStringLiteral("stream_id"), streamToken(m_daxTxStreamId)},
+        {QStringLiteral("stream_created"), m_daxTxStreamId != 0},
+        {QStringLiteral("create_pending"), m_daxTxCreatePending},
+        {QStringLiteral("selection_known"), ownerKnown && m_daxTxKnown},
+        {QStringLiteral("selection_pending"), m_daxTxOwnershipIntent.has_value()},
+        {QStringLiteral("uncertain"), m_daxTxUncertain},
+        {QStringLiteral("stream_selected"), m_daxTxStreamId != 0 && ownedByUs && m_daxTxKnown
+            && m_daxTxActive && !m_daxTxUncertain},
+        {QStringLiteral("foreign_owner"), foreign != 0 ? streamToken(foreign) : QString()},
+        {QStringLiteral("dax_on"), reportedDax ? QJsonValue(*reportedDax) : QJsonValue()},
+        {QStringLiteral("dax_request_pending"), !m_transmitModel.daxSettled()},
+        {QStringLiteral("producer_requires_dax"), m_transmitDaxHolders != 0},
+        {QStringLiteral("radio_transmitting"), isRadioTransmitting()},
     };
 }
 

@@ -119,6 +119,21 @@ QJsonObject TciIoWorker::cachedChronoSnapshot() const
     return m_diagnostics;
 }
 
+void TciIoWorker::noteTxAudioDrop(TciTxAudioDrop drop)
+{
+    if (!m_txAudio->noteDrop(drop, TxCoordinator::monotonicMs())) {
+        return;
+    }
+    // One line per episode, not per frame; see TxAudioDropCounters.
+    const QString line = QStringLiteral("TCI: TX audio dropped before the audio engine,")
+        + QLatin1Char(' ') + QStringLiteral("reason=%1").arg(TciTxAudioCounters::name(drop))
+        + QLatin1Char(' ') + QStringLiteral("count=%1").arg(m_txAudio->drops(drop))
+        + QLatin1Char(' ') + QStringLiteral("frames_in=%1").arg(m_txAudio->frames())
+        + QLatin1Char(' ') + QStringLiteral("frames_forwarded=%1").arg(m_txAudio->forwarded());
+    if (TciTxAudioCounters::expectedWhenIdle(drop)) { qCInfo(lcCat).noquote() << line; }
+    else { qCWarning(lcCat).noquote() << line; }
+}
+
 TciIoWorker::~TciIoWorker() { stop(); }
 
 bool TciIoWorker::start(quint16 requestedPort)
@@ -957,18 +972,35 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
 {
     heardFrom(id);
     const TxCoordinator::Context context = m_tciTxContext;
-    if (id != m_txClient || !context.permitsDispatch(TxCoordinator::monotonicMs())) { return; }
-    if (data.size() < static_cast<int>(sizeof(TciAudioHeader))) return;
+    m_txAudio->noteFrame();
+    if (id != m_txClient) {
+        noteTxAudioDrop(TciTxAudioDrop::NotTxClient);
+        return;
+    }
+    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        noteTxAudioDrop(TciTxAudioDrop::TxContextClosed);
+        return;
+    }
+    if (data.size() < static_cast<int>(sizeof(TciAudioHeader))) {
+        noteTxAudioDrop(TciTxAudioDrop::Malformed);
+        return;
+    }
 
     // Parse header
     TciAudioHeader hdr;
     std::memcpy(&hdr, data.constData(), sizeof(hdr));
 
     // Only accept TX_AUDIO_STREAM (type 2)
-    if (hdr.type != 2) return;
+    if (hdr.type != 2) {
+        noteTxAudioDrop(TciTxAudioDrop::Malformed);
+        return;
+    }
 
     const int payloadBytes = data.size() - static_cast<int>(sizeof(TciAudioHeader));
-    if (payloadBytes <= 0) return;
+    if (payloadBytes <= 0) {
+        noteTxAudioDrop(TciTxAudioDrop::Malformed);
+        return;
+    }
 
     const char* payload = data.constData() + sizeof(TciAudioHeader);
 
@@ -981,7 +1013,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         int validFloats = static_cast<int>(hdr.length);
         int availFloats = payloadBytes / static_cast<int>(sizeof(float));
         if (validFloats > availFloats) validFloats = availFloats;
-        if (validFloats <= 0) return;
+        if (validFloats <= 0) { noteTxAudioDrop(TciTxAudioDrop::Malformed); return; }
 
         pcm = QByteArray(payload,
                          validFloats * static_cast<int>(sizeof(float)));
@@ -989,7 +1021,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         int validSamples = static_cast<int>(hdr.length);
         int availSamples = payloadBytes / static_cast<int>(sizeof(qint16));
         if (validSamples > availSamples) validSamples = availSamples;
-        if (validSamples <= 0) return;
+        if (validSamples <= 0) { noteTxAudioDrop(TciTxAudioDrop::Malformed); return; }
 
         auto* src = reinterpret_cast<const qint16*>(payload);
         pcm.resize(validSamples * static_cast<int>(sizeof(float)));
@@ -998,7 +1030,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
             dst[i] = src[i] / 32768.0f;
     }
 
-    if (pcm.isEmpty()) return;
+    if (pcm.isEmpty()) { noteTxAudioDrop(TciTxAudioDrop::Malformed); return; }
 
     int inputFramesSrcRate = 0;   // input frames at the client-declared rate (#3914)
     bool duplicatedStereo = false;
@@ -1061,7 +1093,9 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
             inputFramesSrcRate = stereoFrames;
             pcm = m_txResampler->processStereoToStereo(fSrc, stereoFrames);
         }
-        if (pcm.isEmpty()) return;
+        // A very short frame can leave the resampler with no output yet. That
+        // is a well-formed frame, so it is not counted as a drop.
+        if (pcm.isEmpty()) { return; }
     }
 
     auto* dst = reinterpret_cast<float*>(pcm.data());
@@ -1128,7 +1162,10 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         logTxAudioSummary("running");
 
     if (context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        m_txAudio->noteForwarded();
         emit txPcmReady(pcm, context);
+    } else {
+        noteTxAudioDrop(TciTxAudioDrop::TxContextClosed);
     }
 }
 
