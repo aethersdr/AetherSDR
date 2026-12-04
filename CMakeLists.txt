@@ -1324,6 +1324,7 @@ set(MODEL_SOURCES
     src/models/RadioSwrValidityFilter.cpp
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
+    src/models/TuningIndicatorModel.cpp # CW/RTTY tuning indicator (#1494)
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp
     src/models/AprsDigipeaterModel.cpp
