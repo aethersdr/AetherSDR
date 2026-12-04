@@ -61,6 +61,7 @@ def run_tool(name, args):
 
 def test_field_mapping():
     aether_mcp.bridge_request = _fake_bridge_request  # monkeypatch
+    temp_dir = tempfile.TemporaryDirectory()
 
     reqs = run_tool("shortcut", {"id": "band_zoom"})
     r = reqs[-1]
@@ -88,12 +89,115 @@ def test_field_mapping():
           r.get("cmd") == "grab" and r.get("target") == "SpectrumWidget", str(r))
     check("grab_widget default path lands in the temp dir",
           r.get("path", "").startswith(tempfile.gettempdir()), str(r))
+    Path(r["path"]).unlink(missing_ok=True)
 
     reqs = run_tool("grab_widget", {"target": "SpectrumWidget",
                                     "path": "/tmp/shot.png"})
     r = reqs[0]
     check("grab_widget honors caller-supplied path (#4249)",
           r.get("path") == "/tmp/shot.png", str(r))
+
+    # grab_widget must not attach a stale capture, and must clean up (#7675)
+    def _grab_reply(reply, write=b"\x89PNG-new"):
+        def fake(obj, timeout=None):
+            _captured.append(obj)
+            if write is not None and reply.get("ok") is not False:
+                Path(obj["path"]).write_bytes(write)
+            return dict(reply, path=obj["path"]) if reply.get("ok") is not False else reply
+        return fake
+
+    aether_mcp.bridge_request = _grab_reply({"ok": False, "error": "widget not found: RX Controls"})
+    _captured.clear()
+    res = aether_mcp.handle_tool("grab_widget", {"target": "RX Controls"})
+    check("grab_widget error attaches no image",
+          all(c.get("type") != "image" for c in res["content"]), str(res))
+    check("grab_widget error leaves the temp file cleaned up",
+          not os.path.exists(_captured[0]["path"]), str(_captured))
+
+    stale = Path(temp_dir.name) / "stale.png"
+    stale.write_bytes(b"stale-image")
+    _captured.clear()
+    res = aether_mcp.handle_tool("grab_widget", {"target": "RX Controls",
+                                                 "path": str(stale)})
+    check("grab_widget error ignores a stale file at a caller path",
+          all(c.get("type") != "image" for c in res["content"]), str(res))
+    check("grab_widget error leaves a caller path untouched",
+          stale.read_bytes() == b"stale-image")
+    for reply in (None, [], "invalid", {"ok": False, "path": str(stale)}):
+        def bad_reply(obj, timeout=None):
+            _captured.append(obj)
+            return reply
+
+        aether_mcp.bridge_request = bad_reply
+        _captured.clear()
+        res = aether_mcp.handle_tool("grab_widget", {"target": "RX Controls", "path": str(stale)})
+        check(f"grab_widget rejects invalid reply {reply!r} without inlining",
+              all(c.get("type") != "image" for c in res["content"])
+              and stale.read_bytes() == b"stale-image", str(res))
+        _captured.clear()
+        aether_mcp.handle_tool("grab_widget", {"target": "RX Controls"})
+        check(f"grab_widget cleans placeholder for invalid reply {reply!r}",
+              not os.path.exists(_captured[0]["path"]))
+
+    def broken_bridge(obj, timeout=None):
+        _captured.append(obj)
+        raise ConnectionError("bridge failed")
+
+    aether_mcp.bridge_request = broken_bridge
+    for supplied in (False, True):
+        _captured.clear()
+        args = {"target": "RX Controls"}
+        if supplied:
+            args["path"] = str(stale)
+        try:
+            aether_mcp.handle_tool("grab_widget", args)
+        except ConnectionError:
+            pass
+        else:
+            check("grab_widget propagates bridge exceptions", False)
+        check(f"grab_widget handles exception cleanup caller path={supplied}",
+              stale.read_bytes() == b"stale-image" if supplied
+              else not os.path.exists(_captured[0]["path"]))
+    stale.unlink()
+
+    aether_mcp.bridge_request = _grab_reply({"ok": True})
+    paths = []
+    # Freeze the clock so two grabs land in the same second on any code that
+    # names the default path by timestamp.
+    with patch.object(aether_mcp.time, "time", return_value=1234567890):
+        for _ in range(2):
+            _captured.clear()
+            res = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget"})
+            paths.append(_captured[0]["path"])
+            check("grab_widget success attaches the image",
+                  any(c.get("type") == "image" for c in res["content"]), str(res))
+    check("grab_widget default paths are unique per call",
+          paths[0] != paths[1], str(paths))
+    check("grab_widget keeps its default captures after inlining",
+          all(os.path.exists(p) and Path(p).read_bytes() == b"\x89PNG-new" for p in paths),
+          str(paths))
+    for path in paths:
+        Path(path).unlink(missing_ok=True)
+
+    own = Path(temp_dir.name) / "own.png"
+    _captured.clear()
+    res = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget",
+                                                 "path": str(own)})
+    check("grab_widget leaves a caller-supplied path in place",
+          own.exists(), str(res))
+    own.unlink(missing_ok=True)
+
+    with patch.object(aether_mcp, "MAX_INLINE_IMAGE_BYTES", 3):
+        _captured.clear()
+        res = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget"})
+        big = _captured[0]["path"]
+        check("grab_widget keeps an oversized default capture for the caller",
+              os.path.exists(big) and "too large" in res["content"][0]["text"],
+              str(res))
+        if os.path.exists(big):
+            os.remove(big)
+    aether_mcp.bridge_request = _fake_bridge_request
+    temp_dir.cleanup()
 
     reqs = run_tool("dump_tree", {})
     check("dump_tree sends cmd=dumpTree", reqs[-1].get("cmd") == "dumpTree", str(reqs))

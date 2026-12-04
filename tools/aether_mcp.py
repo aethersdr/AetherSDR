@@ -557,7 +557,8 @@ TOOLS = [
             "GPU panadapter content is captured correctly via "
             "framebuffer readback. Special targets: 'pan', "
             "'pan-visible', 'pan-composite' with `selector` = pan "
-            "index. Returns the image inline (and the saved file path)."),
+            "index. Returns the saved file path and, when readable and small "
+            "enough, the image inline."),
         "inputSchema": {"type": "object", "properties": {
             "target": {"type": "string"},
             "selector": {"type": "string",
@@ -1159,28 +1160,46 @@ def handle_tool(name, args):
 
     if name == "grab_widget":
         target = args["target"]
-        out = (args.get("path")
-               or os.path.join(tempfile.gettempdir(),
-                               f"aether-mcp-grab-{int(time.time())}.png"))
-        req = {"cmd": "grab", "target": target, "path": out}
-        if args.get("selector"):
-            req["selector"] = str(args["selector"])
-        resp = bridge_request(req)
-        path = resp.get("path", out) if isinstance(resp, dict) else out
-        content = [{"type": "text", "text": json.dumps(resp)}]
+        # Clean up generated placeholders on failure; retain captures and
+        # never delete caller-supplied paths (#4249).
+        own_file = not args.get("path")
+        if own_file:
+            fd, out = tempfile.mkstemp(prefix="aether-mcp-grab-", suffix=".png")
+            os.close(fd)
+        else:
+            out = args["path"]
+        keep = False
         try:
-            size = os.path.getsize(path)
-            if size <= MAX_INLINE_IMAGE_BYTES:
-                with open(path, "rb") as f:
-                    content.append({"type": "image",
-                                    "data": base64.b64encode(f.read()).decode(),
-                                    "mimeType": "image/png"})
-            else:
-                content[0]["text"] += (f"\n(image {size} bytes — too large to "
-                                       f"inline, read it from {path})")
-        except OSError as e:
-            content[0]["text"] += f"\n(could not read capture: {e})"
-        return {"content": content}
+            req = {"cmd": "grab", "target": target, "path": out}
+            if args.get("selector"):
+                req["selector"] = str(args["selector"])
+            resp = bridge_request(req)
+            content = [{"type": "text", "text": json.dumps(resp)}]
+            if not isinstance(resp, dict) or resp.get("ok") is False:
+                # The bridge wrote no capture; never attach whatever file
+                # happens to sit at the path.
+                return {"content": content}
+            keep = True
+            path = resp.get("path", out)
+            try:
+                size = os.path.getsize(path)
+                if size <= MAX_INLINE_IMAGE_BYTES:
+                    with open(path, "rb") as f:
+                        content.append({"type": "image",
+                                        "data": base64.b64encode(f.read()).decode(),
+                                        "mimeType": "image/png"})
+                else:
+                    content[0]["text"] += (f"\n(image {size} bytes — too large "
+                                           f"to inline, read it from {path})")
+            except OSError as e:
+                content[0]["text"] += f"\n(could not read capture: {e})"
+            return {"content": content}
+        finally:
+            if own_file and not keep:
+                try:
+                    os.remove(out)
+                except OSError:
+                    pass
 
     if name == "invoke":
         req = {"cmd": "invoke", "target": args["target"], "action": args["action"]}
