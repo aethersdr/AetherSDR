@@ -83,6 +83,7 @@
 #include "SpectrumWidget.h"
 #include "core/AdaptiveFilterEngine.h"
 #include "VfoWidget.h"
+#include "TuningIndicatorBar.h"
 #include "core/BandStackSettings.h"
 #include "core/AppSettings.h"
 #include "core/NnrSettings.h"
@@ -6869,6 +6870,27 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     w->setSlice(s);
     w->setAntennaList(m_radioModel.antennaList());
     w->setTransmitModel(&m_radioModel.transmitModel());
+    applyTuningIndicator(); // a new or moved flag of the active slice gets the bar
+}
+
+void MainWindow::applyTuningIndicator()
+{
+    TuningIndicatorBar* target = nullptr;
+    if (m_tuningIndicator) {
+        SliceModel* s = m_radioModel.slice(m_tuningIndicator->sliceId());
+        SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
+        if (VfoWidget* vfo = sw ? sw->vfoWidget(s->sliceId()) : nullptr) {
+            target = vfo->tuningIndicatorBar();
+        }
+    }
+    // Only the active slice's flag shows the bar: the model reads that slice's audio.
+    if (m_tuningBarShown && m_tuningBarShown != target) {
+        m_tuningBarShown->setReading({});
+    }
+    m_tuningBarShown = target;
+    if (target) {
+        target->setReading(m_tuningIndicator->reading());
+    }
 }
 
 // wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently

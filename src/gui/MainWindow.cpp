@@ -9826,6 +9826,8 @@ void MainWindow::setActivePanApplet(PanadapterApplet* applet)
 void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
     PanadapterApplet* target = nullptr;
@@ -9993,6 +9995,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setSlice(s);
         m_cwAudio->setEnabled(shouldRunRx);
     }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
