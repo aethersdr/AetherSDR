@@ -9,6 +9,7 @@
 #include <QVariantMap>
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -93,7 +94,8 @@ public:
 
     // Send one CI-V frame. Frames are built by CivCodec's cmd* helpers.
     void sendCiv(std::span<const std::uint8_t> frame,
-                 const std::optional<TxCoordinator::Command>& command = {});
+                 const std::optional<TxCoordinator::Command>& command = {},
+                 std::function<bool()> replayAllowed = {});
     // Re-open only the RS-BA1 CI-V data pipe while retaining the authenticated
     // control and audio streams. The backend owns the bounded retry policy.
     [[nodiscard]] bool reopenCivPipe();

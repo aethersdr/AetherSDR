@@ -4899,7 +4899,8 @@ void IcomCivBackend::queueWrite(const std::vector<std::uint8_t>& frame,
                                 const std::string& key,
                                 IcomCivScheduler::Priority priority,
                                 bool supersedes,
-                                bool coalesce, const std::optional<TxCoordinator::Command>& command)
+                                bool coalesce, const std::optional<TxCoordinator::Command>& command,
+                                std::optional<int> requiredTxReceiver)
 {
     IcomCivScheduler::Request request;
     const auto parsed = parseFrame(frame);
@@ -4925,6 +4926,7 @@ void IcomCivBackend::queueWrite(const std::vector<std::uint8_t>& frame,
     request.supersedes = supersedes;
     request.coalesce = coalesce;
     request.txCommand = command;
+    request.requiredTxReceiver = requiredTxReceiver;
     m_civScheduler.enqueue(std::move(request), nowMs());
 }
 
@@ -4947,9 +4949,12 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         serviceSchedulerWaiters(nowMs);
         return;
     }
-    if (profileFor(*m_model).antennaRouting && !antennaWritesAllowed(nowMs)) {
-        m_civScheduler.invalidateMatching([](const IcomCivScheduler::Request& request) {
-            return request.acceptsGenericReply && request.key.ends_with(".antenna");
+    const bool antennaRouting = profileFor(*m_model).antennaRouting.has_value();
+    if (antennaRouting) {
+        const bool receiveConfirmed = antennaWritesAllowed(nowMs);
+        m_civScheduler.invalidateMatching([this, receiveConfirmed](const IcomCivScheduler::Request& request) {
+            return request.acceptsGenericReply && request.key.ends_with(".antenna")
+                && (!receiveConfirmed || !antennaReceiverAllowed(request.requiredTxReceiver));
         });
     }
     const std::optional<IcomCivScheduler::Dispatch> dispatch = m_civScheduler.takeNext(nowMs);
@@ -4990,7 +4995,17 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         && dispatch->frame == cmdReadSetting(m_session->civAddress(), profileFor(*m_model).dualReceiver->lanOutputItem)) {
         m_lanOutputReadStartedAt = nowMs;
     }
-    m_session->sendCiv(dispatch->frame, dispatch->txCommand);
+    std::function<bool()> replayAllowed;
+    if (antennaRouting && dispatch->supersedes && dispatch->key.ends_with(".antenna")) {
+        replayAllowed = [backend = QPointer<IcomCivBackend>(this), sequence = dispatch->sequence] {
+            if (!backend || !backend->m_connected || backend->m_dualRestoring) { return false; }
+            const qint64 now = backend->nowMs();
+            const auto* write = backend->m_civScheduler.replayableWrite(sequence, now);
+            return write && backend->antennaWritesAllowed(now)
+                && backend->antennaReceiverAllowed(write->requiredTxReceiver);
+        };
+    }
+    m_session->sendCiv(dispatch->frame, dispatch->txCommand, std::move(replayAllowed));
     if (dispatch->key == "scope.edgewin") {
         // The hold and the blank-sweep drop run from the wire, not the queue:
         // behind a memory recall's writes an edge write can wait seconds.
@@ -5328,12 +5343,13 @@ void IcomCivBackend::terminateScheduler(
 }
 
 void IcomCivBackend::sendUserCommand(const std::vector<std::uint8_t>& frame,
-                                    const std::optional<TxCoordinator::Command>& command)
+                                    const std::optional<TxCoordinator::Command>& command,
+                                    std::optional<int> requiredTxReceiver)
 {
     if (m_dualRestoring) { return; }
     const std::vector<std::uint8_t> wire = receiverCommand(frame);
     if (wire != frame) {
-        sendUserCommand(wire, command);
+        sendUserCommand(wire, command, requiredTxReceiver);
         return;
     }
 
@@ -5353,7 +5369,7 @@ void IcomCivBackend::sendUserCommand(const std::vector<std::uint8_t>& frame,
         && !parsed->data.empty() && parsed->data.front() == 0;
     queueWrite(frame, key, failSafeUnkey ? IcomCivScheduler::Priority::Emergency
                                         : IcomCivScheduler::Priority::Operator,
-               true, true, command);
+               true, true, command, requiredTxReceiver);
     if (const auto confirmation = confirmationFor(frame)) {
         // Let the radio apply the write before asking.  The confirmation has
         // the same semantic generation, while any read already on the wire is

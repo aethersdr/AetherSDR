@@ -240,7 +240,9 @@ RX-ANT appears when the radio's connector configuration allows it. On the
 IC-7851, ANT4 configured for receive only is selected as **RX-ANT** and the
 underlying ANT1, ANT2, or ANT3 remains the transmit connector. The radio's
 front-panel changes and band recalls update the pickers automatically.
-Antenna switching waits for confirmed receive status.
+If receive status is unknown, stale, or keyed, the radio keeps its current
+antenna. Once receive status is confirmed, select the port again. A split
+change also cancels a pending TX picker selection for the former TX receiver.
 Antenna routing follows Icom's CI-V guides and is not yet hardware-confirmed
 on the IC-7610 or IC-7760.
 

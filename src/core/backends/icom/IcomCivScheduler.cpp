@@ -146,6 +146,17 @@ bool IcomCivScheduler::hasPendingKeyPrefix(
                        });
 }
 
+const IcomCivScheduler::Request* IcomCivScheduler::replayableWrite(std::uint64_t sequence,
+                                                               std::int64_t nowMs) const
+{
+    if (!m_inFlight || m_inFlight->sequence != sequence || !m_inFlight->request.acceptsGenericReply
+        || nowMs - m_inFlightAtMs >= kReadTimeoutMs
+        || m_inFlight->generation != m_generations.at(m_inFlight->request.key)) {
+        return nullptr;
+    }
+    return &m_inFlight->request;
+}
+
 void IcomCivScheduler::expireRead(std::int64_t nowMs)
 {
     if (!m_inFlight) {
@@ -318,7 +329,7 @@ std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_
     m_stats.inFlightKey = m_inFlight ? m_inFlight->request.key : std::string{};
 
     return Dispatch{std::move(selected.request.frame), std::move(selected.request.key),
-                    selected.request.priority, selected.generation,
+                    selected.request.priority, selected.generation, selected.sequence,
                     selected.request.supersedes, selected.request.txCommand};
 }
 
@@ -448,7 +459,6 @@ IcomCivScheduler::ResetResult IcomCivScheduler::reset(TerminalOutcome outcome) n
     m_inFlight.reset();
     m_expired.clear();
     m_generations.clear();
-    m_sequence = 0;
     m_lastDispatchMs = 0;
     m_inFlightAtMs = 0;
     m_backgroundSinceMeter = false;

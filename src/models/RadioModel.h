@@ -2479,7 +2479,7 @@ private:
     void dispatchSliceWfmDeemphasis(int microseconds);
     void dispatchSliceWfm(const SliceWfmRequest& request);
     void dispatchSliceSquelch(const SliceSquelchRequest& request);
-    void dispatchSliceRxAntenna(const QString& antenna);
+    void dispatchSliceRxAntenna(const QString& antenna, const QString& previous);
     void dispatchSliceLock(bool locked);
     void dispatchSliceControl(const SliceControlRequest& request);
     void dispatchTransmitControl(const TransmitControlRequest& request);

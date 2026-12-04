@@ -431,6 +431,12 @@ bool IcomCivBackend::antennaWritesAllowed(qint64 now) const
         && ptt->accepted && !ptt->pending && !ptt->value.toBool() && now - ptt->atMs <= 2000;
 }
 
+bool IcomCivBackend::antennaReceiverAllowed(std::optional<int> requiredTxReceiver) const
+{
+    return !requiredTxReceiver || (m_dualSplit.has_value() && !m_dualRequestedTxReceiver
+                                   && *requiredTxReceiver == m_dualTxReceiver);
+}
+
 ReceiveDispatch IcomCivBackend::requestDualAntenna(int receiver, const QString& name, bool transmit)
 {
     if (receiver < 0 || receiver > 1 || !m_connected || !m_session || m_dualRestoring
@@ -440,9 +446,8 @@ ReceiveDispatch IcomCivBackend::requestDualAntenna(int receiver, const QString& 
     // Slice setters report the request immediately. Restore the authoritative
     // state until a valid reply arrives, including on a refused request.
     publishDualAntenna(receiver);
-    if (!selected || !antennaWritesAllowed(nowMs())
-        || (transmit && (!m_dualSplit.has_value() || m_dualRequestedTxReceiver
-                         || receiver != m_dualTxReceiver))) {
+    const std::optional<int> requiredTxReceiver = transmit ? std::optional(receiver) : std::nullopt;
+    if (!selected || !antennaWritesAllowed(nowMs()) || !antennaReceiverAllowed(requiredTxReceiver)) {
         return ReceiveDispatch::Unsupported;
     }
 
@@ -461,7 +466,7 @@ ReceiveDispatch IcomCivBackend::requestDualAntenna(int receiver, const QString& 
     }
     if (!requested || !antennaSelectionAvailable(*requested)) { return ReceiveDispatch::Unsupported; }
     sendUserCommand(cmdSetReceiverAntenna(m_session->civAddress(),
-        static_cast<std::uint8_t>(receiver), *requested));
+        static_cast<std::uint8_t>(receiver), *requested), {}, requiredTxReceiver);
     return ReceiveDispatch::Dispatched;
 }
 

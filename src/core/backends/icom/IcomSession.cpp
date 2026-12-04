@@ -10,6 +10,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 namespace AetherSDR::icom {
 
@@ -757,7 +758,8 @@ int IcomSession::txAudioDrainMs() const
 }
 
 void IcomSession::sendCiv(std::span<const std::uint8_t> frame,
-                          const std::optional<TxCoordinator::Command>& command)
+                          const std::optional<TxCoordinator::Command>& command,
+                          std::function<bool()> replayAllowed)
 {
     if (!m_serial || !m_serial->isReady())
         return;
@@ -771,7 +773,7 @@ void IcomSession::sendCiv(std::span<const std::uint8_t> frame,
     }
     m_serial->sendTracked(buildSerialData(m_serial->localSessionId(),
                                           m_serial->remoteSessionId(), 0, m_serialSendSeq++,
-                                          frame));
+                                          frame), std::move(replayAllowed));
 }
 
 bool IcomSession::reopenCivPipe()

@@ -63,6 +63,27 @@ int main()
     using Priority = IcomCivScheduler::Priority;
 
     {
+        IcomCivScheduler scheduler;
+        const auto antenna = write("receiver.0.antenna", 0x29, 0, 1, Priority::Operator);
+        scheduler.enqueue(antenna, 0);
+        const auto first = scheduler.takeNext(0);
+        check(first.has_value(), "antenna write enters the reply slot");
+        if (first) {
+            check(scheduler.replayableWrite(first->sequence, IcomCivScheduler::kReadTimeoutMs) == nullptr,
+                  "retry expires at the deadline even before the next pump");
+            scheduler.enqueue(antenna, 1);
+            check(scheduler.replayableWrite(first->sequence, 1) == nullptr,
+                  "a newer intent immediately withdraws the old write's retry");
+            (void)scheduler.reset();
+            scheduler.enqueue(antenna, 2);
+            const auto next = scheduler.takeNext(2);
+            check(next && scheduler.replayableWrite(next->sequence, 2)
+                  && !scheduler.replayableWrite(first->sequence, 2),
+                  "a scheduler reset cannot revive a retained write from the previous session");
+        }
+    }
+
+    {
         TxTestAuthority authority;
         IcomCivScheduler scheduler;
         int consumed = 0;

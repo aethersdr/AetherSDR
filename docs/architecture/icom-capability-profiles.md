@@ -67,7 +67,10 @@ the active route and `29 <receiver> 12 <port> <RX-ANT flag>` to change it.
 Receiver, port, and flag are independently validated. Both receivers are
 polled, and port writes share a generation with their receiver's confirming
 read. The TX picker follows radio-confirmed split. The backend checks PTT
-before accepting and dispatching a switch.
+before accepting, dispatching, or retrying a switch. A serial retry can replay
+only the original, still-active write. Once its authority expires the transport
+fills the requested sequence with an idle packet. A queued TX pick also
+requires the same confirmed transmit receiver at dispatch.
 
 | Model | Ports | Connector configuration read from the radio |
 |---|---|---|

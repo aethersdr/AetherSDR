@@ -286,14 +286,16 @@ private:
     // puts the transmit indicator back where the radio is. See the definition.
     bool refuseKeyingInReceiveOnlyMode();
     void sendUserCommand(const std::vector<std::uint8_t>& frame,
-                         const std::optional<TxCoordinator::Command>& command = {});
+                         const std::optional<TxCoordinator::Command>& command = {},
+                         std::optional<int> requiredTxReceiver = {});
     void applyKeying(bool key, const std::optional<TxCoordinator::Command>& command);
     void queueRead(const std::vector<std::uint8_t>& frame, const std::string& key,
                    IcomCivScheduler::Priority priority, qint64 notBeforeMs = 0,
                    std::vector<std::uint8_t> replyDataPrefix = {}, bool coalesce = true);
     void queueWrite(const std::vector<std::uint8_t>& frame, const std::string& key,
                     IcomCivScheduler::Priority priority, bool supersedes = true,
-                    bool coalesce = true, const std::optional<TxCoordinator::Command>& command = {});
+                    bool coalesce = true, const std::optional<TxCoordinator::Command>& command = {},
+                    std::optional<int> requiredTxReceiver = {});
     void queueEmergencyWriteNoReply(const std::vector<std::uint8_t>& frame,
                                     const std::string& key);
     void pumpCiv(qint64 nowMs);
@@ -386,6 +388,7 @@ private:
     void publishDualAntenna(int receiver);
     ReceiveDispatch requestDualAntenna(int receiver, const QString& name, bool transmit);
     bool antennaWritesAllowed(qint64 now) const;
+    bool antennaReceiverAllowed(std::optional<int> requiredTxReceiver) const;
     bool antennaSelectionAvailable(AntennaSelection selection) const;
     bool rxAntennaAvailable(std::uint8_t port) const;
     void syncDualTransmit();

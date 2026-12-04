@@ -4613,7 +4613,8 @@ the other receiver's window unchanged, including when both use the same band.
 
 For Icom antenna checks, use `slice select <id>` before `slice rxant <port>`.
 `get slice <id>` reports `rxAntennaList` and `txAntennaList` alongside the
-current values. A successful request queues the switch. Confirm the result
+current values. The bridge returns `requested: true` when it submits a choice.
+The backend can still refuse it or cancel it before dispatch. Confirm the result
 with `get slice <id> rxAntenna` and the tagged `29 <receiver> 12` reply in
 `civ trace`.
 
