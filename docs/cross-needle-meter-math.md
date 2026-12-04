@@ -246,13 +246,20 @@ power in forward units (reflected × forward full scale / reflected full scale,
   **forward** demand only. Reflected demand may take the range up to the top
   of the ladder, because a radio's own power can need more than its ceiling at
   high SWR (500 W at SWR 5 reflects 222 W, 1111 W of demand: the 2 kW range).
-  A reflected reading above the forward one is not trusted to range on.
+  A reflected reading above the forward one counts as full reflection, no
+  more.
 - **Up-range at once** when either needle passes 95 % of its full scale (a
   needle on its end stop reads nothing); **down-range** after both have stayed
   at or below 90 % of a lower range for 1.5 s. Below SWR ≈ 2.6 the forward
-  needle always decides, so the low-SWR behaviour above is unchanged. The gap prevents hunting on a steady carrier; the hold time
-  keeps SSB peaks from hunting. Samples under 0.5 W carry no information and
-  neither start nor end a hold. Unkey keeps the range.
+  needle always decides, so the low-SWR behaviour above is unchanged. The gap
+  between the thresholds prevents hunting on a steady carrier. The hold only
+  delays a down-range by 1.5 s: on speech the meter still changes range during
+  an over. A FLEX-8400 capture measured 16–32 range changes a minute on SSB
+  (28 unprocessed at 100 W, 32 at 50 W, 16 with the speech processor on) and
+  none on CW. The 1.5 s hold is accepted with that cadence. Samples under 0.5 W
+  carry no information and neither start nor end a hold, so a transmission
+  that stays under 0.5 W keeps the range it found. Unkey keeps the range; unkey
+  and a change of meter source cancel a pending down-range.
 - **The face prints the active range's watts** on both scales and in the RANGE
   legend, so nothing has to be multiplied in the head. The JSON `labels` stay
   the ×1 face; wider numbers shrink, then the lowest-priority ones drop, so no

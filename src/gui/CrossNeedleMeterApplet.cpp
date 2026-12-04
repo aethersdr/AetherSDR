@@ -101,6 +101,8 @@ void CrossNeedleMeterApplet::setTransmitting(bool transmitting)
 
 void CrossNeedleMeterApplet::setPowerScale(int maxWatts, bool amplifierActive)
 {
+    m_powerScaleMaxWatts = maxWatts;
+    m_powerScaleAmplifier = amplifierActive;
     m_meter->setPowerScale(maxWatts, amplifierActive);
 }
 
@@ -269,8 +271,10 @@ void CrossNeedleMeterApplet::showContextMenu(const QPoint& position)
 
         QAction* idleProof = menu.addAction(QStringLiteral("Clear test"));
         idleProof->setObjectName(QStringLiteral("crossNeedleIdleProofAction"));
-        connect(idleProof, &QAction::triggered,
-                m_meter, &CrossNeedleMeterWidget::clearAutomationFixture);
+        connect(idleProof, &QAction::triggered, this, [this]() {
+            m_meter->clearAutomationFixture();
+            m_meter->setPowerScale(m_powerScaleMaxWatts, m_powerScaleAmplifier);
+        });
     }
 
     menu.exec(m_meter->mapToGlobal(position));

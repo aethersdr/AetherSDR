@@ -70,6 +70,9 @@ void processEventsFor(int milliseconds) {
         QApplication::processEvents(QEventLoop::AllEvents, 5);
         QThread::msleep(1);
     }
+    // A stalled runner can pass the deadline inside the sleep; dispatch any
+    // timer that fell due meanwhile so the caller sees it as fired.
+    QApplication::processEvents(QEventLoop::AllEvents, 5);
 }
 
 int differingPixels(const QImage &first, const QImage &second) {
@@ -1970,20 +1973,35 @@ void testWidgetAutoRange() {
     handoff.setTransmitting(true);
     handoff.setTxPowers(30.0f, 0.3f); // 30 W on the radio: a hold toward 40 W
     const bool radioHold = handoff.rangeHoldPending();
-    processEventsFor(1300);
+    // Hand off 600 ms before the radio's hold is due, so a stalled runner
+    // cannot complete it first.
+    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) - 600);
     handoff.setTxMeters(0.0f, 1.0f);
     handoff.meterSourceChanged();
     handoff.setPowerScale(100, false);
     report("a meter-source handoff drops the previous source's pending down-range",
            radioHold && !handoff.rangeHoldPending() && !handoff.rangeHoldTimerActive() &&
                handoff.rangeMultiplier() == 10.0);
-    processEventsFor(300); // past the radio's original deadline
+    processEventsFor(700); // past the radio's original deadline
     handoff.setTxPowers(20.0f, 0.2f); // first sample from the amplifier
     report("the new source waits out its own hold (stays on 200 W)",
            handoff.rangeMultiplier() == 10.0 && handoff.rangeHoldPending());
     processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
     report("the new source's own hold then completes (200 W -> 40 W)",
            handoff.rangeMultiplier() == 2.0 && !handoff.rangeHoldPending());
+
+    // A real ceiling change that keeps the range cancels the pending hold, and
+    // its timer with it.
+    CrossNeedleMeterWidget ceilingChange;
+    ceilingChange.setPowerScale(500, false);
+    ceilingChange.setTransmitting(true);
+    ceilingChange.setTxPowers(150.0f, 3.33f);
+    const bool ceilingHeld =
+        ceilingChange.rangeHoldPending() && ceilingChange.rangeHoldTimerActive();
+    ceilingChange.setPowerScale(500, true); // ceiling 600 W -> 2 kW, range stays 600 W
+    report("a ceiling change that keeps the range leaves no orphaned hold timer",
+           ceilingHeld && ceilingChange.rangeMultiplier() == 30.0 &&
+               !ceilingChange.rangeHoldPending() && !ceilingChange.rangeHoldTimerActive());
 }
 
 // #6433 is "incorrect low indication for reflected power". The range must
@@ -2033,10 +2051,37 @@ void testWidgetHighSwr() {
         report(name.c_str(), std::abs(drawn - c.swr) <= 0.1,
                "drawn_swr=" + std::to_string(drawn) + " range_x" + std::to_string(multiplier));
     }
-    // Control: at low SWR the forward needle decides, as before (90 W -> 100 W).
+    // Control: at low SWR the forward needle decides (90 W -> 100 W).
     report("at SWR 1.5 a 100 W radio at 90 W still settles on its 100 W range",
            meters.back()->rangeMultiplier() == 5.0,
            "range_x" + std::to_string(meters.back()->rangeMultiplier()));
+
+    // A reflected reading above forward (a stale or glitched REFPWR) ranges no
+    // higher than full reflection would.
+    CrossNeedleMeterWidget glitch;
+    glitch.setPowerScale(100, false);
+    glitch.setTransmitting(true);
+    glitch.setTxPowers(10.0f, 60.0f);
+    report("a reflected reading above forward ranges no higher than full reflection would",
+           glitch.rangeMultiplier() == 10.0,
+           "range_x" + std::to_string(glitch.rangeMultiplier()));
+
+    // A lower ceiling clamps the range, including one the reflected needle took
+    // above the old ceiling; if the reflected needle still needs more, the next
+    // sample ranges back up for it.
+    CrossNeedleMeterWidget clampHeal;
+    clampHeal.setPowerScale(500, false);
+    clampHeal.setTransmitting(true);
+    const float reflectedAt5 =
+        static_cast<float>(CrossNeedleMeterGeometry::reflectedPowerWatts(500.0, 5.0));
+    clampHeal.setTxPowers(500.0f, reflectedAt5);
+    const bool reflectedRange = clampHeal.rangeMultiplier() == 100.0;
+    clampHeal.setPowerScale(100, false); // ceiling 600 W -> 200 W
+    const bool clamped = clampHeal.rangeMultiplier() == 10.0;
+    clampHeal.setTxPowers(500.0f, reflectedAt5);
+    report("a lower ceiling clamps a reflected-chosen range; the next sample restores it",
+           reflectedRange && clamped && clampHeal.rangeMultiplier() == 100.0,
+           "range_x" + std::to_string(clampHeal.rangeMultiplier()));
 }
 
 int main(int argc, char **argv) {

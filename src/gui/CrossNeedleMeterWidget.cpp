@@ -29,7 +29,7 @@ namespace {
 
 constexpr double kDesignAspect = 1.5;
 // Maximum power assumed before the radio reports one: a 100 W radio, whose
-// ceiling is the 200 W range this meter always defaulted to.
+// ceiling is the 200 W range.
 constexpr int kDefaultMaxWatts = 100;
 constexpr MeterSmoother::Ballistics kNeedleBallistics{0.075f, 0.250f, 0.0005f};
 
@@ -255,7 +255,10 @@ void CrossNeedleMeterWidget::setPowerScale(int maxWatts, bool amplifierActive) {
         m_rangeHoldTimer.stop();
         applyRangeChange();
     } else {
-        // An unchanged ceiling is re-asserted on every amplifier status poll.
+        // An unchanged ceiling is re-asserted on every amplifier status poll and
+        // leaves the hold running. A changed one that kept the range cancelled
+        // the hold; this stops its timer.
+        scheduleRangeHold();
         publishAutomationProperties();
     }
 }
@@ -279,7 +282,7 @@ bool CrossNeedleMeterWidget::observeRange() {
     // fraction of the forward one, so at high SWR a range chosen for forward
     // power alone puts the reflected needle on its end stop, and the needles
     // cross on a lower SWR than the load presents (#6433). Reflected power
-    // cannot exceed forward; a reading that does is not trusted to range on.
+    // cannot exceed forward, so a reading that does counts as full reflection.
     const double forwardFullScale = m_geometry.forwardFullScaleWatts(1.0);
     const double reflectedFullScale = m_geometry.reflectedFullScaleWatts(1.0);
     const double reflectedDemand =

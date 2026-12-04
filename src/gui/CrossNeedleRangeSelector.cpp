@@ -123,7 +123,7 @@ bool CrossNeedleRangeSelector::observe(double forwardWatts, double reflectedDema
     }
 
     // At or below the up threshold on the current range, or pinned at the
-    // highest range this sample may use: the needle pins, as before.
+    // highest range this sample may use: the needle pins.
     const int down = neededIndex(forwardWatts, reflected, kDownRangeHeadroom);
     if (down >= m_index) {
         // This sample needs the current range: any pending down-range is void.
