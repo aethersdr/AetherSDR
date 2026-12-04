@@ -90,6 +90,7 @@ class TciServer : public QObject {
     friend class TciHostIqTest;
     friend class Hl2TciSignalingTest;
     friend class TxOperationIntegrationTestAccess;
+    friend class HostCwTextTciTestAccess;
     friend class TciAntennaExtensionTest;
     friend class TciHwSensorsTestAccess;
     friend class TciExtensionSetTest;
@@ -464,6 +465,7 @@ private:
     void handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& request);
     // Stops the CW text this client sent and no one else's (#6187).
     void abortTciCwText(ClientState& client);
+    void handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request);
     void scheduleTuneBroadcast();
     void broadcastTuneState();
     void stopTciOwnedTune();
@@ -473,6 +475,7 @@ private:
     void noteClientTextTx(TciClient* socket, const QString& message);
     void sendClientText(TciClient* socket, const QString& message);
     void noteClientSocketError(TciClient* socket, int error);
+    void releaseTciKeyer(ClientState& state);
     QJsonObject disconnectSnapshot(const ClientState& client,
                                    const TciClient* socket) const;
 
@@ -488,6 +491,10 @@ private:
         // stays only while its text is still going out (a trx:false in between
         // retires the request without stopping the text).
         QList<TxCoordinator::Request> cwTextRequests;
+        // The key-down's request, held until its key-up: keyer: (#5873).
+        // keyerHeld, not keyerRequest.valid(): a revoked request still owes its key-up.
+        TxCoordinator::Request keyerRequest;
+        bool keyerHeld{false};
         DaxTxAudioPermit pttDaxPermit{DaxTxAudioPermit::blocked()};
         bool pttWantsAudio{false};
         std::optional<DaxTxAudioPermit> ingressDaxPermit;

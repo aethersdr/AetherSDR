@@ -2055,16 +2055,7 @@ void DxClusterDialog::buildFt8Tab(QTabWidget* tabs)
     spec.load = [] { return wspr::loadSpotHubSettings(QLatin1String(kFt8SpotHubKey)); };
     spec.save = [](const WsprSpotHubSettings& s) { wspr::saveSpotHubSettings(s, QLatin1String(kFt8SpotHubKey)); };
     spec.configure = [this] {
-        static QPointer<Ft8ConfigureWindow> open;
-        if (open) {
-            open->raise();
-            open->activateWindow();
-            return;
-        }
-        auto* window = new Ft8ConfigureWindow(m_radioModel, this);
-        window->setAttribute(Qt::WA_DeleteOnClose);
-        open = window;
-        window->show();
+        Ft8ConfigureWindow::showFor(m_radioModel, this);
     };
     spec.toggle = [this] {
         if (!m_ft8Feed) {

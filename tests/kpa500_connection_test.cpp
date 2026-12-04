@@ -202,7 +202,7 @@ public:
         });
         follow.onTransportUp();
         check("Follow TX is enabled by default", follow.m_followTx);
-        follow.setTxContext(5, "A", false);
+        follow.setTxContext(5, "A", false, false);
         check("No band change with unknown amplifier state", !writes.contains("^BN05;"));
         follow.m_parser.feed("^ON1;^BN03;^WS000 000;^OS0;");
         check("Confirmed idle amp follows TX source", writes.count("^BN05;") == 1);
@@ -211,17 +211,17 @@ public:
         check("Band reply acknowledges command", follow.m_sentBand == -1 && follow.lastStatus().band == 5);
         writes.clear();
         follow.setTransmitting(true);
-        follow.setTxContext(1, "B", true);
-        follow.setTxContext(3, "B", true);
+        follow.setTxContext(1, "B", true, false);
+        follow.setTxContext(3, "B", true, false);
         check("Retunes during TX are deferred", writes.isEmpty() && follow.bandTrackingText().contains("queued"));
         follow.setTransmitting(false);
         check("RX sends only latest queued band", writes.count("^BN03;") == 1 && !writes.contains("^BN01;"));
         follow.m_parser.feed("^BN03;");
         writes.clear();
-        follow.setTxContext(-1, "No source", false);
+        follow.setTxContext(-1, "No source", false, false);
         check("Missing TX source leaves amplifier unchanged", writes.isEmpty());
         follow.setFollowTx(false);
-        follow.setTxContext(9, "A", false);
+        follow.setTxContext(9, "A", false, false);
         check("Manual mode ignores TX source changes", writes.isEmpty());
         follow.m_parser.feed("^WS100 015;");
         follow.requestBand(1);
@@ -247,10 +247,20 @@ public:
         check("Band and Operate replies cannot restore the expired amplifier meter source",
               !follow.hasLiveTxMeters());
         writes.clear();
+        follow.setOperate(false);
+        follow.clearFault();
+        check("Expired RF blocks Standby and Clear Fault while other replies continue",
+              !follow.controlAvailable() && writes.isEmpty());
+        writes.clear();
         follow.requestBand(5);
         check("Unknown RF measurement blocks a band change", writes.isEmpty());
         follow.m_parser.feed("^WS000 000;");
         check("A fresh measured zero restores amplifier meter selection", follow.hasLiveTxMeters());
+        writes.clear();
+        follow.setOperate(false);
+        follow.clearFault();
+        check("Fresh zero re-enables Standby and Clear Fault after RF expiry",
+              follow.controlAvailable() && writes == QStringList{"^OS0;", "^OS;", "^FLC;", "^FL;"});
         follow.m_parser.feed("^OS0;");
         check("Standby releases amplifier meter selection", !follow.hasLiveTxMeters());
         follow.m_parser.feed("^BN05;");
@@ -297,6 +307,59 @@ public:
         check("Wake delay is followed only by a power check", writes == QStringList{"P", "^ON;"});
         follow.m_parser.feed("^ON1;");
         check("Explicit wake resumes only after ON readback", !follow.m_powerCheckOnly && follow.lastStatus().powerOn == true);
+
+        // ── controlAvailable() TX interlock ──────────────────────────────────
+        // Confirm that each blocking condition suppresses controlAvailable() and
+        // prevents setOperate() from writing. Covers the UI click gate (#7549).
+        // Boot to a fully responding idle state.
+        follow.m_parser.feed("^OS0;^WS000 000;");
+        check("controlAvailable() true in idle responding state", follow.controlAvailable());
+
+        // 1. RF present (3 W, below the 5 W display-TX threshold, so label stays STANDBY).
+        follow.m_parser.feed("^WS003 010;");
+        writes.clear();
+        follow.setOperate(true);
+        check("3 W RF suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_parser.feed("^WS000 000;");
+
+        follow.setTxContext(9, "A", false, true);
+        writes.clear();
+        follow.setOperate(true);
+        follow.clearFault();
+        check("Another client's TX blocks Operate and Clear Fault at measured zero",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.setTxContext(9, "A", false, false);
+        check("Radio-wide RX restores control with a fresh zero", follow.controlAvailable());
+
+        // 2. Radio reports transmitting.
+        follow.setTxContext(9, "A", true, false);
+        writes.clear();
+        follow.setOperate(true);
+        check("Radio TX suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.setTransmitting(false);
+
+        // 3. Amplifier connected but not yet responding (e.g. just reconnected,
+        //    no valid reply received yet). Runs before the power-off case,
+        //    while the amplifier is still idle, so only m_responding blocks.
+        //    Kpa500ConnectionTest is a friend so m_responding is directly
+        //    accessible. (#7549)
+        follow.m_responding = false;
+        writes.clear();
+        follow.setOperate(true);
+        check("Non-responding link suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_responding = true;
+
+        // 4. Power-off requested.
+        follow.setPower(false);
+        writes.clear();
+        follow.setOperate(true);
+        check("Power-off pending suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_parser.feed("^ON0;");
+
         follow.disconnect();
         writes.clear();
         follow.setPower(true);
@@ -541,7 +604,7 @@ public:
         maintenance.clearFault();
         maintenance.setFanSpeed(2);
         maintenance.setSpeaker(true);
-        maintenance.setTxContext(3, "A", false);
+        maintenance.setTxContext(3, "A", false, false);
         maintenance.setFollowTx(false);
         maintenance.requestBand(1);
         check("Maintenance excludes concurrent operations, normal polls and control setters",
@@ -720,7 +783,7 @@ public:
               && lastMaintenanceError.contains("incomplete"));
         readyForMaintenance();
         maintenance.readFaultHistory();
-        maintenance.setTxContext(5, "A", true);
+        maintenance.setTxContext(5, "A", true, false);
         check("A radio TX transition immediately aborts maintenance",
               !maintenance.maintenanceBusy() && lastMaintenanceError.contains("transmitting"));
         readyForMaintenance();
