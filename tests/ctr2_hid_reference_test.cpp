@@ -312,8 +312,8 @@ void testExtensionsAgree()
     check(masked.extensions
               == (CTR2_CAP(CTR2_EXT_AUDIO_SPECTRUM) | CTR2_CAP(CTR2_EXT_RELAY_UDP_PORT)
                   | CTR2_CAP(CTR2_EXT_AUDIO_SPECTRUM_LINEAR) | CTR2_CAP(CTR2_EXT_CW_TEXT)
-                  | CTR2_CAP(CTR2_EXT_FIRMWARE)),
-          "the reference keeps only defined extension types");
+                  | CTR2_CAP(CTR2_EXT_FIRMWARE) | CTR2_CAP_TCI),
+          "the reference keeps only defined extension types, and TCI_READY's bit");
     bool linearAgree = CTR2_EXT_AUDIO_SPECTRUM_LINEAR
             == static_cast<int>(MessageType::AudioSpectrumLinear)
         && ctr2_ext_max_length(CTR2_EXT_AUDIO_SPECTRUM_LINEAR)

@@ -4,6 +4,7 @@
 #include "core/Ctr2RelaySettings.h"
 #include "core/Ctr2HidPort.h"
 #include "core/TcpByteProxy.h"
+#include "core/TciLocalClient.h"
 
 #include <QDeadlineTimer>
 #include <QFutureWatcher>
@@ -127,7 +128,17 @@ public:
     // AetherSDR's TX indicator is the operator's only view of that radio.
     void setAetherRadio(const QHostAddress& address, quint16 port, const QString& label,
                         const QString& unavailableReason);
-    QString aetherRadioLabel() const { return m_aetherRadioLabel; }
+    // AetherSDR is connected to a radio of any kind. USB mode starts with any
+    // radio: a controller asking for TCI reaches AetherSDR's TCI server, and
+    // one asking for Flex gets the reason setAetherRadio() gave when there is
+    // no usable Flex radio. A Flex link stops when the radio goes; a TCI link
+    // stays, as a network TCI client does (RFC #7720).
+    void setAetherConnected(bool connected, const QString& label);
+    QString aetherRadioLabel() const;
+    // TCI links attach through this (AetherSDR's TCI server).
+    void setTciClientFactory(TciLocalClientFactory factory);
+    // This USB device's link carries TCI now.
+    bool usbCarriesTci(const QString& usbPath) const;
 
     // Empty when Start may be pressed; otherwise the reason it may not. With
     // a path: for that USB device.
@@ -346,6 +357,8 @@ private:
     static bool parsePort(const QString& text, quint16* port);
     static bool parseIpv4(const QString& text, QHostAddress* address);
     bool radioProblem(QString* problem) const;
+    // USB: Start needs only a connected radio of any kind.
+    bool usbRadioProblem(QString* problem) const;
     bool buildConfig(TcpByteProxy::Config* config, QString* problem) const;
     const Ctr2HidPort::DeviceInfo* selectedUsbDevice() const;
     bool usbActive() const { return m_activeTransport == Transport::Usb; }
@@ -368,6 +381,9 @@ private:
     quint16 m_aetherRadioPort{kDefaultPort};
     QString m_aetherRadioLabel;
     QString m_aetherRadioReason;
+    bool m_aetherConnected{false};
+    QString m_aetherConnectedLabel;
+    TciLocalClientFactory m_tciFactory;
     QHostAddress m_runningRadioAddress;  // captured when the first relay starts
     quint16 m_runningRadioPort{0};
     QString m_runningRadioLabel;

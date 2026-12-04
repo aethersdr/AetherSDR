@@ -150,6 +150,97 @@ private:
     std::shared_ptr<PortLog> m_log;
 };
 
+// RFC #7720: a TCI-capable CTR2 on a link that carries TCI.
+class TciPort : public FakePort {
+public:
+    using FakePort::FakePort;
+    void offerTci()
+    {
+        setExtensions(AetherSDR::ctr2hid::kTciBit, std::nullopt, AetherSDR::ctr2hid::kTciBit);
+    }
+    void tciReady()
+    {
+        std::vector<AetherSDR::ctr2hid::Report> r;
+        AetherSDR::ctr2hid::FrameEncoder e;
+        e.encodeControl(AetherSDR::ctr2hid::MessageType::TciReady, &r);
+        emit reportsReceived(QByteArray(reinterpret_cast<const char*>(r[0].data()),
+                                        AetherSDR::ctr2hid::kReportBytes));
+    }
+};
+
+class StubTciClient : public AetherSDR::TciLocalClient {
+public:
+    explicit StubTciClient(bool* deleted) : m_deleted(deleted) { *m_deleted = false; }
+    ~StubTciClient() override { *m_deleted = true; }
+    void start() override {}
+    bool sendText(const QString&) override { return true; }
+
+private:
+    bool* m_deleted;
+};
+
+void testUsbTciWithAnyRadio()
+{
+    Ctr2ProxyModel model(inertUsb());
+    auto log = std::make_shared<PortLog>();
+    QPointer<TciPort> port;
+    AetherSDR::Ctr2HidPort::DeviceInfo ctr2{QStringLiteral("fake-path"), 0x303A, 0x1001,
+                                            {}, QStringLiteral("ESP32S3_DEV"), {}};
+    model.setUsbBackend([ctr2] { return QList<AetherSDR::Ctr2HidPort::DeviceInfo>{ctr2}; },
+                        [log, &port](const AetherSDR::Ctr2HidPort::DeviceInfo&, QString*) {
+                            auto* p = new TciPort(log);
+                            p->offerTci();
+                            port = p;
+                            return static_cast<AetherSDR::Ctr2HidPort*>(p);
+                        });
+    model.setTransport(Ctr2ProxyModel::Transport::Usb);
+    model.setUsbDevicePath(ctr2.path);
+    int attaches = 0;
+    bool detached = false;
+    model.setTciClientFactory([&](const QString&, QString*) -> AetherSDR::TciLocalClient* {
+        ++attaches;
+        return new StubTciClient(&detached);
+    });
+    const auto settle = [] {
+        for (int i = 0; i < 5; ++i) {
+            QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+    };
+
+    model.setAetherRadio({}, 0, {}, QStringLiteral("Connect AetherSDR to a radio first"));
+    check(!model.configurationProblem().isEmpty(), "with no radio at all, USB cannot start");
+    model.setAetherConnected(true, QStringLiteral("Hermes-Lite 2"));
+    model.setAetherRadio({}, 0, {},
+                         QStringLiteral("This radio does not accept another client alongside AetherSDR"));
+    check(model.configurationProblem().isEmpty(), "with any connected radio, USB can start");
+    check(model.aetherRadioLabel().contains(QStringLiteral("Hermes-Lite 2"))
+              && model.aetherRadioLabel().contains(QStringLiteral("TCI")),
+          "the Radio row says the radio is reached over USB TCI only");
+    check(model.start() && model.isRunning(), "the relay starts with a non-Flex radio");
+    check(port, "fixture: the port is open");
+    if (!port) { return; }
+    port->tciReady();
+    settle();
+    check(attaches == 1 && model.usbCarriesTci(ctr2.path), "a TCI_READY attaches a TCI client");
+    check(model.stateText() == QStringLiteral("Relaying TCI"), "the row says it relays TCI");
+
+    model.setAetherConnected(false, {});
+    model.setAetherRadio({}, 0, {}, QStringLiteral("Connect AetherSDR to a radio first"));
+    settle();
+    check(model.isRunning() && model.usbCarriesTci(ctr2.path) && !detached,
+          "a TCI link stays when AetherSDR disconnects, as a network TCI client does");
+    model.setAetherConnected(true, QStringLiteral("FLEX-8600"));
+    model.setAetherRadio(QHostAddress(QStringLiteral("192.0.2.10")), 4992,
+                         QStringLiteral("FLEX-8600  192.0.2.10"), {});
+    settle();
+    check(model.isRunning() && model.usbCarriesTci(ctr2.path) && !detached,
+          "and when it connects to another radio");
+    model.stop();
+    settle();
+    check(detached, "Stop detaches the TCI client");
+}
+
 void testRelayFollowsAetherSdrsRadio()
 {
     Ctr2ProxyModel model(inertUsb());
@@ -1687,6 +1778,7 @@ int main(int argc, char** argv)
 
     AetherSDR::Ctr2RelaySettings{}.save();
     testRelayFollowsAetherSdrsRadio();
+    testUsbTciWithAnyRadio();
     AetherSDR::Ctr2RelaySettings{}.save();
     testUsbAccessRuleDetection();
     testUsbDefaults();

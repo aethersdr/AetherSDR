@@ -1511,8 +1511,11 @@ void NetworkDiagnosticsDialog::refreshTciClientTable()
     for (int r = 0; r < list.size(); ++r) {
         const TciClientInfo& c = list[r];
 
-        auto* nameItem = new QTableWidgetItem(aliases.value(c.peerAddress));
-        nameItem->setData(Qt::UserRole, c.peerAddress);
+        // A USB client has no address to key its label by; its device does.
+        const QString aliasKey = c.localLabel.isEmpty()
+            ? c.peerAddress : QStringLiteral("usb:") + c.localLabel;
+        auto* nameItem = new QTableWidgetItem(aliases.value(aliasKey));
+        nameItem->setData(Qt::UserRole, aliasKey);
         nameItem->setFlags(nameItem->flags() | Qt::ItemIsEditable);
         nameItem->setToolTip(QStringLiteral(
             "Your own label for this client (saved locally, keyed by IP)"));
@@ -1520,7 +1523,10 @@ void NetworkDiagnosticsDialog::refreshTciClientTable()
 
         // Endpoint, plus the owning local process when the OS could name it
         // (#5087): "127.0.0.1:51234 (wsjtx)", exe path + version in the tip.
-        QString endpoint = c.peerAddress + QStringLiteral(":") + QString::number(c.peerPort);
+        // An in-process client (a CTR2 USB link) has a label, not an address.
+        QString endpoint = c.localLabel.isEmpty()
+            ? c.peerAddress + QStringLiteral(":") + QString::number(c.peerPort)
+            : tr("USB: %1").arg(c.localLabel);
         if (!c.processName.isEmpty())
             endpoint += QStringLiteral(" (%1)").arg(c.processName);
         auto* endpointItem = readOnly(endpoint);

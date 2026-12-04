@@ -140,6 +140,10 @@ public:
     static bool hasPendingTrx(TciServer& s) { return s.m_pendingTrxRequest.has_value(); }
     static bool splitRequested(TciServer& s) { return s.m_routingState.splitRequested(); }
 
+    // The running flag alone: attachLocalClient() needs a running server, and
+    // starting one would open its listening socket.
+    static void setRunning(TciServer& s, bool on) { s.m_running.store(on); }
+
     static void trx(TciServer& s, TciClient* c, const TciProtocol::TrxRequest& r) {
         s.handleTrxRequest(c, r);
     }
@@ -408,6 +412,61 @@ static void testCarrierFirstControllerRestartsTheTune()
               && w.toClient.contains(QStringLiteral("tune:0,true;")),
           "the controller's restart keys the tune and is confirmed");
     w.send(QStringLiteral("tune:0,false;"));
+}
+
+// RFC #7720: an in-process client (a CTR2 USB link carrying TCI) is a client
+// like any other, and what it keys ends with it (Principle VI).
+static void testInProcessClientKeyDiesWithIt()
+{
+    for (int scenario = 0; scenario != 2; ++scenario) {
+        RadioModel model;
+        prepareTxFixture(model);
+        auto server = std::make_unique<TciServer>(&model);
+        QString why;
+        check(server->attachLocalClient(QStringLiteral("CTR2-Max"), &why) == nullptr
+                  && !why.isEmpty(),
+              "no in-process client while the TCI server is off, and the reason is given");
+        Hl2TciSignalingTest::setRunning(*server, true);
+        QPointer<TciLocalClient> usb = server->attachLocalClient(QStringLiteral("CTR2-Max"), &why);
+        check(usb, "an in-process client attaches while the server runs");
+        if (!usb) { return; }
+        QStringList received;
+        QString closedReason;
+        QObject::connect(usb, &TciLocalClient::textReceived,
+                         [&received](const QString& t) { received << t; });
+        QObject::connect(usb, &TciLocalClient::closed,
+                         [&closedReason](const QString& r) { closedReason = r; });
+        TuneWire::settle();
+        check(received.isEmpty(), "nothing reaches it before start()");
+        usb->start();
+        check(received.join(QString()).contains(QStringLiteral("protocol:"))
+                  && received.join(QString()).contains(QStringLiteral("ready;")),
+              "start() delivers the init burst held since attaching");
+        const QVector<TciClientInfo> clients = server->connectedClients();
+        check(clients.size() == 1 && clients[0].localLabel == QStringLiteral("CTR2-Max"),
+              "it is listed by its label");
+        check(usb->sendText(QStringLiteral("tune:0,true;")), "its text is accepted");
+        TuneWire::settle();
+        check(model.transmitModel().isTuning(), "fixture: the in-process client's tune keys");
+        if (scenario == 0) {
+            delete usb.data();
+            TuneWire::settle();
+            check(!model.transmitModel().isTuning(),
+                  "deleting the in-process client stops the tune it started");
+            check(server->connectedClients().isEmpty(), "and removes the client");
+        } else {
+            server->stop();
+            // stop() deleteLater()s its clients; their deletion tells this one.
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            TuneWire::settle();
+            check(!model.transmitModel().isTuning(), "stopping the server stops its tune");
+            check(!closedReason.isEmpty(), "the in-process client is told the session ended");
+            check(!usb || !usb->sendText(QStringLiteral("tune:0,true;")),
+                  "and it can send nothing more");
+            delete usb.data();
+        }
+        Hl2TciSignalingTest::setRunning(*server, false);
+    }
 }
 
 // A TCI-started tune has no TxCoordinator producer: nothing but this server
@@ -974,6 +1033,7 @@ int main(int argc, char** argv)
     AetherSDR::testLocalTuneIsBroadcastAfterTheCarrier();
     AetherSDR::testTciTuneRequestIsConfirmed();
     AetherSDR::testTciTuneDiesWithItsClient();
+    AetherSDR::testInProcessClientKeyDiesWithIt();
     AetherSDR::testCarrierFirstControllerRestartsTheTune();
     AetherSDR::testRadioReportedTuneIsBroadcast();
 #endif

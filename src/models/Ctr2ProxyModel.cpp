@@ -473,17 +473,49 @@ void Ctr2ProxyModel::setAetherRadio(const QHostAddress& address, quint16 port,
         const QString why = radio.isNull()
             ? tr("Stopped: AetherSDR is no longer connected to %1").arg(was)
             : tr("Stopped: AetherSDR switched from %1 to another radio").arg(was);
-        qCInfo(lcDevices) << "CTR2 relay:" << why;
         const bool wifi = wifiRunning();
-        const QStringList usb = runningUsbDevices();
-        stop();
-        if (wifi)
+        if (wifi) {
+            qCInfo(lcDevices) << "CTR2 relay:" << why;
+            m_proxy->stop();
             m_stopReason = why;
-        for (const QString& path : usb) {
-            if (UsbLink* link = usbLink(path))
-                link->stopReason = why;
         }
+        // A USB relay stops, as the Wi-Fi proxy does, unless its link carries
+        // TCI: that one stays, as a network TCI client does, and a later Flex
+        // link goes to the new radio.
+        const QString flexUnavailable = radio.isNull() ? reason : QString();
+        for (const QString& path : runningUsbDevices()) {
+            UsbLink* link = usbLink(path);
+            if (!link)
+                continue;
+            if (link->relay->link() != Ctr2UsbRelay::Link::Tci) {
+                qCInfo(lcDevices) << "CTR2 relay:" << path << why;
+                stopUsbLink(link);
+                link->stopReason = why;
+                if (path == m_usbDevicePath) {
+                    // Keep showing the device's version once the relay lets go.
+                    m_probedPath.clear();
+                    QTimer::singleShot(0, this, &Ctr2ProxyModel::probeFirmwareVersion);
+                }
+            } else {
+                link->relay->setRadio(radio, port, flexUnavailable);
+            }
+        }
+        if (runningUsbDevices().isEmpty()) {
+            m_runningRadioAddress = QHostAddress();
+        } else {
+            m_runningRadioAddress = radio;
+            m_runningRadioPort = port;
+            m_runningRadioLabel = label;
+        }
+        emit configurationChanged();
         emit lastErrorChanged();
+    } else if (!runningUsbDevices().isEmpty() && radio.isNull() && reason != m_aetherRadioReason) {
+        // Still no Flex radio, for another reason: what a controller asking
+        // for Flex is told.
+        for (const QString& path : runningUsbDevices()) {
+            if (UsbLink* link = usbLink(path))
+                link->relay->setRadio({}, 0, reason);
+        }
     }
     if (radio == m_aetherRadioAddress && port == m_aetherRadioPort
         && label == m_aetherRadioLabel && reason == m_aetherRadioReason) {
@@ -506,6 +538,53 @@ void Ctr2ProxyModel::setAetherRadio(const QHostAddress& address, quint16 port,
     }
 }
 
+void Ctr2ProxyModel::setAetherConnected(bool connected, const QString& label)
+{
+    if (connected == m_aetherConnected && label == m_aetherConnectedLabel)
+        return;
+    const bool newConnection = connected && (!m_aetherConnected || label != m_aetherConnectedLabel);
+    m_aetherConnected = connected;
+    m_aetherConnectedLabel = connected ? label : QString();
+    emit configurationChanged();
+    if (newConnection) {
+        m_autoStartHeld = false;   // a new connection: start again
+        m_heldDevices.clear();
+        m_heldPaths.clear();
+        for (auto& [path, link] : m_usbLinks)
+            link->noAnswerHold = QDeadlineTimer();
+        QTimer::singleShot(0, this, &Ctr2ProxyModel::tryAutoStart);
+    }
+}
+
+QString Ctr2ProxyModel::aetherRadioLabel() const
+{
+    if (!m_aetherRadioLabel.isEmpty() || !m_aetherConnected || m_aetherConnectedLabel.isEmpty())
+        return m_aetherRadioLabel;
+    // Connected, but not to a Flex radio the relay can reach.
+    return tr("%1 (USB TCI only)").arg(m_aetherConnectedLabel);
+}
+
+void Ctr2ProxyModel::setTciClientFactory(TciLocalClientFactory factory)
+{
+    m_tciFactory = std::move(factory);
+    for (auto& [path, link] : m_usbLinks)
+        link->relay->setTciClientFactory(m_tciFactory);
+}
+
+bool Ctr2ProxyModel::usbCarriesTci(const QString& usbPath) const
+{
+    const UsbLink* link = usbLink(usbPath);
+    return link && link->relay->link() == Ctr2UsbRelay::Link::Tci;
+}
+
+bool Ctr2ProxyModel::usbRadioProblem(QString* problem) const
+{
+    if (m_aetherConnected || !m_aetherRadioAddress.isNull())
+        return false;
+    *problem = m_aetherRadioReason;
+    return true;
+}
+
 void Ctr2ProxyModel::setAutoStart(bool on)
 {
     if (m_settings.autoStart == on)
@@ -525,7 +604,11 @@ void Ctr2ProxyModel::setAutoStart(bool on)
 
 void Ctr2ProxyModel::tryAutoStart()
 {
-    if (!m_settings.autoStart || m_firmware->isRunning() || m_aetherRadioAddress.isNull())
+    if (!m_settings.autoStart || m_firmware->isRunning())
+        return;
+    QString radioMissing;
+    if (m_transport == Transport::Wifi ? radioProblem(&radioMissing)
+                                       : usbRadioProblem(&radioMissing))
         return;
     if (m_transport == Transport::Wifi) {
         if (m_autoStartHeld || isRunning() || !configurationProblem().isEmpty())
@@ -653,6 +736,7 @@ Ctr2ProxyModel::UsbLink* Ctr2ProxyModel::ensureUsbLink(const QString& path)
     link->relay = new Ctr2UsbRelay(this);
     if (m_usbRadioSocketFactory)
         link->relay->setRadioSocketFactory(m_usbRadioSocketFactory);
+    link->relay->setTciClientFactory(m_tciFactory);
     link->noAnswerTimer = new QTimer(this);
     link->noAnswerTimer->setSingleShot(true);
     link->noAnswerTimer->setInterval(m_noAnswerHintMs);
@@ -973,7 +1057,7 @@ QString Ctr2ProxyModel::configurationProblem(const QString& usbPath) const
     if (m_firmware && m_firmware->isRunning()) {
         return tr("Updating the device's firmware");
     }
-    if (radioProblem(&problem)) {
+    if (usbRadioProblem(&problem)) {
         return problem;
     }
     if (usbPath.isEmpty()) {
@@ -1059,7 +1143,7 @@ bool Ctr2ProxyModel::start(const QString& usbPath)
         return false;
     }
     // The first relay up fixes the radio; every other starts to the same one
-    // (a change of radio stops them all).
+    // (a change of radio stops those carrying Flex and retargets the rest).
     if (!isRunning()) {
         m_runningRadioAddress = m_aetherRadioAddress;
         m_runningRadioPort = m_aetherRadioPort;
@@ -1079,7 +1163,8 @@ bool Ctr2ProxyModel::start(const QString& usbPath)
         emit lastErrorChanged();
         emit stateChanged();
     } else {
-        ok = link->relay->start(hid, m_runningRadioAddress, m_runningRadioPort);
+        ok = link->relay->start(hid, m_runningRadioAddress, m_runningRadioPort,
+                                m_runningRadioAddress.isNull() ? m_aetherRadioReason : QString());
         if (!ok) {
             hid->shutdown({});  // never blocks; the port deletes itself
         }
@@ -1166,6 +1251,9 @@ QString Ctr2ProxyModel::stateText(const QString& usbPath) const
     const TcpByteProxy::State s = state(usbPath);
     if (s == TcpByteProxy::State::Listening) {
         return tr("Waiting for CTR2");
+    }
+    if (s == TcpByteProxy::State::Relaying && usbCarriesTci(usbPath)) {
+        return tr("Relaying TCI");
     }
     return TcpByteProxy::stateName(s);
 }
