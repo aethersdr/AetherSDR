@@ -9,7 +9,9 @@
 #include "core/AppSettings.h"
 
 #include <QCoreApplication>
+#include <QEvent>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTimer>
@@ -51,6 +53,7 @@ struct IcomCivBackendTestAccess {
         frame.from = b.m_session->civAddress();
         b.onCivFrame(frame, generation);
     }
+    static IcomSession* session(const IcomCivBackend& b) { return b.m_session.get(); }
     static void expectPttConfirmation(IcomCivBackend& b, bool keyed)
     {
         b.m_keyed = !keyed;
@@ -280,6 +283,22 @@ std::optional<CivFrame> scopeSweep(std::uint64_t centreHz, std::uint64_t spanHz)
     body.push_back(0x00);
     body.insert(body.end(), static_cast<std::size_t>(kScopePointsIc705), 0x20);
     return parseFrame(buildFrameSub(0xA4, cmd::kScope, scope::kWaveData, body));
+}
+
+void testDisconnectRetiresSession()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-705");
+    QPointer<IcomSession> retired = Access::session(backend);
+    backend.disconnectRadio();
+    check(!Access::session(backend), "disconnect releases the backend's session immediately");
+    check(!retired.isNull(), "the retiring session lives until Qt unwinds its callbacks");
+    Access::prepare(backend, "IC-705", 2);
+    QPointer<IcomSession> replacement = Access::session(backend);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(retired.isNull(), "the event loop disposes of the retired session");
+    check(replacement && replacement == Access::session(backend),
+          "retiring the old session preserves a subsequent connection");
 }
 
 // A frame from a previous session generation publishes nothing.
@@ -551,6 +570,24 @@ void testCapabilityFlags()
     check(mk2Result.count() == 1
               && !mk2Result.first().at(1).toMap().contains(QStringLiteral("gps")),
           "profile.show has no GPS block for a model without GPS");
+}
+
+// Client transverters are declared only for a model that shows one receiver
+// (#6472, #7660): the IC-9700 has two receivers without a dual-receiver profile.
+void testClientTransverterQualification()
+{
+    for (const char* model : {"IC-705", "IC-7300", "IC-7300MK2", "IC-905", "IC-7110"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        check(backend.capabilities().clientTransverters.has_value(),
+              (QByteArray(model) + " declares client transverters").constData());
+    }
+    for (const char* model : {"IC-9700", "IC-7610", "IC-7760", "IC-7851"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        check(!backend.capabilities().clientTransverters.has_value(),
+              (QByteArray(model) + " does not declare client transverters").constData());
+    }
 }
 
 // TUNE borrows the drive register and every unkey path puts it back.
@@ -2380,6 +2417,7 @@ int main(int argc, char** argv)
     qRegisterMetaType<SliceDelta>("SliceDelta");
     qRegisterMetaType<MeterDef>("MeterDef");
 
+    testDisconnectRetiresSession();
     testStaleGenerationDropped();
     testSwrMinimumHold();
     testIc705PreampFrequencyRanges();
@@ -2388,6 +2426,7 @@ int main(int argc, char** argv)
     testIc9700PreampWireState();
     testWaiterLifetime(app);
     testCapabilityFlags();
+    testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();
     testWfmRefusesTransmit();

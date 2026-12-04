@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CanonSurface.h"
+#include "CwDecodeTextRun.h"
 
 #include <QPoint>
 #include <QWidget>
@@ -241,7 +242,7 @@ private:
     int           m_cwResizeStartY{0};
     int           m_cwResizeStartH{0};
 
-    enum class CwTextSource { None, Rx, Tx };
+    using CwTextSource = CwDecodeText::Source;
     CwTextSource  m_lastCwTextSource{CwTextSource::None};
 
     // RTTY decode

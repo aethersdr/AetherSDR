@@ -494,6 +494,108 @@ bool icomBasePortFromProfile(const QJsonObject& profile, quint16* basePort)
     return true;
 }
 
+// The serial (a resolved address) and the local address learned in Auto mode
+// can both change at login. Match the choices the operator saved instead.
+bool sameIcomPath(const QJsonObject& saved, const QJsonObject& login)
+{
+    const QString savedUser = saved.value("username").toString();
+    const bool unassignedUser = savedUser.isEmpty() && saved.value("serial").toString().isEmpty()
+        && saved.value("credentialId").toString().isEmpty();
+    if (saved.value("kind") != login.value("kind") || saved.value("family") != login.value("family")
+        || saved.value("host").toString().compare(login.value("host").toString(), Qt::CaseInsensitive) != 0
+        || (!unassignedUser && savedUser != login.value("username").toString())
+        || saved.value("lowBandwidth").toBool() != login.value("lowBandwidth").toBool()) {
+        return false;
+    }
+    const QString civ = saved.value("civ").toString(QStringLiteral("__auto__"));
+    if (civ != login.value("civ").toString(QStringLiteral("__auto__"))
+        || (civ == QLatin1String("__custom__") && saved.value("customCiv") != login.value("customCiv"))) {
+        return false;
+    }
+    const QJsonObject savedRoute = saved.value("route").toObject();
+    const QJsonObject loginRoute = login.value("route").toObject();
+    quint16 savedPort = IcomSettings::defaultBasePort();
+    quint16 loginPort = IcomSettings::defaultBasePort();
+    icomBasePortFromProfile(savedRoute, &savedPort);
+    icomBasePortFromProfile(loginRoute, &loginPort);
+    const auto savedBind = bindSettingsFromProfile(savedRoute);
+    const auto loginBind = bindSettingsFromProfile(loginRoute);
+    return savedPort == loginPort && savedBind.mode == loginBind.mode
+        && (savedBind.mode == RadioBindMode::Auto || (savedBind.interfaceId == loginBind.interfaceId
+            && savedBind.interfaceName == loginBind.interfaceName && savedBind.bindAddress == loginBind.bindAddress));
+}
+
+QString savedPathName(const QJsonObject& path)
+{
+    const QString name = path.value("name").toString().trimmed();
+    return name.compare(path.value("host").toString(), Qt::CaseInsensitive) == 0 ? QString() : name;
+}
+
+void redirectWorkspacePath(QJsonObject& workspace, const QString& station, const QString& removed,
+                           const QString& kept, const QString& radioGroup)
+{
+    QJsonObject last = workspace.value("lastConnection").toObject();
+    if (last.value("stationId") == station && last.value("pathId") == removed) {
+        last["pathId"] = kept;
+        workspace["lastConnection"] = last;
+    }
+    const QString prefix = QStringLiteral("saved:") + station + ':';
+    QJsonObject preferred = workspace.value("preferredPaths").toObject();
+    for (const auto& key : preferred.keys()) {
+        if (key.startsWith(prefix) && preferred.value(key) == removed) { preferred[key] = kept; }
+    }
+    if (preferred.contains(prefix + removed)) {
+        const auto choice = preferred.take(prefix + removed);
+        if (!preferred.contains(prefix + kept)) { preferred[prefix + kept] = choice; }
+    }
+    workspace["preferredPaths"] = preferred;
+    QJsonObject browsed = workspace.value("browsedRadios").toObject();
+    if (browsed.value(station) == removed) {
+        browsed[station] = radioGroup;
+        workspace["browsedRadios"] = browsed;
+    }
+}
+
+// A fresh Connect by IP has a temporary ID. A selected saved connection
+// carries its real ID, even if the operator just edited its destination.
+void reconcileIcomPath(QJsonObject& connection, QJsonArray& paths, QJsonObject& workspace,
+                       const QString& station, bool authenticated)
+{
+    const QJsonObject selected = ConnectionWorkspace::find(paths, connection.value("id").toString());
+    if (!selected.isEmpty() && !sameIcomPath(selected, connection)) { return; }
+    const QString selectedName = !authenticated && selected.isEmpty()
+        ? savedPathName(connection) : savedPathName(selected);
+    QString keptId, keptName;
+    for (qsizetype i = 0; i < paths.size(); ++i) {
+        const QJsonObject path = paths[i].toObject();
+        const QString name = savedPathName(path);
+        if ((!authenticated && !selected.isEmpty() && path.value("id") != selected.value("id"))
+            || !sameIcomPath(path, connection)
+            || (!selectedName.isEmpty() && !name.isEmpty() && name != selectedName)
+            || (!keptName.isEmpty() && !name.isEmpty() && name != keptName)) { continue; }
+        if (!name.isEmpty()) { keptName = name; }
+        const QString id = path.value("id").toString();
+        if (keptId.isEmpty()) {
+            keptId = id;
+            if (!authenticated) {
+                // Saving an already authenticated route offline keeps its keychain reference.
+                if (connection.value("credentialId").toString().isEmpty() && path.contains("credentialId")) {
+                    connection["credentialId"] = path.value("credentialId");
+                }
+                break;
+            }
+        } else {
+            // Older builds appended an equivalent path after connection. Preserve
+            // the original tab ID and redirect saved selections to it.
+            redirectWorkspacePath(workspace, station, id, keptId,
+                                  connection.value("family").toString() + ':' + connection.value("serial").toString());
+            paths.removeAt(i--);
+        }
+    }
+    if (!keptId.isEmpty()) { connection["id"] = keptId; }
+    if (!keptName.isEmpty() && savedPathName(connection).isEmpty()) { connection["name"] = keptName; }
+}
+
 QString staleSelectionText(const RadioBindSettings& settings)
 {
     QString iface = settings.interfaceName.trimmed();
@@ -1750,13 +1852,16 @@ bool ConnectionPanel::legacyIcomCredentialUsable() const
         && normalizeManualIp(m_manualIpEdit->text()) == normalizeManualIp(IcomSettings::lastHost());
 }
 
-void ConnectionPanel::setConnected(bool connected)
+QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial)
 {
+    QString savedPathId;
     // Credentials staged by probeRadio() are persisted only here, so a wrong
     // password never overwrites a working one. Scoped to the staged family: a
     // failed Icom attempt followed by a Flex connect must not write the unproven
     // Icom password.
     if (connected && !m_pendingIcomPassword.isEmpty()
+        && (radioSerial.isEmpty() || m_pendingIcomConnection.isEmpty()
+            || m_pendingIcomConnection.value("serial") == radioSerial)
         && currentManualFamily() == QLatin1String(kFamilyIcom)) {
         const QString credentialId = ConnectionWorkspace::connectionCredentialId(
             m_pendingIcomHost + QLatin1Char(':') + QString::number(m_pendingIcomBasePort), m_pendingIcomUsername);
@@ -1773,7 +1878,8 @@ void ConnectionPanel::setConnected(bool connected)
             if (!m_pendingIcomConnection.isEmpty()) {
                 m_pendingIcomConnection["route"] = route;
                 m_pendingIcomConnection["credentialId"] = credentialId;
-                storeWorkspaceConnection(m_pendingIcomConnection, m_pendingIcomStation, false);
+                savedPathId = storeWorkspaceConnection(m_pendingIcomConnection, m_pendingIcomStation,
+                                                       WorkspaceSave::IcomLogin);
             }
             if (m_pendingIcomResolvedHost != m_pendingIcomHost) {
                 // MainWindow retains the resolved address in LastRoutedRadioIp.
@@ -1808,6 +1914,7 @@ void ConnectionPanel::setConnected(bool connected)
     if (isVisible()) {
         fitAndClampToScreen();
     }
+    return savedPathId;
 }
 
 void ConnectionPanel::setStatusText(const QString& text)
@@ -3088,7 +3195,7 @@ QJsonObject ConnectionPanel::saveManualProfile(const QString& targetIp,
     if (rememberWorkspace && !m_workspace.isEmpty()) {
         QJsonObject connection = manualWorkspaceConnection(targetIp);
         connection["route"] = profile;
-        storeWorkspaceConnection(connection, m_pendingWorkspaceStation, false);
+        storeWorkspaceConnection(connection, m_pendingWorkspaceStation, WorkspaceSave::Edit);
     }
     return profile;
 }
@@ -4371,7 +4478,7 @@ void ConnectionPanel::connectTarget(const QJsonObject& target)
                     // Legacy saved paths carry no family; discovery names it.
                     QJsonObject resolved = path;
                     resolved["family"] = m_radios[row].family;
-                    storeWorkspaceConnection(resolved, target.value("stationId").toString(), true);
+                    storeWorkspaceConnection(resolved, target.value("stationId").toString());
                 }
                 m_radioList->setCurrentRow(row);
                 onLocalConnectClicked();
@@ -5094,19 +5201,25 @@ bool ConnectionPanel::selectWorkspaceProfile(const QString& collection, const QS
     return true;
 }
 
-void ConnectionPanel::storeWorkspaceConnection(const QJsonObject& connection, const QString& stationId, bool preserveName)
+QString ConnectionPanel::storeWorkspaceConnection(QJsonObject connection, const QString& stationId, WorkspaceSave save)
 {
+    QString pathId;
     QJsonObject next = m_workspace;
     QJsonArray stations = next.value("stations").toArray();
     for (qsizetype i = 0; i < stations.size(); ++i) {
         QJsonObject station = stations[i].toObject();
         if (station.value("id").toString() != (stationId.isEmpty() ? next.value("selectedStation").toString() : stationId)) { continue; }
         QJsonArray connections = station.value("connections").toArray();
+        const bool login = save == WorkspaceSave::IcomLogin;
+        const bool manualIcomSave = save == WorkspaceSave::Edit && connection.value("route").toObject().contains("icom");
+        if (login || manualIcomSave) {
+            reconcileIcomPath(connection, connections, next, station.value("id").toString(), login);
+        }
         bool replaced = false;
         for (qsizetype j = 0; j < connections.size(); ++j) {
             const QJsonObject old = connections[j].toObject();
             if ((!connection.value("id").toString().isEmpty() && old.value("id") == connection.value("id"))
-                || (old.value("kind") == connection.value("kind") && old.value("family") == connection.value("family")
+                || (!login && !manualIcomSave && old.value("kind") == connection.value("kind") && old.value("family") == connection.value("family")
                     && old.value("serial") == connection.value("serial") && old.value("host") == connection.value("host")
                     && old.value("accountId") == connection.value("accountId")
                     && old.value("route") == connection.value("route")
@@ -5114,13 +5227,14 @@ void ConnectionPanel::storeWorkspaceConnection(const QJsonObject& connection, co
                 QJsonObject replacement = old;
                 for (auto it = connection.begin(); it != connection.end(); ++it) { replacement[it.key()] = it.value(); }
                 replacement["id"] = old.value("id");
-                if (preserveName && old.contains("name")) { replacement["name"] = old.value("name"); }
+                if (save == WorkspaceSave::PreserveName && old.contains("name")) { replacement["name"] = old.value("name"); }
+                pathId = replacement.value("id").toString();
                 connections[j] = replacement;
                 replaced = true;
                 break;
             }
         }
-        if (!replaced) { connections.append(connection); }
+        if (!replaced) { connections.append(connection); pathId = connection.value("id").toString(); }
         station["connections"] = connections;
         stations[i] = station;
     }
@@ -5132,7 +5246,7 @@ void ConnectionPanel::storeWorkspaceConnection(const QJsonObject& connection, co
         }
         next["addressHistory"] = history;
     }
-    persistWorkspace(next);
+    return persistWorkspace(next) ? pathId : QString();
 }
 
 QString ConnectionPanel::operatorSwitchBlocked() const

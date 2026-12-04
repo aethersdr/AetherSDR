@@ -17,7 +17,9 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QEventLoop>
+#include <QHostAddress>
 #include <QMap>
+#include <QPointer>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStringList>
@@ -597,6 +599,63 @@ void receiverSliceFromStatus()
     check(ft8Slices.size() == 2 && ft8Slices.at(0).at(0).toInt() == 3 && ft8Slices.at(1).at(0).toInt() == -1,
           "an FT8 status reports the receiver's slice, and -1 when it has none");
     check(ft8Failures.size() == 1, "the FT8 client refuses a WSPR status and names no slice");
+}
+
+// The one-off read before registering and after a new slice: its reservation
+// is fenced to the session it began in, and its completion runs once whatever
+// the answer. Armed without the request and answered through the client's
+// reply handler, so nothing goes on the wire.
+void receiverSliceReadFence()
+{
+    struct Ft8ReadProbe : Ft8AgentClient {
+        using Ft8AgentClient::received;
+    };
+    const QByteArray namesThree = R"({"agent":"AetherFT8","band":"20m","slice":true,"slice_index":3})";
+    const QString label = QStringLiteral("FT8 receiver");
+    constexpr int kNever = 600000;   // the timeout is not under test; no events are pumped
+    {
+        Fixture f;
+        f.backend->live = true;
+        auto* client = new Ft8ReadProbe;
+        int done = 0;
+        armReceiverSliceRead(client, &f.radio, label, [&] { ++done; }, kNever);
+        client->received(QStringLiteral("status"), namesThree);
+        check(f.radio.isSliceReserved(3) && f.radio.foreignSliceOwnerStation(3) == label && done == 1,
+              "a read answered in its own session reserves the slice it names");
+        client->received(QStringLiteral("status"),
+                         R"({"agent":"AetherFT8","band":"20m","slice":true,"slice_index":4})");
+        check(!f.radio.isSliceReserved(4) && done == 1, "a second answer to the same read does nothing");
+    }
+    {
+        Fixture f;
+        f.backend->live = true;
+        auto* client = new Ft8ReadProbe;
+        int done = 0;
+        armReceiverSliceRead(client, &f.radio, label, [&] { ++done; }, kNever);
+        f.backend->live = false;   // the session the read began in has ended
+        client->received(QStringLiteral("status"), namesThree);
+        check(!f.radio.isSliceReserved(3) && done == 1,
+              "an answer after its session ended reserves nothing, and the read still completes");
+    }
+    {
+        Fixture f;
+        f.backend->live = true;
+        auto* client = new Ft8ReadProbe;
+        int done = 0;
+        armReceiverSliceRead(client, &f.radio, label, [&] { ++done; }, kNever);
+        emit client->requestFailed(QStringLiteral("status"), QStringLiteral("refused"), false);
+        check(!f.radio.isSliceReserved(3) && done == 1, "a refused read reserves nothing and completes");
+    }
+    {
+        Fixture f;
+        f.backend->live = true;
+        QPointer<Ft8AgentClient> client = new Ft8ReadProbe;
+        int done = 0;
+        readReceiverSliceOnce(client, &f.radio, label, QHostAddress(QStringLiteral("8.8.8.8")),
+                              [&] { ++done; }, kNever);
+        check(client.isNull() && done == 1,
+              "a read at an address the receiver can't be reached on asks nothing and completes at once");
+    }
 }
 
 // The spot feed's status reads reserve the receiver's slice; the feed is never
@@ -1406,6 +1465,7 @@ int main(int argc, char** argv)
     foreignRetirementBeforePublication();
     reservedSliceForOnRadioProgram();
     receiverSliceFromStatus();
+    receiverSliceReadFence();
     receiverSliceFromFeed();
     registrationGate();
     completedCreationReleasesState();

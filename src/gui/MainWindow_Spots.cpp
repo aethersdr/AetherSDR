@@ -915,39 +915,9 @@ void MainWindow::wireSpotSubsystem()
 void MainWindow::readReceiverSlice(RadioAgentClient* client, const QString& label,
                                    const QHostAddress& radio, std::function<void()> done)
 {
-    if (m_radioModel.isWan() || !radioAgentReachable(radio)) {
-        delete client;
-        if (done) done();
-        return;
-    }
-    // A client of its own: reads can overlap, and each ends on its own.
-    client->setParent(this);
-    client->setRadioAddress(radio);
-    const RadioControlSession session = m_radioModel.controlSession();
-    auto finish = std::make_shared<std::function<void(int)>>();
-    *finish = [this, client, label, session, done = std::move(done)](int sliceIndex) {
-        client->disconnect(this);
-        client->cancel();
-        client->deleteLater();
-        if (sliceIndex >= 0 && m_radioModel.controlSessionCurrent(session)) {
-            m_radioModel.reserveSlice(sliceIndex, label);
-        }
-        if (done) {
-            done();
-        }
-    };
-    // Once: taken out before it runs, so it never runs while being destroyed.
-    auto call = [finish](int sliceIndex) {
-        if (auto run = std::exchange(*finish, nullptr)) {
-            run(sliceIndex);
-        }
-    };
-    connect(client, &RadioAgentClient::receiverSlice, this, [call](int sliceIndex) { call(sliceIndex); });
-    connect(client, &RadioAgentClient::requestFailed, this,
-            [call](const QString&, const QString&, bool) { call(-1); });
-    QTimer::singleShot(kWsprSliceReadMs, client, [call] { call(-1); });
-    // Spots from now on: none, so the reply stays small.
-    client->fetchStatus(QDateTime::currentSecsSinceEpoch());
+    // The read, its timeout and the session fence are RadioAgentClient's
+    // (readReceiverSliceOnce), where slice_lifecycle_routing_test reaches them.
+    readReceiverSliceOnce(client, &m_radioModel, label, radio, std::move(done), kWsprSliceReadMs);
 }
 
 // Pushes the current set of live WSJT-X instances (m_wsjtxInstances) to every
