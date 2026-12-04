@@ -4,6 +4,10 @@
 // replies enter onCivFrame directly. No socket, peer, or event-loop wait.
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
+#include "core/backends/icom/IcomStream.h"
+#include "core/backends/icom/IcomProtocol.h"
+#include "core/backends/icom/IcomSettings.h"
+#include "models/RadioModel.h"
 #include "TxTestAuthority.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -31,6 +35,23 @@ using namespace AetherSDR::icom;
 
 namespace AetherSDR::icom {
 
+struct IcomStreamTestAccess {
+    using Frames = std::vector<std::vector<std::uint8_t>>;
+
+    static IcomStream* ready(QObject* parent, Frames* frames = nullptr)
+    {
+        auto* stream = new IcomStream(parent);
+        stream->m_testWriter = [frames](std::span<const std::uint8_t> packet) {
+            const auto payload = serialPayload(packet);
+            if (frames && !payload.empty()) {
+                frames->emplace_back(payload.begin(), payload.end());
+            }
+        };
+        stream->m_ready = true;
+        return stream;
+    }
+};
+
 struct IcomCivBackendTestAccess {
     static void prepare(IcomCivBackend& b, const char* modelName,
                         std::uint64_t generation = 1)
@@ -45,6 +66,14 @@ struct IcomCivBackendTestAccess {
         b.m_sessionGeneration = generation;
         b.m_mode = CivMode::Usb;
         b.m_frequencyHz = 14'100'000;
+    }
+    static void ownStream(IcomCivBackend& b, IcomStreamTestAccess::Frames* frames = nullptr)
+    {
+        IcomSession& session = *b.m_session;
+        session.m_control = IcomStreamTestAccess::ready(&session);
+        session.m_serial = IcomStreamTestAccess::ready(&session, frames);
+        session.m_advertisedCivAddress = b.m_model->civAddress;
+        session.m_connected = session.m_authOk = session.m_haveRadioId = session.m_streamGranted = true;
     }
     static void deliver(IcomCivBackend& b, CivFrame frame, std::uint64_t generation = 1,
                         std::uint8_t destination = kControllerAddress)
@@ -2406,6 +2435,214 @@ void testScrubReasserts()
 
 }  // namespace
 
+void testStandbyDisconnectGuards()
+{
+    using Access = IcomCivBackendTestAccess;
+    for (const auto& [model, item] : {std::pair{"IC-705", 73}, std::pair{"IC-7300MK2", 109}}) {
+        IcomCivBackend b;
+        Access::prepare(b, model);
+        check(profileFor(b.model()).remoteStandbyItem == item, "standby uses the model's own SET item");
+        QSignalSpy status(&b, &IRadioBackend::disconnectStatus);
+        QSignalSpy disconnected(&b, &IRadioBackend::disconnected);
+        b.disconnectRadio({.requestStandby = true});
+        check(status.count() == 1 && disconnected.count() == 1,
+              "standby without an authenticated native session reports a skip and disconnects");
+        const auto issued = Access::issued(b);
+        check(std::none_of(issued.begin(), issued.end(), [](const CivFrame& frame) {
+            return frame.cmd == cmd::kPower;
+        }), "standby without ownership does not send power-off");
+    }
+    check(!profileFor(*modelForId(0xA2)).remoteStandbyItem, "IC-9700 keeps its wake-only profile");
+
+    const auto runPreflight = [](bool standbyAllowed, bool radioTransmits) {
+        IcomStreamTestAccess::Frames sent;
+        IcomCivBackend b;
+        Access::prepare(b, "IC-7300MK2");
+        QSignalSpy disconnected(&b, &IRadioBackend::disconnected);
+        Access::ownStream(b, &sent);
+        b.disconnectRadio({.requestStandby = true});
+        const auto initialWrites = sent;
+        Access::deliver(b, {.cmd = kCivOk});
+        check(sent == initialWrites, "an unrelated ACK cannot advance the standby preflight");
+        Access::deliver(b, {.cmd = cmd::kSetting, .hasSub = true, .sub = settingSub::kMenu,
+                            .data = {0x00, 0x73, 0x01}});
+        check(sent == initialWrites, "the IC-705 SET reply cannot advance the MK2 preflight");
+        Access::deliver(b, {.cmd = cmd::kSetting, .hasSub = true, .sub = settingSub::kMenu,
+                            .data = {0x01, 0x09, static_cast<std::uint8_t>(standbyAllowed)}});
+        if (standbyAllowed) {
+            check(sent == initialWrites, "the SET reply alone cannot authorize a safety or power write");
+            Access::deliver(b, {.cmd = cmd::kControl, .hasSub = true, .sub = control::kPtt,
+                                .data = {0x00}}, 1, kBroadcastAddress);
+            check(sent == initialWrites, "an unsolicited RX report cannot authorize standby");
+            if (radioTransmits) {
+                Access::deliver(b, {.cmd = cmd::kControl, .hasSub = true, .sub = control::kPtt,
+                                    .data = {0x01}}, 1, kBroadcastAddress);
+            } else {
+                // The preflight is still waiting for the directed PTT reply.
+                b.disconnectRadio();
+            }
+        }
+        QCoreApplication::processEvents();
+        check(disconnected.count() == 1, "a skipped standby completes ordinary disconnect exactly once");
+        const auto issued = Access::issued(b);
+        check(std::none_of(issued.begin(), issued.end(), [](const CivFrame& frame) {
+            return frame.cmd == cmd::kPower;
+        }), "shutdown-only, TX and unconfirmed receive state do not send power-off");
+    };
+    runPreflight(false, false);
+    runPreflight(true, true);
+    runPreflight(true, false);
+}
+
+void testOwnedStandbyDisconnect()
+{
+    using Access = IcomCivBackendTestAccess;
+    const auto sentCount = [](const IcomCivBackend& backend, std::uint8_t command,
+                              std::uint8_t sub, const std::vector<std::uint8_t>& data) {
+        const auto issued = Access::issued(backend);
+        return std::count_if(issued.begin(), issued.end(), [&](const CivFrame& frame) {
+            return frame.cmd == command && frame.hasSub && frame.sub == sub && frame.data == data;
+        });
+    };
+    IcomStreamTestAccess::Frames sent;
+    IcomCivBackend b;
+    Access::prepare(b, "IC-7300MK2");
+    Access::forgetIdentity(b);
+    Access::sessionConnected(b);
+    Access::deliver(b, frame(cmd::kReadId, 0, {0xB6}));
+    Access::forget(b);
+    Access::ownStream(b, &sent);
+
+    QSignalSpy status(&b, &IRadioBackend::disconnectStatus);
+    QSignalSpy disconnected(&b, &IRadioBackend::disconnected);
+    QSignalSpy monitor(&b, &IRadioBackend::audioFrameReady);
+    QSignalSpy slices(&b, &IRadioBackend::sliceAudioFrameReady);
+    const std::vector<float> mono(4096, 0.25f);
+    Access::audio(b, mono);
+    const PcmFrame queued = monitor.isEmpty() ? PcmFrame{} : qvariant_cast<PcmFrame>(monitor.last().first());
+    check(queued.current() && !slices.isEmpty(), "speaker and slice audio are live before standby");
+    monitor.clear();
+    slices.clear();
+
+    b.disconnectRadio({.requestStandby = true});
+    const IcomStreamTestAccess::Frames entryWrites{
+        cmdReadSetting(0xB6, 109), buildFrameSub(0xB6, cmd::kControl, control::kPtt), cmdAbortCwMessage(0xB6)};
+    check(sent == entryWrites,
+          "Disconnect clears radio-buffered CW before waiting for any reply, without unkeying or powering off");
+    Access::deliver(b, frame(kCivOk, std::nullopt, {}));
+    check(sent == entryWrites, "the CW abort ACK cannot authorize standby");
+    Access::audio(b, mono);
+    check(!queued.current() && monitor.isEmpty() && slices.isEmpty(),
+          "standby entry retires queued RX audio and stops publishing new frames");
+    check(sentCount(b, cmd::kSetting, settingSub::kMenu, {0x01, 0x09}) == 1
+              && sentCount(b, cmd::kPower, 0, {}) == 0,
+          "owned standby requires a read of the MK2 power-off setting");
+    Access::deliver(b, frame(cmd::kSetting, settingSub::kMenu, {0x01, 0x09, 0x01}));
+    Access::deliver(b, frame(cmd::kControl, control::kPtt, {0x00}));
+    Access::deliver(b, frame(kCivOk, std::nullopt, {})); // ACK from a safety write
+    check(sentCount(b, cmd::kControl, control::kPtt, {0x00}) == 1
+              && sentCount(b, cmd::kControl, control::kPtt, {}) == 2
+              && sentCount(b, cmd::kPower, 0, {}) == 0,
+          "the first RX reply sends safety writes, then only the second RX reply can authorize power-off");
+    if (b.isConnected()) {
+        Access::deliver(b, frame(cmd::kControl, control::kPtt, {0x00}));
+    }
+    check(sentCount(b, cmd::kPower, 0, {}) == 1 && disconnected.isEmpty(),
+          "the second directed RX reply sends power-off once and waits for the ACK");
+    TxTestAuthority authority;
+    b.setKeying(true, authority.operation);
+    if (b.isConnected()) {
+        Access::deliver(b, frame(cmd::kControl, control::kPtt, {0x00}));
+        QCoreApplication::processEvents();
+    }
+    check(sentCount(b, cmd::kControl, control::kPtt, {0x01}) == 0 && disconnected.isEmpty(),
+          "standby pending refuses keying and a typed reply cannot complete power-off");
+    if (b.isConnected()) {
+        Access::deliver(b, frame(kCivOk, std::nullopt, {}));
+        QCoreApplication::processEvents();
+    }
+    check(disconnected.count() == 1 && !status.isEmpty()
+              && status.last().first().toString().contains(QStringLiteral("accepted"))
+              && sentCount(b, cmd::kControl, control::kPtt, {0x00}) == 1,
+          "a power ACK reports acceptance and disconnects once without repeating the safety writes");
+
+    IcomCivBackend keyed;
+    Access::prepare(keyed, "IC-7300MK2");
+    Access::ownStream(keyed);
+    Access::expectPttConfirmation(keyed, false);
+    QSignalSpy keyedDisconnected(&keyed, &IRadioBackend::disconnected);
+    keyed.disconnectRadio({.requestStandby = true});
+    check(sentCount(keyed, cmd::kSetting, settingSub::kMenu, {0x01, 0x09}) == 0
+              && keyedDisconnected.count() == 1,
+          "a keyed radio skips the standby preflight and disconnects normally");
+
+    IcomCivBackend ic705;
+    Access::prepare(ic705, "IC-705");
+    Access::ownStream(ic705);
+    QSignalSpy ic705Disconnected(&ic705, &IRadioBackend::disconnected);
+    ic705.disconnectRadio({.requestStandby = true});
+    check(sentCount(ic705, cmd::kSetting, settingSub::kMenu, {0x00, 0x73}) == 1,
+          "IC-705 standby reads SET 0073");
+    Access::deliver(ic705, frame(cmd::kSetting, settingSub::kMenu, {0x00, 0x73, 0x00}));
+    QCoreApplication::processEvents();
+    check(sentCount(ic705, cmd::kPower, 0, {}) == 0 && ic705Disconnected.count() == 1,
+          "IC-705 Shutdown only skips power-off and disconnects once");
+}
+
+void testInterruptedStandbyOutcome()
+{
+    using Access = IcomCivBackendTestAccess;
+    for (const bool acknowledged : {false, true}) {
+        QStringList events;
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-7300MK2");
+        Access::ownStream(backend);
+        QObject::connect(&backend, &IRadioBackend::disconnectStatus, &backend,
+                         [&](const QString& message) { events.append(message); });
+        QObject::connect(&backend, &IRadioBackend::disconnected, &backend,
+                         [&] { events.append(QStringLiteral("disconnected")); });
+        backend.disconnectRadio({.requestStandby = true});
+        Access::deliver(backend, frame(cmd::kSetting, settingSub::kMenu, {0x01, 0x09, 0x01}));
+        Access::deliver(backend, frame(cmd::kControl, control::kPtt, {0}));
+        Access::deliver(backend, frame(cmd::kControl, control::kPtt, {0}));
+        if (acknowledged) {
+            Access::deliver(backend, frame(kCivOk, std::nullopt, {}));
+        }
+        backend.disconnectRadio();
+        QCoreApplication::processEvents();
+        const QString outcome = acknowledged ? QStringLiteral("accepted") : QStringLiteral("unconfirmed");
+        check(events.size() == 3 && events.at(1).contains(outcome)
+                  && events.last() == QStringLiteral("disconnected"),
+              "a plain disconnect reports the known or unconfirmed power outcome once before teardown");
+    }
+}
+
+void testRadioModelStandbyConsent()
+{
+    // Observe the real backend's SET query at the injected serial writer.
+    const auto requestsStandby = [](bool wake, bool standby, bool explicitDisconnect) {
+        IcomSettings::setWakeOnConnect(wake);
+        IcomSettings::setStandbyOnDisconnect(standby);
+        IcomStreamTestAccess::Frames sent;
+        RadioModel radio;
+        auto owned = std::make_unique<IcomCivBackend>();
+        IcomCivBackend* backend = owned.get();
+        radio.setBackendForTest(std::move(owned), QStringLiteral("icom"));
+        IcomCivBackendTestAccess::prepare(*backend, "IC-705");
+        IcomCivBackendTestAccess::ownStream(*backend, &sent);
+        if (explicitDisconnect) {
+            radio.disconnectFromRadio(true);
+        } else {
+            radio.disconnectFromRadio();
+        }
+        return std::ranges::count(sent, cmdReadSetting(0xA4, 73)) == 1;
+    };
+    check(!requestsStandby(true, false, true), "wake alone does not authorize standby on explicit Disconnect");
+    check(requestsStandby(false, true, true), "standby alone authorizes the explicit Disconnect preflight");
+    check(!requestsStandby(false, true, false), "an ordinary teardown never requests standby");
+    IcomSettings::reset();
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("icom-backend-seam-test"));
@@ -2419,6 +2656,10 @@ int main(int argc, char** argv)
 
     testDisconnectRetiresSession();
     testStaleGenerationDropped();
+    testStandbyDisconnectGuards();
+    testOwnedStandbyDisconnect();
+    testInterruptedStandbyOutcome();
+    testRadioModelStandbyConsent();
     testSwrMinimumHold();
     testIc705PreampFrequencyRanges();
     testRangePreampReadPrecedesQueuedMeters();

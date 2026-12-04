@@ -64,9 +64,15 @@ To add a radio, open **File → Connect to Radio...**, choose **+ Add radio by I
 
 Choose **Connect by IP**. After a successful login, the radio appears in your selected location. Next time, select it in the chooser and click **Connect**. With **Auto-detect (recommended)**, AetherSDR identifies the IC-705 by CI-V. The model list also offers **IC-705 — A4** for its factory address. If the handshake fails, the message names the target and the likely cause.
 
-### Wake Icom on connect
+### Wake and standby
 
-**Wake Icom on connect**, near the bottom of the Connect to Radio window, is off by default. When it is on and the radio does not answer identification, AetherSDR wakes a model with wake support (IC-705, IC-7300MK2 or IC-9700) from standby once. It never puts the radio to sleep on disconnect. The radio's network interface must stay reachable in standby, so a Wi-Fi radio that has dropped off the network cannot be woken. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.
+Open **Startup and connection preferences** near the bottom of the Connect to Radio window. **Wake Icom on connect** is off by default. When enabled, AetherSDR sends one wake request if an IC-705, IC-7300MK2, or IC-9700 in standby doesn't answer identification. This checkbox never puts the radio to sleep on disconnect. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.
+
+**Enter standby on Disconnect** is a separate preference and is off by default, including after an upgrade with wake enabled. It applies to the IC-705 over Wi-Fi and the IC-7300MK2 over its built-in Ethernet. Set the radio's **Power OFF Setting (for Remote Control)** to **Standby/Shutdown**. Disconnect immediately clears buffered CW text. AetherSDR checks the power setting and verifies receive state while it still controls the radio. If another disconnect interrupts the wait for the power acknowledgement, AetherSDR reports standby as unconfirmed. If those checks fail or the radio is transmitting, disconnect completes and the status message explains why standby was skipped. Enable **Wake Icom on connect** to wake the radio on your next connection. The IC-705 must stay on Wi-Fi in standby for that wake request to reach it.
+
+<img src="/img/screens/connect-icom-standby.png" width="760" alt="Startup and connection preferences with Wake Icom on connect checked and Enter standby on Disconnect unchecked." />
+
+*Wake on connect and standby on Disconnect have separate checkboxes.*
 
 ## Using a Networked Icom
 
