@@ -163,7 +163,7 @@ jobs:
         id: codeql-analyze
         uses: github/codeql-action/analyze@38112626f97ac1fd7acf3df7ebca51f4677c1b38
         with:
-          category: "/language:${{ matrix.language }}"
+          category: ".github/workflows/codeql.yml:analyze/language:${{ matrix.language }}"
           upload: false
           output: sarif-results
 
@@ -212,7 +212,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@38112626f97ac1fd7acf3df7ebca51f4677c1b38
         with:
           sarif_file: sarif-results
-          category: "/language:${{ matrix.language }}"
+          category: ".github/workflows/codeql.yml:analyze/language:${{ matrix.language }}"
 
       # The compiler-input guard is not an extraction check. Preserve the
       # database's actual source archive inventory for branch/main comparison.
