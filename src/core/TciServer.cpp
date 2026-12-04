@@ -72,6 +72,18 @@ bool isTciDigitalMode(const QString& sliceMode)
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");
 }
 
+// The modes whose TCI transmit audio never passes the TX voice DSP: the
+// digital modes above, plus CW (2026-11-23 ruling on #7379). DFM and DSTR
+// do pass; the chain runs on the host before the radio modulates.
+// Kept apart from isTciDigitalMode(), which also decides whether a bare
+// trx:true wants an audio stream; CW must not change that.
+bool bypassesTciTxVoiceDsp(const QString& sliceMode)
+{
+    const QString mode = sliceMode.trimmed().toUpper();
+    return isTciDigitalMode(mode)
+        || mode == QStringLiteral("CW") || mode == QStringLiteral("CWL");
+}
+
 }
 
 
@@ -2673,7 +2685,7 @@ void TciServer::refreshTxVoiceMode()
         return;
     }
     const SliceModel* txSlice = m_model ? m_model->txSlice() : nullptr;
-    m_audio->setTciTxVoiceMode(txSlice && !isTciDigitalMode(txSlice->mode()));
+    m_audio->setTciTxVoiceMode(txSlice && !bypassesTciTxVoiceDsp(txSlice->mode()));
 }
 
 void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request& request)

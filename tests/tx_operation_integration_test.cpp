@@ -4186,6 +4186,17 @@ void tciTxVoiceModeFollowsTxSlice()
     check(!audio.tciTxVoiceMode(), "FreeDV keeps the gate closed");
     f.mode(QStringLiteral("LSB"));
     check(audio.tciTxVoiceMode(), "back to LSB reopens the gate");
+    // 2026-11-23 ruling: CW never passes the chain; DFM and DSTR may.
+    f.mode(QStringLiteral("CW"));
+    check(!audio.tciTxVoiceMode(), "CW closes the gate");
+    f.mode(QStringLiteral("CWL"));
+    check(!audio.tciTxVoiceMode(), "CWL keeps the gate closed");
+    f.mode(QStringLiteral("DFM"));
+    check(audio.tciTxVoiceMode(), "DFM opens the gate");
+    f.mode(QStringLiteral("DSTR"));
+    check(audio.tciTxVoiceMode(), "DSTR keeps the gate open");
+    f.mode(QStringLiteral("USB"));
+    check(audio.tciTxVoiceMode(), "back to USB keeps the gate open");
     f.txSlice(false);
     check(!audio.tciTxVoiceMode(), "no TX slice closes the gate");
     f.txSlice(true);
@@ -4195,6 +4206,11 @@ void tciTxVoiceModeFollowsTxSlice()
     AudioEngine digitalAudio;
     digital.server.setAudioEngine(&digitalAudio);
     check(!digitalAudio.tciTxVoiceMode(), "a TX slice already in DIGU keeps the gate closed on attach");
+
+    DaxTciFixture cw(true, QStringLiteral("CW"));
+    AudioEngine cwAudio;
+    cw.server.setAudioEngine(&cwAudio);
+    check(!cwAudio.tciTxVoiceMode(), "a TX slice already in CW keeps the gate closed on attach");
 }
 
 void tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath()
