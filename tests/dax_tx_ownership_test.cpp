@@ -710,6 +710,37 @@ void feedDropsAreCountedByReason()
           && feed().value("last_drop").toString() == QLatin1String("wspr_active"),
           "audio fed while the WSPR beacon is sending is counted as wspr_active");
 
+    // DAX bridge audio (Linux and macOS) stops before feedDaxTxAudio() while
+    // RADE owns transmit audio or the engine's DAX TX mode is off. Both used
+    // to be bare returns in MainWindow; they are counted now (#4640).
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    const int bridgeSentBefore = feed().value("packets_sent").toInt();
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    check(feed().value("packets_sent").toInt() == bridgeSentBefore + 1
+          && feed().value("last_outcome").toString() == QLatin1String("sent"),
+          "DAX bridge audio with DAX TX mode on goes out as before");
+    const int bridgeBlocksBefore = feed().value("blocks_in").toInt();
+    f.audio.setDaxTxMode(false);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    show("bridge audio, DAX TX mode off");
+    check(dropped("dax_tx_mode_off") == 1 && feed().value("blocks_in").toInt() == bridgeBlocksBefore + 1
+          && feed().value("packets_sent").toInt() == bridgeSentBefore + 1
+          && feed().value("last_drop").toString() == QLatin1String("dax_tx_mode_off"),
+          "DAX bridge audio while DAX TX mode is off is counted as dax_tx_mode_off");
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadeMode(true);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    f.audio.setRadeMode(false);
+    show("bridge audio, RADE active");
+    check(dropped("rade_active") == 1 && dropped("dax_tx_mode_off") == 1
+          && feed().value("packets_sent").toInt() == bridgeSentBefore + 1
+          && feed().value("last_drop").toString() == QLatin1String("rade_active"),
+          "DAX bridge audio while RADE owns transmit audio is counted as rade_active");
+    f.audio.feedDaxBridgeTxAudio(QByteArray(), context);
+    check(feed().value("blocks_in").toInt() == bridgeBlocksBefore + 2,
+          "an empty bridge block is not counted");
+
     // Deselected again: the modem producers' own gate, and the final permit.
     f.action(QStringLiteral("release")); f.reply(f.writes.size() - 1); f.stream(false);
     const int notSelectedBefore = dropped("stream_not_selected");
@@ -873,6 +904,37 @@ void chainNamesFirstMissingStage()
 
 // The counts run from app start. One good over must not hide a failing one:
 // the audio stage is judged on the most recent block (#4640).
+// ten9876's nit 1 on #7647: with the engine's DAX TX mode off (TciServer
+// leaves it off after a TCI over), a keyed over fed from the DAX bridge read
+// "no transmit audio has reached AetherSDR", sending the operator to the
+// program's output device. The verdict now names the gate.
+void chainNamesTheBridgeGate()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(false);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject chain = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    std::printf("    keyed, bridge audio, DAX TX mode off: %s\n", qPrintable(chain.value("verdict").toString()));
+    check(chain.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
+          && chain.value("verdict").toString().contains(QLatin1String("dropped as dax_tx_mode_off"))
+          && !chain.value("verdict").toString().contains(QLatin1String("no transmit audio has reached AetherSDR")),
+          "bridge audio stopped by DAX TX mode off is named, not reported as no audio");
+    f.audio.setDaxTxMode(true);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    check(DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics()).value("first_missing").toString().isEmpty(),
+          "and bridge audio with the mode back on clears it");
+    f.audio.setRadioTransmitting(false, false);
+}
+
 void chainJudgesTheLatestAudio()
 {
     Fixture f;
@@ -1185,6 +1247,6 @@ int main(int argc, char** argv)
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
-    chainNamesFirstMissingStage(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
+    chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }

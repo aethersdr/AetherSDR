@@ -10618,6 +10618,22 @@ void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters
     m_tciTxAudioCounters = std::move(counters);
 }
 
+void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    // These two gates used to be bare returns in MainWindow, before any
+    // counter, so a keyed over that lost its audio here read as "no audio has
+    // reached AetherSDR" (#4640).
+    if (m_radeMode.load(std::memory_order_acquire) || !m_daxTxMode.load()) {
+        if (!inPcm.isEmpty()) {
+            m_daxTxFeed.noteBlock();
+            noteDaxTxFeedDrop(m_radeMode.load(std::memory_order_acquire)
+                ? DaxTxFeedDrop::RadeActive : DaxTxFeedDrop::DaxTxModeOff);
+        }
+        return;
+    }
+    feedDaxTxAudio(inPcm, context);
+}
+
 void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
     // The built-in WSPR source owns the DAX TX stream for its one-shot frame.

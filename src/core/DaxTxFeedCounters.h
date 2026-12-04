@@ -102,11 +102,13 @@ private:
 };
 
 // Why a block of transmit audio on the DAX path went no further than
-// AudioEngine. Each value is one early return in feedDaxTxAudio(),
-// feedDaxTxAudioInternal() or sendModemTxAudio(), or the final permit check in
-// emitDaxTxPacket().
+// AudioEngine. Each value is one early return in feedDaxBridgeTxAudio(),
+// feedDaxTxAudio(), feedDaxTxAudioInternal() or sendModemTxAudio(), or the
+// final permit check in emitDaxTxPacket().
 enum class DaxTxFeedDrop {
     WsprActive,            // the built-in WSPR beacon owns the stream for its frame
+    RadeActive,            // DAX bridge audio while RADE owns transmit audio
+    DaxTxModeOff,          // DAX bridge audio while the engine's DAX TX mode is off
     StreamNotSelected,     // no confirmed, selected dax_tx stream for this client
     NoTxContext,           // the transmit coordinator did not admit this audio
     RadioNotTransmitting,  // the radio is not keyed for this audio (low-latency route, modem PTT gate)
@@ -122,6 +124,8 @@ public:
     {
         switch (drop) {
         case DaxTxFeedDrop::WsprActive:           return QLatin1String("wspr_active");
+        case DaxTxFeedDrop::RadeActive:           return QLatin1String("rade_active");
+        case DaxTxFeedDrop::DaxTxModeOff:         return QLatin1String("dax_tx_mode_off");
         case DaxTxFeedDrop::StreamNotSelected:    return QLatin1String("stream_not_selected");
         case DaxTxFeedDrop::NoTxContext:          return QLatin1String("no_tx_context");
         case DaxTxFeedDrop::RadioNotTransmitting: return QLatin1String("radio_not_transmitting");
@@ -133,8 +137,15 @@ public:
         return QLatin1String("unknown");
     }
     // Audio a program plays while the radio is in receive is expected, not a
-    // fault, so its line is informational.
-    static bool expectedWhenIdle(DaxTxFeedDrop drop) { return drop == DaxTxFeedDrop::RadioNotTransmitting; }
+    // fault, so its line is informational. So is DAX bridge audio while RADE
+    // or a voice mode owns transmit: a program that plays all the time
+    // reaches these gates on every block. During an over the tx_chain verdict
+    // names the reason.
+    static bool expectedWhenIdle(DaxTxFeedDrop drop)
+    {
+        return drop == DaxTxFeedDrop::RadioNotTransmitting || drop == DaxTxFeedDrop::RadeActive
+            || drop == DaxTxFeedDrop::DaxTxModeOff;
+    }
 
     void noteBlock() { m_counts.noteIn(); }
     void notePacketSent()
