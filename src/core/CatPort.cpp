@@ -178,7 +178,16 @@ void CatPort::onNewConnection()
     QTcpSocket* socket = m_tcpServer->nextPendingConnection();
     if (!socket) return;
 
+    if (clientCount() >= kCatMaxClients) {
+        qCWarning(lcCat) << "CatPort: refusing a client from" << socket->peerAddress().toString()
+                         << "on port" << port() << "- already" << kCatMaxClients << "clients";
+        socket->abort();
+        socket->deleteLater();
+        return;
+    }
+
     if (m_dialect == CatDialect::Rigctld) {
+        socket->setReadBufferSize(kCatMaxPendingBytes);
         RigctlClient c;
         c.socket   = socket;
         c.protocol = new RigctlProtocol(m_model);
@@ -242,7 +251,12 @@ void CatPort::onRigctlData()
             if (!resp.isEmpty())
                 socket->write(resp.toUtf8());
         }
-        break;
+        if (c.buffer.size() > kCatMaxPendingBytes) {
+            qCWarning(lcCat) << "CatPort: rigctld client sent" << c.buffer.size()
+                             << "bytes without a line end; disconnecting";
+            socket->abort(); // its disconnected handler drops c
+        }
+        return;
     }
 }
 

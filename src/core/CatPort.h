@@ -50,6 +50,12 @@ inline QString dialectKey(CatDialect dialect)
     return QStringLiteral("Rigctld");
 }
 
+// A CAT port listens on every interface once enabled, so a LAN peer must not
+// be able to grow its memory without bound (GHSA-7w4w-wfqm-wh93). A real CAT
+// command is tens of bytes, and eight clients covers a logger, WSJT-X and spares.
+inline constexpr int kCatMaxClients = 8;
+inline constexpr qsizetype kCatMaxPendingBytes = 64 * 1024;
+
 inline bool validOtrspMapping(int first, int second, int receiverCount)
 {
     return first >= 0 && second >= 0 && first != second

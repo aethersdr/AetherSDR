@@ -1,4 +1,5 @@
 #include "SmartCatSession.h"
+#include "CatPort.h"
 #include "LogManager.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -16,6 +17,7 @@ SmartCatSession::SmartCatSession(QTcpSocket* socket, RadioModel* model,
     connect(socket, &QTcpSocket::readyRead,    this, &SmartCatSession::onReadyRead);
     connect(socket, &QTcpSocket::disconnected, this, &SmartCatSession::onDisconnected);
     socket->setParent(this);
+    socket->setReadBufferSize(kCatMaxPendingBytes);
 }
 
 SmartCatSession::~SmartCatSession()
@@ -62,6 +64,11 @@ void SmartCatSession::onReadyRead()
         } else {
             qCDebug(lcCat) << "SmartCAT" << cmd << "(set)";
         }
+    }
+    if (m_buffer.size() > kCatMaxPendingBytes) {
+        qCWarning(lcCat) << "SmartCAT: client sent" << m_buffer.size()
+                         << "bytes without a ';'; disconnecting";
+        m_socket->abort(); // sessionEnded; CatPort deletes this session later
     }
 }
 
