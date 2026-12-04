@@ -10,6 +10,7 @@
 
 #include "TestSettingsProfile.h"
 #include "core/CatPort.h"
+#include "core/RigctlProtocol.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -92,32 +93,109 @@ private slots:
         port.stop();
     }
 
+    // Slots held by peers that vanished are eventually freed by the OS. The
+    // option is set before the dialect branch, so OTRSP (which needs a radio
+    // to start) shares it.
+    void acceptedClientsUseKeepAlive()
+    {
+        for (CatDialect dialect : {CatDialect::Rigctld, CatDialect::TS2000, CatDialect::FlexCAT}) {
+            CatPort port(nullptr);
+            if (!startOrSkip(port, dialect)) { QSKIP("Cannot bind ephemeral TCP port"); }
+            QTcpSocket client;
+            client.connectToHost(QHostAddress::LocalHost, port.port());
+            QTRY_COMPARE_WITH_TIMEOUT(port.clientCount(), 1, 2000);
+            const QList<QTcpSocket*> accepted = port.findChildren<QTcpSocket*>();
+            QCOMPARE(accepted.size(), 1);
+            QCOMPARE(accepted.front()->socketOption(QAbstractSocket::KeepAliveOption).toInt(), 1);
+            port.stop();
+        }
+    }
+
     void rigctldFloodWithoutLineEndDisconnects() { floodDisconnects(CatDialect::Rigctld); }
     void smartCatFloodWithoutTerminatorDisconnects() { floodDisconnects(CatDialect::TS2000); }
 
+    // A client that stops reading is dropped once its replies back up; one
+    // that reads the same traffic, or a burst past the limit, is kept.
     void clientNotReadingRepliesDisconnects()
     {
         CatPort port(nullptr);
         if (!startOrSkip(port, CatDialect::Rigctld)) { QSKIP("Cannot bind ephemeral TCP port"); }
         QTcpSocket client;
-        // Stop draining the kernel so the server's replies back up, as they do
-        // for a peer that never reads.
+        // Stop draining the kernel so the server's replies back up.
         client.setReadBufferSize(4096);
         client.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 4096);
         client.connectToHost(QHostAddress::LocalHost, port.port());
         QTRY_COMPARE_WITH_TIMEOUT(port.clientCount(), 1, 2000);
 
-        const QByteArray batch = QByteArray("\\dump_state\n").repeated(256);
         QElapsedTimer elapsed;
         elapsed.start();
-        while (client.state() == QAbstractSocket::ConnectedState && elapsed.elapsed() < 20000) {
-            if (client.bytesToWrite() < kCatMaxPendingBytes) { client.write(batch); }
-            QTest::qWait(5);
+        while (client.state() == QAbstractSocket::ConnectedState && elapsed.elapsed() < 30000) {
+            client.write(smallBatch());
+            QTest::qWait(1);
         }
         QCOMPARE(client.state(), QAbstractSocket::UnconnectedState);
         QTRY_COMPARE_WITH_TIMEOUT(port.clientCount(), 0, 2000);
         port.stop();
     }
+
+    void readingClientKeepsSteadyReplies()
+    {
+        CatPort port(nullptr);
+        if (!startOrSkip(port, CatDialect::Rigctld)) { QSKIP("Cannot bind ephemeral TCP port"); }
+        QTcpSocket client;
+        client.connectToHost(QHostAddress::LocalHost, port.port());
+        QTRY_COMPARE_WITH_TIMEOUT(port.clientCount(), 1, 2000);
+
+        qint64 received = 0;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (received < 1024 * 1024 && client.state() == QAbstractSocket::ConnectedState
+               && elapsed.elapsed() < 30000) {
+            client.write(smallBatch());
+            QTest::qWait(1);
+            received += client.readAll().size();
+        }
+        QVERIFY(received >= 1024 * 1024);
+        QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
+        QCOMPARE(port.clientCount(), 1);
+        port.stop();
+    }
+
+    void readingClientKeepsBurstPastLimit()
+    {
+        CatPort port(nullptr);
+        if (!startOrSkip(port, CatDialect::Rigctld)) { QSKIP("Cannot bind ephemeral TCP port"); }
+        QTcpSocket client;
+        client.connectToHost(QHostAddress::LocalHost, port.port());
+        QTRY_COMPARE_WITH_TIMEOUT(port.clientCount(), 1, 2000);
+
+        // One read whose replies exceed the limit before the event loop sends
+        // any of them.
+        const qsizetype commands = (kCatMaxPendingBytes + 16 * 1024) / dumpStateBytes() + 1;
+        const qint64 expected = commands * dumpStateBytes();
+        client.write(QByteArray("\\dump_state\n").repeated(commands));
+        qint64 received = 0;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (received < expected && client.state() == QAbstractSocket::ConnectedState
+               && elapsed.elapsed() < 5000) {
+            QTest::qWait(5);
+            received += client.readAll().size();
+        }
+        QCOMPARE(received, expected);
+        QCOMPARE(client.state(), QAbstractSocket::ConnectedState);
+        port.stop();
+    }
+
+private:
+    static qsizetype dumpStateBytes()
+    {
+        RigctlProtocol protocol(nullptr);
+        return protocol.handleLine(QStringLiteral("\\dump_state")).toUtf8().size();
+    }
+
+    // A few commands per write, so no single read's replies approach the limit.
+    static QByteArray smallBatch() { return QByteArray("\\dump_state\n").repeated(4); }
 };
 
 int main(int argc, char** argv)

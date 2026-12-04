@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QList>
 #include <QString>
 
@@ -57,9 +58,11 @@ inline QString dialectKey(CatDialect dialect)
 inline constexpr int kCatMaxClients = 8;
 inline constexpr qsizetype kCatMaxPendingBytes = 64 * 1024;
 
-// Writes a CAT reply unless the client already leaves kCatMaxPendingBytes
-// unread. Then the client is dropped, queued because callers may still be
-// dispatching its commands. False when the reply was not written.
+// Writes a CAT reply unless more than kCatMaxPendingBytes of earlier replies
+// are still waiting in AetherSDR after the kernel has taken what it will, i.e.
+// the client has stopped reading. Then the client is dropped, queued because
+// callers may still be dispatching its commands. False when the reply was not
+// written. The flush can abort the socket synchronously on a write error.
 bool writeCatReply(QTcpSocket* socket, const QByteArray& reply);
 
 inline bool validOtrspMapping(int first, int second, int receiverCount)
@@ -151,6 +154,8 @@ private:
     QList<RigctlClient>     m_rigctlClients;
     QList<OtrspClient>      m_otrspClients;
     QList<SmartCatSession*> m_catSessions;
+    QElapsedTimer           m_refusalLogClock;    // rate-limits the full-port warning
+    int                     m_refusedClients{0};
 
     // PTY (non-Windows only)
 #ifndef Q_OS_WIN
