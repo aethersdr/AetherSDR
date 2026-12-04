@@ -1,8 +1,10 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/NetScheduleStore.h"
+#include "core/NetScheduleService.h"
 #include "gui/NetSchedulerDialog.h"
 
+#include <QTemporaryDir>
 #include <QApplication>
 #include <QByteArray>
 #include <QComboBox>
@@ -47,7 +49,9 @@ class NetSchedulerModesTest : public QObject
 private slots:
     void modernChoicesWithoutCapture()
     {
-        NetSchedulerDialog dialog({}, {});
+        QTemporaryDir dir;
+        NetScheduleService service(dir.filePath("nets.json"));
+        NetSchedulerDialog dialog(service, {});
         QStringList choices;
         QString selected;
         QTimer::singleShot(0, &dialog, [&] {
@@ -134,16 +138,18 @@ private slots:
         }
 
         int captures = 0;
-        NetSchedulerDialog dialog(entries, [&] {
+        QTemporaryDir dir;
+        NetScheduleService service(dir.filePath("nets.json"));
+        for (const auto& e : entries) { QVERIFY(service.write("add", e)["ok"].toBool()); }
+        NetSchedulerDialog dialog(service, [&] {
             ++captures;
             return captured;
         });
         int changes = 0;
         QList<NetEntry> saved;
-        connect(&dialog, &NetSchedulerDialog::entriesChanged, this,
-                [&](const QList<NetEntry>& result) {
+        connect(&service, &NetScheduleService::changed, this, [&] {
             ++changes;
-            saved = result;
+            saved = service.entries();
         });
 
         QTableWidget* table = dialog.findChild<QTableWidget*>();
@@ -199,7 +205,8 @@ private slots:
         QCOMPARE(reloaded.nets.size(), 1);
         QCOMPARE(reloaded.nets.first().preset.mode, expected);
 
-        NetSchedulerDialog reopened(reloaded.nets, {});
+        NetScheduleService restored(dir.filePath("nets.json"));
+        NetSchedulerDialog reopened(restored, {});
         int tunes = 0;
         NetEntry tuned;
         connect(&reopened, &NetSchedulerDialog::tuneRequested, this,

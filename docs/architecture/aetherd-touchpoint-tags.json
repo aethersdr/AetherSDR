@@ -593,6 +593,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/NetScheduleService.h": {
+  "tag": "ui-support",
+  "note": "Validates and persists the operator's local net reminders for the scheduler dialog and automation clients",
+  "split": "",
+  "confidence": "high"
+ },
  "core/NetScheduleStore.h": {
   "tag": "ui-support",
   "note": "Local JSON persistence of NetEntry, which its header calls operator-scoped client state \u2014 not radio state",

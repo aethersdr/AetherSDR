@@ -79,6 +79,18 @@ characters. The error identifies the net and field to correct; the existing
 schedule stays unchanged. Safe waveform mode names are preserved even when
 they are outside the common choices.
 
+### Add club nets with an assistant
+
+Ask your MCP-connected assistant to find nets for a city or club. Have it show the
+club's current schedule, receiver dial frequency and mode, local time, time zone,
+and any uncertainty. Pick the nets you want. The assistant can add each reminder
+without a connected radio and use `net_reminder_open` to show it in Net Scheduler.
+The selected reminder displays its source URL when available. Two nets can share
+a repeater and still have different schedules.
+
+The assistant does the lookup. AetherSDR saves the schedule locally. Opening
+the reminder leaves tuning under your control. [Connect an MCP assistant](./automation-bridge-and-mcp.md).
+
 ## Reference
 
 ### The schedule list

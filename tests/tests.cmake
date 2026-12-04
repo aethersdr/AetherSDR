@@ -9917,6 +9917,9 @@ add_test(NAME net_recurrence_test COMMAND net_recurrence_test)
 
 add_executable(net_schedule_store_test
     tests/net_schedule_store_test.cpp
+    src/core/NetScheduleService.cpp
+    src/core/NetSchedulePlanner.cpp
+    src/core/NetRecurrence.cpp
     src/core/NetScheduleStore.cpp
 )
 target_include_directories(net_schedule_store_test PRIVATE src)

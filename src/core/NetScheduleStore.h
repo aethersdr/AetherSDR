@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 
@@ -56,6 +57,11 @@ public:
     static QList<NetEntry> merge(const QList<NetEntry>& existing,
                                  const QList<NetEntry>& incoming,
                                  MergePolicy policy);
+
+    static QJsonObject entryToJson(const NetEntry& entry);
+    static NetEntry entryFromJson(const QJsonObject& object);
+    static bool safeSourceUrl(const QString& source);
+    static bool safePresetToken(const QString& value);
 
     // Generate a fresh stable id (UUID without braces).
     static QString newId();

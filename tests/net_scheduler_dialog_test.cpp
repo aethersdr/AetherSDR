@@ -2,12 +2,14 @@
 
 #include "core/AppSettings.h"
 #include "core/NetScheduleStore.h"
+#include "core/NetScheduleService.h"
 #include "core/ThemeManager.h"
 #include "gui/CanonMessageBox.h"
 #include "gui/CanonWindow.h"
 #include "gui/NetSchedulerDialog.h"
 #include "gui/ScopedChildWidget.h"
 
+#include <QLabel>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QImage>
@@ -55,6 +57,16 @@ QPushButton* buttonByText(QWidget& parent, const QString& text)
     return nullptr;
 }
 
+class TestSchedule {
+public:
+    TestSchedule() : service(dir.filePath("nets.json"))
+    {
+        for (const auto& entry : twoNets()) { service.write("add", entry); }
+    }
+    QTemporaryDir dir;
+    NetScheduleService service;
+};
+
 // Runs `act` on the modal box the next click opens, from inside its exec().
 // The box is closed afterwards even when a check in `act` fails, and the poll
 // gives up after two seconds, so a failure ends the case instead of hanging it
@@ -92,9 +104,32 @@ class NetSchedulerDialogTest : public QObject {
 private slots:
     void init() { AppSettings::instance().remove(kGeometryKey); }
 
+    void externalAddSurvivesGuiToggle()
+    {
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        dlg.selectReminder(QStringLiteral("net-on"));
+        const auto stale = store.service.entries().first();
+        NetEntry extra = stale;
+        extra.id = NetScheduleStore::newId();
+        extra.name = "Club net";
+        extra.sourceUrl = "https://example.org/club";
+        QVERIFY(store.service.write("add",extra)["ok"].toBool());
+        auto* toggle = buttonByText(dlg, QStringLiteral("Disable"));
+        QVERIFY(toggle && toggle->isEnabled());
+        toggle->click();
+        QCOMPARE(store.service.entries().size(), 3);
+        QCOMPARE(store.service.write("delete",stale,stale.revision)["reason"].toString(), QString("stale_revision"));
+        dlg.selectReminder(extra.id);
+        auto* label = dlg.findChild<QLabel*>("netReminderSource");
+        QVERIFY(label);
+        QCOMPARE(label->text(), extra.sourceUrl);
+    }
+
     void isACanonWorkspaceInTheCanonScope()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         QVERIFY(qobject_cast<CanonWindow*>(&dlg));
         QVERIFY(dlg.windowFlags().testFlag(Qt::FramelessWindowHint));
         QCOMPARE(dlg.windowFlags() & Qt::WindowType_Mask, Qt::Window);
@@ -109,7 +144,8 @@ private slots:
         // here: a fixed width would be clamped up under wider metrics, and the
         // case would test the clamp rather than the carry-over.
         const QSize seeded = [] {
-            NetSchedulerDialog probe(twoNets(), [] { return MemoryEntry{}; });
+            TestSchedule store;
+            NetSchedulerDialog probe(store.service, [] { return MemoryEntry{}; });
             return probe.minimumSize() + QSize(6, 6);
         }();
         QWidget legacy;
@@ -117,7 +153,8 @@ private slots:
         AppSettings::instance().setValue(kGeometryKey,
                                          QString::fromLatin1(legacy.saveGeometry().toBase64()));
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         QCOMPARE(dlg.size(), seeded);
@@ -131,7 +168,8 @@ private slots:
         AppSettings::instance().setValue(kGeometryKey,
                                          QString::fromLatin1(legacy.saveGeometry().toBase64()));
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         QVERIFY2(dlg.width() >= dlg.minimumWidth() && dlg.height() >= dlg.minimumHeight(),
@@ -160,7 +198,8 @@ private slots:
         wide.setLetterSpacing(QFont::PercentageSpacing, spacingPercent);
         QApplication::setFont(wide);
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         const QSize needs = dlg.minimumSizeHint();
@@ -186,8 +225,9 @@ private slots:
     // Return in the Remove box takes Cancel, the default: the net stays.
     void removeDefaultsToCancel()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
-        QSignalSpy changed(&dlg, &NetSchedulerDialog::entriesChanged);
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        QSignalSpy changed(&store.service, &NetScheduleService::changed);
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         dlg.findChild<QTableWidget*>()->setCurrentCell(0, 1);
@@ -213,8 +253,9 @@ private slots:
 
     void removeConfirmedDeletesTheSelectedNet()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
-        QSignalSpy changed(&dlg, &NetSchedulerDialog::entriesChanged);
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        QSignalSpy changed(&store.service, &NetScheduleService::changed);
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
         dlg.findChild<QTableWidget*>()->setCurrentCell(0, 1);
@@ -249,7 +290,8 @@ private slots:
             file.write(NetScheduleStore::serialize({incoming[0], incoming[1]}));
         }
 
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -289,7 +331,8 @@ private slots:
     // A disabled net's muted ink follows a theme change.
     void disabledRowFollowsTheTheme()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         auto* table = dlg.findChild<QTableWidget*>();
         const QColor fresh(0x12, 0x34, 0x56);
         ThemeManager::instance().setColor(QStringLiteral("color.canon.muted"), fresh);
@@ -300,7 +343,8 @@ private slots:
     // The Add / Edit editor is a canon dialog whose OK takes Return.
     void editorIsACanonDialogWithOkDefault()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -325,7 +369,8 @@ private slots:
     // A spin box's text sits as far in from its border as a line edit's does.
     void editorSpinTextIsInset()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -355,7 +400,8 @@ private slots:
     // its panel back.
     void editorFieldMenuIsOpaque()
     {
-        NetSchedulerDialog dlg(twoNets(), [] { return MemoryEntry{}; });
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
         dlg.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dlg));
 
@@ -404,8 +450,9 @@ private slots:
     void everyCloseDestroysTheWindow()
     {
         QFETCH(int, path);
+        TestSchedule store;
         QPointer<NetSchedulerDialog> dlg =
-            new NetSchedulerDialog(twoNets(), [] { return MemoryEntry{}; });
+            new NetSchedulerDialog(store.service, [] { return MemoryEntry{}; });
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->show();
         QVERIFY(QTest::qWaitForWindowExposed(dlg));

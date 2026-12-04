@@ -28,6 +28,7 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
     auto* textCol = new QVBoxLayout();
     textCol->setSpacing(2);
     m_headline = new QLabel(this);
+    m_headline->setTextFormat(Qt::PlainText);
     m_headline->setStyleSheet("font-weight: 600; font-size: 13px; color: palette(text);");
     m_headline->setWordWrap(true);
     m_detail = new QLabel(this);

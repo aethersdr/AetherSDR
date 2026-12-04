@@ -18,6 +18,8 @@
 #include "core/LogManager.h"
 #include "core/NetScheduleStore.h"
 #include "core/NetScheduler.h"
+#include "core/NetScheduleService.h"
+#include "core/NetRecurrence.h"
 #include "models/BandSettings.h"
 #include "models/NetEntry.h"
 #include "models/RadioModel.h"
@@ -27,11 +29,8 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
-#include <QIODevice>
 #include <QPointer>
-#include <QSaveFile>
 #include <QStatusBar>
 #include <QString>
 #include <QSystemTrayIcon>
@@ -51,41 +50,49 @@ void MainWindow::initNetScheduler()
     m_netScheduler = new NetScheduler(this);
     connect(m_netScheduler, &NetScheduler::reminderDue, this, &MainWindow::onNetReminderDue);
 
-    QList<NetEntry> nets;
-    QFile file(netScheduleFilePath());
-    if (file.open(QIODevice::ReadOnly)) {
-        const auto result = NetScheduleStore::parse(file.readAll());
-        nets = result.nets;
-    }
-    m_netScheduler->setEntries(nets);
+    m_netService = new NetScheduleService(netScheduleFilePath(), this);
+    const auto refresh = [this] {
+        m_netScheduler->setEntries(m_netService->entries());
+    };
+    connect(m_netService, &NetScheduleService::changed, this, refresh);
+    refresh();
 }
 
 void MainWindow::showNetSchedulerDialog()
 {
     const bool wasFresh = showOrRaiseCanon(m_netSchedulerDialog, [this] {
         NetSchedulerDialog::CaptureFn capture = [this]() { return captureCurrentNetPreset(); };
-        return new NetSchedulerDialog(
-            m_netScheduler ? m_netScheduler->entries() : QList<NetEntry>(), capture, this);
+        return new NetSchedulerDialog(*m_netService, capture, this);
     });
     if (wasFresh) {
-        connect(m_netSchedulerDialog.data(), &NetSchedulerDialog::entriesChanged, this,
-                [this](const QList<NetEntry>& nets) { persistNetSchedule(nets); });
         connect(m_netSchedulerDialog.data(), &NetSchedulerDialog::tuneRequested, this,
                 [this](const NetEntry& entry) { tuneToNet(entry); });
     }
 }
 
-void MainWindow::persistNetSchedule(const QList<NetEntry>& nets)
+QJsonObject MainWindow::handleNetReminder(const QString& action, const QJsonObject& params)
 {
-    const QByteArray json = NetScheduleStore::serialize(
-        nets, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    QSaveFile file(netScheduleFilePath());
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(json);
-        file.commit();
+    if (!m_netService)
+        return {{"ok", false}, {"outcome", "refused"}, {"reason", "no_gui"}};
+    if (action != "open")
+        return m_netService->execute(action, params);
+    QJsonObject lookup = params;
+    const QJsonValue occurrence = lookup.take("occurrenceUtc");
+    const QJsonObject result = m_netService->execute("get", lookup);
+    if (!result.value("ok").toBool())
+        return result;
+    QDateTime instant;
+    if (params.contains("occurrenceUtc")) {
+        instant = QDateTime::fromString(occurrence.toString(), Qt::ISODate);
+        const NetEntry entry = NetScheduleStore::entryFromJson(result["entry"].toObject());
+        if (!instant.isValid() || instant.timeSpec() == Qt::LocalTime
+            || NetRecurrence::nextOccurrence(entry, instant.addSecs(-1)) != instant) {
+            return {{"ok", false}, {"outcome", "refused"}, {"reason", "invalid_field"}, {"error", "occurrenceUtc"}};
+        }
     }
-    if (m_netScheduler)
-        m_netScheduler->setEntries(nets);
+    showNetSchedulerDialog();
+    m_netSchedulerDialog->selectReminder(lookup["id"].toString(), instant);
+    return result;
 }
 
 MemoryEntry MainWindow::captureCurrentNetPreset() const
