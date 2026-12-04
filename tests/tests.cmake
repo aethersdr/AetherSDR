@@ -691,6 +691,14 @@ target_include_directories(ctr2_hid_framing_test PRIVATE src tests)
 target_link_libraries(ctr2_hid_framing_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ctr2_hid_framing_test COMMAND ctr2_hid_framing_test)
 
+# Tuning indicator estimator (#1494): tone reading, search window, and the
+# confidence rule (weak / absent / wandering / competing -> no signal), on
+# constructed tones and frames. No sockets, no settings.
+add_executable(tuning_estimator_test tests/tuning_estimator_test.cpp)
+target_include_directories(tuning_estimator_test PRIVATE src tests)
+target_link_libraries(tuning_estimator_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tuning_estimator_test COMMAND tuning_estimator_test)
+
 # Global HIDAPI discovery/open state under concurrent churn; fake HID symbols,
 # no hardware or sockets. Includes production analyzer enumeration/open calls
 # and remains in the default sanitizer test graph.
