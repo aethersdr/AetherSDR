@@ -271,7 +271,8 @@ void Kpa500Connection::setAutoReconnect(bool on)
 
 bool Kpa500Connection::controlAvailable() const
 {
-    return !maintenanceBusy() && m_responding && !m_powerCheckOnly && !m_powerOffRequested && !busy();
+    return !maintenanceBusy() && m_responding && !m_powerCheckOnly && !m_powerOffRequested
+        && m_status.forwardPowerW.has_value() && !busy();
 }
 
 void Kpa500Connection::setOperate(bool on)
@@ -580,21 +581,12 @@ void Kpa500Connection::setTransmitting(bool transmitting)
     updateBand();
 }
 
-void Kpa500Connection::setTxContext(int band, const QString& source, bool transmitting)
+void Kpa500Connection::setTxContext(int band, const QString& source, bool localTransmitting, bool radioTransmitting)
 {
     if (band != m_txBand || source != m_txSource) { m_failedBand = -1; }
     m_txBand = band >= 0 && band <= 10 ? band : -1;
     m_txSource = source;
-    const bool transmittingChanged = m_transmitting != transmitting;
-    m_transmitting = transmitting;
-    if (transmittingChanged) {
-        emit maintenanceAvailabilityChanged();
-        emit controlAvailabilityChanged();
-    }
-    if (transmitting && maintenanceBusy()) {
-        failMaintenance(tr("Amplifier maintenance stopped because the radio is transmitting."));
-    }
-    updateBand();
+    setTransmitting(localTransmitting || radioTransmitting);
 }
 
 void Kpa500Connection::requestBand(int band)

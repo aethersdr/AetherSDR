@@ -1826,10 +1826,11 @@ void MainWindow::refreshTunerPortFrequency()
     }
     // The KPA1500 follows whichever slice holds the TX flag (split, XIT and
     // FM offset included); band changes are held while transmitting.
-    m_kpa1500Conn.setTxFrequency(kpa1500Khz, transmitting, m_radioModel.isRadioTransmitting());
-    m_kpa500Conn.setTxContext(kpaBand, kpaSource, transmitting);
+    const bool radioTransmitting = m_radioModel.isRadioTransmitting();
+    m_kpa1500Conn.setTxFrequency(kpa1500Khz, transmitting, radioTransmitting);
+    m_kpa500Conn.setTxContext(kpaBand, kpaSource, transmitting, radioTransmitting);
     if (m_appletPanel && m_appletPanel->kpa500Applet()) {
-        m_appletPanel->kpa500Applet()->setRadioTransmitting(transmitting);
+        m_appletPanel->kpa500Applet()->setRadioTransmitting(transmitting || radioTransmitting);
     }
 
     if (!m_appletPanel || !m_appletPanel->tunerApplet()) return;
@@ -8182,12 +8183,15 @@ void MainWindow::wireMeters()
             actionText = tr("Click to clear fault");
         } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
             // State is in the click cycle but control is blocked — give the reason.
-            if (m_kpa500Conn.maintenanceBusy())
+            if (m_kpa500Conn.maintenanceBusy()) {
                 actionText = tr("Unavailable during amplifier maintenance");
-            else if (m_kpa500Conn.transmitActive())
+            } else if (m_kpa500Conn.transmitActive()) {
                 actionText = tr("Unavailable while transmitting");
-            else
+            } else if (!m_kpa500Conn.lastStatus().forwardPowerW.has_value()) {
+                actionText = tr("Waiting for amplifier power readback");
+            } else {
                 actionText = tr("Unavailable");
+            }
         }
         // Skip full re-paint when label, cursor, and action text are all unchanged.
         // actionText catches reason changes (e.g. maintenance→transmit) where the

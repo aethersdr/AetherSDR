@@ -205,7 +205,12 @@ the radio disconnects. Closing the amplifier connection hides it.
 | **OFF** | Confirmed power off | Muted |
 | **–** | The amplifier is not responding or the required readback is unknown or stale | Muted |
 
-The indicator is clickable when the amplifier is not transmitting and no maintenance operation is in progress: **OPERATE** switches to Standby, **STANDBY** switches to Operate, and **FAULT** clears the fault. **TX**, **OFF** and **–** are not clickable. The applet provides full amplifier control.
+Left-click **OPERATE** to switch to Standby, **STANDBY** to switch to Operate,
+or **FAULT** to clear the fault. With keyboard focus on the indicator, press Enter
+to perform the same action. These controls wait for the amplifier to report 0 W
+and for maintenance to finish. A transmission by any radio client blocks them,
+even while the amplifier still shows 0 W. If the power reading expires, the
+controls become available again after a fresh 0 W reading and a return to RX.
 
 The applet shows power with a peak marker, SWR, temperature,
 voltage, current, confirmed band and amplifier state. **Standby**, **Operate**,

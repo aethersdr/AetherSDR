@@ -74,7 +74,7 @@ public:
     void setPower(bool on);
     void setSpeaker(bool on);
     void setFollowTx(bool on);
-    void setTxContext(int band, const QString& source, bool transmitting);
+    void setTxContext(int band, const QString& source, bool localTransmitting, bool radioTransmitting);
     void setTransmitting(bool transmitting);
     void requestBand(int band);
     QString bandTrackingText() const;
