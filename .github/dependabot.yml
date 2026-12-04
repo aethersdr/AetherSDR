@@ -16,10 +16,9 @@ updates:
         patterns:
           - "github/codeql-action*"
 
-  # The user docs site (Docusaurus). Its security alerts had no update PRs
-  # while only github-actions was listed here. A fix outside a parent's
-  # semver range goes in package.json "overrides", which Dependabot does not
-  # bump: check them when Docusaurus moves.
+  # The user docs site (Docusaurus). Fixes outside a parent's semver range
+  # use package.json "overrides", which Dependabot does not bump:
+  # recheck those pins when Docusaurus moves.
   - package-ecosystem: "npm"
     directory: "/docs/user"
     schedule:
