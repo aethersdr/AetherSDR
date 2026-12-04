@@ -120,6 +120,9 @@ signals:
     void lastErrorChanged(const QString& message);
     // The device's negotiated link extensions arrived; extensions() changed.
     void extensionsChanged(quint32 extensions);
+    // The device answered a HELLO (READY or TciReady), whether or not a link
+    // could then be opened for it.
+    void deviceAnswered();
 
 private:
     class Session;

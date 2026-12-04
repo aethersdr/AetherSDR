@@ -469,6 +469,32 @@ static void testInProcessClientKeyDiesWithIt()
     }
 }
 
+// The same for a PTT key (trx). An in-process client's key has no I/O-worker
+// ingress request: the server takes its own producer's request, as for any
+// client whose text it did not get from the worker. (A CW key, `keyer`, is
+// released by the same disconnect path, releaseTciKeyer(); this HL2 fixture
+// declines a remote CW key, so it cannot show one held.)
+static void testInProcessClientTrxDiesWithIt()
+{
+    RadioModel model;
+    prepareTxFixture(model);
+    auto server = std::make_unique<TciServer>(&model);
+    Hl2TciSignalingTest::setRunning(*server, true);
+    QPointer<TciLocalClient> usb = server->attachLocalClient(QStringLiteral("CTR2-Max"));
+    check(usb, "fixture: an in-process client attaches");
+    if (!usb) { return; }
+    usb->start();
+    usb->sendText(QStringLiteral("trx:0,true;"));
+    TuneWire::settle();
+    check(model.transmitModel().isTransmitting() || model.isRadioTransmitting(),
+          "fixture: the in-process client's trx keys");
+    delete usb.data();
+    TuneWire::settle();
+    check(!model.transmitModel().isTransmitting() && !model.isRadioTransmitting(),
+          "deleting the in-process client releases its trx key");
+    Hl2TciSignalingTest::setRunning(*server, false);
+}
+
 // A TCI-started tune has no TxCoordinator producer: nothing but this server
 // can end it when its client goes away (Principle VI).
 static void testTciTuneDiesWithItsClient()
@@ -1034,6 +1060,7 @@ int main(int argc, char** argv)
     AetherSDR::testTciTuneRequestIsConfirmed();
     AetherSDR::testTciTuneDiesWithItsClient();
     AetherSDR::testInProcessClientKeyDiesWithIt();
+    AetherSDR::testInProcessClientTrxDiesWithIt();
     AetherSDR::testCarrierFirstControllerRestartsTheTune();
     AetherSDR::testRadioReportedTuneIsBroadcast();
 #endif

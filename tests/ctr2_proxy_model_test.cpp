@@ -158,6 +158,14 @@ public:
     {
         setExtensions(AetherSDR::ctr2hid::kTciBit, std::nullopt, AetherSDR::ctr2hid::kTciBit);
     }
+    void ready()
+    {
+        std::vector<AetherSDR::ctr2hid::Report> r;
+        AetherSDR::ctr2hid::FrameEncoder e;
+        e.encodeControl(AetherSDR::ctr2hid::MessageType::Ready, &r);
+        emit reportsReceived(QByteArray(reinterpret_cast<const char*>(r[0].data()),
+                                        AetherSDR::ctr2hid::kReportBytes));
+    }
     void tciReady()
     {
         std::vector<AetherSDR::ctr2hid::Report> r;
@@ -239,6 +247,59 @@ void testUsbTciWithAnyRadio()
     model.stop();
     settle();
     check(detached, "Stop detaches the TCI client");
+}
+
+bool waitUntil(const std::function<bool()>& predicate, int timeoutMs);
+
+// With a radio that is not a Flex: an idle relay stops when AetherSDR
+// disconnects, a rename is not a new connection, and a controller refused a
+// Flex link did answer.
+void testUsbNonFlexRadioEdges()
+{
+    Ctr2ProxyModel model(inertUsb());
+    auto log = std::make_shared<PortLog>();
+    QPointer<TciPort> port;
+    AetherSDR::Ctr2HidPort::DeviceInfo ctr2{QStringLiteral("fake-path"), 0x303A, 0x1001,
+                                            {}, QStringLiteral("ESP32S3_DEV"), {}};
+    model.setUsbBackend([ctr2] { return QList<AetherSDR::Ctr2HidPort::DeviceInfo>{ctr2}; },
+                        [log, &port](const AetherSDR::Ctr2HidPort::DeviceInfo&, QString*) {
+                            auto* p = new TciPort(log);
+                            p->offerTci();
+                            port = p;
+                            return static_cast<AetherSDR::Ctr2HidPort*>(p);
+                        });
+    model.setTransport(Ctr2ProxyModel::Transport::Usb);
+    model.setUsbDevicePath(ctr2.path);
+    model.setNoAnswerHintMs(150);
+    const QString noFlex = QStringLiteral("This radio does not accept another client alongside AetherSDR");
+    model.setAetherConnected(true, QStringLiteral("Hermes-Lite 2"));
+    model.setAetherRadio({}, 0, {}, noFlex);
+
+    check(model.start(ctr2.path) && port, "fixture: the relay starts with a non-Flex radio");
+    if (!port) { return; }
+    port->ready();   // the controller asks for Flex
+    waitUntil([] { return false; }, 400);
+    check(model.lastError(ctr2.path).contains(noFlex),
+          "a controller asking for Flex is told why there is none");
+    check(model.noAnswerHint(ctr2.path).isEmpty(),
+          "and is not reported as never having answered");
+
+    model.setAetherConnected(false, {});
+    model.setAetherRadio({}, 0, {}, QStringLiteral("Connect AetherSDR to a radio first"));
+    check(!model.isRunning(ctr2.path), "an idle relay stops when AetherSDR disconnects");
+    check(model.lastError(ctr2.path).contains(QStringLiteral("Hermes-Lite 2")),
+          "and the reason names the radio");
+
+    model.setAetherConnected(true, QStringLiteral("Hermes-Lite 2"));
+    model.setAetherRadio({}, 0, {}, noFlex);
+    model.setAutoStart(true);
+    waitUntil([&] { return model.isRunning(ctr2.path); }, 3000);
+    check(model.isRunning(ctr2.path), "fixture: the relay starts automatically");
+    model.stopByOperator(ctr2.path);
+    model.setAetherConnected(true, QStringLiteral("Hermes-Lite 2 \"Shack\""));
+    waitUntil([] { return false; }, 400);
+    check(!model.isRunning(ctr2.path), "a rename is not a new connection: Stop still holds");
+    model.setAutoStart(false);
 }
 
 void testRelayFollowsAetherSdrsRadio()
@@ -1779,6 +1840,7 @@ int main(int argc, char** argv)
     AetherSDR::Ctr2RelaySettings{}.save();
     testRelayFollowsAetherSdrsRadio();
     testUsbTciWithAnyRadio();
+    testUsbNonFlexRadioEdges();
     AetherSDR::Ctr2RelaySettings{}.save();
     testUsbAccessRuleDetection();
     testUsbDefaults();

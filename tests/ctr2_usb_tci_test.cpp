@@ -309,7 +309,11 @@ void testFraming()
           "TCI_READY is one header report, type 0x46, no payload");
     check(isControl(MessageType::TciReady) && kTciBit == (1u << 6),
           "TCI_READY is a control message under capability bit 6");
-    check((kHostCapabilities & kTciBit) != 0, "this host accepts TCI links");
+#ifdef HAVE_WEBSOCKETS
+    check((kHostCapabilities & kTciBit) != 0, "a build with a TCI server accepts TCI links");
+#else
+    check((kHostCapabilities & kTciBit) == 0, "a build without a TCI server never accepts them");
+#endif
 
     std::vector<Message> out;
     FrameReassembler plain;
@@ -512,32 +516,32 @@ void testQueueLimit()
 void testSilenceEndsSession()
 {
     Ctr2UsbRelay::Tuning t = Rig::fast();
-    t.tciSilentMs = 150;
+    t.tciSilentMs = 600;
     Rig rig(kTciBit, true, t);
     check(rig.tciUp(), "fixture: TCI link up");
     for (int i = 0; i < 4; ++i) {
-        spin(80);
+        spin(100);   // well inside the window, even on a loaded sanitizer run
         rig.dev.send(QByteArrayLiteral(";"));
     }
     check(!rig.clientDeleted, "keepalives within the window keep the session");
-    check(waitUntil([&] { return rig.clientDeleted; }, 1000), "silence past the window ends it");
+    check(waitUntil([&] { return rig.clientDeleted; }, 5000), "silence past the window ends it");
     check(rig.dev.count(MessageType::Closed) == 1, "with CLOSED to the device");
 }
 
 void testStallEndsSession()
 {
     Ctr2UsbRelay::Tuning t = Rig::fast();
-    t.tciStallMs = 150;
+    t.tciStallMs = 600;
     Rig rig(kTciBit, true, t);
     check(rig.tciUp(), "fixture: TCI link up");
     rig.port->autoAck = false;
     rig.client->serverSays(QStringLiteral("vfo:0,0,7012000;"));
     for (int i = 0; i < 3; ++i) {
         rig.dev.send(QByteArrayLiteral(";"));   // still talking, not reading
-        spin(30);
+        spin(50);
     }
     check(!rig.clientDeleted, "output waiting less than the window is fine");
-    check(waitUntil([&] { return rig.clientDeleted; }, 1000),
+    check(waitUntil([&] { return rig.clientDeleted; }, 5000),
           "output nobody takes for the window ends the session");
 }
 

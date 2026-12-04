@@ -92,9 +92,16 @@ constexpr int kReportsPerWideReport = 7;
 
 // Extensions the relay uses. Firmware is negotiated only by the updater
 // (Ctr2FirmwareUpdater), never on a relaying link.
+// TCI links only in a build with a TCI server: a device is then told by the
+// accepted mask, not by a refusal on every link.
+#ifdef HAVE_WEBSOCKETS
+constexpr std::uint32_t kHostTci = kTciBit;
+#else
+constexpr std::uint32_t kHostTci = 0;
+#endif
 constexpr std::uint32_t kHostCapabilities = capabilityBit(MessageType::AudioSpectrum)
     | capabilityBit(MessageType::RelayUdpPort) | capabilityBit(MessageType::AudioSpectrumLinear)
-    | capabilityBit(MessageType::CwText) | kWideReportsBit | kTciBit;
+    | capabilityBit(MessageType::CwText) | kWideReportsBit | kHostTci;
 
 // HID Feature report 0x02, exactly 8 bytes after the report ID (9 in all):
 //   ['C']['X'][extension version 0x01][0x00][capabilities, 32 bits MSB first]

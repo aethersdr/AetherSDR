@@ -542,9 +542,29 @@ void Ctr2ProxyModel::setAetherConnected(bool connected, const QString& label)
 {
     if (connected == m_aetherConnected && label == m_aetherConnectedLabel)
         return;
-    const bool newConnection = connected && (!m_aetherConnected || label != m_aetherConnectedLabel);
+    // Only the edge is a new connection: infoChanged() (a rename) repeats this
+    // and must not release an operator's Stop.
+    const bool newConnection = connected && !m_aetherConnected;
+    const bool lost = !connected && m_aetherConnected;
+    const QString was = m_aetherConnectedLabel;
     m_aetherConnected = connected;
     m_aetherConnectedLabel = connected ? label : QString();
+    if (lost) {
+        // As for a Flex radio going (setAetherRadio): every USB relay stops
+        // but one carrying TCI.
+        const QString why = tr("Stopped: AetherSDR is no longer connected to %1").arg(was);
+        for (const QString& path : runningUsbDevices()) {
+            UsbLink* link = usbLink(path);
+            if (!link || link->relay->link() == Ctr2UsbRelay::Link::Tci)
+                continue;
+            qCInfo(lcDevices) << "CTR2 relay:" << path << why;
+            stopUsbLink(link);
+            link->stopReason = why;
+        }
+        if (runningUsbDevices().isEmpty() && !wifiRunning())
+            m_runningRadioAddress = QHostAddress();
+        emit lastErrorChanged();
+    }
     emit configurationChanged();
     if (newConnection) {
         m_autoStartHeld = false;   // a new connection: start again
@@ -751,6 +771,19 @@ Ctr2ProxyModel::UsbLink* Ctr2ProxyModel::ensureUsbLink(const QString& path)
     connect(link->relay, &Ctr2UsbRelay::statsChanged, this, [this] {
         if (!m_statsTimer->isActive())
             m_statsTimer->start();
+    });
+    // A device refused a link (no Flex radio, TCI server off) did answer: no
+    // "never answered" hint for it, and no hold on its automatic start.
+    connect(link->relay, &Ctr2UsbRelay::deviceAnswered, this, [this, path] {
+        UsbLink* l = usbLink(path);
+        if (!l || l->answered)
+            return;
+        l->answered = true;
+        l->noAnswerTimer->stop();
+        if (l->noAnswer) {
+            l->noAnswer = false;
+            emit configurationChanged();
+        }
     });
     connect(link->relay, &Ctr2UsbRelay::stateChanged, this, [this, path] {
         emit stateChanged();
@@ -1147,7 +1180,9 @@ bool Ctr2ProxyModel::start(const QString& usbPath)
     if (!isRunning()) {
         m_runningRadioAddress = m_aetherRadioAddress;
         m_runningRadioPort = m_aetherRadioPort;
-        m_runningRadioLabel = m_aetherRadioLabel;
+        // A radio with no Flex endpoint still has a name for a stop reason.
+        m_runningRadioLabel = m_aetherRadioLabel.isEmpty() ? m_aetherConnectedLabel
+                                                           : m_aetherRadioLabel;
     }
     m_activeTransport = Transport::Usb;
     UsbLink* link = ensureUsbLink(usbPath);

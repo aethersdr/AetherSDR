@@ -786,6 +786,7 @@ void Ctr2UsbRelay::restartByHello()
 
 void Ctr2UsbRelay::onDeviceStartTci()
 {
+    emit deviceAnswered();
     m_helloTimer->stop();
     discardOutput();
     m_closedSent = false;
@@ -922,6 +923,7 @@ void Ctr2UsbRelay::onDeviceStart()
     }
     endSession();
     endTciSession();
+    emit deviceAnswered();
     if (m_radioAddress.isNull()) {
         refuseLink(QStringLiteral("CTR2 asked for the Flex radio: %1").arg(m_flexUnavailable));
         return;

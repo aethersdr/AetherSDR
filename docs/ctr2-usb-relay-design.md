@@ -646,6 +646,7 @@ Each line is one 8-byte report (after the report ID), in hex.
 | DATA `abcdef\n` (exactly 7 bytes), counter 0x02 | `FF 00 02 00 00 02 00 07` / `02 61 62 63 64 65 66 0A` |
 | DATA `00 FF 0A`, counter 0x7E | `FF 00 7E 00 00 02 00 03` / `7E 00 FF 0A 00 00 00 00` |
 | DATAGRAM to port 4992 (`0x1380`), bytes `01 02 03`, counter 0x03 | `FF 00 03 04 00 02 00 05` / `03 13 80 01 02 03 00 00` |
+| TCI_READY (extension bit 6), counter 0x00 | `FF 00 00 46 00 01 00 00` |
 
 ### Reference implementation for the firmware
 
