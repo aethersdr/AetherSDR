@@ -2,7 +2,6 @@
 #include "core/backends/AutoRfGainControl.h"
 
 #include "core/RadioCertificationMath.h"
-#include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientQuindarTone.h"
 #include "core/LogManager.h"
@@ -17,6 +16,7 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QMap>
 #include <QScopeGuard>
@@ -131,6 +131,23 @@ static_assert([] {
             return false;
     return true;
 }(), "a gatedOnForwardCounts meter must also set needsForwardPower");
+
+// The run's keyed-receipt observer and the inventory verdict both follow the
+// gated row, and the observer keeps a single flag. A second gated row would
+// read the first one's receipts, so exactly one is allowed.
+static_assert([] {
+    int gated = 0;
+    for (const MeterSpec& spec : kMeterTable)
+        gated += spec.gatedOnForwardCounts ? 1 : 0;
+    return gated == 1;
+}(), "the keyed-receipt observer follows exactly one gatedOnForwardCounts row");
+
+constexpr const MeterSpec& kGatedMeter = *[] {
+    for (const MeterSpec& spec : kMeterTable)
+        if (spec.gatedOnForwardCounts)
+            return &spec;
+    return static_cast<const MeterSpec*>(nullptr);
+}();
 
 }  // namespace
 
@@ -274,6 +291,32 @@ QJsonObject RadioCertification::meterSnapshot() const
     return out;
 }
 
+bool RadioCertification::armCapture(int durationMs, const QStringList& points, QString* why)
+{
+    if (!m_audio) {
+        if (why)
+            *why = QStringLiteral("no audio engine");
+        return false;
+    }
+    const QJsonObject r = m_audio->startAutomationAudioCapture(durationMs, points);
+    if (r.value(QStringLiteral("ok")).toBool())
+        return true;
+    if (why) {
+        *why = r.value(QStringLiteral("error")).toString();
+        if (why->isEmpty())
+            *why = QStringLiteral("the audio engine refused the capture");
+    }
+    return false;
+}
+
+QString RadioCertification::captureUnavailableConcern(const QString& why)
+{
+    return QStringLiteral(
+        "INCONCLUSIVE — audio capture unavailable: %1. Nothing was recorded, so "
+        "this stage measured nothing; it says nothing about the antenna, the "
+        "signal or the receiver").arg(why);
+}
+
 QJsonObject RadioCertification::renderedSnapshot() const
 {
     QJsonObject out;
@@ -322,6 +365,42 @@ QJsonObject RadioCertification::renderedSnapshot() const
     out[QStringLiteral("alcAgeMs")] = static_cast<double>(alcAge);
     out[QStringLiteral("alcLive")] = alcLive;
     return out;
+}
+
+void RadioCertification::beginSwrObservation()
+{
+    QObject::disconnect(m_swrConnection);
+    m_keyedSwrReceived = false;
+    m_swrBackend = m_radio ? m_radio->backend() : nullptr;
+    m_swrBaseline = m_swrBackend ? m_swrBackend->healthSnapshot().swrPublication : std::nullopt;
+    if (!m_swrBaseline) { return; }
+
+    const MeterModel& meters = m_radio->meterModel();
+    m_swrConnection = QObject::connect(&meters, &MeterModel::meterUpdated, &m_swrObserver,
+        [this](int index, float) {
+            if (m_keyedSwrReceived || !m_radio) { return; }
+            const MeterDef* def = m_radio->meterModel().meterDef(index);
+            if (!def || def->source != QLatin1String(kGatedMeter.source)
+                || def->name != QLatin1String(kGatedMeter.name)) {
+                return;
+            }
+            const auto current = currentSwrPublication();
+            m_keyedSwrReceived = current && current->keyed
+                && current->gateClears > m_swrBaseline->gateClears;
+        });
+}
+
+std::optional<RadioCertification::SwrPublication> RadioCertification::currentSwrPublication() const
+{
+    if (!m_swrBaseline || !m_radio || !m_swrBackend || m_radio->backend() != m_swrBackend) {
+        return std::nullopt;
+    }
+    const auto current = m_swrBackend->healthSnapshot().swrPublication;
+    if (!current || current->connection != m_swrBaseline->connection
+        || current->epoch != m_swrBaseline->epoch) {
+        return std::nullopt;
+    }
+    return current;
 }
 
 void RadioCertification::observeKeyedRf()
@@ -512,7 +591,9 @@ void RadioCertification::stageControlEffect(const Options& o)
         return s2.value(QStringLiteral("micPeakDbfs")).toDouble(-999.0);
     };
 
-    const int restoreMic = AppSettings::instance().value("PcMicGain", 100).toInt();
+    // What the radio had, not the saved PcMicGain, which a host-modulating
+    // radio does not use.
+    const int restoreMic = m_audio->pcMicGain();
     const double micFull = keyedMicPeak(100);
     const double micHalf = keyedMicPeak(50);
     m_audio->setPcMicGain(restoreMic);
@@ -720,6 +801,21 @@ QJsonValue msOrNull(int index)
 
 }  // namespace
 
+// While SQL is off, Icom retains the manual threshold in the RX applet.
+// Reapply it as a manual choice before turning SQL off so later radio echoes
+// and reconnects use the operator's threshold.
+static void restoreProbedSquelch(QPointer<SliceModel> slice, bool on, int level, int manual)
+{
+    if (!slice) { return; }
+    if (!on && slice->manualSquelchLevel() != manual) {
+        slice->setManualSquelch(true, manual);
+    }
+    if (slice) {
+        slice->setSquelch(on, level);
+        if (slice) { slice->setManualSquelchLevel(manual); }
+    }
+}
+
 void RadioCertification::stageControlDomain(const Options& o)
 {
     // A SCALED CONTROL READS BACK WHERE IT WAS WRITTEN, ACROSS ITS WHOLE RANGE.
@@ -853,8 +949,7 @@ void RadioCertification::stageControlDomain(const Options& o)
         const auto restore = qScopeGuard([&] {
             if (!slice)
                 return;
-            slice->setSquelch(onWas, levelWas);
-            slice->setManualSquelchLevel(manualWas);
+            restoreProbedSquelch(slice, onWas, levelWas, manualWas);
             spin(600);
         });
         QJsonObject sql = sweep(QStringLiteral("squelch"), 100,
@@ -986,10 +1081,10 @@ void RadioCertification::stageFrontEndInterlock()
             if (otherSettled > certmath::kCoupledSettleBudgetMs) {
                 problems << QStringLiteral(
                     "writing %1 %2 moved the %3 from %4 to %5 on the radio, and the "
-                    "pan showed it after %6 ms — at a periodic poll, not a read "
-                    "after the write")
+                    "pan showed it after %6 ms (budget %7 ms). Inspect the CI-V "
+                    "transaction trace to identify the delayed readback.")
                     .arg(written).arg(t.step).arg(coupledName).arg(otherBefore)
-                    .arg(otherAfter).arg(otherSettled);
+                    .arg(otherAfter).arg(otherSettled).arg(certmath::kCoupledSettleBudgetMs);
             }
         }
     }
@@ -1108,8 +1203,7 @@ void RadioCertification::stageSquelchScale(const Options& o)
     const auto restore = qScopeGuard([&] {
         if (!slice)
             return;
-        slice->setSquelch(onWas, levelWas);
-        slice->setManualSquelchLevel(manualWas);
+        restoreProbedSquelch(slice, onWas, levelWas, manualWas);
         slice->setMode(modeWas);
         slice->setFrequency(freqWas);
         spin(800);
@@ -1228,6 +1322,9 @@ void RadioCertification::stageSquelchScale(const Options& o)
     const double sLevel = levels.value(QStringLiteral("sLevelDbm")).toDouble(-999.0);
     if (!std::isfinite(peakDb)) {
         inconclusive = QStringLiteral("no pan bins near the carrier — is it on the pan?");
+    } else if (!std::isfinite(floorDb) || peakDb <= floorDb) {
+        inconclusive = QStringLiteral("the reference peak does not rise above the pan floor; "
+                                      "a steady carrier is needed to measure the SQL line");
     } else if (sLevel > certmath::kS9Dbm) {
         // Above S9 Flex's scale and the MK2's measured one miss the gate by
         // similar amounts, so a pass here would certify either.
@@ -1348,6 +1445,11 @@ void RadioCertification::stageMeterInventory()
     const auto& meters = m_radio->meterModel();
     QJsonObject m;
     QStringList definedNeverFed, expectedButMissing, unitMismatches, inconclusive;
+    QString swrConcern;
+    bool swrInconclusive = false;
+    const auto publication = currentSwrPublication();
+    const std::optional<quint64> runClears = publication
+        ? std::optional(publication->gateClears - m_swrBaseline->gateClears) : std::nullopt;
 
     // kMeterTable's `expectedOnHl2` column is a fact about ONE radio class.
     const bool tableAppliesToThisRadio =
@@ -1439,7 +1541,7 @@ void RadioCertification::stageMeterInventory()
                 "this meter had nothing to report")
                 .arg(static_cast<double>(kKeyedRfFloorWatts), 0, 'g', 3);
         } else if (spec.gatedOnForwardCounts && m_swrGateCounts > 0
-                   && m_swrGateClears == 0) {
+                   && (runClears ? *runClears == 0 : m_swrGateClears == 0)) {
             // THE RUN RADIATED, AND THE PRODUCER STILL WITHHELD THIS METER.
             // rfConfirmed is true here: the keyed-RF precondition is satisfied
             // at MeterModel's consumer floor, which on the HL2 is ~67x below
@@ -1511,6 +1613,42 @@ void RadioCertification::stageMeterInventory()
             // three characters in the report.
             {QStringLiteral("note"), QString::fromUtf8(spec.note)},
         };
+        // `|| !publication`: a link drop or a backend replacement withdraws the
+        // meter definitions, so "not defined" after a session change is the
+        // change, not a fact about the radio. It stays INCONCLUSIVE.
+        if (spec.gatedOnForwardCounts && m_swrBaseline && (idx >= 0 || !publication)) {
+            row[QStringLiteral("fedWhileKeyedThisRun")] = publication
+                ? QJsonValue(m_keyedSwrReceived) : QJsonValue();
+            row[QStringLiteral("gateClearsThisRun")] = publication
+                ? QJsonValue(static_cast<qint64>(*runClears)) : QJsonValue();
+            if (!publication) {
+                swrConcern = QStringLiteral("the SWR publication session changed during the run");
+            } else if (anyKeyedWindow && *runClears > 0 && !m_keyedSwrReceived) {
+                row[QStringLiteral("verdict")] = QStringLiteral("NOT DELIVERED");
+                swrConcern = QStringLiteral("%1 keyed window(s) cleared the SWR gate, but no keyed "
+                                            "SWR reading reached the meter during this run").arg(*runClears);
+            } else if (!m_keyedSwrReceived) {
+                if (anyKeyedWindow && publication->forwardWindows == m_swrBaseline->forwardWindows) {
+                    swrConcern = QStringLiteral("no keyed forward sample was available during this run");
+                } else if (!untestedBecause.isEmpty()) {
+                    swrConcern = untestedBecause;
+                } else {
+                    swrConcern = QStringLiteral("no keyed window cleared the SWR gate during this run");
+                }
+            }
+            if (!swrConcern.isEmpty()) {
+                if (!row.contains(QStringLiteral("verdict"))) {
+                    row[QStringLiteral("verdict")] = QStringLiteral("INCONCLUSIVE");
+                    row[QStringLiteral("inconclusiveReason")] = swrConcern;
+                    swrInconclusive = true;
+                }
+                row[QStringLiteral("reason")] = swrConcern;
+                swrConcern = key + QStringLiteral(" — ") + row.value(QStringLiteral("verdict")).toString()
+                    + QStringLiteral(": ") + swrConcern;
+            }
+            m[key] = row;
+            continue;
+        }
         const bool untested = !untestedBecause.isEmpty();
         if (untested && idx >= 0 && age < 0) {
             row[QStringLiteral("verdict")] = QStringLiteral("INCONCLUSIVE");
@@ -1557,6 +1695,11 @@ void RadioCertification::stageMeterInventory()
         concern = QStringLiteral("expected on this radio but not defined: ")
                 + expectedButMissing.join(QStringLiteral(", "));
     }
+    // NOT DELIVERED is a negative finding and sits with the others.
+    if (!swrConcern.isEmpty() && !swrInconclusive) {
+        if (!concern.isEmpty()) { concern += QStringLiteral(". "); }
+        concern += swrConcern;
+    }
     if (!definedNeverFed.isEmpty()) {
         if (!concern.isEmpty()) concern += QStringLiteral(". ");
         concern += QStringLiteral(
@@ -1571,6 +1714,11 @@ void RadioCertification::stageMeterInventory()
     // must not come away with "TX:SWR is broken" from a run that never keyed
     // the PA, because the remedy the negative form recommends is deleting a
     // working meter.
+    // The gated row's own INCONCLUSIVE sentence follows the same rule; the
+    // lead below, when there is one, still goes first.
+    if (swrInconclusive) {
+        concern = concern.isEmpty() ? swrConcern : swrConcern + QStringLiteral(". ") + concern;
+    }
     if (!inconclusive.isEmpty()) {
         QString why;
         if (m_keyRefusals > 0 && !anyKeyedWindow) {
@@ -1711,35 +1859,25 @@ void RadioCertification::stageMeterScale(const Options& o)
         tone->setEnabled(false);
     spin(900);
 
-    const double micPeak = keyed.value(QStringLiteral("micPeakDbfs")).toDouble(-999.0);
-    const double swr = keyed.value(QStringLiteral("swr")).toDouble(-1.0);
+    const MeterScaleReading r = judgeMeterScale(keyedOk, keyed, o.rfStimulusDbfs);
     QJsonObject m{
         {QStringLiteral("injectedToneDbfs"), o.rfStimulusDbfs},
-        {QStringLiteral("micPeakDbfs"), micPeak},
-        {QStringLiteral("micPeakErrorDb"), micPeak - o.rfStimulusDbfs},
-        {QStringLiteral("swr"), swr},
+        {QStringLiteral("keyConfirmed"), keyedOk},
+        {QStringLiteral("micPeakDbfs"), r.micPeakDbfs},
+        {QStringLiteral("micPeakErrorDb"),
+         r.micPeakDbfs.isDouble() ? QJsonValue(r.micPeakDbfs.toDouble() - o.rfStimulusDbfs)
+                                  : QJsonValue()},
+        {QStringLiteral("micPeakStale"), keyed.contains(QStringLiteral("micPeakDbfsStale"))},
+        {QStringLiteral("swr"), r.swr},
         {QStringLiteral("swrStale"), keyed.contains(QStringLiteral("swrStale"))},
-        // The SWR row above is only a measurement of anything if RF happened.
-        // `swr: -1` at zero drive is the absence of a transmission, not the
-        // absence of a meter, and this is where a reader finds out which.
+        // Whether RF happened, so a null swr can be told apart: no transmission
+        // versus a meter that was not fed during one.
         {QStringLiteral("keyedRfConfirmed"), keyedRfConfirmed()},
         {QStringLiteral("maxFwdWattsWhileKeyed"),
          m_keyedRfSamples > 0 ? QJsonValue(m_keyedFwdWattsMax) : QJsonValue()},
     };
-
-    QStringList problems;
-    if (micPeak < -998.0)
-        problems << QStringLiteral("no mic peak reading while transmitting a tone");
-    else if (std::fabs(micPeak - o.rfStimulusDbfs) > 3.0)
-        problems << QStringLiteral(
-            "mic peak reads %1 dBFS for a %2 dBFS tone — a scale error of %3 dB")
-            .arg(micPeak, 0, 'f', 1).arg(o.rfStimulusDbfs, 0, 'f', 1)
-            .arg(micPeak - o.rfStimulusDbfs, 0, 'f', 1);
-    if (swr > 50.0)
-        problems << QStringLiteral(
-            "SWR reads %1 into a load — a value that large usually means the "
-            "ratio saturated its fixed-point range rather than a real mismatch")
-            .arg(swr, 0, 'f', 1);
+    if (!r.swrNote.isEmpty())
+        m[QStringLiteral("swrNote")] = r.swrNote;
 
     record(QStringLiteral("meter-scale"),
            QStringLiteral("Meters read the right NUMBER, not just a number"),
@@ -1750,8 +1888,55 @@ void RadioCertification::stageMeterScale(const Options& o)
                "1.0:1. Absolute POWER is deliberately not checked — the counts "
                "are uncalibrated and presenting them as watts is the error this "
                "project already avoided once."),
-           problems.join(QStringLiteral("; ")),
+           r.problems.join(QStringLiteral("; ")),
            QStringLiteral("docs/HERMES.md 14.4; SWR gating and the dB reference"));
+}
+
+RadioCertification::MeterScaleReading RadioCertification::judgeMeterScale(
+    bool keyedOk, const QJsonObject& keyed, double toneDbfs)
+{
+    // Same freshness rule as stageRf and stageControlEffect: a stale value is
+    // the last key's leftover, and a refused key measured nothing.
+    MeterScaleReading r;
+    if (!keyedOk) {
+        r.swrNote = QStringLiteral("SWR not measurable: the key was refused");
+        r.problems << QStringLiteral(
+            "INCONCLUSIVE — the key was refused, so neither meter was read while "
+            "transmitting");
+        return r;
+    }
+
+    const bool haveMicPeak = keyed.contains(QStringLiteral("micPeakDbfs"))
+                          && !keyed.contains(QStringLiteral("micPeakDbfsStale"));
+    if (!haveMicPeak) {
+        r.problems << QStringLiteral("no fresh mic peak reading while transmitting a tone");
+    } else {
+        const double micPeak = keyed.value(QStringLiteral("micPeakDbfs")).toDouble();
+        r.micPeakDbfs = micPeak;
+        if (std::fabs(micPeak - toneDbfs) > 3.0) {
+            r.problems << QStringLiteral(
+                "mic peak reads %1 dBFS for a %2 dBFS tone — a scale error of %3 dB")
+                .arg(micPeak, 0, 'f', 1).arg(toneDbfs, 0, 'f', 1)
+                .arg(micPeak - toneDbfs, 0, 'f', 1);
+        }
+    }
+
+    const bool haveSwr = keyed.contains(QStringLiteral("swr"))
+                      && !keyed.contains(QStringLiteral("swrStale"));
+    if (!haveSwr) {
+        r.swrNote = QStringLiteral(
+            "SWR not measurable: the meter was not fed during this key");
+        return r;
+    }
+    const double swr = keyed.value(QStringLiteral("swr")).toDouble();
+    r.swr = swr;
+    if (swr > 50.0) {
+        r.problems << QStringLiteral(
+            "SWR reads %1 into a load — a value that large usually means the "
+            "ratio saturated its fixed-point range rather than a real mismatch")
+            .arg(swr, 0, 'f', 1);
+    }
+    return r;
 }
 
 void RadioCertification::stageTuning(const Options& o)
@@ -2045,6 +2230,8 @@ void RadioCertification::stageRxSidebands(const Options& o)
 
     QJsonObject perMode;
     QMap<QString, bool> recovered;
+    QString captureError;
+    QStringList silentModes;
     for (const QString& mode : {QStringLiteral("USB"), QStringLiteral("LSB"),
                                 QStringLiteral("DIGU"), QStringLiteral("DIGL")}) {
         slice->setMode(mode);
@@ -2059,8 +2246,10 @@ void RadioCertification::stageRxSidebands(const Options& o)
             {QStringLiteral("threshold"), slice->agcThreshold()},
             {QStringLiteral("offLevel"), slice->agcOffLevel()},
         };
-        m_audio->startAutomationAudioCapture(1500,
-                                             QStringList{QStringLiteral("output")});
+        // The refusal is environmental (AETHER_AUTOMATION unset), so every
+        // later mode would be refused alike.
+        if (!armCapture(1500, QStringList{QStringLiteral("output")}, &captureError))
+            break;
         spin(1700);
         const QJsonObject snap = m_audio->automationAudioCaptureSnapshot(true);
 
@@ -2102,19 +2291,39 @@ void RadioCertification::stageRxSidebands(const Options& o)
         const double all = rms(mono);
         const bool heard = !mono.empty() && certmath::toneRecovered(tone, all);
         recovered[mode] = heard;
+        // An empty capture has no level: db() of nothing reads -240, which
+        // looks like a measurement of a deaf receiver.
+        const bool haveAudio = !mono.empty();
+        if (!haveAudio)
+            silentModes << mode;
         perMode[mode] = QJsonObject{
             {QStringLiteral("sampleRateHz"), fs},
             {QStringLiteral("toneSearchSpanHz"), kReferenceSearchSpanHz},
-            {QStringLiteral("toneAtOffsetDb"), db(tone)},
-            {QStringLiteral("overallRmsDb"), db(all)},
+            {QStringLiteral("toneAtOffsetDb"), haveAudio ? QJsonValue(db(tone)) : QJsonValue()},
+            {QStringLiteral("overallRmsDb"), haveAudio ? QJsonValue(db(all)) : QJsonValue()},
             {QStringLiteral("toneAboveBackgroundDb"),
-             certmath::toneAboveBackgroundDb(tone, all)},
+             haveAudio ? QJsonValue(certmath::toneAboveBackgroundDb(tone, all)) : QJsonValue()},
             {QStringLiteral("recovered"), heard},
             {QStringLiteral("agc"), agc},
             {QStringLiteral("frames"), static_cast<int>(mono.size())},
         };
     }
     slice->setMode(o.mode);
+
+    if (!captureError.isEmpty()) {
+        perMode[QStringLiteral("summary")] = QJsonObject{
+            {QStringLiteral("pattern"), QStringLiteral("capture-unavailable")},
+            {QStringLiteral("captureError"), captureError},
+        };
+        record(QStringLiteral("rx-sidebands"),
+               QStringLiteral("All four SSB-family modes against a known carrier"),
+               perMode,
+               QStringLiteral("The receive-audio capture this stage measures with "
+                              "could not be started."),
+               captureUnavailableConcern(captureError),
+               QStringLiteral("docs/HERMES.md 15.3, 15.4"));
+        return;
+    }
 
     const bool carrierAboveDial = o.referenceOffsetHz > 0.0;
     const certmath::RxSidebandPattern pattern = certmath::rxSidebandPattern(
@@ -2156,10 +2365,23 @@ void RadioCertification::stageRxSidebands(const Options& o)
                  carrierAboveDial ? QStringLiteral("above") : QStringLiteral("below"));
         break;
     }
+    // No audio at all is a missing audio path, not a quiet band: the
+    // carrier caveat above is only true of modes that captured something.
+    if (!silentModes.isEmpty()) {
+        // The pattern is renamed with the concern: a silent mode counts as
+        // "not recovered", so the switch above can name a pass.
+        patternName = QStringLiteral("no-audio");
+        concern = QStringLiteral(
+            "INCONCLUSIVE — the capture armed but returned no audio in %1. The "
+            "output tap delivered nothing, which is a missing receive-audio path, "
+            "not a quiet band, so no sideband pattern can be read")
+            .arg(silentModes.join(QStringLiteral(", ")));
+    }
     perMode[QStringLiteral("summary")] = QJsonObject{
         {QStringLiteral("pattern"), patternName},
         {QStringLiteral("carrierAboveDial"), carrierAboveDial},
         {QStringLiteral("recoveredThresholdDb"), certmath::kRecoveredToneAboveBackgroundDb},
+        {QStringLiteral("silentModes"), QJsonArray::fromStringList(silentModes)},
     };
 
     record(QStringLiteral("rx-sidebands"),
@@ -2313,21 +2535,32 @@ void RadioCertification::stageDspLiveness(const Options& o)
         tone->setLevelDb(-20.0f);
         tone->setEnabled(true);
     }
-    keyViaOperatorPath(true);
+    QElapsedTimer keyWindow;
+    keyWindow.start();
+    const bool keyConfirmed = keyViaOperatorPath(true);
     spin(o.settleMs);
-    const QJsonObject meters = meterSnapshot();
+    QJsonObject meters = meterSnapshot();
+    const qint64 elapsedMs = keyWindow.elapsed();
+    const bool keyedAtSample = keyConfirmed && keyedNow();
     keyViaOperatorPath(false);
     if (auto* tone = m_audio->clientTxTestTone())
         tone->setEnabled(false);
     spin(800);
 
-    const double micPeak = meters.value(QStringLiteral("micPeakDbfs")).toDouble(-140.0);
+    const QJsonValue micPeak = meters.value(QStringLiteral("micPeakDbfs"));
+    const qint64 ageMs = meters.value(QStringLiteral("micPeakDbfsAgeMs")).toInteger(-1);
+    meters[QStringLiteral("keyConfirmed")] = keyConfirmed;
     QString concern;
-    if (micPeak <= -139.0)
-        concern = QStringLiteral(
-            "no audio reached the modulator. The chain is broken ABOVE the DSP: "
-            "either capture is not running, or the TX audio callback is gated on "
-            "something this backend never satisfies");
+    if (!keyedAtSample || !micPeak.isDouble() || ageMs < 0 || ageMs >= elapsedMs
+        || meters.value(QStringLiteral("micPeakDbfsStale")).toBool()) {
+        meters[QStringLiteral("micPeakDbfs")] = QJsonValue::Null;
+        concern = keyedAtSample
+            ? QStringLiteral("INCONCLUSIVE — no fresh TX:MICPEAK sample during this key")
+            : QStringLiteral("INCONCLUSIVE — the transmitter was not keyed at the measurement");
+    } else if (micPeak.toDouble() <= -139.0) {
+        concern = QStringLiteral("TX:MICPEAK stayed at its floor during the keyed test tone; "
+                                 "check the input route and TX audio capture");
+    }
 
     record(QStringLiteral("dsp-liveness"),
            QStringLiteral("Audio reaches the modulator"),
@@ -2443,6 +2676,17 @@ void RadioCertification::stageSideband(const Options& o)
     if (!m_audio || !m_radio || !o.includeAudioProbe)
         return;
 
+    // Icom's 16 45 selects the radio's MONI audio. A tone at the output
+    // tap cannot distinguish that path from an independently tuned receiver.
+    if (m_radio->family() == QLatin1String("icom")) {
+        record(QStringLiteral("sideband"), QStringLiteral("Transmit/receive sideband agreement"),
+               QJsonObject{{QStringLiteral("txRxSidebandAgree"), QJsonValue::Null}},
+               QStringLiteral("Icom routes transmitter monitor audio to this capture."),
+               QStringLiteral("INCONCLUSIVE — use a separate receiver to verify transmitted sideband"),
+               QStringLiteral("docs/HERMES.md 14.6"));
+        return;
+    }
+
     // Sideband check: demodulate our own transmission. A 1 kHz USB tone received
     // in USB must return 1 kHz; an inverted TX lands in LSB instead. The
     // panadapter can't answer this (raw wire order agrees with the transmitter by
@@ -2460,28 +2704,41 @@ void RadioCertification::stageSideband(const Options& o)
         // reason this stage can unwind early is a teardown mid-run, which is
         // also what would leave m_radio dangling.
         if (m_radio) {
-            m_radio->transmitModel().setRfPower(restorePower);
-            m_radio->setTxAudioMonitor(false);
             keyViaOperatorPath(false);
+            m_radio->setTxAudioMonitor(false);
+            m_radio->transmitModel().setRfPower(restorePower);
         }
         if (m_audio) {
             if (auto* t = m_audio->clientTxTestTone())
                 t->setEnabled(false);
         }
     });
-    tx.setRfPower(kSidebandProbePowerPercent);
+    const int probeCeiling = o.maxRfPowerPercent >= 0
+        ? std::min(o.maxRfPowerPercent, kSidebandProbePowerPercent) : kSidebandProbePowerPercent;
+    tx.setRfPower(std::min(restorePower, probeCeiling));
     spin(600);
 
     // Each capture reports the rate it ACTUALLY saw, in its own out-parameter.
     // See the block below the captures for why this is not a constant.
     double sameFs = 0.0, oppFs = 0.0;
+    // Armed BEFORE the key: with no capture there is nothing to measure, so
+    // the stage does not transmit at all.
+    QString captureError;
+    // A refused key leaves both legs unkeyed receive audio. The second leg is
+    // not keyed after the first refusal: the answer is already INCONCLUSIVE.
+    bool keyRefused = false;
     auto capture = [&](const QString& mode, double& fsOut) -> std::vector<float> {
+        if (!captureError.isEmpty() || keyRefused)
+            return {};
         if (auto* slice = m_radio->slice(0))
             slice->setMode(mode);
         spin(900);
-        m_audio->startAutomationAudioCapture(o.settleMs + 500,
-                                             QStringList{QStringLiteral("output")});
-        keyViaOperatorPath(true);
+        if (!armCapture(o.settleMs + 500, QStringList{QStringLiteral("output")},
+                        &captureError)) {
+            return {};
+        }
+        if (!keyViaOperatorPath(true))
+            keyRefused = true;
         spin(o.settleMs);
         keyViaOperatorPath(false);
         m_audio->stopAutomationAudioCapture();
@@ -2519,6 +2776,31 @@ void RadioCertification::stageSideband(const Options& o)
     // Power, monitor, key and tone are all handled by the scope guard above.
     if (auto* slice = m_radio->slice(0))
         slice->setMode(o.mode);
+
+    if (!captureError.isEmpty()) {
+        record(QStringLiteral("sideband"),
+               QStringLiteral("Transmit/receive sideband AGREEMENT — not absolute correctness"),
+               QJsonObject{{QStringLiteral("transmitMode"), o.mode},
+                           {QStringLiteral("captureError"), captureError}},
+               QStringLiteral("The receive-audio capture this stage measures with "
+                              "could not be started, and no leg is keyed without one."),
+               captureUnavailableConcern(captureError),
+               QStringLiteral("docs/HERMES.md 14.6"));
+        return;
+    }
+    if (keyRefused) {
+        record(QStringLiteral("sideband"),
+               QStringLiteral("Transmit/receive sideband AGREEMENT — not absolute correctness"),
+               QJsonObject{{QStringLiteral("transmitMode"), o.mode},
+                           {QStringLiteral("keyConfirmed"), false}},
+               QStringLiteral("A key was refused, so no leg was measured while "
+                              "transmitting."),
+               QStringLiteral("INCONCLUSIVE — the key was refused, so the captures are "
+                              "unkeyed receive audio; they say nothing about sideband "
+                              "agreement"),
+               QStringLiteral("docs/HERMES.md 14.6"));
+        return;
+    }
 
     // Take the rate from the capture (docs/HERMES.md 1.9): the "output" tap runs at
     // the audio device rate, not AudioEngine::DEFAULT_SAMPLE_RATE, and a wrong
@@ -2655,38 +2937,46 @@ void RadioCertification::stageCarrierSuppression(const Options& o)
         return;
     // SSB has no carrier: keying with no audio should give ~no RF; anything
     // substantial is modulator DC offset. Mic gain goes to zero because the ALC
-    // lifts room noise into real modulation otherwise. AudioEngine has no getter,
-    // so restore from the persisted "PcMicGain" setting MainWindow applies.
-    const int restoreGain = AppSettings::instance().value("PcMicGain", 100).toInt();
-    if (m_audio)
-        m_audio->setPcMicGain(0);
+    // lifts room noise into real modulation otherwise.
+    const int restoreGain = m_audio->pcMicGain();
+    m_audio->setPcMicGain(0);
     spin(600);
-    keyViaOperatorPath(true);
+    QElapsedTimer keyWindow;
+    keyWindow.start();
+    const bool keyConfirmed = keyViaOperatorPath(true);
     spin(o.settleMs);
     const QJsonObject keyedSilent = meterSnapshot();
+    const QJsonObject gauges = renderedSnapshot();
+    const qint64 powerAgeMs = gauges.value(QStringLiteral("fwdPowerAgeMs")).toInteger(-1);
+    const bool havePower = keyConfirmed && keyedNow() && powerAgeMs >= 0
+        && powerAgeMs < keyWindow.elapsed() && gauges.value(QStringLiteral("fwdPowerLive")).toBool();
+    const QJsonValue watts = havePower ? gauges.value(QStringLiteral("fwdPowerWatts")) : QJsonValue();
     keyViaOperatorPath(false);
     if (m_audio)
         m_audio->setPcMicGain(restoreGain);
     spin(800);
 
     QJsonObject m{{QStringLiteral("keyedWithNoAudio"), keyedSilent},
+                  {QStringLiteral("keyConfirmed"), keyConfirmed},
+                  {QStringLiteral("fwdPowerWatts"), watts},
+                  {QStringLiteral("fwdPowerAgeMs"), powerAgeMs},
                   {QStringLiteral("micGainDuringTest"), 0},
                   {QStringLiteral("micGainRestoredTo"), restoreGain}};
     QString concern;
-    const bool freshSwr = keyedSilent.contains(QStringLiteral("swr"))
-                       && !keyedSilent.contains(QStringLiteral("swrStale"));
-    if (freshSwr)
-        concern = QStringLiteral(
-            "the radio reported forward power while keyed with NO audio. In SSB "
-            "that is a carrier — most likely a DC offset in the modulator, or "
-            "audio left over from a previous transmission that was not flushed");
+    if (!watts.isDouble()) {
+        concern = QStringLiteral("INCONCLUSIVE — no fresh keyed forward-power measurement");
+    } else if (watts.toDouble() > kKeyedRfFloorWatts) {
+        concern = QStringLiteral("the forward-power meter reads %1 W with PC microphone "
+                                 "gain at zero; verify the active modulation source and RF output")
+                      .arg(watts.toDouble(), 0, 'g', 4);
+    }
 
     record(QStringLiteral("carrier-suppression"),
            QStringLiteral("Keyed with no audio produces no carrier"),
            m,
            QStringLiteral(
-               "SSB should be silent when the operator is. A reading here is "
-               "either a DC-offset carrier or an unflushed transmit queue."),
+               "Forward power is sampled at the end of the silent key. The radio meter's "
+               "resolution limits the residual carrier it can detect."),
            concern,
            QStringLiteral("docs/HERMES.md 14.1; queue flush on unkey"));
 }
@@ -2700,55 +2990,103 @@ void RadioCertification::stageLifecycle(const Options&)
     // Muting only the output is not enough: the demodulator keeps running on our
     // own signal, its filters fill, and the backlog drains on unkey — heard as
     // the tail of a transmission playing back after it ended.
-    m_audio->startAutomationAudioCapture(1200, QStringList{QStringLiteral("output")});
-    spin(1400);
-    const QJsonObject before = m_audio->automationAudioCaptureSnapshot(false);
+    const QString title = QStringLiteral("Receive muting across the transmit cycle");
+    const QString observation = QStringLiteral(
+        "The output tap may continue delivering silent PCM during transmit. "
+        "The peak across all channels shows whether those samples contained a signal.");
+    const QString reference = QStringLiteral("docs/HERMES.md 14.1; RX mute at the demodulator");
+    const QStringList output{QStringLiteral("output")};
 
-    keyViaOperatorPath(true);
-    spin(600);
-    m_audio->startAutomationAudioCapture(1200, QStringList{QStringLiteral("output")});
+    // A missing stream and a muted stream look alike without a working RX baseline.
+    QString captureError;
+    if (!armCapture(1200, output, &captureError)) {
+        record(QStringLiteral("lifecycle"), title,
+               QJsonObject{{QStringLiteral("captureError"), captureError}},
+               observation, captureUnavailableConcern(captureError), reference);
+        return;
+    }
     spin(1400);
-    const QJsonObject during = m_audio->automationAudioCaptureSnapshot(false);
-    keyViaOperatorPath(false);
-
-    m_audio->startAutomationAudioCapture(1200, QStringList{QStringLiteral("output")});
-    spin(1400);
-    const QJsonObject afterUnkey = m_audio->automationAudioCaptureSnapshot(false);
-
+    const QJsonObject before = m_audio ? m_audio->automationAudioCaptureSnapshot(false) : QJsonObject{};
     const auto bytes = [](const QJsonObject& o) {
         return o.value(QStringLiteral("capturedBytes")).toInt();
     };
+    // With no receive audio to begin with, zero bytes during transmit would
+    // prove nothing, so the stage does not key.
+    if (bytes(before) == 0) {
+        record(QStringLiteral("lifecycle"), title,
+               QJsonObject{{QStringLiteral("rxBytesBeforeKey"), 0}},
+               observation,
+               QStringLiteral(
+                   "INCONCLUSIVE — the capture armed but returned no audio before "
+                   "the key, which is a missing receive-audio path, not a muted "
+                   "one. The stage did not key"),
+               reference);
+        return;
+    }
+
+    const bool keyed = keyViaOperatorPath(true);
+    if (!keyed) {
+        // m_keyInput may have started before the radio declined.
+        keyViaOperatorPath(false);
+        record(QStringLiteral("lifecycle"), title,
+               QJsonObject{{QStringLiteral("rxBytesBeforeKey"), bytes(before)},
+                           {QStringLiteral("keyConfirmed"), false}},
+               observation,
+               QStringLiteral("INCONCLUSIVE — the key was refused, so no window was "
+                              "taken during transmit and this says nothing about muting"),
+               reference);
+        return;
+    }
+    spin(600);
+    const bool duringArmed = armCapture(1200, output, &captureError);
+    spin(duringArmed ? 1400 : 0);
+    keyViaOperatorPath(false);
+    const QJsonObject during = m_audio ? m_audio->automationAudioCaptureSnapshot(true) : QJsonObject{};
+    double peak = 0.0;
+    for (const QJsonValue& chunk : during.value(QStringLiteral("chunks")).toArray()) {
+        const QByteArray pcm = QByteArray::fromBase64(
+            chunk.toObject().value(QStringLiteral("pcmBase64")).toString().toLatin1());
+        const auto* samples = reinterpret_cast<const float*>(pcm.constData());
+        for (qsizetype i = 0; i < pcm.size() / qsizetype(sizeof(float)); ++i) {
+            peak = std::max(peak, std::abs(static_cast<double>(samples[i])));
+        }
+    }
+
+    const bool afterArmed = duringArmed && armCapture(1200, output, &captureError);
+    spin(afterArmed ? 1400 : 0);
+    const QJsonObject afterUnkey = m_audio ? m_audio->automationAudioCaptureSnapshot(false) : QJsonObject{};
+
     QJsonObject m{
         {QStringLiteral("rxBytesBeforeKey"), bytes(before)},
-        {QStringLiteral("rxBytesDuringTx"), bytes(during)},
-        {QStringLiteral("rxBytesAfterUnkey"), bytes(afterUnkey)},
+        {QStringLiteral("rxBytesDuringTx"), duringArmed ? QJsonValue(bytes(during)) : QJsonValue()},
+        {QStringLiteral("rxPeakDuringTx"), duringArmed && bytes(during) > 0
+             ? QJsonValue(peak) : QJsonValue()},
+        {QStringLiteral("rxBytesAfterUnkey"),
+         afterArmed ? QJsonValue(bytes(afterUnkey)) : QJsonValue()},
+        {QStringLiteral("keyConfirmed"), true},
     };
 
     QString concern;
-    if (bytes(during) > 0)
-        concern = QStringLiteral(
-            "receive audio was still flowing during transmit. The operator will "
-            "hear their own carrier as fuzz and their own voice as feedback, and "
-            "with an open microphone that closes an acoustic loop that corrupts "
-            "the transmitted audio");
-    else if (bytes(afterUnkey) == 0 && bytes(before) > 0)
+    if (!duringArmed || !afterArmed) {
+        m[QStringLiteral("captureError")] = captureError;
+        concern = captureUnavailableConcern(captureError);
+    } else if (bytes(afterUnkey) == 0) {
         concern = QStringLiteral(
             "receive audio did not resume after unkey");
+    } else if (peak > 0.0) {
+        concern = QStringLiteral("output samples peaked at %1 dBFS during transmit; "
+                                 "check RX muting and monitor routing")
+                      .arg(db(peak), 0, 'f', 1);
+    }
 
-    record(QStringLiteral("lifecycle"),
-           QStringLiteral("Receive muting across the transmit cycle"),
-           m,
-           QStringLiteral(
-               "Zero bytes during transmit is what is wanted. A non-zero count "
-               "AFTER unkey that greatly exceeds the before-key rate would "
-               "indicate a drained backlog rather than a resumed stream."),
-           concern,
-           QStringLiteral("docs/HERMES.md 14.1; RX mute at the demodulator"));
+    record(QStringLiteral("lifecycle"), title, m, observation, concern, reference);
 }
 
 QJsonObject RadioCertification::run(const Options& o)
 {
     m_stages = QJsonArray{};
+    beginSwrObservation();
+    const auto stopObservingSwr = qScopeGuard([this] { QObject::disconnect(m_swrConnection); });
     // Per-run evidence, cleared with the stages it is reported beside. Carrying
     // a previous run's keyed-RF confirmation forward would make the second run
     // of a session inherit the first one's transmission.
@@ -2821,7 +3159,7 @@ QJsonObject RadioCertification::run(const Options& o)
 
     // EVERYTHING ABOVE IS RESTORED BY THIS ONE GUARD, INCLUDING THE UNKEY.
     //
-    // The unkey/tone/monitor half used to be straight-line code at the end of
+    // The unkey/tone cleanup used to be straight-line code at the end of
     // run(). There is no reachable path past it today, but the failure mode if
     // one were ever added is uniquely bad on this verb: an early return would
     // leave the radio KEYED, and the same missed epilogue would leave the
@@ -2837,7 +3175,6 @@ QJsonObject RadioCertification::run(const Options& o)
         if (quindar)
             quindar->setEnabled(quindarWas);
         if (m_radio) {
-            m_radio->setTxAudioMonitor(false);
             if (powerToRestore >= 0)
                 m_radio->transmitModel().setRfPower(powerToRestore);
             // ...and back on the operator's frequency and mode, not ours.

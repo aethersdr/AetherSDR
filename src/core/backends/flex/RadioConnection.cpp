@@ -378,9 +378,9 @@ void RadioConnection::gracefulDisconnect(quint32 handle,
 
     QElapsedTimer totalTimer;
     totalTimer.start();
-    // Closing before keepalive is acknowledged on Flex 4.3.16 can cause the
-    // next client to be rejected after idle. Acknowledge disable on the old
-    // session before TCP teardown so its watchdog cannot outlive that session.
+    // The keepalive disable command is outside FlexLib. On FLEX-6700 firmware
+    // 4.3.16.42034, its sequenced acknowledgement before TCP close prevents
+    // the radio from rejecting the next connection after idle.
     const bool keepaliveStopped = m_syntheticDemo ||
         sendCommandAndWait(keepaliveStopSeq, QStringLiteral("keepalive disable"), 2000);
     if (!keepaliveStopped) {
@@ -747,11 +747,21 @@ void RadioConnection::processLine(const QString& line)
             m_lastPingSeq = 0;
         }
     }
-    if (!isGps && !isPingReply) {
+    const ParsedMessage msg = CommandParser::parseLine(line);
+    // A pan status carrying only WNB keys repeats every few seconds while
+    // WNB is on; keep it out of the RX log. It still reaches status ingress.
+    const bool isWnbOnly = msg.type == MessageType::Status
+        && msg.object.startsWith(QLatin1String("display pan 0x"))
+        && msg.object.count(u' ') == 2
+        && !msg.kvs.isEmpty()
+        && std::all_of(msg.kvs.keyBegin(), msg.kvs.keyEnd(), [](const QString& key) {
+            return key == QLatin1String("wnb") || key == QLatin1String("wnb_level")
+                || key == QLatin1String("wnb_updating");
+        });
+    if (!isGps && !isPingReply && !isWnbOnly) {
         qCDebug(lcConnection) << "RX:" << line;
     }
 
-    ParsedMessage msg = CommandParser::parseLine(line);
     emit lineReceived(msg, m_lineEpoch.load());
 
     switch (msg.type) {

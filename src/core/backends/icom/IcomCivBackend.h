@@ -80,6 +80,7 @@ public:
     void setSliceFrequency(int sliceId, double hz) override;
     void requestSliceTune(int sliceId, const SliceTuneRequest& request) override;
     void setSliceMode(int sliceId, const QString& mode) override;
+    void requestSliceFilter(int receiver, const SliceFilterRequest& request) override;
     void setSliceFilter(int sliceId, int lowHz, int highHz) override;
     void setSliceFilterPreset(int sliceId, int presetId) override;
     void setTxFilter(int lowHz, int highHz) override;
@@ -228,6 +229,7 @@ private:
     // The mode name the FILTER LADDER is keyed on. Differs from the neutral one
     // only where a radio mode has no neutral equivalent but does have its own
     // IF widths — RTTY today. See the definition.
+    static std::string filterMode(CivMode mode, bool data);
     QString currentLadderMode() const;
     // Re-read the three things that define the passband — the IF width
     // (1A 03) and both Twin PBT positions (14 07 / 14 08).
@@ -346,11 +348,32 @@ private:
     bool adoptCivIdentity(std::uint8_t address, std::uint8_t modelId);
     void publishModelControls();
     void publishPreampControls();
+    void publishAttenuatorControls();
     void requestCivIdentity(std::uint64_t sessionGeneration);
     [[nodiscard]] int sliceId() const noexcept { return 0; }
     [[nodiscard]] QString panId() const { return QStringLiteral("0"); }
 
     bool hasDualReceivers() const;
+    bool hasSelectedBandDualwatch() const;
+    void pollSelectedBandRadio();
+    bool selectedBandCommandAllowed(const CivFrame& frame, bool writing) const;
+    bool validSelectedBandReply(const CivFrame& frame) const;
+    std::optional<std::uint8_t> m_selectedBand;
+    std::optional<std::uint8_t> m_confirmedScopeSource;
+    bool m_ic7110RegionMismatchWarned = false;
+    std::optional<bool> m_scopeEnabled;
+    std::optional<bool> m_scopeOutputEnabled;
+    bool m_mainModeConfirmed = false;
+    // While a compound 26 00 write is awaiting readback, retain only fields
+    // edited again by the operator. Untouched fields come from the next reply.
+    struct MainVfoEdit {
+        qint64 deadlineMs;
+        std::optional<CivMode> mode;
+        bool data = false;
+        int filter = 0;
+    };
+    std::optional<MainVfoEdit> m_pendingMainVfoEdit;
+    void requestMainVfoEdit(std::optional<CivMode> mode, bool data, int filter);
     // SUB-addressed setters not yet supported on MAIN/SUB radios: warn and refuse.
     bool refuseDeferredSubControl(int receiver);
     void initializeDualReceivers();
@@ -360,7 +383,11 @@ private:
     void publishDualReceiver(int receiver);
     void syncDualTransmit();
     void writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter);
-    std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame) const;
+    std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame,
+                                               std::uint8_t receiver = 0) const;
+    void requestDualPassband(int receiver);
+    void invalidateDualPassband(int receiver);
+    bool handleDualPassband(const CivFrame& frame);
     std::optional<ModulationProfile> currentModulationProfile() const;
     void onDualAudio(const std::vector<float>& interleaved);
     void publishDualPan(int receiver);
@@ -376,6 +403,12 @@ private:
         std::uint8_t data = 0;
         int filter = 1;
         bool modeKnown = false;
+        bool modeWritePending = false;
+        std::array<int, 3> slotWidths{};
+        int widthHz = 0;
+        int pbtInner = kPbtCentreCode;
+        int pbtOuter = kPbtCentreCode;
+        qint64 nextPassbandReadMs = 0;
         int monitorGain = 100;
         int monitorPan = 50;
         bool monitorMute = false;
@@ -435,6 +468,7 @@ private:
     std::unique_ptr<IcomSession> m_session;
     std::uint64_t m_sessionGeneration = 0;
     const IcomModel* m_model = nullptr;
+    std::string m_ic7110Market;
 
     // ---- Confirmation provenance (the `stateFreshness` diagnostic) ----------
     //
@@ -760,6 +794,7 @@ private:
     [[nodiscard]] PanZoomPlacement zoomPlacement() const;
     void publishZoomPlacement(bool force = false);
     std::optional<PanZoomPlacement> m_zoomPlacementPublished;
+    std::optional<bool> m_viewHoldPublished;
     // The mode the radio last reported (sweep or 27 14 read).
     std::optional<ScopeMode> m_scopeReportedMode;
     int m_scopePublishedModeIndex = -2;   // -2 = nothing published yet

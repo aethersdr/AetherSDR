@@ -89,6 +89,10 @@ public:
     // UI slider's own value.
     void recordRfGainObservation(int gainDb);
     std::optional<int> reportedRfGain() const { return m_reportedRfGain; }
+    // The RF gain last dispatched through RadioModel::requestPanDisplay. While
+    // it differs from rfGain() a write is still in flight.
+    void noteRfGainRequest(int gainDb) { m_requestedRfGain = gainDb; }
+    std::optional<int> requestedRfGain() const { return m_requestedRfGain; }
     // Force an infoChanged with the current values — for a backend re-asserting
     // a span it refused to change. See the definition.
     void republishCenterBandwidth();
@@ -175,6 +179,10 @@ public:
     // IRadioBackend::panZoomPlacementChanged; Unknown until the backend reports.
     PanZoomPlacement zoomPlacement() const { return m_zoomPlacement; }
     void setZoomPlacement(PanZoomPlacement placement);
+    // IRadioBackend::panViewHoldChanged. True until a backend says otherwise:
+    // Flex, Sim and HL2 never emit it and rely on that; Icom reports each mode.
+    bool viewHolds() const { return m_viewHolds; }
+    void setViewHolds(bool holds);
     // Normalized setters driven by the backend (aetherd RFC 2.3 — rfgain +
     // antenna promoted to universal typed signals). Each emits its existing
     // change-signal only on an actual change; the wire decode lives in
@@ -272,6 +280,7 @@ signals:
     void scopeModeLabelsChanged(const QStringList& labels);
     void scopeModeIndexChanged(int index);
     void zoomPlacementChanged(AetherSDR::PanZoomPlacement placement);
+    void viewHoldsChanged(bool holds);
     void wnbChanged(bool active, int level);
     void wnbStateChanged(bool active, int level, bool updating);
     void wideChanged(bool active);
@@ -314,6 +323,7 @@ private:
     std::optional<qint64> m_reportedCenterHz;
     std::optional<qint64> m_reportedBandwidthHz;
     std::optional<int> m_reportedRfGain;
+    std::optional<int> m_requestedRfGain;
     double      m_bandwidthMhz{0.2};
     float       m_minDbm{-130.0f};
     float       m_maxDbm{-40.0f};
@@ -336,6 +346,7 @@ private:
     QStringList m_scopeModeLabels;
     int         m_scopeModeIndex{-1};
     PanZoomPlacement m_zoomPlacement{PanZoomPlacement::Unknown};
+    bool        m_viewHolds{true};
     bool        m_wnbActive{false};
     bool        m_wnbUpdating{false};
     bool        m_wideActive{false};

@@ -5,6 +5,8 @@
 #include "models/SmartLinkAccountModel.h"
 #include <QPointer>
 #include "core/IConnectionAutomation.h"
+#include "core/backends/aetherd/RemoteEngineCredentials.h"
+#include "core/backends/aetherd/RemoteEngineDiscovery.h"
 
 #include <QWidget>
 #include <QMargins>
@@ -24,6 +26,8 @@
 #include <QToolButton>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QHash>
+#include <QSet>
 #include <QAbstractSocket>
 #include <functional>
 #include <optional>
@@ -33,6 +37,8 @@ class QScreen;
 class QScrollArea;
 class QSpinBox;
 class QTcpSocket;
+
+class QVBoxLayout;
 
 namespace AetherSDR {
 
@@ -45,7 +51,9 @@ class ConnectionPanel : public CanonWindow, public IConnectionAutomation {
     Q_OBJECT
 
 public:
-    explicit ConnectionPanel(QWidget* parent = nullptr);
+    enum class RemoteDiscovery { Disabled, Enabled };
+    explicit ConnectionPanel(QWidget* parent = nullptr,
+                             RemoteDiscovery remoteDiscovery = RemoteDiscovery::Disabled);
     ~ConnectionPanel() override;
 
     static constexpr int kSafeMinimumWidth = 640;
@@ -74,7 +82,9 @@ public:
     QSize screenFitFrameSize() const;
     QPoint constrainedFrameTopLeft(const QPoint& preferredFrameTopLeft,
                                    const QRect& availableGeometry) const;
-    void setConnected(bool connected);
+    // A successful manual Icom login can promote or consolidate a saved path.
+    // Return its stable ID so the title bar adopts the same record.
+    QString setConnected(bool connected, const QString& radioSerial = {});
     void setStatusText(const QString& text);
     void probeRadio(const QString& ip, bool restoreSavedFamily = false);
 
@@ -96,6 +106,8 @@ public:
     // RTL-SDR USB dongles (RTL2832U / R820T). USB-addressed (device index +
     // serial), not network. Receive-only (Principle VI).
     static constexpr const char* kFamilyRtl  = "rtl";
+    // A remote aetherd engine (docs/aetherd-remote-backend.md); never a manual-IP choice.
+    static constexpr const char* kFamilyAetherd = "aetherd";
 
     // IConnectionAutomation — engine-facing connect/disconnect/dialog hook.
     QList<RadioInfo> automationLocalRadios() const override;
@@ -124,6 +136,8 @@ public:
 
 protected:
     bool event(QEvent* e) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 public slots:
     void onRadioDiscovered(const RadioInfo& radio);
@@ -167,6 +181,7 @@ signals:
     void wanDisconnectClientsRequested(const WanRadioInfo& radio);
     void disconnectRequested();
     void routedRadioFound(const RadioInfo& radio);
+    void remoteEngineRestored(const RadioInfo& radio);
     void retryDiscoveryRequested();
     void radioNicknameChanged();
     void radioRenameRequested(const RadioInfo& radio, const QString& currentNickname);
@@ -292,7 +307,7 @@ private:
     // horizontal scrollbar takes its height out of the viewport.
     int preferredClientHeight(int clientWidth) const;
     QScreen* screenFitTarget(QScreen* preferredScreen) const;
-    void saveManualProfile(const QString& targetIp,
+    QJsonObject saveManualProfile(const QString& targetIp,
                            const RadioBindSettings& settings,
                            const QHostAddress& lastSuccessfulLocalIp,
                            quint16 icomBasePort = 0, bool rememberWorkspace = true);
@@ -318,8 +333,10 @@ private:
     void connectWorkspaceSelection();
     void rememberWorkspaceRadio(const RadioInfo& info, const QString& kind);
     void rememberWorkspaceWan(const WanRadioInfo& info);
-    void rememberWorkspaceManual(const QString& host, const QJsonObject& route);
-    void storeWorkspaceConnection(const QJsonObject& connection, const QString& stationId = {}, bool preserveName = true);
+    QJsonObject manualWorkspaceConnection(const QString& host);
+    enum class WorkspaceSave { PreserveName, Edit, IcomLogin };
+    QString storeWorkspaceConnection(QJsonObject connection, const QString& stationId = {},
+                                  WorkspaceSave save = WorkspaceSave::PreserveName);
     bool prepareWorkspaceLogin(const QString& email);
     void refreshWorkspaceAccounts();
     bool activateWorkspaceAccount(const QString& id);
@@ -389,6 +406,30 @@ private:
     QPushButton* m_localConnectBtn{nullptr};
 
     QList<RadioInfo> m_radios;   // LAN radios only
+
+    // Remote engines (family "aetherd", docs/aetherd-remote-backend.md §3):
+    // pairing with an advertised or typed engine, and its radio-list entry.
+    void buildRemoteEngineSection(QWidget* parent, QVBoxLayout* layout,
+                                  const QString& editStyle, const QString& comboStyle);
+    void onRemoteEngineAdvert(const AetherSDR::aetherd::RemoteEngineDiscovery::Advert& advert);
+    void startRemoteEnginePairing();
+    void offerStartupRemoteEngine();
+    void publishRemoteEngine(const AetherSDR::aetherd::RemoteEngineRecord& record);
+    void forgetRemoteEngine(const QString& engineId);
+    void removeRemoteEngineEntry(const QString& serial);
+    void editRemoteEngineTailnet(const QString& engineId);
+    [[nodiscard]] RadioInfo remoteEngineRadioInfo(const AetherSDR::aetherd::RemoteEngineRecord& record) const;
+    QComboBox* m_remoteEngineAddress{nullptr};
+    QLineEdit* m_remoteEngineCode{nullptr};
+    QPushButton* m_remoteEnginePairBtn{nullptr};
+    QLabel* m_remoteEngineStatus{nullptr};
+    AetherSDR::aetherd::RemoteEngineDiscovery* m_remoteEngineDiscovery{nullptr};
+    QObject* m_remoteEnginePairing{nullptr};   // RemoteEnginePairing; QObject so no-WebSockets builds link
+    QTimer* m_remoteEngineProbeTimer{nullptr};
+    RemoteDiscovery m_remoteDiscovery;
+    QSet<QString> m_remoteEngineRows;
+    quint64 m_remotePairingGeneration{0};
+    QHash<QString, AetherSDR::aetherd::RemoteEngineDiscovery::Advert> m_remoteEngineAdverts;  // by fingerprint
     bool m_connected{false};
 
     // SmartLink UI
@@ -417,6 +458,8 @@ private:
     QWidget*     m_manualIcomPassRow{nullptr};
     QWidget*     m_manualIcomPortRow{nullptr};
     QWidget*     m_manualIcomPortCustomRow{nullptr};
+    QComboBox*   m_ic7110Market{nullptr};
+    QWidget*     m_ic7110MarketRow{nullptr};
     QWidget*     m_manualIcomCivRow{nullptr};
     // The hex entry's own row, shown only for "Custom...". Separate from the
     // combo's row so the two can be hidden independently — the label column is
@@ -433,7 +476,8 @@ private:
     QComboBox*   m_manualIcomCivCombo{nullptr};
     QLineEdit*   m_manualIcomCivEdit{nullptr};
     void         populateIcomCivCombo();
-    void         syncIcomCivCustomRow();
+    bool         ic7110RegionApplies() const;
+    void         syncIcomModelRows();
     void         syncIcomPortCustomRow();
     quint16      selectedIcomBasePort() const;
     // Points at Radio Setup's "ANAN Front End" page, where this family's
@@ -463,6 +507,8 @@ private:
     bool         m_icomPasswordPrefilled{false};
     QString      m_pendingIcomUsername;
     QString      m_pendingIcomHost;
+    QString      m_pendingIcomStation;
+    QJsonObject  m_pendingIcomConnection;
     QString      m_pendingIcomResolvedHost;
     quint16      m_pendingIcomBasePort{0};
     RadioBindSettings m_pendingIcomBindSettings;

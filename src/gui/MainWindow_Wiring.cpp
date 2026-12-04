@@ -4,8 +4,10 @@
 // panFollowVfo()/revealFrequencyIfNeeded().
 
 #include "MainWindow.h"
+#include "core/ThemeManager.h"
 #include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
+#include "Kpa500IndicatorState.h"
 #include "StatusIndicator.h"
 #include "StatusBarMessageOverlay.h"
 #include "models/CwDecodeSettings.h"
@@ -15,6 +17,7 @@
 #include "core/DbmRangePlausibility.h"
 #include "core/backends/NoiseFloorAutoAdjustGate.h"
 #include "core/backends/SquelchLevelScale.h"
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QStatusBar>
@@ -30,7 +33,10 @@
 #include "DbmRangeTransition.h"
 #include "MainWindowHelpers.h"
 #include "OwnedSingleShotTimer.h"
+#include "PanCloseCenterLock.h"
 #include "PanRecenterPolicy.h"
+#include "PanViewLockPolicy.h"
+#include "ViewLockSettings.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
 #include "PanadapterMessageOverlay.h"
@@ -64,6 +70,7 @@
 #include "TunerApplet.h"
 #include "TxApplet.h"
 #include "core/PeripheralSettings.h"
+#include "models/MicrohamTrioRadioLink.h"
 #include "core/SpeConnection.h"
 #include "core/SpeLegacyProtocol.h"
 #include "core/SpeProtocol.h"
@@ -115,16 +122,23 @@ namespace AetherSDR {
 void MainWindow::wireStatusBarMessages()
 {
     auto* messageOverlay = new StatusBarMessageOverlay(statusBar(), m_panStack);
+    connect(this, &MainWindow::agentActivityChanged,
+            messageOverlay, &StatusBarMessageOverlay::setAgentActivity);
     ThemeManager::instance().applyStyleSheet(
         messageOverlay,
         QStringLiteral("QLabel#statusBarMessageOverlay { color: {{color.text.secondary}};"
-                       " background: {{color.background.1}}; font-size: 12px;"
+                       " qproperty-activityDotColor: {{color.canon.cyan}}; background: {{color.background.1}}; font-size: 12px;"
                        " border: 1px solid {{color.background.2}}; border-radius: 4px; }"));
     connect(&m_radioModel.transmitModel(), &TransmitModel::atuTuneFailed,
             this, [this](ATUStatus, const QString& detail) {
                 statusBar()->showMessage(
                     tr("ATU Tune Failed - %1").arg(detail), 5000);
             });
+    // The transmit time-out's warning (RFC #7021): the model raises the
+    // panadapter notice; this is its short audible cue on this computer.
+    connect(&m_radioModel, &RadioModel::txTimeoutWarning, this, [](int) {
+        QApplication::beep();
+    });
 }
 
 
@@ -614,6 +628,9 @@ void MainWindow::setCenterLockForPan(const QString& panId, int sliceId, bool on,
         return;
     }
 
+    // Center Lock moves the view with the slice; a locked view cannot.
+    setViewLockForPan(panId, false, persist);
+
     m_centerLockSliceByPan.insert(panId, sliceId);
     m_centerLockSessionOnlyPans.remove(panId);
     if (persist) {
@@ -656,6 +673,30 @@ void MainWindow::clearCenterLockForPan(const QString& panId, bool clearPersisted
     syncCenterLockUi(panId);
 }
 
+bool MainWindow::closePanForgettingCenterLock(const QString& panId)
+{
+    const QString id = panId;   // the caller's string can die with the pan's widget
+    const SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(id) : nullptr;
+    const PanCloseCenterLock::Slot slot{centerLockRadioKey(), sw ? sw->panIndex() : -1,
+                                        m_centerLockSessionOnlyPans.contains(id)};
+    bool savedChanged = false;
+    const bool accepted = PanCloseCenterLock::closeThenForget(
+        slot, m_centerLockSliceLetterByRadioPanIndex,
+        [this, &id] { return m_radioModel.removePanadapter(id); },
+        [this, &id] {
+            m_centerLockRebind.cancel(id);
+            clearCenterLockForPan(id);
+        },
+        savedChanged);
+    if (savedChanged) {
+        saveCenterLockSettings();
+    }
+    if (accepted) {
+        forgetViewLockForClosedPan(id, slot.panIndex);
+    }
+    return accepted;
+}
+
 void MainWindow::clearCenterLockForSlice(int sliceId, bool clearPersistedIntent)
 {
     QStringList pansToClear;
@@ -695,6 +736,225 @@ void MainWindow::syncCenterLockUi(const QString& panId)
     if (SpectrumWidget* sw = m_panStack->spectrum(panId)) {
         sw->setCenterLockSliceId(centerLockSliceForPan(panId));
     }
+}
+
+bool MainWindow::panViewLocked(const QString& panId) const
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return false;
+    }
+    const SpectrumWidget* sw = m_panStack->spectrum(panId);
+    return sw && sw->viewLocked();
+}
+
+bool MainWindow::lockedViewShows(const QString& panId, double mhz) const
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return false;
+    }
+    const SpectrumWidget* sw = m_panStack->spectrum(panId);
+    return sw && sw->viewLocked() && sw->frequencyInView(mhz);
+}
+
+bool MainWindow::refuseViewLockedRangeChange(const QString& panId)
+{
+    if (!panViewLocked(panId)) {
+        return false;
+    }
+    statusBar()->showMessage(tr("Lock view is on: unlock the view to pan or zoom."), 4000);
+    return true;
+}
+
+bool MainWindow::viewLockAllowsRecenter(const SliceModel* slice, double mhz,
+                                        TuneIntent intent) const
+{
+    // ExplicitPan is an operator range change: those are refused where they
+    // start (refuseViewLockedRangeChange and the widget's gestures), not here.
+    const SpectrumWidget* sw = slice && m_panStack ? m_panStack->spectrum(slice->panId())
+                                                   : nullptr;
+    if (!sw || intent == TuneIntent::ExplicitPan) {
+        return true;
+    }
+    const auto kind = (intent == TuneIntent::IncrementalTune)
+        ? PanViewLockPolicy::TuneKind::Incremental
+        : PanViewLockPolicy::TuneKind::ExplicitJump;
+    return PanViewLockPolicy::viewMayMove(sw->viewLocked(), kind, sw->frequencyInView(mhz));
+}
+
+void MainWindow::loadViewLockSettings()
+{
+    QString error;
+    m_viewLockedPanIndicesByRadio = ViewLockSettings::parse(
+        AppSettings::instance().value(ViewLockSettings::kSettingsKey, QString()).toString(),
+        &error);
+    if (!error.isEmpty()) {
+        qCWarning(lcGui).noquote()
+            << "MainWindow: ignoring invalid ViewLock settings:" << error;
+    }
+}
+
+void MainWindow::saveViewLockSettings() const
+{
+    const QString raw = ViewLockSettings::serialize(m_viewLockedPanIndicesByRadio);
+    auto& settings = AppSettings::instance();
+    if (raw.isEmpty()) {
+        settings.remove(ViewLockSettings::kSettingsKey);
+    } else {
+        settings.setValue(ViewLockSettings::kSettingsKey, raw);
+    }
+    settings.save();
+}
+
+void MainWindow::setViewLockForPan(const QString& panId, bool locked, bool persist)
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return;
+    }
+    SpectrumWidget* sw = m_panStack->spectrum(panId);
+    if (!sw) {
+        return;
+    }
+
+    if (locked && viewLockHoldFraction(panId) <= 0.0) {
+        // Refused, not unlocked: the saved intent is for a radio that can hold.
+        sw->setViewLocked(false);
+        return;
+    }
+
+    // Disconnected, the last radio's key still resolves, but its saved state
+    // is not what the operator is looking at: nothing of it is touched.
+    const bool saves = persist && m_radioModel.isConnected();
+    // The view cannot both hold still and follow a slice. An operator lock
+    // also drops a saved Center Lock, a pending band-recall rebind and a TCI
+    // session mark, or one would re-engage later and release the view lock.
+    if (locked && (persist || centerLockSliceForPan(panId) >= 0)) {
+        if (saves) {
+            m_centerLockSessionOnlyPans.remove(panId);
+        }
+        clearCenterLockForPan(panId, saves);
+    }
+    sw->setViewLocked(locked);
+
+    if (!persist) {
+        return;
+    }
+    if (!saves) {
+        // Either way the choice waits for the next radio, which saves it.
+        m_pendingViewLockByPanIndex.insert(sw->panIndex(), locked);
+        return;
+    }
+    storeViewLockIntent(sw->panIndex(), locked);
+}
+
+void MainWindow::storeViewLockIntent(int panIndex, bool locked)
+{
+    const QString radioKey = centerLockRadioKey();
+    if (radioKey.isEmpty()) {
+        return;
+    }
+    m_pendingViewLockByPanIndex.remove(panIndex);
+    if (ViewLockSettings::setLocked(m_viewLockedPanIndicesByRadio, radioKey, panIndex, locked)) {
+        saveViewLockSettings();
+    }
+}
+
+void MainWindow::forgetViewLockForClosedPan(const QString& panId, int panIndex)
+{
+    // A Flex pan's widget outlives the accepted close until the radio's
+    // status arrives; a native close (HL2, ANAN) has already destroyed it.
+    if (SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(panId) : nullptr) {
+        sw->setViewLocked(false);
+    }
+    storeViewLockIntent(panIndex, false);
+}
+
+double MainWindow::viewLockHoldFraction(const QString& panId) const
+{
+    // Permissive on disconnect (radio-capabilities-map rule 2): with no radio
+    // there is nothing to be honest about.
+    if (!m_radioModel.isConnected()) {
+        return 1.0;
+    }
+    const auto hold = m_radioModel.backendCapabilities().panViewHold;
+    const PanadapterModel* pan = m_radioModel.panadapter(panId);
+    if (!hold || (pan && !pan->viewHolds())) {
+        return 0.0;
+    }
+    return std::clamp(hold->holdableSpanFraction, 0.0, 1.0);
+}
+
+void MainWindow::syncViewLockAvailability(const QString& panId)
+{
+    SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(panId) : nullptr;
+    if (!sw) {
+        return;
+    }
+    const bool wasAvailable = sw->viewLockAvailable();
+    const double holdFraction = viewLockHoldFraction(panId);
+    const bool supported = holdFraction > 0.0;
+    // A pan that offers scope modes can get its hold back by changing mode, so
+    // its reason says so; any other radio never holds.
+    const PanadapterModel* pan = m_radioModel.panadapter(panId);
+    const bool modeDependent = pan && pan->scopeModeLabels().size() > 1;
+    sw->setViewHoldFraction(supported ? holdFraction : 1.0);
+    sw->setViewLockAvailable(
+        supported,
+        modeDependent
+            ? tr("Lock view is unavailable in this scope mode: the panadapter "
+                 "follows the tuned frequency. Choose another Scope mode in the "
+                 "Display panel.")
+            : tr("Lock view is unavailable on this radio: its panadapter can "
+                 "move with the slice."));
+    if (!supported && sw->viewLocked()) {
+        // Live state only: the saved intent stays, for another radio or for
+        // this one once it can hold again.
+        setViewLockForPan(panId, false, /*persist=*/false);
+    } else if (supported && !wasAvailable) {
+        restoreViewLockForPan(panId);
+    }
+}
+
+void MainWindow::onViewLockCapabilitiesChanged(bool connected)
+{
+    if (connected) {
+        m_viewLockPendingSawConnection = true;
+    } else if (m_viewLockPendingSawConnection) {
+        m_viewLockPendingSawConnection = false;
+        m_pendingViewLockByPanIndex.clear();
+    }
+    if (!m_panStack) {
+        return;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        if (applet) {
+            syncViewLockAvailability(applet->panId());
+        }
+    }
+}
+
+void MainWindow::restoreViewLockForPan(const QString& panId)
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return;
+    }
+    const QString radioKey = centerLockRadioKey();
+    SpectrumWidget* sw = m_panStack->spectrum(panId);
+    if (!m_radioModel.isConnected() || radioKey.isEmpty() || !sw) {
+        return;
+    }
+    // A choice made before connecting wins over the saved state and is saved
+    // under this radio: an unlock at once, a lock once the radio can hold (an
+    // Icom, after its first sweep).
+    const auto pending = m_pendingViewLockByPanIndex.constFind(sw->panIndex());
+    if (pending != m_pendingViewLockByPanIndex.cend()
+        && (!pending.value() || viewLockHoldFraction(panId) > 0.0)) {
+        setViewLockForPan(panId, pending.value(), /*persist=*/true);
+        return;
+    }
+    setViewLockForPan(
+        panId,
+        m_viewLockedPanIndicesByRadio.value(radioKey).contains(sw->panIndex()),
+        /*persist=*/false);
 }
 
 bool MainWindow::snapCenterLockForSlice(SliceModel* slice, double mhz, bool sendCommand)
@@ -1733,7 +1993,7 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
             targetVfo->setHasLmsNoiseFilters(m_radioModel.hasLmsNoiseFilters());
             targetVfo->setHasManualNotch(m_radioModel.hasManualNotch());
             targetVfo->setHasHostNoiseBlanker(m_radioModel.hasHostNoiseBlanker());
-            targetVfo->setRadioFilterControl(m_radioModel.radioFilterControl());
+            targetVfo->setRadioFilterControl(m_radioModel.radioFilterControl(s->sliceId()));
             targetVfo->setRadioFilterWidths(m_radioModel.radioFilterWidthsHz());
             wireVfoWidget(targetVfo, s);
             targetVfo->setDiversityAllowed(m_radioModel.isDiversityAllowed());
@@ -1807,13 +2067,18 @@ void MainWindow::refreshTunerPortFrequency()
         }
         kpaSource = QStringLiteral("%1 · %2 MHz").arg(kpaTx->letter()).arg(mhz, 0, 'f', 6);
     }
+    const bool transmitting = m_radioModel.transmitModel().isTransmitting();
+    std::optional<int> kpa1500Khz;
     if (kpaTx) {
         const double mhz = kpaTx->frequency()
             + ((kpaTx->mode() == "FM" || kpaTx->mode() == "NFM") ? kpaTx->txOffsetFreq() : 0.0)
             + (kpaTx->xitOn() ? kpaTx->xitFreq() / 1.0e6 : 0.0);
         m_kat500Model.setEffectiveTxFrequencyHz(qRound64(mhz * 1.0e6));
+        kpa1500Khz = static_cast<int>(qRound64(mhz * 1.0e3));
     }
-    const bool transmitting = m_radioModel.transmitModel().isTransmitting();
+    // The KPA1500 follows whichever slice holds the TX flag (split, XIT and
+    // FM offset included); band changes are held while transmitting.
+    m_kpa1500Conn.setTxFrequency(kpa1500Khz, transmitting, m_radioModel.isRadioTransmitting());
     m_kpa500Conn.setTxContext(kpaBand, kpaSource, transmitting);
     if (m_appletPanel && m_appletPanel->kpa500Applet()) {
         m_appletPanel->kpa500Applet()->setRadioTransmitting(transmitting);
@@ -2447,7 +2712,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
         vfo->setHasLmsNoiseFilters(m_radioModel.hasLmsNoiseFilters());
         vfo->setHasManualNotch(m_radioModel.hasManualNotch());
         vfo->setHasHostNoiseBlanker(m_radioModel.hasHostNoiseBlanker());
-        vfo->setRadioFilterControl(m_radioModel.radioFilterControl());
+        vfo->setRadioFilterControl(m_radioModel.radioFilterControl(s->sliceId()));
         vfo->setRadioFilterWidths(m_radioModel.radioFilterWidthsHz());
 
         wireVfoWidget(vfo, s);
@@ -3287,6 +3552,64 @@ void MainWindow::scheduleClientWaterfallRateSave(int panIndex, int rate)
     });
 }
 
+void MainWindow::reloadLinkPanDisplayRates()
+{
+    m_linkPanDisplayRates =
+        ClientDisplaySettings::linkPanDisplayRates(m_radioModel.settingsScope());
+    if (!m_panStack) {
+        return;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        auto* sw = applet ? applet->spectrumWidget() : nullptr;
+        if (sw && sw->overlayMenu()) {
+            sw->overlayMenu()->syncLinkPanDisplayRates(m_linkPanDisplayRates);
+        }
+    }
+}
+
+// The operator's toggle. Saved per radio and shown in every pan's panel; it
+// sends nothing to the radio and changes no rate.
+void MainWindow::setLinkPanDisplayRates(bool on)
+{
+    const RadioSettingsScope scope = m_radioModel.settingsScope();
+    const bool saved = ClientDisplaySettings::saveLinkPanDisplayRates(scope, on);
+    // Turning the link on when the store refuses it (a corrupt or newer
+    // document, or a failed write): show and use what the store holds, so the
+    // toggle cannot read on for a session and then silently revert at the next
+    // connection. Turning it off always holds for the session, so the operator
+    // can always unlink.
+    if (on && !saved && scope.hasRadioIdentity()) {
+        reloadLinkPanDisplayRates();
+        return;
+    }
+    m_linkPanDisplayRates = on;
+    if (!m_panStack) {
+        return;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        auto* sw = applet ? applet->spectrumWidget() : nullptr;
+        if (sw && sw->overlayMenu()) {
+            sw->overlayMenu()->syncLinkPanDisplayRates(on);
+        }
+    }
+}
+
+// The pans an operator's FFT FPS or waterfall-rate move applies to: the source
+// alone, or with the link on, every open pan with the source first.
+QList<PanadapterApplet*> MainWindow::displayRateTargets(PanadapterApplet* source) const
+{
+    QList<PanadapterApplet*> targets{source};
+    if (!m_linkPanDisplayRates || !m_panStack) {
+        return targets;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        if (applet && applet != source) {
+            targets.append(applet);
+        }
+    }
+    return targets;
+}
+
 // May the client store and restore FFT FPS for this radio? Only where the
 // engine paces the frames and the backend declares the client the owner
 // (RadioCapabilities::clientPersistsPanFrameRate). Read by the save and by the
@@ -3307,6 +3630,21 @@ void MainWindow::scheduleClientFftFpsSave(int panIndex, int fps)
         ClientDisplaySettings::pendingWriteKey(scope, panIndex, "fftFps"),
         [scope, panIndex, fps] {
             ClientDisplaySettings::saveFftFps(scope, panIndex, true, fps);
+        });
+}
+
+// Per-pan spot marker visibility. Always client-owned — no backend ever
+// publishes or controls this preference (#5711).
+void MainWindow::scheduleClientSpotMarkersOnPanSave(int panIndex, bool on)
+{
+    const RadioSettingsScope scope = m_radioModel.settingsScope();
+    if (!scope.hasRadioIdentity() || panIndex < 0) {
+        return;
+    }
+    m_pendingDisplayWrites.schedule(
+        ClientDisplaySettings::pendingWriteKey(scope, panIndex, "spotMarkers"),
+        [scope, panIndex, on] {
+            ClientDisplaySettings::saveSpotMarkersOnPan(scope, panIndex, on);
         });
 }
 
@@ -3486,6 +3824,17 @@ void MainWindow::wirePanDisplayStatus(PanadapterApplet* applet,
         m_radioModel.requestPanAverage(panId, sw->fftAverage());
         m_radioModel.requestLocalPanWeightedAverage(panId, sw->fftWeightedAvg());
     }
+
+    // Per-pan spot marker visibility. Outside the shapesDisplayRatesLocally()
+    // block — this preference is backend-agnostic and should restore on any
+    // radio, not only those that shape display rates. value_or(true) makes the
+    // restore total: a pan with no stored row (new install, reclaimed slot)
+    // gets the default "on" rather than inheriting a previous radio's "off".
+    // loadSpotMarkersOnPan() seeds the member directly without emitting
+    // spotMarkersOnPanChanged, so no redundant write is scheduled. (#5711)
+    sw->loadSpotMarkersOnPan(
+        ClientDisplaySettings::spotMarkersOnPan(
+            m_radioModel.settingsScope(), sw->panIndex()).value_or(true));
 
     // Reclaimed pans already hold their latest status and do not necessarily
     // emit a new report after reconnect. Seed the view immediately.
@@ -3760,8 +4109,11 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         // Centre the window on the new band. Without this the panadapter
         // keeps the old band's NCO until the tune happens to fall outside
         // the usable passband, so a band change could leave the trace
-        // centred a whole band away from the slice that just moved.
-        m_radioModel.requestPanCenter(panId, freqMhz);
+        // centered a whole band away from the slice that just moved. A locked
+        // view already showing the target tunes in place instead.
+        if (!lockedViewShows(panId, freqMhz)) {
+            m_radioModel.requestPanCenter(panId, freqMhz);
+        }
         qCDebug(lcProtocol).noquote().nospace()
             << "MainWindow: band switch (no radio band stack) band=" << bandName
             << " pan=" << panId
@@ -3817,6 +4169,9 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         // write is silently destroyed. requestPanBand defers it instead;
         // panBandAboutToDispatch starts every slice/Center Lock/Kiwi recall
         // guard immediately before the command actually reaches the wire.
+        // A band choice is newer than a typed tune still waiting on this pan
+        // (#7664): without this, this write's rebuild would release it.
+        m_bandRecallTypedTune.cancelPan(panId);
         m_radioModel.requestPanBand(panId, stackKey);
         QTimer::singleShot(300, this, [this, panId]() {
             reassertUnmutedSliceAudioForPan(panId);
@@ -4034,6 +4389,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             this, &MainWindow::onRttyDecoderMarkChosen);
     connect(applet, &PanadapterApplet::rttyShiftHzChanged,
             this, &MainWindow::onRttyDecoderShiftChosen);
+    // A callsign picked in the CW text becomes the DX call for CWX macros.
+    connect(applet, &PanadapterApplet::cwCallsignPicked, this,
+            [this](const QString& call) { m_radioModel.cwxModel().setDxCall(call); });
     QObject::disconnect(this, &MainWindow::bandStackRestoreStarting, sw, nullptr);
     connect(this, &MainWindow::bandStackRestoreStarting,
             sw, [applet, pendingDbm, reconcileDbmRangeFromModel]
@@ -4356,11 +4714,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             this, [this](const QString& panId) {
         // Don't close the last pan
         if (m_panStack->count() <= 1) return;
-        clearCenterLockForPan(panId, true);
-        // Single source of truth for teardown: removePanadapter sends the
-        // FlexLib-correct "display pan remove" + "display panafall remove"
-        // pair, so a panafall-created pan also frees its waterfall. (#3843)
-        m_radioModel.removePanadapter(panId);
+        // removePanadapter sends "display pan remove" + "display panafall
+        // remove", so a panafall-created pan also frees its waterfall (#3843).
+        closePanForgettingCenterLock(panId);
     });
 
     // ── User drag actions from spectrum → radio (per-pan) ──────────────────
@@ -4864,19 +5220,32 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         }
     });
     connect(menu, &SpectrumOverlayMenu::fftFpsChanged,
-            this, [this, applet, sw](int v) {
-        sw->setFftFps(v);  // always update restore target for when throttle lifts
-        // The operator's value, saved before the throttle test: the adaptive
-        // cap is transient and must not decide what is remembered.
-        scheduleClientFftFpsSave(sw->panIndex(), v);
-        if (m_adaptiveThrottleActive)
-            return;
-        // Through the model, not a raw sendCommand: on a backend that streams
-        // raw spectra this is the engine's own shaping target, and the Flex wire
-        // text it used to send reached nothing there — the slider moved the
-        // widget's render cap while frames kept arriving at the IQ sample rate.
-        m_radioModel.requestPanDisplayRates(applet->panId(), v, /*wfMs=*/0);
+            this, [this, applet](int v) {
+        // This pan, or every open pan while the link is on (#6799). The other
+        // pans' sliders update with their signals blocked, so each operator
+        // move is one request per pan and never fans out again.
+        for (auto* target : displayRateTargets(applet)) {
+            auto* tsw = target->spectrumWidget();
+            if (!tsw) {
+                continue;
+            }
+            tsw->setFftFps(v);  // always update restore target for when throttle lifts
+            // The operator's value, saved before the throttle test: the adaptive
+            // cap is transient and must not decide what is remembered.
+            scheduleClientFftFpsSave(tsw->panIndex(), v);
+            if (m_adaptiveThrottleActive) {
+                continue;
+            }
+            // Through the model, not a raw sendCommand: on a backend that streams
+            // raw spectra this is the engine's own shaping target, and the Flex wire
+            // text it used to send reached nothing there — the slider moved the
+            // widget's render cap while frames kept arriving at the IQ sample rate.
+            m_radioModel.requestPanDisplayRates(target->panId(), v, /*wfMs=*/0);
+        }
     });
+    connect(menu, &SpectrumOverlayMenu::linkPanDisplayRatesChanged,
+            this, &MainWindow::setLinkPanDisplayRates, Qt::UniqueConnection);
+    menu->syncLinkPanDisplayRates(m_linkPanDisplayRates);
     connect(menu, &SpectrumOverlayMenu::fftWeightedAverageChanged,
             this, [this, applet, sw](bool on) {
         sw->setFftWeightedAvg(on);
@@ -4976,11 +5345,26 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             }
             return;
         }
-        sw->setWfLineDuration(clampedRate);
-        scheduleClientWaterfallRateSave(sw->panIndex(), clampedRate);
-        // Same reason as the FPS slider above: on a raw-spectrum backend this is
-        // the engine's waterfall shaping target, not a radio setting.
-        m_radioModel.requestPanDisplayRates(applet->panId(), /*fps=*/0, clampedRate);
+        // This pan, or every open pan while the link is on (#6799); the slider
+        // and the time-scale drag are both the operator's move. A pan showing a
+        // Kiwi waterfall is skipped: its rate drives the Kiwi profile, not the
+        // radio.
+        for (auto* target : displayRateTargets(applet)) {
+            auto* tsw = target->spectrumWidget();
+            if (!tsw || (target != applet && kiwiSdrPanDisplaysKiwi(target->panId()))) {
+                continue;
+            }
+            tsw->setWfLineDuration(clampedRate);
+            scheduleClientWaterfallRateSave(tsw->panIndex(), clampedRate);
+            // While the adaptive throttle caps the pans, the widget value is the
+            // restore target and the cap stays on the wire, as for FFT FPS.
+            if (m_adaptiveThrottleActive) {
+                continue;
+            }
+            // Same reason as the FPS slider above: on a raw-spectrum backend this
+            // is the engine's waterfall shaping target, not a radio setting.
+            m_radioModel.requestPanDisplayRates(target->panId(), /*fps=*/0, clampedRate);
+        }
     };
     connect(menu, &SpectrumOverlayMenu::wfLineDurationChanged,
             this, applyWaterfallLineDuration);
@@ -5358,6 +5742,12 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         });
     });
 
+    // ── Per-pan spot marker visibility persistence (#5711) ───────────────────
+    connect(sw, &SpectrumWidget::spotMarkersOnPanChanged,
+            this, [this, sw](bool on) {
+        scheduleClientSpotMarkersOnPanSave(sw->panIndex(), on);
+    });
+
     // ── Edge auto-pan step during slice drag (user-reported) ─────────────────
     // Pan the view AND tune the slice in one shot, deliberately bypassing the
     // pan-follow/reveal path: the SpectrumWidget already computed the explicit
@@ -5387,7 +5777,10 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
                 PanRecenterPolicy::recenterWrite(
                     kiwiSdrPanDisplaysKiwi(pan->panId()),
                     /*widgetOwnsViewDuringGesture=*/true);
-            if (panWrite == PanRecenterPolicy::Write::RadioAndModel) {
+            // A locked view never edge-pans; the widget already stops at the
+            // edge, this keeps a stale center from reaching the radio.
+            if (panWrite == PanRecenterPolicy::Write::RadioAndModel
+                && !panViewLocked(pan->panId())) {
                 // Effective (pending-else-model) geometry, so a deferred write
                 // in flight dedupes instead of re-issuing per drag tick (#4142).
                 centerMhz = std::max(
@@ -5482,8 +5875,15 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             dissolveSliceLink(aSliceId, bSliceId, "menu request");
         }
     });
+    connect(sw, &SpectrumWidget::viewLockToggled,
+            this, [this, applet](bool locked) {
+        if (applet) {
+            setViewLockForPan(applet->panId(), locked);
+        }
+    });
     restoreCenterLockForPan(applet->panId());
     sw->setCenterLockSliceId(centerLockSliceForPan(applet->panId()));
+    restoreViewLockForPan(applet->panId());
     refreshSliceLinkUi();
 
     // ── Spot trigger — notify the radio/TCI clients when a spot label is clicked (#341)
@@ -5876,8 +6276,11 @@ MainWindow::TuneCenteringResult MainWindow::revealFrequencyIfNeeded(
 
     // Prefer the visible spectrum state when available so reveal/follow stays
     // aligned with recent manual pan/zoom gestures even if the model echo lags.
+    // Its target, not the mid-glide center: fast wheel steps land inside the
+    // follow animation, and each must move the pan by whole steps from where
+    // the last one was headed (#7529).
     auto* sw = spectrumForSlice(slice);
-    result.oldCenterMhz = sw ? sw->centerMhz() : pan->centerMhz();
+    result.oldCenterMhz = sw ? sw->panCenterTargetMhz() : pan->centerMhz();
     result.newCenterMhz = result.oldCenterMhz;
     result.bandwidthMhz = sw ? sw->bandwidthMhz() : pan->bandwidthMhz();
 
@@ -5887,6 +6290,10 @@ MainWindow::TuneCenteringResult MainWindow::revealFrequencyIfNeeded(
         return result;
 
     if (centerLockSliceForPan(pan->panId()) >= 0) {
+        return result;
+    }
+
+    if (!viewLockAllowsRecenter(slice, mhz, intent)) {
         return result;
     }
 
@@ -6701,6 +7108,7 @@ void MainWindow::wireMeters()
         m_vkampConn.setAutoReconnect(ar);
         m_kpa1500Conn.setAutoReconnect(ar);
         m_rfkitConn.setAutoReconnect(ar);
+        m_trioModel.setAutoReconnect(ar);
         m_lpMeterConn.setAutoReconnect(ar);
         m_kpa500Conn.setAutoReconnect(
             ar && PeripheralSettings::autoConnect(QStringLiteral("kpa500")));
@@ -6844,16 +7252,17 @@ void MainWindow::wireMeters()
             }
         }, Qt::QueuedConnection);
     }
-    // OPERATE / STANDBY / BYPASS on a TGXL reached by manual IP only: no radio
-    // relays them, nothing was sent. Every surface (applet keys, the status-bar
+    // OPERATE / STANDBY / BYPASS need a ready direct link or a radio relay.
+    // Without either, nothing was sent. Every surface (applet keys, the status-bar
     // cycle, the SWR sweep's bypass) funnels through TunerModel, so one
     // connection announces them all.
     connect(&m_radioModel.tunerModel(), &TunerModel::relayedCommandRefused,
             this, [this](const QString& command) {
         qCWarning(lcDevices) << "TGXL" << command
-                             << "refused: operate/standby/bypass need a Flex radio"
-                             << "to relay them; this tuner is reached by IP only";
-        showUnsupportedControlNotice();
+                             << "refused: no ready direct connection and no FlexRadio relay;"
+                             << "nothing was sent";
+        showUnsupportedControlNotice(
+            tr("TGXL command not sent: no ready direct connection or FlexRadio relay is available."));
     });
     // Same for the PGXL: the per-port block, the state word and the alert
     // channel live in the model rather than being decoded into the applet
@@ -7408,7 +7817,7 @@ void MainWindow::wireMeters()
         m_appletPanel->vkampApplet()->setVariant(static_cast<AetherSDR::Vkamp::Variant>(savedVariant));
     }
 
-    // ── Elecraft KPA1500 — direct TCP, no FlexRadio relay (#4097) ────────
+    // ── Elecraft KPA1500 — direct TCP or UDP, no FlexRadio relay (#4097) ─
     // See docs/architecture/kpa1500-amplifier-design.md. Same structure and
     // the same ordering rule as the ACOM/SPE/VKAMP blocks above: ALL signal
     // wiring first, the auto-connect trigger LAST, so nothing misses the
@@ -7426,7 +7835,19 @@ void MainWindow::wireMeters()
     });
     connect(&m_kpa1500Conn, &Kpa1500Connection::disconnected, this, [this]() {
         m_appletPanel->kpa1500Applet()->setConnected(false);
-        m_appletPanel->setKpa1500Visible(false);
+        // A confirmed-asleep amp keeps its applet so POWER can wake it.
+        if (!m_kpa1500Conn.isAsleepOffline()) {
+            m_appletPanel->setKpa1500Visible(false);
+        }
+    });
+    connect(&m_kpa1500Conn, &Kpa1500Connection::asleepOfflineChanged, this, [this](bool asleep) {
+        m_appletPanel->kpa1500Applet()->setAsleepOffline(
+            asleep, m_kpa1500Conn.canWakeFromSleep(), m_kpa1500Conn.sleepNetWake());
+        if (asleep) {
+            m_appletPanel->setKpa1500Visible(true);
+        } else if (!m_kpa1500Conn.isConnected()) {
+            m_appletPanel->setKpa1500Visible(false);
+        }
     });
     connect(&m_kpa1500Conn, &Kpa1500Connection::statusUpdated, this,
             [this](const AetherSDR::Kpa1500::Status& status) {
@@ -7456,6 +7877,35 @@ void MainWindow::wireMeters()
     connect(m_appletPanel->kpa1500Applet(), &Kpa1500Applet::faultClearRequested, this, [this]() {
         m_kpa1500Conn.clearFault();
     });
+    connect(m_appletPanel->kpa1500Applet(), &Kpa1500Applet::fanMinimumRequested, this,
+            [this](int level) {
+        m_kpa1500Conn.setFanMinimum(level);
+    });
+    connect(m_appletPanel->kpa1500Applet(), &Kpa1500Applet::powerRequested, this,
+            [this](bool on) {
+        m_kpa1500Conn.setPower(on);
+    });
+    connect(m_appletPanel->kpa1500Applet(), &Kpa1500Applet::followTxToggled, this,
+            [this](bool on) {
+        m_kpa1500Conn.setFollowTx(on);
+        refreshTunerPortFrequency();
+    });
+    m_kpa1500Conn.setFollowTx(m_appletPanel->kpa1500Applet()->followTx());
+    connect(&m_kpa1500Conn, &Kpa1500Connection::controlUnconfirmed, this,
+            [this](const QString& control) {
+        m_appletPanel->kpa1500Applet()->showControlUnconfirmed(control);
+    });
+    connect(&m_kpa1500Conn, &Kpa1500Connection::controlRefused, this,
+            [this](const QString& message) {
+        m_appletPanel->kpa1500Applet()->showControlNotice(message);
+    });
+    // The MAC Wake-on-LAN needs, kept with the device's peripheral record so
+    // POWER can wake an amp that was already asleep when this run started.
+    connect(&m_kpa1500Conn, &Kpa1500Connection::macAddressReported, this, [](const QString& mac) {
+        if (PeripheralSettings::deviceString("Kpa1500", "MacAddress") != mac) {
+            PeripheralSettings::setDeviceString("Kpa1500", "MacAddress", mac);
+        }
+    });
 
     // Startup auto-connect from saved Peripherals settings — same reasoning
     // as ACOM/VK3AMP above: the Flex radio has no idea this amplifier
@@ -7464,8 +7914,12 @@ void MainWindow::wireMeters()
         const QString ip = PeripheralSettings::deviceString("Kpa1500", "ManualIp");
         const int port = PeripheralSettings::deviceInt(
             "Kpa1500", "ManualPort", AetherSDR::Kpa1500::kDefaultPort);
-        if (!ip.isEmpty())
+        m_kpa1500Conn.setTransport(AetherSDR::Kpa1500::transportFromSettingValue(
+            PeripheralSettings::deviceString("Kpa1500", "Transport")));
+        m_kpa1500Conn.setWakeMacAddress(PeripheralSettings::deviceString("Kpa1500", "MacAddress"));
+        if (!ip.isEmpty()) {
             m_kpa1500Conn.connectNetwork(ip, static_cast<quint16>(port));
+        }
     }
 
     // ── RF-KIT amplifier — REST/JSON over HTTP, no FlexRadio relay ────────
@@ -7512,6 +7966,20 @@ void MainWindow::wireMeters()
         if (!ip.isEmpty())
             m_rfkitConn.connectNetwork(ip, static_cast<quint16>(port));
     }
+
+    // ── microHAM Trio antenna switch ──────────────────────────────────────
+    // The Peripherals page shows its state and labels; the link below sends
+    // the antenna picks made in RX ANT / TX ANT to it. Its session is taken at
+    // startup only with "Connect automatically" on, like the KPA500/KAT500 rows.
+    m_trioModel.loadSettings(PeripheralSettings::autoConnect(
+        QLatin1String(MicrohamTrioSettings::kPeripheralId)));
+    // The Trio is told which radio is connected (the Peripherals page reads and
+    // stores that radio's port on it), and its antenna ports are offered in
+    // the RX ANT / TX ANT menus beside the radio's own.
+    m_trioLink = new MicrohamTrioRadioLink(&m_radioModel, &m_trioModel, this);
+    connect(&m_trioModel, &MicrohamTrioModel::notice, this, [this](const QString& message) {
+        statusBar()->showMessage(message, 8000);
+    });
 
     // ── LP-100A wattmeter — serial, ser2net, or the radio's USB passthrough ─
     // See docs/architecture/lp-100a-wattmeter-design.md. Same structure and
@@ -7736,6 +8204,8 @@ void MainWindow::wireMeters()
     connect(&m_kpa500Conn, &Kpa500Connection::bandTrackingChanged, kpa, &Kpa500Applet::setBandTrackingText);
     connect(&m_radioModel.transmitModel(), &TransmitModel::transmittingChanged,
             this, [this](bool) { refreshTunerPortFrequency(); });
+    connect(&m_radioModel, &RadioModel::radioTransmittingChanged,
+            this, [this](bool) { refreshTunerPortFrequency(); });
     connect(&m_radioModel, &RadioModel::connectionStateChanged,
             this, [this](bool) { refreshTunerPortFrequency(); });
     connect(&m_radioModel, &RadioModel::capabilitiesChanged,
@@ -7852,6 +8322,7 @@ void MainWindow::wireMeters()
         if (selection.source != m_sharedTxMeterSource) {
             m_sharedTxMeterSource = selection.source;
             m_appletPanel->setMeterTxValues(0.0f, 1.0f);
+            m_appletPanel->meterSourceChanged();
             m_ampRelayTxStamp.invalidate();
 #ifdef HAVE_HIDAPI
             m_tmate2TxWatts = 0.0f;
@@ -7900,44 +8371,52 @@ void MainWindow::wireMeters()
 
     connect(&m_radioModel, &RadioModel::infoChanged, this, updatePowerScale);
 
-    // TGXL indicator: two-line rich text — label on top, state smaller below.
-    // Green = OPERATE, amber = BYPASS, grey = STANDBY (matches SmartSDR)
-    auto setIndicatorHtml = [](QLabel* nameLbl, QLabel* stateLbl,
-                               const QString& state, const QString& color) {
-        nameLbl->setStyleSheet(
-            QString("QLabel { color: %1; font-size:18px; font-weight:bold; }").arg(color));
-        stateLbl->setStyleSheet(
-            QString("QLabel { color: %1; font-size:11px; }").arg(color));
+    // TGXL/PGXL indicator: two-line — label on top, state smaller below.
+    // OPERATE green, BYPASS amber, STANDBY the standby key's amber (RFC #6816),
+    // each from its own token so a theme can separate them.
+    auto setIndicatorStyle = [](QLabel* nameLbl, QLabel* stateLbl,
+                                const QString& state, const QString& colorToken) {
+        ThemeManager::instance().applyStyleSheet(nameLbl,
+            QStringLiteral("QLabel { color: {{%1}}; font-size:18px; font-weight:bold; }")
+                .arg(colorToken));
+        ThemeManager::instance().applyStyleSheet(stateLbl,
+            QStringLiteral("QLabel { color: {{%1}}; font-size:11px; }").arg(colorToken));
         stateLbl->setText(state);
         // The TUN/AMP container is the keyboard target; its description leads
-        // with the state, which the colour alone otherwise carries.
+        // with the state, which the color alone otherwise carries.
         if (QWidget* container = stateLbl->parentWidget()) {
             const QString cycle = container->property("aetherStateCycle").toString();
-            const QString described = cycle.isEmpty() ? state
-                                                      : QStringLiteral("%1. %2").arg(state, cycle);
-            if (container->accessibleDescription() != described) {
-                container->setAccessibleDescription(described);
+            if (!cycle.isEmpty()) {
+                const QString described = QStringLiteral("%1. %2").arg(state, cycle);
+                if (container->accessibleDescription() != described) {
+                    container->setAccessibleDescription(described);
+                }
             }
         }
     };
 
-    auto updateTgxlStyle = [this, setIndicatorHtml]() {
+    auto updateTgxlStyle = [this, setIndicatorStyle]() {
         auto& t = m_radioModel.tunerModel();
         if (t.isOperate() && !t.isBypass())
-            setIndicatorHtml(m_tgxlIndicator, m_tgxlStateLabel, "OPERATE", "#00e060");
+            setIndicatorStyle(m_tgxlIndicator, m_tgxlStateLabel, "OPERATE",
+                              QStringLiteral("color.accessory.indicator.operate.foreground"));
         else if (t.isOperate() && t.isBypass())
-            setIndicatorHtml(m_tgxlIndicator, m_tgxlStateLabel, "BYPASS", "#e0a000");
+            setIndicatorStyle(m_tgxlIndicator, m_tgxlStateLabel, "BYPASS",
+                              QStringLiteral("color.accessory.indicator.bypass.foreground"));
         else
-            setIndicatorHtml(m_tgxlIndicator, m_tgxlStateLabel, "STANDBY", "#404858");
+            setIndicatorStyle(m_tgxlIndicator, m_tgxlStateLabel, "STANDBY",
+                              QStringLiteral("color.accessory.key.standby.foreground"));
     };
     connect(&m_radioModel.tunerModel(), &TunerModel::stateChanged, this, updateTgxlStyle);
 
-    // PGXL indicator: OPERATE (green) or STANDBY (grey) — no bypass for PGXL
-    auto updatePgxlStyle = [this, setIndicatorHtml]() {
+    // PGXL indicator: OPERATE (green) or STANDBY (amber) — no bypass for PGXL
+    auto updatePgxlStyle = [this, setIndicatorStyle]() {
         if (m_radioModel.amplifier().operate())
-            setIndicatorHtml(m_pgxlIndicator, m_pgxlStateLabel, "OPERATE", "#00e060");
+            setIndicatorStyle(m_pgxlIndicator, m_pgxlStateLabel, "OPERATE",
+                              QStringLiteral("color.accessory.indicator.operate.foreground"));
         else
-            setIndicatorHtml(m_pgxlIndicator, m_pgxlStateLabel, "STANDBY", "#404858");
+            setIndicatorStyle(m_pgxlIndicator, m_pgxlStateLabel, "STANDBY",
+                              QStringLiteral("color.accessory.key.standby.foreground"));
     };
     // The applet is NOT seeded from operate() here. That flag is derived from
     // the state word and cannot say TRANSMIT_A or FAULT, so writing it back
@@ -7954,6 +8433,37 @@ void MainWindow::wireMeters()
         updateStatusBarMinimumWidth();
         if (present) updatePgxlStyle();
     });
+
+    // KPA500 main-window indicator — RFC #7092.
+    // Six states in priority order: FAULT > TX > OPERATE > STANDBY > OFF > "–".
+    // Passive widget; show/hide on detectedChanged only (not on radio-disconnect teardown).
+    auto updateKpa500Style = [this, setIndicatorStyle](bool force) {
+        const bool live = m_kpa500Conn.isConnected() && m_kpa500Conn.isResponding();
+        const auto [label, token] = kpa500IndicatorState(
+            m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters());
+        if (!force && m_kpa500StateLabel->text() == label) {
+            return;
+        }
+        setIndicatorStyle(m_kpa500Indicator, m_kpa500StateLabel, label, token);
+        // Accessibility: state word in the name, not just color (docs/a11y.md).
+        m_kpa500Container->setAccessibleName(
+            QStringLiteral("KPA500: %1").arg(
+                label == QStringLiteral("–") ? QStringLiteral("Unknown") : label));
+    };
+    updateKpa500Style(true);
+    connect(&m_kpa500Conn, &Kpa500Connection::detectedChanged, this, [this, updateKpa500Style](bool detected) {
+        m_kpa500Container->setVisible(detected);
+        m_kpa500Separator->setVisible(detected);
+        updateStatusBarMinimumWidth();
+        if (detected) {
+            updateKpa500Style(false);
+        }
+    });
+    connect(&m_kpa500Conn, &Kpa500Connection::statusUpdated, this,
+            [updateKpa500Style](const AetherSDR::Kpa500::Status&) { updateKpa500Style(false); });
+    connect(&m_kpa500Conn, &Kpa500Connection::respondingChanged, this,
+            [updateKpa500Style]() { updateKpa500Style(false); });
+
     // Drain current and PA heatsink temperature, relayed by the radio as the
     // PGXL's ID and TEMP meters. The applet prefers these while they are
     // fresh and falls back to the PGXL's own values; see

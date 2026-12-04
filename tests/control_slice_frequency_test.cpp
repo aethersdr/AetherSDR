@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QThread>
 
+#include <cmath>
 #include <cstdio>
 #include <limits>
 
@@ -333,6 +334,40 @@ void numericDomainBoundary()
           "report beyond the shared ceiling clears observation knowledge");
 }
 
+void transverterTuneRefusalReachesTheClient()
+{
+    Fixture f;
+    f.backend->caps.maxSlices = 1;
+    f.backend->caps.clientTransverters = ClientTransverterSupport{};
+    f.backend->caps.canTransmit = true;
+    f.backend->caps.tuningMinHz = 100'000;
+    f.backend->caps.tuningMaxHz = 60'000'000;
+    SliceDelta selection;
+    selection.txSlice = true;
+    selection.mode = QStringLiteral("USB");
+    f.radio.slice(0)->applyChanges(selection);
+    const ClientTransverter transverter{QStringLiteral("2m"), 28.0, 30.0, 116.0};
+    check(f.radio.setClientTransverters({transverter}), "fixture has a client transverter");
+    f.radio.radioTransmitConfirmed(false);
+    f.radio.transmitModel().setVoxEnable(true);
+    check(f.radio.transmitModel().voxEnable(), "VOX is armed on the native band");
+
+    const QJsonObject refused = f.tune(f.params(144'300'000));
+    check(error(refused) == QStringLiteral("request.conflict")
+              && refused.value("error").toObject().value("message").toString().contains("VOX")
+              && !refused.contains("result") && f.backend->tunes == 0,
+          "the RPC returns the VOX refusal and sends no frequency command");
+
+    f.radio.transmitModel().setVoxEnable(false);
+    check(f.tune(f.params(144'300'000)).value("result").toObject().value("accepted").toBool()
+              && f.backend->tunes == 1 && std::llround(f.backend->lastHz) == 28'300'000,
+          "turning VOX off admits the RF tune and dispatches the IF");
+    check(f.tune(f.params()).value("result").toObject().value("accepted").toBool()
+              && f.backend->tunes == 2 && f.backend->lastHz == 14'230'000
+              && f.radio.activeClientTransverter(),
+          "the RPC can also tune the native range and leave the interlock armed");
+}
+
 void lifetimeAndBinding()
 {
     Fixture f;
@@ -407,6 +442,7 @@ int main(int argc, char** argv)
     authoritativeObservations();
     coverageAndSafety();
     numericDomainBoundary();
+    transverterTuneRefusalReachesTheClient();
     lifetimeAndBinding();
     requestBudget();
     return failures == 0 ? 0 : 1;

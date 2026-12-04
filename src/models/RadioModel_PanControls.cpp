@@ -141,23 +141,25 @@ ReceiveDispatch RadioModel::requestPanCreation(QObject* context, const PanCreati
     };
     const quint64 ticket = ++m_nextPanCreation;
     m_pendingPanCreations.insert(ticket, request);
-    QTimer* deadline = new QTimer(this);
-    deadline->setObjectName(QStringLiteral("panCreationDeadline"));
-    deadline->setSingleShot(true);
-    request->deadline = deadline;
-    connect(deadline, &QTimer::timeout, this, [alive, ticket] {
-        if (!alive) { return; }
-        const auto request = alive->m_pendingPanCreations.value(ticket);
-        if (!request || request->notified) { return; }
-        request->notified = true;
-        if (request->deadline) { request->deadline->deleteLater(); }
-        const PanCreationCompletion completion = std::exchange(request->completion, {});
-        if (request->owner && completion) {
-            completion({RadioControlReply::Kind::Failed, -1,
-                        QStringLiteral("pan creation outcome is unconfirmed; no retry was sent")}, nullptr);
-        }
-    });
-    deadline->start(10000);
+    if (!control->createWaitsForLocalBuild) {
+        QTimer* deadline = new QTimer(this);
+        deadline->setObjectName(QStringLiteral("panCreationDeadline"));
+        deadline->setSingleShot(true);
+        request->deadline = deadline;
+        connect(deadline, &QTimer::timeout, this, [alive, ticket] {
+            if (!alive) { return; }
+            const auto request = alive->m_pendingPanCreations.value(ticket);
+            if (!request || request->notified) { return; }
+            request->notified = true;
+            if (request->deadline) { request->deadline->deleteLater(); }
+            const PanCreationCompletion completion = std::exchange(request->completion, {});
+            if (request->owner && completion) {
+                completion({RadioControlReply::Kind::Failed, -1,
+                            QStringLiteral("pan creation outcome is unconfirmed; no retry was sent")}, nullptr);
+            }
+        });
+        deadline->start(10000);
+    }
     const RadioControlFence current = [alive, session, ticket] {
         if (!alive || !alive->controlSessionCurrent(session)) { return false; }
         const auto request = alive->m_pendingPanCreations.value(ticket);
@@ -233,9 +235,17 @@ ReceiveDispatch RadioModel::requestPanDisplay(PanadapterModel* pan, const PanDis
     };
     PanDisplayRequest guarded = request;
     if (request.field == PanDisplayField::DaxIqChannel) { guarded.guard = pan->beginIqBinding(); }
+    if (PanGeometryRequest* geometry = std::get_if<PanGeometryRequest>(&guarded.value);
+        geometry && geometry->centerMhz && usesClientTransverters()) {
+        // The pan is held in RF; the backend's scope is on the IF.
+        geometry->centerMhz = m_clientXvtrs.shiftToRadioMhz(*geometry->centerMhz);
+    }
     const ReceiveDispatch result = control && control->supports(request.field) && current()
         ? m_backend->requestPanDisplay(backendPanIdFor(pan->panId()), waterfallId, guarded, completion, current)
         : ReceiveDispatch::Unsupported;
+    if (original && request.field == PanDisplayField::RfGain && result != ReceiveDispatch::Unsupported) {
+        original->noteRfGainRequest(std::get<int>(request.value));
+    }
     if (alive && controlSessionCurrent(session) && announce) {
         reportReceiveDispatch(result, QStringLiteral("pan display"));
     }

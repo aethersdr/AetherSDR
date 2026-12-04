@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CanonSurface.h"
+#include "CwDecodeTextRun.h"
 
 #include <QPoint>
 #include <QWidget>
@@ -96,11 +97,17 @@ public:
     int pitchRangeHigh()  const;
     // Sets both decoder range sliders to the saved shared ranges.
     void restoreCwRanges();
+    // Sets the Sens slider and its threshold to the selected decoder's saved
+    // value, and ggmorse's threshold to ggmorse's saved value even when a neural
+    // decoder is selected.  Does nothing while the slider holds an unsaved change.
+    void restoreCwSens();
+    // Saves a Sens change that is still waiting for its debounced save.
+    void flushCwSens();
 
     // RTTY decode panel
     void  setRttyPanelVisible(bool visible);
     void  appendRttyText(const QString& text, float confidence);
-    void  setRttyStats(float markLevel, float spaceLevel, float snrDb, bool locked);
+    void  setRttyStats(float level, float snrDb, bool locked);
     void  setRttyInputHint(const QString& hint, const QString& reason);
     void  clearRttyText();
     // Show the slice's mark / shift without emitting rttyMarkHzChanged /
@@ -113,7 +120,7 @@ public:
     // Per-character confidence below which appendRttyText() drops the
     // character (#5028).  Confidence is max(mark,space)/(mark+space), so it
     // lives in [0.5, 1.0]; the slider maps 0..100 onto 0.50..0.95.
-    float rttyConfThreshold() const { return m_rttyConfThreshold; }
+    float rttyConfThreshold() const;
 
     QSize sizeHint() const override { return {800, 316}; }
 
@@ -142,6 +149,9 @@ signals:
     // decoder's Sens filter) — the stream the CW callsign spotter watches
     // for "DE <call> <call>".
     void cwRxTextDisplayed(const QString& text);
+    // The operator picked a callsign in the CW text (double-click, or the
+    // context menu's entry): it becomes the DX call for CWX macros.
+    void cwCallsignPicked(const QString& call);
 
     // RTTY
     void rttyMarkHzChanged(int hz);
@@ -161,6 +171,8 @@ private:
     void applyCwFont();
     // Change the decoded-text font size by `delta` px, clamp, and persist (#3628).
     void adjustCwFont(int delta);
+    // The callsign at a point of the CW text's viewport, or empty.
+    QString cwCallsignAt(const QPoint& viewportPos) const;
     // Persist + clamp the CW panel height after a grip drag (#3628).
     void setCwPanelHeight(int h);
 
@@ -230,7 +242,7 @@ private:
     int           m_cwResizeStartY{0};
     int           m_cwResizeStartH{0};
 
-    enum class CwTextSource { None, Rx, Tx };
+    using CwTextSource = CwDecodeText::Source;
     CwTextSource  m_lastCwTextSource{CwTextSource::None};
 
     // RTTY decode
@@ -243,7 +255,8 @@ private:
     QComboBox*    m_rttyBaudCombo{nullptr};
     QPushButton*  m_rttyRevBtn{nullptr};
     QSlider*      m_rttySensSlider{nullptr};
-    float         m_rttyConfThreshold{0.5f};   // slider default 0 = the confidence floor: never drops
+    bool          m_rttySensUnsaved{false};
+    void          flushRttySens();
 };
 
 } // namespace AetherSDR

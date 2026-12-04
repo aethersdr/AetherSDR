@@ -1,6 +1,8 @@
 #include "SpectrumWidget.h"
+#include "models/DiversityPairPolicy.h"
 #include "SpectrumTraceBins.h"
 #include "SpectrumChromeGeometry.h"
+#include "SmartMtrLabelStrip.h"
 #include "SpectrumSquelchLogic.h"
 #include "ScopedChildWidget.h"
 
@@ -17,6 +19,7 @@
 #include "NativeWidgetTopology.h"
 #include "PanadapterRenderScheduler.h"
 #include "PanadapterMessageOverlay.h"
+#include "PanViewLockPolicy.h"
 #include "SoftwareOpenGlRequest.h"
 #include "SpectrumOverlayMenu.h"
 #include "RfGainPresentation.h"
@@ -50,6 +53,7 @@
 #include <QGestureEvent>
 #include <QPinchGesture>
 #include <QMenu>
+#include <QAction>
 #include <QActionGroup>
 #include <QToolTip>
 #include <QDialog>
@@ -242,23 +246,25 @@ bool overlayIsDiversityPairCandidate(const SpectrumWidget::SliceOverlay& overlay
 bool overlaysAreAttachedDiversityPair(const SpectrumWidget::SliceOverlay* active,
                                       const SpectrumWidget::SliceOverlay& overlay)
 {
-    if (!active || active->sliceId == overlay.sliceId
-        || !active->diversity || !overlay.diversity) {
+    if (!active || active->sliceId == overlay.sliceId) {
         return false;
     }
-
-    const bool parentChildPair =
-        (active->diversityParent && overlay.diversityChild)
-        || (active->diversityChild && overlay.diversityParent);
-    if (parentChildPair) {
-        return true;
-    }
-
-    if (active->diversityIndex >= 0 && overlay.diversityIndex >= 0) {
-        return active->diversityIndex != overlay.diversityIndex;
-    }
-
-    return true;
+    // Every overlay here is on this widget's pan, so the shared rule's
+    // partner index decides. Until both overlays carry a usable index, the
+    // same-pan fallback keeps them attached, as before #7448.
+    auto view = [](const SpectrumWidget::SliceOverlay& o) {
+        DiversityPairPolicy::SliceView v;
+        v.sliceId = o.sliceId;
+        v.diversity = o.diversity;
+        v.parent = o.diversityParent;
+        v.child = o.diversityChild;
+        v.diversityIndex = o.diversityIndex;
+        // Non-empty on purpose, so the policy's same-pan fallback applies
+        // and an overlay pair with no role or index metadata stays attached.
+        v.panId = QStringLiteral("this-pan");
+        return v;
+    };
+    return DiversityPairPolicy::isSamePair(view(*active), view(overlay));
 }
 
 int diversityOrderKeyForVfo(const VfoPos& vfo)
@@ -270,7 +276,6 @@ int diversityOrderKeyForVfo(const VfoPos& vfo)
     return VfoWidget::diversityPairOrderKey(
         vfo.overlay->diversityParent,
         vfo.overlay->diversityChild,
-        vfo.overlay->diversityIndex,
         vfo.sliceId);
 }
 
@@ -337,12 +342,9 @@ void assignDiversityPairDirections(const QVector<VfoPos>& vfos,
         return vfos[lhs].sliceId < vfos[rhs].sliceId;
     });
 
-    // After the sort, index 0 is the parent / master slice (the one DIV was
-    // enabled on, which SmartSDR tags "DIV") when the radio reports the
-    // diversity_parent / diversity_index metadata; absent that, diversityOrder-
-    // KeyForVfo falls back to slice ID and index 0 is the lower-numbered slice.
-    // diversityPairFlagDir locks index 0 RIGHT to match SmartSDR's layout and
-    // index 1 LEFT; see its comment for the fallback case.
+    // After the sort, position 0 is the DIV parent when the radio reports
+    // diversity_parent, else the lower slice ID. diversityPairFlagDir locks
+    // it RIGHT to match SmartSDR and position 1 LEFT.
     dirMap[vfos[diversityIndices[0]].sliceId] =
         VfoWidget::diversityPairFlagDir(0);
     dirMap[vfos[diversityIndices[1]].sliceId] =
@@ -354,7 +356,11 @@ void assignModeForcedDirections(const QVector<SpectrumWidget::SliceOverlay>& ove
 {
     for (const SpectrumWidget::SliceOverlay& overlay : overlays) {
         if (drawsRttyToneCues(overlay.mode)) {
-            dirMap[overlay.sliceId] = VfoWidget::ForceRight;
+            // Runs after the diversity and split passes: a pair lock wins (#7215).
+            const auto locked = dirMap.constFind(overlay.sliceId);
+            const bool isLocked = locked != dirMap.constEnd();
+            dirMap[overlay.sliceId] = VfoWidget::rttyFlagDir(
+                isLocked, isLocked ? *locked : VfoWidget::Auto);
         }
     }
 }
@@ -1059,6 +1065,10 @@ QVariantMap SpectrumWidget::panstatsSnapshot(bool reset)
         static_cast<double>(m_panStats.fftVboBytes) / secs;
     m[QStringLiteral("overlayRebuildsPerSec")] = m_panStats.overlayRebuilds / secs;
     m[QStringLiteral("overlayRebuildMsPerSec")] = msPerSec(m_panStats.overlayRebuildUs);
+    m[QStringLiteral("overlayFrequencyRebuildsPerSec")] =
+        m_panStats.overlayFrequencyRebuilds / secs;
+    m[QStringLiteral("overlayFrequencyRebuildMsPerSec")] =
+        msPerSec(m_panStats.overlayFrequencyRebuildUs);
     m[QStringLiteral("overlayUploadBytesPerSec")] =
         static_cast<double>(m_panStats.overlayUploadBytes) / secs;
     m[QStringLiteral("previewOverlayTransformsPerSec")] =
@@ -1797,6 +1807,7 @@ QVariantMap SpectrumWidget::automationDisplaySettingsSnapshot() const
     snap[QStringLiteral("fftFillColor")] = m_fftFillColor.name();
     snap[QStringLiteral("noiseFloorEnable")] = m_noiseFloorEnable;
     snap[QStringLiteral("noiseFloorPosition")] = m_noiseFloorPosition;
+    snap[QStringLiteral("viewLocked")] = m_viewLocked;
 
     // WATERFALL
     snap[QStringLiteral("wfBlankerEnabled")] = m_wfBlankerEnabled;
@@ -2363,6 +2374,22 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     m_zoomOutBtn->installEventFilter(this);
     m_zoomInBtn->installEventFilter(this);
 
+    // Lock view: hold this pan's visible range while tuning (PanViewLockPolicy.h).
+    // Checkable so its state is always on screen; the glyph mirrors the VFO
+    // lock button's open/closed padlock.
+    m_viewLockBtn = makeBtn(QString::fromUtf8("\xF0\x9F\x94\x93"),  // 🔓
+                            QStringLiteral("panViewLockBtn"), tr("Lock view"));
+    m_viewLockBtn->setCheckable(true);
+    m_viewLockBtn->installEventFilter(this);
+    setViewLockAvailable(true);
+    // toggled, not clicked: keyboard, accessibility and the bridge's toggle
+    // reach the button through QAbstractButton::toggle(), which never emits
+    // clicked. setViewLocked() blocks this signal, so only operator input lands.
+    connect(m_viewLockBtn, &QPushButton::toggled, this, [this](bool checked) {
+        setViewLocked(checked);
+        emit viewLockToggled(checked);
+    });
+
     // SmartSDR pcap: B sends "band_zoom=1", S sends "segment_zoom=1"
     connect(m_zoomBandBtn, &QPushButton::clicked, this, [this]() {
         emit bandZoomRequested();
@@ -2540,7 +2567,7 @@ bool SpectrumWidget::vfoFlagOnLeftForSlice(
             int x = mhzToX(markerMhz);
             if (drawsRttyToneCues(overlay.mode)) {
                 const double hiMhz = markerMhz + overlay.filterHighHz / 1.0e6;
-                x = mhzToX(hiMhz) + 4;
+                x = mhzToX(hiMhz) + VfoWidget::kRttyFlagEdgeGapPx;
             }
             vfos.append({overlay.sliceId, x, widget, overlay.splitPartnerId, &overlay});
         }
@@ -2740,7 +2767,7 @@ VfoWidget* SpectrumWidget::addVfoWidget(int sliceId)
     // While FFT frames are presenting, the next one redraws the labels; a
     // render of their own is another whole-window composite (#6883).
     connect(w, &VfoWidget::smartMtrLabelsChanged, this, [this]() {
-        markOverlayDirty("smartMtr", !deferPresentToFft());
+        invalidateSmartMtrLabels();
     });
     m_vfoWidgets[sliceId] = w;
     w->show();
@@ -2790,7 +2817,7 @@ void SpectrumWidget::adoptVfoWidget(int sliceId, VfoWidget* widget)
     widget->setProperty("sliceId", sliceId);
     installVfoCursorEventFilter(widget);
     connect(widget, &VfoWidget::smartMtrLabelsChanged, this,
-            [this]() { markOverlayDirty("smartMtr", !deferPresentToFft()); });
+            [this]() { invalidateSmartMtrLabels(); });
     m_vfoWidgets[sliceId] = widget;
     widget->show();
     widget->raise();
@@ -4478,6 +4505,44 @@ void SpectrumWidget::propagateGlobalDisplayToggle(
             applyToSibling(sw);
         }
     }
+}
+
+// Shared body for setSpotMarkersOnPan() and loadSpotMarkersOnPan(). Returns
+// true when the value changed and the caller should proceed with its own
+// post-step (emit or nothing). (#5711)
+bool SpectrumWidget::applySpotMarkersOnPan(bool on)
+{
+    if (m_spotMarkersOnPan == on)
+        return false;
+    m_spotMarkersOnPan = on;
+    if (!on) {
+        // Clear all hover/hit state. The queued tooltip refresh at the bottom
+        // of drawSpotMarkers() reads m_spotClickRects and m_hoveredSpotKey
+        // regardless of the draw gate, so stale state produces tooltips for
+        // labels that are no longer painted.
+        m_hoveredSpotKey.clear();
+        m_lastTooltipRect = {};
+        m_spotClickRects.clear();
+        m_spotClusters.clear();
+    }
+    markOverlayDirty();
+    return true;
+}
+
+void SpectrumWidget::loadSpotMarkersOnPan(bool on)
+{
+    // wirePanDisplayStatus() restore path: applies all side effects but no
+    // signal, so no redundant write is scheduled for the value just read. (#5711)
+    applySpotMarkersOnPan(on);
+}
+
+void SpectrumWidget::setSpotMarkersOnPan(bool on)
+{
+    // Per-pan, NOT propagated to siblings — a multi-band setup where spot
+    // labels are useful on one pan and distracting on another is the expected
+    // case. Persisted via ClientDisplaySettings through MainWindow (#5711).
+    if (applySpotMarkersOnPan(on))
+        emit spotMarkersOnPanChanged(on);
 }
 
 void SpectrumWidget::setShowWsjtxFreq(bool on) {
@@ -6616,6 +6681,38 @@ void SpectrumWidget::handleWaterfallFrequencyFrameChange(double oldCenterMhz,
     }
 }
 
+void SpectrumWidget::applyWaterfallViewFrameChange(double oldCenterMhz,
+                                                   double oldBandwidthMhz,
+                                                   double newCenterMhz,
+                                                   double newBandwidthMhz)
+{
+#ifdef AETHER_GPU_SPECTRUM
+    const bool dssMeshReady = m_dssMeshReady;
+#else
+    constexpr bool dssMeshReady = false;
+#endif
+    switch (waterfallViewFrameAction(
+                waterfallRowFramesReady(),
+                m_spectrumRenderMode == SpectrumRenderMode::Mode3D,
+                dssMeshReady, m_wfLive, m_dss.historyRowCount() > 0)) {
+    case WaterfallViewFrameAction::Reproject:
+        handleWaterfallFrequencyFrameChange(oldCenterMhz, oldBandwidthMhz,
+                                            newCenterMhz, newBandwidthMhz);
+        break;
+    case WaterfallViewFrameAction::RebuildDssHistory: {
+        // Effective (cropped) bandwidth -- see rebuildDssViewportFromHistory()'s
+        // matching comment; newBandwidthMhz is a raw target here.
+        const double effNewBw = panEdgeCropActive()
+            ? newBandwidthMhz * (1.0 - 2.0 * kEdgeTaperFraction)
+            : newBandwidthMhz;
+        rebuildDssViewportFromHistoryForFrame(newCenterMhz, effNewBw);
+        break;
+    }
+    case WaterfallViewFrameAction::None:
+        break;
+    }
+}
+
 bool SpectrumWidget::frequencyPreviewAvailable() const
 {
 #ifdef AETHER_GPU_SPECTRUM
@@ -6655,7 +6752,7 @@ bool SpectrumWidget::updateFrequencyPreview(double oldCenterMhz,
         // dirty flag is frozen, so use that as the overlay transform base.
         bool overlayDirty = false;
 #ifdef AETHER_GPU_SPECTRUM
-        overlayDirty = m_overlayStaticDirty;
+        overlayDirty = m_overlayStaticDirty || m_overlayFrequencyDirty;
 #endif
         m_frequencyPreviewOverlayBaseCenterMhz = overlayDirty
             ? newCenterMhz : oldCenterMhz;
@@ -6707,27 +6804,8 @@ void SpectrumWidget::commitFrequencyPreview()
     m_frequencyPreviewActive = false;
     QElapsedTimer timer;
     timer.start();
-#ifdef AETHER_GPU_SPECTRUM
-    const bool rowFrequencyFrames =
-        m_wfPipelineMode == WaterfallPipelineMode::RowFrequencyFrames
-        && m_wfFrameTexReady;
-#else
-    constexpr bool rowFrequencyFrames = false;
-#endif
-    if (!rowFrequencyFrames) {
-        handleWaterfallFrequencyFrameChange(baseCenterMhz, baseBandwidthMhz,
-                                            targetCenterMhz, targetBandwidthMhz);
-    } else if (m_spectrumRenderMode == SpectrumRenderMode::Mode3D) {
-        if (!m_wfLive && m_dss.historyRowCount() > 0) {
-            // Effective (cropped) bandwidth -- see rebuildDssViewportFromHistory()'s
-            // matching comment; this call site is its own raw target, not
-            // inherited from an already-cropped local.
-            const double effTargetBw = panEdgeCropActive()
-                ? targetBandwidthMhz * (1.0 - 2.0 * kEdgeTaperFraction)
-                : targetBandwidthMhz;
-            rebuildDssViewportFromHistoryForFrame(targetCenterMhz, effTargetBw);
-        }
-    }
+    applyWaterfallViewFrameChange(baseCenterMhz, baseBandwidthMhz,
+                                  targetCenterMhz, targetBandwidthMhz);
     m_frequencyPreviewCommitLastNs = timer.nsecsElapsed();
     m_frequencyPreviewCommitMaxNs = std::max(
         m_frequencyPreviewCommitMaxNs, m_frequencyPreviewCommitLastNs);
@@ -7415,8 +7493,10 @@ void SpectrumWidget::showInterlockNotification(const QString& message,
         || key.startsWith(QStringLiteral("pan-tx-inhibit:"))
         || key.startsWith(QStringLiteral("local-ptt:"))
         || key.startsWith(QStringLiteral("tx-filter:"));
+    // A keyed transmission that did not go out (RadioModel, "tx-failed:N").
+    const bool txFailed = key.startsWith(QStringLiteral("tx-failed:"));
     raiseWarningCard(QStringLiteral("interlock.active"),
-                     txBlock ? tr("Transmit disabled") : tr("Notice"),
+                     txFailed ? tr("TX failed") : txBlock ? tr("Transmit disabled") : tr("Notice"),
                      text, durationMs);
 }
 
@@ -7847,6 +7927,23 @@ bool SpectrumWidget::reprojectSpectrum(double oldCenterMhz, double oldBandwidthM
         || !m_kiwiSdrFftTrace.isEmpty();
 }
 
+double SpectrumWidget::panCenterTargetMhz() const
+{
+    const bool animating = m_panCenterAnim
+        && m_panCenterAnim->state() != QAbstractAnimation::Stopped;
+    return followReferenceCenterMhz(m_centerMhz, m_panCenterTarget, animating);
+}
+
+bool SpectrumWidget::waterfallRowFramesReady() const
+{
+#ifdef AETHER_GPU_SPECTRUM
+    return m_wfPipelineMode == WaterfallPipelineMode::RowFrequencyFrames
+        && m_wfFrameTexReady && m_wfSupplementalGpuTex != nullptr;
+#else
+    return false;
+#endif
+}
+
 void SpectrumWidget::setFrequencyRange(double centerMhz, double bandwidthMhz)
 {
     if (!panGeometryConfirmationRequired()) {
@@ -8093,14 +8190,14 @@ void SpectrumWidget::setFrequencyRangeInternal(double centerMhz, double bandwidt
         m_panCenterStart = m_centerMhz;
     }
 
-    // Scroll waterfall history to align with the new center before the visual
-    // center animation lands. During rapid edge-follow retargets the waterfall
-    // image is already in the previous target's coordinate frame, so reproject
-    // from m_panCenterTarget rather than the mid-animation visual center.
-    handleWaterfallFrequencyFrameChange(waterfallSourceCenterMhz,
-                                        m_bandwidthMhz,
-                                        centerMhz,
-                                        m_bandwidthMhz);
+    // Row-frame pipelines leave the rows alone and follow m_centerMhz as it
+    // animates, in step with the trace and scale. The legacy pipeline stores
+    // view-frame pixels, already in the previous target's frame during rapid
+    // edge-follow retargets, so it reprojects from m_panCenterTarget.
+    applyWaterfallViewFrameChange(waterfallSourceCenterMhz,
+                                  m_bandwidthMhz,
+                                  centerMhz,
+                                  m_bandwidthMhz);
 
     m_panCenterTarget = centerMhz;
 
@@ -8514,13 +8611,18 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
         markOverlayDirty();
     } else {
         auto& o = m_sliceOverlays[idx];
-        if (o.freqMhz == freq && o.filterLowHz == fLow && o.filterHighHz == fHigh &&
-            o.isTxSlice == tx && o.isActive == active && o.mode == mode &&
-            o.rttyMark == rttyMark && o.rttyShift == rttyShift &&
-            o.ritOn == ritOn && o.ritFreq == ritFreq &&
-            o.xitOn == xitOn && o.xitFreq == xitFreq &&
-            o.diversity == diversity && o.diversityParent == diversityParent &&
-            o.diversityChild == diversityChild && o.diversityIndex == diversityIndex)
+        const bool frequencyChanged = o.freqMhz != freq;
+        const bool otherFieldsChanged =
+            o.filterLowHz != fLow || o.filterHighHz != fHigh ||
+            o.isTxSlice != tx || o.isActive != active || o.mode != mode ||
+            o.rttyMark != rttyMark || o.rttyShift != rttyShift ||
+            o.ritOn != ritOn || o.ritFreq != ritFreq ||
+            o.xitOn != xitOn || o.xitFreq != xitFreq ||
+            o.diversity != diversity || o.diversityParent != diversityParent ||
+            o.diversityChild != diversityChild || o.diversityIndex != diversityIndex;
+        const OverlayRepaint repaint = overlayRepaintForSliceChange(
+            frequencyChanged, otherFieldsChanged, cursorReadoutShowing());
+        if (repaint == OverlayRepaint::None)
             return;
         o.freqMhz = freq; o.filterLowHz = fLow; o.filterHighHz = fHigh;
         o.isTxSlice = tx; o.isActive = active;
@@ -8531,7 +8633,11 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
         o.mode = mode; o.rttyMark = rttyMark; o.rttyShift = rttyShift;
         o.ritOn = ritOn; o.ritFreq = ritFreq;
         o.xitOn = xitOn; o.xitFreq = xitFreq;
-        markOverlayDirty();
+        if (repaint == OverlayRepaint::FrequencyLayer) {
+            markFrequencyOverlayDirty();
+        } else {
+            markOverlayDirty("slice");
+        }
     }
 }
 
@@ -8596,6 +8702,93 @@ void SpectrumWidget::setCenterLockSliceId(int sliceId)
     markOverlayDirty();
 }
 
+void SpectrumWidget::setViewLocked(bool locked)
+{
+    if (m_viewLocked == locked) {
+        return;
+    }
+    if (locked) {
+        // A restore or the bridge can lock mid-gesture. A span drag ends here
+        // and a zoom still settling lands now, so nothing moves the view once
+        // it is locked; a pan drag already goes inert under the lock.
+        if (m_draggingBandwidth) {
+            endBandwidthDrag();
+            m_spotClickConsumed = true;  // the press began a drag, not a click
+        } else {
+            finishFrequencyRangeSettleUpdate();
+        }
+    }
+    m_viewLocked = locked;
+    if (m_viewLockBtn) {
+        const QSignalBlocker blocker(m_viewLockBtn);
+        m_viewLockBtn->setChecked(locked);
+        m_viewLockBtn->setText(locked ? QString::fromUtf8("\xF0\x9F\x94\x92")    // 🔒
+                                      : QString::fromUtf8("\xF0\x9F\x94\x93"));  // 🔓
+    }
+    // Engaging mid-drag must stop an edge pan already in flight.
+    if (locked && m_vfoDragEdgePanTimer && m_vfoDragEdgePanTimer->isActive()) {
+        m_vfoDragEdgePanTimer->stop();
+    }
+    setBandSegmentZoomAvailable(m_bandSegZoomAvailable, m_bandSegZoomNativeSpan,
+                                m_bandSegZoomBlockedReason);
+    setSpanControlPlacement(m_spanControlLive, m_spanControlRadioWide, m_spanControlFixed);
+    updateAccessibleStateDescription();
+    QAccessibleEvent event(this, QAccessible::DescriptionChanged);
+    QAccessible::updateAccessibility(&event);
+}
+
+double SpectrumWidget::viewLockHoldBandwidthMhz() const
+{
+    return PanViewLockPolicy::holdBandwidthMhz(effectiveBandwidthMhz(), m_bandwidthMhz,
+                                               m_viewHoldFraction);
+}
+
+QString SpectrumWidget::viewLockZoomTip() const
+{
+    return tr("Lock view is on: unlock the view to zoom.");
+}
+
+bool SpectrumWidget::frequencyInView(double mhz) const
+{
+    return PanViewLockPolicy::targetInView(mhz, m_centerMhz, viewLockHoldBandwidthMhz());
+}
+
+void SpectrumWidget::setViewHoldFraction(double fraction)
+{
+    m_viewHoldFraction = std::clamp(fraction, 0.0, 1.0);
+    updateViewLockToolTip();
+}
+
+void SpectrumWidget::setViewLockAvailable(bool available, const QString& reason)
+{
+    m_viewLockAvailable = available;
+    m_viewLockUnavailableReason = reason;
+    if (m_viewLockBtn) {
+        m_viewLockBtn->setEnabled(available);
+    }
+    updateViewLockToolTip();
+}
+
+void SpectrumWidget::updateViewLockToolTip()
+{
+    if (!m_viewLockBtn) {
+        return;
+    }
+    QString text = m_viewLockUnavailableReason;
+    if (m_viewLockAvailable) {
+        text = tr("Lock view: freeze this panadapter's frequency range. Panning "
+                  "and zooming are off and a dragged slice stops at the edge; "
+                  "jumping to an off-screen frequency still moves the view.");
+        if (m_viewHoldFraction < 1.0) {
+            text += QLatin1Char(' ')
+                + tr("This radio holds only the middle %1% of the display.")
+                      .arg(qRound(m_viewHoldFraction * 100.0));
+        }
+    }
+    m_viewLockBtn->setToolTip(text);
+    m_viewLockBtn->setAccessibleDescription(text);
+}
+
 void SpectrumWidget::setSliceLinkPairs(const QVector<SliceLinkPair>& pairs)
 {
     if (m_sliceLinkPairs == pairs) {
@@ -8625,6 +8818,9 @@ void SpectrumWidget::updateAccessibleStateDescription()
         parts << tr("Center Lock enabled for Slice %1").arg(sliceName);
     } else {
         parts << tr("Center Lock is off");
+    }
+    if (m_viewLocked) {
+        parts << tr("View locked");
     }
     for (const SliceLinkPair& pair : std::as_const(m_sliceLinkPairs)) {
         QString aName = QString::number(pair.aSliceId);
@@ -8658,7 +8854,13 @@ void SpectrumWidget::setSliceOverlayFreq(int sliceId, double freqMhz)
         if (so.sliceId == sliceId) {
             if (so.freqMhz == freqMhz) return;  // unchanged — no repaint needed
             so.freqMhz = freqMhz;
-            markOverlayDirty();  // repaint so markers reflect the new frequency (#1272)
+            // Repaint so markers reflect the new frequency (#1272).
+            if (overlayRepaintForSliceChange(true, false, cursorReadoutShowing())
+                    == OverlayRepaint::FrequencyLayer) {
+                markFrequencyOverlayDirty();
+            } else {
+                markOverlayDirty("slice");
+            }
             return;
         }
     }
@@ -8703,7 +8905,14 @@ void SpectrumWidget::setSplitPair(int rxSliceId, int txSliceId)
 void SpectrumWidget::setVfoFrequency(double freqMhz)
 {
     auto* o = const_cast<SliceOverlay*>(activeOverlay());
-    if (o) { o->freqMhz = freqMhz; markOverlayDirty(); }
+    if (!o) { return; }
+    o->freqMhz = freqMhz;
+    if (overlayRepaintForSliceChange(true, false, cursorReadoutShowing())
+            == OverlayRepaint::FrequencyLayer) {
+        markFrequencyOverlayDirty();
+    } else {
+        markOverlayDirty("slice");
+    }
 }
 
 void SpectrumWidget::setVfoFilter(int lowHz, int highHz)
@@ -10046,7 +10255,7 @@ bool SpectrumWidget::spectrumDefaultsToCrosshairAt(const QPoint& localPos) const
         return false;
     }
 
-    if (m_showSpots) {
+    if (m_showSpots && m_spotMarkersOnPan) {
         for (const auto& hitRect : m_spotClickRects) {
             if (hitRect.rect.contains(localPos)) {
                 return false;
@@ -10074,6 +10283,14 @@ static double snapToStep(double mhz, int stepHz)
     if (stepHz <= 0) return mhz;
     const double stepMhz = stepHz / 1e6;
     return std::round(mhz / stepMhz) * stepMhz;
+}
+
+double SpectrumWidget::snapClickTarget(double rawMhz) const
+{
+    return m_viewLocked
+        ? PanViewLockPolicy::snapClickOnStep(rawMhz, m_centerMhz,
+                                             viewLockHoldBandwidthMhz(), m_stepHz)
+        : snapToStep(rawMhz, m_stepHz);
 }
 
 void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
@@ -10131,7 +10348,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
     }
 
     // Click on a spot label → tune to that frequency
-    if (m_showSpots && ev->button() == Qt::LeftButton) {
+    if (m_showSpots && m_spotMarkersOnPan && ev->button() == Qt::LeftButton) {
         const QPoint pos(static_cast<int>(ev->position().x()), y);
         for (const auto& hr : m_spotClickRects) {
             if (hr.rect.contains(pos)) {
@@ -10149,7 +10366,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
                     // spot range.  Optionally snap to the slice's step size to
                     // counter detector edge-bin imprecision.
                     const double tuneMhz = m_sHistorySnapToStep
-                        ? snapToStep(hr.freqMhz, m_stepHz)
+                        ? snapClickTarget(hr.freqMhz)
                         : hr.freqMhz;
                     emit frequencyClicked(tuneMhz);
                 }
@@ -10186,6 +10403,10 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
             return;
         }
 
+        if (m_viewLocked) {
+            ev->accept();  // frozen range: no span drag
+            return;
+        }
         m_draggingBandwidth = true;
         const QPointF localPosition = mapFromGlobal(ev->globalPosition());
         m_bwDragStartX = static_cast<int>(std::lround(localPosition.x()));
@@ -10551,7 +10772,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
                     [this, id = so.sliceId]{ emit sliceCloseRequested(id); });
                 menu.addAction(QString("Move Slice %1 Here").arg(letter), this,
                     [this, id = so.sliceId]{ emit sliceTuneRequested(id, m_centerMhz); });
-                menu.addAction(QString("Center Slice %1").arg(letter), this,
+                QAction* centerAct = menu.addAction(QString("Center Slice %1").arg(letter), this,
                     [this, freq = so.freqMhz]{
                         if (!panGeometryConfirmationRequired()) {
                             m_centerMhz = freq;
@@ -10560,6 +10781,10 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
                         }
                         emit centerChangeRequested(freq);
                     });
+                if (m_viewLocked) {
+                    centerAct->setEnabled(false);
+                    centerAct->setStatusTip(tr("Lock view is on: unlock the view to center the slice."));
+                }
                 menu.addSeparator();
                 addCenterLockAction(&menu, so, true);
                 addSliceLinkControls(menu);
@@ -10770,6 +10995,16 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
             wsjtxFreqAction->setChecked(m_showWsjtxFreq);
             connect(wsjtxFreqAction, &QAction::toggled, this, &SpectrumWidget::setShowWsjtxFreq);
 
+            // #5711: per-pan spot marker visibility. Sits beside the WSJT-X
+            // Rx/Tx overlay — both are per-pan display preferences. NOT
+            // propagated to siblings. Gates the entire drawSpotMarkers()
+            // overlay (DX cluster, WSJT-X decoded stations, S-History, QRM).
+            QAction* spotMarkersAction = menu.addAction(tr("Show Spot Markers"));
+            spotMarkersAction->setCheckable(true);
+            spotMarkersAction->setChecked(m_spotMarkersOnPan);
+            connect(spotMarkersAction, &QAction::toggled,
+                    this, &SpectrumWidget::setSpotMarkersOnPan);
+
             QAction* extendedLineAction = menu.addAction("Extended Frequency Line");
             extendedLineAction->setCheckable(true);
             extendedLineAction->setChecked(m_extendedFrequencyLine);
@@ -10944,7 +11179,12 @@ static QString spotMarkerTooltip(const SpectrumWidget::SpotMarker& sm);
 // zone owns all panning. MainWindow skips the pan command when center is equal.
 void SpectrumWidget::driveVfoDragTune(int mx, const char* phase)
 {
-    const double mhz = snapToStep(xToMhz(mx) - m_vfoDragOffsetHz / 1.0e6, m_stepHz);
+    const double rawMhz = xToMhz(mx) - m_vfoDragOffsetHz / 1.0e6;
+    // A locked view never edge-pans, so the slice stops at the hold window's edge.
+    const double mhz = m_viewLocked
+        ? PanViewLockPolicy::clampToViewOnStep(rawMhz, m_centerMhz,
+                                               viewLockHoldBandwidthMhz(), m_stepHz)
+        : snapToStep(rawMhz, m_stepHz);
     qCDebug(lcPerf).nospace()
         << "SliceDrag phase=" << phase
         << " mx=" << mx << " w=" << width()
@@ -10964,7 +11204,7 @@ bool SpectrumWidget::updateVfoDragEdgePan(int mx)
     // — otherwise its first DBM_STRIP_W px sit under the opaque strip and the
     // drag-to-edge feel is asymmetric vs the left (#3482).
     const int zonePx = std::max(1, static_cast<int>(contentWidth() * kVfoDragEdgeZoneFrac));
-    const bool inEdgeZone = !m_vfoDragEdgePanDisabled
+    const bool inEdgeZone = !m_vfoDragEdgePanDisabled && !m_viewLocked
         && ((mx <= zonePx) || (mx >= contentWidth() - zonePx));
     if (!m_vfoDragEdgePanTimer) {
         return inEdgeZone;
@@ -11121,6 +11361,16 @@ void SpectrumWidget::finishFrequencyRangeSettleUpdate()
     emit frequencyRangeSettled(m_centerMhz, m_bandwidthMhz);
 }
 
+void SpectrumWidget::endBandwidthDrag()
+{
+    m_draggingBandwidth = false;
+    setSpectrumCursor(Qt::CrossCursor);
+    if (!panGeometryConfirmationRequired()) {
+        scheduleFrequencyRangeSettleUpdate(m_centerMhz, m_bandwidthMhz);
+    }
+    finishFrequencyRangeSettleUpdate();
+}
+
 void SpectrumWidget::beginPanDrag(int startX)
 {
     m_draggingPan = true;
@@ -11140,7 +11390,7 @@ void SpectrumWidget::beginPanDrag(int startX)
 
 void SpectrumWidget::applyPanDragCenter(double newCenterMhz, bool force)
 {
-    if (!std::isfinite(newCenterMhz)) {
+    if (!std::isfinite(newCenterMhz) || m_viewLocked) {
         return;
     }
 
@@ -11504,6 +11754,12 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
     }
 
     if (m_draggingPan) {
+        // A locked view's range is frozen: the press still counts for
+        // click-to-tune, but dragging pans nothing.
+        if (m_viewLocked) {
+            ev->accept();
+            return;
+        }
         const int dx = static_cast<int>(ev->position().x()) - m_panDragStartX;
         // Dragging right moves the view right → center shifts left
         const double deltaMhz = -(static_cast<double>(dx) / contentWidth()) * effectiveBandwidthMhz();
@@ -11604,7 +11860,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
                         foundCursor = true;
                     }
                 }
-                if (!foundCursor && m_showSpots) {
+                if (!foundCursor && m_showSpots && m_spotMarkersOnPan) {
                     bool spotHover = false;
                     for (const auto& hr : m_spotClickRects) {
                         if (hr.rect.contains(pos)) {
@@ -11841,12 +12097,7 @@ void SpectrumWidget::mouseReleaseEvent(QMouseEvent* ev)
         return;
     }
     if (m_draggingBandwidth) {
-        m_draggingBandwidth = false;
-        setSpectrumCursor(Qt::CrossCursor);
-        if (!panGeometryConfirmationRequired()) {
-            scheduleFrequencyRangeSettleUpdate(m_centerMhz, m_bandwidthMhz);
-        }
-        finishFrequencyRangeSettleUpdate();
+        endBandwidthDrag();
         ev->accept();
         return;
     }
@@ -11893,7 +12144,7 @@ void SpectrumWidget::mouseReleaseEvent(QMouseEvent* ev)
                 const int mx = static_cast<int>(ev->position().x());
                 if (mx < width() - DBM_STRIP_W) {
                     double rawMhz = xToMhz(mx);
-                    emit frequencyClicked(snapToStep(rawMhz, m_stepHz));
+                    emit frequencyClicked(snapClickTarget(rawMhz));
                 }
             }
         }
@@ -11910,7 +12161,7 @@ void SpectrumWidget::mouseReleaseEvent(QMouseEvent* ev)
             const int mx = static_cast<int>(ev->position().x());
             if (mx < width() - DBM_STRIP_W) {
                 double rawMhz = xToMhz(mx);
-                emit frequencyClicked(snapToStep(rawMhz, m_stepHz));
+                emit frequencyClicked(snapClickTarget(rawMhz));
                 ev->accept();
                 m_spotClickConsumed = false;
                 return;
@@ -12057,7 +12308,7 @@ void SpectrumWidget::mouseDoubleClickEvent(QMouseEvent* ev)
                                          static_cast<double>(contentWidth()));
         double rawMhz = startMhz + (clickX / contentWidth()) * displayBw;
 
-        emit frequencyClicked(snapToStep(rawMhz, m_stepHz));
+        emit frequencyClicked(snapClickTarget(rawMhz));
         ev->accept();
         return;
     }
@@ -12212,6 +12463,10 @@ bool SpectrumWidget::event(QEvent* ev)
 bool SpectrumWidget::applyAnchoredZoom(double bandwidthFactor,
                                        const QPointF& globalPosition)
 {
+    // A locked view's range is frozen, whichever pinch path got here.
+    if (m_viewLocked) {
+        return true;
+    }
     // No-op (and NaN/non-positive) factors are consumed but change nothing.
     if (!(bandwidthFactor > 0.0) || qFuzzyCompare(bandwidthFactor, 1.0)) {
         return true;
@@ -12266,10 +12521,13 @@ bool SpectrumWidget::eventFilter(QObject* watched, QEvent* event)
     }
 
     // See the installEventFilter() call sites in the constructor: only the
-    // S/B pair and the -/+ span pair are ever disabled-with-an-explanatory-
-    // tooltip, so only these four need the disabled-widget tooltip workaround.
-    if ((widget == m_zoomSegBtn || widget == m_zoomBandBtn
-         || widget == m_zoomOutBtn || widget == m_zoomInBtn)
+    // S/B pair, the -/+ span pair and the Lock view button are ever
+    // disabled-with-an-explanatory-tooltip, so only these five need the
+    // disabled-widget tooltip workaround.
+    const bool explainsWhenDisabled = widget == m_viewLockBtn
+        || (widget == m_zoomSegBtn || widget == m_zoomBandBtn
+            || widget == m_zoomOutBtn || widget == m_zoomInBtn);
+    if (explainsWhenDisabled
         && event->type() == QEvent::ToolTip && !widget->isEnabled()
         && !widget->toolTip().isEmpty()) {
         auto* helpEvent = static_cast<QHelpEvent*>(event);
@@ -12414,6 +12672,10 @@ void SpectrumWidget::wheelEvent(QWheelEvent* ev)
     // Mirrors the pinch-to-zoom gesture and the Ctrl-drag convention used on
     // the dBm scale strip (PR #2717) and waterfall time scale (PR #2783).
     if (ev->modifiers() & Qt::ControlModifier) {
+        if (m_viewLocked) {
+            ev->accept();  // frozen range: no Ctrl+wheel zoom
+            return;
+        }
         const double factor  = (steps > 0) ? (1.0 / 1.5) : 1.5;
         const double newBw   = std::clamp(m_bandwidthMhz * factor, m_minBwMhz, m_maxBwMhz);
         if (qFuzzyCompare(newBw, m_bandwidthMhz)) { ev->accept(); return; }
@@ -12613,6 +12875,9 @@ void SpectrumWidget::positionZoomButtons()
     // Row 1 (bottom): − | + (bandwidth zoom)
     m_zoomOutBtn->move(pad, botY - sz);
     m_zoomInBtn->move(pad + sz + 2, botY - sz);
+    if (m_viewLockBtn) {
+        m_viewLockBtn->move(pad + 2 * (sz + 2), botY - sz);
+    }
     // Row 0 (above): S | B (segment/band zoom)
     m_zoomSegBtn->move(pad, botY - sz - sz - 2);
     m_zoomBandBtn->move(pad + sz + 2, botY - sz - sz - 2);
@@ -14555,9 +14820,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
     const float waterfallTargetBandwidthMhz =
         static_cast<float>(effectiveBandwidthMhz());
     const float waterfallRowFrequencyFrames =
-        m_wfPipelineMode == WaterfallPipelineMode::RowFrequencyFrames
-            && m_wfFrameTexReady
-            && m_wfSupplementalGpuTex != nullptr ? 1.0f : 0.0f;
+        waterfallRowFramesReady() ? 1.0f : 0.0f;
     const QRgb wfFloorRgb = waterfallFloorRgb();
     float uniforms[] = {
         rowOffset,
@@ -14697,8 +14960,8 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         }
 
         // panstats: time the bg + static QPainter repaints as one rebuild.
-        const bool rebuildStaticOverlay = m_overlayStaticDirty && !resizePreview;
-        const bool panStatsOvRebuild = rebuildStaticOverlay;
+        bool rebuildStaticOverlay = m_overlayStaticDirty && !resizePreview;
+        bool panStatsOvRebuild = rebuildStaticOverlay;
         QElapsedTimer panStatsOvTimer;
         if (panStatsOvRebuild)
             panStatsOvTimer.start();
@@ -14764,79 +15027,26 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
         // Live-flag selection stays outside this render callback.
         repositionVfoFlags(specRect);
 
-        // Background-image layer — kept separate from the static overlay so
-        // it can render BELOW the FFT trace (parity with software paint).
-        // Rebuilt whenever the static overlay is rebuilt, since markOverlayDirty
-        // also fires when m_bgImage, m_bgOpacity, or m_bgFillColor change.
-        //
-        // Composition (bottom → top):
-        //     m_bgFillColor (full opacity)
-        //     m_bgImage     (opacity = 1 - m_bgOpacity/100, lets fill bleed through)
-        if (rebuildStaticOverlay) {
-            m_overlayBg.fill(Qt::transparent);
-            QPainter bp(&m_overlayBg);
-            bp.setRenderHint(QPainter::Antialiasing, false);
-            bp.fillRect(specRect, m_bgFillColor);
-            if (!m_bgImage.isNull()) {
-                if (m_bgScaledSize != specRect.size()) {
-                    QImage expanded = m_bgImage.scaled(specRect.size(),
-                        Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-                    int cx = (expanded.width()  - specRect.width())  / 2;
-                    int cy = (expanded.height() - specRect.height()) / 2;
-                    m_bgScaled = expanded.copy(cx, cy, specRect.width(), specRect.height());
-                    m_bgScaledSize = specRect.size();
-                }
-                bp.setOpacity(1.0 - m_bgOpacity / 100.0);
-                bp.drawImage(specRect.topLeft(), m_bgScaled);
+        const QRect labelCoveragePx = SmartMtrLabelStrip::devicePixels(
+            smartMtrLabelsCoverageRect(), dpr, m_overlayStatic.rect());
+        // Empty-to-live and moved flags change the restore band's geometry.
+        // The saved pre-label strip is no longer valid in that case.
+        if (!resizePreview && !m_frequencyPreviewActive
+            && labelCoveragePx != m_smartMtrLabelStripPx) {
+            if (!m_overlayStaticDirty)
+                m_panStats.noteDirty("smartMtr");
+            m_overlayStaticDirty = true;
+            if (!rebuildStaticOverlay) {
+                rebuildStaticOverlay = true;
+                panStatsOvRebuild = true;
+                panStatsOvTimer.start();
             }
-            // #3606: the grid lives in the background layer so it composites
-            // BELOW the FFT trace (GPU/software parity) -- the rectangular grid
-            // cells must sit behind the signal peaks, not paint over them.
-            // Reset opacity first: the bg-image branch above leaves bp at
-            // (1 - m_bgOpacity/100), and drawGrid sets its own pen but not
-            // opacity, so the grid must not inherit the image opacity (review @NF0T).
-            bp.setOpacity(1.0);
-            drawGrid(bp, specRect);
-            m_overlayBgNeedsUpload = true;
         }
 
-        // Static overlays: only repaint when state changes (markOverlayDirty).
-        // Frequency-anchored elements live in their own texture so the preview
-        // shader can move them without also distorting screen-space controls.
-        if (rebuildStaticOverlay) {
-            m_overlayFrequency.fill(Qt::transparent);
-            QPainter frequencyPainter(&m_overlayFrequency);
-            frequencyPainter.setRenderHint(QPainter::Antialiasing, false);
-
-            if (m_bandPlanFontSize > 0) {
-                drawBandPlan(frequencyPainter, specRect);
-            }
-            drawTnfMarkers(frequencyPainter, specRect, wfRect);
-            if (m_showSpots || m_showSHistory) {
-                drawSpotMarkers(frequencyPainter, specRect);
-            }
-            drawSwrSweep(frequencyPainter, specRect);
-            drawSliceMarkers(frequencyPainter, specRect, wfRect);
-            drawWsjtxMarkers(frequencyPainter, specRect, wfRect);
-            drawOffScreenSlices(frequencyPainter, specRect);
-
-            m_overlayStatic.fill(Qt::transparent);
-            QPainter p(&m_overlayStatic);
-            p.setRenderHint(QPainter::Antialiasing, false);
-
-            // Edge crop (panEdgeCropActive()) happens upstream now, at the
-            // bin/coordinate level (croppedBinsForDisplay(), and
-            // mhzToX()/xToMhz()'s effectiveBandwidthMhz()) rather than as a
-            // post-render overlay here -- see kEdgeTaperFraction's own comment
-            // for why. The trace and waterfall content fills
-            // specContentW/wfContentW edge to edge, with no cropped margin
-            // left to paint over.
-
-            // Divider bar
-            p.fillRect(0, specH, w, DIVIDER_H, AetherSDR::ThemeManager::instance().color("color.background.2"));
-            drawFreqScale(p, QRect(0, specH + DIVIDER_H, w, freqScaleH()));
-            drawSmartMtrValueLabels(p);
-
+        // Repaint the foreground with the same stacking order on full and
+        // SmartMTR-only refreshes. The latter clips drawing to the changed
+        // strip; it never composites labels over the cursor or dBm axis.
+        const auto paintAboveSmartMtrLabels = [&](QPainter& p) {
             // The auto-SQL floor and squelch line are anchored to the 2D
             // dynamic-range y-axis, which doesn't map onto the 3D surface — only
             // the (frequency) x-axis carries over there. Suppress them in 3D.
@@ -14932,9 +15142,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             }
 
             // Cursor frequency label (#726)
-            if (m_showCursorFreq && m_hoveredTnfId < 0
-                && m_cursorPos.x() >= 0
-                && m_cursorPos.y() >= 0) {
+            if (cursorReadoutShowing()) {
                 double freqMhz = xToMhz(m_cursorPos.x());
                 // Snap to the exact VFO frequency when hovering within 8 px of a slice
                 // marker so the readout exactly matches the flag value (#1369).
@@ -15001,10 +15209,109 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 drawDbmScale(p, specRect);
             }
             drawTimeScale(p, wfRect);
+        };
 
+        // Background-image layer — kept separate from the static overlay so
+        // it can render BELOW the FFT trace (parity with software paint).
+        // Rebuilt whenever the static overlay is rebuilt, since markOverlayDirty
+        // also fires when m_bgImage, m_bgOpacity, or m_bgFillColor change.
+        //
+        // Composition (bottom → top):
+        //     m_bgFillColor (full opacity)
+        //     m_bgImage     (opacity = 1 - m_bgOpacity/100, lets fill bleed through)
+        if (rebuildStaticOverlay) {
+            m_overlayBg.fill(Qt::transparent);
+            QPainter bp(&m_overlayBg);
+            bp.setRenderHint(QPainter::Antialiasing, false);
+            bp.fillRect(specRect, m_bgFillColor);
+            if (!m_bgImage.isNull()) {
+                if (m_bgScaledSize != specRect.size()) {
+                    QImage expanded = m_bgImage.scaled(specRect.size(),
+                        Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                    int cx = (expanded.width()  - specRect.width())  / 2;
+                    int cy = (expanded.height() - specRect.height()) / 2;
+                    m_bgScaled = expanded.copy(cx, cy, specRect.width(), specRect.height());
+                    m_bgScaledSize = specRect.size();
+                }
+                bp.setOpacity(1.0 - m_bgOpacity / 100.0);
+                bp.drawImage(specRect.topLeft(), m_bgScaled);
+            }
+            // #3606: the grid lives in the background layer so it composites
+            // BELOW the FFT trace (GPU/software parity) -- the rectangular grid
+            // cells must sit behind the signal peaks, not paint over them.
+            // Reset opacity first: the bg-image branch above leaves bp at
+            // (1 - m_bgOpacity/100), and drawGrid sets its own pen but not
+            // opacity, so the grid must not inherit the image opacity (review @NF0T).
+            bp.setOpacity(1.0);
+            drawGrid(bp, specRect);
+            m_overlayBgNeedsUpload = true;
+        }
+
+        // Static overlays: only repaint when state changes (markOverlayDirty).
+        // Frequency-anchored elements live in their own texture so the preview
+        // shader can move them without also distorting screen-space controls,
+        // and so a slice retune repaints and uploads that layer alone
+        // (markFrequencyOverlayDirty).
+        const bool frequencyLayerOnly = !rebuildStaticOverlay
+            && m_overlayFrequencyDirty && !resizePreview;
+        QElapsedTimer frequencyLayerTimer;
+        if (frequencyLayerOnly)
+            frequencyLayerTimer.start();
+        if (rebuildStaticOverlay || frequencyLayerOnly) {
+            m_overlayFrequency.fill(Qt::transparent);
+            QPainter frequencyPainter(&m_overlayFrequency);
+            frequencyPainter.setRenderHint(QPainter::Antialiasing, false);
+
+            if (m_bandPlanFontSize > 0) {
+                drawBandPlan(frequencyPainter, specRect);
+            }
+            drawTnfMarkers(frequencyPainter, specRect, wfRect);
+            if ((m_showSpots || m_showSHistory || m_showSHistoryQrm) && m_spotMarkersOnPan) {
+                drawSpotMarkers(frequencyPainter, specRect);
+            }
+            drawSwrSweep(frequencyPainter, specRect);
+            drawSliceMarkers(frequencyPainter, specRect, wfRect);
+            drawWsjtxMarkers(frequencyPainter, specRect, wfRect);
+            drawOffScreenSlices(frequencyPainter, specRect);
+            frequencyPainter.end();
+            m_overlayFrequencyDirty = false;
+            m_overlayFrequencyNeedsUpload = true;
+        }
+        if (frequencyLayerOnly) {
+            ++m_panStats.overlayFrequencyRebuilds;
+            m_panStats.overlayFrequencyRebuildUs += static_cast<quint64>(
+                frequencyLayerTimer.nsecsElapsed() / 1000);
+        }
+
+        if (rebuildStaticOverlay) {
+            m_overlayStatic.fill(Qt::transparent);
+            QPainter p(&m_overlayStatic);
+            p.setRenderHint(QPainter::Antialiasing, false);
+
+            // Edge crop (panEdgeCropActive()) happens upstream now, at the
+            // bin/coordinate level (croppedBinsForDisplay(), and
+            // mhzToX()/xToMhz()'s effectiveBandwidthMhz()) rather than as a
+            // post-render overlay here -- see kEdgeTaperFraction's own comment
+            // for why. The trace and waterfall content fills
+            // specContentW/wfContentW edge to edge, with no cropped margin
+            // left to paint over.
+
+            // Divider bar
+            p.fillRect(0, specH, w, DIVIDER_H, AetherSDR::ThemeManager::instance().color("color.background.2"));
+            drawFreqScale(p, QRect(0, specH + DIVIDER_H, w, freqScaleH()));
+
+            // Save the pixels underneath the value labels before painting
+            // them. Subsequent chrome must cover the labels in the same order
+            // as the software renderer, including cursor and dBm readouts.
+            m_smartMtrLabelStripPx = labelCoveragePx;
+            m_smartMtrLabelBaseStrip = labelCoveragePx.isEmpty()
+                ? QImage{} : m_overlayStatic.copy(labelCoveragePx);
+            drawSmartMtrValueLabels(p);
+            paintAboveSmartMtrLabels(p);
+            p.end();
+            m_smartMtrLabelsDirty = false;
             m_overlayStaticDirty = false;
             m_overlayNeedsUpload = true;
-            m_overlayFrequencyNeedsUpload = true;
             m_frequencyScalePreviewNeedsUpload = false;
         }
 
@@ -15012,6 +15319,41 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             m_panStats.overlayRebuilds++;
             m_panStats.overlayRebuildUs +=
                 static_cast<quint64>(panStatsOvTimer.nsecsElapsed() / 1000);
+        }
+
+        // Between connection-animation ticks the strip would show a newer
+        // animation phase than the rest of the overlay; the next tick's full
+        // rebuild picks up the pending labels instead.
+        if (m_smartMtrLabelsDirty && !rebuildStaticOverlay && !resizePreview
+            && !m_overlayNeedsUpload && !m_connectionAnimationVisible) {
+            // A band that no longer matches the saved strip (it moved during a
+            // frequency preview) needs a full rebuild; a preview's commit does
+            // that rebuild, so do not schedule frames for it meanwhile.
+            const bool repainted = labelCoveragePx == m_smartMtrLabelStripPx
+                && SmartMtrLabelStrip::repaint(
+                    m_overlayStatic, m_smartMtrLabelBaseStrip,
+                    m_smartMtrLabelStripPx, dpr, [&](QPainter& labelsPainter) {
+                        drawSmartMtrValueLabels(labelsPainter);
+                        paintAboveSmartMtrLabels(labelsPainter);
+                    });
+            if (!repainted) {
+                markOverlayDirty("smartMtr", !m_frequencyPreviewActive);
+            } else {
+                m_panStats.noteDirty("smartMtrStrip");
+                const QImage changedPixels =
+                    m_overlayStatic.copy(m_smartMtrLabelStripPx);
+                QRhiTextureSubresourceUploadDescription labelsDesc(changedPixels);
+                labelsDesc.setDestinationTopLeft(m_smartMtrLabelStripPx.topLeft());
+                batch->uploadTexture(
+                    m_ovGpuTex, QRhiTextureUploadEntry(0, 0, labelsDesc));
+                m_panStats.overlayUploadBytes +=
+                    static_cast<quint64>(changedPixels.sizeInBytes());
+                if (perfEnabled) {
+                    PerfTelemetry::instance().recordGpuUpload(
+                        PerfTelemetry::GpuUploadKind::Overlay);
+                }
+                m_smartMtrLabelsDirty = false;
+            }
         }
 
         // Upload overlay texture only when content changed
@@ -16004,7 +16346,7 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
             p, buildDssDepthGeometry(specRect, dssFrameFloorDbm));
     }
     drawTnfMarkers(p, specRect, wfRect);
-    if (m_showSpots || m_showSHistory) drawSpotMarkers(p, specRect);
+    if ((m_showSpots || m_showSHistory || m_showSHistoryQrm) && m_spotMarkersOnPan) drawSpotMarkers(p, specRect);
     drawSwrSweep(p, specRect);
     drawSliceMarkers(p, specRect, wfRect);
     drawWsjtxMarkers(p, specRect, wfRect);  // CPU path: GPU path adds this in renderGpuFrame()
@@ -16104,9 +16446,7 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
     }
 
     // ── Cursor frequency label (#456) ──────────────────────────────────────
-    if (m_showCursorFreq && m_hoveredTnfId < 0
-        && m_cursorPos.x() >= 0
-        && m_cursorPos.y() >= 0) {
+    if (cursorReadoutShowing()) {
         double freqMhz = xToMhz(m_cursorPos.x());
         // Snap to the exact VFO frequency when hovering within 8 px of a slice
         // marker so the readout exactly matches the flag value (#1369).
@@ -16197,7 +16537,7 @@ void SpectrumWidget::repositionVfoFlags(const QRect& specRect)
             if (drawsRttyToneCues(so.mode)) {
                 const double hiMhz =
                     so.freqMhz + so.filterHighHz / 1.0e6;
-                x = mhzToX(hiMhz) + 4;
+                x = mhzToX(hiMhz) + VfoWidget::kRttyFlagEdgeGapPx;
             }
             vfos.append({so.sliceId, x, flag, so.splitPartnerId, &so});
         }
@@ -16213,6 +16553,19 @@ void SpectrumWidget::repositionVfoFlags(const QRect& specRect)
     assignSplitPairDirections(vfos, directionBySlice);
     assignModeForcedDirections(m_sliceOverlays, directionBySlice);
 
+    // An RTTY marker sits at a filter edge, and which edge depends on the
+    // side the flag is drawn: the high edge for a right-side flag, the low
+    // edge for one locked left (#7215). Every other mode keeps its x.
+    const auto anchorX = [this](const VfoPos& vfo, VfoWidget::FlagDir direction) {
+        if (!vfo.overlay || !drawsRttyToneCues(vfo.overlay->mode)) {
+            return vfo.x;
+        }
+        const SliceOverlay& so = *vfo.overlay;
+        return VfoWidget::rttyFlagAnchorX(
+            mhzToX(so.freqMhz + so.filterLowHz / 1.0e6),
+            mhzToX(so.freqMhz + so.filterHighHz / 1.0e6), direction);
+    };
+
     if (vfos.size() == 1) {
         VfoWidget::FlagDir direction =
             directionBySlice.value(vfos[0].sliceId, VfoWidget::Auto);
@@ -16222,7 +16575,7 @@ void SpectrumWidget::repositionVfoFlags(const QRect& specRect)
                 *vfos[0].overlay, vfos[0].w, vfos[0].x, specW);
         }
         vfos[0].w->updatePosition(
-            vfos[0].x, specRect.top() + flagTopPad(), direction);
+            anchorX(vfos[0], direction), specRect.top() + flagTopPad(), direction);
         return;
     }
 
@@ -16235,7 +16588,7 @@ void SpectrumWidget::repositionVfoFlags(const QRect& specRect)
                 deconflictedVfoFlagDirection(vfos, index, panelW, specW);
         }
         vfos[index].w->updatePosition(
-            vfos[index].x, specRect.top() + flagTopPad(), direction);
+            anchorX(vfos[index], direction), specRect.top() + flagTopPad(), direction);
     }
 }
 
@@ -17619,6 +17972,59 @@ void SpectrumWidget::showSpotClusterPopup(const SpotCluster& cluster, const QPoi
     menu->popup(globalPos);
     // QMenu self-deletes on close with WA_DeleteOnClose
     menu->setAttribute(Qt::WA_DeleteOnClose);
+}
+
+QRect SpectrumWidget::smartMtrLabelsCoverageRect() const
+{
+    QRect coverage;
+    for (VfoWidget* flag : m_vfoWidgets) {
+        if (flag)
+            coverage |= flag->smartMtrLabelsCoverageRect();
+    }
+    return coverage.intersected(rect());
+}
+
+void SpectrumWidget::invalidateSmartMtrLabels()
+{
+#ifdef AETHER_GPU_SPECTRUM
+    // The preview shader samples an immutable drag-start frame; its commit
+    // already rebuilds the complete overlay.
+    if (m_frequencyPreviewActive && m_ovPreviewPipeline
+        && m_ovPreviewSrb && m_ovPreviewUbo) {
+        if (!deferPresentToFft())
+            update();
+        return;
+    }
+    m_smartMtrLabelsDirty = true;
+    if (!deferPresentToFft())
+        update();
+#else
+    markOverlayDirty("smartMtr", !deferPresentToFft());
+#endif
+}
+
+void SpectrumWidget::markFrequencyOverlayDirty()
+{
+#ifdef AETHER_GPU_SPECTRUM
+    // During a preview the frequency layer is the shader's immutable source;
+    // markOverlayDirty() defers to the commit's full rebuild there.
+    if (m_frequencyPreviewActive) {
+        markOverlayDirty("slice");
+        return;
+    }
+    if (!m_overlayStaticDirty && !m_overlayFrequencyDirty)
+        m_panStats.noteDirty("sliceFreqLayer");
+    m_overlayFrequencyDirty = true;
+    update();
+#else
+    markOverlayDirty("slice");
+#endif
+}
+
+bool SpectrumWidget::cursorReadoutShowing() const
+{
+    return m_showCursorFreq && m_hoveredTnfId < 0
+        && m_cursorPos.x() >= 0 && m_cursorPos.y() >= 0;
 }
 
 void SpectrumWidget::drawSmartMtrValueLabels(QPainter& p)

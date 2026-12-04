@@ -161,6 +161,9 @@ struct BroadcastFmReceive {
     bool forceMonoControl = false;
     bool receptionDiagnostics = false;
 };
+// Engaged when the radio keeps no transverter list and the backend is qualified
+// for client-held ones. It has no fields: the support is all-or-nothing.
+struct ClientTransverterSupport {};
 struct ReceivePanRangeControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     qint64 minimumHz{0};
@@ -495,6 +498,18 @@ struct RadioCapabilities {
     };
     std::optional<PanZoomModes> panZoomModes;
 
+    // How much of the published pan span stays still while a slice tunes
+    // inside it: what Lock view (gui/PanViewLockPolicy.h) can promise. Absent
+    // refuses, so the lock button is dimmed with the reason instead of
+    // pretending. Per-family rationale: docs/architecture/radio-capabilities-map.md.
+    struct PanViewHold {
+        // Fraction (0, 1] of the published pan bandwidth, centered on the pan
+        // center, inside which a tuned slice never moves the view. 1.0 = the
+        // whole span. No default: an engaging backend must state its own.
+        double holdableSpanFraction;
+    };
+    std::optional<PanViewHold> panViewHold;
+
 
     // Tunable receive range in Hz; both zero = not reported (clients keep their prior
     // assumption). Lets band controls refuse bands the receiver cannot reach.
@@ -526,6 +541,11 @@ struct RadioCapabilities {
     // radios and bands still need honest presentation even when no PA rating
     // exists.
     QVector<DeclaredBandRange> declaredBandRanges;
+
+    // The radio keeps no transverter list and this backend is qualified for
+    // client-held ones: RadioModel translates RF<->IF at the seam, so the
+    // backend only ever sees its native IF.
+    std::optional<ClientTransverterSupport> clientTransverters;
 
     // Manual notch filters (Flex TNF) the radio can hold. 0 = cannot notch, and the
     // UI omits +TNF and the panadapter's notch menu entries.
@@ -920,6 +940,10 @@ struct RadioCapabilities {
     bool hasModeIndependentSquelch = false;
     // The squelch level's place on the pan axis. Absent: no SQL line, no Auto SQL.
     std::optional<SquelchLevelScale> squelchLevelScale;
+    // Modes in which the backend reports whether its squelch gate is open, by
+    // IRadioBackend::sliceChanged with SliceDelta::squelchGate. The SQL slider
+    // shows the gate in these modes only. Empty: no gate is reported.
+    QStringList squelchGateModes;
     bool hasAmCarrierLevel = false;
 
     // The radio's own VOX and SSB transmit monitor (Flex by its command plane;
@@ -964,6 +988,17 @@ struct RadioCapabilities {
     struct RadioPttObservation {};
     std::optional<RadioPttObservation> radioPttObservation;
 
+    // How requestTxSlice() treats a move of transmit to another slice while the
+    // radio is keyed. Refused: the backend refuses it (#7553; reply code
+    // RadioControlReply::kRefusedWhileKeyed), and
+    // RadioModel::keyedTxSliceChangeRefused() lets a caller ask first. Absent =
+    // nothing declared, read as Allowed. HL2: Refused.
+    struct TxSliceControl {
+        enum class ChangeWhileKeyed { Allowed, Refused };
+        ChangeWhileKeyed changeWhileKeyed{ChangeWhileKeyed::Allowed};
+    };
+    std::optional<TxSliceControl> txSliceControl;
+
     // Reachable RX filter widths in Hz; empty = continuous or unknown (the UI keeps
     // its configurable list). Set by radios with a short fixed IF set (IC-705
     // FIL1/FIL2/FIL3).
@@ -973,6 +1008,12 @@ struct RadioCapabilities {
     // preset selects a mutable hardware slot. Empty preserves the legacy
     // width-only button contract above (Flex/HL2/ANAN/Sim).
     RxFilterControl rxFilterControl;
+    QMap<int, RxFilterControl> sliceFilterControls;
+
+    RxFilterControl filterControlForSlice(int sliceId) const
+    {
+        return sliceFilterControls.value(sliceId, rxFilterControl);
+    }
 
     // Whether the radio implements the independent TX low/high cutoff controls
     // presented by PhoneApplet. False hides the complete control row rather
@@ -1001,7 +1042,8 @@ struct RadioCapabilities {
     std::optional<CwProfileControl> cwProfileControl;
 
     // Per-slice RX audio and per-pan IQ as separate streams routed to virtual audio
-    // devices for external decoders (Flex DAX). UI visibility only; the crash guard
+    // devices for external decoders (Flex DAX). Gates the DAX UI and, with the
+    // radio modulating, TransmitInhibitPolicy::moxKeysRadioDax(). The crash guard
     // is the separate panStream() null-check in MainWindow::startDax().
     bool hasDaxStreams = false;
     // Discrete DAX IQ request rates in Hz. Empty means unsupported or unknown.
@@ -1038,6 +1080,13 @@ struct RadioCapabilities {
     // the permissive disconnected rule applies; bridge/rigctl/SmartCAT return an
     // error. False means no text buffer, not no CW.
     bool hasRadioSideCwKeyer = false;
+
+    // Engaged when a host text keyer may send client-timed elements through
+    // requestCwControl(Kind::Carrier). A backend with a native text buffer may
+    // accept carrier edges for a paddle and leave this fallback absent.
+    // Asked via RadioModel::hasHostCwTextKeyer() / hasCwTextKeyer() (#7146).
+    struct HostCwKeyingControl {};
+    std::optional<HostCwKeyingControl> hostCwKeyingControl;
 
     // Shape of that text keyer. These fields keep shared callers honest when
     // two radios both accept text but expose different surrounding contracts:

@@ -263,8 +263,11 @@ void BandApplet::rebuildGrid()
         }
 
         // A declared set belongs to a backend that owns its band surface, so
-        // no configured XVTR rows (DeclaredBandMenuPolicy, as the overlay).
-        const int xvtrCount = configuredXvtrBandCount(hasDeclared, m_xvtrBands.size());
+        // no radio-held XVTR rows; a client-side transverter keeps its button
+        // (DeclaredBandMenuPolicy, as the overlay).
+        const int xvtrCount = configuredXvtrBandCount(
+            hasDeclared, m_xvtrBands.size(),
+            !m_xvtrBands.isEmpty() && m_xvtrBands.first().clientOwned);
         for (int i = 0; i < xvtrCount; ++i) {
             const auto& xvtr = m_xvtrBands[i];
             addButton(xvtr.name, xvtr.name, xvtr.rfFreqMhz, QStringLiteral("USB"), xvtr.stackKey);
@@ -324,7 +327,7 @@ void BandApplet::updateActiveBand()
 
     // Declared band ranges from the connected backend/gateway.
     for (const auto& range : m_declaredBandRanges) {
-        if (range.lowHz > 0.0 && range.highHz > 0.0) {
+        if (!range.name.isEmpty() && range.lowHz > 0.0 && range.highHz > 0.0) {
             const double lowMhz = range.lowHz / 1.0e6;
             const double highMhz = range.highHz / 1.0e6;
             if (freq >= lowMhz && freq <= highMhz) {

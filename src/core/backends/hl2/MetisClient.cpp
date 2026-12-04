@@ -15,6 +15,8 @@
 #include <QSet>
 
 #include <algorithm>
+#include <chrono>
+#include <limits>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -142,6 +144,7 @@ MetisClient::MetisClient(QObject* parent) : QObject(parent) {
     m_ccConfig = ccConfig(m_params.sampleRate, 1, m_params.ocFilterByte,
                           m_params.ditherBit, m_params.randomBit);
     m_ccGain = ccRxGain(m_params.lnaGainDb);
+    m_ccTxLnaGain = ccTxLnaGain(m_params.lnaGainDb, m_params.pureSignal);
     m_ccRxFreq.assign(1, ccRxFreq(0, m_params.rxFrequencyHz));
     m_ccTxFreq = ccTxFreq(m_params.rxFrequencyHz);
     m_ccTxDrive = ccTxDrive(0, false);
@@ -228,9 +231,9 @@ QList<MetisClient::Discovered> MetisClient::discover(int timeoutMs, const QHostA
     std::vector<QHostAddress> localAddresses;
     for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces()) {
         const auto flags = iface.flags();
-        if (!flags.testFlag(QNetworkInterface::IsUp)
-            || !flags.testFlag(QNetworkInterface::IsRunning)
-            || flags.testFlag(QNetworkInterface::IsLoopBack)) {
+        if (!discoveryWalksInterface(flags.testFlag(QNetworkInterface::IsUp)
+                                         && flags.testFlag(QNetworkInterface::IsRunning),
+                                     flags.testFlag(QNetworkInterface::IsLoopBack), broadcast)) {
             continue;
         }
         for (const QNetworkAddressEntry& entry : iface.addressEntries()) {
@@ -284,6 +287,32 @@ QList<MetisClient::Discovered> MetisClient::discover(int timeoutMs, const QHostA
     return found;
 }
 
+bool MetisClient::discoveryWalksInterface(bool upAndRunning, bool isLoopbackInterface,
+                                          const QHostAddress& target)
+{
+    return upAndRunning && isLoopbackInterface == target.isLoopback();
+}
+
+QHostAddress MetisClient::sessionBindAddress(const QHostAddress& host, const QHostAddress& requested)
+{
+    return sessionBindAddress(host, requested, QNetworkInterface::allAddresses());
+}
+
+QHostAddress MetisClient::sessionBindAddress(const QHostAddress& host, const QHostAddress& requested,
+                                             const QList<QHostAddress>& hostAddresses)
+{
+    // An IPv4-mapped target (::ffff:a.b.c.d) binds as its IPv4 form. Only the bind:
+    // the session still sends to the target as given. :: and Any unwrap to 0.0.0.0,
+    // which is neither loopback nor an interface address, so they keep the route.
+    bool isIPv4 = false;
+    const QHostAddress v4(host.toIPv4Address(&isIPv4));
+    if (isIPv4 && v4.isLoopback())
+        return QHostAddress(QHostAddress::LocalHost);
+    if (isIPv4 && hostAddresses.contains(v4))
+        return v4;
+    return requested.isNull() ? QHostAddress(QHostAddress::AnyIPv4) : requested;
+}
+
 int MetisClient::effectiveNumRx(const Params& p)
 {
     int n = p.numRx < 1 ? 1 : p.numRx;
@@ -318,6 +347,7 @@ bool MetisClient::start(const Params& params)
     // A new session's first config bank may move the radio's filter relays.
     m_lastConfigBus2Sent = kConfigBus2Unknown;
     m_ccGain = ccRxGain(m_params.lnaGainDb);
+    m_ccTxLnaGain = ccTxLnaGain(m_params.lnaGainDb, m_params.pureSignal);
     // Every receiver starts on RX1's frequency; Hl2Backend moves the rest as it
     // brings each slice up. The BANK COUNT is fixed here and never re-derived
     // per packet, so the round robin and the EP6 demux cannot disagree about how
@@ -370,6 +400,8 @@ bool MetisClient::start(const Params& params)
     // denominator that belongs to neither.
     m_adcWindowSamples = 0;
     m_adcWindowOverload = 0;
+    m_psGeneration = 0;
+    m_psAdcWindowGeneration = 0;
     m_telemetry.adcSamples = 0;
     m_telemetry.adcOverloadSamples = 0;
     m_telemetry.adcWindowMs = 0;
@@ -393,8 +425,7 @@ bool MetisClient::start(const Params& params)
         return m_startTransportForTest(params);
 
     m_socket = new QUdpSocket(this);
-    const QHostAddress bindAddress = params.localAddress.isNull()
-        ? QHostAddress::AnyIPv4 : params.localAddress;
+    const QHostAddress bindAddress = sessionBindAddress(m_host, params.localAddress);
     if (!m_socket->bind(bindAddress, 0)) {
         m_socket->deleteLater();
         m_socket = nullptr;
@@ -403,8 +434,9 @@ bool MetisClient::start(const Params& params)
     m_socket->setReadBufferSize(1 << 21);   // absorb the continuous EP6 torrent
     connect(m_socket, &QUdpSocket::readyRead, this, &MetisClient::onReadyRead);
 
-    // Counters belong to the session. The bind is a wildcard, so the local address
-    // reads "*" until onReadyRead() resolves it from a datagram's destination.
+    // Counters belong to the session. Whatever the bind, the local address reads "*"
+    // until onReadyRead() takes it from an accepted datagram that reports its
+    // destination.
     m_link = LinkCounters{};
     m_link.localEndpoint = QStringLiteral("*:%1").arg(m_socket->localPort());
     m_linkEndpointResolved = false;
@@ -441,6 +473,10 @@ bool MetisClient::start(const Params& params)
                     / kEp2AudioRateHz;
     m_ep2Sent = 0;
     m_ep2Clock.restart();
+    flushCwSchedule();
+    resetCwShift();
+    m_cwAnchor = std::chrono::steady_clock::now();
+    m_cwFrameSample = 0;
     m_ep2Timer->start();
     m_sinceLastEp6.restart();
     m_watchdogTimer->start();
@@ -498,6 +534,7 @@ void MetisClient::onEp2PacerTick()
     const quint64 due = static_cast<quint64>(elapsedUs / m_ep2IntervalUs);
     int burst = 0;
     while (m_ep2Sent < due && burst < kEp2MaxBurstPerTick) {
+        m_cwFrameSample = static_cast<std::int64_t>(m_ep2Sent) * kTxSamplesPerPacket;
         sendControlPacket();
         ++m_ep2Sent;
         ++burst;
@@ -520,6 +557,7 @@ void MetisClient::onWatchdogTick()
         // retry returns early, and a PTT still shown (or a release still armed) from
         // before the gap would let the resumed stream key without a fresh press.
         // Idempotent on the later ticks of the same silence.
+        m_psAdcWindowGeneration = 0;
         clearRadioPtt();
         // Stage 1: re-send the run command before declaring link loss. If the gateware
         // halted because EP2 stopped (dsopenhpsdr1.v's watchdog drops `run`), resuming
@@ -698,6 +736,8 @@ void MetisClient::stopSession(bool sendStopPacket)
     // The key ends with the session: the next start() streams unkeyed until a
     // fresh setMox(true).
     m_mox = false;
+    flushCwSchedule();
+    resetCwShift();
     // Any silence recovery in flight ends with the session. The COUNTERS do
     // not: they live on m_link, which start() replaces and stop() leaves
     // standing, because a stop is not a reason to forget that a recovery
@@ -843,8 +883,12 @@ void MetisClient::setReceiverCount(int count)
     relayoutReceivers(before);
 }
 
-void MetisClient::setPureSignal(bool enabled)
+void MetisClient::setPureSignal(bool enabled, quint64 generation)
 {
+    if (generation != m_psGeneration) {
+        m_psAdcWindowGeneration = 0;
+        m_psGeneration = generation;
+    }
     if (enabled == m_params.pureSignal)
         return;
     const int before = effectiveNumRx();
@@ -854,7 +898,8 @@ void MetisClient::setPureSignal(bool enabled)
         relayoutReceivers(before);
     else
         applyPureSignalNcos();
-    queueOneShotIfRunning(currentGainBank());
+    // The 0x0a and 0x0e order depends on the direction: applyTxLnaGain().
+    applyTxLnaGain(/*alsoGainBank=*/true);
 }
 
 void MetisClient::setPureSignalTxGainDb(int db)
@@ -928,6 +973,7 @@ void MetisClient::relayoutReceivers(int before)
 
     // STOP first. Past this point the radio sends nothing, so there is no packet
     // that could be decoded against the wrong layout.
+    m_psAdcWindowGeneration = 0;
     countTx(sendCommandDatagram(metisStop(m_watchdogEnabled)));
 
     m_ccConfig = ccConfig(m_params.sampleRate, after, m_params.ocFilterByte,
@@ -946,6 +992,7 @@ void MetisClient::relayoutReceivers(int before)
     // byte may reach the wire before the Start step: bit 0 would start the
     // radio unprimed. So the gate, the start retry and the watchdog hold here.
     cancelReceiverCountRestart();   // a newer restart supersedes an older one
+    flushCwSchedule();
     if (m_startRetryTimer)
         m_startRetryTimer->stop();
     resetBandscopeGate();
@@ -1094,6 +1141,27 @@ void MetisClient::setLnaGainDb(int db)
 {
     m_params.lnaGainDb = db;
     m_ccGain = ccRxGain(db);
+    applyTxLnaGain();
+}
+
+void MetisClient::applyTxLnaGain(bool alsoGainBank)
+{
+    const Cc bank = ccTxLnaGain(m_params.lnaGainDb, m_params.pureSignal);
+    if (bank == m_ccTxLnaGain) {
+        if (alsoGainBank)
+            queueOneShotIfRunning(currentGainBank());
+        return;
+    }
+    m_ccTxLnaGain = bank;
+    // Ahead of the rotation, so a key straight after a gain change finds it.
+    // Releasing [15] makes ad9866.v load rx_gain at once, even keyed, so the
+    // new 0x0a must already be there; engaging it must land before 0x0a.
+    const bool releasing = (bank[3] & 0x80) == 0;
+    if (releasing)
+        queueOneShotIfRunning(currentGainBank());
+    queueOneShotIfRunning(bank);
+    if (!releasing && alsoGainBank)
+        queueOneShotIfRunning(currentGainBank());
 }
 
 void MetisClient::setBandFilter(int ocFilterByte)
@@ -1420,6 +1488,20 @@ bool MetisClient::setCwMox(bool keyed, const TxCoordinator::Operation& operation
     return setMoxImpl(keyed, operation, true);
 }
 
+bool MetisClient::setCwKeyDownRaisingMox(const TxCoordinator::Operation& operation,
+                                         std::chrono::steady_clock::time_point scheduledAt,
+                                         std::chrono::steady_clock::time_point releaseAt,
+                                         const TxCoordinator::Completion& completion)
+{
+    if (!setCwKeyDown(true, operation, scheduledAt, releaseAt, completion)) {
+        return false;   // a refused down raises nothing
+    }
+    if (m_mox && m_moxOperation.permitsDispatch(TxCoordinator::monotonicMs())) {
+        return false;
+    }
+    return setCwMox(true, operation);
+}
+
 bool MetisClient::setMoxImpl(bool keyed, const TxCoordinator::Operation& operation, bool cwBreakIn)
 {
     if (!TxCoordinator::Command{operation, keyed}.permitsDispatch(TxCoordinator::monotonicMs())) {
@@ -1442,6 +1524,9 @@ bool MetisClient::setMoxImpl(bool keyed, const TxCoordinator::Operation& operati
         keyed = false;
     }
     m_mox = keyed;
+    if (m_mox != was || newOver) {
+        m_psAdcWindowGeneration = 0;
+    }
     m_overFlushOwed = m_overFlushOwed || m_mox;
     m_moxOperation = keyed
         ? (cwBreakIn ? operation.heldCwKeying() : operation.heldKeying()) : operation;
@@ -1574,24 +1659,187 @@ void MetisClient::setTxRoute(int route, int level)
     setTxDriveLevel(level);
 }
 
-void MetisClient::setCwKeyDown(bool down, const TxCoordinator::Operation& operation)
+bool MetisClient::setCwKeyDown(bool down, const TxCoordinator::Operation& operation,
+                               std::chrono::steady_clock::time_point scheduledAt,
+                               std::chrono::steady_clock::time_point releaseAt,
+                               const TxCoordinator::Completion& completion)
 {
     if (!TxCoordinator::Command{operation, down}.permitsDispatch(TxCoordinator::monotonicMs())) {
-        return;
+        return false;
     }
     // Refuse the carrier at the same final wire authority that refuses MOX.
     // Do not even latch a pending down edge: opening the gate later must never
     // turn an earlier refused request into RF.
     if (down && !m_txAllowed) {
+        return false;
+    }
+    const bool scheduled = scheduledAt != std::chrono::steady_clock::time_point{} && m_running;
+    if (!scheduled) {
+        flushCwSchedule();
+    }
+    if (!down && !m_cwMode && m_cwScheduleCount == 0) {
+        return false;
+    }
+    if (down && scheduled && m_cwOverRefused) {
+        ++m_cwRefusedDowns;   // this over already went past the bound
+        return false;
+    }
+    if (down) {
+        // CW owns the IQ stream until PTT drops, also before a scheduled
+        // element starts: queued voice must not fill the lead.
+        enterCwMode(operation);
+    }
+    if (!scheduled) {
+        if (down) {
+            addCwHold(operation);
+        } else {
+            m_cwKeyDown = false;
+            releaseCwHolds();
+        }
+        // The engine suppresses a global up while another CW contributor holds
+        // down. Retain that compatible set after checking this original command.
+        m_cwOperation = down ? operation.heldCwKeying() : operation;
+        return down;
+    }
+    std::int64_t target = cwSampleAt(scheduledAt) + m_cwEdgeLeadSamples + m_cwShiftSamples;
+    if (!down) {
+        if (m_cwReleaseOwed) {
+            m_cwReleaseOwed = false;
+            std::size_t at = m_cwScheduleCount;
+            while (at > 0 && !(m_cwSchedule[at - 1].release && !m_cwSchedule[at - 1].down)) {
+                --at;
+            }
+            if (at == 0) {
+                // The element's own release is already on the wire. Its fall
+                // holds this completion until it reaches zero, or the intent
+                // ends and the writer drops CW mode mid-fall (#7568).
+                if (m_cwMode && !m_cwKeyDown && m_cwEnvelope > 0.0) {
+                    m_cwFallCompletion = completion;
+                }
+                return false;
+            }
+            if (target >= m_cwSchedule[at - 1].sample) {
+                m_cwSchedule[at - 1].completion = completion;   // held until it is written
+                return false;
+            }
+            // An earlier key-up (a keyer stopped mid-element) replaces it.
+            for (std::size_t i = at; i < m_cwScheduleCount; ++i) {
+                m_cwSchedule[i - 1] = std::move(m_cwSchedule[i]);
+            }
+            m_cwSchedule[--m_cwScheduleCount] = {};
+        }
+        scheduleCwKeyUp(target, operation, false, completion);
+        return false;
+    }
+    if (target < m_cwFrameSample) {
+        // Too late for its sample. Never truncated, never dropped: the element
+        // and every later edge of this over move by the lateness, so element
+        // and later space lengths stay exact. Bounded so a stalled keyer
+        // cannot key late forever.
+        const std::int64_t shift = m_cwShiftSamples + (m_cwFrameSample - target);
+        if (shift > kCwMaxEdgeShiftSamples) {
+            m_cwOverRefused = true;
+            ++m_cwRefusedDowns;
+            flushCwSchedule();
+            logCwFailSafe("scheduled key-down later than the shift bound refused; no carrier until the over ends");
+            emit cwOverRefused();
+            return false;
+        }
+        m_cwShiftSamples = shift;
+        target = m_cwFrameSample;
+        ++m_cwShiftedElements;
+        logCwFailSafe("late scheduled key-down: the over shifted");
+    }
+    const bool withRelease = releaseAt > scheduledAt;
+    if (m_cwScheduleCount + (withRelease ? 2 : 1) > kCwScheduleCapacity) {
+        flushCwSchedule();
+        ++m_cwScheduleOverflows;
+        logCwFailSafe("scheduled CW edges overflowed; keyed up");
+        return false;
+    }
+    (void)insertCwEdge(CwScheduledEdge{target, true, operation, false});
+    m_cwReleaseOwed = withRelease;
+    if (withRelease) {
+        scheduleCwKeyUp(cwSampleAt(releaseAt) + m_cwEdgeLeadSamples + m_cwShiftSamples, operation, true, {});
+    }
+    return true;
+}
+
+void MetisClient::scheduleCwKeyUp(std::int64_t target, const TxCoordinator::Operation& operation,
+                                  bool release, const TxCoordinator::Completion& completion)
+{
+    if (target < m_cwFrameSample) {
+        // A late key-up is applied at once: the element runs long, never short.
+        // It goes on the wire in the frame being built, and replaces any
+        // release it cut, so the break-in hang counts from that frame (#7570).
+        // The fall it starts holds its completion until it reaches zero, as a
+        // written key-up's does; a release carries none to hold.
+        ++m_cwLateKeyUps;
+        m_cwKeyDown = false;
+        m_cwForceUpSample = -1;
+        m_cwOperation = operation;
+        if (!release && m_cwMode && m_cwEnvelope > 0.0) {
+            m_cwFallCompletion = completion;
+        }
+        publishCwUpOnAir(m_cwFrameSample);
         return;
     }
-    if (!down && !m_cwMode) {
+    if (!insertCwEdge(CwScheduledEdge{target, false, operation, release, completion})) {
+        flushCwSchedule();
+        ++m_cwScheduleOverflows;
+        logCwFailSafe("scheduled CW edges overflowed; keyed up");
         return;
     }
-    if (down && !m_cwMode) {
-        // CW owns the IQ stream until PTT drops. Voice already queued behind a
-        // manual MOX must not leak into the spaces between elements. Abandoned,
-        // not dropped -- uncounted for the same reason as clearCwKeying().
+    publishCwUpOnAir(target);
+}
+
+void MetisClient::publishCwUpOnAir(std::int64_t sample) noexcept
+{
+    // Split like cwSampleAt(), so a long session cannot overflow the product.
+    constexpr std::int64_t kNsPerSecond = 1'000'000'000;
+    const auto onAir = m_cwAnchor + std::chrono::nanoseconds(
+        (sample / kEp2AudioRateHz) * kNsPerSecond + (sample % kEp2AudioRateHz) * kNsPerSecond / kEp2AudioRateHz);
+    m_cwUpOnAirTicks.store(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                               onAir.time_since_epoch()).count(),
+                           std::memory_order_release);
+}
+
+bool MetisClient::insertCwEdge(const CwScheduledEdge& edge)
+{
+    if (m_cwScheduleCount == kCwScheduleCapacity) {
+        return false;
+    }
+    std::size_t at = m_cwScheduleCount;
+    while (at > 0 && m_cwSchedule[at - 1].sample > edge.sample) {
+        m_cwSchedule[at] = std::move(m_cwSchedule[at - 1]);
+        --at;
+    }
+    m_cwSchedule[at] = edge;
+    ++m_cwScheduleCount;
+    return true;
+}
+
+std::int64_t MetisClient::cwSampleAt(std::chrono::steady_clock::time_point t) const noexcept
+{
+    constexpr std::int64_t kNsPerSecond = 1'000'000'000;
+    const std::int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t - m_cwAnchor).count();
+    if (ns == std::numeric_limits<std::int64_t>::min()) {
+        return std::numeric_limits<std::int64_t>::min() / 2;   // unrepresentable: late, refused
+    }
+    // Before the anchor is a negative sample, floored, so an edge stamped just
+    // before start() is late by its real distance, not refused outright.
+    const std::int64_t mag = ns < 0 ? -ns : ns;
+    const std::int64_t part = (mag % kNsPerSecond) * kEp2AudioRateHz;
+    const std::int64_t whole = (mag / kNsPerSecond) * kEp2AudioRateHz + part / kNsPerSecond;
+    return ns < 0 ? -(whole + (part % kNsPerSecond != 0 ? 1 : 0)) : whole;
+}
+
+void MetisClient::enterCwMode(const TxCoordinator::Operation& operation)
+{
+    if (!m_cwMode) {
+        // Voice already queued behind a manual MOX must not leak into the
+        // spaces between elements. Abandoned, not dropped -- uncounted for the
+        // same reason as clearCwKeying().
         abandonTxIq();
         m_cwEnvelope = 0.0;
         // ...but a starvation in progress ended at this instant, not at the
@@ -1599,14 +1847,133 @@ void MetisClient::setCwKeyDown(bool down, const TxCoordinator::Operation& operat
         reportTxUnderflowRun();
     }
     m_cwMode = true;
-    m_cwKeyDown = down;
-    // The engine suppresses a global up while another CW contributor holds
-    // down. Retain that compatible set after checking this original command.
-    m_cwOperation = down ? operation.heldCwKeying() : operation;
+    m_cwOperation = operation.heldCwKeying();
+}
+
+void MetisClient::applyDueCwEdges(std::int64_t sample, qint64 nowMs)
+{
+    while (m_cwScheduleCount > 0 && m_cwSchedule[0].sample <= sample) {
+        CwScheduledEdge edge = std::move(m_cwSchedule[0]);
+        for (std::size_t i = 1; i < m_cwScheduleCount; ++i) {
+            m_cwSchedule[i - 1] = std::move(m_cwSchedule[i]);
+        }
+        m_cwSchedule[--m_cwScheduleCount] = {};
+        if (!edge.down) {
+            // The scheduled carrier only: a live hold stays on. The edge's
+            // completion is held until the fall it starts has ended.
+            m_cwFallCompletion = std::move(edge.completion);
+            m_cwKeyDown = false;
+            m_cwForceUpSample = -1;
+            pruneCwHolds(nowMs);
+            // A release keeps the held CW operation its key-down entered with;
+            // the element's own intent may end before the shifted up is due.
+            // A pending down set the held operation the next element needs;
+            // an earlier element's key-up must not replace it.
+            if (m_cwMode && !edge.release && m_cwScheduleCount == 0) {
+                m_cwOperation = edge.operation;
+            }
+        } else if (m_txAllowed && edge.operation.permitsDispatch(nowMs)) {
+            enterCwMode(edge.operation);
+            m_cwKeyDown = true;
+            m_cwForceUpSample = edge.sample + kCwMaxScheduledElementSamples;
+        }
+    }
+    if (m_cwKeyDown && m_cwForceUpSample >= 0 && sample >= m_cwForceUpSample) {
+        m_cwKeyDown = false;
+        m_cwForceUpSample = -1;
+        ++m_cwForcedKeyUps;
+        logCwFailSafe("scheduled key-down held past the element cap; forced up");
+    }
+}
+
+void MetisClient::flushCwSchedule() noexcept
+{
+    for (std::size_t i = 0; i < m_cwScheduleCount; ++i) {
+        m_cwSchedule[i] = {};
+    }
+    if (m_cwScheduleCount > 0 || m_cwForceUpSample >= 0) {
+        m_cwKeyDown = false;
+    }
+    m_cwScheduleCount = 0;
+    m_cwForceUpSample = -1;
+    m_cwReleaseOwed = false;
+    m_cwFallCompletion = {};
+    m_cwUpOnAirTicks.store(0, std::memory_order_release);
+}
+
+void MetisClient::resetCwShift() noexcept
+{
+    m_cwShiftSamples = 0;
+    m_cwOverRefused = false;
+    // A lead asked for during the over takes effect with the next one.
+    m_cwEdgeLeadSamples = cwLeadSamplesOfMs(m_cwEdgeLeadRequestedMs);
+    m_cwEdgeLeadMsInForce.store(m_cwEdgeLeadRequestedMs, std::memory_order_release);
+}
+
+void MetisClient::setCwEdgeLeadMs(int ms)
+{
+    m_cwEdgeLeadRequestedMs = Hl2Settings::clampCwEdgeLeadMs(ms);
+    // An over is in progress while CW owns the stream or an edge is pending;
+    // its edges keep the lead they were placed with (resetCwShift applies it).
+    if (!m_cwMode && m_cwScheduleCount == 0) {
+        m_cwEdgeLeadSamples = cwLeadSamplesOfMs(m_cwEdgeLeadRequestedMs);
+        m_cwEdgeLeadMsInForce.store(m_cwEdgeLeadRequestedMs, std::memory_order_release);
+    }
+}
+
+void MetisClient::logCwFailSafe(const char* what)
+{
+    if (m_cwFailSafeLogClock.isValid() && m_cwFailSafeLogClock.elapsed() < 1000) {
+        return;
+    }
+    m_cwFailSafeLogClock.restart();
+    qCWarning(lcHl2) << "HL2 CW:" << what << "(shift" << m_cwShiftSamples << "samples; totals: shifted"
+                     << m_cwShiftedElements << "refused downs" << m_cwRefusedDowns << "late ups" << m_cwLateKeyUps
+                     << "overflows" << m_cwScheduleOverflows << "forced ups" << m_cwForcedKeyUps << ")";
+}
+
+void MetisClient::addCwHold(const TxCoordinator::Operation& operation)
+{
+    pruneCwHolds(TxCoordinator::monotonicMs());
+    if (m_cwHoldCount == kCwHoldCapacity) {
+        // Full of live holds: the oldest goes. Its carrier may end early,
+        // never late.
+        std::move(m_cwHolds.begin() + 1, m_cwHolds.end(), m_cwHolds.begin());
+        --m_cwHoldCount;
+    }
+    m_cwHolds[m_cwHoldCount++] = operation;
+}
+
+void MetisClient::pruneCwHolds(qint64 nowMs)
+{
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < m_cwHoldCount; ++i) {
+        if (m_cwHolds[i].permitsDispatch(nowMs)) {
+            if (kept != i) {
+                m_cwHolds[kept] = std::move(m_cwHolds[i]);
+            }
+            ++kept;
+        }
+    }
+    for (std::size_t i = kept; i < m_cwHoldCount; ++i) {
+        m_cwHolds[i] = {};
+    }
+    m_cwHoldCount = kept;
+}
+
+void MetisClient::releaseCwHolds() noexcept
+{
+    for (std::size_t i = 0; i < m_cwHoldCount; ++i) {
+        m_cwHolds[i] = {};
+    }
+    m_cwHoldCount = 0;
 }
 
 void MetisClient::clearCwKeying()
 {
+    flushCwSchedule();
+    resetCwShift();   // the over ends here
+    releaseCwHolds();
     m_cwMode = false;
     m_cwKeyDown = false;
     m_cwEnvelope = 0.0;
@@ -1785,9 +2152,46 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         m_mox = false;
     }
     if (!m_cwOperation.permitsDispatch(now)) {
+        releaseCwHolds();
         m_cwMode = false;
         m_cwKeyDown = false;
         m_cwEnvelope = 0.0;
+        m_cwForceUpSample = -1;
+    }
+    // An over can end with no clearCwKeying(): the operation holding CW
+    // lapses, MOX drops with it (break-in), and the backend's unkey may not
+    // be permitted to clean up. End that over here as clearCwKeying() would:
+    // drop its stale edges (and the completions they hold), and clear its
+    // shift and refusal and apply a deferred lead. Otherwise the next over's
+    // scheduled key-downs are refused silently, or placed at the old shift
+    // behind a stale key-up that cuts them. Only once MOX is down and no
+    // key-down whose operation is still live is pending: a gap between
+    // elements of one over (manual MOX, or the break-in hang, which holds the
+    // last key-up's completion and so its operation) keeps the over's state,
+    // and a new over's first key-down may reach us just before its MOX.
+    if (!m_cwMode && !m_mox) {
+        bool liveDownPending = false;
+        for (std::size_t i = 0; i < m_cwScheduleCount; ++i) {
+            liveDownPending = liveDownPending
+                || (m_cwSchedule[i].down && m_cwSchedule[i].operation.permitsDispatch(now));
+        }
+        if (!liveDownPending) {
+            if (m_cwScheduleCount > 0) {
+                flushCwSchedule();
+            }
+            if (m_cwOverRefused || m_cwShiftSamples != 0
+                || m_cwEdgeLeadSamples != cwLeadSamplesOfMs(m_cwEdgeLeadRequestedMs)) {
+                resetCwShift();
+            }
+        }
+    }
+    // Pending scheduled edges keep their own operations, checked as each is due.
+    const std::int64_t cwFrameStart = m_cwFrameSample;
+    m_cwFrameSample += kTxSamplesPerPacket;
+    if (!m_cwMode && m_cwScheduleCount > 0 && m_cwSchedule[0].down
+        && m_cwSchedule[0].sample < m_cwFrameSample && m_txAllowed
+        && m_cwSchedule[0].operation.permitsDispatch(now)) {
+        enterCwMode(m_cwSchedule[0].operation);   // so this frame's CW arm places it
     }
     if (!m_toneOperation.permitsDispatch(now)) {
         m_toneAmp = 0.0;
@@ -1796,7 +2200,6 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
     if (!m_txIqContext.permitsDispatch(TxCoordinator::monotonicMs())) {
         abandonTxIq();
     }
-    static const Cc kCcAdc = ccAdcAssign();
     // Cleared here rather than only on confirmation: a packet built and then
     // thrown away (a test, or a caller that inspects the bytes) must not leave
     // a stale claim that some later packet carried the request.
@@ -1843,7 +2246,8 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         // next EP2 frame instead of timing out unseen.
         m_requestOnBuiltPacket = true;
     } else {
-        // The rotation is every receiver's NCO, then gain, then ADC assignment:
+        // The rotation is every receiver's NCO, then gain, then 0x0e (ADC
+        // assignment / TX LNA gain):
         // numRx + 2 slots. Each receiver's NCO is RE-ASSERTED rather than sent
         // once, for the same reason the config bank is — a radio that resets or
         // reconnects mid-session must not be left with a stale NCO on the
@@ -1862,7 +2266,7 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         else if (slot == nFreq)
             b = currentGainBank();
         else if (slot == nFreq + 1)
-            b = kCcAdc;
+            b = m_ccTxLnaGain;
         else
             b = txDriveBank();
         ++m_roundRobin;
@@ -1873,6 +2277,9 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
     // the wire and it cannot be set behind the gate's back.
     const bool keyed = m_mox && m_txAllowed;
     auto pkt = ep2Packet(m_txSeq++, withMox(m_ccConfig, keyed), withMox(b, keyed));
+    if (!keyed || !m_cwMode) {
+        m_cwFallCompletion = {};   // no CW envelope is written to finish a fall
+    }
 
     // Only put samples on the wire while actually keyed. Unkeyed frames carry
     // transmit silence, which is what ep2Packet's zero fill already gives us --
@@ -1892,14 +2299,21 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         constexpr double kRampStep = 1.0 / static_cast<double>(kCwRampSamples);
         constexpr double kPi = 3.14159265358979323846;
         std::vector<std::complex<float>> block(kTxSamplesPerPacket);
-        for (std::complex<float>& sample : block) {
-            if (m_cwKeyDown) {
+        if (!m_cwKeyDown && m_cwScheduleCount == 0) {
+            pruneCwHolds(now);   // no element to bridge to
+        }
+        for (int n = 0; n < kTxSamplesPerPacket; ++n) {
+            applyDueCwEdges(cwFrameStart + n, now);
+            if (m_cwKeyDown || m_cwHoldCount > 0) {
                 m_cwEnvelope = std::min(1.0, m_cwEnvelope + kRampStep);
             } else {
                 m_cwEnvelope = std::max(0.0, m_cwEnvelope - kRampStep);
             }
+            if (m_cwEnvelope <= 0.0) {
+                m_cwFallCompletion = {};
+            }
             const double shaped = 0.5 - 0.5 * std::cos(kPi * m_cwEnvelope);
-            sample = {static_cast<float>(kHl2CarrierAmplitude * shaped), 0.0f};
+            block[static_cast<std::size_t>(n)] = {static_cast<float>(kHl2CarrierAmplitude * shaped), 0.0f};
         }
         ep2WriteTxIq(pkt, block);
     } else if (keyed && m_toneAmp > 0.0) {
@@ -1982,6 +2396,8 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         // clear m_txIq without going through flushTxIq().
         reportTxUnderflowRun();
     }
+    // Edges due in a frame no CW arm built still happen, at the frame's end.
+    applyDueCwEdges(m_cwFrameSample - 1, now);
 
     // Audio slot. Outside the IQ branches because speaker audio plays on receive.
     // Gated on a declared codec, never on queued audio: on a bare HL2 these four
@@ -2241,7 +2657,7 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
     // The loss accounting above lets rewinds and duplicates through, and their IQ
     // is still delivered. Their ptt_resp is not: a level from before the newest one
     // already believed cannot authorize another press.
-    const bool pttFresh = acceptPttSequence(*seq);
+    const bool ep6Fresh = acceptPttSequence(*seq);
 
     // Telemetry rides in the C&C bytes of each EP6 frame. The radio
     // free-runs through the classic response addresses, so this arrives
@@ -2263,7 +2679,7 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
             } else {
                 const bool wasRadioPtt = m_telemetry.ptt;
                 m_telemetry.apply(*resp);
-                if (!pttFresh) {
+                if (!ep6Fresh) {
                     // A stale frame's level is old news: it neither presses,
                     // releases, nor arms. The rest of its telemetry still applies.
                     m_telemetry.ptt = wasRadioPtt;
@@ -2282,6 +2698,10 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
                 // an ACK's raddr is a command address.
                 if (resp->raddr == 0x00 && m_telemetry.adcOverload) {
                     ++m_adcWindowSamples;
+                    if (!ep6Fresh) {
+                        // A reordered ADC response can belong to receive or an older over.
+                        m_psAdcWindowGeneration = 0;
+                    }
                     if (*m_telemetry.adcOverload)
                         ++m_adcWindowOverload;
                 }
@@ -2309,6 +2729,11 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
         m_telemetryEmitClock.restart();
         m_telemetry.adcSamples = m_adcWindowSamples;
         m_telemetry.adcOverloadSamples = m_adcWindowOverload;
+        // Attribute the completed window here, before it is queued to the GUI.
+        const bool psKeyed = m_mox && m_params.pureSignal;
+        m_telemetry.psAdcGeneration = psKeyed && m_adcWindowSamples > 0
+            ? m_psAdcWindowGeneration : 0;
+        m_psAdcWindowGeneration = psKeyed ? m_psGeneration : 0;
         m_adcWindowSamples = 0;
         m_adcWindowOverload = 0;
         m_telemetry.forwardPowerPeakRaw = m_fwdWindow.peak;
@@ -2354,10 +2779,10 @@ void MetisClient::onReadyRead()
                 || dg.senderPort() != m_port)) {
             continue;
         }
-        // The local address the kernel actually delivered on, which a wildcard
-        // bind cannot tell us (see start()). Latched once: it is a routing fact
-        // about this socket, and re-testing it per datagram would cost a string
-        // compare on the hot path for an answer that does not change.
+        // The local address the kernel actually delivered on, which start() leaves
+        // as "*" whatever the bind. Latched once: it is a routing fact about this
+        // socket, and re-testing it per datagram would cost a string compare on
+        // the hot path for an answer that does not change.
         if (!m_linkEndpointResolved) {
             const QHostAddress dest = dg.destinationAddress();
             if (!dest.isNull()) {

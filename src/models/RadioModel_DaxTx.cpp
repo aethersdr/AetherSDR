@@ -1,5 +1,6 @@
 #include "RadioModel.h"
 
+#include "core/LogManager.h"
 #include "core/backends/IRadioBackend.h"
 #include "models/SliceModel.h"
 
@@ -41,6 +42,34 @@ bool RadioModel::daxTxStreamReady() const
     return isConnected() && m_daxTxStreamId != 0 && m_daxTxClientHandle != 0
         && m_daxTxClientHandle == ourClientHandle() && m_daxTxKnown && m_daxTxActive
         && !m_daxTxUncertain && m_daxTxAudioPermit.permitsStream(m_daxTxStreamId);
+}
+
+bool RadioModel::noticeDaxTxKeyRefused(const QString& requester, bool createdForThisKeyUp)
+{
+    // The stream this key-up created can report tx=0 before its create reply,
+    // and that report already decided the refusal.
+    const bool confirmedDeselected = isConnected() && m_daxTxStreamId != 0
+        && m_daxTxClientHandle != 0 && m_daxTxClientHandle == ourClientHandle()
+        && m_daxTxKnown && !m_daxTxActive && !m_daxTxUncertain
+        && (createdForThisKeyUp || !m_daxTxCreatePending) && !m_daxTxOwnershipIntent;
+    if (!confirmedDeselected) {
+        return false;
+    }
+    // One line per notice: emitInterlockNotification() holds a repeat of this
+    // key back for 5 s, so a client retrying in a loop logs no faster.
+    const QString key = QStringLiteral("dax-tx-not-selected");
+    if (key != m_lastInterlockNotificationKey
+        || QDateTime::currentMSecsSinceEpoch() - m_lastInterlockNotificationMs >= 5000) {
+        qCWarning(lcDax).noquote()
+            << "RadioModel: DAX-audio key-up refused, this client's DAX TX stream is not selected"
+            << QStringLiteral("requester=%1").arg(requester)
+            << QStringLiteral("stream=%1").arg(streamToken(m_daxTxStreamId));
+    }
+    emitInterlockNotification(
+        tr("%1 transmit refused: AetherSDR's DAX TX stream is not selected. "
+           "Select TX stream in DAX Audio, then transmit again.").arg(requester),
+        key, txSlice() ? txSlice()->panId() : QString());
+    return true;
 }
 
 bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,
@@ -96,6 +125,15 @@ bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,
     return true;
 }
 
+bool RadioModel::transmitIdleForSelection() const
+{
+    // A locally completed over retains its TX actor until qualified stop
+    // evidence. Non-keying selection may use fresh RX without clearing it.
+    return !transmitOwnershipPending()
+        || (m_txCoordinator.hasUnconfirmedLocalCompletion() && m_daxTxSelectionRxObserved
+            && m_pendingTxDeliveries == 0 && !m_txCoordinator.hasInFlightDispatches());
+}
+
 QString RadioModel::daxTxOwnershipUnavailableReason(bool take) const
 {
     if (!isConnected() || m_txSessionClosing) {
@@ -112,12 +150,7 @@ QString RadioModel::daxTxOwnershipUnavailableReason(bool take) const
     }
     const bool preparingDax = std::any_of(m_daxTxInputs.cbegin(), m_daxTxInputs.cend(),
         [](const TxCoordinator::Request::Weak& input) { return input.lock().valid(); });
-    // A locally completed over retains its TX actor until qualified stop
-    // evidence. Non-keying selection may use fresh RX without clearing it.
-    const bool locallyIdle = !transmitOwnershipPending()
-        || (m_txCoordinator.hasUnconfirmedLocalCompletion() && m_daxTxSelectionRxObserved
-            && m_pendingTxDeliveries == 0 && !m_txCoordinator.hasInFlightDispatches());
-    if (!radioReceivingForTransmitDax() || !locallyIdle || preparingDax || m_daxTxCreatePending
+    if (!radioReceivingForTransmitDax() || !transmitIdleForSelection() || preparingDax || m_daxTxCreatePending
         || m_wsprTxInput.originalSessionCurrent()) {
         return tr("Finish the current transmission or transmit preparation before changing DAX TX stream selection.");
     }

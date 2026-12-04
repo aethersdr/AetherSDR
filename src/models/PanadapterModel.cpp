@@ -72,6 +72,7 @@ void PanadapterModel::setOwnerHandle(quint32 handle)
         m_reportedCenterHz.reset();
         m_reportedBandwidthHz.reset();
         m_reportedRfGain.reset();
+        m_requestedRfGain.reset();
     }
     m_ownerHandle = handle;
     m_clientHandle = QString::number(handle, 16);
@@ -169,6 +170,15 @@ void PanadapterModel::setZoomPlacement(PanZoomPlacement placement)
     emit zoomPlacementChanged(m_zoomPlacement);
 }
 
+void PanadapterModel::setViewHolds(bool holds)
+{
+    if (holds == m_viewHolds) {
+        return;
+    }
+    m_viewHolds = holds;
+    emit viewHoldsChanged(m_viewHolds);
+}
+
 bool PanadapterModel::setCenterBandwidth(double centerMhz, double bandwidthMhz)
 {
     bool changed = false;
@@ -228,6 +238,7 @@ void PanadapterModel::resetCenterKnownForReconnect()
         m_reportedBandwidthHz.reset();
         emit geometryObservationChanged();
     }
+    m_requestedRfGain.reset();
     if (m_reportedRfGain) {
         m_reportedRfGain.reset();
         emit rfGainObservationChanged();

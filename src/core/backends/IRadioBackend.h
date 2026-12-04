@@ -16,6 +16,7 @@
 
 #include <map>
 #include <functional>
+#include <optional>
 #include <variant>
 
 #include <QByteArray>
@@ -811,6 +812,11 @@ public:
     virtual void setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) = 0;
     virtual IndependentTxControl independentTxControl() const { return {}; }
     virtual bool independentTxReady() const { return false; }
+    // The radio may still radiate: keyed, tuning, or in its own transmit tail
+    // after MOX-off (TX FIFO drain, PTT hang). A switch outside the radio does
+    // not move while this is true. Default: no tail beyond what TransmitModel
+    // reports, which the caller checks itself.
+    virtual bool transmitPathBusy() const { return false; }
     virtual void stopIndependentTx(const TxCoordinator::Operation& operation,
                                    const TxCoordinator::StopRequest& request)
     {
@@ -1147,12 +1153,24 @@ public:
 
     // ---- diagnostics ----
     // Health/status registers this backend can report (converter overload, TX FIFO,
-    // thermal, firmware, link counters). Purely for display — nothing in the app
-    // makes a decision from it, hence a plain map. Synchronous: every value is cached
+    // thermal, firmware, link counters). Mostly for display, hence a plain map;
+    // the named diagnostic keys below and `swrPublication` are the exceptions,
+    // which radio certification reads to reach a verdict. Synchronous: every value is cached
     // from unsolicited telemetry; a backend with worker-side values caches them on
     // this thread (see Hl2Backend). `order` lists keys in display order; a key absent
     // from `values` renders as "not reported", never as zero.
     struct HealthSnapshot {
+        // The backend's SWR publication counters, for radio certification's
+        // run-scoped TX:SWR verdict (unset where the backend has none).
+        // Cumulative evidence across overs. A new session invalidates an
+        // observer's baseline, including when the same transport recovers.
+        struct SwrPublication {
+            quint64 connection = 0;
+            quint64 epoch = 0;
+            quint64 forwardWindows = 0;
+            quint64 gateClears = 0;
+            bool keyed = false;
+        };
         QVariantMap values;
         QStringList order;
         // Section headings, keyed by the value-key they precede.
@@ -1161,6 +1179,7 @@ public:
         // displayed under its own name.
         QMap<QString, QString> labels;
         [[nodiscard]] bool isEmpty() const { return order.isEmpty(); }
+        std::optional<SwrPublication> swrPublication;
 
         // Keys a DIAGNOSTIC reads back, named here rather than spelled twice
         // (#7063). Most rows in a snapshot are for a human to read, so their
@@ -1285,6 +1304,17 @@ signals:
     // on it), so advice sent there becomes a reconnect loop. If it does not stop the
     // radio working, it belongs here.
     void configurationWarning(const QString& message);
+    // A mode, passband or TX-slice change the backend refused because the radio
+    // is transmitting; `message` tells the operator why. The refused control has
+    // already been republished unchanged. `sliceId` is -1 when no slice can be
+    // named (no TX receiver); RadioModel then posts the Notice with no pan, and
+    // the panadapter overlay falls back to the TX or active slice's pan.
+    void transmitChangeRefused(int sliceId, const QString& message);
+    // A transmission the operator keyed did not go out, or was ended by the
+    // backend, for a reason the operator should see (`reason`, one short
+    // line). Once per transmission;
+    // RadioModel raises it as a "TX failed" notice. MOX is not changed by it.
+    void transmitFailed(const QString& reason);
 
     void capabilitiesChanged();
 
@@ -1525,6 +1555,10 @@ signals:
     // Required of a backend declaring PanZoomModes::Control::NativeScopeSpan:
     // until it is published the pan reads Unknown and B/S stay dimmed.
     void panZoomPlacementChanged(const QString& panId, AetherSDR::PanZoomPlacement placement);
+    // Whether this pan's window stays still under a tuned slice right now, for
+    // a backend whose RadioCapabilities::PanViewHold depends on a live mode
+    // (Icom: yes in Scroll-F and Fixed, no in Center). Unpublished reads true.
+    void panViewHoldChanged(const QString& panId, bool holds);
 
     // Panadapter antenna selection (universal). Two signals because the wire may
     // report the selected RX antenna and the available list independently.

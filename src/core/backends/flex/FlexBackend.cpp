@@ -734,7 +734,9 @@ RadioCapabilities FlexBackend::capabilities() const
         PanField::WeightedAverage, PanField::RfGain, PanField::Wnb, PanField::WnbLevel, PanField::LoopA, PanField::LoopB,
         PanField::NoiseFloorPosition, PanField::NoiseFloorEnabled, PanField::DaxIqChannel, PanField::WaterfallRate,
         PanField::WaterfallColorGain, PanField::WaterfallBlackLevel, PanField::WaterfallAutoBlack,
-        PanField::WaterfallDefaults}, {PanGeometryComponent::Center, PanGeometryComponent::Bandwidth}};
+        PanField::WaterfallDefaults}, {PanGeometryComponent::Center, PanGeometryComponent::Bandwidth},
+        // A repeated `display pan set <id> rfgain=N` changes nothing (#7445).
+        {PanField::RfGain}};
     caps.panLifecycleControl = PanLifecycleControl{PanLifecycleControl::Creation::Answered,
         {PanLifecycleAction::Create, PanLifecycleAction::Remove,
          PanLifecycleAction::RefreshInventory, PanLifecycleAction::RfGainInfo}};
@@ -835,6 +837,10 @@ RadioCapabilities FlexBackend::capabilities() const
     // engaged (gui/PanZoomModeGate.h).
     caps.panZoomModes = RadioCapabilities::PanZoomModes{
         QStringLiteral("display pan set")};
+    // The pan center is independent of the slice: tunes go out with autopan=0
+    // (only an explicit tuneAndRecenter() jump omits it), so a held slice
+    // never moves the view.
+    caps.panViewHold = RadioCapabilities::PanViewHold{1.0};
     // The radio stores a pan's FFT frame rate and reports it on connect.
     caps.panFrameRateShaping = std::nullopt;
     // Likewise the waterfall line duration: the radio's, never the client's.
@@ -951,6 +957,7 @@ RadioCapabilities FlexBackend::capabilities() const
     // published through this seam — see RadioCapabilities::hasRadioPttReadback.
     caps.hasRadioPttReadback = false;
     caps.radioPttObservation = std::nullopt;   // same reason: interlock, not this seam
+    caps.txSliceControl = std::nullopt;
 
     // EMPTY = continuous or unknown, so the RX applet keeps the operator's own
     // configurable width list. A Flex's filters are continuous.
@@ -981,6 +988,8 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.cwTextControl = CwTextControl{{CwField::Send, CwField::SendMacro,
         CwField::SaveMacro, CwField::Speed, CwField::Delay, CwField::Qsk,
         CwField::Erase, CwField::Clear}, CwTextControl::Completion::RadioCharacterIndex};
+    // Carrier edges use FlexCwControls. CW text uses the radio's CWX buffer.
+    caps.hostCwKeyingControl = std::nullopt;
     caps.cwTextMinWpm = 5;
     caps.cwTextMaxWpm = 100;
     caps.cwTextMaxMessageChars = 0;

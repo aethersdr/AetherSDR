@@ -4,6 +4,7 @@
 #include <QDateTime>
 
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QRandomGenerator>
 #include <QThread>
 #include <QTimer>
@@ -191,10 +192,12 @@ void IcomSession::fail(const QString& reason)
         return;
     m_failing = true;
     qCWarning(lcIcom) << "session failed:" << reason;
-    const bool was = m_connected;
     m_connected = false;
-    if (was || !reason.isEmpty())
-        emit disconnected(reason);
+    const QPointer<IcomSession> alive(this);
+    emit disconnected(reason);
+    if (!alive) {
+        return;  // The session destructor already stopped the streams.
+    }
 
     // ACTUALLY TEAR DOWN. Emitting disconnected() and leaving the streams
     // running left three UDP sockets open to the radio after a failed connect
@@ -465,9 +468,15 @@ void IcomSession::requestStreamsIfReady()
     req.radioId   = m_radioId;
     req.radioName = m_radioName.toStdString();
     req.username  = m_params.username.toStdString();
-    const bool stereoRx = m_params.rxChannels == 2
+    const auto hint = m_params.modelHint ? m_params.modelHint : m_advertisedCivAddress;
+    const IcomModel* mediaModel = modelForId(hint);
+    const bool receiveOnly = mediaModel && !mediaModel->hasTransmit;
+    if (receiveOnly) {
+        m_params.enableTx = false;
+    }
+    const bool stereoRx = !receiveOnly && (m_params.rxChannels == 2
         || (m_params.rxChannels == 0
-            && preferredRxChannelsForModelHint(m_advertisedCivAddress) == 2);
+            && preferredRxChannelsForModelHint(hint) == 2));
     m_rxCodec = stereoRx ? AudioCodec::Lpcm2ch16 : m_params.codec;
     m_rx = RxAssembler(m_rxCodec);
     req.rxCodec   = m_rxCodec;
