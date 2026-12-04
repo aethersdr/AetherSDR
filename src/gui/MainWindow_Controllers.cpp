@@ -2664,6 +2664,15 @@ void MainWindow::setupCtr2Proxy()
     // radios here never retargets a running relay.
     m_ctr2ProxyModel = new Ctr2ProxyModel(this);
     const auto pushRadio = [this] {
+        // USB controllers carrying TCI work with any radio (RFC #7720).
+        QString connectedLabel;
+        if (m_radioModel.isConnected()) {
+            connectedLabel = m_radioModel.model();
+            if (!m_radioModel.name().isEmpty() && m_radioModel.name() != connectedLabel) {
+                connectedLabel += QStringLiteral(" \"%1\"").arg(m_radioModel.name());
+            }
+        }
+        m_ctr2ProxyModel->setAetherConnected(m_radioModel.isConnected(), connectedLabel.trimmed());
         if (!m_radioModel.isConnected()) {
             m_ctr2ProxyModel->setAetherRadio({}, 0, {}, tr("Connect AetherSDR to a radio first"));
             return;
@@ -2692,6 +2701,19 @@ void MainWindow::setupCtr2Proxy()
             [pushRadio](bool) { pushRadio(); });
     connect(&m_radioModel, &RadioModel::infoChanged, m_ctr2ProxyModel, pushRadio);
     pushRadio();
+#ifdef HAVE_WEBSOCKETS
+    // A controller whose link carries TCI becomes a client of this server.
+    m_ctr2ProxyModel->setTciClientFactory(
+        [this](const QString& label, QString* whyNot) -> TciLocalClient* {
+            TciServer* server = tciServer();
+            if (!server) {
+                if (whyNot)
+                    *whyNot = tr("AetherSDR's TCI server is not available");
+                return nullptr;
+            }
+            return server->attachLocalClient(label, whyNot);
+        });
+#endif
     // Controllers that negotiate it get the audio spectrum: the TX audio over
     // the TX filter while transmitting, else the RX audio over the active
     // slice's passband (in CW, centered on the pitch to show zero beat).

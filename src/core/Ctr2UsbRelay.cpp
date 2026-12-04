@@ -7,6 +7,7 @@
 
 #include <QAbstractSocket>
 #include <QNetworkDatagram>
+#include <QPointer>
 #include <QTcpSocket>
 #include <QUdpSocket>
 #include <QTimer>
@@ -341,6 +342,141 @@ void Ctr2UsbRelay::DeviceEndpoint::closeGracefully()
     m_session->deviceCloseSent();
 }
 
+// One HELLO's worth of TCI link: a client on AetherSDR's TCI server in place
+// of the radio connection. DATA from the device is TCI text, passed on up to
+// its last ';'; the server's text goes back as DATA. RFC #7720.
+class Ctr2UsbRelay::TciSession : public QObject {
+public:
+    TciSession(Ctr2UsbRelay* owner, quint64 generation, TciLocalClient* client)
+        : QObject(owner), m_owner(owner), m_generation(generation), m_client(client)
+    {
+        m_client->setParent(this);
+        connect(m_client, &TciLocalClient::textReceived, this,
+                [this](const QString& text) { toDevice(text); });
+        connect(m_client, &TciLocalClient::binaryDropped, this,
+                [this](qint64 bytes) { m_binaryDropped += bytes; });
+        connect(m_client, &TciLocalClient::closed, this, [this](const QString& reason) {
+            end(QStringLiteral("TCI session ended: %1").arg(reason), true, true);
+        });
+        m_silence = new QTimer(this);
+        m_silence->setSingleShot(true);
+        m_silence->setInterval(std::max(1, owner->m_tuning.tciSilentMs));
+        connect(m_silence, &QTimer::timeout, this, [this] {
+            end(QStringLiteral("CTR2 sent nothing on its TCI link for %1 s")
+                    .arg(m_owner->m_tuning.tciSilentMs / 1000.0),
+                true, true);
+        });
+    }
+
+    // After READY: the server's text so far (its init burst) and from now on.
+    void begin()
+    {
+        m_silence->start();
+        m_client->start();
+    }
+
+    void deviceData(const QByteArray& payload)
+    {
+        if (m_ended) {
+            return;
+        }
+        m_silence->start();
+        m_toServer += payload.size();
+        m_partial.append(payload);
+        const qsizetype last = m_partial.lastIndexOf(';');
+        if (last >= 0) {
+            const QByteArray whole = m_partial.left(last + 1);
+            m_partial.remove(0, last + 1);
+            // ';' never occurs inside a UTF-8 sequence, so this cut is whole
+            // characters. A keepalive (';' alone) is not passed on.
+            const bool keepalive = std::all_of(whole.cbegin(), whole.cend(), [](char c) {
+                return c == ';' || c == ' ' || c == '\r' || c == '\n' || c == '\t';
+            });
+            if (!keepalive) {
+                const QPointer<TciSession> self(this);
+                if (!m_client->sendText(QString::fromUtf8(whole)) && self && !m_ended) {
+                    end(QStringLiteral("TCI session ended"), true, true);
+                }
+                if (!self || m_ended) {
+                    return;
+                }
+            }
+        }
+        if (m_partial.size() > m_owner->m_tuning.tciPartialLimitBytes) {
+            m_owner->linkFault(QStringLiteral("CTR2 sent more than %1 bytes of TCI text "
+                                              "without a ';'")
+                                   .arg(m_owner->m_tuning.tciPartialLimitBytes));
+        }
+    }
+
+    void deviceClosed() { end(QStringLiteral("CTR2 closed the TCI link"), false, false); }
+
+    // The relay ends the link; nothing more reaches the owner from here.
+    void detach()
+    {
+        m_ended = true;
+        m_silence->stop();
+        QObject::disconnect(m_client, nullptr, this, nullptr);
+    }
+
+    void stall()
+    {
+        end(QStringLiteral("CTR2 took no report for %1 s on its TCI link")
+                .arg(m_owner->m_tuning.tciStallMs / 1000.0),
+            true, true);
+    }
+
+    Stats stats() const
+    {
+        Stats s;
+        s.toUpstream = m_toServer;
+        s.toDownstream = m_toDevice;
+        s.queuedToDownstream = m_owner->m_unsentPayload;
+        return s;
+    }
+
+    qint64 binaryDropped() const { return m_binaryDropped; }
+
+private:
+    void toDevice(const QString& text)
+    {
+        if (m_ended) {
+            return;
+        }
+        const QByteArray bytes = text.toUtf8();
+        if (m_owner->m_unsentPayload + bytes.size() > m_owner->m_tuning.tciQueueLimitBytes) {
+            end(QStringLiteral("TCI server output outran the USB link (more than %1 bytes "
+                               "waiting for the CTR2)")
+                    .arg(m_owner->m_tuning.tciQueueLimitBytes),
+                true, true);
+            return;
+        }
+        m_toDevice += bytes.size();
+        m_owner->sendData(bytes);
+        m_owner->armTciStall();
+        emit m_owner->statsChanged();
+    }
+
+    void end(const QString& message, bool error, bool sendClosed)
+    {
+        if (m_ended) {
+            return;
+        }
+        detach();
+        m_owner->tciSessionEnded(m_generation, message, error, sendClosed);
+    }
+
+    Ctr2UsbRelay* m_owner;
+    quint64 m_generation;
+    TciLocalClient* m_client;
+    QTimer* m_silence{nullptr};
+    QByteArray m_partial;
+    qint64 m_toServer{0};
+    qint64 m_toDevice{0};
+    qint64 m_binaryDropped{0};
+    bool m_ended{false};
+};
+
 Ctr2UsbRelay::Ctr2UsbRelay(QObject* parent)
     : QObject(parent)
     , m_socketFactory([] { return new QTcpSocket; })
@@ -357,6 +493,13 @@ Ctr2UsbRelay::Ctr2UsbRelay(QObject* parent)
         sendHello();
         scheduleHello(m_helloDelayMs);
     });
+    m_tciStallTimer = new QTimer(this);
+    m_tciStallTimer->setSingleShot(true);
+    connect(m_tciStallTimer, &QTimer::timeout, this, [this] {
+        if (m_tci && !m_reportCosts.empty()) {
+            m_tci->stall();
+        }
+    });
 }
 
 Ctr2UsbRelay::~Ctr2UsbRelay()
@@ -370,7 +513,8 @@ void Ctr2UsbRelay::setRadioSocketFactory(TcpByteProxy::SocketFactory factory)
                               : TcpByteProxy::SocketFactory([] { return new QTcpSocket; });
 }
 
-bool Ctr2UsbRelay::start(Ctr2HidPort* port, const QHostAddress& radioAddress, quint16 radioPort)
+bool Ctr2UsbRelay::start(Ctr2HidPort* port, const QHostAddress& radioAddress, quint16 radioPort,
+                         const QString& flexUnavailable)
 {
     if (m_state != State::Stopped && m_state != State::Error) {
         return false;
@@ -380,8 +524,8 @@ bool Ctr2UsbRelay::start(Ctr2HidPort* port, const QHostAddress& radioAddress, qu
         setState(State::Error);
         return false;
     }
-    const QHostAddress radio = usableUnicastAddress(radioAddress);
-    if (radio.isNull() || radioPort == 0) {
+    const QHostAddress radio = radioPort != 0 ? usableUnicastAddress(radioAddress) : QHostAddress();
+    if (radio.isNull() && flexUnavailable.isEmpty()) {
         setLastError(QStringLiteral("Enter the radio's address and port"));
         setState(State::Error);
         return false;
@@ -394,7 +538,8 @@ bool Ctr2UsbRelay::start(Ctr2HidPort* port, const QHostAddress& radioAddress, qu
     connect(m_port, &Ctr2HidPort::extensionsNegotiated, this,
             &Ctr2UsbRelay::onExtensionsNegotiated);
     m_radioAddress = radio;
-    m_radioPort = radioPort;
+    m_radioPort = radio.isNull() ? 0 : radioPort;
+    m_flexUnavailable = radio.isNull() ? flexUnavailable : QString();
     m_rx.reset();
     m_rx.setExtensions(m_port->extensions());
     m_tx.reset();
@@ -443,6 +588,7 @@ void Ctr2UsbRelay::stop()
         m_session->terminate(QStringLiteral("Stopped"));
     }
     endSession();
+    endTciSession();
     m_incompleteTimer->stop();
     m_helloTimer->stop();
     if (m_port) {
@@ -534,11 +680,21 @@ void Ctr2UsbRelay::onMessage(const Message& message)
 {
     switch (message.type) {
     case MessageType::Hello:
-        onDeviceStart();
+        // A device that can carry TCI chooses Flex or TCI again in its answer
+        // to our HELLO; any other device gets a radio connection at once.
+        if (m_port && (m_port->extensions() & ctr2hid::kTciBit)) {
+            restartByHello();
+        } else {
+            onDeviceStart();
+        }
         return;
     case MessageType::Data:
         if (m_linkDown) {
             // In flight before the device saw our CLOSED; it restarts with HELLO.
+            return;
+        }
+        if (m_tci) {
+            m_tci->deviceData(message.payload);
             return;
         }
         if (!m_session || !m_session->relaying()) {
@@ -551,6 +707,10 @@ void Ctr2UsbRelay::onMessage(const Message& message)
         if (m_linkDown) {
             return;
         }
+        if (m_tci) {
+            linkFault(QStringLiteral("CTR2 sent a datagram on a TCI link"));
+            return;
+        }
         if (!m_session || !m_session->relaying()) {
             linkFault(QStringLiteral("CTR2 sent a datagram before READY"));
             return;
@@ -560,7 +720,9 @@ void Ctr2UsbRelay::onMessage(const Message& message)
     case MessageType::Closed:
         m_linkDown = true;
         m_helloSent = false;
-        if (m_session) {
+        if (m_tci) {
+            m_tci->deviceClosed();  // its end schedules the next HELLO
+        } else if (m_session) {
             // The session may still be draining the device's last bytes to the
             // radio; its end schedules the next HELLO.
             m_session->deviceClosed();
@@ -584,11 +746,174 @@ void Ctr2UsbRelay::onMessage(const Message& message)
         // The CTR2's answer to a HELLO sent since the last link ended. Any
         // other READY is a late answer to an earlier HELLO and changes nothing:
         // it must not discard a pending CLOSED or skip the failure back-off.
-        if (m_linkDown && m_helloSent && !m_session) {
+        if (m_linkDown && m_helloSent && !m_session && !m_tci) {
             onDeviceStart();
         }
         return;
+    case MessageType::TciReady:
+        // The same rule as READY, for a device asking for a TCI link. The
+        // reassembler accepts it only from a device that negotiated it.
+        if (m_linkDown && m_helloSent && !m_session && !m_tci) {
+            onDeviceStartTci();
+        }
+        return;
     }
+}
+
+void Ctr2UsbRelay::restartByHello()
+{
+    if (m_session) {
+        m_session->terminate(QStringLiteral("CTR2 restarted the link"));
+    }
+    endSession();
+    endTciSession();
+    m_helloTimer->stop();
+    m_incompleteTimer->stop();
+    // Nothing from the previous link may reach the device after it restarted.
+    discardOutput();
+    m_closedSent = false;
+    m_linkDown = true;
+    m_helloSent = false;
+    m_helloDelayMs = m_tuning.helloIntervalMs;
+    qCInfo(lcDevices) << "CTR2 USB:" << deviceDescription()
+                      << "restarted the link; calling it again";
+    setState(State::Listening);
+    sendHello();
+    scheduleHello(m_helloDelayMs);
+    emit endpointsChanged();
+    emit statsChanged();
+}
+
+void Ctr2UsbRelay::onDeviceStartTci()
+{
+    emit deviceAnswered();
+    m_helloTimer->stop();
+    discardOutput();
+    m_closedSent = false;
+    m_helloSent = false;
+    m_linkDown = false;
+    ++m_generation;
+    m_lastSessionStats = {};
+    QString whyNot;
+    TciLocalClient* client = m_tciFactory ? m_tciFactory(deviceDescription(), &whyNot) : nullptr;
+    if (!client) {
+        refuseLink(QStringLiteral("CTR2 asked for TCI: %1")
+                       .arg(whyNot.isEmpty() ? QStringLiteral("this build has no TCI server")
+                                             : whyNot));
+        return;
+    }
+    m_lastRefusal.clear();
+    m_tci = new TciSession(this, m_generation, client);
+    m_tx.reset();
+    sendControl(MessageType::Ready);
+    qCInfo(lcDevices) << "CTR2 USB: READY; relaying" << deviceDescription()
+                      << "<-> AetherSDR's TCI server";
+    setState(State::Relaying);
+    emit endpointsChanged();
+    // After READY, so the init burst follows it on the link.
+    const QPointer<TciSession> session(m_tci);
+    session->begin();
+    if (session) {
+        armTciStall();
+    }
+}
+
+void Ctr2UsbRelay::refuseLink(const QString& message)
+{
+    // As a radio connection that failed: CLOSED, then the slower calling rate.
+    m_linkDown = true;
+    m_helloSent = false;
+    discardOutput();
+    m_closedSent = false;
+    sendClosedOnce();
+    // The device asks again every few seconds; say so once per reason.
+    if (message != m_lastRefusal) {
+        qCWarning(lcDevices) << "CTR2 USB:" << message;
+        m_lastRefusal = message;
+    }
+    setLastError(message);
+    setState(State::Listening);
+    m_helloDelayMs = m_tuning.helloRetryAfterFaultMs;
+    scheduleHello(m_helloDelayMs);
+    emit endpointsChanged();
+    emit statsChanged();
+}
+
+void Ctr2UsbRelay::tciSessionEnded(quint64 generation, const QString& message, bool error,
+                                   bool sendClosed)
+{
+    if (generation != m_generation || !m_tci) {
+        return;
+    }
+    TciSession* session = m_tci;
+    m_lastSessionStats = session->stats();
+    if (session->binaryDropped() > 0) {
+        qCInfo(lcDevices) << "CTR2 USB: TCI binary frames dropped:" << session->binaryDropped()
+                          << "bytes";
+    }
+    m_tci = nullptr;
+    m_tciStallTimer->stop();
+    QObject::disconnect(session, nullptr, this, nullptr);
+    // Deleting it disconnects its TCI client, which releases any key it holds.
+    session->deleteLater();
+    m_linkDown = true;
+    m_helloSent = false;
+    if (sendClosed) {
+        discardOutput();
+        sendClosedOnce();
+    }
+    if (error) {
+        qCWarning(lcDevices) << "CTR2 USB:" << message;
+        setLastError(message);
+    } else {
+        qCInfo(lcDevices) << "CTR2 USB:" << message;
+    }
+    if (m_port) {
+        setState(State::Listening);
+        m_helloDelayMs = error ? m_tuning.helloRetryAfterFaultMs : m_tuning.helloIntervalMs;
+        scheduleHello(m_helloDelayMs);
+    }
+    emit endpointsChanged();
+    emit statsChanged();
+}
+
+void Ctr2UsbRelay::endTciSession()
+{
+    if (!m_tci) {
+        return;
+    }
+    // Cut off by the relay (Stop, a fault, a restart): no callbacks.
+    TciSession* session = m_tci;
+    m_tci = nullptr;
+    m_lastSessionStats = session->stats();
+    m_tciStallTimer->stop();
+    ++m_generation;
+    session->detach();
+    QObject::disconnect(session, nullptr, this, nullptr);
+    session->deleteLater();
+}
+
+void Ctr2UsbRelay::setRadio(const QHostAddress& radioAddress, quint16 radioPort,
+                            const QString& flexUnavailable)
+{
+    const QHostAddress radio = radioPort != 0 ? usableUnicastAddress(radioAddress) : QHostAddress();
+    const bool changed = radio != m_radioAddress || (radio.isNull() ? 0 : radioPort) != m_radioPort;
+    m_radioAddress = radio;
+    m_radioPort = radio.isNull() ? 0 : radioPort;
+    m_flexUnavailable = radio.isNull() ? flexUnavailable : QString();
+    if (changed && m_session) {
+        // Its radio connection is to the radio AetherSDR just left.
+        linkFault(QStringLiteral("AetherSDR switched radios"));
+    }
+    emit endpointsChanged();
+}
+
+Ctr2UsbRelay::Link Ctr2UsbRelay::link() const
+{
+    if (m_tci) {
+        return Link::Tci;
+    }
+    return m_session ? Link::Flex : Link::None;
 }
 
 void Ctr2UsbRelay::onDeviceStart()
@@ -597,6 +922,12 @@ void Ctr2UsbRelay::onDeviceStart()
         m_session->terminate(QStringLiteral("CTR2 restarted the link"));
     }
     endSession();
+    endTciSession();
+    emit deviceAnswered();
+    if (m_radioAddress.isNull()) {
+        refuseLink(QStringLiteral("CTR2 asked for the Flex radio: %1").arg(m_flexUnavailable));
+        return;
+    }
     m_helloTimer->stop();
     // Nothing from the previous link may reach the device after it restarted.
     discardOutput();
@@ -605,6 +936,7 @@ void Ctr2UsbRelay::onDeviceStart()
     m_linkDown = false;
     ++m_generation;
     m_lastSessionStats = {};
+    m_lastRefusal.clear();
     QTcpSocket* radio = m_socketFactory();
     m_session = new Session(this, m_generation, radio);
     qCInfo(lcDevices) << "CTR2 USB: CTR2 ready; opening" << radioDescription();
@@ -619,6 +951,7 @@ void Ctr2UsbRelay::linkFault(const QString& message)
         m_session->terminate(message);
     }
     endSession();
+    endTciSession();
     m_incompleteTimer->stop();
     m_rx.reset();
     m_linkDown = true;
@@ -653,6 +986,18 @@ void Ctr2UsbRelay::onReportsSent(int count)
     if (m_session) {
         m_session->deviceBytesWritten();
     }
+    if (m_tci) {
+        // Progress: the stall clock starts again, or stops with nothing waiting.
+        m_tciStallTimer->stop();
+        armTciStall();
+    }
+}
+
+void Ctr2UsbRelay::armTciStall()
+{
+    if (m_tci && !m_reportCosts.empty() && !m_tciStallTimer->isActive()) {
+        m_tciStallTimer->start(std::max(1, m_tuning.tciStallMs));
+    }
 }
 
 void Ctr2UsbRelay::onPortFailed(const QString& message)
@@ -661,6 +1006,7 @@ void Ctr2UsbRelay::onPortFailed(const QString& message)
         m_session->terminate(message);
     }
     endSession();
+    endTciSession();
     m_incompleteTimer->stop();
     m_helloTimer->stop();
     releasePort({});
@@ -881,11 +1227,17 @@ QString Ctr2UsbRelay::deviceDescription() const
 
 QString Ctr2UsbRelay::radioDescription() const
 {
+    if (m_tci) {
+        return QStringLiteral("TCI server");
+    }
     return m_radioAddress.isNull() ? QString() : endpointText(m_radioAddress, m_radioPort);
 }
 
 Ctr2UsbRelay::Stats Ctr2UsbRelay::stats() const
 {
+    if (m_tci) {
+        return m_tci->stats();
+    }
     return m_session ? m_session->stats() : m_lastSessionStats;
 }
 

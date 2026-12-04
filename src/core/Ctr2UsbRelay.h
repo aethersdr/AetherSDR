@@ -3,6 +3,7 @@
 #include "ByteRelay.h"
 #include "Ctr2HidFraming.h"
 #include "TcpByteProxy.h"
+#include "TciLocalClient.h"
 
 #include <QHostAddress>
 #include <QObject>
@@ -24,6 +25,9 @@ class Ctr2HidPort;
 // nothing is ever injected into either byte stream. Devices that negotiate
 // link extensions (Ctr2HidPort::extensions) can also be sent AetherSDR's own
 // messages beside the radio stream, such as the audio spectrum.
+// A device that negotiated TCI links (ctr2hid::kTciBit) may answer HELLO with
+// TciReady instead: that link carries TCI text to a client attached to
+// AetherSDR's own TCI server (setTciClientFactory) in place of the radio.
 // Specification: docs/ctr2-usb-relay-design.md ("USB link specification").
 class Ctr2UsbRelay : public QObject {
     Q_OBJECT
@@ -50,17 +54,39 @@ public:
         // USB moves ~7 KB/s each way, so the per-direction budget is small
         // enough to drain well inside the relay's drain timeout.
         ByteRelay::Limits relay{16 * 1024};
+        // TCI links: text from the device with no ';' yet; text waiting for
+        // the device (about 4.5 s of a narrow link); a device silent this
+        // long, or taking no report while output waits this long, ends the
+        // session (and so unkeys its client).
+        qint64 tciPartialLimitBytes{4096};
+        qint64 tciQueueLimitBytes{32 * 1024};
+        int tciSilentMs{15000};
+        int tciStallMs{5000};
     };
+
+    // What the current link carries.
+    enum class Link { None, Flex, Tci };
 
     explicit Ctr2UsbRelay(QObject* parent = nullptr);
     ~Ctr2UsbRelay() override;
 
     void setTuning(const Tuning& tuning) { m_tuning = tuning; }
     void setRadioSocketFactory(TcpByteProxy::SocketFactory factory);
+    // Attaches TCI links to AetherSDR's TCI server. Without one a device's
+    // TciReady gets Closed.
+    void setTciClientFactory(TciLocalClientFactory factory) { m_tciFactory = std::move(factory); }
 
-    // Takes ownership of an opened port. The radio endpoint is fixed until stop().
-    bool start(Ctr2HidPort* port, const QHostAddress& radioAddress, quint16 radioPort);
+    // Takes ownership of an opened port. A null radio address is allowed when
+    // flexUnavailable says why there is no Flex radio: the relay then serves
+    // TCI links only, and a device asking for Flex gets Closed with that reason.
+    bool start(Ctr2HidPort* port, const QHostAddress& radioAddress, quint16 radioPort,
+               const QString& flexUnavailable = {});
+    // The radio for the next Flex link. A Flex link to another radio ends
+    // (Closed); a TCI link is unaffected.
+    void setRadio(const QHostAddress& radioAddress, quint16 radioPort,
+                  const QString& flexUnavailable);
     void stop();
+    Link link() const;
 
     State state() const { return m_state; }
     QString lastError() const { return m_lastError; }
@@ -94,6 +120,9 @@ signals:
     void lastErrorChanged(const QString& message);
     // The device's negotiated link extensions arrived; extensions() changed.
     void extensionsChanged(quint32 extensions);
+    // The device answered a HELLO (READY or TciReady), whether or not a link
+    // could then be opened for it.
+    void deviceAnswered();
 
 private:
     class Session;
@@ -118,6 +147,14 @@ private:
     void sessionDraining(quint64 generation);
     void sessionEnded(quint64 generation, const QString& message, bool error, bool sendClosed);
     void endSession();
+    class TciSession;
+    friend class TciSession;
+    void onDeviceStartTci();
+    void restartByHello();
+    void refuseLink(const QString& message);
+    void tciSessionEnded(quint64 generation, const QString& message, bool error, bool sendClosed);
+    void endTciSession();
+    void armTciStall();
     void releasePort(const std::vector<ctr2hid::Report>& finalReports);
     void discardOutput();
     void sendClosedOnce();
@@ -139,6 +176,11 @@ private:
     qint64 m_unsentPayload{0};             // TCP bytes queued on the port
     qint64 m_unsentDatagramBytes{0};
     Session* m_session{nullptr};
+    TciSession* m_tci{nullptr};
+    TciLocalClientFactory m_tciFactory;
+    QString m_flexUnavailable;
+    QString m_lastRefusal;  // logged once until a link comes up
+    QTimer* m_tciStallTimer{nullptr};
     QTimer* m_incompleteTimer{nullptr};
     QTimer* m_helloTimer{nullptr};
     bool m_linkDown{true};  // no link up: calling the CTR2, or draining the last one
