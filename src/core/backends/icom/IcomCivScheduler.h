@@ -49,6 +49,7 @@ public:
         // Reads and repeated slider writes collapse to the newest queued item.
         bool coalesce = true;
         std::int64_t notBeforeMs = 0;
+        std::optional<int> requiredTxReceiver;
         std::optional<TxCoordinator::Command> txCommand;
     };
 
@@ -57,6 +58,7 @@ public:
         std::string key;
         Priority priority = Priority::Control;
         std::uint64_t generation = 0;
+        std::uint64_t sequence = 0;
         bool supersedes = false;
         std::optional<TxCoordinator::Command> txCommand;
     };
@@ -142,6 +144,8 @@ public:
     // was coalesced away.
     std::uint64_t enqueue(Request request, std::int64_t nowMs);
     [[nodiscard]] std::optional<Dispatch> takeNext(std::int64_t nowMs);
+    // A transport retry belongs to one unexpired, unsuperseded write.
+    [[nodiscard]] const Request* replayableWrite(std::uint64_t sequence, std::int64_t nowMs) const;
     [[nodiscard]] Observation observe(const CivFrame& frame, std::int64_t nowMs);
 
     // Return every request removed by reset with its terminal disposition.
@@ -219,7 +223,7 @@ private:
     std::optional<Queued> m_inFlight;
     std::deque<Expired> m_expired;
     std::unordered_map<std::string, std::uint64_t> m_generations;
-    std::uint64_t m_sequence = 0;
+    std::uint64_t m_sequence = 0; // Unique across resets while transport retries can exist.
     std::int64_t m_lastDispatchMs = 0;
     std::int64_t m_inFlightAtMs = 0;
     // Background aging may win one meter-band slot, then yields until an

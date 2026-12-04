@@ -1279,6 +1279,10 @@ void IcomCivBackend::disconnectRadio()
     m_rxResampler.reset();
     m_scope.reset();
     m_receivers = {};
+    m_antennaConnectorModes = {1, -1, -1, -1};
+    m_rxAntennaConnectorMode = -1;
+    m_lastDualAntennaPoll.reset();
+    m_lastAntennaSettingsPoll.reset();
     m_dualInitialized = false;
     m_dualPanOpening = m_dualPanClosing = m_dualWatchOwned = m_dualPanHasOpened = false;
     m_dualMainMonitorPan = 0;
@@ -3122,11 +3126,15 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         // A window placed for the refused tune must not stay on screen either.
         resetScopeEdgeState();
     }
-    if (!identityReply && !scopeSourceReply) {
-        pumpCiv(frameAtMs);
-    }
     const bool isPttState = frame.cmd == cmd::kControl && frame.hasSub
         && frame.sub == control::kPtt && !frame.data.empty();
+    // Adopt a PTT report before another queued control can reach the radio.
+    const auto pumpAfterPttState = qScopeGuard([this, isPttState, frameAtMs] {
+        if (isPttState) { pumpCiv(frameAtMs); }
+    });
+    if (!identityReply && !scopeSourceReply && !isPttState) {
+        pumpCiv(frameAtMs);
+    }
     if (observation == IcomCivScheduler::Observation::Stale && !isPttState) {
         qCWarning(lcIcomScheduler)
             << "suppressed stale CI-V completion" << frame.cmd << frame.sub;
@@ -4841,6 +4849,9 @@ std::string IcomCivBackend::semanticKey(std::span<const std::uint8_t> frame) con
     if (!parsed) {
         return {};
     }
+    if (hasDualReceivers() && isReceiverAntennaCommand(*parsed)) {
+        return "receiver." + std::to_string(parsed->sub) + ".antenna";
+    }
     if (hasDualReceivers() && parsed->hasSub
         && (parsed->cmd == 0x25 || parsed->cmd == 0x26 || parsed->cmd == 0x29)) {
         std::string key = "receiver." + std::to_string(parsed->sub)
@@ -4938,6 +4949,10 @@ IcomCivBackend::confirmationFor(std::span<const std::uint8_t> frame) const
         }
         if (parsed->cmd == 0x25 || parsed->cmd == 0x26) {
             return buildFrameSub(addr, parsed->cmd, parsed->sub);
+        }
+        if (isReceiverAntennaCommand(*parsed)) {
+            return decodeReceiverAntenna(*parsed)
+                ? std::optional(cmdReadReceiverAntenna(addr, parsed->sub)) : std::nullopt;
         }
         if (parsed->cmd == 0x29 && parsed->data.size() >= 2) {
             return buildFrameSub(addr, 0x29, parsed->sub,
@@ -5046,7 +5061,8 @@ void IcomCivBackend::queueWrite(const std::vector<std::uint8_t>& frame,
                                 const std::string& key,
                                 IcomCivScheduler::Priority priority,
                                 bool supersedes,
-                                bool coalesce, const std::optional<TxCoordinator::Command>& command)
+                                bool coalesce, const std::optional<TxCoordinator::Command>& command,
+                                std::optional<int> requiredTxReceiver)
 {
     if (m_standbyPhase != StandbyPhase::Idle) { return; }
     IcomCivScheduler::Request request;
@@ -5073,6 +5089,7 @@ void IcomCivBackend::queueWrite(const std::vector<std::uint8_t>& frame,
     request.supersedes = supersedes;
     request.coalesce = coalesce;
     request.txCommand = command;
+    request.requiredTxReceiver = requiredTxReceiver;
     m_civScheduler.enqueue(std::move(request), nowMs());
 }
 
@@ -5094,6 +5111,14 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
     if (!m_session || !m_connected) {
         serviceSchedulerWaiters(nowMs);
         return;
+    }
+    const bool antennaRouting = profileFor(*m_model).antennaRouting.has_value();
+    if (antennaRouting) {
+        const bool receiveConfirmed = antennaWritesAllowed(nowMs);
+        m_civScheduler.invalidateMatching([this, receiveConfirmed](const IcomCivScheduler::Request& request) {
+            return request.acceptsGenericReply && request.key.ends_with(".antenna")
+                && (!receiveConfirmed || !antennaReceiverAllowed(request.requiredTxReceiver));
+        });
     }
     const std::optional<IcomCivScheduler::Dispatch> dispatch = m_civScheduler.takeNext(nowMs);
     if (!dispatch) {
@@ -5133,7 +5158,17 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         && dispatch->frame == cmdReadSetting(m_session->civAddress(), profileFor(*m_model).dualReceiver->lanOutputItem)) {
         m_lanOutputReadStartedAt = nowMs;
     }
-    m_session->sendCiv(dispatch->frame, dispatch->txCommand);
+    std::function<bool()> replayAllowed;
+    if (antennaRouting && dispatch->supersedes && dispatch->key.ends_with(".antenna")) {
+        replayAllowed = [backend = QPointer<IcomCivBackend>(this), sequence = dispatch->sequence] {
+            if (!backend || !backend->m_connected || backend->m_dualRestoring) { return false; }
+            const qint64 now = backend->nowMs();
+            const auto* write = backend->m_civScheduler.replayableWrite(sequence, now);
+            return write && backend->antennaWritesAllowed(now)
+                && backend->antennaReceiverAllowed(write->requiredTxReceiver);
+        };
+    }
+    m_session->sendCiv(dispatch->frame, dispatch->txCommand, std::move(replayAllowed));
     if (dispatch->key == "scope.edgewin") {
         // The hold and the blank-sweep drop run from the wire, not the queue:
         // behind a memory recall's writes an edge write can wait seconds.
@@ -5471,12 +5506,13 @@ void IcomCivBackend::terminateScheduler(
 }
 
 void IcomCivBackend::sendUserCommand(const std::vector<std::uint8_t>& frame,
-                                    const std::optional<TxCoordinator::Command>& command)
+                                    const std::optional<TxCoordinator::Command>& command,
+                                    std::optional<int> requiredTxReceiver)
 {
     if (m_dualRestoring) { return; }
     const std::vector<std::uint8_t> wire = receiverCommand(frame);
     if (wire != frame) {
-        sendUserCommand(wire, command);
+        sendUserCommand(wire, command, requiredTxReceiver);
         return;
     }
 
@@ -5496,7 +5532,7 @@ void IcomCivBackend::sendUserCommand(const std::vector<std::uint8_t>& frame,
         && !parsed->data.empty() && parsed->data.front() == 0;
     queueWrite(frame, key, failSafeUnkey ? IcomCivScheduler::Priority::Emergency
                                         : IcomCivScheduler::Priority::Operator,
-               true, true, command);
+               true, true, command, requiredTxReceiver);
     if (const auto confirmation = confirmationFor(frame)) {
         // Let the radio apply the write before asking.  The confirmation has
         // the same semantic generation, while any read already on the wire is
@@ -6211,6 +6247,10 @@ void IcomCivBackend::setPanAttenuator(const QString&, int step)
 ReceiveDispatch IcomCivBackend::requestSliceControl(int sliceId, const SliceControlRequest& request)
 {
     using Field = SliceControlRequest::Field;
+    if (m_model && profileFor(*m_model).antennaRouting
+        && request.field == Field::TxAntenna && request.valid()) {
+        return requestDualAntenna(sliceId, std::get<QString>(request.value), true);
+    }
     if (hasDualReceivers() && request.valid() && sliceId >= 0 && sliceId < 2) {
         if (request.field == Field::ActiveSlice) {
             setActiveSlice(sliceId);
@@ -6452,6 +6492,9 @@ ReceiveDispatch IcomCivBackend::requestSliceSquelch(int sliceId, const SliceSque
 
 ReceiveDispatch IcomCivBackend::requestSliceRxAntenna(int sliceId, const QString& antenna)
 {
+    if (m_model && profileFor(*m_model).antennaRouting) {
+        return requestDualAntenna(sliceId, antenna, false);
+    }
     if (!m_connected || !m_session || sliceId != 0 || !m_model || !profileFor(*m_model).rxAntenna
         || !profileFor(*m_model).rxAntenna->selectable
         || (antenna.compare(QLatin1String("ANT1"), Qt::CaseInsensitive) != 0

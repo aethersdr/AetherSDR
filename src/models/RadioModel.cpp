@@ -11274,14 +11274,24 @@ void RadioModel::dispatchSliceSquelch(const SliceSquelchRequest& request)
     }
 }
 
-void RadioModel::dispatchSliceRxAntenna(const QString& antenna)
+void RadioModel::dispatchSliceRxAntenna(const QString& antenna, const QString& previous)
 {
     if (SliceModel* source = receiveCommandSource()) {
         const QStringList ports = source->rxAntennaList();
-        const ReceiveDispatch result = !ports.isEmpty() && !ports.contains(antenna)
-            ? ReceiveDispatch::Unsupported
-            : m_backend->requestSliceRxAntenna(source->sliceId(), antenna);
-        reportReceiveDispatch(result, QStringLiteral("receive antenna"));
+        if (!ports.isEmpty() && !ports.contains(antenna)) {
+            // An open menu can outlive its option list. This refusal never
+            // reaches the backend, so it cannot produce a corrective echo.
+            const QPointer<RadioModel> alive(this);
+            if (source->rxAntenna() == antenna) {
+                SliceDelta restore;
+                restore.rxAntenna = previous;
+                source->applyChanges(restore);
+            }
+            if (alive) { reportReceiveDispatch(ReceiveDispatch::Unsupported, QStringLiteral("receive antenna")); }
+            return;
+        }
+        reportReceiveDispatch(m_backend->requestSliceRxAntenna(source->sliceId(), antenna),
+                              QStringLiteral("receive antenna"));
     }
 }
 

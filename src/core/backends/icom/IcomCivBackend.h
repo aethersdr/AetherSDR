@@ -292,14 +292,16 @@ private:
     // puts the transmit indicator back where the radio is. See the definition.
     bool refuseKeyingInReceiveOnlyMode();
     void sendUserCommand(const std::vector<std::uint8_t>& frame,
-                         const std::optional<TxCoordinator::Command>& command = {});
+                         const std::optional<TxCoordinator::Command>& command = {},
+                         std::optional<int> requiredTxReceiver = {});
     void applyKeying(bool key, const std::optional<TxCoordinator::Command>& command);
     void queueRead(const std::vector<std::uint8_t>& frame, const std::string& key,
                    IcomCivScheduler::Priority priority, qint64 notBeforeMs = 0,
                    std::vector<std::uint8_t> replyDataPrefix = {}, bool coalesce = true);
     void queueWrite(const std::vector<std::uint8_t>& frame, const std::string& key,
                     IcomCivScheduler::Priority priority, bool supersedes = true,
-                    bool coalesce = true, const std::optional<TxCoordinator::Command>& command = {});
+                    bool coalesce = true, const std::optional<TxCoordinator::Command>& command = {},
+                    std::optional<int> requiredTxReceiver = {});
     void queueEmergencyWriteNoReply(const std::vector<std::uint8_t>& frame,
                                     const std::string& key);
     void pumpCiv(qint64 nowMs);
@@ -387,6 +389,14 @@ private:
     void warnScopeRejection(const ScopeDecoder& decoder);
     bool handleDualReceiverFrame(const CivFrame& frame);
     void publishDualReceiver(int receiver);
+    void pollDualAntennas(qint64 now);
+    bool handleDualAntennaFrame(const CivFrame& frame);
+    void publishDualAntenna(int receiver);
+    ReceiveDispatch requestDualAntenna(int receiver, const QString& name, bool transmit);
+    bool antennaWritesAllowed(qint64 now) const;
+    bool antennaReceiverAllowed(std::optional<int> requiredTxReceiver) const;
+    bool antennaSelectionAvailable(AntennaSelection selection) const;
+    bool rxAntennaAvailable(std::uint8_t port) const;
     void syncDualTransmit();
     void writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter);
     std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame,
@@ -409,6 +419,7 @@ private:
         std::uint8_t data = 0;
         int filter = 1;
         bool modeKnown = false;
+        std::optional<AntennaSelection> antenna;
         bool modeWritePending = false;
         std::array<int, 3> slotWidths{};
         int widthHz = 0;
@@ -442,6 +453,10 @@ private:
         std::unique_ptr<Resampler> audio;
     };
     std::array<ReceiverState, 2> m_receivers;
+    std::array<int, 4> m_antennaConnectorModes{{1, -1, -1, -1}};
+    int m_rxAntennaConnectorMode = -1;
+    std::optional<qint64> m_lastDualAntennaPoll;
+    std::optional<qint64> m_lastAntennaSettingsPoll;
     bool m_dualInitialized = false;
     std::optional<bool> m_dualSplit;
     std::optional<int> m_dualRequestedTxReceiver;
