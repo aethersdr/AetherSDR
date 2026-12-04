@@ -45,6 +45,14 @@ public:
     // The address currently in use for this session — the one the caller dialed
     // (primary or alias). Equals the primary when idle.
     ax25::Address localAddress() const { return m_local; }
+
+    // Whether an idle link acts as a listener. True (the default) answers a
+    // SABM to our address with UA and stray frames with DM. A calling-only
+    // user (the terminal) sets false: while idle it then ignores every frame,
+    // so it cannot answer for, or DM away, a session another station program
+    // (a KISS or AGWPE client) is running under the same callsign.
+    void setAcceptsInbound(bool on) { m_acceptsInbound = on; }
+    bool acceptsInbound() const { return m_acceptsInbound; }
     ax25::Address remoteAddress() const { return m_remote; }
 
     State state() const { return m_state; }
@@ -252,6 +260,7 @@ private:
     ax25::Address m_remote;
     QVector<ax25::Address> m_via; // digipeater path for outbound frames (H=0)
     State m_state{State::Disconnected};
+    bool m_acceptsInbound{true};
 
     int m_vs{0}; // V(S) next send sequence
     int m_vr{0}; // V(R) next expected receive sequence

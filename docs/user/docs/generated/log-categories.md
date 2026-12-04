@@ -46,7 +46,7 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | CW / netCW | `aether.cw` | CW keying, MIDI paddle, iambic, and netCW timing |
 | S History | `aether.shistory` | Past-Signals voice detection: noise floor, region width, band-plan filter |
 | AetherModem | `aether.ax25` | AX.25 modem lifecycle, RX/TX audio, demod, framing, and packet diagnostics |
-| AX.25 Link | `aether.ax25.link` | Connected-mode data link: session open/close, measured round-trip vs configured T1, retransmits, idle-link polls |
+| AX.25 Link | `aether.ax25.link` | Connected-mode data link: session open/close, measured round-trip vs configured T1, retransmits, idle-link polls, and the AGWPE server (Pat / Winlink) |
 | Waveform | `aether.waveform` | Docker waveform image install upload and local waveform helper lifecycle |
 | KiwiSDR | `aether.kiwisdr` | KiwiSDR remote RX antennas: connect, handshake, audio/waterfall negotiation, reconnect, profile lifecycle |
 | ANAN Protocol 2 | `aether.anan.p2` | ANAN/Saturn Protocol 2 wire session: DDC sequence gaps, speaker-audio FIFO level and underflow reports, unexpected sender ports |

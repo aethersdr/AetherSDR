@@ -1031,6 +1031,12 @@
   "split": "",
   "confidence": "medium"
  },
+ "core/tnc/AgwpeService.h": {
+  "tag": "ui-support",
+  "note": "AGWPE-over-TCP host port (loopback) letting Pat/Winlink and other AGWPE clients run connected-mode AX.25 over the TNC; non-GUI owner of the server, its settings, per-client TxController and frame routing. External integration like core/tnc/KissTncServer.h; radio-agnostic (RFC #7715).",
+  "split": "",
+  "confidence": "medium"
+ },
  "core/tnc/TncTerminal.h": {
   "tag": "universal",
   "note": "Packet terminal session model (command/monitor); radio-agnostic operating feature.",

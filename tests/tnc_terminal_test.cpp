@@ -508,6 +508,27 @@ static void testConvAndStatusCommands()
     CHECK(client.mode() == TncTerminal::Mode::Converse, "CONV returns to converse mode");
 }
 
+// An idle terminal must stay silent. Another program (a KISS or AGWPE client
+// such as Pat) can run a session under the same callsign; answering the
+// gateway's welcome I-frame with DM dropped that session right after the
+// welcome, and accepting a SABM would steal an inbound call.
+static void testIdleTerminalIsSilent()
+{
+    TncTerminal term;
+    term.setMyCall(QStringLiteral("N0PAT"));
+    int keyed = 0;
+    QObject::connect(&term, &TncTerminal::transmitFrame,
+                     [&](const QByteArray&) { ++keyed; });
+
+    term.onAirFrame(Frame::makeI(call("N0PAT"), call("N0GW-10"), 0, 0, false,
+                                 QByteArray("[WL2K-5.0-B2FWIHJM$]\r")).encode());
+    CHECK(keyed == 0, "idle terminal does not DM a stray I-frame to its call");
+    term.onAirFrame(Frame::makeU(call("N0PAT"), call("N0GW-10"), FrameType::SABM,
+                                 /*pf=*/true, /*cmd=*/true).encode());
+    CHECK(keyed == 0, "idle terminal does not answer a SABM to its call");
+    CHECK(!term.isConnected(), "idle terminal stays disconnected");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -525,6 +546,7 @@ int main(int argc, char** argv)
     testOutboundFramePolls();
     testRejectExceptionSuppressesStorm();
     testInvalidNrIgnored();
+    testIdleTerminalIsSilent();
 
     if (g_failures == 0)
         std::fprintf(stderr, "tnc_terminal_test: all checks passed\n");

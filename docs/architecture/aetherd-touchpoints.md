@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 304 touchpoint headers (244 core, 60 models) — 304/304 tagged, 0/304 converted.
+**Totals:** 305 touchpoint headers (245 core, 60 models) — 305/305 tagged, 0/305 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -244,6 +244,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/control/AppControlHost.h` | 1 | universal — The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp. | unconverted |
 | `core/dsp/SpectralEnvelope.h` | 1 | ui-support — Cepstral true envelope of a dB trace for the panadapter's FFT De-comb display option; pure DSP on the drawn trace, no radio state. | unconverted |
 | `core/pms/PmsMailbox.h` | 1 | universal — Packet personal-message-system mailbox store/logic; radio-agnostic operating feature. | unconverted |
+| `core/tnc/AgwpeService.h` | 2 | ui-support — AGWPE-over-TCP host port (loopback) letting Pat/Winlink and other AGWPE clients run connected-mode AX.25 over the TNC; non-GUI owner of the server, its settings, per-client TxController and frame routing. External integration like core/tnc/KissTncServer.h; radio-agnostic (RFC #7715). | unconverted |
 | `core/tnc/Ax25.h` | 1 | universal — AX.25 frame data types/constants; radio-agnostic protocol layer. | unconverted |
 | `core/tnc/Ax25AudioCapture.h` | 1 | universal — AX.25 Capture 3m diagnostics: capture-id/path naming and the shared float32 WAV writer for the RX, generated-TX and post-resample stages; radio-agnostic diagnostic I/O (#5311). | unconverted |
 | `core/tnc/Ax25Connection.h` | 1 | universal — Single-peer AX.25 v2.0 connected-mode (LAPB) data-link state machine, mod-8 sequence space, backing the Personal Mailbox System. Radio-agnostic packet layer above whatever modem or backend carries the audio. | unconverted |
