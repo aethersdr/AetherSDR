@@ -1385,8 +1385,14 @@ void TciServer::onClientDisconnected()
     // error in do_stop()) is the trigger for the DAX RX teardown above. Always
     // log it so the cause of mid-session RX loss is visible.
     m_clientCount.store(m_clients.size(), std::memory_order_release);
-    qCWarning(lcCat) << "TciServer: client disconnected (TCP drop),"
-                     << m_clients.size() << "remaining";
+    if (ws->inProcess) {
+        qCWarning(lcCat).noquote().nospace() << "TciServer: in-process client detached: "
+                                             << ws->localLabel << ", " << m_clients.size()
+                                             << " remaining";
+    } else {
+        qCWarning(lcCat) << "TciServer: client disconnected (TCP drop),"
+                         << m_clients.size() << "remaining";
+    }
     if (!m_lastDisconnect.isEmpty()) {
         qCWarning(lcCat).noquote()
             << "TCI disconnect incident"
