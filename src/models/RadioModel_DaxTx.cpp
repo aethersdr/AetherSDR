@@ -96,13 +96,31 @@ bool RadioModel::prepareTciDaxTxStream(const TxCoordinator::Request& input,
     return true;
 }
 
+bool RadioModel::localTxCompletionDrained() const
+{
+    return m_txCoordinator.hasUnconfirmedLocalCompletion()
+        && m_pendingTxDeliveries == 0 && !m_txCoordinator.hasInFlightDispatches();
+}
+
+void RadioModel::observePttForSelection(bool keyed)
+{
+    // An accepted PTT poll can confirm RX without a change in MOX. A poll
+    // received before the local unkey drains cannot authorize later selection.
+    const bool settled = !keyed && localTxCompletionDrained() && !m_txSessionClosing
+        && isConnected() && !m_txRequested && !m_transmitModel.txOffDelayPending()
+        && !stationAntennaSwitchBlocked();
+    if (settled != m_daxTxSelectionRxObserved) {
+        m_daxTxSelectionRxObserved = settled;
+        emit daxTxOwnershipChanged();
+    }
+}
+
 bool RadioModel::transmitIdleForSelection() const
 {
     // A locally completed over retains its TX actor until qualified stop
     // evidence. Non-keying selection may use fresh RX without clearing it.
     return !transmitOwnershipPending()
-        || (m_txCoordinator.hasUnconfirmedLocalCompletion() && m_daxTxSelectionRxObserved
-            && m_pendingTxDeliveries == 0 && !m_txCoordinator.hasInFlightDispatches());
+        || (m_daxTxSelectionRxObserved && localTxCompletionDrained());
 }
 
 QString RadioModel::daxTxOwnershipUnavailableReason(bool take) const

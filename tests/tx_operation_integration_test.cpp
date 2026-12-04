@@ -3869,6 +3869,48 @@ void daxSelectionRecoversAfterAnOver()
         "selection becomes available once the original terminal cleanup drains");
 }
 
+void selectionAfterUnchangedPttReadback()
+{
+    for (const bool earlyUnkey : {false, true}) {
+        DaxTciFixture f;
+        RadioModel& radio = f.f.radio;
+        f.f.backend->caps.hasRadioPttReadback = true;
+        SliceDelta antennas;
+        antennas.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
+        antennas.txAntenna = QStringLiteral("ANT1");
+        SliceModel* slice = radio.slice(0);
+        slice->applyChanges(antennas);
+        f.text(QStringLiteral("aethersdr_ext_enable:true;"));
+
+        radio.setTransmit(true);
+        if (earlyUnkey) {
+            for (const bool keyed : {true, false}) {
+                TransmitDelta delta;
+                delta.mox = keyed;
+                radio.applyBackendTransmitDeltaForTest(delta);
+                radio.radioTransmitConfirmed(keyed);
+            }
+        }
+        radio.setTransmit(false);
+        check(radio.transmitOwnershipPending()
+                  && !radio.daxTxOwnershipSnapshot().value("canRelease").toBool(),
+              "DAX selection waits for fresh PTT readback after key-up");
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        check(slice->txAntenna() == QStringLiteral("ANT1"),
+              "TCI antenna selection waits for fresh PTT readback after key-up");
+
+        radio.radioTransmitConfirmed(false);
+        check(radio.transmitOwnershipPending()
+                  && radio.daxTxOwnershipSnapshot().value("canRelease").toBool(),
+              earlyUnkey ? "DAX selection recovers after early radio unkey"
+                         : "DAX selection recovers when the key was never observed");
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        check(slice->txAntenna() == QStringLiteral("ANT2"),
+              earlyUnkey ? "TCI antenna selection recovers after early radio unkey"
+                         : "TCI antenna selection recovers when the key was never observed");
+    }
+}
+
 void tciTxAntennaSetAfterAnOver()
 {
     DaxTciFixture f;
@@ -4539,6 +4581,7 @@ int main(int argc, char** argv)
     tciCreatesOnlyAnAbsentDaxStream();
     tciDaxCreationKeepsOriginalRequest();
     daxSelectionRecoversAfterAnOver();
+    selectionAfterUnchangedPttReadback();
     tciTxAntennaSetAfterAnOver();
     tciTxAntennaRefusalReArmsAfterAnOver();
     tciNativeDaxInputKeepsCapturedGrant();

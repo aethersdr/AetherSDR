@@ -316,11 +316,8 @@ void coverageAndSafety()
     check(f.backend->keys == 0, "safety cases issue no keying");
 }
 
-// A locally completed over keeps its TX ownership until qualified stop
-// evidence, which a backend with no interlock status (the HL2) never sends.
-// The guard uses the shared idle rule, RadioModel::transmitIdleForSelection(),
-// so receive control is admitted again once the key-up is delivered and RX is
-// confirmed, and stays refused while keyed or while the key-up is in flight.
+// Icom publishes a MOX delta on a change and confirms every accepted PTT
+// poll. Flex and TX-enabled HL2 do not provide this normalized confirmation.
 void afterALocalOver()
 {
     Fixture f;
@@ -328,34 +325,50 @@ void afterALocalOver()
     txSelection.txSlice = true;
     f.radio.slice(0)->applyChanges(txSelection);
     f.backend->caps.canTransmit = true;
+    f.backend->caps.hasRadioPttReadback = true;
+    const auto changedPtt = [&f](bool keyed) {
+        TransmitDelta delta;
+        delta.mox = keyed;
+        f.radio.applyBackendTransmitDeltaForTest(delta);
+        f.radio.radioTransmitConfirmed(keyed);
+    };
     f.radio.radioTransmitConfirmed(false);
-    check(f.tune(f.params()).contains("result"), "over: idle readback admits receive tuning");
+    check(f.tune(f.params()).contains("result"), "an initial confirmed RX admits tuning");
 
     f.radio.setTransmit(true);
-    check(f.backend->keys == 1 && f.radio.isRadioTransmitting(), "over: desktop MOX keys the backend");
-    f.rejected(f.params(), "request.conflict");
+    check(f.backend->keys == 1 && !f.radio.isRadioTransmitting(),
+          "sending key-on waits for the radio's PTT readback");
     f.radio.radioTransmitConfirmed(false);
     f.rejected(f.params(), "request.conflict");
-
+    changedPtt(true);
+    f.rejected(f.params(), "request.conflict");
     f.radio.setTransmit(false);
-    check(f.backend->keys == 2 && f.radio.transmitOwnershipPending() && !f.radio.isRadioTransmitting(),
-          "over: after the key-up its TX ownership is retained, unconfirmed");
     f.rejected(f.params(), "request.conflict");
-    f.radio.radioTransmitConfirmed(false);
+    changedPtt(false);
     check(f.radio.transmitOwnershipPending() && f.tune(f.params()).contains("result"),
-          "over: with RX confirmed and nothing in flight, receive tuning is admitted; ownership retained");
+          "a confirmed RX transition after key-up admits tuning with ownership retained");
 
-    f.backend->holdKeyUp = true;
-    f.radio.setTransmit(true);
-    f.radio.setTransmit(false);
-    f.radio.radioTransmitConfirmed(false);
-    check(!f.radio.isRadioTransmitting(), "over: RX edge published while the key-up is held");
-    f.rejected(f.params(), "request.conflict");
-    f.backend->holdKeyUp = false;
-    f.backend->heldKeyUp.finish();
-    f.backend->heldKeyUp = {};
-    QCoreApplication::processEvents();
-    check(f.tune(f.params()).contains("result"), "over: once the key-up is delivered, tuning is admitted");
+    for (const bool earlyUnkey : {false, true}) {
+        f.radio.setTransmit(true);
+        if (earlyUnkey) {
+            changedPtt(true);
+            changedPtt(false);
+        }
+        f.backend->holdKeyUp = true;
+        f.radio.setTransmit(false);
+        f.radio.radioTransmitConfirmed(false);
+        f.rejected(f.params(), "request.conflict");
+        f.backend->heldKeyUp.finish();
+        f.backend->heldKeyUp = {};
+        f.backend->holdKeyUp = false;
+        f.rejected(f.params(), "request.conflict");
+        f.radio.radioTransmitConfirmed(false);
+        const int before = f.backend->tunes;
+        check(f.radio.transmitOwnershipPending() && f.tune(f.params()).contains("result")
+                  && f.backend->tunes == before + 1,
+              earlyUnkey ? "fresh unchanged RX after an early radio unkey dispatches one tune"
+                         : "fresh unchanged RX after an unobserved key dispatches one tune");
+    }
 }
 
 void numericDomainBoundary()

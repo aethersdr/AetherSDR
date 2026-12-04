@@ -230,6 +230,11 @@ for any of these models. Diversity, all four IC-7851 antenna ports,
 receiver-specific DSP, calibrated meters and other model differences are
 outside this initial support.
 
+When a local control client tunes a networked Icom after PTT release, AetherSDR
+waits for the key-up command to finish and for the radio to confirm receive.
+A fresh CI-V receive report also allows tuning after a short PTT tap that the
+radio never reported as transmitting.
+
 ### Not available on a networked Icom
 
 - DAX, SmartLink or Multi-Flex.
