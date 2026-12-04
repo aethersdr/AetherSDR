@@ -115,6 +115,12 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
         || m_transmitModel.isMox() || m_transmitModel.isTuning();
 }
 
+bool RadioModel::cwxTextFrom(const TxCoordinator::Request& request) const
+{
+    const TxCoordinator::Intent intent = m_txCoordinator.requestIntent(request);
+    return intent.isActivity(TxActivity::Cwx) && intent.sameIntent(m_cwxCommandIntent);
+}
+
 bool RadioModel::txProducerHasWork(const TxCoordinator::Producer& producer) const
 {
     const auto requests = m_txCoordinator.producerRequests(producer);
@@ -1287,6 +1293,7 @@ void RadioModel::stopTxOperation(const TxCoordinator::Operation& operation,
                                TxCoordinator::StopReason reason)
 {
     Q_UNUSED(reason);
+    ++m_transmitStopCount;
     // TxCoordinator has already invalidated the keying fence and entered
     // recovery. All cleanup below is key-up/bypass/abort; never re-admit it.
     if (operation.independent() && !m_txOperation.sameOperation(operation)) {
@@ -1359,6 +1366,7 @@ void RadioModel::cancelLocalTransmit()
     if (QThread::currentThread() != thread()) {
         return;
     }
+    ++m_transmitStopCount;
     // This is explicit operator Stop, unlike automatic operation retirement.
     // DVK stop is global; automatic cleanup cannot prove another client's
     // replacement has not acquired that radio operation.
@@ -1475,6 +1483,7 @@ bool RadioModel::transmitStartBlockedByKeyObjection(const QString& gate)
 
 void RadioModel::resetTxOperations()
 {
+    ++m_transmitStopCount;
     // Host CW text keys up first, while the coordinator can still deliver it.
     if (const std::unique_ptr<HostCwTextEngine> host = std::move(m_hostCwText)) {
         host->close();

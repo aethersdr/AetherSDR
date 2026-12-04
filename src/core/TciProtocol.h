@@ -53,6 +53,8 @@ public:
     {
         QString verb;   // "cw_msg" or "cw_macros", for the log line
         QString text;
+        // cw_msg: stop what is keying before this text (TCI 2.1 §3.5).
+        bool replaces{false};
     };
 
     // rx_ctun_ex SET, already inverted: CTUN on is center lock off.
@@ -91,6 +93,9 @@ public:
     // Validated cw_msg / cw_macros text. TciServer sends it with the client's
     // own TX request, so the text ends when that client goes away (#6187).
     std::optional<CwTextSend> takeCwTextSend();
+    // True once after a cw_macros_stop, so TciServer knows which client
+    // stopped the text (a cw_msg waits only behind its own client's stop).
+    bool takeCwMacrosStop();
     std::optional<CenterLockRequest> takeCenterLockRequest();
 
     // Center lock lives in MainWindow, not RadioModel, so TciServer injects
@@ -299,6 +304,22 @@ public:
     [[nodiscard]] static QString cwMacrosTextFromArgs(const QStringList& args,
                                                       int trxCount);
 
+    // TCI 2.1 §3.2.1: text commands carry the protocol's reserved characters
+    // escaped, «^» for «:», «~» for «,» and «*» for «;». The server turns
+    // them back before keying.
+    [[nodiscard]] static QString decodeCwTextEscapes(const QString& text);
+
+    // TCI 2.1 §3.2.2 CW message, long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>`.
+    // Returns the text to key: the parts trimmed and joined with one space,
+    // «_» as an empty prefix, «CALL$N» as the callsign N times (1-9; any
+    // other «$...», or an empty callsign, fails closed), escapes decoded.
+    // Empty when the receiver index is not a live one, when the
+    // command is the one-argument callsign correction `cw_msg:<callsign>`
+    // (which must never start a transmission), or when nothing is left to
+    // key. Pure so the parse can be tested without a radio-side CW keyer.
+    [[nodiscard]] static QString cwMsgTextFromArgs(const QStringList& args,
+                                                   int trxCount);
+
     // TCI 2.1 §HW_SENSORS_ENABLE: arg1 enables, arg2 is the interval in ms
     // (30-1000, optional). Empty when arg1 is missing.
     static constexpr int kHwSensorsMinIntervalMs = 30;
@@ -343,6 +364,7 @@ private:
     std::optional<TrxRequest> m_trxRequest;
     std::optional<TuneRequest> m_tuneRequest;
     std::optional<CwTextSend> m_cwTextSend;
+    bool m_cwMacrosStop{false};
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
     std::optional<KeyerRequest> m_keyerRequest;

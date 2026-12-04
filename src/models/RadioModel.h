@@ -1065,6 +1065,13 @@ public:
     TxGrantManager* independentTxGrants();
     bool independentTxReady() const;
     bool transmitRecovering() const { return m_txCoordinator.recovering(); }
+    // A transmit write (for example a CWX clear) is queued or being written.
+    // TxCoordinator::acquire() refuses new TX until it returns.
+    bool transmitWritesInFlight() const { return m_txCoordinator.hasInFlightDispatches(); }
+    // Counts operator and forced transmit stops: Stop / emergency stop, the TX
+    // timeout, a coordinator cancel/revoke/expiry/reset and a session reset.
+    // Work that waits for admission drops itself if this moves.
+    quint64 transmitStopCount() const { return m_transmitStopCount; }
     bool transmitOwnershipPending() const { return m_txCoordinator.hasOwnership(); }
     // Idle for a non-keying selection (DAX TX stream, TCI TX antenna): no TX
     // ownership, or only a locally completed over still awaiting qualified
@@ -1115,6 +1122,9 @@ public:
     bool requestProducerCwx(const TxCoordinator::Request& request, const QString& text,
                             std::function<void()> admitted = {}, int macroIndex = 0, bool live = false);
     void abortProducerCwx(const TxCoordinator::Request& request);
+    // True while the CWX text going to the radio was sent under this request,
+    // not the operator's or another producer's.
+    bool cwxTextFrom(const TxCoordinator::Request& request) const;
     bool requestProducerCw(const TxCoordinator::Request& request, bool down, bool ptt = false,
                            bool notifySidetone = true,
                            std::chrono::steady_clock::time_point scheduledAt = {},
@@ -2562,6 +2572,7 @@ private:
     unsigned m_pendingTxDeliveries{0};
     bool m_txSessionClosing{false};
     bool m_txInputsStopping{false};
+    quint64 m_transmitStopCount{0};
     quint64 m_txCommandEpoch{0};
     quint64 m_tuneCommandEpoch{0};
     quint64 m_atuCommandEpoch{0};
