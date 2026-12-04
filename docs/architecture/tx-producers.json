@@ -240,6 +240,16 @@
       "activities": []
     },
     {
+      "path": "src/core/tnc/AgwpeService.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
       "path": "src/core/tnc/KissTncServer.cpp",
       "creates": [
         "captureProgram"
