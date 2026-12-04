@@ -41,6 +41,7 @@
 #include <QDir>
 #include <QFocusEvent>
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QImage>
 #include <QJsonDocument>
@@ -124,6 +125,8 @@ int main(int argc, char** argv)
             return 1;
         }
     }
+    check(QFontMetrics(QApplication::font()).inFontUcs4(U'A'),
+          "the default font has real glyphs once Inter is registered");
 
     QWidget host;
     // MainWindow carries a window-wide `QWidget { background-color }` rule,
