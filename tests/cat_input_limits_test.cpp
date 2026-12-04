@@ -1,15 +1,18 @@
 // A CAT port listens on every interface once enabled. A LAN peer must not grow
 // AetherSDR's memory without bound: the port refuses a ninth client, and a
-// rigctld or SmartCAT client that sends more than kCatMaxPendingBytes without
-// ending a command is disconnected (GHSA-7w4w-wfqm-wh93).
+// client is disconnected once it sends more than kCatMaxPendingBytes without
+// ending a command, or leaves that much of its replies unread
+// (GHSA-7w4w-wfqm-wh93).
 //
-// Our CAT server is the subject. The test binds an ephemeral loopback port and
-// connects to it; no radio peer exists, and no complete command is sent.
+// Our CAT server is the subject. It binds an ephemeral TCP port on every
+// interface and the test connects loopback clients; no radio peer exists. The
+// only complete command sent is rigctld's dump_state, which needs no radio.
 
 #include "TestSettingsProfile.h"
 #include "core/CatPort.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QTcpSocket>
 #include <QTest>
 
@@ -91,6 +94,30 @@ private slots:
 
     void rigctldFloodWithoutLineEndDisconnects() { floodDisconnects(CatDialect::Rigctld); }
     void smartCatFloodWithoutTerminatorDisconnects() { floodDisconnects(CatDialect::TS2000); }
+
+    void clientNotReadingRepliesDisconnects()
+    {
+        CatPort port(nullptr);
+        if (!startOrSkip(port, CatDialect::Rigctld)) { QSKIP("Cannot bind ephemeral TCP port"); }
+        QTcpSocket client;
+        // Stop draining the kernel so the server's replies back up, as they do
+        // for a peer that never reads.
+        client.setReadBufferSize(4096);
+        client.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 4096);
+        client.connectToHost(QHostAddress::LocalHost, port.port());
+        QTRY_COMPARE_WITH_TIMEOUT(port.clientCount(), 1, 2000);
+
+        const QByteArray batch = QByteArray("\\dump_state\n").repeated(256);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (client.state() == QAbstractSocket::ConnectedState && elapsed.elapsed() < 20000) {
+            if (client.bytesToWrite() < kCatMaxPendingBytes) { client.write(batch); }
+            QTest::qWait(5);
+        }
+        QCOMPARE(client.state(), QAbstractSocket::UnconnectedState);
+        QTRY_COMPARE_WITH_TIMEOUT(port.clientCount(), 0, 2000);
+        port.stop();
+    }
 };
 
 int main(int argc, char** argv)

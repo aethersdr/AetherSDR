@@ -9346,8 +9346,8 @@ target_link_libraries(otrsp_port_test PRIVATE aethercore Qt6::Core Qt6::Network 
 add_test(NAME otrsp_port_test COMMAND otrsp_port_test)
 set_tests_properties(otrsp_port_test PROPERTIES SKIP_RETURN_CODE 77)
 
-# Our CAT server is the subject: binds an ephemeral loopback TCP port and
-# connects plain clients to it. No radio or synthetic firmware peer is used.
+# Our CAT server is the subject: binds an ephemeral TCP port on every interface
+# and connects loopback clients. No radio or synthetic firmware peer is used.
 add_executable(cat_input_limits_test tests/cat_input_limits_test.cpp)
 target_include_directories(cat_input_limits_test PRIVATE src tests)
 target_link_libraries(cat_input_limits_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)

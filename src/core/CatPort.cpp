@@ -205,7 +205,7 @@ void CatPort::onNewConnection()
         const auto protocol = std::make_shared<OtrspProtocol>(m_model, m_vfoA, m_vfoB);
         m_otrspClients.append({socket, protocol});
         connect(protocol.get(), &OtrspProtocol::responseReady, socket,
-                [socket](const QByteArray& response) { writeOtrspResponse(socket, response); });
+                [socket](const QByteArray& response) { writeCatReply(socket, response); });
         connect(protocol.get(), &OtrspProtocol::transportClosed,
                 socket, &QTcpSocket::abort, Qt::QueuedConnection);
         connect(socket, &QTcpSocket::readyRead, this, &CatPort::onOtrspData);
@@ -248,8 +248,8 @@ void CatPort::onRigctlData()
             if (line.isEmpty()) continue;
 
             QString resp = c.protocol->handleLine(line);
-            if (!resp.isEmpty())
-                socket->write(resp.toUtf8());
+            if (!resp.isEmpty() && !writeCatReply(socket, resp.toUtf8()))
+                return; // being dropped: run none of its remaining commands
         }
         if (c.buffer.size() > kCatMaxPendingBytes) {
             qCWarning(lcCat) << "CatPort: rigctld client sent" << c.buffer.size()
@@ -302,21 +302,24 @@ void CatPort::onOtrspData()
         const QPointer<QTcpSocket> alive(socket);
         const QByteArray response = protocol->processData(socket->readAll());
         if (alive) {
-            writeOtrspResponse(alive, response);
+            writeCatReply(alive, response);
         }
         return;
     }
 }
 
-void CatPort::writeOtrspResponse(QTcpSocket* socket, const QByteArray& response)
+bool writeCatReply(QTcpSocket* socket, const QByteArray& reply)
 {
-    if (socket->state() != QAbstractSocket::ConnectedState || response.isEmpty()) { return; }
-    if (socket->bytesToWrite() + response.size() > 65536) {
-        qCWarning(lcCat) << "CatPort: disconnecting OTRSP client with excessive queued output";
+    if (!socket || socket->state() != QAbstractSocket::ConnectedState) { return false; }
+    if (reply.isEmpty()) { return true; }
+    if (socket->bytesToWrite() + reply.size() > kCatMaxPendingBytes) {
+        qCWarning(lcCat) << "CatPort: disconnecting a CAT client that leaves"
+                         << socket->bytesToWrite() << "bytes of replies unread";
         QMetaObject::invokeMethod(socket, &QTcpSocket::abort, Qt::QueuedConnection);
-        return;
+        return false;
     }
-    socket->write(response);
+    socket->write(reply);
+    return true;
 }
 
 void CatPort::onOtrspDisconnected()

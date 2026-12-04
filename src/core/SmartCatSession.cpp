@@ -26,10 +26,9 @@ SmartCatSession::~SmartCatSession()
     m_protocol.releasePtt();
 }
 
-void SmartCatSession::send(const QString& data)
+bool SmartCatSession::send(const QString& data)
 {
-    if (m_socket && m_socket->isOpen())
-        m_socket->write(data.toUtf8());
+    return writeCatReply(m_socket, data.toUtf8());
 }
 
 void SmartCatSession::onReadyRead()
@@ -60,7 +59,7 @@ void SmartCatSession::onReadyRead()
         QString resp = m_protocol.processCommand(cmd);
         if (!resp.isEmpty()) {
             qCDebug(lcCat) << "SmartCAT" << cmd << "->" << resp.left(40);
-            send(resp);
+            if (!send(resp)) { return; } // being dropped: run none of its remaining commands
         } else {
             qCDebug(lcCat) << "SmartCAT" << cmd << "(set)";
         }

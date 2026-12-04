@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QByteArray>
 #include <QList>
 #include <QString>
 
@@ -55,6 +56,11 @@ inline QString dialectKey(CatDialect dialect)
 // command is tens of bytes, and eight clients covers a logger, WSJT-X and spares.
 inline constexpr int kCatMaxClients = 8;
 inline constexpr qsizetype kCatMaxPendingBytes = 64 * 1024;
+
+// Writes a CAT reply unless the client already leaves kCatMaxPendingBytes
+// unread. Then the client is dropped, queued because callers may still be
+// dispatching its commands. False when the reply was not written.
+bool writeCatReply(QTcpSocket* socket, const QByteArray& reply);
 
 inline bool validOtrspMapping(int first, int second, int receiverCount)
 {
@@ -121,7 +127,6 @@ private slots:
 private:
     void startPty();
     void stopPty();
-    static void writeOtrspResponse(QTcpSocket* socket, const QByteArray& response);
     void writeOtrspPtyResponse(const QByteArray& response);
 
     // Rigctld client state (inline, mirrors former RigctlServer)
