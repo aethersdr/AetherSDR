@@ -10620,9 +10620,8 @@ void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters
 
 void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
-    // These two gates used to be bare returns in MainWindow, before any
-    // counter, so a keyed over that lost its audio here read as "no audio has
-    // reached AetherSDR" (#4640).
+    // RADE owning transmit audio, or DAX TX mode off, refuses a bridge block
+    // here, where it is counted (#4640).
     if (m_radeMode.load(std::memory_order_acquire) || !m_daxTxMode.load()) {
         if (!inPcm.isEmpty()) {
             m_daxTxFeed.noteBlock();

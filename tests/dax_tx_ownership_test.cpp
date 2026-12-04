@@ -710,9 +710,9 @@ void feedDropsAreCountedByReason()
           && feed().value("last_drop").toString() == QLatin1String("wspr_active"),
           "audio fed while the WSPR beacon is sending is counted as wspr_active");
 
-    // DAX bridge audio (Linux and macOS) stops before feedDaxTxAudio() while
-    // RADE owns transmit audio or the engine's DAX TX mode is off. Both used
-    // to be bare returns in MainWindow; they are counted now (#4640).
+    // DAX bridge audio (Linux and macOS) is refused before feedDaxTxAudio()
+    // while RADE owns transmit audio or the engine's DAX TX mode is off, and
+    // each refusal is counted by reason.
     f.audio.setDaxTxMode(true);
     f.audio.setRadioTransmitting(true, false);
     const int bridgeSentBefore = feed().value("packets_sent").toInt();
@@ -734,11 +734,12 @@ void feedDropsAreCountedByReason()
     f.audio.setRadeMode(false);
     show("bridge audio, RADE active");
     check(dropped("rade_active") == 1 && dropped("dax_tx_mode_off") == 1
-          && feed().value("packets_sent").toInt() == bridgeSentBefore + 1
-          && feed().value("last_drop").toString() == QLatin1String("rade_active"),
+          && feed().value("packets_sent").toInt() == bridgeSentBefore + 1,
           "DAX bridge audio while RADE owns transmit audio is counted as rade_active");
+    f.audio.setDaxTxMode(false);
     f.audio.feedDaxBridgeTxAudio(QByteArray(), context);
-    check(feed().value("blocks_in").toInt() == bridgeBlocksBefore + 2,
+    f.audio.setDaxTxMode(true);
+    check(feed().value("blocks_in").toInt() == bridgeBlocksBefore + 2 && dropped("dax_tx_mode_off") == 1,
           "an empty bridge block is not counted");
 
     // Deselected again: the modem producers' own gate, and the final permit.
@@ -902,12 +903,9 @@ void chainNamesFirstMissingStage()
           "a receive-only radio is told it cannot transmit, not that it needs no stream");
 }
 
-// The counts run from app start. One good over must not hide a failing one:
-// the audio stage is judged on the most recent block (#4640).
-// ten9876's nit 1 on #7647: with the engine's DAX TX mode off (TciServer
-// leaves it off after a TCI over), a keyed over fed from the DAX bridge read
-// "no transmit audio has reached AetherSDR", sending the operator to the
-// program's output device. The verdict now names the gate.
+// With the engine's DAX TX mode off (TciServer leaves it off after a TCI
+// over), a keyed over fed from the DAX bridge names that gate as its last
+// drop, not "no transmit audio has reached AetherSDR".
 void chainNamesTheBridgeGate()
 {
     Fixture f;
@@ -935,6 +933,41 @@ void chainNamesTheBridgeGate()
     f.audio.setRadioTransmitting(false, false);
 }
 
+// RADE's own modem audio and a program still writing to the DAX bridge, in one
+// over: the bridge block is refused as rade_active, and RADE's over is healthy.
+void chainIgnoresBridgeAudioUnderRade()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadeMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.sendModemTxAudio(pcm, context);
+    const QJsonObject before = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    std::printf("    RADE over, modem block: %s\n", qPrintable(before.value("verdict").toString()));
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject chain = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    std::printf("    RADE over, then a bridge block: %s\n", qPrintable(chain.value("verdict").toString()));
+    check(before.value("first_missing").toString().isEmpty(), "fixture: RADE's own block reads as sent");
+    check(chain.value("first_missing").toString().isEmpty(),
+          "a bridge block refused under RADE does not fail RADE's over");
+    check(f.audio.daxTxFeedDiagnostics().value("dropped").toObject().value("rade_active").toInt() == 1,
+          "and it is still counted");
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadeMode(false);
+}
+
+// The counts run from app start. One good over must not hide a failing one:
+// the audio stage is judged on the most recent block (#4640).
 void chainJudgesTheLatestAudio()
 {
     Fixture f;
@@ -1247,6 +1280,7 @@ int main(int argc, char** argv)
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
-    chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
+    chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade();
+    chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }

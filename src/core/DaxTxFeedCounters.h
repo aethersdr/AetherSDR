@@ -38,15 +38,18 @@ public:
     // True when this drop should be logged: once per episode, not per block.
     // A line is due when the reason differs from the last one logged, or audio
     // got through since, and kLogIntervalMs has passed. nowMs is any monotonic
-    // clock.
-    bool noteDrop(Reason reason, qint64 nowMs)
+    // clock. A drop that does not decide the outcome is counted and logged,
+    // but leaves last_drop and the last outcome to the audio that does.
+    bool noteDrop(Reason reason, qint64 nowMs, bool decidesOutcome = true)
     {
         const auto index = static_cast<std::size_t>(reason);
         if (index >= N) { return false; }
         m_drops[index].fetch_add(1, std::memory_order_relaxed);
-        m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
-        m_lastOutcome.store(static_cast<int>(Outcome::Dropped), std::memory_order_relaxed);
-        stampOutcome();
+        if (decidesOutcome) {
+            m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
+            m_lastOutcome.store(static_cast<int>(Outcome::Dropped), std::memory_order_relaxed);
+            stampOutcome();
+        }
         const quint64 out = m_out.load(std::memory_order_relaxed);
         const bool newEpisode = m_loggedReason.load(std::memory_order_relaxed) != static_cast<int>(index)
             || m_loggedOut.load(std::memory_order_relaxed) != out;
@@ -147,6 +150,12 @@ public:
             || drop == DaxTxFeedDrop::DaxTxModeOff;
     }
 
+    // RADE sends its own modem audio down this path. DAX bridge audio refused
+    // while RADE owns transmit is counted, but it does not stand for the over:
+    // one block from a program left playing would otherwise fail a healthy
+    // RADE over.
+    static bool decidesOutcome(DaxTxFeedDrop drop) { return drop != DaxTxFeedDrop::RadeActive; }
+
     void noteBlock() { m_counts.noteIn(); }
     void notePacketSent()
     {
@@ -160,7 +169,10 @@ public:
         m_hostBlocks.fetch_add(1, std::memory_order_relaxed);
         m_counts.noteOut();
     }
-    bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs) { return m_counts.noteDrop(drop, nowMs); }
+    bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs)
+    {
+        return m_counts.noteDrop(drop, nowMs, decidesOutcome(drop));
+    }
     // The radio's rising transmit edge. An outcome stamped before it belongs
     // to an earlier over and says nothing about this one.
     void noteKeyUp()
