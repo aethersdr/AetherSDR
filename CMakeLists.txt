@@ -1227,6 +1227,7 @@ set(CORE_SOURCES
     src/core/OpusTxPacer.cpp
     src/core/SpecbleachFilter.cpp
     src/core/CwDecoder.cpp
+    src/core/TuningEstimator.cpp # CW/RTTY tuning indicator: tone offset + confidence (#1494)
     src/core/CwCallsignSpotter.cpp
     src/core/CallsignInfo.cpp
     src/core/QrzClient.cpp
