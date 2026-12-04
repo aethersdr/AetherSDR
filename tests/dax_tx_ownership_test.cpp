@@ -11,16 +11,19 @@
 #include "core/DaxTxFeedCounters.h"
 #include "core/DeviceDiagnostics.h"
 #include "core/WsprBeacon.h"
+#include "core/backends/ModelControlRequest.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+#include "models/TransmitModel.h"
 #include "models/TxController.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
 #include <QTextStream>
 #include <QFile>
 #include <QDateTime>
@@ -79,6 +82,7 @@ using namespace AetherSDR;
 namespace {
 constexpr quint32 kStream = 0x4a000001;
 int failures = 0;
+thread_local int oversizedWarnings = 0;
 void check(bool passed, const char* claim)
 {
     std::printf("[%s] %s\n", passed ? "PASS" : "FAIL", claim);
@@ -723,6 +727,48 @@ void feedDropsAreCountedByReason()
     f.audio.setRadioTransmitting(false, false);
 }
 
+void packetRefusalsAndOversizedWarnings()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const auto operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const auto context = coordinator.mediaContext(producer, operation);
+    f.stream(true);
+    f.audio.setRadioTransmitting(true, true);
+    f.audio.setDaxTxUseRadioRoute(true);
+
+    const QByteArray oversized(2 * 1024 * 1024, '\0');
+    oversizedWarnings = 0;
+    const QtMessageHandler previous = qInstallMessageHandler(
+        [](QtMsgType type, const QMessageLogContext&, const QString& message) {
+            if (type == QtWarningMsg && (message.contains(QLatin1String("reason=input_rejected"))
+                                         || message.contains(QLatin1String("rejected oversized DAX TX block")))) {
+                ++oversizedWarnings;
+            }
+        });
+    f.audio.feedDaxTxAudio(oversized, context);
+    f.audio.feedDaxTxAudio(oversized, context);
+    qInstallMessageHandler(previous);
+    check(oversizedWarnings == 1, "two oversized blocks produce one warning per episode");
+
+    QObject::connect(&f.audio, &AudioEngine::txPacketReady, &f.audio,
+        [](const QByteArray&, const TxCoordinator::Context&, const DaxTxAudioPermit& permit) {
+            permit.revoke();
+        }, Qt::DirectConnection);
+    f.audio.feedDaxTxAudio(QByteArray(512 * 2 * sizeof(float), '\0'), context);
+    const QJsonObject feed = f.audio.daxTxFeedDiagnostics();
+    check(feed.value("blocks_in").toInt() == 3 && feed.value("blocks_dropped").toInt() == 2
+          && feed.value("packets_sent").toInt() == 1 && feed.value("packets_dropped").toInt() == 3
+          && feed.value("dropped").toObject().value("packet_not_permitted").toInt() == 3,
+          "revocation after the first of four packets counts three packets and no extra dropped input block");
+    const QJsonObject chain = DaxTxChain::build(f.model.daxTxChainState(), feed);
+    const QJsonObject audioStage = chain.value("stages").toArray().last().toObject();
+    check(audioStage.value("detail").toString().contains(QLatin1String("3 packets dropped")),
+          "the diagnostic describes a final permit refusal in packet units");
+}
+
 // A steady stream of identical drops logs once; a new reason, or audio getting
 // through, starts a new episode.
 void dropLogIsOncePerEpisode()
@@ -894,7 +940,7 @@ void chainJudgesTheLatestAudio()
     f.audio.feedDaxTxAudio(pcm, context);
     (void)tciCounters->noteDrop(TciTxAudioDrop::Malformed, 0);
     check(verdict("keyed, TCI layer drops after a sent block").value("verdict").toString()
-              .contains(QLatin1String("TCI layer dropped its last frame as malformed")),
+              .contains(QLatin1String("TCI layer dropped the transmit owner's frame as malformed")),
           "a TCI-layer drop in this over fails the audio stage with its reason");
     f.audio.setRadioTransmitting(false, false);
     f.audio.setRadioTransmitting(true, false);
@@ -923,12 +969,14 @@ void chainJudgesTheLatestAudio()
         return DaxTxChain::build(chainState(), QJsonObject{
             {"blocks_in", 40}, {"packets_sent", 160}, {"last_outcome", "sent"}, {"last_outcome_seq", engineSeq},
             {"tci", QJsonObject{{"frames_in", 90}, {"frames_forwarded", 40}, {"last_drop", tciDrop},
+                                {"last_owner_drop", tciDrop},
+                                {"last_owner_drop_seq", QLatin1String(tciDrop) == QLatin1String("not_tx_client") ? 0 : tciSeq},
                                 {"last_outcome", "dropped"}, {"last_outcome_seq", tciSeq}}}});
     };
     const QJsonObject stale = layered(5, "tx_context_closed", 9);
     std::printf("    TCI dropped after the last sent block: %s\n", qPrintable(stale.value("verdict").toString()));
     check(stale.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
-          && stale.value("verdict").toString().contains(QLatin1String("TCI layer dropped its last frame as tx_context_closed")),
+          && stale.value("verdict").toString().contains(QLatin1String("TCI layer dropped the transmit owner's frame as tx_context_closed")),
           "a TCI-layer drop newer than the engine's last sent block fails the audio stage");
     check(layered(9, "tx_context_closed", 5).value("first_missing").toString().isEmpty(),
           "a TCI-layer drop older than the engine's last sent block does not");
@@ -944,6 +992,12 @@ void chainJudgesTheLatestAudio()
           && DaxTxChain::build(chainState(), realFeed).value("first_missing").toString()
                  == QLatin1String("audio_reaching_radio"),
           "the real counters order the two layers: a later TCI drop is the newer outcome");
+    (void)tciLayer.noteDrop(TciTxAudioDrop::NotTxClient, 1);
+    realFeed["tci"] = tciLayer.toJson();
+    const QJsonObject interrupted = DaxTxChain::build(chainState(), realFeed);
+    check(interrupted.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
+          && interrupted.value("verdict").toString().contains(QLatin1String("tx_context_closed")),
+          "a non-owner frame cannot clear the transmit owner's newer fault");
     engine.notePacketSent();
     realFeed = engine.toJson();
     realFeed["tci"] = tciLayer.toJson();
@@ -1029,6 +1083,39 @@ void chainIsPublishedFromTheModel()
     check(sourceStage(DeviceDiagnostics::buildAudioDevicesSnapshot(&f.audio, f.model.troubleshootingSnapshot())
                           .value("tx_chain").toObject()),
           "and so does the Slice Troubleshooting report");
+
+    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
+    auto& tx = f.model.transmitModel();
+    QObject::disconnect(&tx, &TransmitModel::controlRequested, nullptr, nullptr);
+    quint64 ticket = 0;
+    QObject observer;
+    QObject::connect(&tx, &TransmitModel::controlRequested, &observer,
+        [&](const TransmitControlRequest& request) { ticket = request.answerTicket; });
+    f.model.acquireTransmitDax(RadioModel::DaxTxFlagHolder::Wspr);
+    const auto source = [&](bool bridgeRead) {
+        const QJsonObject result = bridgeRead
+            ? AutomationServerTestAccess::call(f.bridge, {{"cmd", "get"}, {"model", "daxtx"}}).value("txChain").toObject()
+            : DeviceDiagnostics::buildAudioDevicesSnapshot(&f.audio, f.model.troubleshootingSnapshot())
+                  .value("tx_chain").toObject();
+        return result.value("stages").toArray().at(2).toObject();
+    };
+    check(ticket != 0 && tx.daxOn() && !f.model.daxTxChainState().value("dax_on").toBool(true)
+          && source(true).value("detail").toString().contains(QLatin1String("pending")),
+          "an unanswered source request preserves the last radio report and is identified as pending");
+    tx.handleControlAnswer(ticket, false);
+    check(!f.model.daxTxChainState().value("dax_on").toBool(true)
+          && !source(true).value("detail").toString().contains(QLatin1String("pending")),
+          "a rejected DAX request cannot become a radio-confirmed setting");
+    check(!source(true).value("ok").toBool(true) && !source(false).value("ok").toBool(true),
+          "both reports require the radio DAX flag for WSPR on a low-latency engine default");
+    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("1")}});
+    check(source(true).value("ok").toBool(), "a radio DAX-on report satisfies WSPR's source stage");
+    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
+    f.model.releaseTransmitDax(RadioModel::DaxTxFlagHolder::Wspr);
+    check(source(true).value("ok").toBool(), "releasing the producer restores low-latency route diagnostics");
+    DaxTxOwnershipTestAccess::disconnect(f.model);
+    check(f.model.daxTxChainState().value("dax_on").isNull(),
+          "a new session must obtain its own radio DAX observation");
 }
 
 // A DAX-audio key-up refused because this client's stream is deselected says
@@ -1097,7 +1184,7 @@ int main(int argc, char** argv)
     exactInputAndKeyFences(); cancellationAndMalformedStatus(); createOrderingAndGuardRefresh();
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
-    feedDropsAreCountedByReason(); dropLogIsOncePerEpisode();
+    feedDropsAreCountedByReason(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
     chainNamesFirstMissingStage(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }

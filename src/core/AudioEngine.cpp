@@ -10581,17 +10581,21 @@ void AudioEngine::setDaxTxUseRadioRoute(bool on)
                    << "stream=0x" + QString::number(m_txStreamId, 16);
 }
 
-void AudioEngine::noteDaxTxFeedDrop(DaxTxFeedDrop drop)
+void AudioEngine::noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input)
 {
     if (!m_daxTxFeed.noteDrop(drop, TxCoordinator::monotonicMs())) {
         return;
     }
     // One line per episode, not per block; see TxAudioDropCounters.
-    const QString line = QStringLiteral("AudioEngine: DAX TX audio dropped before the radio,")
+    QString line = QStringLiteral("AudioEngine: DAX TX audio dropped before the radio,")
         + QLatin1Char(' ') + QStringLiteral("reason=%1").arg(DaxTxFeedCounters::name(drop))
         + QLatin1Char(' ') + QStringLiteral("count=%1").arg(m_daxTxFeed.drops(drop))
         + QLatin1Char(' ') + QStringLiteral("blocks_in=%1").arg(m_daxTxFeed.blocks())
         + QLatin1Char(' ') + QStringLiteral("packets_sent=%1").arg(m_daxTxFeed.packetsSent());
+    if (input) {
+        line += QStringLiteral(" bytes=%1 rate=%2 channels=%3")
+                    .arg(input->inputBytes).arg(input->inputSampleRate).arg(input->inputChannels);
+    }
     if (DaxTxFeedCounters::expectedWhenIdle(drop)) { qCInfo(lcDax).noquote() << line; }
     else { qCWarning(lcDax).noquote() << line; }
 }
@@ -10777,11 +10781,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         // block was refused as oversized, which is a real fault that would
         // otherwise drop TX audio with nothing in the log at any level.
         if (daxDiagnostics.inputRejected) {
-            noteDaxTxFeedDrop(DaxTxFeedDrop::InputRejected);
-            qCWarning(lcAudio) << "AudioEngine: rejected oversized DAX TX block"
-                               << "bytes:" << daxDiagnostics.inputBytes
-                               << "rate:" << daxDiagnostics.inputSampleRate
-                               << "channels:" << daxDiagnostics.inputChannels;
+            noteDaxTxFeedDrop(DaxTxFeedDrop::InputRejected, &daxDiagnostics);
         }
         return;
     }

@@ -3449,7 +3449,7 @@ is no RF" by naming the first stage that is missing:
 |---|---|
 | `stream_created` | this client has a `dax_tx` stream |
 | `stream_selected` | the radio reports that stream as this client's and selected |
-| `dax_source_on` | while transmitting: the radio's `transmit dax` flag is on, or the low-latency route is in use. In receive it is not judged (`judged` is false): TCI and AetherSDR's own sources set the flag at key-up, and a CAT, footswitch or MOX over uses it as it stands |
+| `dax_source_on` | while transmitting: the radio has reported `transmit dax=1`, or the active producer uses the low-latency route. WSPR and other producers holding the DAX source require the radio's flag even when the engine default is low latency. The detail identifies pending changes and missing radio status. In receive it is not judged (`judged` is false): TCI and AetherSDR's own sources set the flag at key-up, and a CAT, footswitch or MOX over uses it as it stands |
 | `radio_transmitting` | the interlock reports transmit |
 | `audio_reaching_radio` | since the last key-up (`feed.keyed_seq`), the most recent block on the DAX path went out (`feed.last_outcome` is `sent`), and the TCI layer has not dropped a frame after it for a reason other than `not_tx_client`. `last_outcome_seq` orders the two layers and the key-up; an outcome older than the key-up belongs to an earlier over and is not counted |
 
@@ -3457,7 +3457,9 @@ is no RF" by naming the first stage that is missing:
 sentence, and `foreign_owner` is the handle of another client that holds a
 selected `dax_tx` stream, when there is one. The stream and key stages describe
 the moment of the read. The counters run from app start, so the audio stage is
-judged on the most recent outcome since the key-up: neither a good over earlier
+judged on the most recent engine outcome and the transmit owner's latest TCI drop
+(`last_owner_drop` and `last_owner_drop_seq`) since the key-up. Traffic from other
+clients leaves that owner's fault visible until newer engine output. Neither a good over earlier
 in the session nor a block dropped in receive speaks for the over in progress.
 It is not judged on age: one good block followed by silence still reads as
 present until the next key-up.
@@ -3469,7 +3471,9 @@ When this client has no stream and another client holds the selected one, the
 (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
 dropped inside the audio engine by reason (`wspr_active`,
 `stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
-`mic_voice_active`, `input_rejected`, `packet_not_permitted`), with
+`mic_voice_active`, `input_rejected`). Final stream-permit refusals count packets
+in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
+refusals enter `blocks_dropped`. The snapshot includes
 `blocks_dropped`, `last_drop`, `last_outcome` (`none`, `sent` or `dropped`),
 `last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
 beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`

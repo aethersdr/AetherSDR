@@ -172,8 +172,11 @@ public:
         quint64 droppedTotal = 0;
         for (std::size_t i = 0; i < kReasons; ++i) {
             const auto reason = static_cast<DaxTxFeedDrop>(i);
-            dropped[name(reason)] = static_cast<qint64>(drops(reason));
-            droppedTotal += drops(reason);
+            const quint64 count = drops(reason);
+            dropped[name(reason)] = static_cast<qint64>(count);
+            if (reason != DaxTxFeedDrop::PacketNotPermitted) {
+                droppedTotal += count;
+            }
         }
         const int last = m_counts.lastDrop();
         return {
@@ -181,6 +184,7 @@ public:
             {QStringLiteral("packets_sent"), static_cast<qint64>(packetsSent())},
             {QStringLiteral("blocks_to_host_modulator"), static_cast<qint64>(hostBlocks())},
             {QStringLiteral("blocks_dropped"), static_cast<qint64>(droppedTotal)},
+            {QStringLiteral("packets_dropped"), dropped.value(name(DaxTxFeedDrop::PacketNotPermitted))},
             {QStringLiteral("dropped"), dropped},
             {QStringLiteral("last_drop"), last < 0
                 ? QString() : QString(name(static_cast<DaxTxFeedDrop>(last)))},
@@ -225,7 +229,18 @@ public:
 
     void noteFrame() { m_counts.noteIn(); }
     void noteForwarded() { m_counts.noteOut(); }
-    bool noteDrop(TciTxAudioDrop drop, qint64 nowMs) { return m_counts.noteDrop(drop, nowMs); }
+    bool noteDrop(TciTxAudioDrop drop, qint64 nowMs)
+    {
+        const bool log = m_counts.noteDrop(drop, nowMs);
+        // The IO thread is the sole writer. Non-owner frames update the traffic
+        // totals but cannot supersede a fault on the transmitting client's path.
+        if (drop == TciTxAudioDrop::Malformed) {
+            m_malformedSeq.store(m_counts.lastOutcomeSequence(), std::memory_order_relaxed);
+        } else if (drop == TciTxAudioDrop::TxContextClosed) {
+            m_closedSeq.store(m_counts.lastOutcomeSequence(), std::memory_order_relaxed);
+        }
+        return log;
+    }
 
     quint64 frames() const { return m_counts.in(); }
     quint64 forwarded() const { return m_counts.out(); }
@@ -239,7 +254,14 @@ public:
             dropped[name(reason)] = static_cast<qint64>(drops(reason));
         }
         const int last = m_counts.lastDrop();
+        const quint64 malformed = m_malformedSeq.load(std::memory_order_relaxed);
+        const quint64 closed = m_closedSeq.load(std::memory_order_relaxed);
+        const bool latestMalformed = malformed > closed;
+        const quint64 ownerSeq = latestMalformed ? malformed : closed;
+        const TciTxAudioDrop ownerDrop = latestMalformed ? TciTxAudioDrop::Malformed : TciTxAudioDrop::TxContextClosed;
         return {
+            {QStringLiteral("last_owner_drop"), ownerSeq ? QString(name(ownerDrop)) : QString()},
+            {QStringLiteral("last_owner_drop_seq"), static_cast<qint64>(ownerSeq)},
             {QStringLiteral("frames_in"), static_cast<qint64>(frames())},
             {QStringLiteral("frames_forwarded"), static_cast<qint64>(forwarded())},
             {QStringLiteral("dropped"), dropped},
@@ -253,6 +275,8 @@ public:
 private:
     static constexpr std::size_t kReasons = static_cast<std::size_t>(TciTxAudioDrop::Count);
     TxAudioDropCounters<TciTxAudioDrop, kReasons> m_counts;
+    std::atomic<quint64> m_malformedSeq{0};
+    std::atomic<quint64> m_closedSeq{0};
 };
 
 } // namespace AetherSDR

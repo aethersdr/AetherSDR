@@ -1228,7 +1228,7 @@ private:
 #endif
     std::atomic<bool>  m_daxTxUseRadioRoute{false}; // false = low-latency route (dax=0)
     DaxTxFeedCounters  m_daxTxFeed;
-    void noteDaxTxFeedDrop(DaxTxFeedDrop drop);
+    void noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input = nullptr);
     mutable QMutex     m_tciTxAudioCountersMutex;
     std::shared_ptr<const TciTxAudioCounters> m_tciTxAudioCounters;
     std::atomic<bool>  m_transmitting{false}; // true when radio is in TX AND we own TX

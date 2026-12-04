@@ -126,6 +126,7 @@ public:
     bool    companderOn()           const { return m_companderOn; }
     int     companderLevel()        const { return m_companderLevel; }
     bool    daxOn()                 const { return m_daxOn; }
+    std::optional<bool> reportedDax() const { return m_reportedDax; }
     // `transmit dax` commands sent but not yet answered. Until the radio's
     // reply lands, a status for an EARLIER command can still arrive and put
     // daxOn() back to a value already superseded; daxRequested() is what the
@@ -741,6 +742,7 @@ private:
     bool    m_companderOn{false};
     int     m_companderLevel{0};
     bool    m_daxOn{false};
+    std::optional<bool> m_reportedDax;
     bool    m_sbMonitor{false};
     int     m_monGainSb{50};
 

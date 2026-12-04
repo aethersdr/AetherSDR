@@ -91,7 +91,7 @@ Two things do not create it:
 
 When the stream exists but reads **Not selected**, AetherSDR does not select it for you; [Transmit audio](#transmit-audio) above describes what is refused while it is deselected. The built-in WSPR beacon is the exception: it selects the stream for its frame and hands it back afterwards.
 
-To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason.
+To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason. If a DAX source change is pending, the report shows the last value received from the radio. WSPR requires the radio's DAX source. In a multi-client session, traffic from another TCI client leaves the transmitting client's last fault visible.
 
 ### Wiring WSJT-X (Linux and macOS)
 

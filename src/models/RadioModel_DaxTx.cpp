@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QDateTime>
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace AetherSDR {
@@ -225,6 +226,7 @@ QJsonObject RadioModel::daxTxOwnershipSnapshot() const
 QJsonObject RadioModel::daxTxChainState() const
 {
     const quint32 ours = ourClientHandle();
+    const std::optional<bool> reportedDax = m_transmitModel.reportedDax();
     const bool ownerKnown = m_daxTxClientHandle != 0;
     const bool ownedByUs = ownerKnown && m_daxTxClientHandle == ours;
     // Another client's selected stream: our id reported with a foreign owner,
@@ -251,7 +253,9 @@ QJsonObject RadioModel::daxTxChainState() const
         {QStringLiteral("stream_selected"), m_daxTxStreamId != 0 && ownedByUs && m_daxTxKnown
             && m_daxTxActive && !m_daxTxUncertain},
         {QStringLiteral("foreign_owner"), foreign != 0 ? streamToken(foreign) : QString()},
-        {QStringLiteral("dax_on"), m_transmitModel.daxOn()},
+        {QStringLiteral("dax_on"), reportedDax ? QJsonValue(*reportedDax) : QJsonValue()},
+        {QStringLiteral("dax_request_pending"), !m_transmitModel.daxSettled()},
+        {QStringLiteral("producer_requires_dax"), m_transmitDaxHolders != 0},
         {QStringLiteral("radio_transmitting"), isRadioTransmitting()},
     };
 }
