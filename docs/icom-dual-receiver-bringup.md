@@ -53,6 +53,18 @@ the measured relative display slope of 0.72 dB/unit and REF range −20…+20 dB
 The absolute dBm floor remains estimated. No model-specific renderer or audio
 processor is installed.
 
+FIL slot selection uses `26` with the receiver’s current mode and DATA variant.
+Filter edits and readbacks target `29 00` (MAIN) or `29 01` (SUB) with IF width
+`1A 03` and Twin PBT `14 07/08`. A slot selection only requests the slot.
+Width and PBT readbacks supply that receiver’s passband.
+
+On the lab IC-7851, MAIN in USB-D1 and SUB in USB recalled separate widths
+across FIL1, FIL2 and FIL3. With both receivers in USB, DATA off and FIL2,
+an addressed MAIN edit from 3400 to 2200 Hz returned 2200 Hz on both addressed
+reads. Restoring 3400 Hz restored both. Receiver addressing selects the control
+target; the radio determines which saved filter memory the two receivers use.
+This shared-memory observation applies to the tested IC-7851.
+
 ## IC-7851 lab learnings
 
 Authority: the operator's Icom oracle §§13.15–13.16 and §14, the retained
@@ -172,7 +184,7 @@ were checked, not that this app was tested on that hardware.
 | Frequency axes | Center mode is center ± half-span. Fixed and scroll modes report actual lower/upper edges. Bytes already run from low to high RF; there is no IQ conjugation or FFT half-rotation. RadioModel derives spectrum and waterfall from the same bins and geometry. |
 | Zoom | Center mode snaps to the eight native spans, 5 kHz–1 MHz total width. Fixed/Scroll-F drag and zoom use kHz-rounded edge windows. Each receiver borrows a slot not selected/reserved by the other scope, saves the range/slot preset before writing, and restores saved presets/selections during normal disconnect. |
 | RX audio | Stereo PCM16 RX and mono PCM16 TX are negotiated independently at 48 kHz. Stereo packet fragments retain complete interleaved frames. The IC-7851 live capture confirms channel 0 MAIN/channel 1 SUB; the other dual profiles use the same documented mapping. Each receiver has its own persistent 48→24 kHz converter and decoder feed. Speakers get a bounded equal mix with local per-slice gain/mute/balance. |
-| LAN AF/IF | Read-only inspection of the model's AF/IF menu. IF and unknown output are not played as demodulated AF. An unanswered read warns once after five seconds; a later AF reply resumes audio. No connect-time AF/IF menu rewrite. IC-7610 item 86; IC-7760 item 123; IC-7851 item 56. |
+| LAN AF/IF | Read-only inspection of the model's AF/IF menu early in startup. PC receive audio waits for AF. If the setting is still unknown five seconds after the first query is sent, warn once. A later AF reply resumes audio. No connect-time AF/IF menu rewrite. IC-7610 item 86, IC-7760 item 123, IC-7851 item 56. |
 | TX routing | One global PTT and one mono uplink. Editing focus does not move TX. Radio split readback selects MAIN or SUB; `1C 03` reports actual TX frequency. Key-on waits for receiver frequency/mode and split readback. Existing operation admission, queued-audio cancellation, PTT readback and fail-safe unkey remain in place. |
 | Modulation | IC-7610 LAN=05, DATA OFF item 91, D1/D2/D3 items 92/93/94. IC-7760 LAN=09, DATA OFF item 129, D1/D2/D3 items 130/131/132. Diagnostics follow the actual transmit receiver's DATA variant. IC-7851 LAN=09, DATA OFF item 63, D1/D2/D3 items 64/65/66. PC Audio continues to change DATA OFF only on operator request. |
 
@@ -231,7 +243,7 @@ close #6871/#6872 from offline tests alone.
 
 ## Deferred work and core transport risks
 
-Receiver-specific DSP, true user-programmed filter widths/PBT, all antenna
+Receiver-specific DSP, all antenna
 combinations, meter calibration, PSK labels, CW text, memories, DPD/inhibit UI,
 firmware-specific extensions and LAN IF demodulation are outside this initial
 bring-up. This Ethernet path supplies amplitude traces and AF, not wideband IQ.

@@ -4,6 +4,7 @@
 // interception), handleCwMomentaryShortcut() and keyPress/keyRelease overrides.
 
 #include "MainWindow.h"
+#include "Kpa500IndicatorState.h"
 #include "core/TxKeyingMarker.h"
 #include "TxInputKeyEvent.h"
 #include "TxKeyActivationGuard.h"
@@ -1082,10 +1083,10 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
     // Status-bar indicators: a press and the keyboard (StatusIndicator's
     // Return/Enter/Space and the accessible Press action) run one action.
     if (event->type() == QEvent::MouseButtonPress && isStatusIndicator(obj)) {
-        // Left button only for these two: TX must not key from a stray
-        // right-click, and the firmware row must not open a browser out from
-        // under a context menu.
-        if ((obj == m_txIndicator || obj == m_radioVersionLabel)
+        // Left button only: TX must not key from a stray right-click, the
+        // firmware row must not open a browser from under a context menu, and
+        // the amplifier must not enter Operate from a stray right-click.
+        if ((obj == m_txIndicator || obj == m_radioVersionLabel || obj == m_kpa500Container)
             && static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton) {
             return true;
         }
@@ -1107,8 +1108,8 @@ bool MainWindow::isStatusIndicator(const QObject* obj) const
 #endif
     return obj == m_cwxIndicator || obj == m_tnfIndicator
         || obj == m_fdxIndicator || obj == m_bandStackIndicator || obj == m_tgxlContainer
-        || obj == m_pgxlContainer || obj == m_txIndicator || obj == m_addPanLabel
-        || obj == m_dvkIndicator || obj == m_radioVersionLabel;
+        || obj == m_pgxlContainer || obj == m_kpa500Container || obj == m_txIndicator
+        || obj == m_addPanLabel || obj == m_dvkIndicator || obj == m_radioVersionLabel;
 }
 
 void MainWindow::activateStatusIndicator(QObject* obj)
@@ -1176,6 +1177,20 @@ void MainWindow::activateStatusIndicator(QObject* obj)
     if (obj == m_pgxlContainer) {
         // Simple toggle: OPERATE ↔ STANDBY (PGXL has no BYPASS)
         m_radioModel.amplifier().setOperate(!m_radioModel.amplifier().operate());
+        return;
+    }
+    if (obj == m_kpa500Container) {
+        // OPERATE → STANDBY, STANDBY → OPERATE, FAULT → clearFault. (#7549)
+        // kpa500ClickAction() folds controlAvailable() into the None case.
+        const bool live = m_kpa500Conn.isConnected() && m_kpa500Conn.isResponding();
+        const QString label = kpa500IndicatorState(
+            m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters()).label;
+        switch (kpa500ClickAction(label, !m_kpa500Conn.controlAvailable())) {
+        case Kpa500ClickAction::Standby:    m_kpa500Conn.setOperate(false); break;
+        case Kpa500ClickAction::Operate:    m_kpa500Conn.setOperate(true);  break;
+        case Kpa500ClickAction::ClearFault: m_kpa500Conn.clearFault();      break;
+        case Kpa500ClickAction::None:       break;
+        }
         return;
     }
     if (obj == m_txIndicator) {
@@ -2158,7 +2173,7 @@ void MainWindow::togglePanZoomModeForPan(const QString& panId, bool segmentZoom)
         showUnsupportedControlNotice();
         return;
     }
-    if (refusal != PanZoomModeRefusal::None) {
+    if (refusal != PanZoomModeRefusal::None || refuseViewLockedRangeChange(panId)) {
         return;
     }
     if (zoom->control == RadioCapabilities::PanZoomModes::Control::NativeScopeSpan) {
@@ -2247,6 +2262,9 @@ void MainWindow::zoomActivePanadapter(double factor)
     if (panSpanFixedByBackend() && !kiwiSdrPanDisplaysKiwi(s->panId())) {
         return;
     }
+    if (refuseViewLockedRangeChange(s->panId())) {
+        return;
+    }
 
     const double currentBw = sw->bandwidthMhz();
     // Clamp to limits so the final keypress snaps to exact min/max (#1458).
@@ -2278,6 +2296,8 @@ bool MainWindow::setActivePanSpan(double bandwidthMhz)
     auto* sw = spectrumForSlice(s);
     if (!sw) return false;
     if (panSpanFixedByBackend() && !kiwiSdrPanDisplaysKiwi(s->panId())) return false;
+    // Handled, with its own notice: the radio supports the preset, the lock refuses it.
+    if (refuseViewLockedRangeChange(s->panId())) return true;
     const double bw = std::clamp(bandwidthMhz,
                                  m_radioModel.panMinBandwidthMhz(s->panId()),
                                  m_radioModel.panMaxBandwidthMhz(s->panId()));
@@ -2321,7 +2341,8 @@ void MainWindow::setPanZoomMode(bool segmentZoom, bool enable)
     // of which were silent early returns before this PR and stay silent.
     auto* pan = panId.isEmpty() ? nullptr : m_radioModel.panadapter(panId);
     if (!panZoomModeWritable(m_radioModel.isConnected(), panZoomDeclared,
-                             /*panKnown=*/pan != nullptr)) {
+                             /*panKnown=*/pan != nullptr)
+        || refuseViewLockedRangeChange(panId)) {
         return;
     }
     const auto zoom = m_radioModel.backendCapabilities().panZoomModes;

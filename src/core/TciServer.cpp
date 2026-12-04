@@ -10,6 +10,7 @@
 #include "TciAntennaExtension.h"
 #include "TciSpanExtension.h"
 #include "core/backends/IRadioBackend.h"
+#include "TciTxPowerExtension.h"
 #include "StreamStatus.h"
 #include "AudioEngine.h"
 #include "AppSettings.h"
@@ -570,6 +571,9 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 QTimer::singleShot(500, this, [this]() {
                     if (m_model && !m_trxMap.trxHasLiveSlice(m_model, m_lastTxTrx)) {
                         m_lastTxTrx = 0;
+                        if (m_txPowerMaxNotice) {
+                            m_txPowerMaxNotice->queue();  // its line names this trx
+                        }
                     }
                 });
             }
@@ -788,6 +792,7 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
     for (int ch = 1; ch <= 8; ++ch) { m_io->setRxGain(ch, m_rxChannelGain[ch - 1]); }
     // After the trx map is seeded and wired, which the gain lines name.
     registerRxGainGroups();
+    registerTxPowerMaxGroup();
 }
 
 TciServer::~TciServer()
@@ -831,7 +836,9 @@ void TciServer::stopIo()
     m_routeTransitionInFlight = false;
     ++m_routeTransitionGeneration;
     for (ClientState& client : m_clients) {
+        releaseTciKeyer(client);
         client.txProducer.invalidate();
+        abortTciCwText(client);
         if (client.socket) {
             client.socket->lifetime->live.store(false, std::memory_order_release);
             client.socket->disconnect(this);
@@ -1178,9 +1185,15 @@ void TciServer::onClientDisconnected()
 
     for (int i = 0; i < m_clients.size(); ++i) {
         if (m_clients[i].socket == ws) {
+            // A key this client holds is released with its own request while
+            // that request is still valid (#5873).
+            releaseTciKeyer(m_clients[i]);
             // Invalidate at disconnect, before cleanup can reenter and before
             // deleteLater destroys the socket; queued media must stop now.
             m_clients[i].txProducer.invalidate();
+            // A client that is gone cannot stop its own CW text, and a stop it
+            // sent just before closing may never have been dispatched (#6187).
+            abortTciCwText(m_clients[i]);
             m_lastDisconnect = disconnectSnapshot(m_clients[i], ws);
             m_lastDisconnectAtMs = m_tciPttTelemetryClock.elapsed();
             if (m_pendingTrxRequest && m_pendingTrxRequest->client == ws) {
@@ -1874,8 +1887,14 @@ void TciServer::onTextMessage(const QString& msg)
         if (const auto request = client.protocol->takeTuneRequest()) {
             handleTuneRequest(ws, *request);
         }
+        if (const auto request = client.protocol->takeCwTextSend()) {
+            handleCwTextSend(ws, *request);
+        }
         if (const auto request = client.protocol->takeCenterLockRequest()) {
             if (m_centerLockSet) m_centerLockSet(request->sliceId, request->locked);
+        }
+        if (const auto request = client.protocol->takeKeyerRequest()) {
+            handleKeyerRequest(ws, *request);
         }
 
         // If the command changed radio state, broadcast to all other clients
@@ -2913,6 +2932,9 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
                         if (!state || !state->pttRequest.sameRequest(txRequest)
                             || !txRequest.valid() || !permit.permits() || !rxIdentity
                             || receiver->sliceForTrxStrict(receiver->effectiveTrx(requester, trx)) != rxIdentity) {
+                            if (receiver->m_model) {
+                                (void)receiver->m_model->noticeDaxTxKeyRefused(QStringLiteral("TCI"), true);
+                            }
                             refuse();
                             return;
                         }
@@ -2923,6 +2945,9 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
                     });
                 if (preparing) { return; }
             }
+            // The client only gets trx:<n>,false. Tell the operator why when
+            // the cause is a deselected stream (#4640).
+            (void)m_model->noticeDaxTxKeyRefused(QStringLiteral("TCI"));
             refuse();
             return;
         }
@@ -5454,6 +5479,124 @@ bool TciServer::broadcastSpan()
     return true;
 }
 
+// ── Extension set: transmit ceiling ─────────────────────────────────────────
+// Read only: TransmitModel::maxPowerLevel(), the value MQTT publishes as
+// max_power_level, named for the TX trx the way tx_filter_band names it.
+void TciServer::registerTxPowerMaxGroup()
+{
+    m_txPowerMaxNotice = std::make_unique<TciExtensionNotice>(
+        this, kPowerRateLimitMs, [this] { return broadcastTxPowerMax(); });
+    TciExtensionSet::Group group;
+    group.token = QString::fromLatin1(TciTxPowerExtension::kToken);
+    group.commands = QStringList{QString::fromLatin1(TciTxPowerExtension::kCommand)};
+    group.offered = [this] { return txPowerMaxOffered(); };
+    group.stateLines = [this] {
+        const QString line = txPowerMaxLine(currentTxPowerMax());
+        return line.isEmpty() ? QStringList{} : QStringList{line};
+    };
+    group.handle = [this](const QString&, const QStringList& args) {
+        return handleTxPowerMax(args);
+    };
+    group.resent = [this] { m_txPowerMaxAnnounced = currentTxPowerMax(); };
+    registerExtensionGroup(std::move(group));
+    if (!m_model) {
+        return;
+    }
+    m_txPowerMaxAnnounced = currentTxPowerMax();
+    connect(m_model, &RadioModel::capabilitiesChanged, this,
+            [this](bool, const RadioCapabilities&) { m_txPowerMaxNotice->queue(); });
+    // The value, and its latch: a first report equal to the default moves only
+    // the latch, and that edge is powerProvenanceChanged.
+    const TransmitModel* tx = &m_model->transmitModel();
+    connect(tx, &TransmitModel::maxPowerLevelChanged, this,
+            [this](int) { m_txPowerMaxNotice->queue(); });
+    connect(tx, &TransmitModel::powerProvenanceChanged, this,
+            [this] { m_txPowerMaxNotice->queue(); });
+    // The line names the TX trx. A reconnect's reclaim binds slices on the
+    // occupancy edge alone, without sliceAdded.
+    connect(m_model, &RadioModel::sliceAdded, this, [this](SliceModel* slice) {
+        wireTxPowerMaxSlice(slice);
+        m_txPowerMaxNotice->queue();
+    });
+    connect(m_model, &RadioModel::sliceRemoved, this,
+            [this](int) { m_txPowerMaxNotice->queue(); });
+    connect(m_model, &RadioModel::slotOccupancyChanged, this,
+            [this](int) { m_txPowerMaxNotice->queue(); });
+    for (SliceModel* slice : m_model->slices()) {
+        wireTxPowerMaxSlice(slice);
+    }
+}
+
+void TciServer::wireTxPowerMaxSlice(SliceModel* slice)
+{
+    if (!slice) {
+        return;
+    }
+    // A band change drops TX for ~340 ms; look once it has settled.
+    connect(slice, &SliceModel::txSliceChanged, this, [this](bool) {
+        QTimer::singleShot(kSplitSettleMs, this, [this] { m_txPowerMaxNotice->queue(); });
+    });
+}
+
+TciServer::TxPowerMax TciServer::currentTxPowerMax() const
+{
+    TxPowerMax state;
+    if (!m_model) {
+        return state;
+    }
+    // canTransmit is read live: another group's handler on the same capability
+    // edge can announce the set before this group's handler has run.
+    const TransmitModel& tx = m_model->transmitModel();
+    if (TciTxPowerExtension::offered(m_model->isConnected(),
+                                     m_model->backendCapabilities().canTransmit,
+                                     tx.haveMaxPowerLevel(), tx.maxPowerLevel())) {
+        state.trx = extensionTxTrx();
+        state.watts = tx.maxPowerLevel();
+    }
+    return state;
+}
+
+bool TciServer::txPowerMaxOffered() const
+{
+    return currentTxPowerMax().trx >= 0;
+}
+
+QString TciServer::txPowerMaxLine(const TxPowerMax& state) const
+{
+    return state.trx < 0 ? QString() : TciTxPowerExtension::line(state.trx, state.watts);
+}
+
+TciExtensionSet::Result TciServer::handleTxPowerMax(const QStringList& args)
+{
+    TciExtensionSet::Result result;
+    const std::optional<int> trx = TciTxPowerExtension::parseRead(args);
+    const TxPowerMax current = currentTxPowerMax();
+    if (trx && current.trx >= 0 && (*trx < 0 || *trx == current.trx)) {
+        result.reply = txPowerMaxLine(current);
+    }
+    return result;
+}
+
+// A gate edge (connection, canTransmit, the latch) re-announces the set, which
+// carries the state or its absence; otherwise one line when value or trx moved.
+bool TciServer::broadcastTxPowerMax()
+{
+    const TxPowerMax current = currentTxPowerMax();
+    if (!anyExtensionClient()) {
+        m_txPowerMaxAnnounced = current;
+        return false;
+    }
+    if (announceExtensionSet() || current == m_txPowerMaxAnnounced) {
+        return false;
+    }
+    m_txPowerMaxAnnounced = current;
+    if (current.trx < 0) {
+        return false;
+    }
+    broadcastExtension(txPowerMaxLine(current));
+    return true;
+}
+
 void TciServer::broadcastBinary(const QByteArray& data)
 {
     for (auto& cs : m_clients) {
@@ -5642,7 +5785,51 @@ void TciServer::broadcastActualTxState(bool transmitting)
     broadcast(QStringLiteral("trx:%1,%2;").arg(trx).arg(transmitting ? "true" : "false"));
     if (transmitting && txSlice) {
         broadcast(
-            QStringLiteral("tx_frequency:%1;").arg(TciProtocol::mhzToHz(txSlice->frequency())));
+            QStringLiteral("tx_frequency:%1;").arg(TciProtocol::mhzToHz(m_model->transmitFrequencyMhz(txSlice))));
+    }
+}
+
+void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
+{
+    ClientState* state = clientStateFor(client);
+    if (!state || !m_model) {
+        return;
+    }
+    QList<TxCoordinator::Request>& requests = state->cwTextRequests;
+    requests.removeIf([this](const TxCoordinator::Request& request) {
+        return !request.valid() && !m_model->producerRequestHasWork(request);
+    });
+    if (requests.isEmpty() || !requests.constLast().valid()) {
+        requests.append(state->txProducer.request());
+    }
+    // Queued, as the speed and stop verbs are, so one client's commands reach
+    // the model in the order it sent them. A request whose client has gone by
+    // then is refused by the model: its producer is no longer valid.
+    QMetaObject::invokeMethod(m_model.data(), [model = m_model.data(), send, request = requests.constLast()]() {
+        // Capability check runs HERE, on the model's thread, with the model's
+        // state as it is when the text is sent.
+        if (!model->hasRadioSideCwKeyer()) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb
+                                       << "ignored — radio has no radio-side CW keyer";
+            return;
+        }
+        const QString rejection = model->cwTextValidationError(send.text);
+        if (!rejection.isEmpty()) {
+            qCWarning(lcCat).noquote() << "TCI:" << send.verb << "ignored:" << rejection;
+            return;
+        }
+        (void)model->requestProducerCwx(request, send.text);
+    }, Qt::QueuedConnection);
+}
+
+void TciServer::abortTciCwText(ClientState& client)
+{
+    const QList<TxCoordinator::Request> requests = std::exchange(client.cwTextRequests, {});
+    if (!m_model) {
+        return;
+    }
+    for (const TxCoordinator::Request& request : requests) {
+        m_model->abortProducerCwx(request);
     }
 }
 
@@ -5678,6 +5865,69 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
         m_tuneRequesters.append({client, request.trx});
         scheduleTuneBroadcast();
     }, Qt::QueuedConnection);
+}
+
+// keyer: keys through this client's TX producer. The key-up reuses the
+// key-down's request, so it can only release a key this client pressed, never
+// the operator's or another client's (#5873). A key-down refused while host CW
+// text plays leaves nothing held, so its key-up is ignored (#7347 ruling); one
+// the radio declined while practising holds its practice sidetone instead.
+void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request)
+{
+    if (!m_model || !client) {
+        return;
+    }
+    // Captured here, at the input boundary, before the queued hop: the request
+    // the I/O worker took for this key-down (ingressRequest is cleared once the
+    // text has been handled), so a release that revoked it refuses it.
+    TxCoordinator::Request input;
+    if (request.down) {
+        ClientState* state = clientStateFor(client);
+        if (!state || !client->live() || state->keyerHeld) {
+            return;
+        }
+        input = client->ingressRequest ? *client->ingressRequest : state->txProducer.request();
+    }
+    QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), request, input]() {
+        if (!m_model || !client) {
+            return;
+        }
+        ClientState* state = clientStateFor(client);
+        if (!state) {
+            return;
+        }
+        if (!request.down) {
+            releaseTciKeyer(*state);
+            return;
+        }
+        if (!client->live() || state->keyerHeld) {
+            return;
+        }
+        state->keyerRequest = input;
+        state->keyerHeld = true;
+        const bool toneBefore = m_model->cwPracticeToneOn();
+        // A declined key-down that started the practice sidetone still owns
+        // it: only this client's key-up or disconnect ends the tone.
+        if (!m_model->sendProducerRemoteCwKey(true, QStringLiteral("tci:keyer"), input)
+            && (toneBefore || !m_model->cwPracticeToneOn())) {
+            state->keyerRequest = {};
+            state->keyerHeld = false;
+        }
+    }, Qt::QueuedConnection);
+}
+
+void TciServer::releaseTciKeyer(ClientState& state)
+{
+    if (!state.keyerHeld) {
+        return;
+    }
+    // Revoked or invalidated requests are released too; the model decides
+    // whether the request still owns a CwKey intent.
+    state.keyerHeld = false;
+    const TxCoordinator::Request request = std::exchange(state.keyerRequest, {});
+    if (m_model) {
+        (void)m_model->sendProducerRemoteCwKey(false, QStringLiteral("tci:keyer"), request);
+    }
 }
 
 // A TCI-started tune has no TxCoordinator producer, so nothing else ends it

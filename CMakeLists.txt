@@ -7,7 +7,7 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-project(AetherSDR VERSION 26.11.4 LANGUAGES C CXX)
+project(AetherSDR VERSION 26.12.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -1141,6 +1141,7 @@ set(CORE_SOURCES
     src/core/TciRxGainExtension.cpp
     src/core/TciAntennaExtension.cpp
     src/core/TciSpanExtension.cpp
+    src/core/TciTxPowerExtension.cpp
     src/core/RadioCertification.cpp
     src/core/TciTrxMap.cpp
     src/core/MqttClient.cpp
@@ -1182,8 +1183,11 @@ set(CORE_SOURCES
     src/core/RadioHealthClient.cpp    # radio health agent readout (tools/radio-health)
     src/core/GpsdSkyClient.cpp        # AetherGPS sky view: gpsd on the radio (tools/aether-gps)
     src/core/AetherGpsPackage.cpp     # the bundled AetherGPS packages and their pins
+    src/core/RadioAgentClient.cpp     # shared client + spot feed for the receivers below
     src/core/WsprAgent.cpp            # WSPR receiver on the radio (tools/wspr-agent)
     src/core/WsprAgentClient.cpp
+    src/core/Ft8Agent.cpp             # FT8 receiver on the radio (tools/ft8-agent), RFC #7114
+    src/core/Ft8AgentClient.cpp
     src/core/TailnetLinkTelemetry.cpp   # link telemetry from the shim, for Network Diagnostics
     src/core/WaveformUploadState.cpp
     src/core/LegacyWaveformPackage.cpp
@@ -1376,6 +1380,7 @@ set(MODEL_SOURCES
     src/models/DigitalVoiceWaveformHistory.cpp
     src/models/BandSettings.cpp
     src/models/BandPlanManager.cpp
+    src/models/ClientTransverter.cpp
     src/models/XvtrPolicy.cpp
     src/models/AntennaGeniusModel.cpp
     src/models/GreenHeronModel.cpp
@@ -1505,6 +1510,7 @@ set(GUI_SOURCES
     src/gui/WaveformEnvironmentDialog.cpp
     src/gui/TailnetShimDialog.cpp
     src/gui/WsprConfigureWindow.cpp
+    src/gui/Ft8ConfigureWindow.cpp
     src/gui/QrCodeImage.cpp
     src/gui/ClientRxDspApplet.cpp
     src/gui/DragValuePopup.cpp
@@ -1570,6 +1576,7 @@ set(GUI_SOURCES
     src/gui/SMeterWidget.cpp
     src/gui/CrossNeedleMeterGeometry.cpp
     src/gui/CrossNeedleMeterWidget.cpp
+    src/gui/CrossNeedleRangeSelector.cpp
     src/gui/CrossNeedleMeterApplet.cpp
     src/gui/CrossNeedleMeterSettings.cpp
     src/gui/VuMeterSettings.cpp

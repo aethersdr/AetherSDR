@@ -9,6 +9,7 @@
 #include "SMeterWidget.h"
 #include "CrossNeedleMeterApplet.h"
 #include "CrossNeedleMeterSettings.h"
+#include "CrossNeedleMeterWidget.h"
 #include "VuMeterSettings.h"
 #include "TunerApplet.h"
 #include "AmpApplet.h"
@@ -1325,6 +1326,13 @@ void AppletPanel::setMeterTransmitting(bool transmitting)
 {
     m_sMeter->setTransmitting(transmitting);
     m_crossNeedleApplet->setTransmitting(transmitting);
+}
+
+void AppletPanel::meterSourceChanged()
+{
+    if (CrossNeedleMeterWidget* meter = crossNeedleMeterWidget()) {
+        meter->meterSourceChanged();
+    }
 }
 
 void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)

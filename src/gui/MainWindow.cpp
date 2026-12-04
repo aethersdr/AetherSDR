@@ -1468,6 +1468,7 @@ MainWindow::MainWindow(QWidget* parent)
     buildMenuBar();
     buildUI();
     loadCenterLockSettings();
+    loadViewLockSettings();
     registerShortcutActions();
 
     m_swrSweepTimer.setTimerType(Qt::PreciseTimer);
@@ -5811,6 +5812,7 @@ void MainWindow::buildUI()
         const RadioCapabilities caps = m_radioModel.backendCapabilities();
         applet->spectrumWidget()->setPanEdgeTaperEnabled(
             connected && caps.hasDdcPanEdgeRolloff);
+        syncViewLockAvailability(panId);
         applet->spectrumWidget()->setClientFftSmoothingEnabled(
             AetherSDR::clientFftSmoothingEnabled(
                 connected, caps.backendPanAveraging.has_value()));
@@ -6663,14 +6665,21 @@ void MainWindow::buildUI()
     hbox->addWidget(m_pgxlContainer);
 
     // KPA500 main-window indicator — RFC #7092.
-    // Passive widget (no click / no aetherStateCycle): show/hide on detectedChanged only.
+    // Clickable: left click cycles OPERATE↔STANDBY and clears FAULT (#7549).
+    // Show/hide on detectedChanged only (not on radio-disconnect teardown).
     m_kpa500Separator = addSep();
     m_kpa500Separator->setVisible(false);
 
     m_kpa500Container = new QWidget;
     m_kpa500Container->setObjectName(QStringLiteral("kpa500Indicator"));
+    // Cursor and tooltip are set dynamically by updateKpa500Style(). (#7549)
     m_kpa500Container->setToolTip("Elecraft KPA500");
     m_kpa500Container->setAccessibleName("KPA500: Unknown");
+    // aetherStateCycle not set: the action wording is per-state (switch to
+    // Standby / Operate / clear fault), so updateKpa500Style() sets the
+    // accessible description directly rather than using the generic pattern. (#7549)
+    m_kpa500Container->installEventFilter(this);
+    keyboardOperable(m_kpa500Container);
     m_kpa500Container->setVisible(false);
     {
         auto* vbox = new QVBoxLayout(m_kpa500Container);
@@ -6904,7 +6913,6 @@ void MainWindow::onConnectionStateChanged(bool connected)
         m_connectSliceEnumeration.cancelArm();
     }
 
-    m_connPanel->setConnected(connected);
     updateExperimentalRadioSupport(connected);
     // The link flag is per radio: reread it for the session's radio on each edge.
     reloadLinkPanDisplayRates();
@@ -7089,6 +7097,16 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 if (x.isValid)
                     xvtrBands.append({x.name, x.rfFreq, QString("X%1").arg(x.index)});
             }
+            if (m_radioModel.usesClientTransverters()) {
+                // Client-side transverters (non-Flex): the button tunes the
+                // bottom of the RF window, which activates the transverter.
+                for (const ClientTransverter& t
+                     : m_radioModel.clientTransverters().transverters()) {
+                    if (t.isUsable()) {
+                        xvtrBands.append({t.name, t.rfLowMhz(), QString(), true});
+                    }
+                }
+            }
             const ModelCapabilities caps = m_radioModel.capabilities();
             const QVector<DeclaredBandRange> declaredBandRanges =
                 m_radioModel.backendCapabilities().declaredBandRanges;
@@ -7108,7 +7126,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 bandApplet->setDeclaredBands(declaredBands, declaredBandRanges);
                 QVector<BandApplet::XvtrBand> appletXvtrBands;
                 for (const auto& x : xvtrBands) {
-                    appletXvtrBands.append({x.name, x.rfFreqMhz, x.stackKey});
+                    appletXvtrBands.append({x.name, x.rfFreqMhz, x.stackKey, x.clientOwned});
                 }
                 bandApplet->setXvtrBands(appletXvtrBands);
                 applyTuningRangeToBandApplet();
@@ -7944,7 +7962,12 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
     if (hasMemoryFrequency) {
         const QString memoryBand = BandSettings::bandForFrequency(memoryFreqMhz);
         const QString currentBand = BandSettings::bandForFrequency(slice->frequency());
-        if (memoryBand != currentBand) {
+        if (memoryBand != currentBand && lockedViewShows(slicePanId, memoryFreqMhz)) {
+            // A locked view already showing the memory tunes in place: a band
+            // stack recall would move the view to that band's saved center.
+            clearSwrSweepForBandChange(-1, slicePanId, memoryBand);
+            m_bandSettings.setCurrentBand(memoryBand);
+        } else if (memoryBand != currentBand) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
             const auto stackKeyResult =
                 XvtrPolicy::resolveBandStackKey(memoryBand, xvtrs, m_radioModel.capabilities());
@@ -7963,6 +7986,9 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
                 // band= write is silently destroyed and the recall lands on
                 // the wrong band stack. requestPanBand defers it instead; the
                 // dispatch signal starts the reconstruction guard at replay.
+                // A memory recall is a newer choice than a typed tune still
+                // waiting on this pan (#7664).
+                m_bandRecallTypedTune.cancelPan(slicePanId);
                 m_radioModel.requestPanBand(slicePanId, stackKeyResult.key);
                 QTimer::singleShot(300, this, [this, slicePanId]() {
                     reassertUnmutedSliceAudioForPan(slicePanId);
@@ -7980,6 +8006,8 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
 
     m_pendingMemoryRevealSliceId = sliceId;
     m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
+    // The recall retunes this slice whether or not it preselected a band.
+    m_bandRecallTypedTune.cancelSlice(sliceId);
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8327,7 +8355,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
                 // The VFO's filter grid and the RX applet's are two views of one
                 // radio; only the applet was being told what the hardware has.
                 vfo->setRadioFilterControl(
-                    connected ? caps.rxFilterControl : RxFilterControl{});
+                    connected ? caps.filterControlForSlice(vfo->boundSliceId()) : RxFilterControl{});
                 vfo->setRadioFilterWidths(connected ? caps.rxFilterWidthsHz
                                                     : QList<int>{});
             }
@@ -8832,8 +8860,10 @@ MainWindow::BandStackPreselectResult MainWindow::preselectBandStackForTune(
     // Everything below is Flex band-stack machinery — it ends in
     // `display pan set <pan> band=<key>`, a command plane an Icom or an HL2
     // does not have. The band was admissible, so let the ordinary tune-and-
-    // recenter path carry it (#5041).
-    if (admissibility.bandStackKey.isEmpty()) {
+    // recenter path carry it (#5041). A locked view already showing the
+    // target takes the same path: a stack recall would move the view.
+    if (admissibility.bandStackKey.isEmpty()
+        || lockedViewShows(slice->panId(), mhz)) {
         // But the band DID change, and the two things that follow from that on
         // a radio with no stack are the same two the band buttons already do
         // (MainWindow_Wiring.cpp). Dropping them here would have let a finished
@@ -8894,6 +8924,9 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
         return;
 
     const double oldFreqMhz = slice->frequency();
+    // Any newer tune of this slice replaces a typed tune still waiting for a
+    // band recall (#7664).
+    m_bandRecallTypedTune.cancelSlice(slice->sliceId());
 
     // Absolute-target intents (typed VFO entry, spectrum click, spot recall,
     // bandstack recall) must invalidate any in-flight encoder accumulator.
@@ -8913,9 +8946,13 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     if (m_radioModel.confirmsReceiveControls()) {
         if (m_radioModel.slice(slice->sliceId()) != slice) { return; }
         IRadioBackend::ReceiveTuneView view = IRadioBackend::ReceiveTuneView::Preserve;
-        if (intent == TuneIntent::CommandedTargetCenter || centerLockActiveForSlice(slice)) {
+        // A locked view that may not move stays on Preserve.
+        const bool viewMayMove = viewLockAllowsRecenter(slice, mhz, intent);
+        if (viewMayMove
+            && (intent == TuneIntent::CommandedTargetCenter || centerLockActiveForSlice(slice))) {
             view = IRadioBackend::ReceiveTuneView::Center;
-        } else if (intent != TuneIntent::IncrementalTune || panFollowEnabled()) {
+        } else if (viewMayMove
+                   && (intent != TuneIntent::IncrementalTune || panFollowEnabled())) {
             view = IRadioBackend::ReceiveTuneView::Reveal;
         }
         // Receiver and display intent are admitted together. A refusal leaves
@@ -8928,10 +8965,27 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     holdCenterLockTuneTarget(slice, mhz);
     pushSliceFrequencyToOverlays(slice, mhz);
 
+    // Held BEFORE the preselect: the band write's dispatch signal, which starts
+    // the wait, can fire inside it.
+    const QString typedTunePanId = slice->panId();
+    const quint64 typedTuneGeneration =
+        (intent == TuneIntent::CommandedTargetCenter)
+            ? m_bandRecallTypedTune.request(typedTunePanId, slice->sliceId(), mhz, oldFreqMhz,
+                                            QString::fromUtf8(source ? source : ""),
+                                            typedTuneNowMs())
+            : 0;
     const BandStackPreselectResult bandPreselect =
         (intent == TuneIntent::CommandedTargetCenter)
             ? preselectBandStackForTune(slice, mhz, source)
             : BandStackPreselectResult::NotNeeded;
+    if (bandPreselect != BandStackPreselectResult::Selected) {
+        m_bandRecallTypedTune.cancel(typedTunePanId, typedTuneGeneration);
+    } else if (typedTuneGeneration != 0) {
+        // Bounds the wait for the band write itself: one held back by a
+        // profile load and then voided is never dispatched and never fails.
+        armTypedTuneExpiry(typedTunePanId, typedTuneGeneration,
+                           m_bandRecallTypedTune.rebuildMaxMs());
+    }
     if (bandPreselect == BandStackPreselectResult::Unsupported) {
         m_centerLockTuneHoldBySlice.remove(slice->sliceId());
         pushSliceFrequencyToOverlays(slice, oldFreqMhz);
@@ -8939,25 +8993,11 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     }
 
     if (bandPreselect == BandStackPreselectResult::Selected) {
-        const int sliceId = slice->sliceId();
-        const QString sourceName = QString::fromUtf8(source ? source : "");
-        QTimer::singleShot(250, this, [this, sliceId, mhz, sourceName, oldFreqMhz]() {
-            auto* pendingSlice = m_radioModel.slice(sliceId);
-            if (!pendingSlice || pendingSlice->isLocked() || m_swrSweep.running)
-                return;
-            holdCenterLockTuneTarget(pendingSlice, mhz);
-            pushSliceFrequencyToOverlays(pendingSlice, mhz);
-            pendingSlice->tuneAndRecenter(mhz);
-
-            const QByteArray sourceUtf8 = sourceName.toUtf8();
-            const char* delayedSource = sourceUtf8.constData();
-            const TuneCenteringResult result =
-                revealFrequencyIfNeeded(pendingSlice, mhz,
-                                        TuneIntent::CommandedTargetCenter,
-                                        delayedSource);
-            logTunePolicyDecision(delayedSource, TuneIntent::CommandedTargetCenter,
-                                  oldFreqMhz, mhz, result);
-        });
+        // The radio answers the band write by removing this slice and creating
+        // it again with that band's saved frequency. The typed frequency goes
+        // out on the re-created slice (applyTypedTuneAfterBandRecall), not on a
+        // fixed delay: sent before the rebuild it is replaced by the saved
+        // frequency, and sent while the slice is gone it tunes nothing (#7664).
         return;
     }
 
@@ -8968,6 +9008,88 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
             ? panFollowVfo(slice, mhz, source)
             : revealFrequencyIfNeeded(slice, mhz, intent, source);
     logTunePolicyDecision(source, intent, oldFreqMhz, mhz, result);
+}
+
+void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& tune)
+{
+    SliceModel* slice = m_radioModel.slice(tune.sliceId);
+    if (!slice) {
+        reportTypedTuneLost(tune, "the slice is gone");
+        return;
+    }
+    if (slice->isLocked()) {
+        reportTypedTuneLost(tune, "the slice is locked");
+        return;
+    }
+    if (m_swrSweep.running) {
+        reportTypedTuneLost(tune, "an SWR sweep is running");
+        return;
+    }
+    holdCenterLockTuneTarget(slice, tune.mhz);
+    pushSliceFrequencyToOverlays(slice, tune.mhz);
+    slice->tuneAndRecenter(tune.mhz);
+
+    const QByteArray sourceUtf8 = tune.source.toUtf8();
+    const char* source = sourceUtf8.constData();
+    const TuneCenteringResult result =
+        revealFrequencyIfNeeded(slice, tune.mhz, TuneIntent::CommandedTargetCenter, source);
+    logTunePolicyDecision(source, TuneIntent::CommandedTargetCenter, tune.oldFreqMhz, tune.mhz,
+                          result);
+}
+
+void MainWindow::expireTypedTuneAfterBandRecall(const QString& panId, quint64 generation)
+{
+    const BandRecallTypedTune::Expiry expiry = m_bandRecallTypedTune.expire(
+        panId, generation, typedTuneNowMs(),
+        m_radioModel.slice(m_bandRecallTypedTune.pendingSliceId(panId)) != nullptr);
+    switch (expiry.verdict) {
+    case BandRecallTypedTune::Verdict::None:
+        if (expiry.retryInMs > 0) {
+            // The timer fired before its wait was over, or an earlier wait's
+            // timer fired during a later wait: come back when this one ends.
+            armTypedTuneExpiry(panId, generation, expiry.retryInMs);
+        }
+        return;
+    case BandRecallTypedTune::Verdict::NotSent:
+        reportTypedTuneLost(expiry.tune, "the band change was not sent");
+        return;
+    case BandRecallTypedTune::Verdict::Tune:
+        // The radio did not rebuild the slice for this band write.
+        applyTypedTuneAfterBandRecall(expiry.tune);
+        return;
+    case BandRecallTypedTune::Verdict::Lost:
+        reportTypedTuneLost(expiry.tune, "the radio did not bring the slice back in time");
+        return;
+    }
+}
+
+void MainWindow::armTypedTuneExpiry(const QString& panId, quint64 generation, qint64 afterMs)
+{
+    QTimer::singleShot(static_cast<int>(afterMs), Qt::PreciseTimer, this, [this, panId, generation]() {
+        expireTypedTuneAfterBandRecall(panId, generation);
+    });
+}
+
+qint64 MainWindow::typedTuneNowMs()
+{
+    if (!m_bandRecallTypedTuneClock.isValid()) {
+        m_bandRecallTypedTuneClock.start();
+    }
+    return m_bandRecallTypedTuneClock.elapsed();
+}
+
+void MainWindow::reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why)
+{
+    qCWarning(lcProtocol).noquote().nospace()
+        << "MainWindow: typed tune not applied after band recall source=" << tune.source
+        << " pan=" << tune.panId
+        << " slice=" << tune.sliceId
+        << " freq_mhz=" << QString::number(tune.mhz, 'f', 6)
+        << " reason=" << why;
+    statusBar()->showMessage(
+        tr("The band changed, but %1 MHz could not be tuned. Enter the frequency again.")
+            .arg(QString::number(tune.mhz, 'f', 6)),
+        8000);
 }
 
 QJsonObject MainWindow::automationTune(double mhz, int sliceId)
@@ -11375,6 +11497,13 @@ QString MainWindow::applyPanLayout(const QString& layoutId, const QString& previ
                 removalCandidates.append(applet->panId());
             }
         }
+        // Read before the closes: a native close destroys the widget.
+        QHash<QString, int> panIndexById;
+        for (const QString& panId : removalCandidates) {
+            if (const SpectrumWidget* sw = m_panStack->spectrum(panId)) {
+                panIndexById.insert(panId, sw->panIndex());
+            }
+        }
         // removePanadapter also tears down the waterfall (#3843); the removal
         // itself arrives later through panadapterRemoved.
         const PanLayoutShrinkPolicy::Outcome outcome = PanLayoutShrinkPolicy::closeFromEnd(
@@ -11383,6 +11512,10 @@ QString MainWindow::applyPanLayout(const QString& layoutId, const QString& previ
                 qDebug() << "applyPanLayout: closing pan" << panId;
                 return m_radioModel.removePanadapter(panId);
             });
+        // A pan the layout closed for good forgets its Lock view, like its ✕.
+        for (const QString& panId : outcome.closed) {
+            forgetViewLockForClosedPan(panId, panIndexById.value(panId, -1));
+        }
         const QString reflowId = PanLayoutShrinkPolicy::appliedLayout(layoutId, needed, outcome, previousLayout);
         if (PanLayoutShrinkPolicy::keepsArrangement(outcome)) {
             return reflowId;  // the first close was refused; nothing to reflow

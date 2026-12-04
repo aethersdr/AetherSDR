@@ -21,8 +21,10 @@ One more thing the packages are reproducible ACROSS only if it matches: the
 zlib that Python's zipfile uses. CPython 3.14 bundles zlib-ng, which deflates
 identical input to different bytes than stock zlib -- enough to change the
 package sha without changing a single member byte. The pins are built with
-**stock zlib**, which a Linux distribution Python has; a zlib-ng Python, such
-as python.org's Windows CPython 3.14, will not match. The zlib patch level
+**stock zlib**. Many Linux distributions now build Python against zlib-ng
+(Arch and its derivatives, Fedora 40 and later), as does python.org's Windows
+CPython 3.14, and a zlib-ng Python will not match. Check with
+`python3 -c "import zlib; print(zlib.ZLIB_RUNTIME_VERSION)"`. The zlib patch level
 does not matter: 1.3 and 1.3.2 give the same bytes.
 
 AetherSDR ships both as Qt resources: copy them to resources/waveforms/ and
@@ -83,13 +85,16 @@ def licenses():
     # would be re-encoded into a different LICENSES. (`python3 -I` ignores
     # PYTHONUTF8, so the locale can't be fixed from outside.)
     musl = pathlib.Path(lib_dir, 'libc', 'musl', 'COPYRIGHT').read_text(encoding='utf-8')
+    gpl = (HERE.parent.parent / 'LICENSE').read_text(encoding='utf-8')
     return ('AetherWSPR is part of AetherSDR, licensed under the GNU GPL v3\n'
             '(https://github.com/aethersdr/AetherSDR). It includes the wsprd decoder\n'
             'from WSJT-X 2.7.0 (Joe Taylor K1JT, Steven Franke K9AN and others;\n'
             'GPL v3 or later; https://wsjt.sourceforge.io), whose source is in\n'
             'tools/wspr-agent/wsprd of the AetherSDR repository. The binaries are\n'
-            'linked statically with musl libc, whose license follows.\n\n'
-            + '=' * 64 + '\nmusl libc\n' + '=' * 64 + '\n' + musl)
+            'linked statically with musl libc. musl\'s license follows, then the\n'
+            'text of the GNU GPL v3.\n\n'
+            + '=' * 64 + '\nmusl libc\n' + '=' * 64 + '\n' + musl + '\n'
+            + '=' * 64 + '\nGNU General Public License, version 3\n' + '=' * 64 + '\n' + gpl)
 
 
 def mkimage():

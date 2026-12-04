@@ -5,12 +5,17 @@
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomStream.h"
+#include "core/backends/icom/IcomProtocol.h"
+#include "core/backends/icom/IcomSettings.h"
+#include "models/RadioModel.h"
 #include "TxTestAuthority.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 
 #include <QCoreApplication>
+#include <QEvent>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTimer>
@@ -31,10 +36,17 @@ using namespace AetherSDR::icom;
 namespace AetherSDR::icom {
 
 struct IcomStreamTestAccess {
-    static IcomStream* ready(QObject* parent)
+    using Frames = std::vector<std::vector<std::uint8_t>>;
+
+    static IcomStream* ready(QObject* parent, Frames* frames = nullptr)
     {
         auto* stream = new IcomStream(parent);
-        stream->m_testWriter = [](std::span<const std::uint8_t>) {};
+        stream->m_testWriter = [frames](std::span<const std::uint8_t> packet) {
+            const auto payload = serialPayload(packet);
+            if (frames && !payload.empty()) {
+                frames->emplace_back(payload.begin(), payload.end());
+            }
+        };
         stream->m_ready = true;
         return stream;
     }
@@ -55,11 +67,11 @@ struct IcomCivBackendTestAccess {
         b.m_mode = CivMode::Usb;
         b.m_frequencyHz = 14'100'000;
     }
-    static void ownStream(IcomCivBackend& b)
+    static void ownStream(IcomCivBackend& b, IcomStreamTestAccess::Frames* frames = nullptr)
     {
         IcomSession& session = *b.m_session;
         session.m_control = IcomStreamTestAccess::ready(&session);
-        session.m_serial = IcomStreamTestAccess::ready(&session);
+        session.m_serial = IcomStreamTestAccess::ready(&session, frames);
         session.m_advertisedCivAddress = b.m_model->civAddress;
         session.m_connected = session.m_authOk = session.m_haveRadioId = session.m_streamGranted = true;
     }
@@ -70,18 +82,12 @@ struct IcomCivBackendTestAccess {
         frame.from = b.m_session->civAddress();
         b.onCivFrame(frame, generation);
     }
+    static IcomSession* session(const IcomCivBackend& b) { return b.m_session.get(); }
     static void expectPttConfirmation(IcomCivBackend& b, bool keyed)
     {
         b.m_keyed = !keyed;
         b.m_pendingPttIntent = keyed;
         b.m_pendingPttUntilMs = b.nowMs() + 1000;
-    }
-    // Fixture for the state after an authenticated native stream has entered
-    // the standby preflight. The ownership check itself uses the ordinary
-    // disconnect entry point in a separate case.
-    static void awaitStandbySetting(IcomCivBackend& b)
-    {
-        b.m_standbyPhase = IcomCivBackend::StandbyPhase::ReadSetting;
     }
     // Every frame the backend dispatched (its trace) or still holds queued.
     static std::vector<CivFrame> issued(const IcomCivBackend& b)
@@ -166,6 +172,12 @@ struct IcomCivBackendTestAccess {
     static void refuse(IcomCivBackend& b, const char* key) { b.handleScopeRefusal(key); }
     static bool scopeModesOffered(const IcomCivBackend& b) { return b.scopeModesOffered(); }
     static void scopeStartup(IcomCivBackend& b) { b.applyScopeStartup(); }
+    // A mode pick's grace window, open whatever the test clock reads.
+    static void holdScopeModeGraceOpen(IcomCivBackend& b)
+    {
+        b.m_scopeModeRequestedAtMs = b.nowMs() + 1;
+        b.publishZoomPlacement();
+    }
     static void fixedView(IcomCivBackend& b) { b.m_scopeView = IcomCivBackend::ScopeView::Fixed; }
     static bool tuning(const IcomCivBackend& b) { return b.m_tuning; }
     static bool tuneTimerActive(const IcomCivBackend& b)
@@ -300,6 +312,22 @@ std::optional<CivFrame> scopeSweep(std::uint64_t centreHz, std::uint64_t spanHz)
     body.push_back(0x00);
     body.insert(body.end(), static_cast<std::size_t>(kScopePointsIc705), 0x20);
     return parseFrame(buildFrameSub(0xA4, cmd::kScope, scope::kWaveData, body));
+}
+
+void testDisconnectRetiresSession()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-705");
+    QPointer<IcomSession> retired = Access::session(backend);
+    backend.disconnectRadio();
+    check(!Access::session(backend), "disconnect releases the backend's session immediately");
+    check(!retired.isNull(), "the retiring session lives until Qt unwinds its callbacks");
+    Access::prepare(backend, "IC-705", 2);
+    QPointer<IcomSession> replacement = Access::session(backend);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(retired.isNull(), "the event loop disposes of the retired session");
+    check(replacement && replacement == Access::session(backend),
+          "retiring the old session preserves a subsequent connection");
 }
 
 // A frame from a previous session generation publishes nothing.
@@ -571,6 +599,24 @@ void testCapabilityFlags()
     check(mk2Result.count() == 1
               && !mk2Result.first().at(1).toMap().contains(QStringLiteral("gps")),
           "profile.show has no GPS block for a model without GPS");
+}
+
+// Client transverters are declared only for a model that shows one receiver
+// (#6472, #7660): the IC-9700 has two receivers without a dual-receiver profile.
+void testClientTransverterQualification()
+{
+    for (const char* model : {"IC-705", "IC-7300", "IC-7300MK2", "IC-905", "IC-7110"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        check(backend.capabilities().clientTransverters.has_value(),
+              (QByteArray(model) + " declares client transverters").constData());
+    }
+    for (const char* model : {"IC-9700", "IC-7610", "IC-7760", "IC-7851"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        check(!backend.capabilities().clientTransverters.has_value(),
+              (QByteArray(model) + " does not declare client transverters").constData());
+    }
 }
 
 // TUNE borrows the drive register and every unkey path puts it back.
@@ -1469,6 +1515,45 @@ void testOperatorPickEndsStartupInit()
                      return args.at(1).toInt() == 1;
                  }),
           "and Scroll-F is never lit over the operator's pick");
+}
+
+// Lock view: the record says a scope with SCROLL-F and Fixed can hold its
+// window, and panViewHoldChanged says whether each pan holds right now.
+void testViewHoldFollowsScopeMode()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-7300MK2");
+    QSignalSpy holds(&backend, &IRadioBackend::panViewHoldChanged);
+    const auto last = [&holds] { return holds.isEmpty() ? QVariant() : holds.last().at(1); };
+    Access::scopeStartup(backend);
+    check(backend.capabilities().panViewHold
+              && backend.capabilities().panViewHold->holdableSpanFraction == 1.0,
+          "a scope offering SCROLL-F and Fixed declares it can hold the whole window");
+    check(last() == QVariant(false), "nothing holds before the radio reports a scope mode");
+    Access::deliver(backend, frequencyEcho(14'050'000));
+    Access::deliver(backend, frame(cmd::kScope, scope::kEdgeNumber, {0x00, 0x04}));
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000, 0xB6, 0x03));
+    check(last() == QVariant(true), "SCROLL-F holds");
+    const qsizetype announced = holds.count();
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000, 0xB6, 0x03));
+    check(holds.count() == announced, "an unchanged mode announces nothing");
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000, 0xB6, 0x02));
+    check(last() == QVariant(false), "SCROLL-C follows the tuned frequency: no hold");
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000, 0xB6, 0x01));
+    check(last() == QVariant(true), "Fixed never pages, so it holds");
+    QSignalSpy placements(&backend, &IRadioBackend::panZoomPlacementChanged);
+    backend.setPanScopeMode(QStringLiteral("0"), 0);
+    Access::holdScopeModeGraceOpen(backend);
+    check(!placements.isEmpty() && last() == QVariant(true),
+          "a pick still in flight moves the placement but keeps the reported mode's hold");
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000, 0xB6, 0x00));
+    check(last() == QVariant(false), "Center follows every tune: no hold");
+    Access::settleScope(backend);
+
+    IcomCivBackend centerOnly;
+    Access::prepare(centerOnly, "IC-7300");
+    Access::scopeStartup(centerOnly);
+    check(!centerOnly.capabilities().panViewHold, "a Center-only radio declares no hold");
 }
 
 // A sweep with no window during the hold neither confirms nor refutes the
@@ -2370,25 +2455,25 @@ void testStandbyDisconnectGuards()
     check(!profileFor(*modelForId(0xA2)).remoteStandbyItem, "IC-9700 keeps its wake-only profile");
 
     const auto runPreflight = [](bool standbyAllowed, bool radioTransmits) {
+        IcomStreamTestAccess::Frames sent;
         IcomCivBackend b;
         Access::prepare(b, "IC-7300MK2");
         QSignalSpy disconnected(&b, &IRadioBackend::disconnected);
-        Access::awaitStandbySetting(b);
+        Access::ownStream(b, &sent);
+        b.disconnectRadio({.requestStandby = true});
+        const auto initialWrites = sent;
         Access::deliver(b, {.cmd = kCivOk});
-        check(Access::issued(b).empty(), "an unrelated ACK cannot advance the standby preflight");
+        check(sent == initialWrites, "an unrelated ACK cannot advance the standby preflight");
         Access::deliver(b, {.cmd = cmd::kSetting, .hasSub = true, .sub = settingSub::kMenu,
                             .data = {0x00, 0x73, 0x01}});
-        check(Access::issued(b).empty(), "the IC-705 SET reply cannot advance the MK2 preflight");
+        check(sent == initialWrites, "the IC-705 SET reply cannot advance the MK2 preflight");
         Access::deliver(b, {.cmd = cmd::kSetting, .hasSub = true, .sub = settingSub::kMenu,
                             .data = {0x01, 0x09, static_cast<std::uint8_t>(standbyAllowed)}});
         if (standbyAllowed) {
-            const auto issued = Access::issued(b);
-            check(issued.size() == 1 && issued.front().cmd == cmd::kControl
-                      && issued.front().sub == control::kPtt && issued.front().data.empty(),
-                  "Standby/Shutdown sends a directed PTT read before any power write");
+            check(sent == initialWrites, "the SET reply alone cannot authorize a safety or power write");
             Access::deliver(b, {.cmd = cmd::kControl, .hasSub = true, .sub = control::kPtt,
                                 .data = {0x00}}, 1, kBroadcastAddress);
-            check(Access::issued(b).size() == 1, "an unsolicited RX report cannot authorize standby");
+            check(sent == initialWrites, "an unsolicited RX report cannot authorize standby");
             if (radioTransmits) {
                 Access::deliver(b, {.cmd = cmd::kControl, .hasSub = true, .sub = control::kPtt,
                                     .data = {0x01}}, 1, kBroadcastAddress);
@@ -2419,13 +2504,14 @@ void testOwnedStandbyDisconnect()
             return frame.cmd == command && frame.hasSub && frame.sub == sub && frame.data == data;
         });
     };
+    IcomStreamTestAccess::Frames sent;
     IcomCivBackend b;
     Access::prepare(b, "IC-7300MK2");
     Access::forgetIdentity(b);
     Access::sessionConnected(b);
     Access::deliver(b, frame(cmd::kReadId, 0, {0xB6}));
     Access::forget(b);
-    Access::ownStream(b);
+    Access::ownStream(b, &sent);
 
     QSignalSpy status(&b, &IRadioBackend::disconnectStatus);
     QSignalSpy disconnected(&b, &IRadioBackend::disconnected);
@@ -2439,12 +2525,18 @@ void testOwnedStandbyDisconnect()
     slices.clear();
 
     b.disconnectRadio({.requestStandby = true});
+    const IcomStreamTestAccess::Frames entryWrites{
+        cmdReadSetting(0xB6, 109), buildFrameSub(0xB6, cmd::kControl, control::kPtt), cmdAbortCwMessage(0xB6)};
+    check(sent == entryWrites,
+          "Disconnect clears radio-buffered CW before waiting for any reply, without unkeying or powering off");
+    Access::deliver(b, frame(kCivOk, std::nullopt, {}));
+    check(sent == entryWrites, "the CW abort ACK cannot authorize standby");
     Access::audio(b, mono);
     check(!queued.current() && monitor.isEmpty() && slices.isEmpty(),
           "standby entry retires queued RX audio and stops publishing new frames");
     check(sentCount(b, cmd::kSetting, settingSub::kMenu, {0x01, 0x09}) == 1
               && sentCount(b, cmd::kPower, 0, {}) == 0,
-          "owned standby reads the MK2 power-off setting first");
+          "owned standby requires a read of the MK2 power-off setting");
     Access::deliver(b, frame(cmd::kSetting, settingSub::kMenu, {0x01, 0x09, 0x01}));
     Access::deliver(b, frame(cmd::kControl, control::kPtt, {0x00}));
     Access::deliver(b, frame(kCivOk, std::nullopt, {})); // ACK from a safety write
@@ -2497,6 +2589,60 @@ void testOwnedStandbyDisconnect()
           "IC-705 Shutdown only skips power-off and disconnects once");
 }
 
+void testInterruptedStandbyOutcome()
+{
+    using Access = IcomCivBackendTestAccess;
+    for (const bool acknowledged : {false, true}) {
+        QStringList events;
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-7300MK2");
+        Access::ownStream(backend);
+        QObject::connect(&backend, &IRadioBackend::disconnectStatus, &backend,
+                         [&](const QString& message) { events.append(message); });
+        QObject::connect(&backend, &IRadioBackend::disconnected, &backend,
+                         [&] { events.append(QStringLiteral("disconnected")); });
+        backend.disconnectRadio({.requestStandby = true});
+        Access::deliver(backend, frame(cmd::kSetting, settingSub::kMenu, {0x01, 0x09, 0x01}));
+        Access::deliver(backend, frame(cmd::kControl, control::kPtt, {0}));
+        Access::deliver(backend, frame(cmd::kControl, control::kPtt, {0}));
+        if (acknowledged) {
+            Access::deliver(backend, frame(kCivOk, std::nullopt, {}));
+        }
+        backend.disconnectRadio();
+        QCoreApplication::processEvents();
+        const QString outcome = acknowledged ? QStringLiteral("accepted") : QStringLiteral("unconfirmed");
+        check(events.size() == 3 && events.at(1).contains(outcome)
+                  && events.last() == QStringLiteral("disconnected"),
+              "a plain disconnect reports the known or unconfirmed power outcome once before teardown");
+    }
+}
+
+void testRadioModelStandbyConsent()
+{
+    // Observe the real backend's SET query at the injected serial writer.
+    const auto requestsStandby = [](bool wake, bool standby, bool explicitDisconnect) {
+        IcomSettings::setWakeOnConnect(wake);
+        IcomSettings::setStandbyOnDisconnect(standby);
+        IcomStreamTestAccess::Frames sent;
+        RadioModel radio;
+        auto owned = std::make_unique<IcomCivBackend>();
+        IcomCivBackend* backend = owned.get();
+        radio.setBackendForTest(std::move(owned), QStringLiteral("icom"));
+        IcomCivBackendTestAccess::prepare(*backend, "IC-705");
+        IcomCivBackendTestAccess::ownStream(*backend, &sent);
+        if (explicitDisconnect) {
+            radio.disconnectFromRadio(true);
+        } else {
+            radio.disconnectFromRadio();
+        }
+        return std::ranges::count(sent, cmdReadSetting(0xA4, 73)) == 1;
+    };
+    check(!requestsStandby(true, false, true), "wake alone does not authorize standby on explicit Disconnect");
+    check(requestsStandby(false, true, true), "standby alone authorizes the explicit Disconnect preflight");
+    check(!requestsStandby(false, true, false), "an ordinary teardown never requests standby");
+    IcomSettings::reset();
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("icom-backend-seam-test"));
@@ -2508,9 +2654,12 @@ int main(int argc, char** argv)
     qRegisterMetaType<SliceDelta>("SliceDelta");
     qRegisterMetaType<MeterDef>("MeterDef");
 
+    testDisconnectRetiresSession();
     testStaleGenerationDropped();
     testStandbyDisconnectGuards();
     testOwnedStandbyDisconnect();
+    testInterruptedStandbyOutcome();
+    testRadioModelStandbyConsent();
     testSwrMinimumHold();
     testIc705PreampFrequencyRanges();
     testRangePreampReadPrecedesQueuedMeters();
@@ -2518,6 +2667,7 @@ int main(int argc, char** argv)
     testIc9700PreampWireState();
     testWaiterLifetime(app);
     testCapabilityFlags();
+    testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();
     testWfmRefusesTransmit();
@@ -2552,6 +2702,7 @@ int main(int argc, char** argv)
     testScopeFallbackCancelsQueuedScrollF();
     testScrollFSeedHoldsTheVfo();
     testOperatorPickEndsStartupInit();
+    testViewHoldFollowsScopeMode();
     testZeroWidthSweepKeepsTheHold();
     testStaleSlotReadDoesNotOverrideOurSelect();
     testCwTextLimits();

@@ -909,6 +909,21 @@ void queueBudgetsAndDeviceTransitions()
         check(fixture.output.data().size() == afterStarvation,
               "actual device and software starvation restarts bounded stereo prefill");
     }
+    // Without jitter prefill (e.g. single-receiver IC-705 at 48 kHz), an empty
+    // software queue while the audio sink still holds queued playback audio is
+    // not an underrun; only empty software AND empty device queue count.
+    for (int rate : {24000, 48000}) {
+        Fixture fixture(rate);
+        const quint64 before = fixture.engine.rxBufferUnderrunCount();
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, rate / 10 * kFrameBytes);
+        check(fixture.engine.rxBufferUnderrunCount() == before,
+              "empty software queue while playback sink holds audio does not count as underrun");
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, 0);
+        check(fixture.engine.rxBufferUnderrunCount() == before + 1,
+              "empty software and empty playback sink still increments underrun count");
+    }
     for (int rate : {24000, 48000}) {
         Fixture fixture(rate);
         fixture.engine.setRxBufferCapMs(100);
@@ -941,6 +956,61 @@ void queueBudgetsAndDeviceTransitions()
         feed(fixture.engine, producer, tone(rate, rate * 3 / 5));
         check(AudioEngineRatesTestAccess::rawBytes(fixture.engine) <= rate * kFrameBytes * 4 / 10,
               "network jitter buffering bounds accumulated stereo backlog to its cap");
+        fixture.engine.setReceiveJitterBuffer(0, 0);
+        fixture.finish();
+    }
+    // Single-receiver Icom LAN feeds 24 kHz stereo PCM into a 48 kHz speaker
+    // sink. Simulate periodic 150 ms Wi-Fi stalls every 500 ms with 150 ms
+    // arrival bursts against the default 100 ms user AudioBufferMs: with the
+    // 200/400 ms playout policy active, playback stays continuous with zero
+    // underruns even when the sink itself holds up to 250 ms (macOS CoreAudio).
+    {
+        Fixture fixture(48000);
+        fixture.engine.setRxBufferCapMs(100);
+        fixture.engine.setReceiveJitterBuffer(200, 400);
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {24000, PcmLayout::Stereo});
+        constexpr qsizetype kSinkCapacityBytes = 48000 * 250 / 1000 * kFrameBytes;
+        constexpr qsizetype kTickOutBytes = 48000 / 100 * kFrameBytes;
+        qsizetype sinkQueued = 0;
+        int sampleOffset = 0;
+        const quint64 initialUnderruns = fixture.engine.rxBufferUnderrunCount();
+        // Prefill phase: 20 ms arrivals until 200 ms is buffered.
+        for (int tick = 0; tick < 20; ++tick) {
+            if (tick % 2 == 0) {
+                feed(fixture.engine, producer, tone(24000, 480, sampleOffset));
+                sampleOffset += 480;
+            }
+            const qsizetype beforeOut = fixture.output.data().size();
+            AudioEngineRatesTestAccess::drainWithPlayback(
+                fixture.engine, kSinkCapacityBytes - sinkQueued, sinkQueued);
+            sinkQueued += fixture.output.data().size() - beforeOut;
+            sinkQueued = std::max<qsizetype>(0, sinkQueued - kTickOutBytes);
+        }
+        check(sinkQueued > 0, "24->48 kHz jitter prefill primes the playback sink");
+        // Run 4 consecutive 500 ms cycles at exact real-time cadence: each cycle
+        // stalls for 150 ms (ticks 0..14), bursts 160 ms at tick 15, then
+        // resumes 20 ms arrivals on ticks 17, 19, ..., 49 (160 + 340 = 500 ms).
+        for (int cycle = 0; cycle < 4; ++cycle) {
+            for (int tick = 0; tick < 50; ++tick) {
+                if (tick == 15) {
+                    feed(fixture.engine, producer, tone(24000, 24000 * 160 / 1000, sampleOffset));
+                    sampleOffset += 24000 * 160 / 1000;
+                } else if (tick > 15 && tick % 2 == 1) {
+                    feed(fixture.engine, producer, tone(24000, 480, sampleOffset));
+                    sampleOffset += 480;
+                }
+                const qsizetype beforeOut = fixture.output.data().size();
+                AudioEngineRatesTestAccess::drainWithPlayback(
+                    fixture.engine, kSinkCapacityBytes - sinkQueued, sinkQueued);
+                sinkQueued += fixture.output.data().size() - beforeOut;
+                check(sinkQueued >= kTickOutBytes,
+                      "200/400 ms playout cushion absorbs 150 ms Wi-Fi stalls without starving the sink");
+                sinkQueued = std::max<qsizetype>(0, sinkQueued - kTickOutBytes);
+            }
+        }
+        check(fixture.engine.rxBufferUnderrunCount() == initialUnderruns,
+              "repeated 150 ms Wi-Fi stalls produce zero RX underruns under 200/400 ms playout");
         fixture.engine.setReceiveJitterBuffer(0, 0);
         fixture.finish();
     }

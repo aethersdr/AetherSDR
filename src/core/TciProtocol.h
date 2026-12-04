@@ -49,12 +49,25 @@ public:
         bool tune { false };
     };
 
+    struct CwTextSend
+    {
+        QString verb;   // "cw_msg" or "cw_macros", for the log line
+        QString text;
+    };
+
     // rx_ctun_ex SET, already inverted: CTUN on is center lock off.
     struct CenterLockRequest
     {
         int trx { -1 };
         int sliceId { -1 };
         bool locked { false };
+    };
+
+    // keyer: keys the TX slice's CW, as it did before it was arbitrated; its
+    // trx and duration arguments are not used.
+    struct KeyerRequest
+    {
+        bool down { false };
     };
 
     explicit TciProtocol(RadioModel* model, TciRoutingState* routingState = nullptr,
@@ -75,6 +88,9 @@ public:
     std::optional<SplitRequest> takeSplitRequest();
     std::optional<TrxRequest> takeTrxRequest();
     std::optional<TuneRequest> takeTuneRequest();
+    // Validated cw_msg / cw_macros text. TciServer sends it with the client's
+    // own TX request, so the text ends when that client goes away (#6187).
+    std::optional<CwTextSend> takeCwTextSend();
     std::optional<CenterLockRequest> takeCenterLockRequest();
 
     // Center lock lives in MainWindow, not RadioModel, so TciServer injects
@@ -83,6 +99,7 @@ public:
     {
         m_centerLockQuery = std::move(query);
     }
+    std::optional<KeyerRequest> takeKeyerRequest();
 
     // After handleCommand(), if the command was a master-volume SET, this
     // returns the requested level (0-100). -1 means no master-volume change
@@ -219,6 +236,13 @@ public:
     // not identify the slice which currently owns TX; PTT routing resolves
     // that separately when a client deliberately keys the radio.
     static bool transmitPermitted(const RadioModel* model, const SliceModel* slice);
+    // vfo_limits for this model, in Hz. The defaults are the fixed values every
+    // setup has always been given; only a configured client transverter (#6472)
+    // raises the upper limit, to the top of its RF window, so a client that
+    // honours the advertised range can tune a 10 GHz band.
+    static QString vfoLimits(const RadioModel* model, qint64 defaultMinHz, qint64 defaultMaxHz);
+    static constexpr qint64 kInitVfoMinHz = 1'000;
+    static constexpr qint64 kInitVfoMaxHz = 75'000'000;
 
     // The single scan for "which trx is the TX slice", returning -1 when none
     // is marked. Both TX-trx resolvers build on this so the scan lives in one
@@ -318,8 +342,10 @@ private:
     std::optional<SplitRequest> m_splitRequest;
     std::optional<TrxRequest> m_trxRequest;
     std::optional<TuneRequest> m_tuneRequest;
+    std::optional<CwTextSend> m_cwTextSend;
     std::optional<CenterLockRequest> m_centerLockRequest;
     std::function<bool(int)> m_centerLockQuery;
+    std::optional<KeyerRequest> m_keyerRequest;
     int         m_pendingMasterVolume{-1};   // -1 = no change requested
     int         m_pendingTxGain{-1};         // -1 = no change requested
     int         m_activeTrx{-1};             // -1 = focus not yet known (#4160)

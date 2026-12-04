@@ -68,7 +68,7 @@ Choose **Connect by IP**. After a successful login, the radio appears in your se
 
 Open **Startup and connection preferences** near the bottom of the Connect to Radio window. **Wake Icom on connect** is off by default. When enabled, AetherSDR sends one wake request if an IC-705, IC-7300MK2, or IC-9700 in standby doesn't answer identification. This checkbox never puts the radio to sleep on disconnect. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.
 
-**Enter standby on Disconnect** is a separate preference and is off by default, including after an upgrade with wake enabled. It applies to the IC-705 over Wi-Fi and the IC-7300MK2 over its built-in Ethernet. Set the radio's **Power OFF Setting (for Remote Control)** to **Standby/Shutdown**. AetherSDR checks that setting and verifies receive state while it still controls the radio. If those checks fail or the radio is transmitting, disconnect completes and the status message explains why standby was skipped. Enable **Wake Icom on connect** to wake the radio on your next connection. The IC-705 must stay on Wi-Fi in standby for that wake request to reach it.
+**Enter standby on Disconnect** is a separate preference and is off by default, including after an upgrade with wake enabled. It applies to the IC-705 over Wi-Fi and the IC-7300MK2 over its built-in Ethernet. Set the radio's **Power OFF Setting (for Remote Control)** to **Standby/Shutdown**. Disconnect immediately clears buffered CW text. AetherSDR checks the power setting and verifies receive state while it still controls the radio. If another disconnect interrupts the wait for the power acknowledgement, AetherSDR reports standby as unconfirmed. If those checks fail or the radio is transmitting, disconnect completes and the status message explains why standby was skipped. Enable **Wake Icom on connect** to wake the radio on your next connection. The IC-705 must stay on Wi-Fi in standby for that wake request to reach it.
 
 <img src="/img/screens/connect-icom-standby.png" width="760" alt="Startup and connection preferences with Wake Icom on connect checked and Enter standby on Disconnect unchecked." />
 
@@ -106,6 +106,8 @@ The panadapter is the radio's own scope, and the radio owns the scope mode. On t
 **At connect, AetherSDR reads the radio's scope mode and edge preset.** A radio found in Scroll-F or Fixed is left exactly as it was: nothing is written. A radio found in Center is switched to Scroll-F once per session, so the panadapter never starts slaved to the VFO. Picking Center in the Display panel is honored for that session, and the next connect initializes Scroll-F again. Picking Scroll-F or Fixed is written to the radio and stays across reconnects.
 
 **AetherSDR's window is the radio's Fixed Edges preset 4.** In Scroll-F and in Fixed chosen from the Display panel, every pan and zoom rewrites preset 4 for the band segment you are on; presets 1–3 are never written. If the radio is in Fixed on one of presets 1–3 (chosen on its front panel), the panadapter shows that preset as it is, no Scope button is lit, and a drag or zoom is refused with the view put back; click **Fixed** to switch the radio to preset 4 with the same window, after which the window is yours to pan and zoom. In Scroll-F on one of presets 1–3, the radio stays on that preset until the window first has to move: a drag or zoom in AetherSDR, or a dial move that reaches the edge of the window, switches the radio to preset 4 and writes there. The window cannot cross one of the radio's band-segment boundaries (for example 8.000 MHz on HF), so near a boundary it shifts rather than centers.
+
+[Lock view](./panadapter-controls.md#lock-view) is available in Scroll-F and Fixed, and dimmed in Center.
 
 Tuning works the same way as on other radios: click, drag the tuned-frequency marker, scroll the wheel, type a frequency, or recall a memory. A tune that leaves the window brings the window with it. The original IC-7300 has Center only, and the Scope row is dimmed with that reason. On the IC-9700 the panadapter follows one scope, MAIN or SUB, and that is the one read and initialized; in Dual scope the other scope is not drawn.
 
@@ -205,12 +207,13 @@ version or distinguish IC-7850 from IC-7851. The connected tab and status bar
 use the identified model after the CI-V reply arrives.
 
 Select **AF** under the radio's **LAN AF/IF Output** menu for PC listening.
-An IF selection is reported and receive audio is withheld. If the AF/IF read
-remains unanswered for five seconds, AetherSDR warns that PC receive audio is
-withheld until AF is confirmed. Check the radio menu and CI-V connection; a
-later AF reply resumes audio without reconnecting. Stereo LAN receive
-audio is split into separate decoder feeds and a speaker mix; per-slice gain,
-mute and balance adjust the local monitor. MAIN-left/SUB-right channel identity
+AetherSDR requests this setting early in startup and waits for AF before playing
+audio. It reports a confirmed IF selection immediately. If the setting is still
+unknown five seconds after AetherSDR sends the query, it warns once. Check the
+radio menu and CI-V connection. A later AF reply resumes audio without reconnecting.
+
+Stereo LAN receive audio is split into separate decoder feeds and a speaker mix.
+Per-slice gain, mute and balance adjust the local monitor. MAIN-left/SUB-right channel identity
 is verified on the lab IC-7851; it is an initial implementation assumption on
 the IC-7610 and IC-7760.
 The shared stereo playback queue prefills 200 ms and uses a 400 ms buffer cap
@@ -269,11 +272,13 @@ An interrupted application shutdown can leave an old network session on the radi
 
 ### Connect by IP fails with a handshake error
 
-The radio is not accepting network control from AetherSDR. The message names the target and the likely cause.
+If the radio does not respond, check its power and network connection. If it connects but the CI-V or audio stream does not start, check the port shown in the message against the radio’s network settings.
 
 1. Check that network (remote) control is enabled on the radio.
 2. Check **Icom user:** and **Icom password:** against the network user configured on the radio.
 3. Behind a NAT router, check that **Icom ports:** matches the three forwarded UDP ports.
+
+If a saved Icom timed out, choose **Retry** in the **Connection failed** dialog once the radio is reachable.
 
 ### The radio is in standby and does not answer
 

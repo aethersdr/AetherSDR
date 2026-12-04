@@ -35,6 +35,8 @@
 #include "OwnedSingleShotTimer.h"
 #include "PanCloseCenterLock.h"
 #include "PanRecenterPolicy.h"
+#include "PanViewLockPolicy.h"
+#include "ViewLockSettings.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
 #include "PanadapterMessageOverlay.h"
@@ -626,6 +628,9 @@ void MainWindow::setCenterLockForPan(const QString& panId, int sliceId, bool on,
         return;
     }
 
+    // Center Lock moves the view with the slice; a locked view cannot.
+    setViewLockForPan(panId, false, persist);
+
     m_centerLockSliceByPan.insert(panId, sliceId);
     m_centerLockSessionOnlyPans.remove(panId);
     if (persist) {
@@ -686,6 +691,9 @@ bool MainWindow::closePanForgettingCenterLock(const QString& panId)
     if (savedChanged) {
         saveCenterLockSettings();
     }
+    if (accepted) {
+        forgetViewLockForClosedPan(id, slot.panIndex);
+    }
     return accepted;
 }
 
@@ -728,6 +736,225 @@ void MainWindow::syncCenterLockUi(const QString& panId)
     if (SpectrumWidget* sw = m_panStack->spectrum(panId)) {
         sw->setCenterLockSliceId(centerLockSliceForPan(panId));
     }
+}
+
+bool MainWindow::panViewLocked(const QString& panId) const
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return false;
+    }
+    const SpectrumWidget* sw = m_panStack->spectrum(panId);
+    return sw && sw->viewLocked();
+}
+
+bool MainWindow::lockedViewShows(const QString& panId, double mhz) const
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return false;
+    }
+    const SpectrumWidget* sw = m_panStack->spectrum(panId);
+    return sw && sw->viewLocked() && sw->frequencyInView(mhz);
+}
+
+bool MainWindow::refuseViewLockedRangeChange(const QString& panId)
+{
+    if (!panViewLocked(panId)) {
+        return false;
+    }
+    statusBar()->showMessage(tr("Lock view is on: unlock the view to pan or zoom."), 4000);
+    return true;
+}
+
+bool MainWindow::viewLockAllowsRecenter(const SliceModel* slice, double mhz,
+                                        TuneIntent intent) const
+{
+    // ExplicitPan is an operator range change: those are refused where they
+    // start (refuseViewLockedRangeChange and the widget's gestures), not here.
+    const SpectrumWidget* sw = slice && m_panStack ? m_panStack->spectrum(slice->panId())
+                                                   : nullptr;
+    if (!sw || intent == TuneIntent::ExplicitPan) {
+        return true;
+    }
+    const auto kind = (intent == TuneIntent::IncrementalTune)
+        ? PanViewLockPolicy::TuneKind::Incremental
+        : PanViewLockPolicy::TuneKind::ExplicitJump;
+    return PanViewLockPolicy::viewMayMove(sw->viewLocked(), kind, sw->frequencyInView(mhz));
+}
+
+void MainWindow::loadViewLockSettings()
+{
+    QString error;
+    m_viewLockedPanIndicesByRadio = ViewLockSettings::parse(
+        AppSettings::instance().value(ViewLockSettings::kSettingsKey, QString()).toString(),
+        &error);
+    if (!error.isEmpty()) {
+        qCWarning(lcGui).noquote()
+            << "MainWindow: ignoring invalid ViewLock settings:" << error;
+    }
+}
+
+void MainWindow::saveViewLockSettings() const
+{
+    const QString raw = ViewLockSettings::serialize(m_viewLockedPanIndicesByRadio);
+    auto& settings = AppSettings::instance();
+    if (raw.isEmpty()) {
+        settings.remove(ViewLockSettings::kSettingsKey);
+    } else {
+        settings.setValue(ViewLockSettings::kSettingsKey, raw);
+    }
+    settings.save();
+}
+
+void MainWindow::setViewLockForPan(const QString& panId, bool locked, bool persist)
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return;
+    }
+    SpectrumWidget* sw = m_panStack->spectrum(panId);
+    if (!sw) {
+        return;
+    }
+
+    if (locked && viewLockHoldFraction(panId) <= 0.0) {
+        // Refused, not unlocked: the saved intent is for a radio that can hold.
+        sw->setViewLocked(false);
+        return;
+    }
+
+    // Disconnected, the last radio's key still resolves, but its saved state
+    // is not what the operator is looking at: nothing of it is touched.
+    const bool saves = persist && m_radioModel.isConnected();
+    // The view cannot both hold still and follow a slice. An operator lock
+    // also drops a saved Center Lock, a pending band-recall rebind and a TCI
+    // session mark, or one would re-engage later and release the view lock.
+    if (locked && (persist || centerLockSliceForPan(panId) >= 0)) {
+        if (saves) {
+            m_centerLockSessionOnlyPans.remove(panId);
+        }
+        clearCenterLockForPan(panId, saves);
+    }
+    sw->setViewLocked(locked);
+
+    if (!persist) {
+        return;
+    }
+    if (!saves) {
+        // Either way the choice waits for the next radio, which saves it.
+        m_pendingViewLockByPanIndex.insert(sw->panIndex(), locked);
+        return;
+    }
+    storeViewLockIntent(sw->panIndex(), locked);
+}
+
+void MainWindow::storeViewLockIntent(int panIndex, bool locked)
+{
+    const QString radioKey = centerLockRadioKey();
+    if (radioKey.isEmpty()) {
+        return;
+    }
+    m_pendingViewLockByPanIndex.remove(panIndex);
+    if (ViewLockSettings::setLocked(m_viewLockedPanIndicesByRadio, radioKey, panIndex, locked)) {
+        saveViewLockSettings();
+    }
+}
+
+void MainWindow::forgetViewLockForClosedPan(const QString& panId, int panIndex)
+{
+    // A Flex pan's widget outlives the accepted close until the radio's
+    // status arrives; a native close (HL2, ANAN) has already destroyed it.
+    if (SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(panId) : nullptr) {
+        sw->setViewLocked(false);
+    }
+    storeViewLockIntent(panIndex, false);
+}
+
+double MainWindow::viewLockHoldFraction(const QString& panId) const
+{
+    // Permissive on disconnect (radio-capabilities-map rule 2): with no radio
+    // there is nothing to be honest about.
+    if (!m_radioModel.isConnected()) {
+        return 1.0;
+    }
+    const auto hold = m_radioModel.backendCapabilities().panViewHold;
+    const PanadapterModel* pan = m_radioModel.panadapter(panId);
+    if (!hold || (pan && !pan->viewHolds())) {
+        return 0.0;
+    }
+    return std::clamp(hold->holdableSpanFraction, 0.0, 1.0);
+}
+
+void MainWindow::syncViewLockAvailability(const QString& panId)
+{
+    SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(panId) : nullptr;
+    if (!sw) {
+        return;
+    }
+    const bool wasAvailable = sw->viewLockAvailable();
+    const double holdFraction = viewLockHoldFraction(panId);
+    const bool supported = holdFraction > 0.0;
+    // A pan that offers scope modes can get its hold back by changing mode, so
+    // its reason says so; any other radio never holds.
+    const PanadapterModel* pan = m_radioModel.panadapter(panId);
+    const bool modeDependent = pan && pan->scopeModeLabels().size() > 1;
+    sw->setViewHoldFraction(supported ? holdFraction : 1.0);
+    sw->setViewLockAvailable(
+        supported,
+        modeDependent
+            ? tr("Lock view is unavailable in this scope mode: the panadapter "
+                 "follows the tuned frequency. Choose another Scope mode in the "
+                 "Display panel.")
+            : tr("Lock view is unavailable on this radio: its panadapter can "
+                 "move with the slice."));
+    if (!supported && sw->viewLocked()) {
+        // Live state only: the saved intent stays, for another radio or for
+        // this one once it can hold again.
+        setViewLockForPan(panId, false, /*persist=*/false);
+    } else if (supported && !wasAvailable) {
+        restoreViewLockForPan(panId);
+    }
+}
+
+void MainWindow::onViewLockCapabilitiesChanged(bool connected)
+{
+    if (connected) {
+        m_viewLockPendingSawConnection = true;
+    } else if (m_viewLockPendingSawConnection) {
+        m_viewLockPendingSawConnection = false;
+        m_pendingViewLockByPanIndex.clear();
+    }
+    if (!m_panStack) {
+        return;
+    }
+    for (auto* applet : m_panStack->allApplets()) {
+        if (applet) {
+            syncViewLockAvailability(applet->panId());
+        }
+    }
+}
+
+void MainWindow::restoreViewLockForPan(const QString& panId)
+{
+    if (panId.isEmpty() || !m_panStack) {
+        return;
+    }
+    const QString radioKey = centerLockRadioKey();
+    SpectrumWidget* sw = m_panStack->spectrum(panId);
+    if (!m_radioModel.isConnected() || radioKey.isEmpty() || !sw) {
+        return;
+    }
+    // A choice made before connecting wins over the saved state and is saved
+    // under this radio: an unlock at once, a lock once the radio can hold (an
+    // Icom, after its first sweep).
+    const auto pending = m_pendingViewLockByPanIndex.constFind(sw->panIndex());
+    if (pending != m_pendingViewLockByPanIndex.cend()
+        && (!pending.value() || viewLockHoldFraction(panId) > 0.0)) {
+        setViewLockForPan(panId, pending.value(), /*persist=*/true);
+        return;
+    }
+    setViewLockForPan(
+        panId,
+        m_viewLockedPanIndicesByRadio.value(radioKey).contains(sw->panIndex()),
+        /*persist=*/false);
 }
 
 bool MainWindow::snapCenterLockForSlice(SliceModel* slice, double mhz, bool sendCommand)
@@ -1766,7 +1993,7 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
             targetVfo->setHasLmsNoiseFilters(m_radioModel.hasLmsNoiseFilters());
             targetVfo->setHasManualNotch(m_radioModel.hasManualNotch());
             targetVfo->setHasHostNoiseBlanker(m_radioModel.hasHostNoiseBlanker());
-            targetVfo->setRadioFilterControl(m_radioModel.radioFilterControl());
+            targetVfo->setRadioFilterControl(m_radioModel.radioFilterControl(s->sliceId()));
             targetVfo->setRadioFilterWidths(m_radioModel.radioFilterWidthsHz());
             wireVfoWidget(targetVfo, s);
             targetVfo->setDiversityAllowed(m_radioModel.isDiversityAllowed());
@@ -1851,10 +2078,11 @@ void MainWindow::refreshTunerPortFrequency()
     }
     // The KPA1500 follows whichever slice holds the TX flag (split, XIT and
     // FM offset included); band changes are held while transmitting.
-    m_kpa1500Conn.setTxFrequency(kpa1500Khz, transmitting, m_radioModel.isRadioTransmitting());
-    m_kpa500Conn.setTxContext(kpaBand, kpaSource, transmitting);
+    const bool radioTransmitting = m_radioModel.isRadioTransmitting();
+    m_kpa1500Conn.setTxFrequency(kpa1500Khz, transmitting, radioTransmitting);
+    m_kpa500Conn.setTxContext(kpaBand, kpaSource, transmitting, radioTransmitting);
     if (m_appletPanel && m_appletPanel->kpa500Applet()) {
-        m_appletPanel->kpa500Applet()->setRadioTransmitting(transmitting);
+        m_appletPanel->kpa500Applet()->setRadioTransmitting(transmitting || radioTransmitting);
     }
 
     if (!m_appletPanel || !m_appletPanel->tunerApplet()) return;
@@ -2485,7 +2713,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
         vfo->setHasLmsNoiseFilters(m_radioModel.hasLmsNoiseFilters());
         vfo->setHasManualNotch(m_radioModel.hasManualNotch());
         vfo->setHasHostNoiseBlanker(m_radioModel.hasHostNoiseBlanker());
-        vfo->setRadioFilterControl(m_radioModel.radioFilterControl());
+        vfo->setRadioFilterControl(m_radioModel.radioFilterControl(s->sliceId()));
         vfo->setRadioFilterWidths(m_radioModel.radioFilterWidthsHz());
 
         wireVfoWidget(vfo, s);
@@ -3882,8 +4110,11 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         // Centre the window on the new band. Without this the panadapter
         // keeps the old band's NCO until the tune happens to fall outside
         // the usable passband, so a band change could leave the trace
-        // centred a whole band away from the slice that just moved.
-        m_radioModel.requestPanCenter(panId, freqMhz);
+        // centered a whole band away from the slice that just moved. A locked
+        // view already showing the target tunes in place instead.
+        if (!lockedViewShows(panId, freqMhz)) {
+            m_radioModel.requestPanCenter(panId, freqMhz);
+        }
         qCDebug(lcProtocol).noquote().nospace()
             << "MainWindow: band switch (no radio band stack) band=" << bandName
             << " pan=" << panId
@@ -3939,6 +4170,9 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         // write is silently destroyed. requestPanBand defers it instead;
         // panBandAboutToDispatch starts every slice/Center Lock/Kiwi recall
         // guard immediately before the command actually reaches the wire.
+        // A band choice is newer than a typed tune still waiting on this pan
+        // (#7664): without this, this write's rebuild would release it.
+        m_bandRecallTypedTune.cancelPan(panId);
         m_radioModel.requestPanBand(panId, stackKey);
         QTimer::singleShot(300, this, [this, panId]() {
             reassertUnmutedSliceAudioForPan(panId);
@@ -5544,7 +5778,10 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
                 PanRecenterPolicy::recenterWrite(
                     kiwiSdrPanDisplaysKiwi(pan->panId()),
                     /*widgetOwnsViewDuringGesture=*/true);
-            if (panWrite == PanRecenterPolicy::Write::RadioAndModel) {
+            // A locked view never edge-pans; the widget already stops at the
+            // edge, this keeps a stale center from reaching the radio.
+            if (panWrite == PanRecenterPolicy::Write::RadioAndModel
+                && !panViewLocked(pan->panId())) {
                 // Effective (pending-else-model) geometry, so a deferred write
                 // in flight dedupes instead of re-issuing per drag tick (#4142).
                 centerMhz = std::max(
@@ -5639,8 +5876,15 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             dissolveSliceLink(aSliceId, bSliceId, "menu request");
         }
     });
+    connect(sw, &SpectrumWidget::viewLockToggled,
+            this, [this, applet](bool locked) {
+        if (applet) {
+            setViewLockForPan(applet->panId(), locked);
+        }
+    });
     restoreCenterLockForPan(applet->panId());
     sw->setCenterLockSliceId(centerLockSliceForPan(applet->panId()));
+    restoreViewLockForPan(applet->panId());
     refreshSliceLinkUi();
 
     // ── Spot trigger — notify the radio/TCI clients when a spot label is clicked (#341)
@@ -6047,6 +6291,10 @@ MainWindow::TuneCenteringResult MainWindow::revealFrequencyIfNeeded(
         return result;
 
     if (centerLockSliceForPan(pan->panId()) >= 0) {
+        return result;
+    }
+
+    if (!viewLockAllowsRecenter(slice, mhz, intent)) {
         return result;
     }
 
@@ -8075,6 +8323,7 @@ void MainWindow::wireMeters()
         if (selection.source != m_sharedTxMeterSource) {
             m_sharedTxMeterSource = selection.source;
             m_appletPanel->setMeterTxValues(0.0f, 1.0f);
+            m_appletPanel->meterSourceChanged();
             m_ampRelayTxStamp.invalidate();
 #ifdef HAVE_HIDAPI
             m_tmate2TxWatts = 0.0f;
@@ -8186,17 +8435,60 @@ void MainWindow::wireMeters()
         if (present) updatePgxlStyle();
     });
 
-    // KPA500 main-window indicator — RFC #7092.
+    // KPA500 main-window indicator — RFC #7092, click action RFC #7549.
     // Six states in priority order: FAULT > TX > OPERATE > STANDBY > OFF > "–".
-    // Passive widget; show/hide on detectedChanged only (not on radio-disconnect teardown).
+    // Clickable: OPERATE↔STANDBY and FAULT→clearFault; click ignored when !controlAvailable().
+    // Show/hide on detectedChanged only (not on radio-disconnect teardown).
     auto updateKpa500Style = [this, setIndicatorStyle](bool force) {
         const bool live = m_kpa500Conn.isConnected() && m_kpa500Conn.isResponding();
         const auto [label, token] = kpa500IndicatorState(
             m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters());
-        if (!force && m_kpa500StateLabel->text() == label) {
+        const auto clickAction = kpa500ClickAction(label, !m_kpa500Conn.controlAvailable());
+        const Qt::CursorShape wantedCursor = clickAction != Kpa500ClickAction::None
+            ? Qt::PointingHandCursor : Qt::ArrowCursor;
+        // Compute action text once — shared by the tooltip and accessible description
+        // so the two cannot drift. Blocked states in the click cycle show the reason;
+        // transmitActive() identifies the transmit case so other blocking conditions
+        // (power-off pending, power-check mode, non-responding link) get a neutral
+        // message rather than the misleading "while transmitting". (#7549)
+        QString actionText;
+        if (clickAction == Kpa500ClickAction::Standby) {
+            actionText = tr("Click to switch to Standby");
+        } else if (clickAction == Kpa500ClickAction::Operate) {
+            actionText = tr("Click to switch to Operate");
+        } else if (clickAction == Kpa500ClickAction::ClearFault) {
+            actionText = tr("Click to clear fault");
+        } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
+            // State is in the click cycle but control is blocked — give the reason.
+            if (m_kpa500Conn.maintenanceBusy()) {
+                actionText = tr("Unavailable during amplifier maintenance");
+            } else if (m_kpa500Conn.transmitActive()) {
+                actionText = tr("Unavailable while transmitting");
+            } else if (!m_kpa500Conn.lastStatus().forwardPowerW.has_value()) {
+                actionText = tr("Waiting for amplifier power readback");
+            } else {
+                actionText = tr("Unavailable");
+            }
+        }
+        // Skip full re-paint when label, cursor, and action text are all unchanged.
+        // actionText catches reason changes (e.g. maintenance→transmit) where the
+        // cursor stays at arrow and the label stays the same. (#7549)
+        if (!force && m_kpa500StateLabel->text() == label
+                && m_kpa500Container->cursor().shape() == wantedCursor
+                && m_kpa500Container->accessibleDescription() == actionText) {
             return;
         }
         setIndicatorStyle(m_kpa500Indicator, m_kpa500StateLabel, label, token);
+        m_kpa500Container->setCursor(wantedCursor);
+        // Tooltip: "Elecraft KPA500" with the action or reason on the second line,
+        // or just the plain name when no action is available.
+        if (!actionText.isEmpty())
+            m_kpa500Container->setToolTip(tr("Elecraft KPA500\n%1").arg(actionText));
+        else
+            m_kpa500Container->setToolTip(tr("Elecraft KPA500"));
+        // Accessible description per-state (docs/a11y.md, #7549).
+        if (m_kpa500Container->accessibleDescription() != actionText)
+            m_kpa500Container->setAccessibleDescription(actionText);
         // Accessibility: state word in the name, not just color (docs/a11y.md).
         m_kpa500Container->setAccessibleName(
             QStringLiteral("KPA500: %1").arg(
@@ -8214,6 +8506,12 @@ void MainWindow::wireMeters()
     connect(&m_kpa500Conn, &Kpa500Connection::statusUpdated, this,
             [updateKpa500Style](const AetherSDR::Kpa500::Status&) { updateKpa500Style(false); });
     connect(&m_kpa500Conn, &Kpa500Connection::respondingChanged, this,
+            [updateKpa500Style]() { updateKpa500Style(false); });
+    // controlAvailabilityChanged fires whenever controlAvailable() may have changed:
+    // on transmit state, maintenance busy/done, and power-check mode transitions.
+    // The cursor, tooltip and description update immediately; the click gate reads
+    // the live value regardless. (#7549)
+    connect(&m_kpa500Conn, &Kpa500Connection::controlAvailabilityChanged, this,
             [updateKpa500Style]() { updateKpa500Style(false); });
 
     // Drain current and PA heatsink temperature, relayed by the radio as the

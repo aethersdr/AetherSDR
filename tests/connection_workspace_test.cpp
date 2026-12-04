@@ -754,6 +754,82 @@ int main(int argc, char** argv)
         IcomCredentials::clearSession();
     }
     {
+        // Connect by IP starts without a selected path. An older profile can
+        // already contain the unconfirmed original and a copy from first login.
+        const QJsonObject before = ConnectionWorkspace::load();
+        QJsonObject state = before;
+        QJsonArray stations = state.value("stations").toArray();
+        QJsonObject station = stations.first().toObject();
+        const QString stationId = station.value("id").toString();
+        const QString host = QStringLiteral("192.0.2.42");
+        const QJsonObject original{{"id", "original"}, {"name", "Cabin IC-705"}, {"kind", "manual"},
+            {"family", "icom"}, {"host", host}, {"username", "operator"}};
+        QJsonObject copy = original;
+        copy["id"] = "copy";
+        copy["name"] = host;
+        copy["serial"] = "icom:" + host;
+        copy["route"] = QJsonObject{{"icom", QJsonObject{{"base_port", 50001}}},
+            {"bind", QJsonObject{{"mode", "auto"}, {"last_successful_ipv4", "192.0.2.99"}}}};
+        auto variant = [&](const QString& id, const QString& key, const QJsonValue& value) {
+            QJsonObject path = original;
+            path["id"] = id;
+            path[key] = value;
+            return path;
+        };
+        const QJsonArray alternatives{
+            variant("second-user", "username", "portable"),
+            variant("forwarded", "route", QJsonObject{{"icom", QJsonObject{{"base_port", 52001}}}}),
+            variant("wired", "route", QJsonObject{{"bind", QJsonObject{{"mode", "explicit"}, {"interface_id", "en0"}}}}),
+            variant("custom-address", "civ", "__custom__"),
+            variant("alias", "name", "Field profile")};
+        QJsonObject unconfirmed = original;
+        unconfirmed.remove("username");
+        QJsonArray paths{unconfirmed, copy};
+        for (const auto& path : alternatives) { paths.append(path); }
+        station["connections"] = paths;
+        stations[0] = station;
+        state["stations"] = stations;
+        state["selectedStation"] = stationId;
+        const QString prefix = "saved:" + stationId + ':';
+        state["lastConnection"] = QJsonObject{{"stationId", stationId}, {"pathId", "copy"}};
+        state["preferredPaths"] = QJsonObject{{prefix + "copy", "copy"}};
+        ConnectionWorkspace::save(state);
+        ConnectionPanel panel;
+        panel.selectManualConnection();
+        panel.findChild<QLineEdit*>("connectionManualIcomUser")->setText("operator");
+        panel.findChild<QLineEdit*>("connectionManualIcomPassword")->setText("test-password");
+        panel.automationConnectByIp(host, "icom");
+        const QString connectedPath = panel.setConnected(true, "icom:" + host);
+        const QJsonObject saved = ConnectionWorkspace::load();
+        const QJsonArray records = ConnectionWorkspace::find(saved.value("stations").toArray(), stationId)
+            .value("connections").toArray();
+        const QJsonObject kept = ConnectionWorkspace::find(records, "original");
+        check("IP login keeps the original Icom tab and its saved name",
+              connectedPath == "original" && records.size() == alternatives.size() + 1
+              && kept.value("name") == "Cabin IC-705"
+              && kept.value("serial") == "icom:" + host && !kept.value("credentialId").toString().isEmpty());
+        check("IP login repairs references to the duplicate path",
+              !ConnectionWorkspace::find(records, "copy").contains("id")
+              && saved.value("lastConnection").toObject().value("pathId") == "original"
+              && saved.value("preferredPaths").toObject().value(prefix + "original") == "original");
+        for (const auto& alternate : alternatives) {
+            check("distinct saved Icom connections survive login",
+                  ConnectionWorkspace::find(records, alternate.toObject().value("id").toString()) == alternate.toObject());
+        }
+        panel.setConnected(false);
+        panel.findChild<QPushButton*>("connectionAddRadio")->click();
+        panel.findChild<QLineEdit*>("connectionManualIp")->setText(host);
+        panel.findChild<QPushButton*>("connectionSaveManual")->click();
+        const QJsonArray resaved = ConnectionWorkspace::find(ConnectionWorkspace::load().value("stations").toArray(),
+                                                             stationId).value("connections").toArray();
+        const QJsonObject offline = ConnectionWorkspace::find(resaved, "original");
+        check("Save connection without signing in again keeps the authenticated path",
+              resaved.size() == records.size() && offline.value("name") == kept.value("name")
+              && offline.value("serial") == kept.value("serial") && offline.value("credentialId") == kept.value("credentialId"));
+        ConnectionWorkspace::save(before);
+        IcomCredentials::clearSession();
+    }
+    {
         QJsonObject state = ConnectionWorkspace::load();
         QJsonArray stations = state.value("stations").toArray();
         QJsonObject home = stations.first().toObject();

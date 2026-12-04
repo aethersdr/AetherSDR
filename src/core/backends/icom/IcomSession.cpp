@@ -4,6 +4,7 @@
 #include <QDateTime>
 
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QRandomGenerator>
 #include <QThread>
 #include <QTimer>
@@ -191,10 +192,12 @@ void IcomSession::fail(const QString& reason)
         return;
     m_failing = true;
     qCWarning(lcIcom) << "session failed:" << reason;
-    const bool was = m_connected;
     m_connected = false;
-    if (was || !reason.isEmpty())
-        emit disconnected(reason);
+    const QPointer<IcomSession> alive(this);
+    emit disconnected(reason);
+    if (!alive) {
+        return;  // The session destructor already stopped the streams.
+    }
 
     // ACTUALLY TEAR DOWN. Emitting disconnected() and leaving the streams
     // running left three UDP sockets open to the radio after a failed connect

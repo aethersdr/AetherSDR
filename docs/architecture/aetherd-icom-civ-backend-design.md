@@ -926,10 +926,11 @@ earns its place.
 `capabilities().canReboot` stays false. An explicit Disconnect requests standby
 only with its own opt-in enabled. The backend reads the radio's **Power OFF
 Setting (for Remote Control)** (IC-705 SET 0073, IC-7300MK2 SET 0109) and
-continues only on Standby/Shutdown. Standby entry retires receive audio while
-the CI-V stream stays open for the bounded disconnect sequence.
+continues only on Standby/Shutdown. Standby entry retires receive audio and
+sends a CW abort before waiting for any reply. The CI-V stream stays open
+for the bounded disconnect sequence.
 
-The backend checks directed RX both before and after the safety writes, then
+The backend checks directed RX both before and after the unkey and XFC release, then
 sends `18 00`. The settings read, RX checks and acknowledgement share a
 1.5-second deadline. Every outcome completes the normal teardown. The MK2
 RS-BA1 capture on #7391 shows the same power-off command. Bench tests confirmed

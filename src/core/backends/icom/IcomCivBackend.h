@@ -81,6 +81,7 @@ public:
     void setSliceFrequency(int sliceId, double hz) override;
     void requestSliceTune(int sliceId, const SliceTuneRequest& request) override;
     void setSliceMode(int sliceId, const QString& mode) override;
+    void requestSliceFilter(int receiver, const SliceFilterRequest& request) override;
     void setSliceFilter(int sliceId, int lowHz, int highHz) override;
     void setSliceFilterPreset(int sliceId, int presetId) override;
     void setTxFilter(int lowHz, int highHz) override;
@@ -192,7 +193,7 @@ private:
     // path cannot make that queued-delivery race deterministic.
     friend struct IcomCivBackendTestAccess;
 
-    void sendDisconnectSafetyWrites();
+    void sendDisconnectSafetyWrites(bool abortCw);
     void sendStandbyCiv(const std::vector<std::uint8_t>& frame);
     void handleStandbyCivFrame(const CivFrame& frame);
     void finishStandbyDisconnect(const QString& message);
@@ -234,6 +235,7 @@ private:
     // The mode name the FILTER LADDER is keyed on. Differs from the neutral one
     // only where a radio mode has no neutral equivalent but does have its own
     // IF widths — RTTY today. See the definition.
+    static std::string filterMode(CivMode mode, bool data);
     QString currentLadderMode() const;
     // Re-read the three things that define the passband — the IF width
     // (1A 03) and both Twin PBT positions (14 07 / 14 08).
@@ -387,7 +389,11 @@ private:
     void publishDualReceiver(int receiver);
     void syncDualTransmit();
     void writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter);
-    std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame) const;
+    std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame,
+                                               std::uint8_t receiver = 0) const;
+    void requestDualPassband(int receiver);
+    void invalidateDualPassband(int receiver);
+    bool handleDualPassband(const CivFrame& frame);
     std::optional<ModulationProfile> currentModulationProfile() const;
     void onDualAudio(const std::vector<float>& interleaved);
     void publishDualPan(int receiver);
@@ -403,6 +409,12 @@ private:
         std::uint8_t data = 0;
         int filter = 1;
         bool modeKnown = false;
+        bool modeWritePending = false;
+        std::array<int, 3> slotWidths{};
+        int widthHz = 0;
+        int pbtInner = kPbtCentreCode;
+        int pbtOuter = kPbtCentreCode;
+        qint64 nextPassbandReadMs = 0;
         int monitorGain = 100;
         int monitorPan = 50;
         bool monitorMute = false;
@@ -515,6 +527,7 @@ private:
     enum class StandbyPhase { Idle, ReadSetting, CheckReceive, ConfirmReceive, AwaitAck, Finishing };
     StandbyPhase m_standbyPhase = StandbyPhase::Idle;
     bool m_standbyPowerSent = false;
+    QString m_standbyOutcome;
     bool m_memoryRefreshActive = false;
     quint64 m_memoryRefreshGeneration = 0;
     QSet<int> m_memoryRefreshReplies;
@@ -791,6 +804,7 @@ private:
     [[nodiscard]] PanZoomPlacement zoomPlacement() const;
     void publishZoomPlacement(bool force = false);
     std::optional<PanZoomPlacement> m_zoomPlacementPublished;
+    std::optional<bool> m_viewHoldPublished;
     // The mode the radio last reported (sweep or 27 14 read).
     std::optional<ScopeMode> m_scopeReportedMode;
     int m_scopePublishedModeIndex = -2;   // -2 = nothing published yet

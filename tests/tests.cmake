@@ -2446,8 +2446,11 @@ target_include_directories(hl2_metis_link_counters_test PRIVATE src)
 target_link_libraries(hl2_metis_link_counters_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_metis_link_counters_test COMMAND hl2_metis_link_counters_test)
 
-# A session to a peer on this host (hpsdrsim at 127.0.0.1) binds loopback so
-# its replies pass MetisClient's sender filter; LAN targets are unchanged.
+# A session to a peer on this host binds an address its replies pass
+# MetisClient's sender filter from: loopback for hpsdrsim at 127.0.0.1, the
+# target itself for one of this host's own IPv4 addresses (#7477). Other targets
+# keep the reported route, or the IPv4 wildcard. No socket: an interface
+# listing only.
 add_executable(hl2_sim_loopback_bind_test tests/hl2_sim_loopback_bind_test.cpp)
 target_include_directories(hl2_sim_loopback_bind_test PRIVATE src)
 target_link_libraries(hl2_sim_loopback_bind_test PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -3356,6 +3359,23 @@ if(AETHER_BUILD_SPECTRUM_GESTURE_TEST)
         COMMAND tx_waterfall_mask_filter_drag_test)
     set_tests_properties(tx_waterfall_mask_filter_drag_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
+
+    # Lock view on a real SpectrumWidget: locked gestures change nothing, a
+    # dragged slice stops at the hold window. Its own executable for the same
+    # reason as above (no librtlsdr needed). Socket-free: no MainWindow.
+    add_executable(pan_view_lock_widget_test
+        tests/pan_view_lock_widget_test.cpp ${_spectrum_gesture_sources})
+    target_include_directories(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_DEFINITIONS>)
+    target_compile_options(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,COMPILE_OPTIONS>)
+    target_link_libraries(pan_view_lock_widget_test PRIVATE
+        $<TARGET_PROPERTY:AetherSDR,LINK_LIBRARIES>)
+    add_test(NAME pan_view_lock_widget_test COMMAND pan_view_lock_widget_test)
+    set_tests_properties(pan_view_lock_widget_test PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;AETHER_AUTOMATION_NO_TX=1")
 endif()
 
 # SpectrumTraceBins (header-only): the `get tracedebug <pan> bins` reply (#5806).
@@ -3880,6 +3900,16 @@ target_include_directories(band_recall_selection_guard_test PRIVATE src)
 target_link_libraries(band_recall_selection_guard_test PRIVATE Qt6::Core)
 add_test(NAME band_recall_selection_guard_test
     COMMAND band_recall_selection_guard_test)
+
+# The typed frequency a band recall was asked for, held until the radio has
+# re-created the slice (#7664). Header-only.
+add_executable(band_recall_typed_tune_test
+    tests/band_recall_typed_tune_test.cpp
+)
+target_include_directories(band_recall_typed_tune_test PRIVATE src)
+target_link_libraries(band_recall_typed_tune_test PRIVATE Qt6::Core)
+add_test(NAME band_recall_typed_tune_test
+    COMMAND band_recall_typed_tune_test)
 
 add_executable(declared_bands_test
     tests/declared_bands_test.cpp
@@ -5265,6 +5295,16 @@ else()
 endif()
 add_test(NAME gpsd_sky_client_test COMMAND gpsd_sky_client_test)
 
+# Whether a spot feed's mark is ahead of the receiver, and the re-seed (#7667).
+# Header-only.
+add_executable(radio_agent_feed_mark_test
+    tests/radio_agent_feed_mark_test.cpp
+)
+target_include_directories(radio_agent_feed_mark_test PRIVATE src)
+target_link_libraries(radio_agent_feed_mark_test PRIVATE Qt6::Core)
+add_test(NAME radio_agent_feed_mark_test
+    COMMAND radio_agent_feed_mark_test)
+
 # The WSPR receiver on the radio (tools/wspr-agent): status and settings
 # JSON parse and are bounded, the settings body round-trips, a spot becomes
 # a SpotHub DxSpot, only LAN or tailnet addresses are tried, and the bundled
@@ -5284,6 +5324,26 @@ else()
     target_link_libraries(wspr_agent_test PRIVATE zlibstatic)
 endif()
 add_test(NAME wspr_agent_test COMMAND wspr_agent_test)
+
+# The FT8 receiver on the radio (tools/ft8-agent): its status and settings
+# JSON parse, malformed replies are refused, another agent's status is
+# refused outright, the settings body round-trips, and each bundled package
+# matches its pin. Socket-free; writes only to a QTemporaryDir.
+add_executable(ft8_agent_test
+    tests/ft8_agent_test.cpp
+    src/core/Ft8Agent.cpp
+    src/core/LegacyWaveformPackage.cpp
+    src/core/ZipArchive.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_agent_test PRIVATE src)
+target_link_libraries(ft8_agent_test PRIVATE Qt6::Core Qt6::Network)
+if (USE_SYSTEM_ZLIB)
+    target_link_libraries(ft8_agent_test PRIVATE PkgConfig::zlib)
+else()
+    target_link_libraries(ft8_agent_test PRIVATE zlibstatic)
+endif()
+add_test(NAME ft8_agent_test COMMAND ft8_agent_test)
 
 # The Remote Access sign-in QR code: encodes the URL scannably (quiet zone,
 # finder patterns, theme-invariant colors), socket-free.
@@ -5668,6 +5728,29 @@ add_executable(pan_recenter_policy_test
 )
 target_include_directories(pan_recenter_policy_test PRIVATE src)
 add_test(NAME pan_recenter_policy_test COMMAND pan_recenter_policy_test)
+
+# Lock view — pins that a locked pan holds its visible range for every tune
+# except an explicit jump off-screen, and that a slice drag stops at the edge.
+add_executable(pan_view_lock_policy_test
+    tests/pan_view_lock_policy_test.cpp
+)
+target_include_directories(pan_view_lock_policy_test PRIVATE src)
+add_test(NAME pan_view_lock_policy_test COMMAND pan_view_lock_policy_test)
+
+# Lock view's MainWindow call sites, as source contracts: no default-graph
+# test constructs MainWindow. The widget's gestures are run by the opt-in
+# pan_view_lock_widget_test, the decisions by pan_view_lock_policy_test.
+add_executable(pan_view_lock_wiring_test tests/pan_view_lock_wiring_test.cpp)
+target_link_libraries(pan_view_lock_wiring_test PRIVATE Qt6::Core)
+target_compile_definitions(pan_view_lock_wiring_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME pan_view_lock_wiring_test COMMAND pan_view_lock_wiring_test)
+
+# Lock view persistence blob — pure JSON parse/serialize, no AppSettings.
+add_executable(view_lock_settings_test tests/view_lock_settings_test.cpp)
+target_include_directories(view_lock_settings_test PRIVATE src)
+target_link_libraries(view_lock_settings_test PRIVATE Qt6::Core)
+add_test(NAME view_lock_settings_test COMMAND view_lock_settings_test)
 
 # A smaller pan layout counts only the closes the model accepted, stops at the
 # first refusal, and reflows, saves and reports the layout for the pans that
@@ -6502,6 +6585,22 @@ add_executable(xvtr_policy_test
 target_include_directories(xvtr_policy_test PRIVATE src)
 target_link_libraries(xvtr_policy_test PRIVATE Qt6::Core)
 
+# Client-side transverter RF<->IF translation for non-Flex backends
+add_executable(client_transverter_test
+    tests/client_transverter_test.cpp
+    src/models/ClientTransverter.cpp
+)
+target_include_directories(client_transverter_test PRIVATE src)
+target_link_libraries(client_transverter_test PRIVATE Qt6::Core)
+add_test(NAME client_transverter_test COMMAND client_transverter_test)
+# The same translation at the RadioModel seam (#6472): an injected backend
+# records the IF it is tuned to and feeds reports back; the receive-only
+# interlock and the tuner lockout are asserted on it. No sockets, never keys.
+add_executable(client_transverter_seam_test tests/client_transverter_seam_test.cpp)
+target_include_directories(client_transverter_seam_test PRIVATE src tests)
+target_link_libraries(client_transverter_seam_test PRIVATE aethercore Qt6::Core)
+add_test(NAME client_transverter_seam_test COMMAND client_transverter_seam_test)
+
 # #3449 — VITA-49 waterfall tile frequency decode (no 1 GHz ceiling)
 add_executable(vita_tile_frequency_test
     tests/vita_tile_frequency_test.cpp
@@ -6799,6 +6898,7 @@ add_executable(cross_needle_meter_test
     src/gui/AnalogMeterFaceTheme.cpp
     src/gui/CrossNeedleMeterGeometry.cpp
     src/gui/CrossNeedleMeterWidget.cpp
+    src/gui/CrossNeedleRangeSelector.cpp
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(cross_needle_meter_test PRIVATE src)
@@ -8131,6 +8231,18 @@ add_test(NAME cwx_panel_test COMMAND cwx_panel_test)
 set_tests_properties(cwx_panel_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# CW decoder pane: the RX/TX separator space (#2417) is inserted as plain text,
+# not collapsed away as an HTML whitespace fragment (#7302).
+add_executable(cw_decode_text_run_test
+    tests/cw_decode_text_run_test.cpp
+    src/gui/CwDecodeTextRun.h
+)
+target_include_directories(cw_decode_text_run_test PRIVATE src)
+target_link_libraries(cw_decode_text_run_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+add_test(NAME cw_decode_text_run_test COMMAND cw_decode_text_run_test)
+set_tests_properties(cw_decode_text_run_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # DvkModel behind the VoiceKeyer interface (RFC #4214): SmartSDR wire
 # text unchanged, radio status reaches listeners through the interface's
 # signals, WAV import/export goes out as requests gated by the busy probe.
@@ -8732,6 +8844,12 @@ if(Qt6WebSockets_FOUND)
     target_link_libraries(tci_ext_span_test PRIVATE
         aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
     add_test(NAME tci_ext_span_test COMMAND tci_ext_span_test)
+    # The extension set's transmit ceiling (aethersdr_tx_power_max).
+    add_executable(tci_ext_tx_power_max_test tests/tci_ext_tx_power_max_test.cpp)
+    target_include_directories(tci_ext_tx_power_max_test PRIVATE src tests)
+    target_link_libraries(tci_ext_tx_power_max_test PRIVATE
+        aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
+    add_test(NAME tci_ext_tx_power_max_test COMMAND tci_ext_tx_power_max_test)
 endif()
 
 # aetherd RFC 2.3 — MeterModel touchpoint: meter-status wire decode.
@@ -9228,6 +9346,14 @@ target_include_directories(otrsp_port_test PRIVATE src tests)
 target_link_libraries(otrsp_port_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME otrsp_port_test COMMAND otrsp_port_test)
 set_tests_properties(otrsp_port_test PROPERTIES SKIP_RETURN_CODE 77)
+
+# Our CAT server is the subject: binds an ephemeral TCP port on every interface
+# and connects loopback clients. No radio or synthetic firmware peer is used.
+add_executable(cat_input_limits_test tests/cat_input_limits_test.cpp)
+target_include_directories(cat_input_limits_test PRIVATE src tests)
+target_link_libraries(cat_input_limits_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME cat_input_limits_test COMMAND cat_input_limits_test)
+set_tests_properties(cat_input_limits_test PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(otrsp_applet_test tests/otrsp_applet_test.cpp src/gui/CatControlApplet.cpp)
 target_include_directories(otrsp_applet_test PRIVATE src tests)
@@ -12403,6 +12529,7 @@ set(AETHER_SETTINGS_CONSUMERS
     flex_readonly_metadata_test
     otrsp_protocol_test
     otrsp_port_test
+    cat_input_limits_test
     otrsp_applet_test
     connection_workspace_test
     dsp_parameter_reset_test
@@ -12440,6 +12567,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tci_ext_rx_gain_test
     tci_ext_antennas_test
     tci_ext_span_test
+    tci_ext_tx_power_max_test
     tci_applet_test
     tci_rx_applet_test
     tci_host_iq_test
@@ -12474,6 +12602,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_ioboard_status_dialog_test
     radio_setup_show_tx_waterfall_test
     atu_seam_gate_test
+    client_transverter_seam_test
     transmit_seam_drop_notice_test
     model_control_routing_test
     radio_nickname_test
