@@ -3214,6 +3214,8 @@ private:
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
     bool        radioReceivingForTransmitDax() const;
+    bool        localTxCompletionDrained() const;
+    void        observePttForSelection(bool keyed);
     QSet<quint32> m_deadDaxRxSeen;
     QSet<quint32> m_externalDaxTxSeen;
     QSet<quint32> m_externalDaxRxSeen;

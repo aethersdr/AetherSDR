@@ -1246,8 +1246,12 @@ void RadioModel::setupBackend(const QString& family)
                     applyBackendTransmitDelta(delta);
                 }
             });
-    connect(m_backend.get(), &IRadioBackend::keyingStateConfirmed,
-            this, &RadioModel::radioTransmitConfirmed);
+    connect(m_backend.get(), &IRadioBackend::keyingStateConfirmed, this,
+            [this, generation](bool keyed) {
+                if (generation == m_backendReceiverGeneration) {
+                    emit radioTransmitConfirmed(keyed);
+                }
+            });
 
     // aetherd 2.4 (#4094): power-amp status decoded in the backend drives AmpModel.
     connect(m_backend.get(), &IRadioBackend::amplifierChanged, this,
@@ -2257,6 +2261,7 @@ RadioModel::RadioModel(QObject* parent)
     connect(&m_daxTxGuardTimer, &QTimer::timeout, this, &RadioModel::refreshDaxTxOwnershipGuards);
     connect(this, &RadioModel::profileLoadStarted, this, &RadioModel::refreshDaxTxOwnershipGuards);
     connect(this, &RadioModel::profileLoadCompleted, this, &RadioModel::refreshDaxTxOwnershipGuards);
+    connect(this, &RadioModel::radioTransmitConfirmed, this, &RadioModel::observePttForSelection);
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::publishDaxTxOwnership);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::publishDaxTxOwnership);
     connect(this, &RadioModel::radioTransmittingChanged, this, [this](bool transmitting) {
@@ -6037,11 +6042,10 @@ void RadioModel::publishBackendTransmitEdge(bool tx)
     if (!m_backend || m_flexBackend || m_radioTransmitting == tx)
         return;
     m_radioTransmitting = tx;
-    // With no interlock status this edge is the only settled-RX evidence, as
-    // interlock READY is on a Flex; transmitIdleForSelection() still waits
-    // for the key-up's delivery. Set before the emit, as the interlock path.
+    // Without PTT readback the command edge supplies RX for selection.
+    // A readback-capable backend confirms settled RX separately.
     if (m_interlockState.isEmpty()) {
-        m_daxTxSelectionRxObserved = radioReceivingForTransmitDax();
+        m_daxTxSelectionRxObserved = !tx && !m_backend->capabilities().hasRadioPttReadback;
     }
     emit radioTransmittingChanged(tx);
 }
