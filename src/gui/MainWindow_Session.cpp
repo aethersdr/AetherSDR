@@ -977,8 +977,8 @@ void MainWindow::wireDiscovery()
     });
     connect(m_connPanel, &ConnectionPanel::connectRequested, this, &MainWindow::connectSelectedRadio);
 
-    // Start the AetherModem KISS TNC headlessly at launch if the user enabled
-    // "Start TNC on Startup" — constructs the (hidden, persistent) AetherModem
+    // Start the AetherModem KISS TNC (or AGWPE server) headlessly at launch if
+    // the user enabled "Start TNC on Startup" (or the AGWPE server) — constructs the (hidden, persistent) AetherModem
     // window so the TCP server runs without the window being opened. Deferred so
     // the audio engine and main window are fully up first.
     QTimer::singleShot(0, this, [this] { startKissTncOnStartupIfConfigured(); });

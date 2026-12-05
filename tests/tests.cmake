@@ -8152,6 +8152,22 @@ target_include_directories(tnc_terminal_test PRIVATE src)
 target_link_libraries(tnc_terminal_test PRIVATE Qt6::Core)
 add_test(NAME tnc_terminal_test COMMAND tnc_terminal_test)
 
+# AGWPE host interface (Pat / Winlink): a TCP client plays Pat, a bare
+# Ax25Connection plays the gateway.
+add_executable(agwpe_server_test
+    tests/agwpe_server_test.cpp
+    src/core/tnc/AgwpeFraming.cpp
+    src/core/tnc/AgwpeServer.cpp
+    src/core/tnc/Ax25.cpp
+    src/core/tnc/Ax25Connection.cpp
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_settings>
+)
+target_include_directories(agwpe_server_test PRIVATE src)
+target_link_libraries(agwpe_server_test PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME agwpe_server_test COMMAND agwpe_server_test)
+
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
     src/models/CwxModel.cpp
@@ -12772,6 +12788,7 @@ set(AETHER_SETTINGS_CONSUMERS
     pms_mailbox_test
     aprs_messenger_test
     tnc_terminal_test
+    agwpe_server_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test

@@ -392,6 +392,8 @@ void Ax25Connection::onFrameReceived(const Frame& frame)
     // dialed so every response in the session uses that address. While in a
     // session, only the dialed address matches.
     if (m_state == State::Disconnected) {
+        if (!m_acceptsInbound)
+            return; // calling-only: not a listener while idle
         if (frame.dest == m_primary)
             m_local = m_primary;
         else if (m_alias.isValid() && frame.dest == m_alias)

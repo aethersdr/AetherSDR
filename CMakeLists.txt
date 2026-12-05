@@ -1281,6 +1281,9 @@ set(CORE_SOURCES
     src/core/tnc/HeardList.cpp
     src/core/tnc/KissFraming.cpp
     src/core/tnc/KissTncServer.cpp
+    src/core/tnc/AgwpeFraming.cpp
+    src/core/tnc/AgwpeServer.cpp
+    src/core/tnc/AgwpeService.cpp
     src/core/tnc/TncTerminal.cpp
     src/core/hfgateway/ModemHostProtocol.cpp
     src/core/hfgateway/ModemHostSession.cpp

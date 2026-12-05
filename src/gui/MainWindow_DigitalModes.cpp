@@ -48,6 +48,7 @@
 #include "core/DigitalVoiceWaveformProcess.h"
 #include "core/DigitalVoiceWaveformSettings.h"
 #include "core/aprs/AprsSettings.h"
+#include "core/tnc/AgwpeService.h"
 #include "core/LogManager.h"
 #include "core/WfmDemodulator.h"
 #include "core/WfmSettings.h"
@@ -257,14 +258,17 @@ void MainWindow::startKissTncOnStartupIfConfigured()
     // the nested-JSON blob (Constitution Principle V). Safe to call on
     // every startup — no-op once the blob exists.
     TncSettings::migrateLegacy();
-    // Two launch-time services live in the AetherModem dialog: the KISS TCP
-    // server and the APRS modem autostart. Either one warrants constructing
-    // the dialog now.
-    if (!TncSettings::startOnStartup() && !AprsSettings::modemAutostart())
+    // Three launch-time services live in the AetherModem dialog: the KISS TCP
+    // server, the APRS modem autostart and the AGWPE server (its Enable is
+    // saved, and a host program such as Pat expects the port to be there
+    // without the window being opened). Any one warrants constructing the
+    // dialog now.
+    if (!TncSettings::startOnStartup() && !AprsSettings::modemAutostart()
+        && !AgwpeSettings::load().enabled)
         return;
 
     // Construct the AetherModem window hidden and persistent (no WA_DeleteOnClose)
-    // so the KISS TCP server / APRS modem runs from launch and survives the
+    // so the KISS TCP server / APRS modem / AGWPE server runs from launch and survives the
     // window being closed. The dialog's constructor auto-starts the TNC and
     // the modem per their respective settings.
     auto* dlg = new Ax25HfPacketDecodeDialog(m_audio, &m_radioModel, activeSlice(), this);

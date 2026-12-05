@@ -19,6 +19,10 @@ TncTerminal::TncTerminal(QObject* parent)
     : QObject(parent)
 {
     m_link = new Ax25Connection(this);
+    // The terminal only places calls. As an idle listener it would DM the
+    // gateway's frames for a KISS/AGWPE client using the same callsign and
+    // drop that client's link right after the welcome.
+    m_link->setAcceptsInbound(false);
     m_link->setMaxRetries(8);
     // Timers are DERIVED from the air interface, never hardcoded. The previous
     // fixed 6 s T1 / 128 paclen were sized for 1200-baud VHF FM; at 300 baud

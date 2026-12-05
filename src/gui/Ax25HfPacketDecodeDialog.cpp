@@ -29,6 +29,7 @@
 #include "core/tnc/Ax25FrameFormatter.h"
 #include "core/tnc/HeardList.h"
 #include "core/tnc/KissTncServer.h"
+#include "core/tnc/AgwpeService.h"
 #include "core/tnc/Ax25Connection.h" // link snapshots for the automation bridge
 #include "core/tnc/TncTerminal.h"
 #include "core/pms/PmsMailbox.h"
@@ -866,6 +867,24 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
         m_receive = std::make_unique<Ax25ReceiveModel>(*m_radio);
     }
     m_kissServer = new KissTncServer(this);
+    m_agwpe = new AgwpeService(this);
+    // Same per-client producer the native KISS TNC mints; the arm gates it.
+    m_agwpe->setTxControllerFactory([radio = QPointer<RadioModel>(m_radio)] {
+        return radio ? std::make_shared<TxController>(radio, TransmitModel::PttSource::Dax)
+                     : std::shared_ptr<TxController>{};
+    });
+    // The host keys only while the attached slice is already the TX slice;
+    // the TX path would otherwise move the TX slice to it unannounced.
+    m_agwpe->setTxSliceProvider([this] {
+        AgwpeTxSlice s;
+        if (SliceModel* slice = m_attachedSlice) {
+            s.attached = true;
+            s.isTxSlice = slice->isTxSlice();
+            s.letter = slice->letter();
+            s.frequencyMhz = slice->frequency();
+        }
+        return s;
+    });
     configureTncAuthority(true);
     m_heard = new HeardList(this);
     m_terminal = new TncTerminal(this);
@@ -1292,6 +1311,40 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
         }
     });
 
+    // AGWPE host port wiring.
+    connect(m_agwpe, &AgwpeService::transmitFrame,
+            this, &Ax25HfPacketDecodeDialog::handleAgwpeTransmit);
+    connect(m_agwpe, &AgwpeService::activity,
+            this, &Ax25HfPacketDecodeDialog::appendSystemLine);
+    connect(m_agwpe, &AgwpeService::stateChanged, this, [this] { refreshAgwpeStatus(); });
+    connect(m_agwpe, &AgwpeService::armedChanged, this, [this](bool armed) {
+        if (m_agwpeArm) {
+            const QSignalBlocker blocker(m_agwpeArm);
+            m_agwpeArm->setChecked(armed);
+        }
+    });
+    connect(m_agwpe, &AgwpeService::connectRequested, this, [this](const QString& peer) {
+        // Before the link is dialed, so the first SABM already goes out at the
+        // right baud with T1 sized for it.
+        applyAgwpeAutoSetup();
+        if (m_enableDecode && !m_enableDecode->isChecked()) {
+            m_agwpe->report(QStringLiteral("Enabling the modem for the AGWPE connection to %1.")
+                .arg(peer));
+            m_enableDecode->setChecked(true);
+        }
+    });
+    connect(m_agwpeEnable, &QCheckBox::toggled, this, [this](bool on) { setAgwpeEnabled(on); });
+    connect(m_agwpePort, qOverload<int>(&QSpinBox::valueChanged), this, [this](int value) {
+        m_agwpe->setPort(value);
+        refreshAgwpeStatus();
+    });
+    connect(m_agwpeAutoSetup, &QCheckBox::toggled, this, [this](bool on) {
+        m_agwpe->setAutoSetup(on);
+    });
+    connect(m_agwpeArm, &QCheckBox::toggled, this, [this](bool on) {
+        m_agwpe->setTransmitArmed(on);
+    });
+
     // Mailbox (PMS) wiring.
     connect(m_pms, &PmsMailbox::transmitFrame, this, [this](const QByteArray& raw, const TxCoordinator::Request& input) {
         if (raw.isEmpty() || !input.valid() || !m_audio || !m_radio)
@@ -1417,6 +1470,9 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     refreshTransmitControls();
     applyTncStartOnStartup();
     refreshTncStatus();
+    if (m_agwpe->settings().enabled && m_agwpeEnable)
+        m_agwpeEnable->setChecked(true); // fires setAgwpeEnabled() via toggled
+    refreshAgwpeStatus();
 
     // Restore mailbox (PMS) state and version SID.
 #ifdef AETHERSDR_VERSION
@@ -1489,6 +1545,8 @@ Ax25HfPacketDecodeDialog::~Ax25HfPacketDecodeDialog()
         finishAudioCapture(false);
     if (m_kissServer)
         m_kissServer->stop();
+    if (m_agwpe)
+        m_agwpe->shutdown();
     m_receive.reset();
 }
 
@@ -1509,6 +1567,9 @@ void Ax25HfPacketDecodeDialog::setAttachedSlice(SliceModel* slice)
         disconnect(m_sliceModeConnection);
     m_sliceSquelchConnection = {};
     m_sliceModeConnection = {};
+    for (const auto& c : std::as_const(m_sliceAgwpeConnections))
+        disconnect(c);
+    m_sliceAgwpeConnections.clear();
 
     if (m_digi) { m_digi->setEnabled(false); }
     m_attachedSlice = slice;
@@ -1529,10 +1590,16 @@ void Ax25HfPacketDecodeDialog::setAttachedSlice(SliceModel* slice)
             logAttachedSliceState(QStringLiteral("slice mode changed to %1").arg(mode));
             refreshStatus();
         });
+        auto refreshAgwpe = [this] { refreshAgwpeStatus(); };
+        m_sliceAgwpeConnections
+            << connect(slice, &SliceModel::txSliceChanged, this, refreshAgwpe)
+            << connect(slice, &SliceModel::frequencyChanged, this, refreshAgwpe)
+            << connect(slice, &SliceModel::letterChanged, this, refreshAgwpe);
     }
 
     logAttachedSliceState(slice ? QStringLiteral("attached slice") : QStringLiteral("no slice attached"));
     refreshStatus();
+    refreshAgwpeStatus();
 }
 
 void Ax25HfPacketDecodeDialog::setModemProfile(Ax25ModemProfile profile, bool persist)
@@ -2004,6 +2071,13 @@ void Ax25HfPacketDecodeDialog::applyLinkTimingProfile()
         m_terminal->setLinkProfile(profile);
     if (m_pms)
         m_pms->setLinkProfile(profile);
+    if (m_agwpe) {
+        // The AGWPE link follows the terminal's paclen override (64 bytes
+        // helps on an IC-705 over WiFi); otherwise it derives from the profile.
+        m_agwpe->setLinkProfile(profile,
+            m_terminalPaclen && m_terminalPaclen->value() != kTerminalAutoTiming
+                ? m_terminalPaclen->value() : 0);
+    }
 
     // Operator overrides win over the model, but only where one was actually set.
     if (m_terminal) {
@@ -2196,6 +2270,10 @@ void Ax25HfPacketDecodeDialog::handleDecodedFrame(
             if (!current()) { return; }
         }
     }
+    // An AGWPE session's frames go to that session only: an idle mailbox (or
+    // any idle listener) answering them with DM would tear the session down.
+    if (m_agwpe && m_agwpe->offerFrame(frame.ax25FrameNoFcs, frame.fcsOk))
+        return;
     if (m_pms) { m_pms->onAirFrame(frame.ax25FrameNoFcs); }
     if (!current()) { return; }
     if (m_terminal) { m_terminal->onAirFrame(frame.ax25FrameNoFcs); }
@@ -3664,6 +3742,49 @@ QWidget* Ax25HfPacketDecodeDialog::buildKissTncPage()
                                     &m_tncStatusDot, &m_tncStatusValue, page);
     layout->addWidget(statusFrame);
 
+    // AGWPE server: a host program such as Pat (Winlink) runs AX.25 sessions
+    // over the modem through it.
+    auto* agwpeFrame = panel(QStringLiteral("ControlsFrame"), page);
+    auto* agwpeControls = new QHBoxLayout(agwpeFrame);
+    agwpeControls->setContentsMargins(16, 14, 16, 14);
+    agwpeControls->setSpacing(20);
+    auto* agwpeCell = panel(QStringLiteral("ControlCell"), agwpeFrame);
+    auto* agwpeLayout = new QVBoxLayout(agwpeCell);
+    agwpeLayout->setContentsMargins(0, 0, 20, 0);
+    agwpeLayout->setSpacing(12);
+    agwpeLayout->addWidget(sectionLabel(QStringLiteral("AGWPE SERVER (PAT / WINLINK)"), agwpeCell));
+    m_agwpeEnable = new QCheckBox(QStringLiteral("Enable AGWPE server"), agwpeCell);
+    agwpeLayout->addWidget(m_agwpeEnable);
+    m_agwpeAutoSetup = new QCheckBox(
+        QStringLiteral("Set baud, mode and simplex from the band on connect"), agwpeCell);
+    m_agwpeAutoSetup->setToolTip(QStringLiteral(
+        "When the host program dials: 29 MHz and up uses 1200 baud in DFM (FM-D), "
+        "simplex; below 29 MHz uses 300 baud in DIGU (USB-D)."));
+    agwpeLayout->addWidget(m_agwpeAutoSetup);
+    m_agwpeArm = new QCheckBox(QStringLiteral("Allow transmit"), agwpeCell);
+    m_agwpeArm->setToolTip(QStringLiteral(
+        "While unchecked the host program cannot key the radio: connects are refused with "
+        "a reason. Off by default; once checked it stays checked until you uncheck it."));
+    m_agwpeArm->setEnabled(false); // until the listener is up
+    agwpeLayout->addWidget(m_agwpeArm);
+    m_agwpeStatusValue = new QLabel(QStringLiteral("AGWPE: off"), agwpeCell);
+    m_agwpeStatusValue->setObjectName(QStringLiteral("StatusValue"));
+    agwpeLayout->addWidget(m_agwpeStatusValue);
+    agwpeControls->addWidget(agwpeCell, 2);
+    auto* agwpePortCell = panel(QStringLiteral("ControlCell"), agwpeFrame);
+    auto* agwpePortLayout = new QVBoxLayout(agwpePortCell);
+    agwpePortLayout->setContentsMargins(0, 0, 20, 0);
+    agwpePortLayout->setSpacing(12);
+    agwpePortLayout->addWidget(sectionLabel(QStringLiteral("TCP PORT (LOCALHOST)"), agwpePortCell));
+    m_agwpePort = new QSpinBox(agwpePortCell);
+    m_agwpePort->setRange(AgwpeSettings::kMinPort, AgwpeSettings::kMaxPort);
+    m_agwpePort->setValue(AgwpeSettings::kDefaultPort);
+    m_agwpePort->setMaximumWidth(140);
+    agwpePortLayout->addWidget(m_agwpePort);
+    agwpeControls->addWidget(agwpePortCell, 1);
+    agwpeControls->addStretch(2);
+    layout->addWidget(agwpeFrame);
+
     auto* help = new QLabel(
         QStringLiteral("Point a KISS-over-TCP client (Xastir, YAAC, APRSdroid, UISS, Dire Wolf "
                        "clients, terminal/packet programs, …) at this host and TCP port. Decoded "
@@ -3680,6 +3801,14 @@ QWidget* Ax25HfPacketDecodeDialog::buildKissTncPage()
     // Seed control values from settings (before signals are wired in the ctor).
     m_tncPort->setValue(TncSettings::port());
     m_tncStartOnStartup->setChecked(TncSettings::startOnStartup());
+    {
+        const QSignalBlocker portBlocker(m_agwpePort);
+        const QSignalBlocker autoBlocker(m_agwpeAutoSetup);
+        m_agwpePort->setValue(m_agwpe->settings().port);
+        m_agwpeAutoSetup->setChecked(m_agwpe->settings().autoSetup);
+        const QSignalBlocker armBlocker(m_agwpeArm);
+        m_agwpeArm->setChecked(m_agwpe->settings().transmitAllowed);
+    }
 
     return page;
 }
@@ -3728,6 +3857,86 @@ void Ax25HfPacketDecodeDialog::setTncEnabled(bool enabled, bool persist)
         m_kissServer->stop();
     }
     refreshTncStatus();
+}
+
+void Ax25HfPacketDecodeDialog::setAgwpeEnabled(bool enabled)
+{
+    if (enabled) {
+        if (m_enableDecode && !m_enableDecode->isChecked()) {
+            m_agwpe->report(QStringLiteral("Enabling the modem for the AGWPE server."));
+            m_enableDecode->setChecked(true);
+        }
+        applyLinkTimingProfile();
+    }
+    if (!m_agwpe->setEnabled(enabled) && m_agwpeEnable) {
+        const QSignalBlocker blocker(m_agwpeEnable);
+        m_agwpeEnable->setChecked(false);
+    }
+    if (m_agwpeArm)
+        m_agwpeArm->setEnabled(m_agwpe->isListening());
+    refreshAgwpeStatus();
+}
+
+void Ax25HfPacketDecodeDialog::applyAgwpeAutoSetup()
+{
+    if (!m_agwpe->settings().autoSetup)
+        return;
+    SliceModel* slice = m_attachedSlice;
+    if (!slice || slice->frequency() <= 0.0) {
+        m_agwpe->report(QStringLiteral(
+            "AGWPE: no tuned slice attached; baud and mode left as they are."));
+        return;
+    }
+    const double mhz = slice->frequency();
+    const auto plan = m_agwpe->setupForConnect(mhz, slice->modeList());
+    if (!plan)
+        return;
+    const agwpe::AutoSetup want = *plan;
+    QStringList changed;
+
+    const Ax25ModemProfile current = m_shimConfig.baud == 1200 ? Ax25ModemProfile::Vhf1200
+                                                               : Ax25ModemProfile::Hf300;
+    if (current != want.profile) {
+        setModemProfile(want.profile, true);
+        changed << (want.profile == Ax25ModemProfile::Vhf1200 ? QStringLiteral("1200 baud")
+                                                              : QStringLiteral("300 baud"));
+    }
+    if (slice->mode().compare(want.mode, Qt::CaseInsensitive) != 0) {
+        changed << QStringLiteral("mode %1 -> %2").arg(slice->mode(), want.mode);
+        slice->setMode(want.mode);
+    }
+    if (want.simplex
+        && slice->repeaterOffsetDir().compare(QStringLiteral("simplex"), Qt::CaseInsensitive) != 0) {
+        changed << QStringLiteral("repeater offset off");
+        slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
+    }
+    m_agwpe->report(changed.isEmpty()
+        ? QStringLiteral("AGWPE: %1 MHz, already set for %2 baud %3.")
+              .arg(mhz, 0, 'f', 3)
+              .arg(want.profile == Ax25ModemProfile::Vhf1200 ? 1200 : 300)
+              .arg(want.mode)
+        : QStringLiteral("AGWPE: %1 MHz, set %2.").arg(mhz, 0, 'f', 3)
+              .arg(changed.join(QStringLiteral(", "))));
+}
+
+void Ax25HfPacketDecodeDialog::refreshAgwpeStatus()
+{
+    if (m_agwpeStatusValue && m_agwpe)
+        m_agwpeStatusValue->setText(m_agwpe->statusSummary());
+}
+
+void Ax25HfPacketDecodeDialog::handleAgwpeTransmit(const QByteArray& ax25NoFcs,
+                                                   const TxCoordinator::Request& input)
+{
+    if (ax25NoFcs.isEmpty() || !input.valid())
+        return;
+    if (!m_audio || !m_radio) {
+        m_agwpe->report(QStringLiteral("AGWPE TX dropped: radio or audio not ready."));
+        return;
+    }
+    if (!txAudioBypassesDax())
+        m_radio->noteDaxTxInput(input);
+    m_digi->enqueue(ax25NoFcs, false, input);
 }
 
 void Ax25HfPacketDecodeDialog::applyTncStartOnStartup()

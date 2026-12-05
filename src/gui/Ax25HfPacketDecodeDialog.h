@@ -48,6 +48,7 @@ class HfGatewayPage;
 class Data2gReceiveModel;
 class HeardList;
 class KissTncServer;
+class AgwpeService;
 #ifdef HAVE_MQTT
 class MqttClient;
 #endif
@@ -87,6 +88,7 @@ public:
     static void setEnabled(bool on);
     static void setStartOnStartup(bool on);
     static void setPort(int p);
+
 
     // One-shot migration from the three legacy flat keys
     // (AetherModemKissTncEnabled / AetherModemKissTncStartOnStartup /
@@ -280,6 +282,10 @@ private:
     // KISS TNC tab + TCP server wiring.
     QWidget* buildKissTncPage();
     void setTncEnabled(bool enabled, bool persist);
+    void setAgwpeEnabled(bool enabled);
+    void refreshAgwpeStatus();
+    void handleAgwpeTransmit(const QByteArray& ax25NoFcs, const TxCoordinator::Request& input);
+    void applyAgwpeAutoSetup();
     void configureTncAuthority(bool native,
         const std::shared_ptr<TxController>& controller = {}, const TxController::Input& input = {});
     void applyTncStartOnStartup();
@@ -353,6 +359,8 @@ private:
     QPointer<SliceModel> m_attachedSlice;
     QMetaObject::Connection m_sliceSquelchConnection;
     QMetaObject::Connection m_sliceModeConnection;
+    // Attached-slice TX flag, frequency and letter -> AGWPE status line.
+    QList<QMetaObject::Connection> m_sliceAgwpeConnections;
     int m_attachedSliceId{-1};
     int m_frameCount{0};
     QDateTime m_enabledUtc;
@@ -404,6 +412,14 @@ private:
     QSpinBox* m_tncPort{nullptr};
     QLabel* m_tncStatusDot{nullptr};
     QLabel* m_tncStatusValue{nullptr};
+    // AGWPE host port for Pat (Winlink). All behaviour lives in AgwpeService;
+    // the dialog only adds widgets and feeds radio events in.
+    AgwpeService* m_agwpe{nullptr};
+    QCheckBox* m_agwpeEnable{nullptr};
+    QCheckBox* m_agwpeAutoSetup{nullptr};
+    QCheckBox* m_agwpeArm{nullptr};
+    QSpinBox* m_agwpePort{nullptr};
+    QLabel* m_agwpeStatusValue{nullptr};
     bool m_txFromDigi{false};
     // Number of 250 ms radio-busy retries currently elapsed on the head-of-
     // queue frame. Capped (kMaxKissTxBusyRetries) so a stuck-transmitting
