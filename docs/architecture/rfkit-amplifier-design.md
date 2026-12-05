@@ -67,9 +67,7 @@ deliberately not used (§5).
   `std::optional` out) and one body builder per writable endpoint. Covered by
   `tests/rfkit_protocol_test.cpp`.
 - `core/RfkitConnection.{h,cpp}` — owns the `QNetworkAccessManager`, the poll
-  schedule, the request queue and reconnect. Covered by
-  `tests/rfkit_connection_test.cpp`, a loopback mock of the documented HTTP API
-  (the case `docs/agents/tests-ci.md` allows).
+  schedule, the request queue and reconnect.
 - `gui/RfkitApplet.{h,cpp}` — the applet, category *Amplifiers*, id `RFKIT`.
 - Wiring in `MainWindow_Wiring.cpp`; the Peripherals row in
   `RadioSetupDialog_Peripherals.cpp` (settings group `Rfkit`: `ManualIp`,
