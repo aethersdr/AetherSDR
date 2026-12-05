@@ -140,8 +140,6 @@ void testRestoredPanCenterWinsOverLastFrequency()
           "pan center wins over LastFrequency even on the same band");
 }
 
-}  // namespace
-
 // #7685: an FT8 receiver on the radio holds slice A on 14.074 and the radio
 // puts it on our restored pan, so the pan is centered on the receiver. The
 // operator's last frequency was 7.074. The slice must open there, on the same
@@ -184,6 +182,8 @@ void testReceiverCenteredPanUsesLastFrequency()
     check(d.action == Action::CreateNewPan && freqEq(d.freqMhz, 7.074000),
           "7685: no restored pan: a new pan on LastFrequency, as before");
 }
+
+}  // namespace
 
 int main()
 {
