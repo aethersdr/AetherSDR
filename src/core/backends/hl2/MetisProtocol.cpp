@@ -253,6 +253,13 @@ int sidetoneVolumeFor(bool sidetoneOn, int monitorGainPercent) noexcept
     return (gain * kSidetoneVolumeMax + 50) / 100;
 }
 
+Cc ccCwKeyer(const CwKeyerSettings& keyer, int weight) noexcept
+{
+    (void)keyer;
+    (void)weight;
+    return {};
+}
+
 Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune) noexcept
 {
     const int applied = txAllowed ? level : 0;

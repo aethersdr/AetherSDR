@@ -101,6 +101,11 @@ public:
         int sidetoneVolume = 0;        // 0..kSidetoneVolumeMax; 0 = silent
         int sidetonePitchHz = 600;     // clamped to 200..2250 on the wire
 
+        // The AK4951 board's gateware keyer register 0x0b, written (rotation
+        // and on change) only when set, from the operator's CW sidebar.
+        bool gatewareKeyer = false;
+        CwKeyerSettings keyer;
+
         // Whether the VersaClock should be locked to an external 10 MHz
         // reference at CL1. Carried here so start() can re-send the sequence:
         // the radio boots on its crystal, so every connect is a change.
@@ -294,6 +299,10 @@ public:
     // The AK4951 gateware sidetone: whether to write 0x0f/0x10 at all, and
     // their volume and pitch. A change is queued at once on a running session.
     Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz);
+
+    // The AK4951 gateware keyer: whether to write 0x0b at all, and its settings.
+    // A change is queued at once on a running session.
+    void setGatewareKeyer(bool present, const CwKeyerSettings& keyer);
 
     // Stereo speaker audio for a codec radio: interleaved int16 L,R at 48 kHz,
     // the EP2 rate. Ignored outright when no codec is declared. Bounded — see

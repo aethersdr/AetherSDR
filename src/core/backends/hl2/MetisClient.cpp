@@ -1224,6 +1224,12 @@ void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
         queueOneShotIfRunning(ccCwSidetonePitch(pitchHz));
 }
 
+void MetisClient::setGatewareKeyer(bool present, const CwKeyerSettings& keyer)
+{
+    Q_UNUSED(present);
+    Q_UNUSED(keyer);
+}
+
 void MetisClient::submitSpeakerAudio(const QByteArray& interleavedInt16)
 {
     if (!m_params.hasCodec)
