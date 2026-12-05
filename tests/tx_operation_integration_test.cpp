@@ -282,6 +282,11 @@ public:
         io.m_clients[socket.id()].keepAlive = TciKeepAlive(*now);
     }
     static void tciKeepAliveTick(TciServer& server) { server.m_io->checkKeepAlive(); }
+    // The clock TCI 2.1 §3.5's 200 ms tune window is measured on.
+    static void setTciTuneClock(TciServer& server, const qint64* now)
+    {
+        server.m_tuneNow = [now] { return *now; };
+    }
     // The worker's own close path: live goes false and the producer is
     // invalidated before the controller hears clientClosed.
     static void dropNativeTciClient(TciServer& server, TciClient& socket)
@@ -4683,6 +4688,8 @@ void tciTuneStopsOnlyWhatItMayStop()
         toOther << m.trimmed();
         return static_cast<qint64>(m.size());
     };
+    qint64 now = 1000;
+    TxOperationIntegrationTestAccess::setTciTuneClock(server, &now);
     TxOperationIntegrationTestAccess::addTciTextClient(server, owner, f.radio);
     TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
 
@@ -4715,19 +4722,82 @@ void tciTuneStopsOnlyWhatItMayStop()
     for (int i = 0; i < 5; ++i) {
         QCoreApplication::processEvents();
     }
+    // The clock stands still from here on: every stop below falls inside the
+    // owner's 200 ms window, so only stale ownership could refuse it.
     f.commands.clear();
     tx.startTune();
-    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,false;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
     check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
-          "a client that owned an earlier tune may still stop the operator's (#6200)");
+          "once a client's tune has ended, another client still stops the operator's (#6200)");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    tx.setTuneAvailable(false);
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    tx.setTuneAvailable(true);
+    f.commands.clear();
+    tx.startTune();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
+          "a refused start gives its client no claim on the operator's next tune");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
 
     f.commands.clear();
     TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
     TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning(), "a repeated start keeps the tune its client's: another client still cannot stop it");
     TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,false;"));
-    // A start while tuning re-sends tune:on; the tune stays this client's.
     check(!f.commands.isEmpty() && f.commands.constLast() == "tune:off" && !tx.isTuning(),
           "a repeated start keeps the tune its client's to stop");
+
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    owner.lifetime->live.store(false);   // closing: its disconnect is not handled yet
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    owner.lifetime->live.store(true);
+    check(!tx.isTuning(), "another client's stop ends the tune of a client that is closing");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    // TCI 2.1 §3.5: another client may take control 200 ms after the owner
+    // last changed the tune. Both sides of the window are pinned.
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    check(tx.isTuning(), "fixture: a client's tune is on for the window checks");
+    now += 199;
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning() && !f.commands.contains("tune:off"),
+          "199 ms after the owner's start, another client's stop is refused");
+    check(toOther == QStringList({QStringLiteral("tune:0,true;")}),
+          "a stop refused inside the window is answered with the tune still on");
+    now += 1;
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "200 ms after the owner's start, another client's stop applies (TCI 2.1 §3.5)");
+    check(toOther.count(QStringLiteral("tune:0,false;")) == 1 && !toOther.contains(QStringLiteral("tune:0,true;")),
+          "the accepted stop is broadcast, once, to the client that sent it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    now += 150;
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    now += 150;
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning(), "the window runs from the owner's last change, not its first");
+    now += 50;
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "200 ms after the owner's last change, another client's stop applies");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    now += 1000;
 
     // On the heap: onClientDisconnected ends in deleteLater().
     auto* leaving = new TciClient;
