@@ -1235,7 +1235,12 @@ void MetisClient::setGatewareKeyer(bool present, const CwKeyerSettings& keyer)
     const bool changed = (present && !m_params.gatewareKeyer) || !(keyer == m_params.keyer);
     m_params.gatewareKeyer = present;
     m_params.keyer = keyer;
-    if (present && changed) {
+    if (!present) {
+        // As setGatewareSidetone(): a queued 0x0b must not outlive the codec.
+        std::erase_if(m_oneShot, [](const Cc& bank) { return bank[0] == kC0CwKeyer; });
+        return;
+    }
+    if (changed) {
         queueOneShotIfRunning(ccCwKeyer(keyer));
     }
 }
