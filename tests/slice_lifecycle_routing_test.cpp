@@ -2,6 +2,7 @@
 // Socket-free model, backend encoding and protocol routing. Observations and
 // replies are injected independently; no peer, radio, TX or listening server.
 #include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
 #include "RadioSetupControlFixture.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "core/Ft8AgentClient.h"
@@ -46,6 +47,7 @@ public:
     static void gate(RadioModel& radio, std::function<void()> continuation, bool sessionCurrent = true)
     { radio.runRegistrationGateThen(std::move(continuation), [sessionCurrent] { return sessionCurrent; }); }
     static qsizetype retirementCount(const RadioModel& radio) { return radio.m_sliceRetirements.size(); }
+    static void ensureDefaultSlice(RadioModel& radio) { radio.ensureDefaultSlicePreferringRestoredPan(); }
     static auto pendingReference(const RadioModel& radio, quint64 ticket)
     { return std::weak_ptr<RadioModel::PendingSliceCreate>(radio.m_pendingSliceCreates.value(ticket)); }
     static void quarantine(RadioModel& radio, int id)
@@ -677,6 +679,32 @@ void receiverSliceFromFeed()
     f.backend->live = false;
     emit feed.receiverSlice(3);
     check(!f.radio.isSliceReserved(3), "a feed status while disconnected reserves nothing");
+}
+
+// A slot reserved for a program on the radio sends the default slice to
+// LastFrequency on the restored pan; with none, the pan's center wins (#3212).
+void defaultSliceBesideReservedReceiver()
+{
+    auto& settings = AppSettings::instance();
+    settings.setValue(QStringLiteral("LastFrequency"), QStringLiteral("7.100000"));
+    settings.setValue(QStringLiteral("LastMode"), QStringLiteral("USB"));
+    const auto restore = qScopeGuard([&settings] {
+        settings.remove(QStringLiteral("LastFrequency"));
+        settings.remove(QStringLiteral("LastMode"));
+    });
+    Fixture f;
+    f.backend->creates.clear();
+    RadioModelSliceLifecycleTestAccess::ensureDefaultSlice(f.radio);
+    check(f.backend->creates.size() == 1
+              && f.backend->creates.back().panId == QLatin1String("capture/one")
+              && f.backend->creates.back().frequencyHz == 14200000.0,
+          "no reserved slot: the default slice opens at the restored pan's center");
+    f.radio.reserveSlice(0, QStringLiteral("FT8 receiver"));   // the slice on that pan, at its center
+    RadioModelSliceLifecycleTestAccess::ensureDefaultSlice(f.radio);
+    check(f.backend->creates.size() == 2
+              && f.backend->creates.back().panId == QLatin1String("capture/one")
+              && f.backend->creates.back().frequencyHz == 7100000.0,
+          "a reserved slot: the default slice opens at LastFrequency on the same pan");
 }
 
 // Registration waits for the gate, runs once, and never waits forever.
@@ -1467,6 +1495,7 @@ int main(int argc, char** argv)
     receiverSliceFromStatus();
     receiverSliceReadFence();
     receiverSliceFromFeed();
+    defaultSliceBesideReservedReceiver();
     registrationGate();
     completedCreationReleasesState();
     answeredSelectionAndInhibit();
