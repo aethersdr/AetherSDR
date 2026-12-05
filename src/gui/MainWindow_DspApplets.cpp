@@ -958,7 +958,8 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
         comp->setEnabled(enable);
     }
 
-    m_lastAppliedProcEnable = enable;
+    // Caches PROC, not the compressor, so when a preset is written is unchanged.
+    m_lastAppliedProcEnable = on;
     m_lastAppliedProcLevel = level;
 
     // OPERATOR INTENT ONLY claims the shared compressor.
