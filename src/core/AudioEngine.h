@@ -606,6 +606,9 @@ public:
     // (bit txIndex(TxVoiceFunction)); the strip skips them meanwhile
     // (TxVoiceProcessor::setRadioHeldFunctions). Any thread.
     void setTxRadioHeldFunctions(quint8 mask);
+    // Whether the radio's modulator holds the compressor now: its own
+    // compressor runs and publishes TX:COMPPEAK itself.
+    bool txRadioHoldsCompression() const;
 
     // ── Master RX bypass ─────────────────────────────────────────
     // Sibling of the TX bypass plumbing above.  Same snapshot-and-

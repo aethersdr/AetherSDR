@@ -8930,6 +8930,13 @@ if(AETHER_HL2_TX_TXA)
     target_link_libraries(hl2_tx_stages_gate_test PRIVATE aethercore Qt6::Core)
     add_test(NAME hl2_tx_stages_gate_test COMMAND hl2_tx_stages_gate_test)
 
+    # The radio's voice-stage meters (#7524 condition 3): readings, publication
+    # on the compiled WDSP, and the backend's names. Socket-free.
+    add_executable(hl2_tx_stage_meters_test tests/hl2_tx_stage_meters_test.cpp)
+    target_include_directories(hl2_tx_stage_meters_test PRIVATE src tests)
+    target_link_libraries(hl2_tx_stage_meters_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+    add_test(NAME hl2_tx_stage_meters_test COMMAND hl2_tx_stage_meters_test)
+
     # The maxi owner policy wired to the stages: one owner per function between
     # the AetherTX strip and the radio, per block, never two (exhaustive).
     add_executable(hl2_tx_voice_owners_test tests/hl2_tx_voice_owners_test.cpp)

@@ -341,6 +341,10 @@ private:
     friend struct Hl2MixHeadroomTestAccess;
     friend struct Hl2RxAntennaTestAccess;
     friend struct Hl2TxGateTestAccess;
+    // Sets the wanted voice stages and defines the meters, so the stage
+    // meters can be followed from Hl2TxDsp's signals to meterUpdate without
+    // a socket (hl2_tx_stage_meters_test).
+    friend struct Hl2TxStageMeterTestAccess;
     friend struct Hl2UnkeyHoldTestAccess;
     // Hands receiver 0 a configured Hl2RxDsp so the APF and AGC-off verbs can
     // be followed from the seam into WDSP without a socket.
@@ -1436,6 +1440,12 @@ private:
     // the on-air level up to this target. Seeded with Config's default as a literal
     // (Hl2TxDsp is forward-declared); a static_assert in Hl2Backend.cpp pins them.
     double m_alcTargetPeak = 0.95;
+
+    // The voice stages this radio's TxProcessing row asks of the modulator,
+    // as startConnect() handed them over (all off without a row). defineMeters()
+    // declares a stage's meter only when the stage is wanted, so a radio with
+    // no stage on shows no meter that could never move.
+    WdspChannel::TxVoiceStages m_txStagesWanted;
 
     // The AGC threshold -> WDSP gain ceiling map is
     // Hl2DbReference::agcCeilingDbAtReference() via m_dbRef.agcCeilingDb(), so

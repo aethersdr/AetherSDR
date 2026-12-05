@@ -615,6 +615,83 @@ const WdspChannel::TxVoiceStages* Hl2TxDsp::appliedTxVoiceStages() const noexcep
 #endif
 }
 
+Hl2TxDsp::TxStageMeterReadings Hl2TxDsp::txStageMeterReadings(
+    const WdspChannel::TxVoiceStages& running, const TxMeterReader& read)
+{
+    using M = WdspChannel::TxMeter;
+    TxStageMeterReadings r;
+    if (!read) {
+        return r;
+    }
+    // A meter at or below the flushed value has not measured anything yet.
+    const auto live = [](double v) {
+        return std::isfinite(v) && v > WdspChannel::kTxMeterFlushedDb;
+    };
+    if (running.eq.enabled) {
+        const double v = read(M::EqPeak);
+        if (live(v)) {
+            r.eqPeakDbfs = static_cast<float>(v);
+        }
+    }
+    if (running.leveler.enabled) {
+        // WDSP's TXA_LVLR_GAIN reads negative for a boost (wdsp_tx_stages_test
+        // T-LVL-1); published the way round an operator reads a gain.
+        const double v = read(M::LevelerGain);
+        if (live(v)) {
+            r.levelerGainDb = static_cast<float>(-v);
+        }
+    }
+    if (running.cfc.enabled) {
+        const double v = read(M::CfcGain);
+        if (live(v)) {
+            r.cfcGainDb = static_cast<float>(v);
+        }
+    }
+    if (running.compressor.enabled) {
+        // WDSP's compressor is a clipper at envelope 1.0 after its gain
+        // (compress.c), so what it removes at the peak is how far its input
+        // peak, raised by the gain, goes over 0 dBFS. Its input is metered by
+        // the last stage meter that runs before it in xtxa (TXA.c: mic, EQ,
+        // leveler, CFC, then bp0). COMP_PK is not used: it is the clipped
+        // level, and a read between the two meters' updates would mix blocks.
+        const M before = running.cfc.enabled     ? M::CfcPeak
+                       : running.leveler.enabled ? M::LevelerPeak
+                       : running.eq.enabled      ? M::EqPeak
+                                                 : M::MicPeak;
+        const double in = read(before);
+        if (live(in)) {
+            const double over = in + running.compressor.gainDb;
+            r.compressionDb = static_cast<float>(std::clamp(over, 0.0, 25.0));
+        }
+    }
+    return r;
+}
+
+void Hl2TxDsp::publishTxStageMeters()
+{
+#if AETHER_HL2_TX_TXA
+    const WdspChannel::TxVoiceStages* running = appliedTxVoiceStages();
+    if (!m_channel || running == nullptr || !running->anyEnabled()) {
+        return;
+    }
+    const WdspChannel* channel = m_channel.get();
+    const TxStageMeterReadings r = txStageMeterReadings(
+        *running, [channel](WdspChannel::TxMeter m) { return channel->txMeter(m); });
+    if (r.eqPeakDbfs) {
+        emit eqPeak(*r.eqPeakDbfs);
+    }
+    if (r.levelerGainDb) {
+        emit levelerGain(*r.levelerGainDb);
+    }
+    if (r.cfcGainDb) {
+        emit cfcGain(*r.cfcGainDb);
+    }
+    if (r.compressionDb) {
+        emit compression(*r.compressionDb);
+    }
+#endif
+}
+
 void Hl2TxDsp::decideTxVoiceStages()
 {
 #if AETHER_HL2_TX_TXA
@@ -935,6 +1012,8 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
     // POST-ALC audio peak, before the modulator: it sits at the ALC target while
     // the ALC reduces. The envelope of the modulated IQ is not measured here.
     emit alcPeak(postAlcPeak > 0.0f ? 20.0f * std::log10(postAlcPeak) : -140.0f);
+    // The radio's own stages, beside the levels above (condition 3 of #7524).
+    publishTxStageMeters();
 
     // TX filter taps, once per ~100 ms of input. TXA's output lags its input
     // by a few blocks, so a per-block pair would read a loss at every key-down;

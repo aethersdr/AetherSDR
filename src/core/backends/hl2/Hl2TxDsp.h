@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <array>
@@ -166,6 +167,29 @@ public:
     // null without a channel. appliedTxVoiceStages() is what the channel runs:
     // it also has the stages being released, at their ramped parameters.
     [[nodiscard]] const WdspChannel::TxVoiceStages* radioOwnedTxVoiceStages() const noexcept;
+
+    // What the radio's voice stages report for one block, from WDSP's TXA
+    // meters. Empty for a stage the channel does not run, and for a meter
+    // still at its flushed value (WdspChannel::kTxMeterFlushedDb or below,
+    // which a running CFC reads before its first frame). The phase rotator has
+    // no meter: an all-pass filter changes no level. CESSB is read at the
+    // compressor's meter.
+    struct TxStageMeterReadings
+    {
+        std::optional<float> eqPeakDbfs;     // TXA_EQ_PK, the EQ's output peak
+        std::optional<float> levelerGainDb;  // gain the leveler applies, + = boost
+        std::optional<float> cfcGainDb;      // TXA_CFC_GAIN as WDSP reports it
+        // Compression, positive dB, 0..25 (TX:COMPPEAK's convention): how far
+        // the compressor's input peak, raised by its gain, goes over its clip
+        // level (envelope 1.0, compress.c). TXA has no compressor gain meter;
+        // the input is the last running stage's meter in front of it (CFC,
+        // leveler, EQ, else the microphone meter). bp0 sits between that meter
+        // and the compressor, so audio outside the passband counts too.
+        std::optional<float> compressionDb;
+    };
+    using TxMeterReader = std::function<double(WdspChannel::TxMeter)>;
+    [[nodiscard]] static TxStageMeterReadings txStageMeterReadings(
+        const WdspChannel::TxVoiceStages& running, const TxMeterReader& read);
     // Functions released mid-over that the channel still runs while they ramp
     // to neutral or sit there (bit txIndex(f)); 0 between overs.
     [[nodiscard]] std::uint8_t txVoiceReleasingFunctions() const noexcept { return m_releaseMask; }
@@ -287,6 +311,14 @@ signals:
     // radioHeldFunctions() changed: set at an over's first block, cleared at
     // reset(). For TxVoiceProcessor::setRadioHeldFunctions.
     void radioHeldFunctionsChanged(quint8 mask);
+    // The radio's voice stages, published beside micPeak after each block
+    // for every stage the channel runs (a stage ramping out after a mid-over
+    // release included), from txStageMeterReadings(). Nothing for a stage that
+    // is off, and nothing in the phasing build, which has no stages.
+    void eqPeak(float dbfs);
+    void levelerGain(float db);
+    void cfcGain(float db);
+    void compression(float db);
 
 private:
     // Build (or rebuild) whatever modulator this build compiled in. Both
@@ -324,6 +356,7 @@ private:
     void pushChannelTxVoiceStages();
     void advanceReleaseRamp();
     void publishRadioHeld(std::uint8_t mask);
+    void publishTxStageMeters();
 
     Config m_config;
     TxCoordinator::Context m_txContext;

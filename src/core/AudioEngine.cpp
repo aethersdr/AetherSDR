@@ -9719,6 +9719,11 @@ void AudioEngine::setTxRadioHeldFunctions(quint8 mask)
     m_txVoiceProcessor->setRadioHeldFunctions(mask);
 }
 
+bool AudioEngine::txRadioHoldsCompression() const
+{
+    return (m_txVoiceProcessor->radioHeldFunctions() >> txIndex(TxVoiceFunction::Compressor)) & 1u;
+}
+
 void AudioEngine::onTxAudioReady()
 {
     // If a TCI client is actively feeding TX audio (binary frames via

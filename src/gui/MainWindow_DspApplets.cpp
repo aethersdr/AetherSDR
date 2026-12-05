@@ -1213,10 +1213,16 @@ void MainWindow::wireHostModulatedVoiceChain()
         // ClientComp reports gain reduction as a value <= 0. Negate, do not
         // abs(): a positive gainReductionDb would be a bug upstream and
         // abs() would render it as heavy compression.
-        const float reduction = comp->isEnabled() ? -comp->gainReductionDb() : 0.0f;
-        m_radioModel.meterModel().updateValueByName(
-            QStringLiteral("TX"), QStringLiteral("COMPPEAK"),
-            qBound(0.0f, reduction, 25.0f));
+        // While the radio's own compressor runs (the modulator holds the
+        // function to the end of the over), the radio publishes TX:COMPPEAK
+        // itself (Hl2Backend), and a 0 from the skipped ClientComp here would
+        // overwrite it 20 times a second.
+        if (!m_audio->txRadioHoldsCompression()) {
+            const float reduction = comp->isEnabled() ? -comp->gainReductionDb() : 0.0f;
+            m_radioModel.meterModel().updateValueByName(
+                QStringLiteral("TX"), QStringLiteral("COMPPEAK"),
+                qBound(0.0f, reduction, 25.0f));
+        }
 
         // Mirror the strip back onto PROC, so toggling the compressor there
         // does not leave the button lying. applySpeechProcessorState() emits

@@ -428,7 +428,8 @@ by the same law the automatic RF-gain loop uses (`Hl2AutoGainPolicy.h`).
 
 ### Meters
 
-`Hl2Backend::defineMeters` defines twelve meters. They reach clients through the
+`Hl2Backend::defineMeters` defines twelve meters, and up to three more for the
+radio's own voice stages (13 to 15, below). They reach clients through the
 generic `meter` resource; the HL2 chooses the indices, since the radio assigns
 none. Each additional receiver adds one `SLC` / `LEVEL` meter at index
 100 + receiver number (`sourceIndex` is the receiver number; same unit and
@@ -448,6 +449,9 @@ range).
 | 10 | `TX` | `SC_FILT_1` | `dBFS` | -140 to 0 | Transmit audio after the ALC, into the modulator |
 | 11 | `TX` | `SC_FILT_2` | `dBFS` | -140 to 0 | Modulated transmit IQ, the modulator's output |
 | 12 | `RAD` | `PACURRENT` | `Amps` | 0 to 2.07 | PA drain current; converted from the schematic, not checked against an ammeter |
+| 13 | `TX` | `EQPEAK` | `dBFS` | -100 to 0 | The radio's transmit EQ output peak; only when the EQ is on |
+| 14 | `TX` | `LEVELERGAIN` | `dB` | 0 to 20 | Gain the radio's leveler applies; only when the leveler is on |
+| 15 | `TX` | `CFCGAIN` | `dB` | -20 to 20 | The radio's CFC: loudest bin relative to its limit; only when the CFC is on |
 
 `FWDPWR` and `REFPWR` are labelled uncalibrated in their definitions: the value
 comes from an uncalibrated reference curve, not a calibrated power reading.
@@ -455,6 +459,10 @@ comes from an uncalibrated reference curve, not a calibrated power reading.
 check compares. In FM and AM the pair cannot show a loss: the FM IQ envelope is
 constant, and the AM carrier holds the output within about 6 dB of the input.
 No pair is emitted for a window in which the modulator dropped a block.
+Meters 13 to 15 are defined only when this radio's `TxProcessing` settings
+switch the stage on, and are published only while the stage runs. While the
+radio's compressor runs, `COMPPEAK` (8) is its compression: how far its input
+peak, raised by its gain, goes over its clip level, from WDSP's meter in front of it.
 
 ### Not offered
 

@@ -656,6 +656,22 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         m_alcGainDb = db;
         emit meterUpdate(QStringLiteral("TX:ALCGAIN"), db);
     });
+    // The radio's own voice stages (#7524 condition 3), published only while
+    // the stage runs. The compressor reuses TX:COMPPEAK, the meter the Phone
+    // applet's compression gauge already reads; while the radio's compressor
+    // runs, MainWindow's ClientComp poll leaves that meter to it.
+    connect(m_txDsp, &Hl2TxDsp::eqPeak, this, [this](float dbfs) {
+        emit meterUpdate(QStringLiteral("TX:EQPEAK"), dbfs);
+    });
+    connect(m_txDsp, &Hl2TxDsp::levelerGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:LEVELERGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::cfcGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:CFCGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::compression, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:COMPPEAK"), db);
+    });
     // The modulator's own copy of the mic gain, for healthSnapshot(). Reported
     // ALONGSIDE m_micLevel rather than instead of it: the operator's request and
     // the modulator's state are different facts, and a diagnosis needs to see
@@ -3317,12 +3333,14 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     // TxProcessing row, all off without one. The owner policy decides per
     // block which of them run (Hl2TxVoiceOwners.h). A document the channel
     // would refuse must not cost the transmitter: then nothing is requested.
+    m_txStagesWanted = {};
     {
         const WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(
             TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial)));
         std::string why;
         if (WdspChannel::txVoiceStagesValid(wanted, tc.outputSampleRateHz, &why)) {
             tc.txStages = wanted;
+            m_txStagesWanted = wanted;
         } else {
             qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
                                   " no voice stages requested:" << QString::fromStdString(why);
@@ -9767,6 +9785,26 @@ void Hl2Backend::defineMeters()
     // Full scale is the converter's top count (about 2.07 A); hl2PaCurrentAmps().
     def(12, QStringLiteral("RAD"), QStringLiteral("PACURRENT"), QStringLiteral("Amps"),
         0.0, hl2PaCurrentAmps(4095), QStringLiteral("PA drain current"));
+    // The radio's voice stages (Hl2TxDsp::txStageMeterReadings), each only
+    // when this radio's TxProcessing row wants it: a stage that is off never
+    // publishes, and a meter that can never move must not be shown. The
+    // compressor needs none of its own: it publishes TX:COMPPEAK (meter 8).
+    // No meter for the phase rotator (an all-pass filter changes no level).
+    if (m_txStagesWanted.eq.enabled) {
+        def(13, QStringLiteral("TX"), QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
+            -100.0, 0.0, QStringLiteral("Transmit EQ output peak (radio's EQ)"));
+    }
+    if (m_txStagesWanted.leveler.enabled) {
+        def(14, QStringLiteral("TX"), QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
+            0.0, WdspChannel::kTxLevelerMaxGainDb,
+            QStringLiteral("Gain the radio's leveler applies"));
+    }
+    if (m_txStagesWanted.cfc.enabled) {
+        // WDSP's CFC_GAIN: the loudest bin after the CFC's gain, relative to
+        // its limit. Above 0 dB the CFC compresses that bin by that much.
+        def(15, QStringLiteral("TX"), QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
+            -20.0, 20.0, QStringLiteral("CFC: loudest bin relative to its limit"));
+    }
 }
 
 void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)
