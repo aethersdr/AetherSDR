@@ -142,7 +142,8 @@ struct Hl2HardwareOptions {
     }
 
     // Whether the gateware's own CW sidetone registers (0x0f/0x10) exist. Read
-    // from HL2 gateware 74.2 localaudio.v, which only the AK4951 board builds.
+    // from HL2 gateware 74.2 localaudio.v, which the AK4951 board builds. The
+    // SquareSDR 2 runs its own gateware line with no public RTL: unverified.
     [[nodiscard]] constexpr bool hasGatewareSidetone() const noexcept
     {
         return codec == Codec::Ak4951;

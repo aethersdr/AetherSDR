@@ -748,8 +748,9 @@ void MetisClient::stopSession(bool sendStopPacket)
     resetBandscopeGate();
     failPendingBandscopeFrame(QStringLiteral("the radio stopped streaming"));
     m_params.bandscope = false;
-    // An interrupted write must not finish in the next session. Three kinds of
-    // bank: the two below, and the CL1 VersaClock sequence (dropQueuedCl1Banks()):
+    // An interrupted write must not finish in the next session. Four kinds of
+    // bank: the two below, the AK4951 sidetone banks (in the predicate), and the
+    // CL1 VersaClock sequence (dropQueuedCl1Banks()):
     //   - the IO board's five-bank I2C write, which a later session would
     //     complete against a board that may have been power-cycled since;
     //   - the 0x09 drive bank. It carries the PA enable and the ATU tune
@@ -762,7 +763,10 @@ void MetisClient::stopSession(bool sendStopPacket)
     std::erase_if(m_oneShot, [](const Cc& bank) {
         const bool ioBoardWrite = bank[0] == kC0I2c2 && bank[1] == kI2cCookieWrite
                                && bank[2] == (kI2cStopAtEnd | kIoBoardI2cAddr);
-        return ioBoardWrite || bank[0] == kC0TxDrive;
+        // The sidetone banks belong to this board: the next session may be a
+        // bare HL2, and an AK4951 session restates both in its rotation.
+        return ioBoardWrite || bank[0] == kC0TxDrive
+            || bank[0] == kC0CwConfig || bank[0] == kC0CwHangPitch;
     });
     m_ioBoardTxFreqSent = false;
     // Same rule, higher stakes: a half-sent VersaClock sequence finishing in
@@ -1206,15 +1210,18 @@ void MetisClient::setLocalCodec(bool present)
 
 void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
 {
-    const bool changed = present != m_params.gatewareSidetone
-        || volume != m_params.sidetoneVolume || pitchHz != m_params.sidetonePitchHz;
+    const bool switchedOn = present && !m_params.gatewareSidetone;
+    const bool volumeChanged = switchedOn || volume != m_params.sidetoneVolume;
+    const bool pitchChanged = switchedOn || pitchHz != m_params.sidetonePitchHz;
     m_params.gatewareSidetone = present;
     m_params.sidetoneVolume = volume;
     m_params.sidetonePitchHz = pitchHz;
-    if (changed && present) {
+    if (!present)
+        return;
+    if (volumeChanged)
         queueOneShotIfRunning(ccCwSidetoneVolume(volume));
+    if (pitchChanged)
         queueOneShotIfRunning(ccCwSidetonePitch(pitchHz));
-    }
 }
 
 void MetisClient::submitSpeakerAudio(const QByteArray& interleavedInt16)
@@ -2260,14 +2267,15 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         m_requestOnBuiltPacket = true;
     } else {
         // The rotation is every receiver's NCO, then gain, then 0x0e (ADC
-        // assignment / TX LNA gain):
-        // numRx + 2 slots. Each receiver's NCO is RE-ASSERTED rather than sent
+        // assignment / TX LNA gain): numRx + 2 slots, plus the route bank and,
+        // on an AK4951 board, the two sidetone banks below. Each receiver's NCO is RE-ASSERTED rather than sent
         // once, for the same reason the config bank is — a radio that resets or
         // reconnects mid-session must not be left with a stale NCO on the
         // receivers nobody happens to be tuning.
         //
         // At 381 EP2 packets/s and four receivers that refreshes each bank ~64
-        // times a second, which is well inside anything the operator can see.
+        // times a second, ~48 on an AK4951 board (~42 with the route bank), which
+        // is well inside anything the operator can see.
         // `slotCount`, not `slots`: Qt #defines `slots` to nothing.
         // Plus the 0x09 route bank once this session's route has left ANT
         // (m_txRouteInRotation); a session that never did has no such slot.

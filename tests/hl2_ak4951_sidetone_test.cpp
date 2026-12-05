@@ -13,6 +13,8 @@
 #include "core/backends/hl2/MetisClient.h"
 #include "core/backends/hl2/MetisProtocol.h"
 #include "core/backends/ModelControlRequest.h"
+#include "core/backends/RestoredRadioState.h"
+#include "TestSettingsProfile.h"
 
 #include <QCoreApplication>
 #include <QMetaObject>
@@ -151,7 +153,7 @@ void codecSelection()
     hw.codec = Hl2HardwareOptions::Codec::Ak4951;
     check(hw.hasGatewareSidetone(), "the AK4951 board has the gateware sidetone");
     hw.codec = Hl2HardwareOptions::Codec::SquareSdr2;
-    check(!hw.hasGatewareSidetone(), "SquareSDR 2 is not the localaudio.v build");
+    check(!hw.hasGatewareSidetone(), "SquareSDR 2 is excluded: its gateware is unverified");
 }
 
 void rotation()
@@ -171,10 +173,13 @@ void rotation()
               "with the volume and pitch it was started with");
 
         c.setGatewareSidetone(true, 0, 700);
-        check(MetisClientTestAccess::oneShotQueued(c) == 2,
-              "a change queues both banks at once on a running session");
+        check(MetisClientTestAccess::oneShotQueued(c) == 1,
+              "a volume change queues only the volume bank on a running session");
         const Seen after = scan(c, 16);
         check(after.volume == ccCwSidetoneVolume(0), "sidetone off reaches the wire as volume 0");
+        c.setGatewareSidetone(true, 0, 900);
+        check(MetisClientTestAccess::oneShotQueued(c) == 1,
+              "a pitch change queues only the pitch bank");
     }
     {
         MetisClient c;
@@ -185,6 +190,34 @@ void rotation()
         check(MetisClientTestAccess::oneShotQueued(c) == 0, "a bare HL2 queues neither bank");
         const Seen s = scan(c, 32);
         check(s.volumeBanks == 0 && s.pitchBanks == 0, "a bare HL2 never writes 0x0f or 0x10");
+    }
+    {
+        MetisClient c;
+        MetisClient::Params p;
+        p.hasCodec = true;
+        p.gatewareSidetone = true;
+        p.sidetoneVolume = 33;
+        p.sidetonePitchHz = 800;
+        p.txRoute = TxRoute::Rf1;   // the 0x09 route bank joins the rotation
+        MetisClientTestAccess::startWithoutSocket(c, p);
+        const Seen s = scan(c, 16);
+        check(s.volume == ccCwSidetoneVolume(33) && s.pitch == ccCwSidetonePitch(800),
+              "with the route bank in the rotation, both sidetone banks still go out");
+    }
+    {
+        MetisClient c;
+        MetisClient::Params p;
+        p.hasCodec = true;
+        p.gatewareSidetone = true;
+        p.sidetoneVolume = 64;
+        p.sidetonePitchHz = 700;
+        MetisClientTestAccess::startWithoutSocket(c, p);
+        c.setGatewareSidetone(true, 10, 900);
+        check(MetisClientTestAccess::oneShotQueued(c) == 2,
+              "a volume and pitch change queues both banks");
+        c.stop();
+        check(MetisClientTestAccess::oneShotQueued(c) == 0,
+              "stop() drops the queued sidetone banks");
     }
 }
 
@@ -221,6 +254,18 @@ void backendWiring()
     check(p.sidetoneVolume == 127 && p.sidetonePitchHz == 750,
           "monitor gain and CW pitch follow into the client");
 
+    RestoredRadioState saved;
+    saved.cwSidetone = 0;
+    saved.monGainCw = 80;
+    b.applyRestoredState(saved);
+    p = Access::clientParams(b);
+    check(p.sidetoneVolume == 0, "a restored sidetone-off reaches the gateware as volume 0");
+    saved.cwSidetone = 1;
+    b.applyRestoredState(saved);
+    p = Access::clientParams(b);
+    check(p.sidetoneVolume == sidetoneVolumeFor(true, 80),
+          "a restored monitor gain reaches the gateware");
+
     Access::setCodec(b, Hl2HardwareOptions::Codec::None);
     p = Access::clientParams(b);
     check(!p.gatewareSidetone, "codec removed: the client stops writing the registers");
@@ -230,6 +275,11 @@ void backendWiring()
 
 int main(int argc, char** argv)
 {
+    TestSettingsProfile profile(QStringLiteral("hl2-ak4951-sidetone-test"));
+    if (!profile.isValid()) {
+        std::fprintf(stderr, "Cannot create isolated settings profile\n");
+        return 1;
+    }
     QCoreApplication app(argc, argv);
     encoders();
     codecSelection();
