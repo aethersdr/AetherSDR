@@ -20,6 +20,7 @@
 #include "MixerControlAvailability.h"
 #include "PcMicGain.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "PersistentDialog.h"
 #include "SpectrumOverlayMenu.h"
 #include "RfGainPresentation.h"
@@ -2270,8 +2271,11 @@ void MainWindow::wireRadioModel()
             // a transmission that has ended, and left on the face it reads as
             // the gain being applied now.
             m_appletPanel->phoneCwApplet()->resetAlcGain();
-            m_appletPanel->phoneCwApplet()->resetTxStageMeters();
+            m_appletPanel->txProcApplet()->resetTxStageMeters();
         }
+        // The radio's stages change only between overs: TX proc refuses a
+        // change while transmitting, and says so.
+        m_appletPanel->txProcApplet()->setTransmitting(tx);
         if (tx) {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator, "QLabel { color: white; background: {{color.accent.danger}}; font-weight: bold; "
                 "font-size: 21px; border-radius: 4px; padding: 0px 1px; }");

@@ -1595,6 +1595,7 @@ set(GUI_SOURCES
     src/gui/AetherClockApplet.cpp
     src/gui/WfmApplet.cpp
     src/gui/PureSignalApplet.cpp
+    src/gui/TxProcApplet.cpp
     src/gui/WfmLockScope.cpp
     src/gui/ClockAlignmentWidget.cpp
     src/gui/ClientEqApplet.cpp

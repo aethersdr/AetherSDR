@@ -4,14 +4,15 @@
 //              HL2 declares them (source TX, no explicit waveform index):
 //              defined or not, a sample unconverted, cleared on withdrawal,
 //              on disconnect (clear) and on a TX slice change, and says so
-//   T-GAUGE-2  PhoneCwApplet builds one gauge per stage, hidden; each shows only
-//              while its meter is defined, a reading moves it, a reset or a
-//              withdrawal puts it back to its floor (no reading), and the
-//              other panels' gauges are untouched
+//   T-GAUGE-2  the TX proc applet builds one gauge per stage, hidden; each
+//              shows only while its meter is defined, a reading moves it, a
+//              reset or a withdrawal puts it back to its floor (no reading);
+//              the Phone applet no longer carries them
 
 #include "TestSettingsProfile.h"
 #include "gui/HGauge.h"
 #include "gui/PhoneCwApplet.h"
+#include "gui/TxProcApplet.h"
 #include "models/MeterModel.h"
 
 #include <QApplication>
@@ -120,7 +121,7 @@ void modelRouting()
           "T-GAUGE-1: disconnect (clear) drops the definitions and the readings");
 }
 
-HGauge* gauge(PhoneCwApplet& applet, const char* name)
+HGauge* gauge(QWidget& applet, const char* name)
 {
     // HGauge has no Q_OBJECT: find it as a QWidget (phone_cw_level_meter_state_test).
     return static_cast<HGauge*>(applet.findChild<QWidget*>(QString::fromLatin1(name)));
@@ -128,14 +129,19 @@ HGauge* gauge(PhoneCwApplet& applet, const char* name)
 
 void appletGauges()
 {
-    PhoneCwApplet applet;
-    HGauge* eq = gauge(applet, "phoneRadioEqGauge");
-    HGauge* lvl = gauge(applet, "phoneRadioLevelerGauge");
-    HGauge* cfc = gauge(applet, "phoneRadioCfcGauge");
-    HGauge* alcGain = gauge(applet, "phoneAlcGainGauge");
-    check(eq && lvl && cfc && alcGain, "T-GAUGE-2: one gauge per stage, beside ALC Gain");
-    if (!eq || !lvl || !cfc || !alcGain) {
+    TxProcApplet applet;
+    HGauge* eq = gauge(applet, "txProcEqGauge");
+    HGauge* lvl = gauge(applet, "txProcLevelerGauge");
+    HGauge* cfc = gauge(applet, "txProcCfcGauge");
+    check(eq && lvl && cfc, "T-GAUGE-2: one gauge per stage, in the TX proc applet");
+    if (!eq || !lvl || !cfc) {
         return;
+    }
+    {
+        PhoneCwApplet phone;
+        check(!gauge(phone, "phoneRadioEqGauge") && !gauge(phone, "phoneRadioLevelerGauge")
+                  && !gauge(phone, "phoneRadioCfcGauge") && gauge(phone, "phoneAlcGainGauge"),
+              "T-GAUGE-2: the Phone applet keeps ALC Gain and no longer carries the stage gauges");
     }
     check(eq->isHidden() && lvl->isHidden() && cfc->isHidden(),
           "T-GAUGE-2: every stage gauge is built hidden (the panel is shared)");
@@ -146,7 +152,7 @@ void appletGauges()
 
     applet.setHasTxStageMeter(0, true);
     applet.setHasTxStageMeter(2, true);
-    check(!eq->isHidden() && lvl->isHidden() && !cfc->isHidden() && alcGain->isHidden(),
+    check(!eq->isHidden() && lvl->isHidden() && !cfc->isHidden(),
           "T-GAUGE-2: a defined meter shows its gauge, and only its gauge");
 
     applet.updateTxStageMeter(0, -7.5f);
@@ -172,7 +178,7 @@ void appletGauges()
 int main(int argc, char** argv)
 {
     qputenv("AETHER_AUTOMATION", "1");
-    TestSettingsProfile profile(QStringLiteral("phone-tx-stage-gauges-test"));
+    TestSettingsProfile profile(QStringLiteral("tx-stage-gauges-test"));
     QApplication app(argc, argv);
     modelRouting();
     appletGauges();

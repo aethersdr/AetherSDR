@@ -25,6 +25,7 @@
 #include "PhoneApplet.h"
 #include "PanadapterStack.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "SpectrumWidget.h"
 #include "TitleBar.h"
 #include "ClientChainApplet.h"
@@ -35,6 +36,7 @@
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/HostVoiceChainPolicy.h"
+#include "core/TxProcessingOwnerView.h"
 #include "core/LogManager.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -45,6 +47,7 @@
 #include <QStatusBar>
 #include <QTimer>
 
+#include <array>
 #include <memory>
 
 #include <algorithm>
@@ -509,12 +512,12 @@ void MainWindow::wireDspApplets()
     // ALC Gain row: presence on the definition signals, readings only while
     // transmitting with a sample. MeterModel::TxStageMeter order = the
     // applet's stage index.
-    static_assert(PhoneCwApplet::kTxStageGaugeCount == MeterModel::kTxStageMeterCount,
-                  "one Phone gauge per radio stage meter");
+    static_assert(TxProcApplet::kTxStageGaugeCount == MeterModel::kTxStageMeterCount,
+                  "one TX proc gauge per radio stage meter");
     {
         auto syncTxStageRows = [this] {
             for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
-                m_appletPanel->phoneCwApplet()->setHasTxStageMeter(
+                m_appletPanel->txProcApplet()->setHasTxStageMeter(
                     i, m_radioModel.meterModel().hasTxStageMeter(
                            static_cast<MeterModel::TxStageMeter>(i)));
             }
@@ -532,11 +535,38 @@ void MainWindow::wireDspApplets()
             && m_radioModel.meterModel().hasTxStageMeterValue(
                    static_cast<MeterModel::TxStageMeter>(which));
         if (live) {
-            m_appletPanel->phoneCwApplet()->updateTxStageMeter(which, value);
+            m_appletPanel->txProcApplet()->updateTxStageMeter(which, value);
         } else {
-            m_appletPanel->phoneCwApplet()->resetTxStageMeter(which);
+            m_appletPanel->txProcApplet()->resetTxStageMeter(which);
         }
     });
+    // TX proc (HL2): who runs each voice function follows what is switched on
+    // in the strip and in the radio's document; the EQ applet's TX bands are
+    // the radio's EQ bands (one EQ surface).
+    if (TxProcApplet* txp = m_appletPanel->txProcApplet()) {
+        connect(txp, &TxProcApplet::ownersChanged, this, &MainWindow::syncTxProcOwners);
+        connect(txp, &TxProcApplet::availabilityChanged, this, [this, txp](bool available) {
+            if (available) {
+                std::array<int, 8> bands{};
+                for (int i = 0; i < EqualizerModel::BandCount; ++i) {
+                    bands[i] = m_radioModel.equalizerModel().txBand(
+                        static_cast<EqualizerModel::Band>(i));
+                }
+                txp->setEqBands(bands);
+            }
+            syncTxProcOwners();
+        });
+        connect(&m_radioModel.equalizerModel(), &EqualizerModel::txStateChanged, txp, [this, txp] {
+            std::array<int, 8> bands{};
+            for (int i = 0; i < EqualizerModel::BandCount; ++i) {
+                bands[i] = m_radioModel.equalizerModel().txBand(static_cast<EqualizerModel::Band>(i));
+            }
+            txp->setEqBands(bands);
+        });
+        connect(txp, &TxProcApplet::openEqAppletRequested, this, [this] {
+            m_appletPanel->setAppletVisible(QStringLiteral("EQ"), true);
+        });
+    }
     // Client-side PC mic metering — radio CODEC meters only see hardware mics.
     // Apply VU-style ballistics: fast attack, slow decay (~20 dB/sec).
     {
@@ -1241,6 +1271,15 @@ void MainWindow::wireHostModulatedVoiceChain()
         if (!comp)
             return;
 
+        // What the strip runs on microphone audio, for TX proc's owner chips
+        // (TxProcessingOwnerView.h). ClientComp has no change signal either.
+        if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
+            const ClientEq* eqTx = m_audio->clientEqTx();
+            txp->setAetherTxRunning(aetherTxRunningMask(
+                eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
+                comp->driveDb(), comp->limiterEnabled()));
+        }
+
         // TX:COMPPEAK wants a POSITIVE amount of compression in dB;
         // ClientComp reports gain reduction as a value <= 0. Negate, do not
         // abs(): a positive gainReductionDb would be a bug upstream and
@@ -1263,6 +1302,52 @@ void MainWindow::wireHostModulatedVoiceChain()
         m_radioModel.transmitModel().applySpeechProcessorState(
             comp->isEnabled(), m_radioModel.transmitModel().speechProcessorLevel());
     });
+}
+
+void MainWindow::syncTxProcOwners()
+{
+    if (!m_appletPanel) {
+        return;
+    }
+    TxProcApplet* txp = m_appletPanel->txProcApplet();
+    const bool hl2 = txp && txp->isAvailable();
+    const TxProcessingOwnerView owners = txp ? txp->owners() : TxProcessingOwnerView{};
+
+    // P/CW: which compressor the microphone gets (mock-up 1, B2: PROC stays live).
+    m_appletPanel->phoneCwApplet()->setCompressorSource(
+        owners.mic(TxVoiceFunction::Compressor), hl2);
+
+    // EQ applet: one EQ surface, its owner as a status line.
+    if (EqApplet* eq = m_appletPanel->eqApplet()) {
+        QString text;
+        if (hl2) {
+            const TxFunctionOwner mic = owners.mic(TxVoiceFunction::Eq);
+            const TxFunctionOwner tci = owners.tciVoice(TxVoiceFunction::Eq);
+            text = mic == tci
+                ? tr("Transmit EQ: %1").arg(txFunctionOwnerWord(mic))
+                : tr("Transmit EQ: %1 (TCI voice: %2)")
+                      .arg(txFunctionOwnerWord(mic), txFunctionOwnerWord(tci));
+        }
+        eq->setTxOwnerStatus(text);
+    }
+
+    // AetherTX: a stage the radio runs for the microphone stays in the
+    // column, dimmed, with the reason (mock-up 3).
+    if (m_aetherialStrip) {
+        const bool eqRadio = hl2 && owners.mic(TxVoiceFunction::Eq) == TxFunctionOwner::Radio;
+        const bool compRadio =
+            hl2 && owners.mic(TxVoiceFunction::Compressor) == TxFunctionOwner::Radio;
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Eq, eqRadio
+            ? tr("The Hermes-Lite 2 runs the transmit EQ itself (EQ on in TX proc), so this "
+                 "stage is off. Switch it on here to hand the function to AetherTX from the "
+                 "next over.")
+            : QString());
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Comp, compRadio
+            ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
+                 "so this stage is off. Switch it on here to hand the function to AetherTX "
+                 "from the next over.")
+            : QString());
+    }
 }
 
 } // namespace AetherSDR

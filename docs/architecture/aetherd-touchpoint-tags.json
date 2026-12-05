@@ -1942,5 +1942,23 @@
   "note": "The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp.",
   "split": "",
   "confidence": "high"
+ },
+ "core/TxProcessingPolicy.h": {
+  "tag": "universal",
+  "note": "Who runs each transmit voice function (off, the radio's modulator, or the AetherTX strip): a pure, family-neutral policy over strip facts and the operator's wishes. Any backend whose modulator has voice stages of its own uses it unchanged.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/TxProcessingOwnerView.h": {
+  "tag": "universal",
+  "note": "The same owner policy asked for the microphone and for TCI voice, for the operator surfaces (TX proc applet, P/CW Source line, EQ applet, AetherTX window). Pure; no family knowledge.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/TxProcessingSettings.h": {
+  "tag": "mixed(hl2)",
+  "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
+  "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
+  "confidence": "medium"
  }
 }

@@ -4,6 +4,7 @@
 #include "RxStageReorder.h"
 #include "core/ThemeManager.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -206,6 +207,7 @@ void StageTabBar::addStage(int id, const QString& label, bool wantsCheckbox)
     Row entry;
     entry.id = id;
     entry.row = row;
+    entry.label = label;
 
     const bool chainStage = m_host.isChainStage && m_host.isChainStage(id);
     if (chainStage) {
@@ -370,6 +372,40 @@ void StageTabBar::setCurrentStage(int id)
 int StageTabBar::currentStage() const
 {
     return m_group->checkedId();
+}
+
+void StageTabBar::setStageNote(int id, const QString& note, const QString& reason,
+                               const QString& boxHint)
+{
+    for (Row& r : m_stages) {
+        if (r.id != id) continue;
+        if (r.note == note) return;
+        r.note = note;
+        auto* tab = qobject_cast<QPushButton*>(m_group->button(id));
+        if (!tab) return;
+        tab->setText(note.isEmpty() ? r.label : r.label + QLatin1Char('\n') + note);
+        // Dimmed, never hidden: the word says why, the tone only follows it.
+        ThemeManager::instance().applyStyleSheet(tab, note.isEmpty()
+            ? QStringLiteral("text-align: left;")
+            : QStringLiteral("QPushButton { text-align: left; color: {{color.text.secondary}}; }"));
+        tab->setAccessibleDescription(reason);
+        QAccessibleEvent tabEvent(tab, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&tabEvent);
+        if (r.check) {
+            r.check->setAccessibleDescription(boxHint);
+            QAccessibleEvent boxEvent(r.check, QAccessible::DescriptionChanged);
+            QAccessible::updateAccessibility(&boxEvent);
+        }
+        return;
+    }
+}
+
+QString StageTabBar::stageNote(int id) const
+{
+    for (const Row& r : m_stages) {
+        if (r.id == id) return r.note;
+    }
+    return {};
 }
 
 void StageTabBar::refreshFromHost()

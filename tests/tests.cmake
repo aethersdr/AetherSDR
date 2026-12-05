@@ -12417,19 +12417,41 @@ set_tests_properties(phone_cw_level_meter_state_test PROPERTIES
 
 # The radio's voice-stage gauges (#7524): MeterModel routing of TX:EQPEAK,
 # TX:LEVELERGAIN and TX:CFCGAIN, and the Phone applet's gauges for them.
-add_executable(phone_tx_stage_gauges_test
-    tests/phone_tx_stage_gauges_test.cpp
+add_executable(tx_stage_gauges_test
+    tests/tx_stage_gauges_test.cpp
     src/gui/PhoneCwApplet.cpp
+    src/gui/TxProcApplet.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
 )
-target_include_directories(phone_tx_stage_gauges_test PRIVATE src tests)
-target_link_libraries(phone_tx_stage_gauges_test PRIVATE
+target_include_directories(tx_stage_gauges_test PRIVATE src tests)
+target_link_libraries(tx_stage_gauges_test PRIVATE
     aethercore Qt6::Core Qt6::Widgets
 )
-set_target_properties(phone_tx_stage_gauges_test PROPERTIES AUTOMOC ON)
-add_test(NAME phone_tx_stage_gauges_test
-         COMMAND phone_tx_stage_gauges_test)
-set_tests_properties(phone_tx_stage_gauges_test PROPERTIES
+set_target_properties(tx_stage_gauges_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_stage_gauges_test
+         COMMAND tx_stage_gauges_test)
+set_tests_properties(tx_stage_gauges_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The HL2 TX proc applet against the real backend's txprocessing.* verbs:
+# visibility, writes and read-back, refused while keyed, owner chips per
+# source, dim-never-hide, accessibility; P/CW's Source line and AetherTX's
+# "In use by the radio" row. Socket-free, nothing keyed.
+add_executable(tx_proc_applet_test
+    tests/tx_proc_applet_test.cpp
+    src/gui/TxProcApplet.cpp
+    src/gui/PhoneCwApplet.cpp
+    src/gui/StageTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+)
+target_include_directories(tx_proc_applet_test PRIVATE src tests)
+target_link_libraries(tx_proc_applet_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Widgets Qt6::Test
+)
+set_target_properties(tx_proc_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_proc_applet_test COMMAND tx_proc_applet_test)
+set_tests_properties(tx_proc_applet_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).

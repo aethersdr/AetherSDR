@@ -87,6 +87,7 @@
 #include "VkampApplet.h"
 #include "Kpa1500Applet.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "PhoneApplet.h"
 #include "EqApplet.h"
 #include "WaveApplet.h"
@@ -8409,9 +8410,9 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         // connect does not inherit it.
         m_appletPanel->phoneCwApplet()->setHasAlcGainMeter(
             connected && m_radioModel.meterModel().hasAlcGainMeter());
-        // The radio's voice-stage gauges (#7524), on the same rule.
+        // The radio's voice-stage gauges (#7524, in TX proc), on the same rule.
         for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
-            m_appletPanel->phoneCwApplet()->setHasTxStageMeter(
+            m_appletPanel->txProcApplet()->setHasTxStageMeter(
                 i, connected && m_radioModel.meterModel().hasTxStageMeter(
                                     static_cast<MeterModel::TxStageMeter>(i)));
         }
@@ -10541,6 +10542,8 @@ void MainWindow::toggleAetherialStrip()
         // writes the same TX filter command to the radio.
         connect(m_aetherialStrip, &AetherialAudioStrip::cutoffsDragRequested,
                 this, &MainWindow::onEqCutoffsDragRequested);
+        // A stage the HL2's own modulator runs shows as "In use by the radio".
+        syncTxProcOwners();
         // Stage bypass via the strip's chain tiles → same handler the
         // docked Chain applet's signal connects to, so both chain
         // widgets repaint and the matching applet refreshes.

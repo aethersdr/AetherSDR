@@ -40,27 +40,6 @@ namespace AetherSDR {
 static constexpr float kAlcGainGaugeMinDb = -20.0f;
 static constexpr float kAlcGainGaugeMaxDb = 40.0f;
 
-// The radio's voice-stage gauges (TX:EQPEAK, TX:LEVELERGAIN, TX:CFCGAIN), in
-// MeterModel::TxStageMeter order. The floor is also "no reading" (resetTxStageMeter()).
-struct TxStageGaugeFace {
-    float min, max, redStart;
-    const char* label;
-    const char* unit;
-    const char* objectName;
-    const char* accessibleName;
-    const char* accessibleDescription;
-};
-static constexpr TxStageGaugeFace kTxStageGaugeFaces[] = {
-    {-40.0f, 0.0f, -1.0f, "Radio EQ", "dBFS", "phoneRadioEqGauge", "Radio EQ level gauge",
-     "Peak level after the radio's own transmit EQ, in dBFS"},
-    {0.0f, 20.0f, 21.0f, "Radio Leveler", "dB", "phoneRadioLevelerGauge", "Radio leveler gain gauge",
-     "Gain the radio's own transmit leveler is applying, in dB"},
-    {-20.0f, 20.0f, 0.0f, "Radio CFC", "dB", "phoneRadioCfcGauge", "Radio CFC gauge",
-     "The radio's CFC: loudest band relative to its limit, in dB; above 0 it compresses"},
-};
-static_assert(std::size(kTxStageGaugeFaces) == PhoneCwApplet::kTxStageGaugeCount,
-              "one face per stage gauge");
-
 // ── Style constants ──────────────────────────────────────────────────────────
 
 static const QString kBlueActive =
@@ -352,31 +331,6 @@ void PhoneCwApplet::buildPhonePanel()
     m_alcGainGauge->setVisible(m_hasAlcGainMeter);
     vbox->addWidget(m_alcGainGauge);
 
-    // The radio's own voice stages (#7524): built hidden for the same reason
-    // as ALC Gain; setHasTxStageMeter() reveals each one its radio defines.
-    for (int i = 0; i < kTxStageGaugeCount; ++i) {
-        const TxStageGaugeFace& f = kTxStageGaugeFaces[i];
-        QVector<HGauge::Tick> ticks;
-        for (int k = 0; k <= 4; ++k) {
-            const float v = f.min + (f.max - f.min) * static_cast<float>(k) / 4.0f;
-            ticks.append({v, QString::number(v, 'f', 0)});
-        }
-        auto* g = new HGauge(f.min, f.max, f.redStart, QString::fromLatin1(f.label),
-                             QString::fromLatin1(f.unit), ticks);
-        g->setObjectName(QString::fromLatin1(f.objectName));
-        g->setValueImmediate(f.min);
-        g->setAccessibleName(QString::fromLatin1(f.accessibleName));
-        g->setAccessibleDescription(QString::fromUtf8(f.accessibleDescription));
-        const QString unit = QString::fromLatin1(f.unit);
-        g->setHoverValueFormatter([unit](float v) {
-            return QStringLiteral("%1 %2").arg(QString::number(v, 'f', 1), unit);
-        });
-        g->setHoverValuePopupEnabled(true);
-        g->setVisible(false);
-        vbox->addWidget(g);
-        m_txStageGauges[i] = g;
-    }
-
     // ── ALC gauge (post-SW-ALC SSB-peak, dBFS) ──────────────────────────
     // Mirrored in m_cwPanel; both gauges read from MeterModel::alcValueChanged
     // so SSB operators watching mic gain see the same indicator CW
@@ -571,6 +525,49 @@ void PhoneCwApplet::buildPhonePanel()
         });
 
         vbox->addLayout(row);
+    }
+
+    // ── Source: which compressor runs (Hermes-Lite 2) ───────────────────
+    // A status, not a selector: on an HL2 PROC drives AetherTX's compressor,
+    // and the radio's own compressor is switched in the TX proc applet. Built
+    // hidden; setCompressorSource() shows it while an HL2 is bound.
+    {
+        m_procSourceRow = new QWidget;
+        m_procSourceRow->setObjectName(QStringLiteral("procSourceRow"));
+        auto* col = new QVBoxLayout(m_procSourceRow);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(2);
+        auto* row = new QHBoxLayout;
+        row->setSpacing(0);
+        auto* name = new QLabel(tr("Source"));
+        name->setStyleSheet(kLabelStyle);
+        name->setFixedWidth(52);
+        row->addWidget(name);
+        m_procSource = new QWidget;
+        m_procSource->setObjectName(QStringLiteral("procSource"));
+        m_procSource->setAccessibleName(tr("Speech processor source"));
+        auto* segs = new QHBoxLayout(m_procSource);
+        segs->setContentsMargins(0, 0, 0, 0);
+        segs->setSpacing(0);
+        m_procSourceRadio = new QLabel(tr("Radio"));
+        m_procSourceRadio->setObjectName(QStringLiteral("procSourceRadio"));
+        m_procSourceAetherTx = new QLabel(tr("AetherTX"));
+        m_procSourceAetherTx->setObjectName(QStringLiteral("procSourceAetherTx"));
+        for (QLabel* seg : {m_procSourceRadio, m_procSourceAetherTx}) {
+            seg->setAlignment(Qt::AlignCenter);
+            seg->setFixedHeight(22);
+            segs->addWidget(seg, 1);
+        }
+        row->addWidget(m_procSource, 1);
+        col->addLayout(row);
+        m_procSourceReason = new QLabel;
+        m_procSourceReason->setObjectName(QStringLiteral("procSourceReason"));
+        m_procSourceReason->setWordWrap(true);
+        m_procSourceReason->setStyleSheet(kLabelStyle);
+        col->addWidget(m_procSourceReason);
+        m_procSourceRow->setVisible(false);
+        vbox->addWidget(m_procSourceRow);
+        applyCompressorSource();
     }
 
     // ── MON button + monitor volume slider ───────────────────────────────
@@ -1609,45 +1606,60 @@ void PhoneCwApplet::setHasAlcGainMeter(bool has)
     m_alcGainGauge->setVisible(has);
 }
 
-void PhoneCwApplet::setHasTxStageMeter(int stage, bool has)
+void PhoneCwApplet::setCompressorSource(TxFunctionOwner owner, bool shown)
 {
-    if (stage < 0 || stage >= kTxStageGaugeCount || m_hasTxStageMeter[stage] == has) {
+    if (owner == m_procSourceOwner && shown == m_procSourceShown) {
         return;
     }
-    m_hasTxStageMeter[stage] = has;
-    if (!m_txStageGauges[stage]) {
-        return;
-    }
-    // As setHasAlcGainMeter(): the departing radio's reading must not come
-    // back as the next radio's.
-    if (!has) {
-        resetTxStageMeter(stage);
-    }
-    m_txStageGauges[stage]->setVisible(has);
+    m_procSourceOwner = owner;
+    m_procSourceShown = shown;
+    applyCompressorSource();
 }
 
-void PhoneCwApplet::updateTxStageMeter(int stage, float value)
+void PhoneCwApplet::applyCompressorSource()
 {
-    if (stage < 0 || stage >= kTxStageGaugeCount || !m_txStageGauges[stage]) {
+    if (!m_procSourceRow) {
         return;
     }
-    m_txStageGauges[stage]->setValue(value);   // HGauge clamps to its face
-}
-
-void PhoneCwApplet::resetTxStageMeter(int stage)
-{
-    if (stage < 0 || stage >= kTxStageGaugeCount || !m_txStageGauges[stage]) {
-        return;
+    m_procSourceRow->setVisible(m_procSourceShown);
+    // The lit segment carries the word; Off lights neither and says so below.
+    const auto style = [](QLabel* seg, bool lit) {
+        ThemeManager::instance().applyStyleSheet(seg, lit
+            ? QStringLiteral("QLabel { background: {{color.accent}}; color: {{color.canon.onAccent}};"
+                             " border: 1px solid {{color.accent}}; font-size: 11px; font-weight: bold; }")
+            : QStringLiteral("QLabel { background: {{color.background.1}}; color: {{color.control.inactive}};"
+                             " border: 1px solid {{color.border.subtle}}; font-size: 11px; }"));
+    };
+    style(m_procSourceRadio, m_procSourceOwner == TxFunctionOwner::Radio);
+    style(m_procSourceAetherTx, m_procSourceOwner == TxFunctionOwner::AetherTx);
+    QString description;
+    QString reason;
+    switch (m_procSourceOwner) {
+    case TxFunctionOwner::Radio:
+        description = tr("Radio: the Hermes-Lite 2 compresses");
+        break;
+    case TxFunctionOwner::AetherTx:
+        description = tr("AetherTX: its Compressor stage is on");
+        reason = tr("In use by AetherTX: its Compressor is on.");
+        break;
+    case TxFunctionOwner::Off:
+    default:
+        description = tr("Off");
+        reason = tr("Off: no compressor in use.");
+        break;
     }
-    m_txStageGauges[stage]->setValueImmediate(kTxStageGaugeFaces[stage].min);
-    m_txStageGauges[stage]->clearPeak();
-}
-
-void PhoneCwApplet::resetTxStageMeters()
-{
-    for (int i = 0; i < kTxStageGaugeCount; ++i) {
-        resetTxStageMeter(i);
+    if (m_procSource->accessibleDescription() != description) {
+        m_procSource->setAccessibleDescription(description);
+        QAccessibleEvent event(m_procSource, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&event);
     }
+    if (m_procSourceReason->text() != reason) {
+        m_procSourceReason->setText(reason);
+        m_procSourceReason->setAccessibleName(reason);
+        QAccessibleEvent event(m_procSourceReason, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+    m_procSourceReason->setVisible(!reason.isEmpty());
 }
 
 void PhoneCwApplet::setAlcMeterUnit(const QString& unit)

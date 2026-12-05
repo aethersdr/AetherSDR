@@ -3,6 +3,7 @@
 #include "core/backends/AutoRfGainControl.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/ReconnectBusyProbe.h"
+#include "core/TxProcessingSettings.h"
 #include "core/dsp/WdspChannel.h"
 #include "core/dsp/WdspSMeter.h"
 
@@ -346,6 +347,9 @@ private:
     // a socket (hl2_tx_stage_meters_test).
     friend struct Hl2TxStageMeterTestAccess;
     friend struct Hl2UnkeyHoldTestAccess;
+    // Drives the txprocessing.* verbs with a serial and a keyed state, without
+    // a socket (tx_proc_applet_test).
+    friend struct Hl2TxProcessingVerbTestAccess;
     // Hands receiver 0 a configured Hl2RxDsp so the APF and AGC-off verbs can
     // be followed from the seam into WDSP without a socket.
     friend struct Hl2ApfAgcOffTestAccess;
@@ -536,6 +540,9 @@ private:
     // connectRadio() only; a same-radio reconnect must not reseed.
     void seedReceiverAgc();
     void defineMeters();
+    // TX:EQPEAK, TX:LEVELERGAIN and TX:CFCGAIN for each wanted stage; with
+    // `withdrawUnwanted`, meterRemoved for each that is not (a live change).
+    void defineTxStageMeters(bool withdrawUnwanted);
 
     // Declare/withdraw the S-meter of one receiver above the first. Receiver 0's
     // meter stays in defineMeters() because MeterModel::defineMeter uses the
@@ -609,6 +616,18 @@ private:
     // with extensionError carrying the reason a request was refused.
     void invokePureSignal(const QString& verb, quint64 requestId, const QVariant& arg);
     [[nodiscard]] QVariantMap pureSignalFields() const;
+    // The "hl2" extension's txprocessing.* verbs (get, set): this radio's
+    // TxProcessing feature document (TxProcessingSettings), read and written
+    // for the TX proc applet. `set` is refused while the transmit path is busy
+    // and without a radio identity; a stored change reaches the modulator at
+    // once through Hl2TxDsp::setTxVoiceStages, which starts nothing mid-over,
+    // so it takes effect from the next over. Replies with txProcessingFields().
+    void invokeTxProcessing(const QString& verb, quint64 requestId, const QVariant& arg);
+    [[nodiscard]] QVariantMap txProcessingFields() const;
+    // Hands `s` to the modulator as the wanted stages (all off when the channel
+    // would refuse them, as at connect) and, while connected, re-declares the
+    // stage meters to match.
+    void applyTxProcessingWanted(const TxProcessingSettings& s);
     // Re-derive availability after a connect, rate or receiver change; turns
     // PureSignal off if the change took away what it needs.
     void refreshPureSignalAvailability();

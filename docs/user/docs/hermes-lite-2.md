@@ -193,6 +193,33 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 
 > **Upgrading from an older version:** the transmit queue adds about 43 ms of audio delay and can discard about 43 ms more audio when you release PTT. The shorter voice filter partly offsets the start delay: one HL2 tone measurement showed about 12 ms more leading silence overall. Allow the audio to finish before releasing PTT; external digital-mode timing must accommodate the queue delay.
 
+## TX proc: the radio's voice stages
+
+The HL2's modulator has voice stages of its own. The **TX proc** applet appears in the applet panel when an HL2 is connected. Every stage is off until you switch it on, so an HL2 transmits as before until you do.
+
+The rows are in the order the radio runs them:
+
+- **ROT** (phase rotator), with **Corner** (50 to 2000 Hz) and **Stages** (1 to 16). It runs first.
+- **EQ** switches the radio's EQ on. It uses the **TX** bands of the [EQ applet](./tx-controls.md#using-the-eq-applet); there is one set of bands. **Open EQ** opens that applet.
+- **LVLR** (leveler), with **Max gain** (0 to 20 dB) and **Decay** (1 to 5000 ms). **Hang** is dimmed: the radio's leveler has none.
+- **CFC** (continuous frequency compressor), with its curve shown read-only and in words, and **Pre-comp** (0 to 16 dB). The CFC adds about 330 ms of delay (calculated): it works on a 16384-sample window at 48 kHz.
+- **COMP** (compressor), with **Level** (0 to 20 dB).
+- **CESSB** is dimmed. It is not offered: with the HL2's minimum-phase SSB filter it changes nothing measurable.
+
+A gauge for the radio's EQ, leveler and CFC appears beside its row while that stage is on. It shows a reading only while you transmit. The compressor's reading is the P/CW applet's **Compression** gauge.
+
+**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW.
+
+The same answer shows in three other places:
+
+- The P/CW applet shows a **Source** line under **PROC**: **Radio** or **AetherTX**, with a line that says why when AetherTX runs it or when no compressor is on. **PROC** still switches AetherTX's compressor.
+- The EQ applet shows **Transmit EQ: Radio**, **AetherTX** or **Off**.
+- In the AetherTX window, a stage the radio runs stays in its place with a second line, **In use by the radio**, and the reason above its page. Tick its box to hand the function to AetherTX from the next over.
+
+**When a change takes effect.** While you transmit, nothing in TX proc can be changed: the controls are dimmed and the line under them reads "On the air. Unkey to change." Unkeyed, a change is stored at once and applies from your next over. EQ bands you move while transmitting are written when you unkey.
+
+**Where it is stored.** Under **Settings** the applet shows which HL2 the settings belong to. They are stored for that radio only; another HL2 keeps its own, and nothing is copied between radios.
+
 ## PureSignal
 
 PureSignal corrects the transmitter's distortion with adaptive pre-distortion. The HL2 measures its own transmitted signal on a feedback receiver. The **PS** applet appears in the applet panel when an HL2 is connected.
