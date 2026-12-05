@@ -1172,6 +1172,7 @@ set(CORE_SOURCES
     src/core/Kpa1500Connection.cpp
     src/core/Kpa1500Discovery.cpp
     src/core/RfkitProtocol.cpp
+    src/core/OmPowerProtocol.cpp
     src/core/RfkitConnection.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
