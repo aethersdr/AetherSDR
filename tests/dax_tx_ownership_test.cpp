@@ -966,6 +966,37 @@ void chainIgnoresBridgeAudioUnderRade()
     f.audio.setRadeMode(false);
 }
 
+// A RADE over that has sent nothing must not borrow the last over's good
+// block: a bridge block refused as rade_active stamps no outcome.
+void chainBridgeUnderRadeBorrowsNoOutcome()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadeMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.sendModemTxAudio(pcm, context);
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject chain = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    check(!chain.value("first_missing").toString().isEmpty(),
+          "a RADE over with only a refused bridge block does not read as sent");
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadeMode(false);
+}
+
 // The counts run from app start. One good over must not hide a failing one:
 // the audio stage is judged on the most recent block (#4640).
 void chainJudgesTheLatestAudio()
@@ -1281,6 +1312,6 @@ int main(int argc, char** argv)
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
     chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade();
-    chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
+    chainBridgeUnderRadeBorrowsNoOutcome(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }
