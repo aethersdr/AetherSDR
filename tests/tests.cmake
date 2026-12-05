@@ -691,6 +691,17 @@ target_include_directories(ctr2_hid_framing_test PRIVATE src tests)
 target_link_libraries(ctr2_hid_framing_test PRIVATE aethercore Qt6::Core)
 add_test(NAME ctr2_hid_framing_test COMMAND ctr2_hid_framing_test)
 
+# Tuning indicator estimator (#1494): tone reading, search window, and the
+# confidence rule (weak / absent / wandering / competing -> no signal), on
+# constructed tones and frames; then TuningIndicatorModel on RadioModel with
+# an injected backend (no socket, no TX transport): CW/CWL mapping, the
+# transmit blank and the reset on retune.
+add_executable(tuning_estimator_test tests/tuning_estimator_test.cpp)
+target_include_directories(tuning_estimator_test PRIVATE src tests)
+target_link_libraries(tuning_estimator_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tuning_estimator_test COMMAND tuning_estimator_test)
+set_tests_properties(tuning_estimator_test PROPERTIES TIMEOUT 30)
+
 # Global HIDAPI discovery/open state under concurrent churn; fake HID symbols,
 # no hardware or sockets. Includes production analyzer enumeration/open calls
 # and remains in the default sanitizer test graph.
@@ -11700,6 +11711,7 @@ add_executable(rx_applet_squelch_reconciliation_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11732,6 +11744,7 @@ add_executable(auto_agc_threshold_gui_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11763,6 +11776,7 @@ add_executable(vfo_meter_overlay_invalidation_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11792,6 +11806,7 @@ add_executable(vfo_dax_reserved_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11822,6 +11837,7 @@ add_executable(fm_filter_controls_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11852,6 +11868,7 @@ add_executable(wfm_controls_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11882,6 +11899,7 @@ add_executable(vfo_dsp_launcher_width_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11912,6 +11930,7 @@ add_executable(vfo_rtty_step_limits_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -11943,6 +11962,7 @@ add_executable(nrs_level_range_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -12007,6 +12027,7 @@ add_executable(dsp_parameter_reset_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -12036,6 +12057,7 @@ add_executable(gui_nested_lifetime_test
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
     src/gui/PhaseKnob.cpp
+    src/gui/TuningIndicatorBar.cpp
     src/gui/SmartMtrWidget.cpp
     src/gui/SmartMtrConfig.cpp
     src/gui/MeterViewController.cpp
@@ -12574,6 +12596,7 @@ set(AETHER_SETTINGS_CONSUMERS
     bandscope_trace_render_test
     decoder_audio_routing_test
     ax25_receive_model_test
+    tuning_estimator_test
     rtl_aprs_receive_test
     cw_pcm_consumer_test
     noise_floor_auto_adjust_gate_test
