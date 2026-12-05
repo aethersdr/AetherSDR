@@ -83,6 +83,8 @@ namespace {
 constexpr quint32 kStream = 0x4a000001;
 int failures = 0;
 thread_local int oversizedWarnings = 0;
+thread_local int bridgeGateInfos = 0;
+thread_local int bridgeGateWarnings = 0;
 void check(bool passed, const char* claim)
 {
     std::printf("[%s] %s\n", passed ? "PASS" : "FAIL", claim);
@@ -710,6 +712,38 @@ void feedDropsAreCountedByReason()
           && feed().value("last_drop").toString() == QLatin1String("wspr_active"),
           "audio fed while the WSPR beacon is sending is counted as wspr_active");
 
+    // DAX bridge audio (Linux and macOS) is refused before feedDaxTxAudio()
+    // while RADE owns transmit audio or the engine's DAX TX mode is off, and
+    // each refusal is counted by reason.
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    const int bridgeSentBefore = feed().value("packets_sent").toInt();
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    check(feed().value("packets_sent").toInt() == bridgeSentBefore + 1
+          && feed().value("last_outcome").toString() == QLatin1String("sent"),
+          "DAX bridge audio with DAX TX mode on goes out as before");
+    const int bridgeBlocksBefore = feed().value("blocks_in").toInt();
+    f.audio.setDaxTxMode(false);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    show("bridge audio, DAX TX mode off");
+    check(dropped("dax_tx_mode_off") == 1 && feed().value("blocks_in").toInt() == bridgeBlocksBefore + 1
+          && feed().value("packets_sent").toInt() == bridgeSentBefore + 1
+          && feed().value("last_drop").toString() == QLatin1String("dax_tx_mode_off"),
+          "DAX bridge audio while DAX TX mode is off is counted as dax_tx_mode_off");
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadeMode(true);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    f.audio.setRadeMode(false);
+    show("bridge audio, RADE active");
+    check(dropped("rade_active") == 1 && dropped("dax_tx_mode_off") == 1
+          && feed().value("packets_sent").toInt() == bridgeSentBefore + 1,
+          "DAX bridge audio while RADE owns transmit audio is counted as rade_active");
+    f.audio.setDaxTxMode(false);
+    f.audio.feedDaxBridgeTxAudio(QByteArray(), context);
+    f.audio.setDaxTxMode(true);
+    check(feed().value("blocks_in").toInt() == bridgeBlocksBefore + 2 && dropped("dax_tx_mode_off") == 1,
+          "an empty bridge block is not counted");
+
     // Deselected again: the modem producers' own gate, and the final permit.
     f.action(QStringLiteral("release")); f.reply(f.writes.size() - 1); f.stream(false);
     const int notSelectedBefore = dropped("stream_not_selected");
@@ -869,6 +903,168 @@ void chainNamesFirstMissingStage()
           && DaxTxChain::build(chainState({{"applicable", false}, {"can_transmit", true}}), flowing)
               .value("verdict").toString().contains(QLatin1String("without a DAX TX stream")),
           "a receive-only radio is told it cannot transmit, not that it needs no stream");
+}
+
+// With the engine's DAX TX mode off (TciServer leaves it off after a TCI
+// over), a keyed over fed from the DAX bridge names that gate as its last
+// drop, not "no transmit audio has reached AetherSDR".
+void chainNamesTheBridgeGate()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(false);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject chain = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    std::printf("    keyed, bridge audio, DAX TX mode off: %s\n", qPrintable(chain.value("verdict").toString()));
+    check(chain.value("first_missing").toString() == QLatin1String("audio_reaching_radio")
+          && chain.value("verdict").toString().contains(QLatin1String("dropped as dax_tx_mode_off"))
+          && !chain.value("verdict").toString().contains(QLatin1String("no transmit audio has reached AetherSDR")),
+          "bridge audio stopped by DAX TX mode off is named, not reported as no audio");
+    f.audio.setDaxTxMode(true);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    check(DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics()).value("first_missing").toString().isEmpty(),
+          "and bridge audio with the mode back on clears it");
+    f.audio.setRadioTransmitting(false, false);
+}
+
+// RADE's own modem audio and a program still writing to the DAX bridge, in one
+// over: the bridge block is refused as rade_active, and RADE's over is healthy.
+void chainIgnoresBridgeAudioUnderRade()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadeMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.sendModemTxAudio(pcm, context);
+    const QJsonObject before = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    std::printf("    RADE over, modem block: %s\n", qPrintable(before.value("verdict").toString()));
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject chain = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    std::printf("    RADE over, then a bridge block: %s\n", qPrintable(chain.value("verdict").toString()));
+    check(before.value("first_missing").toString().isEmpty(), "fixture: RADE's own block reads as sent");
+    check(chain.value("first_missing").toString().isEmpty(),
+          "a bridge block refused under RADE does not fail RADE's over");
+    check(f.audio.daxTxFeedDiagnostics().value("dropped").toObject().value("rade_active").toInt() == 1,
+          "and it is still counted");
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadeMode(false);
+}
+
+// A RADE over that has sent nothing must not borrow the last over's good
+// block: a bridge block refused as rade_active stamps no outcome.
+void chainBridgeUnderRadeBorrowsNoOutcome()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadeMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.sendModemTxAudio(pcm, context);
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject chain = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    check(!chain.value("first_missing").toString().isEmpty(),
+          "a RADE over with only a refused bridge block does not read as sent");
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadeMode(false);
+}
+
+// With RADE on and the engine's DAX TX mode off together, a bridge block is
+// still rade_active: RADE's own audio decides its over.
+void chainNamesRadeFirstWithModeOff()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(false);
+    f.audio.setRadeMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.sendModemTxAudio(pcm, context);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject feed = f.audio.daxTxFeedDiagnostics();
+    const QJsonObject dropped = feed.value("dropped").toObject();
+    check(DaxTxChain::build(chainState(), feed).value("first_missing").toString().isEmpty()
+          && dropped.value("rade_active").toInt() == 1 && dropped.value("dax_tx_mode_off").toInt() == 0,
+          "with RADE on and DAX TX mode off, a bridge block is rade_active and RADE's over stays healthy");
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadeMode(false);
+}
+
+// Both bridge gates are expected while a program plays all the time, so their
+// lines are info under aether.dax, never warnings. Each reason gets its own
+// engine: the drop log is rate-limited across reasons.
+void bridgeGateDropLogsAtInfo(bool rade)
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(rade);
+    f.audio.setRadeMode(rade);
+    bridgeGateInfos = 0;
+    bridgeGateWarnings = 0;
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.dax.info=true"));
+    const QtMessageHandler previous = qInstallMessageHandler(
+        [](QtMsgType type, const QMessageLogContext&, const QString& message) {
+            if (!message.contains(QLatin1String("reason=rade_active"))
+                && !message.contains(QLatin1String("reason=dax_tx_mode_off"))) {
+                return;
+            }
+            bridgeGateInfos += type == QtInfoMsg;
+            bridgeGateWarnings += type == QtWarningMsg || type == QtCriticalMsg;
+        });
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    qInstallMessageHandler(previous);
+    QLoggingCategory::setFilterRules(QString());
+    f.audio.setRadeMode(false);
+    std::printf("    %s lines: %d info, %d warning\n", rade ? "rade_active" : "dax_tx_mode_off",
+                bridgeGateInfos, bridgeGateWarnings);
+    check(bridgeGateInfos == 1 && bridgeGateWarnings == 0,
+          rade ? "a rade_active bridge drop logs one info line and no warning"
+               : "a dax_tx_mode_off bridge drop logs one info line and no warning");
 }
 
 // The counts run from app start. One good over must not hide a failing one:
@@ -1185,6 +1381,9 @@ int main(int argc, char** argv)
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
-    chainNamesFirstMissingStage(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
+    chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade();
+    chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
+    bridgeGateDropLogsAtInfo(true); bridgeGateDropLogsAtInfo(false);
+    chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }

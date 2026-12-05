@@ -350,6 +350,10 @@ public:
     Q_INVOKABLE void clearTxAccumulators();
     void discardTxMedia(const TxCoordinator::Context& context);
     void feedDaxTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
+    // The DAX bridge's TX audio (Linux and macOS). Call on this engine's
+    // thread: RADE owning transmit audio, or DAX TX mode off, drops the block
+    // here and counts it, so the counters keep one writer thread (#4640).
+    void feedDaxBridgeTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
     // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
     void feedDecodedSpeech(const QByteArray& pcm);
