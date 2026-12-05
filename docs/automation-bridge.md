@@ -3482,7 +3482,8 @@ beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
 means the packet left the audio engine: one refused at the very end of an over
 is still counted. On Linux and macOS, DAX bridge audio that arrives while RADE
 owns transmit audio, or while the engine's DAX TX mode is off, is counted as
-`rade_active` or `dax_tx_mode_off`. A `rade_active` drop does not set
+`rade_active` or `dax_tx_mode_off`. The engine's DAX TX mode is reported as
+`audio_devices.dax_tx_mode` in the Slice Troubleshooting report. A `rade_active` drop does not set
 `last_drop` or `last_outcome`: RADE's own modem audio decides the over, so a
 program left playing into the bridge does not fail it. `feed.tci` is the TCI layer's count
 of frames that never got that far (`not_tx_client`, `tx_context_closed`,

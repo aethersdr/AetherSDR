@@ -142,8 +142,7 @@ public:
     // Audio a program plays while the radio is in receive is expected, not a
     // fault, so its line is informational. So is DAX bridge audio while RADE
     // or a voice mode owns transmit: a program that plays all the time
-    // reaches these gates on every block. During an over the tx_chain verdict
-    // names the reason.
+    // reaches these gates on every block.
     static bool expectedWhenIdle(DaxTxFeedDrop drop)
     {
         return drop == DaxTxFeedDrop::RadioNotTransmitting || drop == DaxTxFeedDrop::RadeActive

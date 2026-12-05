@@ -83,6 +83,8 @@ namespace {
 constexpr quint32 kStream = 0x4a000001;
 int failures = 0;
 thread_local int oversizedWarnings = 0;
+thread_local int bridgeGateInfos = 0;
+thread_local int bridgeGateWarnings = 0;
 void check(bool passed, const char* claim)
 {
     std::printf("[%s] %s\n", passed ? "PASS" : "FAIL", claim);
@@ -997,6 +999,74 @@ void chainBridgeUnderRadeBorrowsNoOutcome()
     f.audio.setRadeMode(false);
 }
 
+// With RADE on and the engine's DAX TX mode off together, a bridge block is
+// still rade_active: RADE's own audio decides its over.
+void chainNamesRadeFirstWithModeOff()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(false);
+    f.audio.setRadeMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.sendModemTxAudio(pcm, context);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject feed = f.audio.daxTxFeedDiagnostics();
+    const QJsonObject dropped = feed.value("dropped").toObject();
+    check(DaxTxChain::build(chainState(), feed).value("first_missing").toString().isEmpty()
+          && dropped.value("rade_active").toInt() == 1 && dropped.value("dax_tx_mode_off").toInt() == 0,
+          "with RADE on and DAX TX mode off, a bridge block is rade_active and RADE's over stays healthy");
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadeMode(false);
+}
+
+// Both bridge gates are expected while a program plays all the time, so their
+// lines are info under aether.dax, never warnings. Each reason gets its own
+// engine: the drop log is rate-limited across reasons.
+void bridgeGateDropLogsAtInfo(bool rade)
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(rade);
+    f.audio.setRadeMode(rade);
+    bridgeGateInfos = 0;
+    bridgeGateWarnings = 0;
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.dax.info=true"));
+    const QtMessageHandler previous = qInstallMessageHandler(
+        [](QtMsgType type, const QMessageLogContext&, const QString& message) {
+            if (!message.contains(QLatin1String("reason=rade_active"))
+                && !message.contains(QLatin1String("reason=dax_tx_mode_off"))) {
+                return;
+            }
+            bridgeGateInfos += type == QtInfoMsg;
+            bridgeGateWarnings += type == QtWarningMsg || type == QtCriticalMsg;
+        });
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    qInstallMessageHandler(previous);
+    QLoggingCategory::setFilterRules(QString());
+    f.audio.setRadeMode(false);
+    std::printf("    %s lines: %d info, %d warning\n", rade ? "rade_active" : "dax_tx_mode_off",
+                bridgeGateInfos, bridgeGateWarnings);
+    check(bridgeGateInfos == 1 && bridgeGateWarnings == 0,
+          rade ? "a rade_active bridge drop logs one info line and no warning"
+               : "a dax_tx_mode_off bridge drop logs one info line and no warning");
+}
+
 // The counts run from app start. One good over must not hide a failing one:
 // the audio stage is judged on the most recent block (#4640).
 void chainJudgesTheLatestAudio()
@@ -1312,6 +1382,8 @@ int main(int argc, char** argv)
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
     chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade();
-    chainBridgeUnderRadeBorrowsNoOutcome(); chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
+    chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
+    bridgeGateDropLogsAtInfo(true); bridgeGateDropLogsAtInfo(false);
+    chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }
