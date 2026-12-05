@@ -40,6 +40,27 @@ namespace AetherSDR {
 static constexpr float kAlcGainGaugeMinDb = -20.0f;
 static constexpr float kAlcGainGaugeMaxDb = 40.0f;
 
+// The radio's voice-stage gauges (TX:EQPEAK, TX:LEVELERGAIN, TX:CFCGAIN), in
+// MeterModel::TxStageMeter order. The floor is also "no reading" (resetTxStageMeter()).
+struct TxStageGaugeFace {
+    float min, max, redStart;
+    const char* label;
+    const char* unit;
+    const char* objectName;
+    const char* accessibleName;
+    const char* accessibleDescription;
+};
+static constexpr TxStageGaugeFace kTxStageGaugeFaces[] = {
+    {-40.0f, 0.0f, -1.0f, "Radio EQ", "dBFS", "phoneRadioEqGauge", "Radio EQ level gauge",
+     "Peak level after the radio's own transmit EQ, in dBFS"},
+    {0.0f, 20.0f, 21.0f, "Radio Leveler", "dB", "phoneRadioLevelerGauge", "Radio leveler gain gauge",
+     "Gain the radio's own transmit leveler is applying, in dB"},
+    {-20.0f, 20.0f, 0.0f, "Radio CFC", "dB", "phoneRadioCfcGauge", "Radio CFC gauge",
+     "The radio's CFC: loudest band relative to its limit, in dB; above 0 it compresses"},
+};
+static_assert(std::size(kTxStageGaugeFaces) == PhoneCwApplet::kTxStageGaugeCount,
+              "one face per stage gauge");
+
 // ── Style constants ──────────────────────────────────────────────────────────
 
 static const QString kBlueActive =
@@ -330,6 +351,31 @@ void PhoneCwApplet::buildPhonePanel()
     // a change to their panel. setHasAlcGainMeter() is what reveals it.
     m_alcGainGauge->setVisible(m_hasAlcGainMeter);
     vbox->addWidget(m_alcGainGauge);
+
+    // The radio's own voice stages (#7524): built hidden for the same reason
+    // as ALC Gain; setHasTxStageMeter() reveals each one its radio defines.
+    for (int i = 0; i < kTxStageGaugeCount; ++i) {
+        const TxStageGaugeFace& f = kTxStageGaugeFaces[i];
+        QVector<HGauge::Tick> ticks;
+        for (int k = 0; k <= 4; ++k) {
+            const float v = f.min + (f.max - f.min) * static_cast<float>(k) / 4.0f;
+            ticks.append({v, QString::number(v, 'f', 0)});
+        }
+        auto* g = new HGauge(f.min, f.max, f.redStart, QString::fromLatin1(f.label),
+                             QString::fromLatin1(f.unit), ticks);
+        g->setObjectName(QString::fromLatin1(f.objectName));
+        g->setValueImmediate(f.min);
+        g->setAccessibleName(QString::fromLatin1(f.accessibleName));
+        g->setAccessibleDescription(QString::fromUtf8(f.accessibleDescription));
+        const QString unit = QString::fromLatin1(f.unit);
+        g->setHoverValueFormatter([unit](float v) {
+            return QStringLiteral("%1 %2").arg(QString::number(v, 'f', 1), unit);
+        });
+        g->setHoverValuePopupEnabled(true);
+        g->setVisible(false);
+        vbox->addWidget(g);
+        m_txStageGauges[i] = g;
+    }
 
     // ── ALC gauge (post-SW-ALC SSB-peak, dBFS) ──────────────────────────
     // Mirrored in m_cwPanel; both gauges read from MeterModel::alcValueChanged
@@ -1561,6 +1607,47 @@ void PhoneCwApplet::setHasAlcGainMeter(bool has)
         resetAlcGain();
     }
     m_alcGainGauge->setVisible(has);
+}
+
+void PhoneCwApplet::setHasTxStageMeter(int stage, bool has)
+{
+    if (stage < 0 || stage >= kTxStageGaugeCount || m_hasTxStageMeter[stage] == has) {
+        return;
+    }
+    m_hasTxStageMeter[stage] = has;
+    if (!m_txStageGauges[stage]) {
+        return;
+    }
+    // As setHasAlcGainMeter(): the departing radio's reading must not come
+    // back as the next radio's.
+    if (!has) {
+        resetTxStageMeter(stage);
+    }
+    m_txStageGauges[stage]->setVisible(has);
+}
+
+void PhoneCwApplet::updateTxStageMeter(int stage, float value)
+{
+    if (stage < 0 || stage >= kTxStageGaugeCount || !m_txStageGauges[stage]) {
+        return;
+    }
+    m_txStageGauges[stage]->setValue(value);   // HGauge clamps to its face
+}
+
+void PhoneCwApplet::resetTxStageMeter(int stage)
+{
+    if (stage < 0 || stage >= kTxStageGaugeCount || !m_txStageGauges[stage]) {
+        return;
+    }
+    m_txStageGauges[stage]->setValueImmediate(kTxStageGaugeFaces[stage].min);
+    m_txStageGauges[stage]->clearPeak();
+}
+
+void PhoneCwApplet::resetTxStageMeters()
+{
+    for (int i = 0; i < kTxStageGaugeCount; ++i) {
+        resetTxStageMeter(i);
+    }
 }
 
 void PhoneCwApplet::setAlcMeterUnit(const QString& unit)

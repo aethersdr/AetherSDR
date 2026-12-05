@@ -12415,6 +12415,23 @@ add_test(NAME phone_cw_level_meter_state_test
 set_tests_properties(phone_cw_level_meter_state_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The radio's voice-stage gauges (#7524): MeterModel routing of TX:EQPEAK,
+# TX:LEVELERGAIN and TX:CFCGAIN, and the Phone applet's gauges for them.
+add_executable(phone_tx_stage_gauges_test
+    tests/phone_tx_stage_gauges_test.cpp
+    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+)
+target_include_directories(phone_tx_stage_gauges_test PRIVATE src tests)
+target_link_libraries(phone_tx_stage_gauges_test PRIVATE
+    aethercore Qt6::Core Qt6::Widgets
+)
+set_target_properties(phone_tx_stage_gauges_test PROPERTIES AUTOMOC ON)
+add_test(NAME phone_tx_stage_gauges_test
+         COMMAND phone_tx_stage_gauges_test)
+set_tests_properties(phone_tx_stage_gauges_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).
 # Rendered offscreen and read back by pixel: filledFraction() cannot tell a
 # left-anchored bar from a right-anchored one.

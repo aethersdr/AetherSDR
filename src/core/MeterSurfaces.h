@@ -86,15 +86,14 @@ inline constexpr std::array<MeterSurface, 13> kMeterSurfaces{{
      "Phone/CW applet Level gauge", true},
 
     // The HL2's own voice stages (WDSP TXA meters, Hl2TxDsp::txStageMeterReadings),
-    // defined only while this radio's TxProcessing row wants the stage. No gauge
-    // reads them yet: MeterModel keeps them by name only (#7524 condition 3).
+    // defined only while this radio's TxProcessing row wants the stage (#7524).
     // The radio's compressor publishes TX:COMPPEAK above instead of a name of its own.
-    {"TX:EQPEAK", "dBFS", "MeterModel, by name only",
-     "none yet", false},
-    {"TX:LEVELERGAIN", "dB", "MeterModel, by name only",
-     "none yet", false},
-    {"TX:CFCGAIN", "dB", "MeterModel, by name only",
-     "none yet", false},
+    {"TX:EQPEAK", "dBFS", "MeterModel::txStageMeterChanged / txStageMeterValue(EqPeak)",
+     "Phone applet Radio EQ gauge (when the meter is defined)", true},
+    {"TX:LEVELERGAIN", "dB", "MeterModel::txStageMeterChanged / txStageMeterValue(LevelerGain)",
+     "Phone applet Radio Leveler gauge (when the meter is defined)", true},
+    {"TX:CFCGAIN", "dB", "MeterModel::txStageMeterChanged / txStageMeterValue(CfcGain)",
+     "Phone applet Radio CFC gauge (when the meter is defined)", true},
 
     {"RAD:PATEMP", "degC", "MeterModel::hwTelemetryChanged / paTemp()",
      "Status bar temperature label; Meter applet", true},

@@ -8409,6 +8409,12 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         // connect does not inherit it.
         m_appletPanel->phoneCwApplet()->setHasAlcGainMeter(
             connected && m_radioModel.meterModel().hasAlcGainMeter());
+        // The radio's voice-stage gauges (#7524), on the same rule.
+        for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
+            m_appletPanel->phoneCwApplet()->setHasTxStageMeter(
+                i, connected && m_radioModel.meterModel().hasTxStageMeter(
+                                    static_cast<MeterModel::TxStageMeter>(i)));
+        }
     }
 
     // The 8-band graphic EQ is shown on every family: ClientEq implements it

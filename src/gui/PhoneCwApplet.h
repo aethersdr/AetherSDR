@@ -73,6 +73,14 @@ public:
     // disconnected.
     void setHasAlcGainMeter(bool has);
 
+    // The radio's own transmit voice stages (#7524), one gauge each, in the
+    // order of MeterModel::TxStageMeter: 0 the EQ's output peak (TX:EQPEAK,
+    // dBFS), 1 the leveler's gain (TX:LEVELERGAIN, dB), 2 the CFC's gain
+    // (TX:CFCGAIN, dB). Built hidden; shown only while this radio defines the
+    // meter, pushed like setHasAlcGainMeter(). An index out of range is ignored.
+    static constexpr int kTxStageGaugeCount = 3;
+    void setHasTxStageMeter(int stage, bool has);
+
 signals:
     void micLevelChanged(int level);  // slider value 0-100
 
@@ -101,6 +109,12 @@ public slots:
     // Clear immediately to the face floor on unkey, disconnect or invalidation.
     // A missing reading must not animate through apparently measured gains.
     void resetAlcGain();
+
+    // A stage gauge's reading (see setHasTxStageMeter), and its reset to the
+    // face floor: no reading looks like nothing measured, never like a value.
+    void updateTxStageMeter(int stage, float value);
+    void resetTxStageMeter(int stage);
+    void resetTxStageMeters();
 
     // Notify the applet when RADE mode activates/deactivates so the mic level
     // slider and meter behave correctly (client-side gain + RX metering).
@@ -152,6 +166,8 @@ private:
     // setHasAlcGainMeter(). False by default so the gauge is built hidden and
     // a family that never publishes ALCGAIN gets the panel it had before.
     bool m_hasAlcGainMeter{false};
+    HGauge* m_txStageGauges[kTxStageGaugeCount]{};
+    bool m_hasTxStageMeter[kTxStageGaugeCount]{};
 
     QComboBox* m_micProfileCombo{nullptr};
 

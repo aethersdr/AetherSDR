@@ -2270,6 +2270,7 @@ void MainWindow::wireRadioModel()
             // a transmission that has ended, and left on the face it reads as
             // the gain being applied now.
             m_appletPanel->phoneCwApplet()->resetAlcGain();
+            m_appletPanel->phoneCwApplet()->resetTxStageMeters();
         }
         if (tx) {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator, "QLabel { color: white; background: {{color.accent.danger}}; font-weight: bold; "

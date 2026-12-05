@@ -505,6 +505,38 @@ void MainWindow::wireDspApplets()
             m_appletPanel->phoneCwApplet()->resetAlcGain();
         }
     });
+    // The radio's own voice-stage gauges (#7524), the same two halves as the
+    // ALC Gain row: presence on the definition signals, readings only while
+    // transmitting with a sample. MeterModel::TxStageMeter order = the
+    // applet's stage index.
+    static_assert(PhoneCwApplet::kTxStageGaugeCount == MeterModel::kTxStageMeterCount,
+                  "one Phone gauge per radio stage meter");
+    {
+        auto syncTxStageRows = [this] {
+            for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
+                m_appletPanel->phoneCwApplet()->setHasTxStageMeter(
+                    i, m_radioModel.meterModel().hasTxStageMeter(
+                           static_cast<MeterModel::TxStageMeter>(i)));
+            }
+        };
+        connect(&m_radioModel.meterModel(), &MeterModel::meterDefinitionChanged,
+                this, [syncTxStageRows](int) { syncTxStageRows(); });
+        connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved,
+                this, [syncTxStageRows](int) { syncTxStageRows(); });
+        connect(&m_radioModel.meterModel(), &MeterModel::metersCleared,
+                this, syncTxStageRows);
+    }
+    connect(&m_radioModel.meterModel(), &MeterModel::txStageMeterChanged,
+            this, [this](int which, float value) {
+        const bool live = m_radioModel.isRadioTransmitting()
+            && m_radioModel.meterModel().hasTxStageMeterValue(
+                   static_cast<MeterModel::TxStageMeter>(which));
+        if (live) {
+            m_appletPanel->phoneCwApplet()->updateTxStageMeter(which, value);
+        } else {
+            m_appletPanel->phoneCwApplet()->resetTxStageMeter(which);
+        }
+    });
     // Client-side PC mic metering — radio CODEC meters only see hardware mics.
     // Apply VU-style ballistics: fast attack, slow decay (~20 dB/sec).
     {
