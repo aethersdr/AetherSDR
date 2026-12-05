@@ -10621,12 +10621,13 @@ void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters
 void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
     // RADE owning transmit audio, or DAX TX mode off, refuses a bridge block
-    // here, where it is counted (#4640).
-    if (m_radeMode.load(std::memory_order_acquire) || !m_daxTxMode.load()) {
+    // here, where it is counted (#4640). RADE is read once, so the reason
+    // counted is the gate that refused the block.
+    const bool rade = m_radeMode.load(std::memory_order_acquire);
+    if (rade || !m_daxTxMode.load()) {
         if (!inPcm.isEmpty()) {
             m_daxTxFeed.noteBlock();
-            noteDaxTxFeedDrop(m_radeMode.load(std::memory_order_acquire)
-                ? DaxTxFeedDrop::RadeActive : DaxTxFeedDrop::DaxTxModeOff);
+            noteDaxTxFeedDrop(rade ? DaxTxFeedDrop::RadeActive : DaxTxFeedDrop::DaxTxModeOff);
         }
         return;
     }
