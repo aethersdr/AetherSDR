@@ -89,6 +89,7 @@ struct MetisClientTestAccess {
     }
     static MetisClient::Params params(const MetisClient& c) { return c.m_params; }
     static std::size_t oneShotQueued(const MetisClient& c) { return c.m_oneShot.size(); }
+    static void queueOneShot(MetisClient& c, const Cc& bank) { c.m_oneShot.push_back(bank); }
 };
 
 struct Hl2GatewareSidetoneTestAccess {
@@ -231,6 +232,34 @@ void rotation()
         check(MetisClientTestAccess::oneShotQueued(c) == 0, "a bare HL2 queues no keyer bank");
         const Seen s = scan(c, 40);
         check(s.keyerBanks == 0, "a bare HL2 never writes 0x0b");
+    }
+    {
+        // Review of #7743: change -> live deselection -> build. A queued 0x0b
+        // must not reach the wire after the codec left AK4951; another kind of
+        // one-shot survives the purge.
+        MetisClient c;
+        MetisClientTestAccess::startWithoutSocket(c, ak4951Params(keyer(28, true, 1, false)));
+        const Cc other = ccTxFreq(7'030'000);
+        MetisClientTestAccess::queueOneShot(c, other);
+        c.setGatewareKeyer(true, keyer(30, true, 1, false));
+        check(MetisClientTestAccess::oneShotQueued(c) == 2,
+              "a frequency one-shot and a keyer change are queued");
+        c.setGatewareKeyer(false, keyer(30, true, 1, false));
+        check(MetisClientTestAccess::oneShotQueued(c) == 1,
+              "leaving AK4951 drops the queued keyer bank and keeps the other one-shot");
+        int keyerBanks = 0;
+        bool otherSent = false;
+        for (int i = 0; i < 40; ++i) {
+            const Ep2 pkt = c.buildNextControlPacket();
+            for (int which = 0; which < 2; ++which) {
+                const std::uint8_t* b = bankOf(pkt, which);
+                const Cc cc{addrOf(b), b[1], b[2], b[3], b[4]};
+                keyerBanks += cc[0] == kC0CwKeyer ? 1 : 0;
+                otherSent = otherSent || cc == other;
+            }
+        }
+        check(keyerBanks == 0, "after a live move off AK4951 no 0x0b bank is built");
+        check(otherSent, "the other one-shot still goes out");
     }
 }
 
