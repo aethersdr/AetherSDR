@@ -95,6 +95,12 @@ public:
         // "no audio", it is "that slot is EADDR" — see ep2WriteTxAudio().
         bool hasCodec = false;
 
+        // The AK4951 board's gateware sidetone registers, 0x0f and 0x10. Written
+        // (rotation and on change) only when set: a bare HL2 never gets them.
+        bool gatewareSidetone = false;
+        int sidetoneVolume = 0;        // 0..kSidetoneVolumeMax; 0 = silent
+        int sidetonePitchHz = 600;     // clamped to 200..2250 on the wire
+
         // Whether the VersaClock should be locked to an external 10 MHz
         // reference at CL1. Carried here so start() can re-send the sequence:
         // the radio boots on its crystal, so every connect is a change.
@@ -284,6 +290,10 @@ public:
     // Turning it off also drops whatever speaker audio was queued, because that
     // audio has nowhere to go and must not leak into EADDR on the next frame.
     Q_INVOKABLE void setLocalCodec(bool present);
+
+    // The AK4951 gateware sidetone: whether to write 0x0f/0x10 at all, and
+    // their volume and pitch. A change is queued at once on a running session.
+    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz);
 
     // Stereo speaker audio for a codec radio: interleaved int16 L,R at 48 kHz,
     // the EP2 rate. Ignored outright when no codec is declared. Bounded — see
