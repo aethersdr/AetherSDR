@@ -953,10 +953,12 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
         comp->setReleaseMs(120.0f);
         comp->setKneeDb(6.0f);
     }
-    if (comp->isEnabled() != on)
-        comp->setEnabled(on);
+    const bool enable = procCompressorEnable(operatorIntent, on, comp->isEnabled());
+    if (comp->isEnabled() != enable) {
+        comp->setEnabled(enable);
+    }
 
-    m_lastAppliedProcEnable = on;
+    m_lastAppliedProcEnable = enable;
     m_lastAppliedProcLevel = level;
 
     // OPERATOR INTENT ONLY claims the shared compressor.

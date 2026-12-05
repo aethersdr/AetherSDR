@@ -10910,6 +10910,17 @@ add_executable(host_voice_chain_policy_test
 target_include_directories(host_voice_chain_policy_test PRIVATE src)
 add_test(NAME host_voice_chain_policy_test COMMAND host_voice_chain_policy_test)
 
+# #7711: a mic-state movement before the first compressor->PROC mirror tick
+# must not switch the strip's saved compressor off. Real TransmitModel and
+# ClientComp; no socket, no radio.
+add_executable(host_voice_chain_proc_sync_test
+    tests/host_voice_chain_proc_sync_test.cpp
+)
+target_include_directories(host_voice_chain_proc_sync_test PRIVATE src)
+target_link_libraries(host_voice_chain_proc_sync_test PRIVATE
+    aethercore Qt6::Core Qt6::Test)
+add_test(NAME host_voice_chain_proc_sync_test COMMAND host_voice_chain_proc_sync_test)
+
 # #5611: the graphic EQ's own state round-trips through the EqApplet settings
 # object, restores without a command, and derives ClientEq ownership. Model and
 # a private settings profile only; no socket, no radio.

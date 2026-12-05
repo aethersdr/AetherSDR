@@ -82,4 +82,15 @@ constexpr bool graphicEqMirrorAllowed(bool hostModulates, bool chainOwned) noexc
     return hostModulates && chainOwned;
 }
 
+// The enable PROC's apply leaves on the shared compressor. `operatorIntent`: the
+// operator moved PROC (speechProcessorCommandIssued), not merely any mic-state
+// movement.
+constexpr bool procCompressorEnable(bool operatorIntent, bool procOn,
+                                    bool compressorOn) noexcept
+{
+    (void)operatorIntent;
+    (void)compressorOn;
+    return procOn;
+}
+
 }  // namespace AetherSDR
