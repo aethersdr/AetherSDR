@@ -5426,57 +5426,47 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
         m_cwHangCompletion = {};
     }
     // Quiet-microphone advice at unkey. With a reduction-only ALC (#5646) the
-    // pre-ALC mic peak is the on-air level. Gated off for EngineGenerated
-    // audio (the WSPR beacon has no slider in its path); AX.25 is tagged
-    // Microphone and gets the advice, since the slider is its only level
-    // control. Once per transmission on the main thread, never per block.
+    // pre-ALC peak is the on-air level. Not for EngineGenerated audio (WSPR).
+    // The MIC slider is an attenuator (100 % is unity), so it can only give
+    // back what it took; the rest is the OS input level or the mic itself.
+    // Once per transmission on the main thread, never per block.
     if (m_keyed && !key) {
         // Margin below alcTargetPeak that counts as quiet. Measured
         // (d81b-speech-pauses-alc, hpsdrsim loopback, not on air): speech
-        // crest 18.87 dB (sd 0.80), burst spread <= 0.91 dB, and unity slider
+        // crest 18.87 dB (sd 0.80), burst spread <= 0.91 dB, and unity
         // peaks 20.52-20.63 dB below target (-21.08/-20.97 dBFS vs
         // 20*log10(0.95) = -0.4455 dBFS). So the margin must stay below
         // 20.52 dB or unity operators are never told. 12.0 is chosen: fires on
-        // unity with 8.5 dB to spare, well clear of the measured noise. Only
-        // bounded from one side; a leg at slider ~74 would bracket it.
+        // unity with 8.5 dB to spare, well clear of the measured noise.
         constexpr double kQuietMarginBelowTargetDb = 12.0;
         const double targetDbfs =
             20.0 * std::log10(std::max(1e-9, m_alcTargetPeak));
         const double quietBelowDbfs = targetDbfs - kQuietMarginBelowTargetDb;
-        // Not for client-leveled transmissions. The reason is no longer that the
-        // ALC is bypassed there — the mic and client paths are identical now
-        // that the ceiling is unity on both. It is that the ADVICE is wrong: a
-        // TCI/DAX client's transmit level is set in the client (WSJT-X's Pwr
-        // slider and the rest), and "raise mic gain" would send an operator to a
-        // control that is not the one holding their level down.
+        // Not for client-leveled transmissions: a TCI/DAX client's transmit
+        // level is set in the client (WSJT-X's Pwr slider and the rest), and
+        // "raise mic gain" would send an operator to the wrong control.
         if (!m_txAudioClientLeveled && !m_txAudioEngineGenerated
             && m_txMicPeakMaxDbfs > -139.0f
             && m_txMicPeakMaxDbfs < static_cast<float>(quietBelowDbfs)) {
-            // Only advise raising mic gain if the remaining slider travel
-            // covers the shortfall; derived from the mapping so it stays true
-            // if either changes.
             const double shortfallDb = targetDbfs - m_txMicPeakMaxDbfs;
-            const double travelLeftDb =
-                micSliderToGainDb(100) - micSliderToGainDb(m_micLevel);
+            const double travelLeftDb = -micPercentToGainDb(m_micLevel);
             if (travelLeftDb >= shortfallDb) {
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
                               << "dBFS — the ALC only reduces, so that audio went"
-                                 " out quiet. Raise mic gain (currently"
-                              << m_micLevel << "of 100).";
+                                 " out quiet. Raise the MIC slider (currently"
+                              << m_micLevel << "%).";
             } else {
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
-                              << "dBFS, and mic gain is at" << m_micLevel
-                              << "of 100 with only" << travelLeftDb
-                              << "dB of travel left — the slider cannot close"
-                                 " this. Raise the microphone's own level"
-                                 " (AetherVoice input gain, or the mic's own"
-                                 " control) instead.";
+                              << "dBFS, and the MIC slider at" << m_micLevel
+                              << "% can give back only" << travelLeftDb
+                              << "dB. Raise the microphone's input level in the"
+                                 " operating system (or the mic's own control).";
             }
         }
     }
@@ -6781,22 +6771,19 @@ void Hl2Backend::setTxFilter(int lowHz, int highHz)
     notifyOperatingStateChanged();
 }
 
-// The Phone applet's MIC slider (0..100) onto the modulator's linear pre-ALC
-// gain. 50 is unity. Below 50: -20 dB at 0.4 dB/step; above: +40 dB at
-// 0.8 dB/step (no ALC makeup gain; hl2_tx_level_policy_test pins the join).
-// Applies to mic and TCI/DAX, not EngineGenerated audio (Hl2TxLevelPolicy.h).
-// Level 0 mutes the mic and TCI/DAX path; it does not stop a WSPR beacon.
+// The Phone applet's MIC slider, 0..100 %: the client PC mic gain, applied by
+// TxVoiceProcessor after the strip exactly as on a Flex (gui/PcMicGain.h). This
+// radio only remembers it; the modulator's gain stays unity for every source,
+// so TCI/DAX and AX.25 audio are not scaled by it.
 void Hl2Backend::setMicGain(int level)
 {
     level = std::clamp(level, 0, 100);
     const bool moved = level != m_micLevel;
     m_micLevel = level;
 
-    const double linear = micSliderToLinear(level);
-
     if (m_txDsp) {
         QMetaObject::invokeMethod(m_txDsp, "setMicGain", Qt::QueuedConnection,
-            Q_ARG(double, linear));
+            Q_ARG(double, 1.0));
         requestDspChainsPublish();
     }
 
@@ -6887,7 +6874,7 @@ namespace {
 {
     const QJsonValue curve = txSetpoints.value(QStringLiteral("micLevelCurve"));
     const int storedCurve = curve.toInt(0);
-    if (curve.isDouble() && storedCurve > 1)
+    if (curve.isDouble() && storedCurve >= AetherSDR::hl2::kMicLevelCurve)
         return level;
     // Zero and negatives are not curve numbers from the future, they are a
     // damaged or hand-edited document — so they take the malformed branch and
@@ -6900,12 +6887,15 @@ namespace {
                       << curve.toVariant() << "- reading it as written";
         return level;
     }
-    const int migrated = AetherSDR::hl2::micLevelFromCurve1(level);
+    // Curves 1 and 2 agree at and below 50 and both mean gain above it, so one
+    // mapping serves both.
+    const int fromCurve = curve.isDouble() ? storedCurve : 1;
+    const int migrated = AetherSDR::hl2::micPercentFromCurve2(level);
     if (migrated != level)
         qCInfo(lcHl2) << "HL2: restored mic level" << level
-                      << "was stored against mic curve 1; it is"
-                      << migrated << "on curve" << AetherSDR::hl2::kMicLevelCurve
-                      << "- the same gain, a different position";
+                      << "was stored against mic curve" << fromCurve << "; it is"
+                      << migrated << "% on curve" << AetherSDR::hl2::kMicLevelCurve
+                      << "(the client attenuator; gain above unity becomes 100 %)";
     return migrated;
 }
 
@@ -7826,18 +7816,12 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
     // The voice chain as the modulator runs it, read from this backend rather
     // than TransmitModel, so request and applied value can be compared.
     section("micLevel", QStringLiteral("Transmit voice chain"));
-    put("micLevel", QStringLiteral("Mic slider (0-100, 50 = unity)"), m_micLevel);
-    // NUMERIC ON EVERY PATH. An earlier revision reported the string "muted"
-    // here at slider 0 and a number everywhere else, which reads fine in the
-    // dialog and breaks the bridge: `health` serialises this row straight to
-    // JSON, so any script comparing it changes type underneath itself at
-    // exactly the value most likely to be under a microscope. The mute is a
-    // separate FACT, not a gain — micSliderToLinear() short-circuits to 0.0
-    // rather than resolving the -20 dB this mapping would otherwise give it —
-    // so it is reported as its own row rather than smuggled into this one's
-    // type.
-    put("micGainDb", QStringLiteral("Mic gain requested (dB, continuous mapping)"),
-        micSliderToGainDb(m_micLevel));
+    put("micLevel", QStringLiteral("Mic slider (0-100 %, client PC mic gain, 100 = unity)"),
+        m_micLevel);
+    // Numeric on every path (`health` serialises it to JSON); the mute is its
+    // own row, and -100 stands in for it here.
+    put("micGainDb", QStringLiteral("Mic gain requested (dB, client attenuator)"),
+        micPercentToGainDb(m_micLevel));
     put("micMuted", QStringLiteral("Mic muted (slider at 0)"), m_micLevel == 0);
     // THE ROW THAT WOULD HAVE CAUGHT THE ORIGINAL BUG. Echoed by the modulator,
     // so it stays absent — "not reported" — if the push never arrived, however
@@ -8465,9 +8449,13 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
 
     // Mic level is dropped, not clamped, when out of range: the floor is mute,
     // so a clamped bad value would silently take the operator off the air.
-    // Leaving m_restoredMicLevel at -1 lets setupBackend()'s live slider stand.
+    // Dropped leaves m_restoredMicLevel at -1 and the live slider stands. With
+    // nothing stored the radio starts at the Flex PC mic default, not at a
+    // level the model carried over from another family.
     // contains() first: toInt() returns 0 (mute) for a missing key.
-    if (txSetpoints.contains(QStringLiteral("micLevel"))) {
+    if (!txSetpoints.contains(QStringLiteral("micLevel"))) {
+        m_restoredMicLevel = kMicLevelDefaultPercent;
+    } else {
         const QJsonValue raw = txSetpoints.value(QStringLiteral("micLevel"));
         const int level = raw.toInt(-1);
         if (raw.isDouble() && level >= 0 && level <= 100) {
@@ -9587,11 +9575,11 @@ void Hl2Backend::pushInitialState()
     }
     requestDspChainsPublish();
 
-    // This radio's remembered mic level, staged by applyRestoredState() for one
-    // connect-time application. Applied here because m_txDsp is built by
-    // connectRadio(), and after RadioModel::setupBackend()'s slider re-assert.
-    // Sentinel -1 = nothing stored; the seam's value stands. transmitChanged
-    // echoes it so the slider matches the modulator.
+    // This radio's mic level (stored, or the default), staged by
+    // applyRestoredState() for one connect-time application, after
+    // RadioModel::setupBackend()'s slider re-assert. -1 = a dropped value; the
+    // live one stands. transmitChanged echoes it to the slider, and from there
+    // to the client attenuator (gui/PcMicGain.h).
     if (m_restoredMicLevel >= 0) {
         // Consume before publishing anything. MetisClient may emit linkUp again
         // after transient EP6 silence without a new connectRadio(); replaying

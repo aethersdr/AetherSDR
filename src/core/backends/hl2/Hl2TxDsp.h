@@ -179,12 +179,11 @@ public:
 public slots:
     // Mono TX audio at inputSampleRateHz. `source` decides whether m_micGain
     // applies:
-    //   Microphone / ClientLeveled  yes: the mic level, and a proportional
-    //                               attenuator on TCI/DAX audio (#4796). The
-    //                               AX.25 modem (fixed 0.35, -9.12 dBFS) is
-    //                               Microphone. RADE never reaches here.
-    //   EngineGenerated             no: the WSPR pump keys unattended and the
-    //                               mic slider must not move or mute it.
+    //   Microphone / ClientLeveled  yes. Hl2Backend holds it at unity: the MIC
+    //                               slider is the client PC mic gain, applied
+    //                               before this (TxVoiceProcessor). The AX.25
+    //                               modem is Microphone. RADE never reaches here.
+    //   EngineGenerated             no: the WSPR pump keys unattended.
     // The ALC applies to all. m_inBuffer carries up to dspBlockSize-1 samples
     // between calls; a source change mid-transmission drops that carry.
     //

@@ -1010,15 +1010,15 @@ int main(int argc, char** argv)
                        : -1;
         };
 
-        check(micLevelIn(backend.currentOperatingState()) == 50,
-              "a radio with nothing stored captures the unity 50");
+        check(micLevelIn(backend.currentOperatingState()) == hl2::kMicLevelDefaultPercent,
+              "a radio with nothing stored captures the unity 100 %");
 
         backend.setMicGain(70);
         check(micLevelIn(backend.currentOperatingState()) == 70,
               "the operator's mic level reaches the capture snapshot");
 
         // ZERO IS A REAL POSITION, not "absent". 0 is the MUTE on this control
-        // (hl2::micSliderToLinear), so an operator who parked the slider there
+        // (the client attenuator at 0 %), so an operator who parked the slider there
         // must find it there — a capture that filtered 0 out as a default would
         // silently restore them to unity.
         backend.setMicGain(0);
@@ -1032,14 +1032,10 @@ int main(int argc, char** argv)
               "an out-of-range level is clamped before it can be captured");
 
         // THE CURVE IS STAMPED BESIDE THE LEVEL, and that is what makes the
-        // curve-1 migration one-shot rather than a ratchet. The arithmetic is
-        // deliberately NOT idempotent — hl2_tx_level_policy_test pins
-        // micLevelFromCurve1(micLevelFromCurve1(100)) == 63 — so a document
-        // that went back to disk without its stamp would be re-migrated on the
-        // next connect and again on the one after: 80 -> 65 -> 58 -> 54 -> 52
-        // -> 51, an operator's +12 dB walking down to +0.8 dB over five
-        // launches with nothing on the panel to say why. Nothing else in the
-        // suite notices if this key stops being written.
+        // migration one-shot rather than a ratchet: the arithmetic is not
+        // idempotent (a curve-3 30 % read as curve 2 becomes 40 %, then 49 %),
+        // so a document that went back to disk without its stamp would walk the
+        // level on every connect. Nothing else notices if this key stops.
         const QJsonObject stamped = backend.currentOperatingState()
                                         .extension.value(QStringLiteral("txSetpoints"))
                                         .toObject();
