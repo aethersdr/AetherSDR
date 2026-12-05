@@ -373,22 +373,18 @@ int main(int argc, char** argv)
               "a transient link-up does not replay stale MIC state");
     }
 
-    // A document written before the slider's upper leg was widened carries no
-    // curve, and its level means what curve 1 said it meant. Restoring the raw
-    // number would double the gain the operator chose — 70 was +8 dB and is
-    // +16 dB on curve 2 — so the POSITION moves and the level does not.
-    //
-    // The three legs are the three things that can go wrong: an unstamped upper
-    // position must migrate, an unstamped position at or below unity must not
-    // (both curves agree there, and moving it would be the invention the
-    // restore path refuses), and a stamped position must be taken as written
-    // however high it is, or the migration would fire again on every connect.
+    // A stored level means what its curve said. Curve 3 is the client PC mic
+    // attenuator in percent. A curve-2 level above unity (modulator gain) has no
+    // attenuator equivalent and becomes 100 %; at or below unity it becomes the
+    // percent with the same attenuation; 0 stays a mute. Curve 1 (unstamped)
+    // goes through curve 2 first. A level stamped with the current curve is
+    // taken as written, so the migration is one-shot.
     {
         using Access = AetherSDR::hl2::Hl2DspReadbackTestAccess;
-        // A fresh backend per leg: applyRestoredState arms a one-shot seed, so
-        // reusing one would have the second leg read the first leg's state.
+        // A fresh backend per row: applyRestoredState arms a one-shot seed.
         const auto restoredLevel = [](const QJsonObject& txSetpoints) {
             Hl2Backend backend;
+            backend.setMicGain(77);   // a live level the restore must replace
             AetherSDR::RestoredRadioState restored;
             restored.extensionSchemaVersion = 1;
             restored.extension =
@@ -397,28 +393,35 @@ int main(int argc, char** argv)
             Access::pushInitialState(backend);
             return Access::micLevel(backend);
         };
-
-        const int curve1Hot =
-            restoredLevel(QJsonObject{{QStringLiteral("micLevel"), 70}});
-        std::printf("  mic curve: unstamped 70 restores as %d "
-                    "(curve 1 said %+.1f dB; curve 2 says %+.1f dB there)\n",
-                    curve1Hot, (70 - 50) * 0.4,
-                    AetherSDR::hl2::micSliderToGainDb(curve1Hot));
-        check(curve1Hot == 60,
-              "an unstamped level above unity is read on curve 1 and moved");
-        check(std::fabs(AetherSDR::hl2::micSliderToGainDb(curve1Hot)
-                        - (70 - 50) * 0.4) < 0.001,
-              "the migrated position puts the curve-1 gain on the air");
-
-        check(restoredLevel(QJsonObject{{QStringLiteral("micLevel"), 30}}) == 30,
-              "an unstamped level below unity is unchanged — both curves agree");
-
+        struct Row { int stored; int percent; };
+        // Curve 2 -> percent: 100 * 10^((L - 50) * 0.4 / 20), nearest.
+        const Row curve2[] = {{0, 0},   {1, 10},  {10, 16},  {25, 32},  {40, 63},
+                              {49, 95}, {50, 100}, {51, 100}, {75, 100}, {100, 100}};
+        for (const Row& row : curve2) {
+            const int got = restoredLevel(QJsonObject{
+                {QStringLiteral("micLevel"), row.stored},
+                {QStringLiteral("micLevelCurve"), 2}});
+            std::printf("  mic curve 2: %3d restores as %3d %% (want %3d)\n",
+                        row.stored, got, row.percent);
+            check(got == row.percent, "a curve-2 level migrates to the client attenuator");
+        }
+        // Curve 1 (no stamp): 70 was +8 dB, 30 was -8 dB.
+        const Row curve1[] = {{0, 0}, {30, 40}, {50, 100}, {70, 100}, {100, 100}};
+        for (const Row& row : curve1) {
+            const int got = restoredLevel(
+                QJsonObject{{QStringLiteral("micLevel"), row.stored}});
+            std::printf("  mic curve 1: %3d restores as %3d %% (want %3d)\n",
+                        row.stored, got, row.percent);
+            check(got == row.percent, "an unstamped (curve-1) level migrates too");
+        }
         check(restoredLevel(QJsonObject{
                   {QStringLiteral("micLevel"), 70},
                   {QStringLiteral("micLevelCurve"),
                    AetherSDR::hl2::kMicLevelCurve}}) == 70,
-              "a stamped level is taken as written, so the migration is "
-              "one-shot");
+              "a level stamped with the current curve is taken as written");
+        check(restoredLevel(QJsonObject{
+                  {QStringLiteral("filterLowHz"), 300}}) == 100,
+              "a radio with no stored level starts at 100 %, the Flex PC default");
     }
 
     if (g_failures == 0) {

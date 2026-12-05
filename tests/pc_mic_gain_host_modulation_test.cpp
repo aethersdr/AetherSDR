@@ -1,30 +1,52 @@
-// The saved PcMicGain must not attenuate a host-modulating radio, and must come
-// back on a family that uses it. The shipping binding (gui/PcMicGain.h) on a
-// real RadioModel and AudioEngine with injected backends. Socket-free; the
-// engine is never started and, with no TxController, every key is refused.
+// The MIC slider on a host-modulating radio is the client PC mic gain, as on a
+// Flex with a PC mic: the engine's attenuator follows that radio's own level,
+// the saved (Flex) PcMicGain is untouched and comes back on a family that uses
+// it, and the modulator's gain stays unity. The shipping binding
+// (gui/PcMicGain.h) on a real RadioModel and AudioEngine with injected
+// backends. Socket-free; the engine is never started and, with no
+// TxController, every key is refused.
 
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/DeviceDiagnostics.h"
 #include "core/RadioCertification.h"
+#include "core/TxCoordinator.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/TransmitDelta.h"
+#include "core/backends/TxAudioSource.h"
 #include "core/backends/hl2/Hl2Backend.h"
+#include "core/backends/hl2/Hl2TxDsp.h"
 #include "gui/PcMicGain.h"
 #include "models/RadioModel.h"
 #include "models/TransmitModel.h"
 #include "TestSettingsProfile.h"
 
 #include <QCoreApplication>
+#include <QByteArray>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
 
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <utility>
 
 namespace AetherSDR {
+
+namespace hl2 {
+// The modulator's mic gain, read on its own thread after everything queued to it.
+struct Hl2DspReadbackTestAccess {
+    static double modulatorMicGain(Hl2Backend& backend)
+    {
+        double gain = -1.0;
+        QMetaObject::invokeMethod(backend.m_txDsp, [&gain, dsp = backend.m_txDsp] {
+            gain = dsp->micGain();
+        }, Qt::BlockingQueuedConnection);
+        return gain;
+    }
+};
+} // namespace hl2
 
 class RadioCertificationTestAccess {
 public:
@@ -115,6 +137,7 @@ void reportMic(TransmitModel& tx, const char* selection, int level)
 }
 
 constexpr int kSaved = 40;
+constexpr int kRadioLevel = 70;
 
 int savedGain()
 {
@@ -139,18 +162,27 @@ void testFamilySwap()
     check(audio.pcMicGain() == kSaved, "back on PC, the saved gain again", audio.pcMicGain());
     connectEdge(radio, flex, false);
 
-    // Connecting the host-modulating radio clears it, with no mic event.
+    // Connecting the host-modulating radio replaces the saved gain with this
+    // radio's own level, with no mic event.
     FakeBackend* hl2 = install(radio, hostModulatingCaps());
     connectEdge(radio, hl2, true);
     check(tx.hostModulation() && tx.micSelection() == QLatin1String("PC"),
           "fixture: host modulation is on and the source is PC", tx.hostModulation());
-    check(audio.pcMicGain() == 100, "host-modulating connect: unity", audio.pcMicGain());
+    check(audio.pcMicGain() == tx.micLevel(),
+          "host-modulating connect: the radio's own level", audio.pcMicGain());
 
-    // The operator's slider move and a backend report are both mic state changes.
-    tx.setMicLevel(tx.micLevel() == 70 ? 30 : 70);
-    check(audio.pcMicGain() == 100, "host-modulating slider move: unity", audio.pcMicGain());
+    // The operator's slider move and a backend report are both mic state changes,
+    // and each sets the client attenuator, as the slider does on a Flex PC mic.
+    tx.setMicLevel(30);
+    check(audio.pcMicGain() == 30, "host-modulating slider move sets the attenuator",
+          audio.pcMicGain());
     reportMic(tx, "PC", 12);
-    check(audio.pcMicGain() == 100, "host-modulating mic report: unity", audio.pcMicGain());
+    check(audio.pcMicGain() == 12, "host-modulating mic report sets the attenuator",
+          audio.pcMicGain());
+    tx.setMicLevel(0);
+    check(audio.pcMicGain() == 0, "slider 0 is a mute, as on a Flex", audio.pcMicGain());
+    tx.setMicLevel(100);
+    check(audio.pcMicGain() == 100, "slider 100 is unity", audio.pcMicGain());
     check(savedGain() == kSaved, "the saved gain is untouched", savedGain());
 
     // radiocert's probe drives the engine directly: still a real attenuation.
@@ -182,14 +214,16 @@ void testMidSessionGrant()
     bindPcMicGain(tx, &audio, [&audio](int percent) { audio.setPcMicGain(percent); });
     tx.applyMicSelectionState(QStringLiteral("PC"));
     check(audio.pcMicGain() == kSaved, "before the grant: the saved gain", audio.pcMicGain());
+    tx.setMicLevel(kSaved == 64 ? 63 : 64);
     tx.setHostModulation(true);
-    check(audio.pcMicGain() == 100, "host modulation begins: unity", audio.pcMicGain());
+    check(audio.pcMicGain() == tx.micLevel(), "host modulation begins: the radio's level",
+          audio.pcMicGain());
     tx.setHostModulation(false);
     check(audio.pcMicGain() == kSaved, "host modulation ends: the saved gain", audio.pcMicGain());
 }
 
 // The stages that move the gain leave it as they found it, which on a
-// host-modulating radio is unity and not the saved value.
+// host-modulating radio is that radio's level and not the saved value.
 void testRadiocertRestore()
 {
     RadioModel radio;
@@ -198,22 +232,25 @@ void testRadiocertRestore()
     bindPcMicGain(radio.transmitModel(), &audio,
                   [&audio](int percent) { audio.setPcMicGain(percent); });
     connectEdge(radio, hl2, true);
+    radio.transmitModel().setMicLevel(kRadioLevel);
 
     RadioCertification cert(&radio, &audio);
     RadioCertification::Options o;
     o.settleMs = 0;
     RadioCertificationTestAccess::carrierSuppression(cert, o);
-    check(audio.pcMicGain() == 100, "carrier-suppression restores unity", audio.pcMicGain());
+    check(audio.pcMicGain() == kRadioLevel, "carrier-suppression restores the radio's level",
+          audio.pcMicGain());
     const QJsonObject measured = RadioCertificationTestAccess::stages(cert)
         .first().toObject().value(QStringLiteral("measured")).toObject();
     const int reported = measured.value(QStringLiteral("micGainRestoredTo")).toInt(-1);
-    check(reported == 100, "and reports the value it restored", reported);
+    check(reported == kRadioLevel, "and reports the value it restored", reported);
     RadioCertificationTestAccess::controlEffect(cert, o);
-    check(audio.pcMicGain() == 100, "control-effect restores unity", audio.pcMicGain());
+    check(audio.pcMicGain() == kRadioLevel, "control-effect restores the radio's level",
+          audio.pcMicGain());
 }
 
 // The support bundle reports both: the saved value and what the engine applies.
-// On a host-modulating radio they differ (40 saved, 100 applied).
+// On a host-modulating radio they differ (40 saved, the radio's 70 applied).
 void testDiagnosticsReportApplied()
 {
     RadioModel radio;
@@ -222,6 +259,7 @@ void testDiagnosticsReportApplied()
     bindPcMicGain(radio.transmitModel(), &audio,
                   [&audio](int percent) { audio.setPcMicGain(percent); });
     connectEdge(radio, hl2, true);
+    radio.transmitModel().setMicLevel(kRadioLevel);
 
     const QJsonObject devices = DeviceDiagnostics::buildAudioDevicesSnapshot(&audio, {})
                                     .value(QStringLiteral("volumes")).toObject();
@@ -231,14 +269,73 @@ void testDiagnosticsReportApplied()
         const int saved = v.value(QStringLiteral("pc_mic_gain_pct")).toInt(-1);
         const int applied = v.value(QStringLiteral("engine_pc_mic_gain_pct")).toInt(-1);
         check(saved == kSaved, "diagnostics: pc_mic_gain_pct is the saved value", saved);
-        check(applied == 100, "diagnostics: engine_pc_mic_gain_pct is the applied value",
-              applied);
+        check(applied == kRadioLevel,
+              "diagnostics: engine_pc_mic_gain_pct is the applied value", applied);
     }
     const QJsonValue none = DeviceDiagnostics::buildAudioDevicesSnapshot(nullptr, {})
                                 .value(QStringLiteral("volumes")).toObject()
                                 .value(QStringLiteral("engine_pc_mic_gain_pct"));
     check(none.isNull(), "diagnostics: no engine, engine_pc_mic_gain_pct is null",
           static_cast<int>(none.type()));
+}
+
+// The slider never reaches the HL2 modulator: its gain stays unity at every
+// position, so TCI/DAX (ClientLeveled) and microphone blocks are not scaled
+// there, and the radio still remembers the position.
+void testModulatorStaysUnity()
+{
+    using Access = hl2::Hl2DspReadbackTestAccess;
+    hl2::Hl2Backend backend;
+    for (const int level : {0, 1, 25, 50, 51, 70, 100}) {
+        backend.setMicGain(level);
+        const double gain = Access::modulatorMicGain(backend);
+        check(gain == 1.0, "the modulator's mic gain is unity at every slider position",
+              level);
+    }
+    backend.setMicGain(37);
+    const int remembered = backend.currentOperatingState()
+        .extension.value(QStringLiteral("txSetpoints")).toObject()
+        .value(QStringLiteral("micLevel")).toInt(-1);
+    check(remembered == 37, "the radio remembers the slider position", remembered);
+}
+
+// TCI/DAX audio on a host-modulating radio carries no PC mic gain: the block
+// handed to the modulator is the client's samples, whatever the slider says.
+void testDaxBlockIndependentOfSlider()
+{
+    RadioModel radio;
+    AudioEngine audio;
+    FakeBackend* hl2 = install(radio, hostModulatingCaps());
+    TransmitModel& tx = radio.transmitModel();
+    bindPcMicGain(tx, &audio, [&audio](int percent) { audio.setPcMicGain(percent); });
+    connectEdge(radio, hl2, true);
+    audio.setHostModulation(true);
+
+    constexpr int kFrames = 480;
+    QByteArray in(kFrames * 2 * static_cast<int>(sizeof(float)), Qt::Uninitialized);
+    auto* f = reinterpret_cast<float*>(in.data());
+    for (int i = 0; i < kFrames * 2; ++i) {
+        f[i] = 0.5f;
+    }
+    for (const int level : {100, 25, 0}) {
+        tx.setMicLevel(level);
+        QByteArray out;
+        TxAudioSource tag = TxAudioSource::Microphone;
+        const auto conn = QObject::connect(&audio, &AudioEngine::txFinalMonitorPcmReady,
+            [&out, &tag](const QByteArray& pcm, TxAudioSource source) {
+                out = pcm;
+                tag = source;
+            });
+        audio.feedDaxTxAudio(in, TxCoordinator::Context{});
+        QObject::disconnect(conn);
+        qint16 first = 0;
+        if (out.size() >= static_cast<int>(sizeof(qint16))) {
+            std::memcpy(&first, out.constData(), sizeof(qint16));
+        }
+        check(audio.pcMicGain() == level, "fixture: the slider set the attenuator", level);
+        check(tag == TxAudioSource::ClientLeveled && first == 16384,
+              "a TCI/DAX block is not scaled by the slider", first);
+    }
 }
 
 // MainWindow is not a test target: its session wiring must use the binding and
@@ -271,6 +368,8 @@ int main(int argc, char** argv)
     testMidSessionGrant();
     testRadiocertRestore();
     testDiagnosticsReportApplied();
+    testModulatorStaysUnity();
+    testDaxBlockIndependentOfSlider();
     testMainWindowUsesBinding();
 
     std::printf("%d failure(s)\n", failures);
