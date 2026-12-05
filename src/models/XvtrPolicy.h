@@ -66,6 +66,10 @@ struct MaxPowerRange {
     double maximumDbm{15.0};
 };
 
+// The Flex `display pan band=` key for a band-plan label or a transverter name.
+// A native band wins, then a transverter with that exact name, then a valid
+// transverter whose RF frequency lies in that band-plan entry (BandDefs.h), so
+// a transverter the operator named "144" answers for "2m".
 BandStackKeyResult resolveBandStackKey(const QString& bandName,
                                        const QVector<Transverter>& xvtrs,
                                        ModelCapabilities caps = {});

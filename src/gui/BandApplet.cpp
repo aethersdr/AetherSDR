@@ -250,8 +250,9 @@ void BandApplet::rebuildGrid()
     } else {
         // Radio declared bands. No stack-key hint: an empty hint lets
         // MainWindow::selectBand() run XvtrPolicy::resolveBandStackKey()
-        // first, so native slots and same-named user XVTRs win (#4191), and
-        // the declared name is passed through only when neither matches.
+        // first, so native slots and user XVTRs (same-named, or with their RF
+        // in the band) win (#4191), and the declared name is passed through
+        // only when none matches.
         for (const auto& def : kBands) {
             const QString bandName = QString::fromLatin1(def.name);
             if (!m_declaredBands.contains(bandName))
