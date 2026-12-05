@@ -1216,8 +1216,14 @@ void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
     m_params.gatewareSidetone = present;
     m_params.sidetoneVolume = volume;
     m_params.sidetonePitchHz = pitchHz;
-    if (!present)
+    if (!present) {
+        // Off AK4951: the rotation slots go with the flag, and a bank already
+        // queued must go too, since the packet builder drains one-shots first.
+        std::erase_if(m_oneShot, [](const Cc& bank) {
+            return bank[0] == kC0CwConfig || bank[0] == kC0CwHangPitch;
+        });
         return;
+    }
     if (volumeChanged)
         queueOneShotIfRunning(ccCwSidetoneVolume(volume));
     if (pitchChanged)

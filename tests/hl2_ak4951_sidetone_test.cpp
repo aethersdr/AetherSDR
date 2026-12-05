@@ -68,6 +68,7 @@ struct MetisClientTestAccess {
     }
     static MetisClient::Params params(const MetisClient& c) { return c.m_params; }
     static std::size_t oneShotQueued(const MetisClient& c) { return c.m_oneShot.size(); }
+    static void queueOneShot(MetisClient& c, const Cc& bank) { c.m_oneShot.push_back(bank); }
 };
 
 struct Hl2GatewareSidetoneTestAccess {
@@ -218,6 +219,44 @@ void rotation()
         c.stop();
         check(MetisClientTestAccess::oneShotQueued(c) == 0,
               "stop() drops the queued sidetone banks");
+    }
+    {
+        // Review of #7706: change -> live deselection -> build. The queued
+        // sidetone banks must not reach the wire after the codec left AK4951,
+        // and a one-shot of another kind must survive the purge.
+        MetisClient c;
+        MetisClient::Params p;
+        p.hasCodec = true;
+        p.gatewareSidetone = true;
+        p.sidetoneVolume = 64;
+        p.sidetonePitchHz = 700;
+        MetisClientTestAccess::startWithoutSocket(c, p);
+        const Cc other = ccTxFreq(7'030'000);
+        MetisClientTestAccess::queueOneShot(c, other);
+        c.setGatewareSidetone(true, 10, 900);
+        check(MetisClientTestAccess::oneShotQueued(c) == 3,
+              "a frequency one-shot, then a volume and a pitch change, are queued");
+        c.setGatewareSidetone(false, 10, 900);
+        check(MetisClientTestAccess::oneShotQueued(c) == 1,
+              "leaving AK4951 drops the queued sidetone banks and keeps the other one-shot");
+        bool otherSent = false;
+        const Seen s = [&] {
+            Seen out;
+            for (int i = 0; i < 32; ++i) {
+                const Ep2 pkt = c.buildNextControlPacket();
+                for (int which = 0; which < 2; ++which) {
+                    const std::uint8_t* b = bankOf(pkt, which);
+                    const Cc cc{addrOf(b), b[1], b[2], b[3], b[4]};
+                    if (cc[0] == kC0CwConfig) ++out.volumeBanks;
+                    if (cc[0] == kC0CwHangPitch) ++out.pitchBanks;
+                    if (cc == other) otherSent = true;
+                }
+            }
+            return out;
+        }();
+        check(s.volumeBanks == 0 && s.pitchBanks == 0,
+              "after a live move off AK4951 no 0x0f or 0x10 bank is built");
+        check(otherSent, "the other one-shot still goes out");
     }
 }
 
