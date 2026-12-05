@@ -5855,15 +5855,21 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
                 m_tuneClient = client;
                 m_tuneClientTrx = request.trx;
             }
+            if (m_tuneClient == client) {
+                m_tuneClientChangedAtMs = m_tuneNow();
+            }
             tx.startTune(TransmitModel::PttSource::Dax);
             if (!joining && !tx.isTuning()) {
                 m_tuneClient.clear();
             }
-        } else if (m_tuneClient && m_tuneClient != client && m_tuneClient->live()) {
-            // Another live client's tune is that client's to stop (#5873). The
-            // operator's tune stays stoppable: an AH-4 type controller stops an
-            // SDR-started tune and restarts it itself (#6200).
-            qCInfo(lcCat) << "TCI: tune stop ignored: another client started the tune";
+        } else if (m_tuneClient && m_tuneClient != client && m_tuneClient->live()
+                   && m_tuneNow() - m_tuneClientChangedAtMs < kTuneClientHoldMs) {
+            // TCI 2.1 §3.5: another client cannot take control of the tune
+            // until 200 ms after the client that started it last changed it
+            // (#5873). Every non-TCI stop still applies, and the operator's
+            // tune stays stoppable over TCI (#6200).
+            qCWarning(lcCat) << "TCI: tune stop ignored: another client changed the tune"
+                             << (m_tuneNow() - m_tuneClientChangedAtMs) << "ms ago";
         } else {
             tx.stopTune();
         }
