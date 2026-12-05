@@ -92,6 +92,13 @@ public:
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
+    // Several rows are word-wrapped reasons: the height follows the width,
+    // or a container sized from minimumSizeHint() clips them.
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override;
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
 
 signals:
     void availabilityChanged(bool available);

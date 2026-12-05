@@ -16,6 +16,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -436,8 +437,27 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
 }
 
 TxProcApplet::~TxProcApplet() = default;
-QSize TxProcApplet::sizeHint() const { return {260, layout()->sizeHint().height()}; }
-QSize TxProcApplet::minimumSizeHint() const { return {220, layout()->minimumSize().height()}; }
+QSize TxProcApplet::sizeHint() const { return {260, heightForWidth(260)}; }
+QSize TxProcApplet::minimumSizeHint() const
+{
+    return {220, heightForWidth(std::max(width(), 220))};
+}
+
+int TxProcApplet::heightForWidth(int width) const
+{
+    return std::max(layout()->totalHeightForWidth(width), layout()->minimumSize().height());
+}
+
+void TxProcApplet::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    // A wrapped reason line grows as the tile narrows: keep the tile tall
+    // enough to show all of it.
+    const int needed = heightForWidth(width());
+    if (minimumHeight() != needed) {
+        setMinimumHeight(needed);
+    }
+}
 
 QPushButton* TxProcApplet::makeToggle(const QString& text, const QString& objectName,
                                       const QString& accessibleName, const QString& description)
