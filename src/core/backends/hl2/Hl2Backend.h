@@ -851,6 +851,11 @@ private:
     int m_cwMonitorGainPct = 50;
     // Hands the gateware sidetone state to MetisClient (and a pending connect).
     void pushGatewareSidetone();
+    // The operator's CW sidebar keyer settings. Host-owned; mirrored only into
+    // the AK4951 gateware keyer (0x0b).
+    hl2::CwKeyerSettings m_cwKeyer;
+    // Hands the gateware keyer state to MetisClient (and a pending connect).
+    void pushGatewareKeyer();
     // GUI THREAD ONLY. The sample path reads m_ioDsps instead; see publishIoDsps().
     std::vector<Receiver> m_rx;
     // Whether the last buildReceivers() carried previous receiver state (an
