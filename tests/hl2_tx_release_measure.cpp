@@ -214,7 +214,13 @@ struct Out {
     Iq iq;
     bool ok = false;
     bool stagesOnAfter = false;   // the channel's applied set at the end of the over
+    bool compOnAfter = false;     // the compressor's run flag at the end of the over
     int attempts = 0;
+    // Wall time of each processAudioBlock call (a keyed ramp's pushes run
+    // inside it, on the calling thread), and the fault and stall-drop blocks
+    // of every attempt, retried ones included.
+    std::vector<double> blockMs;
+    unsigned long long faultsAllAttempts = 0;
 };
 
 int g_rampBlocks = Hl2TxDsp::Config{}.txStageReleaseRampBlocks;
@@ -241,22 +247,30 @@ Out runOnce(const Script& s, unsigned long long* faults)
     for (std::size_t k = 0; k < kChunks; ++k) {
         s.before(tx, k);
         std::vector<float> chunk(s.audio.begin() + k * kChunk, s.audio.begin() + (k + 1) * kChunk);
-        tx.processAudioBlock(chunk, TxAudioSource::Microphone, authority.context, s.strip(tx, k));
+        const TxStripFacts facts = s.strip(tx, k);
+        const auto t0 = std::chrono::steady_clock::now();
+        tx.processAudioBlock(chunk, TxAudioSource::Microphone, authority.context, facts);
+        out.blockMs.push_back(
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         std::this_thread::sleep_for(std::chrono::duration<double>(kChunk / kInRate));
     }
     *faults = tx.modulatorFaultBlocks() + tx.txVoiceStageFailures();
     const Stages* applied = tx.appliedTxVoiceStages();
     out.stagesOnAfter = applied && applied->anyEnabled();
+    out.compOnAfter = applied && applied->compressor.enabled;
     out.ok = true;
     return out;
 }
 
 Out run(const Script& s)
 {
+    unsigned long long faultsSeen = 0;
     for (int attempt = 1; attempt <= 4; ++attempt) {
         unsigned long long faults = 0;
         Out o = runOnce(s, &faults);
         o.attempts = attempt;
+        faultsSeen += faults;
+        o.faultsAllAttempts = faultsSeen;
         if (o.ok && faults == 0) return o;
         std::fprintf(stderr, "RETRY attempt %d: %llu fault(s)\n", attempt, faults);
     }
@@ -371,6 +385,34 @@ void writeWindow(const std::string& dir, const std::string& name, const Iq& x, l
     }
 }
 
+// Block-call timing: the largest processAudioBlock wall time in the event's
+// chunks (kEvent .. kEvent+7, which hold every push of a ramp up to 7 blocks)
+// and over the rest of the over after the first 5 chunks (the channel's warm-up),
+// for the event run and control A; plus the fault blocks of every attempt.
+std::string timingJson(const Out& ev, const Out& A)
+{
+    const auto maxIn = [](const std::vector<double>& v, std::size_t a, std::size_t b) {
+        double m = 0.0;
+        for (std::size_t i = a; i < std::min(b, v.size()); ++i) m = std::max(m, v[i]);
+        return m;
+    };
+    const auto maxOut = [](const std::vector<double>& v, std::size_t a, std::size_t b) {
+        double m = 0.0;
+        for (std::size_t i = 5; i < v.size(); ++i)
+            if (i < a || i >= b) m = std::max(m, v[i]);
+        return m;
+    };
+    char buf[320];
+    std::snprintf(buf, sizeof buf,
+                  ",\"block_ms_max_event_window\":%.3f,\"block_ms_max_A_window\":%.3f,"
+                  "\"block_ms_max_event_rest\":%.3f,\"block_ms_max_A_rest\":%.3f,"
+                  "\"faults_all_attempts_event\":%llu,\"comp_on_at_end\":%s",
+                  maxIn(ev.blockMs, kEvent, kEvent + 8), maxIn(A.blockMs, kEvent, kEvent + 8),
+                  maxOut(ev.blockMs, kEvent, kEvent + 8), maxOut(A.blockMs, kEvent, kEvent + 8),
+                  ev.faultsAllAttempts, ev.compOnAfter ? "true" : "false");
+    return buf;
+}
+
 // Event metrics. A = stage on, no event; B = optional second OOB reference;
 // off = nothing wanted, no event.
 void report(const std::string& event, const std::string& stim, const std::string& stage,
@@ -380,6 +422,7 @@ void report(const std::string& event, const std::string& stim, const std::string
     const long tE = firstDiff(ev.iq, A.iq);
     std::printf("{\"event\":\"%s\",\"stim\":\"%s\",\"stage\":\"%s\",\"ramp_blocks\":%d",
                 event.c_str(), stim.c_str(), stage.c_str(), g_rampBlocks);
+    std::printf("%s", timingJson(ev, A).c_str());
     if (ev.ok && A.ok && tE < 0 && ev.iq.size() == A.iq.size()) {
         // Identical to A to 1e-6 everywhere: no OOB change, no level step.
         std::printf(",\"identical_to_A\":true,\"oob_rise_dB\":0.00,\"level_step_dB\":0.000,"
