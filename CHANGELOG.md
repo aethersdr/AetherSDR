@@ -10,13 +10,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [v26.12.2] — 2026-12-06
 
-### A CW tuning guide in the VFO flag · receive-only Icom transverters · amplifier controls at the operating position
+### A CW zero-beat indicator in the VFO flag · receive-only Icom transverters · amplifier controls at the operating position
 
-32 merged changes from 10 human contributors, AetherClaude and three Dependabot updates within that total. CW operators can center a signal on their preferred pitch by watching the active slice. On networked Icoms, transverter users can tune in the receive band’s actual frequencies, and dual-receiver operators can adjust each receiver’s antenna and passband independently.
+32 merged changes from 10 human contributors, AetherClaude and three Dependabot updates within that total. The CW zero-beat indicator shows which way to tune on the active slice and turns green when the received tone is within 20 Hz of the selected CW pitch. On networked Icoms, transverter users can tune in the receive band’s actual frequencies, and dual-receiver operators can adjust each receiver’s antenna and passband independently.
 
 ### CW, tuning and spots
 
-- **Center a CW signal by eye (#7734).** In CW or CWL, a bar on the active VFO flag shows which way to tune and centers when the received tone is within 20 Hz of the target pitch. It works independently of the CW decoder.
+- **CW zero-beat indicator (#7734).** In CW or CWL, look just left of the frequency in the active VFO flag. An amber segment shows whether you’re tuned high or low. A green segment under the pointer indicates zero beat within 20 Hz. It works independently of the CW decoder.
 - TCI releases only the departing client’s held CW key. If that client was the last to send text, its disconnect also clears the shared CWX buffer. If another client has since added text, the buffer plays out in order. Tests cover both orders and the CW decoder’s spacing between received and transmitted text (#6721, #7687, #7689, #7703).
 - Type a frequency on another band and AetherSDR applies it after the radio re-creates the slice. SpotHub’s band filters now include 2 m and 70 cm (#7666, #7750).
 - FT8 and WSPR spot feeds can resume from the receiver’s own decode history when their clocks get ahead. SpotHub and Waveforms now share one AetherFT8 Configure window (#7668, #7661).
@@ -41,7 +41,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Contributors
 
-Thanks to **@jensenpat** (9 commits — Icom controls and connections, receive audio and release notes), **@nigelfenton** (7 commits — DAX diagnostics, TCI CW text, tuning and spots), **@on8st** (3 commits — TCI key ownership, Icom receive control and the Hermes-Lite 2 compressor), **@ten9876** (3 commits — maintainer, CAT server limits, documentation dependencies and CodeQL), **@NF0T** (1 commit — cross-needle meter ranging), **@skerker** (1 commit — CW tuning guide), **@ve3nsv** (1 commit — RF-KIT controls), **@vu2cpl** (1 commit — receive-only Icom transverters), **@WA8PAM** (1 commit — KPA500 controls), **@Yasine8710** (1 commit — Windows title-bar font tests) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator, CW decoder spacing tests). Dependabot contributed three dependency updates. Counts cover primary commit authors.
+Thanks to **@jensenpat** (9 commits — Icom controls and connections, receive audio and release notes), **@nigelfenton** (7 commits — DAX diagnostics, TCI CW text, tuning and spots), **@on8st** (3 commits — TCI key ownership, Icom receive control and the Hermes-Lite 2 compressor), **@ten9876** (3 commits — maintainer, CAT server limits, documentation dependencies and CodeQL), **@NF0T** (1 commit — cross-needle meter ranging), **@skerker** (1 commit — CW zero-beat indicator), **@ve3nsv** (1 commit — RF-KIT controls), **@vu2cpl** (1 commit — receive-only Icom transverters), **@WA8PAM** (1 commit — KPA500 controls), **@Yasine8710** (1 commit — Windows title-bar font tests) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator, CW decoder spacing tests). Dependabot contributed three dependency updates. Counts cover primary commit authors.
 
 Welcome to first-time contributor **@Yasine8710**!
 
