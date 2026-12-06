@@ -726,11 +726,13 @@ private:
     // Whether this EP6 packet's ptt_resp may move the PTT: true only for a packet
     // ahead of every one already believed (modulo 2^32). Advances the fence.
     bool acceptPttSequence(std::uint32_t seq);
-    // ---- the AK4951 keyer timing gate (#7706 review) ----
+    // ---- the AK4951 keyer timing gate (#7706 and #7743 reviews) ----
     //
-    // 0x0f carries the gateware keyer's PTT delay and 0x10 its hang time, and
-    // gateware 74.2 ends those countdowns on `delay ==` the target (iambic.v:187,
-    // :248, :258, :230), taking a write on receipt (cw_openhpsdr.v:35-38). A
+    // 0x0f carries the gateware keyer's PTT delay, 0x10 its hang time and 0x0b
+    // its speed, from which it recomputes the dot and dash lengths
+    // (cw_openhpsdr.v:53-72). Gateware 74.2 ends those countdowns and elements
+    // on `delay ==` the target (iambic.v:187, :248, :258, :230, :284, :305),
+    // taking a write on receipt (cw_openhpsdr.v:27-43). A
     // target that moves below a running count waits for the 18-bit counter to
     // wrap, ~5.46 s at 48 kHz. So a CHANGED bank -- the session's first write
     // included, the board may hold another program's values -- goes out only
@@ -1370,12 +1372,13 @@ private:
     std::uint64_t m_pttReports = 0;
     bool m_pttLastReportIdle = false;
     qint64 m_pttLastReportMs = 0;
-    // How old an idle report may be when a changed bank is built. The hang
-    // countdown starts at least one dot after the keyer leaves idle, and the
-    // fastest dot 0x0b's 6-bit speed can set (63 WPM) is 914 ticks, 19 ms: this
+    // How old an idle report may be when a changed bank is built. An element
+    // or the hang countdown can only be past a new target once it has run for
+    // longer than the shortest dot: 960 ticks, 20 ms, at kKeyerMaxWpm (60), and
+    // 914 ticks at the 6-bit field's 63 WPM another program may have left. This
     // leaves room for the trip to the radio. The PTT delay has no such margin.
     static constexpr qint64 kKeyerIdleReportMaxAgeMs = 10;
-    std::array<GatedBank, 2> m_gated{};   // 0x0f, 0x10
+    std::array<GatedBank, 3> m_gated{};   // 0x0f, 0x10, 0x0b
     static constexpr int kPttStaleRunRestart = 64;
     // Telemetry rides the C&C bytes of every EP6 frame, so it parses ~3000x/s at
     // 384 kHz. The meters only need ~10 Hz; rate-limit the cross-thread emit so

@@ -1243,7 +1243,11 @@ void MetisClient::setGatewareKeyer(bool present, const CwKeyerSettings& keyer)
     const bool changed = (present && !m_params.gatewareKeyer) || !(keyer == m_params.keyer);
     m_params.gatewareKeyer = present;
     m_params.keyer = keyer;
+    if (changed)
+        markGatedChanged(kC0CwKeyer);
     if (!present) {
+        // Forgotten, as setGatewareSidetone() does: back on AK4951 the first write waits.
+        m_gated[static_cast<std::size_t>(gatedIndex(kC0CwKeyer))] = GatedBank{std::nullopt, m_pttReports};
         // As setGatewareSidetone(): a queued 0x0b must not outlive the codec.
         std::erase_if(m_oneShot, [](const Cc& bank) { return bank[0] == kC0CwKeyer; });
         return;
@@ -2356,7 +2360,7 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
             b = gatedRotationBank(ccCwSidetonePitch(m_params.sidetonePitchHz), nowMs)
                     .value_or(currentGainBank());
         else
-            b = ccCwKeyer(m_params.keyer);
+            b = gatedRotationBank(ccCwKeyer(m_params.keyer), nowMs).value_or(currentGainBank());
         ++m_roundRobin;
     }
     // MOX rides in C0 bit 0 of EVERY frame, so BOTH sub-frames carry it -- the
@@ -3155,6 +3159,7 @@ int MetisClient::gatedIndex(std::uint8_t c0) noexcept
     switch (c0 & ~kC0MoxBit) {
     case kC0CwConfig:    return 0;
     case kC0CwHangPitch: return 1;
+    case kC0CwKeyer:     return 2;
     default:             return -1;
     }
 }

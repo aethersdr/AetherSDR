@@ -373,6 +373,14 @@ void keyerTimingGate()
           "an idle report older than the freshness bound does not release it");
     s = scanAt(c, 40, MetisClientTestAccess::nowMs(c));
     check(s.keyer == ccCwKeyer(keyer(35, true, 1, false)), "a current one does");
+
+    // An idle report from BEFORE the change does not count.
+    radioReports(c, 6, false);
+    c.setGatewareKeyer(true, keyer(40, true, 1, false));
+    check(!anyBank(c, 40, ccCwKeyer(keyer(40, true, 1, false))),
+          "a changed 0x0b waits for a report received after the change");
+    radioReports(c, 7, false);
+    check(anyBank(c, 40, ccCwKeyer(keyer(40, true, 1, false))), "and goes once one arrives idle");
 }
 
 void backendWiring()
