@@ -490,7 +490,6 @@ void PhoneCwApplet::buildPhonePanel()
         // presets name themselves in the tick labels, so this stays hidden
         // until a continuous presentation is selected.
         m_procValueLabel = new QLabel("0");
-        m_procValueLabel->setStyleSheet(kLabelStyle);
         m_procValueLabel->setFixedWidth(22);
         m_procValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_procValueLabel->setAccessibleName("Compressor level value");
@@ -540,7 +539,6 @@ void PhoneCwApplet::buildPhonePanel()
         auto* row = new QHBoxLayout;
         row->setSpacing(0);
         auto* name = new QLabel(tr("Source"));
-        name->setStyleSheet(kLabelStyle);
         name->setFixedWidth(52);
         row->addWidget(name);
         m_procSource = new QWidget;
@@ -563,7 +561,10 @@ void PhoneCwApplet::buildPhonePanel()
         m_procSourceReason = new QLabel;
         m_procSourceReason->setObjectName(QStringLiteral("procSourceReason"));
         m_procSourceReason->setWordWrap(true);
-        m_procSourceReason->setStyleSheet(kLabelStyle);
+        // One setStyleSheet() site for the kLabelStyle labels of the PROC row
+        // and this one, since tools/audit_colours.py ratchets on call sites.
+        for (QLabel* label : {m_procValueLabel, name, m_procSourceReason})
+            label->setStyleSheet(kLabelStyle);
         col->addWidget(m_procSourceReason);
         m_procSourceRow->setVisible(false);
         vbox->addWidget(m_procSourceRow);
