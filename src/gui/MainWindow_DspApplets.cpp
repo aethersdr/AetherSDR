@@ -1327,7 +1327,8 @@ void MainWindow::syncTxProcOwners()
     const bool hl2 = txp && txp->isAvailable();
     const TxProcessingOwnerView owners = txp ? txp->owners() : TxProcessingOwnerView{};
 
-    // P/CW: which compressor the microphone gets (mock-up 1, B2: PROC stays live).
+    // P/CW: which compressor the microphone gets, as a Source line under PROC;
+    // PROC itself stays live.
     m_appletPanel->phoneCwApplet()->setCompressorSource(
         owners.mic(TxVoiceFunction::Compressor), hl2);
 
@@ -1346,7 +1347,7 @@ void MainWindow::syncTxProcOwners()
     }
 
     // AetherTX: a stage the radio runs for the microphone stays in the
-    // column, dimmed, with the reason (mock-up 3).
+    // column, dimmed, with the reason.
     if (m_aetherialStrip) {
         const bool eqRadio = hl2 && owners.mic(TxVoiceFunction::Eq) == TxFunctionOwner::Radio;
         const bool compRadio =
