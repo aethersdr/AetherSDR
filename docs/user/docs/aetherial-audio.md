@@ -331,6 +331,9 @@ a little low-mid warmth, pull back 2–4 kHz, roll off above 4 kHz.
 
 Levels the signal: brings quiet syllables up and holds loud ones back.
 
+On a Hermes-Lite 2, your saved **Compressor** on/off setting stays in effect
+when the radio reconnects after you restart AetherSDR.
+
 <img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the center, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
 
 *AetherTX with the Compressor stage selected.*

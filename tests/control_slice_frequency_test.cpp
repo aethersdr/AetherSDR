@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QThread>
 
+#include <cmath>
 #include <cstdio>
 #include <limits>
 
@@ -50,7 +51,17 @@ public:
     void setSliceFilter(int, int, int) override {}
     void setSliceAgc(int, const QString&, int) override {}
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
-    void setKeying(bool, const AetherSDR::TxCoordinator::Operation&, const AetherSDR::TxCoordinator::Completion&) override { ++keys; }
+    // With holdKeyUp, the key-up's delivery is kept unfinished.
+    bool holdKeyUp{false};
+    AetherSDR::TxCoordinator::Completion heldKeyUp;
+    void setKeying(bool on, const AetherSDR::TxCoordinator::Operation&,
+                   const AetherSDR::TxCoordinator::Completion& completion) override
+    {
+        ++keys;
+        if (!on && holdKeyUp) {
+            heldKeyUp = completion;
+        }
+    }
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
 };
 
@@ -306,6 +317,61 @@ void coverageAndSafety()
     check(f.backend->keys == 0, "safety cases issue no keying");
 }
 
+// Icom publishes a MOX delta on a change and confirms every accepted PTT
+// poll. Flex and TX-enabled HL2 do not provide this normalized confirmation.
+void afterALocalOver()
+{
+    Fixture f;
+    SliceDelta txSelection;
+    txSelection.txSlice = true;
+    f.radio.slice(0)->applyChanges(txSelection);
+    f.backend->caps.canTransmit = true;
+    f.backend->caps.hasRadioPttReadback = true;
+    const auto changedPtt = [&f](bool keyed) {
+        TransmitDelta delta;
+        delta.mox = keyed;
+        f.radio.applyBackendTransmitDeltaForTest(delta);
+        f.radio.radioTransmitConfirmed(keyed);
+    };
+    f.radio.radioTransmitConfirmed(false);
+    check(f.tune(f.params()).contains("result"), "an initial confirmed RX admits tuning");
+
+    f.radio.setTransmit(true);
+    check(f.backend->keys == 1 && !f.radio.isRadioTransmitting(),
+          "sending key-on waits for the radio's PTT readback");
+    f.radio.radioTransmitConfirmed(false);
+    f.rejected(f.params(), "request.conflict");
+    changedPtt(true);
+    f.rejected(f.params(), "request.conflict");
+    f.radio.setTransmit(false);
+    f.rejected(f.params(), "request.conflict");
+    changedPtt(false);
+    check(f.radio.transmitOwnershipPending() && f.tune(f.params()).contains("result"),
+          "a confirmed RX transition after key-up admits tuning with ownership retained");
+
+    for (const bool earlyUnkey : {false, true}) {
+        f.radio.setTransmit(true);
+        if (earlyUnkey) {
+            changedPtt(true);
+            changedPtt(false);
+        }
+        f.backend->holdKeyUp = true;
+        f.radio.setTransmit(false);
+        f.radio.radioTransmitConfirmed(false);
+        f.rejected(f.params(), "request.conflict");
+        f.backend->heldKeyUp.finish();
+        f.backend->heldKeyUp = {};
+        f.backend->holdKeyUp = false;
+        f.rejected(f.params(), "request.conflict");
+        f.radio.radioTransmitConfirmed(false);
+        const int before = f.backend->tunes;
+        check(f.radio.transmitOwnershipPending() && f.tune(f.params()).contains("result")
+                  && f.backend->tunes == before + 1,
+              earlyUnkey ? "fresh unchanged RX after an early radio unkey dispatches one tune"
+                         : "fresh unchanged RX after an unobserved key dispatches one tune");
+    }
+}
+
 void numericDomainBoundary()
 {
     Fixture f;
@@ -331,6 +397,40 @@ void numericDomainBoundary()
               && f.store.get(f.address)->value.value("frequencyObservation").toObject()
                      .value("hz").isNull(),
           "report beyond the shared ceiling clears observation knowledge");
+}
+
+void transverterTuneRefusalReachesTheClient()
+{
+    Fixture f;
+    f.backend->caps.maxSlices = 1;
+    f.backend->caps.clientTransverters = ClientTransverterSupport{};
+    f.backend->caps.canTransmit = true;
+    f.backend->caps.tuningMinHz = 100'000;
+    f.backend->caps.tuningMaxHz = 60'000'000;
+    SliceDelta selection;
+    selection.txSlice = true;
+    selection.mode = QStringLiteral("USB");
+    f.radio.slice(0)->applyChanges(selection);
+    const ClientTransverter transverter{QStringLiteral("2m"), 28.0, 30.0, 116.0};
+    check(f.radio.setClientTransverters({transverter}), "fixture has a client transverter");
+    f.radio.radioTransmitConfirmed(false);
+    f.radio.transmitModel().setVoxEnable(true);
+    check(f.radio.transmitModel().voxEnable(), "VOX is armed on the native band");
+
+    const QJsonObject refused = f.tune(f.params(144'300'000));
+    check(error(refused) == QStringLiteral("request.conflict")
+              && refused.value("error").toObject().value("message").toString().contains("VOX")
+              && !refused.contains("result") && f.backend->tunes == 0,
+          "the RPC returns the VOX refusal and sends no frequency command");
+
+    f.radio.transmitModel().setVoxEnable(false);
+    check(f.tune(f.params(144'300'000)).value("result").toObject().value("accepted").toBool()
+              && f.backend->tunes == 1 && std::llround(f.backend->lastHz) == 28'300'000,
+          "turning VOX off admits the RF tune and dispatches the IF");
+    check(f.tune(f.params()).value("result").toObject().value("accepted").toBool()
+              && f.backend->tunes == 2 && f.backend->lastHz == 14'230'000
+              && f.radio.activeClientTransverter(),
+          "the RPC can also tune the native range and leave the interlock armed");
 }
 
 void lifetimeAndBinding()
@@ -406,7 +506,9 @@ int main(int argc, char** argv)
     authorizationAndSchema();
     authoritativeObservations();
     coverageAndSafety();
+    afterALocalOver();
     numericDomainBoundary();
+    transverterTuneRefusalReachesTheClient();
     lifetimeAndBinding();
     requestBudget();
     return failures == 0 ? 0 : 1;

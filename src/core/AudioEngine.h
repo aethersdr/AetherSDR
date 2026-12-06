@@ -2,6 +2,7 @@
 
 #include "core/PcmFrame.h"
 #include "core/DaxTxAudioPermit.h"
+#include "core/DaxTxFeedCounters.h"
 
 #include <QObject>
 #include "RxChainRunner.h"
@@ -45,6 +46,7 @@ class QThread;
 #include <functional>
 #include <algorithm>
 #include <memory>
+#include <QMutex>
 #include <deque>
 #include <vector>
 #include <cstdint>
@@ -331,6 +333,12 @@ public:
     // false: low-latency PC mic route (transmit dax=0, PCC 0x03E3 float32 stereo)
     void setDaxTxUseRadioRoute(bool on);
     bool daxTxUseRadioRoute() const { return m_daxTxUseRadioRoute.load(); }
+    // DAX/TCI transmit audio that entered the engine, how much left it as
+    // packets, and how much stopped at each gate and why. Read-only (#4640).
+    // `tci` is the TCI layer's own count of frames that never got this far.
+    QJsonObject daxTxFeedDiagnostics() const;
+    // TciServer hands over its worker's counters so one read covers both layers.
+    void setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters> counters);
     void setTransmitting(bool tx);
     // Silences the mic ahead of the TX chain while still keyed (TX off delay
     // past its audio window). Quindar is generated later, so it still airs.
@@ -1219,6 +1227,10 @@ private:
     std::atomic<bool>  m_allowBluetoothTelephonyOutput{false};
 #endif
     std::atomic<bool>  m_daxTxUseRadioRoute{false}; // false = low-latency route (dax=0)
+    DaxTxFeedCounters  m_daxTxFeed;
+    void noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input = nullptr);
+    mutable QMutex     m_tciTxAudioCountersMutex;
+    std::shared_ptr<const TciTxAudioCounters> m_tciTxAudioCounters;
     std::atomic<bool>  m_transmitting{false}; // true when radio is in TX AND we own TX
     std::atomic<bool>  m_txMicHeld{false};
     std::atomic<bool>  m_radioTransmitting{false}; // true when radio is in TX (any owner)

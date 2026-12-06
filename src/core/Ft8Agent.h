@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QtGlobal>
 
+#include <limits>
 #include <optional>
 
 namespace AetherSDR {
@@ -181,8 +182,8 @@ QString adminToken(const QByteArray& json);
 // The body POST /v1/config takes.
 QByteArray configJson(const Ft8Config& config);
 
-// The receiver answers LAN callers only: a private, link-local or Tailscale
-// (100.64.0.0/10) IPv4 address.
+// The receiver answers LAN callers only: radioAgentReachable()
+// (RadioAgentAddress.h), the rule every receiver on the radio shares.
 bool reachableAddress(const QHostAddress& address);
 // The same for the connected radio. Over SmartLink its address is left from
 // the last LAN session, and may be another radio's.
@@ -221,9 +222,35 @@ DxSpot styled(DxSpot spot, const WsprSpotHubSettings& settings);
 bool feedStartsWithRadio(const WsprSpotHubSettings& settings, bool radioRunsWaveforms,
                          bool overWan, const QHostAddress& address);
 
-// The decodes with a cycle at or after `since`, newest cycle written back to
-// `next` so the caller advances. Same shape as wspr::spotsSince.
-QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next);
+// The start of the newest cycle in a status, 0 when it lists none. The
+// receiver records a cycle and its decodes together, so this is the latest
+// time a decode in the same status can honestly carry.
+qint64 newestCycle(const QList<Ft8Cycle>& cycles);
+
+// The decodes with a cycle at or after `since` and no later than `notAfter`,
+// newest cycle written back to `next` so the caller advances. Same shape as
+// wspr::spotsSince, plus the ceiling.
+//
+// The feed passes newestCycle() of the same status as `notAfter`. A decode
+// stamped later than every cycle the receiver lists is held back: it is not
+// returned and does not move `next`. A decode held back only because its cycle
+// was not listed yet is still at or after the mark, and is returned by the
+// poll that lists it.
+//
+// ⚠ This guards against a reply that is not self-consistent, and nothing more.
+// AetherFT8 writes a cycle and its decodes together under one lock and filters
+// both by the same `since` (tools/ft8-agent/agent.c, record_cycle and
+// status_json), so a real status never has a decode later than its newest
+// cycle and the ceiling does not act.
+//
+// It does NOT cover the feed's real stall: a radio clock that ran ahead and was
+// then stepped back. That cycle and its decodes carry the same future time, so
+// the mark moves there, every later reply is empty, and the feed shows nothing
+// until the radio's clock passes that time or the feed is restarted. Seeing
+// that needs more than one reply: the mark is ahead of a receiver that is
+// decoding. wspr::spotsSince is exposed the same way.
+QList<Ft8Spot> spotsSince(const QList<Ft8Spot>& spots, qint64 since, qint64* next,
+                          qint64 notAfter = std::numeric_limits<qint64>::max());
 
 // Where a starting feed takes spots from: the cycle in progress and the one
 // before it. A spot carries its cycle's radio-clock start, so seeding at the

@@ -87,7 +87,7 @@ public:
     // allocated its own would be able to send a sequence this stream cannot
     // replay — which presents as a retransmit request that can never be
     // satisfied and a stream that stalls behind it.
-    void sendTracked(std::vector<std::uint8_t> packet);
+    void sendTracked(std::vector<std::uint8_t> packet, std::function<bool()> replayAllowed = {});
     void sendTrackedTxAudio(std::vector<std::uint8_t> packet, const TxCoordinator::Context& context);
     void sendTrackedTxCommand(std::vector<std::uint8_t> packet, const TxCoordinator::Command& command);
 
@@ -148,7 +148,8 @@ private:
     void onReorderTickAt(qint64 nowMs, bool force = false);
     void retain(quint16 seq, const std::vector<std::uint8_t>& packet,
                 const std::optional<TxCoordinator::Context>& context = {},
-                const std::optional<TxCoordinator::Command>& command = {});
+                const std::optional<TxCoordinator::Command>& command = {},
+                std::function<bool()> replayAllowed = {});
 
 public:
     // The sequences currently held for retransmit, oldest first.
@@ -173,7 +174,8 @@ private:
     // idle cadence never relaxes.
     void sendTrackedImpl(std::vector<std::uint8_t> packet, bool isPayload,
                          std::optional<TxCoordinator::Context> context = {},
-                         std::optional<TxCoordinator::Command> command = {});
+                         std::optional<TxCoordinator::Command> command = {},
+                         std::function<bool()> replayAllowed = {});
 
     QUdpSocket* m_socket = nullptr;
     QTimer* m_idleTimer = nullptr;
@@ -207,6 +209,7 @@ private:
         std::vector<std::uint8_t> bytes;
         std::optional<TxCoordinator::Context> context;
         std::optional<TxCoordinator::Command> command;
+        std::function<bool()> replayAllowed{};
         bool superseded{false};
     };
     QMap<quint16, ReplayPacket> m_replay;

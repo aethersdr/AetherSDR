@@ -163,6 +163,7 @@ public:
         CwDecoder = 4, // selected receiver CW decoder (pre-monitor DAX)
         RttyDecoder = 5, // selected receiver RTTY decoder (pre-monitor DAX)
         Ax25Decoder = 6, // selected receiver AX.25/APRS decoder (pre-monitor DAX)
+        TuningIndicator = 7, // CW tuning indicator (pre-monitor DAX, #1494); the last bit of `holders`
     };
     static const char* daxConsumerName(DaxConsumer who);
 

@@ -127,6 +127,18 @@ public:
               "Settings reports network endpoint and amplifier identity from readback");
         check(widget.m_state->text() == "AMP ON · STANDBY" && widget.m_readouts[1]->text() == "SWR NO RF", "Standby shows zero power and unmeasured SWR");
         check(modes.isEmpty() && bands.isEmpty() && fans.isEmpty() && speakers.isEmpty(), "Status readback emits no hardware setters");
+        state.faultCode = 7;
+        state.forwardPowerW.reset();
+        widget.applyStatus(state);
+        check(!widget.m_standby->isEnabled() && !operate->isEnabled() && !widget.m_clear->isEnabled()
+              && widget.m_clear->accessibleDescription().contains("readback"),
+              "Missing RF disables mode and fault controls with a readback reason");
+        state.forwardPowerW = 0.0f;
+        widget.applyStatus(state);
+        check(widget.m_standby->isEnabled() && operate->isEnabled() && widget.m_clear->isEnabled(),
+              "Confirmed zero restores mode and fault controls");
+        state.faultCode = 0;
+        widget.applyStatus(state);
         QSignalSpy advancedRequests(&widget, &Kpa500Applet::advancedSettingsRequested);
         widget.findChild<QPushButton*>("kpaAdvancedSettings")->click();
         check(advancedRequests.size() == 1, "Advanced shortcut requests the shared Peripherals panel");

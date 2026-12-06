@@ -921,26 +921,22 @@ smaller feature than it first looks.
 is per-model, gated on `IcomModel`, and another reason the capability table
 earns its place.
 
-### Remote power-on / reboot (IC-7300MK2)
+### Remote standby and wake (IC-705, IC-7300MK2)
 
-`capabilities().canReboot` is currently **false for every model**, on the
-reasoning that `18 00` powers the radio off, which drops the network interface,
-so the `18 01` that would bring it back has no path. That reasoning is sound for
-the IC-705 on WiFi and **may be too conservative for the MK2**.
+`capabilities().canReboot` stays false. An explicit Disconnect requests standby
+only with its own opt-in enabled. The backend reads the radio's **Power OFF
+Setting (for Remote Control)** (IC-705 SET 0073, IC-7300MK2 SET 0109) and
+continues only on Standby/Shutdown. Standby entry retires receive audio and
+sends a CW abort before waiting for any reply. The CI-V stream stays open
+for the bounded disconnect sequence.
 
-The MK2 has `1A 05 01 09` — "Power OFF Setting (for Remote Control)": `00` = Only
-Shutdown, `01` = Standby/Shutdown. And the IC-705's guide already documents that
-`18 01` "turns ON the transceiver when the transceiver is OFF
-(Standby/Shutdown)". A mains-powered radio with an Ethernet port plausibly keeps
-its LAN interface alive in Standby, which is exactly the condition that makes
-remote power-on work.
-
-**Unverified, and the failure mode is bad**: a reboot the operator cannot
-recover from strands the radio until someone walks to it. So this needs a bench
-answer to one question — *does the MK2 answer on the LAN while in Standby?* —
-before `canReboot` becomes true for it. If it does, the feature is
-`setPowerOffMode(Standby)` plus a guarded `18 00` / `18 01` pair, and the
-capability stays per-model.
+The backend checks directed RX both before and after the unkey and XFC release, then
+sends `18 00`. The settings read, RX checks and acknowledgement share a
+1.5-second deadline. Every outcome completes the normal teardown. The MK2
+RS-BA1 capture on #7391 shows the same power-off command. Bench tests confirmed
+that the independent wake preference sent `18 01` and brought both radios
+back. Wake requires the radio's network interface to remain reachable in
+standby.
 
 ### Close the gaps `controls map` now names
 

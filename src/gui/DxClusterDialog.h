@@ -59,8 +59,6 @@ public:
     const DxSpot* spotAt(int row) const;
 
 private:
-    static QString bandForFreq(double mhz);
-
     QVector<DxSpot> m_spots;
     int m_maxSpots{500};
 };

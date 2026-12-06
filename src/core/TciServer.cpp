@@ -1494,6 +1494,7 @@ QJsonObject TciServer::routingSnapshot() const
         {QStringLiteral("lastDisconnect"), lastDisconnect},
         {QStringLiteral("endpoints"), endpoints},
         {QStringLiteral("chrono"), txChronoStallSnapshot()},
+        {QStringLiteral("txAudio"), m_io->txAudioSnapshot()},
     };
 }
 
@@ -3343,6 +3344,8 @@ void TciServer::setAudioEngine(AudioEngine* audio)
     m_audio = audio;
     m_lineOutCaptureWanted = false;
     if (audio) {
+        // One diagnostics read then covers both layers (#4640).
+        audio->setTciTxAudioCounters(m_io->txAudioCounters());
         connect(m_io.get(), &TciIoWorker::txPcmReady, audio,
                 &AudioEngine::feedDaxTxAudio, Qt::QueuedConnection);
         connect(audio, &QObject::destroyed, this, [this] {
@@ -5785,7 +5788,7 @@ void TciServer::broadcastActualTxState(bool transmitting)
     broadcast(QStringLiteral("trx:%1,%2;").arg(trx).arg(transmitting ? "true" : "false"));
     if (transmitting && txSlice) {
         broadcast(
-            QStringLiteral("tx_frequency:%1;").arg(TciProtocol::mhzToHz(txSlice->frequency())));
+            QStringLiteral("tx_frequency:%1;").arg(TciProtocol::mhzToHz(m_model->transmitFrequencyMhz(txSlice))));
     }
 }
 

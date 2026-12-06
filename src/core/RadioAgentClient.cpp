@@ -3,13 +3,14 @@
 #include "LogManager.h"
 #include "models/RadioModel.h"
 
-#include <QAbstractSocket>
 #include <QDateTime>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QPair>
 #include <QTimer>
 #include <QUrl>
+
+#include <memory>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -21,15 +22,6 @@ constexpr int kTimeoutMs = 8000;
 constexpr qint64 kMaxReplyBytes = 4 * 1024 * 1024;
 
 }  // namespace
-
-bool radioAgentReachable(const QHostAddress& address)
-{
-    if (address.isNull() || address.protocol() != QAbstractSocket::IPv4Protocol) {
-        return false;
-    }
-    static const QPair<QHostAddress, int> tailnet = QHostAddress::parseSubnet(QStringLiteral("100.64.0.0/10"));
-    return address.isPrivateUse() || address.isLinkLocal() || address.isInSubnet(tailnet);
-}
 
 RadioAgentClient::RadioAgentClient(const RadioAgent& agent, QObject* parent)
     : QObject(parent)
@@ -241,6 +233,53 @@ QMetaObject::Connection reserveReceiverSlice(RadioAgentSpotFeed* feed, RadioMode
             radio->reserveSlice(sliceIndex, label);
         }
     });
+}
+
+void armReceiverSliceRead(RadioAgentClient* client, RadioModel* radio, const QString& label,
+                          std::function<void()> done, int timeoutMs)
+{
+    // A client of its own: reads can overlap, and each ends on its own.
+    client->setParent(radio);
+    const RadioControlSession session = radio->controlSession();
+    auto finish = std::make_shared<std::function<void(int)>>();
+    *finish = [radio, client, label, session, done = std::move(done)](int sliceIndex) {
+        client->disconnect(radio);
+        client->cancel();
+        client->deleteLater();
+        if (sliceIndex >= 0 && radio->controlSessionCurrent(session)) {
+            radio->reserveSlice(sliceIndex, label);
+        }
+        if (done) {
+            done();
+        }
+    };
+    // Once: taken out before it runs, so it never runs while being destroyed.
+    auto call = [finish](int sliceIndex) {
+        if (auto run = std::exchange(*finish, nullptr)) {
+            run(sliceIndex);
+        }
+    };
+    QObject::connect(client, &RadioAgentClient::receiverSlice, radio,
+                     [call](int sliceIndex) { call(sliceIndex); });
+    QObject::connect(client, &RadioAgentClient::requestFailed, radio,
+                     [call](const QString&, const QString&, bool) { call(-1); });
+    QTimer::singleShot(timeoutMs, client, [call] { call(-1); });
+}
+
+void readReceiverSliceOnce(RadioAgentClient* client, RadioModel* radio, const QString& label,
+                           const QHostAddress& address, std::function<void()> done, int timeoutMs)
+{
+    if (radio->isWan() || !radioAgentReachable(address)) {
+        delete client;
+        if (done) {
+            done();
+        }
+        return;
+    }
+    client->setRadioAddress(address);
+    armReceiverSliceRead(client, radio, label, std::move(done), timeoutMs);
+    // Spots from now on: none, so the reply stays small.
+    client->fetchStatus(QDateTime::currentSecsSinceEpoch());
 }
 
 }  // namespace AetherSDR

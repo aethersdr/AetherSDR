@@ -118,6 +118,7 @@ The letter is the port's row (first row = `cat-A`), not the slice. The path is a
 - **Band changes move the panadapter.** A tune that lands inside the visible span moves only the slice, so Doppler-stepping satellite software does not keep re-centering the pan. A tune outside the span, or to another band, re-centers or re-bands the panadapter. This applies to WSJT-X and fldigi band changes, rigctld `set_freq`, `FA`/`FB` and VFO up/down (#4876).
 - **Locked slices refuse.** A CAT tune on a locked slice returns an error instead of a false success.
 - **Split is tracked per client.** Each CAT client sees its own split state, so several WSJT-X instances (one per port) can all use **Split Operation: Fake It** (#4853).
+- **Connection limits.** Each TCP port accepts up to eight programs at once; a ninth is disconnected as soon as it connects. A connection is also closed when it sends more than 64 KiB without ending a command (a newline for Rigctld, `;` for TS-2000 and Flex), or stops reading its replies until more than 64 KiB of them are waiting in AetherSDR (after whatever the network connection itself buffers). A working CAT program never comes near these limits; they stop a machine on the network from exhausting AetherSDR's memory.
 - **Safety.** A bare `ZZTX;` reads the transmit state; it does not key. TS-2000 satellite-mode TX is refused. Repeating `set_split_vfo` or `tx_enable` with the same value does not trip the radio's TX watchdog.
 - **S-meter.** rigctld `l STRENGTH` reads the real S-meter of the addressed slice, in dB relative to S9.
 - **Tuning step.** `set_ts` accepts a positive whole number of Hz; zero, negative or malformed values answer `RPRT -1`. `RPRT 0` acknowledges that the request was queued. On FlexRadio, `get_ts` reports the step observed from the radio; on radios with a client-owned step, it reports AetherSDR's local value. A queued request stays with its original slice and is discarded if that slice or connection is replaced, or the slice passes to another station, before dispatch.
@@ -151,6 +152,13 @@ The port is running, and a running port's settings are locked.
 1. Untick the port's **Enabled** box.
 2. Change the setting.
 3. Tick **Enabled** again.
+
+### A program can't connect, or is disconnected
+
+A port accepts up to eight programs at once (see [Connection limits](#command-behavior)).
+
+1. Check the port's **Clients** column. If it shows **8**, close a program you no longer use, or give the new program its own port. A connection from a computer that left the network without closing it is freed by the operating system's keepalive check, which can take a couple of hours; untick and re-tick the port to free it at once.
+2. If a program is disconnected while it is running, turn on **TCI / CAT / rigctld** logging. A message containing "bytes of replies unread" means the program stopped reading its replies; one containing "without a line end" or "without a ';'" means it sent input that never finished a command. Restart the program.
 
 ### The program tunes the wrong slice
 

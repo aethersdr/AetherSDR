@@ -953,9 +953,12 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
         comp->setReleaseMs(120.0f);
         comp->setKneeDb(6.0f);
     }
-    if (comp->isEnabled() != on)
-        comp->setEnabled(on);
+    const bool enable = procCompressorEnable(operatorIntent, on, comp->isEnabled());
+    if (comp->isEnabled() != enable) {
+        comp->setEnabled(enable);
+    }
 
+    // Caches PROC, not the compressor, so when a preset is written is unchanged.
     m_lastAppliedProcEnable = on;
     m_lastAppliedProcLevel = level;
 
@@ -1082,9 +1085,10 @@ void MainWindow::wireHostModulatedVoiceChain()
     //
     // TWO signals, and the split is load-bearing. speechProcessorCommandIssued
     // is the operator actually moving PROC, and only that is allowed to write
-    // the NOR/DX/DX+ preset over the shared compressor's settings.
+    // the compressor's enable or the NOR/DX/DX+ preset over its settings.
     // micStateChanged is any state movement at all — including the mirror below
-    // reporting a strip-originated enable — and may only sync the enable flag.
+    // reporting a strip-originated enable — and writes neither
+    // (procCompressorEnable).
     connect(&m_radioModel.transmitModel(),
             &TransmitModel::speechProcessorCommandIssued, this,
             [this] { applySpeechProcessorToClientComp(true); });

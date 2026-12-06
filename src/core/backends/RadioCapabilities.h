@@ -161,6 +161,9 @@ struct BroadcastFmReceive {
     bool forceMonoControl = false;
     bool receptionDiagnostics = false;
 };
+// Engaged when the radio keeps no transverter list and the backend is qualified
+// for client-held ones. It has no fields: the support is all-or-nothing.
+struct ClientTransverterSupport {};
 struct ReceivePanRangeControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     qint64 minimumHz{0};
@@ -538,6 +541,11 @@ struct RadioCapabilities {
     // radios and bands still need honest presentation even when no PA rating
     // exists.
     QVector<DeclaredBandRange> declaredBandRanges;
+
+    // The radio keeps no transverter list and this backend is qualified for
+    // client-held ones: RadioModel translates RF<->IF at the seam, so the
+    // backend only ever sees its native IF.
+    std::optional<ClientTransverterSupport> clientTransverters;
 
     // Manual notch filters (Flex TNF) the radio can hold. 0 = cannot notch, and the
     // UI omits +TNF and the panadapter's notch menu entries.
@@ -1000,6 +1008,12 @@ struct RadioCapabilities {
     // preset selects a mutable hardware slot. Empty preserves the legacy
     // width-only button contract above (Flex/HL2/ANAN/Sim).
     RxFilterControl rxFilterControl;
+    QMap<int, RxFilterControl> sliceFilterControls;
+
+    RxFilterControl filterControlForSlice(int sliceId) const
+    {
+        return sliceFilterControls.value(sliceId, rxFilterControl);
+    }
 
     // Whether the radio implements the independent TX low/high cutoff controls
     // presented by PhoneApplet. False hides the complete control row rather

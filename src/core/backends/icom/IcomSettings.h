@@ -22,9 +22,11 @@ public:
     static QString username();
     static void setUsername(const QString& username);
 
-    // Client-owned, opt-in connection policy, stored in the Icom document.
+    // Independent client opt-ins for network wake and standby.
     static bool wakeOnConnect();
     static void setWakeOnConnect(bool enabled);
+    static bool standbyOnDisconnect();
+    static void setStandbyOnDisconnect(bool enabled);
 
     // The last host connected to, so the connect dialog can offer it back.
     static QString lastHost();
