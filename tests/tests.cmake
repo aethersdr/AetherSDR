@@ -10909,7 +10909,8 @@ target_include_directories(host_voice_chain_policy_test PRIVATE src)
 add_test(NAME host_voice_chain_policy_test COMMAND host_voice_chain_policy_test)
 
 # #7711: a mic-state movement before the first compressor->PROC mirror tick
-# must not switch the strip's saved compressor off. Real TransmitModel and
+# must not switch the strip's saved compressor off; NOR/DX/DX+ reach it, and a
+# reconnect keeps a strip choice made while away. Real TransmitModel and
 # ClientComp; no socket, no radio.
 add_executable(host_voice_chain_proc_sync_test
     tests/host_voice_chain_proc_sync_test.cpp

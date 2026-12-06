@@ -2389,11 +2389,14 @@ private:
     // its enable state back onto PROC, and the shared ClientEq enables back onto
     // the graphic EQ. Neither has a change notification.
     QTimer m_hostVoiceChainTimer;
-    // Last PROC state pushed onto that compressor, so the NOR/DX/DX+ presets are
-    // only written when the operator actually changed the level (they overwrite
-    // the Aetherial strip's compressor settings, which share the object).
-    bool m_lastAppliedProcEnable{false};
-    int  m_lastAppliedProcLevel{-1};
+    // The PROC level that compressor is taken to hold, so a NOR/DX/DX+ preset
+    // is only written over the Aetherial strip's settings when the operator's
+    // level differs from it (procCompressorStep). -1: unset, seeded on the next
+    // host-modulating connect (procOnConnect, procAppliedLevelOnOtherConnect).
+    int  m_procAppliedLevel{-1};
+    // An operator PROC move found no host-modulating backend to apply to; the
+    // next host-modulating connect re-pushes it (procOnConnect).
+    bool m_procMovedWhileAway{false};
     // True once a Flex-shaped voice control has written into the shared
     // ClientEq/ClientComp in this process, so they hold OUR layout. Gates the
     // connect-time re-push and the family-swap unwind

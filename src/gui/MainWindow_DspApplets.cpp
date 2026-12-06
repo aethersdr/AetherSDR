@@ -901,8 +901,9 @@ void MainWindow::wireDspApplets()
 // `transmit set speech_processor_*`, which reach nothing without a Flex command
 // plane, so they drive the ClientComp already in AudioEngine's TX chain — the
 // same instance the Aetherial strip edits, so two compressors never run in
-// series. Level presets overwrite the strip's settings, so they apply only on
-// a level change or off→on.
+// series. Level presets overwrite the strip's settings, so they apply only
+// when the operator's level differs from the one last applied
+// (procCompressorStep).
 
 bool MainWindow::hostModulatesTxAudio() const
 {
@@ -914,53 +915,35 @@ bool MainWindow::hostModulatesTxAudio() const
 
 void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
 {
-    if (!m_audio || !hostModulatesTxAudio())
+    ClientComp* comp = (m_audio && hostModulatesTxAudio()) ? m_audio->clientCompTx()
+                                                           : nullptr;
+    if (!comp) {
+        // Owed to the compressor once a host-modulating backend connects
+        // (procOnConnect).
+        if (operatorIntent) {
+            m_procMovedWhileAway = true;
+        }
         return;
-    ClientComp* comp = m_audio->clientCompTx();
-    if (!comp)
-        return;
+    }
 
     const auto& tx = m_radioModel.transmitModel();
-    const bool on = tx.speechProcessorEnable();
-    const int level = qBound(0, tx.speechProcessorLevel(), 2);
-
-    // The preset is written only for operator intent. The compressor is shared
-    // with the Aetherial strip, and the 20 Hz mirror reports a strip-originated
-    // enable back as an off→on transition, which must not overwrite the
-    // operator's strip settings.
-    const bool levelChanged = level != m_lastAppliedProcLevel;
-    const bool switchedOn = on && !m_lastAppliedProcEnable;
-    if (operatorIntent && on && (levelChanged || switchedOn)) {
-        // NOR / DX / DX+. Progressively lower thresholds and higher ratios, with
-        // makeup chosen to keep the average level rising with the setting rather
-        // than merely squashing peaks — "more processing" has to sound louder or
-        // the control reads as broken.
-        //
-        // The makeup comes from this stage alone: the modulator's ALC
-        // (Hl2TxAlc), downstream, only reduces level.
-        struct Preset { float thresholdDb; float ratio; float makeupDb; };
-        static constexpr Preset kPresets[3] = {
-            { -18.0f, 2.5f,  4.0f },   // NOR
-            { -24.0f, 4.0f,  8.0f },   // DX
-            { -30.0f, 6.0f, 12.0f },   // DX+
-        };
-        const Preset& p = kPresets[level];
+    const int level = tx.speechProcessorLevel();
+    const ProcCompressorStep step = procCompressorStep(
+        operatorIntent, tx.speechProcessorEnable(), level, comp->isEnabled(),
+        m_procAppliedLevel);
+    if (step.writePreset) {
+        const ProcCompressorPreset p = procCompressorPreset(level);
         comp->setThresholdDb(p.thresholdDb);
         comp->setRatio(p.ratio);
         comp->setMakeupDb(p.makeupDb);
-        // Fast enough to catch a syllable, slow enough not to pump on speech.
-        comp->setAttackMs(5.0f);
-        comp->setReleaseMs(120.0f);
-        comp->setKneeDb(6.0f);
+        comp->setAttackMs(p.attackMs);
+        comp->setReleaseMs(p.releaseMs);
+        comp->setKneeDb(p.kneeDb);
     }
-    const bool enable = procCompressorEnable(operatorIntent, on, comp->isEnabled());
-    if (comp->isEnabled() != enable) {
-        comp->setEnabled(enable);
+    if (comp->isEnabled() != step.enable) {
+        comp->setEnabled(step.enable);
     }
-
-    // Caches PROC, not the compressor, so when a preset is written is unchanged.
-    m_lastAppliedProcEnable = on;
-    m_lastAppliedProcLevel = level;
+    m_procAppliedLevel = step.appliedLevel;
 
     // OPERATOR INTENT ONLY claims the shared compressor.
     //
@@ -1088,7 +1071,7 @@ void MainWindow::wireHostModulatedVoiceChain()
     // the compressor's enable or the NOR/DX/DX+ preset over its settings.
     // micStateChanged is any state movement at all — including the mirror below
     // reporting a strip-originated enable — and writes neither
-    // (procCompressorEnable).
+    // (procCompressorStep).
     connect(&m_radioModel.transmitModel(),
             &TransmitModel::speechProcessorCommandIssued, this,
             [this] { applySpeechProcessorToClientComp(true); });
@@ -1121,11 +1104,12 @@ void MainWindow::wireHostModulatedVoiceChain()
             m_restoredGraphicEqPending = false;
             // PROC does not persist: a restored graphic EQ alone must leave the
             // strip's compressor as the operator saved it.
-            if (hostVoiceChainRepushAllowed(connected, hostModulates,
-                                            m_hostVoiceChainOwned)) {
-                // The cache is reset so the preset re-applies.
-                m_lastAppliedProcLevel = -1;
-                m_lastAppliedProcEnable = false;
+            const ProcConnectStep procStep = procOnConnect(
+                connected, hostModulates, m_hostVoiceChainOwned, m_procMovedWhileAway,
+                m_radioModel.transmitModel().speechProcessorLevel(), m_procAppliedLevel);
+            m_procMovedWhileAway = false;
+            m_procAppliedLevel = procStep.appliedLevel;
+            if (procStep.repush) {
                 applySpeechProcessorToClientComp(true);
             }
             if (hostVoiceChainRepushAllowed(connected, hostModulates,
@@ -1141,6 +1125,8 @@ void MainWindow::wireHostModulatedVoiceChain()
         }
 
         m_hostVoiceChainTimer.stop();
+        m_procAppliedLevel = procAppliedLevelOnOtherConnect(connected, hostModulates,
+                                                            m_procAppliedLevel);
 
         // A Flex writes its own EQ into the model, so the layout restored from
         // settings is no longer what the model holds: it must not be re-pushed.

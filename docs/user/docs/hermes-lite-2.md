@@ -162,7 +162,7 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 
 ## Transmit
 
-- **SSB voice** uses WDSP's TXA modulator. The EQ, PROC, TX low/high cut, eSSB, ALC and compression gauges act on the HL2.
+- **SSB voice** uses WDSP's TXA modulator. The EQ, PROC, TX low/high cut, eSSB, ALC and compression gauges act on the HL2. PROC and its NOR / DX / DX+ setting drive the AetherTX compressor; see [Compressor](./aetherial-audio.md#compressor) for what each level sets.
 - **Transmit timing:** at the start of an over, voice and data audio wait until one block (about 11 ms) plus about 43 ms of IQ is queued. That margin absorbs up to about 43 ms of accumulated delivery lateness; larger delays can still cause gaps. USB and LSB use a minimum-phase transmit filter; data modes keep linear phase. CW and TUNE bypass the queue hold.
 - **While transmitting, the transmit setup cannot change.** A change of the TX slice's mode, the TX low/high cut, which slice transmits, or closing the panadapter that holds the TX slice is refused until you unkey, from the desktop, CAT and TCI alike. The panadapter shows why, for example "Mode can't change while transmitting.", and the controls go back to what is being transmitted. A TX cut set in USB or LSB is kept when you switch to a data mode between overs and applies again on return to USB or LSB. Unkeyed, a change applies at once.
 - **TX filter-loss notice:** when transmitting from receiver A, AetherSDR can warn if the transmit audio is strongly attenuated through the modulator. The check uses a 40 dB threshold, so a narrow passband can still reduce audio without triggering a notice. It does not detect this loss in FM or AM, or while transmitting from another receiver.
