@@ -153,19 +153,20 @@ constexpr ProcConnectStep procOnConnect(bool connected, bool hostModulates,
 {
     const bool repush = hostVoiceChainRepushAllowed(connected, hostModulates, chainOwned)
                         && procMovedWhileAway;
-    // Without a re-push the compressor holds the strip's settings, which count
-    // as the level PROC shows now: a level left by another radio is no choice.
-    return { repush, repush ? appliedLevel : procPresetIndex(level) };
+    // An unset cache takes the level PROC shows now: the compressor holds the
+    // strip's settings, and a level left by another radio is no choice. A set
+    // one is kept, so a level chosen with PROC off stays owed over a reconnect.
+    return { repush, (repush || appliedLevel >= 0) ? appliedLevel
+                                                   : procPresetIndex(level) };
 }
 
 // A connect that is not host-modulating (a Flex, an Icom: a radio that runs
-// PROC itself and reports its own level). What the cache should hold after it.
+// PROC itself and reports its own level) unsets the cache, so the next
+// host-modulating connect seeds it from what PROC shows then (procOnConnect).
 constexpr int procAppliedLevelOnOtherConnect(bool connected, bool hostModulates,
                                              int appliedLevel) noexcept
 {
-    (void)connected;
-    (void)hostModulates;
-    return appliedLevel;
+    return (connected && !hostModulates) ? -1 : appliedLevel;
 }
 
 }  // namespace AetherSDR

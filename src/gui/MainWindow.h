@@ -2391,7 +2391,8 @@ private:
     QTimer m_hostVoiceChainTimer;
     // The PROC level that compressor is taken to hold, so a NOR/DX/DX+ preset
     // is only written over the Aetherial strip's settings when the operator's
-    // level differs from it (procCompressorStep).
+    // level differs from it (procCompressorStep). -1: unset, seeded on the next
+    // host-modulating connect (procOnConnect, procAppliedLevelOnOtherConnect).
     int  m_procAppliedLevel{-1};
     // An operator PROC move found no host-modulating backend to apply to; the
     // next host-modulating connect re-pushes it (procOnConnect).

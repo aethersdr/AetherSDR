@@ -345,9 +345,10 @@ and its **NOR** / **DX** / **DX+** setting writes the compressor's settings:
 
 All three set Attack 5 ms, Release 120 ms and Knee 6 dB. A level you choose
 while **PROC** is on takes effect at once; one you choose while it is off takes
-effect when you turn **PROC** on. Turning **PROC** off and on again, or
-switching the compressor here, keeps your own settings. A compressor you switch
-off here while the radio is disconnected stays off when it reconnects.
+effect when you turn **PROC** on, also after the radio reconnects. Turning
+**PROC** off and on again, or switching the compressor here, keeps your own
+settings. A compressor you switch off here while the radio is disconnected stays
+off when it reconnects.
 
 <img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the center, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
 
