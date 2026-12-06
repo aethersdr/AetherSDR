@@ -8959,8 +8959,9 @@ if(AETHER_HL2_TX_TXA)
 
     # Measurement tool, not a test (no add_test): the radio-stage release
     # transients and the radio-vs-strip level match (hl2-lab
-    # runs/maxi-release-steps-2026-11). Real-time paced, minutes long.
-    add_executable(hl2_tx_release_measure tests/hl2_tx_release_measure.cpp)
+    # runs/maxi-release-steps-2026-11). Real-time paced, minutes long; out of
+    # `all`, built by name (--target hl2_tx_release_measure).
+    add_executable(hl2_tx_release_measure EXCLUDE_FROM_ALL tests/hl2_tx_release_measure.cpp)
     target_include_directories(hl2_tx_release_measure PRIVATE src tests)
     target_link_libraries(hl2_tx_release_measure PRIVATE aethercore Qt6::Core)
 endif()
