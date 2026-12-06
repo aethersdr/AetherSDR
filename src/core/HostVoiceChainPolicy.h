@@ -158,4 +158,14 @@ constexpr ProcConnectStep procOnConnect(bool connected, bool hostModulates,
     return { repush, repush ? appliedLevel : procPresetIndex(level) };
 }
 
+// A connect that is not host-modulating (a Flex, an Icom: a radio that runs
+// PROC itself and reports its own level). What the cache should hold after it.
+constexpr int procAppliedLevelOnOtherConnect(bool connected, bool hostModulates,
+                                             int appliedLevel) noexcept
+{
+    (void)connected;
+    (void)hostModulates;
+    return appliedLevel;
+}
+
 }  // namespace AetherSDR

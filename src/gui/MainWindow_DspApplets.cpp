@@ -1125,6 +1125,8 @@ void MainWindow::wireHostModulatedVoiceChain()
         }
 
         m_hostVoiceChainTimer.stop();
+        m_procAppliedLevel = procAppliedLevelOnOtherConnect(connected, hostModulates,
+                                                            m_procAppliedLevel);
 
         // A Flex writes its own EQ into the model, so the layout restored from
         // settings is no longer what the model holds: it must not be re-pushed.

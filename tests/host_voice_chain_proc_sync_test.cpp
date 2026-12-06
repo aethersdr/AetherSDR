@@ -100,6 +100,18 @@ struct Chain {
         }
     }
 
+    // A connect to a radio that is not host-modulating (`flex`: a Flex command
+    // plane, which also unwinds an owned chain).
+    void otherConnectEdge(bool flex)
+    {
+        hostModulates = false;
+        appliedLevel = procAppliedLevelOnOtherConnect(true, false, appliedLevel);
+        if (hostVoiceChainUnwindRequired(true, false, flex, owned)) {
+            comp.setEnabled(false);
+            owned = false;
+        }
+    }
+
     // The 50 ms m_hostVoiceChainTimer tick: compressor -> PROC.
     void mirrorTick()
     {
@@ -267,6 +279,38 @@ int main(int argc, char** argv)
         c.tx.setSpeechProcessorEnable(true);
         check(c.comp.isEnabled() && c.holdsStrip(),
               "a level the model held before this connect is not written on PROC on");
+    }
+
+    // ── A level chosen with PROC off survives a reconnect (#7751 review) ───
+    {
+        Chain c(/*compressorSaved=*/false);
+        c.stripSettings();
+        c.connectEdge();
+        c.tx.setSpeechProcessorLevel(1);      // DX, PROC off: owed
+        // Disconnect and reconnect: the backend stays, so nothing is re-pushed.
+        c.connectEdge();
+        c.tx.setSpeechProcessorEnable(true);
+        check(c.comp.isEnabled() && c.holdsPreset(-24.0f, 4.0f, 8.0f),
+              "DX chosen with PROC off, then a reconnect: PROC on writes DX");
+    }
+
+    // ── HL2 -> another radio -> HL2: its level is not a choice made here ───
+    for (const bool flex : {true, false}) {
+        Chain c(/*compressorSaved=*/false);
+        c.stripSettings();
+        c.connectEdge();
+        c.tx.setSpeechProcessorEnable(true);
+        c.tx.setSpeechProcessorLevel(1);      // DX written on the HL2
+        c.tx.setSpeechProcessorEnable(false);
+        c.otherConnectEdge(flex);
+        TransmitDelta other;                  // that radio reports DX+
+        other.speechProcLevel = 2;
+        c.tx.applyChanges(other);
+        c.connectEdge();
+        c.tx.setSpeechProcessorEnable(true);
+        check(c.comp.isEnabled() && c.holdsPreset(-24.0f, 4.0f, 8.0f),
+              flex ? "HL2 -> Flex (DX+) -> HL2: PROC on keeps what the compressor holds"
+                   : "HL2 -> Icom (DX+) -> HL2: PROC on keeps what the compressor holds");
     }
 
     // ── Reconnect: the strip's choice made while away survives (K5PTB) ─────
