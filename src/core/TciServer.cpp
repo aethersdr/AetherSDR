@@ -5875,6 +5875,8 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
 // the operator's or another client's (#5873). A key-down refused while host CW
 // text plays leaves nothing held, so its key-up is ignored (#7347 ruling); one
 // the radio declined while practising holds its practice sidetone instead.
+// A timed key-down (CwKeyer's elements) is released after its duration through
+// that same key-up path; the client's next keyer command replaces it.
 void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request)
 {
     if (!m_model || !client) {
@@ -5886,7 +5888,7 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
     TxCoordinator::Request input;
     if (request.down) {
         ClientState* state = clientStateFor(client);
-        if (!state || !client->live() || state->keyerHeld) {
+        if (!state || !client->live()) {
             return;
         }
         input = client->ingressRequest ? *client->ingressRequest : state->txProducer.request();
@@ -5903,7 +5905,12 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
             releaseTciKeyer(*state);
             return;
         }
-        if (!client->live() || state->keyerHeld) {
+        if (!client->live()) {
+            return;
+        }
+        if (state->keyerHeld) {
+            // Still down: only its pending release is replaced or cancelled.
+            armTciKeyerRelease(client, *state, request.durationMs);
             return;
         }
         state->keyerRequest = input;
@@ -5916,11 +5923,32 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
             state->keyerRequest = {};
             state->keyerHeld = false;
         }
+        if (state->keyerHeld) {
+            armTciKeyerRelease(client, *state, request.durationMs);
+        }
     }, Qt::QueuedConnection);
+}
+
+// The release is this client's own key-up, so it lifts only what this client
+// holds; a later keyer command or a release cancels it.
+void TciServer::armTciKeyerRelease(TciClient* client, ClientState& state, int durationMs)
+{
+    const quint64 generation = ++state.keyerReleaseGeneration;
+    if (durationMs <= 0) {
+        return;
+    }
+    QTimer::singleShot(std::chrono::milliseconds(durationMs), Qt::PreciseTimer, this,
+                       [this, client = QPointer<TciClient>(client), generation]() {
+        ClientState* held = client ? clientStateFor(client) : nullptr;
+        if (held && held->keyerReleaseGeneration == generation) {
+            releaseTciKeyer(*held);
+        }
+    });
 }
 
 void TciServer::releaseTciKeyer(ClientState& state)
 {
+    ++state.keyerReleaseGeneration;
     if (!state.keyerHeld) {
         return;
     }

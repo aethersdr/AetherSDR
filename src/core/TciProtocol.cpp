@@ -1784,10 +1784,32 @@ QString TciProtocol::cmdKeyer(const QStringList& args)
     if (!m_model || args.size() < 2) return {};
     // Same fail-closed exemption as cmdTune: an unparseable state must mean
     // KEY UP, never "ignore and leave the key down" (Constitution VI).
-    const bool down = (args[1].trimmed().toLower() == QLatin1String("true"));
+    bool down = (args[1].trimmed().toLower() == QLatin1String("true"));
+    int durationMs = 0;
+    const QString duration = args.size() > 2 ? args[2].trimmed() : QString();
+    if (!duration.isEmpty()) {
+        bool ok = false;
+        const int ms = duration.toInt(&ok);
+        if (!down) {
+            // TCI 2.1: a release's duration is how long the key was held.
+            // A client that sends one keys by 2.1 from now on.
+            if (ok && ms > 0) {
+                m_keyerReleasesCarryDuration = true;
+            }
+        } else if (!ok || ms < 0
+                   || (!m_keyerReleasesCarryDuration && ms > kKeyerMaxDurationMs)) {
+            // A duration that cannot be honoured is a key-up, never a latch.
+            down = false;
+        } else if (!m_keyerReleasesCarryDuration) {
+            // No timed release seen (CwKeyer): the press is one element.
+            durationMs = ms;
+        }
+        // Else TCI 2.1: a press's duration is the pause before it; the
+        // client's own release ends the element.
+    }
     // TciServer applies it with this client's TX producer, so a key-up can
     // only release a key this client pressed (#5873).
-    m_keyerRequest = KeyerRequest{down};
+    m_keyerRequest = KeyerRequest{down, durationMs};
     return {};
 }
 

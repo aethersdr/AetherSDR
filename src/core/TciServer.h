@@ -476,6 +476,7 @@ private:
     void sendClientText(TciClient* socket, const QString& message);
     void noteClientSocketError(TciClient* socket, int error);
     void releaseTciKeyer(ClientState& state);
+    void armTciKeyerRelease(TciClient* client, ClientState& state, int durationMs);
     QJsonObject disconnectSnapshot(const ClientState& client,
                                    const TciClient* socket) const;
 
@@ -495,6 +496,9 @@ private:
         // keyerHeld, not keyerRequest.valid(): a revoked request still owes its key-up.
         TxCoordinator::Request keyerRequest;
         bool keyerHeld{false};
+        // Bumped by every keyer command and release: a timed element's
+        // release fires only while it is still the latest.
+        quint64 keyerReleaseGeneration{0};
         DaxTxAudioPermit pttDaxPermit{DaxTxAudioPermit::blocked()};
         bool pttWantsAudio{false};
         std::optional<DaxTxAudioPermit> ingressDaxPermit;
