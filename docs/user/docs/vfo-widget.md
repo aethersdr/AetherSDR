@@ -34,7 +34,7 @@ In RTTY the same bar shows the two tones side by side: the lower tone on the lef
 - **Both blocks green:** both tones are within 20 Hz. Only then does the bar read **centered**.
 - **Both blocks on the right:** you are tuned above the station. Tune down. **Both on the left:** tune up. Hover reads, for example, **tuned 30 Hz high**.
 - **Blocks on different sides, or only one block:** the station's shift is not your Shift, or only one tone is on the air (a station idling on one tone). Hover names each tone, for example **lower tone tuned 30 Hz high, upper tone centered**.
-- Each tone is searched up to 60 Hz either side of its line (less at shifts under 144 Hz). Further off, the bar may read one tone or none.
+- Each tone is searched up to 60 Hz either side of its line (less at shifts under 144 Hz). Further off, the bar may read one tone or none. At a shift under 100 Hz, such as 85 Hz, it reads a station only when the station is close to the tone lines; under 70 Hz it always shows no signal.
 
 In both modes:
 

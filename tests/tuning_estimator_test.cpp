@@ -909,6 +909,64 @@ void testRttyModel()
 
 } // namespace
 
+
+
+// Narrow Shifts (#1494): each tone's window ends 12 Hz short of half the Shift.
+// Measured with steady CONSTRUCTED tones (Shift 24-144): from 100 Hz a 30 Hz
+// mistuning reads; at 70-85 Hz only a station near its targets does; under
+// 70 Hz no signal.
+void testRttyNarrowShiftModel()
+{
+    struct Result {
+        TuningIndicatorModel::Reading reading;
+        bool lit = false;
+    };
+    // `offHz` moves both tones; a negative `offHz` feeds the passband's noise alone.
+    const auto readAt = [](int shift, int offHz) {
+        Result out;
+        ModelFixture f;
+        if (!f.slice) {
+            return out;
+        }
+        SliceDelta rtty;
+        rtty.mode = QStringLiteral("RTTY");
+        rtty.filterLow = -285;
+        rtty.filterHigh = 115;
+        rtty.rttyShift = shift;
+        f.apply(rtty);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        QObject::connect(&model, &TuningIndicatorModel::readingChanged, [&] {
+            out.lit = out.lit || model.reading().lower.state != State::NoSignal
+                || model.reading().upper.state != State::NoSignal;
+        });
+        const int mark = f.slice->rttyMark();
+        if (offHz < 0) {
+            std::vector<float> x(static_cast<std::size_t>(6 * kRate), 0.0f);
+            addFilteredNoise(x, mark - 115, mark + 285, 0.05, 103);
+            f.feedSamples(x);
+        } else {
+            f.feedTones(1.5, mark + offHz, mark + shift + offHz);
+        }
+        out.reading = model.reading();
+        return out;
+    };
+    auto r = readAt(50, 0);
+    check(!r.lit && r.reading.state == State::NoSignal, "RTTY Shift 50: a station on its targets never lights the bar");
+    r = readAt(75, 0);
+    check(r.reading.state == State::Centered, "RTTY Shift 75: a station on its targets reads centered");
+    r = readAt(75, 30);
+    check(r.reading.state == State::NoSignal, "RTTY Shift 75: 30 Hz off is outside the +/-25 Hz windows");
+    r = readAt(85, 0);
+    check(r.reading.state == State::Centered, "RTTY Shift 85 (DWD on 147.3 kHz): on its targets reads centered");
+    r = readAt(100, 30);
+    check(r.reading.state == State::Off && r.reading.offsetHz == 30 && r.reading.lower.segment == 1
+              && r.reading.upper.segment == 1,
+          "RTTY Shift 100: a 30 Hz mistuning reads on both tones");
+    r = readAt(75, -1);
+    check(!r.lit && r.reading.state == State::NoSignal, "RTTY Shift 75: the passband's noise alone never lights the bar");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settings("tuning_estimator_test");
@@ -929,6 +987,7 @@ int main(int argc, char** argv)
     testRttyWindows();
     testRttyMapping();
     testRttyModel();
+    testRttyNarrowShiftModel();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
