@@ -340,6 +340,8 @@ bool MetisClient::start(const Params& params)
     clearRadioPtt();
 
     m_params = params;
+    // The board may hold another program's keyer timing: a change, gated.
+    resetGatedBanks();
     m_host = params.host;
     m_port = params.port;
     m_ccConfig = ccConfig(m_params.sampleRate, effectiveNumRx(), m_params.ocFilterByte,
@@ -1216,7 +1218,13 @@ void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
     m_params.gatewareSidetone = present;
     m_params.sidetoneVolume = volume;
     m_params.sidetonePitchHz = pitchHz;
+    if (volumeChanged)
+        markGatedChanged(kC0CwConfig);
+    if (pitchChanged)
+        markGatedChanged(kC0CwHangPitch);
     if (!present) {
+        // Whatever was applied is forgotten: back on AK4951, the first write waits again.
+        resetGatedBanks();
         // Off AK4951: the rotation slots go with the flag, and a bank already
         // queued must go too, since the packet builder drains one-shots first.
         std::erase_if(m_oneShot, [](const Cc& bank) {
@@ -2260,10 +2268,34 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
     const bool holdBusRead = requestIsBusRead
         && (m_configBus2OnBuiltPacket != m_lastConfigBus2Sent
             || nowMs - m_lastI2cWriteSentMs < kI2cBusSpacingMs);
+    // The first one-shot that may go. A keyer timing bank held by the gate
+    // (gatedMayGo) is stepped over, with every later bank of its register so the
+    // order of that register's writes holds; anything else stops the search, so
+    // other one-shots keep their order and a held I2C bank still holds the rest.
+    std::optional<std::size_t> oneShotPick;
+    {
+        std::array<bool, std::tuple_size_v<decltype(m_gated)>> heldRegister{};
+        for (std::size_t i = 0; i < m_oneShot.size(); ++i) {
+            const Cc& bank = m_oneShot[i];
+            const int g = gatedIndex(bank[0]);
+            if (g < 0) {
+                if (!(holdI2cWrite && isI2cBank(bank)))
+                    oneShotPick = i;
+                break;
+            }
+            if (!heldRegister[static_cast<std::size_t>(g)] && gatedMayGo(bank, nowMs)) {
+                oneShotPick = i;
+                break;
+            }
+            heldRegister[static_cast<std::size_t>(g)] = true;
+        }
+    }
     Cc b;
-    if (!m_oneShot.empty() && !(holdI2cWrite && isI2cBank(m_oneShot.front()))) {
-        b = m_oneShot.front();
-        m_oneShot.pop_front();
+    if (oneShotPick) {
+        b = m_oneShot[*oneShotPick];
+        m_oneShot.erase(m_oneShot.begin() + static_cast<std::ptrdiff_t>(*oneShotPick));
+        if (const int g = gatedIndex(b[0]); g >= 0)
+            m_gated[static_cast<std::size_t>(g)].applied = b;
         // Claimed, not yet counted: onControlPacketSent() decides whether this
         // bank actually reached the wire. Same shape as m_requestOnBuiltPacket
         // above and for the same reason — a packet built and then discarded must
@@ -2318,9 +2350,11 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         else if (slot == nFreq + 2 && routeSlots != 0)
             b = txDriveBank();
         else if (sidetoneSlots != 0 && slot == sidetoneAt)
-            b = ccCwSidetoneVolume(m_params.sidetoneVolume);
+            b = gatedRotationBank(ccCwSidetoneVolume(m_params.sidetoneVolume), nowMs)
+                    .value_or(currentGainBank());
         else if (sidetoneSlots != 0 && slot == sidetoneAt + 1)
-            b = ccCwSidetonePitch(m_params.sidetonePitchHz);
+            b = gatedRotationBank(ccCwSidetonePitch(m_params.sidetonePitchHz), nowMs)
+                    .value_or(currentGainBank());
         else
             b = ccCwKeyer(m_params.keyer);
         ++m_roundRobin;
@@ -2744,6 +2778,10 @@ void MetisClient::handleDatagram(std::span<const std::uint8_t> bytes)
                     // press, and a level held since the stream began never does.
                     if (!m_telemetry.ptt)
                         m_radioPttArmed = true;
+                    // The keyer timing gate's report: fenced, non-ACK, timed.
+                    ++m_pttReports;
+                    m_pttLastReportIdle = !m_telemetry.ptt;
+                    m_pttLastReportMs = controlNowMs();
                 }
                 telemetryChanged = true;
                 m_fwdWindow.observe(*resp);
@@ -3104,11 +3142,52 @@ void MetisClient::clearRadioPtt()
     m_radioPttArmed = false;
     m_havePttFence = false;
     m_pttStaleRun = 0;
+    m_pttLastReportIdle = false;   // no stream, no report of an idle keyer
     if (!m_telemetry.ptt) {
         return;
     }
     m_telemetry.ptt = false;
     onRadioPttEdge(false);
+}
+
+int MetisClient::gatedIndex(std::uint8_t c0) noexcept
+{
+    switch (c0 & ~kC0MoxBit) {
+    case kC0CwConfig:    return 0;
+    case kC0CwHangPitch: return 1;
+    default:             return -1;
+    }
+}
+
+bool MetisClient::keyerIdleSince(std::uint64_t since, qint64 nowMs) const noexcept
+{
+    return m_pttLastReportIdle && m_pttReports > since
+        && nowMs - m_pttLastReportMs <= kKeyerIdleReportMaxAgeMs;
+}
+
+bool MetisClient::gatedMayGo(const Cc& bank, qint64 nowMs) const noexcept
+{
+    const GatedBank& g = m_gated[static_cast<std::size_t>(gatedIndex(bank[0]))];
+    return g.applied == bank || keyerIdleSince(g.changedAtReport, nowMs);
+}
+
+std::optional<Cc> MetisClient::gatedRotationBank(const Cc& wanted, qint64 nowMs)
+{
+    GatedBank& g = m_gated[static_cast<std::size_t>(gatedIndex(wanted[0]))];
+    if (gatedMayGo(wanted, nowMs))
+        g.applied = wanted;
+    return g.applied;
+}
+
+void MetisClient::markGatedChanged(std::uint8_t c0) noexcept
+{
+    m_gated[static_cast<std::size_t>(gatedIndex(c0))].changedAtReport = m_pttReports;
+}
+
+void MetisClient::resetGatedBanks() noexcept
+{
+    for (GatedBank& g : m_gated)
+        g = GatedBank{std::nullopt, m_pttReports};
 }
 
 void MetisClient::sendBandscopeRunByte(bool wideSpectrum)

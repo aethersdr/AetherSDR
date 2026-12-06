@@ -23,7 +23,9 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <span>
 #include <utility>
+#include <vector>
 
 using namespace AetherSDR;
 using namespace AetherSDR::hl2;
@@ -90,6 +92,11 @@ struct MetisClientTestAccess {
     static MetisClient::Params params(const MetisClient& c) { return c.m_params; }
     static std::size_t oneShotQueued(const MetisClient& c) { return c.m_oneShot.size(); }
     static void queueOneShot(MetisClient& c, const Cc& bank) { c.m_oneShot.push_back(bank); }
+    static void feedDatagram(MetisClient& c, std::span<const std::uint8_t> bytes)
+    {
+        c.handleDatagram(bytes);
+    }
+    static qint64 nowMs(const MetisClient& c) { return c.controlNowMs(); }
 };
 
 struct Hl2GatewareSidetoneTestAccess {
@@ -112,6 +119,36 @@ struct Hl2GatewareSidetoneTestAccess {
 }  // namespace AetherSDR::hl2
 
 namespace {
+
+// One EP6 datagram whose two frames both report ptt_resp (C0 bit 0) as given:
+// the radio's own keying (control.v:456, :472-475), on the AK4951 build including
+// the gateware keyer's PTT.
+std::vector<std::uint8_t> ep6(std::uint32_t seq, bool ptt)
+{
+    std::vector<std::uint8_t> pkt(kUsbPacketSize, 0);
+    pkt[0] = 0xEF; pkt[1] = 0xFE; pkt[2] = 0x01; pkt[3] = 0x06;
+    pkt[4] = static_cast<std::uint8_t>(seq >> 24);
+    pkt[5] = static_cast<std::uint8_t>(seq >> 16);
+    pkt[6] = static_cast<std::uint8_t>(seq >> 8);
+    pkt[7] = static_cast<std::uint8_t>(seq);
+    for (const std::size_t fs : {std::size_t{8}, std::size_t{8 + kFrameSize}}) {
+        pkt[fs] = pkt[fs + 1] = pkt[fs + 2] = 0x7F;
+        pkt[fs + 3] = ptt ? 0x01 : 0x00;
+    }
+    return pkt;
+}
+void radioReports(MetisClient& c, std::uint32_t seq, bool ptt)
+{
+    const auto pkt = ep6(seq, ptt);
+    MetisClientTestAccess::feedDatagram(c, pkt);
+}
+// A started session whose radio has reported its keyer idle, so the gated
+// AK4951 banks (0x0f/0x10, #7706) have had their safe point.
+void startIdle(MetisClient& c, const MetisClient::Params& p)
+{
+    MetisClientTestAccess::startWithoutSocket(c, p);
+    radioReports(c, 1, false);
+}
 
 // How many keyer and sidetone banks a run of frames carries, and the last keyer bank.
 struct Seen {
@@ -193,7 +230,7 @@ void rotation()
 {
     {
         MetisClient c;
-        MetisClientTestAccess::startWithoutSocket(c, ak4951Params(keyer(28, true, 1, false)));
+        startIdle(c, ak4951Params(keyer(28, true, 1, false)));
         const Seen s = scan(c, 20);
         check(s.keyerBanks > 0, "an AK4951 session carries the keyer bank in the rotation");
         check(s.keyer == ccCwKeyer(keyer(28, true, 1, false)),
@@ -218,7 +255,7 @@ void rotation()
         MetisClient c;
         MetisClient::Params p = ak4951Params(CwKeyerSettings{});
         p.txRoute = TxRoute::Rf1;   // the 0x09 route bank joins the rotation
-        MetisClientTestAccess::startWithoutSocket(c, p);
+        startIdle(c, p);
         const Seen s = scan(c, 20);
         check(s.keyerBanks > 0 && s.volumeBanks > 0 && s.pitchBanks > 0,
               "with the route bank in the rotation, the keyer and sidetone banks still go out");

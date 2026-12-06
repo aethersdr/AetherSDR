@@ -22,6 +22,8 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <span>
+#include <vector>
 
 using namespace AetherSDR;
 using namespace AetherSDR::hl2;
@@ -69,6 +71,11 @@ struct MetisClientTestAccess {
     static MetisClient::Params params(const MetisClient& c) { return c.m_params; }
     static std::size_t oneShotQueued(const MetisClient& c) { return c.m_oneShot.size(); }
     static void queueOneShot(MetisClient& c, const Cc& bank) { c.m_oneShot.push_back(bank); }
+    static void feedDatagram(MetisClient& c, std::span<const std::uint8_t> bytes)
+    {
+        c.handleDatagram(bytes);
+    }
+    static qint64 nowMs(const MetisClient& c) { return c.controlNowMs(); }
 };
 
 struct Hl2GatewareSidetoneTestAccess {
@@ -112,6 +119,57 @@ Seen scan(MetisClient& c, int frames)
         }
     }
     return s;
+}
+
+// One EP6 datagram whose two frames both report ptt_resp (C0 bit 0) as given,
+// free-running telemetry address 0. The radio's own keying, as control.v:456 and
+// :472-475 compose it; on the AK4951 build it includes the gateware keyer's PTT.
+std::vector<std::uint8_t> ep6(std::uint32_t seq, bool ptt)
+{
+    std::vector<std::uint8_t> pkt(kUsbPacketSize, 0);
+    pkt[0] = 0xEF; pkt[1] = 0xFE; pkt[2] = 0x01; pkt[3] = 0x06;
+    pkt[4] = static_cast<std::uint8_t>(seq >> 24);
+    pkt[5] = static_cast<std::uint8_t>(seq >> 16);
+    pkt[6] = static_cast<std::uint8_t>(seq >> 8);
+    pkt[7] = static_cast<std::uint8_t>(seq);
+    for (const std::size_t fs : {std::size_t{8}, std::size_t{8 + kFrameSize}}) {
+        pkt[fs] = pkt[fs + 1] = pkt[fs + 2] = 0x7F;
+        pkt[fs + 3] = ptt ? 0x01 : 0x00;
+    }
+    return pkt;
+}
+void radioReports(MetisClient& c, std::uint32_t seq, bool ptt)
+{
+    const auto pkt = ep6(seq, ptt);
+    MetisClientTestAccess::feedDatagram(c, pkt);
+}
+// The sidetone banks of a run of frames built at `nowMs`.
+Seen scanAt(MetisClient& c, int frames, qint64 nowMs)
+{
+    Seen s;
+    for (int i = 0; i < frames; ++i) {
+        const Ep2 pkt = c.buildNextControlPacket(nowMs);
+        for (int which = 0; which < 2; ++which) {
+            const std::uint8_t* b = bankOf(pkt, which);
+            Cc cc{addrOf(b), b[1], b[2], b[3], b[4]};
+            if (cc[0] == kC0CwConfig) { ++s.volumeBanks; s.volume = cc; }
+            if (cc[0] == kC0CwHangPitch) { ++s.pitchBanks; s.pitch = cc; }
+        }
+    }
+    return s;
+}
+// Every sidetone bank of a run of frames, to catch a single early one.
+bool anyBank(MetisClient& c, int frames, const Cc& wanted)
+{
+    bool seen = false;
+    for (int i = 0; i < frames; ++i) {
+        const Ep2 pkt = c.buildNextControlPacket();
+        for (int which = 0; which < 2; ++which) {
+            const std::uint8_t* b = bankOf(pkt, which);
+            seen = seen || Cc{addrOf(b), b[1], b[2], b[3], b[4]} == wanted;
+        }
+    }
+    return seen;
 }
 
 void encoders()
@@ -167,6 +225,7 @@ void rotation()
         p.sidetoneVolume = 64;
         p.sidetonePitchHz = 700;
         MetisClientTestAccess::startWithoutSocket(c, p);
+        radioReports(c, 1, false);
         const Seen s = scan(c, 16);
         check(s.volumeBanks > 0 && s.pitchBanks > 0,
               "an AK4951 session carries both sidetone banks in the rotation");
@@ -176,6 +235,7 @@ void rotation()
         c.setGatewareSidetone(true, 0, 700);
         check(MetisClientTestAccess::oneShotQueued(c) == 1,
               "a volume change queues only the volume bank on a running session");
+        radioReports(c, 2, false);
         const Seen after = scan(c, 16);
         check(after.volume == ccCwSidetoneVolume(0), "sidetone off reaches the wire as volume 0");
         c.setGatewareSidetone(true, 0, 900);
@@ -201,6 +261,7 @@ void rotation()
         p.sidetonePitchHz = 800;
         p.txRoute = TxRoute::Rf1;   // the 0x09 route bank joins the rotation
         MetisClientTestAccess::startWithoutSocket(c, p);
+        radioReports(c, 1, false);
         const Seen s = scan(c, 16);
         check(s.volume == ccCwSidetoneVolume(33) && s.pitch == ccCwSidetonePitch(800),
               "with the route bank in the rotation, both sidetone banks still go out");
@@ -257,6 +318,103 @@ void rotation()
         check(s.volumeBanks == 0 && s.pitchBanks == 0,
               "after a live move off AK4951 no 0x0f or 0x10 bank is built");
         check(otherSent, "the other one-shot still goes out");
+    }
+}
+
+// Review of #7706: 0x0f carries the gateware keyer's PTT delay and 0x10 its hang
+// time; iambic.v (74.2) ends both countdowns on `delay ==` the target (:187, :248,
+// :258, :230), so a target changed under a running countdown can wait for the
+// 18-bit wrap. A CHANGED bank (the session's first write included) goes out only
+// after an EP6 frame received since the change reports ptt_resp clear; until then
+// the rotation repeats the bank last applied, and an unchanged bank repeats freely.
+void timingGate()
+{
+    {
+        MetisClient c;
+        MetisClient::Params p;
+        p.hasCodec = true;
+        p.gatewareSidetone = true;
+        p.sidetoneVolume = 64;
+        p.sidetonePitchHz = 700;
+        MetisClientTestAccess::startWithoutSocket(c, p);
+        Seen s = scan(c, 32);
+        check(s.volumeBanks == 0 && s.pitchBanks == 0,
+              "rotation: no first 0x0f/0x10 write before the radio has reported anything");
+        radioReports(c, 1, true);
+        s = scan(c, 32);
+        check(s.volumeBanks == 0 && s.pitchBanks == 0,
+              "rotation: no first write while the radio reports its keyer keyed");
+        radioReports(c, 2, false);
+        s = scan(c, 32);
+        check(s.volume == ccCwSidetoneVolume(64) && s.pitch == ccCwSidetonePitch(700),
+              "rotation: the first write goes out once a fresh frame reports idle");
+
+        radioReports(c, 3, true);
+        s = scan(c, 32);
+        check(s.volume == ccCwSidetoneVolume(64) && s.pitch == ccCwSidetonePitch(700),
+              "an applied bank keeps repeating while the keyer is keyed");
+
+        c.setGatewareSidetone(true, 10, 700);
+        check(!anyBank(c, 32, ccCwSidetoneVolume(10)),
+              "immediate: a changed 0x0f waits while the last frame reports keyed");
+        check(MetisClientTestAccess::oneShotQueued(c) == 1,
+              "immediate: the held change stays queued");
+        s = scan(c, 32);
+        check(s.volume == ccCwSidetoneVolume(64),
+              "rotation: the last applied 0x0f repeats until the safe point");
+        radioReports(c, 1, false);   // behind the fence: a stale frame
+        check(!anyBank(c, 32, ccCwSidetoneVolume(10)),
+              "a stale (reordered) idle frame does not release the change");
+        radioReports(c, 4, false);
+        check(anyBank(c, 1, ccCwSidetoneVolume(10)),
+              "immediate: the first frame built after a fresh idle report carries the change");
+        check(MetisClientTestAccess::oneShotQueued(c) == 0, "and the one-shot is spent");
+        s = scan(c, 32);
+        check(s.volume == ccCwSidetoneVolume(10), "rotation: then repeats the new value");
+
+        // An idle frame from BEFORE the change does not count.
+        c.setGatewareSidetone(true, 10, 900);
+        check(!anyBank(c, 32, ccCwSidetonePitch(900)),
+              "a changed 0x10 waits for a frame received after the change");
+        radioReports(c, 5, false);
+        check(anyBank(c, 32, ccCwSidetonePitch(900)), "and goes once one arrives idle");
+
+        // A fresh idle report that is too old by the time the frame is built.
+        c.setGatewareSidetone(true, 20, 900);
+        radioReports(c, 6, false);
+        const qint64 late = MetisClientTestAccess::nowMs(c) + 1000;
+        s = scanAt(c, 32, late);
+        check(s.volume == ccCwSidetoneVolume(10),
+              "an idle report older than the freshness bound does not release the change");
+        s = scanAt(c, 32, MetisClientTestAccess::nowMs(c));
+        check(s.volume == ccCwSidetoneVolume(20), "a current one does");
+
+        // A new session starts unapplied again: the board may hold another
+        // program's timing.
+        c.stop();
+        MetisClientTestAccess::startWithoutSocket(c, p);
+        s = scan(c, 32);
+        check(s.volumeBanks == 0 && s.pitchBanks == 0,
+              "a restarted session's first write waits for the radio again");
+    }
+    {
+        // Moving off AK4951 forgets what was applied; moving back waits again.
+        MetisClient c;
+        MetisClient::Params p;
+        p.hasCodec = true;
+        p.gatewareSidetone = true;
+        p.sidetoneVolume = 64;
+        p.sidetonePitchHz = 700;
+        MetisClientTestAccess::startWithoutSocket(c, p);
+        radioReports(c, 1, false);
+        Seen s = scan(c, 32);
+        check(s.volumeBanks > 0, "applied on an idle radio");
+        c.setGatewareSidetone(false, 64, 700);
+        c.setGatewareSidetone(true, 64, 700);
+        radioReports(c, 2, true);
+        s = scan(c, 32);
+        check(s.volumeBanks == 0 && s.pitchBanks == 0,
+              "after the codec came back the first write waits for an idle report");
     }
 }
 
@@ -323,6 +481,7 @@ int main(int argc, char** argv)
     encoders();
     codecSelection();
     rotation();
+    timingGate();
     backendWiring();
     if (g_failures == 0) {
         std::fprintf(stderr, "hl2_ak4951_sidetone_test: all passed\n");
