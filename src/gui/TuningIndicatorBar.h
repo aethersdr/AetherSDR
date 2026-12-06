@@ -33,7 +33,7 @@ class TuningIndicatorBar : public QWidget {
 public:
     explicit TuningIndicatorBar(QWidget* parent = nullptr);
 
-    // State::Hidden draws nothing and takes no width (outside CW, other slices).
+    // State::Hidden draws nothing and takes no width (outside CW and RTTY, other slices).
     void setReading(const TuningIndicatorModel::Reading& reading);
     const TuningIndicatorModel::Reading& reading() const { return m_reading; }
 

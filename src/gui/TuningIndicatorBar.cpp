@@ -29,7 +29,7 @@ public:
     {
     }
 
-    // Outside CW, and on other slices, there is nothing to read.
+    // Outside CW and RTTY, and on other slices, there is nothing to read.
     QAccessible::State state() const override
     {
         QAccessible::State s = QAccessibleWidget::state();

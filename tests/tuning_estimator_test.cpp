@@ -931,6 +931,13 @@ void testRttyModel()
     check(r.state == State::Off && r.upper.state == State::Centered && r.lower.state == State::NoSignal,
           "the mark tone alone (idle): the lower tone reads no signal, the bar is not centered");
 
+    SliceDelta shiftOnly;
+    shiftOnly.rttyShift = 200;
+    f.apply(shiftOnly);
+    check(model.reading().state == State::NoSignal, "a Shift change alone clears the reading");
+    f.feedTones(1.5, mark, mark + 200);
+    check(model.reading().state == State::Centered, "Shift 200, filter unchanged: the lower tone's target moves with it");
+
     SliceDelta wide;
     wide.rttyShift = 850;
     wide.filterLow = -925; // ModeFilterPresets' 1000 Hz preset at 850 Hz shift
@@ -969,14 +976,10 @@ void testRttyModel()
     check(model.reading().state == State::Hidden && !model.reading().rtty, "DIGL is not RTTY: hidden");
 }
 
-} // namespace
-
-
-
 // Narrow Shifts (#1494): each tone's window ends 12 Hz short of half the Shift.
-// Measured with steady CONSTRUCTED tones (Shift 24-144): from 100 Hz a 30 Hz
-// mistuning reads; at 70-85 Hz only a station near its targets does; under
-// 70 Hz no signal.
+// Measured with steady CONSTRUCTED tones (Marks 1000-3400): from Shift 100 Hz a
+// 30 Hz mistuning reads; a station on its targets reads centered at every Mark
+// from 72 Hz, at some from 68 Hz, and below 68 Hz at none.
 void testRttyNarrowShiftModel()
 {
     struct Result {
@@ -1020,7 +1023,7 @@ void testRttyNarrowShiftModel()
     r = readAt(75, 30);
     check(r.reading.state == State::NoSignal, "RTTY Shift 75: 30 Hz off is outside the +/-25 Hz windows");
     r = readAt(85, 0);
-    check(r.reading.state == State::Centered, "RTTY Shift 85 (DWD on 147.3 kHz): on its targets reads centered");
+    check(r.reading.state == State::Centered, "RTTY Shift 85: on its targets reads centered");
     r = readAt(100, 30);
     check(r.reading.state == State::Off && r.reading.offsetHz == 30 && r.reading.lower.segment == 1
               && r.reading.upper.segment == 1,
@@ -1029,10 +1032,9 @@ void testRttyNarrowShiftModel()
     check(!r.lit && r.reading.state == State::NoSignal, "RTTY Shift 75: the passband's noise alone never lights the bar");
 }
 
-// A keyed RTTY station through the model (#1494). CONSTRUCTED: at 50 and
-// 75 Bd, CW's skip counted each tone's keying sidebands as a competing
-// station and the bar showed one tone or none; with RTTY's skip it holds
-// centered.
+// A keyed RTTY station through the model (#1494), CONSTRUCTED letters at 50
+// and 75 Bd: a tone's keying sidebands are not a competing station, so the bar
+// holds centered.
 void testRttyKeyedModel()
 {
     for (double baud : {50.0, 75.0}) {
@@ -1063,6 +1065,8 @@ void testRttyKeyedModel()
         check(always, "RTTY keyed letters at 50 and 75 Bd: the bar centered on every reading after 1.5 s");
     }
 }
+
+} // namespace
 
 int main(int argc, char** argv)
 {
