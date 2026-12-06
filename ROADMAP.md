@@ -7,7 +7,7 @@ as direction changes.
 
 For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## Current cycle: post-v26.12.1
+## Current cycle: post-v26.12.2
 
 ### In flight
 
@@ -453,6 +453,9 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 Highlights from the current cycle (v26.12.x). Earlier releases and the
 complete list are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **CW tuning indicator** — the active VFO flag shows which way to tune to center a CW signal (v26.12.2).
+- **Networked Icom transverters** — single-receiver models can tune receive-only transverters in RF frequencies (v26.12.2).
+- **Amplifier controls** — the main-panel KPA500 indicator switches Operate and Standby, and the RF-KIT panel shows tuner state and faults (v26.12.2).
 - **AetherFT8** — an experimental receive-only decoder runs on a FlexRadio
   and feeds decoded stations to SpotHub and the panadapter (v26.12.1).
 - **Icom IC-705** — promoted to Supported in the networked Icom chooser
