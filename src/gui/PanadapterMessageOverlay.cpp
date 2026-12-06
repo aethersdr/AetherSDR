@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 #include <QRegion>
 #include <QResizeEvent>
 #include <QStringList>
@@ -37,6 +38,10 @@ constexpr int kCountdownMinWidth = 34;
 constexpr int kCountdownHeight = 18;
 constexpr int kCountdownPaddingX = 8;
 constexpr int kCountdownGap = 8;
+constexpr int kActionHeight = 26;
+constexpr int kActionPaddingX = 14;
+constexpr int kActionGap = 8;
+constexpr int kActionMinAreaWidth = 80;
 constexpr int kCollapsedPaddingX = 12;
 constexpr int kCollapsedPaddingY = 5;
 constexpr int kCollapsedMaxTextWidth = 280;
@@ -196,6 +201,14 @@ int countdownWidth(const QString& text, const QFontMetrics& fm)
                 fm.horizontalAdvance(text) + kCountdownPaddingX * 2);
 }
 
+bool sameActions(const PanadapterOverlayMessage& a, const PanadapterOverlayMessage& b)
+{
+    return std::equal(a.actions.cbegin(), a.actions.cend(), b.actions.cbegin(), b.actions.cend(),
+                      [](const PanadapterOverlayAction& x, const PanadapterOverlayAction& y) {
+                          return x.label == y.label;
+                      });
+}
+
 void drawToneIcon(QPainter& p,
                   const QRectF& rect,
                   PanadapterOverlayMessageTone tone,
@@ -289,14 +302,19 @@ bool PanadapterMessageOverlay::upsertMessage(PanadapterOverlayMessage message)
             item.message.title != message.title
             || item.message.detail != message.detail
             || item.message.dismissible != message.dismissible
-            || item.message.tone != message.tone;
+            || item.message.tone != message.tone
+            || !sameActions(item.message, message);
         // Identical, untimed re-upsert of an existing card: nothing to change
         // and no countdown to refresh. Owner-managed status cards (e.g.
         // kiwi.connection) get re-asserted from ~10 event-driven sync sites,
         // so skip the full relayout() — sort + word-wrap sizing + setMask +
         // repaint — that would otherwise churn against the 60 fps FFT feed. (#3999 review)
         if (!wasRemoving && !contentChanged && expiry < 0 && item.expiresAtMs < 0) {
+            item.message.actions = std::move(message.actions);
             return true;
+        }
+        if (!sameActions(item.message, message)) {
+            dropActionButtons(item);
         }
         item.message = std::move(message);
         item.expiresAtMs = expiry;
@@ -385,6 +403,11 @@ QVariantList PanadapterMessageOverlay::messageSnapshot() const
         m[QStringLiteral("collapsible")] = item.message.collapsible;
         m[QStringLiteral("collapsed")] = isCollapsed(item.message);
         m[QStringLiteral("tone")] = toneName(item.message.tone);
+        QStringList actions;
+        for (const PanadapterOverlayAction& action : item.message.actions) {
+            actions << action.label;
+        }
+        m[QStringLiteral("actions")] = actions;
         m[QStringLiteral("removing")] = item.removing;
         m[QStringLiteral("opacity")] = item.opacity;
         m[QStringLiteral("geometry")] = rect;
@@ -693,22 +716,13 @@ QSize PanadapterMessageOverlay::cardSizeFor(
     QFont detailFont = titleFont;
     detailFont.setPointSize(10);
     detailFont.setBold(false);
-    QFont countdownFont = detailFont;
-    countdownFont.setPointSize(9);
-    countdownFont.setBold(true);
 
     // A collapsible card carries the collapse toggle in the same corner slot,
     // so it reserves the width too.
     const int closeReserve = (message.dismissible || message.collapsible)
         ? kCloseSize + kCloseInset
         : 0;
-    const QString initialCountdown = message.timeoutMs > 0
-        ? QStringLiteral("%1s").arg(qMax(1, (message.timeoutMs + 999) / 1000))
-        : QString();
-    const QFontMetrics countdownFm(countdownFont);
-    const int countdownReserve = message.timeoutMs > 0
-        ? countdownWidth(initialCountdown, countdownFm) + kCountdownGap
-        : 0;
+    const int countdownReserve = this->countdownReserve(message);
     const int sideReserve = kIconColumnWidth + 8 + closeReserve + kCardPaddingX;
     const int maxTextWidth = qMax(
         120,
@@ -727,7 +741,11 @@ QSize PanadapterMessageOverlay::cardSizeFor(
                                 Qt::AlignLeft | Qt::TextWordWrap,
                                 message.detail);
 
-    const int textW = qMax(titleBounds.width(),
+    int actionsW = 0;
+    for (const QRect& rect : actionRects(message, maxTextWidth - countdownReserve)) {
+        actionsW = qMax(actionsW, rect.right() + 1);
+    }
+    const int textW = qMax(qMax(titleBounds.width(), actionsW + countdownReserve),
                            detailBounds.width() + countdownReserve);
     // The 360px design floor overflows narrow overlays — PanadapterStack
     // splitter panes drag well below that in side-by-side layouts — pushing
@@ -753,8 +771,126 @@ QSize PanadapterMessageOverlay::cardSizeFor(
     if (message.timeoutMs > 0) {
         boxH = qMax(boxH, kCardPaddingTop + kCardPaddingBottom + kCountdownHeight);
     }
+    boxH += actionsHeight(message, actionAreaWidth(message, boxW));
     boxH = qMax(boxH, kCloseSize + kCloseInset * 2);
     return QSize(boxW, boxH);
+}
+
+int PanadapterMessageOverlay::countdownReserve(const PanadapterOverlayMessage& message) const
+{
+    if (message.timeoutMs <= 0) {
+        return 0;
+    }
+    QFont countdownFont = font();
+    countdownFont.setPointSize(9);
+    countdownFont.setBold(true);
+    const QString initial =
+        QStringLiteral("%1s").arg(qMax(1, (message.timeoutMs + 999) / 1000));
+    return countdownWidth(initial, QFontMetrics(countdownFont)) + kCountdownGap;
+}
+
+int PanadapterMessageOverlay::actionAreaWidth(const PanadapterOverlayMessage& message,
+                                              int boxWidth) const
+{
+    return boxWidth - (kIconColumnWidth + 8) - kCardPaddingX - countdownReserve(message);
+}
+
+// Left to right, wrapping to a further row when the card is narrow. Empty when
+// there is no room for a button at all.
+QVector<QRect> PanadapterMessageOverlay::actionRects(const PanadapterOverlayMessage& message,
+                                                     int areaWidth) const
+{
+    QVector<QRect> rects;
+    if (message.actions.isEmpty() || areaWidth < kActionMinAreaWidth || isCollapsed(message)) {
+        return rects;
+    }
+    QFont actionFont = font();
+    actionFont.setPointSize(10);
+    const QFontMetrics fm(actionFont);
+    int x = 0;
+    int y = 0;
+    for (const PanadapterOverlayAction& action : message.actions) {
+        const int w = qMin(fm.horizontalAdvance(action.label) + 2 * kActionPaddingX, areaWidth);
+        if (x > 0 && x + w > areaWidth) {
+            x = 0;
+            y += kActionHeight + kActionGap;
+        }
+        rects.append(QRect(x, y, w, kActionHeight));
+        x += w + kActionGap;
+    }
+    return rects;
+}
+
+int PanadapterMessageOverlay::actionsHeight(const PanadapterOverlayMessage& message,
+                                            int areaWidth) const
+{
+    const QVector<QRect> rects = actionRects(message, areaWidth);
+    return rects.isEmpty() ? 0 : rects.last().bottom() + 1 + kActionGap;
+}
+
+void PanadapterMessageOverlay::dropActionButtons(Item& item)
+{
+    // A button may be dropped from inside its own click.
+    for (QPushButton* button : item.actionButtons) {
+        button->hide();
+        button->deleteLater();
+    }
+    item.actionButtons.clear();
+}
+
+void PanadapterMessageOverlay::updateActionButtons(Item& item)
+{
+    const QRect box = item.currentRect.toAlignedRect();
+    const QVector<QRect> rects = item.removing || item.opacity <= 0.05
+        ? QVector<QRect>()
+        : actionRects(item.message,
+                      actionAreaWidth(item.message, qRound(item.targetRect.width())));
+    if (rects.isEmpty()) {
+        for (QPushButton* button : item.actionButtons) {
+            button->hide();
+        }
+        return;
+    }
+    while (item.actionButtons.size() < item.message.actions.size()) {
+        const int index = item.actionButtons.size();
+        const QString label = item.message.actions[index].label;
+        auto* button = new QPushButton(label, this);
+        button->setObjectName(QStringLiteral("panOverlayMessageAction_%1_%2")
+                                  .arg(item.message.id).arg(index));
+        button->setAccessibleName(label);
+        button->setAccessibleDescription(item.message.detail);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFocusPolicy(Qt::TabFocus);
+        ThemeManager::instance().applyStyleSheet(
+            button,
+            QStringLiteral("QPushButton { color: {{color.text.primary}};"
+                           " background: {{color.background.2}};"
+                           " border: 1px solid {{color.border.strong}}; border-radius: 4px;"
+                           " font-size: 10pt; padding: 0px 8px; }"
+                           "QPushButton:hover, QPushButton:focus {"
+                           " border-color: {{color.accent.bright}}; }"));
+        connect(button, &QPushButton::clicked, this, [this, id = item.message.id, index] {
+            const int idx = indexOf(id);
+            if (idx < 0 || m_items[idx].removing
+                || index >= m_items[idx].message.actions.size()) {
+                return;
+            }
+            const std::function<void()> trigger = m_items[idx].message.actions[index].trigger;
+            requestRemove(id, RemoveReason::Manual);
+            if (trigger) {
+                trigger();
+            }
+        });
+        item.actionButtons.append(button);
+    }
+    const int height = rects.last().bottom() + 1;
+    const QPoint origin(box.left() + kIconColumnWidth + 8,
+                        box.bottom() + 1 - kCardPaddingBottom - height);
+    for (int i = 0; i < item.actionButtons.size(); ++i) {
+        item.actionButtons[i]->setGeometry(rects[i].translated(origin));
+        item.actionButtons[i]->show();
+        item.actionButtons[i]->raise();
+    }
 }
 
 int PanadapterMessageOverlay::indexOf(const QString& id) const
@@ -832,6 +968,9 @@ void PanadapterMessageOverlay::requestRemove(const QString& id,
     item.expiresAtMs = -1;
     if (item.closeButton) {
         item.closeButton->hide();
+    }
+    for (QPushButton* button : item.actionButtons) {
+        button->hide();
     }
     relayout();
     scheduleExpiryTimer();
@@ -939,6 +1078,7 @@ void PanadapterMessageOverlay::tickAnimation()
             if (m_items[i].closeButton) {
                 delete m_items[i].closeButton;
             }
+            dropActionButtons(m_items[i]);
             m_items.removeAt(i);
             updateAccessibilityDescription(true);
         }
@@ -1019,6 +1159,7 @@ void PanadapterMessageOverlay::updateCloseButtons()
     // expires). (#3999 review)
     const int minWidthForClose = kIconColumnWidth + kCloseSize + 2 * kCloseInset;
     for (Item& item : m_items) {
+        updateActionButtons(item);
         const bool collapsed = isCollapsed(item.message);
         // A collapsed pill has no icon column, and hiding its toggle would
         // strand it collapsed with no way back, so it only needs room for the

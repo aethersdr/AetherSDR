@@ -1123,9 +1123,11 @@ public:
     // Processed transmit audio, int16 interleaved stereo at sampleRateHz, for
     // backends that modulate on the host (HL2); a Flex ignores it. Already shaped
     // (test tone, compressor, EQ) so every source reaches the air through one path.
-    // `source` is ORIGIN, not treatment: it decides whose level applies (the mic
-    // slider applies to Microphone and ClientLeveled, not EngineGenerated); see
-    // TxAudioSource.h. No default argument: defaults on virtuals bind statically.
+    // `source` is ORIGIN, not treatment: it decides whose level applies. On the
+    // HL2 the mic slider is the client PC mic gain, applied to the captured
+    // microphone before this call, as on a Flex; ClientLeveled (TCI/DAX) and
+    // EngineGenerated audio are not scaled by it. See TxAudioSource.h. No
+    // default argument: defaults on virtuals bind statically.
     virtual void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)

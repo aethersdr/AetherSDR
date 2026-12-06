@@ -4662,6 +4662,36 @@ target_include_directories(tx_voice_key_notice_test PRIVATE src)
 target_link_libraries(tx_voice_key_notice_test PRIVATE Qt6::Core)
 add_test(NAME tx_voice_key_notice_test COMMAND tx_voice_key_notice_test)
 
+# The quiet-microphone verdict from a fake capture meter; no audio device.
+add_executable(quiet_mic_detector_test tests/quiet_mic_detector_test.cpp)
+target_include_directories(quiet_mic_detector_test PRIVATE src)
+target_link_libraries(quiet_mic_detector_test PRIVATE Qt6::Core)
+add_test(NAME quiet_mic_detector_test COMMAND quiet_mic_detector_test)
+
+# The system input level helper over an injected property backend; it reads and
+# sets no real device.
+add_executable(os_input_volume_test tests/os_input_volume_test.cpp)
+target_include_directories(os_input_volume_test PRIVATE src)
+target_link_libraries(os_input_volume_test PRIVATE aethercore Qt6::Core)
+add_test(NAME os_input_volume_test COMMAND os_input_volume_test)
+
+# The quiet-microphone notice and the raise dialog: a level is written only from
+# the dialog's accept button. Fake property backend, offscreen.
+add_executable(mic_input_level_controller_test
+    tests/mic_input_level_controller_test.cpp
+    src/gui/MicInputLevelController.cpp
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+)
+target_include_directories(mic_input_level_controller_test PRIVATE src tests)
+target_link_libraries(mic_input_level_controller_test PRIVATE
+    aetherdesktop_support Qt6::Widgets Qt6::Test)
+add_test(NAME mic_input_level_controller_test COMMAND mic_input_level_controller_test)
+set_tests_properties(mic_input_level_controller_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
 # #5958: production CHAIN visibility under injected route notices; no sockets.
 add_executable(client_chain_audio_path_test
     tests/client_chain_audio_path_test.cpp

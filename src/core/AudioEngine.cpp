@@ -8900,6 +8900,37 @@ void AudioEngine::accumulatePcMicMeterInt16Stereo(const QByteArray& int16stereo)
     }
 }
 
+void AudioEngine::accumulateMicCapturePeak(const TxMicChannelNormalizer::Diagnostics& diagnostics)
+{
+    if (diagnostics.frames <= 0 || diagnostics.inputSampleRate <= 0) {
+        return;
+    }
+    // RADE encodes the microphone even in DAX TX mode.
+    const bool daxOwnsTx = m_daxTxMode && !m_radeMode.load(std::memory_order_acquire);
+    if (daxOwnsTx || m_txMicHeld.load(std::memory_order_acquire)) {
+        m_micCapturePeak = 0.0f;
+        m_micCaptureMs = 0.0;
+        return;
+    }
+    float peak = std::max(diagnostics.leftPeak, diagnostics.rightPeak);
+    if (diagnostics.selectedMode == TxMicChannelNormalizer::ChannelMode::Left) {
+        peak = diagnostics.leftPeak;
+    } else if (diagnostics.selectedMode == TxMicChannelNormalizer::ChannelMode::Right) {
+        peak = diagnostics.rightPeak;
+    }
+    m_micCapturePeak = std::max(m_micCapturePeak, peak);
+    m_micCaptureMs += 1000.0 * diagnostics.frames / diagnostics.inputSampleRate;
+    if (m_micCaptureMs < kMicCaptureWindowMs) {
+        return;
+    }
+    const TxAudioSource source = m_clientTxTestTone && m_clientTxTestTone->isEnabled()
+        ? TxAudioSource::EngineGenerated : TxAudioSource::Microphone;
+    emit micCapturePeakMeasured(TxMicChannelNormalizer::dbfs(m_micCapturePeak),
+                                qRound(m_micCaptureMs), source);
+    m_micCapturePeak = 0.0f;
+    m_micCaptureMs = 0.0;
+}
+
 void AudioEngine::logTxInputChannelDiagnostics(const TxMicChannelNormalizer::Diagnostics& diagnostics,
                                                const char* route)
 {
@@ -9858,6 +9889,7 @@ void AudioEngine::onTxAudioReady()
         return;
     }
     logTxInputChannelDiagnostics(channelDiagnostics, "TX mic");
+    accumulateMicCapturePeak(channelDiagnostics);
 
     // RADE remains a fixed 24 kHz island. Voice skips this block and enters
     // TxVoiceProcessor at the negotiated device rate. Do not call
@@ -10014,10 +10046,9 @@ void AudioEngine::onTxAudioReady()
     // Expose the post-limiter int16 stream so the QSO recorder captures voice TX
     // for Client-Side recording (#3556). Emitted unconditionally; the recorder
     // slot fast-returns when not recording / not transmitting, so this is cheap.
-    // Mic-chain audio: the OPERATOR's level, set with the mic slider, with the
-    // operator present to hear the result. The backend's ALC stays in play as
-    // protection, and the slider applies — which is exactly what does NOT
-    // happen for the WSPR pump; see startWsprPump().
+    // Mic-chain audio: the OPERATOR's level, set with the MIC slider (the PC mic
+    // gain applied in TxVoiceProcessor above), with the operator present to hear
+    // the result. The backend's ALC stays in play as protection.
     emit txFinalMonitorPcmReady(data, TxAudioSource::Microphone);
 
     // ── TX post-final-limiter scope tap ─────────────────────────
@@ -10349,11 +10380,9 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     // symmetry with the WSPR pump. No PTT gate: Hl2Backend::submitTxAudio drops
     // unkeyed audio, and m_transmitting comes from Flex interlock status.
     if (m_hostModulation) {
-        // Microphone, not EngineGenerated: the tag sets transmit level. Only the AX.25
-        // modem reaches here on a host-modulating radio (RADE is Flex-only). The AFSK
-        // amplitude is fixed (kTxAfskAmplitude = 0.35, -9.12 dBFS) and the packet dialog
-        // has no level control, so the mic slider is its only level; EngineGenerated
-        // would bypass it and pin packet 8.67 dB under the 0.95 (-0.45 dBFS) ALC target.
+        // Only the AX.25 modem reaches here on a host-modulating radio (RADE is
+        // Flex-only). It transmits at its fixed amplitude (kTxAfskAmplitude = 0.35,
+        // -9.12 dBFS); the MIC slider is not in this path, as on a Flex.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
@@ -10713,9 +10742,8 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
             dst[i] = static_cast<qint16>(
                 std::clamp(v * 32768.0f, -32768.0f, 32767.0f));
         }
-        // The caller supplies the source tag (see TxAudioSource.h). The HL2 backend
-        // bypasses the mic slider for EngineGenerated alone; with no ALC makeup (#5646)
-        // a beacon transmits at the level it was generated, so the tag must be right.
+        // The caller supplies the source tag (see TxAudioSource.h). No PC mic gain
+        // here: the MIC slider reaches only the captured microphone, as on a Flex.
         emit txFinalMonitorPcmReady(out, source);
         if (selectTxContext(context)) {
             m_daxTxFeed.noteHostBlock();

@@ -831,8 +831,8 @@ signals:
     // origin (contract in TxAudioSource.h):
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
-    //   sendModemTxAudio -> Microphone (AX.25 AFSK: the mic slider is its only level)
-    //   startWsprPump    -> EngineGenerated (unattended; mic slider must not reach it)
+    //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
+    //   startWsprPump    -> EngineGenerated (unattended)
     // A slot that asserts on the tag must compare the enum: QVariant::toBool() reads
     // both ClientLeveled and EngineGenerated as true.
     void txFinalMonitorPcmReady(const QByteArray& int16Stereo,
@@ -894,6 +894,10 @@ signals:
                                              int sampleRate);
 
     void pcMicLevelChanged(float peakDbfs, float avgDbfs);  // client-side PC mic metering
+    // The captured microphone's peak over durationMs, before the AetherTX strip
+    // and every gain. Not emitted while TCI/DAX owns TX audio; tagged
+    // EngineGenerated while the test tone replaces the microphone.
+    void micCapturePeakMeasured(float peakDbfs, int durationMs, AetherSDR::TxAudioSource source);
     void txInputDeviceMissingChanged(bool missing);
     void scopeSamplesReady(const QByteArray& monoFloat32Pcm, int sampleRate, bool tx);
     // Emitted on the local TX audio that will feed the radio. For PC mic
@@ -1248,6 +1252,12 @@ private:
     double        m_pcMicSumSq{0.0};
     int           m_pcMicSampleCount{0};
     static constexpr int kMicMeterWindowSamples = 24000 / 20;  // ~50ms at 24kHz
+
+    // Raw capture peak, over a ~50 ms window at the device rate (audio thread)
+    void accumulateMicCapturePeak(const TxMicChannelNormalizer::Diagnostics& diagnostics);
+    float         m_micCapturePeak{0.0f};
+    double        m_micCaptureMs{0.0};
+    static constexpr double kMicCaptureWindowMs = 50.0;
 
     QElapsedTimer m_lastRxScopeEmit;
     QElapsedTimer m_lastTxScopeEmit;

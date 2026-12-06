@@ -591,8 +591,8 @@ void RadioCertification::stageControlEffect(const Options& o)
         return s2.value(QStringLiteral("micPeakDbfs")).toDouble(-999.0);
     };
 
-    // What the radio had, not the saved PcMicGain, which a host-modulating
-    // radio does not use.
+    // What the engine had, not the saved PcMicGain: a host-modulating radio
+    // keeps its own level (gui/PcMicGain.h).
     const int restoreMic = m_audio->pcMicGain();
     const double micFull = keyedMicPeak(100);
     const double micHalf = keyedMicPeak(50);

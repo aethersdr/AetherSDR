@@ -29,6 +29,13 @@ If the saved device is not connected, AetherSDR uses the system default device a
 
 AetherSDR handles sample-rate conversion itself. The microphone is captured at whatever rate the device offers, processed at 48 kHz, and converted once to the radio's transport rate. The PC microphone is used for transmit when the radio's mic source is **PC** (see [Choosing the mic source](#choosing-the-mic-source)).
 
+### Input Level
+
+On macOS, **Input Level** shows the system's own input level of the chosen microphone, for example **28 % / 37 dB**. It is the level on the Sound page of the system settings; AetherSDR reads it and never changes it by itself. The line is not shown on Windows and Linux.
+
+- **Open sound settings** opens the system's sound settings.
+- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. After a transmission with a quiet microphone the new level is the one that brings that peak to about -12 dBFS, up to the device's maximum; before that it is 75 %. It is dimmed when there is no higher level to set. The change applies to every program that uses the microphone.
+
 ### When a device is plugged in or removed
 
 When the operating system adds or removes an audio device, an **Audio Device Detected** dialog offers to switch PC audio to the new device or keep the current one, with a **Don't ask me again** option. It does not appear while your selected device is still available. In the dialog, leaving a direction on **System default** while its saved device is not connected uses the default for now and keeps the saved choice. Turn it on or off with **Prompt on Audio Device Changes** (on by default).
@@ -156,6 +163,14 @@ More causes are listed in [Troubleshooting](./troubleshooting.md).
 
 1. Turn **PC Audio** on in the title bar, or
 2. Set **Record Mode** to **Radio Side** on radios that have a radio-side recorder.
+
+### A notice says your microphone is very quiet
+
+The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, before any AetherTX processing or mic gain. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
+
+1. Press **Open sound settings** on the notice and raise the microphone's input level. On macOS, **Raise input level...** offers to do it for you when the device allows it.
+2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.
+3. If you were not speaking in those three seconds, ignore the notice.
 
 ### The Aetherial Audio applet says the mic source is not PC
 

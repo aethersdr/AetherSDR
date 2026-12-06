@@ -1948,5 +1948,29 @@
   "note": "The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp.",
   "split": "",
   "confidence": "high"
+ },
+ "core/MicInputLevel.h": {
+  "tag": "universal",
+  "note": "Pure policy over a capture device's system input level: whether it can be read, raised and what to propose. No radio family in it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/OsInputVolume.h": {
+  "tag": "universal",
+  "note": "Reads and raises the operating system input level of a capture device (macOS CoreAudio; other platforms report unsupported). Host audio, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/QuietMicDetector.h": {
+  "tag": "universal",
+  "note": "Judges a captured microphone quiet per transmission from its peak; pure, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/TxAudioSource.h": {
+  "tag": "universal",
+  "note": "The origin tag of a transmit audio block (Microphone, ClientLeveled, EngineGenerated), carried across the radio seam; universal by definition, like IRadioBackend.h.",
+  "split": "",
+  "confidence": "high"
  }
 }
