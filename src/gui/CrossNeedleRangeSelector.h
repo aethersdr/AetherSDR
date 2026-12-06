@@ -24,6 +24,11 @@ class CrossNeedleRangeSelector {
     double ceilingMultiplier() const;
     const QVector<double> &ladder() const { return m_ladder; }
     bool holdPending() const { return m_holdStartMs >= 0; }
+    // How long a down-range waits; kDownRangeHoldMs unless set. Setting it
+    // cancels any pending hold, so no hold runs under two lengths. At least
+    // 1 ms.
+    qint64 holdMs() const { return m_holdMs; }
+    void setHoldMs(qint64 holdMs);
     // Milliseconds until a pending down-range is due at nowMs; 0 when due or
     // when no hold is pending.
     qint64 holdRemainingMs(qint64 nowMs) const;
@@ -53,6 +58,7 @@ class CrossNeedleRangeSelector {
     int m_index{0};
     int m_ceilingIndex{0};
     bool m_observed{false};
+    qint64 m_holdMs{kDownRangeHoldMs};
     qint64 m_holdStartMs{-1};
     int m_holdIndex{-1};
 };
