@@ -7930,9 +7930,9 @@ void MainWindow::wireMeters()
     // the first connected().
     //
     // Deliberately absent from this block: any transmit-path wiring (the API
-    // has no keying endpoint), and any control of the operational interface or
-    // the tuner (the former can cut the amp off from its radio; the latter is
-    // read-only in the API).
+    // has no keying endpoint; the tune request below only asks the amplifier to
+    // tune and keys nothing), and any control of the operational interface (it
+    // can cut the amp off from the radio that drives it).
     connect(&m_rfkitConn, &RfkitConnection::connected, this, [this]() {
         m_appletPanel->rfkitApplet()->setConnected(true);
         m_appletPanel->setRfkitVisible(true);
@@ -7956,6 +7956,14 @@ void MainWindow::wireMeters()
     connect(m_appletPanel->rfkitApplet(), &RfkitApplet::errorResetRequested, this, [this]() {
         m_rfkitConn.resetError();
     });
+    connect(m_appletPanel->rfkitApplet(), &RfkitApplet::tuneRequested, this, [this]() {
+        m_rfkitConn.startTune();
+    });
+
+    // The TUNE button is the operator's own statement, never a probe: off unless
+    // they ticked "Amplifier runs the modified server (TUNE)".
+    m_rfkitConn.setTuneEnabled(
+        PeripheralSettings::deviceInt("Rfkit", "ModifiedServer", 0) != 0);
 
     // Startup auto-connect from saved Peripherals settings — same reasoning as
     // the other direct amplifiers: the Flex radio has no idea this amplifier
