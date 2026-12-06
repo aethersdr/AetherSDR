@@ -19,6 +19,10 @@
 //           a stage on and off again leaves nothing wanted
 //   T-UI-9  P/CW's Source line (status) and AetherTX's "In use by the radio"
 //           row (StageTabBar note)
+//   T-UI-10 binding, replies, statuses and reconnects never write a radio's
+//           row: two radios keep their own EQ curves; only an operator's band
+//           edit is written, to the radio it was made for
+//   T-UI-11 the phasing build advertises, accepts and meters no voice stage
 
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -44,6 +48,13 @@ struct Hl2TxProcessingVerbTestAccess {
     static void prepare(Hl2Backend& b, const QString& serial) { b.m_radioSerial = serial; }
     static void setKeyed(Hl2Backend& b, bool keyed) { b.m_keyed = keyed; }
     static void setConnected(Hl2Backend& b, bool on) { b.m_connected = on; }
+    // What a (re)connect announces for the bound radio.
+    static void emitStatus(Hl2Backend& b)
+    {
+        emit b.extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                               b.txProcessingFields());
+    }
+    static void defineMeters(Hl2Backend& b) { b.defineMeters(); }
     static const WdspChannel::TxVoiceStages& wanted(const Hl2Backend& b) { return b.m_txStagesWanted; }
     // What the modulator holds as its wanted set, after its queue has run.
     static WdspChannel::TxVoiceStages dspWanted(Hl2Backend& b)
@@ -334,6 +345,115 @@ void writesThroughTheBackend()
           "T-UI-1: unbinding drops the radio's settings and says so");
 }
 
+// T-UI-10: binding, a reply, a status and a reconnect only READ a radio's row.
+// Two radios with different enabled EQ curves keep theirs; only an operator's
+// band edit is written, and only to the radio it was made for (#7747 review 1).
+void bindingIsReadOnly()
+{
+    const QString serialA = QStringLiteral("00:1C:C0:00:7A:0A");
+    const QString serialB = QStringLiteral("00:1C:C0:00:7A:0B");
+    const auto rowOf = [](const QString& serial) {
+        return TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), serial));
+    };
+    const std::array<int, 8> curveA{3, 3, 3, 3, 0, 0, 0, 0};
+    const std::array<int, 8> curveB{0, 0, 0, 0, -4, -4, -4, -4};
+    const std::array<int, 8> shared{6, 6, 6, 6, 6, 6, 6, 6};   // the EQ applet's bands now
+    for (const auto& [serial, curve] : {std::pair{serialA, curveA}, std::pair{serialB, curveB}}) {
+        TxProcessingSettings s;
+        s.eq.wanted = true;
+        s.eq.bands = TxProcApplet::radioEqBands(curve);
+        check(TxProcessingSettings::save(RadioSettingsScope(QStringLiteral("hl2"), serial), s)
+                  == TxProcessingSettings::SaveResult::Saved,
+              "T-UI-10: a radio's row with its EQ on and its own curve");
+    }
+    const auto intact = [&] {
+        return rowOf(serialA).eq.wanted && rowOf(serialA).eq.bands == TxProcApplet::radioEqBands(curveA)
+            && rowOf(serialB).eq.wanted && rowOf(serialB).eq.bands == TxProcApplet::radioEqBands(curveB);
+    };
+
+    Hl2Backend b;
+    TxProcApplet applet;
+    applet.setEqBands(shared);   // what MainWindow hands it before and at bind
+    Access::prepare(b, serialA);
+    applet.setBackend(&b);
+    QCoreApplication::processEvents();
+    check(applet.settings().eq.bands == TxProcApplet::radioEqBands(curveA) && intact(),
+          "T-UI-10: binding to radio A reads A's curve and writes nothing");
+    applet.showEqBands(shared);
+    Access::emitStatus(b);   // a reconnect's status
+    QCoreApplication::processEvents();
+    check(intact(), "T-UI-10: a status (reconnect) for A writes nothing");
+
+    applet.setBackend(nullptr);
+    Access::prepare(b, serialB);
+    applet.setBackend(&b);
+    applet.showEqBands(shared);
+    Access::emitStatus(b);
+    QCoreApplication::processEvents();
+    check(applet.settings().eq.bands == TxProcApplet::radioEqBands(curveB) && intact(),
+          "T-UI-10: binding and reconnecting radio B keeps both rows");
+
+    // An operator edit while a request is out, then the radio changes under
+    // the binding: the edit is not written to the other radio.
+    Access::setKeyed(b, true);
+    applet.setTransmitting(true);
+    const std::array<int, 8> edit{1, 1, 1, 1, 1, 1, 1, 1};
+    applet.setEqBands(edit);
+    Access::setKeyed(b, false);
+    Access::prepare(b, serialA);
+    Access::emitStatus(b);
+    applet.setTransmitting(false);
+    QCoreApplication::processEvents();
+    check(intact(), "T-UI-10: an edit made for radio B is not written to radio A after a switch");
+
+    // And an operator edit for the bound radio is written to it alone.
+    applet.setEqBands(edit);
+    check(rowOf(serialA).eq.bands == TxProcApplet::radioEqBands(edit)
+              && rowOf(serialB).eq.bands == TxProcApplet::radioEqBands(curveB),
+          "T-UI-10: an operator band edit writes the bound radio's row, and only it");
+    applet.setBackend(nullptr);
+}
+
+// T-UI-11: the phasing build (AETHER_HL2_TX_TXA=0) runs no voice stage, so
+// nothing about them is offered, accepted or metered (#7747 review 5).
+void phasingBuildOffersNothing()
+{
+    Hl2Backend b;
+    Access::prepare(b, kSerial);
+    const bool runs = hl2::Hl2TxDsp::kRunsTxVoiceStages;
+    check(TxProcApplet::supports(b.capabilities()) == runs,
+          "T-UI-11: hl2.txprocessing is advertised exactly when the modulator runs the stages");
+    QSignalSpy errors(&b, &IRadioBackend::extensionError);
+    TxProcessingSettings on;
+    on.compressor.wanted = true;
+    QJsonObject doc;
+    TxProcessingSettings::mergeInto(doc, on);
+    const TxProcessingSettings before = stored();
+    b.invokeExtension(QStringLiteral("hl2"), QStringLiteral("txprocessing.set"), 91, doc.toVariantMap());
+    if (runs) {
+        check(errors.isEmpty() && stored().compressor.wanted, "T-UI-11: TXA build: the set is stored");
+        TxProcessingSettings off;
+        QJsonObject d2;
+        TxProcessingSettings::mergeInto(d2, off);
+        b.invokeExtension(QStringLiteral("hl2"), QStringLiteral("txprocessing.set"), 92, d2.toVariantMap());
+    } else {
+        check(errors.count() == 1 && stored() == before && !Access::wanted(b).anyEnabled(),
+              "T-UI-11: phasing build: the set is refused and nothing is stored or wanted");
+        QSignalSpy defs(&b, &IRadioBackend::meterDefined);
+        Access::defineMeters(b);
+        bool stageMeter = false;
+        for (const auto& args : defs) {
+            const QString n = args.at(0).value<MeterDef>().name;
+            stageMeter = stageMeter || n == QStringLiteral("EQPEAK") || n == QStringLiteral("LEVELERGAIN")
+                || n == QStringLiteral("CFCGAIN");
+        }
+        check(!stageMeter, "T-UI-11: phasing build: no stage meter is defined");
+        TxProcApplet applet;
+        applet.setBackend(&b);
+        check(!applet.isAvailable(), "T-UI-11: phasing build: the TX proc applet does not bind");
+    }
+}
+
 void otherSurfaces()
 {
     PhoneCwApplet phone;
@@ -395,7 +515,11 @@ int main(int argc, char** argv)
     AppSettings::instance().load();
     qRegisterMetaType<MeterDef>();
     visibilityAndDimming();
-    writesThroughTheBackend();
+    if (hl2::Hl2TxDsp::kRunsTxVoiceStages) {
+        writesThroughTheBackend();
+        bindingIsReadOnly();
+    }
+    phasingBuildOffersNothing();
     otherSurfaces();
     std::printf("%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

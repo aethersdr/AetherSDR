@@ -9,19 +9,24 @@
 //            engine tags them so (AudioEngine::sendModemTxAudio)
 //   T-OWN-4  BYPASS is a one-shot disable: the strip's rotator keeps running, so
 //            the radio's rotator stays off while its EQ and compressor run
-//   T-OWN-5  a source change while keyed is an over boundary: the new set only
-//            through a modulator reset; other changes mid-over only stop stages;
-//            the strip told of the hold keeps the radio's stage to the end of
-//            the over, a strip that ran it anyway releases it
+//   T-OWN-5  a source change inside one transmission re-asserts nothing (a
+//            request waits for a new TX context); changes mid-over only stop
+//            stages; the strip told of the hold keeps the radio's stage to the
+//            end of the over, a strip that ran it anyway releases it
 //   T-OWN-6  never two owners: hl2TxVoiceOwnerStep over every combination of
 //            prior radio set x prior source x request x strip facts (none / ran
 //            / suppressed per function) x source x mode x over running
 //   T-OWN-7  the hold reaches the strip: Hl2TxDsp publishes what the radio owns
 //            in the over (0 at reset), TxVoiceProcessor skips it, byte for byte
 //            as if the operator had it off, and marks it suppressed
-//   T-OWN-8  a mid-over release ramps: the run flag stays on, the gains fall
-//            monotonically to neutral in txStageReleaseRampBlocks blocks, the
-//            flag drops at reset(); with nothing wanted nothing moves
+//   T-OWN-8  a mid-over release: EQ and rotator stop by their flags and the
+//            compressor is bypassed at once; the leveler and CFC ramp to neutral
+//            in txStageReleaseRampBlocks blocks; flags and bypass go at reset()
+//   T-OWN-9  the hand-off: on the block the strip compressed, the channel's
+//            compressor is bypassed before that block is exchanged, and
+//            TX:COMPPEAK has one writer (the radio while it holds compression)
+//   T-OWN-10 ClientComp's switches are read once per block and processed with
+//            that snapshot, so a toggle between the reads cannot split them
 // Offline and socket-free: Hl2TxDsp, TxVoiceProcessor and AudioEngine on a
 // private settings profile, no radio.
 
@@ -137,7 +142,9 @@ void exhaustive()
                                     state, wanted, applied, mode, source, facts, running);
                                 ++cases;
                                 const bool voice = step.transmission.voiceAllowed;
-                                const bool newOver = !running || step.overBoundary;
+                                // A source change inside a running over is the same
+                                // over (#7747 review 4): only !running starts one.
+                                const bool newOver = !running;
                                 for (F f : kFunctions) {
                                     const bool radio = hl2::txStageEnabled(step.stages, f);
                                     if (radio && facts.ran(f))
@@ -182,8 +189,6 @@ void exhaustive()
                                     && !(step.stages == Stages{} || !step.stages.anyEnabled())) {
                                     ++idle;
                                 }
-                                if (want == 0 && prior == 0 && step.overBoundary)
-                                    ++idle;
                             }
                         }
                     }
@@ -377,58 +382,76 @@ void ownSourceChange()
 {
     Rig r(eqAndComp());
     r.feed(TxAudioSource::Microphone, stripRan({}));
-    check(on(r.applied(), F::Eq), "T-OWN-5: a microphone over with the radio's EQ");
-    // Parameters requested while keyed wait for the next over.
+    check(on(r.applied(), F::Eq) && r.tx.txVoiceLatched(), "T-OWN-5: a microphone over with the radio's EQ, latched");
+    // Parameters requested while keyed wait for the next transmission.
     Stages hotter = eqAndComp();
     hotter.compressor.gainDb = 12.0;
     check(r.tx.setTxVoiceStages(hotter), "T-OWN-5: a request while keyed accepted");
     check(r.applied()->compressor.gainDb == 6.0, "T-OWN-5: while keyed the compressor keeps 6 dB");
-    // The engine joins mid-over: a different over, nothing may run on it.
-    r.feed(TxAudioSource::EngineGenerated, TxStripFacts{});
-    check(r.tx.txVoiceOverBoundaries() == 1, "T-OWN-5: microphone -> engine mid-over resets the modulator");
-    check(!r.applied()->anyEnabled(), "T-OWN-5: the engine's over runs without stages");
-    // TCI voice joins: the stages start, but only through another reset.
+    // TCI voice joins the same transmission (same TX context): the same over.
+    // Nothing is re-asserted: the 12 dB request still waits (#7747 review 4).
     r.feed(TxAudioSource::ClientLeveled, TxStripFacts{});
-    check(r.tx.txVoiceOverBoundaries() == 2, "T-OWN-5: engine -> TCI voice resets again");
-    check(on(r.applied(), F::Eq) && r.applied()->compressor.gainDb == 12.0,
-          "T-OWN-5: after that reset the held request applies");
-    // Back to the microphone with the same set: no reset needed, none made.
+    check(on(r.owned(), F::Eq) && on(r.owned(), F::Compressor)
+              && r.applied()->compressor.gainDb == 6.0 && !r.applied()->compressor.bypassed,
+          "T-OWN-5: microphone -> TCI voice in one transmission: the stages run on at 6 dB, not 12");
+    // The engine joins: its audio may not be processed; the stages leave the
+    // audio before its block (EQ and rotator by their flags, the compressor
+    // bypassed), without a modulator reset.
+    r.feed(TxAudioSource::EngineGenerated, TxStripFacts{});
+    check(!r.owned()->anyEnabled() && !on(r.applied(), F::Eq) && !on(r.applied(), F::PhaseRotator)
+              && r.applied()->compressor.enabled && r.applied()->compressor.bypassed
+              && r.tx.txVoiceLatched(),
+          "T-OWN-5: microphone -> engine mid-transmission: every stage released, compressor bypassed, no reset");
+    // TCI voice again, same transmission: nothing starts again.
+    r.feed(TxAudioSource::ClientLeveled, TxStripFacts{});
+    check(!r.owned()->anyEnabled() && r.applied()->compressor.bypassed,
+          "T-OWN-5: engine -> TCI voice in the same transmission re-asserts nothing");
     r.feed(TxAudioSource::Microphone, stripRan({}));
-    check(r.tx.txVoiceOverBoundaries() == 2, "T-OWN-5: a source change that changes nothing does not reset");
+    check(!r.owned()->anyEnabled(), "T-OWN-5: ... nor back to the microphone");
+    check(r.tx.txVoiceStageFailures() == 0, "T-OWN-5: no apply was refused");
+
+    // The real transition: a new TX context is a new transmission. Its first
+    // block applies the held request.
+    TxTestAuthority next;
+    r.tx.processAudioBlock(r.block, TxAudioSource::Microphone, next.context, stripRan({}));
+    check(on(r.owned(), F::Eq) && r.applied()->compressor.gainDb == 12.0
+              && !r.applied()->compressor.bypassed,
+          "T-OWN-5: a new TX context (a new transmission) applies the held 12 dB");
     // The strip switches its EQ on mid-over, told the radio holds it: it skips
     // it (suppressed) and the radio keeps the EQ to the end of the over.
     check(r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Eq), "T-OWN-5: the radio holds its EQ");
     TxStripFacts skipped{true, 0, 0};
     skipped.markSuppressed(F::Eq);
-    r.feed(TxAudioSource::Microphone, skipped);
+    r.tx.processAudioBlock(r.block, TxAudioSource::Microphone, next.context, skipped);
     check(on(r.owned(), F::Eq) && on(r.owned(), F::Compressor) && r.tx.txVoiceReleasingFunctions() == 0,
           "T-OWN-5: strip EQ on mid-over, skipped for the radio -> radio EQ kept");
     // The race: the strip ran it before it heard the hold. The radio lets go
-    // (one owner), and the channel ramps its EQ out with the run flag on.
-    r.feed(TxAudioSource::Microphone, stripRan({F::Eq}));
+    // (one owner) and its EQ stops by its run flag before this block runs.
+    r.tx.processAudioBlock(r.block, TxAudioSource::Microphone, next.context, stripRan({F::Eq}));
     check(!on(r.owned(), F::Eq) && on(r.owned(), F::Compressor),
           "T-OWN-5: strip ran EQ mid-over -> radio EQ released at once, the rest held");
-    check(on(r.applied(), F::Eq) && r.tx.txVoiceReleasingFunctions() == hl2::txFunctionBit(F::Eq),
-          "T-OWN-5: ... the channel keeps the released EQ running (ramp to neutral)");
+    check(!on(r.applied(), F::Eq) && r.tx.txVoiceReleasingFunctions() == 0,
+          "T-OWN-5: ... the channel's EQ is off for that block (run flag, no ramp, no redesign)");
     check((r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Eq)) == 0,
           "T-OWN-5: ... and the strip, which runs it now, is no longer told to skip it");
-    r.feed(TxAudioSource::Microphone, stripRan({}));
+    r.tx.processAudioBlock(r.block, TxAudioSource::Microphone, next.context, stripRan({}));
     check(!on(r.owned(), F::Eq), "T-OWN-5: strip EQ off again mid-over: the radio's waits for the next over");
     // Mode change while keyed: a closed gate releases the stages at once.
     r.tx.setMode(Mode::Digu);
     check(!r.owned()->anyEnabled(), "T-OWN-5: USB -> DIGU while keyed releases every radio stage at once");
-    check(!on(r.applied(), F::PhaseRotator), "T-OWN-5: ... the phase rotator (no neutral) by its flag");
-    check(on(r.applied(), F::Compressor) && on(r.applied(), F::Eq),
-          "T-OWN-5: ... the others keep running in the channel while they ramp");
+    check(!on(r.applied(), F::PhaseRotator), "T-OWN-5: ... the phase rotator by its flag");
+    check(r.applied()->compressor.enabled && r.applied()->compressor.bypassed,
+          "T-OWN-5: ... the compressor bypassed, its run flag (and bp1) kept");
     check(r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Compressor),
           "T-OWN-5: ... and the strip stays suppressed for them until the next over");
     r.tx.setMode(Mode::Usb);
     check(!r.owned()->anyEnabled(), "T-OWN-5: DIGU -> USB while keyed starts nothing mid-over");
     r.tx.reset();
-    check(r.tx.txVoiceReleasingFunctions() == 0 && r.tx.radioHeldFunctions() == 0,
-          "T-OWN-5: at reset nothing is releasing and nothing held");
-    check(on(r.applied(), F::Eq) && on(r.applied(), F::Compressor),
-          "T-OWN-5: at reset the wanted stages are back");
+    check(r.tx.txVoiceReleasingFunctions() == 0 && r.tx.radioHeldFunctions() == 0
+              && !r.tx.txVoiceCompressorBypassed() && !r.tx.txVoiceLatched(),
+          "T-OWN-5: at reset nothing is releasing, bypassed, held or latched");
+    check(on(r.applied(), F::Eq) && on(r.applied(), F::Compressor) && !r.applied()->compressor.bypassed,
+          "T-OWN-5: at reset the wanted stages are back, the compressor not bypassed");
     check(r.tx.txVoiceStageFailures() == 0, "T-OWN-5: no apply was refused");
 }
 
@@ -533,18 +556,26 @@ void ownRamp()
         for (int i = 0; i < 3; ++i) r.feedPaced();
         check(r.applied()->compressor.gainDb == 10.0, "T-OWN-8: an over with the compressor at 10 dB");
         r.tx.setMode(Mode::Digu);
-        std::vector<double> comp, lvl, eq, cfc;
-        bool flagsOn = true;
+        // At once, before any further block: EQ off by its flag, compressor
+        // bypassed at its own gain, the leveler and CFC still at full gain.
+        const Stages* a0 = r.applied();
+        check(!a0->eq.enabled && a0->eq.bands[1].gainDb == 6.0,
+              "T-OWN-8: released mid-over, the EQ stops by its run flag at once (its curve is not redesigned)");
+        check(a0->compressor.enabled && a0->compressor.bypassed && a0->compressor.gainDb == 10.0,
+              "T-OWN-8: ... the compressor is bypassed at once: no gain, no clip, run flag and bp1 kept");
+        std::vector<double> lvl, cfc;
+        bool flagsOn = true, bypassed = true, eqOff = true;
         for (int i = 0; i < 10; ++i) {
             r.feedPaced();
             const Stages* a = r.applied();
-            flagsOn = flagsOn && a->eq.enabled && a->leveler.enabled && a->cfc.enabled && a->compressor.enabled;
-            comp.push_back(a->compressor.gainDb);
+            flagsOn = flagsOn && a->leveler.enabled && a->cfc.enabled && a->compressor.enabled;
+            bypassed = bypassed && a->compressor.bypassed;
+            eqOff = eqOff && !a->eq.enabled;
             lvl.push_back(a->leveler.maxGainDb);
-            eq.push_back(a->eq.bands[1].gainDb);
             cfc.push_back(a->cfc.precompDb + a->cfc.points[1].compressDb);
         }
-        check(flagsOn, "T-OWN-8: released mid-over, every rampable stage keeps its run flag on");
+        check(flagsOn && bypassed && eqOff,
+              "T-OWN-8: to the end of the over the leveler, CFC and compressor keep their flags, the compressor stays bypassed, the EQ off");
         check(!r.owned()->anyEnabled(), "T-OWN-8: ... while the radio owns none of them");
         const auto monotoneToZero = [](const std::vector<double>& v, double start) {
             bool down = v.front() <= start, between = false;
@@ -552,19 +583,19 @@ void ownRamp()
             for (double x : v) between = between || (x > 0.0 && x < start);
             return down && between && v.back() == 0.0;
         };
-        check(monotoneToZero(comp, 10.0), "T-OWN-8: compressor gain falls in steps to 0 dB, never up");
         check(monotoneToZero(lvl, 5.0), "T-OWN-8: leveler maximum gain falls in steps to 0 dB, never up");
-        check(monotoneToZero(eq, 6.0), "T-OWN-8: EQ band gain falls in steps to flat, never up");
         check(monotoneToZero(cfc, 12.0), "T-OWN-8: CFC precompression and compression fall in steps to 0 dB, never up");
         std::size_t steps = 0;
-        for (std::size_t i = 0; i < comp.size() && comp[i] > 0.0; ++i) ++steps;
+        for (std::size_t i = 0; i < lvl.size() && lvl[i] > 0.0; ++i) ++steps;
         check(steps >= 3 && steps <= 6,
               "T-OWN-8: the ramp takes about txStageReleaseRampBlocks (4) blocks (" + std::to_string(steps) + " blocks above 0 dB)");
         r.tx.reset();
-        check(!r.applied()->anyEnabled() && r.tx.txVoiceReleasingFunctions() == 0,
-              "T-OWN-8: reset() (the over boundary) drops the run flags");
+        check(!r.applied()->anyEnabled() && r.tx.txVoiceReleasingFunctions() == 0
+                  && !r.tx.txVoiceCompressorBypassed(),
+              "T-OWN-8: reset() (the over boundary) drops the run flags and the bypass");
         r.tx.setMode(Mode::Usb);
-        check(r.applied()->compressor.enabled && r.applied()->compressor.gainDb == 10.0,
+        check(r.applied()->compressor.enabled && r.applied()->compressor.gainDb == 10.0
+                  && !r.applied()->compressor.bypassed,
               "T-OWN-8: the next over has the full parameters again");
         check(r.tx.txVoiceStageFailures() == 0, "T-OWN-8: no ramp step refused");
     }
@@ -572,8 +603,8 @@ void ownRamp()
         Rig r(w, Mode::Usb, 0);
         r.feedPaced();
         r.tx.setMode(Mode::Digu);
-        check(r.applied()->compressor.enabled && r.applied()->compressor.gainDb == 0.0,
-              "T-OWN-8: ramp 0 blocks: neutral in one push, run flag still on");
+        check(r.applied()->leveler.enabled && r.applied()->leveler.maxGainDb == 0.0,
+              "T-OWN-8: ramp 0 blocks: the leveler is neutral in one push, run flag still on");
         r.tx.reset();
     }
     {
@@ -586,6 +617,99 @@ void ownRamp()
               "T-OWN-8: nothing wanted: nothing released, held or pushed");
         r.tx.reset();
     }
+}
+
+// ---- T-OWN-9: the hand-off, at the stage and on the meter ----------------------
+
+void ownHandOff()
+{
+    Stages w;
+    w.compressor = {true, 10.0, false};
+    // 937.5 Hz at -6 dBFS, whole cycles per block: 10 dB of gain is about 4 dB
+    // of compression (T-MTR-2), so a released compressor's reading is not 0.
+    std::vector<float> tone(256);
+    for (std::size_t n = 0; n < tone.size(); ++n)
+        tone[n] = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 10.0 * static_cast<double>(n) / 256.0));
+    Rig r(w);
+    r.block = tone;
+    std::vector<float> comp;
+    QObject::connect(&r.tx, &Hl2TxDsp::compression, &r.tx, [&](float v) { comp.push_back(v); });
+    for (int i = 0; i < 6; ++i) r.feedPaced();
+    check(!comp.empty() && r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Compressor),
+          "T-OWN-9: the radio's compressor runs, holds compression and writes TX:COMPPEAK");
+    // The race block: the strip compressed it before it heard the hold. The
+    // WDSP compressor must not touch this block: bypassed before its exchange.
+    bool gated = false, bypassedAtExchange = true;
+    r.tx.setOutputReadyProbeForTest([&](bool ready) {
+        const Stages* a = r.tx.appliedTxVoiceStages();
+        gated = true;
+        bypassedAtExchange = bypassedAtExchange && a && a->compressor.enabled && a->compressor.bypassed
+            && r.tx.pureSignalChannel()->config().txStages.compressor.bypassed;
+        return ready;
+    });
+    comp.clear();
+    r.feedPaced(stripRan({F::Compressor}));
+    for (int i = 0; i < 4; ++i) r.feedPaced(stripRan({F::Compressor}));
+    r.tx.setOutputReadyProbeForTest({});
+    check(gated && bypassedAtExchange,
+          "T-OWN-9: on the block the strip compressed, the channel's compressor is already bypassed when it is exchanged");
+    check(!on(r.owned(), F::Compressor) && (r.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Compressor)) == 0,
+          "T-OWN-9: ... the radio owns and holds no compression (the strip's ClientComp poll writes TX:COMPPEAK)");
+    check(comp.empty(), "T-OWN-9: ... and the radio writes TX:COMPPEAK no more: one writer (" + std::to_string(comp.size()) + ")");
+    r.tx.reset();
+
+    // The gate closes mid-over instead: the radio keeps holding compression,
+    // so it stays the gauge's only writer, and a bypassed compressor
+    // compresses nothing: 0 dB.
+    Rig g(w);
+    g.block = tone;
+    std::vector<float> gc;
+    QObject::connect(&g.tx, &Hl2TxDsp::compression, &g.tx, [&](float v) { gc.push_back(v); });
+    for (int i = 0; i < 6; ++i) g.feedPaced();
+    g.tx.setMode(Mode::Digu);
+    gc.clear();
+    for (int i = 0; i < 4; ++i) g.feedPaced();
+    bool zeros = !gc.empty();
+    for (float v : gc) zeros = zeros && v == 0.0f;
+    check(zeros && (g.tx.radioHeldFunctions() & hl2::txFunctionBit(F::Compressor)) != 0,
+          "T-OWN-9: gate closed mid-over: still held, so the radio alone writes TX:COMPPEAK, and writes 0");
+    g.tx.reset();
+    check(g.tx.txVoiceStageFailures() == 0 && r.tx.txVoiceStageFailures() == 0
+              && g.tx.modulatorFaultBlocks() == 0,
+          "T-OWN-9: no push refused, no fault block");
+}
+
+// ---- T-OWN-10: one ClientComp snapshot per block ---------------------------------
+
+void ownSnapshot()
+{
+    // The strip reads ClientComp's switches once per block (blockControls) and
+    // processes with that snapshot: a switch flipped after the read cannot
+    // make the block's processing differ from what its facts say.
+    const auto tone = [] {
+        std::vector<float> x(2 * 480);
+        for (int i = 0; i < 480; ++i) x[2 * i] = x[2 * i + 1] = 0.7f * std::sin(i * 0.3f);
+        return x;
+    };
+    ClientComp flipped, off;
+    for (ClientComp* c : {&flipped, &off}) {
+        c->prepare(24000.0);
+        c->setEnabled(false);
+        c->setDriveDb(0.0f);
+        c->setLimiterEnabled(false);
+        c->setThresholdDb(-30.0f);
+        c->setRatio(8.0f);
+    }
+    const ClientComp::BlockControls snap = flipped.blockControls();
+    flipped.setEnabled(true);   // the UI, between the read and the processing
+    std::vector<float> a = tone(), b = tone();
+    flipped.process(a.data(), 480, 2, snap, false, false);
+    off.process(b.data(), 480, 2, off.blockControls(), false, false);
+    check(!snap.enabled && a == b,
+          "T-OWN-10: a compressor switched on after the block's snapshot does not compress that block");
+    std::vector<float> c = tone();
+    flipped.process(c.data(), 480, 2, flipped.blockControls(), false, false);
+    check(c != b, "T-OWN-10: ... and compresses the next one, read afresh");
 }
 
 }  // namespace
@@ -601,6 +725,8 @@ int main(int argc, char** argv)
     ownTci();
     ownSourceChange();
     ownRamp();
+    ownHandOff();
+    ownSnapshot();
     {
         AudioEngine audio;
         ownModemTagged(audio, authority);

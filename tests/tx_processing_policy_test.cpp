@@ -195,7 +195,9 @@ void stepsTable(unsigned long long& cases)
                     const TxProcessingInputs in = inputsFor(bits);
                     TxProcessingState state{owners, last};
                     const TxProcessingDecision d = txProcessingStep(state, in, tx);
-                    const bool sameOver = tx.running && tx.source == last;
+                    // The over is the transmission: a source change while it
+                    // runs is the same over (#7747 review 4).
+                    const bool sameOver = tx.running;
                     for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
                         const bool radioRuns = d[i].owner == kRadio;
                         const bool stripRuns = in[i].aetherTxRunning && tx.sourcePassesStrip
@@ -296,13 +298,20 @@ void stories()
     check(step(over(kMic, true, true)).owner == kAether,
           "and a reopened gate does not bring it back mid-over");
 
-    // TCI voice does not pass the strip: the radio processes it although the
-    // strip's stage is on, and the strip keeps serving the mic.
+    // TCI joins this microphone transmission: the same over, so the radio's
+    // stage, not running, does not start (no re-assertion).
     d = step(over(kTci, false, true));
+    check(d.owner == kOff && d.target == kRadio && d.deferredUntilUnkey(),
+          "TCI voice joining the transmission: nobody till unkey, nothing re-asserted");
+    // TCI voice does not pass the strip: in its own transmission the radio
+    // processes it although the strip's stage is on.
+    d = step(over(kTci, false, false));
     check(d.owner == kRadio && !d.deferredUntilUnkey()
-              && !aetherTxSuppressed(in[kComp], over(kTci, false, true), d),
+              && !aetherTxSuppressed(in[kComp], over(kTci, false, false), d),
           "TCI voice past the strip: the radio, from its first block");
-    check(step(over(kMic, true, true)).owner == kAether, "the next mic over: the strip again");
+    check(step(over(kMic, true, true)).owner == kRadio,
+          "the microphone joins that transmission: the radio keeps it to unkey");
+    check(step(over(kMic, true, false)).owner == kAether, "the next mic over: the strip again");
     check(step(over(kTci, true, true)).owner == kAether, "TCI routed through the strip: the strip");
     // The routing toggled inside an over, both ways.
     d = step(over(kTci, false, true));

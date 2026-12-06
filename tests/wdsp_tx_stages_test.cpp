@@ -885,6 +885,63 @@ double crest(const Iq& iq, double from)
     return db(envPeak(iq, from) / std::max(envRms(iq, from, 1e9), 1e-30));
 }
 
+// T-COMP-5: `bypassed` (WDSP patch 25): no gain and no clip, while the run
+// flag and bp1 stay, so switching it mid-stream moves no sample in time.
+void compressorBypass()
+{
+    const WdspChannel::Config c = linear();
+    const std::vector<float> quiet = tone(0.8, 1000.0, 0.1);
+    Stages zero;
+    zero.compressor = {true, 0.0, false};
+    Stages byp;
+    byp.compressor = {true, 12.0, false, true};
+    const Iq atZero = run(c, quiet, [&](WdspChannel& ch) { check(ch.setTxVoiceStages(zero), "T-COMP-5: 0 dB accepted"); });
+    const Iq bypassed = run(c, quiet, [&](WdspChannel& ch) { check(ch.setTxVoiceStages(byp), "T-COMP-5: bypassed accepted"); });
+    check(!atZero.empty() && atZero == bypassed,
+          "T-COMP-5: bypassed at 12 dB is sample for sample the compressor at 0 dB below its clip (no gain, bp1 kept)");
+    const long d = addedDelay(c, byp);
+    check(std::labs(d - 1024) <= 2, "T-COMP-5: bypassed keeps bp1's delay", static_cast<double>(d));
+
+    // No clip: a hot input passes the bypassed compressor above 1.0.
+    const std::vector<float> hot = tone(0.6, 1000.0, 1.5);
+    double clipped = 0.0, through = 0.0;
+    for (const bool b : {false, true}) {
+        auto ch = open(c);
+        if (!ch) {
+            continue;
+        }
+        Stages s;
+        s.compressor = {true, 0.0, false, b};
+        check(ch->setTxVoiceStages(s), "T-COMP-5: accepted");
+        feed(*ch, hot);
+        (b ? through : clipped) = ch->txMeter(Tx::CompPeak);
+    }
+    check(through > clipped + 2.0, "T-COMP-5: bypassed, COMP_PK is not clipped (dB over the clipped one)",
+          through - clipped);
+
+    // Switched mid-stream at 0 dB below the clip: nothing changes, not a sample.
+    const Iq plain = run(c, quiet, [&](WdspChannel& ch) { check(ch.setTxVoiceStages(zero), "T-COMP-5: accepted"); });
+    Iq switched;
+    {
+        auto ch = open(c);
+        if (ch) {
+            check(ch->setTxVoiceStages(zero), "T-COMP-5: accepted");
+            const std::size_t half = quiet.size() / 2 / 256 * 256;
+            switched = feed(*ch, std::vector<float>(quiet.begin(), quiet.begin() + half));
+            Stages zb = zero;
+            zb.compressor.bypassed = true;
+            check(ch->setTxVoiceStages(zb), "T-COMP-5: bypass while streaming accepted");
+            const Iq rest = feed(*ch, std::vector<float>(quiet.begin() + half, quiet.end()));
+            switched.insert(switched.end(), rest.begin(), rest.end());
+            zb.compressor.enabled = false;
+            check(ch->setTxVoiceStages(zb) && !ch->config().txStages.compressor.enabled,
+                  "T-COMP-5: a bypassed compressor stops like any other");
+        }
+    }
+    check(!plain.empty() && switched == plain,
+          "T-COMP-5: bypass switched on mid-stream at 0 dB is sample for sample the stream without it");
+}
+
 void cessb()
 {
     // Voice-like: two tones at 10 dB of compressor gain, so the clipper works
@@ -1034,6 +1091,7 @@ int main()
     leveler();
     cfc();
     compressor();
+    compressorBypass();
     cessb();
     latencies();
     stress();

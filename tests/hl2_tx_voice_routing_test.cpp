@@ -225,9 +225,9 @@ void shipsOff()
             radio = radio || d.owner == TxFunctionOwner::Radio;
         }
         check(noneOn(r.tx.appliedTxVoiceStages()) && !radio && r.tx.radioHeldFunctions() == 0
-                  && r.tx.txVoiceOverBoundaries() == 0,
+                  && r.tx.txVoiceStageFailures() == 0 && !r.tx.txVoiceCompressorBypassed(),
               "T-SHIP-2: nothing requested, block " + std::to_string(i)
-                  + ": no radio stage, nothing held from the strip, no reset");
+                  + ": no radio stage, nothing held from the strip, nothing pushed");
         r.tx.reset();
     }
     check(familyWide.removeFeature(QLatin1String(TxProcessingSettings::kFeature)),
