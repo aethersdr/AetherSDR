@@ -75,6 +75,19 @@ void processEventsFor(int milliseconds) {
     QApplication::processEvents(QEventLoop::AllEvents, 5);
 }
 
+// #7749: the widget tests run the real hold timer on a shortened hold, so each
+// wait costs a fraction of the production 1.5 s. 400 ms still spans four
+// samples at the 10 Hz meter cadence (production spans 15), so samples arrive
+// while a hold is pending.
+constexpr int kTestHoldMs = 400;
+// Room for a late QTimer on Windows (15.6 ms tick, 5% coarse-timer slack). A
+// stalled runner only lengthens a wait, and processEventsFor() dispatches any
+// timer that fell due inside it.
+constexpr int kTestHoldMarginMs = 150;
+constexpr int kPastTestHoldMs = kTestHoldMs + kTestHoldMarginMs;
+// The radio's meter cadence the widget tests model.
+constexpr int kMeterTickMs = 100;
+
 int differingPixels(const QImage &first, const QImage &second) {
     if (first.size() != second.size()) {
         return -1;
@@ -1611,6 +1624,25 @@ void testRangeSelector() {
                !low.holdPending() && low.multiplier() == 5.0);
     report("a reflected demand alone, with forward below the signal floor, carries nothing",
            !low.observe(0.2, 5.0 * 50.0, kHold * 4) && low.multiplier() == 5.0);
+
+    // #7749: the hold length is settable so the widget tests can shorten it.
+    // The default is the production hold, and a change voids a pending hold.
+    Selector shortHold;
+    shortHold.setCeiling(100, false);
+    const bool defaultHold = shortHold.holdMs() == kHold;
+    shortHold.observe(30.0, 0);
+    const bool heldBeforeChange = shortHold.holdPending();
+    shortHold.setHoldMs(200);
+    report("a new hold length voids the pending hold, so none runs under two lengths",
+           defaultHold && heldBeforeChange && !shortHold.holdPending() &&
+               shortHold.holdMs() == 200);
+    shortHold.observe(30.0, 1000);
+    report("a shortened hold waits its own length, then lands (30 W -> 40 W)",
+           !shortHold.observe(30.0, 1199) && shortHold.holdRemainingMs(1199) == 1 &&
+               shortHold.observe(30.0, 1200) && shortHold.multiplier() == 2.0);
+    Selector zeroHold;
+    zeroHold.setHoldMs(0);
+    report("a hold length below 1 ms is raised to 1 ms", zeroHold.holdMs() == 1);
 }
 
 // #6433: the reason for the range switch. On whatever range the switch settles,
@@ -1874,6 +1906,12 @@ void testWidgetAutoRange() {
     meter.resize(600, 400);
     report("a new meter starts on the 200 W range of a 100 W radio",
            meter.rangeMultiplier() == 10.0);
+    // The shortened test hold must not hide a change to the production one.
+    report("a new meter uses the production down-range hold (1.5 s)",
+           meter.downRangeHoldMs() == CrossNeedleRangeSelector::kDownRangeHoldMs &&
+               CrossNeedleRangeSelector::kDownRangeHoldMs == 1500,
+           "hold_ms=" + std::to_string(meter.downRangeHoldMs()));
+    meter.setDownRangeHoldMs(kTestHoldMs);
 
     meter.setPowerScale(500, false);
     report("a 500 W radio shows its 600 W range before the first transmission",
@@ -1888,7 +1926,7 @@ void testWidgetAutoRange() {
     report("an unchanged power scale (status poll) leaves the hold running",
            meter.rangeHoldPending());
 
-    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
+    processEventsFor(kPastTestHoldMs);
     report("with no further samples the hold timer completes the down-range (600 W -> 200 W)",
            meter.rangeMultiplier() == 10.0 && !meter.rangeHoldPending());
     report("the accessible value names the active range in watts",
@@ -1914,7 +1952,7 @@ void testWidgetAutoRange() {
     report("500 W up-ranges immediately to 600 W", meter.rangeMultiplier() == 30.0);
     meter.setTransmitting(false);
     meter.setTxPowers(10.0f, 0.4f);
-    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
+    processEventsFor(kPastTestHoldMs);
     report("a meter packet arriving after unkey does not move the range",
            meter.rangeMultiplier() == 30.0 && !meter.rangeHoldPending());
 
@@ -1930,6 +1968,7 @@ void testWidgetAutoRange() {
     // to restart it at 1 ms, every millisecond, on the GUI thread until the
     // next real sample. The hold stays pending; that sample completes it.
     CrossNeedleMeterWidget pause;
+    pause.setDownRangeHoldMs(kTestHoldMs);
     pause.setPowerScale(500, false);
     pause.setTransmitting(true);
     pause.setTxPowers(500.0f, 20.0f);
@@ -1937,7 +1976,7 @@ void testWidgetAutoRange() {
     const bool holdStarted = pause.rangeMultiplier() == 30.0 && pause.rangeHoldPending() &&
                              pause.rangeHoldTimerActive();
     pause.setTxPowers(0.1f, 0.0f);
-    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
+    processEventsFor(kPastTestHoldMs);
     report("an overdue hold during a sub-floor pause leaves the timer idle, not re-armed",
            holdStarted && pause.rangeHoldPending() && !pause.rangeHoldTimerActive() &&
                pause.rangeMultiplier() == 30.0);
@@ -1952,6 +1991,7 @@ void testWidgetAutoRange() {
     // Unkey ends the over's pending down-range. A hold left running would
     // complete on the first sample of the next over, skipping that over's wait.
     CrossNeedleMeterWidget unkey;
+    unkey.setDownRangeHoldMs(kTestHoldMs);
     unkey.setPowerScale(500, false);
     unkey.setTransmitting(true);
     unkey.setTxPowers(150.0f, 3.33f);
@@ -1959,7 +1999,7 @@ void testWidgetAutoRange() {
     unkey.setTransmitting(false);
     report("unkey cancels a pending down-range and stops its timer",
            heldWhileKeyed && !unkey.rangeHoldPending() && !unkey.rangeHoldTimerActive());
-    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
+    processEventsFor(kPastTestHoldMs);
     unkey.setTransmitting(true);
     unkey.setTxPowers(150.0f, 3.33f);
     report("the next over waits out its own hold before ranging down",
@@ -1969,24 +2009,27 @@ void testWidgetAutoRange() {
     // not inherit the previous source's pending down-range. MainWindow zeroes
     // the reading, tells the meter, then re-asserts the (unchanged) ceiling.
     CrossNeedleMeterWidget handoff;
+    handoff.setDownRangeHoldMs(kTestHoldMs);
     handoff.setPowerScale(100, false);
     handoff.setTransmitting(true);
     handoff.setTxPowers(30.0f, 0.3f); // 30 W on the radio: a hold toward 40 W
-    const bool radioHold = handoff.rangeHoldPending();
-    // Hand off 600 ms before the radio's hold is due, so a stalled runner
-    // cannot complete it first.
-    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) - 600);
+    const bool radioHold = handoff.rangeHoldPending() && handoff.rangeHoldTimerActive();
+    // Hand off as soon as the radio's hold starts. No event is processed in
+    // between, so however long the runner stalls, the radio's hold cannot
+    // complete first (#7749).
     handoff.setTxMeters(0.0f, 1.0f);
     handoff.meterSourceChanged();
     handoff.setPowerScale(100, false);
     report("a meter-source handoff drops the previous source's pending down-range",
            radioHold && !handoff.rangeHoldPending() && !handoff.rangeHoldTimerActive() &&
                handoff.rangeMultiplier() == 10.0);
-    processEventsFor(700); // past the radio's original deadline
+    // Past the radio's original deadline: had its hold survived the handoff,
+    // the amplifier's first sample would now complete it.
+    processEventsFor(kPastTestHoldMs);
     handoff.setTxPowers(20.0f, 0.2f); // first sample from the amplifier
     report("the new source waits out its own hold (stays on 200 W)",
            handoff.rangeMultiplier() == 10.0 && handoff.rangeHoldPending());
-    processEventsFor(static_cast<int>(CrossNeedleRangeSelector::kDownRangeHoldMs) + 300);
+    processEventsFor(kPastTestHoldMs);
     report("the new source's own hold then completes (200 W -> 40 W)",
            handoff.rangeMultiplier() == 2.0 && !handoff.rangeHoldPending());
 
@@ -2022,17 +2065,23 @@ void testWidgetHighSwr() {
     std::vector<std::unique_ptr<CrossNeedleMeterWidget>> meters;
     for (const Case &c : cases) {
         auto meter = std::make_unique<CrossNeedleMeterWidget>();
+        meter->setDownRangeHoldMs(kTestHoldMs);
         meter->setPowerScale(c.radioWatts, false);
         meter->setTransmitting(true);
         meters.push_back(std::move(meter));
     }
-    for (int tick = 0; tick < 30; ++tick) {
+    // Each case needs at most one down-range hold, started by its first
+    // sample: a down-range goes straight to the range it needs, and the up
+    // threshold (0.95) sits above the down one (0.90), so nothing ranges up
+    // and then down. One hold plus its margin is enough (#7749).
+    constexpr int kTicks = (kPastTestHoldMs + kMeterTickMs - 1) / kMeterTickMs;
+    for (int tick = 0; tick < kTicks; ++tick) {
         for (int i = 0; i < cases.size(); ++i) {
             const double reflected =
                 CrossNeedleMeterGeometry::reflectedPowerWatts(cases[i].forwardWatts, cases[i].swr);
             meters[i]->setTxPowers(cases[i].forwardWatts, static_cast<float>(reflected));
         }
-        processEventsFor(100);
+        processEventsFor(kMeterTickMs);
     }
     for (int i = 0; i < cases.size(); ++i) {
         const Case &c = cases[i];

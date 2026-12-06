@@ -273,6 +273,12 @@ void CrossNeedleMeterWidget::meterSourceChanged() {
     publishAutomationProperties();
 }
 
+void CrossNeedleMeterWidget::setDownRangeHoldMs(int holdMs) {
+    m_rangeSelector.setHoldMs(holdMs);
+    m_rangeHoldTimer.stop();
+    publishAutomationProperties();
+}
+
 bool CrossNeedleMeterWidget::observeRange() {
     if (!m_transmitting && !m_automationFixture) {
         // A late meter packet after RX carries no range information.
