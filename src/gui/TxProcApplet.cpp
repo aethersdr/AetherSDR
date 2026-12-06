@@ -170,6 +170,13 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
     setAccessibleDescription(tr("The Hermes-Lite 2's own transmit voice stages, in the order "
                                 "the radio runs them"));
     theme::setContainer(this, QStringLiteral("applet/txproc"));
+    m_eqWriteTimer.setSingleShot(true);
+    m_eqWriteTimer.setInterval(kEqWriteCoalesceMs);
+    connect(&m_eqWriteTimer, &QTimer::timeout, this, [this] {
+        if (!m_eqBandsPending) { return; }
+        writePendingEqBands();
+        if (!m_eqBandsPending) { m_eqWriteTimer.start(); }
+    });
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(2, 2, 2, 2);
@@ -647,7 +654,7 @@ void TxProcApplet::writePendingEqBands()
     const bool sameRadio = m_eqBandsPendingRadio.isEmpty() || m_eqBandsPendingRadio == m_radioId;
     m_eqBandsPendingRadio.clear();
     if (sameRadio && m_eqBands) {
-        setEqBands(*m_eqBands);
+        writeEqBands(*m_eqBands);
     }
 }
 
@@ -695,12 +702,20 @@ void TxProcApplet::setEqBands(const std::array<int, 8>& bandsDb)
     if (!m_backend || !m_settings.eq.wanted) { return; }
     const auto bands = radioEqBands(bandsDb);
     if (bands == m_settings.eq.bands) { return; }
-    if (m_transmitting || !m_pending.isEmpty()) {
-        // Written at unkey / after the reply, to this radio only.
-        m_eqBandsPending = true;
-        m_eqBandsPendingRadio = m_radioId;
-        return;
-    }
+    // Written now, or at unkey / after the reply / when the coalescing window
+    // closes, to this radio only.
+    m_eqBandsPending = true;
+    m_eqBandsPendingRadio = m_radioId;
+    if (m_eqWriteTimer.isActive()) { return; }
+    writePendingEqBands();
+    if (!m_eqBandsPending) { m_eqWriteTimer.start(); }
+}
+
+void TxProcApplet::writeEqBands(const std::array<int, 8>& bandsDb)
+{
+    if (!m_backend || !m_settings.eq.wanted) { return; }
+    const auto bands = radioEqBands(bandsDb);
+    if (bands == m_settings.eq.bands) { return; }
     TxProcessingSettings next = m_settings;
     next.eq.bands = bands;
     write(next);

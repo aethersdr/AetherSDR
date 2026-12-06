@@ -23,6 +23,8 @@
 //           row: two radios keep their own EQ curves; only an operator's band
 //           edit is written, to the radio it was made for
 //   T-UI-11 the phasing build advertises, accepts and meters no voice stage
+//   T-UI-12 dragging an EQ applet band writes the row a bounded few times, not
+//           once per slider tick, and the last value is the one stored
 
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -36,10 +38,13 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QThread>
 
 #include <cstdio>
 
@@ -414,6 +419,54 @@ void bindingIsReadOnly()
     applet.setBackend(nullptr);
 }
 
+// T-UI-12: each txprocessing.set saves the store and queues a radio EQ
+// redesign on hl2-io (#7747 review 3). A drag of the EQ applet's band slider
+// is many ticks: the first is written at once, the rest coalesce to one write
+// per TxProcApplet::kEqWriteCoalesceMs, and the last value always lands.
+void eqDragCoalesces()
+{
+    Hl2Backend b;
+    Access::prepare(b, kSerial);
+    TxProcApplet applet;
+    applet.setBackend(&b);
+    QCoreApplication::processEvents();
+    if (!applet.settings().eq.wanted) {
+        child<QPushButton>(applet, "txProcEqEnable")->click();
+    }
+    check(stored().eq.wanted, "T-UI-12: the radio's EQ is on");
+    QSignalSpy writes(&b, &IRadioBackend::extensionResult);
+    constexpr int kTicks = 40;
+    std::array<int, 8> bands{};
+    QElapsedTimer drag;
+    drag.start();
+    for (int tick = 1; tick <= kTicks; ++tick) {
+        bands[2] = -10 + (tick % 21);   // a band dragged up and down
+        bands[5] = tick % 7;
+        applet.setEqBands(bands);
+        QCoreApplication::processEvents();
+    }
+    const int duringDrag = writes.count();
+    // At most one write per coalescing window the drag spanned, plus the first.
+    const int bound = 2 + static_cast<int>(drag.elapsed() / TxProcApplet::kEqWriteCoalesceMs);
+    check(duringDrag >= 1 && duringDrag <= bound,
+          "T-UI-12: a drag's first tick is written at once, the rest coalesce");
+    QElapsedTimer wait;
+    wait.start();
+    while (stored().eq.bands != TxProcApplet::radioEqBands(bands) && wait.elapsed() < 2000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    for (int i = 0; i < 3 * TxProcApplet::kEqWriteCoalesceMs / 20; ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(20);
+    }
+    check(writes.count() <= bound + 1 && writes.count() < kTicks,
+          "T-UI-12: a 40-tick drag writes the row a bounded few times, not 40 times");
+    check(stored().eq.bands == TxProcApplet::radioEqBands(bands)
+              && applet.settings().eq.bands == TxProcApplet::radioEqBands(bands),
+          "T-UI-12: the last value of the drag is stored and shown");
+    applet.setBackend(nullptr);
+}
+
 // T-UI-11: the phasing build (AETHER_HL2_TX_TXA=0) runs no voice stage, so
 // nothing about them is offered, accepted or metered (#7747 review 5).
 void phasingBuildOffersNothing()
@@ -518,6 +571,7 @@ int main(int argc, char** argv)
     if (hl2::Hl2TxDsp::kRunsTxVoiceStages) {
         writesThroughTheBackend();
         bindingIsReadOnly();
+        eqDragCoalesces();
     }
     phasingBuildOffersNothing();
     otherSurfaces();

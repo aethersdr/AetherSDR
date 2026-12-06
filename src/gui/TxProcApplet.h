@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 #include <QVariant>
 #include <QVariantMap>
 #include <QVector>
@@ -76,8 +77,12 @@ public:
     // the reply, and only to the radio it was made for). showEqBands() only
     // remembers them, for switching the radio's EQ on: binding, a reply, a
     // status or a restored EQ state never writes a radio's row.
+    // A drag of a band is many ticks, and each write saves the store and
+    // redesigns the radio's EQ on hl2-io: the first tick is written at once,
+    // later ones at most once per kEqWriteCoalesceMs, the last value winning.
     void setEqBands(const std::array<int, 8>& bandsDb);
     void showEqBands(const std::array<int, 8>& bandsDb);
+    static constexpr int kEqWriteCoalesceMs = 200;
     [[nodiscard]] static std::vector<TxProcessingSettings::EqBand>
     radioEqBands(const std::array<int, 8>& bandsDb);
 
@@ -146,7 +151,9 @@ private:
     std::optional<std::array<int, 8>> m_eqBands;
     bool m_eqBandsPending{false};
     QString m_eqBandsPendingRadio;   // m_radioId when the pending edit was made
+    QTimer m_eqWriteTimer;           // single shot: the coalescing window after a band write
     void writePendingEqBands();
+    void writeEqBands(const std::array<int, 8>& bandsDb);
 
     QPushButton* m_rotator{nullptr};
     QSlider* m_rotatorCorner{nullptr};
