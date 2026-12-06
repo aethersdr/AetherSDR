@@ -842,6 +842,15 @@ target_link_libraries(ctr2_usb_relay_test PRIVATE aethercore Qt6::Core Qt6::Netw
 add_test(NAME ctr2_usb_relay_test COMMAND ctr2_usb_relay_test)
 set_tests_properties(ctr2_usb_relay_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
+# TCI over the CTR2 USB link (RFC #7720): TciReady framing, the TCI session,
+# its bounds and the restart rule. Socket-free: a fake TciLocalClient stands
+# in for AetherSDR's own TCI server, and the Flex socket never connects.
+add_executable(ctr2_usb_tci_test tests/ctr2_usb_tci_test.cpp)
+target_include_directories(ctr2_usb_tci_test PRIVATE src)
+target_link_libraries(ctr2_usb_tci_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ctr2_usb_tci_test COMMAND ctr2_usb_tci_test)
+set_tests_properties(ctr2_usb_tci_test PROPERTIES TIMEOUT 60)
+
 # Socket-free Stage-3 resource/service proof: revision stability, atomic
 # snapshot-to-event sequencing, multi-client delivery, unsubscribe,
 # coalescing/resync under pressure, normalized backend reconnect reclaim,

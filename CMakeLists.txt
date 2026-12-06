@@ -1096,6 +1096,7 @@ set(CORE_SOURCES
     src/core/Ctr2HidPort.cpp
     src/core/Ctr2HidThreadPort.cpp
     src/core/Ctr2UsbRelay.cpp
+    src/core/TciLocalClient.h
     src/core/SmartCatProtocol.cpp
     src/core/SmartCatSession.cpp
     src/core/OtrspProtocol.cpp
