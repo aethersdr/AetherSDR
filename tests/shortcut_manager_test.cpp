@@ -640,6 +640,40 @@ int main(int argc, char** argv)
                          == QKeySequence(Qt::ControlModifier | Qt::Key_T),
                      "ordinary shortcut text is unchanged");
 
+        // Qt names neither Super key. Portable text stays stable across
+        // platforms so settings and CSV survive a move; Windows native text can
+        // use the familiar WIN spelling and either spelling parses back.
+        const QKeySequence leftSuper(Qt::Key_Super_L);
+        const QKeySequence rightSuper(Qt::Key_Super_R);
+        ok &= expect(shortcutKeyText(leftSuper) == QLatin1String("Left Super"),
+                     "Left Super renders as portable text");
+        ok &= expect(shortcutKeyText(rightSuper) == QLatin1String("Right Super"),
+                     "Right Super renders as portable text");
+        ok &= expect(shortcutKeyFromText(QStringLiteral("Left Super"),
+                                         QKeySequence::PortableText) == leftSuper,
+                     "Left Super parses back");
+        ok &= expect(shortcutKeyFromText(QStringLiteral("Right Win"),
+                                         QKeySequence::NativeText) == rightSuper,
+                     "Right Win alias parses back");
+#ifdef Q_OS_WIN
+        ok &= expect(shortcutKeyText(leftSuper, QKeySequence::NativeText)
+                         == QLatin1String("Left Win"),
+                     "Windows native text names Left Win");
+        ok &= expect(shortcutKeyText(rightSuper, QKeySequence::NativeText)
+                         == QLatin1String("Right Win"),
+                     "Windows native text names Right Win");
+#endif
+        const QKeySequence ctrlLeftSuper(Qt::ControlModifier | Qt::Key_Super_L);
+        const QKeySequence ctrlRightSuper(Qt::ControlModifier | Qt::Key_Super_R);
+        ok &= expect(shortcutKeyFromText(
+                         shortcutKeyText(ctrlLeftSuper, QKeySequence::PortableText),
+                         QKeySequence::PortableText) == ctrlLeftSuper,
+                     "Ctrl+Left Super portable text round-trips");
+        ok &= expect(shortcutKeyFromText(
+                         shortcutKeyText(ctrlRightSuper, QKeySequence::NativeText),
+                         QKeySequence::NativeText) == ctrlRightSuper,
+                     "Ctrl+Right Super native text round-trips");
+
         // Persisted bindings survive save/load.
         sided.saveBindings();
         ShortcutManager reloaded;
