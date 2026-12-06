@@ -117,6 +117,11 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
 
 bool RadioModel::cwxTextFrom(const TxCoordinator::Request& request) const
 {
+    // A radio-side macro has no character count, so its text may still be in
+    // the radio's buffer ahead of this request's after its intent has ended.
+    if (m_cwxUntrackedMacroQueued) {
+        return false;
+    }
     const TxCoordinator::Intent intent = m_txCoordinator.requestIntent(request);
     return intent.isActivity(TxActivity::Cwx) && intent.sameIntent(m_cwxCommandIntent);
 }
@@ -1190,6 +1195,9 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     CwTextCompletion reply;
     if (request.keys()) {
         m_cwxActive = true;
+        if (request.field == CwTextRequest::Field::SendMacro) {
+            m_cwxUntrackedMacroQueued = true;
+        }
         if (nChars >= 0
             && caps.cwTextControl->completion == CwTextControl::Completion::RadioCharacterIndex) {
             m_cwxDrainArmed = true;
@@ -1203,6 +1211,7 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     } else if (request.field == CwTextRequest::Field::Clear) {
         m_cwxActive = false;
         m_cwxDrainArmed = false;
+        m_cwxUntrackedMacroQueued = false;
     }
     const bool counted = request.keys() || batchSpeed || request.field == CwTextRequest::Field::Clear
         || request.field == CwTextRequest::Field::Erase;

@@ -1118,7 +1118,8 @@ public:
                             std::function<void()> admitted = {}, int macroIndex = 0, bool live = false);
     void abortProducerCwx(const TxCoordinator::Request& request);
     // True while the CWX text going to the radio was sent under this request,
-    // not the operator's or another producer's.
+    // not the operator's or another producer's, and no radio-side macro may
+    // still be queued ahead of it.
     bool cwxTextFrom(const TxCoordinator::Request& request) const;
     bool requestProducerCw(const TxCoordinator::Request& request, bool down, bool ptt = false,
                            bool notifySidetone = true,
@@ -2621,6 +2622,10 @@ private:
     // hand-off. Until this time (txMonotonicMs) the message may still be
     // keying the radio between break-in gaps; 0 when nothing is playing.
     qint64 m_cwxMayPlayUntilMs{0};
+    // A radio-side macro (`cwx macro send N`) was queued and has no character
+    // count, so it may still be keying after its intent ended at hand-off.
+    // Cleared by a CWX clear, a drained batch behind it, or a new session.
+    bool m_cwxUntrackedMacroQueued{false};
     bool cwxMayStillBePlaying() const;
     void finishCwxDispatch(int epoch, bool untrackedMacro, TxCoordinator::Intent intent);
     TxCoordinator::Completion trackCwxQueue(const TxCoordinator::Operation& operation);
