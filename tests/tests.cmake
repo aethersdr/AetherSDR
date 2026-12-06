@@ -1547,6 +1547,25 @@ target_include_directories(hl2_hardware_document_test PRIVATE src tests)
 target_link_libraries(hl2_hardware_document_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_hardware_document_test COMMAND hl2_hardware_document_test)
 
+# The AK4951 companion board's gateware CW sidetone registers 0x0f/0x10
+# (#7651): encoder bytes, the rotation on an AK4951 board and never on a bare
+# HL2, and the backend mirroring sidetone switch, monitor gain and pitch.
+# Socket-free, through the MetisClientTestAccess friend seam.
+add_executable(hl2_ak4951_sidetone_test
+    tests/hl2_ak4951_sidetone_test.cpp)
+target_include_directories(hl2_ak4951_sidetone_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_sidetone_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_sidetone_test COMMAND hl2_ak4951_sidetone_test)
+
+# The AK4951 companion board's gateware keyer register 0x0b (#7651): encoder
+# bytes against the RTL's decode, the rotation on an AK4951 board and never on a
+# bare HL2, and the backend mirroring the CW sidebar's speed, iambic and swap.
+add_executable(hl2_ak4951_keyer_test
+    tests/hl2_ak4951_keyer_test.cpp)
+target_include_directories(hl2_ak4951_keyer_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_keyer_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_keyer_test COMMAND hl2_ak4951_keyer_test)
+
 # The CL1 external reference, in the two places it fails silently: the OFF-table
 # recovery record (released only on a CONFIRMED send, kept per radio) and the
 # connect that restores "CL1 on" beside a stale manual ppb. Nothing about CL1 is

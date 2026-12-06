@@ -357,6 +357,8 @@ private:
     // socket or DSP, for hl2_rit_xit_test. Reaches nothing else.
     friend struct Hl2RitXitTestAccess;
     friend struct Hl2Cl1ReferenceTestAccess;
+    // Sets the codec and reaches MetisClient, for hl2_ak4951_sidetone_test.
+    friend struct Hl2GatewareSidetoneTestAccess;
     // Reads whether the connect built the transmit chain, on its own thread.
     friend struct Hl2RxOnlyTxChainTestAccess;
     // Fires link edges through MetisClient's signals and seeds the connect
@@ -843,6 +845,17 @@ private:
 
     // The operator's CW pitch via setCwPitch(). Defaults to TransmitModel's 600.
     int m_cwPitchHz = 600;
+    // The operator's CW sidetone switch and monitor gain, TransmitModel's
+    // defaults. Host-owned; mirrored only into the AK4951 gateware sidetone.
+    bool m_cwSidetoneOn = true;
+    int m_cwMonitorGainPct = 50;
+    // Hands the gateware sidetone state to MetisClient (and a pending connect).
+    void pushGatewareSidetone();
+    // The operator's CW sidebar keyer settings. Host-owned; mirrored only into
+    // the AK4951 gateware keyer (0x0b).
+    hl2::CwKeyerSettings m_cwKeyer;
+    // Hands the gateware keyer state to MetisClient (and a pending connect).
+    void pushGatewareKeyer();
     // GUI THREAD ONLY. The sample path reads m_ioDsps instead; see publishIoDsps().
     std::vector<Receiver> m_rx;
     // Whether the last buildReceivers() carried previous receiver state (an
