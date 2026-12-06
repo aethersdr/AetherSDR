@@ -255,6 +255,9 @@ ClientComp::BlockControls ClientComp::blockControls() noexcept
     c.driveDb = m_cached.driveDb;
     c.phaseRotatorStages = m_cached.phaseRotatorStages;
     c.limiterEnabled = m_cached.limEnabled;
+    if (m_blockControlsHook) {
+        m_blockControlsHook(m_blockControlsHookContext, *this);
+    }
     return c;
 }
 

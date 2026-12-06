@@ -87,6 +87,14 @@ public:
     BlockControls blockControls() noexcept;
     void process(float* interleaved, int frames, int channels, const BlockControls& controls,
                  bool skipRotator, bool skipCompression) noexcept;
+    // Tests only: called at the end of every blockControls(), so a test can
+    // flip a switch between a caller's read and its processing (T-OWN-10).
+    using BlockControlsHookForTest = void (*)(void* context, ClientComp& comp);
+    void setBlockControlsHookForTest(BlockControlsHookForTest hook, void* context) noexcept
+    {
+        m_blockControlsHook = hook;
+        m_blockControlsHookContext = context;
+    }
 
     // Audio thread — flush envelope state (e.g. on TX start).
     void reset() noexcept;
@@ -171,6 +179,9 @@ private:
     // Drive + Phase + threshold + ratio + ceiling all act as a single
     // PAPR-reducing block on the chain's COMP card.
     std::unique_ptr<ClientPhaseRotator> m_phaseRotator;
+
+    BlockControlsHookForTest m_blockControlsHook{nullptr};
+    void* m_blockControlsHookContext{nullptr};
 };
 
 } // namespace AetherSDR

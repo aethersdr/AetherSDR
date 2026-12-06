@@ -26,7 +26,8 @@
 //            compressor is bypassed before that block is exchanged, and
 //            TX:COMPPEAK has one writer (the radio while it holds compression)
 //   T-OWN-10 ClientComp's switches are read once per block and processed with
-//            that snapshot, so a toggle between the reads cannot split them
+//            that snapshot, so a toggle between the reads cannot split them;
+//            TxVoiceProcessor passes its one snapshot, never a second read
 //   T-OWN-11 no TX filter-loss pair for a window in which a radio stage ran on any
 //            block, nor for the window after it (a release mid-window)
 // Offline and socket-free: Hl2TxDsp, TxVoiceProcessor and AudioEngine on a
@@ -732,6 +733,57 @@ void ownSnapshot()
     std::vector<float> c = tone();
     flipped.process(c.data(), 480, 2, flipped.blockControls(), false, false);
     check(c != b, "T-OWN-10: ... and compresses the next one, read afresh");
+
+    // TxVoiceProcessor passes that one snapshot (#7747 blocker 3): the UI
+    // switches the compressor on right after the strip's read. A strip that
+    // read ClientComp again at the call site would compress a block whose
+    // facts say it did not.
+    ClientComp stripComp, stripOff;
+    for (ClientComp* comp : {&stripComp, &stripOff}) {
+        comp->setEnabled(false);
+        comp->setDriveDb(0.0f);
+        comp->setPhaseRotatorStages(0);
+        comp->setLimiterEnabled(true);  // enters the stage; the tone stays under its ceiling
+        comp->setThresholdDb(-30.0f);
+        comp->setRatio(8.0f);
+    }
+    TxVoiceProcessor strip, plain;
+    TxVoiceProcessor::Processors ps, pp;
+    ps.comp = &stripComp;
+    pp.comp = &stripOff;
+    strip.setProcessors(ps);
+    plain.setProcessors(pp);
+    check(strip.prepare(24000, 4096) && plain.prepare(24000, 4096), "T-OWN-10: strips prepared");
+    strip.setStageOrder(static_cast<uint64_t>(TxVoiceProcessor::Stage::Comp));
+    plain.setStageOrder(static_cast<uint64_t>(TxVoiceProcessor::Stage::Comp));
+    int reads = 0;
+    stripComp.setBlockControlsHookForTest(
+        [](void* context, ClientComp& comp) {
+            ++*static_cast<int*>(context);
+            comp.setEnabled(true);  // the UI, between the strip's read and its processing
+        },
+        &reads);
+    const auto block = [] {
+        QByteArray pcm(480 * 2 * static_cast<int>(sizeof(qint16)), '\0');
+        auto* x = reinterpret_cast<qint16*>(pcm.data());
+        for (int i = 0; i < 480; ++i) {
+            x[2 * i] = x[2 * i + 1] = static_cast<qint16>(8000.0 * std::sin(i * 0.2));
+        }
+        return pcm;
+    };
+    QByteArray flippedBlock = block(), offBlock = block();
+    strip.processCapturedInt16(flippedBlock);
+    plain.processCapturedInt16(offBlock);
+    check(reads == 1, "T-OWN-10: the strip reads ClientComp's switches once for the block");
+    check(flippedBlock == offBlock && !strip.lastStripFacts().ran(F::Compressor),
+          "T-OWN-10: TxVoiceProcessor processes with its snapshot: switched on after the "
+          "read, the block is not compressed and its facts say so");
+    stripComp.setBlockControlsHookForTest(nullptr, nullptr);
+    QByteArray nextBlock = block(), nextOff = block();
+    strip.processCapturedInt16(nextBlock);
+    plain.processCapturedInt16(nextOff);
+    check(nextBlock != nextOff && strip.lastStripFacts().ran(F::Compressor),
+          "T-OWN-10: ... and the next block compresses, and its facts say so");
 }
 
 // ---- T-OWN-11: the filter-loss pair around a mid-over release --------------------
