@@ -173,6 +173,33 @@ Seen scan(MetisClient& c, int frames)
     return s;
 }
 
+// The 0x0b banks of a run of frames built at `nowMs`.
+Seen scanAt(MetisClient& c, int frames, qint64 nowMs)
+{
+    Seen s;
+    for (int i = 0; i < frames; ++i) {
+        const Ep2 pkt = c.buildNextControlPacket(nowMs);
+        for (int which = 0; which < 2; ++which) {
+            const std::uint8_t* b = bankOf(pkt, which);
+            const Cc cc{addrOf(b), b[1], b[2], b[3], b[4]};
+            if (cc[0] == kC0CwKeyer) { ++s.keyerBanks; s.keyer = cc; }
+        }
+    }
+    return s;
+}
+bool anyBank(MetisClient& c, int frames, const Cc& wanted)
+{
+    bool seen = false;
+    for (int i = 0; i < frames; ++i) {
+        const Ep2 pkt = c.buildNextControlPacket();
+        for (int which = 0; which < 2; ++which) {
+            const std::uint8_t* b = bankOf(pkt, which);
+            seen = seen || Cc{addrOf(b), b[1], b[2], b[3], b[4]} == wanted;
+        }
+    }
+    return seen;
+}
+
 void encoder()
 {
     check(kC0CwKeyer == (0x0b << 1), "C0 byte is address 0x0b shifted past MOX");
@@ -244,6 +271,7 @@ void rotation()
         c.setGatewareKeyer(true, keyer(30, true, 1, false));
         check(MetisClientTestAccess::oneShotQueued(c) == 1,
               "a speed change queues the keyer bank once on a running session");
+        radioReports(c, 2, false);
         const Seen after = scan(c, 20);
         check(after.keyer == ccCwKeyer(keyer(30, true, 1, false)),
               "and the rotation carries the new speed");
@@ -298,6 +326,53 @@ void rotation()
         check(keyerBanks == 0, "after a live move off AK4951 no 0x0b bank is built");
         check(otherSent, "the other one-shot still goes out");
     }
+}
+
+// Review of #7743: every 0x0b write makes the 74.2 divider rewrite dot_delay
+// and dash_delay (cw_openhpsdr.v:53-72), and SENDDOT/SENDDASH end on `delay ==`
+// (iambic.v:284, :305): a faster speed landing mid-element holds key-down until
+// the 18-bit counter wraps (20 -> 30 WPM at tick 6400: 5.448 s). A CHANGED 0x0b,
+// the session's first included, waits for a fresh idle report, as 0x0f/0x10 do.
+void keyerTimingGate()
+{
+    MetisClient c;
+    MetisClientTestAccess::startWithoutSocket(c, ak4951Params(keyer(20, true, 1, false)));
+    Seen s = scan(c, 40);
+    check(s.keyerBanks == 0, "rotation: no first 0x0b before the radio has reported anything");
+    radioReports(c, 1, true);
+    s = scan(c, 40);
+    check(s.keyerBanks == 0, "rotation: no first 0x0b while the radio reports keyed");
+    radioReports(c, 2, false);
+    s = scan(c, 40);
+    check(s.keyer == ccCwKeyer(keyer(20, true, 1, false)),
+          "rotation: the first 0x0b goes out after a fresh idle report");
+
+    radioReports(c, 3, true);
+    s = scan(c, 40);
+    check(s.keyerBanks > 0 && s.keyer == ccCwKeyer(keyer(20, true, 1, false)),
+          "the applied 0x0b keeps repeating while the radio is keyed");
+    c.setGatewareKeyer(true, keyer(30, true, 1, false));
+    check(!anyBank(c, 40, ccCwKeyer(keyer(30, true, 1, false))),
+          "a changed speed is not sent while the last report is keyed (both paths)");
+    check(MetisClientTestAccess::oneShotQueued(c) == 1, "immediate: the change stays queued");
+    s = scan(c, 40);
+    check(s.keyer == ccCwKeyer(keyer(20, true, 1, false)),
+          "rotation: the last applied speed repeats until the safe point");
+    radioReports(c, 2, false);   // behind the fence
+    check(!anyBank(c, 40, ccCwKeyer(keyer(30, true, 1, false))),
+          "a stale idle frame does not release the speed change");
+    radioReports(c, 4, false);
+    check(anyBank(c, 1, ccCwKeyer(keyer(30, true, 1, false))),
+          "immediate: the next frame after a fresh idle report carries the new speed");
+    check(MetisClientTestAccess::oneShotQueued(c) == 0, "and the one-shot is spent");
+
+    c.setGatewareKeyer(true, keyer(35, true, 1, false));
+    radioReports(c, 5, false);
+    s = scanAt(c, 40, MetisClientTestAccess::nowMs(c) + 1000);
+    check(s.keyer == ccCwKeyer(keyer(30, true, 1, false)),
+          "an idle report older than the freshness bound does not release it");
+    s = scanAt(c, 40, MetisClientTestAccess::nowMs(c));
+    check(s.keyer == ccCwKeyer(keyer(35, true, 1, false)), "a current one does");
 }
 
 void backendWiring()
@@ -362,6 +437,7 @@ int main(int argc, char** argv)
     encoder();
     codecSelection();
     rotation();
+    keyerTimingGate();
     backendWiring();
     if (g_failures == 0) {
         std::fprintf(stderr, "hl2_ak4951_keyer_test: all passed\n");
