@@ -49,20 +49,44 @@ At the location, using SmartSDR for Windows:
 
 Each saved remote connection remembers its account. Pressing **Connect** selects that identity and looks up its current radio list. A saved credential lets the connection continue automatically. If sign-in is required, authenticate that account and retry **Connect**.
 
+When a connection started from the SmartLink radio list fails, the desktop opens **Radio Disconnected** and retries. Choose **Disconnect** to stop retrying. Rejecting a certificate change also stops the retry.
+
 The account selector supports **Add**, **Rename** and **Remove**. Signing out or removing an account forgets only that account's credential. Connections that reference a removed account remain saved and explain that the account must be added again. Disconnect a live SmartLink radio before switching, signing out or removing an account. Local radios remain available independently of SmartLink authentication.
 
 Account discovery uses one account at a time. Switching clears the previous account's list; an offline saved radio is not presented as a freshly discovered radio. A remote radio that is also on your local network is marked *also on your local network*; connect to it through **Nearby radios** for the faster path. Account labels and email addresses survive restart. Refresh tokens survive restart only in builds with a working platform keychain; other builds display a session-only notice.
 
 On a slow or metered connection, tick **Use low bandwidth mode** under *Connection options for slower links* before connecting, and consider Opus audio compression — see [Low Bandwidth Connections](./low-bandwidth-connections.md).
 
+## Headless startup
+
+The experimental `aetherd` engine can make one explicitly selected SmartLink connection using an account already saved in this computer's operating-system keychain. Sign in through the desktop application first, then close its radio connection.
+
+Run the daemon as the same operating-system user, with access to that user's unlocked keychain. On Windows, launch it from your signed-in desktop session. An SSH or service session may be unable to decrypt the saved credential even when it uses the same username; SmartLink startup then fails without connecting.
+
+List the saved account identifiers without reading their credentials:
+
+```sh
+aetherd --list-smartlink-accounts
+```
+
+Select an account identifier from that output and the radio's serial number:
+
+```sh
+aetherd --allow-local-control --smartlink-account ACCOUNT_ID --smartlink-radio RADIO_SERIAL
+```
+
+Startup reserves the engine connection while authentication, discovery and connection are in progress. It connects only to that account's matching radio. A failed or disconnected headless session requires a new explicit startup; it does not automatically reconnect or disconnect other radio users. The existing control service can observe and control the connected receiver. SmartLink startup does not enable transmit grants or add a SmartLink route to the public discovery catalogue.
+
+The daemon and desktop share certificate pins. The daemon requires writable settings and saves the certificate the first time it connects to a host. If it cannot save the pin, the peer supplies no certificate, or a saved pin changes, the headless connection fails. Review a changed certificate in the desktop application before retrying. Disconnecting a radio leaves the account signed in; signing out remains a separate action.
+
 ## Certificate pinning
 
 AetherSDR pins each SmartLink radio's TLS certificate on first use, to protect you from a man-in-the-middle.
 
-- The first time you connect to a radio over SmartLink, AetherSDR stores the SHA-256 fingerprint of its certificate.
+- AetherSDR stores the SHA-256 fingerprint on the first connection to each public host address. If the radio’s public address changes, the next connection creates a first-use pin for the new address.
 - On later connections the certificate must match. If it does not, the connection **pauses before authentication** and a warning shows the expected and presented fingerprints with two choices:
   - **Accept new certificate** — only if you know the certificate changed (for example after a firmware update or a radio replacement);
-  - **Reject and disconnect** — the default.
+  - **Reject and disconnect** ends the attempt and stops automatic reconnect. This is the default choice.
 - Nothing is sent that would authenticate you until you accept, so an impostor never gets a working session.
 
 ### Managing pins
@@ -78,7 +102,7 @@ Forget a pin only when you have deliberately changed a radio's certificate.
 
 ### Security
 
-- Sign-in uses FlexRadio's identity provider, and all SmartLink connections use TLS with certificate pinning (above).
+- Sign-in and broker discovery use certificate-validated HTTPS/TLS. The radio's command connection uses TLS with certificate pinning (above); audio, spectrum and other streaming data use a separate UDP connection.
 - Your password is not stored. The SmartLink **refresh token** is saved in the operating system's keychain, so AetherSDR signs you in automatically on the next launch. Builds without keychain support keep it for the current session only. See [Settings and Backups](./settings-and-backups.md).
 - Logs redact email addresses, tokens, IP addresses and serial numbers — see [Support and Logging](./support-and-logging.md).
 
