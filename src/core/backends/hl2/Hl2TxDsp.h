@@ -348,6 +348,7 @@ private:
     // the phasing build.
     void decideTxVoiceStages();
     unsigned long long m_txStageFailures = 0;
+    bool m_stagePushRefused = false;   // the last push was refused: retried per exchange
     TxProcessingState m_txOwners;
     TxProcessingDecision m_txVoiceDecision{};
     TxStripFacts m_lastStrip = TxStripFacts::assumedFor(TxAudioSource::Microphone);

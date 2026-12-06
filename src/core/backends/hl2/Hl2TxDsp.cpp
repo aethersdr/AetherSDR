@@ -784,7 +784,9 @@ WdspChannel::TxVoiceStages Hl2TxDsp::channelTxVoiceStages() const
 
 void Hl2TxDsp::pushChannelTxVoiceStages()
 {
+    m_stagePushRefused = false;
     if (m_channel && !m_channel->setTxVoiceStages(channelTxVoiceStages())) {
+        m_stagePushRefused = true;
         ++m_txStageFailures;
         qCWarning(lcTxMod) << "HL2 TXA modulator: voice-stage change refused;"
                               " the channel keeps its previous stages";
@@ -805,7 +807,8 @@ void Hl2TxDsp::advanceReleaseRamp()
     }
     // Also retries a push the channel refused (a racing control operation),
     // so a stop or bypass is in place before this exchange if it can be.
-    if (moved || (m_channel && m_channel->config().txStages != channelTxVoiceStages())) {
+    // Nothing is built or compared otherwise: no allocation per block.
+    if (moved || m_stagePushRefused) {
         pushChannelTxVoiceStages();
     }
 #endif

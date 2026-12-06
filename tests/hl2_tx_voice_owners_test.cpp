@@ -687,6 +687,18 @@ void ownHandOff()
     check(g.tx.txVoiceStageFailures() == 0 && r.tx.txVoiceStageFailures() == 0
               && g.tx.modulatorFaultBlocks() == 0,
           "T-OWN-9: no push refused, no fault block");
+
+    // A racing control operation refuses the release's push: it is retried
+    // at that block's exchange, before the block is processed.
+    Rig f(w);
+    f.block = tone;
+    for (int i = 0; i < 4; ++i) f.feedPaced();
+    f.tx.pureSignalChannel()->refuseControlOperationsForTest(1);
+    f.feedPaced(stripRan({F::Compressor}));
+    check(f.tx.txVoiceStageFailures() == 1 && f.applied()->compressor.bypassed
+              && f.tx.pureSignalChannel()->config().txStages.compressor.bypassed,
+          "T-OWN-9: a refused release push is retried before the block is exchanged");
+    f.tx.reset();
 }
 
 // ---- T-OWN-10: one ClientComp snapshot per block ---------------------------------
