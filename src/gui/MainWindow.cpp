@@ -9017,6 +9017,11 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
         reportTypedTuneLost(tune, "the slice is gone");
         return;
     }
+    if (m_radioModel.isSlotForeign(tune.sliceId)) {
+        // Never tune a slice that belongs to a program on the radio (#7760).
+        reportTypedTuneLost(tune, "the slice belongs to a program on the radio");
+        return;
+    }
     if (slice->isLocked()) {
         reportTypedTuneLost(tune, "the slice is locked");
         return;
