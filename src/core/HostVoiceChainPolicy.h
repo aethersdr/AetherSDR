@@ -131,8 +131,10 @@ constexpr ProcCompressorStep procCompressorStep(bool operatorIntent, bool procOn
     // Only the operator switches the compressor: PROC does not persist and its
     // enable does, so an observed PROC may not be mirrored yet (#7711).
     const bool enable = operatorIntent ? procOn : compressorOn;
+    // A level picked with PROC off stays owed until PROC goes on; PROC off -> on
+    // at the level already applied keeps the strip's settings.
     const bool writePreset = operatorIntent && procOn && index != appliedLevel;
-    return { enable, writePreset, index };
+    return { enable, writePreset, writePreset ? index : appliedLevel };
 }
 
 // A host-modulating connect edge: does PROC re-push onto the compressor, and
@@ -149,10 +151,11 @@ constexpr ProcConnectStep procOnConnect(bool connected, bool hostModulates,
                                         bool chainOwned, bool procMovedWhileAway,
                                         int level, int appliedLevel) noexcept
 {
-    static_cast<void>(procMovedWhileAway);
-    static_cast<void>(level);
-    const bool repush = hostVoiceChainRepushAllowed(connected, hostModulates, chainOwned);
-    return { repush, repush ? -1 : appliedLevel };
+    const bool repush = hostVoiceChainRepushAllowed(connected, hostModulates, chainOwned)
+                        && procMovedWhileAway;
+    // Without a re-push the compressor holds the strip's settings, which count
+    // as the level PROC shows now: a level left by another radio is no choice.
+    return { repush, repush ? appliedLevel : procPresetIndex(level) };
 }
 
 }  // namespace AetherSDR
