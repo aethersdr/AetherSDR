@@ -82,14 +82,77 @@ constexpr bool graphicEqMirrorAllowed(bool hostModulates, bool chainOwned) noexc
     return hostModulates && chainOwned;
 }
 
-// The enable PROC's apply leaves on the shared compressor. Only the operator
-// moving PROC (speechProcessorCommandIssued) switches it. The compressor's enable
-// persists and PROC does not, so any other mic-state movement may find PROC not
-// yet mirrored from the compressor, and must leave the compressor as it is (#7711).
-constexpr bool procCompressorEnable(bool operatorIntent, bool procOn,
-                                    bool compressorOn) noexcept
+// PROC's NOR / DX / DX+ level, bounded to the three presets below.
+constexpr int procPresetIndex(int level) noexcept
 {
-    return operatorIntent ? procOn : compressorOn;
+    return level < 0 ? 0 : (level > 2 ? 2 : level);
+}
+
+// The settings a PROC level writes onto the shared compressor. Makeup rises
+// with the level so "more processing" also sounds louder; the modulator's ALC
+// downstream only reduces level. Attack and release catch a syllable without
+// pumping on speech.
+struct ProcCompressorPreset {
+    float thresholdDb;
+    float ratio;
+    float makeupDb;
+    float attackMs;
+    float releaseMs;
+    float kneeDb;
+};
+
+constexpr ProcCompressorPreset procCompressorPreset(int level) noexcept
+{
+    constexpr ProcCompressorPreset kPresets[3] = {
+        { -18.0f, 2.5f,  4.0f, 5.0f, 120.0f, 6.0f },   // NOR
+        { -24.0f, 4.0f,  8.0f, 5.0f, 120.0f, 6.0f },   // DX
+        { -30.0f, 6.0f, 12.0f, 5.0f, 120.0f, 6.0f },   // DX+
+    };
+    return kPresets[procPresetIndex(level)];
+}
+
+// One pass of PROC onto the shared compressor, which the Aetherial strip also
+// edits. `operatorIntent`: speechProcessorCommandIssued, the operator moving
+// PROC; anything else is micStateChanged, including the 20 Hz mirror reporting
+// a strip-originated enable. `appliedLevel`: the level the compressor is taken
+// to hold, written only by operator intent and the connect edge, because
+// TransmitModel emits micStateChanged BEFORE the command for the same move.
+struct ProcCompressorStep {
+    bool enable;        // the compressor's enable after this pass
+    bool writePreset;   // write procCompressorPreset(level) over the strip's settings
+    int  appliedLevel;  // the cache to keep for the next pass
+};
+
+constexpr ProcCompressorStep procCompressorStep(bool operatorIntent, bool procOn,
+                                                int level, bool compressorOn,
+                                                int appliedLevel) noexcept
+{
+    const int index = procPresetIndex(level);
+    // Only the operator switches the compressor: PROC does not persist and its
+    // enable does, so an observed PROC may not be mirrored yet (#7711).
+    const bool enable = operatorIntent ? procOn : compressorOn;
+    const bool writePreset = operatorIntent && procOn && index != appliedLevel;
+    return { enable, writePreset, index };
+}
+
+// A host-modulating connect edge: does PROC re-push onto the compressor, and
+// what level is it then taken to hold? The compressor object outlives the
+// connection, so only an operator PROC move that found no host-modulating
+// backend (`procMovedWhileAway`) is owed; re-pushing the model's last mirrored
+// PROC would switch a strip compressor the operator turned off meanwhile.
+struct ProcConnectStep {
+    bool repush;
+    int  appliedLevel;
+};
+
+constexpr ProcConnectStep procOnConnect(bool connected, bool hostModulates,
+                                        bool chainOwned, bool procMovedWhileAway,
+                                        int level, int appliedLevel) noexcept
+{
+    static_cast<void>(procMovedWhileAway);
+    static_cast<void>(level);
+    const bool repush = hostVoiceChainRepushAllowed(connected, hostModulates, chainOwned);
+    return { repush, repush ? -1 : appliedLevel };
 }
 
 }  // namespace AetherSDR
