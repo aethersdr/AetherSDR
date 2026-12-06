@@ -354,6 +354,7 @@ reading from the radio, which means it cannot measure SWR, is reported as 10.0.
 
 ```
 cw_macros:0,CQ CQ CQ DE N0CALL;   # send text
+cw_msg:0,_,VU2CPL$2,5NN 22;       # send a message: prefix, callsign, suffix
 cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
@@ -361,6 +362,13 @@ keyer:0,false;                    # key up
 ```
 
 A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+
+`cw_msg` follows TCI 2.1:
+
+- The long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>;` keys the three parts joined with one space. `_` is an empty prefix, and `CALL$2` keys the callsign twice (1 to 9 times; any other `$...` and the message is not sent). On a FLEX radio, a new message stops that same client's own text that is keying and starts as soon as the radio has taken the stop, normally within tens of milliseconds (after 2 s it is sent anyway and may be refused, with a warning in the log). It never stops the operator's CWX text or another client's, nor an operator macro the radio expands itself (an F-key pressed before its text has synced): against those it is handled like `cw_macros`, and the radio refuses it or queues it. TCI 2.1 §3.5 lets any new message stop the current transmission; AetherSDR narrows that to the client's own text. A message waits like this only behind the client's own stop: its own `cw_macros_stop`, or the stop of its own text, with nothing else stopped or cleared before it since that client's text went out. After a stop by the operator, a safety stop or another client, the message is not held, even when the client then sends its own `cw_macros_stop`; it is refused while transmit is still closed. With nothing keying there is nothing to stop and it starts at once. Any stop also cancels a message still waiting: `cw_macros_stop` from any TCI client, **Esc** in AetherSDR's CWX panel, a TX stop or emergency stop, or the TX timeout. So does a newer message from the same client. A message still waiting is also dropped when the client that sent it disconnects, like the rest of that client's CW text. Each cancel writes a line to the log.
+- The short form `cw_msg:<callsign>;` only corrects the callsign of a message whose callsign has not gone out yet. It never starts a transmission. Loggers such as RUMlogNG send it on every keystroke in the call field. Correction is not supported: AetherSDR hands the whole message to the radio's keyer at once, so a correction is ignored, even before the callsign has gone out, and the callsign keys as first sent.
+- In `cw_msg` and `cw_macros` text, `^`, `~` and `*` are turned back into `:`, `,` and `;`, as the spec escapes them. On a FLEX radio, `*` keys `;`; use `=` for BT. On an Icom radio, `^` reaches the keyer as `:`.
+- Not supported: editing the callsign with the short form, the `<` / `>` speed steps and `|SK|` prosigns inside the text, and the `callsign_send` notification.
 
 ### AetherSDR extension set
 

@@ -1888,6 +1888,9 @@ void TciServer::onTextMessage(const QString& msg)
         if (const auto request = client.protocol->takeTuneRequest()) {
             handleTuneRequest(ws, *request);
         }
+        if (client.protocol->takeCwMacrosStop()) {
+            noteCwMacrosStop(ws);
+        }
         if (const auto request = client.protocol->takeCwTextSend()) {
             handleCwTextSend(ws, *request);
         }
@@ -5792,11 +5795,27 @@ void TciServer::broadcastActualTxState(bool transmitting)
     }
 }
 
-void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
+namespace {
+constexpr int kCwMsgAdmissionRetryMs = 10;
+constexpr int kCwMsgAdmissionAttempts = 200;   // 2 s
+constexpr qint64 kCwMsgAdmissionWindowMs = kCwMsgAdmissionRetryMs * kCwMsgAdmissionAttempts;
+
+} // namespace
+
+// Any stop or clear moves one of these, so a waiting cw_msg is cancelled:
+// clearCount() by every CwxModel::clearBuffer() (CWX panel Esc, a control
+// action, any client's cw_macros_stop), transmitStopCount() by Stop,
+// emergency stop, the TX timeout and every coordinator cancel or reset.
+TciServer::ClientState::CwCounts TciServer::cwCountsOf(RadioModel& model)
 {
-    ClientState* state = clientStateFor(client);
-    if (!state || !m_model) {
-        return;
+    return {model.cwxModel().clearCount(), model.transmitStopCount()};
+}
+
+std::optional<TxCoordinator::Request> TciServer::cwTextRequestFor(TciClient* client)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (!state || !m_model || !state->txProducer.valid()) {
+        return std::nullopt;
     }
     QList<TxCoordinator::Request>& requests = state->cwTextRequests;
     requests.removeIf([this](const TxCoordinator::Request& request) {
@@ -5805,10 +5824,168 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
     if (requests.isEmpty() || !requests.constLast().valid()) {
         requests.append(state->txProducer.request());
     }
+    return requests.constLast();
+}
+
+bool TciServer::cwxTextFromClient(TciClient* client)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (!state || !m_model) {
+        return false;
+    }
+    return std::any_of(state->cwTextRequests.cbegin(), state->cwTextRequests.cend(),
+                       [this](const TxCoordinator::Request& request) {
+        return m_model->cwxTextFrom(request);
+    });
+}
+
+void TciServer::noteCwTextAdmitted(TciClient* client)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (state && m_model) {
+        state->cwTextCounts = cwCountsOf(*m_model);
+    }
+}
+
+void TciServer::noteCwMacrosStop(TciClient* client)
+{
+    ClientState* state = clientStateFor(client);
+    if (!state || !m_model) {
+        return;
+    }
+    // Read as the stop arrives, before the protocol's queued clear runs: the
+    // stop is this client's own only if nothing stopped or cleared since its
+    // own text went out or its last own closure.
+    const bool own = state->cwTextCounts && *state->cwTextCounts == cwCountsOf(*m_model);
+    // Queued behind the protocol's own queued clear, so these counts include it.
+    QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), own] {
+        ClientState* state = client ? clientStateFor(client.data()) : nullptr;
+        if (!state || !m_model) {
+            return;
+        }
+        if (!own) {
+            state->cwTextCounts.reset();
+            state->ownCwClosure.reset();
+            return;
+        }
+        const ClientState::CwCounts now = cwCountsOf(*m_model);
+        state->cwTextCounts = now;
+        state->ownCwClosure = ClientState::CwClosure{now, TxCoordinator::monotonicMs()};
+    }, Qt::QueuedConnection);
+}
+
+void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString& text,
+                                      quint64 generation, quint64 clears, quint64 stops,
+                                      int attemptsLeft)
+{
+    const QPointer<RadioModel> model = m_model.data();
+    ClientState* state = client ? clientStateFor(client.data()) : nullptr;
+    if (!model || !state) {
+        qCInfo(lcCat) << "TCI: cw_msg dropped — its client has gone";
+        return;
+    }
+    if (generation != state->cwMsgGeneration) {
+        qCInfo(lcCat) << "TCI: cw_msg cancelled while waiting — a newer message from its client replaced it";
+        return;
+    }
+    if (!(cwCountsOf(*model) == ClientState::CwCounts{clears, stops})) {
+        qCInfo(lcCat) << "TCI: cw_msg cancelled while waiting — transmit was stopped or the CW text cleared";
+        return;
+    }
+    const bool blocked = model->transmitRecovering() || model->transmitWritesInFlight();
+    if (blocked && attemptsLeft > 0) {
+        QTimer::singleShot(kCwMsgAdmissionRetryMs, this,
+                           [this, client, text, generation, clears, stops, attemptsLeft] {
+            sendCwMsgWhenAdmitted(client, text, generation, clears, stops, attemptsLeft - 1);
+        });
+        return;
+    }
+    // The client's request as it is now: the replacing clear may have retired
+    // the one this message arrived under. None once the client has gone.
+    const std::optional<TxCoordinator::Request> request = cwTextRequestFor(client.data());
+    if (!request) {
+        qCInfo(lcCat) << "TCI: cw_msg dropped — its client has gone";
+        return;
+    }
+    // The checks handleCwTextSend made may be up to 2 s old: the session or
+    // the radio's keyer can have changed since. acquire() still gates the send.
+    if (!model->hasRadioSideCwKeyer()) {
+        qCWarning(lcCat) << "TCI: cw_msg dropped — radio has no radio-side CW keyer";
+        return;
+    }
+    const QString rejection = model->cwTextValidationError(text);
+    if (!rejection.isEmpty()) {
+        qCWarning(lcCat) << "TCI: cw_msg dropped:" << rejection;
+        return;
+    }
+    if (blocked) {
+        qCWarning(lcCat) << "TCI: cw_msg sent while transmit is still closed; it may be refused";
+    }
+    if (model->requestProducerCwx(*request, text)) {
+        noteCwTextAdmitted(client.data());
+    }
+}
+
+void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
+{
+    if (send.replaces) {
+        // Queued like the text below. A cw_macros this client sends while the
+        // message waits for admission is not held behind it: it goes first
+        // or is refused.
+        QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), text = send.text]() {
+            RadioModel* model = m_model.data();
+            ClientState* state = client ? clientStateFor(client.data()) : nullptr;
+            if (!model || !state) {
+                return;
+            }
+            if (!model->hasRadioSideCwKeyer()) {
+                qCWarning(lcCat) << "TCI: cw_msg ignored — radio has no radio-side CW keyer";
+                return;
+            }
+            const QString rejection = model->cwTextValidationError(text);
+            if (!rejection.isEmpty()) {
+                qCWarning(lcCat) << "TCI: cw_msg ignored:" << rejection;
+                return;
+            }
+            const quint64 generation = ++state->cwMsgGeneration;
+            // A new message replaces this client's own text (TCI 2.1 §3.5),
+            // never the operator's CWX text or another client's: against
+            // those it is sent once, like cw_macros, and refused or queued.
+            // This clear is always the client's own: it runs only while the
+            // client's own text is keying, and any stop or clear by someone
+            // else ends that text first.
+            if (model->cwxActive() && cwxTextFromClient(client.data())) {
+                model->cwxModel().clearBuffer();
+                state = client ? clientStateFor(client.data()) : nullptr;
+                if (!state) {
+                    return;
+                }
+                const ClientState::CwCounts cleared = cwCountsOf(*model);
+                state->cwTextCounts = cleared;
+                state->ownCwClosure = ClientState::CwClosure{cleared, TxCoordinator::monotonicMs()};
+            }
+            // Read after this message's own clear, so that clear does not
+            // cancel it. It waits for admission only behind this client's
+            // own stop or clear, with nothing else stopped or cleared since.
+            const ClientState::CwCounts now = cwCountsOf(*model);
+            const std::optional<ClientState::CwClosure>& own = state->ownCwClosure;
+            const bool ownClosure = own && own->counts == now
+                && TxCoordinator::monotonicMs() - own->atMs <= kCwMsgAdmissionWindowMs;
+            sendCwMsgWhenAdmitted(client, text, generation, now.clears, now.stops,
+                                  ownClosure ? kCwMsgAdmissionAttempts : 0);
+        }, Qt::QueuedConnection);
+        return;
+    }
+    const std::optional<TxCoordinator::Request> current = cwTextRequestFor(client);
+    if (!current) {
+        return;
+    }
     // Queued, as the speed and stop verbs are, so one client's commands reach
     // the model in the order it sent them. A request whose client has gone by
     // then is refused by the model: its producer is no longer valid.
-    QMetaObject::invokeMethod(m_model.data(), [model = m_model.data(), send, request = requests.constLast()]() {
+    QMetaObject::invokeMethod(m_model.data(), [model = m_model.data(), send, request = *current,
+                                               server = QPointer<TciServer>(this),
+                                               client = QPointer<TciClient>(client)]() {
         // Capability check runs HERE, on the model's thread, with the model's
         // state as it is when the text is sent.
         if (!model->hasRadioSideCwKeyer()) {
@@ -5821,7 +5998,9 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
             qCWarning(lcCat).noquote() << "TCI:" << send.verb << "ignored:" << rejection;
             return;
         }
-        (void)model->requestProducerCwx(request, send.text);
+        if (model->requestProducerCwx(request, send.text) && server && client) {
+            server->noteCwTextAdmitted(client.data());
+        }
     }, Qt::QueuedConnection);
 }
 
