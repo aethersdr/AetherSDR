@@ -1032,6 +1032,47 @@ void testRttyNarrowShiftModel()
     check(!r.lit && r.reading.state == State::NoSignal, "RTTY Shift 75: the passband's noise alone never lights the bar");
 }
 
+// RTTY's noise reference is the part of each window inside the filter (#1494).
+// A preset can leave 35 Hz of a window outside the filter; CONSTRUCTED noise
+// alone must not light the bar there.
+void testRttyFilterNoiseModel()
+{
+    struct Case {
+        int shift;
+        int filterLow; // ModeFilterPresets: the preset centred between the two tones
+        int filterHigh;
+        const char* message;
+    };
+    for (const Case& c : {Case{450, -475, 25, "RTTY Shift 450, 500 Hz preset: noise alone never lights the bar"},
+                          Case{200, -225, 25, "RTTY Shift 200, 250 Hz preset: noise alone never lights the bar"}}) {
+        for (std::uint64_t seed : {101u, 102u, 103u}) {
+            ModelFixture f;
+            if (!f.slice) {
+                check(false, "the injected backend creates a CW slice");
+                return;
+            }
+            SliceDelta rtty;
+            rtty.mode = QStringLiteral("RTTY");
+            rtty.filterLow = c.filterLow;
+            rtty.filterHigh = c.filterHigh;
+            rtty.rttyShift = c.shift;
+            f.apply(rtty);
+            TuningIndicatorModel model(f.radio);
+            model.setSlice(f.slice);
+            bool lit = false;
+            QObject::connect(&model, &TuningIndicatorModel::readingChanged, [&] {
+                lit = lit || model.reading().lower.state != State::NoSignal
+                    || model.reading().upper.state != State::NoSignal;
+            });
+            const int mark = f.slice->rttyMark();
+            std::vector<float> x(static_cast<std::size_t>(10 * kRate), 0.0f);
+            addFilteredNoise(x, mark - c.filterHigh, mark - c.filterLow, 0.05, seed);
+            f.feedSamples(x);
+            check(!lit, c.message);
+        }
+    }
+}
+
 // A keyed RTTY station through the model (#1494), CONSTRUCTED letters at 50
 // and 75 Bd: a tone's keying sidebands are not a competing station, so the bar
 // holds centered.
@@ -1091,6 +1132,7 @@ int main(int argc, char** argv)
     testRttyModel();
     testRttyNarrowShiftModel();
     testRttyKeyedModel();
+    testRttyFilterNoiseModel();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

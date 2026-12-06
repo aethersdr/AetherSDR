@@ -133,13 +133,15 @@ void TuningIndicatorModel::refresh()
         m_markHz = mark;
         m_shiftHz = shift;
         if (rtty) {
-            // The lower RF tone sounds Shift above the mark. The noise
-            // reference is each whole window, which RTTY's filter presets pass.
-            // A tone's keying sidebands are not a competing station.
+            // The lower RF tone sounds Shift above the mark, and the filter
+            // sits at the mark less its edges. The noise reference is the part
+            // of each window inside the filter: a narrow preset leaves part of
+            // a window outside it. A tone's keying sidebands are not a
+            // competing station.
             m_tracks[0].window = TuningEstimator::rttySearchWindow(mark + shift, shift);
             m_tracks[1].window = TuningEstimator::rttySearchWindow(mark, shift);
             for (Track& track : m_tracks) {
-                track.noiseBand = {0, 0};
+                track.noiseBand = {mark - filterHigh, mark - filterLow};
                 track.competingSkipBins = TuningEstimator::kRttyCompetingSkipBins;
             }
         } else {
