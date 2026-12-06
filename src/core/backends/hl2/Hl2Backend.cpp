@@ -7842,7 +7842,7 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
             if (m_txAudioEngineGenerated)
                 carried << QStringLiteral("engine-generated (slider bypassed)");
             if (m_txAudioClientLeveled)
-                carried << QStringLiteral("client-leveled (slider applies)");
+                carried << QStringLiteral("client-leveled (slider bypassed)");
             // Neither sticky flag set, but audio did arrive: the mic path is the
             // only remaining producer, so name it rather than reporting nothing.
             if (carried.isEmpty() && m_txMicPeakMaxDbfs > -139.0f)
