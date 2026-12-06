@@ -100,6 +100,7 @@ private:
     struct Track {
         TuningEstimator::Window window{0, 0};
         TuningEstimator::Window noiseBand{0, 0};
+        int competingSkipBins = TuningEstimator::kCompetingSkipBins;
         TuningSteadiness steadiness;
         TuningSteadiness::Reading shown; // the trusted reading shown, held through gaps
         PcmEpochLease shownSource;

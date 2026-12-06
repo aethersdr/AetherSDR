@@ -135,14 +135,18 @@ void TuningIndicatorModel::refresh()
         if (rtty) {
             // The lower RF tone sounds Shift above the mark. The noise
             // reference is each whole window, which RTTY's filter presets pass.
+            // A tone's keying sidebands are not a competing station.
             m_tracks[0].window = TuningEstimator::rttySearchWindow(mark + shift, shift);
             m_tracks[1].window = TuningEstimator::rttySearchWindow(mark, shift);
-            m_tracks[0].noiseBand = {0, 0};
-            m_tracks[1].noiseBand = {0, 0};
+            for (Track& track : m_tracks) {
+                track.noiseBand = {0, 0};
+                track.competingSkipBins = TuningEstimator::kRttyCompetingSkipBins;
+            }
         } else {
             m_tracks[0].window = active ? TuningEstimator::cwSearchWindow(filterLow, filterHigh, pitch, kRateHz)
                                         : TuningEstimator::Window{0, 0};
             m_tracks[0].noiseBand = TuningEstimator::cwNoiseBand(filterLow, filterHigh, pitch);
+            m_tracks[0].competingSkipBins = TuningEstimator::kCompetingSkipBins;
         }
         clearHold();
         m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);
@@ -268,7 +272,8 @@ void TuningIndicatorModel::onPcm(const DecoderPcmBlock& block)
             for (int i = 0; i < trackCount(); ++i) {
                 Track& track = m_tracks[static_cast<std::size_t>(i)];
                 const TuningSteadiness::Reading steady =
-                    track.steadiness.push(m_estimator.analyze(m_buffer, track.window, track.noiseBand));
+                    track.steadiness.push(m_estimator.analyze(m_buffer, track.window, track.noiseBand,
+                                                              track.competingSkipBins));
                 if (steady.confident) {
                     track.shown = steady;
                     track.shownSource = block.source;

@@ -7,7 +7,7 @@
 // outside CW and RTTY, the audio back after a reconnect, and a narrow
 // filter's own noise read as no signal. RTTY: one window per tone against
 // the slice's Mark and Shift, the tones named by RF, "centered" only when
-// both are.
+// both are, a tone's own keying sidebands not counted as a competing station.
 //
 // Every input here is CONSTRUCTED: made-up tones, keying and noise, or
 // hand-built frames. They check the arithmetic and the rule only; how the
@@ -37,6 +37,7 @@
 #include <memory>
 #include <numbers>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace AetherSDR;
@@ -110,6 +111,32 @@ void addKeyedTone(std::vector<float>& x, double hz, double amplitude)
     }
 }
 
+// An RTTY station keying random letters: start bit (space), five data bits,
+// 1.5 stop bits (mark), continuous phase. CONSTRUCTED, as the rest.
+void addFsk(std::vector<float>& x, double markHz, double spaceHz, double baud, double amplitude, std::uint64_t seed)
+{
+    Noise letters(seed);
+    const double bit = kRate / baud;
+    double phase = 0.0;
+    std::size_t i = 0;
+    while (i < x.size()) {
+        const int letter = 1 + static_cast<int>(std::abs(letters.next()) * 1000.0) % 30;
+        std::vector<std::pair<double, bool>> bits{{1.0, false}};
+        for (int b = 0; b < 5; ++b) {
+            bits.push_back({1.0, ((letter >> b) & 1) != 0});
+        }
+        bits.push_back({1.5, true});
+        double end = static_cast<double>(i);
+        for (const auto& [length, mark] : bits) {
+            end += length * bit;
+            for (; i < x.size() && static_cast<double>(i) < end; ++i) {
+                phase += 2.0 * std::numbers::pi * (mark ? markHz : spaceHz) / kRate;
+                x[i] += static_cast<float>(amplitude * std::sin(phase));
+            }
+        }
+    }
+}
+
 void addNoise(std::vector<float>& x, double sigma, std::uint64_t seed)
 {
     Noise n(seed);
@@ -136,13 +163,14 @@ void addFilteredNoise(std::vector<float>& x, double lowHz, double highHz, double
 
 // Runs the estimator over `x` at the indicator's rate; returns each reading.
 std::vector<TuningSteadiness::Reading> run(const std::vector<float>& x, TuningEstimator::Window w,
-                                           TuningEstimator::Window noise = {0, 0})
+                                           TuningEstimator::Window noise = {0, 0},
+                                           int competingSkipBins = TuningEstimator::kCompetingSkipBins)
 {
     TuningEstimator est;
     TuningSteadiness steadiness;
     std::vector<TuningSteadiness::Reading> out;
     for (std::size_t end = static_cast<std::size_t>(est.fftSize()); end <= x.size(); end += kHop) {
-        out.push_back(steadiness.push(est.analyze(std::span<const float>(x.data(), end), w, noise)));
+        out.push_back(steadiness.push(est.analyze(std::span<const float>(x.data(), end), w, noise, competingSkipBins)));
     }
     return out;
 }
@@ -329,6 +357,40 @@ void testOnAudio()
         anyConfident = anyConfident || r.confident;
     }
     check(!anyConfident, "two equal tones in the window never give a reading");
+}
+
+// RTTY's skip leaves out a peak up to 5 bins (29 Hz) from the tone, where
+// its keying sidebands sit; CW still counts an equal tone 25 Hz away as
+// competing. At 45.45 Bd, the amateur rate, each tone of a keyed station is
+// then trusted on every reading once the hold has filled; with CW's skip,
+// readings drop out.
+void testCompetingSkip()
+{
+    std::vector<float> x(4096, 0.0f);
+    addTone(x, 600.0, 0.1);
+    addTone(x, 625.0, 0.1);
+    addNoise(x, 0.001, 5);
+    TuningEstimator est;
+    const auto close = [](const TuningEstimator::Frame& f) {
+        return f.hasCompeting && f.peakDb - f.competingDb < 6.0;
+    };
+    check(close(est.analyze(x, {450, 750})), "CW: an equal tone 25 Hz away competes");
+    check(!close(est.analyze(x, {450, 750}, {0, 0}, TuningEstimator::kRttyCompetingSkipBins)),
+          "RTTY: a peak 25 Hz from the tone is left out");
+
+    std::vector<float> fsk(static_cast<std::size_t>(60 * kRate), 0.0f);
+    addFsk(fsk, 2125.0, 2295.0, 45.45, 0.1, 50);
+    addNoise(fsk, 0.001, 1494);
+    const auto settled = static_cast<std::size_t>((1.5 * kRate - 4096) / kHop) + 1; // the first reading past 1.5 s
+    for (int tone : {2125, 2295}) {
+        const auto readings = run(fsk, TuningEstimator::rttySearchWindow(tone, 170), {0, 0},
+                                  TuningEstimator::kRttyCompetingSkipBins);
+        bool always = readings.size() > settled;
+        for (std::size_t i = settled; i < readings.size(); ++i) {
+            always = always && readings[i].confident;
+        }
+        check(always, "RTTY 45.45 Bd keyed letters: each tone trusted on every reading after 1.5 s");
+    }
 }
 
 // Estimate the noise from the filter's +/-25 Hz passband even when the
@@ -550,7 +612,7 @@ struct ModelFixture {
 
     // `seconds` of both RTTY tones at once (amplitude 0.1 each; 0 = the noise
     // alone) in light noise. CONSTRUCTED: steady tones check the targets and
-    // the per-tone rules; how the bar reads keyed FSK was measured on recordings.
+    // the per-tone rules; testRttyKeyedModel feeds a keyed station.
     void feedTones(double seconds, double upperHz, double lowerHz, double amplitude = 0.1)
     {
         const int blocks = static_cast<int>(seconds * 20.0 + 0.5);
@@ -967,6 +1029,41 @@ void testRttyNarrowShiftModel()
     check(!r.lit && r.reading.state == State::NoSignal, "RTTY Shift 75: the passband's noise alone never lights the bar");
 }
 
+// A keyed RTTY station through the model (#1494). CONSTRUCTED: at 50 and
+// 75 Bd, CW's skip counted each tone's keying sidebands as a competing
+// station and the bar showed one tone or none; with RTTY's skip it holds
+// centered.
+void testRttyKeyedModel()
+{
+    for (double baud : {50.0, 75.0}) {
+        ModelFixture f;
+        if (!f.slice) {
+            check(false, "the injected backend creates a CW slice");
+            return;
+        }
+        SliceDelta rtty;
+        rtty.mode = QStringLiteral("RTTY");
+        rtty.filterLow = -285;
+        rtty.filterHigh = 115;
+        f.apply(rtty);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        const int mark = f.slice->rttyMark();
+        std::vector<float> x(static_cast<std::size_t>(60 * kRate), 0.0f);
+        addFsk(x, mark, mark + f.slice->rttyShift(), baud, 0.1, 50);
+        addNoise(x, 0.001, 1494);
+        bool always = true;
+        for (std::size_t at = 0; at + kHop <= x.size(); at += kHop) {
+            f.feedSamples(std::vector<float>(x.begin() + static_cast<std::ptrdiff_t>(at),
+                                             x.begin() + static_cast<std::ptrdiff_t>(at + kHop)));
+            if (at >= static_cast<std::size_t>(1.5 * kRate)) {
+                always = always && model.reading().state == State::Centered;
+            }
+        }
+        check(always, "RTTY keyed letters at 50 and 75 Bd: the bar centered on every reading after 1.5 s");
+    }
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settings("tuning_estimator_test");
@@ -977,6 +1074,7 @@ int main(int argc, char** argv)
     testSteadiness();
     testCompeting();
     testOnAudio();
+    testCompetingSkip();
     testNarrowFilter();
     testMapping();
     testModel();
@@ -988,6 +1086,7 @@ int main(int argc, char** argv)
     testRttyMapping();
     testRttyModel();
     testRttyNarrowShiftModel();
+    testRttyKeyedModel();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

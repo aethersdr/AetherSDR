@@ -15,7 +15,8 @@ namespace AetherSDR {
 //    strongest bin inside a search window, refined by parabolic
 //    interpolation of the dB spectrum; the noise reference is the median bin
 //    of the noise band (the receive filter) outside the peak's main lobe; the
-//    strongest other peak outside that lobe gives the competing-signal margin.
+//    strongest other peak outside that lobe (for RTTY, outside the tone's
+//    keying sidebands) gives the competing-signal margin.
 //    The search window reaches past a narrow filter, and the bins out there
 //    hold no noise: counted in the median, they would make the filter's own
 //    noise read as a centered signal.
@@ -59,10 +60,19 @@ public:
     double sampleRate() const { return m_sampleRate; }
     double binHz() const { return m_sampleRate / m_fftSize; }
 
+    // A competing peak lies at least this many bins from the main peak. The
+    // default clears the Hann main lobe (+/-2 bins). An RTTY tone's own keying
+    // sidebands sit about half the baud rate from it (23 Hz at 45.45 Bd, 4 bins
+    // at 4096 / 24 kHz) and are not a second station, so RTTY skips +/-5 bins
+    // (29 Hz).
+    static constexpr int kCompetingSkipBins = 3;
+    static constexpr int kRttyCompetingSkipBins = 6;
+
     // Analyze the newest fftSize() samples of `mono` (older ones ignored). The
     // peak is searched in `search`; the noise reference comes from the part of
     // `noise` inside `search` (an empty `noise`: all of `search`).
-    Frame analyze(std::span<const float> mono, Window search, Window noise = {0, 0});
+    Frame analyze(std::span<const float> mono, Window search, Window noise = {0, 0},
+                  int competingSkipBins = kCompetingSkipBins);
 
     // CW search window: the slice passband around the pitch as the CTR2
     // spectrum's cwWindow() gives it (#6431), capped at the pitch +/- the
