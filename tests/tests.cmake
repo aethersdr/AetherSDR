@@ -3942,6 +3942,16 @@ target_include_directories(band_edges_test PRIVATE src)
 target_link_libraries(band_edges_test PRIVATE Qt6::Core)
 add_test(NAME band_edges_test COMMAND band_edges_test)
 
+# SpotHub Spot List: every band the Band column can show has a checkbox, so
+# 2 m and 70 cm spots can be hidden (#7742). Pure functions, Qt Core only.
+add_executable(spot_band_filter_test
+    tests/spot_band_filter_test.cpp
+    src/models/BandSettings.cpp
+)
+target_include_directories(spot_band_filter_test PRIVATE src)
+target_link_libraries(spot_band_filter_test PRIVATE Qt6::Core)
+add_test(NAME spot_band_filter_test COMMAND spot_band_filter_test)
+
 add_executable(band_shortcut_data_test
     tests/band_shortcut_data_test.cpp
 )
