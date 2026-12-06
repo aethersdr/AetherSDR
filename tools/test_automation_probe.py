@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import automation_probe  # noqa: E402
+from automation_batch import batch_connection, mismatch, run_batch, validate_plan
 
 
 def check(condition, message):
@@ -75,9 +76,64 @@ def test_token_attachment():
     check(captured.get("timeout") == 3, f"timeout not forwarded: {captured}")
 
 
+def test_batch():
+    from unittest.mock import Mock
+    from threading import Event
+
+    identity = {"ok": True, "build": {"sha": "abc"}}
+    steps = validate_plan([
+        {"request": {"cmd": "invoke", "target": "example", "action": "click"}},
+        {"request": {"cmd": "get", "model": "radio"}, "expect": {"radio.ready": True}, "wait_ms": 300},
+        {"request": {"cmd": "grab", "target": "example"}},
+    ])
+    bridge = Mock()
+    bridge.request.side_effect = [identity, {"ok": True}, {"ok": True, "radio": {"ready": False}},
+                                  {"ok": True, "radio": {"ready": True}}, {"ok": True, "path": "a.png"}]
+    connect = Mock(return_value=bridge)
+    with batch_connection(connect) as request:
+        verdict = run_batch(steps, request)
+    check(verdict == {"ok": True, "buildSha": "abc", "passed": 3, "artifacts": ["a.png"]}, str(verdict))
+    connect.assert_called_once()
+    bridge.close.assert_called_once()
+    commands = [call.args[0]["cmd"] for call in bridge.request.call_args_list]
+    check(commands == ["ping", "invoke", "get", "get", "grab"], str(commands))
+
+    for req in ({"cmd": "invoke"}, {"cmd": "get", "model": "eqstats", "property": "reset"},
+                {"cmd": "get", "args": "panstats reset"}):
+        try:
+            validate_plan([steps[0], {"request": req, "expect": {"ok": True}, "wait_ms": 5}])
+        except ValueError as exc:
+            check("step 2" in str(exc), str(exc))
+        else:
+            raise AssertionError(f"accepted polling request {req}")
+    check(mismatch({}, {"a": None})["missing"], "missing field matched null")
+    check(mismatch({"a": 1}, {"a": True}) is not None, "number matched boolean")
+
+    bridge.request.side_effect = [identity, {"ok": False, "error": "disabled"}]
+    with batch_connection(connect) as request:
+        verdict = run_batch(steps, request)
+    check(not verdict["ok"] and verdict["step"] == 1 and verdict["error"] == "disabled", str(verdict))
+
+    unblock = Event()
+    def stalled_request(req, timeout_seconds):
+        if req["cmd"] == "ping":
+            return identity
+        unblock.wait(3)
+        return {"ok": True}
+
+    bridge.request.side_effect = stalled_request
+    try:
+        with batch_connection(connect) as request:
+            verdict = run_batch([{"request": {"cmd": "whoami"}, "expect": {"ok": True}, "wait_ms": 25}], request)
+        check(not verdict["ok"] and verdict["step"] == 1, "stalled transport escaped the deadline")
+    finally:
+        unblock.set()
+
+
 if __name__ == "__main__":
     test_drag_at_mapping()
     test_memory_mapping()
     test_audio_capture_mapping()
     test_token_attachment()
+    test_batch()
     print("automation probe request-mapping checks passed")
