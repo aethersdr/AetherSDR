@@ -195,6 +195,12 @@ TuningEstimator::Window TuningEstimator::cwNoiseBand(int filterLo, int filterHi,
     return {pitchHz - half, pitchHz + half};
 }
 
+TuningEstimator::Window TuningEstimator::rttySearchWindow(int toneHz, int shiftHz)
+{
+    const int half = std::min(kRttyHalfWidthHz, shiftHz / 2 - kRttyLobeMarginHz);
+    return {toneHz - half, toneHz + half};
+}
+
 TuningSteadiness::Reading TuningSteadiness::push(const TuningEstimator::Frame& frame)
 {
     m_frames.push_back(frame);

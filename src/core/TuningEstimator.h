@@ -7,7 +7,8 @@
 namespace AetherSDR {
 
 // Tuning indicator estimator (#1494): where a received tone sits against its
-// target, the CW pitch, from the slice's receive audio. Pure core code: audio in, readings out, no Qt.
+// target, the CW pitch or an RTTY tone, from the slice's receive audio. Pure
+// core code: audio in, readings out, no Qt.
 //
 // Two stages:
 //  - analyze(): one FFT of the newest `fftSize` samples (Hann window), the
@@ -73,6 +74,14 @@ public:
     // filter that passes on both sides of the pitch. Empty ({0, 0}) when the
     // pitch is not inside the filter.
     static Window cwNoiseBand(int filterLo, int filterHi, int pitchHz);
+
+    // RTTY search window: one per tone, kRttyHalfWidthHz each side of the
+    // tone's audio target. At a narrow Shift it ends kRttyLobeMarginHz short
+    // of half the Shift, so the other tone's main lobe stays out of it while
+    // this tone is inside. A Shift under twice the margin leaves no window.
+    static constexpr int kRttyHalfWidthHz = 60;
+    static constexpr int kRttyLobeMarginHz = 12; // the Hann main lobe: 2 bins at 4096 / 24 kHz
+    static Window rttySearchWindow(int toneHz, int shiftHz);
 
 private:
     struct Impl;
