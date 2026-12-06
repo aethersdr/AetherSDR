@@ -1279,7 +1279,7 @@ void RadioModel::setupBackend(const QString& family)
     // aetherd RFC 2.3 (RadioModel residual): memory-slot / profile status
     // decoded in the backend drive RadioModel's own state via the apply* methods.
     connect(m_backend.get(), &IRadioBackend::memoryChanged, this,
-            [this](const MemoryDelta& delta) { applyMemoryChanges(delta); });
+            [this](const MemoryDelta& delta) { applyMemoryChanges(delta, true); });
     connect(m_backend.get(), &IRadioBackend::memoryRefreshStarted, this,
             [this](int total) {
         m_memoryRefreshActive = true;
@@ -10345,7 +10345,7 @@ void RadioModel::reportMemoryImportFailure(const QString& reason)
     }
 }
 
-void RadioModel::applyMemoryChanges(const MemoryDelta& d)
+void RadioModel::applyMemoryChanges(const MemoryDelta& d, bool fromBackend)
 {
     // A backend-provided import identity means this is a radio snapshot to fold
     // into the one client database. Its native slot number is not a client slot:
@@ -10399,6 +10399,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d)
     }
 
     if (d.removed) {
+        if (fromBackend && !usesLocalMemoryBank()) { emit radioMemoryObserved(d); }
         ++m_memorySlotRevisions[targetIndex];
         ++m_memorySlotRetirements[targetIndex];
         if (m_memories.remove(targetIndex) > 0) {
@@ -10471,6 +10472,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d)
     if (isImport) {
         m_localMemories.record(targetIndex, m);
     }
+    if (fromBackend && !usesLocalMemoryBank()) { emit radioMemoryObserved(d); }
     emit memoryChanged(targetIndex);
 }
 

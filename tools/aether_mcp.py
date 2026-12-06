@@ -863,6 +863,45 @@ TOOLS = [
 ]
 
 
+MEMORY_FIELDS = {
+    "name": {"type": "string"}, "group": {"type": "string"}, "owner": {"type": "string"},
+    "frequencyHz": {"type": "integer", "description": "Receiver dial frequency in Hz"},
+    "mode": {"type": "string"}, "offsetDir": {"type": "string", "enum": ["simplex", "up", "down"]},
+    "offsetHz": {"type": "integer", "minimum": 0, "description": "Repeater shift magnitude in Hz"},
+    "toneMode": {"type": "string", "enum": ["off", "ctcss_tx"]},
+    "toneValue": {"type": "number", "description": "CTCSS tone frequency in Hz"},
+    "step": {"type": "integer", "description": "Tuning step in Hz"},
+    "rxFilterLow": {"type": "integer"}, "rxFilterHigh": {"type": "integer"},
+    "squelch": {"type": "boolean"}, "squelchLevel": {"type": "integer"},
+    "rttyMark": {"type": "integer"}, "rttyShift": {"type": "integer"},
+    "diglOffset": {"type": "integer"}, "diguOffset": {"type": "integer"},
+}
+
+def memory_tool(action, description, required, optional=()):
+    props = {"store": {"type": "string", "description": "Opaque store ID from memory_list"},
+             "id": {"type": "string", "description": "Store-scoped entry ID returned by memory_list or memory_get"},
+             "revision": {"type": "string", "description": "Expected opaque revision"},
+             "group": {"type": "string"}, "minHz": {"type": "integer"}, "maxHz": {"type": "integer"},
+             "requestId": {"type": "string", "description": "Unique key for this create. Reuse it on retry."},
+             "fields": {"type": "object", "additionalProperties": False, "properties": MEMORY_FIELDS}}
+    if action == "create":
+        props["fields"] = dict(props["fields"], required=["name", "group", "frequencyHz", "mode"])
+    return {"name": "memory_" + action, "description": description, "inputSchema": {
+        "type": "object", "additionalProperties": False, "required": list(required),
+        "properties": {k: props[k] for k in (*required, *optional)}}}
+
+MEMORY_TOOLS = [
+    memory_tool("list", "List channels, destination store, completeness and writable fields. Use this before a group edit.", (), ("store","group","minHz","maxHz")),
+    memory_tool("get", "Read one saved channel and its revision without tuning.", ("id",)),
+    memory_tool("create", "Create a channel without tuning. Reconcile an unverified result by listing the original store before retrying.", ("store","requestId","fields")),
+    memory_tool("update", "Patch only the supplied fields on one channel. For group edits, use each member's own ID and revision.", ("id","revision","fields")),
+    memory_tool("delete", "Delete a specific channel by ID and expected revision.", ("id","revision")),
+]
+
+TOOLS.extend(MEMORY_TOOLS)
+MEMORY_TOOL_NAMES = frozenset(tool["name"] for tool in MEMORY_TOOLS)
+
+
 def text_result(obj):
     text = obj if isinstance(obj, str) else json.dumps(obj, indent=2)
     return {"content": [{"type": "text", "text": text}]}
@@ -1279,6 +1318,9 @@ def handle_tool(name, args):
         if args.get("scope"):
             req["action"] = str(args["scope"])
         return text_result(bridge_request(req))
+
+    if name in MEMORY_TOOL_NAMES:
+        return text_result(bridge_request({"cmd": "memory", "action": name[len("memory_"):], "params": args}))
 
     if name == "memory_profile":
         req = {"cmd": "memprofile", "action": args["action"]}

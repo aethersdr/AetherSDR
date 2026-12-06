@@ -29,6 +29,18 @@ def test_memory_mapping():
         "action": "activate",
         "value": "7 0x40000000",
     }, f"unexpected memory mapping: {request}")
+    mapper = automation_probe.MAPPERS["memory"]
+    check(mapper(["list"]) == {"action": "list", "params": {}}, "memory list needs no arguments")
+    for action in ("get", "create", "update", "delete"):
+        params = {"id": "store:3", "fields": {"group": "Portland Metro"}}
+        check(mapper([action, json.dumps(params)]) == {"action": action, "params": params},
+              f"quoted params are preserved for memory {action}")
+    for invalid in ("broken", "[]"):
+        try:
+            mapper(["create", invalid])
+        except SystemExit:
+            continue
+        raise AssertionError("invalid memory params accepted")
 
 
 def test_audio_capture_mapping():

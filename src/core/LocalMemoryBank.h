@@ -53,6 +53,7 @@ public:
     // when no document exists). Defaults to LocalMemoryStore::defaultFilePath().
     // Setting it drops the loaded state so the next load() re-evaluates.
     void setFilePath(const QString& path);
+    quint64 generation() const { return m_generation; }
     QString filePath() const { return m_filePath; }
 
     // Read the bank from disk. Idempotent: a second call without an intervening
@@ -116,6 +117,7 @@ private:
     void rememberDocumentState();
     bool foreignWriteDetected() const;
 
+    quint64 m_generation{0};
     QString m_filePath;
     QMap<int, MemoryEntry> m_entries;
     QTimer m_saveTimer;
