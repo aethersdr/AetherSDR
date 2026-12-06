@@ -1,0 +1,766 @@
+// TuningEstimator + TuningSteadiness (#1494): the tone reading, the search
+// window, and the confidence rule that keeps the indicator at "no signal"
+// on weak, absent, wandering or competing signals. Then TuningIndicatorModel
+// on RadioModel with an injected backend (no socket, no TX transport): the
+// CW/CWL mapping onto 40 Hz segments (the block follows the tuning), the
+// transmit blank, the reset on a retune, the hold through gaps, hidden
+// outside CW, the audio back after a reconnect, and a narrow filter's own
+// noise read as no signal.
+//
+// Every input here is CONSTRUCTED: made-up tones, keying and noise, or
+// hand-built frames. They check the arithmetic and the rule only; how the
+// estimator behaves on real recordings was measured separately (the #1494 PR
+// body gives the numbers).
+
+#include "TestSettingsProfile.h"
+#include "core/PcmFrame.h"
+#include "core/TuningEstimator.h"
+#include "core/backends/IRadioBackend.h"
+#include "core/backends/SliceDelta.h"
+#include "models/RadioModel.h"
+#include "models/SliceModel.h"
+#include "models/TransmitModel.h"
+#include "models/TuningIndicatorModel.h"
+
+#include <QCoreApplication>
+#include <QEvent>
+#include <QEventLoop>
+#include <QObject>
+#include <QTimer>
+#include <QVector>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <numbers>
+#include <span>
+#include <vector>
+
+using namespace AetherSDR;
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const char* message)
+{
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s\n", message);
+        ++g_failures;
+    }
+}
+
+constexpr double kRate = 24000.0;
+constexpr int kHop = 1200; // 50 ms: the indicator's 20 Hz reading rate
+
+// Deterministic Gaussian noise on every platform (std::normal_distribution
+// is implementation-defined).
+class Noise {
+public:
+    explicit Noise(std::uint64_t seed) : m_state(seed) {}
+    double next()
+    {
+        const double u1 = (static_cast<double>(step() >> 11) + 1.0) / 9007199254740993.0;
+        const double u2 = static_cast<double>(step() >> 11) / 9007199254740992.0;
+        return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * std::numbers::pi * u2);
+    }
+
+private:
+    std::uint64_t step()
+    {
+        m_state ^= m_state << 13;
+        m_state ^= m_state >> 7;
+        m_state ^= m_state << 17;
+        return m_state;
+    }
+    std::uint64_t m_state;
+};
+
+void addTone(std::vector<float>& x, double hz, double amplitude)
+{
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        x[i] += static_cast<float>(amplitude * std::sin(2.0 * std::numbers::pi * hz * i / kRate));
+    }
+}
+
+// 20 WPM keying (60 ms dits), on/off pattern of ".-- " repeated, 5 ms edges.
+void addKeyedTone(std::vector<float>& x, double hz, double amplitude)
+{
+    static constexpr int kPattern[] = {1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0};
+    const int dit = static_cast<int>(0.060 * kRate);
+    const int edge = static_cast<int>(0.005 * kRate);
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        const int unit = static_cast<int>(i / dit);
+        if (!kPattern[unit % 12]) {
+            continue;
+        }
+        const int inUnit = static_cast<int>(i % dit);
+        const bool prevOn = kPattern[(unit + 11) % 12] != 0;
+        const bool nextOn = kPattern[(unit + 1) % 12] != 0;
+        double env = 1.0;
+        if (!prevOn && inUnit < edge) {
+            env = 0.5 - 0.5 * std::cos(std::numbers::pi * inUnit / edge);
+        } else if (!nextOn && dit - inUnit < edge) {
+            env = 0.5 - 0.5 * std::cos(std::numbers::pi * (dit - inUnit) / edge);
+        }
+        x[i] += static_cast<float>(env * amplitude * std::sin(2.0 * std::numbers::pi * hz * i / kRate));
+    }
+}
+
+void addNoise(std::vector<float>& x, double sigma, std::uint64_t seed)
+{
+    Noise n(seed);
+    for (float& s : x) {
+        s += static_cast<float>(sigma * n.next());
+    }
+}
+
+// Random-phase sines every 0.25 Hz model receiver noise inside a narrow filter.
+void addFilteredNoise(std::vector<float>& x, double lowHz, double highHz, double rms, std::uint64_t seed)
+{
+    Noise n(seed);
+    const int count = static_cast<int>((highHz - lowHz) / 0.25) + 1;
+    const double sigma = rms / std::sqrt(static_cast<double>(count));
+    for (int j = 0; j < count; ++j) {
+        const double w = 2.0 * std::numbers::pi * (lowHz + 0.25 * j) / kRate;
+        const double a = sigma * n.next();
+        const double b = sigma * n.next();
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            x[i] += static_cast<float>(a * std::cos(w * i) + b * std::sin(w * i));
+        }
+    }
+}
+
+// Runs the estimator over `x` at the indicator's rate; returns each reading.
+std::vector<TuningSteadiness::Reading> run(const std::vector<float>& x, TuningEstimator::Window w,
+                                           TuningEstimator::Window noise = {0, 0})
+{
+    TuningEstimator est;
+    TuningSteadiness steadiness;
+    std::vector<TuningSteadiness::Reading> out;
+    for (std::size_t end = static_cast<std::size_t>(est.fftSize()); end <= x.size(); end += kHop) {
+        out.push_back(steadiness.push(est.analyze(std::span<const float>(x.data(), end), w, noise)));
+    }
+    return out;
+}
+
+TuningEstimator::Frame frame(double hz, double snrDb = 20.0)
+{
+    TuningEstimator::Frame f;
+    f.valid = true;
+    f.peakHz = hz;
+    f.noiseDb = -60.0;
+    f.peakDb = f.noiseDb + snrDb;
+    f.snrDb = snrDb;
+    return f;
+}
+
+void testSearchWindow()
+{
+    // The 8400's CW filter is -250..+250 around the pitch: cwWindow() gives
+    // 100..1100 Hz, capped at the decoder's +/-150 Hz.
+    auto w = TuningEstimator::cwSearchWindow(-250, 250, 600, kRate);
+    check(w.lowHz == 450 && w.highHz == 750, "-250..250 at 600 Hz searches 450..750");
+    w = TuningEstimator::cwSearchWindow(-25, 25, 600, kRate);
+    check(w.lowHz == 550 && w.highHz == 650, "a 50 Hz filter keeps cwWindow()'s +/-50 Hz");
+    w = TuningEstimator::cwSearchWindow(-250, 250, 300, kRate);
+    check(w.lowHz == 150 && w.highHz == 450, "a 300 Hz pitch searches 150..450");
+
+    auto n = TuningEstimator::cwNoiseBand(-25, 25, 600);
+    check(n.lowHz == 575 && n.highHz == 625, "a 50 Hz filter: noise from 575..625");
+    n = TuningEstimator::cwNoiseBand(-100, 300, 600);
+    check(n.lowHz == 500 && n.highHz == 700, "an off-center filter: the nearer edge on both sides");
+    n = TuningEstimator::cwNoiseBand(50, 300, 600);
+    check(n.lowHz == 0 && n.highHz == 0, "the pitch outside the filter: no noise band");
+}
+
+void testPeak()
+{
+    TuningEstimator est;
+    check(est.fftSize() == 4096, "4096-point FFT");
+    std::vector<float> x(8192, 0.0f);
+    addTone(x, 613.3, 0.1);
+    const auto f = est.analyze(x, {450, 750});
+    check(f.valid, "a full block in a normal window is analyzed");
+    check(std::abs(f.peakHz - 613.3) < 0.5, "a tone between bins reads within 0.5 Hz");
+    check(std::abs(f.peakDb - (-20.0)) < 1.5, "a 0.1 sine reads about -20 dB");
+
+    std::vector<float> y(8192, 0.0f);
+    addTone(y, 800.0, 0.5);
+    addTone(y, 600.0, 0.05);
+    const auto g = est.analyze(y, {450, 750});
+    check(std::abs(g.peakHz - 600.0) < 0.5, "a stronger tone above the window is not searched");
+    std::vector<float> z(8192, 0.0f);
+    addTone(z, 400.0, 0.5);
+    addTone(z, 600.0, 0.05);
+    check(std::abs(est.analyze(z, {450, 750}).peakHz - 600.0) < 0.5,
+          "a stronger tone below the window is not searched");
+
+    // A tone just outside the window (440 Hz against 450..750): its skirt is not read at the edge.
+    std::vector<float> edge(8192, 0.0f);
+    addTone(edge, 440.0, 0.5);
+    check(!est.analyze(edge, {450, 750}).valid,
+          "a tone just outside the window, alone: no frame, not a reading at the edge");
+    addTone(edge, 700.0, 0.05);
+    check(std::abs(est.analyze(edge, {450, 750}).peakHz - 700.0) < 0.5,
+          "a weaker tone inside the window beside a stronger one just outside: the inside tone");
+
+    check(!est.analyze(std::span<const float>(x.data(), 4095), {450, 750}).valid,
+          "fewer samples than the FFT: no frame");
+    check(!est.analyze(x, {600, 610}).valid, "a window under three bins: no frame");
+}
+
+void testGate()
+{
+    TuningSteadiness s;
+    TuningSteadiness::Reading r;
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(frame(600.0, 13.9));
+    }
+    check(!r.confident && r.keyedFrames == 0, "frames under 14 dB never count");
+    s.reset();
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(frame(600.0, 14.0));
+    }
+    check(r.confident && r.toneHz == 600.0, "steady frames at 14 dB give a reading");
+
+    s.reset();
+    s.push(frame(600.0));
+    r = s.push(frame(600.0));
+    check(!r.confident, "two keyed frames are not enough");
+    r = s.push(frame(600.0));
+    check(r.confident, "three keyed frames are");
+
+    // The hold forgets: 20 empty frames later nothing is left.
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(TuningEstimator::Frame{});
+    }
+    check(!r.confident && r.keyedFrames == 0, "a 1 s gap clears the reading");
+}
+
+void testSteadiness()
+{
+    TuningSteadiness s;
+    TuningSteadiness::Reading r;
+    // Two stations taking turns 50 Hz apart: half the frames each.
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(frame(i % 2 ? 650.0 : 600.0));
+    }
+    check(!r.confident, "two alternating tones 50 Hz apart: no signal");
+
+    // 12 of 20 within 20 Hz (60 %) is steady; 11 of 20 is not.
+    s.reset();
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(frame(i < 12 ? 600.0 + (i % 3) : 700.0 + 9.0 * i));
+    }
+    check(r.confident, "60 % of the frames within 20 Hz: a reading");
+    s.reset();
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(frame(i < 11 ? 600.0 + (i % 3) : 700.0 + 9.0 * i));
+    }
+    check(!r.confident, "55 % within 20 Hz: no signal");
+
+    // The reading is the median of the steady frames, not of all of them.
+    s.reset();
+    for (double hz : {598.0, 600.0, 602.0, 604.0, 700.0}) {
+        r = s.push(frame(hz));
+    }
+    check(r.confident && r.toneHz == 601.0, "the outlier is left out of the reading");
+}
+
+void testCompeting()
+{
+    TuningSteadiness s;
+    TuningSteadiness::Reading r;
+    auto f = frame(600.0);
+    f.hasCompeting = true;
+    f.competingHz = 640.0;
+    f.competingDb = f.peakDb - 5.9;
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(f);
+    }
+    check(!r.confident && r.competing, "a second peak within 6 dB: no signal");
+    s.reset();
+    f.competingDb = f.peakDb - 6.0;
+    for (int i = 0; i < 20; ++i) {
+        r = s.push(f);
+    }
+    check(r.confident, "a second peak 6 dB down: a reading");
+}
+
+void testOnAudio()
+{
+    const auto w = TuningEstimator::cwSearchWindow(-250, 250, 600, kRate);
+
+    std::vector<float> keyed(static_cast<std::size_t>(10 * kRate), 0.0f);
+    addKeyedTone(keyed, 587.7, 0.1);
+    addNoise(keyed, 0.01, 1494);
+    auto readings = run(keyed, w);
+    int first = -1;
+    bool allClose = true;
+    for (std::size_t i = 0; i < readings.size(); ++i) {
+        if (readings[i].confident) {
+            if (first < 0) {
+                first = static_cast<int>(i);
+            }
+            allClose = allClose && std::abs(readings[i].toneHz - 587.7) < 1.0;
+        }
+    }
+    check(first >= 0 && first < 10, "a keyed tone gives a reading within half a second");
+    check(allClose, "every reading of the keyed tone is within 1 Hz");
+
+    std::vector<float> noise(static_cast<std::size_t>(10 * kRate), 0.0f);
+    addNoise(noise, 0.01, 7);
+    bool anyConfident = false;
+    for (const auto& r : run(noise, w)) {
+        anyConfident = anyConfident || r.confident;
+    }
+    check(!anyConfident, "noise alone never gives a reading");
+
+    std::vector<float> two(static_cast<std::size_t>(10 * kRate), 0.0f);
+    addTone(two, 560.0, 0.1);
+    addTone(two, 640.0, 0.1);
+    addNoise(two, 0.01, 11);
+    anyConfident = false;
+    for (const auto& r : run(two, w)) {
+        anyConfident = anyConfident || r.confident;
+    }
+    check(!anyConfident, "two equal tones in the window never give a reading");
+}
+
+// Estimate the noise from the filter's +/-25 Hz passband even when the
+// search window extends to +/-50 Hz.
+void testNarrowFilter()
+{
+    const int pitch = 600;
+    const auto w = TuningEstimator::cwSearchWindow(-25, 25, pitch, kRate);
+    const auto nb = TuningEstimator::cwNoiseBand(-25, 25, pitch);
+
+    std::vector<float> noise(static_cast<std::size_t>(6 * kRate), 0.0f);
+    addFilteredNoise(noise, pitch - 25, pitch + 25, 0.05, 50);
+    bool anyConfident = false;
+    for (const auto& r : run(noise, w, nb)) {
+        anyConfident = anyConfident || r.confident;
+    }
+    check(!anyConfident, "a 50 Hz filter's own noise never gives a reading");
+
+    // A weak keyed tone: counted in the noise median, its own bins (half the
+    // filter) would hide it most of the time.
+    std::vector<float> keyed = noise;
+    addKeyedTone(keyed, pitch + 12.0, 0.14);
+    int confident = 0;
+    int total = 0;
+    bool allClose = true;
+    for (const auto& r : run(keyed, w, nb)) {
+        ++total;
+        if (r.confident) {
+            ++confident;
+            allClose = allClose && std::abs(r.toneHz - (pitch + 12.0)) < 2.0;
+        }
+    }
+    check(2 * confident > total && allClose, "a weak keyed tone in that noise reads most of the time, within 2 Hz");
+}
+
+// ---- TuningIndicatorModel ----
+
+using State = TuningIndicatorModel::State;
+
+TuningSteadiness::Reading steadyAt(double hz)
+{
+    TuningSteadiness::Reading r;
+    r.confident = true;
+    r.toneHz = hz;
+    return r;
+}
+
+void testMapping()
+{
+    const TuningEstimator::Window w{450, 750};
+    auto map = [&](double hz, int sign) { return TuningIndicatorModel::mapReading(steadyAt(hz), 600, w, sign); };
+    const auto none = TuningIndicatorModel::mapReading({}, 600, w, 1);
+    check(none.state == State::NoSignal && none.segmentsPerSide == 3,
+          "not confident: no signal, 3 segments each side at +/-150 Hz");
+    check(TuningIndicatorModel::mapReading({}, 600, {500, 700}, 1).segmentsPerSide == 2
+              && TuningIndicatorModel::mapReading({}, 600, {550, 650}, 1).segmentsPerSide == 1,
+          "+/-100 Hz has 2 segments each side, +/-50 Hz has 1");
+    auto r = map(620.0, 1);
+    check(r.state == State::Centered && r.offsetHz == -20 && r.segment == 0, "20 Hz off is centered");
+    r = map(621.0, 1);
+    check(r.state == State::Off && r.offsetHz == -21 && r.segment == -1,
+          "CWU: a tone 21 Hz above the pitch = tuned 21 Hz low: first segment left");
+    check(map(660.0, 1).segment == -1 && map(661.0, 1).segment == -2 && map(700.0, 1).segment == -2
+              && map(701.0, 1).segment == -3,
+          "40 Hz segments: 21-60, 61-100, 101+");
+    check(map(749.0, 1).segment == -3, "the outer segment holds everything past it");
+    r = map(579.0, 1);
+    check(r.offsetHz == 21 && r.segment == 1, "CWU: a tone below the pitch = tuned high: block right");
+    r = map(630.0, -1);
+    check(r.state == State::Off && r.offsetHz == 30 && r.segment == 1,
+          "CWL: a tone above the pitch = the signal below the slice = tuned high: block right");
+    check(map(570.0, -1).segment == -1, "CWL: a tone below the pitch = tuned low: block left");
+}
+
+class Source final : public IRadioBackend {
+public:
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps;
+        caps.maxSlices = 8;
+        caps.hasDaxStreams = dax;
+        return caps;
+    }
+    bool ownsRxAudio() const override { return true; }
+    void connectRadio(const RadioConnectRequest&) override { live = true; emit connected(); }
+    void disconnectRadio() override { live = false; emit disconnected(); }
+    bool isConnected() const override { return live; }
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    void setSliceAgc(int, const QString&, int) override {}
+    void setPanCenter(const QString&, double, PanCenterIntent) override {}
+    void setKeying(bool, const TxCoordinator::Operation&,
+                   const TxCoordinator::Completion&) override {} // no TX transport
+    void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+    bool live = false;
+    bool dax = false;
+    std::unique_ptr<PanadapterStream> stream;
+};
+
+struct ModelFixture {
+    RadioModel radio;
+    Source* source = nullptr;
+    SliceModel* slice = nullptr;
+    PcmProducer producer;
+    Noise noise{1494};
+    double phase = 0.0;
+
+    explicit ModelFixture(bool withDax = false, bool transportAvailable = true)
+    {
+        auto backend = std::make_unique<Source>();
+        source = backend.get();
+        source->dax = withDax;
+        if (withDax && transportAvailable) {
+            source->stream = std::make_unique<PanadapterStream>();
+        }
+        radio.setBackendForTest(std::move(backend), QStringLiteral("rtl"), source->stream.get());
+        source->connectRadio({});
+        slice = addCwSlice(3, 14.03);
+        producer.start(PcmPurpose::Slice, 3, {24000, PcmLayout::Mono});
+    }
+
+    SliceModel* addCwSlice(int id, double mhz)
+    {
+        SliceDelta delta;
+        delta.panId = QStringLiteral("tuning-pan");
+        delta.frequency = mhz;
+        delta.mode = QStringLiteral("CW");
+        delta.filterLow = -250;
+        delta.filterHigh = 250;
+        delta.inUse = true;
+        emit source->sliceChanged(id, delta);
+        return radio.slice(id);
+    }
+
+    void apply(SliceDelta delta) { emit source->sliceChanged(3, delta); }
+
+    // `seconds` of a steady tone (amplitude 0.1; 0 = the noise alone) in light
+    // noise, in 50 ms frames.
+    void feed(double seconds, double hz, double amplitude = 0.1)
+    {
+        const int blocks = static_cast<int>(seconds * 20.0 + 0.5);
+        for (int b = 0; b < blocks; ++b) {
+            QVector<float> block(1200);
+            for (float& v : block) {
+                v = static_cast<float>(amplitude * std::sin(phase) + 0.001 * noise.next());
+                phase += 2.0 * std::numbers::pi * hz / kRate;
+            }
+            emit source->sliceAudioFrameReady(3, *producer.produce(block));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    }
+
+    // Prepared audio, in 50 ms frames.
+    void feedSamples(const std::vector<float>& x)
+    {
+        for (std::size_t at = 0; at + 1200 <= x.size(); at += 1200) {
+            QVector<float> block(x.begin() + static_cast<std::ptrdiff_t>(at),
+                                 x.begin() + static_cast<std::ptrdiff_t>(at + 1200));
+            emit source->sliceAudioFrameReady(3, *producer.produce(block));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    }
+};
+
+void testModel()
+{
+    ModelFixture f;
+    check(f.slice != nullptr, "the injected backend creates a CW slice");
+    if (!f.slice) {
+        return;
+    }
+    TransmitModel& tx = f.radio.transmitModel();
+    const int pitch = tx.cwPitch();
+    TuningIndicatorModel model(f.radio);
+    int changes = 0;
+    QObject::connect(&model, &TuningIndicatorModel::readingChanged, [&] { ++changes; });
+    check(model.reading().state == State::Hidden && model.sliceId() == -1, "no slice: hidden");
+    model.setSlice(f.slice);
+    check(model.reading().state == State::NoSignal && model.reading().segmentsPerSide == 3,
+          "a CW slice with no audio yet: no signal, 7 segments on the 500 Hz filter");
+
+    f.feed(1.0, pitch + 30.0);
+    auto r = model.reading();
+    check(r.state == State::Off && r.offsetHz == -30 && r.segment == -1,
+          "a tone 30 Hz above the pitch: tuned 30 Hz low, one segment left");
+
+    SliceDelta retune;
+    retune.frequency = 14.031;
+    f.apply(retune);
+    check(model.reading().state == State::NoSignal, "a retune clears the reading at once");
+    f.feed(0.6, pitch);
+    check(model.reading().state == State::Centered, "the new tone on the pitch reads centered");
+
+    // The hold through gaps: the steadiness lets go about 1 s
+    // after the tone stops, then the reading stays kGapHoldMs (1.5 s) more.
+    f.feed(2.0, pitch, 0.0);
+    check(model.reading().state == State::Centered, "a 2 s gap: the trusted reading is still shown");
+    f.feed(1.2, pitch, 0.0);
+    check(model.reading().state == State::NoSignal, "a 3.2 s gap: no signal");
+    f.feed(1.0, pitch);
+    f.feed(1.5, pitch, 0.0);
+    check(model.reading().state == State::Centered, "held again after a new reading");
+    SliceDelta nudge;
+    nudge.frequency = 14.03101;
+    f.apply(nudge);
+    check(model.reading().state == State::Centered && model.reading().offsetHz == 10,
+          "a small retune moves the held reading at once");
+    f.feed(1.0, pitch - 10.0);
+    f.feed(1.5, pitch, 0.0);
+    tx.setTransmitting(true);
+    check(model.reading().state == State::NoSignal, "transmitting clears a held reading at once");
+    tx.setTransmitting(false);
+    f.feed(1.5, pitch);
+    check(model.reading().state == State::Centered, "a reading again after transmitting");
+
+    tx.setTransmitting(true);
+    check(model.reading().state == State::NoSignal, "transmitting: no signal");
+    f.feed(1.0, pitch);
+    check(model.reading().state == State::NoSignal, "our own sending is never read");
+    tx.setTransmitting(false);
+    f.feed(0.45, pitch);
+    check(model.reading().state == State::NoSignal, "still blank 0.45 s after transmitting");
+    f.feed(1.0, pitch);
+    check(model.reading().state == State::Centered, "back after the blank");
+
+    SliceDelta narrow;
+    narrow.filterLow = -50;
+    narrow.filterHigh = 50;
+    f.apply(narrow);
+    r = model.reading();
+    check(r.state == State::NoSignal && r.segmentsPerSide == 2,
+          "a filter change clears the reading; a 100 Hz filter searches +/-100 Hz, 2 segments each side");
+    f.feed(1.0, pitch);
+    check(model.reading().state == State::Centered, "the reading returns on the new filter");
+
+    QEventLoop wait;
+    QTimer::singleShot(TuningIndicatorModel::kStaleMs + 200, &wait, &QEventLoop::quit);
+    wait.exec();
+    check(model.reading().state == State::NoSignal, "no audio for a second: no signal");
+
+    SliceDelta usb;
+    usb.mode = QStringLiteral("USB");
+    f.apply(usb);
+    check(model.reading().state == State::Hidden, "outside CW the bar is hidden");
+    check(model.reading().routeStatus == DecoderAudioModel::RouteStatus::Inactive,
+          "outside CW the indicator has no input route");
+    f.feed(1.0, pitch);
+    check(model.reading().state == State::Hidden, "audio outside CW is not read");
+
+    SliceDelta cwl;
+    cwl.mode = QStringLiteral("CWL");
+    f.apply(cwl);
+    f.feed(1.0, pitch + 30.0);
+    r = model.reading();
+    check(r.state == State::Off && r.offsetHz == 30 && r.segment == 1,
+          "CWL: a tone above the pitch = the signal below the slice = tuned high, block right");
+
+    SliceModel* other = f.addCwSlice(5, 14.04);
+    model.setSlice(other);
+    check(other && model.sliceId() == 5 && model.reading().state == State::NoSignal,
+          "another CW slice: the old reading is not carried over");
+    model.setSlice(f.slice);
+    check(model.reading().state == State::NoSignal, "and back: the old frames are gone");
+    f.feed(1.0, pitch);
+    check(model.reading().state == State::Centered, "a reading on the slice again");
+    emit f.source->sliceRemoved(3);
+    check(model.reading().state == State::Hidden && model.sliceId() == -1,
+          "the slice removed: hidden at once, before its deferred deletion");
+
+    model.setSlice(other);
+    model.setSlice(nullptr);
+    check(model.reading().state == State::Hidden, "no slice again: hidden");
+    check(changes > 0, "every change was announced");
+}
+
+void testReconnect()
+{
+    ModelFixture f;
+    if (!f.slice) {
+        return;
+    }
+    const int pitch = f.radio.transmitModel().cwPitch();
+    TuningIndicatorModel model(f.radio);
+    model.setSlice(f.slice);
+    f.feed(1.0, pitch);
+    check(model.reading().state == State::Centered, "before the reconnect: centered");
+
+    f.source->disconnectRadio();
+    emit f.radio.connectionStateChanged(false);
+    check(model.reading().state == State::NoSignal, "disconnected: no signal");
+    f.source->connectRadio({});
+    f.radio.stageSessionModelsForReconnectForTest();
+    emit f.radio.connectionStateChanged(true);
+    check(!f.radio.slice(3), "the connect edge precedes slice reclaim");
+    SliceModel* back = f.addCwSlice(3, 14.03);
+    check(back == f.slice, "the reconnect brings back the same slice object");
+    f.feed(1.0, pitch + 30.0);
+    const auto r = model.reading();
+    check(r.state == State::Off && r.offsetHz == -30,
+          "after the reconnect the bar reads the slice's audio again");
+}
+
+void testRetune()
+{
+    for (const QString& mode : {QStringLiteral("CW"), QStringLiteral("CWL")}) {
+        ModelFixture f;
+        if (!f.slice) {
+            check(false, "the injected backend creates a CW slice");
+            return;
+        }
+        SliceDelta sideband;
+        sideband.mode = mode;
+        f.apply(sideband);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        const int pitch = f.radio.transmitModel().cwPitch();
+        const int sign = mode == QLatin1String("CW") ? 1 : -1;
+        const double start = f.slice->frequency();
+        f.feed(1.0, pitch + sign * 100.0);
+        for (int step = 1; step <= 10; ++step) {
+            SliceDelta retune;
+            retune.frequency = start + step * 10.0e-6;
+            f.apply(retune);
+            const int offset = step * 10 - 100;
+            check(model.reading().state != State::NoSignal && model.reading().offsetHz == offset,
+                  "each dial step moves a trusted reading toward center in either sideband");
+            f.feed(0.15, pitch - sign * (offset - 10));
+            check(model.reading().offsetHz == offset && model.reading().state != State::NoSignal,
+                  "in-flight audio cannot move the projected block");
+        }
+        f.feed(1.0, pitch + sign * 30.0);
+        check(model.reading().state == State::Off && model.reading().offsetHz == -30,
+              "new PCM replaces the projected reading after tuning stops");
+
+        for (double lag : {0.15, 0.30}) {
+            f.feed(1.0, pitch);
+            check(model.reading().state == State::Centered, "before jumping to an empty frequency");
+            SliceDelta jump;
+            jump.frequency = f.slice->frequency() + 0.005;
+            f.apply(jump);
+            check(model.reading().state == State::NoSignal, "a jump out of range clears the reading");
+            bool lit = false;
+            const QMetaObject::Connection observed =
+                QObject::connect(&model, &TuningIndicatorModel::readingChanged, [&] {
+                    lit = lit || model.reading().state != State::NoSignal;
+                });
+            f.feed(lag, pitch);
+            f.feed(3.0, pitch, 0.0);
+            QObject::disconnect(observed);
+            check(!lit, "up to 300 ms of old-frequency PCM cannot light the bar after a jump");
+        }
+    }
+}
+
+void testInputStatus()
+{
+    using Status = DecoderAudioModel::RouteStatus;
+    for (bool transportAvailable : {true, false}) {
+        ModelFixture f(true, transportAvailable);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        check(model.reading().routeStatus == Status::SharedRxAudio, "unassigned Flex DAX uses shared audio");
+        SliceDelta dax;
+        dax.daxChannel = 2;
+        f.apply(dax);
+        check(model.reading().routeStatus == (transportAvailable ? Status::Bound : Status::DaxTransportUnavailable),
+              "assigned DAX discloses whether its isolated input is available");
+        if (transportAvailable) {
+            check(f.source->stream->daxChannelHeldBy(2, PanadapterStream::DaxConsumer::TuningIndicator),
+                  "the CW indicator holds its assigned DAX channel");
+        }
+        SliceDelta usb;
+        usb.mode = QStringLiteral("USB");
+        f.apply(usb);
+        check(model.reading().state == State::Hidden && model.reading().routeStatus == Status::Inactive,
+              "the DAX-backed indicator stops routing outside CW");
+        if (transportAvailable) {
+            check(!f.source->stream->daxChannelHeldBy(2, PanadapterStream::DaxConsumer::TuningIndicator),
+                  "leaving CW releases the indicator's DAX channel");
+        }
+    }
+}
+
+// The model gives the estimator the filter's noise band.
+void testNarrowFilterModel()
+{
+    ModelFixture f;
+    if (!f.slice) {
+        check(false, "the injected backend creates a CW slice");
+        return;
+    }
+    const int modelPitch = f.radio.transmitModel().cwPitch();
+    TuningIndicatorModel model(f.radio);
+    model.setSlice(f.slice);
+    SliceDelta narrow;
+    narrow.filterLow = -25;
+    narrow.filterHigh = 25;
+    f.apply(narrow);
+    check(model.reading().segmentsPerSide == 1, "a 50 Hz filter: 3 segments");
+    // Seed 103: without the noise band, its noise reads as a tone.
+    std::vector<float> slice(static_cast<std::size_t>(6 * kRate), 0.0f);
+    addFilteredNoise(slice, modelPitch - 25, modelPitch + 25, 0.05, 103);
+    bool lit = false;
+    QObject::connect(&model, &TuningIndicatorModel::readingChanged,
+                     [&] { lit = lit || model.reading().state != State::NoSignal; });
+    f.feedSamples(slice);
+    check(!lit && model.reading().state == State::NoSignal,
+          "the model on a 50 Hz filter, its noise alone: no signal throughout");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    TestSettingsProfile settings("tuning_estimator_test");
+    QCoreApplication app(argc, argv);
+    testSearchWindow();
+    testPeak();
+    testGate();
+    testSteadiness();
+    testCompeting();
+    testOnAudio();
+    testNarrowFilter();
+    testMapping();
+    testModel();
+    testReconnect();
+    testRetune();
+    testInputStatus();
+    testNarrowFilterModel();
+    if (g_failures) {
+        std::fprintf(stderr, "%d check(s) failed\n", g_failures);
+        return 1;
+    }
+    std::printf("tuning_estimator_test: all checks passed\n");
+    return 0;
+}

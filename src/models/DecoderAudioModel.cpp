@@ -8,6 +8,7 @@
 
 #include <array>
 #include <deque>
+#include <optional>
 #include <utility>
 
 namespace AetherSDR {
@@ -23,6 +24,7 @@ struct DecoderAudioModel::Impl {
         qsizetype frameCount = 0;
         bool scheduled = false;
         bool overflow = false;
+        bool retuneBoundary = false; // consumed by drain(), on the consumer thread
         static constexpr qsizetype kMaxFrames = 65536;
         static constexpr std::size_t kMaxBlocks = 256;
     };
@@ -48,6 +50,7 @@ struct DecoderAudioModel::Impl {
         case Consumer::Rtty: return "RTTY";
         case Consumer::Ax25: return "AX.25";
         case Consumer::NativeAsr: return "ASR";
+        case Consumer::TuningIndicator: return "Tuning indicator";
         }
         return "Decoder";
     }
@@ -84,6 +87,7 @@ struct DecoderAudioModel::Impl {
         case Consumer::Cw: return PanadapterStream::DaxConsumer::CwDecoder;
         case Consumer::Rtty: return PanadapterStream::DaxConsumer::RttyDecoder;
         case Consumer::Ax25: return PanadapterStream::DaxConsumer::Ax25Decoder;
+        case Consumer::TuningIndicator: return PanadapterStream::DaxConsumer::TuningIndicator;
         case Consumer::NativeAsr: break; // Native-only consumers never acquire DAX.
         }
         Q_UNREACHABLE();
@@ -185,7 +189,8 @@ struct DecoderAudioModel::Impl {
             if (!block || !block->current()) {
                 continue;
             }
-            if (block->discontinuity && !std::exchange(resetPublished, false)) {
+            const bool retuneBoundary = std::exchange(box->retuneBoundary, false);
+            if (block->discontinuity && !std::exchange(resetPublished, false) && !retuneBoundary) {
                 emit owner->sourceReset();
                 if (!guard || box != inbox) {
                     return;
@@ -204,13 +209,17 @@ struct DecoderAudioModel::Impl {
         }
     }
 
-    void rebind()
+    void rebind(std::optional<double> retuneMhz = {})
     {
         const QPointer<DecoderAudioModel> guard(owner);
         const quint64 revision = ++bindingRevision;
         closeInbox();
         adapter.clearRoute();
-        emit owner->sourceReset();
+        if (retuneMhz) {
+            emit owner->frequencyRetuned(*retuneMhz);
+        } else {
+            emit owner->sourceReset();
+        }
         // Direct listeners may delete us or synchronously install a different
         // binding. Never resume the superseded operation over that new inbox.
         if (!guard || revision != bindingRevision) {
@@ -263,6 +272,7 @@ struct DecoderAudioModel::Impl {
         const bool sharedRxAudio = dax && !wantedHold;
         inbox = std::make_shared<Inbox>();
         inbox->target = owner;
+        inbox->retuneBoundary = retuneMhz.has_value();
         const std::shared_ptr<Inbox> box = inbox;
         if (sharedRxAudio) {
             adapter.selectRoute(DecoderPcmAdapter::RouteLane::RxDemod, 0);
@@ -342,7 +352,13 @@ void DecoderAudioModel::setSlice(SliceModel* slice)
     d.slice = slice;
     if (slice) {
         auto reset = [this] { m_impl->rebind(); };
-        d.sliceConnections.append(connect(slice, &SliceModel::frequencyChanged, this, reset));
+        d.sliceConnections.append(connect(slice, &SliceModel::frequencyChanged, this, [this](double mhz) {
+            if (m_impl->consumer == Consumer::TuningIndicator) {
+                m_impl->rebind(mhz);
+            } else {
+                m_impl->rebind();
+            }
+        }));
         d.sliceConnections.append(connect(slice, &SliceModel::modeChanged, this, reset));
         d.sliceConnections.append(connect(slice, &SliceModel::inCaptureChanged, this, reset));
         d.sliceConnections.append(connect(slice, &SliceModel::daxChannelChanged, this, reset));
