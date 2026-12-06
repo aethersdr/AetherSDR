@@ -458,11 +458,17 @@ comes from an uncalibrated reference curve, not a calibrated power reading.
 `SC_FILT_1` and `SC_FILT_2` are the two levels the desktop's TX filter-loss
 check compares. In FM and AM the pair cannot show a loss: the FM IQ envelope is
 constant, and the AM carrier holds the output within about 6 dB of the input.
-No pair is emitted for a window in which the modulator dropped a block.
+No pair is emitted for a window in which the modulator dropped a block, or in
+which any of the radio's own voice stages ran on any block, nor for the window
+after one (the modulator's output lags its input by a few blocks).
 Meters 13 to 15 are defined only when this radio's `TxProcessing` settings
-switch the stage on, and are published only while the stage runs. While the
-radio's compressor runs, `COMPPEAK` (8) is its compression: how far its input
-peak, raised by its gain, goes over its clip level, from WDSP's meter in front of it.
+switch the stage on, and are published only while the radio owns the stage: a
+stage released mid-over (AetherTX took the function, or the voice gate closed)
+stops publishing at once. `COMPPEAK` (8) has one writer at a time: while the
+radio holds compression for the over it is the radio's compression, how far
+its compressor's input peak, raised by its gain, goes over its clip level, from
+WDSP's meter in front of it, and 0 once that compressor is released and
+bypassed; otherwise it is AetherTX's compressor, as on every other radio.
 
 ### Not offered
 
