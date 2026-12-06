@@ -40,6 +40,8 @@
 #include <QColor>
 #include <QDir>
 #include <QFocusEvent>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QImage>
 #include <QJsonDocument>
@@ -113,6 +115,18 @@ static RadioTab* tabWithId(TitleBar& bar, const QString& id)
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+
+    // Standalone widget tests bypass main.cpp's bundled-font registration.
+    // Without Inter, Windows offscreen resolves no font and measures text about
+    // twice too wide, so the radio-strip fit check fails there (#6880).
+    for (const char* font : {":/fonts/Inter-Regular.ttf", ":/fonts/Inter-Bold.ttf"}) {
+        if (QFontDatabase::addApplicationFont(QString::fromLatin1(font)) < 0) {
+            std::fprintf(stderr, "Could not load bundled test font: %s\n", font);
+            return 1;
+        }
+    }
+    check(QFontMetrics(QApplication::font()).inFontUcs4(U'A'),
+          "the default font has real glyphs once Inter is registered");
 
     QWidget host;
     // MainWindow carries a window-wide `QWidget { background-color }` rule,
