@@ -31,10 +31,12 @@ inline constexpr int kMicLevelDefaultPercent = 100;
 
 // ---- Persisted level migration ---------------------------------------------
 
-// What a stored level means. Curve 1: +/-20 dB about 50 at 0.4 dB/step.
-// Curve 2: lower leg unchanged, upper leg +40 dB at 0.8 dB/step, applied in the
-// modulator. Curve 3: the client attenuator in percent (kMicLevelDefaultPercent).
-// A curve number (what a stored number means), not a schema version.
+// What a legacy stored `micLevel` means. Curve 1: +/-20 dB about 50 at
+// 0.4 dB/step. Curve 2: lower leg unchanged, upper leg +40 dB at 0.8 dB/step,
+// applied in the modulator. Curve 3: the client attenuator in percent. The
+// percent is now stored under `micPercent` and micLevel is no longer written
+// (an older build would read it as curve-2 gain); this constant only reads
+// legacy documents. A curve number, not a schema version.
 inline constexpr int kMicLevelCurve = 3;
 
 // A curve-2 position as dB of modulator gain. Kept only to migrate stored

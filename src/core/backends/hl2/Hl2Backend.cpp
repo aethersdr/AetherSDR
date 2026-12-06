@@ -6866,10 +6866,11 @@ void Hl2Backend::setTxDriveLevel(int level)
 
 namespace {
 
-// A restored mic level, read against the curve its document was written on.
-// Absent `micLevelCurve` means curve 1 (the key postdates it); writing the
-// level back stamps the curve, so migration happens once. Unknown (future)
-// curves are taken as written rather than guessed.
+// A restored LEGACY `micLevel`, read against the curve its document was
+// written on. Absent `micLevelCurve` means curve 1 (the key postdates it).
+// Curve 3 was already the percent (builds of #7757 before the key moved to
+// `micPercent`). The level is written back as micPercent, so migration happens
+// once. Unknown (future) curves are taken as written rather than guessed.
 [[nodiscard]] int migrateRestoredMicLevel(int level, const QJsonObject& txSetpoints)
 {
     const QJsonValue curve = txSetpoints.value(QStringLiteral("micLevelCurve"));
@@ -8452,16 +8453,24 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     // Dropped leaves m_restoredMicLevel at -1 and the live slider stands. With
     // nothing stored the radio starts at the Flex PC mic default, not at a
     // level the model carried over from another family.
+    // `micPercent` is the percent, taken as written. Only a document without it
+    // is read for the legacy `micLevel`, migrated by its curve; an unreadable
+    // micPercent is dropped rather than replaced by an older value.
     // contains() first: toInt() returns 0 (mute) for a missing key.
-    if (!txSetpoints.contains(QStringLiteral("micLevel"))) {
+    const bool hasPercent = txSetpoints.contains(QStringLiteral("micPercent"));
+    const QString micKey = hasPercent ? QStringLiteral("micPercent")
+                                      : QStringLiteral("micLevel");
+    if (!txSetpoints.contains(micKey)) {
         m_restoredMicLevel = kMicLevelDefaultPercent;
     } else {
-        const QJsonValue raw = txSetpoints.value(QStringLiteral("micLevel"));
+        const QJsonValue raw = txSetpoints.value(micKey);
         const int level = raw.toInt(-1);
         if (raw.isDouble() && level >= 0 && level <= 100) {
-            m_restoredMicLevel = migrateRestoredMicLevel(level, txSetpoints);
+            m_restoredMicLevel = hasPercent
+                ? level
+                : migrateRestoredMicLevel(level, txSetpoints);
         } else {
-            qCInfo(lcHl2) << "HL2: dropping invalid restored mic level"
+            qCInfo(lcHl2) << "HL2: dropping invalid restored" << micKey
                           << raw.toVariant();
         }
     }
@@ -8890,15 +8899,12 @@ RestoredRadioState Hl2Backend::currentOperatingState() const
     // it themselves don't declare ClientSettingsDomain::TxSetpoints, so this
     // extension field never reaches them. Unconditional: 0 (mute) must
     // round-trip; see the -1 sentinel on m_restoredMicLevel.
-    txSetpoints.insert(QStringLiteral("micLevel"), m_micLevel);
-    // The curve that level is a position ON, so a document written by one build
-    // is not silently re-interpreted by another. Absent means curve 1, the
-    // +20 dB upper leg this radio shipped with before the ALC's makeup gain was
-    // removed; see migrateRestoredMicLevel(). Written unconditionally beside the
-    // level, because a level without its curve is the ambiguity this key exists
-    // to end — and written as a NUMBER rather than a build string, so the next
-    // change to the mapping is a comparison rather than a table of versions.
-    txSetpoints.insert(QStringLiteral("micLevelCurve"), kMicLevelCurve);
+    // Under its own key, and `micLevel` / `micLevelCurve` are NOT written: a
+    // build from before the attenuator reads micLevel as modulator gain
+    // (-20..+40 dB about 50) and takes any curve above 1 as written, so a
+    // percent there would return as up to +40 dB on a downgrade. Without
+    // micLevel such a build stages nothing and keeps its live slider (unity).
+    txSetpoints.insert(QStringLiteral("micPercent"), m_micLevel);
     // Receivers in DDC order, so A is first and a closed one leaves no gap.
     QJsonArray receivers;
     for (std::size_t i = 0; i < m_rx.size(); ++i) {
