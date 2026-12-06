@@ -381,11 +381,12 @@ void SliceModel::notifyReceiveFilterIntent(SliceFilterRequest::Origin origin)
 
 void SliceModel::setRxAntenna(const QString& ant)
 {
-    if (m_rxAntenna == ant) return;
+    if (m_rxAntenna == ant) { return; }
+    const QString previous = m_rxAntenna;
     m_rxAntenna = ant;
     publishReceiveIntent(m_rxAntennaIntentRevision,
                          [this, ant] { emit rxAntennaChanged(ant); },
-                         [this, ant] { emit receiveRxAntennaRequested(ant); });
+                         [this, ant, previous] { emit receiveRxAntennaRequested(ant, previous); });
 }
 
 void SliceModel::setTxAntenna(const QString& ant)
@@ -396,7 +397,7 @@ void SliceModel::setTxAntenna(const QString& ant)
     const auto current = captureControlIntent(field);
     m_txAntenna = ant;
     emit controlRequested({field, ant});
-    if (!current()) { return; }
+    if (!current() || m_txAntenna != ant) { return; }
     emit txAntennaChanged(ant);
 }
 

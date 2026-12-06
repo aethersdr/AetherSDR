@@ -6616,14 +6616,21 @@ void MainWindow::buildUI()
     hbox->addWidget(m_pgxlContainer);
 
     // KPA500 main-window indicator — RFC #7092.
-    // Passive widget (no click / no aetherStateCycle): show/hide on detectedChanged only.
+    // Clickable: left click cycles OPERATE↔STANDBY and clears FAULT (#7549).
+    // Show/hide on detectedChanged only (not on radio-disconnect teardown).
     m_kpa500Separator = addSep();
     m_kpa500Separator->setVisible(false);
 
     m_kpa500Container = new QWidget;
     m_kpa500Container->setObjectName(QStringLiteral("kpa500Indicator"));
+    // Cursor and tooltip are set dynamically by updateKpa500Style(). (#7549)
     m_kpa500Container->setToolTip("Elecraft KPA500");
     m_kpa500Container->setAccessibleName("KPA500: Unknown");
+    // aetherStateCycle not set: the action wording is per-state (switch to
+    // Standby / Operate / clear fault), so updateKpa500Style() sets the
+    // accessible description directly rather than using the generic pattern. (#7549)
+    m_kpa500Container->installEventFilter(this);
+    keyboardOperable(m_kpa500Container);
     m_kpa500Container->setVisible(false);
     {
         auto* vbox = new QVBoxLayout(m_kpa500Container);
@@ -9762,6 +9769,8 @@ void MainWindow::setActivePanApplet(PanadapterApplet* applet)
 void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
     PanadapterApplet* target = nullptr;
@@ -9929,6 +9938,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setSlice(s);
         m_cwAudio->setEnabled(shouldRunRx);
     }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())

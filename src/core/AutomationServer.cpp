@@ -12,6 +12,7 @@
 #include "DigitalVoiceWaveformSettings.h"
 #include "TxKeyingMarker.h"       // kTxKeyingProperty — authoritative TX-guard marker
 #include "AudioEngine.h"
+#include "DaxTxChain.h"
 #include "NvidiaBnrSettings.h"
 #include "NnrSettings.h"   // BNR intensity (in-process AFX, #3902)
 #include "ClientTxTestTone.h"     // testtone() verb — client-side TX test tone
@@ -1676,6 +1677,8 @@ QJsonObject sliceSnapshot(const SliceModel* s, int linkedTo,
         {QStringLiteral("inCapture"),  s->inCapture()},
         {QStringLiteral("txSlice"),    s->isTxSlice()},
         {QStringLiteral("rxAntenna"),  s->rxAntenna()},
+        {QStringLiteral("rxAntennaList"), QJsonArray::fromStringList(s->rxAntennaList())},
+        {QStringLiteral("txAntennaList"), QJsonArray::fromStringList(s->txAntennaList())},
         {QStringLiteral("txAntenna"),  s->txAntenna()},   // live TX antenna — lets a driver enforce the dummy-load gate before keying (#3646)
         {QStringLiteral("rfGain"),     s->rfGain()},
         {QStringLiteral("audioGain"),  s->audioGain()},
@@ -6632,7 +6635,29 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                    + QStringLiteral(" (use audio|dsp|hostnb|sync|radio|transmit|cwx|equalizer|meters|slice|slices|pan|pans|flags|panstats|renderstats|eqstats|tracedebug|display|clients|daxtx|kiwi|wavestats|clock)"));
     }
 
+    // `get daxtx` also carries the DAX TX chain verdict, the block the Slice
+    // Troubleshooting report has as tx_chain (#4640). It sits beside `daxtx`, never inside it:
+    // `daxtx` stays exactly daxTxOwnershipSnapshot(), as `daxTx status` returns.
+    const bool daxTxModel = model == QLatin1String("daxtx");
+    QJsonObject txChain;
+    if (daxTxModel) {
+        AudioEngine* audio = m_audioEngine;
+        QJsonObject chainState = radio->daxTxChainState();
+        if (audio) {
+            chainState[QStringLiteral("radio_dax_route")] = audio->daxTxUseRadioRoute();
+        }
+        txChain = DaxTxChain::build(chainState, audio ? audio->daxTxFeedDiagnostics() : QJsonObject{});
+    }
+
     if (!property.isEmpty()) {
+        if (daxTxModel && property == QLatin1String("txChain")) {
+            return QJsonObject{
+                {QStringLiteral("ok"), true},
+                {QStringLiteral("model"), model},
+                {QStringLiteral("property"), property},
+                {QStringLiteral("value"), txChain},
+            };
+        }
         if (!data.contains(property))
             return err(QStringLiteral("no property '") + property + QStringLiteral("' on ") + model);
         return QJsonObject{
@@ -6643,11 +6668,15 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         };
     }
 
-    return QJsonObject{
+    QJsonObject reply{
         {QStringLiteral("ok"), true},
         {QStringLiteral("model"), model},
         {model, data},   // keyed by model name: "radio" / "slice" / "pan"
     };
+    if (daxTxModel) {
+        reply[QStringLiteral("txChain")] = txChain;
+    }
+    return reply;
 }
 
 QJsonObject AutomationServer::doDaxTx(const QString& action)

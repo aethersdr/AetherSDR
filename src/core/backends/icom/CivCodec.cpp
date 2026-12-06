@@ -57,6 +57,11 @@ std::vector<std::uint8_t> cmdPowerOn(std::uint8_t to, std::size_t extraPreambleB
     return frame;
 }
 
+std::vector<std::uint8_t> cmdPowerOff(std::uint8_t to)
+{
+    return buildFrameSub(to, cmd::kPower, 0x00);
+}
+
 // Which commands carry a subcommand is a per-command fact, not a positional
 // one. Treating every second byte as a subcommand would turn command 0x05's
 // first frequency digit into a "subcommand"; treating none of them as one
@@ -813,6 +818,33 @@ std::vector<std::uint8_t> cmdSetRxAntenna(std::uint8_t to, bool rxAntenna)
     const std::array<std::uint8_t, 1> body{
         static_cast<std::uint8_t>(rxAntenna ? 1 : 0)};
     return buildFrameSub(to, cmd::kRxAntenna, 0x00, body);
+}
+
+std::vector<std::uint8_t> cmdReadReceiverAntenna(std::uint8_t to, std::uint8_t receiver)
+{
+    return buildFrameSub(to, 0x29, receiver, std::array{cmd::kRxAntenna});
+}
+
+std::vector<std::uint8_t> cmdSetReceiverAntenna(std::uint8_t to, std::uint8_t receiver,
+                                                AntennaSelection selection)
+{
+    return buildFrameSub(to, 0x29, receiver, std::array{
+        cmd::kRxAntenna, selection.port, static_cast<std::uint8_t>(selection.rxAntenna)});
+}
+
+bool isReceiverAntennaCommand(const CivFrame& frame)
+{
+    return frame.cmd == 0x29 && frame.hasSub && !frame.data.empty()
+        && frame.data.front() == cmd::kRxAntenna;
+}
+
+std::optional<AntennaSelection> decodeReceiverAntenna(const CivFrame& frame)
+{
+    if (!isReceiverAntennaCommand(frame) || frame.sub > 1 || frame.data.size() != 3
+        || frame.data[1] > 3 || frame.data[2] > 1) {
+        return std::nullopt;
+    }
+    return AntennaSelection{frame.data[1], frame.data[2] == 1};
 }
 
 std::vector<std::uint8_t> cmdReadRepeaterOffsetDirection(std::uint8_t to)

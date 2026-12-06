@@ -58,6 +58,8 @@ Q_LOGGING_CATEGORY(lcIcomLink, "aether.icom.link")
 Q_LOGGING_CATEGORY(lcIcomScheduler, "aether.icom.scheduler")
 Q_LOGGING_CATEGORY(lcIcomIncident, "aether.icom.incident")
 
+constexpr int kStandbyDisconnectTimeoutMs = 1500;
+
 // Which CI-V address we ended up talking to, and why. Its own category because
 // a wrong address is SILENT — the radio simply never answers — so when the
 // symptom is "connected but nothing works", this is the one trace that
@@ -760,8 +762,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
         }
     }
 
-    // A one-way trip over WiFi: 0x18 0x00 powers the radio off, which drops the
-    // WLAN interface, so the 0x18 0x01 that would bring it back has no path.
+    // Standby is available only through the checked disconnect sequence.
     c.canReboot = false;
     c.hasRemoteOnControl = false;
     c.canUpgradeFirmware = false;
@@ -1064,9 +1065,173 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
         emit connectionError(QStringLiteral("could not open the Icom session"));
 }
 
+void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
+{
+    const auto standbyItem = profileFor(*m_model).remoteStandbyItem;
+    if (!request.requestStandby || !m_connected || !standbyItem) {
+        disconnectRadio();
+        return;
+    }
+    if (m_standbyPhase != StandbyPhase::Idle) {
+        return; // repeated explicit disconnect while the same request is pending
+    }
+    if (m_keyed || m_tuning || m_pendingPttIntent) {
+        emit disconnectStatus(tr("Icom standby skipped because transmit was active or pending."));
+        disconnectRadio();
+        return;
+    }
+    if (!m_session || !m_session->ownsCivStream() || m_civAmbiguous || !m_civReported
+        || m_civReported != m_session->advertisedCivAddress()) {
+        emit disconnectStatus(tr("Icom standby skipped because the radio's control session could not be verified."));
+        disconnectRadio();
+        return;
+    }
+
+    m_standbyPhase = StandbyPhase::ReadSetting;
+    retirePcmStreams();
+    for (QTimer* timer : {m_meterTimer, m_linkTimer, m_civDetectTimer}) {
+        if (timer) { timer->stop(); }
+    }
+    m_session->flushTxAudio();
+    terminateScheduler(IcomCivScheduler::TerminalOutcome::Cancelled,
+                       SchedulerWaiterOutcome::Cancelled);
+    const auto generation = m_sessionGeneration;
+    QTimer::singleShot(kStandbyDisconnectTimeoutMs, this, [this, generation] {
+        if (generation == m_sessionGeneration && m_standbyPhase != StandbyPhase::Idle) {
+            finishStandbyDisconnect(m_standbyPowerSent
+                ? tr("Icom standby unconfirmed. The radio did not acknowledge the request.")
+                : tr("Icom standby skipped because the radio's settings or receive state could not be verified."));
+        }
+    });
+    // Queue the RX query ahead of CW abort so clearing text cannot mask TX.
+    // The keyer can hold text while in RX; abort without waiting for either reply.
+    sendStandbyCiv(cmdReadSetting(m_civReported, *standbyItem));
+    sendStandbyCiv(buildFrameSub(m_civReported, cmd::kControl, control::kPtt));
+    sendStandbyCiv(cmdAbortCwMessage(m_civReported));
+    emit disconnectStatus(tr("Checking Icom standby…"));
+}
+
+void IcomCivBackend::sendStandbyCiv(const std::vector<std::uint8_t>& frame)
+{
+    traceCiv(true, frame);
+    m_session->sendCiv(frame);
+}
+
+void IcomCivBackend::handleStandbyCivFrame(const CivFrame& frame)
+{
+    if (frame.from != m_civReported || m_standbyPhase == StandbyPhase::Finishing) {
+        return;
+    }
+    const bool ptt = frame.cmd == cmd::kControl && frame.hasSub
+        && frame.sub == control::kPtt && frame.data.size() == 1;
+    if (ptt && frame.data[0] == 1 && !m_standbyPowerSent
+        && (frame.to == kControllerAddress || frame.to == kBroadcastAddress)) {
+        finishStandbyDisconnect(tr("Icom standby skipped because the radio is transmitting."));
+        return;
+    }
+    if (frame.to != kControllerAddress) {
+        return;
+    }
+    switch (m_standbyPhase) {
+    case StandbyPhase::ReadSetting: {
+        const int item = *profileFor(*m_model).remoteStandbyItem;
+        if (frame.cmd != cmd::kSetting || !frame.hasSub || frame.sub != settingSub::kMenu
+            || frame.data.size() != 3 || frame.data[0] != encodeBcdByte(item / 100)
+            || frame.data[1] != encodeBcdByte(item % 100)) {
+            return;
+        }
+        if (frame.data[2] != 1) {
+            finishStandbyDisconnect(tr("Icom standby skipped. Set Power OFF Setting (for Remote Control) to Standby/Shutdown on the radio."));
+            return;
+        }
+        m_standbyPhase = StandbyPhase::CheckReceive;
+        return;
+    }
+    case StandbyPhase::CheckReceive:
+        if (ptt && frame.data[0] == 0) {
+            sendDisconnectSafetyWrites(false);
+            // These response-free safety writes can still yield generic ACKs.
+            // Require a directed, typed RX reply on the ordered serial stream
+            // after them before any generic reply can complete the power request.
+            m_standbyPhase = StandbyPhase::ConfirmReceive;
+            sendStandbyCiv(buildFrameSub(m_civReported, cmd::kControl, control::kPtt));
+        }
+        return;
+    case StandbyPhase::ConfirmReceive:
+        if (ptt && frame.data[0] == 0) {
+            if (!m_session->ownsCivStream()) {
+                finishStandbyDisconnect(tr("Icom standby skipped because the control session ended."));
+                return;
+            }
+            m_standbyPhase = StandbyPhase::AwaitAck;
+            m_standbyPowerSent = true;
+            sendStandbyCiv(cmdPowerOff(m_civReported));
+        }
+        return;
+    case StandbyPhase::AwaitAck:
+        if (frame.data.empty() && (frame.isOk() || frame.isNg())) {
+            finishStandbyDisconnect(frame.isOk()
+                ? tr("Icom standby request accepted.")
+                : tr("Icom standby request rejected by the radio."));
+        }
+        return;
+    case StandbyPhase::Idle:
+    case StandbyPhase::Finishing:
+        return;
+    }
+}
+
+void IcomCivBackend::finishStandbyDisconnect(const QString& message)
+{
+    if (m_standbyPhase == StandbyPhase::Finishing) {
+        return;
+    }
+    m_standbyPhase = StandbyPhase::Finishing;
+    m_standbyOutcome = message;
+    const auto generation = m_sessionGeneration;
+    // A reply or link failure can arrive inside the transport's own signal.
+    // Let that stack unwind before disconnectRadio destroys the session.
+    QTimer::singleShot(0, this, [this, generation] {
+        if (generation == m_sessionGeneration) {
+            disconnectRadio();
+        }
+    });
+}
+
+void IcomCivBackend::sendDisconnectSafetyWrites(bool abortCw)
+{
+    if (!m_model->isKnown() || m_model->hasTransmit) {
+        if (abortCw) {
+            queueEmergencyWriteNoReply(cmdAbortCwMessage(m_session->civAddress()), "cw.message");
+        }
+        queueEmergencyWriteNoReply(cmdSetPtt(m_session->civAddress(), false), "ptt");
+    }
+    if (capabilities().hasTransmitFrequencyCheck || m_xfcReleaseRequired || m_transmitFrequencyCheck) {
+        queueEmergencyWriteNoReply(cmdSetTransmitFrequencyCheck(m_session->civAddress(), false), "xfc");
+    }
+    if (m_tuning && m_preTuneTxPowerPercent >= 0) {
+        queueEmergencyWriteNoReply(
+            cmdSetLevel(m_session->civAddress(), level::kRfPower,
+                        percentToLevelRaw(m_preTuneTxPowerPercent)), "level.rfPower");
+    }
+    const qint64 now = nowMs();
+    // No-reply writes retire synchronously, one per pump.
+    for (int i = 0; i < 64 && !m_civScheduler.idle(); ++i) {
+        pumpCiv(now);
+    }
+}
+
 void IcomCivBackend::disconnectRadio()
 {
     if (m_dualRestoring) { return; }
+    const bool standbyPending = std::exchange(m_standbyPhase, StandbyPhase::Idle) != StandbyPhase::Idle;
+    const bool standbyPowerSent = std::exchange(m_standbyPowerSent, false);
+    QString standbyOutcome = std::exchange(m_standbyOutcome, {});
+    if (standbyPending && standbyOutcome.isEmpty()) {
+        standbyOutcome = standbyPowerSent
+            ? tr("Icom standby unconfirmed. Disconnected before the radio acknowledged the request.")
+            : tr("Icom standby cancelled before sending the power request.");
+    }
     const QPointer<IcomCivBackend> alive(this);
     if (hasDualReceivers() && m_session && m_session->isConnected() && m_connected && !m_keyed
         && (!m_dualWrittenPresets.empty() || m_dualWatchOwned)) {
@@ -1090,33 +1255,10 @@ void IcomCivBackend::disconnectRadio()
     // restore the operator's RF-power setpoint if TUNE had borrowed it.  These
     // are response-free emergency dispatches so every datagram reaches the
     // session before its sockets close; no state is optimistically adopted.
-    if (m_session && m_connected) {
+    if (m_session && m_connected && !standbyPowerSent) {
         terminateScheduler(IcomCivScheduler::TerminalOutcome::Cancelled,
                            SchedulerWaiterOutcome::Cancelled);
-        if (!m_model->isKnown() || m_model->hasTransmit) {
-            queueEmergencyWriteNoReply(cmdAbortCwMessage(m_session->civAddress()),
-                                       "cw.message");
-            queueEmergencyWriteNoReply(cmdSetPtt(m_session->civAddress(), false), "ptt");
-        }
-        if (capabilities().hasTransmitFrequencyCheck
-            || m_xfcReleaseRequired || m_transmitFrequencyCheck) {
-            queueEmergencyWriteNoReply(
-                cmdSetTransmitFrequencyCheck(m_session->civAddress(), false), "xfc");
-        }
-        if (m_tuning && m_preTuneTxPowerPercent >= 0) {
-            queueEmergencyWriteNoReply(
-                cmdSetLevel(m_session->civAddress(), level::kRfPower,
-                            percentToLevelRaw(m_preTuneTxPowerPercent)),
-                "level.rfPower");
-        }
-        const qint64 now = nowMs();
-        // No-reply emergency writes retire synchronously, one per pump. Drain
-        // the bounded teardown burst instead of assuming it will forever have
-        // exactly three members (CW abort, unkey, XFC release, optional power
-        // restore today).
-        for (int i = 0; i < 64 && !m_civScheduler.idle(); ++i) {
-            pumpCiv(now);
-        }
+        sendDisconnectSafetyWrites(!standbyPending);
     }
 
     for (QTimer** t : {&m_meterTimer, &m_linkTimer, &m_civDetectTimer}) {
@@ -1137,6 +1279,10 @@ void IcomCivBackend::disconnectRadio()
     m_rxResampler.reset();
     m_scope.reset();
     m_receivers = {};
+    m_antennaConnectorModes = {1, -1, -1, -1};
+    m_rxAntennaConnectorMode = -1;
+    m_lastDualAntennaPoll.reset();
+    m_lastAntennaSettingsPoll.reset();
     m_dualInitialized = false;
     m_dualPanOpening = m_dualPanClosing = m_dualWatchOwned = m_dualPanHasOpened = false;
     m_dualMainMonitorPan = 0;
@@ -1223,6 +1369,11 @@ void IcomCivBackend::disconnectRadio()
     m_preTuneTxPowerPercent = -1;
     if (m_connected) {
         m_connected = false;
+        if (!standbyOutcome.isEmpty()) {
+            qCInfo(lcIcomLink).noquote() << standbyOutcome;
+            emit disconnectStatus(standbyOutcome);
+            if (!alive) { return; }
+        }
         emit disconnected();
     }
 }
@@ -1800,6 +1951,12 @@ void IcomCivBackend::publishPreampControls()
 
 void IcomCivBackend::onSessionDisconnected(const QString& reason)
 {
+    if (m_standbyPhase != StandbyPhase::Idle) {
+        finishStandbyDisconnect(m_standbyPowerSent
+            ? tr("Icom standby unconfirmed because the control session ended.")
+            : tr("Icom standby skipped because the control session ended."));
+        return;
+    }
     m_mainModeConfirmed = false;
     m_pendingMainVfoEdit.reset();
     m_tuneTimer->stop();
@@ -2719,6 +2876,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     if (!m_connected || sessionGeneration != m_sessionGeneration) {
         return;
     }
+    if (m_standbyPhase != StandbyPhase::Idle) {
+        handleStandbyCivFrame(incoming);
+        return;
+    }
     CivFrame frame = incoming;
     if ((hasDualReceivers() || hasSelectedBandDualwatch()) && m_civReported != 0 && frame.from != m_civReported
         && frame.cmd != cmd::kReadId) {
@@ -2965,11 +3126,15 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         // A window placed for the refused tune must not stay on screen either.
         resetScopeEdgeState();
     }
-    if (!identityReply && !scopeSourceReply) {
-        pumpCiv(frameAtMs);
-    }
     const bool isPttState = frame.cmd == cmd::kControl && frame.hasSub
         && frame.sub == control::kPtt && !frame.data.empty();
+    // Adopt a PTT report before another queued control can reach the radio.
+    const auto pumpAfterPttState = qScopeGuard([this, isPttState, frameAtMs] {
+        if (isPttState) { pumpCiv(frameAtMs); }
+    });
+    if (!identityReply && !scopeSourceReply && !isPttState) {
+        pumpCiv(frameAtMs);
+    }
     if (observation == IcomCivScheduler::Observation::Stale && !isPttState) {
         qCWarning(lcIcomScheduler)
             << "suppressed stale CI-V completion" << frame.cmd << frame.sub;
@@ -4449,6 +4614,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
 
 void IcomCivBackend::onAudio(const std::vector<float>& mono)
 {
+    // The standby preflight keeps CI-V alive after Disconnect, but retires
+    // receive audio immediately, including the legacy signal consumers.
+    if (m_standbyPhase != StandbyPhase::Idle) { return; }
+
     // Audio can precede CI-V identity. Until it arrives the negotiated feed
     // could be a selected-band radio's IF or a mix of both receivers.
     if (!m_connected || m_civReported == 0 || m_civAmbiguous) { return; }
@@ -4680,6 +4849,9 @@ std::string IcomCivBackend::semanticKey(std::span<const std::uint8_t> frame) con
     if (!parsed) {
         return {};
     }
+    if (hasDualReceivers() && isReceiverAntennaCommand(*parsed)) {
+        return "receiver." + std::to_string(parsed->sub) + ".antenna";
+    }
     if (hasDualReceivers() && parsed->hasSub
         && (parsed->cmd == 0x25 || parsed->cmd == 0x26 || parsed->cmd == 0x29)) {
         std::string key = "receiver." + std::to_string(parsed->sub)
@@ -4778,6 +4950,10 @@ IcomCivBackend::confirmationFor(std::span<const std::uint8_t> frame) const
         if (parsed->cmd == 0x25 || parsed->cmd == 0x26) {
             return buildFrameSub(addr, parsed->cmd, parsed->sub);
         }
+        if (isReceiverAntennaCommand(*parsed)) {
+            return decodeReceiverAntenna(*parsed)
+                ? std::optional(cmdReadReceiverAntenna(addr, parsed->sub)) : std::nullopt;
+        }
         if (parsed->cmd == 0x29 && parsed->data.size() >= 2) {
             return buildFrameSub(addr, 0x29, parsed->sub,
                 std::span<const std::uint8_t>(parsed->data).first(2));
@@ -4846,6 +5022,7 @@ void IcomCivBackend::queueRead(const std::vector<std::uint8_t>& frame,
                                qint64 notBeforeMs,
                                std::vector<std::uint8_t> replyDataPrefix, bool coalesce)
 {
+    if (m_standbyPhase != StandbyPhase::Idle) { return; }
     const std::vector<std::uint8_t> wire = receiverCommand(frame);
     const std::optional<CivFrame> parsed = parseFrame(wire);
     if (!parsed || (hasSelectedBandDualwatch() && !selectedBandCommandAllowed(*parsed, false))) {
@@ -4884,8 +5061,10 @@ void IcomCivBackend::queueWrite(const std::vector<std::uint8_t>& frame,
                                 const std::string& key,
                                 IcomCivScheduler::Priority priority,
                                 bool supersedes,
-                                bool coalesce, const std::optional<TxCoordinator::Command>& command)
+                                bool coalesce, const std::optional<TxCoordinator::Command>& command,
+                                std::optional<int> requiredTxReceiver)
 {
+    if (m_standbyPhase != StandbyPhase::Idle) { return; }
     IcomCivScheduler::Request request;
     const auto parsed = parseFrame(frame);
     if (hasSelectedBandDualwatch() && (!parsed || !selectedBandCommandAllowed(*parsed, true))) {
@@ -4910,6 +5089,7 @@ void IcomCivBackend::queueWrite(const std::vector<std::uint8_t>& frame,
     request.supersedes = supersedes;
     request.coalesce = coalesce;
     request.txCommand = command;
+    request.requiredTxReceiver = requiredTxReceiver;
     m_civScheduler.enqueue(std::move(request), nowMs());
 }
 
@@ -4931,6 +5111,14 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
     if (!m_session || !m_connected) {
         serviceSchedulerWaiters(nowMs);
         return;
+    }
+    const bool antennaRouting = profileFor(*m_model).antennaRouting.has_value();
+    if (antennaRouting) {
+        const bool receiveConfirmed = antennaWritesAllowed(nowMs);
+        m_civScheduler.invalidateMatching([this, receiveConfirmed](const IcomCivScheduler::Request& request) {
+            return request.acceptsGenericReply && request.key.ends_with(".antenna")
+                && (!receiveConfirmed || !antennaReceiverAllowed(request.requiredTxReceiver));
+        });
     }
     const std::optional<IcomCivScheduler::Dispatch> dispatch = m_civScheduler.takeNext(nowMs);
     if (!dispatch) {
@@ -4970,7 +5158,17 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         && dispatch->frame == cmdReadSetting(m_session->civAddress(), profileFor(*m_model).dualReceiver->lanOutputItem)) {
         m_lanOutputReadStartedAt = nowMs;
     }
-    m_session->sendCiv(dispatch->frame, dispatch->txCommand);
+    std::function<bool()> replayAllowed;
+    if (antennaRouting && dispatch->supersedes && dispatch->key.ends_with(".antenna")) {
+        replayAllowed = [backend = QPointer<IcomCivBackend>(this), sequence = dispatch->sequence] {
+            if (!backend || !backend->m_connected || backend->m_dualRestoring) { return false; }
+            const qint64 now = backend->nowMs();
+            const auto* write = backend->m_civScheduler.replayableWrite(sequence, now);
+            return write && backend->antennaWritesAllowed(now)
+                && backend->antennaReceiverAllowed(write->requiredTxReceiver);
+        };
+    }
+    m_session->sendCiv(dispatch->frame, dispatch->txCommand, std::move(replayAllowed));
     if (dispatch->key == "scope.edgewin") {
         // The hold and the blank-sweep drop run from the wire, not the queue:
         // behind a memory recall's writes an edge write can wait seconds.
@@ -5308,12 +5506,13 @@ void IcomCivBackend::terminateScheduler(
 }
 
 void IcomCivBackend::sendUserCommand(const std::vector<std::uint8_t>& frame,
-                                    const std::optional<TxCoordinator::Command>& command)
+                                    const std::optional<TxCoordinator::Command>& command,
+                                    std::optional<int> requiredTxReceiver)
 {
     if (m_dualRestoring) { return; }
     const std::vector<std::uint8_t> wire = receiverCommand(frame);
     if (wire != frame) {
-        sendUserCommand(wire, command);
+        sendUserCommand(wire, command, requiredTxReceiver);
         return;
     }
 
@@ -5333,7 +5532,7 @@ void IcomCivBackend::sendUserCommand(const std::vector<std::uint8_t>& frame,
         && !parsed->data.empty() && parsed->data.front() == 0;
     queueWrite(frame, key, failSafeUnkey ? IcomCivScheduler::Priority::Emergency
                                         : IcomCivScheduler::Priority::Operator,
-               true, true, command);
+               true, true, command, requiredTxReceiver);
     if (const auto confirmation = confirmationFor(frame)) {
         // Let the radio apply the write before asking.  The confirmation has
         // the same semantic generation, while any read already on the wire is
@@ -6048,6 +6247,10 @@ void IcomCivBackend::setPanAttenuator(const QString&, int step)
 ReceiveDispatch IcomCivBackend::requestSliceControl(int sliceId, const SliceControlRequest& request)
 {
     using Field = SliceControlRequest::Field;
+    if (m_model && profileFor(*m_model).antennaRouting
+        && request.field == Field::TxAntenna && request.valid()) {
+        return requestDualAntenna(sliceId, std::get<QString>(request.value), true);
+    }
     if (hasDualReceivers() && request.valid() && sliceId >= 0 && sliceId < 2) {
         if (request.field == Field::ActiveSlice) {
             setActiveSlice(sliceId);
@@ -6289,6 +6492,9 @@ ReceiveDispatch IcomCivBackend::requestSliceSquelch(int sliceId, const SliceSque
 
 ReceiveDispatch IcomCivBackend::requestSliceRxAntenna(int sliceId, const QString& antenna)
 {
+    if (m_model && profileFor(*m_model).antennaRouting) {
+        return requestDualAntenna(sliceId, antenna, false);
+    }
     if (!m_connected || !m_session || sliceId != 0 || !m_model || !profileFor(*m_model).rxAntenna
         || !profileFor(*m_model).rxAntenna->selectable
         || (antenna.compare(QLatin1String("ANT1"), Qt::CaseInsensitive) != 0
@@ -6920,6 +7126,7 @@ bool IcomCivBackend::refuseKeyingInReceiveOnlyMode()
 
 void IcomCivBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)
 {
+    if (m_standbyPhase != StandbyPhase::Idle) { return; }
     if (!TxCoordinator::Command{operation, key}.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -7002,6 +7209,7 @@ void IcomCivBackend::clearDerivedForwardPower()
 
 void IcomCivBackend::setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)
 {
+    if (m_standbyPhase != StandbyPhase::Idle) { return; }
     if (!TxCoordinator::Command{operation, on}.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -8174,6 +8382,10 @@ void IcomCivBackend::invokeExtension(const QString& ns, const QString& verb, qui
         return;
     }
     if (verb == QLatin1String("power.wake")) {
+        if (m_standbyPhase != StandbyPhase::Idle) {
+            emit extensionError(requestId, tr("The radio is disconnecting."));
+            return;
+        }
         const QVariantMap selection = arg.toMap();
         bool modelOk = false;
         bool addressOk = false;

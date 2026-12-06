@@ -759,6 +759,11 @@ public:
                                const DaxTxAudioPermit& captured,
                                std::function<void(const DaxTxAudioPermit&)> completion);
     QJsonObject daxTxOwnershipSnapshot() const;
+    // What the model knows about each stage of the DAX TX chain, for
+    // DaxTxChain::build(): the stream, its radio-reported owner and selection,
+    // another client's selected dax_tx stream if there is one, the radio's
+    // `transmit dax` flag and the interlock's transmit state (#4640).
+    QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
     bool daxTxStreamReady() const;
@@ -1030,7 +1035,7 @@ public:
     void resolveMultiFlexConflict(quint32 handle);
     // Called by MainWindow when the user cancels the conflict dialog.
     void cancelMultiFlexConflict();
-    void disconnectFromRadio();
+    void disconnectFromRadio(bool requestStandby = false);
     void forceDisconnect();  // Close TCP but allow auto-reconnect
     // Send `radio reboot` (FlexLib Radio.cs:2575), surface a notification to
     // the operator, then trigger forceDisconnect so the standard reconnect
@@ -1536,6 +1541,7 @@ signals:
     // Radio CONFIGURATION advice that does not end the session. See
     // IRadioBackend::configurationWarning for why this is a separate channel.
     void configurationWarning(const QString& msg);
+    void disconnectStatus(const QString& message);
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951): forwarded from
     // WanConnection. UI is expected to prompt the operator and call
     // accept/rejectPresentedWanCert() in response.
@@ -2479,7 +2485,7 @@ private:
     void dispatchSliceWfmDeemphasis(int microseconds);
     void dispatchSliceWfm(const SliceWfmRequest& request);
     void dispatchSliceSquelch(const SliceSquelchRequest& request);
-    void dispatchSliceRxAntenna(const QString& antenna);
+    void dispatchSliceRxAntenna(const QString& antenna, const QString& previous);
     void dispatchSliceLock(bool locked);
     void dispatchSliceControl(const SliceControlRequest& request);
     void dispatchTransmitControl(const TransmitControlRequest& request);
@@ -3213,6 +3219,8 @@ private:
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
     bool        radioReceivingForTransmitDax() const;
+    bool        localTxCompletionDrained() const;
+    void        observePttForSelection(bool keyed);
     QSet<quint32> m_deadDaxRxSeen;
     QSet<quint32> m_externalDaxTxSeen;
     QSet<quint32> m_externalDaxRxSeen;

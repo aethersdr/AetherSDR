@@ -5,6 +5,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "gui/CenterMarkSlider.h"
+#include "gui/TuningIndicatorBar.h"
 #include "gui/VfoWidget.h"
 #include "models/RadioModel.h"
 
@@ -19,6 +20,48 @@ class VfoDaxReservedTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void tuningIndicatorDisclosesInput()
+    {
+        using State = TuningIndicatorModel::State;
+        using Status = DecoderAudioModel::RouteStatus;
+        VfoWidget vfo;
+        TuningIndicatorBar* bar = vfo.tuningIndicatorBar();
+        QVERIFY(bar);
+        QCOMPARE(bar->sizeHint().width(), 0);
+
+        TuningIndicatorModel::Reading reading;
+        reading.state = State::NoSignal;
+        reading.routeStatus = Status::SharedRxAudio;
+        bar->setReading(reading);
+        QVERIFY(bar->sizeHint().width() > 0);
+        QVERIFY(bar->toolTip().startsWith(QStringLiteral("no signal. RX: shared audio.")));
+        QVERIFY(bar->toolTip().contains(QStringLiteral("mixes every audible slice")));
+        QCOMPARE(bar->accessibleDescription(), bar->toolTip());
+
+        reading.routeStatus = Status::DaxTransportUnavailable;
+        bar->setReading(reading);
+        QVERIFY(bar->toolTip().startsWith(QStringLiteral("no signal. RX: unavailable.")));
+        QCOMPARE(bar->accessibleDescription(), bar->toolTip());
+
+        reading.routeStatus = Status::Bound;
+        reading.state = State::Off;
+        reading.offsetHz = -31;
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("tuned 31 Hz low"));
+        reading.offsetHz = 32;
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("tuned 32 Hz high"));
+        QCOMPARE(bar->accessibleDescription(), QStringLiteral("tuned 31 Hz low"));
+        QTRY_COMPARE(bar->accessibleDescription(), bar->toolTip());
+
+        reading.state = State::Centered;
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("centered"));
+        bar->setReading({});
+        QCOMPARE(bar->accessibleDescription(), QString());
+        QCOMPARE(bar->sizeHint().width(), 0);
+    }
+
     void reservedChannelIsNamedAndSelectable()
     {
         RadioModel radio;

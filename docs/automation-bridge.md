@@ -3019,6 +3019,8 @@ read callback.
 ← {"ok":true,"disconnect":true,"requested":true,"deferred":true}
 ```
 
+For an IC-705 or IC-7300MK2 with **Enter standby on Disconnect** enabled in the connection dialog, `disconnect` follows the same standby checks as the visible Disconnect action. The bridge response acknowledges scheduling. Read the radio's connection state and the UI status message for the outcome. **Wake Icom on connect** is independent of standby.
+
 Bare-line forms are also accepted:
 
 ```text
@@ -3439,6 +3441,52 @@ Every field supports the same `property` narrowing, including booleans,
 identity strings and reasons. Bare lines use `get daxtx [property]`; there is
 no stream selector.
 
+The reply also carries `txChain`, beside `daxtx` and not inside it (`daxtx` is
+unchanged, and the `txChain` property returns the block alone). `txChain` is the
+DAX TX chain's own verdict, the same block the Help → Slice Troubleshooting…
+report carries as `audio_devices.tx_chain`. It answers "audio is being sent and there
+is no RF" by naming the first stage that is missing:
+
+| Stage | True when |
+|---|---|
+| `stream_created` | this client has a `dax_tx` stream |
+| `stream_selected` | the radio reports that stream as this client's and selected |
+| `dax_source_on` | while transmitting: the radio has reported `transmit dax=1`, or the active producer uses the low-latency route. WSPR and other producers holding the DAX source require the radio's flag even when the engine default is low latency. The detail identifies pending changes and missing radio status. In receive it is not judged (`judged` is false): TCI and AetherSDR's own sources set the flag at key-up, and a CAT, footswitch or MOX over uses it as it stands |
+| `radio_transmitting` | the interlock reports transmit |
+| `audio_reaching_radio` | since the last key-up (`feed.keyed_seq`), the most recent block on the DAX path went out (`feed.last_outcome` is `sent`), and the TCI layer has not dropped a frame after it for a reason other than `not_tx_client`. `last_outcome_seq` orders the two layers and the key-up; an outcome older than the key-up belongs to an earlier over and is not counted |
+
+`first_missing` is the first stage that is false, `verdict` says it in a
+sentence, and `foreign_owner` is the handle of another client that holds a
+selected `dax_tx` stream, when there is one. The stream and key stages describe
+the moment of the read. The counters run from app start, so the audio stage is
+judged on the most recent engine outcome and the transmit owner's latest TCI drop
+(`last_owner_drop` and `last_owner_drop_seq`) since the key-up. Traffic from other
+clients leaves that owner's fault visible until newer engine output. Neither a good over earlier
+in the session nor a block dropped in receive speaks for the over in progress.
+It is not judged on age: one good block followed by silence still reads as
+present until the next key-up.
+
+When this client has no stream and another client holds the selected one, the
+`stream_created` detail names that client instead of advising a new stream.
+
+`feed` holds those counters: blocks in on the DAX path, packets sent
+(FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
+dropped inside the audio engine by reason (`wspr_active`,
+`stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
+`mic_voice_active`, `input_rejected`). Final stream-permit refusals count packets
+in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
+refusals enter `blocks_dropped`. The snapshot includes
+`blocks_dropped`, `last_drop`, `last_outcome` (`none`, `sent` or `dropped`),
+`last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
+beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
+means the packet left the audio engine: one refused at the very end of an over
+is still counted. On Linux and macOS, bridge audio stopped before the engine
+(RADE active, or the engine's DAX TX mode off) is not counted by either layer. `feed.tci` is the TCI layer's count
+of frames that never got that far (`not_tx_client`, `tx_context_closed`,
+`malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
+is null only when the app has no TCI server object. A new drop reason is
+logged once per episode under `aether.dax` or `aether.cat`, not once per block.
+
 | Field | Meaning |
 |---|---|
 | `available` | The current session supports DAX TX stream ownership. |
@@ -3813,6 +3861,16 @@ the request to the radio path but radio-authoritative keyed state never returned
 Read that snapshot beside `civ incident`: together they distinguish WebSocket
 ingress, TCI routing, CI-V scheduling, the serial data pipe, the RS-BA1 lease,
 and broad UDP/socket loss.
+
+`txAudio` in the same snapshot counts TX audio frames from TCI clients:
+`frames_in`, `frames_forwarded` to the audio engine, and `dropped` by reason
+(`not_tx_client`: the sender does not hold transmit, which includes a refused
+key-up; `tx_context_closed`; `malformed`), with `last_drop`. The same counts
+are `feed.tci` in [`get daxtx`](#get-daxtx)'s `txChain`, beside what the audio
+engine then did with the forwarded frames. A client whose audio shows only as
+`not_tx_client` never reached the radio. Every forwarded frame is one
+`blocks_in` there, including one dropped as `wspr_active` while the built-in
+WSPR beacon is sending.
 
 For Icom, `unkeySettleCount` counts the bounded TCI presentation barriers used
 after an owned unkey. A growing `suppressedRekeyCount` means delayed CI-V
@@ -4610,6 +4668,13 @@ path to test MAIN-only connection, confirmed SUB enable and retirement. Closed
 SUB scope frames must not recreate its pane. Background drag and zoom must
 change radio-reported window edges, preserve both dial frequencies and leave
 the other receiver's window unchanged, including when both use the same band.
+
+For Icom antenna checks, use `slice select <id>` before `slice rxant <port>`.
+`get slice <id>` reports `rxAntennaList` and `txAntennaList` alongside the
+current values. The bridge returns `requested: true` when it submits a choice.
+The backend can still refuse it or cancel it before dispatch. Confirm the result
+with `get slice <id> rxAntenna` and the tagged `29 <receiver> 12` reply in
+`civ trace`.
 
 `modulationInputs` reports separate DATA OFF/D1/D2/D3 menu numbers and
 radio-read source values/names. Missing values mean no readback yet. These

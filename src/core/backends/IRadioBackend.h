@@ -1297,6 +1297,7 @@ signals:
     void connectionPingMeasured(int milliseconds);
     void connected();
     void disconnected();
+    void disconnectStatus(const QString& message);
     void connectionError(const QString& reason);
 
     // A RADIO-CONFIGURATION problem the operator should fix that does not end the

@@ -70,6 +70,7 @@ public:
     // ---- lifecycle ----
     void connectRadio(const RadioConnectRequest& request) override;
     void disconnectRadio() override;
+    void disconnectRadio(const RadioDisconnectRequest& request) override;
     [[nodiscard]] bool isConnected() const override;
 
     // ---- intents DOWN ----
@@ -192,6 +193,11 @@ private:
     // path cannot make that queued-delivery race deterministic.
     friend struct IcomCivBackendTestAccess;
 
+    void sendDisconnectSafetyWrites(bool abortCw);
+    void sendStandbyCiv(const std::vector<std::uint8_t>& frame);
+    void handleStandbyCivFrame(const CivFrame& frame);
+    void finishStandbyDisconnect(const QString& message);
+
     void queueTuneAudioFrame();
     [[nodiscard]] int stopTuneProducer();
     // The RF-power level write itself, bypassing setTxPower()'s TUNE handling.
@@ -286,14 +292,16 @@ private:
     // puts the transmit indicator back where the radio is. See the definition.
     bool refuseKeyingInReceiveOnlyMode();
     void sendUserCommand(const std::vector<std::uint8_t>& frame,
-                         const std::optional<TxCoordinator::Command>& command = {});
+                         const std::optional<TxCoordinator::Command>& command = {},
+                         std::optional<int> requiredTxReceiver = {});
     void applyKeying(bool key, const std::optional<TxCoordinator::Command>& command);
     void queueRead(const std::vector<std::uint8_t>& frame, const std::string& key,
                    IcomCivScheduler::Priority priority, qint64 notBeforeMs = 0,
                    std::vector<std::uint8_t> replyDataPrefix = {}, bool coalesce = true);
     void queueWrite(const std::vector<std::uint8_t>& frame, const std::string& key,
                     IcomCivScheduler::Priority priority, bool supersedes = true,
-                    bool coalesce = true, const std::optional<TxCoordinator::Command>& command = {});
+                    bool coalesce = true, const std::optional<TxCoordinator::Command>& command = {},
+                    std::optional<int> requiredTxReceiver = {});
     void queueEmergencyWriteNoReply(const std::vector<std::uint8_t>& frame,
                                     const std::string& key);
     void pumpCiv(qint64 nowMs);
@@ -381,6 +389,14 @@ private:
     void warnScopeRejection(const ScopeDecoder& decoder);
     bool handleDualReceiverFrame(const CivFrame& frame);
     void publishDualReceiver(int receiver);
+    void pollDualAntennas(qint64 now);
+    bool handleDualAntennaFrame(const CivFrame& frame);
+    void publishDualAntenna(int receiver);
+    ReceiveDispatch requestDualAntenna(int receiver, const QString& name, bool transmit);
+    bool antennaWritesAllowed(qint64 now) const;
+    bool antennaReceiverAllowed(std::optional<int> requiredTxReceiver) const;
+    bool antennaSelectionAvailable(AntennaSelection selection) const;
+    bool rxAntennaAvailable(std::uint8_t port) const;
     void syncDualTransmit();
     void writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter);
     std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame,
@@ -403,6 +419,7 @@ private:
         std::uint8_t data = 0;
         int filter = 1;
         bool modeKnown = false;
+        std::optional<AntennaSelection> antenna;
         bool modeWritePending = false;
         std::array<int, 3> slotWidths{};
         int widthHz = 0;
@@ -436,6 +453,10 @@ private:
         std::unique_ptr<Resampler> audio;
     };
     std::array<ReceiverState, 2> m_receivers;
+    std::array<int, 4> m_antennaConnectorModes{{1, -1, -1, -1}};
+    int m_rxAntennaConnectorMode = -1;
+    std::optional<qint64> m_lastDualAntennaPoll;
+    std::optional<qint64> m_lastAntennaSettingsPoll;
     bool m_dualInitialized = false;
     std::optional<bool> m_dualSplit;
     std::optional<int> m_dualRequestedTxReceiver;
@@ -518,6 +539,10 @@ private:
     bool m_wakeOnConnect = false;
     bool m_waitingForWake = false;
     uint m_wakeModelId = 0;
+    enum class StandbyPhase { Idle, ReadSetting, CheckReceive, ConfirmReceive, AwaitAck, Finishing };
+    StandbyPhase m_standbyPhase = StandbyPhase::Idle;
+    bool m_standbyPowerSent = false;
+    QString m_standbyOutcome;
     bool m_memoryRefreshActive = false;
     quint64 m_memoryRefreshGeneration = 0;
     QSet<int> m_memoryRefreshReplies;

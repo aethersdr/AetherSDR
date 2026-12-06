@@ -34,6 +34,7 @@ void TransmitModel::resetDaxSessionState()
     m_pendingDaxAnswers.clear();
     m_daxRequested = false;
     m_daxOn = false;
+    m_reportedDax.reset();
 }
 
 void TransmitModel::resetState()
@@ -179,6 +180,9 @@ void TransmitModel::applyChanges(const TransmitDelta& d)
         const int v = *d.companderLevel;
         if (m_companderLevel != v) { m_companderLevel = v; micChanged = true; }
         if (m_dexpLevel != v)      { m_dexpLevel = v;      phoneChanged = true; }
+    }
+    if (d.dax.has_value()) {
+        m_reportedDax = d.dax;
     }
     micChanged |= assign(d.dax, m_daxOn);
     micChanged |= assign(d.sbMonitor, m_sbMonitor);

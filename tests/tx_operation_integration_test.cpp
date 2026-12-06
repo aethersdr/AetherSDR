@@ -42,6 +42,8 @@
 #endif
 
 #include <QCoreApplication>
+#include <QJsonDocument>
+#include <QLoggingCategory>
 #include <QEvent>
 #include <QEventLoop>
 #include <QElapsedTimer>
@@ -282,6 +284,18 @@ public:
         io.m_clients[socket.id()].keepAlive = TciKeepAlive(*now);
     }
     static void tciKeepAliveTick(TciServer& server) { server.m_io->checkKeepAlive(); }
+    // TX audio straight into the IO worker, with the transmit holder and the
+    // coordinator context set by hand: no listener, no socket.
+    static void tciReceiveBinary(TciServer& server, quint64 client, const QByteArray& frame)
+    {
+        server.m_io->receiveBinary(client, frame);
+    }
+    static void setTciTxHolder(TciServer& server, quint64 client, const TxCoordinator::Context& context)
+    {
+        server.m_io->m_txClient = client;
+        server.m_io->m_tciTxContext = context;
+    }
+    static QJsonObject tciTxAudio(const TciServer& server) { return server.m_io->txAudioSnapshot(); }
     // The worker's own close path: live goes false and the producer is
     // invalidated before the controller hears clientClosed.
     static void dropNativeTciClient(TciServer& server, TciClient& socket)
@@ -3842,6 +3856,60 @@ void tciDeselectedRefusalLogsPerNotice()
         "a retry loop logs one refusal line per notice, not one per request");
 }
 
+QStringList* g_txChainWarnings = nullptr;
+QStringList* g_txChainInfos = nullptr;
+QtMessageHandler g_txChainForward = nullptr;
+void captureTxChainLine(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    const bool ours = qstrcmp(context.category, "aether.dax") == 0 || qstrcmp(context.category, "aether.cat") == 0;
+    if (ours && type == QtWarningMsg && g_txChainWarnings) { *g_txChainWarnings << message; }
+    else if (ours && type == QtInfoMsg && g_txChainInfos) { *g_txChainInfos << message; }
+    else if (g_txChainForward) { g_txChainForward(type, context, message); }
+}
+
+// The refusal already warns once (#7646). The audio a client goes on sending
+// after it is counted, and must not add a second warning for the same refusal.
+void tciRefusedKeyUpAudioAddsNoSecondWarning()
+{
+    constexpr int kFrames = 50;
+    DaxTciFixture f(false);
+    TciAudioHeader header{};
+    header.sampleRate = 48000;
+    header.format = 3;
+    header.length = 8;
+    header.type = 2;
+    header.channels = 2;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+    QStringList warnings;
+    QStringList infos;
+    g_txChainWarnings = &warnings;
+    g_txChainInfos = &infos;
+    g_txChainForward = qInstallMessageHandler(captureTxChainLine);
+    // aether.cat shows warnings only by default; let its info line through.
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.cat.info=true"));
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    for (int i = 0; i < kFrames; ++i) {
+        TxOperationIntegrationTestAccess::tciReceiveBinary(f.server, f.client.id(), frame);
+    }
+    QLoggingCategory::setFilterRules(QString());
+    qInstallMessageHandler(g_txChainForward);
+    g_txChainForward = nullptr;
+    g_txChainWarnings = g_txChainInfos = nullptr;
+    const QJsonObject txAudio = TxOperationIntegrationTestAccess::tciTxAudio(f.server);
+    std::printf("    refused key-up then %d frames: warnings=%lld infos=%lld not_tx_client=%d\n", kFrames,
+                static_cast<long long>(warnings.size()), static_cast<long long>(infos.size()),
+                txAudio.value("dropped").toObject().value("not_tx_client").toInt());
+    for (const QString& line : warnings) { std::printf("      warning: %s\n", qPrintable(line)); }
+    check(txAudio.value("dropped").toObject().value("not_tx_client").toInt() == kFrames
+          && txAudio.value("frames_forwarded").toInt() == 0,
+          "audio sent after a refused key-up is counted as not_tx_client");
+    check(warnings.size() == 1 && warnings.front().contains(QLatin1String("DAX-audio key-up refused")),
+          "the refusal is the only warning: the dropped audio adds none");
+    check(infos.size() == 1 && infos.front().contains(QLatin1String("reason=not_tx_client")),
+          "the dropped audio logs one informational line for the episode");
+}
+
 void tciDaxCreationKeepsOriginalRequest()
 {
     for (int interruption = 0; interruption < 7; ++interruption) {
@@ -3961,6 +4029,48 @@ void daxSelectionRecoversAfterAnOver()
     terminal.finish();
     check(f.f.radio.daxTxOwnershipSnapshot().value(QStringLiteral("canRelease")).toBool(),
         "selection becomes available once the original terminal cleanup drains");
+}
+
+void selectionAfterUnchangedPttReadback()
+{
+    for (const bool earlyUnkey : {false, true}) {
+        DaxTciFixture f;
+        RadioModel& radio = f.f.radio;
+        f.f.backend->caps.hasRadioPttReadback = true;
+        SliceDelta antennas;
+        antennas.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
+        antennas.txAntenna = QStringLiteral("ANT1");
+        SliceModel* slice = radio.slice(0);
+        slice->applyChanges(antennas);
+        f.text(QStringLiteral("aethersdr_ext_enable:true;"));
+
+        radio.setTransmit(true);
+        if (earlyUnkey) {
+            for (const bool keyed : {true, false}) {
+                TransmitDelta delta;
+                delta.mox = keyed;
+                radio.applyBackendTransmitDeltaForTest(delta);
+                radio.radioTransmitConfirmed(keyed);
+            }
+        }
+        radio.setTransmit(false);
+        check(radio.transmitOwnershipPending()
+                  && !radio.daxTxOwnershipSnapshot().value("canRelease").toBool(),
+              "DAX selection waits for fresh PTT readback after key-up");
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        check(slice->txAntenna() == QStringLiteral("ANT1"),
+              "TCI antenna selection waits for fresh PTT readback after key-up");
+
+        radio.radioTransmitConfirmed(false);
+        check(radio.transmitOwnershipPending()
+                  && radio.daxTxOwnershipSnapshot().value("canRelease").toBool(),
+              earlyUnkey ? "DAX selection recovers after early radio unkey"
+                         : "DAX selection recovers when the key was never observed");
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        check(slice->txAntenna() == QStringLiteral("ANT2"),
+              earlyUnkey ? "TCI antenna selection recovers after early radio unkey"
+                         : "TCI antenna selection recovers when the key was never observed");
+    }
 }
 
 void tciTxAntennaSetAfterAnOver()
@@ -4396,6 +4506,44 @@ void tciCwTextEndsWithItsClient()
         check(f.commands == QStringList({QStringLiteral("cwx:MINE"), QStringLiteral("cwx:OP")}),
               "once the operator has added text of their own, a client closing does not clear the buffer");
         delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        // The other order. The client is the latest sender, so its text is
+        // stopped, and the radio's one buffer cannot give up the client's text
+        // and keep the operator's: the earlier text goes with it.
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,MINE;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP"), QStringLiteral("cwx:MINE")}),
+              "fixture: the operator's text, then the client's, went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP"), QStringLiteral("cwx:MINE"), QStringLiteral("cwx:abort")}),
+              "a client that sent the latest CW text clears the buffer when it closes, earlier operator text included");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> first = connectClient(server, f.radio);
+        QPointer<TciClient> second = connectClient(server, f.radio);
+        A::nativeTciText(server, *first, QStringLiteral("cw_macros:0,ONE;"));
+        pump();
+        A::nativeTciText(server, *second, QStringLiteral("cw_macros:0,TWO;"));
+        pump();
+        A::dropNativeTciClient(server, *first);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:TWO")}),
+              "with two clients' text queued, the earlier sender closing leaves the buffer alone");
+        A::dropNativeTciClient(server, *second);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:TWO"), QStringLiteral("cwx:abort")}),
+              "and the later sender closing clears it");
+        delete first.data();
+        delete second.data();
     }
     {
         Fixture f;
@@ -4847,6 +4995,91 @@ void teardownReleasesHeldMoxOnce()
     }
 }
 
+#ifdef HAVE_WEBSOCKETS
+// TX audio that stops in the TCI IO worker, before AudioEngine, is counted by
+// the gate that stopped it (#4640). The server is never started, so no socket
+// is opened.
+void tciTxAudioDropsAreCountedByReason()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    RadioModel model;
+    TciServer server(&model);
+    TciAudioHeader header{};
+    header.sampleRate = 48000;
+    header.format = 3;
+    header.length = 8;
+    header.type = 2;
+    header.channels = 2;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+    const auto txAudio = [&] { return Access::tciTxAudio(server); };
+    const auto dropped = [&](const char* reason) {
+        return txAudio().value("dropped").toObject().value(QLatin1String(reason)).toInt();
+    };
+    const auto show = [&](const char* when) {
+        std::printf("    %s: %s\n", when, QJsonDocument(txAudio()).toJson(QJsonDocument::Compact).constData());
+    };
+    check(txAudio().value("frames_in").toInt() == 0 && txAudio().value("last_drop").toString().isEmpty()
+          && txAudio().value("last_outcome").toString() == QLatin1String("none"),
+          "a TCI server that has seen no TX audio reports zero frames and no drop");
+
+    Access::tciReceiveBinary(server, 42, frame);  // client 42 holds no transmit
+    Access::tciReceiveBinary(server, 42, frame);
+    show("sender does not hold transmit");
+    check(txAudio().value("frames_in").toInt() == 2 && txAudio().value("frames_forwarded").toInt() == 0
+          && dropped("not_tx_client") == 2
+          && txAudio().value("last_drop").toString() == QLatin1String("not_tx_client")
+          && txAudio().value("last_outcome").toString() == QLatin1String("dropped"),
+          "TX audio from a client that does not hold transmit is counted as not_tx_client");
+
+    // The client holds transmit, but the coordinator no longer admits its audio.
+    Access::setTciTxHolder(server, 42, TxCoordinator::Context{});
+    Access::tciReceiveBinary(server, 42, frame);
+    show("transmit context closed");
+    check(dropped("tx_context_closed") == 1
+          && txAudio().value("last_drop").toString() == QLatin1String("tx_context_closed"),
+          "TX audio the coordinator no longer admits is counted as tx_context_closed");
+
+    // Admitted, but not a usable TX audio frame: too short, then the wrong type.
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    Access::setTciTxHolder(server, 42, coordinator.mediaContext(producer, operation));
+    Access::tciReceiveBinary(server, 42, frame.left(8));
+    header.type = 1;
+    QByteArray rxTyped(reinterpret_cast<const char*>(&header), sizeof(header));
+    rxTyped.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+    Access::tciReceiveBinary(server, 42, rxTyped);
+    show("malformed frames");
+    check(dropped("malformed") == 2 && txAudio().value("last_drop").toString() == QLatin1String("malformed")
+          && txAudio().value("frames_in").toInt() == 5,
+          "a frame that is not usable TX audio is counted as malformed");
+
+    // A good frame from the admitted client is forwarded, not dropped.
+    Access::tciReceiveBinary(server, 42, frame);
+    show("good frame from the transmit holder");
+    check(txAudio().value("frames_forwarded").toInt() == 1 && dropped("malformed") == 2
+          && txAudio().value("last_outcome").toString() == QLatin1String("forwarded"),
+          "a good frame from the transmit holder is forwarded and is the last outcome");
+    for (const QString& reason : txAudio().value("dropped").toObject().keys()) {
+        check(dropped(qPrintable(reason)) >= 1, "every TCI drop reason was exercised");
+    }
+    Access::setTciTxHolder(server, 0, TxCoordinator::Context{});
+
+    // The same counts are in `tci routes`, and AudioEngine carries them so one
+    // read covers both layers.
+    check(server.routingSnapshot().value("txAudio").toObject() == txAudio(),
+          "tci routes publishes the same counts as txAudio");
+    AudioEngine audio;
+    server.setAudioEngine(&audio);
+    const QJsonObject viaAudio = audio.daxTxFeedDiagnostics().value("tci").toObject();
+    check(viaAudio.value("frames_in").toInt() == 6 && viaAudio.value("frames_forwarded").toInt() == 1,
+          "AudioEngine's feed diagnostics carry the TCI layer's counts");
+    server.setAudioEngine(nullptr);
+}
+#endif
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settings(QStringLiteral("tx-operation-integration"));
@@ -4918,8 +5151,10 @@ int main(int argc, char** argv)
 #ifdef HAVE_WEBSOCKETS
     tciCreatesOnlyAnAbsentDaxStream();
     tciDeselectedRefusalLogsPerNotice();
+    tciRefusedKeyUpAudioAddsNoSecondWarning();
     tciDaxCreationKeepsOriginalRequest();
     daxSelectionRecoversAfterAnOver();
+    selectionAfterUnchangedPttReadback();
     tciTxAntennaSetAfterAnOver();
     tciTxAntennaRefusalReArmsAfterAnOver();
     tciNativeDaxInputKeepsCapturedGrant();
@@ -4937,6 +5172,7 @@ int main(int argc, char** argv)
     tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();
     tciPromotionRechecksPermissionAfterReply();
+    tciTxAudioDropsAreCountedByReason();
 #endif
     return failures ? 1 : 0;
 }
