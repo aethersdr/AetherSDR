@@ -208,7 +208,7 @@ The rows are in the order the radio runs them:
 
 A gauge for the radio's EQ, leveler and CFC appears beside its row while that stage is on. It shows a reading only while you transmit. The compressor's reading is the P/CW applet's **Compression** gauge.
 
-**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW.
+**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW. TCI audio in USB counts as voice: digital modes sent over TCI (FT8 from WSJT-X, for example) get the radio's stages unless the rig is in DIGU or DIGL. The voice keyer and QSO playback never get them.
 
 The same answer shows in three other places:
 
