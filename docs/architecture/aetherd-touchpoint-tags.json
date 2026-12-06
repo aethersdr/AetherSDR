@@ -1966,5 +1966,29 @@
   "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
   "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
   "confidence": "medium"
+ },
+ "core/MicInputLevel.h": {
+  "tag": "universal",
+  "note": "Pure policy over a capture device's system input level: whether it can be read, raised and what to propose. No radio family in it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/OsInputVolume.h": {
+  "tag": "universal",
+  "note": "Reads and raises the operating system input level of a capture device (macOS CoreAudio; other platforms report unsupported). Host audio, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/QuietMicDetector.h": {
+  "tag": "universal",
+  "note": "Judges a captured microphone quiet per transmission from its peak; pure, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/TxAudioSource.h": {
+  "tag": "universal",
+  "note": "The origin tag of a transmit audio block (Microphone, ClientLeveled, EngineGenerated), carried across the radio seam; universal by definition, like IRadioBackend.h.",
+  "split": "",
+  "confidence": "high"
  }
 }
