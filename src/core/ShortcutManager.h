@@ -60,6 +60,34 @@ inline constexpr ShortcutSidedKey kShortcutSidedKeys[] = {
     {kShortcutKeyLeftAlt, "Left Alt"},     {kShortcutKeyRightAlt, "Right Alt"},
 };
 
+struct ShortcutNamedKey {
+    Qt::Key key;
+    const char* name;
+    const char* windowsName;
+};
+
+// Qt names neither Super key. Keep the portable spelling platform-neutral so a
+// settings file or CSV moves between operating systems; Windows may show the
+// familiar WIN spelling in native text.
+inline constexpr ShortcutNamedKey kShortcutNamedKeys[] = {
+    {Qt::Key_Super_L, "Left Super", "Left Win"},
+    {Qt::Key_Super_R, "Right Super", "Right Win"},
+};
+
+inline QString shortcutKeyName(int key, QKeySequence::SequenceFormat format)
+{
+    for (const auto& named : kShortcutNamedKeys) {
+        if (named.key != key)
+            continue;
+#ifdef Q_OS_WIN
+        if (format == QKeySequence::NativeText)
+            return QLatin1String(named.windowsName);
+#endif
+        return QLatin1String(named.name);
+    }
+    return {};
+}
+
 inline bool isShortcutSidedKey(int key)
 {
     for (const auto& s : kShortcutSidedKeys) {
@@ -219,23 +247,53 @@ inline QString shortcutKeyText(const QKeySequence& seq,
             return prefix + QLatin1String(s.name);
         }
     }
+    if (seq.count() == 1) {
+        const QString name = shortcutKeyName(seq[0].key(), format);
+        if (!name.isEmpty()) {
+            QString prefix = QKeySequence(seq[0].keyboardModifiers() | Qt::Key_F35)
+                                 .toString(format);
+            prefix.chop(3);   // "F35"
+            return prefix + name;
+        }
+    }
     return seq.toString(format);
+}
+
+// Shared parser body for the sided-key and named Super-key tables.
+inline QKeySequence shortcutKeyFromTextWithName(
+    const QString& text, QLatin1String name, Qt::Key key,
+    QKeySequence::SequenceFormat format)
+{
+    if (!text.endsWith(name, Qt::CaseInsensitive))
+        return {};
+    const QString prefix = text.left(text.size() - name.size());
+    if (prefix.isEmpty())
+        return QKeySequence(key);
+    const QKeySequence mods =
+        QKeySequence::fromString(prefix + QLatin1String("F35"), format);
+    if (mods.count() == 1 && mods[0].key() == Qt::Key_F35)
+        return QKeySequence(mods[0].keyboardModifiers() | key);
+    return {};
 }
 
 inline QKeySequence shortcutKeyFromText(const QString& text,
                                         QKeySequence::SequenceFormat format = QKeySequence::NativeText)
 {
     for (const auto& s : kShortcutSidedKeys) {
-        const QLatin1String name(s.name);
-        if (!text.endsWith(name, Qt::CaseInsensitive))
-            continue;
-        const QString prefix = text.left(text.size() - name.size());
-        if (prefix.isEmpty())
-            return QKeySequence(s.key);
-        const QKeySequence mods =
-            QKeySequence::fromString(prefix + QLatin1String("F35"), format);
-        if (mods.count() == 1 && mods[0].key() == Qt::Key_F35)
-            return QKeySequence(mods[0].keyboardModifiers() | s.key);
+        const QKeySequence parsed =
+            shortcutKeyFromTextWithName(text, QLatin1String(s.name), s.key, format);
+        if (!parsed.isEmpty())
+            return parsed;
+    }
+    for (const auto& named : kShortcutNamedKeys) {
+        const QKeySequence portable = shortcutKeyFromTextWithName(
+            text, QLatin1String(named.name), named.key, format);
+        if (!portable.isEmpty())
+            return portable;
+        const QKeySequence windows = shortcutKeyFromTextWithName(
+            text, QLatin1String(named.windowsName), named.key, format);
+        if (!windows.isEmpty())
+            return windows;
     }
     return QKeySequence::fromString(text, format);
 }
