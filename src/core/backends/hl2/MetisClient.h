@@ -95,6 +95,12 @@ public:
         // "no audio", it is "that slot is EADDR" — see ep2WriteTxAudio().
         bool hasCodec = false;
 
+        // The AK4951 board's gateware sidetone registers, 0x0f and 0x10. Written
+        // (rotation and on change) only when set: a bare HL2 never gets them.
+        bool gatewareSidetone = false;
+        int sidetoneVolume = 0;        // 0..kSidetoneVolumeMax; 0 = silent
+        int sidetonePitchHz = 600;     // clamped to 200..2250 on the wire
+
         // Whether the VersaClock should be locked to an external 10 MHz
         // reference at CL1. Carried here so start() can re-send the sequence:
         // the radio boots on its crystal, so every connect is a change.
@@ -284,6 +290,10 @@ public:
     // Turning it off also drops whatever speaker audio was queued, because that
     // audio has nowhere to go and must not leak into EADDR on the next frame.
     Q_INVOKABLE void setLocalCodec(bool present);
+
+    // The AK4951 gateware sidetone: whether to write 0x0f/0x10 at all, and
+    // their volume and pitch. A change is queued at once on a running session.
+    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz);
 
     // Stereo speaker audio for a codec radio: interleaved int16 L,R at 48 kHz,
     // the EP2 rate. Ignored outright when no codec is declared. Bounded — see
@@ -515,7 +525,8 @@ public:
 
     // Build the EP2 packet this client would send next, without sending it.
     // Exists so the gate can be tested on the exact bytes that would go out.
-    // `nowMs` is controlNowMs()'s clock; it only spaces I2C bus 2 traffic.
+    // `nowMs` is controlNowMs()'s clock; it spaces I2C bus 2 traffic and ages the
+    // keyer-idle report the AK4951 timing gate reads.
     std::array<std::uint8_t, kUsbPacketSize> buildNextControlPacket();
     std::array<std::uint8_t, kUsbPacketSize> buildNextControlPacket(qint64 nowMs);
 
@@ -706,6 +717,37 @@ private:
     // Whether this EP6 packet's ptt_resp may move the PTT: true only for a packet
     // ahead of every one already believed (modulo 2^32). Advances the fence.
     bool acceptPttSequence(std::uint32_t seq);
+    // ---- the AK4951 keyer timing gate (#7706 review) ----
+    //
+    // 0x0f carries the gateware keyer's PTT delay and 0x10 its hang time, and
+    // gateware 74.2 ends those countdowns on `delay ==` the target (iambic.v:187,
+    // :248, :258, :230), taking a write on receipt (cw_openhpsdr.v:35-38). A
+    // target that moves below a running count waits for the 18-bit counter to
+    // wrap, ~5.46 s at 48 kHz. So a CHANGED bank -- the session's first write
+    // included, the board may hold another program's values -- goes out only
+    // after an EP6 frame received since the change reports ptt_resp clear: on
+    // the AK4951 build that includes the keyer's own PTT, which is high in every
+    // countdown state (iambic.v:162; control.v:456, :800-805). Until then the
+    // rotation repeats the bank last applied; an unchanged bank repeats freely.
+    // The residual: a key-down after the radio built that frame and before the
+    // write lands (milliseconds) is not seen.
+    struct GatedBank {
+        std::optional<Cc> applied;          // last bank of this register on the wire
+        std::uint64_t changedAtReport = 0;  // m_pttReports when the value last changed
+    };
+    // Index into m_gated for a C0 byte, or -1 when the register is not gated.
+    [[nodiscard]] static int gatedIndex(std::uint8_t c0) noexcept;
+    // Whether the radio has reported its keyer idle, recently, since `since`.
+    [[nodiscard]] bool keyerIdleSince(std::uint64_t since, qint64 nowMs) const noexcept;
+    // Whether `bank` (a gated register's) may go on the wire now.
+    [[nodiscard]] bool gatedMayGo(const Cc& bank, qint64 nowMs) const noexcept;
+    // The bank a rotation slot of a gated register sends: `wanted` when it may go
+    // (and it becomes the applied one), else the applied bank, else nothing.
+    std::optional<Cc> gatedRotationBank(const Cc& wanted, qint64 nowMs);
+    // A gated register's value changed (or a session or the codec began): its next
+    // write waits for a report received after this one.
+    void markGatedChanged(std::uint8_t c0) noexcept;
+    void resetGatedBanks() noexcept;
     void bandscopeOnPacket(std::uint32_t seq, std::uint32_t drops,
                            std::span<const std::uint8_t> bytes);
     // Begin one arming cycle: raise wide_spectrum, clear the accumulator, arm
@@ -1313,6 +1355,18 @@ private:
     // this many in a row is a stream that restarted without a reset, ~0.17 s at
     // the slowest EP6 rate (381 packets/s at 48 kHz, one receiver).
     int m_pttStaleRun = 0;
+    // Fenced EP6 ptt_resp reports seen (non-ACK frames only), whether the newest
+    // said idle, and when it arrived (controlNowMs()). clearRadioPtt() clears the
+    // idle flag: a synthetic release is not a report.
+    std::uint64_t m_pttReports = 0;
+    bool m_pttLastReportIdle = false;
+    qint64 m_pttLastReportMs = 0;
+    // How old an idle report may be when a changed bank is built. The hang
+    // countdown starts at least one dot after the keyer leaves idle, and the
+    // fastest dot 0x0b's 6-bit speed can set (63 WPM) is 914 ticks, 19 ms: this
+    // leaves room for the trip to the radio. The PTT delay has no such margin.
+    static constexpr qint64 kKeyerIdleReportMaxAgeMs = 10;
+    std::array<GatedBank, 2> m_gated{};   // 0x0f, 0x10
     static constexpr int kPttStaleRunRestart = 64;
     // Telemetry rides the C&C bytes of every EP6 frame, so it parses ~3000x/s at
     // 384 kHz. The meters only need ~10 Hz; rate-limit the cross-thread emit so
