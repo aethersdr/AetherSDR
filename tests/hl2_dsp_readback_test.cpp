@@ -353,14 +353,12 @@ int main(int argc, char** argv)
         Hl2Backend backend;
         AetherSDR::RestoredRadioState restored;
         restored.extensionSchemaVersion = 1;
-        // Stamped with the curve, as every document this build writes is. The
-        // case is about the seed being one-shot; the curve keeps it from
-        // silently becoming a migration case as well.
+        // Under micPercent, as every document this build writes is, so the
+        // case about the seed being one-shot does not silently become a
+        // migration case as well.
         restored.extension = QJsonObject{
             {QStringLiteral("txSetpoints"),
-             QJsonObject{{QStringLiteral("micLevel"), 70},
-                         {QStringLiteral("micLevelCurve"),
-                          AetherSDR::hl2::kMicLevelCurve}}}};
+             QJsonObject{{QStringLiteral("micPercent"), 70}}}};
         backend.applyRestoredState(restored);
 
         Access::pushInitialState(backend);
@@ -373,12 +371,14 @@ int main(int argc, char** argv)
               "a transient link-up does not replay stale MIC state");
     }
 
-    // A stored level means what its curve said. Curve 3 is the client PC mic
-    // attenuator in percent. A curve-2 level above unity (modulator gain) has no
-    // attenuator equivalent and becomes 100 %; at or below unity it becomes the
-    // percent with the same attenuation; 0 stays a mute. Curve 1 (unstamped)
-    // goes through curve 2 first. A level stamped with the current curve is
-    // taken as written, so the migration is one-shot.
+    // The percent lives under micPercent and is taken as written. A document
+    // without it is a legacy one: micLevel means what its curve said. A curve-2
+    // level above unity (modulator gain) has no attenuator equivalent and
+    // becomes 100 %; at or below unity it becomes the percent with the same
+    // attenuation; 0 stays a mute. Curve 1 (unstamped) goes through curve 2
+    // first. A legacy micLevel stamped curve 3 was already a percent (builds of
+    // this change before the key moved). The migrated level is written back
+    // under micPercent, so the migration is one-shot.
     {
         using Access = AetherSDR::hl2::Hl2DspReadbackTestAccess;
         // A fresh backend per row: applyRestoredState arms a one-shot seed.
@@ -418,7 +418,24 @@ int main(int argc, char** argv)
                   {QStringLiteral("micLevel"), 70},
                   {QStringLiteral("micLevelCurve"),
                    AetherSDR::hl2::kMicLevelCurve}}) == 70,
-              "a level stamped with the current curve is taken as written");
+              "a legacy level stamped curve 3 is a percent and taken as written");
+        // micPercent is read as written: 40 would migrate to 63 as curve 1.
+        for (const int percent : {0, 1, 40, 70, 100}) {
+            const int got = restoredLevel(
+                QJsonObject{{QStringLiteral("micPercent"), percent}});
+            std::printf("  micPercent: %3d restores as %3d %%\n", percent, got);
+            check(got == percent, "a stored micPercent is taken as written");
+        }
+        check(restoredLevel(QJsonObject{
+                  {QStringLiteral("micPercent"), 30},
+                  {QStringLiteral("micLevel"), 100},
+                  {QStringLiteral("micLevelCurve"), 2}}) == 30,
+              "micPercent wins over a legacy micLevel in the same document");
+        check(restoredLevel(QJsonObject{
+                  {QStringLiteral("micPercent"), 250},
+                  {QStringLiteral("micLevel"), 40},
+                  {QStringLiteral("micLevelCurve"), 2}}) == 77,
+              "an unreadable micPercent is dropped, not replaced by the legacy key");
         check(restoredLevel(QJsonObject{
                   {QStringLiteral("filterLowHz"), 300}}) == 100,
               "a radio with no stored level starts at 100 %, the Flex PC default");

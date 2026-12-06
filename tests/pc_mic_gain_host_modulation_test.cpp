@@ -295,13 +295,16 @@ void testModulatorStaysUnity()
     backend.setMicGain(37);
     const int remembered = backend.currentOperatingState()
         .extension.value(QStringLiteral("txSetpoints")).toObject()
-        .value(QStringLiteral("micLevel")).toInt(-1);
+        .value(QStringLiteral("micPercent")).toInt(-1);
     check(remembered == 37, "the radio remembers the slider position", remembered);
 }
 
-// TCI/DAX audio on a host-modulating radio carries no PC mic gain: the block
-// handed to the modulator is the client's samples, whatever the slider says.
-void testDaxBlockIndependentOfSlider()
+// The ENGINE never applies the PC mic gain to TCI/DAX audio on a host-modulating
+// radio: the block it hands on is the client's samples, whatever the slider
+// says. That was already true on main (the HL2's TCI/DAX scaling sat in
+// Hl2TxDsp), so this guards the engine path, not the change: the guard for
+// "not scaled at the modulator" is testModulatorStaysUnity.
+void testEngineNeverScalesDax()
 {
     RadioModel radio;
     AudioEngine audio;
@@ -334,7 +337,7 @@ void testDaxBlockIndependentOfSlider()
         }
         check(audio.pcMicGain() == level, "fixture: the slider set the attenuator", level);
         check(tag == TxAudioSource::ClientLeveled && first == 16384,
-              "a TCI/DAX block is not scaled by the slider", first);
+              "the engine hands a TCI/DAX block on unscaled by the slider", first);
     }
 }
 
@@ -369,7 +372,7 @@ int main(int argc, char** argv)
     testRadiocertRestore();
     testDiagnosticsReportApplied();
     testModulatorStaysUnity();
-    testDaxBlockIndependentOfSlider();
+    testEngineNeverScalesDax();
     testMainWindowUsesBinding();
 
     std::printf("%d failure(s)\n", failures);
