@@ -284,12 +284,10 @@ double cwBfoOffsetHz(const QString& mode, int pitchHz) noexcept
     return 0.0;
 }
 
-// Default TX passband per mode, in Hz, positive for every mode. RX
-// (RXANBPSetFreqs) selects the sideband by the passband's sign; Hl2TxDsp
-// selects it by mode (isLowerSideband() negates Q) and treats the passband as
-// an audio magnitude, so a negative pair flips LSB/DIGL onto USB
-// (hl2_txdsp_test). WDSP TXA is signed like RXA, so read docs/HERMES.md
-// section 5 before moving TX onto a TXA channel. QString adapter over
+// Default TX passband per mode, in Hz, positive for every mode: an audio
+// magnitude, shared with the readback and the stored eSSB pair. WDSP TXA is
+// signed like RXA; Hl2TxDsp::txaPassband() derives the sign from the mode in one
+// place (docs/HERMES.md section 5). QString adapter over
 // hl2::defaultTxPassbandForModeName, which holds the mapping.
 std::pair<int, int> defaultTxPassbandForMode(const QString& mode) noexcept
 {
@@ -2032,8 +2030,6 @@ void Hl2Backend::publishIoDsps()
 
 QString Hl2Backend::pureSignalBlocker() const
 {
-    if (!AETHER_HL2_TX_TXA)
-        return tr("Needs the WDSP TXA transmit build");
     if (!m_txAllowed)
         return tr("Transmit is not available on this host");
     if (!m_connected)
@@ -2497,7 +2493,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     } else {
         c.boardIdentity = std::nullopt;
     }
-    // No repeater duplex and no tone encode, although the TXA build keys FM:
+    // No repeater duplex and no tone encode, although TXA keys FM:
     // hasFmRepeaterOffset defaults true and this backend overrides no
     // repeater-offset setter, and no tone control reaches TXA's CTCSS encoder,
     // which WdspChannel::open() forces off. Simplex FM without a tone.
@@ -2653,13 +2649,6 @@ RadioCapabilities Hl2Backend::capabilities() const
     // refuses TUNE in these modes: it has no per-activity granularity.
     c.receiveOnlyModes = {QStringLiteral("SAM"),  QStringLiteral("WBFM"),
                           QStringLiteral("WFM"),  QStringLiteral("DRM")};
-    // AM, DSB and FM (NFM is the same TXA mode) are modulated by the TXA build
-    // only. The phasing modulator only distinguishes sidebands and would send
-    // them as USB, so that build keeps refusing them.
-    if (!AETHER_HL2_TX_TXA) {
-        c.receiveOnlyModes << QStringLiteral("AM")  << QStringLiteral("DSB")
-                           << QStringLiteral("FM")  << QStringLiteral("NFM");
-    }
     c.hostModulates = true;
     // Same tap, same seam — see RadioCapabilities::takesTxAudioOverSeam.
     c.takesTxAudioOverSeam = true;             // PC runs the modulator; no on-radio mic jacks
@@ -2774,7 +2763,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     // the opposite of the truth.
     c.extensionNamespaces << QStringLiteral("hl2");
     // The puresignal.* verbs and the "puresignal" status kind, version 1.
-    // Declared on every HL2: whether it can run right now (TXA build, board,
+    // Declared on every HL2: whether it can run right now (transmit, board,
     // span, receivers open) is in the status map's available/unavailableReason.
     {
         QVariantMap hl2Ext = c.extensions.value(QStringLiteral("hl2")).toMap();
@@ -3349,10 +3338,9 @@ void Hl2Backend::beginDspSetup()
     // No transmit chain on a receive-only backend: m_txAllowed is decided once,
     // in the constructor, so a chain built now could never be keyed.
     Hl2TxDsp* const txDsp = m_txAllowed ? m_txDsp : nullptr;
-    // The TX chain counts as a setup step only in the TXA build, which opens a
-    // WDSP transmit channel (the costliest cold-cache step). The phasing build
-    // only designs two FIR kernels.
-    const int total = actualNumRx + ((AETHER_HL2_TX_TXA && txDsp) ? 1 : 0);
+    // The TX chain counts as a setup step: it opens a WDSP transmit channel,
+    // the costliest cold-cache step.
+    const int total = actualNumRx + (txDsp ? 1 : 0);
 
     // The chains to open, snapshotted on THIS thread. m_rx is GUI-thread-only
     // (see its declaration), so the I/O thread gets a plain vector of the
@@ -3429,11 +3417,8 @@ void Hl2Backend::beginDspSetup()
             else
                 break;   // the GUI thread trims from here; opening past it is waste
         }
-        // Announced only in the build where it is a real step -- see `total`
-        // above. In the phasing build this stays silent, because announcing a
-        // step that is over before the label repaints is worse than saying
-        // nothing.
-        if (AETHER_HL2_TX_TXA && txDsp && self) {
+        // A real step, counted in `total` above.
+        if (txDsp && self) {
             const QString stage = tr("Preparing the transmit chain…");
             const int done = static_cast<int>(chains.size());
             QMetaObject::invokeMethod(self, [self, stage, done, total] {
@@ -7013,17 +6998,13 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
             return chains;
         }
         const Hl2TxDsp::Config& t = txDsp->config();
-        // WHICH MODULATOR THIS BINARY CARRIES. There is no runtime switch --
-        // AETHER_HL2_TX_TXA decides it at compile time and the other chain is
-        // not in the process -- so an operator cannot be on the wrong one. They
-        // can be on the wrong BUILD, though, and a transmit report that does
-        // not say which modulator produced the signal is not actionable. This
-        // is what makes the build visible without making it switchable.
+        // Which modulator produced the signal, so a transmit report names it.
+        // There is one, WDSP TXA; the field stays for clients that read it.
         e[QStringLiteral("modulator")] =
             QString::fromLatin1(Hl2TxDsp::modulatorName());
-        // TXA reports the configuration accepted by WdspChannel; the phasing
-        // implementation reports its local DSP configuration. Neither is RF
-        // readback from the radio.
+        // The configuration accepted by WdspChannel, not RF readback from the
+        // radio. A configured chain always has a channel; the dsp-config
+        // fallback is defensive.
         const int txChannelId = txDsp->wdspChannelId();
         const WdspChannel::Config* channel = txDsp->channelConfig();
         e[QStringLiteral("level")] = channel ? QStringLiteral("channel-config")
@@ -7032,8 +7013,7 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
             e[QStringLiteral("wdspChannelId")] = txChannelId;
             // Blocks the modulator could not place on the wire. NOT omitted
             // when it is zero: "no faults" and "nobody counted" must not look
-            // the same, which is the whole lesson of the silent TXA failure
-            // this build flag exists for.
+            // the same, which is the lesson of the earlier silent TXA failure.
             e[QStringLiteral("modulatorFaultBlocks")] =
                 static_cast<qulonglong>(txDsp->modulatorFaultBlocks());
             e[QStringLiteral("modulatorBlocks")] =

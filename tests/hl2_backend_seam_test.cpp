@@ -1131,7 +1131,6 @@ static KeyOnReplay replayKeyOn(std::span<const Hl2KeyOnRaddr1> rows, int phaseMs
     return out;
 }
 
-#if AETHER_HL2_TX_TXA
 static void pureSignalOverloadAcrossQueuedDelivery()
 {
     using MetisAccess = hl2::MetisClientTestAccess;
@@ -1235,7 +1234,6 @@ static void pureSignalAttenuationReply()
     check(limit(request("puresignal.att", 31)) == 0,
           "PureSignal: queued calibration work from an earlier enable cycle stays retired");
 }
-#endif
 
 // TX:FWDPWR at key-on, replayed from recorded RADDR-1 words (Hl2KeyOnRaddr1Fixture.h)
 // at ten phases of the publish window. No transmitter, no radio: replayKeyOn
@@ -1440,10 +1438,8 @@ int main(int argc, char** argv)
     forwardPowerSkippedHealthRow();
     swrGateHealthRows();
     swrReceiptDuringCertification();
-#if AETHER_HL2_TX_TXA
     pureSignalOverloadAcrossQueuedDelivery();
     pureSignalAttenuationReply();
-#endif
     forwardPowerKeyOnReplay();
     panAveragingSeam();
     restoredDiguTxPassband();

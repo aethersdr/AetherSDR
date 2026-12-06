@@ -15,37 +15,21 @@ static Q_LOGGING_CATEGORY(lcTxMod, "aether.hl2.tx")
 
 namespace AetherSDR::hl2 {
 
-#if !AETHER_HL2_TX_TXA
-namespace {
-
-constexpr double kPi = 3.14159265358979323846;
-
-// Blackman window — ~58 dB sidelobes, which is what sets the achievable
-// opposite-sideband suppression.
-double blackman(std::size_t n, std::size_t N)
-{
-    const double x = 2.0 * kPi * static_cast<double>(n) / static_cast<double>(N - 1);
-    return 0.42 - 0.5 * std::cos(x) + 0.08 * std::cos(2.0 * x);
-}
-
-}  // namespace
-#endif
-
 Hl2TxDsp::Hl2TxDsp(QObject* parent) : QObject(parent) {}
 Hl2TxDsp::~Hl2TxDsp() = default;
 
-// AETHER_HL2_TX_TXA selects one implementation at compile time; the other is
-// not in the binary (#5678). TXA needs only SetTXAMode and SetTXABandpassFreqs
-// (applyModeAndFilter()) on top of create_txa's defaults, plus a paced caller.
+// The modulator is WDSP's TXA channel, the only HL2 transmit path (#5678,
+// #5779; the in-tree phasing modulator it replaced was removed, #7758). TXA
+// needs only SetTXAMode and SetTXABandpassFreqs (applyModeAndFilter()) on top
+// of create_txa's defaults, plus a paced caller.
 // The first ~48.7 ms is the create_slews mute ramp and fill.
-// Opposite-sideband suppression from unit-test IQ (TXA figures are lower bounds):
+// Opposite-sideband suppression from unit-test IQ, TXA against the removed
+// phasing modulator (TXA figures are lower bounds):
 //     tone    mode    phasing     TXA
 //     150 Hz  DIGU    22.06 dB    >= 180.6 dB
 //       1 kHz  USB    87.15 dB    >= 297.2 dB
 // EP2 packs signed 16-bit I/Q (ep2WriteTxIq, ~96 dB floor), so the real gain
 // is the 150 Hz low edge of DIGU/DIGL (WSJT-X modes).
-
-#if AETHER_HL2_TX_TXA
 
 WdspChannel::Config Hl2TxDsp::modulatorChannelConfig(const Config& config)
 {
@@ -302,8 +286,8 @@ void Hl2TxDsp::exchangeDueBlocks()
             continue;
         }
         for (std::size_t k = 0; k < outBlock; ++k) {
-            // No conjugation (opposite of the phasing build): the signed
-            // passband already gives the HPSDR wire's handedness. Adding -imag()
+            // No conjugation: the signed passband already gives the HPSDR
+            // wire's handedness. Adding -imag()
             // here would put every SSB mode on the wrong sideband.
             m_iq.emplace_back(m_outI[k], m_outQ[k]);
         }
@@ -388,138 +372,6 @@ unsigned long long Hl2TxDsp::modulatorStallDrops() const noexcept
     return m_txStallDrops;
 }
 
-#else   // !AETHER_HL2_TX_TXA — the in-tree phasing modulator, the way back
-
-// A windowed-sinc bandpass and a matching quadrature filter, sharing one delay
-// line. Fifty lines, no hidden state, and its correctness is a number
-// hl2_txdsp_test measures directly.
-bool Hl2TxDsp::buildModulator(std::string* error)
-{
-    (void)error;
-    const double fs = static_cast<double>(m_config.outputSampleRateHz);
-    const double lo = m_config.filterLowHz / fs;      // normalised
-    const double hi = m_config.filterHighHz / fs;
-    const std::size_t N = kTaps;
-    const double mid = static_cast<double>(N - 1) / 2.0;
-
-    m_bandpass.assign(N, 0.0f);
-    m_hilbert.assign(N, 0.0f);
-
-    for (std::size_t n = 0; n < N; ++n) {
-        const double k = static_cast<double>(n) - mid;
-        const double w = blackman(n, N);
-
-        // Bandpass = difference of two lowpass sincs.
-        double bp;
-        if (k == 0.0) {
-            bp = 2.0 * (hi - lo);
-        } else {
-            bp = (std::sin(2.0 * kPi * hi * k) - std::sin(2.0 * kPi * lo * k))
-                 / (kPi * k);
-        }
-        m_bandpass[n] = static_cast<float>(bp * w);
-
-        // Quadrature filter = imaginary part of the SAME analytic bandpass, not
-        // a wideband Hilbert (2/(pi*k)): that is all-pass in magnitude, so
-        // out-of-band audio reaches Q only and goes out double-sideband
-        // (measured: 5 kHz tone vs 2700 Hz filter at +/-5 kHz, 6 dB down). One
-        // prototype ha[k] = (exp(j*2*pi*hi*k) - exp(j*2*pi*lo*k)) / (j*2*pi*k)
-        // gives I and Q the same passband and group delay.
-        double hq;
-        if (k == 0.0) {
-            hq = 0.0;
-        } else {
-            hq = (std::cos(2.0 * kPi * lo * k) - std::cos(2.0 * kPi * hi * k))
-                 / (kPi * k);
-        }
-        m_hilbert[n] = static_cast<float>(hq * w);
-    }
-
-    m_hist.assign(N, 0.0f);
-    m_histPos = 0;
-    return true;
-}
-
-void Hl2TxDsp::applyModeAndFilter()
-{
-    // The mode is read per block by isLowerSideband() and the passband is baked
-    // into the kernels, so a passband change is a rebuild and a mode change is
-    // nothing at all. configure()/setFilter() call buildModulator() directly.
-}
-
-void Hl2TxDsp::resetModulatorState()
-{
-    std::fill(m_hist.begin(), m_hist.end(), 0.0f);
-    m_histPos = 0;
-}
-
-void Hl2TxDsp::modulate(std::span<const float> audio)
-{
-    const std::size_t N = m_bandpass.size();
-    if (N == 0) {
-        return;
-    }
-    const bool lsb = isLowerSideband();
-
-    for (const float in : audio) {
-        for (int u = 0; u < m_upsample; ++u) {
-            // Zero-stuff: only the first sub-sample carries energy. The bandpass
-            // below doubles as the anti-imaging filter, and the m_upsample
-            // factor restores the amplitude that stuffing divides away.
-            const float x = (u == 0) ? in * static_cast<float>(m_upsample) : 0.0f;
-
-            m_hist[m_histPos] = x;
-
-            // One pass over the shared history feeding both filters.
-            float bi = 0.0f, bq = 0.0f;
-            std::size_t idx = m_histPos;
-            for (std::size_t k = 0; k < N; ++k) {
-                const float h = m_hist[idx];
-                bi += h * m_bandpass[k];
-                bq += h * m_hilbert[k];
-                idx = (idx == 0) ? N - 1 : idx - 1;
-            }
-            m_histPos = (m_histPos + 1) % N;
-
-            // bi and bq are the in-phase and quadrature halves of the analytic
-            // signal; negating Q mirrors the spectrum, which is the sideband
-            // choice.
-            const float q = lsb ? -bq : bq;
-
-            // Conjugate for the wire: HPSDR wire order has the opposite
-            // handedness to the analytic convention (RX conjugates its spectrum).
-            // Without it TX goes out on the wrong sideband, invisibly to our
-            // own panadapter. A TXA channel must NOT do this.
-            m_iq.emplace_back(bi, -q);
-        }
-    }
-}
-
-bool Hl2TxDsp::isLowerSideband() const
-{
-    switch (m_config.mode) {
-    case WdspChannel::Mode::Lsb:
-    case WdspChannel::Mode::Cwl:
-    case WdspChannel::Mode::Digl:
-        return true;
-    default:
-        return false;
-    }
-}
-
-const char* Hl2TxDsp::modulatorName() noexcept { return "phasing"; }
-int Hl2TxDsp::wdspChannelId() const noexcept { return -1; }
-WdspChannel* Hl2TxDsp::pureSignalChannel() noexcept { return nullptr; }
-const WdspChannel::Config* Hl2TxDsp::channelConfig() const noexcept { return nullptr; }
-// Arithmetic cannot starve. Always zero, so a health snapshot reports the same
-// field in both builds rather than omitting it in one.
-unsigned long long Hl2TxDsp::modulatorFaultBlocks() const noexcept { return 0; }
-unsigned long long Hl2TxDsp::modulatorBlocks() const noexcept { return 0; }
-unsigned long long Hl2TxDsp::modulatorStallDrops() const noexcept { return 0; }
-void Hl2TxDsp::setOutputReadyProbeForTest(std::function<bool(bool)>) {}
-
-#endif  // AETHER_HL2_TX_TXA
-
 bool Hl2TxDsp::configure(const Config& config, std::string* error)
 {
     m_configured = false;
@@ -536,7 +388,7 @@ bool Hl2TxDsp::configure(const Config& config, std::string* error)
     m_config = config;
     m_upsample = config.outputSampleRateHz / config.inputSampleRateHz;
     m_inBuffer.clear();
-    // The TXA build can be refused a channel here (pool of 32 shared with the
+    // TXA can be refused a channel here (pool of 32 shared with the
     // receivers); m_configured then stays false.
     if (!buildModulator(error)) {
         return false;
@@ -548,7 +400,7 @@ bool Hl2TxDsp::configure(const Config& config, std::string* error)
 void Hl2TxDsp::setMode(WdspChannel::Mode mode)
 {
     m_config.mode = mode;
-    // In the TXA build this is NOT a no-op and must not become one: the
+    // This is NOT a no-op and must not become one: the
     // sideband rides on the sign of the passband, so a mode change has to
     // re-push the passband too. applyModeAndFilter() does both.
     applyModeAndFilter();
@@ -558,14 +410,10 @@ void Hl2TxDsp::setFilter(double lowHz, double highHz)
 {
     m_config.filterLowHz = lowHz;
     m_config.filterHighHz = highHz;
-#if AETHER_HL2_TX_TXA
     // A control call on the open channel, not a rebuild (that would be FFTW
     // planning on the I/O thread). A running channel keeps producing across
     // it, and an inverted pair is refused.
     applyModeAndFilter();
-#else
-    buildModulator(nullptr);
-#endif
 }
 
 void Hl2TxDsp::setMicGain(double linear)
@@ -592,8 +440,7 @@ void Hl2TxDsp::reset()
     m_filterWindowFaultMark = modulatorFaultBlocks();
     // Re-arm the mid-buffer source-change warning for the next transmission.
     m_sourceChangeWarned = false;
-    // The modulator's own state, per build. In the phasing build this is the
-    // delay line; in the TXA build it deliberately does NOT rebuild the
+    // The modulator's own state. This deliberately does NOT rebuild the
     // channel. See resetModulatorState().
     resetModulatorState();
 }
@@ -632,7 +479,6 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
         reset();
         m_txContext = context;
     }
-    // Readiness is independent of the selected modulator.
     if (!m_configured || mono.empty())
         return;
 
@@ -700,9 +546,8 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
     // stuck. TX:ALC is the post-ALC level, from alcPeak below.
     emit alcGain(static_cast<float>(alcGainDb()));
 
-    // Everything above is the level chain (mic gain, ALC, hard clamp, meters),
-    // shared by both builds; the modulator below is the only thing
-    // AETHER_HL2_TX_TXA selects.
+    // Everything above is the level chain (mic gain, ALC, hard clamp, meters);
+    // the TXA modulator below takes it from here.
     modulate(std::span<const float>(m_levelled.data(), consumed));
 
     m_inBuffer.erase(m_inBuffer.begin(),

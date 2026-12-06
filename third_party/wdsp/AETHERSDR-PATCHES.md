@@ -842,7 +842,7 @@ could read the slot the worker is still copying. With the copy first, "ready"
 means "in the ring". The reorder moves no value and changes no count; it only
 moves when the count becomes visible.
 
-**Who it reaches.** `Hl2TxDsp` (TXA build) calls `GetChannelOutputReady()`
+**Who it reaches.** `Hl2TxDsp` calls `GetChannelOutputReady()`
 through `WdspChannel::outputReady()` before every exchange; nothing else calls
 it. The reorder applies to every channel, blocking and non-blocking; in
 blocking mode the host is released by `Sem_OutReady`, which is signalled after

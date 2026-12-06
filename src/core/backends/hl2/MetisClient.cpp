@@ -2326,8 +2326,8 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
         for (int n = 0; n < kTxSamplesPerPacket; ++n) {
             // Negative sine: the HPSDR wire has the opposite handedness to the
             // standard analytic convention, so this is the conjugate. Voice
-            // reaches the same wire convention (TXA by its signed passband, the
-            // phasing build by conjugating); a tone at a non-zero offset must
+            // reaches the same wire convention (TXA by its signed passband); a
+            // tone at a non-zero offset must
             // match it or land on the wrong side of the carrier. At TUNE's zero
             // offset handedness has no effect.
             block[static_cast<std::size_t>(n)] = {
