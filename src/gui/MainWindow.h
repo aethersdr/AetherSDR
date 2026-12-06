@@ -766,6 +766,10 @@ private:
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
     // MainWindow_DspApplets.cpp.
     void wireHostModulatedVoiceChain();
+    // The HL2 TX proc applet's owner view (TxProcessingOwnerView.h) pushed to
+    // the surfaces that show it: P/CW's Source line, the EQ applet's owner
+    // line and the AetherTX window's "In use by the radio" rows.
+    void syncTxProcOwners();
     // True when the connected radio modulates on this host, so the Flex command
     // plane is not where the TX audio chain lives. Same capability pair
     // MainWindow_Session.cpp tests before opening the mic.

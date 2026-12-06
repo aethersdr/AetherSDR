@@ -380,6 +380,34 @@ void SetTXACTCSSRun(int channel, int run);
 // power of two >= the DSP size. TXASetMP does not stop it.
 void TXASetNC(int channel, int nc);
 void TXASetMP(int channel, int mp);
+// TXA voice stages (phrot.c, eq.c, wcpAGC.c, cfcomp.c, compress.c, osctrl.c);
+// wdsp.h is the authority. All are off in create_txa() with non-flat defaults
+// (EQ, CFC, compressor 3.0 linear), so parameters go before run. EQ profile:
+// n+1 entries, F[0] ignored, G[0] the preamp, n >= 4. CFC profile: n entries.
+// CompressorRun and osctrlRun redesign bp1/bp2 under csDSP (FFTW plans).
+void SetTXAPHROTRun(int channel, int run);
+void SetTXAPHROTCorner(int channel, double frequency);
+void SetTXAPHROTNstages(int channel, int nstages);
+void GetTXAPHROTAsymmetry(int channel, double* in_pos, double* in_neg, double* in_ratio,
+                          double* out_pos, double* out_neg, double* out_ratio,
+                          double* current_fc, double* auto_step);
+void SetTXAEQRun(int channel, int run);
+void SetTXAEQProfile(int channel, int nfreqs, double* F, double* G);
+void SetTXALevelerSt(int channel, int state);
+void SetTXALevelerTop(int channel, double maxgain);
+void SetTXALevelerAttack(int channel, int attack);
+void SetTXALevelerDecay(int channel, int decay);
+void SetTXACFCOMPRun(int channel, int run);
+void SetTXACFCOMPprofile(int channel, int nfreqs, double* F, double* G, double* E);
+void SetTXACFCOMPPrecomp(int channel, double precomp);
+void SetTXACFCOMPPeqRun(int channel, int run);
+void SetTXACFCOMPPrePeq(int channel, double prepeq);
+void SetTXACompressorRun(int channel, int run);
+void SetTXACompressorGain(int channel, double gain);
+// Patch 25: 1 = the compressor acts as at unity gain below its clip (no gain,
+// no clip) while its run flag, and so bp1, stay on. csDSP only; no redesign.
+void SetTXACompressorBypass(int channel, int bypass);
+void SetTXAosctrlRun(int channel, int run);
 // RXA meter readouts. RXA_S_PK / RXA_S_AV are the real signal-strength
 // meters. RXA_ADC_PK / RXA_ADC_AV measure the POST-DDC slice, which is a
 // different question from the HL2's own pre-DDC full-spectrum clip
@@ -393,11 +421,29 @@ enum AetherWdspRxMeter
     AETHER_WDSP_RXA_AGC_GAIN = 4
 };
 double GetRXAMeter(int channel, int meterType);
-// TXA meter readouts (TXA.h txaMeterType), written once per DSP block. ALC_GAIN
-// is TXA's ALC gain at the block's end in dB, positive = reduction, 0 = idle.
+// TXA meter readouts (TXA.h txaMeterType), written once per DSP block by the
+// channel worker and -400 before the first block and after a flush. ALC_GAIN is
+// the ALC's gain at the block's END: positive dB = reduction. PK/AV are dB re
+// unity. TXA_OUT_AV is left out: create_meter(enum_gain = -1) stores a pointer
+// over it (pmtupdate[-1]) at open.
 enum AetherWdspTxMeter
 {
-    AETHER_WDSP_TXA_ALC_GAIN = 14
+    AETHER_WDSP_TXA_MIC_PK = 0,
+    AETHER_WDSP_TXA_MIC_AV = 1,
+    AETHER_WDSP_TXA_EQ_PK = 2,
+    AETHER_WDSP_TXA_EQ_AV = 3,
+    AETHER_WDSP_TXA_LVLR_PK = 4,
+    AETHER_WDSP_TXA_LVLR_AV = 5,
+    AETHER_WDSP_TXA_LVLR_GAIN = 6,
+    AETHER_WDSP_TXA_CFC_PK = 7,
+    AETHER_WDSP_TXA_CFC_AV = 8,
+    AETHER_WDSP_TXA_CFC_GAIN = 9,
+    AETHER_WDSP_TXA_COMP_PK = 10,
+    AETHER_WDSP_TXA_COMP_AV = 11,
+    AETHER_WDSP_TXA_ALC_PK = 12,
+    AETHER_WDSP_TXA_ALC_AV = 13,
+    AETHER_WDSP_TXA_ALC_GAIN = 14,
+    AETHER_WDSP_TXA_OUT_PK = 15
 };
 double GetTXAMeter(int channel, int meterType);
 

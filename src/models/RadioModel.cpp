@@ -1175,6 +1175,11 @@ void RadioModel::setupBackend(const QString& family)
         m_transmitFrequencyCheck = on;
         emit transmitFrequencyCheckChanged(on);
     });
+    connect(m_backend.get(), &IRadioBackend::txRadioHeldFunctionsChanged, this,
+            &RadioModel::txRadioHeldFunctionsChanged);
+    // A lost link ends the over: the strip must not stay suppressed.
+    connect(m_backend.get(), &IRadioBackend::disconnected, this,
+            [this] { emit txRadioHeldFunctionsChanged(0); });
     connect(m_backend.get(), &IRadioBackend::radioDialLockChanged, this,
             [this](bool locked) {
         m_radioDialLocked = locked;
@@ -10548,9 +10553,18 @@ void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudio(int16Stereo, sampleRateHz, source, context,
+                  TxStripFacts::assumedFor(source));
+}
+
+void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                               TxAudioSource source,
+                               const TxCoordinator::Context& context,
+                               const TxStripFacts& strip)
+{
     const TxCoordinator::Dispatch dispatch = context.beginDispatch(txMonotonicMs());
     if (dispatch && m_backend) {
-        m_backend->submitTxAudio(int16Stereo, sampleRateHz, source, context);
+        m_backend->submitTxAudioBlock(int16Stereo, sampleRateHz, source, context, strip);
     }
 }
 

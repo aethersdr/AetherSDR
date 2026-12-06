@@ -165,7 +165,7 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 - **SSB voice** uses WDSP's TXA modulator. The EQ, PROC, TX low/high cut, eSSB, ALC and compression gauges act on the HL2.
 - **Transmit timing:** at the start of an over, voice and data audio wait until one block (about 11 ms) plus about 43 ms of IQ is queued. That margin absorbs up to about 43 ms of accumulated delivery lateness; larger delays can still cause gaps. USB and LSB use a minimum-phase transmit filter; data modes keep linear phase. CW and TUNE bypass the queue hold.
 - **While transmitting, the transmit setup cannot change.** A change of the TX slice's mode, the TX low/high cut, which slice transmits, or closing the panadapter that holds the TX slice is refused until you unkey, from the desktop, CAT and TCI alike. The panadapter shows why, for example "Mode can't change while transmitting.", and the controls go back to what is being transmitted. A TX cut set in USB or LSB is kept when you switch to a data mode between overs and applies again on return to USB or LSB. Unkeyed, a change applies at once.
-- **TX filter-loss notice:** when transmitting from receiver A, AetherSDR can warn if the transmit audio is strongly attenuated through the modulator. The check uses a 40 dB threshold, so a narrow passband can still reduce audio without triggering a notice. It does not detect this loss in FM or AM, or while transmitting from another receiver.
+- **TX filter-loss notice:** when transmitting from receiver A, AetherSDR can warn if the transmit audio is strongly attenuated through the modulator. The check uses a 40 dB threshold, so a narrow passband can still reduce audio without triggering a notice. It does not detect this loss in FM or AM, or while transmitting from another receiver. It is also silent while any of the radio's own voice stages (TX proc) runs, and for a moment after one stops, because their gain would read as a loss.
 - **The Mic Level slider is the transmit level.** The ALC only ever reduces. The Phone panel shows the **ALC Gain** the radio reports.
 - **The ALC gauge shows the audio peak after the ALC, before the modulator.** It sits at the ALC target, −0.45 dBFS, while the ALC is reducing. It is not the transmitted envelope, which can stand above it when the audio is limited or compressed.
 - **Data:** WSJT-X and similar programs work over the [TCI Server](./tci-server.md). Their power slider changes RF output, and the speech ALC does not raise client audio. The WSPR beacon defaults to −3 dBFS and is not moved by the mic slider.
@@ -192,6 +192,37 @@ RIT and XIT work per receiver, ±9999 Hz. When transmit passes to another receiv
 > **Upgrading from an older version:** CW keys at the same carrier level as TUNE, about 6 dB (four times the power) above earlier versions at the same RF power setting. Check your RF power before you key CW into an amplifier or a low-power load.
 
 > **Upgrading from an older version:** the transmit queue adds about 43 ms of audio delay and can discard about 43 ms more audio when you release PTT. The shorter voice filter partly offsets the start delay: one HL2 tone measurement showed about 12 ms more leading silence overall. Allow the audio to finish before releasing PTT; external digital-mode timing must accommodate the queue delay.
+
+## TX proc: the radio's voice stages
+
+The HL2's modulator has voice stages of its own. The **TX proc** applet appears in the applet panel when an HL2 is connected. Every stage is off until you switch it on, so an HL2 transmits as before until you do.
+
+The rows are in the order the radio runs them:
+
+- **ROT** (phase rotator), with **Corner** (50 to 2000 Hz) and **Stages** (1 to 16). It runs first.
+- **EQ** switches the radio's EQ on. It uses the **TX** bands of the [EQ applet](./tx-controls.md#using-the-eq-applet); there is one set of bands. **Open EQ** opens that applet.
+- **LVLR** (leveler), with **Max gain** (0 to 20 dB) and **Decay** (1 to 5000 ms). **Hang** is dimmed: the radio's leveler has none.
+- **CFC** (continuous frequency compressor), with its curve shown read-only and in words, and **Pre-comp** (0 to 16 dB). The CFC adds about 330 ms of delay (calculated): it works on a 16384-sample window at 48 kHz.
+- **COMP** (compressor), with **Level** (0 to 20 dB).
+- **CESSB** is dimmed. It is not offered: with the HL2's minimum-phase SSB filter it changes nothing measurable.
+
+A gauge for the radio's EQ, leveler and CFC appears beside its row while that stage is on. It shows a reading only while you transmit. The compressor's reading is the P/CW applet's **Compression** gauge.
+
+**Who runs each function.** One stage runs each function, never two. Each row ends with a word: **Radio**, **AetherTX** or **Off**. If the same function is on in AetherTX (EQ, Compressor, or the compressor's phase rotation), AetherTX runs it for your microphone and the radio's stage stays off for that audio. TCI voice joins after AetherTX, so the radio's stage still processes it; the word then reads, for example, **AetherTX · TCI Radio**. The radio's stages run only in LSB, USB, DSB, AM and FM, never in DIGU, DIGL or CW.
+
+The same answer shows in three other places:
+
+- The P/CW applet shows a **Source** line under **PROC**: **Radio** or **AetherTX**, with a line that says why when AetherTX runs it or when no compressor is on. **PROC** still switches AetherTX's compressor.
+- The EQ applet shows **Transmit EQ: Radio**, **AetherTX** or **Off**.
+- In the AetherTX window, a stage the radio runs stays in its place with a second line, **In use by the radio**, and the reason above its page. Tick its box to hand the function to AetherTX from the next over.
+
+**When a change takes effect.** While you transmit, nothing in TX proc can be changed: the controls are dimmed and the line under them reads "On the air. Unkey to change." Unkeyed, a change is stored at once and applies from your next over. EQ bands you move while transmitting are written when you unkey. Within one transmission no radio stage starts and none gets stronger, also when another source joins it (TCI voice during a microphone over); that waits for the next transmission.
+
+**When a stage stops during an over.** A radio stage can stop mid-over: when you switch to a mode without voice stages, or when AetherTX starts the same function in the first moments of an over, before the radio's hold has reached it. The radio's stage then leaves the audio at once: EQ and rotator stop, the compressor passes the audio through unchanged (no gain, no clipping), and the leveler and CFC fade out over about 43 ms. Its gauge stops at once; the **Compression** gauge then shows AetherTX's compressor, or 0 if the radio keeps holding the function to the end of the over.
+
+**Where it is stored.** Under **Settings** the applet shows which HL2 the settings belong to. They are stored for that radio only; another HL2 keeps its own, and nothing is copied between radios. Connecting, reconnecting or switching radios never changes a radio's stored settings: the radio's EQ bands are written only when you move a **TX** band in the EQ applet, or switch **EQ** on, with that radio connected.
+
+TX proc needs the HL2's WDSP modulator. A build with the older phasing modulator (`AETHER_HL2_TX_TXA=OFF`) has no voice stages: the applet is not offered, and no stage gauge is shown.
 
 ## PureSignal
 
