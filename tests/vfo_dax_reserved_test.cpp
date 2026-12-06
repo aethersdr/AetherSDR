@@ -4,6 +4,7 @@
 #include "FlexSliceStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 #include "gui/CenterMarkSlider.h"
 #include "gui/TuningIndicatorBar.h"
 #include "gui/VfoWidget.h"
@@ -11,6 +12,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QImage>
 #include <QSlider>
 #include <QtTest>
 
@@ -60,6 +62,118 @@ private slots:
         bar->setReading({});
         QCOMPARE(bar->accessibleDescription(), QString());
         QCOMPARE(bar->sizeHint().width(), 0);
+    }
+
+    void tuningIndicatorRttyText()
+    {
+        using State = TuningIndicatorModel::State;
+        VfoWidget vfo;
+        TuningIndicatorBar* bar = vfo.tuningIndicatorBar();
+        QVERIFY(bar);
+        TuningIndicatorModel::Reading reading;
+        reading.state = State::NoSignal;
+        reading.segmentsPerSide = 3;
+        reading.routeStatus = DecoderAudioModel::RouteStatus::Bound;
+        bar->setReading(reading);
+        const int cwWidth = bar->sizeHint().width();
+
+        reading.rtty = true;
+        reading.segmentsPerSide = 1;
+        bar->setReading(reading);
+        QCOMPARE(bar->sizeHint().width(), cwWidth); // the CW bar's footprint
+        QCOMPARE(bar->toolTip(), QStringLiteral("no signal"));
+
+        reading.state = State::Centered;
+        reading.offsetHz = 2;
+        reading.lower = {State::Centered, -5, 0};
+        reading.upper = {State::Centered, 8, 0};
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("centered"));
+
+        reading.state = State::Off;
+        reading.offsetHz = 30;
+        reading.lower = {State::Off, 25, 1};
+        reading.upper = {State::Off, 35, 1};
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("tuned 30 Hz high")); // both blocks in one box: their mean
+
+        reading.offsetHz = -40;
+        reading.lower = {State::Off, -35, -1};
+        reading.upper = {State::Off, -45, -1};
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("tuned 40 Hz low"));
+
+        reading.offsetHz = 15;
+        reading.lower = {State::Off, 30, 1};
+        reading.upper = {State::Centered, 0, 0};
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("lower tone tuned 30 Hz high, upper tone centered"));
+
+        reading.offsetHz = 0;
+        reading.lower = {State::Off, -30, -1};
+        reading.upper = {State::Off, 30, 1};
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("lower tone tuned 30 Hz low, upper tone tuned 30 Hz high"));
+
+        reading.lower = {};
+        reading.upper = {State::Centered, 3, 0};
+        bar->setReading(reading);
+        QCOMPARE(bar->toolTip(), QStringLiteral("lower tone no signal, upper tone centered"));
+        QTRY_COMPARE(bar->accessibleDescription(), bar->toolTip());
+    }
+
+    void tuningIndicatorRttyDrawing()
+    {
+        using State = TuningIndicatorModel::State;
+        VfoWidget vfo;
+        TuningIndicatorBar* bar = vfo.tuningIndicatorBar();
+        QVERIFY(bar);
+        vfo.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&vfo));
+        TuningIndicatorModel::Reading reading;
+        reading.routeStatus = DecoderAudioModel::RouteStatus::Bound;
+        reading.rtty = true;
+        reading.segmentsPerSide = 1;
+        reading.state = State::Off;
+        reading.offsetHz = 19;
+        reading.lower = {State::Centered, 3, 0};
+        reading.upper = {State::Off, 35, 1};
+        bar->setReading(reading);
+        QTRY_COMPARE(bar->size(), bar->sizeHint());
+
+        // 7 slots of 5 px with 2 px gaps: slot k's middle column is 23 + 7k, its middle row 9.
+        const ThemeManager& theme = ThemeManager::instance();
+        const QRgb dim = theme.color(bar, QStringLiteral("color.accent.dim")).rgba();
+        const QRgb green = theme.color(bar, QStringLiteral("color.accent.success")).rgba();
+        const QRgb amber = theme.color(bar, QStringLiteral("color.accent.warning")).rgba();
+        QImage image = bar->grab().toImage();
+        const auto slot = [&image](int k) { return image.pixel(23 + 7 * k, 9); };
+        QCOMPARE(slot(-3), dim);
+        QCOMPARE(slot(-2), green); // the lower tone is centered: green in its middle box, though the bar reads off
+        QCOMPARE(slot(-1), dim);
+        QVERIFY(slot(0) != dim && slot(0) != green && slot(0) != amber); // the middle slot stays empty
+        QCOMPARE(slot(1), dim);
+        QCOMPARE(slot(2), dim);
+        QCOMPARE(slot(3), amber); // the upper tone, one box high
+
+        // A tone's block moving while the bar's overall state and block stay the same still repaints
+        // (CONSTRUCTED readings: the bar draws what it is given).
+        struct PaintCounter : QObject {
+            int paints = 0;
+            bool eventFilter(QObject*, QEvent* event) override
+            {
+                paints += event->type() == QEvent::Paint ? 1 : 0;
+                return false;
+            }
+        } counter;
+        QTest::qWait(100);
+        bar->installEventFilter(&counter);
+        reading.lower = {State::Off, 30, 1};
+        bar->setReading(reading);
+        QTRY_VERIFY(counter.paints > 0);
+        image = bar->grab().toImage();
+        QCOMPARE(slot(-2), dim);
+        QCOMPARE(slot(-1), amber);
     }
 
     void reservedChannelIsNamedAndSelectable()
