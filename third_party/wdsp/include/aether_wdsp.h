@@ -404,6 +404,9 @@ void SetTXACFCOMPPeqRun(int channel, int run);
 void SetTXACFCOMPPrePeq(int channel, double prepeq);
 void SetTXACompressorRun(int channel, int run);
 void SetTXACompressorGain(int channel, double gain);
+// Patch 25: 1 = the compressor acts as at unity gain below its clip (no gain,
+// no clip) while its run flag, and so bp1, stay on. csDSP only; no redesign.
+void SetTXACompressorBypass(int channel, int bypass);
 void SetTXAosctrlRun(int channel, int run);
 // RXA meter readouts. RXA_S_PK / RXA_S_AV are the real signal-strength
 // meters. RXA_ADC_PK / RXA_ADC_AV measure the POST-DDC slice, which is a

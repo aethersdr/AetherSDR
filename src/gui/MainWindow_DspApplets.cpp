@@ -542,26 +542,35 @@ void MainWindow::wireDspApplets()
     });
     // TX proc (HL2): who runs each voice function follows what is switched on
     // in the strip and in the radio's document; the EQ applet's TX bands are
-    // the radio's EQ bands (one EQ surface).
+    // the radio's EQ bands (one EQ surface). Binding and any EQ state change
+    // only show the bands to the applet; a radio's row is written only when
+    // the operator moves a TX band (controlRequested), never by a bind, a
+    // restore or a reconnect.
     if (TxProcApplet* txp = m_appletPanel->txProcApplet()) {
-        connect(txp, &TxProcApplet::ownersChanged, this, &MainWindow::syncTxProcOwners);
-        connect(txp, &TxProcApplet::availabilityChanged, this, [this, txp](bool available) {
-            if (available) {
-                std::array<int, 8> bands{};
-                for (int i = 0; i < EqualizerModel::BandCount; ++i) {
-                    bands[i] = m_radioModel.equalizerModel().txBand(
-                        static_cast<EqualizerModel::Band>(i));
-                }
-                txp->setEqBands(bands);
-            }
-            syncTxProcOwners();
-        });
-        connect(&m_radioModel.equalizerModel(), &EqualizerModel::txStateChanged, txp, [this, txp] {
+        const auto txBands = [this] {
             std::array<int, 8> bands{};
             for (int i = 0; i < EqualizerModel::BandCount; ++i) {
                 bands[i] = m_radioModel.equalizerModel().txBand(static_cast<EqualizerModel::Band>(i));
             }
-            txp->setEqBands(bands);
+            return bands;
+        };
+        connect(txp, &TxProcApplet::ownersChanged, this, &MainWindow::syncTxProcOwners);
+        connect(txp, &TxProcApplet::availabilityChanged, this, [this, txp, txBands](bool available) {
+            if (available) {
+                txp->showEqBands(txBands());
+            }
+            syncTxProcOwners();
+        });
+        connect(&m_radioModel.equalizerModel(), &EqualizerModel::txStateChanged, txp,
+                [txp, txBands] { txp->showEqBands(txBands()); });
+        connect(&m_radioModel.equalizerModel(), &EqualizerModel::controlRequested, txp,
+                [txp, txBands](const GraphicEqRequest& request) {
+            if (request.path == GraphicEqRequest::Path::Transmit
+                && request.field == GraphicEqRequest::Field::BandGain) {
+                // Emitted before the model's txStateChanged: the band moved.
+                std::array<int, 8> bands = txBands();
+                txp->setEqBands(bands);
+            }
         });
         connect(txp, &TxProcApplet::openEqAppletRequested, this, [this] {
             m_appletPanel->setAppletVisible(QStringLiteral("EQ"), true);
@@ -1288,10 +1297,11 @@ void MainWindow::wireHostModulatedVoiceChain()
         // ClientComp reports gain reduction as a value <= 0. Negate, do not
         // abs(): a positive gainReductionDb would be a bug upstream and
         // abs() would render it as heavy compression.
-        // While the radio's own compressor runs (the modulator holds the
-        // function to the end of the over), the radio publishes TX:COMPPEAK
-        // itself (Hl2Backend), and a 0 from the skipped ClientComp here would
-        // overwrite it 20 times a second.
+        // One writer: while the radio holds compression for the over (its hold
+        // bit), the radio publishes TX:COMPPEAK itself (Hl2TxDsp, 0 once its
+        // compressor is released and bypassed), and a 0 from the skipped
+        // ClientComp here would overwrite it 20 times a second. Once the strip
+        // runs compression the radio's hold is cleared and only this writes.
         if (!m_audio->txRadioHoldsCompression()) {
             const float reduction = comp->isEnabled() ? -comp->gainReductionDb() : 0.0f;
             m_radioModel.meterModel().updateValueByName(

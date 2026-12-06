@@ -515,8 +515,10 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         emitAllSliceState(/*announceBlankers=*/true);
         defineMeters();
         // This radio's identity is known now: the TX proc applet reads its row.
-        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
-                             txProcessingFields());
+        if (Hl2TxDsp::kRunsTxVoiceStages) {
+            emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                                 txProcessingFields());
+        }
         // Once per connect, after receiver A is published: the remembered
         // notches and receivers B.. come back through the operator's own paths.
         replayRestoredSession();
@@ -2382,6 +2384,9 @@ void Hl2Backend::invokeTxProcessing(const QString& verb, quint64 requestId, cons
         if (requestId != 0)
             emit extensionError(requestId, reason);
     };
+    // Not advertised in the phasing build: nothing to read, nothing stored.
+    if (!Hl2TxDsp::kRunsTxVoiceStages)
+        return refuse(tr("This build's transmit modulator has no voice stages."));
     if (verb == QLatin1String("txprocessing.get")) {
         // Nothing to do: the reply below is the state.
     } else if (verb == QLatin1String("txprocessing.set")) {
@@ -2895,7 +2900,10 @@ RadioCapabilities Hl2Backend::capabilities() const
         hl2Ext.insert(QStringLiteral("puresignal"), 1);
         // The txprocessing.* verbs and the "txprocessing" status kind,
         // version 1: this radio's TxProcessing document (TX proc applet).
-        hl2Ext.insert(QStringLiteral("txprocessing"), 1);
+        // Only where the modulator can run the stages (not the phasing build).
+        if (Hl2TxDsp::kRunsTxVoiceStages) {
+            hl2Ext.insert(QStringLiteral("txprocessing"), 1);
+        }
         c.extensions.insert(QStringLiteral("hl2"), hl2Ext);
     }
     // Wideband converter view (docs/HERMES.md §13 item 18), declared rather than
@@ -3440,7 +3448,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     // block which of them run (Hl2TxVoiceOwners.h). A document the channel
     // would refuse must not cost the transmitter: then nothing is requested.
     m_txStagesWanted = {};
-    {
+    if (Hl2TxDsp::kRunsTxVoiceStages) {
         const WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(
             TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial)));
         std::string why;
@@ -9924,13 +9932,13 @@ void Hl2Backend::defineTxStageMeters(bool withdrawUnwanted)
         d.description = desc;
         emit meterDefined(d);
     };
-    def(m_txStagesWanted.eq.enabled, 13, QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
+    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.eq.enabled, 13, QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
         -100.0, 0.0, QStringLiteral("Transmit EQ output peak (radio's EQ)"));
-    def(m_txStagesWanted.leveler.enabled, 14, QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
+    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.leveler.enabled, 14, QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
         0.0, WdspChannel::kTxLevelerMaxGainDb, QStringLiteral("Gain the radio's leveler applies"));
     // WDSP's CFC_GAIN: the loudest bin after the CFC's gain, relative to its
     // limit. Above 0 dB the CFC compresses that bin by that much.
-    def(m_txStagesWanted.cfc.enabled, 15, QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
+    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.cfc.enabled, 15, QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
         -20.0, 20.0, QStringLiteral("CFC: loudest bin relative to its limit"));
 }
 

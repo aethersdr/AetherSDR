@@ -47,12 +47,14 @@ constexpr bool aetherTxCompressorRunning(bool enabled, float driveDb, bool limit
 }
 
 // The audio of one over. Build it with txTransmission() so the gate and the
-// path cannot disagree. An over has one source: a different one starts another.
+// path cannot disagree. An over is one admitted transmission: a different
+// source inside it (TCI joining a microphone over) is the same over, so the
+// latch below holds across it.
 struct TxTransmission {
     TxAudioSource source = TxAudioSource::EngineGenerated;
     bool sourcePassesStrip = false;   // where the audio really goes
     bool voiceAllowed = false;
-    bool running = false;             // an over is running, keyed audio flowing
+    bool running = false;             // this transmission has already started
 };
 
 // `sourcePassesStrip`: captured microphone audio yes, TCI/DAX only when routed
@@ -97,8 +99,11 @@ using TxProcessingDecision = std::array<TxFunctionDecision, kTxVoiceFunctionCoun
 // Latch `target` against the owners in effect. `overRunning` is false unkeyed
 // and at an over start (Hl2TxDsp::reset): everything applies. During an over a
 // radio stage neither starts nor stops; Off <-> AetherTx is the strip's own live
-// toggle and applies at once; and a closed voice gate releases the radio at
-// once, because a step is better than compressing data or a beacon.
+// toggle and applies at once; and a closed voice gate takes the function from
+// the radio at once, because data or a beacon must not be compressed. The
+// owner changes at once; how the stage leaves the audio is the backend's
+// (Hl2TxVoiceOwners.h: the HL2 stops EQ and rotator by their flags and bypasses
+// the compressor on that block, and ramps the leveler and CFC to neutral).
 constexpr TxProcessingDecision txProcessingLatch(const TxProcessingOwners& current,
                                                  TxProcessingOwners target,
                                                  bool voiceAllowed,
@@ -135,13 +140,14 @@ struct TxProcessingState {
 };
 
 // One step, for every change of input: decides, and records what is now in
-// effect. A source change is an over boundary, so nothing is held across it.
-// The modulator must then reset (Hl2TxDsp::reset), or a stage starts mid-stream.
+// effect. The over is the transmission, not its source: a source change while
+// it runs re-asserts nothing (nothing starts, no parameter rises); only a new
+// transmission (tx.running false at its first block) applies the targets.
 constexpr TxProcessingDecision txProcessingStep(TxProcessingState& state,
                                                 const TxProcessingInputs& in,
                                                 const TxTransmission& tx) noexcept
 {
-    const bool sameOver = tx.running && tx.source == state.source;
+    const bool sameOver = tx.running;
     const TxProcessingDecision d = txProcessingLatch(
         state.owners, txProcessingTargets(in, tx), tx.voiceAllowed, sameOver);
     for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i)

@@ -1446,6 +1446,10 @@ void WdspChannel::applyTxVoiceStagesLocked(const TxVoiceStages& from,
     }
     if (from.compressor.enabled && !to.compressor.enabled) {
         SetTXACompressorRun(ch, 0);
+        // A stopped compressor leaves no bypass behind for its next start.
+        if (from.compressor.bypassed) {
+            SetTXACompressorBypass(ch, 0);
+        }
     }
     if (from.cfc.enabled && !to.cfc.enabled) {
         SetTXACFCOMPRun(ch, 0);
@@ -1529,6 +1533,11 @@ void WdspChannel::applyTxVoiceStagesLocked(const TxVoiceStages& from,
     const TxCompressor& comp = to.compressor;
     if (comp.enabled && (!from.compressor.enabled || comp.gainDb != from.compressor.gainDb)) {
         SetTXACompressorGain(ch, comp.gainDb);
+    }
+    // Before the run flag: a compressor started bypassed never clips a buffer.
+    const bool fromBypass = from.compressor.enabled && from.compressor.bypassed;
+    if (comp.enabled && comp.bypassed != fromBypass) {
+        SetTXACompressorBypass(ch, comp.bypassed ? 1 : 0);
     }
 
     // Run flags last, compressor before CESSB.

@@ -72,6 +72,22 @@ public:
     void process(float* interleaved, int frames, int channels,
                  bool skipRotator, bool skipCompression) noexcept;
 
+    // One block's switches, read once. A caller that decides from them what
+    // the block runs (TxVoiceProcessor: suppression and TxStripFacts) passes
+    // the same snapshot to process(), so a control flipped from the UI between
+    // the decision and the processing cannot make them disagree. Audio thread:
+    // re-caches the parameters first, so the snapshot and the cached curve
+    // belong to one version.
+    struct BlockControls {
+        bool enabled = false;          // the compressor curve
+        float driveDb = 0.0f;
+        int phaseRotatorStages = 0;
+        bool limiterEnabled = false;
+    };
+    BlockControls blockControls() noexcept;
+    void process(float* interleaved, int frames, int channels, const BlockControls& controls,
+                 bool skipRotator, bool skipCompression) noexcept;
+
     // Audio thread — flush envelope state (e.g. on TX start).
     void reset() noexcept;
 
@@ -119,6 +135,7 @@ private:
         float limAttackCoeff{0.0f};
         float limReleaseCoeff{0.0f};
         float driveLin{1.0f};              // 10^(driveDb / 20)
+        float driveDb{0.0f};
         int   phaseRotatorStages{0};
     };
 

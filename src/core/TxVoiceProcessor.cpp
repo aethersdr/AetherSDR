@@ -481,24 +481,23 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo) noexcept
                 }
                 break;
             case Stage::Comp:
-                if (m_processors.comp
-                    && (m_processors.comp->isEnabled()
-                        || m_processors.comp->driveDb() > 0.0f
-                        || m_processors.comp->phaseRotatorStages() > 0
-                        || m_processors.comp->limiterEnabled())) {
-                    // Read before process(), which re-reads them: a flag
-                    // flipped from the UI between the two is at most one
-                    // block early or late.
-                    const bool rotator =
-                        aetherTxRotatorRunning(m_processors.comp->phaseRotatorStages());
-                    const bool compression =
-                        aetherTxCompressorRunning(m_processors.comp->isEnabled(),
-                                                  m_processors.comp->driveDb(),
-                                                  m_processors.comp->limiterEnabled());
+                if (m_processors.comp) {
+                    // One read of the switches for the block: whether it runs,
+                    // what is suppressed, the facts and the processing itself
+                    // all come from this snapshot, so a UI toggle between them
+                    // cannot leave the facts saying other than what ran.
+                    const ClientComp::BlockControls controls = m_processors.comp->blockControls();
+                    if (!(controls.enabled || controls.driveDb > 0.0f
+                          || controls.phaseRotatorStages > 0 || controls.limiterEnabled)) {
+                        break;
+                    }
+                    const bool rotator = aetherTxRotatorRunning(controls.phaseRotatorStages);
+                    const bool compression = aetherTxCompressorRunning(
+                        controls.enabled, controls.driveDb, controls.limiterEnabled);
                     const bool skipRotator = rotator && radioHolds(TxVoiceFunction::PhaseRotator);
                     const bool skipCompression =
                         compression && radioHolds(TxVoiceFunction::Compressor);
-                    m_processors.comp->process(samples, frames, kChannels, skipRotator,
+                    m_processors.comp->process(samples, frames, kChannels, controls, skipRotator,
                                                skipCompression);
                     if (rotator) {
                         skipRotator ? m_lastStripFacts.markSuppressed(TxVoiceFunction::PhaseRotator)

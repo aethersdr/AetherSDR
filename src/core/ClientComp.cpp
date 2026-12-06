@@ -208,8 +208,8 @@ void ClientComp::recacheIfDirty() noexcept
     m_cached.limAttackCoeff  = coeffFromMs(0.1f, m_sampleRate);
     m_cached.limReleaseCoeff = coeffFromMs(50.0f, m_sampleRate);
 
-    m_cached.driveLin = dbToLin(
-        m_atomics.driveDb.load(std::memory_order_relaxed));
+    m_cached.driveDb = m_atomics.driveDb.load(std::memory_order_relaxed);
+    m_cached.driveLin = dbToLin(m_cached.driveDb);
     m_cached.phaseRotatorStages =
         m_atomics.phaseRotatorStages.load(std::memory_order_relaxed);
     if (m_phaseRotator)
@@ -247,16 +247,37 @@ void ClientComp::process(float* interleaved, int frames, int channels) noexcept
     process(interleaved, frames, channels, false, false);
 }
 
+ClientComp::BlockControls ClientComp::blockControls() noexcept
+{
+    recacheIfDirty();
+    BlockControls c;
+    c.enabled = m_atomics.enabled.load(std::memory_order_acquire);
+    c.driveDb = m_cached.driveDb;
+    c.phaseRotatorStages = m_cached.phaseRotatorStages;
+    c.limiterEnabled = m_cached.limEnabled;
+    return c;
+}
+
 void ClientComp::process(float* interleaved, int frames, int channels,
                          bool skipRotator, bool skipCompression) noexcept
 {
     if (frames <= 0) return;
     if (channels != 1 && channels != 2) return;
+    process(interleaved, frames, channels, blockControls(), skipRotator, skipCompression);
+}
 
-    recacheIfDirty();
-    const bool enabled = !skipCompression
-        && m_atomics.enabled.load(std::memory_order_acquire);
-    const float driveLin = skipCompression ? 1.0f : m_cached.driveLin;
+void ClientComp::process(float* interleaved, int frames, int channels,
+                         const BlockControls& controls,
+                         bool skipRotator, bool skipCompression) noexcept
+{
+    if (frames <= 0) return;
+    if (channels != 1 && channels != 2) return;
+
+    // Everything switchable comes from `controls`; the cached curve belongs
+    // to the same version (blockControls() re-cached). No second read.
+    const bool enabled = !skipCompression && controls.enabled;
+    const float driveLin = skipCompression ? 1.0f : dbToLin(controls.driveDb);
+    const bool limiterEnabled = controls.limiterEnabled;
 
     // Pre-comp PAPR shaping (#2887). The rotator runs first to
     // symmetrize asymmetric voice peaks; the drive gain then pushes
@@ -267,7 +288,7 @@ void ClientComp::process(float* interleaved, int frames, int channels,
     // bypassed (Drive + Limiter alone is the simplest broadcast PAPR
     // setup). Their work happens *before* the input peak meter so the
     // GR readout reflects the comp's workload at the boosted level.
-    if (!skipRotator && m_cached.phaseRotatorStages > 0 && m_phaseRotator) {
+    if (!skipRotator && controls.phaseRotatorStages > 0 && m_phaseRotator) {
         m_phaseRotator->process(interleaved, frames, channels);
     }
     if (driveLin != 1.0f) {
@@ -323,7 +344,7 @@ void ClientComp::process(float* interleaved, int frames, int channels,
         // Brickwall peak limiter — feed-forward, fast attack/release,
         // so the envelope sits just above the instantaneous peak when
         // signal exceeds the ceiling.
-        if (m_cached.limEnabled) {
+        if (limiterEnabled) {
             const float maxAbs = std::max(std::fabs(l), std::fabs(r));
             const float over   = maxAbs / std::max(limCeiling, 1e-6f);
             const float target = std::max(1.0f, over);

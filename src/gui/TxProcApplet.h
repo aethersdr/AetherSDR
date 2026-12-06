@@ -70,9 +70,14 @@ public:
     // (aetherTxRunningMask, TxProcessingOwnerView.h); decides the owner chips.
     void setAetherTxRunning(quint8 mask);
     // The EQ applet's transmit bands (EqualizerModel order, dB). The radio's EQ
-    // uses them: there is one EQ surface. Written to the document while the
-    // radio's EQ is wanted; a change while keyed is written at unkey.
+    // uses them: there is one EQ surface. setEqBands() is the OPERATOR moving a
+    // band: written to the bound radio's document while its EQ is wanted (a
+    // change while keyed or while a request is out is written at unkey or at
+    // the reply, and only to the radio it was made for). showEqBands() only
+    // remembers them, for switching the radio's EQ on: binding, a reply, a
+    // status or a restored EQ state never writes a radio's row.
     void setEqBands(const std::array<int, 8>& bandsDb);
+    void showEqBands(const std::array<int, 8>& bandsDb);
     [[nodiscard]] static std::vector<TxProcessingSettings::EqBand>
     radioEqBands(const std::array<int, 8>& bandsDb);
 
@@ -140,6 +145,8 @@ private:
     TxProcessingOwnerView m_owners;
     std::optional<std::array<int, 8>> m_eqBands;
     bool m_eqBandsPending{false};
+    QString m_eqBandsPendingRadio;   // m_radioId when the pending edit was made
+    void writePendingEqBands();
 
     QPushButton* m_rotator{nullptr};
     QSlider* m_rotatorCorner{nullptr};

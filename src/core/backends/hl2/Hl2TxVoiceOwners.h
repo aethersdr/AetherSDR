@@ -11,17 +11,22 @@
 //    suppressed in the block's facts: the radio keeps it to the end of the
 //    over. A block on which the strip nevertheless ran it (it had not heard
 //    the hold yet) releases the radio's stage instead: never two owners.
-//  * A source change while an over runs is an over boundary (the policy treats
-//    it so). When it changes the stage set, the modulator resets first.
-//  * Otherwise, while an over runs, stages only stop; parameters and starts
-//    wait for the next over. A stop mid-over is a RELEASE: the owner is off at
-//    once, but the channel keeps the stage running and ramps it to neutral
-//    (hl2TxNeutralised) and only drops its run flag at the next over
-//    (Hl2TxDsp). Flipping a WDSP run flag mid-stream steps the sound: the
-//    compressor's takes bp1 out of the chain (compress.c SetTXACompressorRun ->
-//    TXASetupBPFilters), the CFC's drops its 15872-sample delay. The phase
-//    rotator has no neutral setting (a corner change reallocates its state,
-//    phrot.c SetTXAPHROTCorner), so it alone is released by its flag.
+//  * While an over (one admitted transmission) runs, stages only stop;
+//    parameters and starts wait for the next over, also across a change of
+//    source inside it. A stop mid-over is a RELEASE: the owner is off at once,
+//    and the stage leaves the audio before the block that released it is
+//    processed (Hl2TxDsp), by the cheapest change that does not splatter
+//    (hl2-lab runs/maxi-release-steps-2026-11):
+//      - phase rotator and EQ: their run flags drop (a csDSP assignment; no
+//        neutral rotator exists, phrot.c SetTXAPHROTCorner reallocates, and an
+//        EQ ramp would redesign its filter on the I/O thread each step);
+//      - compressor: bypassed (WDSP patch 25): no gain and no clip from that
+//        block on, with its run flag and bp1 kept, because dropping the flag
+//        takes bp1 out of the chain (TXASetupBPFilters) and splatters;
+//      - leveler and CFC: ramped to neutral (hl2TxNeutralised) with their flags
+//        on; the CFC's flag would drop its 15872-sample delay. The strip has no
+//        leveler or CFC, so these release only when the voice gate closes.
+//    Run flags follow the owners again at the next over (reset()).
 // CESSB is never requested from here (working assumption pending ON8ST: not
 // offered on the HL2 while it runs minimum phase).
 
@@ -138,11 +143,10 @@ constexpr std::uint8_t txFunctionBit(TxVoiceFunction f) noexcept
     return static_cast<std::uint8_t>(1u << txIndex(f));
 }
 
-// The stages a mid-over release ramps to neutral (all but the phase rotator).
+// The stages a mid-over release ramps to neutral; see the top for the others.
 inline bool txStageRampsOnRelease(TxVoiceFunction f) noexcept
 {
-    return f == TxVoiceFunction::Eq || f == TxVoiceFunction::Leveler
-        || f == TxVoiceFunction::Cfc || f == TxVoiceFunction::Compressor;
+    return f == TxVoiceFunction::Leveler || f == TxVoiceFunction::Cfc;
 }
 
 // `base`'s stages in `mask` moved toward neutral by `fraction` (0 = as they
@@ -179,7 +183,6 @@ struct Hl2TxVoiceOwnerStep {
     WdspChannel::TxVoiceStages stages;   // what the radio owns from this block on
     TxProcessingDecision decision;       // owner and target per function
     TxTransmission transmission;
-    bool overBoundary = false;           // reset the modulator before applying `stages`
     // Owned in `applied` and released by this step while the over runs on
     // (no boundary): the channel ramps these to neutral, run flag on.
     std::uint8_t releasedMidOver = 0;
@@ -188,8 +191,9 @@ struct Hl2TxVoiceOwnerStep {
 };
 
 // `applied` is what the radio owned until now (its stages' parameters as the
-// over started them); `overRunning` whether this block continues an over (the
-// channel is started). Updates `state`.
+// over started them); `overRunning` whether this block continues a
+// transmission whose stages are already latched (Hl2TxDsp: from its first
+// block to reset()). Updates `state`.
 inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
                                                const WdspChannel::TxVoiceStages& wanted,
                                                const WdspChannel::TxVoiceStages& applied,
@@ -197,7 +201,6 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
                                                const TxStripFacts& strip, bool overRunning,
                                                bool txaBuild = true)
 {
-    const bool sourceChanged = overRunning && source != state.source;
     Hl2TxVoiceOwnerStep out;
     out.transmission = txTransmission(txPolicyModeString(mode), source, strip.passesStrip,
                                       overRunning, knownModeStrings(),
@@ -224,9 +227,6 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
     const WdspChannel::TxVoiceStages target = hl2RadioOwnedStages(wanted, out.decision);
     if (!overRunning) {
         out.stages = target;
-    } else if (sourceChanged) {
-        out.stages = target;
-        out.overBoundary = target != applied;
     } else {
         // Mid-over: what runs keeps its parameters; only what lost the radio stops.
         out.stages = applied;

@@ -647,7 +647,7 @@ Hl2TxDsp::TxStageMeterReadings Hl2TxDsp::txStageMeterReadings(
             r.cfcGainDb = static_cast<float>(v);
         }
     }
-    if (running.compressor.enabled) {
+    if (running.compressor.enabled && !running.compressor.bypassed) {
         // WDSP's compressor is a clipper at envelope 1.0 after its gain
         // (compress.c), so what it removes at the peak is how far its input
         // peak, raised by the gain, goes over 0 dBFS. Its input is metered by
@@ -677,17 +677,27 @@ void Hl2TxDsp::publishTxStageMeters()
     const WdspChannel* channel = m_channel.get();
     const TxStageMeterReadings r = txStageMeterReadings(
         *running, [channel](WdspChannel::TxMeter m) { return channel->txMeter(m); });
-    if (r.eqPeakDbfs) {
+    // A stage's meter is the owner's: one the radio has released (ramping out,
+    // stopped or bypassed) is no longer the radio's to report.
+    if (r.eqPeakDbfs && m_ownedStages.eq.enabled) {
         emit eqPeak(*r.eqPeakDbfs);
     }
-    if (r.levelerGainDb) {
+    if (r.levelerGainDb && m_ownedStages.leveler.enabled) {
         emit levelerGain(*r.levelerGainDb);
     }
-    if (r.cfcGainDb) {
+    if (r.cfcGainDb && m_ownedStages.cfc.enabled) {
         emit cfcGain(*r.cfcGainDb);
     }
-    if (r.compressionDb) {
-        emit compression(*r.compressionDb);
+    // TX:COMPPEAK has one writer: the radio while it holds compression (the
+    // hold bit gates MainWindow's ClientComp poll), the poll otherwise. Held
+    // but released (the voice gate closed mid-over) the compressor is bypassed
+    // and compresses nothing: 0. The strip ran it: not held, not written here.
+    if ((m_radioHeld & txFunctionBit(TxVoiceFunction::Compressor)) != 0) {
+        if (!m_ownedStages.compressor.enabled) {
+            emit compression(0.0f);
+        } else if (r.compressionDb) {
+            emit compression(*r.compressionDb);
+        }
     }
 #endif
 }
@@ -702,23 +712,25 @@ void Hl2TxDsp::decideTxVoiceStages()
     }
     m_deciding = true;
     const WdspChannel::TxVoiceStages before = m_ownedStages;
+    // The latch is the transmission's, not the channel's: a source change
+    // inside one transmission starts and raises nothing (txProcessingStep).
     const Hl2TxVoiceOwnerStep step = hl2TxVoiceOwnerStep(
         m_txOwners, m_config.txStages, before, m_config.mode,
-        m_lastSource, m_lastStrip, m_modulatorRunning, true);
+        m_lastSource, m_lastStrip, m_overLatched, true);
     m_txVoiceDecision = step.decision;
-    if (step.overBoundary) {
-        // A different source is a different over: nothing may start mid-stream.
-        ++m_txVoiceOverBoundaries;
-        qCInfo(lcTxMod) << "HL2 TXA modulator: transmit source changed mid-over;"
-                           " reset so the voice stages change between overs";
-        reset();
-    }
-    if (!m_modulatorRunning || step.overBoundary) {
-        // Between overs: run flags follow the owners; nothing is releasing.
+    if (!m_modulatorRunning) {
+        // Nothing streaming: run flags follow the owners; nothing is releasing.
         m_releaseMask = 0;
+        m_compressorBypassed = false;
     } else {
-        // Mid-over release: keep the stage running, ramp it to neutral. The
-        // phase rotator has no neutral (Hl2TxVoiceOwners.h): its flag drops.
+        // Mid-over release (Hl2TxVoiceOwners.h): the rotator and EQ stop by
+        // their flags (m_ownedStages has them off), the compressor is bypassed
+        // and the leveler and CFC ramp to neutral. All of it reaches the
+        // channel below, before this block is processed.
+        if ((step.releasedMidOver & txFunctionBit(TxVoiceFunction::Compressor)) != 0) {
+            m_compressorBypassed = true;
+            m_releaseBase.compressor = before.compressor;
+        }
         for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
             const auto f = static_cast<TxVoiceFunction>(i);
             if ((step.releasedMidOver & txFunctionBit(f)) == 0 || !txStageRampsOnRelease(f)) {
@@ -727,10 +739,8 @@ void Hl2TxDsp::decideTxVoiceStages()
             m_releaseMask = static_cast<std::uint8_t>(m_releaseMask | txFunctionBit(f));
             m_releaseStep[i] = 0;
             switch (f) {
-            case TxVoiceFunction::Eq:         m_releaseBase.eq = before.eq; break;
             case TxVoiceFunction::Leveler:    m_releaseBase.leveler = before.leveler; break;
             case TxVoiceFunction::Cfc:        m_releaseBase.cfc = before.cfc; break;
-            case TxVoiceFunction::Compressor: m_releaseBase.compressor = before.compressor; break;
             default: break;
             }
         }
@@ -745,6 +755,11 @@ void Hl2TxDsp::decideTxVoiceStages()
 WdspChannel::TxVoiceStages Hl2TxDsp::channelTxVoiceStages() const
 {
     WdspChannel::TxVoiceStages out = m_ownedStages;
+    if (m_compressorBypassed) {
+        out.compressor = m_releaseBase.compressor;
+        out.compressor.cessb = false;
+        out.compressor.bypassed = true;
+    }
     if (m_releaseMask == 0) {
         return out;
     }
@@ -759,13 +774,8 @@ WdspChannel::TxVoiceStages Hl2TxDsp::channelTxVoiceStages() const
             : static_cast<double>(m_releaseStep[i]) / static_cast<double>(blocks);
         const WdspChannel::TxVoiceStages ramped = hl2TxNeutralised(m_releaseBase, bit, fraction);
         switch (f) {
-        case TxVoiceFunction::Eq:         out.eq = ramped.eq; break;
         case TxVoiceFunction::Leveler:    out.leveler = ramped.leveler; break;
         case TxVoiceFunction::Cfc:        out.cfc = ramped.cfc; break;
-        case TxVoiceFunction::Compressor:
-            out.compressor = ramped.compressor;
-            out.compressor.cessb = false;
-            break;
         default: break;
         }
     }
@@ -785,9 +795,6 @@ void Hl2TxDsp::pushChannelTxVoiceStages()
 void Hl2TxDsp::advanceReleaseRamp()
 {
 #if AETHER_HL2_TX_TXA
-    if (m_releaseMask == 0) {
-        return;
-    }
     const int blocks = std::max(0, m_config.txStageReleaseRampBlocks);
     bool moved = false;
     for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
@@ -796,7 +803,9 @@ void Hl2TxDsp::advanceReleaseRamp()
             moved = true;
         }
     }
-    if (moved) {
+    // Also retries a push the channel refused (a racing control operation),
+    // so a stop or bypass is in place before this exchange if it can be.
+    if (moved || (m_channel && m_channel->config().txStages != channelTxVoiceStages())) {
         pushChannelTxVoiceStages();
     }
 #endif
@@ -848,6 +857,8 @@ double Hl2TxDsp::alcGainDb() const noexcept
 
 void Hl2TxDsp::reset()
 {
+    // The transmission ends here: the next block's decision is an over start.
+    m_overLatched = false;
     // A new transmission starts from unity. It does not TRANSMIT at unity: the
     // first sample that needs reduction has it, with no attack constant.
     m_alc.reset();
@@ -855,6 +866,8 @@ void Hl2TxDsp::reset()
     m_filterInPeak = m_filterOutPeak = 0.0f;
     m_filterWindowSamples = 0;
     m_filterWindowFaultMark = modulatorFaultBlocks();
+    m_filterWindowStagesRan = false;
+    m_filterPrevWindowStagesRan = false;
     // Re-arm the mid-buffer source-change warning for the next transmission.
     m_sourceChangeWarned = false;
     // The modulator's own state, per build. In the phasing build this is the
@@ -936,8 +949,10 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
     m_lastStrip = strip;
     decideTxVoiceStages();
     if (!m_configured) {
-        return;   // the boundary's discard was refused (resetModulatorState)
+        return;
     }
+    // From here to reset() the transmission's stages are latched.
+    m_overLatched = true;
     // Keyed audio is flowing: what the radio owns now, it holds to the end of
     // the over, and the strip skips it until then (sticky within the over).
     {
@@ -1019,6 +1034,11 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
     // by a few blocks, so a per-block pair would read a loss at every key-down;
     // a held window keeps that lag inside one report.
     m_filterInPeak = std::max(m_filterInPeak, postAlcPeak);
+    // Any block of the window: a stage released mid-over (EQ, rotator) stops
+    // inside a window, and the part before it must not read as a filter loss.
+    if (const WdspChannel::TxVoiceStages* now = appliedTxVoiceStages(); now && now->anyEnabled()) {
+        m_filterWindowStagesRan = true;
+    }
     m_filterWindowSamples += consumed;
     if (m_filterWindowSamples
         >= static_cast<std::size_t>(m_config.inputSampleRateHz / 10)) {
@@ -1026,14 +1046,18 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
         // stalled or underrunning worker, not a filter. Publish nothing then,
         // so the card cannot name the passband for a loss it did not measure.
         const unsigned long long faults = modulatorFaultBlocks();
-        const WdspChannel::TxVoiceStages* stages = appliedTxVoiceStages();
-        if (faults == m_filterWindowFaultMark && (stages == nullptr || !stages->anyEnabled())) {
+        // TXA's output lags its input by a few blocks, so the window after one
+        // in which a stage ran still carries its output: skipped too.
+        const bool stagesRan = m_filterWindowStagesRan || m_filterPrevWindowStagesRan;
+        m_filterPrevWindowStagesRan = m_filterWindowStagesRan;
+        if (faults == m_filterWindowFaultMark && !stagesRan) {
             const auto db = [](float v) { return v > 0.0f ? 20.0f * std::log10(v) : -140.0f; };
             emit filterLevels(db(m_filterInPeak), db(m_filterOutPeak));
         }
         m_filterInPeak = m_filterOutPeak = 0.0f;
         m_filterWindowSamples = 0;
         m_filterWindowFaultMark = faults;
+        m_filterWindowStagesRan = false;
     }
 }
 

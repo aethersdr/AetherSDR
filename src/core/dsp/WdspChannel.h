@@ -187,6 +187,10 @@ public:
         bool enabled = false;
         double gainDb = 0.0;   // 0..20
         bool cessb = false;
+        // Enabled but acting as at unity gain below its clip: no gain, no
+        // clip (WDSP patch 25). The run flag, and so bp1, stay on, so the
+        // chain's delay and level do not change. Only meaningful with `enabled`.
+        bool bypassed = false;
         bool operator==(const TxCompressor&) const = default;
     };
     struct TxVoiceStages
@@ -692,8 +696,16 @@ public:
     // the compressor runs, and off before it. Never rebuilds the channel, so a
     // PureSignal correction survives. Refuses a receive channel, an invalid set
     // (txVoiceStagesValid()) and a racing control operation; config() is then
-    // unchanged. Control path, and unkeyed only: a run-flag toggle clicks, CFC
-    // moves the delay 331 ms, and the compressor's redesign stalls the worker.
+    // unchanged. Control path. Unkeyed only, except the changes listed next: a
+    // compressor or CESSB run-flag toggle redesigns bp1/bp2 under csDSP (the
+    // worker waits) and steps the sound, the CFC's toggle moves the delay
+    // 331 ms, an EQ profile change redesigns its filter on the calling thread
+    // (7..16 ms measured), and a phase-rotator corner reallocates its state.
+    // Allowed keyed (each a csDSP assignment or a per-bin recompute, no FFTW,
+    // no allocation): EQ, leveler and phase-rotator run flags; compressor
+    // gain and `bypassed`; leveler maximum gain; CFC precompression, profile
+    // gains and post-EQ preamp with the same frequencies. Hl2TxDsp's mid-over
+    // release uses only these.
     // A stage once enabled and then disabled keeps state a fresh channel lacks
     // (leveler volts, CESSB max_env, phase-rotator corner) until a discard or rebuild.
     // flush_phrot runs under csDSP only: an async flush after setRunning(false)

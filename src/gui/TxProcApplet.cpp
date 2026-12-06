@@ -587,6 +587,7 @@ void TxProcApplet::unbind()
     m_radioId.clear();
     m_stored.clear();
     m_eqBandsPending = false;
+    m_eqBandsPendingRadio.clear();
     resetTxStageMeters();
     recomputeOwners();
     refresh();
@@ -633,11 +634,19 @@ void TxProcApplet::onFields(const QVariantMap& fields)
     }
     recomputeOwners();
     refresh();
-    // One EQ surface: the EQ applet's bands are the radio's. Bands edited while
-    // keyed or while a request was out, or before this radio's row was read,
-    // are written now.
+    // Read-only: a reply or a status loads this radio's row and never writes
+    // it. Only an operator's band edit that waited for this reply is written,
+    // and only to the radio it was made for.
+    writePendingEqBands();
+}
+
+void TxProcApplet::writePendingEqBands()
+{
+    if (!m_eqBandsPending || m_transmitting || !m_pending.isEmpty()) { return; }
     m_eqBandsPending = false;
-    if (m_eqBands && !m_transmitting && m_pending.isEmpty()) {
+    const bool sameRadio = m_eqBandsPendingRadio.isEmpty() || m_eqBandsPendingRadio == m_radioId;
+    m_eqBandsPendingRadio.clear();
+    if (sameRadio && m_eqBands) {
         setEqBands(*m_eqBands);
     }
 }
@@ -648,9 +657,8 @@ void TxProcApplet::setTransmitting(bool on)
     m_transmitting = on;
     m_error.clear();
     refresh();
-    if (!on && m_eqBandsPending && m_eqBands && m_pending.isEmpty()) {
-        m_eqBandsPending = false;
-        setEqBands(*m_eqBands);
+    if (!on) {
+        writePendingEqBands();
     }
 }
 
@@ -676,6 +684,11 @@ std::vector<TxProcessingSettings::EqBand> TxProcApplet::radioEqBands(const std::
     return out;
 }
 
+void TxProcApplet::showEqBands(const std::array<int, 8>& bandsDb)
+{
+    m_eqBands = bandsDb;
+}
+
 void TxProcApplet::setEqBands(const std::array<int, 8>& bandsDb)
 {
     m_eqBands = bandsDb;
@@ -683,7 +696,9 @@ void TxProcApplet::setEqBands(const std::array<int, 8>& bandsDb)
     const auto bands = radioEqBands(bandsDb);
     if (bands == m_settings.eq.bands) { return; }
     if (m_transmitting || !m_pending.isEmpty()) {
-        m_eqBandsPending = true;   // written at unkey / after the reply
+        // Written at unkey / after the reply, to this radio only.
+        m_eqBandsPending = true;
+        m_eqBandsPendingRadio = m_radioId;
         return;
     }
     TxProcessingSettings next = m_settings;

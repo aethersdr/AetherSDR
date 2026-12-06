@@ -56,6 +56,11 @@ public:
     explicit Hl2TxDsp(QObject* parent = nullptr);
     ~Hl2TxDsp() override;
 
+    // Whether this build can run the TXA voice stages at all. The phasing
+    // build (AETHER_HL2_TX_TXA=0) cannot: Hl2Backend then neither advertises
+    // hl2.txprocessing, nor accepts a document, nor defines a stage meter.
+    static constexpr bool kRunsTxVoiceStages = AETHER_HL2_TX_TXA != 0;
+
     struct Config {
         int inputSampleRateHz = 24000;    // AudioEngine TX audio rate
         int outputSampleRateHz = 48000;   // EP2, fixed
@@ -156,20 +161,22 @@ public:
         TxAudioSource source, const TxStripFacts& strip);
     // The owner decision of the last block (or setter), for status and tests.
     [[nodiscard]] const TxProcessingDecision& txVoiceDecision() const noexcept { return m_txVoiceDecision; }
-    // Source changes mid-over that changed the stage set and so reset the
-    // modulator (an over boundary, TxProcessingPolicy.h txProcessingStep).
-    [[nodiscard]] unsigned long long txVoiceOverBoundaries() const noexcept { return m_txVoiceOverBoundaries; }
+    // Whether this transmission's stages are latched: from its first block to
+    // reset(). A source change inside it re-asserts nothing.
+    [[nodiscard]] bool txVoiceLatched() const noexcept { return m_overLatched; }
     // What the channel runs now, or null without a channel (phasing build,
     // before configure()).
     [[nodiscard]] const WdspChannel::TxVoiceStages* appliedTxVoiceStages() const noexcept;
     [[nodiscard]] unsigned long long txVoiceStageFailures() const noexcept { return m_txStageFailures; }
     // What the owner policy gives the radio now (released stages off), or
     // null without a channel. appliedTxVoiceStages() is what the channel runs:
-    // it also has the stages being released, at their ramped parameters.
+    // it also has a released leveler or CFC at its ramped parameters and a
+    // released compressor bypassed (Hl2TxVoiceOwners.h).
     [[nodiscard]] const WdspChannel::TxVoiceStages* radioOwnedTxVoiceStages() const noexcept;
 
     // What the radio's voice stages report for one block, from WDSP's TXA
-    // meters. Empty for a stage the channel does not run, and for a meter
+    // meters. Empty for a stage the channel does not run (a bypassed
+    // compressor included), and for a meter
     // still at its flushed value (WdspChannel::kTxMeterFlushedDb or below,
     // which a running CFC reads before its first frame). The phase rotator has
     // no meter: an all-pass filter changes no level. CESSB is read at the
@@ -190,8 +197,10 @@ public:
     using TxMeterReader = std::function<double(WdspChannel::TxMeter)>;
     [[nodiscard]] static TxStageMeterReadings txStageMeterReadings(
         const WdspChannel::TxVoiceStages& running, const TxMeterReader& read);
-    // Functions released mid-over that the channel still runs while they ramp
-    // to neutral or sit there (bit txIndex(f)); 0 between overs.
+    // The leveler and CFC released mid-over, which the channel still runs while
+    // they ramp to neutral or sit there (bit txIndex(f)); 0 between overs. A
+    // released compressor is bypassed instead (txVoiceCompressorBypassed()).
+    [[nodiscard]] bool txVoiceCompressorBypassed() const noexcept { return m_compressorBypassed; }
     [[nodiscard]] std::uint8_t txVoiceReleasingFunctions() const noexcept { return m_releaseMask; }
     // Functions the radio has held in this over, which the strip must skip
     // until the next one (radioHeldFunctionsChanged). 0 between overs.
@@ -342,14 +351,17 @@ private:
     TxProcessingState m_txOwners;
     TxProcessingDecision m_txVoiceDecision{};
     TxStripFacts m_lastStrip = TxStripFacts::assumedFor(TxAudioSource::Microphone);
-    unsigned long long m_txVoiceOverBoundaries = 0;
     bool m_deciding = false;
+    bool m_overLatched = false;          // see txVoiceLatched()
     // The radio's owned set (the policy's stages); the channel runs it plus
-    // the releasing stages (m_releaseMask, parameters from m_releaseBase moved
-    // m_releaseStep[f] / txStageReleaseRampBlocks of the way to neutral).
+    // the releasing leveler and CFC (m_releaseMask, parameters from
+    // m_releaseBase moved m_releaseStep[f] / txStageReleaseRampBlocks of the way
+    // to neutral) and a released compressor, bypassed at m_releaseBase's
+    // parameters (m_compressorBypassed).
     WdspChannel::TxVoiceStages m_ownedStages;
     WdspChannel::TxVoiceStages m_releaseBase;
     std::uint8_t m_releaseMask = 0;
+    bool m_compressorBypassed = false;
     std::array<int, kTxVoiceFunctionCount> m_releaseStep{};
     std::uint8_t m_radioHeld = 0;
     [[nodiscard]] WdspChannel::TxVoiceStages channelTxVoiceStages() const;
@@ -377,13 +389,17 @@ private:
     std::vector<float> m_levelled;
     std::vector<std::complex<float>> m_iq;
 
-    // filterLevels(): peaks held over one reporting window. Not emitted while a
-    // voice stage runs: EQ, leveler and CFC change the in/out ratio it checks.
+    // filterLevels(): peaks held over one reporting window. Not emitted for a
+    // window in which any voice stage ran on any block, nor for the window
+    // after it (TXA's output lag): EQ, leveler, CFC and compressor change the
+    // in/out ratio it checks.
     void noteFilterOutput(const std::vector<std::complex<float>>& iq);
     float m_filterInPeak = 0.0f;
     float m_filterOutPeak = 0.0f;
     std::size_t m_filterWindowSamples = 0;
     unsigned long long m_filterWindowFaultMark = 0;   // modulatorFaultBlocks() at window start
+    bool m_filterWindowStagesRan = false;
+    bool m_filterPrevWindowStagesRan = false;   // its output lags into the next window
 
 #if AETHER_HL2_TX_TXA
     std::unique_ptr<WdspChannel> m_channel;
