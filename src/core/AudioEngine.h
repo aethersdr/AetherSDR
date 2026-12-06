@@ -831,8 +831,8 @@ signals:
     // origin (contract in TxAudioSource.h):
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
-    //   sendModemTxAudio -> Microphone (AX.25 AFSK: the mic slider is its only level)
-    //   startWsprPump    -> EngineGenerated (unattended; mic slider must not reach it)
+    //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
+    //   startWsprPump    -> EngineGenerated (unattended)
     // A slot that asserts on the tag must compare the enum: QVariant::toBool() reads
     // both ClientLeveled and EngineGenerated as true.
     void txFinalMonitorPcmReady(const QByteArray& int16Stereo,

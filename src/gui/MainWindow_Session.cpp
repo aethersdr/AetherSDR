@@ -1898,8 +1898,8 @@ void MainWindow::wireRadioModel()
         // macOS pins Bluetooth output in telephony mode.
         if (m_radioModel.transmitModel().micSelection() == "PC") {
             // Apply the client-side PC mic gain (the radio has no hardware
-            // gain stage for PC input): the saved value, or unity on a
-            // host-modulating radio (pcMicGainPercent).
+            // gain stage for PC input): the saved value, or this radio's own
+            // MIC level on a host-modulating radio (pcMicGainPercent).
             m_audio->setPcMicGain(pcMicGainPercent(m_radioModel.transmitModel()));
             if (!m_audio->isTxStreaming()) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
@@ -1971,9 +1971,9 @@ void MainWindow::wireRadioModel()
     }, Qt::QueuedConnection);
 #endif
     // PC mic gain from the slider (in RADE mode the radio's mic input is
-    // unused). Not on a host-modulating backend: the same slider already reaches
-    // the modulator's pre-ALC gain (up to +40 dB, see Hl2Backend::setMicGain)
-    // via TransmitModel::setMicLevel, and applying both would double it. Uses
+    // unused), saved as the global PcMicGain. Not on a host-modulating backend:
+    // there the slider goes through TransmitModel::setMicLevel, the radio keeps
+    // it per radio, and bindPcMicGain applies it (PcMicGain.h). Uses
     // hostModulatesTxAudio() (`hostModulates && canTransmit`), the canonical
     // form (QsoRecordStartPolicy.h).
     connect(m_appletPanel->phoneCwApplet(), &PhoneCwApplet::micLevelChanged,
