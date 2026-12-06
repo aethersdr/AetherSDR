@@ -555,9 +555,14 @@ void ownRamp()
     w.compressor = {true, 10.0, false};
     {
         Rig r(w);
+        int stageMeters = 0;
+        QObject::connect(&r.tx, &Hl2TxDsp::levelerGain, &r.tx, [&](float) { ++stageMeters; });
+        QObject::connect(&r.tx, &Hl2TxDsp::cfcGain, &r.tx, [&](float) { ++stageMeters; });
         for (int i = 0; i < 3; ++i) r.feedPaced();
-        check(r.applied()->compressor.gainDb == 10.0, "T-OWN-8: an over with the compressor at 10 dB");
+        check(r.applied()->compressor.gainDb == 10.0 && stageMeters > 0,
+              "T-OWN-8: an over with the compressor at 10 dB; the leveler and CFC meters publish");
         r.tx.setMode(Mode::Digu);
+        stageMeters = 0;
         // At once, before any further block: EQ off by its flag, compressor
         // bypassed at its own gain, the leveler and CFC still at full gain.
         const Stages* a0 = r.applied();
@@ -579,6 +584,9 @@ void ownRamp()
         check(flagsOn && bypassed && eqOff,
               "T-OWN-8: to the end of the over the leveler, CFC and compressor keep their flags, the compressor stays bypassed, the EQ off");
         check(!r.owned()->anyEnabled(), "T-OWN-8: ... while the radio owns none of them");
+        check(stageMeters == 0,
+              "T-OWN-8: ... and the ramping leveler and CFC, no longer the radio's, publish no meter ("
+                  + std::to_string(stageMeters) + ")");
         const auto monotoneToZero = [](const std::vector<double>& v, double start) {
             bool down = v.front() <= start, between = false;
             for (std::size_t i = 1; i < v.size(); ++i) down = down && v[i] <= v[i - 1];
