@@ -3381,8 +3381,12 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         if (user.isEmpty())
             user = IcomSettings::username();
         const QString boundCredentialId = boundIcomCredentialId();
-        if (pass.isEmpty() && boundCredentialId.isEmpty() && legacyIcomCredentialUsable())
+        if (pass.isEmpty() && boundCredentialId.isEmpty() && legacyIcomCredentialUsable()) {
             pass = IcomCredentials::sessionPassword();
+        }
+        if (pass.isEmpty()) {
+            pass = IcomCredentials::environmentPassword();
+        }
         if (user.isEmpty()) {
             resetManualConnectButton();
             setManualMessage(

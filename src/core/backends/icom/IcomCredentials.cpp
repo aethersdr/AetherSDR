@@ -211,6 +211,11 @@ void IcomCredentials::save(const QString& password)
 #endif
 }
 
+QString IcomCredentials::environmentPassword()
+{
+    return qEnvironmentVariable("AETHER_ICOM_PASSWORD");
+}
+
 QString IcomCredentials::sessionPassword()
 {
     {
@@ -226,7 +231,7 @@ QString IcomCredentials::sessionPassword()
     // An environment variable rather than a bridge argument on purpose: bridge
     // commands are echoed into the app log ring, and a password in the log is
     // exactly the exposure the keychain policy exists to avoid.
-    return qEnvironmentVariable("AETHER_ICOM_PASSWORD");
+    return environmentPassword();
 }
 
 void IcomCredentials::setSessionPassword(const QString& password)
