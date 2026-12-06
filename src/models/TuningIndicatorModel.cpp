@@ -21,6 +21,7 @@ namespace {
 constexpr int kRateHz = DecoderPcmBlock::kSampleRateHz;
 constexpr int kHopSamples = kRateHz / 20; // one reading every 50 ms, as measured
 constexpr int kGapHoldFrames = TuningIndicatorModel::kGapHoldMs / 50;
+constexpr int kRetuneSkipSamples = kRateHz * TuningIndicatorModel::kRetuneSkipMs / 1000;
 
 } // namespace
 
@@ -37,10 +38,22 @@ TuningIndicatorModel::TuningIndicatorModel(RadioModel& radio, QObject* parent)
         publish();
     });
     connect(m_audio.get(), &DecoderAudioModel::pcmReady, this, &TuningIndicatorModel::onPcm);
-    // The route rebinds, and resets, on every retune, mode change and route
-    // change: the old tone's frames must not stand for the new frequency.
+    m_retuneHold.setSingleShot(true);
+    m_retuneHold.setInterval(kGapHoldMs + m_steadiness.params().holdFrames * 50);
+    connect(&m_retuneHold, &QTimer::timeout, this, [this] {
+        m_shown = {};
+        m_shownSource = {};
+        publish();
+    });
     connect(m_audio.get(), &DecoderAudioModel::sourceReset, this, [this] {
         clearHold();
+        m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);
+        publish();
+    });
+    connect(m_audio.get(), &DecoderAudioModel::frequencyRetuned, this, &TuningIndicatorModel::onRetuned);
+    connect(m_audio.get(), &DecoderAudioModel::routeStatusChanged, this, [this] {
+        clearHold();
+        m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);
         publish();
     });
     TransmitModel& tx = m_radio.transmitModel();
@@ -53,6 +66,12 @@ TuningIndicatorModel::TuningIndicatorModel(RadioModel& radio, QObject* parent)
     connect(&m_radio, &RadioModel::sliceRemoved, this, [this](int id) {
         if (m_slice && m_slice->sliceId() == id) {
             setSlice(nullptr);
+        }
+    });
+    // Reclaim republishes occupancy without creating a new SliceModel or VFO.
+    connect(&m_radio, &RadioModel::slotOccupancyChanged, this, [this](int id) {
+        if (m_slice && m_slice->sliceId() == id && m_radio.slice(id) == m_slice) {
+            m_audio->setSlice(m_slice);
         }
     });
 }
@@ -73,6 +92,7 @@ void TuningIndicatorModel::setSlice(SliceModel* slice)
     }
     m_sliceConnections.clear();
     m_slice = slice;
+    m_frequencyMhz = slice ? slice->frequency() : 0.0;
     if (slice) {
         m_sliceConnections.append(connect(slice, &SliceModel::modeChanged, this, &TuningIndicatorModel::refresh));
         m_sliceConnections.append(connect(slice, &SliceModel::filterChanged, this, &TuningIndicatorModel::refresh));
@@ -94,21 +114,20 @@ void TuningIndicatorModel::refresh()
     const int sign = active ? cwReceiveSidebandSign(m_slice->mode(), m_radio.hasCommandPlane(),
                                                     m_radio.transmitModel().cwlEnabled())
                             : 1;
-    const TuningEstimator::Window window = active
-        ? TuningEstimator::cwSearchWindow(m_slice->filterLow(), m_slice->filterHigh(), pitch, kRateHz)
-        : TuningEstimator::Window{0, 0};
-    const TuningEstimator::Window noiseBand = active
-        ? TuningEstimator::cwNoiseBand(m_slice->filterLow(), m_slice->filterHigh(), pitch)
-        : TuningEstimator::Window{0, 0};
+    const int filterLow = active ? m_slice->filterLow() : 0;
+    const int filterHigh = active ? m_slice->filterHigh() : 0;
     if (active != m_active || pitch != m_pitchHz || sign != m_sign
-        || window.lowHz != m_window.lowHz || window.highHz != m_window.highHz
-        || noiseBand.lowHz != m_noiseBand.lowHz || noiseBand.highHz != m_noiseBand.highHz) {
+        || filterLow != m_filterLow || filterHigh != m_filterHigh) {
         m_active = active;
         m_pitchHz = pitch;
         m_sign = sign;
-        m_window = window;
-        m_noiseBand = noiseBand;
+        m_filterLow = filterLow;
+        m_filterHigh = filterHigh;
+        m_window = active ? TuningEstimator::cwSearchWindow(filterLow, filterHigh, pitch, kRateHz)
+                          : TuningEstimator::Window{0, 0};
+        m_noiseBand = TuningEstimator::cwNoiseBand(filterLow, filterHigh, pitch);
         clearHold();
+        m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);
     }
     m_audio->setEnabled(m_active);
     publish();
@@ -116,11 +135,40 @@ void TuningIndicatorModel::refresh()
 
 void TuningIndicatorModel::clearHold()
 {
-    m_steadiness.reset();
     m_shown = {};
+    m_shownSource = {};
     m_untrustedFrames = 0;
+    m_retuneHold.stop();
+    clearAnalysis();
+}
+
+void TuningIndicatorModel::clearAnalysis()
+{
+    m_steadiness.reset();
     m_buffer.clear();
     m_sinceFrame = 0;
+}
+
+void TuningIndicatorModel::onRetuned(double mhz)
+{
+    const double deltaHz = (mhz - std::exchange(m_frequencyMhz, mhz)) * 1.0e6;
+    // A combined status report can also have changed the mode or passband.
+    refresh();
+    const double toneHz = m_shown.toneHz - m_sign * deltaHz;
+    if (m_shown.confident && m_shownSource.current()
+        && toneHz >= m_window.lowHz && toneHz <= m_window.highHz) {
+        // The trusted RF tone stays put as the dial moves. Its old PCM and FFT
+        // history represent a different dial value. Never renew the hold from them.
+        m_shown.toneHz = toneHz;
+        if (!m_retuneHold.isActive()) {
+            m_retuneHold.start();
+        }
+        clearAnalysis();
+    } else {
+        clearHold();
+    }
+    m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);
+    publish();
 }
 
 void TuningIndicatorModel::publish()
@@ -128,6 +176,7 @@ void TuningIndicatorModel::publish()
     Reading next;
     if (m_active) {
         next = mapReading(m_shown, m_pitchHz, m_window, m_sign);
+        next.routeStatus = m_audio->routeStatus();
     }
     if (next == m_reading) {
         return;
@@ -152,13 +201,17 @@ void TuningIndicatorModel::onPcm(const DecoderPcmBlock& block)
     if (!m_active || m_transmitting) {
         return;
     }
+    if (m_shown.confident && !m_shownSource.current()) {
+        clearHold();
+        publish();
+    }
     m_stale.start();
     std::span<const float> samples(block.samples.constData(),
                                    static_cast<std::size_t>(block.samples.size()));
     const std::size_t skip = std::min(samples.size(), static_cast<std::size_t>(m_skipSamples));
     m_skipSamples -= static_cast<int>(skip);
     samples = samples.subspan(skip);
-    const auto keep = static_cast<std::size_t>(m_estimator.fftSize());
+    const std::size_t keep = static_cast<std::size_t>(m_estimator.fftSize());
     bool changed = false;
     while (!samples.empty()) {
         const auto take = std::min(samples.size(), static_cast<std::size_t>(kHopSamples - m_sinceFrame));
@@ -174,9 +227,13 @@ void TuningIndicatorModel::onPcm(const DecoderPcmBlock& block)
                 m_steadiness.push(m_estimator.analyze(m_buffer, m_window, m_noiseBand));
             if (steady.confident) {
                 m_shown = steady;
+                m_shownSource = block.source;
                 m_untrustedFrames = 0;
-            } else if (m_shown.confident && ++m_untrustedFrames > kGapHoldFrames) {
+                m_retuneHold.stop();
+            } else if (m_shown.confident && !m_retuneHold.isActive()
+                       && ++m_untrustedFrames > kGapHoldFrames) {
                 m_shown = {};
+                m_shownSource = {};
             }
             changed = true;
         }

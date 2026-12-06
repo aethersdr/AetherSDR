@@ -1,5 +1,6 @@
 #include "TuningIndicatorBar.h"
 
+#include "DecoderInputHint.h"
 #include "core/ThemeManager.h"
 
 #include <QAccessible>
@@ -33,7 +34,7 @@ public:
     {
         QAccessible::State s = QAccessibleWidget::state();
         const auto* bar = qobject_cast<const TuningIndicatorBar*>(widget());
-        s.invisible = !bar || bar->reading().state == TuningIndicatorModel::State::Hidden;
+        s.invisible = s.invisible || !bar || bar->reading().state == TuningIndicatorModel::State::Hidden;
         return s;
     }
 
@@ -69,6 +70,11 @@ TuningIndicatorBar::TuningIndicatorBar(QWidget* parent)
     setAccessibleName(tr("Tuning indicator"));
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     setAttribute(Qt::WA_TranslucentBackground);
+    m_descriptionUpdate.setSingleShot(true);
+    m_descriptionUpdate.setInterval(100);
+    connect(&m_descriptionUpdate, &QTimer::timeout, this, [this] {
+        setAccessibleDescription(toolTip());
+    });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, qOverload<>(&QWidget::update));
 }
 
@@ -77,18 +83,34 @@ void TuningIndicatorBar::setReading(const TuningIndicatorModel::Reading& reading
     if (reading == m_reading) {
         return;
     }
-    const bool wasHidden = m_reading.state == TuningIndicatorModel::State::Hidden;
+    using State = TuningIndicatorModel::State;
+    const bool visibilityChanged = (m_reading.state == State::Hidden) != (reading.state == State::Hidden);
+    const bool routeChanged = m_reading.routeStatus != reading.routeStatus;
+    const bool paintingChanged = m_reading.state != reading.state || m_reading.segment != reading.segment
+        || m_reading.segmentsPerSide != reading.segmentsPerSide;
     m_reading = reading;
-    if (wasHidden != (m_reading.state == TuningIndicatorModel::State::Hidden)) {
+    if (visibilityChanged) {
         updateGeometry();
     }
-    const QString text = accessibleValueText();
+    QString text = accessibleValueText();
+    if (reading.state != State::Hidden) {
+        using Status = DecoderAudioModel::RouteStatus;
+        const DecoderInputHint hint = decoderInputHint(reading.routeStatus == Status::SharedRxAudio,
+                                                       reading.routeStatus == Status::DaxTransportUnavailable);
+        if (!hint.text.isEmpty()) {
+            text = tr("%1. %2. %3").arg(text, hint.text, hint.reason);
+        }
+    }
     setToolTip(text);
-    // The tooltip alone is not announced (docs/a11y.md). The description is:
-    // setAccessibleDescription() sends DescriptionChanged itself. No value event:
-    // the text has no numeric value, and Qt's AT-SPI bridge only warns about one.
-    setAccessibleDescription(text);
-    update();
+    if (visibilityChanged || routeChanged) {
+        m_descriptionUpdate.stop();
+        setAccessibleDescription(text);
+    } else if (!m_descriptionUpdate.isActive() && text != accessibleDescription()) {
+        m_descriptionUpdate.start();
+    }
+    if (paintingChanged) {
+        update();
+    }
 }
 
 QString TuningIndicatorBar::accessibleValueText() const

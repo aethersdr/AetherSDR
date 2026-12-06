@@ -1227,7 +1227,7 @@ set(CORE_SOURCES
     src/core/OpusTxPacer.cpp
     src/core/SpecbleachFilter.cpp
     src/core/CwDecoder.cpp
-    src/core/TuningEstimator.cpp # CW/RTTY tuning indicator: tone offset + confidence (#1494)
+    src/core/TuningEstimator.cpp # CW tuning indicator: tone offset + confidence (#1494)
     src/core/CwCallsignSpotter.cpp
     src/core/CallsignInfo.cpp
     src/core/QrzClient.cpp
@@ -1324,7 +1324,7 @@ set(MODEL_SOURCES
     src/models/RadioSwrValidityFilter.cpp
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
-    src/models/TuningIndicatorModel.cpp # CW/RTTY tuning indicator (#1494)
+    src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp
     src/models/AprsDigipeaterModel.cpp

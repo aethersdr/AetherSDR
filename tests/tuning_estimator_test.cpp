@@ -116,9 +116,7 @@ void addNoise(std::vector<float>& x, double sigma, std::uint64_t seed)
     }
 }
 
-// Noise that only a filter from lowHz to highHz lets through, with nothing
-// outside it: random-phase sines every 0.25 Hz. Stands for the receiver's own
-// noise in a narrow CW filter (FLEX-8400, 50 Hz filter, 2026-12-05).
+// Random-phase sines every 0.25 Hz model receiver noise inside a narrow filter.
 void addFilteredNoise(std::vector<float>& x, double lowHz, double highHz, double rms, std::uint64_t seed)
 {
     Noise n(seed);
@@ -331,9 +329,8 @@ void testOnAudio()
     check(!anyConfident, "two equal tones in the window never give a reading");
 }
 
-// A 50 Hz filter: the search window is +/-50 Hz, the filter passes +/-25 Hz.
-// On the radio its noise alone read "centered" (2026-12-05) because the bins
-// outside the filter pulled the noise reference down.
+// Estimate the noise from the filter's +/-25 Hz passband even when the
+// search window extends to +/-50 Hz.
 void testNarrowFilter()
 {
     const int pitch = 600;
@@ -410,6 +407,7 @@ public:
     {
         RadioCapabilities caps;
         caps.maxSlices = 8;
+        caps.hasDaxStreams = dax;
         return caps;
     }
     bool ownsRxAudio() const override { return true; }
@@ -425,6 +423,8 @@ public:
                    const TxCoordinator::Completion&) override {} // no TX transport
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
     bool live = false;
+    bool dax = false;
+    std::unique_ptr<PanadapterStream> stream;
 };
 
 struct ModelFixture {
@@ -435,11 +435,15 @@ struct ModelFixture {
     Noise noise{1494};
     double phase = 0.0;
 
-    ModelFixture()
+    explicit ModelFixture(bool withDax = false, bool transportAvailable = true)
     {
         auto backend = std::make_unique<Source>();
         source = backend.get();
-        radio.setBackendForTest(std::move(backend), QStringLiteral("rtl"));
+        source->dax = withDax;
+        if (withDax && transportAvailable) {
+            source->stream = std::make_unique<PanadapterStream>();
+        }
+        radio.setBackendForTest(std::move(backend), QStringLiteral("rtl"), source->stream.get());
         source->connectRadio({});
         slice = addCwSlice(3, 14.03);
         producer.start(PcmPurpose::Slice, 3, {24000, PcmLayout::Mono});
@@ -451,7 +455,7 @@ struct ModelFixture {
         delta.panId = QStringLiteral("tuning-pan");
         delta.frequency = mhz;
         delta.mode = QStringLiteral("CW");
-        delta.filterLow = -250; // the FLEX-8400's CW filter, measured 2026-11-15
+        delta.filterLow = -250;
         delta.filterHigh = 250;
         delta.inUse = true;
         emit source->sliceChanged(id, delta);
@@ -529,8 +533,9 @@ void testModel()
     SliceDelta nudge;
     nudge.frequency = 14.03101;
     f.apply(nudge);
-    check(model.reading().state == State::NoSignal, "a retune clears a held reading at once");
-    f.feed(1.0, pitch);
+    check(model.reading().state == State::Centered && model.reading().offsetHz == 10,
+          "a small retune moves the held reading at once");
+    f.feed(1.0, pitch - 10.0);
     f.feed(1.5, pitch, 0.0);
     tx.setTransmitting(true);
     check(model.reading().state == State::NoSignal, "transmitting clears a held reading at once");
@@ -567,6 +572,8 @@ void testModel()
     usb.mode = QStringLiteral("USB");
     f.apply(usb);
     check(model.reading().state == State::Hidden, "outside CW the bar is hidden");
+    check(model.reading().routeStatus == DecoderAudioModel::RouteStatus::Inactive,
+          "outside CW the indicator has no input route");
     f.feed(1.0, pitch);
     check(model.reading().state == State::Hidden, "audio outside CW is not read");
 
@@ -596,8 +603,6 @@ void testModel()
     check(changes > 0, "every change was announced");
 }
 
-// A reconnect brings the same SliceModel back; its route lost the slice at the
-// disconnect, so giving the model the same slice again must restore the audio.
 void testReconnect()
 {
     ModelFixture f;
@@ -610,20 +615,100 @@ void testReconnect()
     f.feed(1.0, pitch);
     check(model.reading().state == State::Centered, "before the reconnect: centered");
 
-    // setBackendForTest does not wire the backend to onDisconnected() and
-    // onConnected(), so the test sends the two edges they send.
     f.source->disconnectRadio();
     emit f.radio.connectionStateChanged(false);
     check(model.reading().state == State::NoSignal, "disconnected: no signal");
     f.source->connectRadio({});
+    f.radio.stageSessionModelsForReconnectForTest();
     emit f.radio.connectionStateChanged(true);
+    check(!f.radio.slice(3), "the connect edge precedes slice reclaim");
     SliceModel* back = f.addCwSlice(3, 14.03);
     check(back == f.slice, "the reconnect brings back the same slice object");
-    model.setSlice(back); // as MainWindow does when it routes the CW decoder again
     f.feed(1.0, pitch + 30.0);
     const auto r = model.reading();
     check(r.state == State::Off && r.offsetHz == -30,
           "after the reconnect the bar reads the slice's audio again");
+}
+
+void testRetune()
+{
+    for (const QString& mode : {QStringLiteral("CW"), QStringLiteral("CWL")}) {
+        ModelFixture f;
+        if (!f.slice) {
+            check(false, "the injected backend creates a CW slice");
+            return;
+        }
+        SliceDelta sideband;
+        sideband.mode = mode;
+        f.apply(sideband);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        const int pitch = f.radio.transmitModel().cwPitch();
+        const int sign = mode == QLatin1String("CW") ? 1 : -1;
+        const double start = f.slice->frequency();
+        f.feed(1.0, pitch + sign * 100.0);
+        for (int step = 1; step <= 10; ++step) {
+            SliceDelta retune;
+            retune.frequency = start + step * 10.0e-6;
+            f.apply(retune);
+            const int offset = step * 10 - 100;
+            check(model.reading().state != State::NoSignal && model.reading().offsetHz == offset,
+                  "each dial step moves a trusted reading toward center in either sideband");
+            f.feed(0.15, pitch - sign * (offset - 10));
+            check(model.reading().offsetHz == offset && model.reading().state != State::NoSignal,
+                  "in-flight audio cannot move the projected block");
+        }
+        f.feed(1.0, pitch + sign * 30.0);
+        check(model.reading().state == State::Off && model.reading().offsetHz == -30,
+              "new PCM replaces the projected reading after tuning stops");
+
+        for (double lag : {0.15, 0.30}) {
+            f.feed(1.0, pitch);
+            check(model.reading().state == State::Centered, "before jumping to an empty frequency");
+            SliceDelta jump;
+            jump.frequency = f.slice->frequency() + 0.005;
+            f.apply(jump);
+            check(model.reading().state == State::NoSignal, "a jump out of range clears the reading");
+            bool lit = false;
+            const QMetaObject::Connection observed =
+                QObject::connect(&model, &TuningIndicatorModel::readingChanged, [&] {
+                    lit = lit || model.reading().state != State::NoSignal;
+                });
+            f.feed(lag, pitch);
+            f.feed(3.0, pitch, 0.0);
+            QObject::disconnect(observed);
+            check(!lit, "up to 300 ms of old-frequency PCM cannot light the bar after a jump");
+        }
+    }
+}
+
+void testInputStatus()
+{
+    using Status = DecoderAudioModel::RouteStatus;
+    for (bool transportAvailable : {true, false}) {
+        ModelFixture f(true, transportAvailable);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        check(model.reading().routeStatus == Status::SharedRxAudio, "unassigned Flex DAX uses shared audio");
+        SliceDelta dax;
+        dax.daxChannel = 2;
+        f.apply(dax);
+        check(model.reading().routeStatus == (transportAvailable ? Status::Bound : Status::DaxTransportUnavailable),
+              "assigned DAX discloses whether its isolated input is available");
+        if (transportAvailable) {
+            check(f.source->stream->daxChannelHeldBy(2, PanadapterStream::DaxConsumer::TuningIndicator),
+                  "the CW indicator holds its assigned DAX channel");
+        }
+        SliceDelta usb;
+        usb.mode = QStringLiteral("USB");
+        f.apply(usb);
+        check(model.reading().state == State::Hidden && model.reading().routeStatus == Status::Inactive,
+              "the DAX-backed indicator stops routing outside CW");
+        if (transportAvailable) {
+            check(!f.source->stream->daxChannelHeldBy(2, PanadapterStream::DaxConsumer::TuningIndicator),
+                  "leaving CW releases the indicator's DAX channel");
+        }
+    }
 }
 
 // The model gives the estimator the filter's noise band.
@@ -669,6 +754,8 @@ int main(int argc, char** argv)
     testMapping();
     testModel();
     testReconnect();
+    testRetune();
+    testInputStatus();
     testNarrowFilterModel();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);

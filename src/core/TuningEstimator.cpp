@@ -181,7 +181,7 @@ TuningEstimator::Frame TuningEstimator::analyze(std::span<const float> mono, Win
 TuningEstimator::Window TuningEstimator::cwSearchWindow(int filterLo, int filterHi, int pitchHz,
                                                         double sampleRate)
 {
-    const auto w = ctr2hid::spectrum::cwWindow(filterLo, filterHi, pitchHz, sampleRate);
+    const ctr2hid::spectrum::Window w = ctr2hid::spectrum::cwWindow(filterLo, filterHi, pitchHz, sampleRate);
     return {std::max(w.lowHz, pitchHz - CwDecoder::kPitchHalfWidthHz),
             std::min(w.highHz, pitchHz + CwDecoder::kPitchHalfWidthHz)};
 }

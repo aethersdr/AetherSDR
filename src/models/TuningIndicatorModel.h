@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DecoderAudioModel.h"
 #include "core/TuningEstimator.h"
 
 #include <QList>
@@ -13,7 +14,6 @@
 
 namespace AetherSDR {
 
-class DecoderAudioModel;
 class RadioModel;
 class SliceModel;
 struct DecoderPcmBlock;
@@ -26,10 +26,8 @@ struct DecoderPcmBlock;
 // One reading, for the slice it is given (MainWindow gives the active slice).
 // Hidden outside CW. "No signal" until TuningSteadiness trusts a reading, while
 // transmitting and for kTxTailMs after (our own sending reaches the receive
-// audio), and after any retune or route change until the new tone holds still
-// (the route resets on every frequency change). A trusted reading stays shown
-// through a gap in the keying or a fade for up to kGapHoldMs; a retune, a mode,
-// filter or route change, and transmitting clear it at once.
+// audio). A trusted reading can follow the dial through nearby frequencies
+// while new PCM settles. Source, pitch, filter and mode changes clear it.
 class TuningIndicatorModel final : public QObject {
     Q_OBJECT
 public:
@@ -39,6 +37,7 @@ public:
         int offsetHz = 0;        // slice minus signal in RF terms (+ = tuned above it); Centered / Off only
         int segment = 0;         // the block: 0 = center segment, -n..+n
         int segmentsPerSide = 0; // segments each side of the center one
+        DecoderAudioModel::RouteStatus routeStatus = DecoderAudioModel::RouteStatus::Inactive;
         bool operator==(const Reading&) const = default;
     };
 
@@ -47,6 +46,7 @@ public:
     static constexpr int kTxTailMs = 500;  // still blank this long after transmit
     static constexpr int kStaleMs = 1000;  // no audio this long: no signal
     static constexpr int kGapHoldMs = 1500; // a trusted reading stays this long through a gap
+    static constexpr int kRetuneSkipMs = 300; // in-flight PCM has no dial-frequency metadata
 
     explicit TuningIndicatorModel(RadioModel& radio, QObject* parent = nullptr);
     ~TuningIndicatorModel() override;
@@ -67,7 +67,9 @@ signals:
 private:
     void refresh();
     void clearHold();
+    void clearAnalysis();
     void publish();
+    void onRetuned(double mhz);
     void onPcm(const DecoderPcmBlock& block);
     void onTransmitting(bool transmitting);
 
@@ -78,17 +80,22 @@ private:
     TuningEstimator m_estimator;
     TuningSteadiness m_steadiness;
     TuningSteadiness::Reading m_shown; // the trusted reading shown, held through gaps
+    PcmEpochLease m_shownSource;
     int m_untrustedFrames = 0;
     std::vector<float> m_buffer;
     int m_sinceFrame = 0;
     int m_skipSamples = 0;
     bool m_active = false;
     bool m_transmitting = false;
+    double m_frequencyMhz = 0.0;
+    int m_filterLow = 0;
+    int m_filterHigh = 0;
     int m_pitchHz = 0;
     int m_sign = 1;
     TuningEstimator::Window m_window{0, 0};
     TuningEstimator::Window m_noiseBand{0, 0};
     QTimer m_stale;
+    QTimer m_retuneHold;
     Reading m_reading;
 };
 

@@ -3,6 +3,7 @@
 #include "models/TuningIndicatorModel.h"
 
 #include <QString>
+#include <QTimer>
 #include <QWidget>
 
 class QPaintEvent;
@@ -40,6 +41,7 @@ protected:
 
 private:
     TuningIndicatorModel::Reading m_reading;
+    QTimer m_descriptionUpdate;
 };
 
 } // namespace AetherSDR

@@ -37,6 +37,8 @@ signals:
     void nativePcmReady(const AetherSDR::PcmFrame& frame);
     void pcmReady(const AetherSDR::DecoderPcmBlock& block);
     void sourceReset();
+    // The tuning indicator can project its current reading across a retune.
+    void frequencyRetuned(double mhz);
     void routeStatusChanged();
 
 private:
