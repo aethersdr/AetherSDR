@@ -845,6 +845,7 @@ void MainWindow::startWanRadioConnect(const WanRadioInfo& info, bool promptForCl
     }
 
     m_userDisconnected = false;
+    m_terminalConnectionError.clear();
     m_pendingWanRadio = info;
     m_connPanel->setStatusText("Requesting SmartLink connection…");
     setPanadapterConnectionAnimation(true, "Connecting to remote radio…");
@@ -7494,11 +7495,13 @@ void MainWindow::onWanCertFingerprintMismatch(quint64 attempt, const QString& ho
     auto* rejectBtn = box.addButton(tr("Reject and disconnect"),
                                     QMessageBox::RejectRole);
     box.setDefaultButton(rejectBtn);
+    connect(&m_radioModel, &RadioModel::connectionStateChanged, &box, [&box](bool connected) {
+        if (!connected) { box.reject(); }
+    });
     box.exec();
 
+    if (!m_radioModel.wanCertificateDecisionPending(attempt)) { return; }
     if (box.clickedButton() == acceptBtn) {
-        statusBar()->showMessage(
-            tr("SmartLink certificate updated for %1").arg(host), 4000);
         m_radioModel.acceptPresentedWanCert(attempt);
         // If the Radio Setup dialog is open with the SmartLink tab
         // showing, the just-updated pin needs to surface in the table
@@ -7506,8 +7509,9 @@ void MainWindow::onWanCertFingerprintMismatch(quint64 attempt, const QString& ho
         if (m_radioSetupDialog)
             m_radioSetupDialog->refreshPinnedCertsTable();
     } else {
-        statusBar()->showMessage(
-            tr("SmartLink certificate rejected for %1").arg(host), 5000);
+        const QString reason = tr("SmartLink certificate rejected for %1").arg(host);
+        showTerminalConnectionFailure(reason);
+        statusBar()->showMessage(reason, 5000);
         m_radioModel.rejectPresentedWanCert(attempt);
     }
 }

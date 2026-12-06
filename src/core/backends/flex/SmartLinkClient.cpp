@@ -79,7 +79,7 @@ SmartLinkClient::~SmartLinkClient()
 void SmartLinkClient::login(const QString& email, const QString& password)
 {
     if (m_accountLocked) {
-        emit authFailed(tr("Disconnect the current SmartLink radio before signing in again."));
+        emit accountChangeRefused(tr("Disconnect the current SmartLink radio before signing in again."));
         return;
     }
     resetAuthentication();
@@ -224,7 +224,7 @@ void SmartLinkClient::finishRefreshReply(QNetworkReply* reply, quint64 generatio
 void SmartLinkClient::logout()
 {
     if (m_accountLocked) {
-        emit authFailed(tr("Disconnect the current SmartLink radio before signing out."));
+        emit accountChangeRefused(tr("Disconnect the current SmartLink radio before signing out."));
         return;
     }
     clearCredentials();
@@ -296,16 +296,18 @@ void SmartLinkClient::forgetRefreshToken(const QString& id)
 
 void SmartLinkClient::tryAutoLogin()
 {
+    const quint64 attempt = ++m_autoLoginAttempt;
     if (m_authenticated) { reconnect(); return; }
     if (m_sessionCredentials.contains(m_accountId)) {
         loginWithRefreshToken(m_sessionCredentials.value(m_accountId));
         return;
     }
     const quint64 generation = m_authGeneration;
-    m_credentials.read(m_accountId, [this, generation](bool ok, const QString& token) {
-        if (generation != m_authGeneration) { return; }
+    m_credentials.read(m_accountId, [this, generation, attempt](bool ok, const QString& token) {
+        if (generation != m_authGeneration || attempt != m_autoLoginAttempt) { return; }
         if (!ok || token.isEmpty()) {
             qCDebug(lcSmartLink) << "SmartLinkClient: no stored credentials";
+            emit savedCredentialUnavailable();
             return;
         }
         qCDebug(lcSmartLink) << "SmartLinkClient: found stored refresh token, attempting auto-login";
@@ -360,7 +362,7 @@ void SmartLinkClient::sendPendingConnection()
 
 void SmartLinkClient::retireBroker()
 {
-    // FlexLib 4.2.18 connect_ready carries only serial + handle. Retire the
+    // FlexLib 4.3.16.42034 connect_ready carries only serial + handle. Retire the
     // originating transport before another attempt; a local generation cannot
     // identify an old server reply on the same broker connection.
     m_pingTimer.stop();

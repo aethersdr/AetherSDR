@@ -171,7 +171,7 @@ status ingress before the handshake and publishes a `ConnectionSession` with
 trusted WAN transport identity. WAN cannot offer the independent LAN PTT-stop
 channel required for headless TX grants.
 
-FlexLib 4.2.18's `connect_ready` has a serial and handle but no request ID. The
+FlexLib 4.3.16.42034's `connect_ready` (`WanServer.cs`) has a serial and handle but no request ID. The
 account service permits one connection lease and retires the originating broker
 transport before another request can reuse that serial. It does not relabel a
 late reply with a newly selected local generation. Explicit client eviction is

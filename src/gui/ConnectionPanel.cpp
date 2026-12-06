@@ -2698,6 +2698,11 @@ void ConnectionPanel::setSmartLinkAccountModel(SmartLinkAccountModel* client)
         updateSmartLinkUi();
     });
 
+    connect(client, &SmartLinkAccountModel::accountChangeRefused, this, [this](const QString& reason) {
+        m_passwordEdit->clear();
+        setAccountLine(reason, AccountTone::Error);
+        updateSmartLinkUi();
+    });
     connect(client, &SmartLinkAccountModel::authFailed, this, [this](const QString& err) {
         m_passwordEdit->clear();
         m_loginBtn->setText("Sign In");

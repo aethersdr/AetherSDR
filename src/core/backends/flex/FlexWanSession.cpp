@@ -61,6 +61,7 @@ FlexWanSession::FlexWanSession(PanadapterStream* stream, FlexStatusIngress* ingr
     connect(&m_connection, &WanConnection::certFingerprintMismatch, this,
         [this](const QString& host, const QString& expected, const QString& presented) {
             if (!current(m_epoch)) { return; }
+            m_deadline.stop();
             m_certificateAttempt = m_epoch;
             emit certificateRequired(m_epoch, host, expected, presented);
         });
@@ -230,7 +231,11 @@ void FlexWanSession::decideCertificate(quint64 attempt, bool accept)
 {
     if (!current(attempt) || m_certificateAttempt != attempt) { return; }
     m_certificateAttempt = 0;
-    if (accept) { m_connection.acceptPresentedCert(); }
-    else { m_connection.rejectPresentedCert(); }
+    if (accept) {
+        m_deadline.start(45000);
+        m_connection.acceptPresentedCert();
+    } else {
+        m_connection.rejectPresentedCert();
+    }
 }
 } // namespace AetherSDR

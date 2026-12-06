@@ -7,6 +7,8 @@ SmartLinkAccountModel::SmartLinkAccountModel(QObject* parent)
     : QObject(parent), m_client(std::make_shared<SmartLinkClient>())
 {
     connect(m_client.get(), &SmartLinkClient::authenticated, this, &SmartLinkAccountModel::authenticated);
+    connect(m_client.get(), &SmartLinkClient::savedCredentialUnavailable, this, &SmartLinkAccountModel::savedCredentialUnavailable);
+    connect(m_client.get(), &SmartLinkClient::accountChangeRefused, this, &SmartLinkAccountModel::accountChangeRefused);
     connect(m_client.get(), &SmartLinkClient::authFailed, this, &SmartLinkAccountModel::authFailed);
     connect(m_client.get(), &SmartLinkClient::serverConnected, this, &SmartLinkAccountModel::serverConnected);
     connect(m_client.get(), &SmartLinkClient::serverDisconnected, this, &SmartLinkAccountModel::serverDisconnected);

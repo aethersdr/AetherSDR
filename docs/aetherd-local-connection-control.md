@@ -130,11 +130,15 @@ reserves the same connection target before accessing the selected saved account.
 The radio must appear in that account's current SmartLink inventory; no endpoint
 or token can be supplied by a control client. Startup does not alter catalogue
 IDs or add a remote `radio.connect` route. Existing resource/control clients can
-use the connected receiver. Failure requires fresh local startup intent, and
+use the connected receiver. This includes paired clients of `--remote-listen`
+or `--remote-listen-tailnet` when those listeners are enabled. Failure requires fresh local startup intent, and
 certificate mismatches fail closed. WAN does not acquire headless TX eligibility.
 
 The host must run as the account's operating-system user with access to the
 existing OS vault. On Windows, launch from that user's signed-in desktop
 session; an SSH or service logon can lack credential decryption access even for
-the same username. An unavailable vault is a startup failure, not permission
-to copy tokens into settings or use an insecure storage fallback.
+the same username. Startup requires a keychain-enabled build and a writable
+settings store. A missing or unreadable saved token ends the connection attempt
+with `engine.authentication_failed`. The daemon remains available for status.
+The first connection to a host saves its certificate pin before radio registration.
+A changed or missing certificate, or a failed pin write, ends the connection.

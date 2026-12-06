@@ -1055,6 +1055,7 @@ public:
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951): forward the user's
     // cert-mismatch decision down to the active WAN connection. No-op
     // if not connected via WAN or no decision is pending.
+    bool wanCertificateDecisionPending(quint64 attempt) const;
     void acceptPresentedWanCert(quint64 attempt);
     void rejectPresentedWanCert(quint64 attempt);
     void setTransmit(bool tx, TransmitModel::PttSource source = TransmitModel::PttSource::Mox);
@@ -3268,7 +3269,8 @@ private:
     QMap<quint32, ClientInfo> m_clientInfoMap; // handle → full client info
     std::function<void()> m_multiFlexContinuation; // saved continuation during conflict pause
     QMap<quint32, QString> m_clientStations;   // handle → station name (legacy, kept in sync)
-    QList<quint32> m_pendingClientDisconnects; // handles chosen before connecting
+    QList<quint32> m_pendingClientDisconnects; // LAN picker selection for the next attempt
+    QList<quint32> m_registrationClientDisconnects; // consumed before this attempt registers
     QSet<quint32> m_announcedClientConnections; // client login notices shown this session
     QSet<quint32> m_startupClientConnections; // clients present before our connect status replay
     QElapsedTimer m_clientConnectionNoticeTimer;

@@ -16,7 +16,10 @@
 #include "core/discovery/DirectedDiscoveryAddress.h"
 #include "models/RadioSession.h"
 #include "models/ConnectionWorkspace.h"
+#include "models/SmartLinkAccountModel.h"
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonValue>
 
 #include <QCommandLineParser>
 #include <QElapsedTimer>
@@ -155,6 +158,10 @@ int main(int argc, char* argv[])
     if (smartLink && (!parser.isSet(smartLinkAccountOption) || !parser.isSet(smartLinkRadioOption)
         || !parser.isSet(controlOption))) {
         QTextStream(stderr) << "aetherd: SmartLink requires both account and radio selection and local control\n";
+        return 1;
+    }
+    if (smartLink && !AetherSDR::SmartLinkAccountModel::persistentStoreAvailable()) {
+        QTextStream(stderr) << "aetherd: SmartLink startup requires OS keychain support\n";
         return 1;
     }
     const auto credentialOptions = AetherSDR::aetherd::credentialOptions(parser);
@@ -327,7 +334,7 @@ int main(int argc, char* argv[])
             {parser.isSet(localDiscoveryOption), parser.isSet(simDiscoveryOption),
              hl2Addresses}, smartLink);
     if (!discoverySource) {
-        QTextStream(stderr) << "aetherd: cannot load saved SmartLink settings\n";
+        QTextStream(stderr) << "aetherd: SmartLink startup requires writable settings for certificate pins\n";
         return 1;
     }
     AetherSDR::RadioSession radioSession;

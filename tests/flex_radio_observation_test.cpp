@@ -40,6 +40,17 @@ struct Fixture {
 class FlexRadioObservationTest : public QObject {
     Q_OBJECT
 private slots:
+    void wanRegistrationEvictsOnlyForTheExplicitAttempt()
+    {
+        RadioModel model;
+        model.setPendingClientDisconnects({0x11});
+        FlexWanSessionTestAccess::connect(model, {0x22});
+        QCOMPARE(FlexWanSessionTestAccess::registrationEvictions(model), QList<quint32>{0x22});
+        model.disconnectFromRadio();
+        FlexWanSessionTestAccess::connect(model);
+        QVERIFY(FlexWanSessionTestAccess::registrationEvictions(model).isEmpty());
+    }
+
     void certificateDecisionCannotCrossAttemptsOrBackendReplacement_data()
     {
         QTest::addColumn<bool>("replaceBackend");
@@ -57,6 +68,8 @@ private slots:
         FlexWanSessionTestAccess::connect(model);
         const quint64 current = FlexWanSessionTestAccess::requestCertificate(model);
         QVERIFY(current != old);
+        QVERIFY(!model.wanCertificateDecisionPending(old));
+        QVERIFY(model.wanCertificateDecisionPending(current));
         model.acceptPresentedWanCert(old);
         model.rejectPresentedWanCert(old);
         QVERIFY(FlexWanSessionTestAccess::certificatePending(model));
@@ -252,7 +265,7 @@ private slots:
     }
 
     // SmartLink radio and client status reach the model through
-    // connectViaWan's ingress route.
+    // the SmartLink session's ingress route.
     void smartLinkStatusRoutesThroughTheIngress()
     {
         Fixture f;

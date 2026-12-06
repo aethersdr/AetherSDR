@@ -26,12 +26,13 @@ public:
         });
         connect(&m_radio->smartLinkAccounts(), &SmartLinkAccountModel::radioListReceived,
                 this, [this] { startRemoteIfDiscovered(); });
-        connect(&m_radio->smartLinkAccounts(), &SmartLinkAccountModel::authFailed,
-                this, [this] {
+        const auto failAuthentication = [this] {
             if (m_remoteSerial.isEmpty() || m_state != State::Connecting) { return; }
             m_error = QStringLiteral("engine.authentication_failed");
             disconnectRadio();
-        });
+        };
+        connect(&m_radio->smartLinkAccounts(), &SmartLinkAccountModel::authFailed, this, failAuthentication);
+        connect(&m_radio->smartLinkAccounts(), &SmartLinkAccountModel::savedCredentialUnavailable, this, failAuthentication);
         connect(m_radio, &RadioModel::certFingerprintMismatch, this,
                 [this](quint64 attempt, const QString&, const QString&, const QString&) {
             // No prompt or automatic pin replacement in a headless process.

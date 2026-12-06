@@ -161,18 +161,8 @@ int main(int argc, char** argv)
               "table rather than inheriting the previous radio's capacity");
     }
 
-    // ---- a connect path that bypasses connectToRadio() cannot inherit ----
-    //
-    // connectToRadio() is NOT the only connect path: connectViaWan() takes no
-    // RadioInfo, and the LAN auto-reconnect timer drives the connection
-    // directly. RadioModel.cpp:7705-7710 records the same three-path lesson for
-    // m_nickname (#4260). The declared capacity is therefore cleared on the
-    // DISCONNECT side, which closes all three at once — and the descriptor is
-    // republished on the connected edge, which all three reach.
-    //
-    // Without the clear this is worse than stale: the precedence guards refuse
-    // the model-table correction that used to repair it, so a leftover 8 would
-    // offer creates a FLEX-6400 must refuse.
+    // Declared capacity expires on disconnect. The next registration must use
+    // its own declaration or model table, including after a WAN or LAN retry.
     {
         CapacityModel m;
         RadioInfo big;

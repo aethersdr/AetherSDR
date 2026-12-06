@@ -1,4 +1,5 @@
 #include "TestSettingsProfile.h"
+#include "core/AppSettings.h"
 #include "core/backends/flex/FlexWanSession.h"
 #include "core/backends/flex/FlexStatusIngress.h"
 #include "core/backends/flex/SmartLinkClient.h"
@@ -7,6 +8,9 @@
 #include "models/RadioModel.h"
 
 #include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 #include <utility>
@@ -26,7 +30,15 @@ public:
     static quint64 epoch(const FlexWanSession& session) { return session.m_epoch; }
     static void deadline(FlexWanSession& session) { QMetaObject::invokeMethod(&session.m_deadline, "timeout", Qt::DirectConnection); }
     static WanConnection& wire(FlexWanSession& session) { return session.m_connection; }
-    static void certificate(FlexWanSession& session) { session.m_certificateAttempt = session.m_epoch; }
+    static QSslSocket& socket(WanConnection& wire) { return wire.m_socket; }
+    static bool validated(const WanConnection& wire) { return wire.m_validated; }
+    static bool deadlineActive(const FlexWanSession& session) { return session.m_deadline.isActive(); }
+    static void present(WanConnection& wire, const QString& host, const QString& fingerprint)
+    {
+        wire.m_host = host;
+        wire.resetSessionState();
+        wire.checkPeerFingerprint(fingerprint);
+    }
     static void connectedForCleanup(FlexWanSession& session)
     {
         session.m_connection.m_connected = true;
@@ -85,6 +97,84 @@ RemoteRadioRequest request(const std::shared_ptr<Account>& account)
 class FlexWanSessionTest : public QObject {
     Q_OBJECT
 private slots:
+    void certificateCheckWaitsForEncryptionAndRequiresPeerCertificate()
+    {
+        WanConnection wire;
+        QSignalSpy failed(&wire, &WanConnection::errorOccurred);
+        QSslSocket& socket = FlexWanSessionTestAccess::socket(wire);
+        emit socket.connected();
+        QVERIFY(failed.isEmpty());
+        QVERIFY(!FlexWanSessionTestAccess::validated(wire));
+        emit socket.encrypted();
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(!FlexWanSessionTestAccess::validated(wire));
+    }
+
+    void firstUseRequiresDurablePin()
+    {
+        AppSettings& settings = AppSettings::instance();
+        settings.load();
+        const QString host = QStringLiteral("pin-fixture.invalid");
+        const QString fingerprint(64, QLatin1Char('a'));
+        const QString key = QStringLiteral("SmartLinkCertFingerprintCache");
+        WanConnection wire;
+        QSignalSpy failed(&wire, &WanConnection::errorOccurred);
+        // Exercise the production save refusal in an isolated profile.
+        {
+            qApp->setProperty("AetherSettingsResetInProgress", true);
+            const auto restore = qScopeGuard([] { qApp->setProperty("AetherSettingsResetInProgress", false); });
+            FlexWanSessionTestAccess::present(wire, host, fingerprint);
+            QCOMPARE(failed.size(), 1);
+            QVERIFY(!FlexWanSessionTestAccess::validated(wire));
+            QVERIFY(!QJsonDocument::fromJson(settings.value(key).toByteArray()).object().contains(host));
+        }
+        FlexWanSessionTestAccess::present(wire, host, fingerprint);
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(FlexWanSessionTestAccess::validated(wire));
+        QString persisted;
+        QVERIFY(settings.readAppRowFromDisk(key, persisted));
+        QCOMPARE(QJsonDocument::fromJson(persisted.toUtf8()).object().value(host).toObject().value("fp").toString(), fingerprint);
+    }
+
+    void operatorDecisionPausesDeadline()
+    {
+        FlexStatusIngress ingress;
+        int binds = 0, stops = 0;
+        QStringList dials;
+        FlexWanSession session(nullptr, &ingress);
+        FlexWanSessionTestAccess::transport(session, binds, stops, dials);
+        session.connectRadio(request(std::make_shared<Account>()));
+        QVERIFY(FlexWanSessionTestAccess::deadlineActive(session));
+        emit FlexWanSessionTestAccess::wire(session).certFingerprintMismatch("host", "old", "new");
+        QVERIFY(!FlexWanSessionTestAccess::deadlineActive(session));
+        session.decideCertificate(FlexWanSessionTestAccess::epoch(session) + 1, true);
+        QVERIFY(!FlexWanSessionTestAccess::deadlineActive(session));
+        session.decideCertificate(FlexWanSessionTestAccess::epoch(session), true);
+        QVERIFY(FlexWanSessionTestAccess::deadlineActive(session));
+    }
+
+    void missingSavedCredentialFailsHeadlessAttempt_data()
+    {
+        QTest::addColumn<bool>("readOk");
+        QTest::newRow("vault-refused") << false;
+        QTest::newRow("empty-token") << true;
+    }
+    void missingSavedCredentialFailsHeadlessAttempt()
+    {
+        QFETCH(bool, readOk);
+        RadioModel model;
+        auto target = control::makeModelRadioConnectionTarget(&model);
+        SmartLinkAccountModel& account = model.smartLinkAccounts();
+        SmartLinkClient& client = SmartLinkAccountModelTestAccess::client(account);
+        SmartLinkCredentialsTestAccess::execute(SmartLinkClientTestAccess::credentials(client),
+            [readOk](auto, const QString&, const QString&, auto complete) { complete(readOk, {}); });
+        QSignalSpy desktopError(&account, &SmartLinkAccountModel::authFailed);
+        QVERIFY(target->connectConfiguredRemote("legacy", "selected"));
+        QCOMPARE(target->errorCode(), QStringLiteral("engine.authentication_failed"));
+        QTRY_COMPARE(target->state(), control::RadioConnectionTarget::State::Idle);
+        QVERIFY(desktopError.isEmpty());
+    }
+
     void teardownReservesOwnershipThroughAccountCallbacks()
     {
         FlexStatusIngress ingress;
@@ -199,6 +289,27 @@ private slots:
         QVERIFY(!model.isConnected());
     }
 
+    void lateCredentialFailureCannotCancelReplacement()
+    {
+        RadioModel model;
+        auto target = control::makeModelRadioConnectionTarget(&model);
+        SmartLinkClient& client = SmartLinkAccountModelTestAccess::client(model.smartLinkAccounts());
+        QList<SmartLinkCredentials::Completion> reads;
+        SmartLinkCredentialsTestAccess::execute(SmartLinkClientTestAccess::credentials(client),
+            [&](auto, const QString&, const QString&, auto completion) { reads.append(std::move(completion)); });
+        QVERIFY(target->connectConfiguredRemote("legacy", "selected"));
+        target->disconnectRadio();
+        QTRY_COMPARE(target->state(), control::RadioConnectionTarget::State::Idle);
+        QVERIFY(target->connectConfiguredRemote("legacy", "selected"));
+        QCOMPARE(reads.size(), 1);
+        reads.takeFirst()(false, {});
+        QCOMPARE(target->state(), control::RadioConnectionTarget::State::Connecting);
+        QVERIFY(target->errorCode().isEmpty());
+        QCOMPARE(reads.size(), 1);
+        reads.takeFirst()(false, {});
+        QCOMPARE(target->errorCode(), QStringLiteral("engine.authentication_failed"));
+    }
+
     void headlessCancellationDuringReservationDoesNotReadCredentials()
     {
         RadioModel model;
@@ -305,6 +416,11 @@ private slots:
         QVERIFY(first);
         QVERIFY(client.accountLocked());
         QCOMPARE(client.beginConnection(QStringLiteral("radio"), 49153, {}, ready, failed), quint64(0));
+        QSignalSpy refused(&client, &SmartLinkClient::accountChangeRefused);
+        client.login({}, {});
+        client.logout();
+        QCOMPARE(refused.size(), 2);
+        QVERIFY(client.accountLocked());
         SmartLinkClientTestAccess::sent(client);
         SmartLinkClientTestAccess::reply(client, QStringLiteral("wrong-radio"), QStringLiteral("wrong"));
         QVERIFY(handles.isEmpty());

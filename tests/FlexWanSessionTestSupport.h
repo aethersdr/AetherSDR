@@ -17,7 +17,7 @@ public:
     static FlexWanSession& session(RadioModel& model)
     { return *static_cast<FlexBackend*>(model.backend())->m_wanSession; }
     static WanConnection& wire(RadioModel& model) { return session(model).m_connection; }
-    static WanConnection& connect(RadioModel& model)
+    static WanConnection& connect(RadioModel& model, const QList<quint32>& evictions = {})
     {
         if (!model.m_flexBackend) { model.rebuildBackendForFamily(QStringLiteral("flex")); }
         FlexWanSession& wan = session(model);
@@ -26,6 +26,7 @@ public:
         wan.m_dial = [](const QString&, quint16, const QString&) {};
         RemoteRadioRequest request;
         request.account = std::make_shared<InertRemoteAccount>();
+        request.disconnectHandles = evictions;
         request.radio.serial = QStringLiteral("wan-test-radio");
         request.radio.publicIp = QStringLiteral("192.0.2.1");
         request.radio.publicTlsPort = 4994;
@@ -47,6 +48,8 @@ public:
                 {}, 49153, ConnectionSession::Transport::Wan};
         } else { wan.m_snapshot.reset(); }
     }
+    static QList<quint32> registrationEvictions(const RadioModel& model)
+    { return model.m_registrationClientDisconnects; }
     static void finish(RadioModel& model) { session(model).finish(session(model).m_epoch); }
     static quint64 requestCertificate(RadioModel& model)
     {

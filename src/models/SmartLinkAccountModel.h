@@ -41,6 +41,8 @@ public:
 signals:
     void authenticated();
     void authFailed(const QString& error);
+    void accountChangeRefused(const QString& reason);
+    void savedCredentialUnavailable();
     void serverConnected();
     void serverDisconnected();
     void radioListReceived(const QList<AetherSDR::WanRadioInfo>& radios);

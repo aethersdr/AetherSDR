@@ -4248,6 +4248,8 @@ void RadioModel::connectToRadioRequest(const RadioInfo& info, const std::optiona
     // tears the old backend down and can emit a disconnect — cannot clear the
     // flag we are about to set.
     m_wanSession = remote.has_value();
+    m_registrationClientDisconnects = std::exchange(m_pendingClientDisconnects, {});
+    if (remote) { m_registrationClientDisconnects = remote->disconnectHandles; }
     m_connectAttemptActive = true;
 
     // Network identity is session-owned. Seed only the endpoint we actually
@@ -4370,8 +4372,6 @@ bool RadioModel::connectViaSmartLink(const QString& serial, const QList<quint32>
     info.guiClientStations = request->radio.guiClientStations.split(',', Qt::SkipEmptyParts);
     info.guiClientIps = request->radio.guiClientIps.split(',', Qt::SkipEmptyParts);
     info.guiClientHosts = request->radio.guiClientHosts.split(',', Qt::SkipEmptyParts);
-    // Eviction belongs to this explicit broker request, never to a later retry.
-    m_pendingClientDisconnects.clear();
     connectToRadioRequest(info, request);
     return true;
 }
@@ -4658,11 +4658,16 @@ void RadioModel::disconnectFromRadio(bool requestStandby)
     if (m_backend) { m_backend->disconnectRadio(cleanup); }
 }
 
+bool RadioModel::wanCertificateDecisionPending(quint64 attempt) const
+{
+    return m_backend && isWan() && m_certificateDecision && m_certificateDecision->id == attempt
+        && m_certificateDecision->backend == m_backendReceiverGeneration
+        && m_certificateDecision->intent == m_connectionIntentRevision;
+}
+
 void RadioModel::acceptPresentedWanCert(quint64 attempt)
 {
-    if (!m_backend || !isWan() || !m_certificateDecision || m_certificateDecision->id != attempt
-        || m_certificateDecision->backend != m_backendReceiverGeneration
-        || m_certificateDecision->intent != m_connectionIntentRevision) { return; }
+    if (!wanCertificateDecisionPending(attempt)) { return; }
     const quint64 epoch = m_certificateDecision->attempt;
     m_certificateDecision.reset();
     m_backend->decideConnectionCertificate(epoch, true);
@@ -4670,9 +4675,7 @@ void RadioModel::acceptPresentedWanCert(quint64 attempt)
 
 void RadioModel::rejectPresentedWanCert(quint64 attempt)
 {
-    if (!m_backend || !isWan() || !m_certificateDecision || m_certificateDecision->id != attempt
-        || m_certificateDecision->backend != m_backendReceiverGeneration
-        || m_certificateDecision->intent != m_connectionIntentRevision) { return; }
+    if (!wanCertificateDecisionPending(attempt)) { return; }
     const quint64 epoch = m_certificateDecision->attempt;
     m_certificateDecision.reset();
     m_backend->decideConnectionCertificate(epoch, false);
@@ -7992,8 +7995,7 @@ void RadioModel::dropAllSessionModelsForFamilySwitch()
 
 void RadioModel::disconnectPendingClientsThen(std::function<void()> continuation)
 {
-    const QList<quint32> handles = m_pendingClientDisconnects;
-    m_pendingClientDisconnects.clear();
+    const QList<quint32> handles = std::exchange(m_registrationClientDisconnects, {});
     disconnectClientHandlesThen(handles, std::move(continuation));
 }
 
@@ -9016,6 +9018,7 @@ void RadioModel::onDisconnected()
     // receive data, stay open.
     const bool endingStatusSession = m_connectedStatusEpoch == m_statusEpoch;
     if (endingStatusSession) {
+        m_certificateDecision.reset();
         resetRadioObservations();
         if (m_backend) { m_backend->retireReceiveData(); }
         if (m_statusIngress) { m_statusIngress->retire(m_statusEpoch); }
@@ -9361,8 +9364,7 @@ void RadioModel::onConnectionError(const QString& msg)
 void RadioModel::adoptSoftwareVersion(const QString& version)
 {
     m_version = version;
-    // Only a LAN session reconnects through m_lastInfo. WAN must not replace
-    // the discovery identity retained for a different LAN target.
+    // LAN reconnect uses this discovery snapshot. WAN retries use the broker inventory.
     if (!m_wanSession) {
         m_lastInfo.version = version;
     }

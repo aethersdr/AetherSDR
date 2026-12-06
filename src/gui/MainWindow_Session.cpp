@@ -909,7 +909,7 @@ void MainWindow::wireDiscovery()
             switcher["version"] = 1;
             switcher["recentRadios"] = recent;
             settings.setValue("RadioSwitcher", QString::fromUtf8(QJsonDocument(switcher).toJson(QJsonDocument::Compact)));
-            // lastRadioInfo() describes LAN sessions only; SmartLink never sets it.
+            // Persist only LAN endpoints for discovery-based reconnect.
             if (!m_radioModel.isWan()) {
                 settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
                 const RadioInfo info = m_radioModel.lastRadioInfo();
@@ -1199,7 +1199,6 @@ void MainWindow::disconnectFromRadioByUser()
 {
     m_connPanel->cancelConnectionAttempt();
     beginExplicitRadioChoice();
-
     m_pendingWanRadio = {};
     m_userDisconnected = true;
     m_wanReconnectTimer.stop();
@@ -1456,6 +1455,21 @@ void MainWindow::updateExperimentalRadioSupport(bool connected, bool identityWai
     });
 }
 
+void MainWindow::showTerminalConnectionFailure(const QString& message)
+{
+    m_userDisconnected = true;
+    m_wanReconnectTimer.stop();
+    m_wanReconnectAttemptInProgress = false;
+    m_terminalConnectionError = message;
+    m_pendingWanRadio = {};
+    setPanadapterConnectionAnimation(false);
+    if (m_reconnectDlg) {
+        QDialog* dialog = std::exchange(m_reconnectDlg, nullptr);
+        dialog->close();
+        dialog->deleteLater();
+    }
+}
+
 void MainWindow::wireRadioModel()
 {
     // ── Wire up radio model ────────────────────────────────────────────────
@@ -1464,7 +1478,6 @@ void MainWindow::wireRadioModel()
             m_pendingDisplayWrites.flush();
             // No automatic reconnect follows, so nothing depends on the account.
             if (m_userDisconnected) {
-
                 m_pendingWanRadio = {};
             }
         }
@@ -1571,28 +1584,10 @@ void MainWindow::wireRadioModel()
             statusBar()->showMessage(message, 15000);
         }
     });
-    const auto showTerminalConnectionFailure = [this](const QString& message) {
-        // A rejected GUI registration is terminal for this attempt. Keep the
-        // reason visible, suppress both LAN and WAN automatic reconnect loops,
-        // and let the operator retry normally after freeing a radio slot.
-        m_userDisconnected = true;
-        m_wanReconnectTimer.stop();
-        m_wanReconnectAttemptInProgress = false;
-        m_terminalConnectionError = message;
-
-        m_pendingWanRadio = {};
-        setPanadapterConnectionAnimation(false);
-        if (m_reconnectDlg) {
-            QDialog* reconnectDialog = m_reconnectDlg;
-            m_reconnectDlg = nullptr;
-            reconnectDialog->close();
-            reconnectDialog->deleteLater();
-        }
-    };
     connect(&m_radioModel, &RadioModel::guiClientRegistrationFailed,
-            this, showTerminalConnectionFailure);
+            this, &MainWindow::showTerminalConnectionFailure);
     connect(&m_radioModel, &RadioModel::radioWakeFailed,
-            this, showTerminalConnectionFailure);
+            this, &MainWindow::showTerminalConnectionFailure);
     connect(&m_radioModel, &RadioModel::certFingerprintMismatch,
             this, &MainWindow::onWanCertFingerprintMismatch);
     connect(&m_radioModel, &RadioModel::radioWakeProgress, this,

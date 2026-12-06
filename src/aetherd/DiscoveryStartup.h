@@ -20,7 +20,7 @@ namespace AetherSDR::aetherd {
     LocalDiscoveryOptions options, bool smartLink = false)
 {
     if (smartLink) {
-        if (!loadSmartLinkSettings()) { return {}; }
+        if (!loadSmartLinkSettings() || !AppSettings::instance().storeWritable()) { return {}; }
     } else if (options.local) {
         AppSettings::instance().load();
     }

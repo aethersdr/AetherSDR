@@ -501,7 +501,7 @@ private slots:
 
     void wanIdentityDoesNotReuseLanFirmware()
     {
-        // The WAN socket stays inert: connectViaWan only attaches an already
+        // The WAN socket stays inert: the SmartLink fixture attaches an already
         // constructed transport; WanConnection::connectToRadio is never called.
         Fixture f;
         const QString lanVersion = QStringLiteral("4.3.16.42034");

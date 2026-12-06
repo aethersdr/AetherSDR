@@ -286,9 +286,9 @@ private slots:
         QVERIFY(!f.radio.isSlotForeign(2));
     }
 
-    // SmartLink slice reports reach the model through connectViaWan's ingress
+    // SmartLink slice reports reach the model through the SmartLink session's ingress
     // route, and the replaced link's reports stop with its route.
-    void connectViaWanRoutesWanSliceReports()
+    void smartLinkRoutesWanSliceReports()
     {
         Fixture f;
         WanConnection& first = FlexWanSessionTestAccess::connect(f.radio);

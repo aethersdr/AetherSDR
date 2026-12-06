@@ -78,6 +78,8 @@ signals:
     // Auth0 login result
     void authenticated();
     void authFailed(const QString& error);
+    void accountChangeRefused(const QString& reason);
+    void savedCredentialUnavailable();
 
     // SmartLink server events
     void serverConnected();
@@ -129,6 +131,7 @@ private:
     Failed m_failed;
     QTimer m_connectDeadline;
     QString m_accountId{QStringLiteral("legacy")};
+    quint64 m_autoLoginAttempt{0};
     quint64 m_authGeneration{0};
     QPointer<QNetworkReply> m_authReply;
     bool m_accountLocked{false};

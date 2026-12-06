@@ -147,6 +147,8 @@ private:
     // mismatch-accept path lands at exactly the same handshake step
     // the no-prompt paths use.
     void sendWanValidate();
+    void checkPeerFingerprint(const QString& fpHex);
+    void refuseCertificate(const QString& reason);
 
     FlexCommandSession m_commands;
 };
