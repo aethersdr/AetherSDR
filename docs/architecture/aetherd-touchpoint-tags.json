@@ -1727,6 +1727,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/TuningIndicatorModel.h": {
+  "tag": "universal",
+  "note": "CW tuning indicator reading for the active slice (#1494): tone offset from the pitch over its own decoder audio route, steadiness gate, 40 Hz segments; visual only, but its route may open the slice's DAX receive stream.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/ReceiverSlotCount.h": {
   "tag": "universal",
   "note": "How many receiver letters (A, B, C, ...) the UI offers \u2014 the RX applet's slice tabs and the CAT applet's VFO targets \u2014 tracked from the connection/capability/slice edges. Family-agnostic: the backend's declared ceiling, floored by the slots live receivers occupy (#5775, #5776).",

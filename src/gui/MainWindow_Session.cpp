@@ -3329,6 +3329,11 @@ void MainWindow::wireRxDemodAudioSinks()
     connect(m_cwAudio.get(), &DecoderAudioModel::sourceReset,
             this, &MainWindow::clearLiveCwContact);
 
+    // Tuning indicator (#1494): its own route, so it reads with decoding off.
+    m_tuningIndicator = std::make_unique<TuningIndicatorModel>(m_radioModel);
+    connect(m_tuningIndicator.get(), &TuningIndicatorModel::readingChanged,
+            this, &MainWindow::applyTuningIndicator);
+
     // RFC #5468 A5: selected receiver/DAX tap, before speaker gain/mute/mix.
     m_rttyAudio = std::make_unique<DecoderAudioModel>(
         m_radioModel, DecoderAudioModel::Consumer::Rtty);
