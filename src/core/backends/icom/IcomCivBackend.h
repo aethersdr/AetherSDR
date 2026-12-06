@@ -613,6 +613,10 @@ private:
     // readback of OFF (or completed teardown). Capability may change while a
     // command is in flight, but the obligation to release the radio may not.
     bool m_xfcReleaseRequired = false;
+    // Set when an accepted 1C 01 read returns CI-V FA (for example an IC-705
+    // with no external AH-705 attached), suppressing periodic tuner polls until
+    // an explicit ATU command or reconnect.
+    bool m_tunerReadRejected = false;
     std::optional<bool> m_pendingPttIntent;
     qint64 m_pendingPttUntilMs = 0;
     bool m_pttIncidentReported = false;
