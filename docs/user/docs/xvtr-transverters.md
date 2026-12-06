@@ -1,14 +1,14 @@
 ---
 title: "XVTR (Transverters)"
 slug: "/xvtr-transverters"
-description: "AetherSDR supports transverters for VHF, UHF and microwave operation through the FlexRadio's XVTR configuration and its XVTA / XVTB antenna ports, and receive-only transverters on a networked Icom."
+description: "AetherSDR supports transverters for VHF, UHF and microwave operation through the FlexRadio's XVTR configuration and its XVTA / XVTB antenna ports, and transverters on a networked Icom."
 status: "Supported"
-applies_to: ["FlexRadio", "Networked Icom (early, receive-only)"]
+applies_to: ["FlexRadio", "Networked Icom (early)"]
 ---
 
 :::info[Status]
 
-**Status:** Supported · **Applies to:** FlexRadio, Networked Icom (early, receive-only)
+**Status:** Supported · **Applies to:** FlexRadio, Networked Icom (early)
 
 :::
 
@@ -61,8 +61,10 @@ to check transverter drive with a carrier; set the transverter's **Max Power
 ### Transverters on a networked Icom
 
 On a single-receiver networked Icom, **Settings → Radio Setup... →
-Transverters** shows a table that AetherSDR stores for that radio. (The
-dual-receiver IC-7610, IC-7760, IC-7851 and IC-9700 are not served.) The radio only ever tunes the IF;
+Transverters** shows a table that AetherSDR stores for that radio. (On macOS,
+Radio Setup is in the application menu: **AetherSDR → Preferences…**. The
+dual-receiver IC-7610, IC-7760, IC-7851 and IC-9700 are not served.) The radio
+only ever tunes the IF;
 AetherSDR adds the LO, so the VFO, the panadapter, spots, TCI and CAT show the
 operating (RF) frequency.
 
@@ -74,9 +76,12 @@ operating (RF) frequency.
    - **RX LO (MHz)** — receive LO; RF = IF + LO, e.g., 10461.000
    - **TX LO (MHz)** — transmit LO of a split up/down converter, e.g.,
      2371.500; leave it empty when transmit uses the receive LO
+   - **Max Power (%)** — the most RF power the transverter's input takes, as
+     a percentage of the radio's RF power setting, e.g., 5; leave it empty for
+     a receive-only transverter
    - **Enabled** — untick to keep a row without using it
-2. **RF range** shows the resulting band, and the transmit range when the TX LO
-   differs.
+2. **RF range** shows the resulting band, the transmit range when the TX LO
+   differs, and "receive-only" when no Max Power is set.
 3. Click **Apply**. Incomplete rows are saved but ignored.
 
 A transverter becomes active when you tune into its RF range: by its band
@@ -88,12 +93,37 @@ does not move. The transverter stays active until the radio reports a frequency
 outside its IF range. Tune to a native frequency outside that range to leave
 the transverter band.
 
-Transverter bands on a networked Icom are **receive-only**. While one is
-active, **MOX**, **TUNE** and the antenna tuner are refused with the notice
-"The *name* transverter is receive-only in AetherSDR", because AetherSDR does
-not yet limit the radio's RF power to what a transverter input takes. The
-radio's own PTT, VOX and front-panel key are outside AetherSDR's control: set
-the radio's power for your transverter before keying it from the radio.
+#### Transmit and Max Power
+
+A transverter with no **Max Power** is **receive-only**: **MOX**, **TUNE** and
+the antenna tuner are refused with the notice "The *name* transverter has no
+Max Power set, so it is receive-only".
+
+With a **Max Power** set, AetherSDR holds the radio to it while the transverter
+is active:
+
+- Tuning into the transverter lowers the radio's RF power to Max Power if it
+  is higher. Leaving the transverter writes the earlier power back.
+- If you change RF power yourself while on the transverter, that value is kept
+  when you leave; the earlier power is not written back over it.
+- **RF Power** and **Tune Power** requests above Max Power reach the radio as
+  Max Power.
+- **MOX** and **TUNE** are refused until the radio has reported an RF power at
+  or below Max Power. If you raise power on the radio's front panel,
+  AetherSDR does not change it back, and refuses to key until it is lowered.
+
+Max Power is a percentage of the radio's power setting, not watts: the same
+percentage is a different power on an IC-705 running from its battery and from
+an external supply, and the output is not exactly proportional (one IC-705 on
+an external supply gave about 0.7 W at 5%). Measure the output into a dummy
+load at the percentage you choose, and start low.
+
+The radio's own PTT, VOX and front-panel key are outside AetherSDR's control.
+AetherSDR lowers the radio's power when the transverter becomes active, but it
+cannot stop the radio keying itself: check the radio's power before keying a
+transverter from the radio.
+
+The radio's internal antenna tuner stays unavailable on a transverter band.
 
 Receive-only follows the **active** transverter: the one whose band you tuned
 to, and only while the radio's dial stays in its IF range. On the radio's own

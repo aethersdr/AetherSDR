@@ -2270,6 +2270,26 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<UsbCableRequest>();
     connect(&m_transmitModel, &TransmitModel::controlRequested,
             this, &RadioModel::dispatchTransmitControl, Qt::DirectConnection);
+    // The client transverter Max Power: enforced on the radio's first RF power
+    // report, and an operator's own power change on the transverter is kept on
+    // leaving it instead of being overwritten by the earlier value.
+    const auto capOnReport = [this] {
+        if (m_xvtrCapPending) {
+            applyClientTransverterPowerCap();
+        }
+    };
+    connect(&m_transmitModel, &TransmitModel::rfPowerChanged, this, capOnReport);
+    connect(&m_transmitModel, &TransmitModel::powerProvenanceChanged, this, capOnReport);
+    connect(&m_transmitModel, &TransmitModel::rfPowerCommandIssued, this, [this](int) {
+        if (!m_xvtrWritingPower && clientTransverterPowerCap() > 0) {
+            if (m_xvtrRestoreRfPower >= 0) {
+                qCInfo(lcProtocol) << "RadioModel: transverter Max Power: operator set RF power"
+                                   << "on the transverter; RF power" << m_xvtrRestoreRfPower
+                                   << "will not be restored on leaving";
+            }
+            m_xvtrRestoreRfPower = -1;
+        }
+    });
     qRegisterMetaType<WfmStereoStatus>();
     qRegisterMetaType<SquelchGateState>();
     qRegisterMetaType<WfmReceptionDiagnostics>();
@@ -2962,7 +2982,8 @@ RadioModel::~RadioModel()
     m_localTxController.reset();
     if (m_backend) {
         if (activeTxActivities() & static_cast<unsigned>(TxActivity::Tune)) {
-            m_backend->setTune(false, m_transmitModel.tunePower(), m_txCoordinator.cleanupFence());
+            m_backend->setTune(false, clientTransverterCappedPower(m_transmitModel.tunePower()),
+                               m_txCoordinator.cleanupFence());
         }
         if (activeTxActivities() & static_cast<unsigned>(TxActivity::Atu)) {
             m_backend->setAtu(false, m_txCoordinator.cleanupFence());
@@ -4819,6 +4840,8 @@ bool RadioModel::setClientTransverters(const QVector<ClientTransverter>& list)
         }
     }
     noteClientTransverterActivation(before);
+    // An edited Max Power applies to a transverter that stays active.
+    applyClientTransverterPowerCap();
     saveClientTransverters();
     publishCapabilities(isConnected());
     emit infoChanged();
@@ -4827,8 +4850,14 @@ bool RadioModel::setClientTransverters(const QVector<ClientTransverter>& list)
 
 QString RadioModel::clientTransverterReceiveOnlyMessage(const ClientTransverter& t) const
 {
-    return tr("The %1 transverter is receive-only in AetherSDR. "
-              "Tune off the transverter band to transmit.").arg(t.name);
+    // VOX stays refused on a capped transverter too: the radio keys it itself,
+    // so AetherSDR cannot check the RF power before it transmits.
+    if (t.canTransmit()) {
+        return tr("VOX stays off on the %1 transverter: AetherSDR cannot check the "
+                  "RF power of a key the radio makes itself. Use MOX or PTT.").arg(t.name);
+    }
+    return tr("The %1 transverter has no Max Power set, so it is receive-only. "
+              "Set its Max Power in Radio Setup to transmit.").arg(t.name);
 }
 
 void RadioModel::clearClientTransverterState()
@@ -4894,6 +4923,10 @@ void RadioModel::loadClientTransverters()
     cacheClientTransverterNativeRange();
     qCDebug(lcProtocol) << "RadioModel: client transverters loaded" << list.size()
                         << "active" << m_clientXvtrs.activeIndex();
+    // Nothing from an earlier session is restored: this session's cap starts
+    // from the first RF power the radio reports.
+    m_xvtrRestoreRfPower = -1;
+    applyClientTransverterPowerCap();
 }
 
 void RadioModel::saveClientTransverters()
@@ -4954,18 +4987,22 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
     const bool keyed = m_transmitModel.isTransmitting() || m_transmitModel.isTuning()
         || m_transmitModel.isMox() || activeTxActivities() != 0 || cwxMayStillBePlaying();
     if (keyed) {
-        // Receive-only (#6472 ruling 4): the key-on refusal cannot see a tune
-        // made after key-on, and a keyed radio must not be moved onto a
-        // transverter's IF.
+        // #6472 ruling 4: the key-on check cannot see a tune made after
+        // key-on, so a keyed radio must not be moved onto a transverter's IF,
+        // receive-only or before its Max Power has applied.
         if (radioMhz && probe.active()
             && probe.activeIndex() != m_clientXvtrs.activeIndex()) {
             qCDebug(lcProtocol).noquote()
                 << QStringLiteral("RadioModel: tune %1 MHz refused, transmitting and %2 is "
-                                  "receive-only").arg(requestedMhz, 0, 'f', 6)
+                                  "a transverter band").arg(requestedMhz, 0, 'f', 6)
                        .arg(probe.active()->name);
-            refusal = tr("Unkey before tuning to the %1 transverter band; it is receive-only.")
-                .arg(probe.active()->name);
-            emitInterlockNotification(refusal, QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
+            const ClientTransverter& t = *probe.active();
+            refusal = t.canTransmit()
+                ? tr("Unkey before tuning to the %1 transverter band; its Max Power must apply "
+                     "before the radio transmits there.").arg(t.name)
+                : tr("Unkey before tuning to the %1 transverter band; it is receive-only.").arg(t.name);
+            emitInterlockNotification(refusal, QStringLiteral("%1:%2")
+                .arg(t.canTransmit() ? QStringLiteral("xvtr-power") : QStringLiteral("xvtr-rx-only"), t.name));
             return std::nullopt;
         }
     }
@@ -4975,11 +5012,15 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
         // transverter's IF. Refuse rather than turn VOX off (11-20 ruling:
         // refuse, do not change the operator's state).
         qCDebug(lcProtocol).noquote()
-            << QStringLiteral("RadioModel: tune %1 MHz refused, VOX on and %2 is receive-only")
+            << QStringLiteral("RadioModel: tune %1 MHz refused, VOX on and %2 is a transverter band")
                    .arg(requestedMhz, 0, 'f', 6).arg(probe.active()->name);
-        refusal = tr("Turn VOX off before tuning to the %1 transverter band; it is receive-only.")
-            .arg(probe.active()->name);
-        emitInterlockNotification(refusal, QStringLiteral("xvtr-rx-only:%1").arg(probe.active()->name));
+        const ClientTransverter& t = *probe.active();
+        refusal = t.canTransmit()
+            ? tr("Turn VOX off before tuning to the %1 transverter band; VOX stays off on a "
+                 "transverter.").arg(t.name)
+            : tr("Turn VOX off before tuning to the %1 transverter band; it is receive-only.").arg(t.name);
+        emitInterlockNotification(refusal, QStringLiteral("%1:%2")
+            .arg(t.canTransmit() ? QStringLiteral("xvtr-power") : QStringLiteral("xvtr-rx-only"), t.name));
         return std::nullopt;
     }
     if (!radioMhz) {
@@ -5082,6 +5123,62 @@ void RadioModel::noteClientTransverterActivation(int previousIndex)
     // The band power ceiling and the tuner lockout follow the active transverter.
     publishCapabilities(isConnected());
     updateAtuAvailability();
+    applyClientTransverterPowerCap();
+}
+
+int RadioModel::clientTransverterPowerCap() const
+{
+    const ClientTransverter* t = usesClientTransverters() ? m_clientXvtrs.active() : nullptr;
+    return t ? t->maxPowerPercent : 0;
+}
+
+int RadioModel::clientTransverterCappedPower(int percent) const
+{
+    const int cap = clientTransverterPowerCap();
+    return cap > 0 ? std::min(percent, cap) : percent;
+}
+
+void RadioModel::applyClientTransverterPowerCap()
+{
+    const int cap = clientTransverterPowerCap();
+    if (cap <= 0) {
+        m_xvtrCapPending = false;
+        if (m_xvtrRestoreRfPower >= 0) {
+            const int restore = m_xvtrRestoreRfPower;
+            m_xvtrRestoreRfPower = -1;
+            qCInfo(lcProtocol) << "RadioModel: transverter Max Power no longer applies,"
+                               << "restoring RF power to" << restore;
+            writeClientTransverterPower(restore);
+        }
+        return;
+    }
+    // Only a radio-reported power is compared: the model's value before the
+    // first report is a compiled-in default, not what the radio is set to.
+    if (!m_transmitModel.rfPowerIsFromRadio()) {
+        if (!m_xvtrCapPending) {
+            qCInfo(lcProtocol) << "RadioModel: transverter Max Power" << cap
+                               << "waits for the radio's first RF power report";
+        }
+        m_xvtrCapPending = true;
+        return;
+    }
+    m_xvtrCapPending = false;
+    if (m_transmitModel.rfPower() > cap) {
+        if (m_xvtrRestoreRfPower < 0) {
+            m_xvtrRestoreRfPower = m_transmitModel.rfPower();
+        }
+        qCInfo(lcProtocol) << "RadioModel: transverter Max Power: lowering RF power from"
+                           << m_transmitModel.rfPower() << "to" << cap
+                           << "(restore value" << m_xvtrRestoreRfPower << ")";
+        writeClientTransverterPower(cap);
+    }
+}
+
+void RadioModel::writeClientTransverterPower(int percent)
+{
+    m_xvtrWritingPower = true;
+    m_transmitModel.setRfPower(percent);
+    m_xvtrWritingPower = false;
 }
 
 bool RadioModel::setBackendSliceIqTap(int sliceId, bool on)
@@ -5666,13 +5763,31 @@ bool RadioModel::refuseKeyOnTransmitIncapableBackend()
 // modes (every backend but Icom).
 bool RadioModel::refuseKeyInReceiveOnlyMode()
 {
-    // A client transverter is receive-only: nothing here limits the radio's RF
-    // power to what the transverter input takes. Covers client-originated
-    // key-on only (MOX, TUNE, ATU, CW, CWX through beginTxActivity()); the
-    // radio's own PTT, VOX and front-panel key cannot be intercepted.
+    // A client transverter transmits only under its Max Power, and only once
+    // the radio has reported an RF power at or below it: a request is not a
+    // confirmation. Without a Max Power it is receive-only. Covers
+    // client-originated key-on only (MOX, TUNE, ATU, CW, CWX through
+    // beginTxActivity()); the radio's own PTT, VOX and front-panel key cannot
+    // be intercepted.
     if (const ClientTransverter* t = activeClientTransverter()) {
-        return refuseKeyWithInterlock(clientTransverterReceiveOnlyMessage(*t),
-                                      QStringLiteral("xvtr-rx-only:%1").arg(t->name));
+        if (!t->canTransmit()) {
+            return refuseKeyWithInterlock(clientTransverterReceiveOnlyMessage(*t),
+                                          QStringLiteral("xvtr-rx-only:%1").arg(t->name));
+        }
+        if (!m_transmitModel.rfPowerIsFromRadio()
+            || m_transmitModel.rfPower() > t->maxPowerPercent) {
+            qCInfo(lcProtocol).noquote() << "RadioModel: transverter Max Power: key-on refused on"
+                               << t->name << "- radio RF power"
+                               << (m_transmitModel.rfPowerIsFromRadio()
+                                       ? QString::number(m_transmitModel.rfPower())
+                                       : QStringLiteral("not yet reported"))
+                               << "cap" << t->maxPowerPercent;
+            return refuseKeyWithInterlock(
+                tr("The radio has not confirmed an RF power at or below the %1 "
+                   "transverter's Max Power (%2%). Lower RF power and try again.")
+                    .arg(t->name).arg(t->maxPowerPercent),
+                QStringLiteral("xvtr-power:%1").arg(t->name));
+        }
     }
 
     SliceModel* s = txSlice();
@@ -11496,6 +11611,22 @@ void RadioModel::dispatchSliceControl(const SliceControlRequest& request)
 
 void RadioModel::dispatchTransmitControl(const TransmitControlRequest& request)
 {
+    // RF and tune power never reach the radio above the active client
+    // transverter's Max Power, whoever asked.
+    if ((request.field == TransmitControlRequest::Field::RfPower
+         || request.field == TransmitControlRequest::Field::TunePower)
+        && std::holds_alternative<int>(request.value)
+        && clientTransverterCappedPower(std::get<int>(request.value)) != std::get<int>(request.value)) {
+        TransmitControlRequest capped = request;
+        capped.value = clientTransverterCappedPower(std::get<int>(request.value));
+        qCInfo(lcProtocol) << "RadioModel: transverter Max Power: held"
+                           << (request.field == TransmitControlRequest::Field::RfPower
+                                   ? "RF power" : "tune power")
+                           << "request" << std::get<int>(request.value)
+                           << "at" << std::get<int>(capped.value);
+        dispatchTransmitControl(capped);
+        return;
+    }
     // TransmitModel counts a `transmit dax` request as outstanding until it is
     // answered, and the holder table trusts the requested value meanwhile. A
     // request that never reaches the backend must still be answered, or the

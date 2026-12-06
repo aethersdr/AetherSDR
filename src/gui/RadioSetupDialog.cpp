@@ -6514,17 +6514,19 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         "This radio keeps no transverter list, so AetherSDR does the conversion. "
         "Tune into a transverter's RF range (or press its band button) and the radio "
         "goes to the IF; the display, spots, TCI and logging show RF. Leave TX LO "
-        "empty when transmit uses the same LO as receive. Transverter bands are "
-        "receive-only: MOX and TUNE are refused while one is active."));
+        "empty when transmit uses the same LO as receive. Max Power is the most RF "
+        "power, in percent of the radio's setting, the transverter input takes: "
+        "the radio is held to it while the transverter is active. A transverter "
+        "with no Max Power is receive-only."));
     intro->setWordWrap(true);
     setTone(intro, Tone::Hint);
     vbox->addWidget(intro);
 
-    enum Col { Name, IfLow, IfHigh, RxLo, TxLo, RfRange, Enabled, ColCount };
+    enum Col { Name, IfLow, IfHigh, RxLo, TxLo, MaxPower, RfRange, Enabled, ColCount };
     auto* table = new QTableWidget(0, ColCount);
     table->setHorizontalHeaderLabels({tr("Name"), tr("IF low (MHz)"), tr("IF high (MHz)"),
-                                      tr("RX LO (MHz)"), tr("TX LO (MHz)"), tr("RF range"),
-                                      tr("Enabled")});
+                                      tr("RX LO (MHz)"), tr("TX LO (MHz)"), tr("Max Power (%)"),
+                                      tr("RF range"), tr("Enabled")});
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     table->verticalHeader()->setVisible(false);
     vbox->addWidget(table, 1);
@@ -6545,6 +6547,7 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         t.ifHighMhz = text(IfHigh).toDouble();
         t.rxLoMhz = text(RxLo).toDouble();
         t.txLoMhz = text(TxLo).toDouble();
+        t.maxPowerPercent = qBound(0, text(MaxPower).toInt(), 100);
         t.enabled = checked(Enabled);
         return t;
     };
@@ -6553,7 +6556,9 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         QString range = tr("invalid");
         if (t.isUsable() || (!t.enabled && t.ifHighMhz > t.ifLowMhz && t.rxLoMhz > 0.0)) {
             range = QStringLiteral("%1-%2").arg(t.rfLowMhz(), 0, 'f', 3).arg(t.rfHighMhz(), 0, 'f', 3);
-            if (t.txLoMhz > 0.0 && t.txLoMhz != t.rxLoMhz) {
+            if (!t.canTransmit()) {
+                range += tr(" (receive-only)");
+            } else if (t.txLoMhz > 0.0 && t.txLoMhz != t.rxLoMhz) {
                 range += tr(" (TX %1-%2)").arg(t.ifLowMhz + t.txLoMhz, 0, 'f', 3)
                                           .arg(t.ifHighMhz + t.txLoMhz, 0, 'f', 3);
             }
@@ -6572,6 +6577,8 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         table->setItem(r, IfHigh, new QTableWidgetItem(mhz(t.ifHighMhz)));
         table->setItem(r, RxLo, new QTableWidgetItem(mhz(t.rxLoMhz)));
         table->setItem(r, TxLo, new QTableWidgetItem(mhz(t.txLoMhz)));
+        table->setItem(r, MaxPower, new QTableWidgetItem(
+            t.maxPowerPercent > 0 ? QString::number(t.maxPowerPercent) : QString()));
         table->setItem(r, Enabled, checkItem(t.enabled));
         refreshRange(r);
     };

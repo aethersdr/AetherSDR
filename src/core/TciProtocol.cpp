@@ -50,9 +50,11 @@ bool TciProtocol::transmitPermitted(const RadioModel* model, const SliceModel* s
     return model && slice && model->isConnected() && model->backendCanTransmit()
         && model->sliceOwnedByUs(slice->sliceId())
         && !modeIsReceiveOnly(model->backendCapabilities(), slice->mode())
-        // A client transverter is receive-only (#6472). It is one model-wide
-        // state on a single-receiver radio, so it covers every receiver.
-        && !model->activeClientTransverter()
+        // A client transverter transmits only with a Max Power (#6472). It is
+        // one model-wide state on a single-receiver radio, so it covers every
+        // receiver. The power check itself is made when the key is asked for.
+        && (!model->activeClientTransverter()
+            || model->activeClientTransverter()->canTransmit())
         && model->panTransmitInhibitReason(slice->panId()).isEmpty();
 }
 
