@@ -27,6 +27,8 @@
 //            TX:COMPPEAK has one writer (the radio while it holds compression)
 //   T-OWN-10 ClientComp's switches are read once per block and processed with
 //            that snapshot, so a toggle between the reads cannot split them
+//   T-OWN-11 no TX filter-loss pair for a window in which a radio stage ran on any
+//            block, nor for the window after it (a release mid-window)
 // Offline and socket-free: Hl2TxDsp, TxVoiceProcessor and AudioEngine on a
 // private settings profile, no radio.
 
@@ -712,6 +714,36 @@ void ownSnapshot()
     check(c != b, "T-OWN-10: ... and compresses the next one, read afresh");
 }
 
+// ---- T-OWN-11: the filter-loss pair around a mid-over release --------------------
+
+void ownFilterWindow()
+{
+    // 256-sample calls; a 100 ms window is 2400 samples, so windows end at
+    // calls 10, 20, 30, 40 of the over. The radio's EQ runs from call 1 and is
+    // released (its flag drops) at call 15, inside the window 11..20.
+    Stages w;
+    w.eq.enabled = true;
+    w.eq.bands = {{0.0, 0.0}, {1000.0, 6.0}, {8000.0, 0.0}, {24000.0, 0.0}};
+    Rig r(w);
+    for (std::size_t n = 0; n < r.block.size(); ++n)
+        r.block[n] = 0.3f * static_cast<float>(std::sin(2.0 * M_PI * 10.0 * static_cast<double>(n) / 256.0));
+    std::vector<int> emitted;
+    int call = 0;
+    QObject::connect(&r.tx, &Hl2TxDsp::filterLevels, &r.tx, [&](float, float) { emitted.push_back(call); });
+    for (call = 1; call <= 45; ++call)
+        r.feedPaced(call >= 15 ? stripRan({F::Eq}) : TxStripFacts{true, 0, 0});
+    check(!on(r.applied(), F::Eq), "T-OWN-11: the EQ was released mid-over (flag off)");
+    int first = 0;
+    for (int c : emitted) {
+        if (first == 0) first = c;
+    }
+    check(first == 40,
+          "T-OWN-11: no pair for a window in which the EQ ran on any block, nor for the next; the first at call 40 (got "
+              + std::to_string(first) + ")");
+    check(r.tx.modulatorFaultBlocks() == 0, "T-OWN-11: no fault block");
+    r.tx.reset();
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -727,6 +759,7 @@ int main(int argc, char** argv)
     ownRamp();
     ownHandOff();
     ownSnapshot();
+    ownFilterWindow();
     {
         AudioEngine audio;
         ownModemTagged(audio, authority);
