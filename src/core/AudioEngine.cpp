@@ -2996,18 +2996,10 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
             m_daxTxMode.load(std::memory_order_acquire),
             m_txInputRate != TxVoiceProcessor::kDspRate,
             m_radeTxNeedsResample);
-    tx["resampling_active"] = txRunning
-        ? QJsonValue(txResampling.active)
-        : QJsonValue();
-    tx["voice_input_normalizing_to_48k"] = txRunning
-        ? QJsonValue(txResampling.voiceInputNormalizingTo48k)
-        : QJsonValue();
-    tx["voice_egress_resampling_to_24k"] = txRunning
-        ? QJsonValue(txResampling.voiceEgressResamplingTo24k)
-        : QJsonValue();
-    tx["rade_resampling_to_24k"] = txRunning
-        ? QJsonValue(txResampling.radeResamplingTo24k)
-        : QJsonValue();
+    const QJsonObject txResamplingFields =
+        DeviceDiagnostics::txAudioResamplingDiagnostics(txResampling, txRunning);
+    for (auto it = txResamplingFields.begin(); it != txResamplingFields.end(); ++it)
+        tx.insert(it.key(), it.value());
     tx["note"] = m_txInputMono ? QStringLiteral("mono input promoted to stereo for radio TX") : QString();
     const TxCaptureHealthTracker::Snapshot txHealth =
         m_txCaptureHealth.snapshot(txCaptureNowMs());

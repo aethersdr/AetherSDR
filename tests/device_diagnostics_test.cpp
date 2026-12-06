@@ -8,6 +8,7 @@
 
 using AetherSDR::DeviceDiagnostics::inferAudioBusType;
 using AetherSDR::DeviceDiagnostics::TxAudioResamplingRoute;
+using AetherSDR::DeviceDiagnostics::txAudioResamplingDiagnostics;
 using AetherSDR::DeviceDiagnostics::txAudioResamplingRoute;
 
 namespace {
@@ -67,42 +68,44 @@ int main()
     const TxAudioResamplingRoute nativeVoice = txAudioResamplingRoute(
         false, false, false, false);
     report("48 kHz voice reports its egress SRC",
-           nativeVoice.active
-               && !nativeVoice.voiceInputNormalizingTo48k
+           !nativeVoice.voiceInputNormalizingTo48k
                && nativeVoice.voiceEgressResamplingTo24k
                && !nativeVoice.radeResamplingTo24k);
 
     const TxAudioResamplingRoute normalizedVoice = txAudioResamplingRoute(
         false, false, true, true);
     report("non-48 kHz voice reports both serial SRCs",
-           normalizedVoice.active
-               && normalizedVoice.voiceInputNormalizingTo48k
+           normalizedVoice.voiceInputNormalizingTo48k
                && normalizedVoice.voiceEgressResamplingTo24k
                && !normalizedVoice.radeResamplingTo24k);
 
     const TxAudioResamplingRoute nativeRade = txAudioResamplingRoute(
         true, false, true, false);
     report("native-rate RADE reports no active SRC",
-           !nativeRade.active
-               && !nativeRade.voiceInputNormalizingTo48k
+           !nativeRade.voiceInputNormalizingTo48k
                && !nativeRade.voiceEgressResamplingTo24k
                && !nativeRade.radeResamplingTo24k);
 
     const TxAudioResamplingRoute resampledRade = txAudioResamplingRoute(
         true, true, true, true);
     report("RADE route priority reports only its active SRC",
-           resampledRade.active
-               && !resampledRade.voiceInputNormalizingTo48k
+           !resampledRade.voiceInputNormalizingTo48k
                && !resampledRade.voiceEgressResamplingTo24k
                && resampledRade.radeResamplingTo24k);
 
     const TxAudioResamplingRoute daxOnly = txAudioResamplingRoute(
         false, true, true, true);
     report("DAX mic bypass reports no SRC",
-           !daxOnly.active
-               && !daxOnly.voiceInputNormalizingTo48k
+           !daxOnly.voiceInputNormalizingTo48k
                && !daxOnly.voiceEgressResamplingTo24k
                && !daxOnly.radeResamplingTo24k);
+
+    const QJsonObject txFields = txAudioResamplingDiagnostics(resampledRade, true);
+    report("TX resampling diagnostics omit ambiguous generic key",
+           !txFields.contains("resampling_active")
+               && !txFields["voice_input_normalizing_to_48k"].toBool()
+               && !txFields["voice_egress_resampling_to_24k"].toBool()
+               && txFields["rade_resampling_to_24k"].toBool());
 
     std::printf("\n%s\n", g_failed == 0 ? "All tests passed." : "Some tests failed.");
     return g_failed == 0 ? 0 : 1;
