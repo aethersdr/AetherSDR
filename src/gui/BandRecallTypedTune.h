@@ -12,9 +12,10 @@ namespace AetherSDR {
 //
 // A typed tune that needs a different band stack first sends
 // `display pan set <pan> band=<key>`. A FLEX answers by removing every slice
-// on that pan and creating one again with that band's saved frequency, mode
-// and antenna. The typed frequency has to go out AFTER that, on the re-created
-// slice:
+// on that pan and creating slices again with that band's saved frequency,
+// mode and antenna: one, or as many as were on the pan when the band was last
+// left (three, on a FLEX-6700). The typed frequency has to go out AFTER that,
+// on a re-created slice:
 //   * sent before the rebuild, the radio's saved frequency replaces it;
 //   * sent while the slice is gone, there is nothing to tune.
 // How long the rebuild takes is the radio's business. On a FLEX-6300 the slice
@@ -36,7 +37,10 @@ namespace AetherSDR {
 // round: on a FLEX-6700 the operator's slice 1 came back as slice 0, and the
 // program's new slice took number 1 on a pan of its own. So after the held
 // slice has been removed, the first slice added on the held pan is the one,
-// whatever its number, and the tune is released with that number in it. The
+// whatever its number, and the tune is released with that number in it. When
+// the band stack brings back several slices that is the first of them, which
+// is not the one the radio leaves active (it activates each as it is made, so
+// the last). The
 // caller may also refuse a slice that is plainly on another band than the one
 // asked for, in case a program's slice is put back on the pan first.
 //
