@@ -3166,6 +3166,21 @@ private:
     // slice does not go on showing a frequency the radio is not on.
     void showLastReportedSliceFrequency(SliceModel* slice);
     QHash<int, double> m_xvtrReportedRadioMhz;
+    // The active client transverter's Max Power in percent; 0 when none is
+    // active or it has none set.
+    int clientTransverterPowerCap() const;
+    // A power request held to that cap; unchanged when there is no cap.
+    int clientTransverterCappedPower(int percent) const;
+    // Lowers the radio's RF power to the cap on entering a capped transverter
+    // and writes the earlier value back on leaving it. Never raises power on
+    // a transverter and never keys.
+    void applyClientTransverterPowerCap();
+    void writeClientTransverterPower(int percent);
+    // The RF power to write back on leaving the capped transverter; -1 = none.
+    int m_xvtrRestoreRfPower{-1};
+    // The cap waits for the radio's first RF power report.
+    bool m_xvtrCapPending{false};
+    bool m_xvtrWritingPower{false};
 
     // Backward-compat helpers for active panadapter (Phase 1)
     QString activeWfId() const {

@@ -708,7 +708,8 @@ bool RadioModel::dispatchTuneIntent(bool on, const TxCoordinator::Request* reque
             };
         }
         dispatched = true;
-        m_backend->setTune(on, m_transmitModel.tunePower(), on ? operation : cleanup,
+        m_backend->setTune(on, clientTransverterCappedPower(m_transmitModel.tunePower()),
+                           on ? operation : cleanup,
                            trackTxQueue(operation, finished));
         if (commandEpoch == m_tuneCommandEpoch) {
             publishCommandedBackendTransmitEdge(on);
