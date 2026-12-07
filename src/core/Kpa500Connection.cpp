@@ -94,7 +94,7 @@ Kpa500Connection::Kpa500Connection(QObject* parent)
             // Sending ^SP; here (not from a timer) closes the race where a
             // faceplate power-off leaves the amp quiet for ~3 s while the slow
             // poll still had a pending ^SP; containing the bootloader wake byte P.
-            if (!m_powerCheckOnly && next.powerOn == true) {
+            if (!m_powerCheckOnly && next.powerOn == true && !maintenanceBusy()) {
                 sendRaw(Kpa500::buildQuery("SP"));
             }
         }
