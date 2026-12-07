@@ -3916,8 +3916,7 @@ void MainWindow::showUnsupportedControlNotice(const QString& message)
 // calls cannot drift the way per-event deltas can.
 //
 // Disconnected reads as NOT radio-wide, so a disconnect restores every pane's
-// pair live with no tooltip -- the permissive value HERMES.md asks for when a
-// capability gate lets go.
+// pair live with no tooltip (permissive fallback when a capability gate lets go).
 //
 // Not ControlAvailabilityRegistry: its predicate sees (connected, caps) and
 // re-applies on capabilitiesChanged only, while which pane stays live also

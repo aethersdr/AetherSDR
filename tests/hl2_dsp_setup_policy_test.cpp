@@ -135,7 +135,7 @@ int main()
     check(dspSetupAction(4'100) == DspSetupAction::None,
           "a cached first open (4.1 s measured) is silent");
     check(dspSetupAction(20'000) == DspSetupAction::Warn,
-          "~19 s, HERMES 22.3's documented first-open cost, warns without failing");
+          "~19 s first-open FFTW planning cost warns without failing");
     check(dspSetupAction(98'269) == DspSetupAction::Warn,
           "98.3 s, a cold open measured on an IDLE machine, must NOT fail");
     check(dspSetupAction(150'000) == DspSetupAction::Warn,

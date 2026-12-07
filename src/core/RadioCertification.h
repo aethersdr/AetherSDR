@@ -25,10 +25,9 @@ class AudioEngine;
 // Transmit bring-up instrument: drives the whole TX chain against one radio
 // (no simulator, no second receiver) and reports what every stage did.
 // A diagnostic, not a certification: no pass/fail, because thresholds for one
-// radio are guesses for the next. Stages follow docs/HERMES.md section 14 and
-// each result carries its reference. The sideband stage demodulates our own
+// radio are guesses for the next. The sideband stage demodulates our own
 // TX rather than reading the panadapter, which shares the transmitter's
-// convention and so can't detect an inversion (14.6); it is still weaker than
+// convention and so can't detect an inversion; it is still weaker than
 // an unrelated receiver, hence the manual checks at the end of the report.
 class RadioCertification {
 public:
@@ -115,7 +114,7 @@ private:
     friend class RadioCertificationTestAccess;
     // One measurement, recorded whether healthy or not. `concern` names a
     // suspicion when a value falls outside previously observed behaviour (never a
-    // verdict); `reference` points at the docs/HERMES.md section. `meterDependent`
+    // verdict); `reference` carries an optional short label. `meterDependent`
     // marks a conclusion drawn from meterSnapshot(), which the Meters phase has
     // not yet validated when TX stages run.
     void record(const QString& id, const QString& title,
@@ -136,8 +135,7 @@ private:
     // ---- what the operator reads off a control: non-keying, before the above ----
     //
     // A scaled control's readout, an interlocked button and the SQL line are
-    // instruments too, and each was wrong on the IC-7300MK2 while the backend's
-    // own tests agreed with it (CERTIFICATION.md 1.41-1.43).
+    // instruments too, and each can disagree with the radio while unit tests pass.
     void stageControlDomain(const Options& o);
     void stageFrontEndInterlock();
     void stageSquelchScale(const Options& o);
@@ -146,7 +144,7 @@ private:
     //
     // These run FIRST when both phases are selected, and not by accident: the
     // wire's handedness is one fact that transmit and receive both consume, and
-    // transmit cannot be reasoned about until it is settled (docs/HERMES.md 15.6).
+    // transmit cannot be reasoned about until it is settled.
     void stageConsumerAgreement(const Options& o);
     void stageZeroShift(const Options& o);
     void stageRxSidebands(const Options& o);
@@ -162,7 +160,7 @@ private:
     void stageLifecycle(const Options& o);
 
     // Key through TransmitModel (the MOX button's path), not
-    // RadioModel::setTransmit (the bridge's), which differ (docs/HERMES.md 14.5).
+    // RadioModel::setTransmit (the bridge's), which differ.
     // Returns whether the radio reached the requested state: runPttPreflight can
     // refuse keying (band limits, interlocks) and requestPttOn returns void.
     bool keyViaOperatorPath(bool on);
@@ -236,13 +234,13 @@ private:
     // What the operator's gauge shows: the typed MeterModel accessors applets
     // bind to, each behind its consumer's liveness gate. meterSnapshot() instead
     // measures the seam by meter index. Don't mix them: raw MeterModel::swr()
-    // reads 1.0 when unfed (CERTIFICATION.md 1.34).
+    // reads 1.0 when unfed.
     QJsonObject renderedSnapshot() const;
 
     // Record forward power seen INSIDE a keyed window. Called from every stage
     // that keys, because "did this radio actually radiate" is a precondition of
     // every transmit-meter verdict and cannot be answered from the meter whose
-    // silence is being judged (CERTIFICATION.md 1.37).
+    // silence is being judged.
     void observeKeyedRf();
 
     // Was a transmission ever CONFIRMED to have produced RF during this run?
@@ -259,9 +257,8 @@ private:
     // chosen here. The finding this precondition exists to suppress is "TX:SWR
     // defined but never fed", and SWR is fed exactly when forward power clears
     // that floor — so any other constant would make the precondition answer a
-    // slightly different question from the gate it is reasoning about, which is
-    // §1.1 one level up. Zero drive on the HL2 reads 0.001 W; a real key at
-    // 50 % read 2.0 W.
+    // slightly different question from the gate it is reasoning about. Zero
+    // drive on the HL2 reads 0.001 W; a real key at 50 % read 2.0 W.
     static constexpr double kKeyedRfFloorWatts = MeterModel::kMinForwardWattsForSwr;
 
     // QPointer, not raw: run() holds these across nested event loops for minutes
@@ -303,8 +300,7 @@ private:
     int m_swrGateClears = -1;
     // Highest window peak seen while keyed, for the REPORT ONLY — it says how
     // far below a gate a run sat. It is NOT the quantity the gate is applied
-    // to, so no verdict may be derived from it — deriving one would be the
-    // §1.37 error one level in (#7063).
+    // to, so no verdict may be derived from it (#7063).
     int m_keyedFwdCountsMax = -1;
     // Highest RF drive observed while keyed, 0..100. Shapes the REMEDY only:
     // "raise drive" cannot be the advice at full drive. -1 = never sampled.
@@ -314,7 +310,7 @@ private:
     // The consumer-side reading taken while the radio was actually keyed.
     // stageMeterInventory runs after stageControlEffect has unkeyed and settled
     // 700 ms, so sampling there is sampling the one moment a transmit-only
-    // quantity is guaranteed absent (CERTIFICATION.md 1.39).
+    // quantity is guaranteed absent.
     QJsonObject m_renderedWhileKeyed;
 };
 

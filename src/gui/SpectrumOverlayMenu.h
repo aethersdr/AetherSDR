@@ -114,8 +114,7 @@ public:
     // Whether the connected backend drives its own receive RF gain
     // (IRadioBackend::autoRfGainControl). False HIDES the Auto checkbox beside
     // the RF Gain slider rather than disabling it: on a family with no such
-    // loop it would be a control wired to nothing, which is the HERMES 17
-    // failure the capability comments repeatedly warn against.
+    // loop it would be a dead control wired to nothing.
     void setAutoRfGainAvailable(bool available);
     // Reflect the armed state without emitting. Used by the settings restore
     // and by a backend that declined to arm. Arming ALSO clears any standing

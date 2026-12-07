@@ -2,10 +2,9 @@
 """tools/hl2/spectrum.py puts a signal on the side of the tuned frequency it is on.
 
 aethersdr/AetherSDR#4265: the probe built `I + jQ` straight off the wire. The
-HPSDR wire is the conjugate of the analytic convention (docs/HERMES.md,
-"Receive handedness and tuning"), so the probe drew every signal mirrored about
-the tuned frequency. Its own validation could not see that: a carrier at zero
-offset, through a magnitude FFT, is its own mirror image.
+HPSDR wire is the conjugate of the analytic convention, so the probe drew every
+signal mirrored about the tuned frequency. Its own validation could not see
+that: a carrier at zero offset, through a magnitude FFT, is its own mirror image.
 
 WHAT THIS RUNS. The real capture() from spectrum.py, with the socket replaced
 by an object that hands back EP6 packets built here. Nothing is bound and no
@@ -18,12 +17,9 @@ the + side. A second carrier at zero offset shows why the old validation was
 blind: its result is the same with and without the conversion.
 
 WHAT IT DOES NOT PROVE. That this probe, run against a radio, draws a station
-on the correct side: no capture was taken for it. The stimulus is this
-repository's statement of the wire convention (docs/HERMES.md, "Receive
-handedness and tuning", and Hl2RxDsp, which conjugates before its spectrum).
-That section records the convention as measured on a Hermes-Lite 2 with a
-carrier parked off the dial, so the direction does not rest on this test. An
-off-centre capture with the probe itself is still the check that is missing.
+on the correct side: no capture was taken for it. The stimulus matches
+Hl2RxDsp's wire convention (conjugating before its spectrum). An off-centre
+capture with the probe itself is still the check that is missing.
 
 TWO REGISTRATIONS, so that a skip is visible. Without arguments the checks are
 stdlib only and always run. With --panadapter the one check that needs numpy

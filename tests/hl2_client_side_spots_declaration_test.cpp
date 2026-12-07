@@ -59,9 +59,8 @@ int main(int argc, char** argv)
     hl2::Hl2Backend backend;
     const RadioCapabilities caps = backend.capabilities();
 
-    // No `caps.family` assertion, per the rule in
-    // docs/architecture/radio-capabilities-map.md: every assertion reads a
-    // capability. The constructed hl2::Hl2Backend is what makes this the HL2.
+    // No `caps.family` assertion: every assertion reads a capability.
+    // The constructed hl2::Hl2Backend is what makes this the HL2.
 
     check(caps.alwaysUseClientSideSpots,
           "HL2 declares alwaysUseClientSideSpots (no command plane for `spot add`)");

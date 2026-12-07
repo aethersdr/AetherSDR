@@ -22,13 +22,9 @@ namespace {
 
 Q_LOGGING_CATEGORY(lcIcomCred, "aether.icom.cred")
 
-// Same service every other AetherSDR credential uses, so one keychain entry
-// group holds them all.
 constexpr const char* kKeychainService = "AetherSDR";
 constexpr const char* kKeychainKey     = "icom_password";
 
-// Guarded because the connect path reads it from RadioModel's thread while the
-// keychain callback writes it from wherever the job completed.
 QMutex g_mutex;
 QString g_sessionPassword;
 QMap<QString, QString> g_connectionPasswords;
@@ -43,7 +39,7 @@ bool g_loadInFlight{false};
 std::vector<PendingLoad> g_pendingLoads;
 #endif
 
-}  // namespace
+}
 
 void IcomCredentials::loadForConnection(const QString& id, QObject* context,
                                         std::function<void(const QString&)> callback)
@@ -123,10 +119,6 @@ void IcomCredentials::load(QObject* context, std::function<void(const QString&)>
         }
     }
 
-    // Several startup paths can ask for the Icom password before the first
-    // asynchronous read completes. A new ad-hoc-signed macOS build may need
-    // operator approval for that item; issuing one job per caller turns the
-    // legitimate authorization challenge into several identical prompts.
     if (!startRead) {
         return;
     }
@@ -140,9 +132,6 @@ void IcomCredentials::load(QObject* context, std::function<void(const QString&)>
         if (j->error() == QKeychain::NoError) {
             value = static_cast<QKeychain::ReadPasswordJob*>(j)->textData();
         } else if (j->error() != QKeychain::EntryNotFound) {
-            // EntryNotFound is the ordinary first-run case and not worth a
-            // warning; anything else means the keyring is there and refused us,
-            // which the operator may need to act on.
             qCWarning(lcIcomCred) << "keychain read failed:" << j->errorString();
         }
 
@@ -157,9 +146,6 @@ void IcomCredentials::load(QObject* context, std::function<void(const QString&)>
             g_pendingLoads.clear();
         }
 
-        // A context object both selects the callback thread and makes delivery
-        // mortal: Qt drops the functor if its receiver was destroyed while the
-        // keychain dialog was open.
         for (PendingLoad& request : pending) {
             if (!request.context) {
                 continue;
@@ -180,16 +166,10 @@ void IcomCredentials::load(QObject* context, std::function<void(const QString&)>
 
 void IcomCredentials::save(const QString& password)
 {
-    // Prime the cache FIRST, unconditionally. The keychain job is async, and a
-    // connect issued in the same breath as the save would otherwise race it and
-    // authenticate with an empty password.
     setSessionPassword(password);
 
 #ifdef HAVE_KEYCHAIN
     if (password.isEmpty()) {
-        // DELETE rather than storing an empty string: "the operator cleared the
-        // field" and "the operator has a blank password" are different states,
-        // and storing the latter would silently re-supply a blank on next load.
         auto* job = new QKeychain::DeletePasswordJob(QLatin1String(kKeychainService));
         job->setAutoDelete(true);
         job->setKey(QLatin1String(kKeychainKey));
@@ -218,14 +198,6 @@ QString IcomCredentials::sessionPassword()
         if (!g_sessionPassword.isEmpty())
             return g_sessionPassword;
     }
-    // HEADLESS FALLBACK. An automation or CI launch has no dialog to type into
-    // and, on a build without QtKeychain, nothing persisted either — so the
-    // bridge's connect verb had no way to authenticate and `connect ip <host>
-    // icom` could only ever fail.
-    //
-    // An environment variable rather than a bridge argument on purpose: bridge
-    // commands are echoed into the app log ring, and a password in the log is
-    // exactly the exposure the keychain policy exists to avoid.
     return qEnvironmentVariable("AETHER_ICOM_PASSWORD");
 }
 
@@ -250,4 +222,4 @@ bool IcomCredentials::persistentStoreAvailable()
 #endif
 }
 
-}  // namespace AetherSDR
+}

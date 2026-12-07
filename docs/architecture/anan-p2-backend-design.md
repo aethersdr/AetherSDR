@@ -30,9 +30,8 @@
 Continues #78, which asked for openHPSDR Protocol 1 *and* Protocol 2 and was
 closed once the Protocol 1 / Hermes-Lite 2 work landed. This proposes the
 Protocol 2 half: a fifth `IRadioBackend` implementor, `AnanBackend`, for Apache
-Labs ANAN transceivers, built clean-room in the same manner as the HL2 backend.
-Structurally follows `docs/architecture/aetherd-hl2-backend-design.md`, because
-the two sit on the same branch of the seam.
+Labs ANAN transceivers, built clean-room in the same manner as the HL2 backend,
+which sits on the same branch of the seam.
 
 I have an ANAN-G2 on the bench and will run the full `radiocert` bring-up against
 it once this RFC is approved.
@@ -252,10 +251,9 @@ hasProfiles            false
 hasMultiClientSessions false
 ```
 
-Every line is a claim to **verify at bring-up**, not to assert. HL2 lesson §1.14
-(`docs/CERTIFICATION.md:171`) — a generic tool that hardcodes one radio's facts
-reports false defects — applies to capability tables at least as strongly as to
-diagnostics.
+Every line is a claim to **verify at bring-up**, not to assert: a generic tool
+that hardcodes one radio's facts reports false defects, and that applies to
+capability tables at least as strongly as to diagnostics.
 
 **Unverified lines, flagged rather than asserted.** I have not fetched the Apache
 Labs G2 manual. `hasSelectableMicInputs`, `hasTuner` and the PA telemetry lines
@@ -405,8 +403,7 @@ not shipped.
 | 4 | ATU, PA telemetry, operating-state restore per MAC. | — |
 
 Phase 3 is deliberately last and deliberately separate. Nothing keys until
-receive handedness is settled, because transmit handedness is downstream of it —
-HERMES.md §15.6.
+receive handedness is settled, because transmit handedness is downstream of it.
 
 
 ### Cross-platform impact

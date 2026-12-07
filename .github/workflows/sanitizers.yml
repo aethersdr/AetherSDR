@@ -48,7 +48,7 @@ jobs:
             # ON here too, not only under TSan: the churn test's documented
             # failure class is a heap use-after-free on the receiver vector,
             # and a sequential UAF produces no TSan report — catching it is
-            # ASan's job. See HERMES §20.15.
+            # ASan's job.
             receiver_churn: "ON"
             # ASan + UBSan applied via CXXFLAGS / LDFLAGS so the flags
             # reach every target the build produces — including the

@@ -331,5 +331,3 @@ The HL2 has 16 drive steps, so several slider positions fall on the same step.
 - [Manual Connection](./manual-connection.md)
 - [Low Bandwidth Connections](./low-bandwidth-connections.md)
 - [Before You Transmit](./before-you-transmit.md)
-- [`docs/HERMES.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/HERMES.md): bring-up field notes for developers
-- [`docs/architecture/hl2-frequency-calibration.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/architecture/hl2-frequency-calibration.md)

@@ -2,8 +2,7 @@
 
 // A backend's own automatic receive-gain control, as a seam vocabulary with no
 // wire concept and no family name. A family that has one returns it from
-// IRadioBackend::autoRfGainControl(); others return nullptr (docs/HERMES.md,
-// "keep bring-up inside the family backend").
+// IRadioBackend::autoRfGainControl(); others return nullptr.
 // An interface rather than a capability bool: RadioCapabilities' bool population
 // is frozen (#5262 M2, tools/check_capability_records.py), and the control needs
 // its floor bound and laws alongside the switch.

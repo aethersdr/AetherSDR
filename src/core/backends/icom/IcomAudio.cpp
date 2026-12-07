@@ -16,8 +16,6 @@ std::int16_t toInt16(float v) noexcept
     return static_cast<std::int16_t>(std::lround(clamped * 32767.0f));
 }
 
-// ITU-T G.711 μ-law expansion. Present because the codec negotiation is ours to
-// make and a constrained WAN uplink is a real reason to halve the bitrate.
 float uLawToFloat(std::uint8_t u) noexcept
 {
     u = static_cast<std::uint8_t>(~u);
@@ -47,11 +45,7 @@ std::uint8_t floatToULaw(float v) noexcept
     return static_cast<std::uint8_t>(~(sign | (exponent << 4) | mantissa));
 }
 
-}  // namespace
-
-// ---------------------------------------------------------------------------
-// Codecs
-// ---------------------------------------------------------------------------
+}
 
 bool codecSupported(AudioCodec c) noexcept
 {
@@ -61,10 +55,6 @@ bool codecSupported(AudioCodec c) noexcept
     case AudioCodec::Lpcm1ch16:
     case AudioCodec::Lpcm2ch16:
         return true;
-    // Opus and ADPCM are deliberately unimplemented. Refusing them at
-    // negotiation is the point: requesting a codec we cannot decode and then
-    // feeding the bytes through the LPCM path produces full-scale noise into
-    // the operator's headphones, which is a genuinely harmful failure.
     case AudioCodec::Opus1ch:
     case AudioCodec::Adpcm1ch:
         return false;
@@ -83,9 +73,6 @@ std::vector<float> decodeAudio(AudioCodec codec, std::span<const std::uint8_t> p
     switch (codec) {
     case AudioCodec::Lpcm1ch16:
     case AudioCodec::Lpcm2ch16: {
-        // Little-endian signed 16-bit. An odd trailing byte means a truncated
-        // payload; dropping it is right — synthesising a sample from half a
-        // word puts a full-scale click in the audio.
         const std::size_t n = payload.size() / 2;
         out.resize(n);
         for (std::size_t i = 0; i < n; ++i) {
@@ -96,9 +83,6 @@ std::vector<float> decodeAudio(AudioCodec codec, std::span<const std::uint8_t> p
         break;
     }
     case AudioCodec::Lpcm1ch8: {
-        // UNSIGNED 8-bit, centred on 128 — not signed. Reading it as signed
-        // gives audio that is inverted around the midpoint and sounds like
-        // heavy distortion rather than like a decode error.
         out.resize(payload.size());
         for (std::size_t i = 0; i < payload.size(); ++i)
             out[i] = (static_cast<float>(payload[i]) - 128.0f) / 128.0f;
@@ -111,7 +95,7 @@ std::vector<float> decodeAudio(AudioCodec codec, std::span<const std::uint8_t> p
         break;
     }
     default:
-        break;   // unsupported codec: no samples, never garbage
+        break;
     }
     return out;
 }
@@ -149,18 +133,11 @@ std::vector<std::uint8_t> encodeAudio(AudioCodec codec, std::span<const float> m
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// Transmit packetisation
-// ---------------------------------------------------------------------------
-
 void TxPacketizer::submit(std::span<const float> mono)
 {
     const auto bytes = encodeAudio(m_codec, mono);
     m_pending.insert(m_pending.end(), bytes.begin(), bytes.end());
 
-    // Drop the OLDEST on overflow. On transmit the freshest audio is what
-    // matters; keeping a backlog just means the operator's voice arrives late
-    // and keeps getting later.
     while (m_pending.size() > kMaxPendingBytes)
         m_pending.pop_front();
 }
@@ -168,7 +145,7 @@ void TxPacketizer::submit(std::span<const float> mono)
 std::vector<TxPacketizer::Chunk> TxPacketizer::takeFrame()
 {
     if (m_pending.size() < kAudioFrameBytes)
-        return {};   // short frames read as a discontinuity to the radio's jitter buffer
+        return {};
 
     std::vector<std::uint8_t> frame;
     frame.reserve(kAudioFrameBytes);
@@ -194,11 +171,6 @@ std::size_t TxPacketizer::padToFrame()
         return 0;
     }
 
-    // Never evict to make room. The cap in submit() bounds LATENCY for a
-    // continuous producer; padding is the end of a finite stream, adds less
-    // than one frame, and nothing follows it. Dropping the oldest frame here
-    // would punch a 20 ms hole into unsent audio of the very packet the
-    // padding exists to complete — an FCS failure by another route.
     const std::size_t missing = kAudioFrameBytes - remainder;
     std::uint8_t silenceByte = 0x00;
     if (m_codec == AudioCodec::Lpcm1ch8) {
@@ -210,15 +182,9 @@ std::size_t TxPacketizer::padToFrame()
     return missing;
 }
 
-// ---------------------------------------------------------------------------
-// Receive reassembly
-// ---------------------------------------------------------------------------
-
 std::vector<float> RxAssembler::accept(std::span<const std::uint8_t> payload)
 {
     if (m_codec != AudioCodec::Lpcm2ch16) { return decodeAudio(m_codec, payload); }
-    // A UDP payload boundary need not be a stereo-frame boundary. Retain
-    // incomplete frames so one packet cannot swap MAIN and SUB thereafter.
     std::vector<std::uint8_t> bytes = std::move(m_partialFrame);
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     const std::size_t complete = bytes.size() - bytes.size() % 4;
@@ -232,10 +198,6 @@ std::vector<float> RxAssembler::concealLoss(int packets, int sampleRateHz)
     if (packets <= 0 || sampleRateHz <= 0 || sampleRateHz > static_cast<int>(kAudioRateHz)
         || m_codec == AudioCodec::Lpcm2ch16)
         return {};
-    // 10 ms per packet is the AVERAGE across the unequal pair, and averaging is
-    // exactly the right use of it here: we are filling a hole whose true length
-    // we cannot know, and silence of approximately the right duration keeps the
-    // stream's timing from walking.
     const std::size_t perPacket = static_cast<std::size_t>(sampleRateHz) / 100;
     return std::vector<float>(perPacket * static_cast<std::size_t>(std::min(packets, kMaxRxConcealPackets))
         * codecChannels(m_codec), 0.0f);
@@ -252,7 +214,6 @@ std::vector<std::vector<float>> RxAssembler::concealBefore(
     if (m_mediaSequence) {
         const auto distance = static_cast<std::uint16_t>(mediaSequence - *m_mediaSequence);
         if (distance == 0 || distance > kMaxRxConcealPackets) {
-            // A restart/unknown discontinuity withdraws the learned geometry.
             m_fragmentBytes = {};
             m_consecutiveFragments = 0;
             m_fragmentPhase = 0;
@@ -288,4 +249,4 @@ std::vector<std::vector<float>> RxAssembler::concealBefore(
     return silence;
 }
 
-}  // namespace AetherSDR::icom
+}

@@ -362,8 +362,7 @@ int main()
     // the rest away. It is the same information the EP6 cycle carries, in the
     // same raw units, but obtainable WITHOUT a stream: the only route that
     // answers while another client holds the radio, and the only one that
-    // answers when the stream is broken. That is roadmap item #15, and settling
-    // that it needs nothing from item #13 is docs/gating.md in the lab.
+    // answers when the stream is broken.
     //
     // OFFSETS ARE PINNED TO THE GATEWARE, NOT TO A TOOL. usopenhpsdr1.v:261-307
     // emits the reply from a DOWN-counting state, so

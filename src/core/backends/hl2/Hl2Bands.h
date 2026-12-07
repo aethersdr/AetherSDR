@@ -5,11 +5,6 @@
 namespace AetherSDR {
 namespace hl2 {
 
-// Frequency -> stable band key for the HL2's per-band maps (TX drive and LNA
-// gain; RFC #4603). A fixed table, not BandPlanManager: these strings are
-// persistence keys in the OperatingState document and must be stable across
-// releases, regions and band-plan choice. Edges are generous so every frequency
-// in 0.1-38.4 MHz maps to exactly one key. Never surfaces in the UI.
 inline QString bandKeyForHz(double hz)
 {
     const double mhz = hz / 1.0e6;
@@ -17,8 +12,6 @@ inline QString bandKeyForHz(double hz)
         double belowMhz;
         const char* key;
     };
-    // Upper edge of each bucket, ascending. The last bucket absorbs the rest
-    // of the HL2's tuning range.
     static constexpr Edge kEdges[] = {
         {0.3,   "2200m"},
         {1.0,   "630m"},
@@ -42,5 +35,5 @@ inline QString bandKeyForHz(double hz)
     return QStringLiteral("8m");
 }
 
-} // namespace hl2
-} // namespace AetherSDR
+}
+}

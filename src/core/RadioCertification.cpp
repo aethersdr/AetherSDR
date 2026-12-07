@@ -38,10 +38,10 @@ using certmath::tonePower;
 
 namespace {
 
-// The meter table from docs/radio-certification.md, as data so docs and tool
-// can't drift; unpublished rows show as "defined but never fed" or absent.
-// No unit column: expected units live only in kMeterSurfaces (acceptedUnits),
-// joined by key. A row with no surface entry gets no unit verdict.
+// Meter inventory table: unpublished rows show as "defined but never fed" or
+// absent. No unit column: expected units live only in kMeterSurfaces
+// (acceptedUnits), joined by key. A row with no surface entry gets no unit
+// verdict.
 struct MeterSpec {
     const char* source;
     const char* name;
@@ -61,8 +61,8 @@ struct MeterSpec {
     // A strictly stronger condition than needsKey, and the distinction is the
     // point: TX:SWR, TX:FWDPWR and TX:REFPWR measure RF that did not happen
     // even when the key went down cleanly. Reporting them as "defined but never
-    // fed" after a silent key is the false finding CERTIFICATION.md 1.37
-    // records — and its own concern text recommends deleting the meter.
+    // fed" after a silent key is a false finding whose own concern text
+    // recommends deleting the meter.
     bool needsForwardPower;
 
     // Derived from the directional readings rather than measured directly, so
@@ -104,7 +104,7 @@ constexpr MeterSpec kMeterTable[] = {
     // Host ALC gain, distinct from TX:ALC (post-ALC peak, which sits near target):
     // this moves with how hard the stage works. Host-side, so a zero-drive key
     // feeds it (needsForwardPower false). Every kMeterSurfaces entry needs a row
-    // here or its unit verdict is lost (CERTIFICATION.md 1.38);
+    // here or its unit verdict is lost;
     // tests/meter_surfaces_test.cpp checks the join but is not in the PR CI gate
     // (.github/ci-test-gate.txt) — it runs on main pushes and weekly sanitizers.
     {"TX",  "ALCGAIN",  true,  true,  false, false, "gain the host ALC is applying, in dB; "
@@ -122,9 +122,9 @@ constexpr MeterSpec kMeterTable[] = {
 // — i.e. only on a run that radiated. A row with gated=true and
 // needsForwardPower=false would take the gate branch on a run where the PA
 // never enabled and tell the operator "the backend suppressed this meter, raise
-// drive", which is CERTIFICATION.md 1.37 re-created one level in: a confident
-// statement about a meter from a run that transmitted nothing. The ordering is
-// load-bearing, so the invariant is checked rather than described.
+// drive" — a confident statement about a meter from a run that transmitted
+// nothing. The ordering is load-bearing, so the invariant is checked rather
+// than described.
 static_assert([] {
     for (const MeterSpec& spec : kMeterTable)
         if (spec.gatedOnForwardCounts && !spec.needsForwardPower)
@@ -545,7 +545,7 @@ bool RadioCertification::keyedRfConfirmed() const
 }
 
 // ---------------------------------------------------------------------------
-// Receive stages. Every one of these is a transcription of docs/HERMES.md 15.
+// Receive stages.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -607,7 +607,7 @@ void RadioCertification::stageControlEffect(const Options& o)
     // unusable on HL2: the gateware decodes only the drive register's top nibble
     // (44 % and 50 % both map to nibble 7), and HL2FilterE3 is nonlinear, so the
     // ratio doesn't cancel (measured −4.44 dB for 100→50 %, −2.33 dB for 50→25 %).
-    // The power row is certified by monotonicity instead (docs/HERMES.md 17.5, 17.7).
+    // The power row is certified by monotonicity instead.
     QJsonObject m{
         {QStringLiteral("micGain100Dbfs"), micFull},
         {QStringLiteral("micGain50Dbfs"), micHalf},
@@ -628,13 +628,13 @@ void RadioCertification::stageControlEffect(const Options& o)
 
     // RF gain, certified by effect, no family gate. Seam path: rfGainChanged ->
     // RadioModel::setPanRfGainFor -> backend (HL2: MetisClient::setLnaGainDb, AD9866
-    // 0x0a[5:0]). Expected S-meter delta is ZERO (Hl2DbReference tracks the gain,
-    // docs/HERMES.md 17.4), but a delta can't distinguish a stuck register from
+    // 0x0a[5:0]). Expected S-meter delta is ZERO (Hl2DbReference tracks the gain),
+    // but a delta can't distinguish a stuck register from
     // converter noise on a quiet band, so it's reported as evidence; the verdict
     // rests on the echo (applyLnaGainDb echoes the applied, clamped value). The
-    // effect half needs raw pre-reference dBFS, not on the seam (CERTIFICATION.md 2.4).
+    // effect half needs raw pre-reference dBFS, not on the seam.
     auto settledSLevel = [&]() -> double {
-        // LET THE EMA CATCH UP. docs/HERMES.md 17.6: every WDSP sample is smoothed
+        // LET THE EMA CATCH UP: every WDSP sample is smoothed
         // (decay alpha 0.15 at ~47 samples/s, so ~0.7 s to settle) and one is
         // published per 100 ms gate. A reading taken straight after the step is
         // a blend of both gain settings, which halves the delta and lands it
@@ -776,7 +776,7 @@ void RadioCertification::stageControlEffect(const Options& o)
                "at all, and the amount it moves if the register was never written "
                "is known exactly."),
            problems.join(QStringLiteral("; ")),
-           QStringLiteral("docs/radio-certification.md — Controls"));
+           QStringLiteral("control effects"));
 }
 
 namespace {
@@ -824,13 +824,13 @@ void RadioCertification::stageControlDomain(const Options& o)
     // as a percent, so NOR and DX snapped to DX+ (#6171, fixed by #6174). Its
     // squelch, with no enable register, read its own "on at 0" write back as Off
     // and stuck there (#6172, fixed by #6175). Both backends had round-trip
-    // tests that shared the wrong convention (§1.1). So each published value is
+    // tests that shared the wrong convention. So each published value is
     // written through the operator's setter and the model is watched until the
     // radio has answered — and, at the ends of the range, through two polls.
     //
     // A model that never reads back also holds. This proves no contradicting
     // readback arrived, not that one did; persist's restart read is the
-    // independent half (CERTIFICATION.md 1.41).
+    // independent half.
     if (!m_radio)
         return;
     const RadioCapabilities caps = m_radio->backendCapabilities();
@@ -987,7 +987,7 @@ void RadioCertification::stageControlDomain(const Options& o)
                "elsewhere is decoded in a different domain from the one it was "
                "written in, and the next write is built from it."),
            problems.join(QStringLiteral("; ")),
-           QStringLiteral("docs/CERTIFICATION.md 1.41"));
+           QStringLiteral("control domain"));
 }
 
 void RadioCertification::stageFrontEndInterlock()
@@ -999,7 +999,7 @@ void RadioCertification::stageFrontEndInterlock()
     // it. The other button learned it at the next 3 s poll (#6178, fixed by
     // #6183). So each transition below times when the control NOT written
     // reached its final value. One transition can be lucky with the poll
-    // phase, so there are several (CERTIFICATION.md 1.42).
+    // phase, so there are several.
     if (!m_radio)
         return;
     const QString panId = m_radio->panId();
@@ -1011,7 +1011,7 @@ void RadioCertification::stageFrontEndInterlock()
                            {QStringLiteral("reason"), QStringLiteral(
                                 "the pan publishes no stepped preamp and attenuator pair")}},
                QStringLiteral("Nothing to couple."), QString(),
-               QStringLiteral("docs/CERTIFICATION.md 1.42"));
+               QStringLiteral("front-end interlock"));
         return;
     }
 
@@ -1128,7 +1128,7 @@ void RadioCertification::stageFrontEndInterlock()
                "read it after the write or waited for a poll. No coupled change at "
                "all is reported, not judged: not every radio interlocks."),
            problems.join(QStringLiteral("; ")),
-           QStringLiteral("docs/CERTIFICATION.md 1.42"));
+           QStringLiteral("front-end interlock"));
 }
 
 void RadioCertification::stageSquelchScale(const Options& o)
@@ -1141,8 +1141,7 @@ void RadioCertification::stageSquelchScale(const Options& o)
     // the levels squelch is used at (#6180, fixed by #6184). Nothing in the
     // client can see that: the line and Auto SQL both read the same record. So
     // the gate is found by its effect — the audio stops — against a steady
-    // carrier whose pan peak is read off the bins the line is drawn on
-    // (CERTIFICATION.md 1.43).
+    // carrier whose pan peak is read off the bins the line is drawn on.
     if (!m_radio)
         return;
     // Guarded: every wait below runs the event loop, where a disconnect deletes
@@ -1153,7 +1152,7 @@ void RadioCertification::stageSquelchScale(const Options& o)
     const std::optional<SquelchLevelScale> scale = m_radio->backendCapabilities().squelchLevelScale;
     const QString id = QStringLiteral("squelch-scale");
     const QString title = QStringLiteral("The SQL line sits where the radio's gate closes");
-    const QString ref = QStringLiteral("docs/CERTIFICATION.md 1.43");
+    const QString ref = QStringLiteral("squelch scale");
     if (!slice || !pan) {
         record(id, title, {}, QStringLiteral("No slice or pan to measure on."),
                QStringLiteral("no slice or panadapter"), ref);
@@ -1459,8 +1458,8 @@ void RadioCertification::stageMeterInventory()
     // inside a keyed window — a quantity independent of the meters being judged
     // — because with the operator's drive slider at zero every keyed stage
     // succeeded, keyRefusals was 0, every precondition passed, and the radio
-    // radiated nothing. The report then blamed TX:SWR and recommended deleting
-    // it (CERTIFICATION.md 1.37).
+    // radiated nothing. The report must not blame TX:SWR and recommend deleting
+    // it.
     const bool rfConfirmed = keyedRfConfirmed();
     const bool anyKeyedWindow = m_keyedWindows > 0;
     // ASK THE MODEL, do not report the observation flag. m_fwdPowerMeterDefined
@@ -1521,8 +1520,8 @@ void RadioCertification::stageMeterInventory()
                                   .arg(key, declared, accepted);
 
         // INCONCLUSIVE, not "never fed". A meter cannot be judged by a run that
-        // never produced the thing it measures, and NOT-TESTED is already a
-        // first-class outcome in the control scrub (§1.29). Two rungs: a key
+        // never produced the thing it measures, and NOT-TESTED is a first-class
+        // outcome. Two rungs: a key
         // that never went down leaves even the host-side transmit meters
         // unexercised; a key that went down silently additionally leaves the RF
         // ones unexercised.
@@ -1547,10 +1546,9 @@ void RadioCertification::stageMeterInventory()
             // at MeterModel's consumer floor, which on the HL2 is ~67x below
             // the counts gate the backend applies before it publishes SWR at
             // all. Reporting "never fed" in that band condemns a meter that is
-            // working exactly as designed (#7063), which is the failure
-            // docs/CERTIFICATION.md 2.3 describes: "when a meter is gated on
+            // working exactly as designed (#7063): when a meter is gated on
             // another meter, a suppressed reading must name its gate rather
-            // than reporting as merely stale".
+            // than reporting as merely stale.
             //
             // == 0, NOT "the peak was below the gate". The producer counts the
             // windows its own suppression decision let through, so 0 is a fact
@@ -1689,8 +1687,7 @@ void RadioCertification::stageMeterInventory()
             "the expected-meter table is Hermes-Lite 2 specific and this radio "
             "reports family '%1', so no expectation was applied. The per-meter "
             "defined/everFed readings below are still measured and valid; add a "
-            "family column (docs/CERTIFICATION.md 2.1 — radio profile) to get an "
-            "inventory verdict on this radio").arg(m_radio->family());
+            "family column to get an inventory verdict on this radio").arg(m_radio->family());
     } else if (!expectedButMissing.isEmpty()) {
         concern = QStringLiteral("expected on this radio but not defined: ")
                 + expectedButMissing.join(QStringLiteral(", "));
@@ -1722,9 +1719,9 @@ void RadioCertification::stageMeterInventory()
     if (!inconclusive.isEmpty()) {
         QString why;
         if (m_keyRefusals > 0 && !anyKeyedWindow) {
-            // §1.17: a refused action reads as a broken subject. Name the
-            // refusal, because it is the actionable fact and the meters are
-            // not the subject of it.
+            // A refused action reads as a broken subject. Name the refusal,
+            // because it is the actionable fact and the meters are not the
+            // subject of it.
             why = QStringLiteral(
                 "the radio refused every key this run (%1 refusals) — enable TX "
                 "automation, or check band limits and interlocks")
@@ -1745,8 +1742,8 @@ void RadioCertification::stageMeterInventory()
             // needs its own sentence — otherwise the stage asserts "no confirmed
             // RF" about a run whose forward power it just reported, and then
             // blames a slider, an interlock, a band limit and a dead PA, none of
-            // which apply (#7063). A concern that contradicts its own
-            // measurement is the §1.40 failure this stage exists to avoid.
+            // which apply (#7063). The concern must not contradict its own
+            // measurement.
             why = QStringLiteral(
                 "the backend withheld them: this run DID produce RF (forward "
                 "power peaked at %1 W across %2 keyed stage(s)), but a meter "
@@ -1795,11 +1792,11 @@ void RadioCertification::stageMeterInventory()
         concern = concern.isEmpty() ? lead : lead + QStringLiteral(". ") + concern;
     }
 
-    // What the gauge will show, read through the converting consumers
-    // (CERTIFICATION.md 1.27). Sampled while keyed by stageMeterScale, behind each
-    // consumer's liveness gate; unkeyed every TX quantity is absent and raw SWR
-    // reads its 1.0f initialiser (1.34). The unkeyed reading is kept to show the
-    // gauge falls back correctly.
+    // What the gauge will show, read through the converting consumers. Sampled
+    // while keyed by stageMeterScale, behind each consumer's liveness gate;
+    // unkeyed every TX quantity is absent and raw SWR reads its 1.0f
+    // initialiser. The unkeyed reading is kept to show the gauge falls back
+    // correctly.
     QJsonObject rendered = m_renderedWhileKeyed;
     const bool haveKeyedSample = !rendered.isEmpty();
     if (!haveKeyedSample)
@@ -1819,7 +1816,7 @@ void RadioCertification::stageMeterInventory()
                "rows are only judged once a keyed stage has been confirmed to "
                "produce forward power."),
            concern,
-           QStringLiteral("docs/HERMES.md 14.4 — the orphaned meter seam"));
+           QStringLiteral("orphaned meter seam"));
 }
 
 void RadioCertification::stageMeterScale(const Options& o)
@@ -1848,8 +1845,7 @@ void RadioCertification::stageMeterScale(const Options& o)
     // in the meters phase when a transmit-only quantity can exist, and the
     // inventory stage that reports it runs after stageControlEffect has unkeyed
     // and settled 700 ms — so it was reading the one instant the value is
-    // guaranteed absent, and reported 0.001 W in a run that measured 2.0 W
-    // (CERTIFICATION.md 1.39).
+    // guaranteed absent, and reported 0.001 W in a run that measured 2.0 W.
     if (keyedOk) {
         m_renderedWhileKeyed = renderedSnapshot();
         observeKeyedRf();
@@ -1889,7 +1885,7 @@ void RadioCertification::stageMeterScale(const Options& o)
                "are uncalibrated and presenting them as watts is the error this "
                "project already avoided once."),
            r.problems.join(QStringLiteral("; ")),
-           QStringLiteral("docs/HERMES.md 14.4; SWR gating and the dB reference"));
+           QStringLiteral("SWR gating and the dB reference"));
 }
 
 RadioCertification::MeterScaleReading RadioCertification::judgeMeterScale(
@@ -1985,7 +1981,7 @@ void RadioCertification::stageTuning(const Options& o)
                "a radio that reports no VFO cannot be asked where it really is."),
            bad.isEmpty() ? QString()
                          : QStringLiteral("these did not take: ") + bad.join(", "),
-           QStringLiteral("docs/HERMES.md 14.1 — connect-time state"));
+           QStringLiteral("connect-time state"));
 }
 
 void RadioCertification::stageModeMap()
@@ -2133,7 +2129,7 @@ void RadioCertification::stageModeMap()
                "fallback mode's — an exact match is a hint, and the only one "
                "visible from outside the backend."),
            concern,
-           QStringLiteral("docs/HERMES.md 15.7"));
+           QStringLiteral("mode map"));
 }
 
 void RadioCertification::stageConsumerAgreement(const Options& o)
@@ -2170,7 +2166,7 @@ void RadioCertification::stageConsumerAgreement(const Options& o)
                "NOT YET AUTOMATED — needs a spectrum tap through the seam. Until "
                "then this is an operator check, and it is the one that found the "
                "receive inversion"),
-           QStringLiteral("docs/HERMES.md 15.5"));
+           QStringLiteral("consumer agreement"));
 }
 
 void RadioCertification::stageZeroShift(const Options& o)
@@ -2211,7 +2207,7 @@ void RadioCertification::stageZeroShift(const Options& o)
                "from here."),
            slice->frequency() > 0.0 ? QString()
                                     : QStringLiteral("could not establish a dial frequency"),
-           QStringLiteral("docs/HERMES.md 15.4"));
+           QStringLiteral("zero-shift geometry"));
 }
 
 void RadioCertification::stageRxSidebands(const Options& o)
@@ -2321,7 +2317,7 @@ void RadioCertification::stageRxSidebands(const Options& o)
                QStringLiteral("The receive-audio capture this stage measures with "
                               "could not be started."),
                captureUnavailableConcern(captureError),
-               QStringLiteral("docs/HERMES.md 15.3, 15.4"));
+               QStringLiteral("receive sidebands"));
         return;
     }
 
@@ -2399,7 +2395,7 @@ void RadioCertification::stageRxSidebands(const Options& o)
                "by design (recorded per mode under agc), and that mode then "
                "plays tens of dB quieter while hearing the carrier just as well."),
            concern,
-           QStringLiteral("docs/HERMES.md 15.3, 15.4"));
+           QStringLiteral("receive sidebands"));
 }
 
 void RadioCertification::stagePassbandAfterModeChange(const Options& o)
@@ -2445,7 +2441,7 @@ void RadioCertification::stagePassbandAfterModeChange(const Options& o)
                "CW then DIGU is the ordering that exposed this: the narrow window "
                "survived into a wide mode and the decoder saw nothing."),
            concern,
-           QStringLiteral("docs/HERMES.md 15.7"));
+           QStringLiteral("mode map"));
 }
 
 void RadioCertification::stagePreconditions()
@@ -2480,7 +2476,7 @@ void RadioCertification::stagePreconditions()
            m,
            QStringLiteral("What the app believes about itself before any key."),
            concern,
-           QStringLiteral("docs/HERMES.md 14.1 defects 1 and 2"));
+           QStringLiteral("preconditions"));
 }
 
 void RadioCertification::stageControlPlane(const Options& o)
@@ -2521,7 +2517,7 @@ void RadioCertification::stageControlPlane(const Options& o)
                "the previous session — that is how a VFO once read 10 MHz while "
                "the radio transmitted on 14."),
            concern,
-           QStringLiteral("docs/HERMES.md 14.1 defect on connect-time state"));
+           QStringLiteral("connect-time state"));
 }
 
 void RadioCertification::stageDspLiveness(const Options& o)
@@ -2569,7 +2565,7 @@ void RadioCertification::stageDspLiveness(const Options& o)
                "Mic peak is measured pre-ALC, so it reports the level actually "
                "arriving rather than the ALC's success."),
            concern,
-           QStringLiteral("docs/HERMES.md 14.1 defects 1 and 2"));
+           QStringLiteral("preconditions"));
 }
 
 void RadioCertification::stageRf(const Options& o)
@@ -2667,7 +2663,7 @@ void RadioCertification::stageRf(const Options& o)
                "converter. Absolute power is NOT reported: raw counts dressed up "
                "as watts would be a confident lie."),
            concern,
-           QStringLiteral("docs/HERMES.md 14.1 defects 3 and 4"),
+           QStringLiteral("RF output"),
            meterDependent);
 }
 
@@ -2683,7 +2679,7 @@ void RadioCertification::stageSideband(const Options& o)
                QJsonObject{{QStringLiteral("txRxSidebandAgree"), QJsonValue::Null}},
                QStringLiteral("Icom routes transmitter monitor audio to this capture."),
                QStringLiteral("INCONCLUSIVE — use a separate receiver to verify transmitted sideband"),
-               QStringLiteral("docs/HERMES.md 14.6"));
+               QStringLiteral("TX/RX sideband agreement"));
         return;
     }
 
@@ -2785,7 +2781,7 @@ void RadioCertification::stageSideband(const Options& o)
                QStringLiteral("The receive-audio capture this stage measures with "
                               "could not be started, and no leg is keyed without one."),
                captureUnavailableConcern(captureError),
-               QStringLiteral("docs/HERMES.md 14.6"));
+               QStringLiteral("TX/RX sideband agreement"));
         return;
     }
     if (keyRefused) {
@@ -2798,11 +2794,11 @@ void RadioCertification::stageSideband(const Options& o)
                QStringLiteral("INCONCLUSIVE — the key was refused, so the captures are "
                               "unkeyed receive audio; they say nothing about sideband "
                               "agreement"),
-               QStringLiteral("docs/HERMES.md 14.6"));
+               QStringLiteral("TX/RX sideband agreement"));
         return;
     }
 
-    // Take the rate from the capture (docs/HERMES.md 1.9): the "output" tap runs at
+    // Take the rate from the capture: the "output" tap runs at
     // the audio device rate, not AudioEngine::DEFAULT_SAMPLE_RATE, and a wrong
     // rate probes the wrong frequency (1 kHz at an assumed 24 kHz on a 48 kHz
     // device reads 2 kHz). The rate is reported, and differing rates between the
@@ -2874,8 +2870,8 @@ void RadioCertification::stageSideband(const Options& o)
     } else if (rateAssumed) {
         concern = QStringLiteral(
             "INCONCLUSIVE — no capture reported a sample rate, so the correlator "
-            "fell back to the assumed %1 Hz. An assumed rate is the docs/HERMES.md 1.9 "
-            "defect: the probe lands on the wrong frequency and both sidebands "
+            "fell back to the assumed %1 Hz. An assumed rate causes "
+            "the probe to land on the wrong frequency and both sidebands "
             "read the noise floor, which looks exactly like an inverted sideband")
             .arg(fs, 0, 'f', 0);
     } else if (saturated) {
@@ -2893,7 +2889,7 @@ void RadioCertification::stageSideband(const Options& o)
             "slice mode moves BOTH chains together, a leg goes silent only when "
             "the transmitter puts the tone on the side the demodulator is not "
             "listening to — which is what a missing conjugation of the transmit "
-            "IQ looks like (docs/HERMES.md 14.6)")
+            "IQ looks like")
             .arg(db(sameTone), 0, 'f', 1).arg(db(oppTone), 0, 'f', 1)
             .arg(kRecoveredFloorDb, 0, 'f', 0);
     } else if (recoveredMatched != recoveredOpposite) {
@@ -2923,12 +2919,12 @@ void RadioCertification::stageSideband(const Options& o)
                "agree about which side of the carrier a sideband is on. A "
                "transmit-only inversion silences both.\n\n"
                "A SHARED inversion — both chains wrong in the same direction — is "
-               "invisible here BY CONSTRUCTION, which is docs/HERMES.md 1.1 recurring "
-               "one level up: this check was built to catch convention errors and "
-               "still shares a convention with its subject. Only an unrelated "
-               "receiver settles it, and that check is listed in manualChecks."),
+               "invisible here BY CONSTRUCTION: this check was built to catch "
+               "convention errors and still shares a convention with its subject. "
+               "Only an unrelated receiver settles it, and that check is listed in "
+               "manualChecks."),
            concern,
-           QStringLiteral("docs/HERMES.md 14.6; 1.1 — a shared convention cannot self-check"));
+           QStringLiteral("a shared convention cannot self-check"));
 }
 
 void RadioCertification::stageCarrierSuppression(const Options& o)
@@ -2978,7 +2974,7 @@ void RadioCertification::stageCarrierSuppression(const Options& o)
                "Forward power is sampled at the end of the silent key. The radio meter's "
                "resolution limits the residual carrier it can detect."),
            concern,
-           QStringLiteral("docs/HERMES.md 14.1; queue flush on unkey"));
+           QStringLiteral("queue flush on unkey"));
 }
 
 void RadioCertification::stageLifecycle(const Options&)
@@ -2994,7 +2990,7 @@ void RadioCertification::stageLifecycle(const Options&)
     const QString observation = QStringLiteral(
         "The output tap may continue delivering silent PCM during transmit. "
         "The peak across all channels shows whether those samples contained a signal.");
-    const QString reference = QStringLiteral("docs/HERMES.md 14.1; RX mute at the demodulator");
+    const QString reference = QStringLiteral("RX mute at the demodulator");
     const QStringList output{QStringLiteral("output")};
 
     // A missing stream and a muted stream look alike without a working RX baseline.
@@ -3130,7 +3126,7 @@ QJsonObject RadioCertification::run(const Options& o)
     // moments; and the intro tone is transmitted as audio, which lands straight
     // inside stage-carrier-suppression's assertion that nothing is being sent.
     // A diagnostic cannot measure a chain that is injecting its own audio into
-    // it (docs/HERMES.md 1.12 — "no audio" has to mean it).
+    // it ("no audio" has to mean it).
     bool quindarWas = false;
     ClientQuindarTone* quindar = m_audio ? m_audio->clientQuindarTone() : nullptr;
     if (quindar) {
@@ -3217,7 +3213,7 @@ QJsonObject RadioCertification::run(const Options& o)
     if (doTx) {
         // TX safety: re-establish the dial before anything keys. The RX stages park it
         // on the WWV reference carrier and restore only the mode, so keyed stages
-        // would otherwise transmit out of band (docs/HERMES.md 1.11). Also gives
+        // would otherwise transmit out of band. Also gives
         // standalone `radiocert tx` a known frequency.
         stageControlPlane(o);
         stagePreconditions();

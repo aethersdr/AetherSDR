@@ -101,8 +101,8 @@ enum class Probe { NoReply, Unreadable, NotSimulator, Simulator };
 // "fails non-deterministically" reputation came from, since the answers depended
 // on what that other machine was doing at the time.
 //
-// Which hpsdrsim: the g0orx/pihpsdr build docs/HERMES.md §7 pins as the fixture. It
-// writes those bytes at hpsdrsim.c:628-633. Current upstream (dl1ycf/pihpsdr)
+// Which hpsdrsim: the g0orx/pihpsdr build writes those bytes at
+// hpsdrsim.c:628-633. Current upstream (dl1ycf/pihpsdr)
 // uses a different synthetic MAC, so a simulator built from that one reads as
 // NotSimulator and this test skips rather than running against it.
 static Probe findSimulator(const QString& host, AetherSDR::hl2::DiscoveryReply* out)
@@ -183,8 +183,7 @@ int main(int argc, char** argv)
     const Probe probe = findSimulator(simHost, &reply);
     if (probe != Probe::Simulator) {
         std::fprintf(stderr,
-            "hl2_dsp_readback_sim_test: SKIPPED — no hpsdrsim at %s (%s). "
-            "Build it per docs/HERMES.md §7.\n",
+            "hl2_dsp_readback_sim_test: SKIPPED — no hpsdrsim at %s (%s).\n",
             qPrintable(simHost), probeReason(static_cast<int>(probe)));
         return kSkipExit;
     }

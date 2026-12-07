@@ -1597,10 +1597,9 @@ target_include_directories(anan_p2_protocol_test PRIVATE src)
 add_test(NAME anan_p2_protocol_test COMMAND anan_p2_protocol_test)
 
 # ANAN RX DSP — IQ -> WdspChannel demod + AnanPanAnalyzer (WDSP analyzer). Links aethercore
-# (WDSP+FFTW), unlike anan_p2_protocol_test above. *** READ HERMES.md §16
-# and this file's own header comment before touching expected values here —
-# the handedness pin is bench-confirmed (2026-08-21, radiocert rx +
-# independent RSP1B), not a guess. ***
+# (WDSP+FFTW), unlike anan_p2_protocol_test above. Read this file's header
+# comment before touching expected values here — the handedness pin is
+# bench-confirmed (radiocert rx + independent RSP1B), not a guess.
 add_executable(anan_rxdsp_handedness_test tests/anan_rxdsp_handedness_test.cpp)
 target_include_directories(anan_rxdsp_handedness_test PRIVATE src)
 target_link_libraries(anan_rxdsp_handedness_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -9019,7 +9018,7 @@ target_include_directories(hl2_tx_route_test PRIVATE src tests)
 target_link_libraries(hl2_tx_route_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_tx_route_test COMMAND hl2_tx_route_test)
 
-# HL2 receive gain while transmitting (0x0e, HERMES.md §13 row 22): the wire
+# HL2 receive gain while transmitting (0x0e): the wire
 # bank, a model of ad9866.v's FAST_LNA gain choice, and a constructed backend.
 # No socket, nothing keyed on any radio.
 add_executable(hl2_rx_gain_during_tx_test tests/hl2_rx_gain_during_tx_test.cpp)
@@ -9067,7 +9066,7 @@ target_link_libraries(hl2_hardware_ptt_state_test PRIVATE aethercore Qt6::Core Q
 add_test(NAME hl2_hardware_ptt_state_test COMMAND hl2_hardware_ptt_state_test)
 set_tests_properties(hl2_hardware_ptt_state_test PROPERTIES TIMEOUT 60)
 
-# HL2 RQST/ACK state machine (docs/HERMES.md §13 item 13, oracle §5) — pure
+# HL2 RQST/ACK state machine — pure
 # policy, standalone (no Qt, no socket, no radio). The clock is EP6 frames.
 add_executable(hl2_rqst_ack_test
     tests/hl2_rqst_ack_test.cpp
@@ -9287,8 +9286,7 @@ target_link_libraries(extension_namespace_gate_test PRIVATE aethercore Qt6::Core
 add_test(NAME extension_namespace_gate_test COMMAND extension_namespace_gate_test)
 
 # Health that survives disconnection is gated on a DECLARATION, not on a family
-# string -- docs/HERMES.md's coding-agent section forbids the latter above the
-# seam, and #5554 §2.8 wants the matching dynamic_cast retired. The first check
+# string (#5554 §2.8 retires the matching dynamic_cast). The first check
 # is the load-bearing one: a self-registering TU that nothing references can be
 # dropped from a static archive silently, and the feature then does not exist.
 # Socket-free, and it binds nothing: the model-level section injects the
@@ -10954,7 +10952,7 @@ add_executable(hl2_overload_policy_test
 )
 target_include_directories(hl2_overload_policy_test PRIVATE src)
 add_test(NAME hl2_overload_policy_test COMMAND hl2_overload_policy_test)
-# HERMES.md §13 item 16: the pre-DDC overload flag paired with WDSP's post-DDC
+# Pre-DDC overload flag paired with WDSP's post-DDC
 # RXA_ADC_PK. Header-only and Qt-free, like the overload policy above and for
 # the same reason — the interesting branches need a saturated converter, which
 # no test can arrange.
@@ -11206,8 +11204,6 @@ add_executable(hl2_band_memory_test
 target_include_directories(hl2_band_memory_test PRIVATE src)
 add_test(NAME hl2_band_memory_test COMMAND hl2_band_memory_test)
 # HL2 stream-free telemetry poll cadence -- pure header policy, no Qt, no socket.
-# The rule is the only part of the poller with a judgement in it; see
-# docs/architecture/hl2-stream-free-telemetry.md section 3 for the derivation.
 add_executable(hl2_telemetry_cadence_test
     tests/hl2_telemetry_cadence_test.cpp
 )

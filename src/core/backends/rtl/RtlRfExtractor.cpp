@@ -35,14 +35,10 @@ RtlRfExtractor::RtlRfExtractor(Config config) : m_config(std::move(config))
     const double step = -2 * std::numbers::pi
         * (slice.carrierHz + slice.translationHz - capture.centerHz) / capture.achievedSampleRateHz;
     m_step = {std::cos(step), std::sin(step)};
-    // Fixed staging makes converter calls independent of USB packet partition.
-    // The 10% transition leaves the declared +/-45% DSP-rate passband intact.
     m_i = std::make_unique<Resampler>(capture.achievedSampleRateHz, m_config.outputRateHz,
         static_cast<int>(kInputChunk), 10.0);
     m_q = std::make_unique<Resampler>(capture.achievedSampleRateHz, m_config.outputRateHz,
         static_cast<int>(kInputChunk), 10.0);
-    // At most 2x upsampling; room includes r8brain's staging burst. The RF
-    // fit still uses actual capture coverage, never the interpolated IQ rate.
     m_convertedI.reserve(16384 * sizeof(float));
     m_convertedQ.reserve(16384 * sizeof(float));
     m_blockI.resize(m_config.blockSize);
@@ -102,11 +98,6 @@ bool RtlRfExtractor::process(const SharedCapturePolicy::CaptureDescriptor& captu
         return std::isfinite(sample.real()) && std::isfinite(sample.imag());
     })) { return fail(FailureReason::NonFiniteInput); }
     if (!m_seenInput) {
-        // New receivers join the SAME rational sample lattice as siblings.
-        // Wait for the next capture/output coincidence, rather than rounding
-        // a fractional start and silently shifting its audio by part of a frame.
-        // All supported rates are integral hardware readbacks. This wait is
-        // bounded by one second even for coprime rates; it consumes no storage.
         const auto rate = static_cast<std::uint64_t>(capture.achievedSampleRateHz);
         const int alignmentRate = m_config.alignmentRateHz != 0
             ? m_config.alignmentRateHz : m_config.outputRateHz;
@@ -128,8 +119,6 @@ bool RtlRfExtractor::process(const SharedCapturePolicy::CaptureDescriptor& captu
         if (periods > (std::numeric_limits<std::uint64_t>::max() - kMaxInput) / framesPerPeriod) {
             return fail(FailureReason::OutputOriginOverflow);
         }
-        // Exact integer time mapping also holds beyond floating-point's exact
-        // integer range. The RF oscillator separately retains its phase model.
         m_outputOrigin = periods * framesPerPeriod;
         const long double phase = std::remainder(-2 * std::numbers::pi_v<long double>
             * (m_config.slice.carrierHz + m_config.slice.translationHz - capture.centerHz)
@@ -171,4 +160,4 @@ bool RtlRfExtractor::process(const SharedCapturePolicy::CaptureDescriptor& captu
     }
     return true;
 }
-} // namespace AetherSDR::rtl
+}

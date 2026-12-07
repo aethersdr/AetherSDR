@@ -70,9 +70,6 @@ bool boundedDsp(const WdspChannel::Config& config)
          config.dspSampleRate % config.inputSampleRate == 0) &&
         (config.outputSampleRate % config.dspSampleRate == 0 ||
          config.dspSampleRate % config.outputSampleRate == 0) &&
-        // WDSP channel.c derives DSP-side input/output sizes with integer
-        // division. Require exact, nonzero sizes before iobuffs.c uses them
-        // as divisors. Its exchange size also requires an integral rate ratio.
         config.dspBlockSize * static_cast<std::size_t>(config.inputSampleRate) %
             static_cast<std::size_t>(config.dspSampleRate) == 0 &&
         config.dspBlockSize * static_cast<std::size_t>(config.outputSampleRate) %
@@ -91,9 +88,6 @@ bool boundedDsp(const WdspChannel::Config& config)
         config.filterHighHz <= (config.wbfmReceive ? config.inputSampleRate : config.dspSampleRate) / 2.0 &&
         config.filterTaps >= 64 && config.filterTaps <= 16384 &&
         (config.filterTaps & (config.filterTaps - 1)) == 0 &&
-        // WDSP derives again = rate / (fmDeviationHz * TWOPI) from this, so an
-        // unbounded registry client could hand the FM detector an infinite
-        // audio gain. Same pair of numbers as validateConfig() and the setter.
         config.fmDeviationHz >= WdspChannel::Config::kMinFmDeviationHz &&
         config.fmDeviationHz <= WdspChannel::Config::kMaxFmDeviationHz &&
         config.agcMode >= 0 && config.agcMode <= 4 &&
@@ -178,8 +172,6 @@ public:
     std::optional<Registry::ProcessingFailure> processingFailure() const noexcept override { return m_failure; }
     bool outputSettledForTest() const noexcept override
     {
-        // Whole input/DSP blocks have balanced consumption and publication.
-        // Partial DSP input would need more input before restoring this count.
         return !m_failure && m_initialOutputSamples > 0
             && m_spec.dsp.inputBlockSize * m_spec.dsp.dspSampleRate
                 == m_spec.dsp.dspBlockSize * m_spec.dsp.inputSampleRate
@@ -199,9 +191,6 @@ private:
     bool iqBlock(std::span<const float> i, std::span<const float> q,
                  std::uint64_t firstSample) noexcept override
     {
-        // Nonblocking WDSP fexchange2 advances its ring even on underrun.
-        // Withdraw this instance rather than later publishing a stale ring
-        // position as current audio. Its replacement is prepared off-thread.
         const bool hadFailure = m_failure.has_value();
         if (processIq(i, q) != WdspChannel::ProcessResult::Ok) {
             if (!hadFailure) {
@@ -210,9 +199,6 @@ private:
             }
             return false;
         }
-        // The extractor positions name IQ frames. The sink and mixer name
-        // final audio frames. Preparation aligns the first IQ block with that
-        // slower lattice; every fixed block advances it by an exact ratio.
         const auto ratio = static_cast<std::uint64_t>(
             m_spec.dsp.inputSampleRate / m_spec.dsp.outputSampleRate);
         if (ratio == 0 || firstSample % ratio != 0) {
@@ -252,8 +238,6 @@ struct Request {
     std::size_t count = 0;
 };
 struct Bank {
-    // Keep unused reservations too: injected preparation cannot bypass actual
-    // shared-pool admission. Production consumes each into a WdspChannel.
     std::optional<WdspChannel::Reservation> reservation;
     std::array<std::shared_ptr<Registry::Receiver>, Registry::kMaxSlots> receivers;
 };
@@ -262,7 +246,7 @@ struct BankSlot {
     Request request;
     std::unique_ptr<Bank> bank;
 };
-} // namespace
+}
 
 struct RtlReceiverRegistry::State {
     Limits limits;
@@ -335,8 +319,6 @@ struct RtlReceiverRegistry::Executor : std::enable_shared_from_this<Executor> {
         if (pending && pending->state.get() == &state) {
             pending.reset();
         }
-        // With an attached reader, ONLY that reader may acknowledge banks.
-        // stop() supplies the same acknowledgment if no next callback arrives.
         if (!state.reader.load(std::memory_order_acquire)) {
             const int offered = state.offered.exchange(-1, std::memory_order_acq_rel);
             if (offered >= 0) {
@@ -356,8 +338,6 @@ struct RtlReceiverRegistry::Executor : std::enable_shared_from_this<Executor> {
             std::array<std::shared_ptr<Receiver>, kMaxSlots> reused;
             {
                 const std::scoped_lock lock(mutex);
-                // Destruction has priority over preparing the coalesced state.
-                // Keep Destroying charged until its actual destructors finish.
                 for (const std::shared_ptr<State>& candidate : states) {
                     if (!candidate) {
                         continue;
@@ -392,9 +372,6 @@ struct RtlReceiverRegistry::Executor : std::enable_shared_from_this<Executor> {
                                     state = pending->state;
                                     index = static_cast<int>(i);
                                     request = pending->request;
-                                    // Only the executor releases shared ownership. The
-                                    // callback borrows raw pointers and cannot destroy
-                                    // the old bank while this copy is made under mutex.
                                     for (const BankSlot& active : state->banks) {
                                         if (active.stage.load(std::memory_order_acquire) != Stage::Active) { continue; }
                                         for (std::size_t next = 0; next < request->count; ++next) {
@@ -428,7 +405,7 @@ struct RtlReceiverRegistry::Executor : std::enable_shared_from_this<Executor> {
                 }
             }
             if (!request) {
-                retired.reset(); // WDSP close/planning never holds our mutex.
+                retired.reset();
                 const std::scoped_lock lock(mutex);
                 state->banks[static_cast<std::size_t>(index)].stage.store(Stage::Free, std::memory_order_release);
                 releaseUnusedLocked(*state);
@@ -672,7 +649,7 @@ RtlReceiverRegistry::Result RtlReceiverRegistry::submitImpl(const Capture& captu
         }
     }
     if (capture.generation == state.capture.generation && capture != state.capture) {
-        return Result::Invalid; // readback changes require their own generation
+        return Result::Invalid;
     }
     std::array<SharedCapturePolicy::SliceDescriptor, kMaxSlots> passbands;
     std::array<bool, kMaxSlots> used {};
@@ -698,8 +675,6 @@ RtlReceiverRegistry::Result RtlReceiverRegistry::submitImpl(const Capture& captu
         used[slot] = true;
         passbands[i] = spec.passband;
     }
-    // The capture is fixed here: this singleton domain checks passband fit,
-    // not tuner legality. M1 must validate the hardware domain/readback first.
     const SharedCapturePolicy::CenterDomain domain {capture.centerHz, capture.centerHz, capture.centerHz, 1};
     const SharedCapturePolicy::RestoreResult fitting = SharedCapturePolicy::restoreFixedCapture(capture,
         std::span(passbands).first(desired.size()), std::span(&domain, 1),
@@ -717,8 +692,6 @@ RtlReceiverRegistry::Result RtlReceiverRegistry::submitImpl(const Capture& captu
     request.count = desired.size();
     std::copy(desired.begin(), desired.end(), request.receivers.begin());
     for (std::size_t i = 0; i < request.count; ++i) { request.receivers[i].capture = capture; }
-    // Omitted live handles remain valid until their last bank retires. If
-    // preparation fails, the caller can still resubmit the complete old set.
     state.desiredSlots = used;
     if (capture.generation > state.capture.generation) {
         state.capture = capture;
@@ -823,7 +796,7 @@ void RtlReceiverRegistry::SampleReader::stop()
         controller->invalidateLocked(*m_state);
         controller->kickLocked();
     }
-    m_state.reset(); // off callback; Executor retains State until retirement
+    m_state.reset();
 }
 
 bool RtlReceiverRegistry::SampleReader::adoptPrepared(std::uint64_t session, const Capture& capture,
@@ -870,8 +843,6 @@ bool RtlReceiverRegistry::SampleReader::processBlock(const SampleBlock& block, B
     }
     State& state = *m_state;
     const int offered = state.offered.load(std::memory_order_acquire);
-    // Reload the session AFTER acquiring the offer: a new session may have
-    // published between an earlier session read and this mailbox read.
     const std::uint64_t session = state.session.load(std::memory_order_acquire);
     if (m_active >= 0 && state.banks[static_cast<std::size_t>(m_active)].request.session != session) {
         state.banks[static_cast<std::size_t>(m_active)].stage.store(Stage::Retired, std::memory_order_release);
@@ -903,13 +874,10 @@ bool RtlReceiverRegistry::SampleReader::processBlock(const SampleBlock& block, B
                     state.banks[static_cast<std::size_t>(previous)].stage.store(Stage::Retired, std::memory_order_release);
                 }
             }
-            // Clear last, so preparation cannot mistake the not-yet-acknowledged
-            // offer for resident capacity that a replacement must compete with.
             state.offered.store(-1, std::memory_order_release);
         }
     }
     if (session == 0 || m_active < 0 || !validBlock) {
-        // Stale delivery must not poison an otherwise continuous live stream.
         if (block.session == session) { m_continuous = false; }
         return false;
     }
@@ -927,4 +895,4 @@ bool RtlReceiverRegistry::SampleReader::processBlock(const SampleBlock& block, B
     return true;
 }
 
-} // namespace AetherSDR::rtl
+}

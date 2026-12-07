@@ -569,8 +569,7 @@ void RadioModel::setPcAudioEnabled(bool on)
     // The question this asks is "will this backend answer the icom namespace?",
     // and extensionNamespaces is the handshake that states it — a backend
     // pre-checks it before issuing invokeExtension(). Keying off family instead
-    // is the trap docs/architecture/radio-capabilities-map.md names: a gate that
-    // "looks identical to one that works" while asking a different question.
+    // looks identical to a working gate while asking the wrong question.
     // It also silently excludes anything that speaks the icom verbs without
     // being family "icom" — a gateway, or an Icom variant backend.
     if (!backendDeclaresExtension(QStringLiteral("icom"))) {
@@ -825,8 +824,8 @@ void RadioModel::setupBackend(const QString& family)
     m_radioDialLocked.reset();
     m_family = family.isEmpty() ? QStringLiteral("flex") : family.toLower();
     // A family that declares no offline health source releases the old one; the
-    // registry answers, no family is named (docs/HERMES.md). A switch between two
-    // declaring families is handled by ensureOfflineHealth(). Released only on a
+    // registry answers and no family is named. A switch between two declaring
+    // families is handled by ensureOfflineHealth(). Released only on a
     // family switch, never on disconnect: answering a disconnected radio is what the
     // offline source is for.
     if (!OfflineHealthRegistry::declaredFor(m_family))

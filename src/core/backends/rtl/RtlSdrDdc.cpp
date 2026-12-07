@@ -17,7 +17,6 @@ RtlSdrDdc::RtlSdrDdc(QObject* parent)
     m_displayWindow.resize(kSpectrumBinCount);
     m_displayBins.resize(kSpectrumBinCount);
 
-    // Initialize Blackman-Harris window for FFT spectrum
     m_fftWindow.resize(kFftSize);
     for (size_t i = 0; i < kFftSize; ++i) {
         const double n = static_cast<double>(i);
@@ -33,7 +32,6 @@ RtlSdrDdc::RtlSdrDdc(QObject* parent)
             + 0.14128 * std::cos(2.0 * angle) - 0.01168 * std::cos(3.0 * angle));
     }
 
-    // The single-precision planner and its allocator are shared with NR4.
     {
         auto lock = fftwfPlannerLock();
         m_fftIn  = static_cast<fftwf_complex*>(fftwf_malloc(sizeof(fftwf_complex) * kFftSize));
@@ -81,15 +79,10 @@ void RtlSdrDdc::applyCapture(double rateHz, double centerHz, double sliceHz,
     if (m_sampleRateHz.load() != rateHz) {
         resetSpectrum();
     } else if (m_centerHz.load() != centerHz) {
-        // Converter DC (and its correction transient) follows the LO, not RF.
-        // Retire only its Blackman-Harris main lobe from historical estimates;
-        // current measured DC/neighbour bins are neither removed nor modified.
         const double radius = 4 * rateHz / kSpectrumBinCount;
         m_displayAverage.invalidate(m_centerHz.load() - radius, m_centerHz.load() + radius);
         m_displayAverage.invalidate(centerHz - radius, centerHz + radius);
     }
-    // Every adoption starts a complete current-revision IQ window. Compatible
-    // RF estimates survive independently; no old IQ enters that new FFT.
     restartSpectrumWindow();
     const double left = usableLeftHz < 0 ? rateHz / 2 : std::clamp(usableLeftHz, 0.0, rateHz / 2);
     const double right = usableRightHz < 0 ? rateHz / 2 : std::clamp(usableRightHz, 0.0, rateHz / 2);
@@ -132,8 +125,6 @@ void RtlSdrDdc::resetReceiveAudio() noexcept
     m_audioDecimAcc = 0;
     m_audioDecimCounter = 0;
     m_audioResamplePhase = 0;
-    // The accumulator is private after append. Truncation retains capacity
-    // and does not allocate in the USB callback.
     m_audioBuffer.truncate(0);
     m_tapBuffer.truncate(0);
     m_firstAudioEmitted = false;
@@ -221,9 +212,6 @@ void RtlSdrDdc::applyMonitor(int gain, int pan, bool mute)
 {
     if (m_audioGain.load() != std::clamp(gain, 0, 100) / 100.0f
         || m_audioPanPercent.load() != std::clamp(pan, 0, 100) || m_audioMuted.load() != mute) {
-        // Buffered speaker samples were rendered with the old monitor state.
-        // Keep demodulator history, but never publish that batch under the new
-        // acknowledged controls. Both taps retain the same chunk boundary.
         m_audioBuffer.truncate(0); m_tapBuffer.truncate(0); m_firstAudioEmitted = false;
     }
     setAudioGain(gain); setAudioPan(pan); setAudioMute(mute);
@@ -262,7 +250,6 @@ void RtlSdrDdc::processSquelchSpectrum(const QVector<std::complex<float>>& sampl
         m_fftIn[i][1] = 0.0f;
     }
 
-    // Run FFTW 1D forward transform
     fftwf_execute(m_fftPlan);
 
     for (size_t k = 0; k < kFftSize; ++k) {
@@ -270,7 +257,6 @@ void RtlSdrDdc::processSquelchSpectrum(const QVector<std::complex<float>>& sampl
         const float im = m_fftOut[k][1];
         const float mag = std::sqrt(re * re + im * im) / static_cast<float>(kFftSize);
         const float db = 20.0f * std::log10(std::max(mag, 1e-6f));
-        // Shift zero-frequency component to center
         size_t outIdx = (k + kFftSize / 2) % kFftSize;
         m_spectrumBins[outIdx] = db;
     }
@@ -297,8 +283,6 @@ void RtlSdrDdc::processDisplaySpectrum(std::span<const std::complex<float>> samp
         m_displayStride = stride;
     }
     while (!samples.empty()) {
-        // Stop at the exact sample deadline, even when USB partitions straddle
-        // it. The circular history keeps the last complete contiguous window.
         const size_t count = std::min({samples.size(), m_displayUntilFrame,
                                       size_t(kSpectrumBinCount) - m_displayWrite});
         std::copy_n(samples.data(), count, m_displayHistory.data() + m_displayWrite);
@@ -308,8 +292,6 @@ void RtlSdrDdc::processDisplaySpectrum(std::span<const std::complex<float>> samp
         m_displayUntilFrame -= count;
         m_displaySamplesSinceFrame += count;
         if (m_displayUntilFrame != 0) { continue; }
-        // The first deadline is a whole observation; later deadlines may
-        // overlap it. Short blocks are accumulated, never zero-padded.
         for (size_t i = 0; i < kSpectrumBinCount; ++i) {
             const auto sample = m_displayHistory[(m_displayWrite + i) % kSpectrumBinCount];
             m_displayIn[i][0] = sample.real() * m_displayWindow[i];
@@ -320,7 +302,6 @@ void RtlSdrDdc::processDisplaySpectrum(std::span<const std::complex<float>> samp
         const bool weighted = m_spectrumWeightedAverage.load(std::memory_order_relaxed);
         for (size_t i = 0; i < kSpectrumBinCount; ++i) {
             if (average > 0 && !weighted) {
-                // Accumulate before the log, with no power -> dB -> power trip.
                 const float re = m_displayOut[i][0] / kSpectrumBinCount;
                 const float im = m_displayOut[i][1] / kSpectrumBinCount;
                 m_displayBins[(i + kSpectrumBinCount / 2) % kSpectrumBinCount] =
@@ -380,13 +361,11 @@ void RtlSdrDdc::processAudio(const QVector<std::complex<float>>& samples)
     tap.reserve(static_cast<int>((samples.size() / 100 + 1) * sizeof(float) * 2));
     pcm.reserve(static_cast<int>((samples.size() / 100 + 1) * sizeof(float) * 2));
 
-    // Target ~240 kSPS intermediate IQ sample rate for Stage 1 decimation
     const int stage1Decim = std::max(1, static_cast<int>(std::round(sampleRateHz / 240'000.0)));
     const double stage1Fs = sampleRateHz / static_cast<double>(stage1Decim);
     const float deemphAlpha = 1.0f - std::exp(-1.0f / (75e-6f * static_cast<float>(stage1Fs)));
 
     for (const auto& sample : samples) {
-        // NCO phasor shift (shifts target slice frequency to DC)
         m_ncoPhasor *= ncoStepPhasor;
         const std::complex<float> shifted = sample * m_ncoPhasor;
 
@@ -398,7 +377,6 @@ void RtlSdrDdc::processAudio(const QVector<std::complex<float>>& samples)
             }
         }
 
-        // Anti-aliasing boxcar accumulator
         m_decimAcc += shifted;
         ++m_decimCount;
 
@@ -411,19 +389,15 @@ void RtlSdrDdc::processAudio(const QVector<std::complex<float>>& samples)
 
             if (mode == DemodMode::Fm || mode == DemodMode::Fmn
                 || mode == DemodMode::Wfm) {
-                // Demodulate FM: phase difference angle(Z_n * conj(Z_n-1))
                 const std::complex<float> prod = decimIq * std::conj(m_prevDecimIq);
                 m_prevDecimIq = decimIq;
 
                 float dphi = std::atan2(prod.imag(), prod.real());
                 if (mode == DemodMode::Wfm) {
-                    // WFM (±75 kHz deviation)
                     audioLeft = dphi / std::numbers::pi_v<float>;
-                    // 75µs de-emphasis lowpass filter
                     m_deemphState += deemphAlpha * (audioLeft - m_deemphState);
                     audioLeft = m_deemphState;
                 } else {
-                    // NFM (±5 kHz deviation)
                     audioLeft = (dphi / std::numbers::pi_v<float>) * 4.0f;
                 }
             } else if (mode == DemodMode::Am || mode == DemodMode::Sam) {
@@ -436,14 +410,10 @@ void RtlSdrDdc::processAudio(const QVector<std::complex<float>>& samples)
                 audioLeft = decimIq.real() * 1.5f;
                 m_prevDecimIq = decimIq;
             } else {
-                // USB
                 audioLeft = (decimIq.real() + decimIq.imag()) * 1.5f;
                 m_prevDecimIq = decimIq;
             }
 
-            // Stage 2: fractional boxcar resampling to exactly 24 kSPS on
-            // average. A rounded integer divisor drifts for rates such as
-            // 225001 and 1.8432 MSPS and eventually starves/overruns audio.
             ++m_audioDecimCounter;
             m_audioDecimAcc += audioLeft;
             m_audioResamplePhase += 24'000.0;
@@ -453,8 +423,6 @@ void RtlSdrDdc::processAudio(const QVector<std::complex<float>>& samples)
                 m_audioDecimAcc = 0.0f;
                 m_audioDecimCounter = 0;
 
-                // Preserve the existing demodulator and its unmodified tap.
-                // Monitor mute must keep clocking its history and consumers.
                 tap.append(reinterpret_cast<const char*>(&finalAudio), sizeof(float));
                 tap.append(reinterpret_cast<const char*>(&finalAudio), sizeof(float));
                 finalAudio = audioMuted ? 0.0f : std::clamp(finalAudio * audioGain, -1.0f, 1.0f);
@@ -471,7 +439,6 @@ void RtlSdrDdc::processAudio(const QVector<std::complex<float>>& samples)
     if (!pcm.isEmpty()) {
         m_audioBuffer.append(pcm);
         m_tapBuffer.append(tap);
-        // Batch audio dispatches to ~50 ms chunks (9600 bytes = 1200 stereo float samples @ 24kHz).
         if (!m_firstAudioEmitted || m_audioBuffer.size() >= 9600) {
             m_firstAudioEmitted = true;
             emit audioFrameReady(m_audioBuffer, m_tapBuffer);
@@ -481,4 +448,4 @@ void RtlSdrDdc::processAudio(const QVector<std::complex<float>>& samples)
     }
 }
 
-}  // namespace AetherSDR::rtl
+}

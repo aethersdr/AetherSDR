@@ -10,21 +10,12 @@ namespace AetherSDR::rtl {
 namespace {
 unsigned packetSlots(std::size_t capacity)
 {
-    // Native WFM is the highest analog packet rate: one 256-frame tap per
-    // receiver plus two 128-frame speaker packets, all at 48 kHz. The old
-    // 127 usable packets cover ~225 ms for one receiver but only ~113 ms for
-    // four. Startup UI publication measured 151 ms with no owner drain.
-    // Scale the same nominal headroom, rounded up, once before acquisition;
-    // the qualified singleton remains exactly 128 allocated slots. This is
-    // finite jitter tolerance, not permission to block the owner indefinitely.
     constexpr unsigned kSingleReceiverUsablePackets = 127;
     const unsigned receivers = static_cast<unsigned>(std::clamp<std::size_t>(capacity, 1, 8));
     return 1 + (kSingleReceiverUsablePackets * (receivers + 2) + 2) / 3;
 }
 std::optional<std::uint64_t> mixerOrigin(std::uint64_t firstSample, double rateHz) noexcept
 {
-    // The extractor accepts only integral, bounded achieved rates. Validate
-    // before casting and share its alignment so these clocks cannot diverge.
     if (!std::isfinite(rateHz) || rateHz != std::floor(rateHz)
         || rateHz < 225001 || rateHz > 3000000) { return std::nullopt; }
     const auto rate = static_cast<std::uint64_t>(rateHz);
@@ -64,9 +55,6 @@ RtlReceivePipeline::Submission RtlReceivePipeline::prepareDetailed(
     const Transaction::State& state, bool resetCapture, bool verifiedRollback)
 {
     if (!m_registry || state.receivers.empty() || state.receivers.size() > 8) { return Submission::Failed; }
-    // Refusal must not replace an already prepared bank or consume its epoch.
-    // Validate the complete input before registry/session mutations, including
-    // the legacy path (which submits an empty receiver bank).
     std::array<bool, 8> validated{};
     for (const auto& receiver : state.receivers) {
         const int id = receiver.passband.stableId;
@@ -79,9 +67,6 @@ RtlReceivePipeline::Submission RtlReceivePipeline::prepareDetailed(
             || (receiver.automaticSquelch && !receiver.squelchEnabled)
             || (receiver.wfmDeemphasisUs != 50 && receiver.wfmDeemphasisUs != 75)
             || (receiver.mode == Transaction::Mode::Wfm && receiver.squelchEnabled)) { return Submission::Failed; }
-        // Parking changes reception membership, not the configured graph's
-        // admission contract. A legacy recipe cannot hide outside the capture
-        // and then resume alongside a native 48 kHz receiver.
         const bool native = RtlReceiveRecipe::native(receiver.mode, m_enableWfm);
         if (!native && state.receivers.size() != 1) { return Submission::Failed; }
         validated[id] = true;
@@ -125,9 +110,6 @@ RtlReceivePipeline::Submission RtlReceivePipeline::prepareDetailed(
         }
     }
     if (legacy && (state.receivers.size() != 1 || state.receivingIds.size() != 1)) { return Submission::Failed; }
-    // Decoder/filter changes retire the mixed waveform and client-effect
-    // history even when final PCM stays 48 kHz. A withdrawn receiver has lost
-    // that graph even if its requested recipe is unchanged.
     const bool advanceCaptureEpoch = resetCapture || legacy != m_legacy
         || receivingMask != m_receivingMask || wfmTransition || analogTransition;
     if (advanceCaptureEpoch && m_nextEpoch == std::numeric_limits<std::uint64_t>::max()) { return Submission::Failed; }
@@ -152,8 +134,6 @@ RtlReceivePipeline::Submission RtlReceivePipeline::prepareDetailed(
             if (!m_handles[id]) { m_handles[id] = m_registry.reserveSlot(id); }
             if (!m_handles[id]) {
                 if (m_registry.slotAwaitingRetirement(id)) { return Submission::RetryRetiringSlot; }
-                // A destructor may have completed between the failed reserve
-                // and the status query. Retry that narrow race once.
                 m_handles[id] = m_registry.reserveSlot(id);
                 if (!m_handles[id]) { return Submission::Failed; }
             }
@@ -238,7 +218,7 @@ bool RtlReceivePipeline::adopt() noexcept
     m_captureEpoch = m_nextEpoch; m_legacy = m_nextLegacy;
     m_receivingMask = m_nextReceivingMask;
     m_meterPassbands = m_nextMeterPassbands;
-    m_faults.store(0, std::memory_order_release); // old bank faults cannot request a second reset
+    m_faults.store(0, std::memory_order_release);
     return true;
 }
 bool RtlReceivePipeline::process(std::uint64_t firstSample,
@@ -254,7 +234,7 @@ void RtlReceivePipeline::observeSpectrum(std::span<const float> bins, std::uint6
     std::copy(bins.begin(), bins.end(), m_spectrum.begin());
     m_spectrumFirstSample = firstSample; m_spectrumFresh = true;
     const std::uint64_t generation = m_rfGeneration.load(std::memory_order_acquire);
-    if (!(generation & 1)) { return; } // Keep the independent SQL spectrum above.
+    if (!(generation & 1)) { return; }
     if (!m_token.session || m_capture.achievedSampleRateHz <= 0) { return; }
     RfObservation observation;
     observation.token = m_token;
@@ -333,9 +313,6 @@ void RtlReceivePipeline::process(const RtlReceiverRegistry::SampleBlock& block,
     if (!m_mixerOrigin) { m_mixerOrigin = mixerOrigin(block.firstSample, m_capture.achievedSampleRateHz); }
     if (!m_mixerOrigin || !m_mixer.configure(m_token.session, m_captureEpoch,
             std::span(inputs).first(views.size()), *m_mixerOrigin)) {
-        // No stale map/audio may survive a rejected configuration. This is a
-        // defensive invariant failure: normal registry handles and validated
-        // transaction tokens cannot reach it. Repair through the existing owner.
         m_mixer.reset();
         m_mixerOrigin.reset();
         m_mixerConfigurationFailures.fetch_add(1, std::memory_order_relaxed);
@@ -355,8 +332,6 @@ void RtlReceivePipeline::process(const RtlReceiverRegistry::SampleBlock& block,
             const auto& passband = view.spec->passband;
             const double binHz = m_capture.achievedSampleRateHz / m_spectrum.size();
             const double offset = passband.carrierHz - m_capture.centerHz;
-            // Include the nearest bin for sub-bin passbands. This is a coarse
-            // signal-level gate, not a claim of calibrated in-channel power.
             const int low = std::clamp(static_cast<int>(std::floor(
                 (offset + passband.filterLowHz) / binHz + 1024)), 0, 2047);
             const int high = std::clamp(static_cast<int>(std::ceil(
@@ -420,17 +395,11 @@ void RtlReceivePipeline::audioBlockWithStatus(const RtlReceiverRegistry::Receive
     if (left.size() != right.size() || left.size() > 1024) { return; }
     std::array<float, 1024> gatedLeft{}, gatedRight{};
     for (std::size_t i = 0; i < left.size(); ++i) {
-        // WBFM already applies WDSP's internal automatic squelch and the
-        // qualified paired-channel gain before this independent tap.
         const float gain = spec.dsp.fmReceive ? m_squelch[packet.slot].gain(first + i) : 1.0f;
         gatedLeft[i] = left[i] * gain; gatedRight[i] = right[i] * gain;
         packet.samples[2 * i] = gatedLeft[i]; packet.samples[2 * i + 1] = gatedRight[i];
     }
-    enqueue(packet); // independent tap, before gain/mute/pan
-    // A retained receiver can finish buffered PCM from before a new speaker
-    // epoch. Keep its tap continuous, but do not offer that retired prefix to
-    // the new mix. Use the fixed origin, never the advancing playback cursor:
-    // genuinely late current-epoch blocks must still fail mixer validation.
+    enqueue(packet);
     if (m_mixerOrigin && first < *m_mixerOrigin && !left.empty()
         && left.size() <= *m_mixerOrigin - first
         && std::ranges::all_of(std::span(gatedLeft).first(left.size()),
@@ -524,7 +493,6 @@ bool RtlReceivePipeline::enqueue(const Packet& packet) noexcept
             packet.token.revision, m_traceCaptureFirst, packet.slot, packet.firstSample,
             packet.frames, queued);
     }
-    // Sole producer: no compare/exchange loop or callback contention needed.
     if (queued > m_packetQueueHighWater.load(std::memory_order_relaxed)) {
         m_packetQueueHighWater.store(queued, std::memory_order_relaxed);
     }
@@ -539,4 +507,4 @@ bool RtlReceivePipeline::takePacket(Packet& output) noexcept
     m_read.store((read + 1) % m_packetSlots, std::memory_order_release);
     return true;
 }
-} // namespace AetherSDR::rtl
+}

@@ -236,7 +236,7 @@ static std::size_t feedTone(Dsp& dsp, int rateHz, double seconds)
         const double ph = 2.0 * kPi * f * n / rateHz;
         // NEGATIVE sine: the HPSDR wire is the conjugate of the analytic
         // convention, and both stages feed the demodulator the raw wire.
-        // See HERMES.md §16 and hl2_rxdsp_rate_test's note.
+        // See hl2_rxdsp_rate_test's note.
         blk.emplace_back(0.3f * static_cast<float>(std::cos(ph)),
                          0.3f * static_cast<float>(-std::sin(ph)));
         if (static_cast<int>(blk.size()) == AetherSDR::hl2::kEp6BlockSamples) {

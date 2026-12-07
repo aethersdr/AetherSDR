@@ -119,10 +119,10 @@ def analytic(i: int, q: int) -> complex:
     """One wire (I, Q) pair as a complex sample in the analytic convention.
 
     The HPSDR wire is the CONJUGATE of the analytic convention: a signal above
-    the NCO arrives at a negative baseband frequency (docs/HERMES.md, "Receive
-    handedness and tuning"; aethersdr/AetherSDR#4265). `I + jQ` straight off the
-    wire therefore draws a spectrum mirrored about the tuned frequency. Anything
-    that puts a frequency axis on these samples must go through here.
+    the NCO arrives at a negative baseband frequency (aethersdr/AetherSDR#4265).
+    `I + jQ` straight off the wire therefore draws a spectrum mirrored about
+    the tuned frequency. Anything that puts a frequency axis on these samples
+    must go through here.
 
     A carrier at exactly the tuned frequency cannot show the difference: zero
     offset is its own mirror image. Check handedness off-centre."""

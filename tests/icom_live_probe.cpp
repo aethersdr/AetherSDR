@@ -6,7 +6,7 @@
 //
 // Connects a real IcomSession to a real radio and reports what it actually
 // finds. This exists because five questions about the IC-705 cannot be settled
-// from any document (icom-oracle.md §12), and every one of them changes code:
+// from documentation alone, and every one of them changes code:
 //
 //   1. The real scope frame rate over WLAN — decides whether setPanFrameRate
 //      has anything to do.
@@ -132,7 +132,7 @@ int main(int argc, char** argv)
             ++p->sweeps;
             // Report a geometry change the moment it happens: this is how we
             // learn whether a front-panel span change is ECHOED or has to be
-            // polled (oracle §12 q4).
+            // polled.
             if (sweep->startHz != p->lastStartHz || sweep->endHz != p->lastEndHz
                 || sweep->mode != p->lastMode) {
                 std::printf("  scope geometry: %s %.6f .. %.6f MHz (%.1f kHz wide, %zu points)%s\n",
@@ -212,7 +212,7 @@ int main(int argc, char** argv)
 
         if (p->sweeps > 1 && p->firstSweepMs >= 0) {
             const double window = (elapsed - p->firstSweepMs) / 1000.0;
-            std::printf("scope: %d sweeps in %.1f s = %.1f sweeps/s   <-- oracle §12 q1\n",
+            std::printf("scope: %d sweeps in %.1f s = %.1f sweeps/s\n",
                         p->sweeps, window, window > 0 ? p->sweeps / window : 0.0);
         } else if (!p->everConnected) {
             // Do NOT blame the scope settings for a session that never came up.
@@ -234,8 +234,8 @@ int main(int argc, char** argv)
                              : sub == meter::kVd ? "Vd" : "?";
             std::printf("  %-8s raw %4d", name, raw);
             // The S-meter is the ONLY calibrated reference we have, and it is
-            // what turns the scope's uncalibrated 0..160 into something real
-            // (oracle §12 q3). Published: 0 = S0, 120 = S9, 241 = S9+60.
+            // what turns the scope's uncalibrated 0..160 into something real.
+            // Published: 0 = S0, 120 = S9, 241 = S9+60.
             if (sub == meter::kSMeter) {
                 const double s = raw <= 120 ? raw * 9.0 / 120.0 : 9.0;
                 const double over = raw > 120 ? (raw - 120) * 60.0 / 121.0 : 0.0;

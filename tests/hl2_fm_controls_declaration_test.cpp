@@ -87,14 +87,11 @@ int main(int argc, char** argv)
     const RadioCapabilities caps = backend.capabilities();
 
     // NO `caps.family` ASSERTION HERE, DELIBERATELY.
-    // docs/architecture/radio-capabilities-map.md states the rule for these
-    // targets -- "Every assertion reads a capability -- never `caps.family`,
-    // never a backend type" -- on the ground that a family assertion would pass
-    // just as happily against the anti-pattern the struct exists to prevent. A
-    // family line here was a sanity check and not the subject, so dropping it
-    // costs this target nothing; softening the rule to admit it would have cost
-    // the rule. The constructed hl2::Hl2Backend above is what makes this the
-    // HL2 descriptor; every line below reads a capability.
+    // Every assertion reads a capability -- never `caps.family`, never a
+    // backend type -- because a family assertion would pass against the
+    // anti-pattern RadioCapabilities exists to prevent. The constructed
+    // hl2::Hl2Backend above is what makes this the HL2 descriptor; every line
+    // below reads a capability.
 
     // ---- whether FM keys, read from production ----
     //

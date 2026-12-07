@@ -1,7 +1,5 @@
 #pragma once
 
-// Temporary opt-in startup investigation. Each buffer has one writer; inspect
-// only after the acquisition thread has joined. No logging/I/O in capture.
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -40,9 +38,9 @@ struct RtlStartupTrace {
         std::uint64_t firstNs = 0, lastNs = 0, maxCallbackNs = 0, maxAttempts = 0;
     };
     const std::uint64_t startedNs = nowNs();
-    Buffer<16384> owner; // first 20 seconds, bounded even under timer reentry
+    Buffer<16384> owner;
     Buffer<64> producer;
-    std::array<Bin, 128> bins{}; // 20 ms aggregates: first 2.56 s of native PCM
+    std::array<Bin, 128> bins{};
     bool ownerExpired = false;
     std::uint64_t nativeFirstNs = 0, callbackStartNs = 0, callbackIndex = 0;
     std::uint64_t packetAttempts = 0, packetDrops = 0;
@@ -119,4 +117,4 @@ struct RtlStartupTrace {
         return QJsonDocument(document).toJson(QJsonDocument::Compact);
     }
 };
-} // namespace AetherSDR::rtl
+}

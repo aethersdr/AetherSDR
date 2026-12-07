@@ -1,14 +1,10 @@
 // aetherd ANAN P2 Phase 1b -- AnanRxDsp handedness + DC-blocker test.
 //
-// *** READ HERMES.md §16 ("Receive handedness and tuning — the two-error
-// trap") BEFORE CHANGING ANY EXPECTED VALUE IN THIS FILE. *** It documents
-// the most expensive bug in this project's history: Hl2RxDsp handed the
-// demodulator and the spectrum the wrong IQ handedness for a full bring-up
-// cycle, and the unit tests of the day passed throughout, because (per
-// HERMES §16.5) they fed IQ in the TEXTBOOK convention rather than the
-// wire's own -- exp(-jwt) instead of exp(+jwt) -- so a mirrored spectrum and
-// an inverted demodulator both looked correct. This file generates every
-// tone in WIRE convention for exactly that reason.
+// Read this header carefully before changing any expected value in this file:
+// the HPSDR wire carries IQ in conjugate order — exp(-jwt) instead of
+// exp(+jwt) — so feeding textbook IQ hides a mirrored spectrum and an inverted
+// demodulator at the same time. This file generates every tone in WIRE
+// convention for that reason.
 //
 // This file proves two things:
 //
@@ -189,11 +185,11 @@ constexpr int kAudioRate = 48000;   // keep audio == input so Hz map 1:1
 constexpr int kBlock = 1024;
 
 // Feed a WIRE-convention tone and return the dominant recovered audio
-// frequency. `wireOffsetHz` is in wire sign, not analytic sign -- per
-// HERMES §16.5, a POSITIVE value here is "wire order", and since demod =
-// raw wire is the bench-confirmed correct split (see the file header),
-// that is the same sign a caller would reason about in textbook terms
-// too, since facts 1 and 2 cancel for the demodulator.
+// frequency. `wireOffsetHz` is in wire sign, not analytic sign: a POSITIVE
+// value here is "wire order", and since demod = raw wire is the bench-confirmed
+// correct split (see the file header), that is the same sign a caller would
+// reason about in textbook terms too, since the two flips cancel for the
+// demodulator.
 double runTone(AnanRxDsp& dsp, double wireOffsetHz, double shiftHz)
 {
     dsp.setShift(shiftHz);

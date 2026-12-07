@@ -64,8 +64,7 @@ def probe(hexcmd, cmd, sub_label):
     poll every 100 ms and a transmit-state poll every 250 — meant it kept
     finding somebody else's reply. Commands we KNOW work (15 11 Po, 16 40 NR)
     came back "silent" while the sweep looked plausible, which is the exact
-    shape of a measurement that reads the wrong place and reports absence
-    (CERTIFICATION.md 1.9).
+    shape of a measurement that reads the wrong place and reports absence.
     """
     first = int(hexcmd.split()[0], 16)
     if first in FORBIDDEN:

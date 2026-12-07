@@ -1356,8 +1356,7 @@ Together the three stages add about 1.5–2 minutes of nested event loops to eve
 `radiocert meters` and `radiocert all`, and longer where Auto SQL is published
 and the noise gate is searched too. A two-minute `meters` run is not a hang. Use a steady
 groundwave carrier below S9, or the attenuator in front of a strong one. Each stage
-restores the slice, squelch, processor and front end it changed. See
-[CERTIFICATION.md](CERTIFICATION.md) §1.41–1.43.
+restores the slice, squelch, processor and front end it changed.
 
 ### `radiocert persist`
 
@@ -1567,8 +1566,6 @@ slider, and records each slice's FM entry/return before explicit cleanup.
 Stable AGC/filter changes may be restored only after recording the original
 retention result; peer changes, missing fields and unrelated drift stop the
 run. The expanded FM/AGC matrix is locally policy-tested but awaits a live run.
-See the [Flex-to-Icom handoff](research/persist-flex-to-icom-handoff-2026-09-08.md)
-for completed evidence, remaining gaps and the IC-7300MK2 receive-only plan.
 The single- and two-slice mutation runners remain Flex-only; Icom AGC modes do
 not imply support for Flex's AGC threshold/off-level controls. The controls runner
 above is the Icom-capable one.

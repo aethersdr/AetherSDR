@@ -550,7 +550,7 @@ bool runNotchAttenuationTest()
 //     the buffers, which on this codebase is the expensive half of a connect.
 //
 // Across a stop/start neither moves. Across a reconfigure() — the close-and-
-// reopen this class still does for a rate change (HERMES §13 Tier 4) — both
+// reopen this class still does for a rate change — both
 // do, and the second half of this test pins that contrast so the first half
 // cannot pass by accident on a channel that was never really stopped.
 bool runStartStopTest()
@@ -1112,8 +1112,8 @@ bool runStoppedCloseTest()
 // therefore never completed, Sem_Flush was never released, and flushChannel
 // stayed parked for the whole of teardown. This PR's contract — "while stopped,
 // processIq() still runs and returns silence" — is what makes the crashing
-// shape a documented one, and docs/HERMES.md §13 row 9a (the T/R mute) is
-// exactly it. Found by ten9876 in review of #5628; fixed as AetherSDR patch 9,
+// shape a documented one (used by T/R muting). Found by ten9876 in review of
+// #5628; fixed as AetherSDR patch 9,
 // which moves the handshake into pre_main_destroy.
 //
 // HOW THIS GOES RED: IT CRASHES OR IT HANGS. There is no assertion that can

@@ -4,9 +4,6 @@
 
 namespace AetherSDR::icom {
 
-// Bounded lifecycle for the IC-705's one-shot NTP access command. The radio's
-// 1A 08 result can remain 00 forever when the initiating command or terminal
-// reply is lost, so polling must have an engine-owned terminal deadline.
 class IcomNtpAccess {
 public:
     static constexpr std::int64_t kTimeoutMs = 30'000;
@@ -42,4 +39,4 @@ private:
     std::int64_t m_deadlineMs = 0;
 };
 
-}  // namespace AetherSDR::icom
+}
