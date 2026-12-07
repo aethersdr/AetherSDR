@@ -65,6 +65,7 @@ public:
     bool confirmed{false};
     qint64 maximumCenterHz{30'000'000};
     QList<QPair<QString, double>> writes;  // backend pan id, Hz
+    QList<PanCenterIntent> intents;        // one per write
     QHash<QString, double> bandwidthMhz;
 
     RadioCapabilities capabilities() const override
@@ -83,9 +84,10 @@ public:
         return confirmed ? ReceiveControlPolicy::Confirmed : ReceiveControlPolicy::Optimistic;
     }
     bool isConnected() const override { return connected; }
-    void setPanCenter(const QString& panId, double hz, PanCenterIntent) override
+    void setPanCenter(const QString& panId, double hz, PanCenterIntent intent) override
     {
         writes.append({panId, hz});
+        intents.append(intent);
         if (!confirmed) {
             report(panId, hz / 1.0e6);
         }
@@ -255,6 +257,9 @@ void moves()
           "trx 1's pan centre moved, trx 0's did not");
     check(f.model.slice(1) && qRound64(f.model.slice(1)->frequency() * 1.0e6) == 7074000,
           "the VFO stays where it was");
+    // A Drag would retune a VFO-slaved scope (Icom Centre mode); a Range never does.
+    check(f.backend->intents == QList<IRadioBackend::PanCenterIntent>{IRadioBackend::PanCenterIntent::Range},
+          "the set reaches the backend as a range change, not a drag");
     QStringList heard = a.take();
     check(heard == lines({"dds:1,7150000;"}), "the sender is answered once with the new centre");
     if (heard.size() != 1) {
