@@ -919,8 +919,9 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
                                                            : nullptr;
     if (!comp) {
         // Owed to the compressor once a host-modulating backend connects
-        // (procOnConnect).
-        if (operatorIntent) {
+        // (procOnConnect), but only when no radio took it: a Flex or Icom
+        // applies PROC itself.
+        if (operatorIntent && !m_radioModel.isConnected()) {
             m_procMovedWhileAway = true;
         }
         return;
@@ -1127,6 +1128,9 @@ void MainWindow::wireHostModulatedVoiceChain()
         m_hostVoiceChainTimer.stop();
         m_procAppliedLevel = procAppliedLevelOnOtherConnect(connected, hostModulates,
                                                             m_procAppliedLevel);
+        if (connected) {
+            m_procMovedWhileAway = false;   // that radio takes the move
+        }
 
         // A Flex writes its own EQ into the model, so the layout restored from
         // settings is no longer what the model holds: it must not be re-pushed.

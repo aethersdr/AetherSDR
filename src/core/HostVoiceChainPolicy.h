@@ -139,8 +139,8 @@ constexpr ProcCompressorStep procCompressorStep(bool operatorIntent, bool procOn
 
 // A host-modulating connect edge: does PROC re-push onto the compressor, and
 // what level is it then taken to hold? The compressor object outlives the
-// connection, so only an operator PROC move that found no host-modulating
-// backend (`procMovedWhileAway`) is owed; re-pushing the model's last mirrored
+// connection, so only an operator PROC move made with no radio connected
+// (`procMovedWhileAway`; a Flex or Icom runs PROC itself) is owed; re-pushing the model's last mirrored
 // PROC would switch a strip compressor the operator turned off meanwhile.
 struct ProcConnectStep {
     bool repush;

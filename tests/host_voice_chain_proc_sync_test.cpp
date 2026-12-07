@@ -45,6 +45,7 @@ struct Chain {
     bool owned{false};           // m_hostVoiceChainOwned
     int appliedLevel{-1};        // m_procAppliedLevel
     bool movedWhileAway{false};  // m_procMovedWhileAway
+    bool otherRadio{false};      // a radio that is not host-modulating is connected
 
     explicit Chain(bool compressorSaved)
     {
@@ -59,7 +60,7 @@ struct Chain {
     void apply(bool operatorIntent)
     {
         if (!hostModulates) {
-            if (operatorIntent) {
+            if (operatorIntent && !otherRadio) {
                 movedWhileAway = true;
             }
             return;
@@ -90,6 +91,7 @@ struct Chain {
     void connectEdge()
     {
         hostModulates = true;
+        otherRadio = false;
         const ProcConnectStep step = procOnConnect(true, true, owned, movedWhileAway,
                                                    tx.speechProcessorLevel(),
                                                    appliedLevel);
@@ -105,7 +107,9 @@ struct Chain {
     void otherConnectEdge(bool flex)
     {
         hostModulates = false;
+        otherRadio = true;
         appliedLevel = procAppliedLevelOnOtherConnect(true, false, appliedLevel);
+        movedWhileAway = false;   // that radio takes the move
         if (hostVoiceChainUnwindRequired(true, false, flex, owned)) {
             comp.setEnabled(false);
             owned = false;
@@ -311,6 +315,24 @@ int main(int argc, char** argv)
         check(c.comp.isEnabled() && c.holdsPreset(-24.0f, 4.0f, 8.0f),
               flex ? "HL2 -> Flex (DX+) -> HL2: PROC on keeps what the compressor holds"
                    : "HL2 -> Icom (DX+) -> HL2: PROC on keeps what the compressor holds");
+    }
+
+    // ── HL2 -> Icom, PROC moved there -> HL2: that move was the Icom's ─────
+    // An Icom runs PROC itself, so a press made while it is connected found a
+    // backend, and is not owed to the HL2's shared compressor (K5PTB, #7751).
+    {
+        Chain c(/*compressorSaved=*/false);
+        c.stripSettings();
+        c.connectEdge();
+        c.tx.setSpeechProcessorEnable(true);
+        c.tx.setSpeechProcessorLevel(1);      // DX written on the HL2, owned
+        c.tx.setSpeechProcessorEnable(false);
+        c.otherConnectEdge(/*flex=*/false);   // an Icom: no unwind
+        c.tx.setSpeechProcessorEnable(true);  // the operator's PROC, on the Icom
+        c.tx.setSpeechProcessorLevel(2);      // DX+, on the Icom
+        c.connectEdge();
+        check(!c.comp.isEnabled() && c.holdsPreset(-24.0f, 4.0f, 8.0f),
+              "HL2 -> Icom (PROC moved there) -> HL2: the HL2's compressor is left as it was");
     }
 
     // ── Reconnect: the strip's choice made while away survives (K5PTB) ─────

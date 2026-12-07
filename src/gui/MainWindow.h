@@ -2394,8 +2394,9 @@ private:
     // level differs from it (procCompressorStep). -1: unset, seeded on the next
     // host-modulating connect (procOnConnect, procAppliedLevelOnOtherConnect).
     int  m_procAppliedLevel{-1};
-    // An operator PROC move found no host-modulating backend to apply to; the
-    // next host-modulating connect re-pushes it (procOnConnect).
+    // An operator PROC move made with no radio connected; the next
+    // host-modulating connect re-pushes it (procOnConnect). A connect to a
+    // radio that runs PROC itself clears it.
     bool m_procMovedWhileAway{false};
     // True once a Flex-shaped voice control has written into the shared
     // ClientEq/ClientComp in this process, so they hold OUR layout. Gates the
