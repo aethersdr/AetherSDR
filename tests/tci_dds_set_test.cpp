@@ -323,24 +323,26 @@ void confirmedBackend()
           "a report that leaves the centre in place answers the sender only");
 
     // A centre no backend can take is refused before it is queued (#7770 review).
+    // The queue is keyed by the model's pan id, not the backend's.
+    const QString modelPan0 = f.panOf(0)->panId();
     const qsizetype writesBefore = f.backend->writes.size();
     for (int i = 0; i < 5; ++i) {
         a.send("dds:0,2000000000000;");
     }
     settle();
     check(f.backend->writes.size() == writesBefore && a.take().isEmpty()
-              && TciDdsSetTest::answersDue(server, f.pan0) == 0,
+              && TciDdsSetTest::answersDue(server, modelPan0) == 0,
           "on a confirmed backend an out-of-range set writes nothing and queues nothing");
 
     // Repeated sets the radio has not reported yet wait on one entry per client.
     a.send("dds:0,14400000;");
     a.send("dds:0,14500000;");
     a.send("dds:0,14600000;");
-    check(TciDdsSetTest::answersDue(server, f.pan0) == 1,
+    check(TciDdsSetTest::answersDue(server, modelPan0) == 1,
           "repeated unreported sets from one client queue one answer");
     f.backend->report(f.pan0, 14.15);
     check(a.take() == lines({"dds:0,14150000;"}) && b.take().isEmpty()
-              && TciDdsSetTest::answersDue(server, f.pan0) == 0,
+              && TciDdsSetTest::answersDue(server, modelPan0) == 0,
           "the report answers that client once and drains the queue");
 }
 
