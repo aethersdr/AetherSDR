@@ -2559,7 +2559,13 @@ void TciServer::handleDdsRequest(TciClient* client, const TciProtocol::DdsReques
             return;
         }
         if (confirmed && TciProtocol::ddsCenterHz(m_model, slice) == before) {
-            m_ddsAnswerDue[panId].append({socket, request.trx});
+            // One entry per client and receiver: a repeated set waits on the
+            // same report, so the list stays bounded by clients x receivers.
+            auto& due = m_ddsAnswerDue[panId];
+            const QPair<QPointer<TciClient>, int> entry{socket, request.trx};
+            if (!due.contains(entry)) {
+                due.append(entry);
+            }
             return;
         }
     }

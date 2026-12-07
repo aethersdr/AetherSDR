@@ -1856,7 +1856,9 @@ QString TciProtocol::cmdDds(const QStringList& args, bool isSet)
     // Set: the panadapter centre, not the VFO. TciServer applies it and answers.
     if (args.size() != 2) return {};
     long long hz = 0;
-    if (!argToLongLong(args, 1, hz) || hz <= 0) return {};
+    // Above 1 THz no backend can take it (PanDisplayRequest::valid()), so it
+    // would reach no radio and draw no report: refused like a malformed set.
+    if (!argToLongLong(args, 1, hz) || hz <= 0 || hz > 1'000'000'000'000LL) return {};
     m_ddsRequest = DdsRequest { trx, hz };
     return {};
 }
