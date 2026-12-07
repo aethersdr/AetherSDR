@@ -12,7 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### A CW zero-beat indicator in the VFO flag · receive-only Icom transverters · amplifier controls at the operating position
 
-32 merged changes from 10 human contributors, AetherClaude and three Dependabot updates within that total. The CW zero-beat indicator shows which way to tune on the active slice and turns green when the received tone is within 20 Hz of the selected CW pitch. On networked Icoms, transverter users can tune in the receive band’s actual frequencies, and dual-receiver operators can adjust each receiver’s antenna and passband independently.
+32 merged changes from 10 human contributors, AetherClaude and three Dependabot updates within that total. The CW zero-beat indicator shows which way to tune on the active slice and turns green when the received tone is within 20 Hz of the selected CW pitch. On single-receiver networked Icoms, transverter users can tune in the receive band’s actual frequencies. On supported dual-receiver Icoms, antenna selections and passband edits address the selected receiver.
 
 ### CW, tuning and spots
 
@@ -25,7 +25,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Networked Icom radios
 
-- On the IC-7760, IC-7850/7851 and IC-7610, MAIN and SUB can select their own enabled antenna ports. Dual-receiver passband edits address the selected receiver, and the FIL buttons recall the widths saved on the radio. Single-port models advertise ANT1 and reject unavailable selections (#7630, #7629, #7696).
+- On the IC-7760, IC-7850/7851 and IC-7610, MAIN and SUB can select their own enabled antenna ports. The FIL buttons recall widths saved on the radio. On the IC-7851, when MAIN and SUB both use USB with DATA off and the same FIL slot, editing its width changes both receivers. Select different FIL slots for separate widths. Single-port models advertise ANT1 and reject unavailable selections (#7630, #7629, #7696).
 - IC-705 and IC-7300MK2 owners can enable **Enter standby on Disconnect** separately from **Wake Icom on connect**. Standby defaults to off. A saved connection that times out offers a retry with the failure reason, and signing in by IP reuses the saved radio tab (#7627, #7683, #7684).
 - Mono LAN receive audio now buffers short network stalls, including pauses on Wi-Fi. RX diagnostics count an underrun when the playback device has also run out of audio. After a short PTT press, a fresh idle report from the Icom lets desktop receive control resume (#7704, #7698, #7635).
 - **Receive-only transverters (#7373).** Set up a transverter on a single-receiver networked Icom, select its band button and tune in RF frequencies on the dial, panadapter or TCI client. AetherSDR inhibits client transmit and ATU operation while the transverter is active.
