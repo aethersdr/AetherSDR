@@ -251,12 +251,14 @@ const QStringList& fastPollCommands()
 const QStringList& slowPollCommands()
 {
     // Config/status that rarely changes — one command rotated per 500 ms.
+    // SP is intentionally absent: ^SP; contains the bootloader wake byte P and
+    // must never be sent on a timer.  It is queried as a follow-up inside the
+    // ON reply handler, immediately after the amp confirms it is on.
     static const QStringList kSlow{
         QStringLiteral("TM"),  // PA temperature
         QStringLiteral("VI"),  // voltage + current
         QStringLiteral("ON"),  // power status
         QStringLiteral("FC"),  // fan minimum speed
-        QStringLiteral("SP"),  // fault speaker; queried only while confirmed on
     };
     return kSlow;
 }

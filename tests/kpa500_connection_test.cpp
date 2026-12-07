@@ -308,6 +308,35 @@ public:
         follow.m_parser.feed("^ON1;");
         check("Explicit wake resumes only after ON readback", !follow.m_powerCheckOnly && follow.lastStatus().powerOn == true);
 
+        // ── Faceplate power-off: slow poll must never send the wake byte ──────
+        // With ^SP; removed from the slow-poll rotation and only queried as a
+        // follow-up to ^ON1;, silence after a faceplate power-off must not send
+        // any byte that could re-wake the amplifier.
+        follow.m_connectCmdsDone = true;
+        follow.m_parser.feed("^WS000 000;^OS0;");
+        writes.clear();
+        // Stop feeding replies and run timers past the silence deadline.
+        for (int i = 0; i <= Kpa500Connection::kSilentTickLimit; ++i) {
+            follow.fastPollTick();
+            follow.slowPollTick();
+        }
+        {
+            bool wakeByteEmitted = false;
+            for (const QString& w : writes) {
+                if (w.contains(QLatin1Char('P'))) { wakeByteEmitted = true; }
+            }
+            check("Faceplate power-off: silence window never emits a byte containing P",
+                  !wakeByteEmitted);
+        }
+        // ^SP; must follow a fresh ^ON1; reply, not come from the slow-poll timer.
+        writes.clear();
+        follow.m_lastPowerCheckAt = follow.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
+        follow.fastPollTick();   // power-check mode fires ^ON;
+        follow.m_parser.feed("^ON1;");
+        check("^SP; is queried exactly once immediately after a fresh ^ON1; reply",
+              writes.contains("^ON;") && writes.contains("^SP;")
+              && writes.count("^SP;") == 1);
+
         // ── controlAvailable() TX interlock ──────────────────────────────────
         // Confirm that each blocking condition suppresses controlAvailable() and
         // prevents setOperate() from writing. Covers the UI click gate (#7549).

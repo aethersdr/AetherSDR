@@ -90,6 +90,13 @@ Kpa500Connection::Kpa500Connection(QObject* parent)
                 emit controlAvailabilityChanged();
             }
             m_powerCheckPending = false;
+            // Query speaker state immediately after the amp confirms it is on.
+            // Sending ^SP; here (not from a timer) closes the race where a
+            // faceplate power-off leaves the amp quiet for ~3 s while the slow
+            // poll still had a pending ^SP; containing the bootloader wake byte P.
+            if (!m_powerCheckOnly && next.powerOn == true) {
+                sendRaw(Kpa500::buildQuery("SP"));
+            }
         }
         m_status = next;
         m_received[cmd] = m_clock.elapsed();
@@ -454,10 +461,7 @@ void Kpa500Connection::slowPollTick()
         return;
 
     const QString& cmd = cmds[m_slowIndex];
-    // A bootloader P wakes the amp, including the P inside ^SP;.
-    if (cmd != "SP" || (m_responding && m_status.powerOn.value_or(false) && !m_powerOffRequested)) {
-        sendRaw(Kpa500::buildQuery(cmd.toLatin1().constData()));
-    }
+    sendRaw(Kpa500::buildQuery(cmd.toLatin1().constData()));
     m_slowIndex = (m_slowIndex + 1) % cmds.size();
 }
 
