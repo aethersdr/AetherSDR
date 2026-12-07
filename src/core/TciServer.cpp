@@ -5931,9 +5931,8 @@ void TciServer::stopTxChrono()
 {
     m_io->post([io = m_io.get()] { io->stopChrono(); });
     m_txChronoClient = nullptr;
-    // Hand the engine's DAX TX mode back as prepareTxAudio() found it. Written
-    // off here, a digital-mode TX slice lost it after every TCI over, and the
-    // DAX bridge's transmit audio was refused until the mode changed (#7737).
+    // Hand the engine's DAX TX mode back as prepareTxAudio() found it: a
+    // digital-mode TX slice and the DAX bridge rely on it after the over (#7737).
     if (m_audio && m_txAudioPrepared) { m_audio->setDaxTxMode(m_daxTxModeBeforeTxAudio); }
     m_txAudioPrepared = false;
     if (m_model) {
