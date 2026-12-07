@@ -838,6 +838,9 @@ private:
     QJsonObject m_lastDisconnect;
     qint64 m_lastDisconnectAtMs { -1 };
     bool m_txAudioPrepared { false };
+    // The engine's DAX TX mode as prepareTxAudio() found it, handed back by
+    // stopTxChrono() (#7737).
+    bool m_daxTxModeBeforeTxAudio { false };
     bool              m_txUseRadioRoute{true};
     float             m_txGain{1.0f};
     OverflowMode      m_overflowMode{OverflowMode::Clip};

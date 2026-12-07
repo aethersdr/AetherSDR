@@ -3072,6 +3072,55 @@ public:
         }
         return true;
     }
+    // #7737: TCI also turns the ENGINE's DAX TX mode on for its over, and must
+    // hand that back as found too. Written off at the end of every over, a
+    // digital-mode TX slice lost it, and the DAX bridge's transmit audio was
+    // refused until the slice's mode changed (Linux and macOS).
+    static bool txAudioRestoresEngineDaxTxModeAsFound()
+    {
+        for (const bool before : {false, true}) {
+            RadioConnection plane;
+            RadioModel model;
+            model.m_connection = &plane;
+            const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
+            AudioEngine audio;
+            TciServer server(&model);
+            server.setAudioEngine(&audio);
+            audio.setDaxTxMode(before);
+
+            server.prepareTxAudio();
+            if (!audio.isDaxTxMode()) {
+                std::printf("      before=%d: TCI TX did not turn the DAX TX mode on\n", before);
+                return false;
+            }
+            // A second prepare inside the same over must not take the mode
+            // TCI set itself for the one to hand back.
+            server.prepareTxAudio();
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != before) {
+                std::printf("      before=%d: DAX TX mode left at %d after TCI TX\n",
+                            before, audio.isDaxTxMode());
+                return false;
+            }
+            // A second stop must not write the mode again.
+            audio.setDaxTxMode(!before);
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != !before) {
+                std::printf("      before=%d: a repeated stop rewrote the DAX TX mode\n", before);
+                return false;
+            }
+            // The next over starts from what it finds then, not from the
+            // first over's saved value.
+            server.prepareTxAudio();
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != !before) {
+                std::printf("      before=%d: a later over handed back the first over's mode\n",
+                            before);
+                return false;
+            }
+        }
+        return true;
+    }
     // DSB is a mode on every backend that has one (Flex, ANAN, HL2), but TCI
     // knew no name for it: a radio-side DSB went out as usb, and a client's
     // modulation:0,dsb was refused. It is advertised, and it round-trips.
@@ -3547,6 +3596,8 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::initBurstAnnouncesTci21();
     const bool daxRestored
         = AetherSDR::TciServerReviewTest::txAudioRestoresTransmitDaxAsFound();
+    const bool engineDaxRestored
+        = AetherSDR::TciServerReviewTest::txAudioRestoresEngineDaxTxModeAsFound();
     const bool dsbMode
         = AetherSDR::TciServerReviewTest::dsbRoundTripsAndIsAdvertised();
     const bool rxCtunEx
@@ -3656,6 +3707,8 @@ int main(int argc, char** argv)
                 chronoCatchUp ? "PASS" : "FAIL");
     std::printf("%s  TCI TX hands transmit dax back as found (#6538)\n",
                 daxRestored ? "PASS" : "FAIL");
+    std::printf("%s  TCI TX hands the engine's DAX TX mode back as found (#7737)\n",
+                engineDaxRestored ? "PASS" : "FAIL");
     std::printf("%s  init burst announces TCI protocol 2.1\n",
                 initProtocol ? "PASS" : "FAIL");
     std::printf("%s  DSB maps to dsb both ways and is in modulations_list\n",
@@ -3710,7 +3763,7 @@ int main(int argc, char** argv)
         && routeLogStaleCache && routeLogSampleOrder && routeLogSanitizes
         && native24kPayload && fourIqStreams && sharedPanChannel
         && borrowRefused && iqRearms && iqClientScoped && txPermission && modePermission
-        && chronoIdle && chronoCatchUp && daxRestored && initProtocol
+        && chronoIdle && chronoCatchUp && daxRestored && engineDaxRestored && initProtocol
         && dsbMode && rxCtunEx && guiSplit && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
         ? 0 : 1;
 }

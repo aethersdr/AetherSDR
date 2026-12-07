@@ -5818,6 +5818,9 @@ void TciServer::prepareTxAudio()
     // PCC 0x0123) — matches the dax=1 command sent below.
     if (m_audio) {
         m_audio->setDaxTxUseRadioRoute(m_txUseRadioRoute);
+        // The mode is the engine's, shared with the TX slice's digital mode
+        // and the DAX bridge: note what it was, to hand it back (#7737).
+        m_daxTxModeBeforeTxAudio = m_audio->isDaxTxMode();
         m_audio->setDaxTxMode(true);
     }
 
@@ -5928,7 +5931,10 @@ void TciServer::stopTxChrono()
 {
     m_io->post([io = m_io.get()] { io->stopChrono(); });
     m_txChronoClient = nullptr;
-    if (m_audio && m_txAudioPrepared) { m_audio->setDaxTxMode(false); }
+    // Hand the engine's DAX TX mode back as prepareTxAudio() found it. Written
+    // off here, a digital-mode TX slice lost it after every TCI over, and the
+    // DAX bridge's transmit audio was refused until the mode changed (#7737).
+    if (m_audio && m_txAudioPrepared) { m_audio->setDaxTxMode(m_daxTxModeBeforeTxAudio); }
     m_txAudioPrepared = false;
     if (m_model) {
         m_model->releaseTransmitDax(RadioModel::DaxTxFlagHolder::Tci);
