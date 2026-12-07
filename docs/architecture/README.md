@@ -54,11 +54,6 @@ context that would otherwise live in tribal knowledge.
   manifest (RFC #5304): where it lives, the Ed25519 signature, the payload and
   patch-bundle schema, and the apply contract the app-side updater implements.
 
-- [`anan-p2-backend-design.md`](anan-p2-backend-design.md) — the original RFC
-  #4970 proposal for the ANAN-G2 openHPSDR Protocol 2 backend (`AnanBackend`),
-  preserved as the historical design record rather than kept in sync with the
-  shipped code line-by-line — see the doc's own header note for what has and
-  hasn't been resolved since it was written.
 - [`flex1500-backend-design.md`](flex1500-backend-design.md) — proposal (not
   approved, queued behind the #5554 backend freeze) for a receive-only,
   clean-room FLEX-1500 USB backend (`flex1500`): its protocol authority, the

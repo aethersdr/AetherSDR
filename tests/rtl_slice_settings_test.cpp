@@ -536,8 +536,8 @@ int main(int argc, char** argv)
                   && injected->restored.rfFrequencyHz == 103'400'000.0,
               "duplicate reported serial shares exact saved state while retaining index-locator provenance");
 
-        // RtlSlices is not the active runtime owner in F3a. Test its approved
-        // fallback and precedence separately, using the actual model scopes.
+        // Test RtlSlices fallback and precedence separately using the actual
+        // model scopes.
         check(RtlSliceSettings(family).patch(100'100'000, 2'400'000, {slice(0, 100'100'000)}),
               "anonymous RtlSlices family document written through owner");
         RtlSliceSettings modelOwner(model.settingsScope());

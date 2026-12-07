@@ -8,24 +8,13 @@
 //
 // This file proves two things:
 //
-//   1. (Confident, no radio involved.) A WIRE-convention tone above centre
-//      lands above centre, and one below lands below, through the whole
-//      spectrum path -- AnanRxDsp feeding WDSP's analyzer, whose Spectrum0()
-//      I/Q swap is now the one place the spectrum is mirrored. This also pins
-//      the analyzer's point order (lowest frequency first) and that DC sits
-//      at the centre point.
-//   2. (CONFIRMED, 2026-08-21 -- was provisional, now pins a bench-verified
-//      fact, not just current code behaviour.) AnanRxDsp's split
-//      (demodulator raw, spectrum mirrored -- the same split Hl2RxDsp
-//      settled on for Protocol 1; the spectrum's mirror is now WDSP's
-//      analyzer's I/Q swap, see item 1) is the actually-correct one for a real
-//      ANAN-G2: `radiocert rx` (real WWV carrier) showed the textbook
-//      USB/DIGU-recover, LSB/DIGL-don't signature, and an independent
-//      RSP1B/SDR++ receiver reproduced the identical pattern at the same
-//      dial/offset geometry -- the two-source bar this comment used to say
-//      was still outstanding. A synthetic tone at a known wire-convention
-//      offset demodulating to the expected audio frequency in USB and LSB,
-//      below, now pins a PROVEN fact.
+//   1. A WIRE-convention tone above centre lands above centre, and one below
+//      lands below, through the whole spectrum path (AnanRxDsp feeding WDSP's
+//      analyzer, whose Spectrum0() I/Q swap mirrors the spectrum). Also pins
+//      point order (lowest frequency first) and DC at the centre point.
+//   2. AnanRxDsp's handedness split (demodulator raw, spectrum mirrored via
+//      WDSP's analyzer I/Q swap): a synthetic tone at a known wire-convention
+//      offset demodulates to the expected audio frequency in USB and LSB.
 //
 // Also includes an AM DC-pedestal regression check mirroring
 // hl2_am_dcblock_test's ratio-based methodology: WDSP's envelope detector is

@@ -601,11 +601,11 @@ Three options:
   no "mirrors Hl2…" comments. Shared WDSP wrappers that already live outside
   those directories are used as they are. This adds a third implementation, but
   not a third copy, and it leaves §2.5 to be done on its own schedule.
-- **C. Adopt the RTL prepared-receiver registry**
-  (`docs/architecture/rtl-receiver-registry.md`). It is engine-shaped rather
-  than HL2-shaped. However, the #5924 ruling records that a second backend
-  adopting those hooks must justify that separately, and the registry is built
-  for multi-receiver ownership that the FLEX-1500 does not need.
+- **C. Adopt the RTL prepared-receiver registry** (`RtlReceiverRegistry`).
+  It is engine-shaped rather than HL2-shaped. However, the #5924 ruling records
+  that a second backend adopting those hooks must justify that separately, and
+  the registry is built for multi-receiver ownership that the FLEX-1500 does not
+  need.
 
 **Decision: B** (maintainer, 2026-11-08).
 The FLEX-1500 is the simplest host-DSP radio the project would support: one
