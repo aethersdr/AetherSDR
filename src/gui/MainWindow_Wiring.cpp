@@ -2992,9 +2992,18 @@ void MainWindow::onSliceRemoved(int id)
         if (SliceModel* rx = m_radioModel.slice(rxId); txRemoved && rx && rx == originalRx) {
             if (!m_radioModel.txSlice()) { rx->setTxSlice(true); }
         }
-        // The RX side closed: the pan split opened for TX goes too. When the TX
-        // side closed, that pan is already gone and this does nothing.
-        closeSplitCreatedPan();
+        // The pan split opened for TX (#7669). When the TX side closed, that pan
+        // is the one going now: only forget it. When the RX side closed, close
+        // it, but a turn later: the backend emits sliceRemoved before
+        // panRemoved, so the closing pan still counts here, and the model's
+        // last-pan refusal would not see that this one is the last.
+        const QPointer<PanadapterModel> createdPan = std::exchange(m_splitCreatedPan, {});
+        if (!txRemoved && createdPan) {
+            // A split begun in between leaves the pan to the operator.
+            QTimer::singleShot(0, this, [this, createdPan] {
+                if (!m_splitActive) { closeSplitPan(createdPan); }
+            });
+        }
         updateSplitState();
     }
 

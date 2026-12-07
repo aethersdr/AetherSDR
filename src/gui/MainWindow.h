@@ -697,6 +697,8 @@ private:
     void enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz);
     // Closes the pan enterSplitOnNewReceiver() opened, when it still exists.
     void closeSplitCreatedPan();
+    // Closes that pan by pointer, for a close deferred past the pan's removal.
+    void closeSplitPan(const QPointer<PanadapterModel>& pan);
     // Split Up N kHz (#311): retunes the TX slice, never the RX slice; with no
     // split yet, enters one at RX + N on rxSliceId (the active slice if -1).
     void applySplitOffsetKHz(double offsetKHz, int rxSliceId = -1);

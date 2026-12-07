@@ -185,7 +185,7 @@ int main()
     check(disable.indexOf("keyedTxSliceChangeRefused(") >= 0
               && disable.indexOf("keyedTxSliceChangeRefused(") < disable.indexOf("m_splitActive = false"),
           "a split on its own TX receiver does not end while keyed (#7553)");
-    const QByteArray closePan = body(mainWindow, "void MainWindow::closeSplitCreatedPan(");
+    const QByteArray closePan = body(mainWindow, "void MainWindow::closeSplitPan(");
     check(closePan.contains("removePanadapter(") && closePan.contains("keyedTxPanCloseRefused("),
           "the created pan is closed through the model, never while it is the keyed TX pan");
     check(disable.indexOf("setTxSlice(true)") >= 0
@@ -198,8 +198,22 @@ int main()
     // The slice-removed teardown closes the created pan too.
     const qsizetype removed = wiring.indexOf("// If the split TX slice was closed, disable split");
     const QByteArray teardown = removed < 0 ? QByteArray() : wiring.mid(removed, 3000);
-    check(teardown.contains("closeSplitCreatedPan()"),
-          "a split torn down by a slice closing closes the pan split opened");
+    const qsizetype txBranch = teardown.indexOf("if (!txRemoved && createdPan)");
+    const qsizetype deferred = teardown.indexOf("QTimer::singleShot(0, this, [this, createdPan]");
+    const qsizetype closes = teardown.indexOf("closeSplitPan(createdPan)");
+    check(teardown.contains("std::exchange(m_splitCreatedPan, {})") && txBranch >= 0,
+          "a split torn down by its TX slice closing only forgets the pan, which is going now");
+    check(txBranch >= 0 && deferred > txBranch && closes > deferred,
+          "a split torn down by its RX slice closing closes the pan split opened, a turn later");
+    // Synchronously, the backend's sliceRemoved runs before its panRemoved, so
+    // the closing pan still counts and the model's last-pan refusal is missed.
+    check(!teardown.left(teardown.indexOf("updateSplitState()")).contains("closeSplitCreatedPan()"),
+          "the slice-removed teardown never closes the pan synchronously");
+    const qsizetype sliceGone = hl2Backend.indexOf("emit sliceRemoved(removedUi);");
+    check(sliceGone >= 0 && hl2Backend.indexOf("emit panRemoved(removedPanId);") > sliceGone,
+          "Hl2Backend retires the slice before the pan, the order the deferral answers");
+    check(body(mainWindow, "void MainWindow::closeSplitPan(").contains("m_radioModel.panadapter(pan->panId()) != pan"),
+          "the deferred close skips a pan that is no longer the one split opened");
 
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "OK", failures,
                 failures == 1 ? "" : "s");

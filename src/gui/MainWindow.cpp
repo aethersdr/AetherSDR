@@ -9684,10 +9684,14 @@ void MainWindow::disableSplit()
 
 void MainWindow::closeSplitCreatedPan()
 {
+    closeSplitPan(std::exchange(m_splitCreatedPan, {}));
+}
+
+void MainWindow::closeSplitPan(const QPointer<PanadapterModel>& pan)
+{
     // The pan SPLIT opened for its TX receiver (#7669). Closed only while it is
     // still that pan; a keyed TX-pan close is refused by the radio (#7553), so
     // it is not asked for, and the pan stays open for the operator to close.
-    const QPointer<PanadapterModel> pan = std::exchange(m_splitCreatedPan, {});
     if (!pan || m_radioModel.panadapter(pan->panId()) != pan) { return; }
     if (m_radioModel.keyedTxPanCloseRefused(pan->panId())) {
         qCWarning(lcDevices) << "Split ended while keyed: its TX pan" << pan->panId()
