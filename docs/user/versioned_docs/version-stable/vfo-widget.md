@@ -19,6 +19,19 @@ Every slice has a VFO widget (the "flag") floating on the spectrum next to its f
 - On XVTR bands: `1446` = 144.6 MHz (the decimal goes after the third digit).
 - Click the slice letter badge to **collapse** the flag to a compact label; click the collapsed label to expand it again. Right-click → Add Spot works in both forms.
 
+### Tuning indicator (CW)
+
+In CW and CWL, a row of small segments to the left of the frequency shows how far the signal you are listening to is from your CW pitch. It appears on the active slice's flag only.
+
+- The pointer above the middle segment marks the pitch. One block lights up: **green** in the middle when you are within 20 Hz, **amber** to the side when you are off.
+- Each side segment covers 40 Hz. The filter sets how many there are: 7 at 150 Hz and wider, 5 at 100 Hz, 3 at 50 Hz.
+- **Block on the right:** you are tuned above the signal. Tune down. **Block on the left:** you are tuned below it. Tune up.
+- Hover over the bar to read the offset: **centered**, **no signal**, or the offset in hertz, for example **tuned 40 Hz high**. Screen readers announce the same text.
+- No block means **no signal**: nothing steady enough to read, or two signals too close together to tell apart.
+- It searches the receive filter plus half its width on either side, up to 150 Hz from the pitch. As you turn the dial, the block follows the last trusted signal while it is still in the search range and new audio arrives. A jump away clears the block until there is a steady reading at the new frequency. Between characters and words, the last reading can stay for about 2.5 seconds.
+- While you transmit, and for half a second after, the bar shows no signal.
+- It works with any CW decoder and with the decoder panel closed. On Flex, without a DAX RX channel assigned to the active slice, the tooltip and screen reader say **RX: shared audio**. This audio mixes all audible slices and follows speaker gain and mute. To listen to the active slice on its own, assign it a DAX RX channel (1–8). If that channel's transport is unavailable, the bar reports **RX: unavailable**.
+
 ### Meter
 
 Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). The choice applies to every flag. Full details are on [Meters](./meters.md).
