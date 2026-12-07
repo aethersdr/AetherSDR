@@ -22,9 +22,24 @@ T getLe(const char* at)
     return qFromLittleEndian<T>(at);
 }
 
+quint32 floatBits(float value)
+{
+    quint32 bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+float bitsFloat(quint32 bits)
+{
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
 } // namespace
 
-bool SpectrumFrameTap::offer(quint32 streamId, const QVector<float>& binsDbm, qint64 emittedNs)
+bool SpectrumFrameTap::offer(quint32 streamId, const QVector<float>& binsDbm, qint64 emittedNs,
+                             const SpectrumDecodeScale& decodeScale)
 {
     if (binsDbm.isEmpty() || binsDbm.size() > SpectrumFrameCodec::kMaxBins) {
         return false;
@@ -40,7 +55,8 @@ bool SpectrumFrameTap::offer(quint32 streamId, const QVector<float>& binsDbm, qi
     if (stream.frame) {
         ++stream.overwritten;
     }
-    stream.frame = DataPlaneSpectrumFrame{streamId, stream.nextSequence++, emittedNs, binsDbm};
+    stream.frame = DataPlaneSpectrumFrame{streamId, stream.nextSequence++, emittedNs, decodeScale,
+                                          binsDbm};
     return true;
 }
 
@@ -83,6 +99,9 @@ QByteArray SpectrumFrameCodec::encode(const DataPlaneSpectrumFrame& frame)
     putLe<quint64>(p + 12, frame.sequence);
     putLe<qint64>(p + 20, frame.emittedNs);
     putLe<quint32>(p + 28, static_cast<quint32>(bins));
+    putLe<quint32>(p + 32, floatBits(frame.decodeScale.minDbm));
+    putLe<quint32>(p + 36, floatBits(frame.decodeScale.maxDbm));
+    putLe<quint64>(p + 40, frame.decodeScale.generation);
     for (qsizetype i = 0; i < bins; ++i) {
         quint32 bits = 0;
         std::memcpy(&bits, &frame.binsDbm[i], sizeof(bits));
@@ -112,6 +131,9 @@ std::optional<DataPlaneSpectrumFrame> SpectrumFrameCodec::decode(const QByteArra
     frame.streamId = getLe<quint32>(p + 8);
     frame.sequence = getLe<quint64>(p + 12);
     frame.emittedNs = getLe<qint64>(p + 20);
+    frame.decodeScale.minDbm = bitsFloat(getLe<quint32>(p + 32));
+    frame.decodeScale.maxDbm = bitsFloat(getLe<quint32>(p + 36));
+    frame.decodeScale.generation = getLe<quint64>(p + 40);
     frame.binsDbm.resize(static_cast<qsizetype>(bins));
     for (quint32 i = 0; i < bins; ++i) {
         const quint32 bits = getLe<quint32>(p + kHeaderBytes + i * 4);

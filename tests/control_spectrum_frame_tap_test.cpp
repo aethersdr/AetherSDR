@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 
+using AetherSDR::SpectrumDecodeScale;
 using AetherSDR::control::DataPlaneSpectrumFrame;
 using AetherSDR::control::SpectrumFrameCodec;
 using AetherSDR::control::SpectrumFrameTap;
@@ -74,6 +75,44 @@ bool testStreamsAreIndependent()
         && check(tap.overwritten(1) == 0 && tap.overwritten(2) == 0, "no cross-stream overwrite");
 }
 
+bool testDecodeScaleIsCarried()
+{
+    SpectrumFrameTap tap;
+    tap.offer(3, bins(4, -60), 1, SpectrumDecodeScale{-130.0f, -40.0f, 7});
+    tap.offer(3, bins(4, -50), 2, SpectrumDecodeScale{-120.0f, -30.0f, 8});
+    const auto frame = tap.take(3);
+    tap.offer(3, bins(4, -50), 3);
+    const auto absolute = tap.take(3);
+    return check(frame && frame->decodeScale.minDbm == -120.0f && frame->decodeScale.maxDbm == -30.0f
+                     && frame->decodeScale.generation == 8,
+                 "the newest frame's decode scale is the one taken")
+        && check(absolute && absolute->decodeScale.generation == 0,
+                 "a frame offered without a scale carries none");
+}
+
+bool testRemovedStreamFreesItsSlot()
+{
+    SpectrumFrameTap tap;
+    // 65 distinct streams in one session, never more than kMaxStreams open.
+    bool ok = true;
+    for (quint32 id = 1; id <= SpectrumFrameTap::kMaxStreams; ++id) {
+        ok = ok && tap.offer(id, bins(2, 0), 1);
+    }
+    ok = check(ok, "streams fill to the cap")
+        && check(!tap.offer(65, bins(2, 0), 1), "a 65th open stream is refused");
+    tap.offer(1, bins(2, 0), 2);
+    tap.offer(1, bins(2, 0), 3);
+    tap.remove(1);
+    ok = ok && check(tap.streamCount() == SpectrumFrameTap::kMaxStreams - 1, "remove frees a slot")
+        && check(!tap.pending(1) && tap.overwritten(1) == 0, "remove drops the stream's frame and counter")
+        && check(tap.offer(65, bins(2, 0), 4), "a 65th distinct stream is admitted after a removal")
+        && check(tap.pending(2), "remove leaves the other streams pending");
+    tap.remove(65);
+    ok = ok && check(tap.offer(1, bins(2, 0), 5), "a removed stream id can come back");
+    const auto back = tap.take(1);
+    return ok && check(back && back->sequence == 1, "a stream that comes back starts its sequence again");
+}
+
 bool testRefusalsChangeNothing()
 {
     SpectrumFrameTap tap;
@@ -99,6 +138,7 @@ bool testCodecRoundTripIsBitExact()
     frame.streamId = 0x40000001u;
     frame.sequence = 0x0102030405060708ull;
     frame.emittedNs = -5;
+    frame.decodeScale = {-150.25f, 10.5f, 0xfedcba9876543210ull};
     frame.binsDbm = {-120.5f, 0.0f, -0.0f, std::numeric_limits<float>::infinity() * -1.0f,
                      std::numeric_limits<float>::denorm_min(), 3.0e38f};
     const QByteArray wire = SpectrumFrameCodec::encode(frame);
@@ -107,6 +147,10 @@ bool testCodecRoundTripIsBitExact()
         && check(back.has_value(), "the encoded frame decodes")
         && check(back->streamId == frame.streamId && back->sequence == frame.sequence
                      && back->emittedNs == frame.emittedNs, "header fields round-trip")
+        && check(back->decodeScale.minDbm == frame.decodeScale.minDbm
+                     && back->decodeScale.maxDbm == frame.decodeScale.maxDbm
+                     && back->decodeScale.generation == frame.decodeScale.generation,
+                 "the decode scale round-trips")
         && check(sameBits(back->binsDbm, frame.binsDbm), "bins round-trip bit for bit");
 }
 
@@ -116,6 +160,7 @@ bool testCodecWireIsLittleEndian()
     frame.streamId = 0x11223344u;
     frame.sequence = 1;
     frame.emittedNs = 2;
+    frame.decodeScale = {-130.0f, -40.0f, 0x0102030405060708ull};   // 0xc3020000, 0xc2200000
     frame.binsDbm = {1.0f};   // 0x3f800000
     const QByteArray w = SpectrumFrameCodec::encode(frame);
     const unsigned char expected[] = {
@@ -124,6 +169,9 @@ bool testCodecWireIsLittleEndian()
         1, 0, 0, 0, 0, 0, 0, 0,
         2, 0, 0, 0, 0, 0, 0, 0,
         1, 0, 0, 0,
+        0x00, 0x00, 0x02, 0xc3,
+        0x00, 0x00, 0x20, 0xc2,
+        8, 7, 6, 5, 4, 3, 2, 1,
         0x00, 0x00, 0x80, 0x3f};
     return check(w.size() == static_cast<qsizetype>(sizeof(expected))
                      && std::memcmp(w.constData(), expected, sizeof(expected)) == 0,
@@ -164,6 +212,8 @@ int main()
     const bool ok = testLatestFrameWins()
         & testSequenceShowsDrops()
         & testStreamsAreIndependent()
+        & testDecodeScaleIsCarried()
+        & testRemovedStreamFreesItsSlot()
         & testRefusalsChangeNothing()
         & testCodecRoundTripIsBitExact()
         & testCodecWireIsLittleEndian()
