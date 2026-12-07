@@ -45,7 +45,10 @@ transmit moves to it. Ending the split moves transmit back to the receive slice
 and closes that panadapter. The second receiver takes one of the board's
 receivers, so split needs a free one, and fewer are free at wider spans.
 Transmit cannot move while you are keyed, so split starts and ends only
-between overs.
+between overs. Closing the receive slice's panadapter also ends the split. With
+a third receiver open, the transmit panadapter then closes too and transmit
+moves to the first receiver still open. It stays open, and keeps transmit, when
+it is the last panadapter left or you are keyed.
 
 AetherSDR waits for the radio to identify and publish the new slice before
 assigning it as the split transmitter. Ending split while creation is pending
