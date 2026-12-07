@@ -160,6 +160,7 @@ TuningEstimator::Frame TuningEstimator::analyze(std::span<const float> mono, Win
     if (static_cast<int>(levels.size()) < kMinNoiseBins) {
         return f; // too narrow a filter to tell a tone from its noise
     }
+    f.noiseBins = static_cast<int>(levels.size());
     f.noiseDb = medianOf(levels);
     f.snrDb = f.peakDb - f.noiseDb;
 
@@ -207,14 +208,27 @@ TuningSteadiness::Reading TuningSteadiness::push(const TuningEstimator::Frame& f
     // by 10 dB or more, and a frame whose noise dips low reads its noise peak
     // as a tone.
     std::vector<double> noiseLevels;
+    int noiseBins = 0;
     for (const auto& f : m_frames) {
         if (f.valid) {
             noiseLevels.push_back(f.noiseDb);
+            noiseBins += f.noiseBins;
         }
     }
     const double noiseDb = noiseLevels.empty() ? 0.0 : medianOf(noiseLevels);
-    const auto isKeyed = [this, noiseDb](const TuningEstimator::Frame& f) {
-        return f.valid && f.peakDb - noiseDb >= m_params.minSnrDb;
+    // Just after a reset the reference rests on a few bins (3 a frame in a
+    // 50 Hz filter) and can sit low, so a frame must clear it by more; the
+    // extra falls as 1/sqrt(bins) and is 0 once the hold has holdFrames valid
+    // frames.
+    double minSnrDb = m_params.minSnrDb;
+    if (noiseBins > 0) {
+        const double fullBins = std::max(m_params.holdFrames, 1) * static_cast<double>(noiseBins)
+                                / static_cast<double>(noiseLevels.size());
+        minSnrDb += m_params.thinNoiseDb
+                    * std::max(0.0, 1.0 / std::sqrt(static_cast<double>(noiseBins)) - 1.0 / std::sqrt(fullBins));
+    }
+    const auto isKeyed = [minSnrDb, noiseDb](const TuningEstimator::Frame& f) {
+        return f.valid && f.peakDb - noiseDb >= minSnrDb;
     };
     Reading r;
     std::vector<double> keyed;
