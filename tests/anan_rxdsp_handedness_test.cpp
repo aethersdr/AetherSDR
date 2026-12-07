@@ -1,4 +1,4 @@
-// aetherd ANAN P2 Phase 1b -- AnanRxDsp handedness + DC-blocker test.
+// AnanRxDsp handedness + DC-blocker test.
 //
 // Read this header carefully before changing any expected value in this file:
 // the HPSDR wire carries IQ in conjugate order — exp(-jwt) instead of

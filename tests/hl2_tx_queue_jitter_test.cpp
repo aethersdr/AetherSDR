@@ -2,7 +2,7 @@
 // mid-over. Whole Hl2TxDsp blocks are queued at the nominal rate, each late by
 // a bounded amount, and the EP2 packets MetisClient builds are read back. Time
 // is virtual, counted in EP2 samples (one buildNextControlPacket() per packet).
-// The lateness schedules use the gap lengths measured on hardware (hl2-lab d167).
+// The lateness schedules use realistic hardware gap lengths.
 
 #include "core/backends/hl2/Hl2TxDsp.h"
 #include "core/backends/hl2/MetisClient.h"
@@ -477,7 +477,7 @@ int main(int argc, char** argv)
               "a starvation followed by on-time blocks leaves no backlog, so nothing is trimmed");
     }
 
-    // ---- A PAUSE THEN A BURST (hl2-lab d226): the backlog is trimmed once ----
+    // ---- A PAUSE THEN A BURST: the backlog is trimmed once ----
     //
     // Delivery stops for `pauseMs` mid-over; every block due in that time then
     // arrives in one burst. Untrimmed, the backlog rides as latency to the end

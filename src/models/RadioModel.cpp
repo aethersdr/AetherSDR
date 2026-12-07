@@ -401,11 +401,8 @@ QJsonObject clientInfoToJson(quint32 handle,
 
 } // namespace
 
-// aetherd Gap A (HL2 Phase 1c): the minimal backend-selection seam. Maps a radio
-// family string to its IRadioBackend. "flex" (the default, and any unrecognized
-// value) preserves the historical hard-wired FlexBackend; "hl2" selects the
-// Hermes-Lite 2 backend and "icom" the Icom networked-radio backend. A fuller
-// step-3 registry supersedes this later.
+// Maps a radio family string ("flex", "hl2", "anan", "icom", "rtl", "sim") to
+// its IRadioBackend implementation.
 
 // Debounced store write of the operating state, for a backend whose declared
 // ClientSettingsDomains make the client its memory (#4603). Gated by the same
@@ -761,10 +758,8 @@ std::unique_ptr<IRadioBackend> RadioModel::makeBackend(const QString& family,
 {
     if (family.compare(QLatin1String("hl2"), Qt::CaseInsensitive) == 0)
         return std::make_unique<hl2::Hl2Backend>();
-    // ANAN-G2 (openHPSDR Protocol 2). Like HL2 this is a pure seam backend —
-    // it owns no RadioConnection and no PanadapterStream, so the
-    // dynamic_cast chain in setupBackend() correctly skips it too. RX-only
-    // in this phase (aetherd ANAN P2 Phase 1b); canTransmit is false.
+    // ANAN-G2 (openHPSDR Protocol 2). Pure seam backend — owns no
+    // RadioConnection or PanadapterStream; RX-only (canTransmit is false).
     if (family.compare(QLatin1String("anan"), Qt::CaseInsensitive) == 0)
         return std::make_unique<anan::AnanBackend>();
     // Icom networked radios (IC-705, IC-7300MK2, …). Like HL2 this is a pure

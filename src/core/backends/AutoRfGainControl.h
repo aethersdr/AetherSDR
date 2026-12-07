@@ -45,10 +45,8 @@ public:
 
     // Which control law is running, and which this backend has.
     //
-    // STRINGS RATHER THAN AN ENUM ON PURPOSE: the set of laws is a backend's
-    // private business and this seam carries no opinion about it. The HL2's
-    // release condition is a genuinely open question (#5535) and the bench has
-    // to be able to argue with the answer without a rebuild.
+    // Strings rather than an enum so the set of control laws stays private to
+    // each backend and the seam carries no opinion about it.
     //
     // `setLaw` returns false and changes nothing when the name is not one this
     // backend has. Callers report that rather than guessing.

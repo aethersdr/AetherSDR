@@ -29,9 +29,6 @@
 //
 // No socket: see Hl2PersistHarness.h. The radio is never keyed (the drive is a
 // setpoint; the transmit gate stays shut). The settings profile is isolated.
-//
-// NOT COVERED: the wire. That the restored mode, passband, drive and gain
-// reach a real radio is the bench half.
 
 #include "Hl2PersistHarness.h"
 

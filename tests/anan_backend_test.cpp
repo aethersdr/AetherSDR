@@ -1,16 +1,8 @@
-// aetherd ANAN P2 Phase 1b -- AnanBackend unit test.
+// AnanBackend unit test.
 //
-// Tests the pieces testable without a live radio: capabilities() defaults,
-// mode-string parsing (including bare "CW" and "NFM", since a mode name that
-// appears in TCI's modulations_list but isn't mapped silently becomes USB),
-// the CW BFO free function, and the passband-reset-only-on-an-ACTUAL-mode-change
-// idempotence rule (mirrors Hl2Backend::setSliceMode's own behavior).
-//
-// Does NOT test connectRadio()'s socket behavior -- that is what commits
-// 1-3's own tests (P2Protocol directly; P2Client/AnanRxDsp indirectly, by
-// construction) already cover from the wire and DSP ends, plus radiocert rx
-// on the bench once this backend is actually reachable from the GUI
-// (commit 5).
+// Tests capabilities() defaults, mode-string parsing (including bare "CW" and
+// "NFM"), the CW BFO free function, and passband-reset idempotence on mode
+// changes without a live radio.
 
 #include "TestSettingsProfile.h"
 #include "SeamThreadAffinityProbe.h"

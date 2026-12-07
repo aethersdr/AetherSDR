@@ -1,4 +1,4 @@
-// Pins the stream-free telemetry poll cadence (roadmap item #15).
+// Pins the stream-free telemetry poll cadence.
 //
 // The cadence is the only part of the poller with a judgement in it, and it is
 // the part that will look arbitrary to the next reader — which is exactly the

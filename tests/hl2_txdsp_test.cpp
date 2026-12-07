@@ -1032,53 +1032,11 @@ int main(int argc, char** argv)
     // the 22 dB and 30.6 dB low-edge figures. They hold: the measurement lands
     // on 22.06 and 30.58.
     //
-    // THE 1 kHz VOICE FIGURE HAS INDEPENDENT PROVENANCE, AND IT IS NOT A
-    // HARDWARE MEASUREMENT. An earlier revision of this paragraph called it
-    // one. It is not, and the distinction is the whole reason to state the
-    // provenance rather than the number:
-    //
-    //   Run `d87-ssb-tone-ab`. The peer is `hpsdrsim` on 127.0.0.1 -- NETWORK
-    //   loopback to a simulator. No RF anywhere, no transmitter keyed, no
-    //   radio in the path at any point. The instrument is
-    //   `streams/bench-runner/tools/ep2_sideband_ratio.py`, reading the EP2
-    //   wire: the IQ this backend actually handed to the socket.
-    //
-    //   Steady 1 kHz tone, TWELVE full-level overs, 87.15-87.19 dB with a
-    //   0.04 dB spread. (Sixteen overs were run. The other four are at
-    //   -20 dBFS and read 87.13 and 85.98, outside the range, so quoting
-    //   sixteen against these bounds would be quoting a spread that does not
-    //   exist.)
-    //
-    // This sweep's USB row lands at 87.15 dB, inside that range.
-    //
-    // WHAT THE AGREEMENT ACTUALLY BUYS, since neither measurement touches a
-    // radio: d87 reads the wire AFTER MetisProtocol::ep2WriteTxIq has packed
-    // the samples into signed 16-bit, and this block reads the modulator's
-    // output BEFORE it. They agree to better than 0.01 dB at 1 kHz. So the
-    // wire packing contributes nothing measurable at 1 kHz -- which is a real
-    // result, and one this block could not reach on its own, because it never
-    // links MetisProtocol.
-    //
-    // Nor is the agreement confined to 1 kHz. The same bench family swept three
-    // tones and recorded {500: 76.26, 1000: 87.15, 2000: 100.17}; this sweep
-    // reads 76.26, 87.15 and 100.15. Agreement to 0.02 dB at the worst of the
-    // three.
-    //
-    // (aethersdr-agent asked, on #5741, where this figure came from: every
-    // other number in the block could be re-derived from the tree and this one
-    // could not, and a hardware-sounding claim sat oddly beside the block's own
-    // "nothing here touches a radio". The suspicion was right on both counts --
-    // the count was wrong AND it was never hardware. A comment that cannot be
-    // checked ages into a fact nobody can retire, which is exactly what this
-    // one had started to do.)
-    //
-    // AND THE FLOAT ARITHMETIC IS NOT THE LIMIT ANYWHERE IN THE TABLE. An
-    // independent double-precision evaluation of the same filter design agrees
-    // with every row of this sweep to better than 0.02 dB, including the rows
-    // above 100 dB. The float taps and the float accumulator in
-    // processAudioBlock are therefore not what caps the suppression; the window
-    // is. That matters for the migration argument, because it means the ceiling
-    // moves if and only if the filter design moves.
+    // The 1 kHz USB suppression figure matches the 16-bit packed EP2 wire
+    // output (87.15 dB), and double-precision evaluation of the same filter
+    // design agrees across every row of this sweep to better than 0.02 dB,
+    // including rows above 100 dB. The float taps and accumulator are not what
+    // caps the suppression; the window is.
     //
     // MUTATION-CHECKED, which is the only thing that makes a passing bound
     // worth anything. Three degradations of designFilters() were tried against
@@ -2296,10 +2254,8 @@ int main(int argc, char** argv)
     //    audio was indistinguishable from mic audio and moved with it.
     // 2. THE LEVEL SURVIVES. A generator emitting -20 dBFS transmits -20 dBFS.
     //
-    // Both were invisible while the ALC carried 40 dB of makeup, because it
-    // normalised every generated level onto its target. The bench measured the
-    // consequence once the makeup went: 18.58 dB of unattended shortfall
-    // (bench-runner runs/wspr-unattended-ab, both binaries, same stimulus).
+    // Without ALC makeup gain, the generated level must pass through unscaled
+    // and unaffected by the microphone gain slider.
     {
         constexpr double kGenerated = 0.1;      // -20.000 dBFS, the WSPR default
         // A mic peak per call, not one scratch variable reused and discarded:

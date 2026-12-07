@@ -498,11 +498,8 @@ int main()
 
     // ---- 9. THE BINARY CONTROLLER IS A CONFIGURATION, NOT A REWRITE -------
     //
-    // ON8ST's own sweep puts the entire 0 % -> 86 % clipping transition inside
-    // six decibels, against a smallest useful step of three. If the bench
-    // confirms that, the right control is a per-band high/low decision with a
-    // long hold rather than a ramp. That control is THIS function under
-    // `binaryHighLowConfig` — same state machine, same guards, same tests.
+    // `binaryHighLowConfig` runs the same state machine and guards as a
+    // per-band two-state high/low switch with a long hold.
     {
         const AutoGainConfig bin = binaryHighLowConfig(26, 60000);
         const RunResult r = run(bin, Plant{10}, 4000, 100, 26);
