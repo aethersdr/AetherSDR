@@ -47,8 +47,9 @@ private:
 };
 
 // While a radio is connected, macOS holds an NSActivityLatencyCritical activity
-// beside keepAppActive()'s, so timers keep full precision with the app in the
-// background. It changes no sleep or App Nap behaviour. Elsewhere begin returns
+// beside keepAppActive()'s. It asks macOS for its highest timer and I/O
+// precision with the app in the background; no in-app measurement yet shows a
+// difference. It changes no sleep or App Nap behaviour. Elsewhere begin returns
 // nullptr and the hold stays released. One per RadioModel; the OS ORs them.
 #ifdef Q_OS_MACOS
 void* beginLatencyCriticalActivity();

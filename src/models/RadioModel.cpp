@@ -7818,7 +7818,7 @@ void RadioModel::onConnected()
     // turned it off (#6192). The only idle-sleep block AetherSDR takes.
     if (sleepInhibitWhileConnected())
         m_sleepInhibitor.acquire(QStringLiteral("AetherSDR connected to radio"));
-    m_latencyCritical.set(true);   // macOS timer precision while connected
+    m_latencyCritical.set(true);   // macOS: asks for timer precision while connected
 
     // A fresh command session is the one thing that makes a firmware retry
     // unambiguous again: any `file update` status arriving now belongs to this

@@ -3279,7 +3279,7 @@ private:
     void restoreAutomationSliceFixtureBaseline();
 
     SleepInhibitor m_sleepInhibitor;     // prevents OS idle sleep while connected
-    LatencyCriticalHold m_latencyCritical;   // macOS full timer precision while connected
+    LatencyCriticalHold m_latencyCritical;   // macOS: asks for timer precision while connected
     bool m_radioWakeActive = false;
     quint64 m_radioWakeGeneration = 0;
     QString m_radioWakeModel;
