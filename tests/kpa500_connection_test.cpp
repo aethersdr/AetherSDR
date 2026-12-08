@@ -308,10 +308,10 @@ public:
         follow.m_parser.feed("^ON1;");
         check("Explicit wake resumes only after ON readback", !follow.m_powerCheckOnly && follow.lastStatus().powerOn == true);
 
-        // ── Faceplate power-off: slow poll must never send the wake byte ──────
-        // With ^SP; removed from the slow-poll rotation and only queried as a
-        // follow-up to ^ON1;, silence after a faceplate power-off must not send
-        // any byte that could re-wake the amplifier.
+        // ── Faceplate power-off: silence window and stale replies must never send P ──
+        // m_speakerQueryPending is true from the setPower(true) above but harmless:
+        // the SP consumption path lives inside the connect-cmd transition block, which
+        // is not entered when m_connectCmdsDone is already forced to true here.
         follow.m_connectCmdsDone = true;
         follow.m_parser.feed("^WS000 000;^OS0;");
         writes.clear();
@@ -328,14 +328,38 @@ public:
             check("Faceplate power-off: silence window never emits a byte containing P",
                   !wakeByteEmitted);
         }
-        // ^SP; must follow a fresh ^ON1; reply, not come from the slow-poll timer.
+
+        // Ozy311 P2 regression: a stale ^ON1; from before the faceplate power-off
+        // (delayed 0.7–8 s in the serial buffer) arrives after the first quiet-mode
+        // probe.  The protocol cannot distinguish it from a genuine probe response;
+        // the guard is m_speakerQueryPending being false (already consumed at the
+        // initial connect), not m_powerCheckPending.  No byte containing P must be
+        // emitted even as the connect-cmd sequence re-runs for the quiet-mode exit.
+        const int nConnect = static_cast<int>(Kpa500::connectCommands().size());
         writes.clear();
+        follow.m_speakerQueryPending = false;    // flag already consumed at connect time
         follow.m_lastPowerCheckAt = follow.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
-        follow.fastPollTick();   // power-check mode fires ^ON;
-        follow.m_parser.feed("^ON1;");
-        check("^SP; is queried exactly once immediately after a fresh ^ON1; reply",
-              writes.contains("^ON;") && writes.contains("^SP;")
-              && writes.count("^SP;") == 1);
+        follow.fastPollTick();                   // quiet mode fires ^ON;
+        follow.m_parser.feed("^ON1;");           // stale pre-shutdown reply arrives
+        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
+        {
+            bool wakeByteEmitted = false;
+            for (const QString& w : writes) {
+                if (w.contains(QLatin1Char('P'))) { wakeByteEmitted = true; }
+            }
+            check("Stale ^ON1; matching quiet-mode probe: no byte containing P emitted (Ozy P2)",
+                  !wakeByteEmitted);
+        }
+
+        // ^SP; must come after the connect-cmd sequence via fastPollTick when
+        // m_speakerQueryPending is set — not immediately after ^ON1;.
+        writes.clear();
+        follow.m_connectCmdsDone = false;
+        follow.m_connectCmdIndex = 0;
+        follow.m_speakerQueryPending = true;
+        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
+        check("^SP; is sent exactly once after connect-cmds when speakerQueryPending is set",
+              writes.contains("^SP;") && writes.count("^SP;") == 1);
 
         // ── controlAvailable() TX interlock ──────────────────────────────────
         // Confirm that each blocking condition suppresses controlAvailable() and

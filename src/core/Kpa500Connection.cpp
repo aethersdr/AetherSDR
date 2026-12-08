@@ -90,13 +90,6 @@ Kpa500Connection::Kpa500Connection(QObject* parent)
                 emit controlAvailabilityChanged();
             }
             m_powerCheckPending = false;
-            // Query speaker state immediately after the amp confirms it is on.
-            // Sending ^SP; here (not from a timer) closes the race where a
-            // faceplate power-off leaves the amp quiet for ~3 s while the slow
-            // poll still had a pending ^SP; containing the bootloader wake byte P.
-            if (!m_powerCheckOnly && next.powerOn == true && !maintenanceBusy()) {
-                sendRaw(Kpa500::buildQuery("SP"));
-            }
         }
         m_status = next;
         m_received[cmd] = m_clock.elapsed();
@@ -316,6 +309,7 @@ void Kpa500Connection::onTransportUp()
     m_powerOffRequested = false;
     m_powerCheckOnly = false;
     m_powerCheckPending = false;
+    m_speakerQueryPending = true;   // query SP once after amp identity is confirmed
     m_wakeTicks = 0;
     m_sentBand = m_failedBand = m_manualBand = -1;
     report("CONNECTED " + description());
@@ -380,6 +374,7 @@ void Kpa500Connection::onTransportDown(const QString& reason)
     m_status = {};
     m_received.clear();
     m_powerCheckPending = false;
+    m_speakerQueryPending = false;
     m_sentBand = m_failedBand = m_manualBand = -1;
     if (m_detected) {
         m_detected = false;
@@ -441,6 +436,15 @@ void Kpa500Connection::fastPollTick()
             return;
         }
         m_connectCmdsDone = true;
+        // One-shot speaker state query after the amp is identified.
+        // ^SP; contains the bootloader wake byte P, so it must never be on a
+        // timer.  Sending it here — after identity is confirmed and only when
+        // the flag was set by a fresh transport-up or an explicit setPower(true)
+        // — ensures a delayed or stale ^ON1; can never trigger the write.
+        if (m_speakerQueryPending && m_status.powerOn.value_or(false) && !maintenanceBusy()) {
+            m_speakerQueryPending = false;
+            sendRaw(Kpa500::buildQuery("SP"));
+        }
     }
 
     // Rotate through fast-poll commands.
@@ -544,6 +548,7 @@ void Kpa500Connection::setPower(bool on)
     m_powerCheckPending = false;
     m_lastPowerCheckAt = m_clock.elapsed();
     if (on) {
+        m_speakerQueryPending = true;   // refresh SP once after the wake is confirmed
         sendRaw(Kpa500::buildPowerOn());
         m_lastPowerCheckAt -= kPowerCheckMs;
         m_wakeTicks = 10; // Give boot checks two seconds without poll traffic.

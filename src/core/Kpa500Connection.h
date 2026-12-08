@@ -206,6 +206,11 @@ private:
     bool m_powerOffRequested{false};
     bool m_powerCheckOnly{false};
     bool m_powerCheckPending{false};
+    // Set on fresh transport-up and on an explicit setPower(true) so the
+    // speaker state is queried once after the amp is confirmed on and
+    // identified.  Never set by the reply parser: a delayed ^ON1; must not
+    // trigger the wake-byte-bearing ^SP;.
+    bool m_speakerQueryPending{false};
     qint64 m_lastPowerCheckAt{0};
     int m_wakeTicks{0};
     int m_txBand{-1};
