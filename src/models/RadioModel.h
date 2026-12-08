@@ -2624,7 +2624,10 @@ private:
     qint64 m_cwxMayPlayUntilMs{0};
     // A radio-side macro (`cwx macro send N`) was queued and has no character
     // count, so it may still be keying after its intent ended at hand-off.
-    // Cleared by a CWX clear, a drained batch behind it, or a new session.
+    // Cleared by a CWX clear, a drained batch behind it, an operator cancel or
+    // a new session; there is no time bound. Until then cwxTextFrom() is
+    // false for every request, so a TCI cw_msg cannot replace even its own
+    // client's text: it is queued behind it or refused, never keyed over it.
     bool m_cwxUntrackedMacroQueued{false};
     bool cwxMayStillBePlaying() const;
     void finishCwxDispatch(int epoch, bool untrackedMacro, TxCoordinator::Intent intent);

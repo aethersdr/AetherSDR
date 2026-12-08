@@ -5852,7 +5852,12 @@ void TciServer::noteCwMacrosStop(TciClient* client)
     }
     // Read as the stop arrives, before the protocol's queued clear runs: the
     // stop is this client's own only if nothing stopped or cleared since its
-    // own text went out or its last own closure.
+    // own text went out or its last own closure. A client's first cw_macros
+    // records its counts in a queued call after admission, so a cw_macros and
+    // its cw_macros_stop handled before that call runs (one frame, say) find
+    // no counts: the stop is not own, and a cw_msg after it is refused, not
+    // held. That is intended: it errs toward not keying, and loggers send
+    // their stop seconds after the text.
     const bool own = state->cwTextCounts && *state->cwTextCounts == cwCountsOf(*m_model);
     // Queued behind the protocol's own queued clear, so these counts include it.
     QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), own] {

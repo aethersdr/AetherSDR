@@ -506,7 +506,10 @@ private:
         TxCoordinator::Request pttRequest;
         // CW text this client sent. The last one takes new text; an older one
         // stays only while its text is still going out (a trx:false in between
-        // retires the request without stopping the text).
+        // retires the request without stopping the text). Ended entries are
+        // pruned only when the client next sends text; until then they are
+        // harmless, because RadioModel::cwxTextFrom() matches a request only
+        // while its intent is still the current CWX intent.
         QList<TxCoordinator::Request> cwTextRequests;
         // Bumped by each cw_msg from this client: a newer one drops its
         // waiting one. Another client's message never does.
