@@ -427,6 +427,27 @@ static void testReassembler()
     check(sweepOut.size() == 1, "a ~496-byte scope sweep is NOT dropped by the frame cap");
     check(sweepOut[0].size() == sweep.size(), "and arrives whole");
 
+    // Extra leading 0xFE preambles (e.g. 3+ 0xFE bytes) collapse cleanly.
+    r.reset();
+    const auto triplePreamble = r.feed(
+        std::vector<std::uint8_t>{0xFE, 0xFE, 0xFE, 0xE0, 0xA4, 0xFB, 0xFD});
+    check(triplePreamble.size() == 1
+              && bytesAre(triplePreamble[0], {0xFE, 0xFE, 0xE0, 0xA4, 0xFB, 0xFD}),
+          "a third leading 0xFE preamble is ignored instead of shifting the frame");
+    const auto parsedTriple = triplePreamble.empty()
+        ? std::nullopt : parseFrame(triplePreamble[0]);
+    check(parsedTriple && parsedTriple->to == 0xE0 && parsedTriple->from == 0xA4
+              && parsedTriple->isOk(),
+          "collapsed triple-preamble frame parses cleanly");
+
+    r.reset();
+    (void)r.feed(std::vector<std::uint8_t>{0xFE, 0xFE});
+    const auto splitExtra = r.feed(
+        std::vector<std::uint8_t>{0xFE, 0xFE, 0xFE, 0xE0, 0x8E, 0xFA, 0xFD});
+    check(splitExtra.size() == 1
+              && bytesAre(splitExtra[0], {0xFE, 0xFE, 0xE0, 0x8E, 0xFA, 0xFD}),
+          "extra leading 0xFE preambles split across chunks collapse cleanly");
+
     // A runaway frame is still capped rather than growing without bound.
     r.reset();
     std::vector<std::uint8_t> runaway{0xFE, 0xFE};
@@ -456,6 +477,12 @@ static void testModes()
     check(modeFromNeutral("FM", data) == CivMode::Fm && !data, "plain FM has no data flag");
     check(modeFromNeutral("CW", data) == CivMode::Cw, "bare CW maps, not just CWU");
     check(modeFromNeutral("CWL", data) == CivMode::CwR, "CWL is CW-reverse");
+    check(modeFromNeutral("CWR", data) == CivMode::CwR && !data,
+          "CWR alias maps to CW-reverse without setting DATA");
+    check(modeToNeutral(CivMode::CwR, false) == "CWL",
+          "CW-reverse continues to emit canonical CWL");
+    check(filterForWidthHz("CWR", 500) == 2 && passbandCentreHz("CWR", 500) == 0,
+          "CWR alias uses the CW filter ladder and passband centre");
     // No IC-705 equivalent: refuse rather than silently substituting USB.
     check(!modeFromNeutral("SAM", data).has_value(), "SAM has no equivalent and is refused");
     check(!modeFromNeutral("DRM", data).has_value(), "DRM has no equivalent and is refused");
@@ -1130,6 +1157,116 @@ static void testNetworkSettingDecoding()
           "SET-menu Network Name rejects control characters");
 }
 
+static void testExtendedControlHelpers()
+{
+    // IC-7300MK2 43-entry CW speed table (6..48 WPM).
+    check(kMk2CwSpeedRawStarts.size() == 43, "MK2 CW speed table has exactly 43 entries");
+    check(cwSpeedWpmToRaw(6, true) == 0 && cwSpeedWpmToRaw(7, true) == 7
+              && cwSpeedWpmToRaw(27, true) == 128 && cwSpeedWpmToRaw(48, true) == 250,
+          "MK2 CW speed table matches measured firmware boundaries");
+    for (int wpm = kCwSpeedMinWpm; wpm <= kCwSpeedMaxWpm; ++wpm) {
+        check(cwSpeedRawToWpm(cwSpeedWpmToRaw(wpm, true), true) == wpm,
+              "every MK2 CW speed 6..48 WPM round-trips through 14 0C raw");
+        check(cwSpeedRawToWpm(cwSpeedWpmToRaw(wpm, false), false) == wpm,
+              "every generic CW speed 6..48 WPM round-trips through linear 14 0C raw");
+    }
+    check(cwSpeedRawToWpm(6, true) == 6 && cwSpeedRawToWpm(7, true) == 7
+              && cwSpeedRawToWpm(255, true) == 48,
+          "MK2 CW speed raw bucket boundaries decode accurately");
+
+    // Stepped NR (0..15) and COMP (0..10) hardware midpoint scaling.
+    check(nrStepToRaw(0) == 8 && nrStepToRaw(15) == 248,
+          "NR 0..15 encodes to hardware step midpoints 8..248");
+    for (int step = 0; step <= kNrStepMax; ++step) {
+        check(rawToNrStep(nrStepToRaw(step)) == step,
+              "every NR step 0..15 round-trips cleanly");
+        const int pct = nrRawToPercent(nrStepToRaw(step));
+        check(nrRawToPercent(nrPercentToRaw(pct)) == pct,
+              "quantized NR percent round-trips without slider snap-back");
+    }
+    check(compStepToRaw(0) == 11 && compStepToRaw(10) == 244,
+          "COMP 0..10 encodes to hardware step midpoints 11..244");
+    for (int step = 0; step <= kCompStepMax; ++step) {
+        check(rawToCompStep(compStepToRaw(step)) == step,
+              "every COMP step 0..10 round-trips cleanly");
+    }
+
+    // 16 43 TSQL on/off.
+    check(bytesAre(cmdReadToneSquelch(0xB6), {0xFE, 0xFE, 0xB6, 0xE0, 0x16, 0x43, 0xFD}),
+          "TSQL read is 16 43");
+    check(bytesAre(cmdSetToneSquelch(0xB6, true), {0xFE, 0xFE, 0xB6, 0xE0, 0x16, 0x43, 0x01, 0xFD}),
+          "TSQL enable is 16 43 01");
+    check(decodeBoolFunction(std::array<std::uint8_t, 1>{0x00}) == false
+              && decodeBoolFunction(std::array<std::uint8_t, 1>{0x01}) == true
+              && !decodeBoolFunction(std::array<std::uint8_t, 1>{0x02}),
+          "boolean function decoder accepts 00/01 and rejects out-of-range values");
+
+    // 15 05 composite squelch.
+    check(bytesAre(cmdReadCompositeSquelch(0xA4), {0xFE, 0xFE, 0xA4, 0xE0, 0x15, 0x05, 0xFD}),
+          "composite squelch read is 15 05");
+    check(decodeSquelchOpen(std::array<std::uint8_t, 1>{0x01}) == true
+              && decodeSquelchOpen(std::array<std::uint8_t, 1>{0x00}) == false
+              && !decodeSquelchOpen(std::array<std::uint8_t, 2>{0x00, 0x01}),
+          "composite squelch status decodes strictly as 1-byte boolean");
+
+    // 16 56 IF filter shape.
+    check(bytesAre(cmdReadIfFilterShape(0xB6), {0xFE, 0xFE, 0xB6, 0xE0, 0x16, 0x56, 0xFD}),
+          "IF filter shape read is 16 56");
+    check(bytesAre(cmdSetIfFilterShape(0xB6, IfFilterShape::Soft),
+                   {0xFE, 0xFE, 0xB6, 0xE0, 0x16, 0x56, 0x01, 0xFD}),
+          "IF filter shape SOFT is 16 56 01");
+    check(decodeIfFilterShape(std::array<std::uint8_t, 1>{0x00}) == IfFilterShape::Sharp
+              && decodeIfFilterShape(std::array<std::uint8_t, 1>{0x01}) == IfFilterShape::Soft
+              && !decodeIfFilterShape(std::array<std::uint8_t, 1>{0x02}),
+          "IF filter shape decodes Sharp/Soft and rejects invalid values");
+
+    // 1A 04 AGC time constant.
+    check(bytesAre(cmdReadAgcTimeConstant(0xB6), {0xFE, 0xFE, 0xB6, 0xE0, 0x1A, 0x04, 0xFD}),
+          "AGC time constant read is 1A 04");
+    check(bytesAre(cmdSetAgcTimeConstant(0xB6, 13),
+                   {0xFE, 0xFE, 0xB6, 0xE0, 0x1A, 0x04, 0x13, 0xFD}),
+          "AGC time constant 13 encodes as BCD 0x13");
+    check(decodeAgcTimeConstant(std::array<std::uint8_t, 1>{0x00}) == 0
+              && decodeAgcTimeConstant(std::array<std::uint8_t, 1>{0x13}) == 13
+              && !decodeAgcTimeConstant(std::array<std::uint8_t, 1>{0x14})
+              && !decodeAgcTimeConstant(std::array<std::uint8_t, 1>{0x0A}),
+          "AGC time constant decodes 00..13 BCD and rejects out-of-range/non-BCD");
+    check(agcTimeConstantSeconds(0, false) == 0.0
+              && agcTimeConstantSeconds(1, false) == 0.1
+              && agcTimeConstantSeconds(13, false) == 6.0
+              && agcTimeConstantSeconds(1, true) == 0.3
+              && agcTimeConstantSeconds(13, true) == 8.0
+              && !agcTimeConstantSeconds(14, false),
+          "AGC time constant lookup matches SSB/CW/RTTY and AM tables");
+
+    // 16 32 / 14 05 APF width and center.
+    check(bytesAre(cmdReadApfWidth(0xB6), {0xFE, 0xFE, 0xB6, 0xE0, 0x16, 0x32, 0xFD}),
+          "APF width read is 16 32");
+    check(bytesAre(cmdSetApfWidth(0xB6, ApfWidth::Narrow),
+                   {0xFE, 0xFE, 0xB6, 0xE0, 0x16, 0x32, 0x03, 0xFD}),
+          "APF narrow write is 16 32 03");
+    check(decodeApfWidth(std::array<std::uint8_t, 1>{0x02}) == ApfWidth::Mid
+              && !decodeApfWidth(std::array<std::uint8_t, 1>{0x04}),
+          "APF width decodes 0..3 and rejects invalid codes");
+    check(bytesAre(cmdReadApfCenter(0xB6), {0xFE, 0xFE, 0xB6, 0xE0, 0x14, 0x05, 0xFD}),
+          "APF center read is 14 05");
+    check(bytesAre(cmdSetApfCenter(0xB6, 128),
+                   {0xFE, 0xFE, 0xB6, 0xE0, 0x14, 0x05, 0x01, 0x28, 0xFD}),
+          "APF center write encodes 128 as 01 28 BCD");
+    check(apfCenterRawToOffsetHz(128) == 0
+              && apfCenterRawToOffsetHz(0) == -550
+              && apfCenterRawToOffsetHz(255) == 550
+              && apfCenterOffsetHzToRaw(0) == 128
+              && apfCenterOffsetHzToRaw(-550) == 0
+              && apfCenterOffsetHzToRaw(550) == 255,
+          "APF center Hz/raw conversion preserves center and +/-550 Hz endpoints");
+
+    // 1C 03 actual TX frequency decode wrapper.
+    check(decodeTransmitFrequency(std::array<std::uint8_t, 5>{0x00, 0x56, 0x42, 0x48, 0x04})
+              == 448'425'600ULL,
+          "1C 03 transmit frequency wrapper decodes exact 5-byte LE BCD");
+}
+
 int main()
 {
     testFilterWidth();
@@ -1144,6 +1281,7 @@ int main()
     testDataMode();
     testSubcommandPredicate();
     testNetworkSettingDecoding();
+    testExtendedControlHelpers();
 
     if (g_failures == 0)
         std::printf("icom_civ_test: all checks passed\n");

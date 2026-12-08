@@ -41,6 +41,7 @@ struct CurvePoint {
 [[nodiscard]] std::span<const CurvePoint> powerCurveIc705();   // raw -> watts
 [[nodiscard]] std::span<const CurvePoint> powerCurveIc9700(); // raw -> relative percent
 [[nodiscard]] std::span<const CurvePoint> powerCurveIc7300Mk2(); // raw -> watts
+[[nodiscard]] std::span<const CurvePoint> powerCurveIc7851(); // raw -> watts
 // DERIVED watt estimate from a relative Po indication and the active RF deck's
 // published rating. This is not a calibrated directional power measurement.
 [[nodiscard]] double derivedPowerWatts(double relativePercent,
@@ -48,8 +49,11 @@ struct CurvePoint {
 [[nodiscard]] std::span<const CurvePoint> swrCurve();          // raw -> SWR
 [[nodiscard]] std::span<const CurvePoint> compCurve();         // raw -> dB
 [[nodiscard]] std::span<const CurvePoint> vdCurve();           // raw -> volts
+[[nodiscard]] std::span<const CurvePoint> vdCurveIc7851();     // raw -> volts
 [[nodiscard]] std::span<const CurvePoint> idCurve();           // raw -> amps
+[[nodiscard]] std::span<const CurvePoint> idCurveIc7851();     // raw -> amps
 [[nodiscard]] std::span<const CurvePoint> alcCurve();          // raw -> percent
+[[nodiscard]] std::span<const CurvePoint> alcCurveIc7851();    // raw -> percent
 
 // S-meter, in dBm.
 //
@@ -82,7 +86,10 @@ enum class MeterId : std::uint8_t {
     Vd,
     Id,
     Overflow,
+    CompositeSquelch,
 };
+
+inline constexpr std::uint8_t kCompositeSquelchSub = 0x05;
 
 // When a meter is worth asking for at all.
 enum class MeterWhen : std::uint8_t {
@@ -105,17 +112,21 @@ struct MeterSpec {
     double high = 0.0;
     MeterWhen when = MeterWhen::Always;
     int intervalMs = 200;
+    std::uint8_t cmd = cmd::kMeter;
 };
 
 [[nodiscard]] std::span<const MeterSpec> meterSpecs();
+[[nodiscard]] std::span<const MeterSpec> allMeterSpecs();
 [[nodiscard]] const MeterSpec* meterSpecFor(MeterId id);
 [[nodiscard]] const MeterSpec* meterSpecForSub(std::uint8_t sub);
+[[nodiscard]] const MeterSpec* meterSpecForCommand(std::uint8_t cmd, std::uint8_t sub);
 
 enum class MeterCalibration : std::uint8_t {
     Uncalibrated,
     Ic705,
     Ic9700,
     Ic7300Mk2,
+    Ic7851,
 };
 
 [[nodiscard]] std::span<const CurvePoint>
@@ -140,12 +151,21 @@ powerCurveForCalibration(MeterCalibration calibration);
 // Clock-injected rather than owning a QTimer, so the policy is unit-testable.
 class MeterPoller {
 public:
+    static constexpr bool isTxTripletMeter(MeterId id) noexcept
+    {
+        return id == MeterId::Power || id == MeterId::Swr || id == MeterId::Alc;
+    }
+
     // A meter nobody is looking at is not polled at all.
     void setVisible(MeterId id, bool visible);
     [[nodiscard]] bool isVisible(MeterId id) const;
+    [[nodiscard]] bool isInFlight(MeterId id) const noexcept;
 
     void setTransmitting(bool tx) noexcept;
     [[nodiscard]] bool isTransmitting() const noexcept { return m_transmitting; }
+
+    void setLinkRttMs(int rttMs) noexcept { m_linkRttMs = rttMs; }
+    [[nodiscard]] int pollIntervalMs(MeterId id) const noexcept;
 
     // Icom's TX meters are polled one at a time. On the IC-705 and
     // IC-7300MK2 an isolated 0000 reply can arrive between real SWR/ALC
@@ -163,6 +183,8 @@ public:
 
     // A reply arrived. Clears the in-flight mark and starts the next interval.
     void markAnswered(MeterId id, std::int64_t nowMs);
+    void markExpired(MeterId id, std::int64_t nowMs);
+    void resetInFlight(MeterId id) noexcept;
 
     // WHEN a reply last arrived, or 0 if one never has. The poller already knows
     // this — markAnswered is called on every reading — and it is the one fact
@@ -174,6 +196,7 @@ public:
     // A user-initiated command just went out. Metering stays quiet for a short
     // guard so the command is not stuck behind a queue of polls.
     void noteUserCommand(std::int64_t nowMs) noexcept { m_quietUntilMs = nowMs + kUserGuardMs; }
+    void clearUserGuard() noexcept { m_quietUntilMs = 0; }
 
     void reset() noexcept;
 
@@ -185,6 +208,8 @@ public:
     // One complete 5 Hz TX-meter interval. The second consecutive minimum is
     // therefore accepted; only the between-sample placeholder is suppressed.
     static constexpr int kMinimumConfirmationMs = 200;
+    static constexpr int kTxFastMinIntervalMs = 80;
+    static constexpr int kTxFastMaxIntervalMs = 200;
 
 private:
     struct State {
@@ -198,10 +223,18 @@ private:
     };
     [[nodiscard]] State& stateFor(MeterId id);
     [[nodiscard]] const State& stateFor(MeterId id) const;
+    [[nodiscard]] bool anyVisibleTripletInFlight() const noexcept;
+    void syncTripletNextDue(std::int64_t nextDueMs) noexcept;
     void resetMinimumHolds() noexcept;
 
-    std::array<State, 8> m_state{};
+    static constexpr std::size_t kMeterCount = 9;
+    std::array<State, kMeterCount> m_state{};
     bool m_transmitting = false;
+    bool m_txTripletActive = false;
+    std::int64_t m_txTripletStartedAtMs = 0;
+    std::int64_t m_txTripletNextDueMs = 0;
+    int m_lastPowerRaw = -1;
+    int m_linkRttMs = -1;
     std::int64_t m_quietUntilMs = 0;
 };
 
