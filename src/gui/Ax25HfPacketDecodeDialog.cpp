@@ -36,6 +36,7 @@
 #include "gui/Data2gMonitorPage.h"
 #include "gui/HfGatewayPage.h"
 #include "gui/DStarAvailabilityGate.h"
+#include "gui/TncTerminalWidget.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
@@ -139,19 +140,11 @@ constexpr auto kTerminalSettingsKey = "AetherModemTerminal";
 // is below the modelled round trip for the active profile (see
 // overrideImpossibleT1ForProfile). See docs/HFMODEM.md §1.
 constexpr int kTerminalAutoTiming = 0;
-constexpr int kTerminalDefaultRetrySecs = kTerminalAutoTiming;
-constexpr int kTerminalDefaultMaxTries = 8;
-constexpr int kTerminalDefaultPaclen = kTerminalAutoTiming;
 
 constexpr int kAudioCaptureSeconds = 180;
 constexpr int kTxDaxSettleMs = 150;
 constexpr int kTxLeadMs = 200;
 constexpr int kIcomPttConfirmTimeoutMs = 2000;
-// Default TX tail: how long PTT stays up after the audio is queued, to flush the
-// DAX/radio buffer before unkey. On a half-duplex link this is also dead air the
-// peer can't talk over, so it's operator-tunable (Terminal tab, "TX Tail"); the
-// runtime value lives in m_txTailMs. Too short clips the end of our frame.
-constexpr int kTxTailDefaultMs = 150;
 constexpr int kTxChunkMs = 20;
 // TX jitter buffer: how far ahead of real time we keep the radio's TX FIFO.
 // The pacer runs on the GUI thread, which jitters under RX-decode / diagnostics
@@ -313,6 +306,94 @@ QLabel#ExperimentalBanner {
     border-radius: 6px;
     padding: 8px 12px;
     font-size: 13px;
+}
+QFrame#TerminalCard {
+    background: {{color.terminal.background}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 8px;
+}
+QFrame#TerminalCard[focused="true"] {
+    border: 1px solid {{color.canon.cyan}};
+}
+QFrame#TerminalHeader {
+    background: {{color.canon.raised}};
+    border: none;
+    border-bottom: 1px solid {{color.canon.line}};
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+}
+QFrame#TerminalFooter {
+    background: {{color.canon.raised}};
+    border: none;
+    border-top: 1px solid {{color.canon.line}};
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
+}
+QFrame#TerminalModePill {
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.lineHi}};
+    border-radius: 5px;
+}
+QLabel#TerminalModeText {
+    color: {{color.canon.cyan}};
+    font-size: 11px;
+    font-weight: 700;
+}
+QLabel#TerminalMyCallValue {
+    color: {{color.canon.ink}};
+    font-family: "SF Mono", "Menlo", "Consolas", monospace;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#TerminalConnValue {
+    color: {{color.canon.muted}};
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#TerminalTelemetry {
+    color: {{color.canon.muted}};
+    font-family: "SF Mono", "Menlo", "Consolas", monospace;
+    font-size: 11px;
+}
+QLabel#TerminalFooterHint {
+    color: {{color.canon.muted}};
+    font-size: 11px;
+}
+QPushButton#TerminalPill {
+    color: {{color.canon.muted}};
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 5px;
+    padding: 2px 8px;
+    min-height: 20px;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#TerminalPill:hover {
+    color: {{color.canon.ink}};
+    border-color: {{color.canon.lineHi}};
+}
+QPushButton#TerminalPill:checked {
+    color: {{color.canon.aqua}};
+    background: {{color.canon.control}};
+    border-color: {{color.canon.cyan}};
+}
+QPushButton#TerminalHelpPill {
+    color: {{color.canon.muted}};
+    background: {{color.canon.nested}};
+    border: 1px solid {{color.canon.line}};
+    border-radius: 11px;
+    padding: 0px;
+    min-width: 22px;
+    max-width: 22px;
+    min-height: 22px;
+    max-height: 22px;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#TerminalHelpPill:hover {
+    color: {{color.canon.aqua}};
+    border-color: {{color.canon.cyan}};
 }
 QTableWidget {
     color: {{color.canon.inkSoft}};
@@ -524,6 +605,11 @@ TerminalSettings TerminalSettings::load()
     s.txPreambleFlags = o.value("txPreambleFlags").toString(QString::number(kAuto)).toInt();
     s.logEnabled = o.value("logEnabled").toString(QStringLiteral("False"))
         == QLatin1String("True");
+    s.monitorEnabled = o.value("monitorEnabled").toString(QStringLiteral("False"))
+        == QLatin1String("True");
+    s.ansiEnabled = o.value("ansiEnabled").toString(QStringLiteral("True"))
+        != QLatin1String("False");
+    s.charset = o.value("charset").toString(QStringLiteral("CP437"));
     return s;
 }
 
@@ -538,6 +624,9 @@ void TerminalSettings::save() const
     o["txTailMs"] = QString::number(txTailMs);
     o["txPreambleFlags"] = QString::number(txPreambleFlags);
     o["logEnabled"] = logEnabled ? QStringLiteral("True") : QStringLiteral("False");
+    o["monitorEnabled"] = monitorEnabled ? QStringLiteral("True") : QStringLiteral("False");
+    o["ansiEnabled"] = ansiEnabled ? QStringLiteral("True") : QStringLiteral("False");
+    o["charset"] = charset.isEmpty() ? QStringLiteral("CP437") : charset;
 
     auto& app = AppSettings::instance();
     app.setValue(kTerminalSettingsKey,
@@ -1374,21 +1463,32 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
 
     // TNC Terminal wiring.
     connect(m_terminal, &TncTerminal::transmitFrame, this, [this](const QByteArray& raw, const TxCoordinator::Request& input) {
-        if (raw.isEmpty() || !input.valid() || !m_audio || !m_radio)
+        if (raw.isEmpty() || !input.valid() || !m_audio || !m_radio) {
             return;
+        }
         if (!txAudioBypassesDax()) {
             m_radio->noteDaxTxInput(input);
         }
         m_digi->enqueue(raw, false, input);
     });
-    connect(m_terminal, &TncTerminal::output, this, [this](const QString& text) {
-        if (!m_terminalView)
-            return;
-        m_terminalView->moveCursor(QTextCursor::End);
-        m_terminalView->insertPlainText(text);
-        m_terminalView->moveCursor(QTextCursor::End);
-        if (auto* bar = m_terminalView->verticalScrollBar())
-            bar->setValue(bar->maximum());
+    connect(m_terminal, &TncTerminal::peerDataReceived, this, [this](const QByteArray& raw) {
+        if (m_terminalWidget) {
+            m_terminalWidget->appendPeerBytes(raw);
+        }
+    });
+    connect(m_terminal, &TncTerminal::localOutput, this,
+            [this](const QString& text, TncTerminal::OutputKind kind) {
+        if (m_terminalWidget) {
+            m_terminalWidget->appendLocalText(text, kind);
+        }
+    });
+    connect(m_terminal, &TncTerminal::clearRequested, this, [this] {
+        if (m_terminalWidget) {
+            m_terminalWidget->clearTerminal();
+        }
+    });
+    connect(m_terminal, &TncTerminal::configChanged, this, [this] {
+        applyTerminalConfigFromTerminal(true);
     });
     // Terminal protocol activity stays out of the shared decode log box (and out
     // of the transcript unless verbose), but it is always written to the support
@@ -1397,7 +1497,6 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
         qCDebug(lcAx25).noquote() << line;
     });
     connect(m_terminal, &TncTerminal::stateChanged, this, [this] { refreshTerminalStatus(); });
-    connect(m_heard, &HeardList::changed, this, [this] { refreshTerminalHeardCombo(); });
     // Any outbound connect needs the modem RX tap running, or the BBS's frames
     // are never heard. Turn it on automatically before the link is dialed.
     connect(m_terminal, &TncTerminal::connectRequested, this, [this](const QString& peer) {
@@ -1430,13 +1529,19 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
         m_pmsEnable->setChecked(true); // fires setPmsEnabled() via the toggled connection
     refreshPmsStatus();
 
-    // Restore TNC Terminal state.
-    applyTerminalConfigFromUi(false);
-    const bool termLogOn = TerminalSettings::load().logEnabled;
-    if (termLogOn && m_terminalLogEnable)
-        m_terminalLogEnable->setChecked(true); // fires the toggled handler
+    // Restore TNC Terminal state and seed MYCALL from APRS/station callsign if unset.
+    if (!m_terminal->hasMyCall()) {
+        const QString fallbackCall = AprsSettings::myCall().trimmed();
+        if (!fallbackCall.isEmpty()) {
+            m_terminal->setMyCall(fallbackCall);
+        }
+    }
+    applyTerminalConfigFromTerminal(false);
+    if (TerminalSettings::load().logEnabled) {
+        m_terminal->setLogging(true);
+    }
+    printTerminalBanner();
     refreshTerminalStatus();
-    refreshTerminalHeardCombo();
 
     // Restore APRS client state. Config is pushed into the beacon/messenger
     // without persisting (it just came FROM settings); the beacon enable
@@ -1541,11 +1646,12 @@ void Ax25HfPacketDecodeDialog::setModemProfile(Ax25ModemProfile profile, bool pe
     m_shimConfig = ax25DemodConfigForProfile(profile, Ax25TonePolarity::Normal);
     if (m_digi) { m_digi->setBaud(m_shimConfig.baud); }
     if (m_digiEnable) { m_digiEnable->setEnabled(m_shimConfig.baud == 1200); }
-    // ax25DemodConfigForProfile() returns profile defaults, so re-apply the
-    // operator's TXDELAY override or switching bands would silently discard it
-    // mid-sweep — and the sweep would be measuring the wrong preamble.
-    if (m_terminalTxPreamble)
-        m_shimConfig.txPreambleFlags = m_terminalTxPreamble->value();
+    // ax25DemodConfigForProfile() returns profile defaults, so record the
+    // profile default for DISP and re-apply the operator's TXDELAY override.
+    if (m_terminal) {
+        m_terminal->setProfileDefaultTxDelayFlags(ax25EffectiveTxPreambleFlags(m_shimConfig));
+        m_shimConfig.txPreambleFlags = m_terminal->txDelayFlags();
+    }
     if (m_receive) { m_receive->configure(m_shimConfig); }
     if (!guard) { return; }
     m_lastDiagnostics = {};
@@ -1794,23 +1900,23 @@ QJsonObject Ax25HfPacketDecodeDialog::automationCommand(const QString& verb,
                                {QStringLiteral("profileId"),
                                 profileSettingsValue(m_shimConfig.profile)}};
         } else if (action == QLatin1String("preamble") || action == QLatin1String("txd")) {
-            // The TXDELAY sweep knob. Driving the spinner rather than the config
-            // directly keeps persistence and the link-timing re-derivation on
-            // the one path a human uses.
-            if (!m_terminalTxPreamble)
+            if (!m_terminal) {
                 return automationError(QStringLiteral("TXDELAY control is unavailable"));
+            }
             bool ok = false;
             const int flags = value.trimmed().toLower() == QLatin1String("auto")
                 ? kTerminalAutoTiming
                 : value.trimmed().toInt(&ok);
-            if (!ok && value.trimmed().toLower() != QLatin1String("auto"))
+            if (!ok && value.trimmed().toLower() != QLatin1String("auto")) {
                 return automationError(QStringLiteral(
                     "modem preamble expects a flag count or 'auto' (got '%1')").arg(value));
-            if (flags < 0 || flags > 127)
+            }
+            if (flags < 0 || flags > 127) {
                 return automationError(QStringLiteral(
                     "TXDELAY flags out of range 0-127 (got %1)").arg(flags));
-            m_terminalTxPreamble->setValue(flags);
-            applyTerminalConfigFromUi(true);
+            }
+            m_terminal->setTxDelayFlags(flags);
+            applyTerminalConfigFromTerminal(true);
         } else if (!action.isEmpty() && action != QLatin1String("status")) {
             return automationError(QStringLiteral(
                 "unknown modem action '%1' "
@@ -1900,16 +2006,14 @@ QJsonObject Ax25HfPacketDecodeDialog::automationCommand(const QString& verb,
             return automationError(QStringLiteral("not connected"));
         m_terminal->disconnectLink();
     } else if (action == QLatin1String("mycall")) {
-        if (value.isEmpty())
+        if (value.isEmpty()) {
             return automationError(QStringLiteral("link mycall needs a callsign"));
-        if (m_terminalMyCall) {
-            m_terminalMyCall->setText(value.trimmed().toUpper());
-            applyTerminalConfigFromUi(true);
-        } else {
-            m_terminal->setMyCall(value);
         }
-        if (!m_terminal->hasMyCall())
+        m_terminal->setMyCall(value.trimmed().toUpper());
+        if (!m_terminal->hasMyCall()) {
             return automationError(QStringLiteral("invalid callsign '%1'").arg(value));
+        }
+        applyTerminalConfigFromTerminal(true);
     } else if (action == QLatin1String("listen") || action == QLatin1String("alias")) {
         // The mailbox cannot be enabled without a valid listen callsign, so a
         // soak script has to be able to set one.
@@ -2007,27 +2111,27 @@ void Ax25HfPacketDecodeDialog::applyLinkTimingProfile()
 
     // Operator overrides win over the model, but only where one was actually set.
     if (m_terminal) {
-        if (m_terminalRetrySecs && m_terminalRetrySecs->value() != kTerminalAutoTiming)
-            m_terminal->setRetryTimeoutMs(m_terminalRetrySecs->value() * 1000);
-        if (m_terminalPaclen && m_terminalPaclen->value() != kTerminalAutoTiming)
-            m_terminal->setPaclen(m_terminalPaclen->value());
+        if (m_terminal->retryOverrideSecs() != kTerminalAutoTiming) {
+            m_terminal->setRetryTimeoutMs(m_terminal->retryOverrideSecs() * 1000);
+        }
+        if (m_terminal->paclenOverride() != kTerminalAutoTiming) {
+            m_terminal->setPaclen(m_terminal->paclenOverride());
+        }
     }
 
     if (m_log && m_terminal) {
-        // applyTerminalConfigFromUi() lands here on every spinbox edit, so only
-        // say something when the answer actually changed.
         const QString summary = QStringLiteral(
             "Link timing for %1 baud: T1 %2 ms%3, paclen %4%5, T3 %6 s "
             "(modelled round trip %7 ms).")
             .arg(profile.baud)
             .arg(m_terminal->recommendedRetryTimeoutMs())
-            .arg(m_terminalRetrySecs && m_terminalRetrySecs->value() != kTerminalAutoTiming
+            .arg(m_terminal->retryOverrideSecs() != kTerminalAutoTiming
                      ? QStringLiteral(" (overridden to %1 ms)")
-                           .arg(m_terminalRetrySecs->value() * 1000)
+                           .arg(m_terminal->retryOverrideSecs() * 1000)
                      : QString())
             .arg(m_terminal->recommendedPaclen())
-            .arg(m_terminalPaclen && m_terminalPaclen->value() != kTerminalAutoTiming
-                     ? QStringLiteral(" (overridden to %1)").arg(m_terminalPaclen->value())
+            .arg(m_terminal->paclenOverride() != kTerminalAutoTiming
+                     ? QStringLiteral(" (overridden to %1)").arg(m_terminal->paclenOverride())
                      : QString())
             .arg(m_terminal->idlePollMs() / 1000)
             .arg(m_terminal->expectedRoundTripMs());
@@ -2040,14 +2144,17 @@ void Ax25HfPacketDecodeDialog::applyLinkTimingProfile()
 
 void Ax25HfPacketDecodeDialog::overrideImpossibleT1ForProfile()
 {
-    if (!m_terminal || !m_terminalRetrySecs)
+    if (!m_terminal) {
         return;
-    const int overrideMs = m_terminalRetrySecs->value() * 1000;
-    if (overrideMs == 0)
+    }
+    const int overrideMs = m_terminal->retryOverrideSecs() * 1000;
+    if (overrideMs == 0) {
         return; // already Auto
+    }
     const int modelRttMs = m_terminal->expectedRoundTripMs();
-    if (overrideMs >= modelRttMs)
+    if (overrideMs >= modelRttMs) {
         return; // aggressive, perhaps, but not impossible — leave it alone
+    }
 
     // Below the modelled round trip T1 always expires before the ack can arrive,
     // so the link dies at N2. Override the link only; the operator's stored value
@@ -2198,7 +2305,12 @@ void Ax25HfPacketDecodeDialog::handleDecodedFrame(
     }
     if (m_pms) { m_pms->onAirFrame(frame.ax25FrameNoFcs); }
     if (!current()) { return; }
-    if (m_terminal) { m_terminal->onAirFrame(frame.ax25FrameNoFcs); }
+    if (m_terminal) {
+        if (m_terminal->isMonitorEnabled()) {
+            m_terminal->onMonitorFrame(formatTerminalLine(frame));
+        }
+        m_terminal->onAirFrame(frame.ax25FrameNoFcs);
+    }
 }
 
 void Ax25HfPacketDecodeDialog::handleRxAudio(
@@ -2508,36 +2620,6 @@ void Ax25HfPacketDecodeDialog::configureTxActions()
             };
         });
     }
-    registerTxKeyingAction(m_terminalSendButton, [this](const std::shared_ptr<TxController>& controller,
-            const QString& action, const QString&) -> TxKeyingAction::Prepared {
-        if (action != QLatin1String("click") || !controller->belongsTo(m_radio)) {
-            return {};
-        }
-        const TxController::Input input = controller->captureProgram(TxController::Activity::Mox);
-        if (m_radio && !txAudioBypassesDax()) {
-            m_radio->noteDaxTxInput(input.request());
-        }
-        const QString line = m_terminalInput->text();
-        return [this, controller, input, line] {
-            if (setTxProgram(TxProgram::Terminal, true, controller, input)) {
-                submitTerminalLine(line);
-            }
-        };
-    });
-    registerTxKeyingAction(m_terminalConnectButton, [this](const std::shared_ptr<TxController>& controller,
-            const QString& action, const QString&) -> TxKeyingAction::Prepared {
-        if (action != QLatin1String("click") || !controller->belongsTo(m_radio)) { return {}; }
-        const TxController::Input input = controller->captureProgram(TxController::Activity::Mox);
-        if (m_radio && !txAudioBypassesDax()) {
-            m_radio->noteDaxTxInput(input.request());
-        }
-        const QString target = m_terminalTarget->text().trimmed();
-        return [this, controller, input, target] {
-            if (!target.isEmpty() && setTxProgram(TxProgram::Terminal, true, controller, input)) {
-                m_terminal->submitLine(QStringLiteral("CONNECT %1").arg(target));
-            }
-        };
-    });
     registerTxKeyingAction(m_aprsMsgSend, [this](const std::shared_ptr<TxController>& controller,
             const QString& action, const QString&) -> TxKeyingAction::Prepared {
         if (action != QLatin1String("click") || !controller->belongsTo(m_radio)) { return {}; }
@@ -3850,369 +3932,327 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
     auto* page = new QWidget(m_tabStack);
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
+    layout->setSpacing(0);
 
-    // --- Connect controls -----------------------------------------------------
-    auto* controlsFrame = panel(QStringLiteral("ControlsFrame"), page);
-    auto* controls = new QHBoxLayout(controlsFrame);
-    controls->setContentsMargins(16, 14, 16, 14);
-    controls->setSpacing(20);
+    // Unified Concept A terminal card: micro-header + 80-col CP437/ANSI
+    // direct-typing viewport + slim keyboard-hint footer.
+    m_terminalCard = panel(QStringLiteral("TerminalCard"), page);
+    m_terminalCard->setProperty("focused", false);
+    auto* cardLayout = new QVBoxLayout(m_terminalCard);
+    cardLayout->setContentsMargins(1, 1, 1, 1);
+    cardLayout->setSpacing(0);
 
-    auto* callCell = panel(QStringLiteral("ControlCell"), controlsFrame);
-    auto* callLayout = new QVBoxLayout(callCell);
-    callLayout->setContentsMargins(0, 0, 20, 0);
-    callLayout->setSpacing(12);
-    callLayout->addWidget(sectionLabel(QStringLiteral("MY CALLSIGN"), callCell));
-    m_terminalMyCall = new QLineEdit(callCell);
-    m_terminalMyCall->setPlaceholderText(QStringLiteral("e.g. N0CALL-7"));
-    m_terminalMyCall->setToolTip(QStringLiteral(
-        "Your station callsign-SSID. Outbound connects originate from this address."));
-    m_terminalMyCall->setMaximumWidth(200);
-    callLayout->addWidget(m_terminalMyCall);
-    controls->addWidget(callCell);
+    // --- Micro-header bar -----------------------------------------------------
+    auto* header = panel(QStringLiteral("TerminalHeader"), m_terminalCard);
+    auto* headerRow = new QHBoxLayout(header);
+    headerRow->setContentsMargins(12, 6, 12, 6);
+    headerRow->setSpacing(10);
 
-    auto* targetCell = panel(QStringLiteral("ControlCell"), controlsFrame);
-    auto* targetLayout = new QVBoxLayout(targetCell);
-    targetLayout->setContentsMargins(0, 0, 20, 0);
-    targetLayout->setSpacing(12);
-    targetLayout->addWidget(sectionLabel(QStringLiteral("CONNECT TO"), targetCell));
-    auto* targetRow = new QHBoxLayout;
-    targetRow->setSpacing(10);
-    m_terminalTarget = new QLineEdit(targetCell);
-    m_terminalTarget->setPlaceholderText(QStringLiteral("e.g. KX9X-1"));
-    m_terminalTarget->setMaximumWidth(180);
-    targetRow->addWidget(m_terminalTarget);
-    m_terminalConnectButton = new QPushButton(QStringLiteral("Connect"), targetCell);
-    m_terminalConnectButton->setMinimumHeight(36);
-    targetRow->addWidget(m_terminalConnectButton);
-    m_terminalCmdButton = new QPushButton(QStringLiteral("Cmd Mode"), targetCell);
-    m_terminalCmdButton->setMinimumHeight(36);
-    m_terminalCmdButton->setToolTip(QStringLiteral(
-        "Return to the command prompt without disconnecting (the escape action)."));
-    targetRow->addWidget(m_terminalCmdButton);
-    targetLayout->addLayout(targetRow);
+    m_terminalModePill = panel(QStringLiteral("TerminalModePill"), header);
+    auto* pillRow = new QHBoxLayout(m_terminalModePill);
+    pillRow->setContentsMargins(8, 2, 8, 2);
+    pillRow->setSpacing(6);
+    m_terminalModeDot = new QLabel(m_terminalModePill);
+    m_terminalModeDot->setFixedSize(8, 8);
+    pillRow->addWidget(m_terminalModeDot);
+    m_terminalModeText = new QLabel(QStringLiteral("CMD"), m_terminalModePill);
+    m_terminalModeText->setObjectName(QStringLiteral("TerminalModeText"));
+    pillRow->addWidget(m_terminalModeText);
+    headerRow->addWidget(m_terminalModePill);
 
-    // Quick-connect: a dropdown of recently-heard stations fills the target box.
-    auto* heardRow = new QHBoxLayout;
-    heardRow->setSpacing(10);
-    m_terminalHeardCombo = new QComboBox(targetCell);
-    m_terminalHeardCombo->setMinimumWidth(220);
-    m_terminalHeardCombo->setToolTip(QStringLiteral(
-        "Stations heard on frequency. Pick one to fill the target callsign."));
-    heardRow->addWidget(m_terminalHeardCombo);
-    m_terminalMheardButton = new QPushButton(QStringLiteral("MHeard"), targetCell);
-    m_terminalMheardButton->setMinimumHeight(36);
-    m_terminalMheardButton->setToolTip(QStringLiteral(
-        "Print the full heard list (callsign, last heard, last beacon) to the terminal."));
-    heardRow->addWidget(m_terminalMheardButton);
-    heardRow->addStretch(1);
-    targetLayout->addLayout(heardRow);
-    controls->addWidget(targetCell, 1);
+    auto* myCallTag = sectionLabel(QStringLiteral("MYCALL"), header);
+    headerRow->addWidget(myCallTag);
+    m_terminalMyCallValue = new QLabel(QStringLiteral("(unset)"), header);
+    m_terminalMyCallValue->setObjectName(QStringLiteral("TerminalMyCallValue"));
+    headerRow->addWidget(m_terminalMyCallValue);
 
-    // Link parameters (forwarded to the data link) + session logging.
-    auto* paramCell = panel(QStringLiteral("ControlCell"), controlsFrame);
-    auto* paramLayout = new QVBoxLayout(paramCell);
-    paramLayout->setContentsMargins(0, 0, 0, 0);
-    paramLayout->setSpacing(12);
-    paramLayout->addWidget(sectionLabel(QStringLiteral("LINK PARAMETERS"), paramCell));
-    auto* paramRow = new QHBoxLayout;
-    paramRow->setSpacing(14);
-    auto addSpin = [&](const QString& label, int lo, int hi, int def, const QString& tip) {
-        auto* col = new QVBoxLayout;
-        col->setSpacing(4);
-        auto* cap = new QLabel(label, paramCell);
-        cap->setObjectName(QStringLiteral("StatusValue"));
-        col->addWidget(cap);
-        auto* spin = new QSpinBox(paramCell);
-        spin->setRange(lo, hi);
-        spin->setValue(def);
-        spin->setToolTip(tip);
-        col->addWidget(spin);
-        paramRow->addLayout(col);
-        return spin;
-    };
-    m_terminalRetrySecs = addSpin(QStringLiteral("Retry s"), 0, 60, kTerminalDefaultRetrySecs,
-        QStringLiteral("T1 retransmit timeout in seconds. Auto derives it from the modem "
-                       "profile — at 300 baud one I-frame can take over 6 seconds to "
-                       "transmit, so a VHF-sized T1 expires before the ack can arrive."));
-    m_terminalRetrySecs->setSpecialValueText(QStringLiteral("Auto"));
-    m_terminalMaxTries = addSpin(QStringLiteral("Tries"), 1, 20, kTerminalDefaultMaxTries,
-        QStringLiteral("N2 — retransmit attempts before the link is declared dead."));
-    m_terminalPaclen = addSpin(QStringLiteral("Paclen"), 0, 256, kTerminalDefaultPaclen,
-        QStringLiteral("Max bytes per I-frame. Auto uses 64 on HF 300 (a 128-byte frame is "
-                       "4 seconds of continuous air, and one bit error costs the whole "
-                       "frame) and 128 on VHF 1200."));
-    m_terminalPaclen->setSpecialValueText(QStringLiteral("Auto"));
-    // The spin range has to start at 0 to carry the Auto sentinel, but there is
-    // no such thing as a 7-byte paclen; snap anything below the real floor.
-    connect(m_terminalPaclen, &QSpinBox::valueChanged, this, [this](int value) {
-        if (value > 0 && value < 16)
-            m_terminalPaclen->setValue(16);
+    auto* sep = new QLabel(QStringLiteral("\u2502"), header);
+    ThemeManager::instance().applyStyleSheet(sep, QStringLiteral("color: {{color.canon.line}};"));
+    headerRow->addWidget(sep);
+
+    m_terminalConnValue = new QLabel(QStringLiteral("DISCONNECTED"), header);
+    m_terminalConnValue->setObjectName(QStringLiteral("TerminalConnValue"));
+    headerRow->addWidget(m_terminalConnValue);
+
+    headerRow->addStretch(1);
+
+    m_terminalTelemetry = new QLabel(header);
+    m_terminalTelemetry->setObjectName(QStringLiteral("TerminalTelemetry"));
+    headerRow->addWidget(m_terminalTelemetry);
+
+    m_terminalLogPill = new QPushButton(QStringLiteral("LOG OFF"), header);
+    m_terminalLogPill->setObjectName(QStringLiteral("TerminalPill"));
+    m_terminalLogPill->setCheckable(true);
+    m_terminalLogPill->setFocusPolicy(Qt::NoFocus);
+    m_terminalLogPill->setAccessibleName(QStringLiteral("Session transcript logging"));
+    m_terminalLogPill->setAccessibleDescription(
+        QStringLiteral("Toggle writing the terminal transcript to a timestamped log file."));
+    m_terminalLogPill->setToolTip(QStringLiteral("Toggle session logging (LOG ON/OFF)"));
+    headerRow->addWidget(m_terminalLogPill);
+
+    m_terminalMonPill = new QPushButton(QStringLiteral("MON OFF"), header);
+    m_terminalMonPill->setObjectName(QStringLiteral("TerminalPill"));
+    m_terminalMonPill->setCheckable(true);
+    m_terminalMonPill->setFocusPolicy(Qt::NoFocus);
+    m_terminalMonPill->setAccessibleName(QStringLiteral("On-air frame monitor"));
+    m_terminalMonPill->setAccessibleDescription(
+        QStringLiteral("Toggle displaying decoded on-air AX.25 frames while in command mode."));
+    m_terminalMonPill->setToolTip(QStringLiteral("Toggle on-air packet monitor (MON ON/OFF)"));
+    headerRow->addWidget(m_terminalMonPill);
+
+    m_terminalHelpPill = new QPushButton(QStringLiteral("?"), header);
+    m_terminalHelpPill->setObjectName(QStringLiteral("TerminalHelpPill"));
+    m_terminalHelpPill->setFocusPolicy(Qt::NoFocus);
+    m_terminalHelpPill->setAccessibleName(QStringLiteral("TNC command help"));
+    m_terminalHelpPill->setAccessibleDescription(
+        QStringLiteral("Print available TNC commands in the terminal."));
+    m_terminalHelpPill->setToolTip(QStringLiteral("Print TNC command reference (HELP)"));
+    headerRow->addWidget(m_terminalHelpPill);
+
+    cardLayout->addWidget(header);
+
+    // --- Direct-typing 80-col CP437 / ANSI-BBS terminal viewport --------------
+    m_terminalWidget = new TncTerminalWidget(m_terminalCard);
+    m_terminalWidget->setCompletionProvider([this](const QString& input) -> QStringList {
+        return m_terminal ? m_terminal->completionCandidates(input) : QStringList{};
     });
-    m_terminalTxPreamble = addSpin(QStringLiteral("TXD flags"), 0, 127, kTerminalAutoTiming,
-        QStringLiteral("TXDELAY: leading HDLC flags before every frame. Auto uses the "
-                       "profile default (80 on HF 300 = 2.13 s, 64 on VHF 1200). This is "
-                       "the largest single term in the HF airtime budget — 42% of a data "
-                       "frame and 65% of an ack — so lowering it shortens both directions "
-                       "and reduces the chance of a hit. Too low and the far end's AGC "
-                       "and PLL cannot settle, and it copies nothing."));
-    m_terminalTxPreamble->setSpecialValueText(QStringLiteral("Auto"));
-    m_terminalTxTail = addSpin(QStringLiteral("TX Tail ms"), 0, 500, kTxTailDefaultMs,
-        QStringLiteral("PTT tail (ms) held after the TX audio before unkey. Lower = we hear "
-                       "the peer's next frame sooner on a half-duplex link; too low clips the "
-                       "end of our transmission so the peer can't decode it."));
-    paramLayout->addLayout(paramRow);
-    m_terminalLogEnable = new QCheckBox(QStringLiteral("Log session to file"), paramCell);
-    m_terminalLogEnable->setToolTip(QStringLiteral(
-        "Tee the transcript to a timestamped file under the TNC store."));
-    paramLayout->addWidget(m_terminalLogEnable);
-    controls->addWidget(paramCell);
-    controls->addStretch(1);
-    layout->addWidget(controlsFrame);
+    cardLayout->addWidget(m_terminalWidget, 1);
 
-    // --- Status ---------------------------------------------------------------
-    layout->addWidget(statusPanel(QStringLiteral("TERMINAL"),
-                                  &m_terminalStatusDot, &m_terminalStatusValue, page));
+    // --- Slim footer hint strip -----------------------------------------------
+    auto* footer = panel(QStringLiteral("TerminalFooter"), m_terminalCard);
+    auto* footerRow = new QHBoxLayout(footer);
+    footerRow->setContentsMargins(12, 4, 12, 4);
+    footerRow->setSpacing(12);
 
-    // --- Transcript -----------------------------------------------------------
-    QFont mono(QStringLiteral("Menlo"));
-    mono.setStyleHint(QFont::Monospace);
-    mono.setPointSize(12);
+    m_terminalFocusHint = new QLabel(QStringLiteral("Click terminal to focus"), footer);
+    m_terminalFocusHint->setObjectName(QStringLiteral("TerminalFooterHint"));
+    footerRow->addWidget(m_terminalFocusHint);
+    footerRow->addStretch(1);
 
-    auto* viewFrame = panel(QStringLiteral("LogFrame"), page);
-    auto* viewLayout = new QVBoxLayout(viewFrame);
-    viewLayout->setContentsMargins(12, 10, 12, 10);
-    viewLayout->setSpacing(0);
-    m_terminalView = new QTextEdit(viewFrame);
-    m_terminalView->setReadOnly(true);
-    m_terminalView->document()->setMaximumBlockCount(5000);
-    m_terminalView->setLineWrapMode(QTextEdit::WidgetWidth);
-    m_terminalView->setFont(mono);
-    m_terminalView->setPlaceholderText(QStringLiteral(
-        "Set MY CALLSIGN, enter a target call, and press Connect.  Type HELP for commands."));
-    // Right-click menu: Clear the screen, and Command Mode (same as the '~' key).
-    m_terminalView->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_terminalView, &QTextEdit::customContextMenuRequested, this,
-            [this](const QPoint& pos) {
-        QMenu* menu = m_terminalView->createStandardContextMenu();
-        menu->addSeparator();
-        QAction* clear = menu->addAction(QStringLiteral("Clear"));
-        connect(clear, &QAction::triggered, this, [this] {
-            m_terminalView->clear();
-            if (m_terminal)
-                m_terminal->noteScreenCleared();
-        });
-        QAction* cmd = menu->addAction(QStringLiteral("Command Mode"));
-        cmd->setEnabled(m_terminal && m_terminal->mode() == TncTerminal::Mode::Converse);
-        connect(cmd, &QAction::triggered, this, [this] {
-            if (m_terminal)
-                m_terminal->enterCommandMode();
-            m_terminalInput->setFocus();
-        });
-        menu->exec(m_terminalView->viewport()->mapToGlobal(pos));
-        menu->deleteLater();
-    });
-    viewLayout->addWidget(m_terminalView);
-    layout->addWidget(viewFrame, 1);
+    auto* keysHint = new QLabel(
+        QStringLiteral("Tab: complete  \u00b7  \u2191\u2193: history  \u00b7  Ctrl+C: cmd mode  \u00b7  Ctrl+L: clear"),
+        footer);
+    keysHint->setObjectName(QStringLiteral("TerminalFooterHint"));
+    footerRow->addWidget(keysHint);
 
-    // --- Input ----------------------------------------------------------------
-    auto* inputFrame = panel(QStringLiteral("ControlsFrame"), page);
-    auto* inputRow = new QHBoxLayout(inputFrame);
-    inputRow->setContentsMargins(16, 12, 16, 12);
-    inputRow->setSpacing(12);
-    inputRow->addWidget(sectionLabel(QStringLiteral("INPUT"), inputFrame));
-    m_terminalInput = new QLineEdit(inputFrame);
-    m_terminalInput->setFont(mono);
-    m_terminalInput->setPlaceholderText(QStringLiteral(
-        "Command mode — type CONNECT <call>, HELP, ..."));
-    m_terminalInput->installEventFilter(this); // Up/Down command history
-    inputRow->addWidget(m_terminalInput, 1);
-    m_terminalSendButton = new QPushButton(QStringLiteral("Send"), inputFrame);
-    markTxKeying(m_terminalSendButton);   // sends a packet → keys TX; "Send" matches no keyword (#3646 review)
-    m_terminalSendButton->setMinimumHeight(36);
-    inputRow->addWidget(m_terminalSendButton);
-    layout->addWidget(inputFrame);
+    cardLayout->addWidget(footer);
+    layout->addWidget(m_terminalCard, 1);
 
     // --- Wiring ---------------------------------------------------------------
-    connect(m_terminalInput, &QLineEdit::returnPressed,
-            this, &Ax25HfPacketDecodeDialog::submitTerminalInput);
-    connect(m_terminalSendButton, &QPushButton::clicked,
-            this, &Ax25HfPacketDecodeDialog::submitTerminalInput);
-    connect(m_terminalConnectButton, &QPushButton::clicked, this, [this] {
-        const QString target = m_terminalTarget->text().trimmed();
-        if (target.isEmpty()) {
-            m_terminalInput->setFocus();
-            return;
+    connect(m_terminalWidget, &TncTerminalWidget::lineSubmitted,
+            this, &Ax25HfPacketDecodeDialog::submitTerminalLine);
+    connect(m_terminalWidget, &TncTerminalWidget::escapeRequested, this, [this] {
+        if (m_terminal) {
+            m_terminal->enterCommandMode();
         }
-        if (setTxProgram(TxProgram::Terminal, true)) {
-            m_terminal->submitLine(QStringLiteral("CONNECT %1").arg(target));
+    });
+    connect(m_terminalWidget, &TncTerminalWidget::clearRequested, this, [this] {
+        if (m_terminal) {
+            m_terminal->noteScreenCleared();
         }
-        m_terminalInput->setFocus();
     });
-    connect(m_terminalCmdButton, &QPushButton::clicked, this, [this] {
-        m_terminal->enterCommandMode();
-        m_terminalInput->setFocus();
+    connect(m_terminalWidget, &TncTerminalWidget::focusStateChanged, this, [this](bool focused) {
+        if (m_terminalCard) {
+            m_terminalCard->setProperty("focused", focused);
+            m_terminalCard->style()->unpolish(m_terminalCard);
+            m_terminalCard->style()->polish(m_terminalCard);
+        }
+        refreshTerminalStatus();
     });
-    connect(m_terminalMyCall, &QLineEdit::editingFinished, this, [this] {
-        applyTerminalConfigFromUi(true);
+    connect(m_terminalLogPill, &QPushButton::clicked, this, [this](bool checked) {
+        if (m_terminal) {
+            m_terminal->setLogging(checked);
+            applyTerminalConfigFromTerminal(true);
+        }
+        if (m_terminalWidget) {
+            m_terminalWidget->setFocus();
+        }
     });
-    connect(m_terminalMheardButton, &QPushButton::clicked, this, [this] {
-        m_terminal->printMheard();
-        m_terminalInput->setFocus();
+    connect(m_terminalMonPill, &QPushButton::clicked, this, [this](bool checked) {
+        if (m_terminal) {
+            m_terminal->setMonitorEnabled(checked);
+            applyTerminalConfigFromTerminal(true);
+        }
+        if (m_terminalWidget) {
+            m_terminalWidget->setFocus();
+        }
     });
-    connect(m_terminalHeardCombo, qOverload<int>(&QComboBox::activated), this, [this](int) {
-        const QString call = m_terminalHeardCombo->currentData().toString();
-        if (!call.isEmpty())
-            m_terminalTarget->setText(call);
-    });
-    for (QSpinBox* spin : {m_terminalRetrySecs, m_terminalMaxTries, m_terminalPaclen,
-                           m_terminalTxPreamble,
-                           m_terminalTxTail}) {
-        connect(spin, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
-            applyTerminalConfigFromUi(true);
-        });
-    }
-    connect(m_terminalLogEnable, &QCheckBox::toggled, this, [this](bool on) {
-        m_terminal->setLogging(on);
-        TerminalSettings s = TerminalSettings::load();
-        s.logEnabled = on;
-        s.save();
-        // Logging may fail to start (e.g. unwritable dir); reflect reality.
-        const QSignalBlocker block(m_terminalLogEnable);
-        m_terminalLogEnable->setChecked(m_terminal->isLogging());
+    connect(m_terminalHelpPill, &QPushButton::clicked, this, [this] {
+        if (m_terminal) {
+            m_terminal->printHelp();
+        }
+        if (m_terminalWidget) {
+            m_terminalWidget->setFocus();
+        }
     });
 
     // Restore persisted config from the single nested object (Principle V).
-    TerminalSettings::migrateLegacy(); // no-op once the nested blob exists
+    TerminalSettings::migrateLegacy();
     const TerminalSettings saved = TerminalSettings::load();
-    m_terminalMyCall->setText(saved.myCall);
     m_lastDialedCall = saved.lastCall;
-    m_terminalTarget->setText(m_lastDialedCall); // last BBS, persisted across restarts
-    m_terminalRetrySecs->setValue(saved.retrySecs);
-    m_terminalMaxTries->setValue(saved.maxTries);
-    m_terminalPaclen->setValue(saved.paclen);
-    m_terminalTxTail->setValue(saved.txTailMs);
-    m_terminalTxPreamble->setValue(saved.txPreambleFlags);
-
-    refreshTerminalHeardCombo();
-    return page;
-}
-
-void Ax25HfPacketDecodeDialog::submitTerminalInput()
-{
-    if (!m_terminalInput || !m_terminal)
-        return;
-    const QString line = m_terminalInput->text();
-    if (!setTxProgram(TxProgram::Terminal, true)) {
-        return;
+    if (m_terminal) {
+        m_terminal->setMyCall(saved.myCall);
+        m_terminal->setLastPeerCall(saved.lastCall);
+        m_terminal->setRetryOverrideSecs(saved.retrySecs);
+        m_terminal->setMaxRetries(saved.maxTries);
+        m_terminal->setPaclenOverride(saved.paclen);
+        m_terminal->setTxTailMs(saved.txTailMs);
+        m_terminal->setTxDelayFlags(saved.txPreambleFlags);
+        m_terminal->setMonitorEnabled(saved.monitorEnabled);
+        m_terminal->setAnsiEnabled(saved.ansiEnabled);
+        m_terminal->setCharset(
+            saved.charset.compare(QLatin1String("UTF8"), Qt::CaseInsensitive) == 0
+                ? AnsiTerminalBuffer::Charset::Utf8
+                : AnsiTerminalBuffer::Charset::Cp437);
     }
-    submitTerminalLine(line);
+
+    return page;
 }
 
 void Ax25HfPacketDecodeDialog::submitTerminalLine(const QString& line)
 {
-    if (m_terminalInput->text() == line) {
-        m_terminalInput->clear();
+    if (!m_terminal) {
+        return;
     }
-    if (!line.trimmed().isEmpty()
-        && (m_terminalHistory.isEmpty() || m_terminalHistory.last() != line)) {
-        m_terminalHistory.append(line);
-        if (m_terminalHistory.size() > 100)
-            m_terminalHistory.removeFirst();
+    if (m_terminal->requiresTxAuthorization(line)) {
+        if (!setTxProgram(TxProgram::Terminal, true)) {
+            return;
+        }
     }
-    m_terminalHistoryIndex = m_terminalHistory.size();
     m_terminal->submitLine(line);
 }
 
-void Ax25HfPacketDecodeDialog::applyTerminalConfigFromUi(bool persist)
+void Ax25HfPacketDecodeDialog::applyTerminalConfigFromTerminal(bool persist)
 {
-    if (!m_terminal || !m_terminalMyCall)
+    if (!m_terminal) {
         return;
-    const QString call = m_terminalMyCall->text().trimmed();
-    m_terminal->setMyCall(call);
-    if (m_terminalTxTail)
-        m_txTailMs = m_terminalTxTail->value(); // applies to the next transmission
-    if (m_terminalMaxTries)
-        m_terminal->setMaxRetries(m_terminalMaxTries->value());
-    // TXDELAY feeds both the modulator and the airtime model, so it has to land
-    // in m_shimConfig before the timing is re-derived below.
-    if (m_terminalTxPreamble)
-        m_shimConfig.txPreambleFlags = m_terminalTxPreamble->value();
-    // Re-derive from the profile first (the TX tail above feeds the round-trip
-    // budget), then let any explicit override land on top. Auto (0) means "use
-    // the model", which is the default and the only sane choice on HF.
+    }
+    m_txTailMs = m_terminal->txTailMs();
+    m_shimConfig.txPreambleFlags = m_terminal->txDelayFlags();
+    if (m_terminalWidget) {
+        m_terminalWidget->setAnsiEnabled(m_terminal->isAnsiEnabled());
+        m_terminalWidget->setCharset(m_terminal->charset());
+    }
     applyLinkTimingProfile();
     if (persist) {
-        // One atomic replacement of the whole object rather than six
-        // independent writes (Principle XIV).
         TerminalSettings s = TerminalSettings::load();
-        s.myCall = call;
-        if (m_terminalRetrySecs)   s.retrySecs = m_terminalRetrySecs->value();
-        if (m_terminalMaxTries)    s.maxTries = m_terminalMaxTries->value();
-        if (m_terminalPaclen)      s.paclen = m_terminalPaclen->value();
-        if (m_terminalTxTail)      s.txTailMs = m_terminalTxTail->value();
-        if (m_terminalTxPreamble)  s.txPreambleFlags = m_terminalTxPreamble->value();
+        s.myCall = m_terminal->myCall();
+        s.lastCall = m_lastDialedCall;
+        s.retrySecs = m_terminal->retryOverrideSecs();
+        s.maxTries = m_terminal->maxRetries();
+        s.paclen = m_terminal->paclenOverride();
+        s.txTailMs = m_terminal->txTailMs();
+        s.txPreambleFlags = m_terminal->txDelayFlags();
+        s.logEnabled = m_terminal->isLogging();
+        s.monitorEnabled = m_terminal->isMonitorEnabled();
+        s.ansiEnabled = m_terminal->isAnsiEnabled();
+        s.charset = m_terminal->charset() == AnsiTerminalBuffer::Charset::Utf8
+            ? QStringLiteral("UTF8") : QStringLiteral("CP437");
         s.save();
     }
     refreshTerminalStatus();
 }
 
-void Ax25HfPacketDecodeDialog::refreshTerminalHeardCombo()
+void Ax25HfPacketDecodeDialog::printTerminalBanner()
 {
-    if (!m_terminalHeardCombo || !m_heard)
+    if (!m_terminalWidget || !m_terminal) {
         return;
-    const QString keep = m_terminalHeardCombo->currentData().toString();
-    const QSignalBlocker block(m_terminalHeardCombo);
-    m_terminalHeardCombo->clear();
-    m_terminalHeardCombo->addItem(QStringLiteral("— heard stations —"), QString());
-    int restore = 0;
-    const auto stations = m_heard->stations(50);
-    for (const auto& s : stations) {
-        const QString call = s.station.toString();
-        QString label = QStringLiteral("%1   %2")
-            .arg(call, s.utc.toString(QStringLiteral("MM/dd HH:mm")));
-        m_terminalHeardCombo->addItem(label, call);
-        if (call == keep)
-            restore = m_terminalHeardCombo->count() - 1;
     }
-    m_terminalHeardCombo->setCurrentIndex(restore);
+    const QString version =
+#ifdef AETHERSDR_VERSION
+        QStringLiteral("v") + QString::fromLatin1(AETHERSDR_VERSION);
+#else
+        QString();
+#endif
+    const QString profileDesc = ax25ModemProfileName(m_shimConfig.profile);
+    m_terminalWidget->appendLocalText(
+        QStringLiteral("AetherModem TNC %1 \u2014 AX.25 Connected Mode (%2)\n"
+                       "Type HELP for commands, DISP for parameters, or C <call> to connect.\n\n")
+            .arg(version, profileDesc),
+        TncTerminal::OutputKind::CommandResult);
 }
 
 void Ax25HfPacketDecodeDialog::refreshTerminalStatus()
 {
-    if (!m_terminalStatusValue || !m_terminal)
+    if (!m_terminal) {
         return;
+    }
     const bool connected = m_terminal->isConnected();
     const bool connecting = m_terminal->isConnecting();
     const bool converse = connected && m_terminal->mode() == TncTerminal::Mode::Converse;
 
-    m_terminalStatusValue->setText(QStringLiteral("%1   |   %2")
-        .arg(m_terminal->statusSummary(), m_terminal->linkStats()));
-    if (m_terminalStatusDot) {
-        m_terminalStatusDot->setFixedSize(12, 12);
-        const QString color = connected ? QStringLiteral("{{color.accent.success}}")
-            : (connecting ? QStringLiteral("{{color.accent.warning}}") : QStringLiteral("{{color.canon.muted}}"));
-        ThemeManager::instance().applyStyleSheet(m_terminalStatusDot,
-            QStringLiteral("background: %1; border-radius: 6px;").arg(color));
-    }
-    if (m_terminalConnectButton)
-        m_terminalConnectButton->setEnabled(!connected && !connecting);
-    if (m_terminalCmdButton)
-        m_terminalCmdButton->setEnabled(converse);
-    if (m_terminalInput) {
-        m_terminalInput->setPlaceholderText(converse
-            ? QStringLiteral("Connected — type a line to send (or '%1' alone to return to commands)")
-                  .arg(m_terminal->escapeChar())
-            : QStringLiteral("Command mode — type CONNECT <call>, HELP, ..."));
+    if (m_terminalWidget) {
+        m_terminalWidget->setMode(m_terminal->mode());
     }
 
-    // Persist the last BBS we dialed so it pre-fills the target after a restart.
+    if (m_terminalModeDot && m_terminalModeText) {
+        const QString dotColor = converse ? QStringLiteral("{{color.accent.success}}")
+            : (connecting ? QStringLiteral("{{color.accent.warning}}")
+                          : QStringLiteral("{{color.canon.cyan}}"));
+        ThemeManager::instance().applyStyleSheet(m_terminalModeDot,
+            QStringLiteral("background: %1; border-radius: 4px;").arg(dotColor));
+        m_terminalModeText->setText(converse ? QStringLiteral("CONV")
+            : (connecting ? QStringLiteral("CONN") : QStringLiteral("CMD")));
+        ThemeManager::instance().applyStyleSheet(m_terminalModeText,
+            QStringLiteral("color: %1; font-size: 11px; font-weight: 700;").arg(dotColor));
+    }
+
+    if (m_terminalMyCallValue) {
+        m_terminalMyCallValue->setText(
+            m_terminal->hasMyCall() ? m_terminal->myCall() : QStringLiteral("(unset)"));
+    }
+
+    if (m_terminalConnValue) {
+        if (connected) {
+            m_terminalConnValue->setText(QStringLiteral("CONNECTED %1").arg(m_terminal->peerCall()));
+            ThemeManager::instance().applyStyleSheet(m_terminalConnValue,
+                QStringLiteral("color: {{color.canon.aqua}}; font-size: 12px; font-weight: 600;"));
+        } else if (connecting) {
+            m_terminalConnValue->setText(QStringLiteral("CONNECTING %1...").arg(m_terminal->peerCall()));
+            ThemeManager::instance().applyStyleSheet(m_terminalConnValue,
+                QStringLiteral("color: {{color.accent.warning}}; font-size: 12px; font-weight: 600;"));
+        } else {
+            m_terminalConnValue->setText(QStringLiteral("DISCONNECTED"));
+            ThemeManager::instance().applyStyleSheet(m_terminalConnValue,
+                QStringLiteral("color: {{color.canon.muted}}; font-size: 12px; font-weight: 600;"));
+        }
+    }
+
+    if (m_terminalTelemetry) {
+        m_terminalTelemetry->setText(m_terminal->compactTelemetry());
+    }
+
+    if (m_terminalLogPill) {
+        const bool logOn = m_terminal->isLogging();
+        const QSignalBlocker b(m_terminalLogPill);
+        m_terminalLogPill->setChecked(logOn);
+        m_terminalLogPill->setText(logOn ? QStringLiteral("LOG ON") : QStringLiteral("LOG OFF"));
+    }
+
+    if (m_terminalMonPill) {
+        const bool monOn = m_terminal->isMonitorEnabled();
+        const QSignalBlocker b(m_terminalMonPill);
+        m_terminalMonPill->setChecked(monOn);
+        m_terminalMonPill->setText(monOn ? QStringLiteral("MON ON") : QStringLiteral("MON OFF"));
+    }
+
+    if (m_terminalFocusHint) {
+        const bool focused = m_terminalWidget && m_terminalWidget->hasFocus();
+        if (!focused) {
+            m_terminalFocusHint->setText(QStringLiteral("Click terminal to focus"));
+        } else if (converse) {
+            m_terminalFocusHint->setText(QStringLiteral("Keyboard focused \u00b7 Converse (80-col CP437)"));
+        } else {
+            m_terminalFocusHint->setText(QStringLiteral("Keyboard focused \u00b7 Direct input"));
+        }
+    }
+
+    // Persist the last BBS we dialed so Tab completion remembers it after restart.
     if (connected || connecting) {
         const QString peer = m_terminal->peerCall();
         if (!peer.isEmpty() && peer != m_lastDialedCall) {
             m_lastDialedCall = peer;
-            if (m_terminalTarget)
-                m_terminalTarget->setText(peer);
+            m_terminal->setLastPeerCall(peer);
             TerminalSettings s = TerminalSettings::load();
             s.lastCall = peer;
             s.save();
@@ -4267,8 +4307,12 @@ void Ax25HfPacketDecodeDialog::updateTabChrome(int index)
         m_statusBar->setVisible(!dstar);
     if (auto* root = qobject_cast<QVBoxLayout*>(bodyWidget()->layout())) {
         root->setStretchFactor(m_tabStack, !logVisible ? 1 : (aprs || digi ? 3 : 0));
-        if (m_logFrame)
+        if (m_logFrame) {
             root->setStretchFactor(m_logFrame, logVisible ? 1 : 0);
+        }
+    }
+    if (terminal && m_terminalWidget) {
+        m_terminalWidget->setFocus();
     }
 }
 
@@ -5768,30 +5812,6 @@ void Ax25HfPacketDecodeDialog::refreshPmsStatus()
             .arg(m_pms->heardSummary(100000).size())
             .arg(humanBytes(freeBytes)));
     }
-}
-
-bool Ax25HfPacketDecodeDialog::eventFilter(QObject* watched, QEvent* event)
-{
-    if (watched == m_terminalInput && event->type() == QEvent::KeyPress) {
-        auto* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Up) {
-            if (m_terminalHistoryIndex > 0) {
-                --m_terminalHistoryIndex;
-                m_terminalInput->setText(m_terminalHistory.value(m_terminalHistoryIndex));
-            }
-            return true;
-        }
-        if (key->key() == Qt::Key_Down) {
-            if (m_terminalHistoryIndex < m_terminalHistory.size()) {
-                ++m_terminalHistoryIndex;
-                m_terminalInput->setText(m_terminalHistoryIndex < m_terminalHistory.size()
-                    ? m_terminalHistory.value(m_terminalHistoryIndex)
-                    : QString());
-            }
-            return true;
-        }
-    }
-    return CanonWindow::eventFilter(watched, event);
 }
 
 } // namespace AetherSDR

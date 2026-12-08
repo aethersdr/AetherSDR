@@ -1282,6 +1282,7 @@ set(CORE_SOURCES
     src/core/tnc/HeardList.cpp
     src/core/tnc/KissFraming.cpp
     src/core/tnc/KissTncServer.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
     src/core/tnc/TncTerminal.cpp
     src/core/hfgateway/ModemHostProtocol.cpp
     src/core/hfgateway/ModemHostSession.cpp
@@ -1482,6 +1483,7 @@ set(GUI_SOURCES
     src/gui/NetworkDiagnosticsDialog.cpp
     src/gui/SystemInfoDialog.cpp
     src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
     src/gui/AprsRateGraph.cpp
     src/gui/DStarAccessibility.cpp
     src/gui/DStarModemPage.cpp

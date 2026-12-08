@@ -168,6 +168,34 @@
             "critical": "#aa3449",
             "number":   "#0c6b5e"
           },
+          "terminal": {
+            "background": "#0d1826",
+            "selection":  "#475de3ff",
+            "cursor":     "#5de3ff",
+            "cursorText": "#041019",
+            "ghost":      "#647a96",
+            "prompt":     "#5de3ff",
+            "system":     "#8ef7e6",
+            "monitor":    "#7c93b0",
+            "ansi": {
+              "0":  "#0b1320",
+              "1":  "#cc444b",
+              "2":  "#38b764",
+              "3":  "#c7952d",
+              "4":  "#1f4ea8",
+              "5":  "#a455c4",
+              "6":  "#2fa4b8",
+              "7":  "#c4d4e8",
+              "8":  "#5b708c",
+              "9":  "#ff6b72",
+              "10": "#55e88a",
+              "11": "#ffd859",
+              "12": "#589bff",
+              "13": "#d88cff",
+              "14": "#5de3ff",
+              "15": "#f4f9ff"
+            }
+          },
           "meter": {
             "crst":   "{color.red.500}",
             "rms":    "{color.blue.500}",

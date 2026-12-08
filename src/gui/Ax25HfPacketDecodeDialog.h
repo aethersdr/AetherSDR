@@ -20,6 +20,7 @@
 class QAbstractButton;
 class QCheckBox;
 class QComboBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -56,6 +57,7 @@ class PmsMailbox;
 class RadioModel;
 class SliceModel;
 class TncTerminal;
+class TncTerminalWidget;
 
 // Persistence for the AetherModem KISS TNC. Per Constitution Principle V,
 // new feature configuration lives as a nested JSON blob under one root key
@@ -123,6 +125,9 @@ struct TerminalSettings {
     int txTailMs{kDefaultTxTailMs};
     int txPreambleFlags{kAuto};    // TXDELAY; 0 = profile default
     bool logEnabled{false};
+    bool monitorEnabled{false};
+    bool ansiEnabled{true};
+    QString charset{QStringLiteral("CP437")};
 
     static TerminalSettings load();
     void save() const;             // one write, one AppSettings::save()
@@ -166,10 +171,6 @@ public:
     // disconnect (permissive) and when RadioCapabilities::hasWaveforms is
     // true. Hiding also stops a running helper so it is not orphaned.
     void setDstarTabAvailable(bool connected, bool hasWaveforms);
-
-protected:
-    // Command history (Up/Down) on the terminal input line.
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void setModemProfile(Ax25ModemProfile profile, bool persist);
@@ -259,10 +260,10 @@ private:
 
     // TNC Terminal tab: connected-mode AX.25 client (call out to a packet BBS).
     QWidget* buildTerminalPage();
-    void submitTerminalInput();
     void submitTerminalLine(const QString& line);
     void refreshTerminalStatus();
-    void applyTerminalConfigFromUi(bool persist);
+    void applyTerminalConfigFromTerminal(bool persist);
+    void printTerminalBanner();
     // Push the active modem profile's air-interface timing into the terminal and
     // the mailbox, so T1/T2/T3 and paclen track the baud rate instead of being
     // hardcoded for VHF. See Ax25LinkTiming.h and docs/HFMODEM.md §1.
@@ -272,7 +273,6 @@ private:
     // impossible (shorter than the modelled round trip) — a deliberate override
     // that is merely aggressive is left alone.
     void overrideImpossibleT1ForProfile();
-    void refreshTerminalHeardCombo();
     // Hide the shared log panel and grow the tab stack on the Terminal tab so the
     // transcript gets the full viewport; restore the chrome on the other tabs.
     void updateTabChrome(int index);
@@ -464,31 +464,24 @@ private:
     QSet<QString> m_digiUniqueSources;
     QDateTime m_digiLastRepeatUtc;
 
-    // TNC Terminal service (connected-mode AX.25 client) and its controls.
+    // TNC Terminal service (connected-mode AX.25 client) and Concept A chrome.
     TncTerminal* m_terminal{nullptr};
     QAbstractButton* m_terminalTab{nullptr};
-    QSpinBox* m_terminalTxPreamble{nullptr}; // TXDELAY flags; 0 = profile default
-    QLineEdit* m_terminalMyCall{nullptr};
-    QLineEdit* m_terminalTarget{nullptr};
-    QComboBox* m_terminalHeardCombo{nullptr};
-    QPushButton* m_terminalConnectButton{nullptr};
-    QPushButton* m_terminalCmdButton{nullptr};
-    QPushButton* m_terminalMheardButton{nullptr};
-    QSpinBox* m_terminalRetrySecs{nullptr};
-    QSpinBox* m_terminalMaxTries{nullptr};
-    QSpinBox* m_terminalPaclen{nullptr};
-    QSpinBox* m_terminalTxTail{nullptr};
-    // PTT tail (ms) after TX audio, before unkey. Operator-tunable to shrink the
-    // half-duplex turnaround so we hear the peer's next frame sooner.
+    QFrame* m_terminalCard{nullptr};
+    QFrame* m_terminalModePill{nullptr};
+    QLabel* m_terminalModeDot{nullptr};
+    QLabel* m_terminalModeText{nullptr};
+    QLabel* m_terminalMyCallValue{nullptr};
+    QLabel* m_terminalConnValue{nullptr};
+    QLabel* m_terminalTelemetry{nullptr};
+    QPushButton* m_terminalLogPill{nullptr};
+    QPushButton* m_terminalMonPill{nullptr};
+    QPushButton* m_terminalHelpPill{nullptr};
+    TncTerminalWidget* m_terminalWidget{nullptr};
+    QLabel* m_terminalFocusHint{nullptr};
+    // PTT tail (ms) after TX audio, before unkey. Operator-tunable via TXTAIL
+    // to shrink the half-duplex turnaround so we hear the peer's next frame sooner.
     int m_txTailMs{150};
-    QCheckBox* m_terminalLogEnable{nullptr};
-    QTextEdit* m_terminalView{nullptr};
-    QLineEdit* m_terminalInput{nullptr};
-    QPushButton* m_terminalSendButton{nullptr};
-    QLabel* m_terminalStatusDot{nullptr};
-    QLabel* m_terminalStatusValue{nullptr};
-    QStringList m_terminalHistory;
-    int m_terminalHistoryIndex{0};
     QString m_lastDialedCall; // persisted across restarts (last BBS connected)
 
     // Personal Mailbox System (PMS) service and its controls.
