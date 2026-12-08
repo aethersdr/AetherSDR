@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QHostInfo>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QScopeGuard>
@@ -339,6 +340,7 @@ qint64 IcomCivBackend::nowMs() const
 
 IcomCivBackend::~IcomCivBackend()
 {
+    cancelPendingHostLookup();
     finishAx25PostResampleCapture();
     // QObject direct connections may run while this destructor body is still
     // active, so terminate before member destruction begins. The scheduler is
@@ -990,6 +992,37 @@ int IcomCivBackend::activeTxBandwidthItem() const
 // Lifecycle
 // ---------------------------------------------------------------------------
 
+void IcomCivBackend::cancelPendingHostLookup()
+{
+    if (m_pendingHostLookupId >= 0) {
+        QHostInfo::abortHostLookup(m_pendingHostLookupId);
+        m_pendingHostLookupId = -1;
+    }
+}
+
+void IcomCivBackend::startSession(const IcomSession::Params& params,
+                                  std::uint64_t sessionGeneration)
+{
+    m_session = std::make_unique<IcomSession>();
+    connect(m_session.get(), &IcomSession::connected, this, &IcomCivBackend::onSessionConnected);
+    connect(m_session.get(), &IcomSession::disconnected, this,
+            &IcomCivBackend::onSessionDisconnected);
+    connect(m_session.get(), &IcomSession::civFrameReady, this,
+            [this, sessionGeneration](const CivFrame& frame) {
+                onCivFrame(frame, sessionGeneration);
+            });
+    connect(m_session.get(), &IcomSession::audioReady, this,
+            [this, producer = QPointer<IcomSession>(m_session.get())](const std::vector<float>& pcm) {
+        if (producer && producer.data() == m_session.get()) {
+            onAudio(pcm);
+        }
+    });
+
+    if (!m_session->start(params)) {
+        emit connectionError(QStringLiteral("could not open the Icom session"));
+    }
+}
+
 void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
 {
     if (m_dualRestoring) {
@@ -1003,9 +1036,14 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
     // mDNS and NAT changes must not turn one radio into a second import source.
     m_memoryImportSource.clear();
 
+    const QString normalizedHost = IcomSettings::normalizeHost(request.host);
+    if (normalizedHost.isEmpty()) {
+        emit connectionError(QStringLiteral("Invalid or empty Icom host address."));
+        return;
+    }
+
     IcomSession::Params p;
     m_ic7110Market = request.params.value(QStringLiteral("icom.ic7110Market")).toString().toStdString();
-    p.host = QHostAddress(request.host);
     p.controlPort = request.port ? request.port : kControlPort;
     p.serialPort  = static_cast<quint16>(
         request.params.value(QStringLiteral("icom.serialPort"), kSerialPort).toUInt());
@@ -1045,24 +1083,49 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
         preferredRxChannelsForModelHint(m_wakeModelId) == 2 ? 2 : 0).toInt();
     p.modelHint = m_wakeModelId;
 
-    m_session = std::make_unique<IcomSession>();
     const std::uint64_t sessionGeneration = ++m_sessionGeneration;
-    connect(m_session.get(), &IcomSession::connected, this, &IcomCivBackend::onSessionConnected);
-    connect(m_session.get(), &IcomSession::disconnected, this,
-            &IcomCivBackend::onSessionDisconnected);
-    connect(m_session.get(), &IcomSession::civFrameReady, this,
-            [this, sessionGeneration](const CivFrame& frame) {
-                onCivFrame(frame, sessionGeneration);
-            });
-    connect(m_session.get(), &IcomSession::audioReady, this,
-            [this, producer = QPointer<IcomSession>(m_session.get())](const std::vector<float>& pcm) {
-        if (producer && producer.data() == m_session.get()) {
-            onAudio(pcm);
-        }
-    });
 
-    if (!m_session->start(p))
-        emit connectionError(QStringLiteral("could not open the Icom session"));
+    const QHostAddress parsedHost(normalizedHost);
+    if (!parsedHost.isNull()) {
+        if (parsedHost.protocol() != QAbstractSocket::IPv4Protocol) {
+            emit connectionError(QStringLiteral(
+                "Icom RS-BA1 requires an IPv4 address (IPv6 address %1 is not supported).")
+                .arg(normalizedHost));
+            return;
+        }
+        p.host = parsedHost;
+        startSession(p, sessionGeneration);
+        return;
+    }
+
+    m_pendingHostLookupId = QHostInfo::lookupHost(
+        normalizedHost, this,
+        [this, sessionGeneration, normalizedHost, params = p](const QHostInfo& info) mutable {
+            if (sessionGeneration != m_sessionGeneration) {
+                return;
+            }
+            m_pendingHostLookupId = -1;
+            if (info.error() != QHostInfo::NoError) {
+                emit connectionError(QStringLiteral("Could not resolve Icom host %1: %2")
+                                         .arg(normalizedHost, info.errorString()));
+                return;
+            }
+            QHostAddress ipv4;
+            for (const QHostAddress& candidate : info.addresses()) {
+                if (candidate.protocol() == QAbstractSocket::IPv4Protocol) {
+                    ipv4 = candidate;
+                    break;
+                }
+            }
+            if (ipv4.isNull()) {
+                emit connectionError(QStringLiteral(
+                    "Icom host %1 resolved only to IPv6; RS-BA1 requires an IPv4 address.")
+                    .arg(normalizedHost));
+                return;
+            }
+            params.host = ipv4;
+            startSession(params, sessionGeneration);
+        });
 }
 
 void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
@@ -1246,6 +1309,7 @@ void IcomCivBackend::disconnectRadio()
     finishMemoryRefresh(false);
     m_tuneTimer->stop();
     ++m_sessionGeneration;
+    cancelPendingHostLookup();
     m_civRecoveryStartedAtMs = 0;
     m_lastCivRecoveryAttemptAtMs = 0;
     m_civRecoveryAttempts = 0;
