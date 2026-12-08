@@ -112,8 +112,8 @@ struct TerminalSettings {
     // 0 means "derive it from the air interface" for the three timing fields —
     // see Ax25LinkTiming.h. A non-zero value is an explicit operator override.
     static constexpr int kAuto = 0;
-    static constexpr int kDefaultMaxTries = 8;
-    static constexpr int kDefaultTxTailMs = 150;
+    static constexpr int kDefaultMaxTries = 10;
+    static constexpr int kDefaultTxTailMs = 40;
 
     QString myCall;
     QString lastCall;              // last station dialled, restored into the UI
@@ -285,7 +285,11 @@ private:
     void applyTncStartOnStartup();
     void handleKissFrameFromClient(const QByteArray& ax25NoFcs,
                                   const TxCoordinator::Request& input);
+    void handleKissParameter(quint8 command, const QByteArray& value);
     void maybeStartNextKissTx();
+    void scheduleCsmaRetry(int delayMs);
+    void notifyLinksTxStarted();
+    void notifyLinksTxCompleted();
     void refreshTncStatus();
     void appendFrame(const Ax25DecodedFrame& frame, const Ax25ReceiveContext& context);
     void updateDiagnostics(const Ax25DecoderDiagnostics& diagnostics,
@@ -413,6 +417,18 @@ private:
     quint64 m_kissTxCount{0};
     quint64 m_kissRxCount{0};
 
+    // Half-duplex CSMA (DWAIT + p-persistence + slot time), configurable via KISS.
+    QTimer* m_csmaTimer{nullptr};
+    QElapsedTimer m_csmaChannelClearClock;
+    QElapsedTimer m_csmaLastRxClock;
+    int m_csmaPersistence{63};     // KISS P (0..255, default 63 = ~25% per slot)
+    int m_csmaSlotTimeMs{100};     // KISS SlotTime (ms, default 100 ms)
+    bool m_csmaFullDuplex{false};  // KISS FullDuplex (bypass CSMA when true)
+    bool m_csmaSawBusy{false};
+    int m_csmaBusySlots{0};
+    int m_csmaPersistDeferrals{0};
+    quint32 m_csmaRngState{0x5F3759DFu};
+
     // Shared station-heard log (feeds the terminal MHEARD + quick-connect).
     HeardList* m_heard{nullptr};
 
@@ -480,7 +496,7 @@ private:
     QSpinBox* m_terminalTxTail{nullptr};
     // PTT tail (ms) after TX audio, before unkey. Operator-tunable to shrink the
     // half-duplex turnaround so we hear the peer's next frame sooner.
-    int m_txTailMs{150};
+    int m_txTailMs{40};
     QCheckBox* m_terminalLogEnable{nullptr};
     QTextEdit* m_terminalView{nullptr};
     QLineEdit* m_terminalInput{nullptr};
