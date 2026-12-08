@@ -361,6 +361,37 @@ public:
         check("^SP; is sent exactly once after connect-cmds when speakerQueryPending is set",
               writes.contains("^SP;") && writes.count("^SP;") == 1);
 
+        // ON8ST should-fix: m_speakerQueryPending is cleared unconditionally at
+        // the connect-cmd transition — not only when the send conditions are met.
+        // Test with powerOn unknown (nullopt) to exercise the skip-send path.
+        // fastPollTick() bails early when maintenanceBusy(), so the transition
+        // can only be reached when maintenance is not active; powerOn unknown is
+        // the reachable condition under which the send is skipped.
+        writes.clear();
+        follow.m_connectCmdsDone = false;
+        follow.m_connectCmdIndex = 0;
+        follow.m_speakerQueryPending = true;
+        follow.m_status.powerOn = std::nullopt;   // unknown — send must be skipped
+        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
+        check("speakerQueryPending cleared unconditionally even when powerOn unknown at connect-cmd transition",
+              !follow.m_speakerQueryPending && !writes.contains("^SP;"));
+        // Restore power and deliver a stale ^ON1; — flag is false, no SP.
+        follow.m_status.powerOn = true;
+        follow.m_connectCmdsDone = true;
+        for (int i = 0; i <= Kpa500Connection::kSilentTickLimit; ++i) { follow.fastPollTick(); }
+        follow.m_lastPowerCheckAt = follow.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
+        follow.fastPollTick();             // quiet mode fires ^ON;
+        follow.m_parser.feed("^ON1;");     // stale reply
+        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
+        {
+            bool wakeByteEmitted = false;
+            for (const QString& w : writes) {
+                if (w.contains(QLatin1Char('P'))) { wakeByteEmitted = true; }
+            }
+            check("Stale ^ON1; after skipped-SP connect: no byte containing P emitted (ON8ST)",
+                  !wakeByteEmitted);
+        }
+
         // ── controlAvailable() TX interlock ──────────────────────────────────
         // Confirm that each blocking condition suppresses controlAvailable() and
         // prevents setOperate() from writing. Covers the UI click gate (#7549).
