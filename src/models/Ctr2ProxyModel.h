@@ -335,9 +335,10 @@ private:
         QString startError;     // opening the device failed
         QString stopReason;     // why its relay stopped on its own
         // Failed before the device ever answered (firmware with no USB mode,
-        // or a fault on the way up): no automatic retry before this expires,
-        // rather than opening the device on this thread every
-        // kAutoStartRetryMs. Expired (the default) means no hold.
+        // or a fault on the way up), or refused the Flex radio with no USB TCI
+        // to fall back on (held until the next radio connection): no automatic
+        // retry before this expires, rather than opening the device on this
+        // thread every kAutoStartRetryMs. Expired (the default) means no hold.
         QDeadlineTimer noAnswerHold;
     };
     UsbLink* usbLink(const QString& path) const;

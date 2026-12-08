@@ -549,6 +549,7 @@ bool Ctr2UsbRelay::start(Ctr2HidPort* port, const QHostAddress& radioAddress, qu
     m_linkDown = true;
     m_closedSent = false;
     m_helloSent = false;
+    m_asked = Link::None;
     m_helloDelayMs = m_tuning.helloIntervalMs;
     m_lastSessionStats = {};
     ++m_generation;
@@ -786,6 +787,7 @@ void Ctr2UsbRelay::restartByHello()
 
 void Ctr2UsbRelay::onDeviceStartTci()
 {
+    m_asked = Link::Tci;
     emit deviceAnswered();
     m_helloTimer->stop();
     discardOutput();
@@ -837,6 +839,7 @@ void Ctr2UsbRelay::refuseLink(const QString& message)
     scheduleHello(m_helloDelayMs);
     emit endpointsChanged();
     emit statsChanged();
+    emit linkRefused(m_asked, message);
 }
 
 void Ctr2UsbRelay::tciSessionEnded(quint64 generation, const QString& message, bool error,
@@ -923,6 +926,7 @@ void Ctr2UsbRelay::onDeviceStart()
     }
     endSession();
     endTciSession();
+    m_asked = Link::Flex;
     emit deviceAnswered();
     if (m_radioAddress.isNull()) {
         refuseLink(QStringLiteral("CTR2 asked for the Flex radio: %1").arg(m_flexUnavailable));

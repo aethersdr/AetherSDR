@@ -87,6 +87,9 @@ public:
                   const QString& flexUnavailable);
     void stop();
     Link link() const;
+    // What the device last asked for, served or refused: Flex for READY, Tci
+    // for TciReady. None until it answers a HELLO on this port.
+    Link askedLink() const { return m_asked; }
 
     State state() const { return m_state; }
     QString lastError() const { return m_lastError; }
@@ -123,6 +126,9 @@ signals:
     // The device answered a HELLO (READY or TciReady), whether or not a link
     // could then be opened for it.
     void deviceAnswered();
+    // Its answer was refused (no Flex radio, the TCI server off): Closed went
+    // back, and the device is called again at the slower rate.
+    void linkRefused(AetherSDR::Ctr2UsbRelay::Link asked, const QString& reason);
 
 private:
     class Session;
@@ -180,6 +186,7 @@ private:
     TciLocalClientFactory m_tciFactory;
     QString m_flexUnavailable;
     QString m_lastRefusal;  // logged once until a link comes up
+    Link m_asked{Link::None};
     QTimer* m_tciStallTimer{nullptr};
     QTimer* m_incompleteTimer{nullptr};
     QTimer* m_helloTimer{nullptr};

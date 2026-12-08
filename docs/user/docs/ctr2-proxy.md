@@ -208,9 +208,13 @@ chooses which one it uses (on Lynovation's firmware, **USB TCI** in its
 - With a radio that is not a FlexRadio, the **Radio** row reads the radio's
   name followed by **(USB TCI only)**: a controller asking for the radio's own
   control stream is told why it can't have it.
-- A controller carrying TCI keeps its link when AetherSDR disconnects or
+- A controller in TCI mode keeps its link when AetherSDR disconnects or
   switches radios, as a network TCI client does. Other relays stop, as
   before.
+- A controller whose firmware has no USB TCI can use only the FlexRadio's
+  own control stream. Where there is none to give it (a non-Flex radio, or
+  SmartLink), its row stops with the reason after the first try, and it
+  starts again automatically only when AetherSDR next connects to a radio.
 - No audio travels over USB TCI.
 - When the controller is unplugged or stopped, or goes silent for 15
   seconds, its TCI client is disconnected and anything it keyed is released.
@@ -439,7 +443,7 @@ The relay needs a direct LAN or VPN connection to the radio.
 The connected radio has no multi-client sessions, so the CTR2 cannot join as a
 second client. Wi-Fi mode cannot be used with this radio. In USB mode a
 controller that supports [USB TCI](#usb-tci) still works through the TCI
-server.
+server; one whose firmware has no USB TCI stops with this reason.
 
 ### "CTR2 asked for TCI: Turn on the TCI server"
 
@@ -488,7 +492,9 @@ one CTR2 break each other's link, so only one AetherSDR may use it at a time.
 ### The proxy stopped on its own
 
 It stops when AetherSDR disconnects or switches radios, except a USB relay
-carrying [USB TCI](#usb-tci).
+whose controller is in [USB TCI](#usb-tci) mode. A controller whose firmware
+has no USB TCI also stops when AetherSDR's radio has no FlexRadio control
+stream to give it.
 
 1. Reconnect AetherSDR to the radio.
 2. Check the mode and settings again, then press **Start**.

@@ -409,6 +409,10 @@ void testTciLinkBothWays()
 void testRefusedWithoutTciServer()
 {
     Rig rig;
+    std::vector<Link> refused;
+    QObject::connect(&rig.relay, &Ctr2UsbRelay::linkRefused,
+                     [&refused](Link asked, const QString&) { refused.push_back(asked); });
+    check(rig.relay.askedLink() == Link::None, "nothing asked for before the device answers");
     rig.refuse = QStringLiteral("Turn on the TCI server");
     rig.dev.answer(MessageType::TciReady, &rig.answered);
     check(waitUntil([&] { return rig.dev.count(MessageType::Closed) == 1; }),
@@ -416,18 +420,26 @@ void testRefusedWithoutTciServer()
     check(rig.relay.lastError().contains(QStringLiteral("Turn on the TCI server")),
           "and the reason is shown");
     check(rig.relay.link() == Link::None && rig.flexSockets == 0, "no link of either kind");
+    check(rig.relay.askedLink() == Link::Tci && refused == std::vector<Link>{Link::Tci},
+          "the refusal is reported, and the device is known to want TCI");
 }
 
 void testFlexRefusedWithoutFlexRadio()
 {
     Rig rig(kTciBit, /*flexRadio=*/false);
+    std::vector<Link> refused;
+    QObject::connect(&rig.relay, &Ctr2UsbRelay::linkRefused,
+                     [&refused](Link asked, const QString&) { refused.push_back(asked); });
     rig.dev.answer(MessageType::Ready, &rig.answered);
     check(waitUntil([&] { return rig.dev.count(MessageType::Closed) == 1; }),
           "a Flex answer with no usable Flex radio gets CLOSED");
     check(rig.relay.lastError().contains(QStringLiteral("does not accept another client")),
           "with the reason there is no Flex radio");
     check(rig.flexSockets == 0, "and no radio connection is attempted");
+    check(rig.relay.askedLink() == Link::Flex && refused == std::vector<Link>{Link::Flex},
+          "the refusal is reported as a Flex answer's");
     check(rig.tciUp(), "the same relay still carries TCI");
+    check(rig.relay.askedLink() == Link::Tci, "and the device is then known to want TCI");
 }
 
 void testHelloFromTciDevice()

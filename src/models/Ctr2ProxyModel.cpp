@@ -470,7 +470,9 @@ void Ctr2ProxyModel::setAetherRadio(const QHostAddress& address, quint16 port,
     if (isRunning() && (radio != m_runningRadioAddress || port != m_runningRadioPort)) {
         const QString was = m_runningRadioLabel.isEmpty() ? m_runningRadioAddress.toString()
                                                           : m_runningRadioLabel;
-        const QString why = radio.isNull()
+        // A null radio while AetherSDR is still connected is a switch to a
+        // radio with no Flex endpoint.
+        const QString why = radio.isNull() && !m_aetherConnected
             ? tr("Stopped: AetherSDR is no longer connected to %1").arg(was)
             : tr("Stopped: AetherSDR switched from %1 to another radio").arg(was);
         const bool wifi = wifiRunning();
@@ -479,15 +481,15 @@ void Ctr2ProxyModel::setAetherRadio(const QHostAddress& address, quint16 port,
             m_proxy->stop();
             m_stopReason = why;
         }
-        // A USB relay stops, as the Wi-Fi proxy does, unless its link carries
-        // TCI: that one stays, as a network TCI client does, and a later Flex
-        // link goes to the new radio.
+        // A USB relay stops, as the Wi-Fi proxy does, unless its device asked
+        // for TCI, live or between sessions: that one stays, as a network TCI
+        // client does, and a later Flex link goes to the new radio.
         const QString flexUnavailable = radio.isNull() ? reason : QString();
         for (const QString& path : runningUsbDevices()) {
             UsbLink* link = usbLink(path);
             if (!link)
                 continue;
-            if (link->relay->link() != Ctr2UsbRelay::Link::Tci) {
+            if (link->relay->askedLink() != Ctr2UsbRelay::Link::Tci) {
                 qCInfo(lcDevices) << "CTR2 relay:" << path << why;
                 stopUsbLink(link);
                 link->stopReason = why;
@@ -505,7 +507,8 @@ void Ctr2ProxyModel::setAetherRadio(const QHostAddress& address, quint16 port,
         } else {
             m_runningRadioAddress = radio;
             m_runningRadioPort = port;
-            m_runningRadioLabel = label;
+            // As start() names it: a radio with no Flex endpoint by its name.
+            m_runningRadioLabel = label.isEmpty() ? m_aetherConnectedLabel : label;
         }
         emit configurationChanged();
         emit lastErrorChanged();
@@ -551,11 +554,11 @@ void Ctr2ProxyModel::setAetherConnected(bool connected, const QString& label)
     m_aetherConnectedLabel = connected ? label : QString();
     if (lost) {
         // As for a Flex radio going (setAetherRadio): every USB relay stops
-        // but one carrying TCI.
+        // but one whose device asked for TCI.
         const QString why = tr("Stopped: AetherSDR is no longer connected to %1").arg(was);
         for (const QString& path : runningUsbDevices()) {
             UsbLink* link = usbLink(path);
-            if (!link || link->relay->link() == Ctr2UsbRelay::Link::Tci)
+            if (!link || link->relay->askedLink() == Ctr2UsbRelay::Link::Tci)
                 continue;
             qCInfo(lcDevices) << "CTR2 relay:" << path << why;
             stopUsbLink(link);
@@ -784,6 +787,33 @@ Ctr2ProxyModel::UsbLink* Ctr2ProxyModel::ensureUsbLink(const QString& path)
             l->noAnswer = false;
             emit configurationChanged();
         }
+    });
+    // Firmware with no USB TCI can use only the Flex radio. Refused that, its
+    // relay stops rather than be refused every few seconds, and starts again
+    // automatically only on AetherSDR's next radio connection.
+    connect(link->relay, &Ctr2UsbRelay::linkRefused, this,
+            [this, path](Ctr2UsbRelay::Link asked, const QString& reason) {
+        if (asked != Ctr2UsbRelay::Link::Flex)
+            return;
+        // Not from inside the relay's own message handling.
+        QTimer::singleShot(0, this, [this, path, reason] {
+            UsbLink* l = usbLink(path);
+            if (!l || !isRunning(path) || !m_aetherRadioAddress.isNull()
+                || l->relay->link() != Ctr2UsbRelay::Link::None
+                || l->relay->askedLink() != Ctr2UsbRelay::Link::Flex
+                || (l->relay->extensions() & ctr2hid::kTciBit))
+                return;
+            QString why = reason;
+            while (why.endsWith(QLatin1Char('.')))
+                why.chop(1);
+            qCInfo(lcDevices) << "CTR2 relay:" << path << "stopped: its firmware has no USB TCI";
+            stopUsbLink(l);
+            l->stopReason = tr("Stopped: %1. Its firmware has no USB TCI, so it needs a Flex "
+                               "radio that AetherSDR can share.").arg(why);
+            l->noAnswerHold = QDeadlineTimer(QDeadlineTimer::Forever);
+            emit lastErrorChanged();
+            emit configurationChanged();
+        });
     });
     connect(link->relay, &Ctr2UsbRelay::stateChanged, this, [this, path] {
         emit stateChanged();
