@@ -118,6 +118,23 @@ static void testTxOverflowAndFlush()
     tx.flush();
     check(tx.pendingBytes() == 0, "flush discards everything pending");
     check(tx.takeFrame().empty(), "and nothing is emitted afterwards");
+
+    // Overflow with an odd sample count must still drop whole frame/sample
+    // boundaries so 16-bit PCM samples are never byte-shifted.
+    TxPacketizer aligned;
+    std::vector<float> wave(12001, 0.5f);  // 24002 bytes > 24000 cap
+    aligned.submit(wave);
+    check(aligned.pendingBytes() <= TxPacketizer::kMaxPendingBytes
+              && (aligned.pendingBytes() % 2) == 0,
+          "overflow preserves 16-bit sample alignment");
+    const auto alignedChunks = aligned.takeFrame();
+    check(alignedChunks.size() == 2, "post-overflow frame is complete");
+    if (alignedChunks.size() == 2) {
+        const auto decoded = decodeAudio(AudioCodec::Lpcm1ch16, alignedChunks[0].bytes);
+        check(!decoded.empty() && std::fabs(decoded.front() - 0.5f) < 1e-3f
+                  && std::fabs(decoded.back() - 0.5f) < 1e-3f,
+              "overflow trimming does not corrupt 16-bit sample byte alignment");
+    }
 }
 
 static void testTxTailPadding()

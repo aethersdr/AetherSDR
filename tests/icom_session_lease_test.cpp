@@ -8,6 +8,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QSignalSpy>
+#include <QThread>
+#include <QTimer>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -19,14 +21,64 @@ using namespace AetherSDR::icom;
 namespace AetherSDR::icom {
 
 struct IcomStreamTestAccess {
-    static void attach(IcomStream& stream, std::vector<std::vector<std::uint8_t>>& sink)
+    static void attach(IcomStream& stream, std::vector<std::vector<std::uint8_t>>& sink,
+                       IcomStream::Role role = IcomStream::Role::Control)
     {
+        stream.m_config.role = role;
         stream.m_testWriter = [&sink](std::span<const std::uint8_t> packet) {
             sink.emplace_back(packet.begin(), packet.end());
         };
         stream.m_localSid = 0x11112222;
         stream.m_remoteSid = 0x33334444;
-        stream.m_ready = true;
+        stream.m_gotRemoteSid = true;
+        stream.m_ready.store(true, std::memory_order_release);
+        stream.m_linkHealthy.store(true, std::memory_order_release);
+        stream.m_activityClock.start();
+        stream.m_lastAcceptedRxAtMs = 0;
+    }
+    static void attachReader(IcomStream& stream,
+                             std::function<std::optional<QByteArray>(int)> reader)
+    {
+        stream.m_testReader = std::move(reader);
+    }
+    static void setWriter(IcomStream& stream,
+                          std::function<void(std::span<const std::uint8_t>)> writer)
+    {
+        stream.m_testWriter = std::move(writer);
+    }
+    static void emitSocketError(IcomStream& stream, QAbstractSocket::SocketError error)
+    {
+        stream.handleSocketError(error);
+    }
+    static void sendPingAt(IcomStream& stream, qint64 nowMs) { stream.sendPingAt(nowMs); }
+    static void datagramAt(IcomStream& stream, const std::vector<std::uint8_t>& pkt, qint64 nowMs)
+    {
+        stream.handleDatagramAt(QByteArray(reinterpret_cast<const char*>(pkt.data()),
+                                           static_cast<qsizetype>(pkt.size())), nowMs);
+    }
+    static void checkLivenessAt(IcomStream& stream, qint64 nowMs) { stream.checkLivenessAt(nowMs); }
+    static void setRttJitter(IcomStream& stream, int rttMs, int jitterMs)
+    {
+        stream.m_counters.rttMs = rttMs;
+        stream.m_counters.jitterMs = jitterMs;
+    }
+    static void receiveAt(IcomStream& stream, quint16 seq, qint64 nowMs)
+    {
+        stream.queueForReorderAt(seq, QByteArray(1, static_cast<char>(seq & 0xff)), nowMs);
+    }
+    static void reorderTickAt(IcomStream& stream, qint64 nowMs) { stream.onReorderTickAt(nowMs); }
+    static void retransmit(IcomStream& stream, quint16 seq)
+    {
+        stream.handleRetransmitRequest(buildRetransmitRequest(0x33334444, 0x11112222, seq));
+    }
+    static void sendFailureAt(IcomStream& stream, qint64 nowMs, bool fatalNet = true)
+    {
+        stream.recordSendFailureAt(nowMs, fatalNet, QStringLiteral("EADDRNOTAVAIL"));
+    }
+    static void resetSendFailures(IcomStream& stream)
+    {
+        stream.m_sendFailureStreak = 0;
+        stream.m_sendFailureFirstMs = -1;
     }
 };
 
@@ -36,11 +88,18 @@ struct IcomCivBackendTestAccess {
                               std::vector<std::vector<std::uint8_t>>& sink)
     {
         session.m_control = new IcomStream(&session);
-        IcomStreamTestAccess::attach(*session.m_control, sink);
+        IcomStreamTestAccess::attach(*session.m_control, sink, IcomStream::Role::Control);
         session.m_params.tokenRenewalMs = 60000;
         session.m_params.tokenAckGraceMs = 3000;
         session.m_params.tokenDeadMs = 80000;
         session.m_params.initialMaintenanceMs = 30000;
+        session.m_leaseClock.start();
+    }
+    static void attachSerial(IcomSession& session,
+                             std::vector<std::vector<std::uint8_t>>& sink)
+    {
+        session.m_serial = new IcomStream(&session);
+        IcomStreamTestAccess::attach(*session.m_serial, sink, IcomStream::Role::Serial);
     }
     static void control(IcomSession& s, const std::vector<std::uint8_t>& packet)
     {
@@ -53,7 +112,13 @@ struct IcomCivBackendTestAccess {
                                      static_cast<qsizetype>(packet.size())));
     }
     static void controlReady(IcomSession& s) { s.onControlReady(); }
+    static void serialReady(IcomSession& s) { s.onSerialReady(); }
     static void tokenTick(IcomSession& s) { s.onTokenRenew(); }
+    static void tokenTickAt(IcomSession& s, qint64 nowMonoMs) { s.onTokenRenewAt(nowMonoMs); }
+    static void sleepWatchAt(IcomSession& s, qint64 nowMonoMs, qint64 nowWallMs)
+    {
+        s.onSleepWatchTickAt(nowMonoMs, nowWallMs);
+    }
     static void establish(IcomSession& s, const AuthId& id)
     {
         s.m_authId = id;
@@ -61,7 +126,8 @@ struct IcomCivBackendTestAccess {
         s.m_streamsRequested = true;
         s.m_streamGranted = true;
         s.m_connected = true;
-        s.m_lastAuthOkMs = QDateTime::currentMSecsSinceEpoch();
+        s.m_lastAuthOkMonoMs = s.monotonicNowMs();
+        s.updateLinkHealth();
     }
     static void awaitGrant(IcomSession& s, const AuthId& id)
     {
@@ -79,7 +145,7 @@ struct IcomCivBackendTestAccess {
     }
     static void backdateAuth(IcomSession& s, qint64 ageMs, bool earlyPending)
     {
-        s.m_lastAuthOkMs = QDateTime::currentMSecsSinceEpoch() - ageMs;
+        s.m_lastAuthOkMonoMs = s.monotonicNowMs() - ageMs;
         s.m_initialMaintenancePending = earlyPending;
         s.m_renewUnacked = false;
     }
@@ -88,6 +154,11 @@ struct IcomCivBackendTestAccess {
         s.m_radioId = id;
         s.m_haveRadioId = true;
     }
+    static bool civRetryActive(const IcomSession& s)
+    {
+        return s.m_civOpenRetry && s.m_civOpenRetry->isActive();
+    }
+    static IcomStream* controlStream(const IcomSession& s) { return s.m_control; }
     static AuthId authId(const IcomSession& s) { return s.m_authId; }
     static int retries(const IcomSession& s) { return s.m_renewRetries; }
 };
@@ -431,9 +502,13 @@ void testConnectedConnectionUsage()
     check(!lease(session, "authenticated").toBool()
               && !lease(session, "streamGranted").toBool(),
           "release teardown clears the cached lease rather than claiming media remains granted");
-    check(sent.size() == 2 && isAuth(sent[0], AuthKind::Deauth)
-              && isAuth(sent[1], AuthKind::Deauth),
-          "control cleanup sends the two deauth packets");
+    check(sent.size() == 3 && isAuth(sent[0], AuthKind::Release)
+              && isAuth(sent[1], AuthKind::Deauth)
+              && isAuth(sent[2], AuthKind::Deauth),
+          "control cleanup sends Release (0x04) before the two Deauth (0x01) packets");
+    check(sent.size() >= 1
+              && std::equal(kSelectedRadio.begin(), kSelectedRadio.end(), sent[0].begin() + 0x20),
+          "Release packet carries the selected 16-byte radio identity at 0x20..0x2f");
     Access::control(session, connectionUsage());
     check(dropped.count() == 1, "a release after teardown cannot emit another terminal event");
 }
@@ -537,6 +612,554 @@ void testEarlyRenewalAndRandomTokenId()
           "consecutive unconfigured sessions draw fresh token-request IDs");
 }
 
+void testCivOpenConfirmationRejectsScopeAndAck()
+{
+    Packets ctrlSent;
+    Packets serialSent;
+    IcomSession session;
+    Access::attachControl(session, ctrlSent);
+    Access::attachSerial(session, serialSent);
+    Access::establish(session, kLoginId);
+    Access::selectRadio(session, kSelectedRadio);
+    Access::serialReady(session);
+
+    check(!session.isCivConfirmed() && Access::civRetryActive(session),
+          "serial open starts with CI-V unconfirmed and retry timer active");
+
+    // Scope sweep (0x27 0x00) must NEVER falsely confirm CI-V open.
+    const std::vector<std::uint8_t> scopeSweep{0xFE, 0xFE, kControllerAddress, 0x8E,
+                                               cmd::kScope, 0x00, 0x00, 0x01, 0x01, kCivEom};
+    Access::serial(session, buildSerialData(kRemote, kLocal, 1, 1, scopeSweep));
+    check(!session.isCivConfirmed() && Access::civRetryActive(session),
+          "unsolicited 27 00 scope sweeps do not stop CI-V open retry");
+
+    // Bare FB (OK) and FA (NG) must NEVER falsely confirm CI-V open.
+    const std::vector<std::uint8_t> fb{0xFE, 0xFE, kControllerAddress, 0x8E, kCivOk, kCivEom};
+    const std::vector<std::uint8_t> fa{0xFE, 0xFE, kControllerAddress, 0x8E, kCivNg, kCivEom};
+    Access::serial(session, buildSerialData(kRemote, kLocal, 2, 2, fb));
+    Access::serial(session, buildSerialData(kRemote, kLocal, 3, 3, fa));
+    check(!session.isCivConfirmed() && Access::civRetryActive(session),
+          "bare FB/FA frames do not stop CI-V open retry");
+
+    // Real non-scope command reply (19 00 model ID) confirms CI-V open and stops retries.
+    const std::vector<std::uint8_t> modelId{0xFE, 0xFE, kControllerAddress, 0x8E,
+                                            cmd::kReadId, 0x00, 0x8E, kCivEom};
+    Access::serial(session, buildSerialData(kRemote, kLocal, 4, 4, modelId));
+    check(session.isCivConfirmed() && !Access::civRetryActive(session),
+          "a real non-scope CI-V reply confirms CI-V open and stops retry timer");
+
+    // Explicit confirmCivReady() also works on a fresh open.
+    Access::serialReady(session);
+    check(!session.isCivConfirmed() && Access::civRetryActive(session),
+          "re-opening resets CI-V confirmation");
+    session.confirmCivReady();
+    check(session.isCivConfirmed() && !Access::civRetryActive(session),
+          "explicit confirmCivReady() confirms CI-V and stops retry timer");
+
+    // Verify clean teardown sends CI-V close (C0 01 00 ... 00) on serial before Release + Deauth on control.
+    serialSent.clear();
+    ctrlSent.clear();
+    session.stop();
+    const bool sentCivClose = std::any_of(serialSent.begin(), serialSent.end(),
+                                          [](const auto& p) {
+                                              return p.size() == kLenOpenClose && p[0x10] == 0xc0
+                                                  && p[0x15] == 0x00;
+                                          });
+    check(sentCivClose, "clean stop sends CI-V close (0xC0 ... 0x00) on serial");
+    check(ctrlSent.size() >= 3 && isAuth(ctrlSent[0], AuthKind::Release)
+              && isAuth(ctrlSent[1], AuthKind::Deauth),
+          "clean stop sends Release (0x04) then Deauth (0x01) on control");
+}
+
+void testPingTrackerHighRttAndJitter()
+{
+    Packets sent;
+    IcomStream stream;
+    IcomStreamTestAccess::attach(stream, sent, IcomStream::Role::Control);
+
+    // Send 3 pings 500 ms apart so ping #0 is still in flight when ping #1/#2 are sent (RTT > 500 ms).
+    IcomStreamTestAccess::sendPingAt(stream, 0);
+    IcomStreamTestAccess::sendPingAt(stream, 500);
+    IcomStreamTestAccess::sendPingAt(stream, 1000);
+    check(sent.size() == 3, "three pings transmitted");
+
+    // Reply to ping #0 at t=700 ms (700 ms RTT, zero-declared-length 21B radio ping variant).
+    auto p0 = parsePing(sent[0]);
+    check(p0.has_value(), "first ping parsed");
+    auto r0 = buildPingReply(kRemote, kLocal, *p0);
+    r0[0] = 0x00;  // radio zero-declared-length ping variant
+    IcomStreamTestAccess::datagramAt(stream, r0, 700);
+    auto c = stream.counters();
+    check(c.rttMs == 700 && c.jitterMs == 0,
+          "PingTracker measures >500 ms RTT on zero-declared-length ping and initializes jitter");
+
+    // Reply to ping #1 at t=1250 ms (750 ms RTT -> delta 50 ms -> RFC 3550 jitter > 0).
+    auto p1 = parsePing(sent[1]);
+    auto r1 = buildPingReply(kRemote, kLocal, *p1);
+    IcomStreamTestAccess::datagramAt(stream, r1, 1250);
+    c = stream.counters();
+    check(c.rttMs > 700 && c.rttMs < 750 && c.jitterMs >= 3,
+          "PingTracker smooths RTT via EWMA and computes RFC 3550 jitter");
+}
+
+void testDebouncedRetransmitCoalescingAndResync()
+{
+    // 1. Audio stream: 16B type-1 sent twice per missing seq, single debounced retry, adaptive hold window.
+    {
+        Packets sent;
+        IcomStream audio;
+        IcomStreamTestAccess::attach(audio, sent, IcomStream::Role::Audio);
+        IcomStreamTestAccess::setRttJitter(audio, 150, 30);  // retryInterval = 210 ms, hold = 300 ms
+
+        IcomStreamTestAccess::receiveAt(audio, 10, 0);
+        IcomStreamTestAccess::receiveAt(audio, 15, 10);  // missing 11..14 (4 packets)
+        check(sent.size() == 8 && audio.counters().retransmitsAsked == 4,
+              "4-packet gap sends 16B type-1 retransmit twice per missing seq (matching icomlab)");
+        bool allSixteenBytes = true;
+        for (std::size_t i = 0; i < sent.size(); ++i) {
+            const Header h = parseHeader(sent[i]);
+            const quint16 wantSeq = static_cast<quint16>(11 + (i / 2));
+            if (sent[i].size() != kLenRetransmitOne
+                || h.type != static_cast<std::uint16_t>(PacketType::Retransmit)
+                || h.seq != wantSeq) {
+                allSixteenBytes = false;
+            }
+        }
+        check(allSixteenBytes, "client->radio ARQ uses 16B single-seq packets in order, twice each");
+
+        // Tick every 20 ms from 30..210 ms — must NOT storm!
+        for (qint64 t = 30; t <= 210; t += 20) {
+            IcomStreamTestAccess::reorderTickAt(audio, t);
+        }
+        check(sent.size() == 8, "no duplicate retransmit storm before rtt + 2*jitter retry interval");
+
+        // At t=220 ms (210 ms since initial ask at t=10), exactly 1 debounced retry per seq fires.
+        IcomStreamTestAccess::reorderTickAt(audio, 220);
+        check(sent.size() == 12 && audio.counters().retransmitsAsked == 8,
+              "debounced retry fires once per missing seq after retry interval");
+        check(audio.counters().rxLost == 0, "Tailscale audio hole survives 220 ms (< 300 ms hold)");
+
+        // No further retries beyond maxRetxRetries=1 for audio, even right before deadline.
+        IcomStreamTestAccess::reorderTickAt(audio, 300);
+        check(sent.size() == 12 && audio.counters().rxLost == 0,
+              "audio hole survives 290 ms waited (< 300 ms hold) with no extra retry");
+
+        // Expire at t=310 ms (300 ms waited == adaptive deadline 150 + 90 + 60 = 300 ms).
+        IcomStreamTestAccess::reorderTickAt(audio, 310);
+        check(audio.counters().rxLost == 4, "audio hole expires at adaptive 300 ms deadline");
+    }
+
+    // 1b. Large forward jump (> kMaxRetransmitRun == 10) does not storm ARQ requests.
+    {
+        Packets sent;
+        IcomStream audio;
+        IcomStreamTestAccess::attach(audio, sent, IcomStream::Role::Audio);
+        IcomStreamTestAccess::setRttJitter(audio, 100, 5);
+        IcomStreamTestAccess::receiveAt(audio, 100, 0);
+        IcomStreamTestAccess::receiveAt(audio, 115, 10);  // 14 missing > kMaxRetransmitRun
+        check(sent.empty() && audio.counters().retransmitsAsked == 0,
+              "forward gap > 10 packets does not blast ARQ requests");
+    }
+
+    // 2. Serial stream: longer adaptive hold window (clamp(2*rtt + 4*jitter + 80, 150, 900)).
+    {
+        Packets sent;
+        IcomStream serial;
+        IcomStreamTestAccess::attach(serial, sent, IcomStream::Role::Serial);
+        IcomStreamTestAccess::setRttJitter(serial, 150, 30);  // hold = 300 + 120 + 80 = 500 ms
+
+        IcomStreamTestAccess::receiveAt(serial, 1, 0);
+        IcomStreamTestAccess::receiveAt(serial, 3, 10);
+        IcomStreamTestAccess::reorderTickAt(serial, 450);
+        check(serial.counters().rxLost == 0, "serial stream holds up to 500 ms on high-RTT Tailscale");
+        IcomStreamTestAccess::reorderTickAt(serial, 510);
+        check(serial.counters().rxLost == 1, "serial hole expires at 500 ms deadline");
+    }
+
+    // 3. Outbound cache miss sends 16B idle twice with requested seq.
+    {
+        Packets sent;
+        IcomStream stream;
+        IcomStreamTestAccess::attach(stream, sent, IcomStream::Role::Serial);
+        IcomStreamTestAccess::retransmit(stream, 0x0042);
+        check(sent.size() == 2 && sent[0].size() == kHeaderSize
+                  && parseHeader(sent[0]).type == static_cast<std::uint16_t>(PacketType::Idle)
+                  && parseHeader(sent[0]).seq == 0x0042
+                  && sent[1] == sent[0],
+              "outbound retransmit cache miss sends 16B idle twice with requested seq");
+    }
+
+    // 4. Inbound restart vs late replay: 1 far-behind (>64) ignored; 2 consecutive resync.
+    {
+        Packets sent;
+        IcomStream stream;
+        IcomStreamTestAccess::attach(stream, sent, IcomStream::Role::Audio);
+        std::vector<int> delivered;
+        QObject::connect(&stream, &IcomStream::payloadReady, [&](const QByteArray& p) {
+            delivered.push_back(static_cast<unsigned char>(p[0]));
+        });
+        IcomStreamTestAccess::receiveAt(stream, 500, 0);
+        IcomStreamTestAccess::receiveAt(stream, 10, 10);   // 1st far-behind: ignored
+        check(delivered.size() == 1, "single far-behind packet is treated as late replay");
+        IcomStreamTestAccess::receiveAt(stream, 501, 20);  // normal packet clears candidate
+        check(delivered.size() == 2, "normal packet resumes and clears restart candidate");
+        IcomStreamTestAccess::receiveAt(stream, 10, 30);   // 1st far-behind again
+        IcomStreamTestAccess::receiveAt(stream, 11, 40);   // 2nd consecutive far-behind -> resync!
+        check(delivered.size() == 3 && delivered.back() == 11,
+              "two consecutive far-behind packets trigger inbound sequence resync");
+    }
+}
+
+void testLivenessDeadAddressAndSleepWake()
+{
+    // 1. Dead source IP debounce (>=3 failures spanning >=500 ms, reset on success).
+    {
+        Packets sent;
+        IcomStream stream;
+        IcomStreamTestAccess::attach(stream, sent, IcomStream::Role::Control);
+        QSignalSpy lostSpy(&stream, &IcomStream::localAddressLost);
+        QSignalSpy failSpy(&stream, &IcomStream::failed);
+
+        IcomStreamTestAccess::sendFailureAt(stream, 100);
+        IcomStreamTestAccess::sendFailureAt(stream, 200);
+        IcomStreamTestAccess::sendFailureAt(stream, 400);  // 3 failures but span = 300 ms < 500 ms
+        check(lostSpy.isEmpty() && !stream.hasLocalAddressFailure(),
+              "3 send failures within <500 ms do not falsely trigger localAddressLost");
+
+        IcomStreamTestAccess::resetSendFailures(stream);   // simulates a successful send
+        IcomStreamTestAccess::sendFailureAt(stream, 500);
+        IcomStreamTestAccess::sendFailureAt(stream, 800);
+        check(lostSpy.isEmpty(), "2 failures after reset do not trigger localAddressLost");
+
+        IcomStreamTestAccess::sendFailureAt(stream, 1000); // 3rd failure, span = 500 ms!
+        check(lostSpy.count() == 1 && failSpy.count() == 1 && stream.hasLocalAddressFailure(),
+              ">=3 failures spanning >=500 ms trigger localAddressLost and failed");
+    }
+
+    // 2. Per-stream receive-liveness watchdog (20-30 s adaptive, ignores foreign SID).
+    {
+        Packets sent;
+        IcomStream stream;
+        IcomStreamTestAccess::attach(stream, sent, IcomStream::Role::Control);
+        IcomStreamTestAccess::setRttJitter(stream, 150, 10);  // clamp(1500+15000, 20000, 30000) = 20000 ms
+        QSignalSpy failSpy(&stream, &IcomStream::failed);
+
+        // Foreign SID packet at t=15000 ms must NOT refresh liveness.
+        auto foreignIdle = buildIdle(0x99999999, kLocal, 1);
+        IcomStreamTestAccess::datagramAt(stream, foreignIdle, 15000);
+        IcomStreamTestAccess::checkLivenessAt(stream, 15000);
+        check(failSpy.isEmpty(), "15 s outage survives liveness watchdog");
+
+        IcomStreamTestAccess::checkLivenessAt(stream, 20000);
+        check(failSpy.count() == 1 && !stream.isLinkHealthy(),
+              "silent stream fails at adaptive 20 s watchdog despite foreign SID traffic");
+    }
+
+    // 3. Sleep/wake jump detector: probes immediately, fails within 4 s if dead, survives if alive.
+    {
+        Packets sent;
+        IcomSession session;
+        Access::attachControl(session, sent);
+        Access::establish(session, kLoginId);
+        QSignalSpy dropped(&session, &IcomSession::disconnected);
+
+        Access::sleepWatchAt(session, 1000, 10000);
+        sent.clear();
+        // Wall clock jumped +15 s while monotonic only advanced +1 s (OS sleep).
+        Access::sleepWatchAt(session, 2000, 26000);
+        check(sent.size() == 1 && isPing(sent[0]),
+              "sleep/wake >5 s clock jump immediately sends a ping probe");
+        Access::sleepWatchAt(session, 5000, 29000);
+        check(dropped.isEmpty(), "session waits up to 4 s for wake probe response");
+        Access::sleepWatchAt(session, 6000, 30000);
+        check(dropped.count() == 1, "unresponsive radio after wake fails cleanly within 4 s");
+    }
+    {
+        Packets sent;
+        IcomSession session;
+        Access::attachControl(session, sent);
+        Access::establish(session, kLoginId);
+        QSignalSpy dropped(&session, &IcomSession::disconnected);
+
+        Access::sleepWatchAt(session, 1000, 10000);
+        sent.clear();
+        Access::sleepWatchAt(session, 2000, 26000);
+        check(sent.size() == 1 && isPing(sent[0]), "wake probe sent");
+        // Radio replies to wake probe at t=2100.
+        auto req = parsePing(sent[0]);
+        auto reply = buildPingReply(kRemote, kLocal, *req);
+        IcomStreamTestAccess::datagramAt(*Access::controlStream(session), reply, 2100);
+        Access::sleepWatchAt(session, 6000, 30000);
+        check(dropped.isEmpty() && session.isConnected(),
+              "radio response to wake probe keeps session alive");
+    }
+
+    // 4. Explicit local bind validation & worker-QThread readiness.
+    {
+        IcomSession session;
+        IcomSession::Params params;
+        params.requireExplicitLocalBind = true;
+        params.localBindAddress = QHostAddress();  // null
+        check(!session.start(params), "requireExplicitLocalBind rejects null address");
+        params.localBindAddress = QHostAddress(QStringLiteral("::1"));  // IPv6
+        check(!session.start(params), "requireExplicitLocalBind rejects IPv6 address");
+    }
+    {
+        QThread worker;
+        worker.start();
+        auto* session = new IcomSession();
+        session->moveToThread(&worker);
+        check(!session->isLinkHealthy(), "isLinkHealthy is thread-safe from main thread");
+        session->confirmCivReady();
+        QMetaObject::invokeMethod(session, [] {}, Qt::BlockingQueuedConnection);
+        check(session->isCivConfirmed(), "queued confirmCivReady executes cleanly on worker thread");
+        QMetaObject::invokeMethod(session, &IcomSession::stop, Qt::BlockingQueuedConnection);
+        check(!session->isCivConfirmed(), "stop on worker thread resets CI-V confirmation");
+        QMetaObject::invokeMethod(session, &QObject::deleteLater, Qt::BlockingQueuedConnection);
+        worker.quit();
+        worker.wait();
+    }
+}
+
+void testCleanStopTeardownAndSocketTimeoutSuppression()
+{
+    // 1. SocketTimeoutError from waitForReadyRead() never increments socketErrors or sets error string.
+    {
+        Packets sent;
+        IcomStream stream;
+        IcomStreamTestAccess::attach(stream, sent, IcomStream::Role::Control);
+        IcomStreamTestAccess::emitSocketError(stream, QAbstractSocket::SocketTimeoutError);
+        IcomStreamTestAccess::emitSocketError(stream, QAbstractSocket::SocketTimeoutError);
+        check(stream.counters().socketErrors == 0 && stream.counters().lastSocketError.isEmpty(),
+              "SocketTimeoutError is suppressed and never recorded as a UDP socket error");
+
+        IcomStreamTestAccess::emitSocketError(stream, QAbstractSocket::NetworkError);
+        check(stream.counters().socketErrors == 1,
+              "real UDP network errors are still recorded in socketErrors");
+    }
+
+    // 2. Clean stop() matches Release (0x04) and Deauth (0x01) ACKs immediately,
+    //    answers radio pings cleanly, ignores ConnectionUsage::Available, emits 0 failed/disconnected signals.
+    {
+        Packets sent;
+        IcomSession session;
+        Access::attachControl(session, sent);
+        Access::establish(session, kLoginId);
+        Access::selectRadio(session, kSelectedRadio);
+
+        QSignalSpy dropped(&session, &IcomSession::disconnected);
+        QSignalSpy controlFailed(Access::controlStream(session), &IcomStream::failed);
+
+        std::deque<QByteArray> radioInbox;
+        int readerCalls = 0;
+
+        IcomStreamTestAccess::setWriter(
+            *Access::controlStream(session),
+            [&](std::span<const std::uint8_t> pkt) {
+                sent.emplace_back(pkt.begin(), pkt.end());
+                if (pkt.size() == kLenToken && pkt[0x14] == 0x01) {
+                    const quint16 seq = innerSeqOf(sent.back());
+                    if (pkt[0x15] == static_cast<std::uint8_t>(AuthKind::Release)) {
+                        // Also prove an in-flight connection-usage callback during stop() is ignored!
+                        Access::control(session, connectionUsage());
+
+                        // Radio sends a ping, a ConnectionUsage::Available notification,
+                        // and the matching Release (0x04) ACK.
+                        const auto pingReq = buildPingRequest(kRemote, kLocal, 42, {1, 2, 3, 4});
+                        radioInbox.emplace_back(reinterpret_cast<const char*>(pingReq.data()),
+                                                static_cast<qsizetype>(pingReq.size()));
+                        const auto avail = connectionUsage();
+                        radioInbox.emplace_back(reinterpret_cast<const char*>(avail.data()),
+                                                static_cast<qsizetype>(avail.size()));
+                        auto relAck = buildAuthRelease(kRemote, kLocal, seq, kLoginId, kSelectedRadio);
+                        relAck[0x14] = 0x02;
+                        radioInbox.emplace_back(reinterpret_cast<const char*>(relAck.data()),
+                                                static_cast<qsizetype>(relAck.size()));
+                    } else if (pkt[0x15] == static_cast<std::uint8_t>(AuthKind::Deauth)) {
+                        auto deauthAck = buildAuth(kRemote, kLocal, seq, kLoginId, AuthKind::Deauth);
+                        deauthAck[0x14] = 0x02;
+                        radioInbox.emplace_back(reinterpret_cast<const char*>(deauthAck.data()),
+                                                static_cast<qsizetype>(deauthAck.size()));
+                    }
+                }
+            });
+
+        IcomStreamTestAccess::attachReader(
+            *Access::controlStream(session),
+            [&](int) -> std::optional<QByteArray> {
+                ++readerCalls;
+                if (radioInbox.empty()) {
+                    return std::nullopt;
+                }
+                QByteArray next = radioInbox.front();
+                radioInbox.pop_front();
+                return next;
+            });
+
+        QElapsedTimer stopTimer;
+        stopTimer.start();
+        session.stop();
+        const qint64 elapsedMs = stopTimer.elapsed();
+
+        int releaseCount = 0;
+        int deauthCount = 0;
+        int pingReplyCount = 0;
+        for (const auto& p : sent) {
+            if (isAuth(p, AuthKind::Release)) {
+                ++releaseCount;
+            } else if (isAuth(p, AuthKind::Deauth)) {
+                ++deauthCount;
+            } else if (auto ping = parsePing(p); ping && ping->isReply && ping->seq == 42) {
+                ++pingReplyCount;
+            }
+        }
+        check(elapsedMs < 100, "clean stop() returns immediately upon Release+Deauth ACK");
+        check(dropped.isEmpty() && controlFailed.isEmpty(),
+              "clean stop() emits 0 disconnected/failed signals even when ConnectionUsage::Available arrives");
+        check(releaseCount == 1 && deauthCount == 1,
+              "matched Release+Deauth ACKs send each op exactly once without fallback retry");
+        check(pingReplyCount == 1, "waitForControlOpReply answers radio pings during teardown");
+        check(readerCalls == 4, "waitForControlOpReply stops reading immediately on each matched ACK");
+    }
+}
+
+void testHighRttStereoAudioArqRecovery()
+{
+    // 1. 150 ms RTT, 150 pkt/s stereo audio stream (~7 ms packet cadence) with fallback RTT
+    //    seeded before first ping reply (own rttMs == -1), recovering single + 3-packet burst
+    //    + overlapping younger hole via 16B ARQ with 0 lost packets.
+    {
+        Packets sent;
+        IcomStream audio;
+        IcomStreamTestAccess::attach(audio, sent, IcomStream::Role::Audio);
+        audio.setFallbackRtt(150, 10);  // own rttMs stays -1; fallback gives 150+30+60 = 240 ms hold
+
+        std::vector<quint16> delivered;
+        QSignalSpy lostSpy(&audio, &IcomStream::packetsLost);
+        QObject::connect(&audio, &IcomStream::payloadReady, [&](const QByteArray& p) {
+            const std::span<const std::uint8_t> bytes(
+                reinterpret_cast<const std::uint8_t*>(p.constData()),
+                static_cast<std::size_t>(p.size()));
+            delivered.push_back(parseHeader(bytes).seq);
+        });
+
+        // Schedule simulated 155 ms Tailscale round-trip replays whenever a 16B retx request is sent.
+        struct PendingReplay {
+            qint64 arriveAtMs = 0;
+            quint16 seq = 0;
+        };
+        std::vector<PendingReplay> inFlightReplays;
+        std::size_t prevSentCount = 0;
+
+        auto dropSet = [](quint16 s) {
+            return s == 15 || s == 30 || s == 31 || s == 32 || s == 42;
+        };
+
+        qint64 nowMs = 0;
+        for (quint16 seq = 1; seq <= 75; ++seq) {
+            nowMs = static_cast<qint64>(seq - 1) * 7;  // ~143-150 pkt/s stereo cadence
+
+            // Deliver any replays whose 155 ms RTT has elapsed.
+            for (auto it = inFlightReplays.begin(); it != inFlightReplays.end();) {
+                if (it->arriveAtMs <= nowMs) {
+                    const quint16 rSeq = it->seq;
+                    it = inFlightReplays.erase(it);
+                    auto p = buildAudio(kRemote, kLocal, rSeq, rSeq,
+                                        std::vector<std::uint8_t>{
+                                            static_cast<std::uint8_t>(rSeq & 0xff),
+                                            static_cast<std::uint8_t>((rSeq >> 8) & 0xff)});
+                    IcomStreamTestAccess::datagramAt(audio, p, nowMs);
+                } else {
+                    ++it;
+                }
+            }
+
+            if (!dropSet(seq)) {
+                auto p = buildAudio(kRemote, kLocal, seq, seq,
+                                    std::vector<std::uint8_t>{
+                                        static_cast<std::uint8_t>(seq & 0xff),
+                                        static_cast<std::uint8_t>((seq >> 8) & 0xff)});
+                IcomStreamTestAccess::datagramAt(audio, p, nowMs);
+            }
+
+            // Inspect newly emitted retransmit requests and schedule radio replay 155 ms later.
+            while (prevSentCount < sent.size()) {
+                const auto& req = sent[prevSentCount++];
+                const Header h = parseHeader(req);
+                if (req.size() == kLenRetransmitOne
+                    && h.type == static_cast<std::uint16_t>(PacketType::Retransmit)) {
+                    inFlightReplays.push_back(PendingReplay{nowMs + 155, h.seq});
+                }
+            }
+
+            if (nowMs % 21 == 0) {
+                IcomStreamTestAccess::reorderTickAt(audio, nowMs);
+            }
+        }
+        // Drain any remaining in-flight replays.
+        std::sort(inFlightReplays.begin(), inFlightReplays.end(),
+                  [](const PendingReplay& a, const PendingReplay& b) {
+                      return a.arriveAtMs < b.arriveAtMs;
+                  });
+        for (const auto& r : inFlightReplays) {
+            auto p = buildAudio(kRemote, kLocal, r.seq, r.seq,
+                                std::vector<std::uint8_t>{
+                                    static_cast<std::uint8_t>(r.seq & 0xff),
+                                    static_cast<std::uint8_t>((r.seq >> 8) & 0xff)});
+            IcomStreamTestAccess::datagramAt(audio, p, r.arriveAtMs);
+        }
+
+        // Verify all outbound ARQ requests were 16B single-seq packets.
+        bool only16B = !sent.empty();
+        for (const auto& req : sent) {
+            if (req.size() != kLenRetransmitOne
+                || parseHeader(req).type != static_cast<std::uint16_t>(PacketType::Retransmit)) {
+                only16B = false;
+            }
+        }
+        check(only16B, "high-RTT stereo recovery emits strictly 16B type-1 retransmit requests");
+        check(audio.counters().rxLost == 0 && lostSpy.isEmpty(),
+              "150 ms RTT 150 pkt/s stereo stream recovers single + 3-pkt burst + younger hole with 0 loss");
+        check(audio.counters().retransmitsAsked == 5 && sent.size() == 10,
+              "5 missing packets produce exactly 5 logical asks (10 16B packets, 0 retries/storm)");
+        bool inOrder = delivered.size() == 75;
+        for (std::size_t i = 0; i < delivered.size() && inOrder; ++i) {
+            if (delivered[i] != static_cast<quint16>(i + 1)) {
+                inOrder = false;
+            }
+        }
+        check(inOrder, "all 75 stereo packets delivered in exact sequence order without loss or duplication");
+    }
+
+    // 2. Per-hole expiration expires ONLY the oldest hole and preserves younger holes' full deadline.
+    {
+        Packets sent;
+        IcomStream audio;
+        IcomStreamTestAccess::attach(audio, sent, IcomStream::Role::Audio);
+        IcomStreamTestAccess::setRttJitter(audio, 100, 4);  // hold = 100 + 12 + 60 = 172 ms
+
+        std::vector<int> delivered;
+        QObject::connect(&audio, &IcomStream::payloadReady, [&](const QByteArray& p) {
+            delivered.push_back(static_cast<unsigned char>(p[0]));
+        });
+
+        IcomStreamTestAccess::receiveAt(audio, 1, 0);
+        IcomStreamTestAccess::receiveAt(audio, 3, 10);   // Hole 1: seq 2 missing (headSince = 10)
+        IcomStreamTestAccess::receiveAt(audio, 4, 20);
+        IcomStreamTestAccess::receiveAt(audio, 6, 120);  // Hole 2: seq 5 missing (arrived = 120)
+
+        // At t=185 ms: Hole 1 waited 175 ms >= 172 ms -> expires; Hole 2 waited only 65 ms -> preserved!
+        IcomStreamTestAccess::reorderTickAt(audio, 185);
+        check(audio.counters().rxLost == 1 && delivered == std::vector<int>({1, 3, 4}),
+              "per-hole expiration drops only expired Hole 1 and preserves younger Hole 2");
+
+        // At t=240 ms (Hole 2 waited 120 ms < 172 ms): Hole 2 recovers cleanly!
+        IcomStreamTestAccess::receiveAt(audio, 5, 240);
+        check(audio.counters().rxLost == 1 && delivered == std::vector<int>({1, 3, 4, 5, 6}),
+              "younger Hole 2 recovers within its own full hold deadline");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -552,6 +1175,12 @@ int main(int argc, char** argv)
     testRejectedRenewalFailsFast();
     testMiscorrelatedAckResends();
     testEarlyRenewalAndRandomTokenId();
+    testCivOpenConfirmationRejectsScopeAndAck();
+    testPingTrackerHighRttAndJitter();
+    testDebouncedRetransmitCoalescingAndResync();
+    testLivenessDeadAddressAndSleepWake();
+    testCleanStopTeardownAndSocketTimeoutSuppression();
+    testHighRttStereoAudioArqRecovery();
     QCoreApplication::processEvents();
     if (g_failures == 0) {
         std::printf("icom_session_lease_test: all checks passed\n");

@@ -161,8 +161,18 @@ void TxPacketizer::submit(std::span<const float> mono)
     // Drop the OLDEST on overflow. On transmit the freshest audio is what
     // matters; keeping a backlog just means the operator's voice arrives late
     // and keeps getting later.
-    while (m_pending.size() > kMaxPendingBytes)
-        m_pending.pop_front();
+    if (m_pending.size() > kMaxPendingBytes) {
+        const std::size_t excess = m_pending.size() - kMaxPendingBytes;
+        const std::size_t sampleBytes = (m_codec == AudioCodec::Lpcm2ch16) ? 4
+            : (m_codec == AudioCodec::Lpcm1ch16 ? 2 : 1);
+        std::size_t drop = ((excess + kAudioFrameBytes - 1) / kAudioFrameBytes) * kAudioFrameBytes;
+        if (drop > m_pending.size()) {
+            drop = ((excess + sampleBytes - 1) / sampleBytes) * sampleBytes;
+            drop = std::min(drop, m_pending.size() - (m_pending.size() % sampleBytes));
+        }
+        m_pending.erase(m_pending.begin(),
+                        m_pending.begin() + static_cast<std::ptrdiff_t>(drop));
+    }
 }
 
 std::vector<TxPacketizer::Chunk> TxPacketizer::takeFrame()
@@ -283,7 +293,7 @@ std::vector<std::vector<float>> RxAssembler::concealBefore(
             m_consecutiveFragments = 0;
         }
         m_fragmentBytes[m_fragmentPhase] = payload.size();
-        ++m_consecutiveFragments;
+        m_consecutiveFragments = std::min(m_consecutiveFragments + 1, 6);
     }
     return silence;
 }
