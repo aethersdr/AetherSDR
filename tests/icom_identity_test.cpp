@@ -246,6 +246,17 @@ int main(int argc, char** argv)
               && preferredRxChannelsForModelHint(0xBA) == 1,
           "IC-7110 identifies its two physical receivers and Wi-Fi waveform; audio requests mono");
 
+    IcomCivBackendTestAccess::connect(backend, "IC-7851 Remote", 0x8E);
+    IcomCivBackendTestAccess::inject(backend, "fefee08e19008efd");
+    check(backend.capabilities().model == QStringLiteral("IC-7851")
+              && backend.capabilities().canTransmit
+              && backend.capabilities().hasSupplyVoltageTelemetry
+              && backend.capabilities().hasPaCurrentTelemetry
+              && backend.capabilities().hasRadioDialLock
+              && preamps == QStringList({QStringLiteral("OFF"), QStringLiteral("P.AMP1"),
+                                         QStringLiteral("P.AMP2")}),
+          "IC-7851 19 00 identity publishes full profile, Vd/Id telemetry, dial lock, and preamp labels");
+
     IcomCivBackendTestAccess::connect(backend, "Desktop");
     IcomCivBackendTestAccess::timeout(backend);
     IcomCivBackendTestAccess::inject(backend, "fefee0501900b6fd");

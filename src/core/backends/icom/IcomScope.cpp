@@ -33,6 +33,17 @@ constexpr std::size_t firstDivisionHeader(std::size_t freqBytes)
     return kOffMode + 1 + freqBytes * 2 + 1;
 }
 
+std::optional<ScopeGeometry> canonicalGeometryForPoints(std::size_t points) noexcept
+{
+    if (points == static_cast<std::size_t>(kScopePointsIc705)) {
+        return ScopeGeometry::ic705();
+    }
+    if (points == static_cast<std::size_t>(kScopePointsIc7851)) {
+        return ScopeGeometry::ic7851();
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 std::optional<ScopeFrame> ScopeDecoder::feed(const CivFrame& frame)
@@ -48,10 +59,16 @@ std::optional<ScopeFrame> ScopeDecoder::feed(const CivFrame& frame)
     // breaks at 10 — which over WLAN never happens, so it would ship.
     const int division    = decodeBcdByte(frame.data[kOffDivision]);
     const int divisionMax = decodeBcdByte(frame.data[kOffDivisionMax]);
+    const int maxDivisions = m_geometryLocked
+        ? m_geom.divisionsUsb
+        : std::max(m_geom.divisionsUsb, kScopeDivisionsUsbIc7851);
+    const int maxPoints = m_geometryLocked
+        ? m_geom.points
+        : std::max(m_geom.points, kScopePointsIc7851);
     if (frame.data[0] > 1 || (frame.data[1] & 0x0f) > 9 || (frame.data[1] >> 4) > 9
         || (frame.data[2] & 0x0f) > 9 || (frame.data[2] >> 4) > 9
         || division < 1 || divisionMax < 1 || division > divisionMax
-        || divisionMax > m_geom.divisionsUsb || m_geom.points <= 0 || m_geom.points > 4096) {
+        || divisionMax > maxDivisions || m_geom.points <= 0 || m_geom.points > 4096) {
         reset();
         return std::nullopt;
     }
@@ -137,6 +154,12 @@ std::optional<ScopeFrame> ScopeDecoder::feed(const CivFrame& frame)
             // below never executes over WiFi.
             m_assembling = false;
             if (m_partial.raw.size() != static_cast<std::size_t>(m_geom.points)) {
+                if (!m_geometryLocked) {
+                    if (const auto adopted = canonicalGeometryForPoints(m_partial.raw.size())) {
+                        m_geom = *adopted;
+                        return m_partial;
+                    }
+                }
                 m_rejection = Rejection{Rejection::Kind::Size,
                     static_cast<std::size_t>(m_geom.points), m_partial.raw.size()};
                 return std::nullopt;
@@ -160,7 +183,7 @@ std::optional<ScopeFrame> ScopeDecoder::feed(const CivFrame& frame)
     m_expectedDivision = division;
 
     if (m_partial.raw.size() + frame.data.size() - kOffContinuation
-        > static_cast<std::size_t>(m_geom.points)) {
+        > static_cast<std::size_t>(maxPoints)) {
         const std::size_t received = m_partial.raw.size() + frame.data.size() - kOffContinuation;
         reset();
         m_rejection = Rejection{Rejection::Kind::Size,
@@ -174,6 +197,12 @@ std::optional<ScopeFrame> ScopeDecoder::feed(const CivFrame& frame)
     if (division == divisionMax) {
         m_assembling = false;
         if (m_partial.raw.size() != static_cast<std::size_t>(m_geom.points)) {
+            if (!m_geometryLocked) {
+                if (const auto adopted = canonicalGeometryForPoints(m_partial.raw.size())) {
+                    m_geom = *adopted;
+                    return m_partial;
+                }
+            }
             m_rejection = Rejection{Rejection::Kind::Size,
                 static_cast<std::size_t>(m_geom.points), m_partial.raw.size()};
             return std::nullopt;
@@ -181,6 +210,13 @@ std::optional<ScopeFrame> ScopeDecoder::feed(const CivFrame& frame)
         return m_partial;
     }
     return std::nullopt;
+}
+
+void ScopeDecoder::setGeometry(ScopeGeometry geom) noexcept
+{
+    m_geom = geom;
+    m_geometryLocked = geom.points > 0;
+    reset();
 }
 
 void ScopeDecoder::reset() noexcept
