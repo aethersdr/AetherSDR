@@ -1131,6 +1131,110 @@ static void testDistantLossyDigipeatedFadeSimulation()
           "optimized digi-scaled T1 + backoff + N2 survives 1-hop path, 45% FER, and 35 s QSB fade");
 }
 
+void testBurstGuardT2AndFrameMatchedTxPacing()
+{
+    // 1. Baud-aware T2 burst guard stays above a full 256 B BPQ I-frame while <= T1/2.
+    CHECK(ax25::recommendedT2Ms(4502, 1200) == 2200,
+          "VHF 1200 T2 floor covers a full 256-byte peer I-frame (2200 ms)");
+    CHECK(ax25::recommendedT2Ms(3667, 1200) == 1833,
+          "adapted VHF T2 caps at T1/2 while staying above BPQ ~1.5 s burst gap");
+    CHECK(ax25::recommendedT2Ms(12600, 300) == 4500,
+          "HF 300 T2 floor stays at 4500 ms");
+
+    // 2. T2 defers while channelBusyProvider reports peer still mid-frame.
+    Ax25Connection link;
+    link.setLocalAddress(call("KI6BCJ-7"));
+    link.setAckDelayMs(200);
+    bool channelBusy = true;
+    link.setChannelBusyProvider([&] { return channelBusy; });
+
+    QVector<QByteArray> rawSent;
+    QObject::connect(&link, &Ax25Connection::sendFrame,
+                     [&](const QByteArray& raw) { rawSent.append(raw); });
+
+    link.connectTo(call("SJVBBS-1"));
+    rawSent.clear();
+    Frame ua;
+    ua.dest = call("KI6BCJ-7");
+    ua.src = call("SJVBBS-1");
+    ua.type = FrameType::UA;
+    ua.command = false;
+    ua.pollFinal = true;
+    link.onFrameReceived(ua);
+
+    Frame i1;
+    i1.dest = call("KI6BCJ-7");
+    i1.src = call("SJVBBS-1");
+    i1.type = FrameType::I;
+    i1.command = true;
+    i1.ns = 0;
+    i1.nr = 0;
+    i1.pollFinal = false;
+    i1.info = "chunk1";
+    link.onFrameReceived(i1);
+
+    // Wait 350 ms (> T2=200 ms) while channelBusy=true: T2 must defer, 0 RRs sent.
+    QDeadlineTimer busyHold(350);
+    while (!busyHold.hasExpired()) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    CHECK(rawSent.isEmpty(),
+          "T2 defers RR while channelBusyProvider reports peer still mid-burst");
+
+    // Channel clears: deferred T2 fires within ~400 ms.
+    channelBusy = false;
+    const bool t2FiredAfterClear = spinUntil([&] { return rawSent.size() == 1; }, 600);
+    CHECK(t2FiredAfterClear,
+          "deferred T2 emits coalesced RR once channelBusy clears");
+
+    // 3. Frame-matched notifyTxCompleted: earlier RR completing must NOT clear
+    //    m_t1PendingTx for a later I-frame still waiting in the TX FIFO.
+    Ax25Connection paced;
+    paced.setLocalAddress(call("KI6BCJ-7"));
+    paced.setExternalTxPacing(true);
+    paced.setRetryTimeoutMs(1000);
+    paced.setAdaptiveT1Enabled(false);
+
+    QVector<QByteArray> pacedRaw;
+    QObject::connect(&paced, &Ax25Connection::sendFrame,
+                     [&](const QByteArray& raw) { pacedRaw.append(raw); });
+
+    paced.connectTo(call("SJVBBS-1"));
+    const QByteArray sabmRaw = pacedRaw.last();
+    paced.notifyTxStarted(sabmRaw);
+    paced.notifyTxCompleted(sabmRaw);
+    paced.onFrameReceived(ua);
+    pacedRaw.clear();
+
+    // Receive polled I-frame -> queues RR response (TX #1).
+    i1.pollFinal = true;
+    paced.onFrameReceived(i1);
+    CHECK(pacedRaw.size() == 1, "polled I-frame emits RR (TX #1)");
+    const QByteArray rrRaw = pacedRaw.last();
+    paced.notifyTxStarted(rrRaw);
+
+    // Operator sends command I-frame (TX #2) while RR (TX #1) is still on air.
+    paced.sendData(QByteArrayLiteral("?\r"));
+    CHECK(pacedRaw.size() == 2, "sendData() queues I-frame (TX #2) behind active RR");
+    const QByteArray iRaw = pacedRaw.last();
+
+    // Earlier RR finishes TX: must NOT arm short T1 for the still-queued I-frame.
+    paced.notifyTxCompleted(rrRaw);
+    QDeadlineTimer wrongTxHold(1200);
+    while (!wrongTxHold.hasExpired()) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    CHECK(pacedRaw.size() == 2,
+          "earlier RR notifyTxCompleted(rrRaw) does not prematurely expire T1 for queued I-frame");
+
+    // Now the actual I-frame starts and completes TX -> T1 arms cleanly and fires after ~1 s.
+    paced.notifyTxStarted(iRaw);
+    paced.notifyTxCompleted(iRaw);
+    const bool t1FiredAfterMatchingTx = spinUntil([&] { return pacedRaw.size() == 3; }, 2200);
+    CHECK(t1FiredAfterMatchingTx,
+          "matching notifyTxCompleted(iRaw) arms T1 accurately after I-frame finishes TX");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -1165,6 +1269,7 @@ int main(int argc, char** argv)
     testSrejXidAndTestFrames();
     testAdaptivePaclenAndV1Handling();
     testDistantLossyDigipeatedFadeSimulation();
+    testBurstGuardT2AndFrameMatchedTxPacing();
 
     if (g_failures == 0)
         std::fprintf(stderr, "ax25_link_timing_test: all checks passed\n");

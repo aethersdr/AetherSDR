@@ -19,7 +19,7 @@ TncTerminal::TncTerminal(QObject* parent)
     : QObject(parent)
 {
     m_link = new Ax25Connection(this);
-    m_link->setMaxRetries(8);
+    m_link->setMaxRetries(ax25::kAx25DefaultRetries);
     // Timers are DERIVED from the air interface, never hardcoded. The previous
     // fixed 6 s T1 / 128 paclen were sized for 1200-baud VHF FM; at 300 baud
     // that T1 expired before we had even finished transmitting the frame it was

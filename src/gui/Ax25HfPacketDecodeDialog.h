@@ -288,8 +288,8 @@ private:
     void handleKissParameter(quint8 command, const QByteArray& value);
     void maybeStartNextKissTx();
     void scheduleCsmaRetry(int delayMs);
-    void notifyLinksTxStarted();
-    void notifyLinksTxCompleted();
+    void notifyLinksTxStarted(const QByteArray& raw);
+    void notifyLinksTxCompleted(const QByteArray& raw);
     void refreshTncStatus();
     void appendFrame(const Ax25DecodedFrame& frame, const Ax25ReceiveContext& context);
     void updateDiagnostics(const Ax25DecoderDiagnostics& diagnostics,
@@ -409,6 +409,7 @@ private:
     QLabel* m_tncStatusDot{nullptr};
     QLabel* m_tncStatusValue{nullptr};
     bool m_txFromDigi{false};
+    QByteArray m_txActiveFrame;
     // Number of 250 ms radio-busy retries currently elapsed on the head-of-
     // queue frame. Capped (kMaxKissTxBusyRetries) so a stuck-transmitting
     // radio can't spin maybeStartNextKissTx() forever and starve later
@@ -425,6 +426,7 @@ private:
     int m_csmaSlotTimeMs{100};     // KISS SlotTime (ms, default 100 ms)
     bool m_csmaFullDuplex{false};  // KISS FullDuplex (bypass CSMA when true)
     bool m_csmaSawBusy{false};
+    bool m_csmaContend{false};
     int m_csmaBusySlots{0};
     int m_csmaPersistDeferrals{0};
     quint32 m_csmaRngState{0x5F3759DFu};

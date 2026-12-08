@@ -58,5 +58,26 @@ int main(int argc, char** argv)
     model.setEnabled(true);
     model.setMyAddress(*ax25::Address::parse("N0CALL-8"));
     check(!model.isEnabled(), "identity change disarms");
+
+    // Stale unpolled RR response coalescing: a newer RR(P/F) or I-frame for the
+    // same (src, dst) supersedes an older un-transmitted RR response.
+    model.clear();
+    ax25::Frame rr2;
+    rr2.src = *ax25::Address::parse("KI6BCJ-7");
+    rr2.dest = *ax25::Address::parse("SJVBBS-1");
+    rr2.type = ax25::FrameType::RR;
+    rr2.command = false;
+    rr2.pollFinal = false;
+    rr2.nr = 2;
+    ax25::Frame rr3 = rr2;
+    rr3.pollFinal = true;
+    rr3.nr = 3;
+    model.enqueue(rr2.encode(), false);
+    model.enqueue(rr3.encode(), false);
+    check(model.size() == 1, "newer RR(P/F) coalesces stale unpolled RR");
+    const auto coalesced = ax25::Frame::decode(model.dequeue().raw);
+    check(coalesced && coalesced->nr == 3 && coalesced->pollFinal,
+          "coalesced queue keeps newest RR(NR=3, P/F)");
+
     return failures ? 1 : 0;
 }

@@ -156,8 +156,17 @@ inline int recommendedT3Ms(int t1Ms)
 }
 
 // Deferred-acknowledgement timer T2 (the half-duplex burst guard). Must be
-// shorter than T1 or we would retransmit before ever sending the ack; a third
-// of T1 leaves room for the peer to finish a burst without stalling it.
+// shorter than T1 (at most T1 / 2) yet long enough for a peer's full max-size
+// I-frame (e.g. 256-byte BPQ frame ~1.9 s at 1200 baud) to finish arriving
+// before we emit an intermediate RR.
+inline int recommendedT2Ms(int t1Ms, int baud)
+{
+    const int minBurstGuardMs = (baud > 0 && baud <= 300) ? 4500 : 2200;
+    const int halfT1 = std::max(500, t1Ms / 2);
+    const int target = std::max(t1Ms / 3, minBurstGuardMs);
+    return std::clamp(std::min(target, halfT1), 500, 10000);
+}
+
 inline int recommendedT2Ms(int t1Ms)
 {
     return std::clamp(t1Ms / 3, 500, 10000);

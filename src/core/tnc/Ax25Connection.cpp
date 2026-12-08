@@ -44,7 +44,7 @@ void Ax25Connection::applyRecommendedTimers()
     m_t2ManualOverride = false;
     m_t3ManualOverride = false;
     m_t1Ms = ax25::recommendedT1Ms(m_profile, m_paclen);
-    m_t2Ms = ax25::recommendedT2Ms(m_t1Ms);
+    m_t2Ms = ax25::recommendedT2Ms(m_t1Ms, m_profile.baud);
     m_t3Ms = ax25::recommendedT3Ms(m_t1Ms);
 }
 
@@ -102,7 +102,7 @@ void Ax25Connection::syncTimersForHopCount()
     if (!m_t1ManualOverride) {
         m_t1Ms = ax25::recommendedT1Ms(m_profile, m_paclen);
         if (!m_t2ManualOverride) {
-            m_t2Ms = ax25::recommendedT2Ms(m_t1Ms);
+            m_t2Ms = ax25::recommendedT2Ms(m_t1Ms, m_profile.baud);
         }
         if (!m_t3ManualOverride) {
             m_t3Ms = ax25::recommendedT3Ms(m_t1Ms);
@@ -110,9 +110,16 @@ void Ax25Connection::syncTimersForHopCount()
     }
 }
 
-void Ax25Connection::notifyTxStarted()
+void Ax25Connection::notifyTxStarted(const QByteArray& raw)
 {
+    if (m_externalTxPacing && m_t1PendingTx && !raw.isEmpty()
+        && !m_t1PendingFrame.isEmpty() && raw != m_t1PendingFrame) {
+        return;
+    }
     m_lastTxStartedMs = m_clock.elapsed();
+    if (m_t1PendingTx) {
+        m_t1TxOnAir = true;
+    }
     if (m_lastSentSeq >= 0 && m_lastSentSeq < 8
         && m_iFrameValid[m_lastSentSeq] && !m_iFrameResent[m_lastSentSeq]) {
         m_iFrameSentMs[m_lastSentSeq] = m_lastTxStartedMs;
@@ -127,12 +134,17 @@ void Ax25Connection::notifyTxStarted()
     }
 }
 
-void Ax25Connection::notifyTxCompleted()
+void Ax25Connection::notifyTxCompleted(const QByteArray& raw)
 {
     if (!m_externalTxPacing || !m_t1PendingTx || m_state == State::Disconnected) {
         return;
     }
+    if (!raw.isEmpty() && !m_t1PendingFrame.isEmpty() && raw != m_t1PendingFrame) {
+        return;
+    }
     m_t1PendingTx = false;
+    m_t1TxOnAir = false;
+    m_t1PendingFrame.clear();
     const int targetMs = effectiveT1Ms();
     int elapsedTxMs = 0;
     if (m_lastTxStartedMs >= 0) {
@@ -171,6 +183,8 @@ void Ax25Connection::startT1()
     const int timeoutMs = effectiveT1Ms();
     if (m_externalTxPacing) {
         m_t1PendingTx = true;
+        m_t1TxOnAir = false;
+        m_t1PendingFrame = m_lastEmittedFrame;
         // Safety watchdog while the frame waits in the radio TX/CSMA FIFO;
         // notifyTxCompleted() re-arms T1 accurately once PTT releases.
         const int watchdogMs = std::min(ax25::kAx25MaxT1Ms + kTxPendingSafetyMarginMs,
@@ -184,6 +198,8 @@ void Ax25Connection::startT1()
 void Ax25Connection::stopT1()
 {
     m_t1PendingTx = false;
+    m_t1TxOnAir = false;
+    m_t1PendingFrame.clear();
     m_t1->stop();
 }
 
@@ -351,7 +367,7 @@ void Ax25Connection::recordRttSample(int seq)
         if (adapted != m_t1Ms) {
             m_t1Ms = adapted;
             if (!m_t2ManualOverride) {
-                m_t2Ms = ax25::recommendedT2Ms(m_t1Ms);
+                m_t2Ms = ax25::recommendedT2Ms(m_t1Ms, m_profile.baud);
             }
             if (!m_t3ManualOverride) {
                 m_t3Ms = ax25::recommendedT3Ms(m_t1Ms);
@@ -452,16 +468,31 @@ void Ax25Connection::logSessionClose(bool byPeer)
 
 void Ax25Connection::startT2()
 {
+    m_t2BusyDeferrals = 0;
     m_t2->start(m_t2Ms);
 }
 
 void Ax25Connection::stopT2()
 {
+    m_t2BusyDeferrals = 0;
     m_t2->stop();
 }
 
 void Ax25Connection::onT2Timeout()
 {
+    // If the peer is actively transmitting the next frame of a burst, defer
+    // emitting an intermediate RR/REJ rather than queuing a redundant ack.
+    constexpr int kMaxT2BusyDeferrals = 8; // up to 2.0 s extra burst guard
+    constexpr int kT2BusyDeferMs = 250;
+    if (m_state == State::Connected && (m_rejPending || m_ackPending)
+        && m_channelBusyProvider && m_channelBusyProvider()
+        && m_t2BusyDeferrals < kMaxT2BusyDeferrals) {
+        ++m_t2BusyDeferrals;
+        m_t2->start(kT2BusyDeferMs);
+        return;
+    }
+    m_t2BusyDeferrals = 0;
+
     // The peer's burst has gone idle; emit either a deferred REJ/SREJ or a
     // single coalesced RR acknowledgement.
     if (m_state == State::Connected && m_rejPending) {
@@ -526,6 +557,7 @@ QByteArray Ax25Connection::transmitWithVia(Frame frame, const QVector<Address>& 
                        : QString(),
              frame.pollFinal ? QStringLiteral(" P/F") : QString()));
     const QByteArray raw = frame.encode();
+    m_lastEmittedFrame = raw;
     emit sendFrame(raw);
     return raw;
 }
@@ -1229,6 +1261,7 @@ void Ax25Connection::retransmitUnacked()
                 raw = decoded->encode();
                 m_sentIFrames[seq] = raw;
             }
+            m_lastEmittedFrame = raw;
             emit sendFrame(raw);
             ++sent;
             ++m_stats.iResent;
@@ -1267,6 +1300,7 @@ bool Ax25Connection::retransmitSingle(int seq, bool pollFinal)
         raw = decoded->encode();
         m_sentIFrames[seq] = raw;
     }
+    m_lastEmittedFrame = raw;
     emit sendFrame(raw);
     ++m_stats.iResent;
     m_iFrameResent[seq] = true;

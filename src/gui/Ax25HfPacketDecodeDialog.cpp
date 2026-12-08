@@ -1307,6 +1307,9 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     if (auto* pmsLink = m_pms->findChild<Ax25Connection*>()) {
         pmsLink->setExternalTxPacing(true);
         pmsLink->setDeferUnpolledReject(true);
+        pmsLink->setChannelBusyProvider([this] {
+            return m_receive && m_receive->isEnabled() && m_receive->channelBusy();
+        });
     }
     connect(m_pms, &PmsMailbox::transmitFrame, this, [this](const QByteArray& raw, const TxCoordinator::Request& input) {
         if (raw.isEmpty() || !input.valid() || !m_audio || !m_radio)
@@ -1391,6 +1394,9 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     if (auto* termLink = m_terminal->findChild<Ax25Connection*>()) {
         termLink->setExternalTxPacing(true);
         termLink->setDeferUnpolledReject(true);
+        termLink->setChannelBusyProvider([this] {
+            return m_receive && m_receive->isEnabled() && m_receive->channelBusy();
+        });
     }
     connect(m_terminal, &TncTerminal::transmitFrame, this, [this](const QByteArray& raw, const TxCoordinator::Request& input) {
         if (raw.isEmpty() || !input.valid() || !m_audio || !m_radio)
@@ -3012,7 +3018,7 @@ void Ax25HfPacketDecodeDialog::startTransmitAudioAfterPtt()
         m_txPaceLastChunkMs = -1;
         m_txPaceMaxGapMs = 0;
         m_txPaceLateChunks = 0;
-        notifyLinksTxStarted();
+        notifyLinksTxStarted(m_txActiveFrame);
         paceTransmitAudio();
         if (m_txActive && m_txPaceTimer) {
             m_txPaceTimer->start();
@@ -3195,11 +3201,13 @@ void Ax25HfPacketDecodeDialog::finishTransmit(bool aborted, const QString& reaso
     m_txAudioStartArmed = false;
     m_txAwaitingAudioFinish = false;
     m_txPendingStream = false;
+    const QByteArray completedFrame = m_txActiveFrame;
+    m_txActiveFrame.clear();
     if (m_receive) {
         m_receive->setTxBlanking(false);
     }
     if (hadTx && !aborted) {
-        notifyLinksTxCompleted();
+        notifyLinksTxCompleted(completedFrame);
     }
 
     if (m_radio) {
@@ -3862,30 +3870,30 @@ void Ax25HfPacketDecodeDialog::scheduleCsmaRetry(int delayMs)
     }
 }
 
-void Ax25HfPacketDecodeDialog::notifyLinksTxStarted()
+void Ax25HfPacketDecodeDialog::notifyLinksTxStarted(const QByteArray& raw)
 {
     if (m_terminal) {
         if (auto* link = m_terminal->findChild<Ax25Connection*>()) {
-            link->notifyTxStarted();
+            link->notifyTxStarted(raw);
         }
     }
     if (m_pms) {
         if (auto* link = m_pms->findChild<Ax25Connection*>()) {
-            link->notifyTxStarted();
+            link->notifyTxStarted(raw);
         }
     }
 }
 
-void Ax25HfPacketDecodeDialog::notifyLinksTxCompleted()
+void Ax25HfPacketDecodeDialog::notifyLinksTxCompleted(const QByteArray& raw)
 {
     if (m_terminal) {
         if (auto* link = m_terminal->findChild<Ax25Connection*>()) {
-            link->notifyTxCompleted();
+            link->notifyTxCompleted(raw);
         }
     }
     if (m_pms) {
         if (auto* link = m_pms->findChild<Ax25Connection*>()) {
-            link->notifyTxCompleted();
+            link->notifyTxCompleted(raw);
         }
     }
 }
@@ -3894,6 +3902,7 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
 {
     if (m_digi->isEmpty()) {
         m_csmaSawBusy = false;
+        m_csmaContend = false;
         m_csmaBusySlots = 0;
         m_csmaPersistDeferrals = 0;
         return;
@@ -3944,6 +3953,7 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
         const int maxBusySlots = std::max(1, kCsmaMaxBusyMs / slotMs);
         if (m_receive->channelBusy()) {
             m_csmaSawBusy = true;
+            m_csmaContend = true;
             m_csmaChannelClearClock.invalidate();
             if (++m_csmaBusySlots <= maxBusySlots) {
                 scheduleCsmaRetry(slotMs);
@@ -3968,7 +3978,11 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
                 scheduleCsmaRetry(dwaitMs - static_cast<int>(m_csmaLastRxClock.elapsed()));
                 return;
             }
-            if (m_csmaPersistence < 255 && m_csmaPersistDeferrals < kCsmaMaxPersistDeferrals) {
+            // Apply p-persistence slot contention only after the channel was
+            // actually busy; on an already-idle channel transmit immediately
+            // once DWAIT has elapsed.
+            if (m_csmaContend && m_csmaPersistence < 255
+                && m_csmaPersistDeferrals < kCsmaMaxPersistDeferrals) {
                 quint32 x = m_csmaRngState;
                 x ^= x << 13;
                 x ^= x >> 17;
@@ -3985,6 +3999,7 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
     }
 
     m_csmaSawBusy = false;
+    m_csmaContend = false;
     m_csmaBusySlots = 0;
     m_csmaPersistDeferrals = 0;
 
@@ -4003,6 +4018,7 @@ void Ax25HfPacketDecodeDialog::maybeStartNextKissTx()
         return;
     }
     m_txFromDigi = pending.digi;
+    m_txActiveFrame = frame;
     beginTransmission(tx, true, pending.input);
 }
 

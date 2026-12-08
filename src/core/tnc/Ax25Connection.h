@@ -8,6 +8,8 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
+
 class QTimer;
 
 namespace AetherSDR {
@@ -142,10 +144,20 @@ public:
     // External radio TX pacing: when enabled, T1 is armed with a safety
     // margin at enqueue and re-armed accurately when notifyTxCompleted() runs
     // after PTT releases, avoiding false T1 expiries during FIFO/PTT wait.
+    // Pass the active raw AX.25 frame when available so completion of an earlier
+    // queued frame (e.g. an RR ack) never prematurely clears T1-pending for a
+    // later I-frame still waiting in the TX FIFO.
     void setExternalTxPacing(bool enabled) { m_externalTxPacing = enabled; }
     bool externalTxPacing() const { return m_externalTxPacing; }
-    void notifyTxStarted();
-    void notifyTxCompleted();
+    void notifyTxStarted(const QByteArray& raw = {});
+    void notifyTxCompleted(const QByteArray& raw = {});
+
+    // Optional carrier-sense provider so T2 defers emitting a standalone RR/REJ
+    // if the peer is actively mid-frame on a half-duplex burst.
+    void setChannelBusyProvider(std::function<bool()> provider)
+    {
+        m_channelBusyProvider = std::move(provider);
+    }
 
     // Half-duplex burst protection for REJ/SREJ: defer unpolled (P=0)
     // out-of-sequence reject responses via T2 so we do not key over the rest
@@ -340,6 +352,11 @@ private:
     bool m_timerRecoveryEnabled{true};
     bool m_externalTxPacing{false};
     bool m_t1PendingTx{false};
+    bool m_t1TxOnAir{false};
+    QByteArray m_lastEmittedFrame;
+    QByteArray m_t1PendingFrame;
+    std::function<bool()> m_channelBusyProvider;
+    int m_t2BusyDeferrals{0};
     bool m_deferUnpolledReject{false};
     bool m_useDeterministicJitter{false};
     double m_deterministicJitter{0.0};

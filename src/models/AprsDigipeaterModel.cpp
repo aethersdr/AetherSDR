@@ -45,6 +45,28 @@ void AprsDigipeaterModel::enqueue(const QByteArray& raw, bool digi,
     if (raw.isEmpty() || (digi && !m_enabled)) {
         return;
     }
+    // Coalesce stale un-transmitted RR responses for the same link when a newer
+    // RR or I-frame (carrying equal-or-newer N(R)) is queued behind them.
+    if (!digi && !m_queue.isEmpty()) {
+        const auto incoming = ax25::Frame::decode(raw);
+        if (incoming && (incoming->type == ax25::FrameType::RR || incoming->type == ax25::FrameType::I)) {
+            const bool incomingPolledRrResp =
+                incoming->type == ax25::FrameType::RR && !incoming->command && incoming->pollFinal;
+            m_queue.removeIf([&](const PendingFrame& queued) {
+                if (queued.digi) {
+                    return false;
+                }
+                const auto f = ax25::Frame::decode(queued.raw);
+                if (!f || f->type != ax25::FrameType::RR || f->command) {
+                    return false;
+                }
+                if (!(f->src == incoming->src) || !(f->dest == incoming->dest)) {
+                    return false;
+                }
+                return !f->pollFinal || incomingPolledRrResp;
+            });
+        }
+    }
     if (m_queue.size() >= kMaxQueueDepth) {
         m_queue.dequeue();
         emit activity(QStringLiteral("Modem TX queue full; dropping oldest pending frame."));
