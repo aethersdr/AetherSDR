@@ -1001,6 +1001,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/tnc/AnsiTerminalBuffer.h": {
+  "tag": "universal",
+  "note": "CP437/ANSI-BBS screen buffer for the packet terminal; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/tnc/Ax25.h": {
   "tag": "universal",
   "note": "AX.25 frame data types/constants; radio-agnostic protocol layer.",
