@@ -192,11 +192,12 @@ on firmware with USB support, or an AetherKnob.
 
 ## USB TCI
 
-A controller whose firmware supports it can carry TCI over the USB cable
-instead of the FlexRadio's own control stream. It then reaches AetherSDR's
-[TCI server](./tci-server.md) as one more TCI client, and through it
-whichever radio AetherSDR is connected to, FlexRadio or not. The controller
-chooses which one it uses, from its own menu; AetherSDR follows.
+A CTR2-Max running Lynovation's firmware v3.00.00 or later can carry TCI over
+the USB cable instead of the FlexRadio's own control stream. It then reaches
+AetherSDR's [TCI server](./tci-server.md) as one more TCI client, and through
+it whichever radio AetherSDR is connected to, FlexRadio or not. The controller
+chooses which one it uses (on Lynovation's firmware, **USB TCI** in its
+**Mode** menu); AetherSDR follows.
 
 - Turn on the TCI server (the **Enabled** button in the **TCI Server**
   applet), then start the controller's row as usual. In USB mode **Start**

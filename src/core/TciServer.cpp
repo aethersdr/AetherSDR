@@ -1255,7 +1255,7 @@ TciLocalClient* TciServer::attachLocalClient(const QString& label, QString* whyN
             if (target) { target->serverClosed(reason); }
         });
     };
-    qCInfo(lcCat).noquote() << "TciServer: in-process client attached:" << label;
+    qCInfo(lcCat).noquote() << "TciServer: in-process client attached:" << logFieldValue(label);
     addClient(ws);
     return local;
 }
@@ -1387,8 +1387,8 @@ void TciServer::onClientDisconnected()
     m_clientCount.store(m_clients.size(), std::memory_order_release);
     if (ws->inProcess) {
         qCWarning(lcCat).noquote().nospace() << "TciServer: in-process client detached: "
-                                             << ws->localLabel << ", " << m_clients.size()
-                                             << " remaining";
+                                             << logFieldValue(ws->localLabel) << ", "
+                                             << m_clients.size() << " remaining";
     } else {
         qCWarning(lcCat) << "TciServer: client disconnected (TCP drop),"
                          << m_clients.size() << "remaining";

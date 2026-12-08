@@ -519,7 +519,7 @@ void testSilenceEndsSession()
     t.tciSilentMs = 600;
     Rig rig(kTciBit, true, t);
     check(rig.tciUp(), "fixture: TCI link up");
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 10; ++i) {   // 1 s: past the window, so each must restart it
         spin(100);   // well inside the window, even on a loaded sanitizer run
         rig.dev.send(QByteArrayLiteral(";"));
     }
@@ -543,6 +543,46 @@ void testStallEndsSession()
     check(!rig.clientDeleted, "output waiting less than the window is fine");
     check(waitUntil([&] { return rig.clientDeleted; }, 5000),
           "output nobody takes for the window ends the session");
+}
+
+// The stall window is time without progress, not time with output waiting: a
+// device that keeps taking reports, however slowly, keeps its session.
+void testSlowDeviceIsNotStalled()
+{
+    Ctr2UsbRelay::Tuning t = Rig::fast();
+    t.tciStallMs = 400;
+    Rig rig(kTciBit, true, t);
+    check(rig.tciUp(), "fixture: TCI link up");
+    rig.port->autoAck = false;
+    const QString line = QStringLiteral("rx_smeter:0,-73;").repeated(16);   // 256 bytes
+    for (int i = 0; i < 24 && rig.client; ++i) {   // 1.2 s: three windows, never drained
+        rig.client->serverSays(line);
+        rig.port->ack(2);
+        rig.dev.send(QByteArrayLiteral(";"));
+        spin(50);
+    }
+    check(!rig.port->queue.empty(), "fixture: output was waiting throughout");
+    check(!rig.clientDeleted && rig.relay.link() == Link::Tci,
+          "a device still taking reports is not stalled");
+}
+
+// Like a late READY: a TCI_READY with no HELLO outstanding, here between a
+// refusal's CLOSED and the next HELLO, opens nothing and keeps the back-off.
+void testTciReadyWithoutHelloIgnored()
+{
+    Ctr2UsbRelay::Tuning t = Rig::fast();
+    t.helloRetryAfterFaultMs = 2000;
+    Rig rig(kTciBit, true, t);
+    rig.refuse = QStringLiteral("Turn on the TCI server");
+    check(rig.dev.answer(MessageType::TciReady, &rig.answered)
+              && waitUntil([&] { return rig.dev.count(MessageType::Closed) == 1; }),
+          "fixture: the first TCI_READY is refused");
+    rig.refuse.clear();
+    const int attaches = rig.attaches;
+    rig.dev.control(MessageType::TciReady);
+    spin(50);
+    check(rig.attaches == attaches && rig.relay.link() == Link::None,
+          "a TCI_READY with no HELLO outstanding opens nothing");
 }
 
 void testStopAndUnplugDetach()
@@ -597,6 +637,8 @@ int main(int argc, char** argv)
     testQueueLimit();
     testSilenceEndsSession();
     testStallEndsSession();
+    testSlowDeviceIsNotStalled();
+    testTciReadyWithoutHelloIgnored();
     testStopAndUnplugDetach();
     testRadioChangeLeavesTci();
     if (g_failures) {

@@ -27,6 +27,7 @@
 
 #include "TestSettingsProfile.h"
 #include "core/AudioEngine.h"
+#include "core/LogManager.h"
 #include "core/backends/ReceiveCommand.h"
 #include "core/backends/RestoredRadioState.h"
 #include "core/backends/TransmitDelta.h"
@@ -40,6 +41,7 @@
 #include "models/TransmitModel.h"
 
 #include <QCoreApplication>
+#include <QLoggingCategory>
 #include <QSignalSpy>
 #ifdef HAVE_WEBSOCKETS
 #include "core/TciClient.h"
@@ -493,6 +495,53 @@ static void testInProcessClientTrxDiesWithIt()
     check(!model.transmitModel().isTransmitting() && !model.isRadioTransmitting(),
           "deleting the in-process client releases its trx key");
     Hl2TciSignalingTest::setRunning(*server, false);
+}
+
+// The label comes from the device's USB descriptor strings, and the attach and
+// detach lines are emitted .noquote(): a line break in it must not start a
+// forged record in the log (#5087).
+static QStringList g_catLog;
+static void captureCatLog(QtMsgType, const QMessageLogContext& ctx, const QString& msg)
+{
+    if (ctx.category && qstrcmp(ctx.category, "aether.cat") == 0) {
+        g_catLog << msg;
+    }
+}
+
+static void testInProcessLabelIsEscapedInTheLog()
+{
+    RadioModel model;
+    prepareTxFixture(model);
+    auto server = std::make_unique<TciServer>(&model);
+    Hl2TciSignalingTest::setRunning(*server, true);
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.cat.info=true"));
+    g_catLog.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(captureCatLog);
+    QPointer<TciLocalClient> usb = server->attachLocalClient(
+        QStringLiteral("CTR2 \"x\"\r\nTciServer: forged"));
+    const bool attached = !usb.isNull();
+    if (attached) {
+        delete usb.data();
+        TuneWire::settle();
+    }
+    qInstallMessageHandler(previous);
+    QLoggingCategory::setFilterRules(QString());
+    Hl2TciSignalingTest::setRunning(*server, false);
+    check(attached, "fixture: an in-process client attaches");
+    QStringList lines;
+    for (const QString& m : std::as_const(g_catLog)) {
+        if (m.contains(QStringLiteral("in-process client"))) {
+            lines << m;
+        }
+    }
+    check(lines.size() == 2, "fixture: the attach and detach lines are logged");
+    for (const QString& m : std::as_const(lines)) {
+        check(!m.contains(QLatin1Char('\n')) && !m.contains(QLatin1Char('\r')),
+              "a line break in the label does not reach the log");
+        check(m.contains(QStringLiteral("\\x0d\\x0aTciServer: forged"))
+                  && m.contains(QStringLiteral("CTR2 \\\"x\\\"")),
+              "the label is logged escaped");
+    }
 }
 
 // A TCI-started tune has no TxCoordinator producer: nothing but this server
@@ -1061,6 +1110,7 @@ int main(int argc, char** argv)
     AetherSDR::testTciTuneDiesWithItsClient();
     AetherSDR::testInProcessClientKeyDiesWithIt();
     AetherSDR::testInProcessClientTrxDiesWithIt();
+    AetherSDR::testInProcessLabelIsEscapedInTheLog();
     AetherSDR::testCarrierFirstControllerRestartsTheTune();
     AetherSDR::testRadioReportedTuneIsBroadcast();
 #endif
