@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <vector>
 
 using namespace AetherSDR;
@@ -315,7 +316,9 @@ void testConstructsWithHf300Config()
     report("default sample rate", cfg.sampleRate == 24000);
     report("default baud", cfg.baud == 300);
     report("default tones", cfg.markHz == 1600.0 && cfg.spaceHz == 1800.0);
-    report("HF profile uses phase diversity lanes", shim.diagnosticsSnapshot().decodeLanes == 21);
+    report("HF profile uses multi-offset + multi-slicer bank",
+           shim.diagnosticsSnapshot().decodeLanes == ax25DemodLaneCount(cfg)
+           && shim.diagnosticsSnapshot().decodeLanes > 1);
 }
 
 void testVhf1200ProfileConfig()
@@ -327,9 +330,10 @@ void testVhf1200ProfileConfig()
     report("VHF sample rate", cfg.sampleRate == 24000);
     report("VHF baud", cfg.baud == 1200);
     report("VHF tones", cfg.markHz == 1200.0 && cfg.spaceHz == 2200.0);
-    // Default VhfMode::APlus = 9 slicers (Direwolf A+ profile).
-    report("VHF profile default APlus: 9 lanes",
-           shim.diagnosticsSnapshot().decodeLanes == 9);
+    // Default VhfMode::APlus uses shared-frontend multi-profile slicer banks.
+    report("VHF profile default APlus lane count matches config",
+           shim.diagnosticsSnapshot().decodeLanes == ax25DemodLaneCount(cfg)
+           && shim.diagnosticsSnapshot().decodeLanes > 1);
     report("VHF description names profile", shim.demodDescription().contains(QStringLiteral("1200 baud VHF")));
 }
 
@@ -1013,6 +1017,283 @@ void testToneDiagnosticsSeparateMarkAndSpace()
            spaceDiagnostics.spaceToneDbfs > -8.0 && spaceDiagnostics.spaceToneDbfs < -4.0);
 }
 
+std::vector<float> afskPcmFractional(const std::vector<uint8_t>& bits,
+                                     double markHz,
+                                     double spaceHz,
+                                     double baud,
+                                     int sampleRate,
+                                     double amplitude = 0.45)
+{
+    const double sps = static_cast<double>(sampleRate) / baud;
+    const size_t totalSamples = static_cast<size_t>(std::ceil(bits.size() * sps));
+    std::vector<float> samples;
+    samples.reserve(totalSamples);
+    double phase = 0.0;
+    for (size_t i = 0; i < totalSamples; ++i) {
+        const size_t bitIdx = std::min(bits.size() - 1,
+                                       static_cast<size_t>(static_cast<double>(i) / sps));
+        const double freq = bits[bitIdx] ? markHz : spaceHz;
+        samples.push_back(static_cast<float>(amplitude * std::sin(phase)));
+        phase += 2.0 * kPi * freq / static_cast<double>(sampleRate);
+        if (phase >= 2.0 * kPi) {
+            phase -= 2.0 * kPi;
+        }
+    }
+    return samples;
+}
+
+void testChannelBusyAndTxBlanking()
+{
+    const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    AetherAx25LibmodemShim shim;
+    shim.configure(cfg);
+
+    report("channelBusy is false initially", !shim.channelBusy());
+
+    const auto frameBytes = lm::ax25::encode_frame(fixedVhf1200AprsTestPacket());
+    const auto bits = lm::ax25::encode_bitstream(frameBytes, 0, 30, 6);
+    const auto audio = afskPcmFromBits(bits, cfg, 0.4);
+
+    // Feed silence to establish floor, then first half of packet.
+    std::vector<float> leadIn(static_cast<size_t>(cfg.sampleRate / 2), 0.0f);
+    shim.processMonoFloat(leadIn.data(), static_cast<int>(leadIn.size()), cfg.sampleRate);
+    report("channelBusy remains false on silence", !shim.channelBusy());
+
+    const int half = static_cast<int>(audio.size() / 2);
+    shim.processMonoFloat(audio.data(), half, cfg.sampleRate);
+    report("channelBusy rises during active packet", shim.channelBusy());
+
+    shim.setTxBlanking(true);
+    report("setTxBlanking(true) forces channelBusy false", !shim.channelBusy());
+    shim.processMonoFloat(audio.data() + half, static_cast<int>(audio.size()) - half, cfg.sampleRate);
+    report("channelBusy stays false while blanked during audio", !shim.channelBusy());
+
+    shim.setTxBlanking(false);
+    // Feed 3.5 s of silence to clear both receiveGateOpen (3 s) and DCD hang (150 ms).
+    std::vector<float> quiet(static_cast<size_t>(cfg.sampleRate / 10), 0.0f);
+    for (int i = 0; i < 36; ++i) {
+        shim.processMonoFloat(quiet.data(), static_cast<int>(quiet.size()), cfg.sampleRate);
+    }
+    report("channelBusy clears after quiet period", !shim.channelBusy());
+}
+
+void testDedupPreservesFastRetriesAndDigipeatedCopies()
+{
+    const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    AetherAx25LibmodemShim shim;
+    shim.configure(cfg);
+
+    const auto frameBytes = lm::ax25::encode_frame(fixedVhf1200AprsTestPacket());
+    const auto bits = lm::ax25::encode_bitstream(frameBytes, 0, 20, 4);
+    const auto pktAudio = afskPcmFromBits(bits, cfg, 0.45);
+
+    // 1. Two identical packets separated by 300 ms must BOTH decode (100 ms dedup window).
+    std::vector<float> stream;
+    stream.insert(stream.end(), pktAudio.begin(), pktAudio.end());
+    stream.insert(stream.end(), static_cast<size_t>(cfg.sampleRate * 3 / 10), 0.0f);
+    stream.insert(stream.end(), pktAudio.begin(), pktAudio.end());
+
+    QVector<Ax25DecodedFrame> frames;
+    constexpr int chunk = 2400;
+    for (size_t off = 0; off < stream.size(); off += chunk) {
+        const int n = static_cast<int>(std::min<size_t>(chunk, stream.size() - off));
+        frames += shim.processMonoFloat(stream.data() + off, n, cfg.sampleRate);
+    }
+    report("dedup emits both identical frames 300 ms apart", frames.size() == 2);
+
+    // 2. Two packets 20 ms apart differing only in digipeater H-bit (*) must BOTH decode.
+    std::vector<uint8_t> frameNoH = frameBytes;
+    std::vector<uint8_t> frameWithH = frameBytes;
+    // Byte 20 is the SSID/H octet of the first via address (WIDE1-1).
+    frameWithH[20] |= 0x80u;
+    const auto newCrc = lm::ax25::compute_crc(frameWithH.begin(), frameWithH.end() - 2);
+    frameWithH[frameWithH.size() - 2] = newCrc[0];
+    frameWithH[frameWithH.size() - 1] = newCrc[1];
+
+    const auto audio1 = afskPcmFromBits(lm::ax25::encode_bitstream(frameNoH, 0, 15, 4), cfg, 0.45);
+    const auto audio2 = afskPcmFromBits(lm::ax25::encode_bitstream(frameWithH, 0, 15, 4), cfg, 0.45);
+    std::vector<float> digiStream;
+    digiStream.insert(digiStream.end(), audio1.begin(), audio1.end());
+    digiStream.insert(digiStream.end(), static_cast<size_t>(cfg.sampleRate / 50), 0.0f);
+    digiStream.insert(digiStream.end(), audio2.begin(), audio2.end());
+
+    AetherAx25LibmodemShim digiShim;
+    digiShim.configure(cfg);
+    QVector<Ax25DecodedFrame> digiFrames;
+    for (size_t off = 0; off < digiStream.size(); off += chunk) {
+        const int n = static_cast<int>(std::min<size_t>(chunk, digiStream.size() - off));
+        digiFrames += digiShim.processMonoFloat(digiStream.data() + off, n, cfg.sampleRate);
+    }
+    report("dedup preserves digipeated copy differing only in H-bit", digiFrames.size() == 2);
+}
+
+void testHf300FrequencyOffsetAndClockDrift()
+{
+    const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Hf300);
+    const auto frameBytes = lm::ax25::encode_frame(fixedAprsTestPacket());
+    const auto bits = lm::ax25::encode_bitstream(frameBytes, 0, 40, 6);
+
+    auto runCase = [&](const char* label, double offsetHz, double baud) {
+        AetherAx25LibmodemShim shim;
+        shim.configure(cfg);
+        auto audio = afskPcmFractional(bits, cfg.markHz + offsetHz, cfg.spaceHz + offsetHz,
+                                       baud, cfg.sampleRate, 0.45);
+        audio.insert(audio.end(), static_cast<size_t>(cfg.sampleRate / 5), 0.0f);
+        const auto frames = shim.processMonoFloat(audio.data(), static_cast<int>(audio.size()), cfg.sampleRate);
+        report(label, frames.size() == 1 && frames.first().source == QStringLiteral("KI6BCJ-1"));
+    };
+
+    runCase("HF 300 decodes at +75 Hz SSB offset", +75.0, 300.0);
+    runCase("HF 300 decodes at -75 Hz SSB offset", -75.0, 300.0);
+    runCase("HF 300 decodes at +1% clock drift (303 baud)", 0.0, 303.0);
+    runCase("HF 300 decodes at -1% clock drift (297 baud)", 0.0, 297.0);
+}
+
+void testWeakPacketAfterStrongBurstNotResetByReceiveGate()
+{
+    const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    const auto frameBytes = lm::ax25::encode_frame(fixedVhf1200AprsTestPacket());
+    const auto bits = lm::ax25::encode_bitstream(frameBytes, 0, 30, 6);
+
+    // Strong burst (-8 dBFS) opens gate, followed by 2.85 s quiet (-50 dBFS),
+    // then a weak distant packet (-38 dBFS, well below -32 dBFS gate floor!)
+    // straddling the 3.0 s gate-close transition.
+    const auto strongPkt = afskPcmFromBits(bits, cfg, 0.40);
+    const auto weakPkt = afskPcmFromBits(bits, cfg, 0.018); // ~-38 dBFS RMS
+
+    std::vector<float> stream(static_cast<size_t>(cfg.sampleRate / 2), 0.001f);
+    stream.insert(stream.end(), strongPkt.begin(), strongPkt.end());
+    stream.insert(stream.end(), static_cast<size_t>(cfg.sampleRate * 285 / 100), 0.0005f);
+    stream.insert(stream.end(), weakPkt.begin(), weakPkt.end());
+    stream.insert(stream.end(), static_cast<size_t>(cfg.sampleRate / 5), 0.0005f);
+
+    AetherAx25LibmodemShim shim;
+    shim.configure(cfg);
+    QVector<Ax25DecodedFrame> frames;
+    constexpr int chunk = 2400; // 100 ms blocks
+    for (size_t off = 0; off < stream.size(); off += chunk) {
+        const int n = static_cast<int>(std::min<size_t>(chunk, stream.size() - off));
+        frames += shim.processMonoFloat(stream.data() + off, n, cfg.sampleRate);
+    }
+    report("weak -38 dBFS packet straddling receive-gate close still decodes", frames.size() == 2);
+}
+
+void testNativeSampleRate44100Decodes()
+{
+    Ax25DemodConfig cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    cfg.sampleRate = 44100;
+    const auto frameBytes = lm::ax25::encode_frame(fixedVhf1200AprsTestPacket());
+    const auto bits = lm::ax25::encode_bitstream(frameBytes, 0, 30, 6);
+    auto audio = afskPcmFractional(bits, cfg.markHz, cfg.spaceHz, cfg.baud, cfg.sampleRate, 0.45);
+    audio.insert(audio.end(), 4410, 0.0f);
+
+    AetherAx25LibmodemShim shim;
+    shim.configure(cfg);
+    const auto frames = shim.processMonoFloat(audio.data(), static_cast<int>(audio.size()), cfg.sampleRate);
+    report("VHF 1200 decodes natively at 44100 Hz", frames.size() == 1);
+}
+
+void testFcsRepairAndZeroFalsePositivesOnNoise()
+{
+    // 1. Single corrupted raw NRZI bit in VHF audio: fixLevel=0 rejects, fixLevel=2 recovers.
+    const auto frameBytes = lm::ax25::encode_frame(fixedVhf1200AprsTestPacket());
+    auto bits = lm::ax25::encode_bitstream(frameBytes, 0, 30, 6);
+    // Flip 1 raw NRZI tone bit right in the middle of the payload.
+    const size_t flipPos = bits.size() / 2;
+    bits[flipPos] ^= 1u;
+
+    Ax25DemodConfig cfgNoFix = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    cfgNoFix.fcsFixLevel = 0;
+    auto audio = afskPcmFromBits(bits, cfgNoFix, 0.45);
+    audio.insert(audio.end(), 2400, 0.0f);
+
+    AetherAx25LibmodemShim shimNoFix;
+    shimNoFix.configure(cfgNoFix);
+    const auto framesNoFix = shimNoFix.processMonoFloat(
+        audio.data(), static_cast<int>(audio.size()), cfgNoFix.sampleRate);
+    report("single raw-NRZI error rejected when fcsFixLevel=0", framesNoFix.isEmpty());
+
+    Ax25DemodConfig cfgFix = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    cfgFix.fcsFixLevel = 2;
+    AetherAx25LibmodemShim shimFix;
+    shimFix.configure(cfgFix);
+    const auto framesFix = shimFix.processMonoFloat(
+        audio.data(), static_cast<int>(audio.size()), cfgFix.sampleRate);
+    report("single raw-NRZI error recovered when fcsFixLevel=2",
+           framesFix.size() == 1
+           && framesFix.first().payloadText == QStringLiteral("!4742.00N/12217.00W>2m APRS via AetherModem 1200 baud"));
+
+    // 2. Deterministic white noise (5 s @ 24 kHz) produces 0 false positives on VHF and HF.
+    std::mt19937 rng(20261207u);
+    std::normal_distribution<float> dist(0.0f, 0.25f);
+    std::vector<float> noise(24000 * 5);
+    for (float& s : noise) {
+        s = std::clamp(dist(rng), -0.99f, 0.99f);
+    }
+    for (Ax25ModemProfile prof : {Ax25ModemProfile::Vhf1200, Ax25ModemProfile::Hf300}) {
+        AetherAx25LibmodemShim nShim;
+        nShim.configure(ax25DemodConfigForProfile(prof));
+        QVector<Ax25DecodedFrame> nFrames;
+        constexpr int chunk = 2400;
+        for (size_t off = 0; off < noise.size(); off += chunk) {
+            const int n = static_cast<int>(std::min<size_t>(chunk, noise.size() - off));
+            nFrames += nShim.processMonoFloat(noise.data() + off, n, 24000);
+        }
+        report(prof == Ax25ModemProfile::Vhf1200
+                   ? "VHF 1200 produces 0 false positives on white noise"
+                   : "HF 300 produces 0 false positives on white noise",
+               nFrames.isEmpty());
+    }
+}
+
+void testLongPayloadOver256BytesDecodes()
+{
+    using AetherSDR::ax25::Address;
+    using AetherSDR::ax25::Frame;
+
+    const QByteArray longInfo(300, 'A');
+    const Frame f = Frame::makeUI(Address{QStringLiteral("APRS"), 0, false, false},
+                                  Address{QStringLiteral("W7TST"), 1, false, false},
+                                  {}, longInfo, 0xF0);
+    const QByteArray noFcs = f.encode();
+
+    const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    AetherAx25LibmodemShim shim;
+    shim.configure(cfg);
+    const auto tx = shim.buildTransmitAudioFromFrame(noFcs);
+    report("300-byte payload frame builds TX audio", tx.ok);
+    if (!tx.ok) {
+        return;
+    }
+    const auto mono = monoFromStereoFloat32(tx.stereoFloat32Pcm);
+    const auto frames = shim.processMonoFloat(mono.data(), static_cast<int>(mono.size()), cfg.sampleRate);
+    report("300-byte payload (>256 B) exact-CRC frame decodes",
+           frames.size() == 1 && frames.first().payload == longInfo);
+}
+
+void testTxRampEliminatesEndClick()
+{
+    const auto cfg = ax25DemodConfigForProfile(Ax25ModemProfile::Vhf1200);
+    AetherAx25LibmodemShim shim;
+    shim.configure(cfg);
+    const auto tx = shim.buildTransmitAudio(QStringLiteral("ramp check"), QStringLiteral("N0CALL"));
+    report("TX ramp check builds audio", tx.ok);
+    if (!tx.ok) {
+        return;
+    }
+    const auto mono = monoFromStereoFloat32(tx.stereoFloat32Pcm);
+    int lastNonZero = -1;
+    for (int i = static_cast<int>(mono.size()) - 1; i >= 0; --i) {
+        if (std::fabs(mono[static_cast<size_t>(i)]) > 1e-6f) {
+            lastNonZero = i;
+            break;
+        }
+    }
+    report("TX start is smoothly ramped", !mono.empty() && std::fabs(mono.front()) < 0.01f);
+    report("TX end is smoothly ramped (no step click)",
+           lastNonZero > 0 && std::fabs(mono[static_cast<size_t>(lastNonZero)]) < 0.05f);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1051,6 +1332,14 @@ int main(int argc, char** argv)
     testTonePolarityConfig();
     testSampleRateMismatchIsIgnored();
     testToneDiagnosticsSeparateMarkAndSpace();
+    testChannelBusyAndTxBlanking();
+    testDedupPreservesFastRetriesAndDigipeatedCopies();
+    testHf300FrequencyOffsetAndClockDrift();
+    testWeakPacketAfterStrongBurstNotResetByReceiveGate();
+    testNativeSampleRate44100Decodes();
+    testFcsRepairAndZeroFalsePositivesOnNoise();
+    testLongPayloadOver256BytesDecodes();
+    testTxRampEliminatesEndClick();
 
     std::printf("\n%s\n", g_failed == 0 ? "All tests passed." : "Some tests failed.");
     return g_failed == 0 ? 0 : 1;
