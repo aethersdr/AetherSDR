@@ -541,6 +541,15 @@ struct AetherAx25LibmodemShim::Impl {
         int tagOffset{0}; // Hz offset (HF) or slicer index (VHF)
         HdlcCodec hdlcCodec;
         double lastQuality{0.0};
+        // Exact 8-bit-aligned consecutive 0x7E flag detector for CSMA channelBusy().
+        // Requiring >= 4 aligned flags (32 bits, 0x7E7E7E7E) prevents open-squelch
+        // FM white noise from pinning channelBusy() true across 27/70 parallel lanes,
+        // while locking within ~27 ms (VHF) / ~107 ms (HF) on real AX.25 preambles.
+        uint8_t dcdPrevNrzi{0};
+        uint8_t dcdShift{0};
+        int dcdBitsSinceFlag{0};
+        int dcdAlignedFlags{0};
+        bool dcdLocked{false};
     };
 
     struct BankGroup {
@@ -899,6 +908,11 @@ struct AetherAx25LibmodemShim::Impl {
             for (DecodeLane& lane : grp.slicers) {
                 lane.hdlcCodec.reset();
                 lane.lastQuality = 0.0;
+                lane.dcdPrevNrzi = 0;
+                lane.dcdShift = 0;
+                lane.dcdBitsSinceFlag = 0;
+                lane.dcdAlignedFlags = 0;
+                lane.dcdLocked = false;
             }
         }
         dcdHangSamples = 0;
@@ -1031,23 +1045,43 @@ struct AetherAx25LibmodemShim::Impl {
     void updateChannelBusy(int sampleCount, int sampleRate)
     {
         if (txBlanking.load(std::memory_order_relaxed)) {
+            for (BankGroup& grp : banks) {
+                for (DecodeLane& lane : grp.slicers) {
+                    lane.dcdAlignedFlags = 0;
+                    lane.dcdLocked = false;
+                }
+            }
             dcdHangSamples = 0;
             channelBusyFlag.store(false, std::memory_order_relaxed);
             return;
         }
 
-        bool active = receiveGateOpen;
-        if (!active) {
-            for (const BankGroup& grp : banks) {
-                for (const DecodeLane& lane : grp.slicers) {
-                    if (lane.hdlcCodec.inPreamble() || lane.hdlcCodec.inFrame()) {
-                        active = true;
+        // True HDLC carrier detect only (never broadband RMS receiveGateOpen,
+        // which stays open indefinitely on open-squelch FM white noise).
+        // Require >= 2 locked lanes when running a multi-lane bank so a single
+        // outlier lane lingering on post-packet noise cannot hold CSMA busy.
+        const int requiredLockedLanes = (totalLaneCount >= 4) ? 2 : 1;
+        int lockedLanes = 0;
+        for (const BankGroup& grp : banks) {
+            for (const DecodeLane& lane : grp.slicers) {
+                if (lane.dcdLocked) {
+                    ++lockedLanes;
+                    if (lockedLanes >= requiredLockedLanes) {
                         break;
                     }
                 }
-                if (active) {
-                    break;
-                }
+            }
+            if (lockedLanes >= requiredLockedLanes) {
+                break;
+            }
+        }
+        bool active = (lockedLanes >= requiredLockedLanes);
+        if (!active && hasAcceptedFrame) {
+            const quint64 recentWindow = static_cast<quint64>(
+                std::max(1, sampleCount));
+            if (totalAudioSamplesProcessed >= lastAcceptedSampleIndex
+                && (totalAudioSamplesProcessed - lastAcceptedSampleIndex) <= recentWindow) {
+                active = true;
             }
         }
 
@@ -1176,8 +1210,46 @@ struct AetherAx25LibmodemShim::Impl {
         lane.lastQuality = 0.95 * lane.lastQuality + 0.05 * quality;
         const bool wasInFrame = lane.hdlcCodec.inFrame();
 
+        const uint8_t tone = bit ? 1u : 0u;
+        const uint8_t nrz = (tone == lane.dcdPrevNrzi) ? 1u : 0u;
+        lane.dcdPrevNrzi = tone;
+        lane.dcdShift = static_cast<uint8_t>((lane.dcdShift >> 1) | (nrz << 7));
+        ++lane.dcdBitsSinceFlag;
+        if (lane.dcdShift == 0x7E) {
+            if (lane.dcdBitsSinceFlag == 8) {
+                ++lane.dcdAlignedFlags;
+            } else {
+                lane.dcdAlignedFlags = 1;
+            }
+            lane.dcdBitsSinceFlag = 0;
+            if (lane.dcdAlignedFlags >= 4) {
+                lane.dcdLocked = true;
+            }
+        } else if (lane.dcdShift == 0xFE || lane.dcdShift == 0xFF) {
+            lane.dcdAlignedFlags = 0;
+            lane.dcdLocked = false;
+        } else if (lane.dcdBitsSinceFlag > 3200) {
+            lane.dcdAlignedFlags = 0;
+            lane.dcdLocked = false;
+        }
+
         const bool frameComplete = lane.hdlcCodec.processBit(
-            bit ? 1 : 0, static_cast<float>(quality));
+            tone, static_cast<float>(quality));
+
+        if (lane.hdlcCodec.searching()) {
+            lane.dcdAlignedFlags = 0;
+            lane.dcdLocked = false;
+        } else if (frameComplete) {
+            if (lane.hdlcCodec.fcsValid()) {
+                lane.dcdLocked = true;
+                lane.dcdBitsSinceFlag = 0;
+            } else {
+                // Invalid-FCS closure drops DCD immediately so post-packet noise
+                // cannot linger in InFrame/InPreamble holding CSMA busy.
+                lane.dcdAlignedFlags = 0;
+                lane.dcdLocked = false;
+            }
+        }
 
         if (lane.hdlcCodec.inFrame() && !wasInFrame) {
             const quint64 symSamples = static_cast<quint64>(

@@ -1069,12 +1069,64 @@ void testChannelBusyAndTxBlanking()
     report("channelBusy stays false while blanked during audio", !shim.channelBusy());
 
     shim.setTxBlanking(false);
-    // Feed 3.5 s of silence to clear both receiveGateOpen (3 s) and DCD hang (150 ms).
-    std::vector<float> quiet(static_cast<size_t>(cfg.sampleRate / 10), 0.0f);
-    for (int i = 0; i < 36; ++i) {
+    // Feed 300 ms of silence: channelBusy must clear quickly (150 ms hang), not wait 3 s for receiveGateOpen.
+    std::vector<float> quiet(static_cast<size_t>(cfg.sampleRate / 20), 0.0f);
+    for (int i = 0; i < 6; ++i) {
         shim.processMonoFloat(quiet.data(), static_cast<int>(quiet.size()), cfg.sampleRate);
     }
-    report("channelBusy clears after quiet period", !shim.channelBusy());
+    report("channelBusy clears within 300 ms of silence", !shim.channelBusy());
+
+    // Open-squelch FM noise regression: 5 seconds of -13 dBFS white noise across
+    // all 27 VHF lanes must NEVER pin channelBusy() true.
+    std::mt19937 rng(0x5A17BEEFu);
+    std::uniform_real_distribution<float> dist(-0.38f, 0.38f);
+    std::vector<float> noiseBlock(static_cast<size_t>(cfg.sampleRate / 20)); // 50 ms
+    int busyNoiseBlocks = 0;
+    for (int b = 0; b < 100; ++b) {
+        for (float& s : noiseBlock) {
+            s = dist(rng);
+        }
+        shim.processMonoFloat(noiseBlock.data(), static_cast<int>(noiseBlock.size()), cfg.sampleRate);
+        if (shim.channelBusy()) {
+            ++busyNoiseBlocks;
+        }
+    }
+    report("channelBusy stays false on 5 s of -13 dBFS open-squelch FM noise",
+           busyNoiseBlocks == 0);
+
+    // Packet arriving over open-squelch noise must assert channelBusy and then
+    // release cleanly within 500 ms once the channel returns to white noise.
+    shim.processMonoFloat(audio.data(), static_cast<int>(audio.size()), cfg.sampleRate);
+    bool clearedOnNoise = false;
+    for (int b = 0; b < 10; ++b) { // up to 500 ms
+        for (float& s : noiseBlock) {
+            s = dist(rng);
+        }
+        shim.processMonoFloat(noiseBlock.data(), static_cast<int>(noiseBlock.size()), cfg.sampleRate);
+        if (!shim.channelBusy()) {
+            clearedOnNoise = true;
+            break;
+        }
+    }
+    report("channelBusy clears within 500 ms after packet returns to open-squelch noise",
+           clearedOnNoise);
+
+    // HF 300 (70 lanes) must also stay clear on continuous band noise.
+    AetherAx25LibmodemShim hfShim;
+    const auto hfCfg = ax25DemodConfigForProfile(Ax25ModemProfile::Hf300);
+    hfShim.configure(hfCfg);
+    int hfBusyNoiseBlocks = 0;
+    for (int b = 0; b < 60; ++b) {
+        for (float& s : noiseBlock) {
+            s = dist(rng);
+        }
+        hfShim.processMonoFloat(noiseBlock.data(), static_cast<int>(noiseBlock.size()), hfCfg.sampleRate);
+        if (hfShim.channelBusy()) {
+            ++hfBusyNoiseBlocks;
+        }
+    }
+    report("HF 300 channelBusy stays false on 3 s of band noise (70 lanes)",
+           hfBusyNoiseBlocks == 0);
 }
 
 void testDedupPreservesFastRetriesAndDigipeatedCopies()
