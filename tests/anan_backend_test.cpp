@@ -1,17 +1,8 @@
-// aetherd ANAN P2 Phase 1b -- AnanBackend unit test.
+// AnanBackend unit test.
 //
-// Tests the pieces testable without a live radio: capabilities() defaults,
-// the mode-string parsing (and the two HERMES.md §16.7 regressions bare
-// "CW" and "NFM" caused for the HL2 -- a mode name that appears in TCI's
-// modulations_list but isn't mapped silently becomes USB), the CW BFO free
-// function, and the passband-reset-only-on-an-ACTUAL-mode-change
-// idempotence rule (mirrors Hl2Backend::setSliceMode's own behavior).
-//
-// Does NOT test connectRadio()'s socket behavior -- that is what commits
-// 1-3's own tests (P2Protocol directly; P2Client/AnanRxDsp indirectly, by
-// construction) already cover from the wire and DSP ends, plus radiocert rx
-// on the bench once this backend is actually reachable from the GUI
-// (commit 5).
+// Tests capabilities() defaults, mode-string parsing (including bare "CW" and
+// "NFM"), the CW BFO free function, and passband-reset idempotence on mode
+// changes without a live radio.
 
 #include "TestSettingsProfile.h"
 #include "SeamThreadAffinityProbe.h"
@@ -251,10 +242,10 @@ int main(int argc, char** argv)
         check(AnanBackend::modeFromString("LSB") == WdspChannel::Mode::Lsb, "LSB parses");
         check(AnanBackend::modeFromString("CWU") == WdspChannel::Mode::Cwu, "CWU parses");
         check(AnanBackend::modeFromString("CW") == WdspChannel::Mode::Cwu,
-              "bare \"CW\" parses to Cwu -- the TCI/Flex spelling, HERMES §16.7's own regression");
+              "bare \"CW\" parses to Cwu -- the TCI/Flex spelling");
         check(AnanBackend::modeFromString("CWL") == WdspChannel::Mode::Cwl, "CWL parses");
         check(AnanBackend::modeFromString("NFM") == WdspChannel::Mode::Fm,
-              "NFM parses to Fm -- HERMES §16.7's other named regression");
+              "NFM parses to Fm");
         check(AnanBackend::modeFromString("FM") == WdspChannel::Mode::Fm, "FM parses");
         check(AnanBackend::modeFromString("AM") == WdspChannel::Mode::Am, "AM parses");
         check(AnanBackend::modeFromString("SAM") == WdspChannel::Mode::Sam, "SAM parses");
@@ -336,7 +327,7 @@ int main(int argc, char** argv)
               "matching this function's own unknown-mode fallback");
     }
 
-    // ---- CW BFO (HERMES.md §5: "CW has no BFO unless you build one") ----
+    // ---- CW BFO (WDSP CW has no built-in BFO) ----
     {
         check(AnanBackend::cwBfoOffsetHz("CWU", 600) == 600.0, "CWU BFO is +pitch");
         check(AnanBackend::cwBfoOffsetHz("CW", 600) == 600.0, "bare CW BFO is +pitch too");
@@ -1311,7 +1302,7 @@ int main(int argc, char** argv)
     }
 
     // ---- nearestDdc0RateKsps: nearest by RATIO, not linear distance ----
-    // Mirrors hl2_backend_seam_test's span-snap table -- HERMES.md §15.1:
+    // Mirrors hl2_backend_seam_test's span-snap table:
     // these rates are octave-spaced and zoom is multiplicative, so a plain
     // linear "closest wins" search is provably wrong for a request between
     // the geometric and arithmetic mean of two adjacent rates. ANAN's first

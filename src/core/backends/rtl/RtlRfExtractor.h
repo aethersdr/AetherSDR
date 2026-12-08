@@ -15,10 +15,6 @@ namespace AetherSDR {
 class Resampler;
 namespace rtl {
 
-// Prepared off acquisition. Independent I/Q histories, phase-continuous NCO,
-// and fixed planar DSP blocks. A gap withdraws this instance; its replacement
-// is prepared off-thread rather than resetting allocating conversion state in
-// the callback. Configuration and capture readback are immutable for its life.
 class RtlRfExtractor final {
 public:
     enum class FailureReason {
@@ -32,8 +28,6 @@ public:
         std::uint64_t expectedCaptureFirst = 0;
         std::uint64_t captureFirst = 0;
         std::uint64_t captureFrames = 0;
-        // The next/attempted IQ block, including any samples already staged.
-        // hasIqFirst is false before an exact output origin is established.
         std::uint64_t iqFirst = 0;
         std::uint64_t iqFrames = 0;
         bool hasExpectedCaptureFirst = false;
@@ -47,8 +41,6 @@ public:
         SharedCapturePolicy::SliceDescriptor slice;
         int outputRateHz = 48000;
         std::size_t blockSize = 1024;
-        // The final audio lattice can be slower than the extracted IQ clock.
-        // Zero preserves the existing outputRateHz alignment.
         int alignmentRateHz = 0;
     };
     class Sink {
@@ -57,8 +49,6 @@ public:
         virtual bool iqBlock(std::span<const float> i, std::span<const float> q,
                              std::uint64_t firstSample) noexcept = 0;
     };
-    // First integral capture sample coinciding with the requested sample
-    // lattice. Fixed integer arithmetic; nullopt preserves overflow refusal.
     static std::optional<std::uint64_t> alignedCaptureFirst(std::uint64_t firstSample,
         std::uint64_t captureRateHz, std::uint64_t alignmentRateHz) noexcept;
     static constexpr std::size_t kInputChunk = 256;
@@ -67,15 +57,10 @@ public:
     ~RtlRfExtractor();
     bool valid() const noexcept { return m_valid; }
     bool withdrawn() const noexcept { return m_withdrawn; }
-    // Acquisition context only, or after it stops. The first failure survives
-    // later calls, including attempts to use an already withdrawn instance.
     std::optional<Failure> failure() const noexcept { return m_failure; }
     const Config& config() const noexcept { return m_config; }
     int groupDelayInputFrames() const noexcept;
     std::uint64_t outputFrames() const noexcept { return m_outputFrames; }
-    // firstSample is in capture-rate samples. Output positions use the same
-    // capture origin at outputRateHz. Acoustic filter delay is exposed above;
-    // no arrival-clock timestamp or per-call rounding enters this conversion.
     bool process(const SharedCapturePolicy::CaptureDescriptor& capture,
                  std::uint64_t firstSample, std::span<const std::complex<float>> input,
                  Sink& sink, bool discontinuity = false) noexcept;
@@ -104,5 +89,5 @@ private:
     std::vector<float> m_blockQ;
     std::size_t m_stagedOutput = 0;
 };
-} // namespace rtl
-} // namespace AetherSDR
+}
+}

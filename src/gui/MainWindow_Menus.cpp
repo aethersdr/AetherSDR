@@ -1687,8 +1687,8 @@ void MainWindow::buildMenuBar()
     toolsMenu->addAction(memoryAction);
     toolsMenu->addAction(waveformsAct);
 
-    // Wideband converter view (docs/HERMES.md §13 item 18), in Tools with the
-    // other instrument windows. Gated on RadioCapabilities::widebandConverterView,
+    // Wideband converter view, in Tools with the other instrument windows.
+    // Gated on RadioCapabilities::widebandConverterView,
     // disabled (not hidden, and not permissive while disconnected: no radio, no
     // converter). QAction has no accessibleDescription, so the reason goes in
     // the status tip, cleared again when the entry is live.

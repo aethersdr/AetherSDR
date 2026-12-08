@@ -7,7 +7,7 @@
 //
 // That matters more for this radio than for most. The Icom protocol does not
 // encrypt the password — it passes it through a fixed, trivially reversible
-// substitution table (icom-oracle §2.5) — so anyone with a LAN packet capture
+// substitution table — so anyone with a LAN packet capture
 // already has it. We cannot fix the radio; what we can avoid is writing the
 // same secret into a settings file that gets attached to bug reports.
 //

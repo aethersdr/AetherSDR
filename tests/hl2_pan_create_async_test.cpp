@@ -1,7 +1,6 @@
 // Socket-free initial-build timing, receiver identity and failure rollback.
 // Receiver/DSP setup and link state are injected without connectRadio(),
 // discovery or MetisClient::start(). Thread holds force each tested ordering.
-// See docs/HERMES.md §22.4 for the production contract.
 
 #include "core/backends/SliceDelta.h"
 #include "core/backends/TransmitDelta.h"

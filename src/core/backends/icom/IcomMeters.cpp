@@ -7,86 +7,48 @@
 namespace AetherSDR::icom {
 namespace {
 
-// ---- The published curves -------------------------------------------------
-//
-// PROVENANCE MATTERS HERE, so each table says where it came from. Icom's CI-V
-// Reference Guide gives breakpoints for most meters directly; where it gives
-// only percentages, the measured tables in Hamlib/flrig fill the gap. Both are
-// facts about the hardware, not anyone's creative work.
-
-// IC-705 Po meter, raw -> WATTS. Icom's guide gives only 0/50/100 %; these are
-// the 13 measured points from Hamlib's IC705_RFPOWER_METER_CAL (sourced in turn
-// from flrig).
-//
-// Note the curve tops out at 12 W, ABOVE the radio's rated 10 W — the meter has
-// headroom past 100 %, and clamping at 10 would misreport a hot final.
 constexpr std::array<CurvePoint, 13> kPowerIc705{{
     {0, 0.0},   {21, 0.5},  {43, 1.0},  {65, 1.5},  {83, 2.0},
     {95, 2.5},  {105, 3.0}, {114, 3.5}, {124, 4.0}, {143, 5.0},
     {183, 7.5}, {213, 10.0}, {255, 12.0},
 }};
 
-// IC-7300MK2 Po meter, raw -> watts. Its official guide gives 0/50/100
-// percent at 0/143/213 and the model is rated at 100 W. Keep the documented
-// headroom above the 100 percent point rather than pinning a hot final.
 constexpr std::array<CurvePoint, 4> kPowerIc7300Mk2{{
     {0, 0.0}, {143, 50.0}, {213, 100.0}, {255, 130.0},
 }};
 
-// IC-9700 Po meter, raw -> RELATIVE PERCENT. The CI-V guide defines an
-// indicated Po scale, not a calibrated wattmeter. The backend combines this
-// with the active RF deck's documented 100/75/10 W rating to produce an
-// explicitly DERIVED watt estimate for existing watt-based consumers.
 constexpr std::array<CurvePoint, 3> kPowerIc9700Relative{{
     {0, 0.0}, {143, 50.0}, {213, 100.0},
 }};
 
-// SWR. Icom's guide: 0 = 1.0, 48 = 1.5, 80 = 2.0, 120 = 3.0.
-//
-// The guide stops at 3.0 and the field is a full byte. The final point is an
-// EXTRAPOLATION at the same slope, present so a genuinely bad match reads as
-// "very high" rather than clamping at 3.0 — a mismatch pinned at exactly 3.0
-// looks like a working antenna to anyone glancing at the meter.
 constexpr std::array<CurvePoint, 5> kSwr{{
     {0, 1.0}, {48, 1.5}, {80, 2.0}, {120, 3.0}, {255, 6.4},
 }};
 
-// COMP meter, raw -> dB. Icom's guide: 0 = 0 dB, 130 = 15 dB, 210 = 25.5 dB.
 constexpr std::array<CurvePoint, 3> kComp{{
     {0, 0.0}, {130, 15.0}, {210, 25.5},
 }};
 
-// IC-7300MK2 CI-V guide, command 15 14: 0/130/210 = 0/15/30 dB.
 constexpr std::array<CurvePoint, 3> kCompIc7300Mk2{{
     {0, 0.0}, {130, 15.0}, {210, 30.0},
 }};
 
-// Vd (PA drain), raw -> volts. Icom's guide: 0 = 0 V, 75 = 5 V, 241 = 16 V.
 constexpr std::array<CurvePoint, 3> kVd{{
     {0, 0.0}, {75, 5.0}, {241, 16.0},
 }};
 
-// IC-9700 Vd calibration from the model's CI-V reference guide. This is kept
-// separate from the portable-radio curve: raw 185 is the nominal 13.8 V point.
 constexpr std::array<CurvePoint, 4> kVdIc9700{{
     {0, 0.0}, {13, 10.0}, {185, 13.8}, {241, 16.0},
 }};
 
-// Id (PA current), raw -> amps. Icom's guide: 0 = 0 A, 121 = 2 A, 241 = 4 A.
 constexpr std::array<CurvePoint, 3> kId{{
     {0, 0.0}, {121, 2.0}, {241, 4.0},
 }};
 
-// IC-9700 Id calibration. wfview independently publishes these exact
-// model-specific points in rigs/IC-9700.rig (commit cd18ea55, lines 1743-1753):
-// raw 0/121/241 = 0/10/20 A. Keep this separate from the generic 4 A curve;
-// the identical raw breakpoints have different model-specific amp values.
-// https://gitlab.com/eliggett/wfview/-/blob/cd18ea55fe479eb4526d1732b443cbfc3969c540/rigs/IC-9700.rig#L1743-1754
 constexpr std::array<CurvePoint, 3> kIdIc9700{{
     {0, 0.0}, {121, 10.0}, {241, 20.0},
 }};
 
-// IC-7300MK2 desktop-radio calibration from its own CI-V guide.
 constexpr std::array<CurvePoint, 3> kVdIc7300Mk2{{
     {0, 0.0}, {13, 10.0}, {241, 16.0},
 }};
@@ -94,17 +56,10 @@ constexpr std::array<CurvePoint, 4> kIdIc7300Mk2{{
     {0, 0.0}, {97, 10.0}, {146, 15.0}, {241, 25.0},
 }};
 
-// ALC, raw -> percent. Icom's guide gives only "0 = Minimum, 120 = Maximum",
-// so full scale is 120 and NOT 255. Scaling by 255 would make a fully-driven
-// ALC read 47 %.
 constexpr std::array<CurvePoint, 2> kAlc{{
     {0, 0.0}, {120, 100.0},
 }};
 
-// The meter set, in the order a UI would naturally show them.
-//
-// The intervals are the poll BUDGET, and they are deliberately modest: every
-// one of these costs a round trip on the same stream that carries tuning.
 constexpr std::array<MeterSpec, 8> kSpecs{{
     {MeterId::SMeter,   meter::kSMeter,   "SLC", "LEVEL",   "dBm",  -140.0,  -10.0,
      MeterWhen::RxOnly, 100},
@@ -120,20 +75,13 @@ constexpr std::array<MeterSpec, 8> kSpecs{{
      MeterWhen::Always, 1000},
     {MeterId::Id,       meter::kId,       "RAD", "PACURRENT","Amps",   0.0,    4.0,
      MeterWhen::TxOnly, 500},
-    // OVF is a boolean the radio reports through the meter command. It belongs
-    // in the health snapshot rather than on a meter face, but it is polled the
-    // same way, so it lives here.
     {MeterId::Overflow, meter::kOverflow, "RAD", "OVF",     "Percent", 0.0,    1.0,
      MeterWhen::RxOnly, 500},
 }};
 
 std::size_t indexOf(MeterId id) noexcept { return static_cast<std::size_t>(id); }
 
-}  // namespace
-
-// ---------------------------------------------------------------------------
-// Calibration
-// ---------------------------------------------------------------------------
+}
 
 double interpolateCurve(std::span<const CurvePoint> curve, int raw)
 {
@@ -207,9 +155,6 @@ bool hasCurrentCalibration(MeterCalibration calibration) noexcept
 
 double sMeterDbm(int raw, double s9Dbm)
 {
-    // Icom's published breakpoints: 0 = S0, 120 = S9, 241 = S9 + 60 dB (S0 is 54 dB
-    // below S9 at 6 dB/S-unit). Two segments with different slopes; a single line
-    // errs by up to 2.76 dB, peaking at S9.
     const std::array<CurvePoint, 3> curve{{
         {0, s9Dbm - 54.0},
         {120, s9Dbm},
@@ -281,15 +226,10 @@ double meterValue(MeterId id, int raw, double s9Dbm, MeterCalibration calibratio
             return 0.0;
         }
         return 0.0;
-    // OVF is 00/01 from the radio, not a scaled reading.
     case MeterId::Overflow: return raw != 0 ? 1.0 : 0.0;
     }
     return 0.0;
 }
-
-// ---------------------------------------------------------------------------
-// The poll scheduler
-// ---------------------------------------------------------------------------
 
 MeterPoller::State& MeterPoller::stateFor(MeterId id) { return m_state[indexOf(id)]; }
 const MeterPoller::State& MeterPoller::stateFor(MeterId id) const { return m_state[indexOf(id)]; }
@@ -300,8 +240,6 @@ void MeterPoller::setVisible(MeterId id, bool visible)
     if (s.visible == visible)
         return;
     s.visible = visible;
-    // Becoming visible must not wait out a stale interval — the operator opened
-    // the panel and expects a reading, not a second of blank.
     s.nextDueMs = 0;
     s.inFlight = false;
 }
@@ -314,9 +252,6 @@ void MeterPoller::setTransmitting(bool tx) noexcept
         return;
     }
     m_transmitting = tx;
-    // A held sample belongs to one keyed interval only. In particular, the
-    // first minimum of a new transmission must not reuse a non-minimum sample
-    // from the previous one.
     resetMinimumHolds();
 }
 
@@ -337,8 +272,6 @@ bool MeterPoller::shouldPublish(MeterId id, int raw, std::int64_t nowMs,
         return true;
     }
 
-    // Before this keyed interval has produced a real sample, minimum is the
-    // honest rest value. There is nothing older to hold.
     if (!state.hasNonMinimumReading) {
         return true;
     }
@@ -352,9 +285,6 @@ bool MeterPoller::shouldPublish(MeterId id, int raw, std::int64_t nowMs,
         return false;
     }
 
-    // The radio has reported minimum continuously for a complete sample
-    // interval. Publish it and stop treating later minimum replies as gaps
-    // until a new non-minimum reading arrives.
     state.hasNonMinimumReading = false;
     state.minimumCandidateSinceMs = -1;
     return true;
@@ -364,26 +294,22 @@ std::vector<MeterId> MeterPoller::due(std::int64_t nowMs)
 {
     std::vector<MeterId> out;
 
-    // Rule 4: yield to user commands. A frequency change that queues behind
-    // three meter polls is a VFO knob that feels broken.
     if (nowMs < m_quietUntilMs)
         return out;
 
     for (const auto& spec : kSpecs) {
         State& s = stateFor(spec.id);
 
-        if (!s.visible)                                   // rule 1
+        if (!s.visible)
             continue;
-        if (spec.when == MeterWhen::TxOnly && !m_transmitting)   // rule 2
+        if (spec.when == MeterWhen::TxOnly && !m_transmitting)
             continue;
         if (spec.when == MeterWhen::RxOnly && m_transmitting)
             continue;
 
-        if (s.inFlight) {                                 // rule 3
+        if (s.inFlight) {
             if (nowMs - s.sentAtMs < kInFlightTimeoutMs)
                 continue;
-            // The reply never came. Re-asking is right — the alternative is a
-            // meter that dies silently for the rest of the session.
         }
         if (nowMs < s.nextDueMs)
             continue;
@@ -400,9 +326,6 @@ void MeterPoller::markAnswered(MeterId id, std::int64_t nowMs)
     const MeterSpec* spec = meterSpecFor(id);
     State& s = stateFor(id);
     s.inFlight = false;
-    // The interval runs from the ANSWER, not from the request. Pacing off the
-    // request would let a slow link stack polls back-to-back the moment each
-    // reply lands, which is the contention this scheduler exists to avoid.
     s.nextDueMs = nowMs + (spec ? spec->intervalMs : 200);
     stateFor(id).answeredAtMs = nowMs;
 }
@@ -428,4 +351,4 @@ void MeterPoller::resetMinimumHolds() noexcept
     }
 }
 
-}  // namespace AetherSDR::icom
+}

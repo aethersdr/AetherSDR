@@ -46,4 +46,4 @@ buildExtendedMemoryRecallFrames(
     double txToneHz, double rxToneHz, int dtcsCode,
     bool dtcsTxReverse, bool dtcsRxReverse);
 
-}  // namespace AetherSDR::icom
+}

@@ -161,9 +161,9 @@ AetherSDR carries the local changes documented below in the otherwise exact
    spaced by the keying turnaround and hits it.
 
    Found in review of #5628. Without it, `WdspChannel::setRunning(true)` on a
-   channel whose stop has not been clocked out — the T/R edge `docs/HERMES.md`
-   §13 row 9a contemplates — silently kills the channel while `isRunning()`
-   reports true. `wdsp_channel_test`'s `runRestartDuringRampTest` covers all
+   channel whose stop has not been clocked out — the T/R mute edge — silently
+   kills the channel while `isRunning()` reports true. `wdsp_channel_test`'s
+   `runRestartDuringRampTest` covers all
    three ways in (no clocking at all, a restart inside the slew window, and a
    start after `reconfigure()` of a stopped channel) and fails on every one
    with this patch reverted.
@@ -289,8 +289,8 @@ AetherSDR carries the local changes documented below in the otherwise exact
    fence with nothing left to call `fexchange*`, so the ramp never completed and
    the thread stayed parked through the whole of teardown. A host that stops a
    channel, keeps clocking it — which is what `WdspChannel.h` now documents as
-   correct usage, and what the T/R mute of `docs/HERMES.md` §13 row 9a will do —
-   and then destroys it, hands `destroy_rxa()` a chain another thread is inside.
+   correct usage, and what the T/R mute does — and then destroys it, hands
+   `destroy_rxa()` a chain another thread is inside.
 
    **MEASURED, before it was fixed.** macOS arm64, AppleClang, RelWithDebInfo,
    one trial per process. TWO BUILDS OF THE SAME SOURCE are reported separately

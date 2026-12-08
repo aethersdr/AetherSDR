@@ -32,7 +32,7 @@ bool onlyMonitorDiffers(const T::State& before, const T::State& after)
     return true;
 }
 
-} // namespace
+}
 
 RtlSdrWorker::RtlSdrWorker(struct rtlsdr_dev* dev, QObject* parent, std::size_t capacity)
     : RtlSdrWorker(std::make_unique<RtlSdrUsbDevice>(dev), parent, capacity)
@@ -43,8 +43,6 @@ RtlSdrWorker::RtlSdrWorker(std::unique_ptr<Device> device, QObject* parent, std:
     : QThread(parent), m_device(std::move(device)), m_pipeline(std::make_unique<RtlReceivePipeline>(capacity))
 {
     m_iqBuffer.resize(kRtlBufLength / 2);
-    // The DDC emits synchronously inside acquisition. Stamp there, then queue
-    // the worker signal to the backend's owning thread (seam contract rule 2).
     connect(&m_ddc, &RtlSdrDdc::spectrumFrameReady, this,
         [this](int panId, const QByteArray& frame) {
             emit spectrumFrameReady(m_applied.session, m_applied.revision, panId, frame);
@@ -85,8 +83,6 @@ bool RtlSdrWorker::stopReading()
 void RtlSdrWorker::cancelReading()
 {
     if (m_device) {
-        // Count API requests, including retries; this is not a USB restart or
-        // a claim that the driver acknowledged cancellation.
         m_usbCancelRequests.fetch_add(1, std::memory_order_relaxed);
         m_device->cancelAsync();
     }
@@ -114,7 +110,6 @@ void RtlSdrWorker::recordCallback(std::uint64_t durationNs, std::uint32_t iqSamp
     m_callbackCount.fetch_add(1, std::memory_order_relaxed);
     m_callbackIqSamples.fetch_add(iqSamples, std::memory_order_relaxed);
     m_callbackTotalNs.fetch_add(durationNs, std::memory_order_relaxed);
-    // Only the acquisition context writes this maximum; readers use the mirror.
     if (durationNs > m_callbackMaxNs.load(std::memory_order_relaxed)) {
         m_callbackMaxNs.store(durationNs, std::memory_order_relaxed);
     }
@@ -149,14 +144,12 @@ bool RtlSdrWorker::submit(const Transaction::Work& work)
 std::optional<RtlSdrWorker::Transaction::Result> RtlSdrWorker::takeResult()
 {
     if (m_command.load(std::memory_order_acquire) != Command::Complete) { return {}; }
-    // Moved only when engaged: moving the whole optional trips GCC 13's
-    // -Wmaybe-uninitialized on the disengaged path.
     std::optional<Transaction::Result> result;
     if (m_result) {
         result.emplace(std::move(*m_result));
         m_result.reset();
     }
-    m_work.reset(); // destruction is on the backend thread, never the callback
+    m_work.reset();
     m_command.store(Command::Idle, std::memory_order_release);
     return result;
 }
@@ -165,14 +158,11 @@ void RtlSdrWorker::serviceCancellation()
 {
     const Command command = m_command.load(std::memory_order_acquire);
     if (command == Command::Idle || command == Command::Complete) {
-        (void)m_pipeline->service(); // reap acknowledged banks even without another request
+        (void)m_pipeline->service();
     }
     if (m_command.load(std::memory_order_acquire) == Command::Preparing) {
         (void)m_pipeline->service();
         if (!m_preparationSubmitted) {
-            // A just-removed slot remains charged until its off-thread
-            // destructor finishes. Keep one bounded request while it retires;
-            // never resurrect its old handle to make reuse appear immediate.
             const auto submission = m_pipeline->prepareDetailed(m_work->target,
                 !m_work->before || m_work->target.dcSuppression != m_work->before->dcSuppression,
                 m_work->compensation);
@@ -190,8 +180,6 @@ void RtlSdrWorker::serviceCancellation()
             m_command.store(Command::Complete, std::memory_order_release);
         }
     }
-    // Also called by the backend timer: retry across the narrow readAsync entry
-    // race, including a device that never delivers its first callback.
     if (m_command.load(std::memory_order_acquire) == Command::Hardware
         && m_readerRunning.load(std::memory_order_acquire) && m_device) {
         cancelReading();
@@ -204,10 +192,6 @@ void RtlSdrWorker::applyDdc(const Transaction::State& state)
         && !m_work->hardwareChanged && m_result
         && m_result->code == Transaction::ResultCode::Applied
         && onlyMonitorDiffers(*m_work->before, state)) {
-        // Includes compensation for a superseded audio-only request. The RF
-        // observation never changed, so retain the partial FFT, cadence and
-        // estimator. Still stamp every new frame with the adopted token; the
-        // backend's publication fences continue rejecting obsolete revisions.
         const Transaction::Receiver& receiver = state.receivers.front();
         m_ddc.applyMonitor(receiver.audioGain, receiver.audioPan, receiver.audioMute);
         m_applied = state.token;
@@ -225,9 +209,6 @@ void RtlSdrWorker::applyDdc(const Transaction::State& state)
         previous.centerHz = state.hardware.centerHz;
         compatible = previous == state.hardware;
     }
-    // A receiver-only adoption, or a center-only retune, can retain estimates
-    // at matching RF. Gain/rate/PPM/driver/DC/session changes and rollback must
-    // start fresh. applyCapture still discards all partial current IQ windows.
     if (!compatible) { m_ddc.resetSpectrum(); }
     const bool resetDc = m_work->hardwareChanged || m_applied.session != state.token.session
         || m_dcSuppression != state.dcSuppression;
@@ -271,9 +252,6 @@ bool RtlSdrWorker::prepareHardwareResult()
             if (submission == RtlReceivePipeline::Submission::Failed
                 || submission == RtlReceivePipeline::Submission::RetryPlannerBusy) { return false; }
             if (submission == RtlReceivePipeline::Submission::RetryRetiringSlot) {
-                // Hardware is quiesced here. Reap the old bank off the callback
-                // and wait briefly for its destructor before reserving a new
-                // instance of the same slot. Other refusals fail immediately.
                 if (deadline.elapsed() >= 2000) { return false; }
                 (void)m_pipeline->service();
                 QThread::msleep(1);
@@ -284,7 +262,7 @@ bool RtlSdrWorker::prepareHardwareResult()
         const auto status = m_pipeline->service();
         if (status == RtlReceivePipeline::Preparation::Ready) { return m_pipeline->adopt(); }
         if (status == RtlReceivePipeline::Preparation::Failed) { return false; }
-        QThread::msleep(1); // USB is quiesced; never executed by its callback
+        QThread::msleep(1);
     }
     return false;
 }
@@ -299,8 +277,6 @@ void RtlSdrWorker::applyHardware()
         << " session=" << m_result->token.session << " revision=" << m_result->token.revision
         << " operation=" << m_result->operation << " result=" << int(m_result->code);
     if (!prepareHardwareResult()) {
-        // Planning/admission can fail after hardware readback. Compensate the
-        // complete device before reporting refusal, exactly as for a USB error.
         bool restored = false;
         if (m_work->before && !m_stopRequested.load(std::memory_order_acquire)) {
             Transaction::Work rollback = *m_work;
@@ -321,16 +297,12 @@ void RtlSdrWorker::applyHardware()
 
 void RtlSdrWorker::run()
 {
-    // Materialize platform TLS outside USB callbacks (macOS may allocate its
-    // thread-local backing on first access).
     (void)wdspPortThreadAllocationSequence();
     if (!m_device) { emit readError(QStringLiteral("Device handle is null")); return; }
     while (!m_stopRequested.load(std::memory_order_acquire)) {
         if (m_command.load(std::memory_order_acquire) == Command::Hardware) {
             applyHardware();
         }
-        // An invalid result has no usable bank. Keep the device quiesced and
-        // let the backend consume the failure and retire this worker.
         if (m_applied.revision == 0) { return; }
         if (!m_device->resetBuffer()) {
             emit readError(QStringLiteral("RTL-SDR buffer reset failed")); return;
@@ -384,8 +356,6 @@ void RtlSdrWorker::rtlsdrCallback(unsigned char* buf, std::uint32_t len, void* c
         }
     }
     worker->handleCallback(buf, len);
-    // Complete is the release of ALL references into m_work, including DSP
-    // output during this block. The control side may destroy it immediately.
     if (adopting) { worker->m_command.store(Command::Complete, std::memory_order_release); }
     const auto ended = std::chrono::steady_clock::now();
     const std::uint64_t durationNs = static_cast<std::uint64_t>(
@@ -401,16 +371,11 @@ void RtlSdrWorker::handleCallback(unsigned char* buf, std::uint32_t len)
 {
     if (!buf || len == 0 || len % 2 != 0 || len > kRtlBufLength) { return; }
     const std::uint32_t count = len / 2;
-    // Capacity is allocated before acquisition. librtlsdr's configured maximum
-    // bounds every block; resize inside that capacity constructs only floats.
     m_iqBuffer.resize(count);
     for (std::uint32_t i = 0; i < count; ++i) {
         m_iqBuffer[i] = {(float(buf[2 * i]) - 127.5f) / 127.5f,
                          (float(buf[2 * i + 1]) - 127.5f) / 127.5f};
     }
-    // Keep the established 2048-bin squelch detector on raw input, with its
-    // original scale and cadence. DC correction changes actual display/audio
-    // IQ, never the detector's calibration or the number of captured samples.
     m_ddc.processSquelchSpectrum(m_iqBuffer);
     m_dcBlocker.process(std::span(m_iqBuffer.data(), m_iqBuffer.size()));
     m_ddc.processIqData(m_iqBuffer, m_pipeline->legacy(), false);
@@ -419,4 +384,4 @@ void RtlSdrWorker::handleCallback(unsigned char* buf, std::uint32_t len)
     m_pipeline->process(m_firstSample, std::span(m_iqBuffer.constData(), m_iqBuffer.size()));
     m_firstSample += count;
 }
-} // namespace AetherSDR::rtl
+}

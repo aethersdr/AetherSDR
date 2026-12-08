@@ -871,8 +871,8 @@ void MainWindow::forgetViewLockForClosedPan(const QString& panId, int panIndex)
 
 double MainWindow::viewLockHoldFraction(const QString& panId) const
 {
-    // Permissive on disconnect (radio-capabilities-map rule 2): with no radio
-    // there is nothing to be honest about.
+    // Permissive on disconnect: with no radio there is nothing to be honest
+    // about.
     if (!m_radioModel.isConnected()) {
         return 1.0;
     }
@@ -6160,7 +6160,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
 
     // Auto RF gain goes through the model (only the backend can arm its loop)
     // and is NOT persisted here: the backend keeps it in its own operating
-    // state (docs/HERMES.md: never a flat AppSettings key).
+    // state (never a flat AppSettings key).
     connect(menu, &SpectrumOverlayMenu::autoRfGainChanged,
             this, [this, sw](bool on) {
         auto* autoGain = m_radioModel.autoRfGain();

@@ -518,7 +518,7 @@ public:
     bool setAutoNotch(bool enabled, int level) noexcept;
 
     // Manual notches: the host-side Flex TNF equivalent, and the only notch on a
-    // direct-sampling radio (HL2 has no radio-side DSP; oracle addendum 3 §B4).
+    // direct-sampling radio (HL2 has no radio-side DSP).
     // Centres and the notch tune frequency are ABSOLUTE RF Hz; WDSP subtracts the
     // tune frequency, so notches stay on the carrier. Callers must update the
     // tune frequency on every NCO change.

@@ -71,16 +71,8 @@
 //      any hold has had time to expire. Verified by mutation, both ways -- see
 //      MUTATION EVIDENCE below.
 //
-// WHAT IT DOES NOT ASSERT, said here rather than left to be discovered: any
-// audio level, anything about the HL2's actual T/R turnaround, whether 70 ms is
-// the right number, and — new with leg 7 — the ~17 WPM crossover. That figure
-// is ARITHMETIC from two constants in Hl2Backend (1200/WPM against the 70 ms
-// hold, or against the 76 ms the 6 ms envelope hang plus that hold actually
-// costs). NO CW MEASUREMENT EXISTS anywhere behind this change: #5497's eleven
-// windows are all 4-second SSB keys. These legs assert armed-or-not-armed,
-// which is a fact about the code, and leave the speed to arithmetic.
-// Those are bench questions and #5497 carries the measurements. This is an
-// ordering test with a clock in it.
+// This is an ordering test with a clock in it: it asserts armed-or-not-armed
+// state transitions against the hold duration constants in Hl2Backend.
 //
 // MUTATION EVIDENCE FOR THE CW LEGS, because a test that has only been seen to
 // pass is not a test. Each mutation was applied to Hl2Backend.cpp, rebuilt, run,

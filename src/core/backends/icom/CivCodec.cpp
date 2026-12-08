@@ -17,11 +17,7 @@ std::string upper(const std::string& s)
     return out;
 }
 
-}  // namespace
-
-// ---------------------------------------------------------------------------
-// Framing
-// ---------------------------------------------------------------------------
+}
 
 std::vector<std::uint8_t> buildFrame(std::uint8_t to, std::uint8_t cmd,
                                      std::span<const std::uint8_t> payload)
@@ -62,13 +58,6 @@ std::vector<std::uint8_t> cmdPowerOff(std::uint8_t to)
     return buildFrameSub(to, cmd::kPower, 0x00);
 }
 
-// Which commands carry a subcommand is a per-command fact, not a positional
-// one. Treating every second byte as a subcommand would turn command 0x05's
-// first frequency digit into a "subcommand"; treating none of them as one
-// would collapse every 0x27 scope reply into a single undifferentiated blob.
-// So the set is enumerated — ONCE, here, because a second copy of it can drift
-// silently and a drift produces exactly the wrong-but-plausible decode this
-// enumeration exists to prevent. parseFrame() and the CI-V trace both read it.
 bool commandHasSubcommand(std::uint8_t command)
 {
     switch (command) {
@@ -82,17 +71,10 @@ bool commandHasSubcommand(std::uint8_t command)
     case cmd::kControl:
     case cmd::kGps:
     case cmd::kScope:
-    // 0x21 WAS MISSING, and it is sub-addressed like the rest: 21 00 is the
-    // offset, 21 01 the RIT enable, 21 02 the dTX enable. Without it every RIT
-    // reply parsed with the subcommand sitting in the payload, so the decode
-    // could not tell an enable from an offset and dropped all three.
     case cmd::kTuneOffset:
     case cmd::kRxAntenna:
-    // 0x26 is sub-addressed by VFO: 26 00 is the selected VFO, 26 01 the
-    // unselected one. Without this the selector stays in the payload and every
-    // mode/DATA/filter field is decoded one byte off.
-    case 0x25: // Absolute MAIN/SUB frequency on high-end receivers.
-    case 0x29: // Receiver-addressed command wrapper.
+    case 0x25:
+    case 0x29:
     case cmd::kVfoMode:
     case cmd::kVfoControl:
         return true;
@@ -103,8 +85,6 @@ bool commandHasSubcommand(std::uint8_t command)
 
 std::optional<CivFrame> parseFrame(std::span<const std::uint8_t> frame)
 {
-    // FE FE <to> <from> <cmd> ... <FD>  — the shortest legal frame is 6 bytes
-    // (an FB/FA acknowledgement with no payload).
     if (frame.size() < 6)
         return std::nullopt;
     if (frame[0] != kCivPreamble || frame[1] != kCivPreamble)
@@ -119,12 +99,10 @@ std::optional<CivFrame> parseFrame(std::span<const std::uint8_t> frame)
     f.cmd  = frame[4];
 
     const std::size_t bodyBegin = 5;
-    const std::size_t bodyEnd   = frame.size() - 1;   // exclusive of the terminator
+    const std::size_t bodyEnd   = frame.size() - 1;
     if (bodyEnd <= bodyBegin)
-        return f;   // bare command or FB/FA with no data
+        return f;
 
-    // See commandHasSubcommand() above for why this is an enumeration and not a
-    // positional rule.
     if (commandHasSubcommand(f.cmd)) {
         f.hasSub = true;
         f.sub    = frame[bodyBegin];
@@ -141,9 +119,6 @@ std::vector<std::vector<std::uint8_t>> CivReassembler::feed(std::span<const std:
 
     for (std::uint8_t b : bytes) {
         if (!m_started) {
-            // Rule 1: sync on the DOUBLE preamble. A lone 0xFE appears inside
-            // BCD payloads, and accepting one leaves this decoder permanently
-            // one frame behind, emitting garbage that happens to parse.
             if (b == kCivPreamble) {
                 if (m_sawOne) {
                     m_started = true;
@@ -162,8 +137,6 @@ std::vector<std::vector<std::uint8_t>> CivReassembler::feed(std::span<const std:
 
         m_buf.push_back(b);
 
-        // Rule 2: 0xFD is the documented terminator; 0xFC also ends a frame in
-        // some replies. Both reference implementations accept either.
         if (b == kCivEom || b == 0xFC) {
             frames.push_back(m_buf);
             m_buf.clear();
@@ -172,9 +145,6 @@ std::vector<std::vector<std::uint8_t>> CivReassembler::feed(std::span<const std:
         }
 
         if (m_buf.size() >= kMaxFrameBytes) {
-            // Past the cap this is a resync artefact, not a frame. Dropping it
-            // silently is correct: the alternative is emitting 80 bytes of
-            // arbitrary data to a decoder that will act on it.
             m_buf.clear();
             m_started = false;
         }
@@ -184,19 +154,12 @@ std::vector<std::vector<std::uint8_t>> CivReassembler::feed(std::span<const std:
 
 void CivReassembler::timeout() noexcept
 {
-    // Rule 3. Without this one truncated frame swallows every subsequent byte
-    // forever — the stream keeps flowing and the radio appears to have stopped
-    // answering, which is a maddening symptom to chase.
     m_buf.clear();
     m_started = false;
     m_sawOne  = false;
 }
 
 void CivReassembler::reset() noexcept { timeout(); }
-
-// ---------------------------------------------------------------------------
-// BCD
-// ---------------------------------------------------------------------------
 
 std::uint8_t encodeBcdByte(int value)
 {
@@ -211,8 +174,6 @@ int decodeBcdByte(std::uint8_t b)
 
 std::vector<std::uint8_t> encodeFreq(std::uint64_t hz, std::size_t bytes)
 {
-    // LITTLE-endian digit pairs: the 1 Hz / 10 Hz pair goes FIRST.
-    //   14.195000 MHz -> 00 50 19 14 00
     std::vector<std::uint8_t> out(bytes, 0);
     std::uint64_t v = hz;
     for (std::size_t i = 0; i < bytes; ++i) {
@@ -234,9 +195,6 @@ std::optional<std::uint64_t> decodeFreq(std::span<const std::uint8_t> bcd)
     for (std::size_t i = 0; i < bcd.size(); ++i) {
         const int lo = bcd[i] & 0x0f;
         const int hi = (bcd[i] >> 4) & 0x0f;
-        // A nibble above 9 is not BCD. Rejecting rather than clamping matters:
-        // a corrupt frequency that decodes to *something* retunes the radio,
-        // and on transmit that is an out-of-band emission.
         if (lo > 9 || hi > 9)
             return std::nullopt;
         hz += static_cast<std::uint64_t>(lo) * scale;
@@ -261,14 +219,12 @@ std::optional<std::int64_t> decodeFreqSigned(std::span<const std::uint8_t> bcd)
     if (bcd.empty() || bcd.size() > 8)
         return std::nullopt;
 
-    // The sign lives in the HIGH nibble of the LAST byte (the 1 GHz digit).
-    // 0xF means negative; 0x0 means positive. Anything else is not BCD.
     std::vector<std::uint8_t> magnitude(bcd.begin(), bcd.end());
     const std::uint8_t topNibble = (magnitude.back() >> 4) & 0x0f;
     bool negative = false;
     if (topNibble == 0x0f) {
         negative = true;
-        magnitude.back() &= 0x0f;   // strip the flag before decoding the digits
+        magnitude.back() &= 0x0f;
     }
 
     auto value = decodeFreq(magnitude);
@@ -301,17 +257,13 @@ std::optional<int> decodeLevel(std::span<const std::uint8_t> bcd)
 int percentToLevelRaw(int percent)
 {
     const int pct = std::clamp(percent, 0, 100);
-    return (pct * 255 + 99) / 100; // ceil(pct * 255 / 100)
+    return (pct * 255 + 99) / 100;
 }
 
 int levelRawToPercent(int raw)
 {
     return std::clamp(raw, 0, 255) * 100 / 255;
 }
-
-// ---------------------------------------------------------------------------
-// Modes
-// ---------------------------------------------------------------------------
 
 std::optional<CivMode> modeFromNeutral(const std::string& neutral, bool& dataModeOut)
 {
@@ -325,21 +277,11 @@ std::optional<CivMode> modeFromNeutral(const std::string& neutral, bool& dataMod
     if (u == "CWL")  return CivMode::CwR;
     if (u == "FM" || u == "NFM") return CivMode::Fm;
     if (u == "WFM" || u == "WBFM") return CivMode::Wfm;
-    // The data modes are the SAME sideband with the DATA flag set — that flag
-    // is what routes audio to the WLAN/USB modulator instead of the mic, so
-    // sending plain USB for DIGU produces a radio that transmits from the
-    // microphone while the operator is running FT8.
     if (u == "DIGU") { dataModeOut = true; return CivMode::Usb; }
     if (u == "DIGL") { dataModeOut = true; return CivMode::Lsb; }
-    // DFM is FM with the DATA flag. Mapping it is TX-safety, not cosmetics: if FM-D
-    // read back as plain FM, the next mode write would clear DATA and transmit audio
-    // would come from the microphone instead of the WLAN modulator.
     if (u == "DFM")  { dataModeOut = true; return CivMode::Fm; }
     if (u == "RTTY") return CivMode::Rtty;
 
-    // DSB, SAM and DRM have no IC-705 equivalent. Returning nullopt rather than
-    // substituting USB is deliberate: a slice that asked for SAM and silently
-    // got USB is a mode indicator that lies about what is being demodulated.
     return std::nullopt;
 }
 
@@ -351,22 +293,10 @@ std::string modeToNeutral(CivMode mode, bool dataMode)
     case CivMode::Am:   return "AM";
     case CivMode::Cw:   return "CW";
     case CivMode::CwR:  return "CWL";
-    // Symmetric with Lsb/Usb above: the DATA flag is what distinguishes FM-D
-    // from FM, and returning plain "FM" for both made the round trip lossy. A
-    // radio sitting in FM-D reported as FM, so the UI showed FM, and the next
-    // mode write sent FM with the flag clear — silently taking the radio OUT of
-    // data mode and back onto the microphone.
     case CivMode::Fm:   return dataMode ? "DFM" : "FM";
     case CivMode::Wfm:  return "WFM";
-    // AetherSDR has no RTTY neutral mode. Mapping to the data mode on the
-    // matching sideband is LOSSY IN NAME but correct in the two things that
-    // actually drive behaviour — the sideband and the passband — so a decoder
-    // reading this gets a usable stream. The mode label is the part that lies,
-    // and it lies conservatively.
     case CivMode::Rtty:  return "DIGL";
     case CivMode::RttyR: return "DIGU";
-    // D-STAR is a whole waveform, not a demodulator setting. There is nothing
-    // honest to map it to, so the caller must handle the empty string.
     case CivMode::Dv:   return {};
     }
     return {};
@@ -374,14 +304,6 @@ std::string modeToNeutral(CivMode mode, bool dataMode)
 
 namespace {
 
-// The three filter slots per mode class, WIDEST FIRST — FIL1, FIL2, FIL3, the
-// order the radio numbers them in. From the IC-705's own defaults, transcribed
-// from hamlib rigs/icom/ic7300.c (RIG_MODEL_IC705).
-//
-// A mode class, not a mode: LSB and USB share one ladder, and so do the data
-// modes that ride on SSB. DV and WFM have no selectable filters at all, so they
-// are absent and fall through to the SSB ladder rather than being given three
-// buttons that do nothing.
 struct FilterLadder {
     int fil1;
     int fil2;
@@ -403,20 +325,15 @@ FilterLadder ladderFor(const std::string& mode)
         return {1200, 500, 250};
     if (u == "RTTY" || u == "RTTYR")
         return {2400, 500, 250};
-    // SAM belongs here, and its absence was the visible bug: it fell through to
-    // the SSB ladder, so a broadcast station in synchronous AM was received
-    // through a 2.4 kHz filter and sounded like a bad SSB signal.
     if (u == "AM" || u == "SAM")
         return {9000, 6000, 3000};
     if (u == "FM" || u == "NFM" || u == "DFM")
         return {15000, 10000, 7000};
     if (u == "WFM")
-        return {200000, 200000, 200000};   // one fixed filter; see filterWidthsForMode
-    return {3000, 2400, 1800};             // SSB, DIGL/DIGU and everything else
+        return {200000, 200000, 200000};
+    return {3000, 2400, 1800};
 }
 
-// Is the mode single-sideband — i.e. does its passband sit entirely on one side
-// of the carrier, or straddle it?
 bool isSingleSideband(const std::string& mode)
 {
     const std::string u = upperMode(mode);
@@ -430,14 +347,10 @@ bool isLowerSideband(const std::string& mode)
     return u == "LSB" || u == "DIGL" || u == "RTTY" || u == "RTTYR";
 }
 
-}  // namespace
+}
 
 int filterForWidthHz(const std::string& mode, int widthHz) noexcept
 {
-    // NEAREST WITHIN THIS MODE'S LADDER, not a fixed threshold ladder. The old
-    // form compared against the SSB numbers whatever the mode, so in AM every
-    // width was >= 2700 and landed on FIL1, and in CW every width was < 2100 and
-    // landed on FIL3 — three buttons, one filter, in both directions.
     const FilterLadder l = ladderFor(mode);
     const int d1 = std::abs(widthHz - l.fil1);
     const int d2 = std::abs(widthHz - l.fil2);
@@ -450,19 +363,9 @@ int filterForWidthHz(const std::string& mode, int widthHz) noexcept
 std::vector<int> filterWidthsForMode(const std::string& mode)
 {
     const FilterLadder l = ladderFor(mode);
-    // WFM has ONE filter. Publishing it three times would give the operator
-    // three identical buttons, which reads as two of them being broken.
     if (l.fil1 == l.fil2 && l.fil2 == l.fil3)
         return {l.fil1};
 
-    // NARROWEST FIRST, which is the OPPOSITE of the radio's own FIL numbering.
-    //
-    // FIL1 is the widest slot on an Icom, so returning the ladder in FIL order
-    // put 3.0k / 2.4k / 1.8k on screen — reading wide-to-narrow, while every
-    // other filter row in AetherSDR (filterPresetsFor) runs narrow-to-wide.
-    // The buttons looked reversed because against the rest of the app they
-    // were. The FIL mapping is unaffected: filterForWidthHz picks the nearest
-    // width in this mode's ladder and does not care what order it is listed in.
     return {l.fil3, l.fil2, l.fil1};
 }
 
@@ -495,18 +398,13 @@ std::pair<int, int> passbandForModeAndFilter(const std::string& mode, int filter
     const FilterLadder l = ladderFor(mode);
     const int width = filter == 1 ? l.fil1 : filter == 2 ? l.fil2 : l.fil3;
 
-    // CW is symmetric about the PITCH, not the carrier — the radio centres its
-    // filter on the tone, and the slice frequency already is the tone.
     const std::string u = upperMode(mode);
     if (u == "CW" || u == "CWU" || u == "CWL")
         return {-width / 2, width / 2};
 
     if (!isSingleSideband(mode))
-        return {-width / 2, width / 2};   // AM, SAM, FM, WFM straddle the carrier
+        return {-width / 2, width / 2};
 
-    // A sideband passband starts just off the carrier rather than at it: the
-    // radio's own low edge is 300 Hz in voice and 150 Hz in the data modes,
-    // and reporting 0 there would draw the filter overlapping the carrier line.
     const int low = (u == "DIGL" || u == "DIGU" || u == "RTTY" || u == "RTTYR")
                         ? 150 : 300;
     const int high = low + width;
@@ -539,9 +437,6 @@ std::optional<FilterPresetRecallPlan> filterPresetRecallPlan(
     const std::optional<std::uint8_t> widthCode =
         filterWidthCodeFor(ladderMode, plan.widthHz);
     if (!widthCode) {
-        // Fixed-width modes still select a FIL slot, but have no 1A 03 or
-        // Twin-PBT write. Zero keeps the backend's programmable-width cache
-        // invalid; the display edges above still describe the selected slot.
         plan.widthHz = 0;
         return plan;
     }
@@ -551,25 +446,16 @@ std::optional<FilterPresetRecallPlan> filterPresetRecallPlan(
     return plan;
 }
 
-// ---------------------------------------------------------------------------
-// IF filter width (1A 03), Twin PBT (14 07 / 14 08)
-// ---------------------------------------------------------------------------
-
 WidthClass widthClassFor(const std::string& mode) noexcept
 {
     const std::string u = upperMode(mode);
-    // FM AND ITS RELATIVES HAVE NO SETTABLE WIDTH. 1A 03 simply does not apply
-    // there — the three FM slots are fixed at 15/10/7 kHz in the radio, and
-    // sending a width code in FM either does nothing or lands in whatever mode
-    // the radio was in last. Offering a resize control for FM would be a slider
-    // wired to nothing, which is exactly what this whole change is removing.
     if (u == "FM" || u == "NFM" || u == "DFM" || u == "WFM" || u == "DV" || u == "DSTAR")
         return WidthClass::Fixed;
     if (u == "AM" || u == "SAM")
         return WidthClass::Am;
     if (u == "RTTY" || u == "RTTYR")
         return WidthClass::Rtty;
-    return WidthClass::Ssb;   // LSB/USB/DIGL/DIGU/CW/CWU/CWL
+    return WidthClass::Ssb;
 }
 
 std::optional<int> filterWidthHzFromCode(const std::string& mode, std::uint8_t code) noexcept
@@ -601,12 +487,6 @@ std::optional<std::uint8_t> filterWidthCodeFor(const std::string& mode, int hz) 
 {
     if (widthClassFor(mode) == WidthClass::Fixed)
         return std::nullopt;
-    // SEARCH THE DECODER, do not invert it. Two arithmetic branches that must
-    // agree across a discontinuity (the 500 Hz -> 600 Hz gap) is precisely the
-    // shape wfview got wrong, and the table is 50 entries. Nearest wins; a tie
-    // takes the WIDER code, because the request that lands exactly between two
-    // widths came from a drag and losing audio is more noticeable than keeping
-    // 50 Hz of it.
     std::optional<std::uint8_t> best;
     int bestDelta = 0;
     for (int code = 0; code <= 49; ++code) {
@@ -640,9 +520,6 @@ std::vector<std::uint8_t> cmdReadFilterWidth(std::uint8_t to)
 
 std::vector<std::uint8_t> cmdSetFilterWidth(std::uint8_t to, std::uint8_t code)
 {
-    // ONE BCD BYTE carrying the code as its own decimal value: code 40 goes on
-    // the wire as 0x40, not 0x28. Sending the binary value instead reaches a
-    // different, valid width and the radio accepts it without complaint.
     const std::array<std::uint8_t, 1> body{encodeBcdByte(std::clamp<int>(code, 0, 49))};
     return buildFrameSub(to, cmd::kSetting, settingSub::kFilterWidth, body);
 }
@@ -672,8 +549,6 @@ PassbandEdges passbandFromWidthAndPbt(int centreHz, int widthHz, int innerCode,
         return {centreHz, centreHz};
     const int inner = pbtShiftHz(innerCode, widthHz);
     const int outer = pbtShiftHz(outerCode, widthHz);
-    // TOGETHER SLIDES, APART NARROWS. The mean is where the window ended up;
-    // the separation is how much of it the two edges have eaten from inside.
     const int shift = (inner + outer) / 2;
     const int effective = std::max(0, widthHz - std::abs(inner - outer));
     const int centre = centreHz + shift;
@@ -683,25 +558,15 @@ PassbandEdges passbandFromWidthAndPbt(int centreHz, int widthHz, int innerCode,
 int passbandCentreHz(const std::string& mode, int widthHz) noexcept
 {
     const std::string u = upperMode(mode);
-    // CW's slice frequency IS the tone (see passbandForModeAndFilter), so the
-    // passband is centred on it and the offset here is zero.
     if (u == "CW" || u == "CWU" || u == "CWL")
         return 0;
     if (!isSingleSideband(mode))
-        return 0;   // AM, SAM, FM, WFM straddle the carrier
-    // The RTTY mark frequency is configurable (SET 0050: 1275/1615/2125 Hz)
-    // and has not been read into this model. Preserve the previous conservative
-    // geometry with its carrier-side edge at 150 Hz; 1000 Hz is not a valid
-    // mark value and would present an invented passband as radio truth.
+        return 0;
     const int centre = (u == "RTTY" || u == "RTTYR")
         ? 150 + std::max(0, widthHz) / 2
         : 1500;
     return isLowerSideband(mode) ? -centre : centre;
 }
-
-// ---------------------------------------------------------------------------
-// Command builders
-// ---------------------------------------------------------------------------
 
 std::vector<std::uint8_t> cmdSetFrequency(std::uint8_t to, std::uint64_t hz)
 {
@@ -746,10 +611,6 @@ std::optional<VfoModeState> decodeVfoMode(std::span<const std::uint8_t> payload)
 {
     if (payload.size() != 3)
         return std::nullopt;
-    // The DATA byte is a two-valued flag. Anything else is a frame we have
-    // mis-parsed — a resync artefact, or a model whose payload is not this
-    // shape — and guessing "on" from it would put the radio's modulation source
-    // somewhere the operator did not ask for.
     if (payload[1] > 0x01)
         return std::nullopt;
     VfoModeState s;
@@ -793,8 +654,6 @@ std::vector<std::uint8_t> cmdSetFunction(std::uint8_t to, std::uint8_t which, in
 
 std::vector<std::uint8_t> cmdSetAttenuator(std::uint8_t to, int db)
 {
-    // BCD, not binary: 20 dB goes on the wire as 0x20. A plain cast would send
-    // 0x14, which is not a value the radio's attenuator table has.
     const int v = std::clamp(db, 0, 99);
     const std::array<std::uint8_t, 1> body{
         static_cast<std::uint8_t>(((v / 10) << 4) | (v % 10))};
@@ -808,8 +667,6 @@ std::vector<std::uint8_t> cmdReadAttenuator(std::uint8_t to)
 
 std::vector<std::uint8_t> cmdReadRxAntenna(std::uint8_t to)
 {
-    // IC-7300MK2: a bare 12 query returned 12 00 00/01 in the live
-    // Persist run. The 12 00 form returned only FB on earlier firmware.
     return buildFrame(to, cmd::kRxAntenna);
 }
 
@@ -880,9 +737,6 @@ std::vector<std::uint8_t> cmdReadRepeaterOffset(std::uint8_t to)
 
 std::vector<std::uint8_t> cmdSetRepeaterOffset(std::uint8_t to, int offsetHz)
 {
-    // Three little-endian BCD bytes in 100 Hz units.  600 kHz is 6000 units,
-    // and therefore 00 60 00 on the wire — the same pair ordering as a
-    // frequency, with two fewer bytes and coarser resolution.
     const int units = std::clamp(static_cast<int>(std::lround(offsetHz / 100.0)),
                                  0, 999999);
     const std::array<std::uint8_t, 3> body{
@@ -922,8 +776,6 @@ std::vector<std::uint8_t> cmdSetRepeaterTone(std::uint8_t to, double toneHz)
 std::vector<std::uint8_t> cmdSetCtcssTone(std::uint8_t to, std::uint8_t which,
                                           double toneHz)
 {
-    // The guide fixes the first two digits at zero and allows 000.0..299.9 Hz.
-    // Carry tenths of a hertz as six big-endian BCD digits: 88.5 -> 00 08 85.
     const int tenths = std::clamp(static_cast<int>(std::lround(toneHz * 10.0)),
                                   0, 2999);
     const std::array<std::uint8_t, 3> body{
@@ -1086,8 +938,6 @@ std::vector<std::uint8_t> cmdReadTuneOffset(std::uint8_t to, std::uint8_t sub)
 
 std::vector<std::uint8_t> cmdSetTuner(std::uint8_t to, std::uint8_t value)
 {
-    // 00 off, 01 on, 02 START A MATCHING CYCLE. The third is not a tune
-    // carrier — see control::kTuner — and it is the only one that keys.
     const std::array<std::uint8_t, 1> body{value};
     return buildFrameSub(to, cmd::kControl, control::kTuner, body);
 }
@@ -1188,13 +1038,11 @@ ScopeEdgeWindow clampScopeEdgeWindow(const ScopeEdgeRange& range, double centreH
     const double maxWidth = std::min(static_cast<double>(kScopeFixedEdgeMaxWidthHz), rangeWidth);
     double width = std::isfinite(widthHz) ? widthHz : maxWidth;
     width = std::clamp(width, static_cast<double>(kScopeFixedEdgeMinWidthHz), maxWidth);
-    // Whole kHz, so the window we remember is the window the radio will echo.
     width = std::max(1000.0, std::round(width / 1000.0) * 1000.0);
 
     double centre = std::isfinite(centreHz) ? centreHz
                                             : (range.lowerHz + range.upperHz) / 2.0;
     double lower = std::round((centre - width / 2.0) / 1000.0) * 1000.0;
-    // SHIFT into the range; the width was already made to fit.
     lower = std::clamp(lower, static_cast<double>(range.lowerHz),
                        static_cast<double>(range.upperHz) - width);
     ScopeEdgeWindow w;
@@ -1219,9 +1067,6 @@ int nearestScopeSpanHz(int requestedHz) noexcept
 
 int adjacentScopeSpanHz(int spanHz, int direction) noexcept
 {
-    // Anchor on the nearest table entry first: the caller's "current" span comes
-    // from a decoded sweep, and an off-by-a-few-Hz value must not fall through
-    // to the front of the table.
     const int cur = nearestScopeSpanHz(spanHz);
     for (std::size_t i = 0; i < kScopeSpansHz.size(); ++i) {
         if (kScopeSpansHz[i] != cur)
@@ -1235,10 +1080,6 @@ int adjacentScopeSpanHz(int spanHz, int direction) noexcept
 
 std::vector<std::uint8_t> cmdScopeSpan(std::uint8_t to, int spanHz)
 {
-    // SIX data bytes: a leading fixed 0x00, then the span as 5-byte little-endian
-    // BCD. Without the 0x00 the radio silently ignores the frame (no NG). Icom's
-    // diagram for 27 15 labels the first byte "0 (Fixed)"; 27 00 and 27 19 carry the
-    // same leading byte.
     std::vector<std::uint8_t> body;
     body.reserve(1 + kFreqBytes);
     body.push_back(0x00);
@@ -1248,14 +1089,13 @@ std::vector<std::uint8_t> cmdScopeSpan(std::uint8_t to, int spanHz)
 }
 
 namespace {
-// The menu number as two BCD bytes, big-endian: item 119 -> 01 19.
 std::array<std::uint8_t, 2> settingItemBcd(int item)
 {
     const int v = std::clamp(item, 0, 9999);
     return {static_cast<std::uint8_t>((((v / 1000) % 10) << 4) | ((v / 100) % 10)),
             static_cast<std::uint8_t>((((v / 10) % 10) << 4) | (v % 10))};
 }
-}  // namespace
+}
 
 std::vector<std::uint8_t> cmdReadLevel(std::uint8_t to, std::uint8_t which)
 {
@@ -1341,7 +1181,7 @@ std::optional<int> decodeBcdSpan(std::span<const std::uint8_t> data)
     return value;
 }
 
-}  // namespace
+}
 
 std::optional<GpsPosition> decodeGpsPosition(std::span<const std::uint8_t> data)
 {
@@ -1350,7 +1190,6 @@ std::optional<GpsPosition> decodeGpsPosition(std::span<const std::uint8_t> data)
         return std::nullopt;
     }
 
-    // Latitude: DD MM mm m0 0H, H=0 south / 1 north.
     if (!validBcd(data[0]) || !validBcd(data[1]) || !validBcd(data[2])
         || (data[3] & 0x0f) != 0 || ((data[3] >> 4) & 0x0f) > 9
         || (data[4] & 0xf0) != 0 || (data[4] & 0x0f) > 1) {
@@ -1365,13 +1204,6 @@ std::optional<GpsPosition> decodeGpsPosition(std::span<const std::uint8_t> data)
         return std::nullopt;
     }
 
-    // Longitude: 0D DD MM mm m0 0H, H=0 west / 1 east.
-    //
-    // Unlike latitude, the three degree digits straddle two bytes. A real
-    // IC-705 reporting 118 deg 03.534 min sends `01 18 03 53 40 00`.
-    // Treating the second byte's low nibble as the first minutes digit turns
-    // that into the impossible 11 deg 95.390 min and rejects an otherwise
-    // valid fix.
     for (std::size_t i = 5; i <= 9; ++i) {
         if (!validBcd(data[i])) {
             return std::nullopt;
@@ -1431,7 +1263,6 @@ std::optional<GpsPosition> decodeGpsPosition(std::span<const std::uint8_t> data)
         const int second = decodeBcdByte(data[26]);
         if (validDate(year, month, day)
             && hour <= 23 && minute <= 59 && second <= 60) {
-            // Every field is in range here: the year has four digits, the rest two.
             const auto two = [](int v) { return std::string{char('0' + v / 10), char('0' + v % 10)}; };
             out.utcIso8601 = std::to_string(year) + '-' + two(month) + '-' + two(day) + 'T' + two(hour)
                              + ':' + two(minute) + ':' + two(second) + 'Z';
@@ -1533,10 +1364,8 @@ std::optional<std::string> decodeNetworkName(std::span<const std::uint8_t> data)
 
 std::vector<std::uint8_t> cmdTuneOffsetHz(std::uint8_t to, int hz)
 {
-    // +/- 9.99 kHz, and the radio takes a MAGNITUDE plus a separate sign byte.
     const int clamped   = std::clamp(hz, -9990, 9990);
     const int magnitude = std::abs(clamped);
-    // Two BCD bytes, LITTLE-endian like a frequency: 1/10 Hz pair first.
     const std::array<std::uint8_t, 3> body{
         static_cast<std::uint8_t>((((magnitude / 10) % 10) << 4) | (magnitude % 10)),
         static_cast<std::uint8_t>((((magnitude / 1000) % 10) << 4) | ((magnitude / 100) % 10)),
@@ -1559,16 +1388,10 @@ std::vector<std::uint8_t> cmdXitEnable(std::uint8_t to, bool on)
 
 std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db, std::uint8_t selector)
 {
-    // -20.0 .. +20.0 dB in 0.5 dB steps. Magnitude is two BCD bytes holding
-    // four digits (10 / 1 / 0.1 / 0.01, the last fixed at 0), and the SIGN is a
-    // separate third byte — 0x00 plus, 0x01 minus. Encoding the sign into the
-    // magnitude is the obvious mistake and produces a reference level 20 dB out.
     const double clamped = std::clamp(db, -20.0, 20.0);
     const bool negative  = clamped < 0.0;
-    // Round to the nearest half-dB the radio can actually represent.
     const int halfSteps = static_cast<int>(std::lround(std::abs(clamped) * 2.0));
-    const int tenths    = halfSteps * 5;            // e.g. 20.5 dB -> 205
-    // The leading byte is the scope selector, fixed at zero on single-receiver radios.
+    const int tenths    = halfSteps * 5;
     const std::array<std::uint8_t, 4> body{
         selector,
         static_cast<std::uint8_t>((((tenths / 100) % 10) << 4) | ((tenths / 10) % 10)),
@@ -1578,4 +1401,4 @@ std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db, std::uin
     return buildFrameSub(to, cmd::kScope, scope::kReference, body);
 }
 
-}  // namespace AetherSDR::icom
+}

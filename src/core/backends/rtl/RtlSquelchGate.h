@@ -8,17 +8,13 @@
 #include <limits>
 
 namespace AetherSDR::rtl {
-// Acquisition-owned envelope using the fixed 2048-point Blackman-Harris FFT.
-// Thresholds are dBFS per detector bin, not dBm or integrated channel power.
-// The display has a different FFT size and must never drive this estimator.
-// No planner, locks or allocations run here.
 class RtlSquelchGate final {
 public:
     static constexpr double kReferenceDb = -120.0;
     static constexpr double kStepDb = 1.2;
-    static constexpr std::uint64_t kHoldFrames = 7200; // 150 ms at 48 kHz
-    static constexpr std::uint64_t kStaleFrames = 4800; // missing detector: close
-    static constexpr float kRampStep = 1.0f / 240.0f; // 5 ms
+    static constexpr std::uint64_t kHoldFrames = 7200;
+    static constexpr std::uint64_t kStaleFrames = 4800;
+    static constexpr float kRampStep = 1.0f / 240.0f;
 
     void configure(bool enabled, int level, bool reset = false,
                    bool automatic = false, int marginDb = 10) noexcept
@@ -45,11 +41,6 @@ public:
             peak = std::max(peak, double(bins[i]));
         }
         if (m_automatic) {
-            // Exclude the desired passband and window leakage. A median of
-            // neighboring bin powers rejects isolated carriers. For complex
-            // Gaussian noise, power is exponential: median / ln(2) estimates
-            // mean power. A trimmed mean of log power is systematically low
-            // and makes a peak detector hold noise open at the normal margin.
             const int first = std::max(0, low - 64);
             const int end = std::min(static_cast<int>(bins.size()), high + 65);
             std::array<double, 128> neighbors{};
@@ -71,7 +62,6 @@ public:
     {
         if (!std::isfinite(peakDb)) { m_observed = false; m_open = false; return; }
         m_observed = true; m_lastObservation = frame;
-        // Three dB of hysteresis plus a bounded hang avoids noise chatter.
         if (peakDb >= m_threshold - (m_open ? 3.0 : 0.0)) {
             m_open = true; m_lastAbove = frame;
         }
@@ -99,4 +89,4 @@ private:
     std::uint64_t m_lastAbove = 0;
     std::uint64_t m_lastObservation = 0;
 };
-} // namespace AetherSDR::rtl
+}

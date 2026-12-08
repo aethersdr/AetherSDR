@@ -12,9 +12,8 @@
 //
 //   2. THE ROW IS CAPABILITY-GATED. APF's only effect is `slice set <n> apf=`,
 //      a Flex firmware verb — hasRadioSideDsp is too coarse (Icom declares
-//      that for NR/NB/notch). Ungated on the always-visible CW face it is the
-//      HERMES §17 shape on an Icom: the button moves, the state persists, the
-//      audio never changes. §4.
+//      that for NR/NB/notch). Ungated on the always-visible CW face, the button
+//      would move and persist while the audio never changed. §4.
 //
 //   3. THE TWO DIRECTIONS ROUND-TRIP, AND THE LEVEL FOLLOWS ENGAGEMENT. The
 //      radio-side echo drives the UI (Principle II) and the slider is inert

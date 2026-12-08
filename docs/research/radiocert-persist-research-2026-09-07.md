@@ -118,7 +118,7 @@ Each contract needs:
 
 For Flex, linked mode/microphone and antenna/transmit-profile relationships are documented historically in the [FlexRadio Profiles How-To Guide](https://edge.flexradio.com/www/uploads/20200818184953/SmartSDR-Profiles-How-to-Guide.pdf). That guide is from 2016: use it to identify interactions, not as a complete 2026 firmware oracle. Confirm the actual test station's profile associations and current firmware semantics before approving expected values.
 
-For Icom, existing certification documentation requires mode/DATA/filter readback together and warns that IC-7300MK2 RX-ANT has no usable state readback on the observed firmware. A restored-looking dropdown cannot establish antenna persistence. Use model-specific guide evidence and, where needed, operator/front-panel observation. [Icom certification notes](https://github.com/aethersdr/AetherSDR/blob/ab03be0629a498603ff02ef68a7dbfbd0de91d10/docs/radio-certification.md#L405).
+For Icom, verify mode/DATA/filter readback together and confirm whether RX-ANT exposes usable state readback on the target firmware. A restored-looking dropdown cannot establish antenna persistence. Use model-specific guide evidence and, where needed, operator/front-panel observation.
 
 ### 2. Separate the four questions
 

@@ -156,8 +156,8 @@ static void testAnsweredWithTheRegistersDecoded()
 
 static void testAnEmptyBusIsNotAReading()
 {
-    // With no board fitted the read is expected to complete as 0xFF bytes
-    // (docs/HERMES.md). Passed through, that would read as an ATU failure code.
+    // With no board fitted the read completes as 0xFF bytes. Passed through,
+    // that would read as an ATU failure code.
     Hl2Backend backend;
     Replies r;
     watch(backend, r);

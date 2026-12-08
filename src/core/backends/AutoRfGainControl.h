@@ -2,8 +2,7 @@
 
 // A backend's own automatic receive-gain control, as a seam vocabulary with no
 // wire concept and no family name. A family that has one returns it from
-// IRadioBackend::autoRfGainControl(); others return nullptr (docs/HERMES.md,
-// "keep bring-up inside the family backend").
+// IRadioBackend::autoRfGainControl(); others return nullptr.
 // An interface rather than a capability bool: RadioCapabilities' bool population
 // is frozen (#5262 M2, tools/check_capability_records.py), and the control needs
 // its floor bound and laws alongside the switch.
@@ -46,10 +45,8 @@ public:
 
     // Which control law is running, and which this backend has.
     //
-    // STRINGS RATHER THAN AN ENUM ON PURPOSE: the set of laws is a backend's
-    // private business and this seam carries no opinion about it. The HL2's
-    // release condition is a genuinely open question (#5535) and the bench has
-    // to be able to argue with the answer without a rebuild.
+    // Strings rather than an enum so the set of control laws stays private to
+    // each backend and the seam carries no opinion about it.
     //
     // `setLaw` returns false and changes nothing when the name is not one this
     // backend has. Callers report that rather than guessing.

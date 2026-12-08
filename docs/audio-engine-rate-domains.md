@@ -81,10 +81,9 @@ fixed-rate contracts. RADE output converts from 24 kHz to the device rate,
 independently of the main producer. TX admission, cancellation and deferred
 release continue through the inherited #5591 coordinator and wiring.
 
-The single-receiver RTL WFM candidate now produces native 48 kHz stereo; its
-scope and qualification limits are documented in [rtl-wfm.md](rtl-wfm.md).
-Multi-receiver admission remains disabled. Recording/container, TCI and
-decoder/clock consumers keep their separately defined conversion contracts.
+The single-receiver RTL WFM path produces native 48 kHz stereo. Multi-receiver
+admission remains disabled. Recording/container, TCI and decoder/clock consumers
+keep their separately defined conversion contracts.
 
 ## Software evidence
 

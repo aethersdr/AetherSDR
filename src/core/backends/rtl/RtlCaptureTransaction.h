@@ -10,9 +10,6 @@
 
 namespace AetherSDR::rtl {
 
-// M1a control-side owner. All methods except execute() run on the backend's
-// thread. One immutable work item may execute elsewhere, with one replaceable
-// desired set waiting here. No USB, QObject or settings ownership in this class.
 class RtlCaptureTransaction final {
 public:
     enum class Mode { Am, Sam, Fm, Fmn, Wfm, Usb, Lsb, Cw, Cwr };
@@ -33,12 +30,11 @@ public:
         bool audioMute = false;
         bool squelchEnabled = false;
         int squelchLevel = 20;
-        int wfmDeemphasisUs = 75; // broadcast standard; validated 50 or 75 only
-        bool wfmForceMono = false; // selected decoder matrix policy, not observed pilot
+        int wfmDeemphasisUs = 75;
+        bool wfmForceMono = false;
         bool automaticSquelch = false;
         int automaticSquelchMarginDb = 10;
-        // Host receive controls travel with the immutable prepared receiver.
-        int agcMode = 3; // WDSP: off=0, slow=2, medium=3, fast=4
+        int agcMode = 3;
         int agcThreshold = 65;
         int agcOffLevel = 10;
         int cwPitchHz = 600;
@@ -56,7 +52,6 @@ public:
         bool mnEnabled = false;
         int mnLevel = 50;
 
-
         bool operator==(const Receiver&) const = default;
     };
     struct Desired {
@@ -69,13 +64,8 @@ public:
         RtlTrackingNotches trackingNotches;
         bool automaticDirectSampling = true;
         bool dcSuppression = false;
-        // One-shot operator/mode-entry intent. Display pan/zoom never sets it.
         bool avoidDc = false;
-        // One-shot slice tune: this receiver must fit the next capture. Without
-        // it, hardware.centerHz is an independent free-pan capture placement.
         std::optional<int> followReceiverId;
-        // One-shot typed Center/Reveal intent. The transaction places capture
-        // so the requested real FFT-bin viewport can center on this frequency.
         std::optional<CenteredView> centeredView;
     };
     struct Token {
@@ -87,8 +77,6 @@ public:
         Token token;
         Hardware hardware;
         SharedCapturePolicy::CaptureDescriptor capture;
-        // Configured identities/settings remain in receivers when outside RF
-        // capture; only these sorted IDs have a live DSP receiver bank.
         std::vector<int> receivingIds;
         std::vector<Receiver> receivers;
         RtlTrackingNotches trackingNotches;
@@ -96,12 +84,12 @@ public:
         bool dcSuppression = false;
     };
     struct Work {
-        Token token; // completion identity; rollback target retains its old token
+        Token token;
         State target;
         std::optional<State> before;
         bool hardwareChanged = false;
         bool compensation = false;
-        std::uint64_t operation = 0; // distinguishes compensation from forward completion
+        std::uint64_t operation = 0;
     };
     enum class Control { DirectSampling, SampleRate, Ppm, OffsetTuning, Center, Gain };
     class DeviceOperations {
@@ -135,12 +123,7 @@ public:
     bool busy() const { return m_active.has_value() || m_pending.has_value(); }
     Token requested() const { return {m_session, m_revision}; }
 
-    // Run ONLY with USB acquisition quiesced. Success is provisional until
-    // complete() validates the session/revision on the backend thread. A failed
-    // apply restores and verifies the ENTIRE previous hardware configuration.
     static Result execute(const Work& work, DeviceOperations& device);
-    // Two 48 kHz extraction Nyquist widths separate an FM carrier from the
-    // converter's DC. This is capture placement, not an IQ/DC subtraction.
     static constexpr double kDcSeparationHz = 48'000;
     static bool dcClear(const State& state);
 
@@ -156,4 +139,4 @@ private:
     std::uint64_t m_operation = 0;
 };
 
-} // namespace AetherSDR::rtl
+}

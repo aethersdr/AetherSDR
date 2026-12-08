@@ -1,4 +1,4 @@
-// Pins the stream-free telemetry poll cadence (roadmap item #15).
+// Pins the stream-free telemetry poll cadence.
 //
 // The cadence is the only part of the poller with a judgement in it, and it is
 // the part that will look arbitrary to the next reader — which is exactly the
@@ -6,8 +6,7 @@
 // function in a header and this test exercises that function, not a copy of the
 // table (Hl2TxLevelPolicy.h's rule).
 //
-// The derivation is docs/architecture/hl2-stream-free-telemetry.md §3. What
-// this test defends, in order of how easily each could be lost:
+// What this test defends, in order of how easily each could be lost:
 //
 //   1. Streaming polls at ZERO. Not "rarely" — never. The in-band EP6 path
 //      already carries these fields at 10 Hz, and every poll preempts an IQ

@@ -2,11 +2,9 @@
 // names.
 //
 // WHAT THIS IS DEFENDING. The wideband bandscope window must not ask "is this
-// an HL2". A family string test above the seam is what docs/HERMES.md's
-// "For coding agents — keep bring-up inside the family backend" section
-// forbids, and the alternative it names is a declared capability. So the window
-// reads this record and invokes the namespace and verb the record carries,
-// knowing nothing about who answered.
+// an HL2". A family string test above the seam is forbidden; the window reads
+// this declared capability record and invokes the namespace and verb it
+// carries, knowing nothing about who answered.
 //
 // That buys a new failure mode. If either string drifts from what
 // Hl2Backend::invokeExtension() actually matches, the capability advertises a

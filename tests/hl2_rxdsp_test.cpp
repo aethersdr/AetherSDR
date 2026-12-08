@@ -1,4 +1,4 @@
-// aetherd HL2 Phase 1a — Hl2RxDsp integration test. Pushes a synthetic +1 kHz
+// Hl2RxDsp integration test. Pushes a synthetic +1 kHz
 // IQ tone through the full RX DSP as 126-sample EP6-shaped blocks and checks the
 // three outputs wire up: the panadapter peaks on the positive-frequency side
 // (not DC), the WdspChannel demod produces non-silent audio at the right block

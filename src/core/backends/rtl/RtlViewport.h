@@ -7,8 +7,6 @@
 
 namespace AetherSDR::rtl {
 
-// A display window is a contiguous set of genuine FFT bins. No interpolation,
-// invented edge bins, amplitude correction, or capture/tuning state lives here.
 struct RtlViewport {
     static constexpr int kRtlSpectrumBins = 65536;
     int firstBin = 0;
@@ -52,10 +50,6 @@ struct RtlViewport {
                            count * step, 16 * step, (end - first) * step};
     }
 
-    // Return the nearest capture placement that can show the requested real
-    // FFT-bin window. A full-width view has one legal center, so any drag
-    // moves capture. The transaction owner still validates hardware limits
-    // and publishes only confirmed readback.
     static std::optional<double> captureCenterFor(
         const SharedCapturePolicy::CaptureDescriptor& capture,
         int bins, double center, double span)
@@ -74,4 +68,4 @@ struct RtlViewport {
     }
 };
 
-} // namespace AetherSDR::rtl
+}

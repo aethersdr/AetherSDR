@@ -301,8 +301,8 @@ Two notes on the implementation:
   into a DSP oscillator offset (`console.cs` `FWCDDSFreq`). That parks the DDS
   on a coarse grid of SYSCLK/2^16 (`spur_tune_width`, `console.cs:14330`), and
   PowerSDR only does it when its SR checkbox is on. In AetherSDR the pan center
-  and the slice are decoupled already (HERMES §6 gap 12), so the
-  backend can choose its own LO grid. It does not need to copy this scheme.
+  and the slice are decoupled already, so the backend can choose its own LO grid.
+  It does not need to copy this scheme.
   Whether it reduces spurs on real hardware is a measurement question.
 
 **Open: the REFCLK multiplier.** Firmware programs CFR2 over the internal SPI
@@ -329,9 +329,8 @@ reference is fitted (§11).
   and the filter table ends at 56 MHz. Phase 1 declares the conservative
   PowerSDR bound until §11 resolves the difference.
 - Spectral orientation (whether a carrier above the LO lands at +f or −f) is
-  [CAPTURE-PENDING]. HERMES §6 gap 14 and §16 are the reason this is measured
-  against a known carrier on day one and set by a single swap flag, never
-  inferred from the panadapter alone.
+  [CAPTURE-PENDING]. Measure it against a known carrier on day one and set it by
+  a single swap flag, never inferred from the panadapter alone.
 
 ### 5.3 EEPROM calibration (read-only)
 
@@ -497,11 +496,11 @@ blocks on USB.
 
 ### 7.4 Receive DSP route
 
-- WDSP RXA at `dsp_rate = 48000`. HERMES §2 is the reason this is pinned, and
+- WDSP RXA at `dsp_rate = 48000` (WDSP RXA requires 48 kHz internal rate), and
   the radio is natively 48 kHz, so no decimation stage is needed.
-- Use `RXASetPassband` for the filter (HERMES §6 gap 13), the measured I/Q
-  orientation flag (gap 14), DC blocking on, and the default low-IF offset so
-  the QSD's DC artifact sits outside the passband (§5.2).
+- Use `RXASetPassband` for the filter, the measured I/Q orientation flag, DC
+  blocking on, and the default low-IF offset so the QSD's DC artifact sits
+  outside the passband (§5.2).
 - Spectrum: a host FFT over the 48 kHz I/Q goes to `spectrumFrameReady`, then
   `RadioModel::onBackendSpectrumFrame`, then `panFeed`. It is not drawn a
   second time at the seam.
@@ -539,8 +538,7 @@ Receive filters, modes and AGC reuse the existing host-DSP receive records
 (`receiveFilterControl`, `receiveModeControl`, `receiveDspControl`) with the
 bounds the WDSP chain actually honors. Any new capability lands as a
 per-feature `std::optional` record, because the capability-boolean freeze in
-`tools/check_capability_records.py` forbids new bools. The values go into
-`radio-capabilities-map.md` in a FLEX-1500 profile section, as RTL has.
+`tools/check_capability_records.py` forbids new bools.
 
 ### 7.6 Persistence
 
@@ -603,11 +601,11 @@ Three options:
   no "mirrors Hl2…" comments. Shared WDSP wrappers that already live outside
   those directories are used as they are. This adds a third implementation, but
   not a third copy, and it leaves §2.5 to be done on its own schedule.
-- **C. Adopt the RTL prepared-receiver registry**
-  (`docs/architecture/rtl-receiver-registry.md`). It is engine-shaped rather
-  than HL2-shaped. However, the #5924 ruling records that a second backend
-  adopting those hooks must justify that separately, and the registry is built
-  for multi-receiver ownership that the FLEX-1500 does not need.
+- **C. Adopt the RTL prepared-receiver registry** (`RtlReceiverRegistry`).
+  It is engine-shaped rather than HL2-shaped. However, the #5924 ruling records
+  that a second backend adopting those hooks must justify that separately, and
+  the registry is built for multi-receiver ownership that the FLEX-1500 does not
+  need.
 
 **Decision: B** (maintainer, 2026-11-08).
 The FLEX-1500 is the simplest host-DSP radio the project would support: one
@@ -653,9 +651,9 @@ same seam pattern `RtlSdrWorker::Device` uses.
 - **EEPROM parsing**, if adopted: all-`0xFF` tables, out-of-range floats and a
   bad checksum all leave the tables unused.
 
-Tests register in `tests.cmake` as usual. Hardware bring-up follows the HERMES
-§16.6 checklist on the tester's radio: the known-carrier orientation check
-first, then the tuning-accuracy check against §5.1.
+Tests register in `tests.cmake` as usual. Hardware bring-up runs the
+known-carrier orientation check first, then the tuning-accuracy check against
+§5.1.
 
 ## 11. Risks and open questions
 

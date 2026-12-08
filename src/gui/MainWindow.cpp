@@ -8654,8 +8654,8 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
         //
         // AVAILABILITY AND ARMED STATE TOGETHER, on this one existing fanout.
         // The switch is persisted by the BACKEND in its own operating state
-        // (docs/HERMES.md: never a flat AppSettings key), so it can already be
-        // armed by the time this runs on a reconnect -- and a checkbox that
+        // (never a flat AppSettings key), so it can already be armed by the
+        // time this runs on a reconnect -- and a checkbox that
         // did not reflect that would report a control as off while it was
         // holding the operator's gain down.
         auto* autoGain = m_radioModel.autoRfGain();

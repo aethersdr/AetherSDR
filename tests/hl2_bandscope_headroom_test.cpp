@@ -13,11 +13,9 @@
 //     2.50 dB of headroom or it does not agree with the converter, and every
 //     statement this header makes about "below the clip point" is then false.
 //
-//   * THE STUDY'S PUBLISHED BIAS TABLE. wideband-bandscope-headroom-sensor.md
-//     4.2 tabulates the Gaussian expected-maximum bias at six duty cycles,
-//     to two decimals, computed independently of this code. gatedPeakBiasDb
-//     must reproduce it. A table written down in a document and a function
-//     written later are exactly the pair that silently disagrees.
+//   * THE GAUSSIAN SAMPLING BIAS TABLE. Tabulates the Gaussian
+//     expected-maximum bias at six duty cycles to two decimals; gatedPeakBiasDb
+//     must reproduce it.
 
 #include "core/backends/hl2/Hl2BandscopeHeadroom.h"
 
@@ -121,11 +119,10 @@ int main()
               "a negative-rail clip is AtRail even though peakAbs is 2047");
     }
 
-    // ---- 4 · the sampling bias reproduces the study's own table ----
+    // ---- 4 · the sampling bias reproduces the expected-maximum table ----
     //
-    // wideband-bandscope-headroom-sensor.md 4.2, computed there from
-    // E[max] ~ sigma*sqrt(2 ln N) against the converter's 76.8 MSPS. Two
-    // decimals is what the document quotes, so two decimals is what is checked.
+    // Computed from E[max] ~ sigma*sqrt(2 ln N) against the converter's
+    // 76.8 MSPS, checked to two decimals.
     {
         struct Row { double perSecond; double biasDb; const char* what; };
         const Row rows[] = {

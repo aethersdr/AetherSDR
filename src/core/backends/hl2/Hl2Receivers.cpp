@@ -5,12 +5,8 @@
 namespace AetherSDR::hl2 {
 
 namespace {
-// The pan-id prefix. "hl2-0" rather than the bare "hl2" the single-receiver
-// backend used: a scheme where the first receiver keeps an unsuffixed id and
-// the rest gain one gives two spellings for receiver 0, and every lookup then
-// has to remember both.
 constexpr QLatin1String kPanPrefix("hl2-");
-}  // namespace
+}
 
 QString hl2PanId(int uiNumber)
 {
@@ -31,7 +27,7 @@ std::optional<int> hl2PanNumber(const QString& panId)
 int hl2RoleAfterRemove(int role, int removedDdc)
 {
     if (role == removedDdc)
-        return -1;          // gone; the caller picks a new home
+        return -1;
     return role > removedDdc ? role - 1 : role;
 }
 
@@ -55,9 +51,6 @@ void Hl2ReceiverMap::reset(int count)
         ids.ddcIndex = i;
         ids.uiNumber = i;
         ids.panId = hl2PanId(i);
-        // dspChannel and analyzerId stay -1: they are not known until the DSP
-        // opens, and defaulting them to `i` is exactly the arithmetic this
-        // whole type exists to prevent.
         m_rx.push_back(std::move(ids));
     }
 }
@@ -81,7 +74,7 @@ const Hl2ReceiverIds* Hl2ReceiverMap::byUi(int uiNumber) const
 const Hl2ReceiverIds* Hl2ReceiverMap::byDspChannel(int dspChannel) const
 {
     if (dspChannel < 0)
-        return nullptr;   // -1 is "not open yet" and must not match an unopened peer
+        return nullptr;
     for (const auto& r : m_rx)
         if (r.dspChannel == dspChannel)
             return &r;
@@ -105,11 +98,8 @@ Hl2ReceiverIds* Hl2ReceiverMap::mutableByDdc(int ddcIndex)
 int Hl2ReceiverMap::append()
 {
     Hl2ReceiverIds ids;
-    ids.ddcIndex = static_cast<int>(m_rx.size());   // contiguous, as the gateware needs
+    ids.ddcIndex = static_cast<int>(m_rx.size());
 
-    // Lowest free UI number, not a monotonic counter: the UI number is the
-    // seam's slice id, bounded by slice capacity (ids 0..N-1), and a Flex
-    // reuses slice ids the same way.
     int candidate = 0;
     while (std::any_of(m_rx.cbegin(), m_rx.cend(),
                        [candidate](const Hl2ReceiverIds& r) {
@@ -119,7 +109,6 @@ int Hl2ReceiverMap::append()
     }
     ids.uiNumber = candidate;
     ids.panId = hl2PanId(ids.uiNumber);
-    // dspChannel and analyzerId stay -1 until the DSP actually opens.
     m_rx.push_back(std::move(ids));
     return m_rx.back().ddcIndex;
 }
@@ -130,11 +119,6 @@ bool Hl2ReceiverMap::remove(int ddcIndex)
         if (m_rx[i].ddcIndex != ddcIndex)
             continue;
         m_rx.erase(m_rx.begin() + static_cast<std::ptrdiff_t>(i));
-        // Close the gap in the DDC space ONLY. Every receiver after the removed
-        // one moves down one hardware slot, because that index is its position
-        // in the EP6 round and the gateware streams numRx contiguous receivers.
-        // Their uiNumber and panId are untouched, so the panes the operator
-        // still has open keep their identity.
         for (std::size_t k = i; k < m_rx.size(); ++k)
             m_rx[k].ddcIndex = static_cast<int>(k);
         return true;
@@ -142,4 +126,4 @@ bool Hl2ReceiverMap::remove(int ddcIndex)
     return false;
 }
 
-}  // namespace AetherSDR::hl2
+}

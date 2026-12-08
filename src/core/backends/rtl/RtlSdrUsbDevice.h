@@ -5,8 +5,6 @@
 
 namespace AetherSDR::rtl {
 
-// Private librtlsdr adapter. Kept separate so the C API can be injected in
-// socket-free control tests without replacing the transaction implementation.
 class RtlSdrUsbDevice final : public RtlSdrWorker::Device {
     using T = RtlCaptureTransaction;
 public:
@@ -15,9 +13,6 @@ public:
     bool set(T::Control control, std::int64_t value) override
     {
         if (!m_device) { return false; }
-        // Several librtlsdr versions return -2 for unchanged PPM or unsupported
-        // offset tuning, even when disabled. Skip only a matching readable
-        // value; the transaction still verifies the complete final readback.
         switch (control) {
         case T::Control::DirectSampling:
             return rtlsdr_get_direct_sampling(m_device) == value
@@ -30,10 +25,6 @@ public:
         case T::Control::OffsetTuning: {
             if (rtlsdr_get_offset_tuning(m_device) == value) { return true; }
             const rtlsdr_tuner tuner = rtlsdr_get_tuner_type(m_device);
-            // Both upstream and Blog reject offset tuning for R82xx. Blog
-            // aed0ea19 additionally toggles bias-tee GPIO *before* returning -2,
-            // while its getter still reads tuning offset. Never probe support
-            // with a write: rollback cannot observe/restore that antenna DC.
             if (tuner == RTLSDR_TUNER_R820T || tuner == RTLSDR_TUNER_R828D) { return false; }
             return rtlsdr_set_offset_tuning(m_device, static_cast<int>(value)) == 0;
         }
@@ -62,4 +53,4 @@ public:
 private:
     rtlsdr_dev_t* m_device;
 };
-} // namespace AetherSDR::rtl
+}

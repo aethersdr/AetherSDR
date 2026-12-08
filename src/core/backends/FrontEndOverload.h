@@ -39,10 +39,8 @@ struct FrontEndOverload {
     // is the half that must not be silent.
     int autoOffsetDb = 0;
 
-    // The backend's own words for what it is doing. Carried as text rather than
-    // reconstructed above the seam because the set of reasons is a property of
-    // the control law, and #5535 left the HL2's release condition explicitly
-    // open to argument from the bench.
+    // Backend-supplied status text, carried as text because the set of reasons
+    // is defined by the backend's control law.
     QString reason;
 
     [[nodiscard]] bool operator==(const FrontEndOverload& o) const

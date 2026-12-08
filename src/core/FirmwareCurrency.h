@@ -12,10 +12,9 @@
 // NO FAMILY IS NAMED HERE. The published version arrives from whoever fetched
 // it, and the release-notes link is built from a template the connected backend
 // declares (RadioCapabilities::FirmwareUpdateSource) — see that record for why
-// a consumer asks for it rather than testing a family name (docs/HERMES.md
-// §"For coding agents"). A backend that declares nothing, and a check that has
-// not answered, both yield Unknown, which draws exactly as the status bar
-// always has.
+// a consumer asks for it rather than testing a family name. A backend that
+// declares nothing, and a check that has not answered, both yield Unknown,
+// which draws exactly as the status bar always has.
 namespace AetherSDR::FirmwareCurrency {
 
 // A RELEASE is major.minor.patch, and that is the whole comparison.

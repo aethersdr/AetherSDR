@@ -16,11 +16,8 @@ Q_LOGGING_CATEGORY(lcIcomStream, "aether.icom.stream")
 
 namespace {
 
-// How often the reorder buffer is examined. Well below kReorderHoldMs so a gap
-// is noticed with time left to actually repair it.
 constexpr int kReorderTickMs = 20;
 
-// Retain at most one bounded receive lap while a missing packet is repaired.
 constexpr int kMaxReorderPackets = 64;
 
 std::span<const std::uint8_t> asSpan(const QByteArray& b)
@@ -28,7 +25,7 @@ std::span<const std::uint8_t> asSpan(const QByteArray& b)
     return {reinterpret_cast<const std::uint8_t*>(b.constData()), static_cast<std::size_t>(b.size())};
 }
 
-}  // namespace
+}
 
 IcomStream::IcomStream(QObject* parent) : QObject(parent) {}
 
@@ -44,9 +41,6 @@ bool IcomStream::start(const Config& config)
 
 namespace {
 
-// The three RS-BA1 streams fail independently and for different reasons, so a
-// failure that does not say which one failed sends the operator to the wrong
-// setting. Logged as a bare int() elsewhere in this file; a name costs nothing.
 const char* roleName(IcomStream::Role r)
 {
     switch (r) {
@@ -57,7 +51,7 @@ const char* roleName(IcomStream::Role r)
     return "?";
 }
 
-}  // namespace
+}
 
 bool IcomStream::bindOnly(const Config& config)
 {
@@ -89,26 +83,13 @@ bool IcomStream::bindOnly(const Config& config)
         return false;
     }
     m_boundPort = m_socket->localPort();
-    // connectToHost fixes the peer so writeDatagram/write both go to the radio
-    // and, more usefully, makes the kernel drop datagrams from anywhere else.
     m_socket->connectToHost(config.host, config.remotePort);
     connect(m_socket, &QUdpSocket::readyRead, this, &IcomStream::onReadyRead);
 
-    // A random high half rather than kappanhang's local-IP derivation: the ID
-    // is opaque to the radio, and deriving it from the address puts the host's
-    // LAN address into a payload that also carries an obfuscated password.
     m_localSid = deriveLocalSessionId(QRandomGenerator::global()->generate() & 0xffff, m_boundPort);
     m_remoteSid = 0;
     m_gotRemoteSid = false;
     m_ready = false;
-    // ONE, NOT ZERO — and this is not cosmetic.
-    //
-    // The radio treats a tracked sequence of 0 as one BEFORE the start of the
-    // space, infers a wrap, and concludes it has missed the entire preceding
-    // window. Observed against a real radio: it answered our login with a
-    // stream of retransmit requests for 0xff81..0xffff and never processed the
-    // login itself, so the session hung after a handshake that had visibly
-    // succeeded. kappanhang sets sendSeq = 1 in pkt0.init() for the same reason.
     m_txSeq = 1;
     m_pingSeq = 0;
     m_haveDelivered = false;
@@ -126,9 +107,6 @@ void IcomStream::beginHandshake()
     if (!m_socket)
         return;
 
-    // Retry, don't just wait: over WiFi the radio may be mid-wake, off-channel or
-    // still tearing down an earlier client's session. One second apart, because
-    // the case covered is a briefly busy radio, not a lossy link.
     m_handshakeAttempts = 0;
     if (!m_handshakeTimer) {
         m_handshakeTimer = new QTimer(this);
@@ -155,8 +133,6 @@ void IcomStream::beginHandshake()
                 }
                 return;
             }
-            // Name the target address and port on every retry line. Stays INF: a retry is
-            // not a failure; IcomSession::fail logs the terminal failure at qCWarning.
             qCInfo(lcIcomStream)
                 << "no IAmHere from"
                 << QStringLiteral("%1:%2").arg(m_config.host.toString())
@@ -174,8 +150,6 @@ void IcomStream::beginHandshake()
 void IcomStream::stop()
 {
     if (m_socket && m_gotRemoteSid) {
-        // Best-effort: a radio that never hears a disconnect holds the session
-        // until it times out, and the operator cannot reconnect meanwhile.
         const auto bye = buildDisconnect(m_localSid, m_remoteSid);
         m_socket->write(reinterpret_cast<const char*>(bye.data()),
                         static_cast<qint64>(bye.size()));
@@ -218,9 +192,6 @@ void IcomStream::sendRaw(std::span<const std::uint8_t> packet)
 
 void IcomStream::flush()
 {
-    // sendRaw() only WRITES into QAbstractSocket's buffer. Without this the
-    // bytes sit there until the event loop next runs — which is exactly what a
-    // blocking wait prevents. See IcomSession::stop().
     if (m_socket)
         m_socket->flush();
 }
@@ -236,11 +207,6 @@ void IcomStream::retain(quint16 seq, const std::vector<std::uint8_t>& packet,
                         const std::optional<TxCoordinator::Command>& command,
                         std::function<bool()> replayAllowed)
 {
-    // Evict FIFO BY INSERTION, not by key: m_replay is keyed by sequence, and after
-    // m_txSeq wraps past 0xFFFF the lowest key is the FRESHEST packet. Evicting it
-    // would answer retransmit requests with an Idle — a silently dropped CI-V
-    // command or audio frame (~every 11 min of audio TX). Same wrap hazard as
-    // onReorderTick().
     if (!m_replay.contains(seq))
         m_replayOrder.push_back(seq);
     m_replay.insert(seq, ReplayPacket{packet, context, command, std::move(replayAllowed)});
@@ -270,8 +236,6 @@ void IcomStream::sendTrackedImpl(std::vector<std::uint8_t> packet, bool isPayloa
                                 std::optional<TxCoordinator::Command> command,
                                 std::function<bool()> replayAllowed)
 {
-    // Created before dispatch guards so an entered writer leaves before the
-    // owner learns that its queue has consumed this command.
     const auto consumed = qScopeGuard([command] {
         if (command) {
             command->completion.finish();
@@ -300,11 +264,6 @@ void IcomStream::sendTrackedImpl(std::vector<std::uint8_t> packet, bool isPayloa
         if (!command->keying) {
             ++m_replayCleanupGeneration[replayGroup];
         }
-        // FIFO delivery is unchanged. Only retained retries are superseded:
-        // replaying an old unkey after a newer key must not stop its producer,
-        // and replaying old key/text after cleanup must not restart it.
-        // CW text appends within a batch; a new chunk supersedes only a prior
-        // abort, while an abort supersedes every older chunk in that group.
         for (ReplayPacket& retained : m_replay) {
             if (retained.command && retained.command->replayGroup == command->replayGroup
                 && (command->replayGroup != TxCoordinator::Command::ReplayGroup::CwText
@@ -316,26 +275,17 @@ void IcomStream::sendTrackedImpl(std::vector<std::uint8_t> packet, bool isPayloa
     const quint64 commandGeneration = m_replayCommandGeneration[replaceable ? replayGroup : 0];
     const quint64 cleanupGeneration = m_replayCleanupGeneration[replaceable ? replayGroup : 0];
     const quint16 seq = m_txSeq++;
-    // Stamp the header sequence here rather than trusting the caller: the
-    // replay buffer is keyed by it, and a caller-allocated sequence could name
-    // a packet this stream cannot reproduce — which presents as a retransmit
-    // request that can never be satisfied and a stream stalled behind it.
     packet[0x06] = static_cast<std::uint8_t>(seq & 0xff);
     packet[0x07] = static_cast<std::uint8_t>((seq >> 8) & 0xff);
     sendRaw(packet);
     retain(seq, packet, context, command, std::move(replayAllowed));
     if (replaceable) {
-        // An injected terminal writer (or nested loop) may have delivered a
-        // newer command before this older write returned and was retained.
         const bool cwAppend = command->replayGroup == TxCoordinator::Command::ReplayGroup::CwText
             && command->keying;
         m_replay[seq].superseded = cwAppend
             ? cleanupGeneration != m_replayCleanupGeneration[replayGroup]
             : commandGeneration != m_replayCommandGeneration[replayGroup];
     }
-    // Only PAYLOAD resets the quiet clock. Letting the keepalive reset it would
-    // make the stream permanently believe it had just sent something real, so
-    // the relaxation to a 1 s cadence would never engage.
     if (isPayload)
         m_idleSince.restart();
 }
@@ -352,10 +302,6 @@ void IcomStream::onReadyRead()
         m_counters.rxBytes += static_cast<quint64>(n);
         ++m_counters.rxPackets;
         m_lastRxAtMs = m_activityClock.elapsed();
-        // EVERY inbound datagram, before any dispatch. On first contact with
-        // real hardware the failure was a step that produced no reply at all,
-        // and no amount of logging at the dispatch sites can distinguish "the
-        // radio said nothing" from "we ignored what it said".
         if (!isPing(asSpan(buf))) {
             qCDebug(lcIcomStream) << "role" << roleName(m_config.role) << "RX" << buf.size()
                                   << "bytes:" << buf.left(64).toHex(' ');
@@ -370,17 +316,12 @@ void IcomStream::handleDatagram(const QByteArray& datagram)
     if (pkt.size() < kHeaderSize)
         return;
 
-    // Pings first, and they never reach the layer above. The radio pings
-    // frequently and a client that treats them as payload floods its own
-    // decoder with 21-byte non-frames.
     if (isPing(pkt)) {
         if (auto p = parsePing(pkt)) {
             if (!p->isReply) {
                 sendRaw(buildPingReply(m_localSid, m_remoteSid, *p));
             } else if (m_pingSentAt.isValid()) {
                 const int rtt = static_cast<int>(m_pingSentAt.elapsed());
-                // Smooth it: a single sample on WiFi swings enough to make the
-                // readout unreadable, and this number is only ever displayed.
                 m_counters.rttMs = m_counters.rttMs < 0 ? rtt : (m_counters.rttMs + rtt) / 2;
                 m_lastPingReplyAtMs = m_activityClock.elapsed();
             }
@@ -410,10 +351,6 @@ void IcomStream::handleDatagram(const QByteArray& datagram)
             qCInfo(lcIcomStream) << roleName(m_config.role) << "handshake complete on local port"
                                  << m_boundPort;
 
-            // No periodic idles on the audio stream (kappanhang: "this stream does not use
-            // periodic pkt0 idle packets"). Our idles are tracked and consume sequence
-            // numbers and replay slots, competing with ~100 audio packets/s; the pkt7 ping
-            // holds the stream open.
             if (m_config.role != Role::Audio) {
                 m_idleTimer = new QTimer(this);
                 connect(m_idleTimer, &QTimer::timeout, this, &IcomStream::onIdleTick);
@@ -445,9 +382,6 @@ void IcomStream::handleDatagram(const QByteArray& datagram)
     if (h.type != static_cast<quint16>(PacketType::Idle))
         return;
 
-    // A bare 16-byte idle is a keepalive, not payload — but it still occupies a
-    // sequence number, so the reorder buffer has to see it or every keepalive
-    // reads as a gap.
     if (m_config.role == Role::Control) {
         if (pkt.size() > kHeaderSize)
             deliver(datagram);
@@ -475,10 +409,6 @@ void IcomStream::handleRetransmitRequest(std::span<const std::uint8_t> pkt)
                 sendRaw(it->bytes);
                 ++m_counters.retransmitsServed;
             } else {
-                // We no longer hold it. Sending an IDLE carrying the requested
-                // sequence number is what unblocks the radio's own reorder
-                // buffer — staying silent stalls it, because it is waiting for
-                // that number specifically and has no way to learn it is gone.
                 sendRaw(buildIdle(m_localSid, m_remoteSid, s));
             }
         }
@@ -498,8 +428,6 @@ void IcomStream::queueForReorderAt(quint16 seq, const QByteArray& packet, qint64
         deliver(packet);
         return;
     }
-    // Late or duplicate. This is not an error — it is a retransmission that
-    // arrived after we gave up, and delivering it would put audio out of order.
     if (compareSeq(seq, m_lastDelivered) <= 0)
         return;
     if (!m_reorder.contains(seq)) {
@@ -540,8 +468,6 @@ void IcomStream::drainReorder(qint64 nowMs)
         }
         m_waitingFor = next;
         m_gapPending = true;
-        // Ask as soon as a hole is observed. Waiting for the reorder timer's
-        // 100 ms hold first adds an avoidable 100 ms to every audio repair.
         requestMissing(next, static_cast<quint16>(nearest - next));
     }
 }
@@ -570,11 +496,6 @@ void IcomStream::onReorderTickAt(qint64 nowMs, bool force)
         return;
 
     const quint16 missing = static_cast<quint16>(m_lastDelivered + 1);
-    // NOT m_reorder.firstKey(). QMap orders by numeric key, and the sequence
-    // space WRAPS at 0xFFFF — so at a rollover the lowest key is the newest
-    // packet, not the oldest, and the gap would compute as ~65000 and skip the
-    // whole buffer. Scan for the smallest forward distance instead; the buffer
-    // is bounded by the gap, so this is a handful of entries.
     quint16 haveUpTo = missing;
     quint16 bestDistance = 0xFFFF;
     for (auto it = m_reorder.constBegin(); it != m_reorder.constEnd(); ++it) {
@@ -586,21 +507,12 @@ void IcomStream::onReorderTickAt(qint64 nowMs, bool force)
     }
     const int gap = static_cast<int>(bestDistance);
 
-    // A replay needs a complete network round trip AFTER the first request.
-    // Keep the low-latency floor, with a bounded RTT-aware replay budget.
     const int replayMs = std::clamp(m_counters.rttMs + 40, kReorderHoldMs, 300);
     if (!force && waited < kReorderHoldMs + replayMs) {
-        // Ask, once per tick, for the head of the gap. The single-sequence form
-        // is used rather than the range form because the range form is
-        // unverified against real hardware (see buildRetransmitRanges); more
-        // datagrams, but provably correct.
         requestMissing(missing, gap);
         return;
     }
 
-    // Give up and skip forward. A permanent stall is worse than a hole: on
-    // audio it is silence forever, and on the serial stream it is a radio that
-    // appears to have stopped answering.
     m_counters.rxLost += static_cast<quint64>(gap);
     emit packetsLost(gap);
     m_lastDelivered = static_cast<quint16>(haveUpTo - 1);
@@ -635,17 +547,11 @@ IcomStream::Counters IcomStream::counters() const
 
 void IcomStream::onIdleTick()
 {
-    // The radio drops a stream that goes quiet. Relax to 1 s once nothing real
-    // has been sent for a second — the difference between 10 and 1 wakeups a
-    // second on an idle link, which matters on a battery-powered host.
     const bool quiet = m_idleSince.elapsed() > kIdleRelaxedAfterMs;
     const int want = quiet ? kIdleRelaxedIntervalMs : kIdleIntervalMs;
     if (m_idleTimer && m_idleTimer->interval() != want)
         m_idleTimer->setInterval(want);
 
-    // Idles are TRACKED: they consume a sequence number, and the radio will ask
-    // us to replay one exactly as it would a data packet. But they are NOT
-    // payload, so they must not reset the quiet clock the relaxation reads.
     sendTrackedImpl(buildIdle(m_localSid, m_remoteSid, 0), false);
 }
 
@@ -661,4 +567,4 @@ void IcomStream::onPingTick()
     sendRaw(buildPingRequest(m_localSid, m_remoteSid, m_pingSeq++, stamp));
 }
 
-}  // namespace AetherSDR::icom
+}

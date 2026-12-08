@@ -1,6 +1,5 @@
 #include "core/backends/anan/AnanDroopCalibrator.h"
 
-
 #include "core/AppSettings.h"
 
 #include <QJsonArray>
@@ -30,7 +29,7 @@ float medianOf(std::vector<float> values)
     return 0.5f * (values[mid - 1] + values[mid]);
 }
 
-}  // namespace
+}
 
 AnanDroopCalibrator::AnanDroopCalibrator(Hooks hooks, QObject* parent)
     : QObject(parent), m_hooks(std::move(hooks))
@@ -39,15 +38,11 @@ AnanDroopCalibrator::AnanDroopCalibrator(Hooks hooks, QObject* parent)
     connect(&m_pollTimer, &QTimer::timeout, this, &AnanDroopCalibrator::advance);
 }
 
-// ---- pure math --------------------------------------------------------
-
 AnanDroopCalibrator::Curve AnanDroopCalibrator::medianPowerCurve(const QVector<Curve>& captures)
 {
     Curve result{};
     if (captures.isEmpty())
         return result;
-    // Guards log10(0) only: real edge-droop bins reach -160..-180 dBm (1e-16..1e-18
-    // linear), so the floor must sit far below that (-300 dB).
     static constexpr float kLog10Floor = 1.0e-30f;
     std::vector<float> powers(static_cast<std::size_t>(captures.size()));
     for (std::size_t k = 0; k < result.size(); ++k) {
@@ -78,8 +73,6 @@ anan::DroopCorrectionTable AnanDroopCalibrator::computeCorrection(
     return table;
 }
 
-// ---- persistence --------------------------------------------------------
-
 QMap<int, anan::DroopCorrectionTable> AnanDroopCalibrator::loadTables(
     const RadioSettingsScope& scope)
 {
@@ -90,9 +83,6 @@ QMap<int, anan::DroopCorrectionTable> AnanDroopCalibrator::loadTables(
     int storedSchema = 0;
     const QJsonObject doc = scope.feature(QLatin1String(kFeature), &storedSchema);
     if (storedSchema > kSchemaVersion) {
-        // Same refusal as saveTables(): a newer schema's numbers need not mean what
-        // v1's do, and a wrong correction is silent. Uncorrected (the per-rate
-        // kDroopCorrectionZero fallback) beats wrongly corrected.
         qCWarning(lcAnanDroopCal)
             << "stored droop calibration is schema v" << storedSchema
             << "-- newer than this build understands (v" << kSchemaVersion
@@ -104,7 +94,7 @@ QMap<int, anan::DroopCorrectionTable> AnanDroopCalibrator::loadTables(
         const int rateKsps = it.key().toInt(&okRate);
         const QJsonArray arr = it.value().toArray();
         if (!okRate || arr.size() != static_cast<int>(anan::kDroopCorrectionFftSize))
-            continue;   // malformed entry -- skip, do not corrupt the rest
+            continue;
         anan::DroopCorrectionTable table{};
         for (int i = 0; i < arr.size(); ++i)
             table[static_cast<std::size_t>(i)] = static_cast<float>(arr[i].toDouble());
@@ -122,8 +112,6 @@ QString AnanDroopCalibrator::saveTables(const RadioSettingsScope& scope,
         return QStringLiteral("no settings scope for this radio");
 
     int storedSchema = 0;
-    // featureExact(), not feature(): a writer must not fold the family-wide
-    // fallback into this radio's own row. An absent row reads as schema 0.
     QJsonObject doc = scope.featureExact(QLatin1String(kFeature), &storedSchema);
     if (storedSchema > kSchemaVersion) {
         return QStringLiteral("stored calibration is schema v%1, newer than this "
@@ -139,17 +127,11 @@ QString AnanDroopCalibrator::saveTables(const RadioSettingsScope& scope,
         doc.insert(QString::number(it.key()), arr);
     }
 
-    // setFeature() refuses while the store is not ReadyToSave. Reporting that
-    // as success is the #4621 failure shape -- nothing reads a correction
-    // table back off the radio, so the operator would only discover it on the
-    // next connect, as a droop that quietly returned.
     if (!scope.setFeature(QLatin1String(kFeature), kSchemaVersion, doc))
         return QStringLiteral("the settings store refused the write");
     AppSettings::instance().save();
     return {};
 }
-
-// ---- sweep control --------------------------------------------------------
 
 void AnanDroopCalibrator::start()
 {
@@ -165,8 +147,6 @@ void AnanDroopCalibrator::start()
     m_haveLatestFrame = false;
     m_rateIdx = 0;
 
-    // Before the first rate is requested:
-    // every frame this sweep ever sees must be uncorrected.
     setDspBypass(true);
 
     m_clock.start();
@@ -188,9 +168,7 @@ void AnanDroopCalibrator::stop(bool restoreRate)
 
 void AnanDroopCalibrator::applyResult()
 {
-    // The backend relays every refusal to both the UI and automation.
     if (isRunning()) {
-        // Refusing Apply must not end a sweep that is still running.
         emit error(QStringLiteral("a sweep is still running -- stop it before applying "
                                   "the measured correction"));
         return;
@@ -222,8 +200,6 @@ void AnanDroopCalibrator::clear()
     m_pendingCaptures.clear();
 }
 
-// ---- phase state machine --------------------------------------------------
-
 void AnanDroopCalibrator::setDspBypass(bool bypassed)
 {
     if (m_hooks.bypass) {
@@ -248,11 +224,6 @@ int AnanDroopCalibrator::currentTargetRateKsps() const
 void AnanDroopCalibrator::finishSweep(bool applied, bool restoreRate)
 {
     m_pollTimer.stop();
-    // Every exit from a sweep comes through here -- completion, stop(), and
-    // abortSweep() alike -- so the correction is restored on all of them.
-    // Non-destructive by construction: the tables were hidden, never
-    // overwritten, so there is nothing to restore FROM and no window in which
-    // a crash could lose them.
     setDspBypass(false);
     if (restoreRate && m_hooks.requestRate && m_originalRateKsps > 0) {
         m_hooks.requestRate(m_originalRateKsps);
@@ -298,21 +269,13 @@ void AnanDroopCalibrator::advance()
     case Phase::Settling:
         if (now - m_phaseStartedAtMs >= kPostLandSettleMs) {
             m_phase = Phase::Sampling;
-            m_phaseStartedAtMs = now;   // also the stall deadline -- see Sampling
-            m_lastSampleAtMs = 0;       // capture immediately on the first Sampling tick
-            // Drop whatever frame is in hand. It may predate the settle
-            // window, or even the rate change -- frames for the PREVIOUS rate
-            // are still in flight when this phase begins, and one of those
-            // measured into this rate's table is the cross-rate corruption
-            // the whole per-rate keying exists to prevent.
+            m_phaseStartedAtMs = now;
+            m_lastSampleAtMs = 0;
             m_haveLatestFrame = false;
         }
         break;
 
     case Phase::Sampling: {
-        // The rate changed mid-Sampling (wheel zoom, `zoom`/`panbw` bridge call):
-        // continuing would file another rate's frames under this key. The sweep owns the
-        // rate, so abort and keep the rates already measured.
         if (m_landedRateKsps != currentTargetRateKsps()) {
             abortSweep(QStringLiteral("the panadapter rate changed to %1 ksps while "
                                       "measuring %2 ksps -- nothing else may drive the "
@@ -333,12 +296,8 @@ void AnanDroopCalibrator::advance()
         if (m_lastSampleAtMs != 0 && now - m_lastSampleAtMs < kSampleSpacingMs)
             break;
         m_lastSampleAtMs = now;
-        m_phaseStartedAtMs = now;   // progress resets the stall deadline
+        m_phaseStartedAtMs = now;
         m_pendingCaptures.push_back(m_latestFrame);
-        // Require a genuinely NEW frame for the next capture. Without this the
-        // 8-sample median can be eight copies of one frame whenever the
-        // spectrum FPS is below 1000/kSampleSpacingMs, which defeats the
-        // outlier rejection medianPowerCurve() exists to provide.
         m_haveLatestFrame = false;
         emit rateSampled(currentTargetRateKsps(), m_pendingCaptures.size());
 
@@ -361,7 +320,7 @@ void AnanDroopCalibrator::advance()
                 m_haveLatestFrame = false;
                 requestCurrentRate();
             } else {
-                finishSweep(false);   // staged, not confirmed -- caller decides Apply
+                finishSweep(false);
             }
         }
         break;
@@ -373,12 +332,9 @@ void AnanDroopCalibrator::onSpectrumFrame(const std::vector<float>& binsDbm)
 {
     if (m_phase == Phase::Idle)
         return;
-    // The panadapter's point count follows the panel width; the tables are
-    // stored on the fixed kDroopCorrectionFftSize grid, so read each frame
-    // onto that grid. At exactly that count this is a straight copy.
     if (!anan::resampleToDroopGrid(binsDbm, m_latestFrame))
         return;
     m_haveLatestFrame = true;
 }
 
-}  // namespace AetherSDR
+}

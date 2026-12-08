@@ -1,35 +1,20 @@
-// aetherd ANAN P2 Phase 1b -- AnanRxDsp handedness + DC-blocker test.
+// AnanRxDsp handedness + DC-blocker test.
 //
-// *** READ HERMES.md §16 ("Receive handedness and tuning — the two-error
-// trap") BEFORE CHANGING ANY EXPECTED VALUE IN THIS FILE. *** It documents
-// the most expensive bug in this project's history: Hl2RxDsp handed the
-// demodulator and the spectrum the wrong IQ handedness for a full bring-up
-// cycle, and the unit tests of the day passed throughout, because (per
-// HERMES §16.5) they fed IQ in the TEXTBOOK convention rather than the
-// wire's own -- exp(-jwt) instead of exp(+jwt) -- so a mirrored spectrum and
-// an inverted demodulator both looked correct. This file generates every
-// tone in WIRE convention for exactly that reason.
+// Read this header carefully before changing any expected value in this file:
+// the HPSDR wire carries IQ in conjugate order — exp(-jwt) instead of
+// exp(+jwt) — so feeding textbook IQ hides a mirrored spectrum and an inverted
+// demodulator at the same time. This file generates every tone in WIRE
+// convention for that reason.
 //
 // This file proves two things:
 //
-//   1. (Confident, no radio involved.) A WIRE-convention tone above centre
-//      lands above centre, and one below lands below, through the whole
-//      spectrum path -- AnanRxDsp feeding WDSP's analyzer, whose Spectrum0()
-//      I/Q swap is now the one place the spectrum is mirrored. This also pins
-//      the analyzer's point order (lowest frequency first) and that DC sits
-//      at the centre point.
-//   2. (CONFIRMED, 2026-08-21 -- was provisional, now pins a bench-verified
-//      fact, not just current code behaviour.) AnanRxDsp's split
-//      (demodulator raw, spectrum mirrored -- the same split Hl2RxDsp
-//      settled on for Protocol 1; the spectrum's mirror is now WDSP's
-//      analyzer's I/Q swap, see item 1) is the actually-correct one for a real
-//      ANAN-G2: `radiocert rx` (real WWV carrier) showed the textbook
-//      USB/DIGU-recover, LSB/DIGL-don't signature, and an independent
-//      RSP1B/SDR++ receiver reproduced the identical pattern at the same
-//      dial/offset geometry -- the two-source bar this comment used to say
-//      was still outstanding. A synthetic tone at a known wire-convention
-//      offset demodulating to the expected audio frequency in USB and LSB,
-//      below, now pins a PROVEN fact.
+//   1. A WIRE-convention tone above centre lands above centre, and one below
+//      lands below, through the whole spectrum path (AnanRxDsp feeding WDSP's
+//      analyzer, whose Spectrum0() I/Q swap mirrors the spectrum). Also pins
+//      point order (lowest frequency first) and DC at the centre point.
+//   2. AnanRxDsp's handedness split (demodulator raw, spectrum mirrored via
+//      WDSP's analyzer I/Q swap): a synthetic tone at a known wire-convention
+//      offset demodulates to the expected audio frequency in USB and LSB.
 //
 // Also includes an AM DC-pedestal regression check mirroring
 // hl2_am_dcblock_test's ratio-based methodology: WDSP's envelope detector is
@@ -189,11 +174,11 @@ constexpr int kAudioRate = 48000;   // keep audio == input so Hz map 1:1
 constexpr int kBlock = 1024;
 
 // Feed a WIRE-convention tone and return the dominant recovered audio
-// frequency. `wireOffsetHz` is in wire sign, not analytic sign -- per
-// HERMES §16.5, a POSITIVE value here is "wire order", and since demod =
-// raw wire is the bench-confirmed correct split (see the file header),
-// that is the same sign a caller would reason about in textbook terms
-// too, since facts 1 and 2 cancel for the demodulator.
+// frequency. `wireOffsetHz` is in wire sign, not analytic sign: a POSITIVE
+// value here is "wire order", and since demod = raw wire is the bench-confirmed
+// correct split (see the file header), that is the same sign a caller would
+// reason about in textbook terms too, since the two flips cancel for the
+// demodulator.
 double runTone(AnanRxDsp& dsp, double wireOffsetHz, double shiftHz)
 {
     dsp.setShift(shiftHz);

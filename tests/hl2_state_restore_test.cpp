@@ -1,10 +1,7 @@
-// HL2 state restore/capture (RFC #4603 PR 3) — the parts provable without
-// hardware: the band-key table, applyRestoredState's validation boundary
-// (Principle VII), the restored-rate/LNA seeding through connectRadio, and
-// the capture snapshot (currentOperatingState) round-trip including per-band
-// maps. The live link paths (pushInitialState's #4484 reconciliation, band
-// hops applying remembered drive on a keyed-up radio) are the bench half —
-// validated on real HL2 + Radioberry hardware (nigelfenton, PR #4614 thread).
+// HL2 state restore/capture (RFC #4603): verifies the band-key table,
+// applyRestoredState's validation boundary, restored-rate/LNA seeding through
+// connectRadio, and the currentOperatingState snapshot round-trip including
+// per-band maps.
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/RadioSettingsScope.h"

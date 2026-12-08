@@ -1282,7 +1282,7 @@ void PhoneCwApplet::setHasAudioPeakingFilter(bool has)
     // APF's ONLY effect is `slice set <n> apf=`. That is a Flex firmware verb,
     // not "any radio-side DSP" — Icom declares hasRadioSideDsp for NR/NB/notch
     // and has no APF register, which is why this row is behind
-    // hasAudioPeakingFilter rather than hasRadioSideDsp (HERMES §17).
+    // hasAudioPeakingFilter rather than hasRadioSideDsp.
     //
     // Rides capabilitiesChanged, which repeats on every edge, so bail on no-op.
     if (m_hasAudioPeakingFilter == has)

@@ -479,9 +479,9 @@ public:
     bool hasHostNoiseBlanker() const;
     // The backend's automatic receive-gain control (AutoRfGainControl.h), or
     // nullptr with no radio or none offered. One interface handle instead of
-    // forwarders keeps the control's vocabulary behind the seam
-    // (docs/HERMES.md). Not permissive on disconnect: it can only add a
-    // control. Borrowed, never cached — the pointer dies with the backend.
+    // forwarders keeps the control's vocabulary behind the seam. Not permissive
+    // on disconnect: it can only add a control. Borrowed, never cached — the
+    // pointer dies with the backend.
     IAutoRfGainControl* autoRfGain() const;
 
     // The last front-end state the backend published, for a view that is built
@@ -1581,7 +1581,7 @@ signals:
     // stereo), whoever produced it. Exactly one producer is bound, chosen only
     // in wireRxDemodAudioBus(). RadioModel outlives backend swaps, so consumers
     // (decoders, recorder tap) subscribe here once and never bind the Flex
-    // stream directly. A pre-AGC modem feed is a separate signal (docs/HERMES.md §18).
+    // stream directly. A pre-AGC modem feed is a separate signal.
     void rxDemodAudioReady(const AetherSDR::PcmFrame& pcm);
     // The backend was replaced because the operator picked a radio of another
     // family. Consumers holding backend-owned objects (PanadapterStream) must
@@ -1730,8 +1730,8 @@ signals:
                                const QString& panId);
     // A Flex-syntax command was dropped because this backend has no command
     // plane (HL2, Icom): the control that emitted it moved and nothing reached
-    // the radio — the HERMES §17 shape, made visible (M0, #5263). Emitted on
-    // EVERY drop; the UI's one-shot-per-session throttling is the consumer's
+    // the radio (M0, #5263). Emitted on EVERY drop; the UI's
+    // one-shot-per-session throttling is the consumer's
     // job, so logs and any non-UI consumers can observe each occurrence.
     void commandDropped(const QString& command);
     // Emitted when global profile list or active profile changes.
@@ -2238,7 +2238,7 @@ private:
     // Health that survives disconnection, so it lives here rather than in the
     // backend. Null unless the selected family declared one (only that family
     // pays for its timer). Typed as the interface: this header must name no
-    // family and include no family's header (docs/HERMES.md pre-PR grep).
+    // family and include no family's header.
     std::unique_ptr<IOfflineHealthSource> m_offlineHealth;
     // Which family built m_offlineHealth (the interface deliberately carries no
     // family); empty when none is held. Lets ensureOfflineHealth() rebuild on a
@@ -3376,7 +3376,7 @@ private:
 
     // What this backend's transport can measure, independent of the live
     // counters stopNetworkMonitor() drops. Keeps a disconnected HL2 from falling
-    // back to the Flex branch and rendering "< 1 ms" (docs/HERMES.md § 21.3).
+    // back to the Flex branch and rendering "< 1 ms".
     // Sticky-once-true per field; reset only in teardownBackend().
     struct BackendLinkShape {
         bool reports   = false;   // a backend has published a LinkStats at all

@@ -9,10 +9,8 @@ implementation contract for [issue #4220](https://github.com/aethersdr/AetherSDR
 The contract reconciles four sources:
 
 - TCI 2.0 command direction and receiver/channel grammar.
-- The Thetis state-machine oracle at
-  `/Users/patj/oracles/thetis-tci-oracle.md`.
-- FlexRadio status-before-reply ordering from
-  `/Users/patj/oracles/flexlib-oracle.md`.
+- Thetis TCI state-machine behavior.
+- FlexRadio status-before-reply ordering (FlexLib).
 - Client sequences verified in WSJT-X Improved 3.1.0, JTDX 2.2.159, and
   wfview 2.23/2.24 and recorded on issue #4220.
 

@@ -21,20 +21,12 @@ constexpr const char* kFieldCl1         = "cl1RefClock";
 constexpr const char* kFieldAtu         = "atuGateware";
 constexpr const char* kFieldSpeaker     = "speakerLevelPercent";
 
-// Read a bool that may legitimately be absent. `defaultValue` rather than false
-// so a field added after a document was written keeps the field's own default
-// instead of collapsing to zero — the difference matters for filterBoard's
-// neighbours and it costs nothing to be consistent about it here.
 bool boolField(const QJsonObject& doc, const char* key, bool defaultValue)
 {
     const QJsonValue v = doc.value(QLatin1String(key));
     return v.isBool() ? v.toBool() : defaultValue;
 }
 
-// Read an enum's backing int, distinguishing "absent" from "present and zero".
-// Zero is a MEANINGFUL value for both enums here (Codec::None, FilterBoard::None)
-// so toInt(default) alone would map an absent filterBoard onto "no board" and
-// release the relays on every radio that predates this document.
 int intField(const QJsonObject& doc, const char* key, int defaultValue)
 {
     const QJsonValue v = doc.value(QLatin1String(key));
@@ -45,13 +37,13 @@ int intField(const QJsonObject& doc, const char* key, int defaultValue)
         return defaultValue;
     return static_cast<int>(std::llround(d));
 }
-}  // namespace
+}
 
 Hl2HardwareOptions Hl2HardwareOptions::load(const RadioSettingsScope& scope,
                                             std::optional<Codec>* storedCodec,
                                             std::optional<FilterBoard>* storedFilterBoard)
 {
-    Hl2HardwareOptions opts;      // every default already correct
+    Hl2HardwareOptions opts;
     if (storedCodec) {
         storedCodec->reset();
     }
@@ -88,8 +80,6 @@ void Hl2HardwareOptions::save(const RadioSettingsScope& scope,
 {
     if (!scope.isValid())
         return;
-    // Read-modify-write, so a field this build does not know about survives a
-    // change made from this build (Principle XIV — persisted as a unit).
     int storedVersion = 0;
     AppSettings::FeatureReadStatus status = AppSettings::FeatureReadStatus::Unavailable;
     QJsonObject doc = scope.featureExact(QLatin1String(kFeature), &storedVersion, &status);
@@ -111,13 +101,9 @@ void Hl2HardwareOptions::save(const RadioSettingsScope& scope,
     doc[QLatin1String(kFieldCl1)]         = opts.cl1RefClock;
     doc[QLatin1String(kFieldAtu)]         = opts.atuGateware;
     doc[QLatin1String(kFieldSpeaker)]     = clampSpeakerLevel(opts.speakerLevelPercent);
-    // Checked, like Hl2FreqCal::savePpb: setFeature() refuses while the store is
-    // not ReadyToSave, and nothing reads these back off the radio — an operator
-    // would only discover a silent failure at the next connect, when the codec
-    // they configured is gone again.
     if (!scope.setFeature(QLatin1String(kFeature), kSchemaVersion, doc))
         qWarning("Hl2HardwareOptions: hardware options did not persist");
     AppSettings::instance().save();
 }
 
-}  // namespace AetherSDR
+}

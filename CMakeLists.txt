@@ -200,42 +200,9 @@ option(REQUIRE_RTL "Fail configuration unless the RTL backend and float FFTW are
 #       are the same shape — an optional path that no job exercises. Naming it
 #       here rather than repeating it. Raised by aethersdr-agent on #5779.
 #
-# DEFAULT OFF, DELIBERATELY, AND NOT BECAUSE TXA IS DOUBTED. The approval on
-# #5678 was conditional: keep the phasing modulator behind a switch "until the
-# TXA path passes the extended suite AND HAS HAD HARDWARE TIME. The
-# silent-failure argument doesn't expire on merge." The extended suite passes.
-# The hardware time does not exist yet -- docs/hl2-txa-configuration-diff.md §7
-# opens "No hardware. No radio was keyed. No antenna port was observed," and
-# every figure in this branch is a unit test reading emitted IQ above the
-# 16-bit EP2 wire.
-#
-# Defaulting ON would have made the first person to key TXA on the air someone
-# who did not choose to. OFF cost the identical way back -- one cmake flag --
-# and made that person a volunteer.
-#
-# THE VOLUNTEER WAS ON8ST, AND THE CONDITION THIS COMMENT SET IS MET.
-# The line above used to end "flip the default when an operator has keyed it
-# into a dummy load and then onto an antenna, and say in the commit who did."
-# Stan Claes (ON8ST) did both on his Hermes-Lite 2, board id 6, gateware 74,
-# on 2026-09-17, against this exact code:
-#
-#   DUMMY LOAD  two overs of 5 s, 1 kHz tone, 40 % drive. Power up within
-#               ~270 ms, steady 0.47-0.50 W, SWR 1.00-1.13, ALC at 0 dB gain
-#               and -19.99 dBFS, clean unkey both times.
-#   ANTENNA     two overs of 5 s on 3.695 MHz USB through a fan dipole, after a
-#               spoken identification. Steady 0.49-0.52 W, SWR 1.57-1.69, clean
-#               unkey both times.
-#
-# THE SWR IS THE CORROBORATION, not the power. 1.6 on the antenna against 1.07
-# into the load is a real mismatch where a real mismatch belongs; the power
-# figures alone could not tell the two apart. In both runs the SECOND over was
-# indistinguishable from the first, which is the property the reset fix in this
-# same PR series is about.
-#
-# The hardware time that #5678's approval asked for -- and that
-# docs/hl2-txa-configuration-diff.md §7 recorded as absent, "No hardware. No
-# radio was keyed. No antenna port was observed." -- now exists, and it is named
-# rather than asserted.
+# ON (default) uses WDSP's TXA transmit chain (verified on live HL2 hardware
+# into both a dummy load and an antenna); OFF falls back to the in-tree
+# phasing modulator (SSB only).
 option(AETHER_HL2_TX_TXA
        "Hermes-Lite 2 transmit modulator: ON (default) uses WDSP's TXA chain, OFF the in-tree phasing modulator (SSB only)"
        ON)
@@ -953,9 +920,9 @@ set(CORE_SOURCES
     src/core/backends/OfflineHealthSource.cpp # family-neutral registry: health that survives disconnection
     src/core/backends/hl2/MetisProtocol.cpp  # aetherd HL2 Phase 1a (HPSDR Protocol 1)
     src/core/backends/hl2/MetisClient.cpp    # aetherd HL2 Phase 1a (UDP wire + RX ingest)
-    src/core/backends/hl2/Hl2ControlRequest.cpp # RQST/ACK: one outstanding, echo-matched (§13 item 13)
+    src/core/backends/hl2/Hl2ControlRequest.cpp # RQST/ACK: one outstanding, echo-matched
     src/core/backends/hl2/Hl2EmergencyStop.cpp # release the radio from a signal handler
-    src/core/backends/hl2/Hl2Receivers.cpp   # per-receiver index-space map (docs/HERMES.md §12.5)
+    src/core/backends/hl2/Hl2Receivers.cpp   # per-receiver index-space map
     src/core/backends/hl2/Hl2Spectrum.cpp    # aetherd HL2 Phase 1a (FFT panadapter, FFTW)
     src/core/backends/hl2/Hl2RxDsp.cpp       # aetherd HL2 Phase 1a (IQ -> WdspChannel demod + spectrum)
     src/core/backends/hl2/Hl2TxDsp.cpp       # SSB transmit chain (TX audio -> baseband IQ)

@@ -322,5 +322,3 @@ The radio's modulation input does not match the PC Audio setting.
 - [Manual Connection](./manual-connection.md)
 - [TCI Server](./tci-server.md)
 - [USB Control Surfaces](./usb-control-surfaces.md)
-- [`docs/architecture/icom-capability-profiles.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/architecture/icom-capability-profiles.md)
-- [`docs/architecture/aetherd-icom-civ-backend-design.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/architecture/aetherd-icom-civ-backend-design.md)

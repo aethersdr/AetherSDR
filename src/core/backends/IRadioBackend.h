@@ -862,7 +862,7 @@ public:
     // Let receive audio through WHILE TRANSMITTING (normally muted on TX). For
     // diagnostics: demodulating our own transmission checks the sideband convention
     // independently, since the panadapter agrees with the transmitter by
-    // construction. See docs/HERMES.md 14.6 and 15.5. Default OFF.
+    // construction. Default OFF.
     virtual void setTxAudioMonitor(bool on) { Q_UNUSED(on); }
 
     // The operator-facing radio MON switch and level. This is deliberately
@@ -1214,7 +1214,7 @@ public:
     // transfer: the source outlives every backend and nothing tells a backend it has
     // gone, so the owner hands the borrow back through this setter before destroying
     // it (RadioModel::releaseOfflineHealth()). A virtual rather than a
-    // concrete-backend cast (#5554 §2.8; docs/HERMES.md forbids new casts).
+    // concrete-backend cast (#5554 §2.8).
     virtual void setOfflineHealthSource(IOfflineHealthSource*) {}
 
     // What the DSP is ACTUALLY configured with, as opposed to what the model asked

@@ -125,8 +125,6 @@ std::vector<Policy::CenterDomain> dcClearDomains(const T::State& state,
     const Policy::Interval excluded = dcExclusion(receiver);
     double low = 24'000;
     double high = 1'766'000'000;
-    // Placement alone must not cross the automatic front-end mode boundary.
-    // A tune that already requires crossing it is handled by ordinary selection.
     if (state.automaticDirectSampling) {
         if (state.capture.centerHz < 24'000'000) { high = 23'999'999; }
         else { low = 24'000'000; }
@@ -162,9 +160,6 @@ bool centersRequestedView(const Policy::CaptureDescriptor& capture,
 
 bool apply(const T::Hardware& hardware, T::DeviceOperations& device, bool compensate)
 {
-    // Rate/PPM/offset can themselves retune. Establish front-end mode first and
-    // set center LAST among geometry controls. On rollback attempt every field,
-    // even after one fails, but never declare validity on a partial restore.
     const std::array<std::pair<T::Control, std::int64_t>, 6> controls{{
         {T::Control::DirectSampling, hardware.directSampling},
         {T::Control::SampleRate, hardware.sampleRateHz},
@@ -190,14 +185,13 @@ bool matches(const T::State& state, const T::Hardware& hardware)
     Policy::CaptureDescriptor actual = state.capture;
     actual.centerHz = hardware.centerHz;
     actual.achievedSampleRateHz = hardware.sampleRateHz;
-    // Transitional legacy DDC margin, not a measured multi-RX bandwidth claim.
     actual.usableLeftHz = actual.usableRightHz = hardware.sampleRateHz * 0.45;
     const Membership fitted = receivingIn(actual, state.receivers, {8, 8});
     return fitted.error == Policy::Error::None && fitted.ids == state.receivingIds
         && Policy::validateReadback(state.capture, actual, receivingPassbands(state),
                                    kDomains, {8, 8}) == Policy::Error::None;
 }
-} // namespace
+}
 
 RtlCaptureTransaction::RtlCaptureTransaction(Policy::ReceiverLimits limits)
     : m_limits(limits)
@@ -269,8 +263,6 @@ RtlCaptureTransaction::Submission RtlCaptureTransaction::submit(const Desired& d
         if (found == target.receivers.end()) { return {{}, Policy::Error::InvalidIdentity}; }
         followed = &*found;
     } else if (!m_confirmed) {
-        // Startup must establish one real receiver rather than a valid but
-        // empty DSP capture when a saved center and first slice disagree.
         followed = &target.receivers.front();
     } else if (desired.avoidDc) {
         for (int id : m_confirmed->receivingIds) {
@@ -287,9 +279,6 @@ RtlCaptureTransaction::Submission RtlCaptureTransaction::submit(const Desired& d
     const std::vector<Policy::SliceDescriptor> required = followed
         ? std::vector<Policy::SliceDescriptor>{followed->passband}
         : std::vector<Policy::SliceDescriptor>{};
-    // Operator-requested free RF browsing intentionally parks receivers that
-    // leave capture. The earlier all-active/refuse RFC policy needs maintainer
-    // review before this behavior is merged.
     const auto selection = Policy::selectCenter(target.capture, required, kDomains, m_limits);
     if (!selection.capture) { return {{}, selection.error}; }
     target.capture = *selection.capture;
@@ -310,9 +299,6 @@ RtlCaptureTransaction::Submission RtlCaptureTransaction::submit(const Desired& d
     if (followed && dcSensitive(*followed)
         && (!m_confirmed || recentered || desired.avoidDc)
         && (!m_confirmed || recentered || !dcClearFor(*followed, target.capture.centerHz))) {
-        // An explicit slice tune may move capture away from converter DC;
-        // when it must retune, prefer room for a centered viewport as well.
-        // Display-only free pan cannot silently displace the operator's view.
         const auto domains = dcClearDomains(target, *followed);
         if (domains.empty() && (!desired.centeredView || desired.avoidDc)) {
             return {{}, Policy::Error::NoLegalCenter};
@@ -326,8 +312,6 @@ RtlCaptureTransaction::Submission RtlCaptureTransaction::submit(const Desired& d
                 || centersRequestedView(*displaced.capture, *desired.centeredView))) {
                 target.capture = *displaced.capture;
             } else if (desired.centeredView) {
-                // A nearly full-width view may admit a small DC-clear offset,
-                // even when the quarter-rate preference cannot center it.
                 const auto nearest = Policy::selectCenter(target.capture, required, domains, m_limits);
                 if (nearest.capture && centersRequestedView(*nearest.capture, *desired.centeredView)) {
                     target.capture = *nearest.capture;
@@ -402,8 +386,6 @@ RtlCaptureTransaction::Completion RtlCaptureTransaction::complete(const Result& 
     const Work work = std::move(*m_active);
     m_active.reset();
     m_dispatched = false;
-    // Treat malformed successful worker readback just like lost validity. Do
-    // not trust a completion merely because it carries the expected token.
     if ((result.code != ResultCode::Applied && result.code != ResultCode::Restored)
         || (result.code == ResultCode::Applied
             && (!result.actual || result.actual->token != work.target.token
@@ -445,8 +427,6 @@ RtlCaptureTransaction::Completion RtlCaptureTransaction::complete(const Result& 
             m_open = false;
             return Completion::Invalidated;
         }
-        // The device or receiver bank may have committed just before a newer
-        // request arrived. Restore the last published bank before advancing.
         m_active = Work{work.token, *work.before, result.actual,
             work.target.hardware != work.before->hardware, true, ++m_operation};
         return Completion::Compensating;
@@ -475,4 +455,4 @@ RtlCaptureTransaction::Result RtlCaptureTransaction::execute(const Work& work,
     }
     return {work.token, ResultCode::Invalid, {}, work.operation};
 }
-} // namespace AetherSDR::rtl
+}

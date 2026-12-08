@@ -55,7 +55,6 @@ bool RtlAudioMixer::push(int index, std::uint64_t instance, std::uint64_t epoch,
         const std::uint64_t position = firstSample + i;
         if (position < m_next) { continue; }
         Frame& frame = slot.frames[position % kCapacity];
-        // Duplicate delivery cannot overwrite already accepted audio.
         if (frame.valid && frame.position == position) { continue; }
         frame = {position, left[i], right[i], true};
     }
@@ -78,8 +77,6 @@ void RtlAudioMixer::drain(std::uint64_t captureClock, Sink& sink) noexcept
         m_output.fill(0);
         for (Slot& slot : m_slots) {
             if (!slot.active) { continue; }
-            // Fixed summation headroom, independent of sample values. No
-            // automatic level matching/normalization (S2) is introduced here.
             const float level = slot.input.mute ? 0 : slot.input.gain / static_cast<float>(m_count);
             const float leftGain = level * std::min(1.0f, 2 * (1 - slot.input.pan));
             const float rightGain = level * std::min(1.0f, 2 * slot.input.pan);
@@ -105,4 +102,4 @@ void RtlAudioMixer::drain(std::uint64_t captureClock, Sink& sink) noexcept
         m_first = false;
     }
 }
-} // namespace AetherSDR::rtl
+}

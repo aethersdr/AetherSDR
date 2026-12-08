@@ -7,10 +7,6 @@
 
 namespace AetherSDR::rtl {
 
-// Acquisition-thread-only, continuous complex high pass. Unlike subtracting a
-// callback's mean, its response does not depend on USB block boundaries. The
-// normalized DC blocker H(z) = g(1-z^-1)/(1-rz^-1) has unity Nyquist gain.
-// Double state avoids coefficient cancellation at RTL sample rates.
 class RtlDcBlocker final {
 public:
     static constexpr double kCornerHz = 5.0;
@@ -42,4 +38,4 @@ private:
     std::complex<double> m_output;
 };
 
-} // namespace AetherSDR::rtl
+}
