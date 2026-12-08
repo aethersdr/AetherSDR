@@ -153,6 +153,61 @@ std::vector<std::uint8_t> encodeAudio(AudioCodec codec, std::span<const float> m
 // Transmit packetisation
 // ---------------------------------------------------------------------------
 
+std::size_t TxPacketizer::sampleBytes() const noexcept
+{
+    if (m_codec == AudioCodec::Lpcm2ch16) {
+        return 4;
+    }
+    if (m_codec == AudioCodec::Lpcm1ch16) {
+        return 2;
+    }
+    return 1;
+}
+
+std::size_t TxPacketizer::dropOldestBytes(std::size_t minBytesToDrop) noexcept
+{
+    if (minBytesToDrop == 0 || m_pending.empty()) {
+        return 0;
+    }
+    const std::size_t stepBytes = sampleBytes();
+    std::size_t drop = ((minBytesToDrop + kAudioFrameBytes - 1) / kAudioFrameBytes)
+        * kAudioFrameBytes;
+    if (drop > m_pending.size()) {
+        drop = ((minBytesToDrop + stepBytes - 1) / stepBytes) * stepBytes;
+        drop = std::min(drop, m_pending.size() - (m_pending.size() % stepBytes));
+    }
+    if (drop == 0) {
+        return 0;
+    }
+    m_pending.erase(m_pending.begin(),
+                    m_pending.begin() + static_cast<std::ptrdiff_t>(drop));
+    m_droppedBytes += drop;
+    m_droppedFrames += (drop + kAudioFrameBytes - 1) / kAudioFrameBytes;
+    return drop;
+}
+
+void TxPacketizer::setMaxPendingBytes(std::size_t maxBytes) noexcept
+{
+    m_maxPendingBytes = std::max(maxBytes, kAudioFrameBytes);
+    m_trimTargetBytes = m_maxPendingBytes;
+    if (m_pending.size() > m_maxPendingBytes) {
+        (void)dropOldestBytes(m_pending.size() - m_maxPendingBytes);
+    }
+}
+
+void TxPacketizer::setTrimTargetBytes(std::size_t targetBytes) noexcept
+{
+    m_trimTargetBytes = std::clamp(targetBytes, kAudioFrameBytes, m_maxPendingBytes);
+}
+
+std::size_t TxPacketizer::trimOldestFramesTo(std::size_t targetBytes) noexcept
+{
+    if (m_pending.size() <= targetBytes) {
+        return 0;
+    }
+    return dropOldestBytes(m_pending.size() - targetBytes);
+}
+
 void TxPacketizer::submit(std::span<const float> mono)
 {
     const auto bytes = encodeAudio(m_codec, mono);
@@ -161,17 +216,9 @@ void TxPacketizer::submit(std::span<const float> mono)
     // Drop the OLDEST on overflow. On transmit the freshest audio is what
     // matters; keeping a backlog just means the operator's voice arrives late
     // and keeps getting later.
-    if (m_pending.size() > kMaxPendingBytes) {
-        const std::size_t excess = m_pending.size() - kMaxPendingBytes;
-        const std::size_t sampleBytes = (m_codec == AudioCodec::Lpcm2ch16) ? 4
-            : (m_codec == AudioCodec::Lpcm1ch16 ? 2 : 1);
-        std::size_t drop = ((excess + kAudioFrameBytes - 1) / kAudioFrameBytes) * kAudioFrameBytes;
-        if (drop > m_pending.size()) {
-            drop = ((excess + sampleBytes - 1) / sampleBytes) * sampleBytes;
-            drop = std::min(drop, m_pending.size() - (m_pending.size() % sampleBytes));
-        }
-        m_pending.erase(m_pending.begin(),
-                        m_pending.begin() + static_cast<std::ptrdiff_t>(drop));
+    if (m_pending.size() > m_maxPendingBytes) {
+        const std::size_t target = std::min(m_trimTargetBytes, m_maxPendingBytes);
+        (void)dropOldestBytes(m_pending.size() - target);
     }
 }
 

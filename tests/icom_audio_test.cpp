@@ -179,6 +179,121 @@ static void testTxTailPadding()
           "overshooting the cap is bounded by one frame");
 }
 
+static void testTxLowLatencyCapAndTrim()
+{
+    check(TxPacketizer::kMaxPendingBytes == 24000, "default modem TX cap remains 250 ms (24000 B)");
+    check(TxPacketizer::kLiveVoiceMaxPendingBytes == 4 * kAudioFrameBytes,
+          "live-voice TX cap is 80 ms (4 x 20 ms frames = 7680 B)");
+    check(TxPacketizer::kLiveVoiceTrimTargetBytes == 2 * kAudioFrameBytes,
+          "live-voice trim target is 40 ms (2 x 20 ms frames = 3840 B)");
+
+    const auto makeFrame = [](float amplitude) {
+        return std::vector<float>(kAudioFrameBytes / sizeof(std::int16_t), amplitude);
+    };
+    const auto firstSampleOf = [](const std::vector<TxPacketizer::Chunk>& chunks) -> float {
+        if (chunks.empty()) {
+            return -99.0f;
+        }
+        const auto decoded = decodeAudio(AudioCodec::Lpcm1ch16, chunks.front().bytes);
+        return decoded.empty() ? -99.0f : decoded.front();
+    };
+
+    // 1. Default 250 ms modem mode retains a 10-frame (200 ms) burst with 0 drops.
+    {
+        TxPacketizer modem;
+        for (int i = 1; i <= 10; ++i) {
+            modem.submit(makeFrame(static_cast<float>(i) * 0.08f));
+        }
+        check(modem.pendingBytes() == 10 * kAudioFrameBytes
+                  && modem.droppedFrames() == 0 && modem.droppedBytes() == 0,
+              "default 250 ms modem mode retains a full 200 ms burst without dropping");
+        for (int i = 1; i <= 10; ++i) {
+            const auto chunks = modem.takeFrame();
+            check(std::fabs(firstSampleOf(chunks) - static_cast<float>(i) * 0.08f) < 1e-3f,
+                  "modem burst frames drain in original FIFO order");
+        }
+    }
+
+    // 2. Live-voice 80 ms cap trims oldest whole frames while preserving newest audio.
+    {
+        TxPacketizer voice;
+        voice.setMaxPendingBytes(TxPacketizer::kLiveVoiceMaxPendingBytes);
+        check(voice.maxPendingBytes() == TxPacketizer::kLiveVoiceMaxPendingBytes,
+              "setMaxPendingBytes updates cap");
+        for (int i = 1; i <= 4; ++i) {
+            voice.submit(makeFrame(static_cast<float>(i) * 0.1f));
+        }
+        check(voice.pendingBytes() == 4 * kAudioFrameBytes && voice.droppedFrames() == 0,
+              "4 frames (80 ms) fit within live-voice cap with 0 drops");
+        voice.submit(makeFrame(0.5f));
+        voice.submit(makeFrame(0.6f));
+        check(voice.pendingBytes() == 4 * kAudioFrameBytes
+                  && voice.droppedFrames() == 2
+                  && voice.droppedBytes() == 2 * kAudioFrameBytes,
+              "exceeding 80 ms cap trims oldest whole frames and counts drops");
+        check(std::fabs(firstSampleOf(voice.takeFrame()) - 0.3f) < 1e-3f,
+              "first surviving frame after 80 ms cap trim is the 3rd (newest 4 kept)");
+    }
+
+    // 3. Live-voice cap + 40 ms trim target clears backlog latch while keeping newest 40 ms.
+    {
+        TxPacketizer lowLat;
+        lowLat.setMaxPendingBytes(TxPacketizer::kLiveVoiceMaxPendingBytes);
+        lowLat.setTrimTargetBytes(TxPacketizer::kLiveVoiceTrimTargetBytes);
+        for (int i = 1; i <= 5; ++i) {
+            lowLat.submit(makeFrame(static_cast<float>(i) * 0.1f));
+        }
+        check(lowLat.pendingBytes() == TxPacketizer::kLiveVoiceTrimTargetBytes
+                  && lowLat.droppedFrames() == 3
+                  && lowLat.droppedBytes() == 3 * kAudioFrameBytes,
+              "overflowing low-latency cap trims oldest frames down to 40 ms target");
+        check(std::fabs(firstSampleOf(lowLat.takeFrame()) - 0.4f) < 1e-3f
+                  && std::fabs(firstSampleOf(lowLat.takeFrame()) - 0.5f) < 1e-3f,
+              "40 ms trim preserves the newest two frames cleanly");
+
+        // Odd-sample-count burst exceeding 80 ms still preserves 16-bit alignment and >= 1 frame.
+        lowLat.submit(std::vector<float>(4 * 960 + 5, 0.25f));
+        check(lowLat.pendingBytes() >= kAudioFrameBytes
+                  && lowLat.pendingBytes() <= TxPacketizer::kLiveVoiceTrimTargetBytes
+                  && (lowLat.pendingBytes() % 2) == 0,
+              "unaligned low-latency overflow preserves 16-bit sample alignment and >= 1 full frame");
+        check(std::fabs(firstSampleOf(lowLat.takeFrame()) - 0.25f) < 1e-3f,
+              "post-trim samples remain uncorrupted");
+    }
+
+    // 4. Explicit trimOldestFramesTo() trims oldest whole frames down to 40 ms and is idempotent.
+    {
+        TxPacketizer tx;
+        for (int i = 1; i <= 4; ++i) {
+            tx.submit(makeFrame(static_cast<float>(i) * 0.1f));
+        }
+        const std::size_t dropped = tx.trimOldestFramesTo(TxPacketizer::kLiveVoiceTrimTargetBytes);
+        check(dropped == 2 * kAudioFrameBytes
+                  && tx.pendingBytes() == TxPacketizer::kLiveVoiceTrimTargetBytes
+                  && tx.droppedFrames() == 2,
+              "trimOldestFramesTo trims 80 ms backlog down to 40 ms");
+        check(tx.trimOldestFramesTo(TxPacketizer::kLiveVoiceTrimTargetBytes) == 0,
+              "trimOldestFramesTo is a no-op once at or below target");
+        check(std::fabs(firstSampleOf(tx.takeFrame()) - 0.3f) < 1e-3f
+                  && std::fabs(firstSampleOf(tx.takeFrame()) - 0.4f) < 1e-3f,
+              "trimOldestFramesTo keeps newest audio frames");
+    }
+
+    // 5. Lowering cap dynamically trims existing excess immediately.
+    {
+        TxPacketizer tx;
+        for (int i = 1; i <= 6; ++i) {
+            tx.submit(makeFrame(static_cast<float>(i) * 0.1f));
+        }
+        tx.setMaxPendingBytes(TxPacketizer::kLiveVoiceMaxPendingBytes);
+        check(tx.pendingBytes() == TxPacketizer::kLiveVoiceMaxPendingBytes
+                  && tx.droppedFrames() == 2,
+              "dynamically shrinking maxPendingBytes trims oldest excess immediately");
+        check(std::fabs(firstSampleOf(tx.takeFrame()) - 0.3f) < 1e-3f,
+              "dynamic cap shrink preserves newest frames");
+    }
+}
+
 static void testLossConcealment()
 {
     RxAssembler rx;
@@ -255,6 +370,7 @@ int main()
     testTxSplit();
     testTxOverflowAndFlush();
     testTxTailPadding();
+    testTxLowLatencyCapAndTrim();
     testLossConcealment();
 
     if (g_failures == 0)

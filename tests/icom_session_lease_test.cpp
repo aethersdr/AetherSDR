@@ -4,6 +4,7 @@
 // onSerialPayload directly.
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomStream.h"
+#include "TxTestAuthority.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -13,7 +14,9 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 using namespace AetherSDR::icom;
@@ -101,6 +104,30 @@ struct IcomCivBackendTestAccess {
         session.m_serial = new IcomStream(&session);
         IcomStreamTestAccess::attach(*session.m_serial, sink, IcomStream::Role::Serial);
     }
+    static void attachAudio(IcomSession& session,
+                            std::vector<std::vector<std::uint8_t>>& sink)
+    {
+        session.m_audio = new IcomStream(&session);
+        IcomStreamTestAccess::attach(*session.m_audio, sink, IcomStream::Role::Audio);
+    }
+    static void setParams(IcomSession& s, const IcomSession::Params& params)
+    {
+        s.m_params = params;
+        s.m_negotiatedTxBufferMs.store(static_cast<int>(params.txBufferMs),
+                                       std::memory_order_release);
+    }
+    static void backdateLoginSent(IcomSession& s, qint64 elapsedMs)
+    {
+        s.m_loginSentMonoMs = s.monotonicNowMs() - elapsedMs;
+    }
+    static void backdateInitialRenewSent(IcomSession& s, qint64 elapsedMs)
+    {
+        s.m_initialRenewSentMonoMs = s.monotonicNowMs() - elapsedMs;
+    }
+    static void requestStreams(IcomSession& s) { s.requestStreamsIfReady(); }
+    static void txPump(IcomSession& s) { s.onTxPump(); }
+    static std::size_t txPendingBytes(const IcomSession& s) { return s.m_tx.pendingBytes(); }
+    static std::uint64_t txDroppedFrames(const IcomSession& s) { return s.m_tx.droppedFrames(); }
     static void control(IcomSession& s, const std::vector<std::uint8_t>& packet)
     {
         s.onControlPayload(QByteArray(reinterpret_cast<const char*>(packet.data()),
@@ -1160,6 +1187,294 @@ void testHighRttStereoAudioArqRecovery()
     }
 }
 
+std::uint32_t readBe32(const std::vector<std::uint8_t>& p, std::size_t off)
+{
+    return (static_cast<std::uint32_t>(p[off]) << 24)
+        | (static_cast<std::uint32_t>(p[off + 1]) << 16)
+        | (static_cast<std::uint32_t>(p[off + 2]) << 8)
+        | static_cast<std::uint32_t>(p[off + 3]);
+}
+
+std::vector<std::uint8_t> capabilitiesPacket(const RadioId& id)
+{
+    std::vector<std::uint8_t> p(kLenCapabilities, 0);
+    Header h;
+    h.len = static_cast<std::uint32_t>(kLenCapabilities);
+    h.sentId = kRemote;
+    h.rcvdId = kLocal;
+    writeHeader(p, h);
+    std::copy(id.begin(), id.end(), p.begin() + 0x20);
+    p[0x60] = 'I';
+    p[0x61] = 'C';
+    p[0x62] = '-';
+    p[0x63] = '7';
+    p[0x64] = '0';
+    p[0x65] = '5';
+    p[0x72] = 0xA4;
+    return p;
+}
+
+void testAdaptiveTxBufferAndHandshakeRttFallback()
+{
+    // 1. Pure computeAdaptiveTxBufferMs() formula verification across network profiles.
+    check(IcomSession::computeAdaptiveTxBufferMs(-1, -1) == 300,
+          "unknown RTT falls back safely to 300 ms");
+    check(IcomSession::computeAdaptiveTxBufferMs(-1, 5) == 300,
+          "unknown RTT ignores jitter and stays at 300 ms");
+    check(IcomSession::computeAdaptiveTxBufferMs(6, 2) == 100,
+          "wired LAN (6 ms RTT, 2 ms jitter) negotiates 100 ms");
+    check(IcomSession::computeAdaptiveTxBufferMs(2, 0) == 100,
+          "ultra-low-RTT LAN clamps cleanly to 100 ms minimum");
+    check(IcomSession::computeAdaptiveTxBufferMs(10, -1) == 100,
+          "negative jitter is clamped to 0 ms");
+    check(IcomSession::computeAdaptiveTxBufferMs(21, 9) == 160,
+          "Wi-Fi (IC-705 21 ms RTT, 9 ms jitter) negotiates 160 ms");
+    check(IcomSession::computeAdaptiveTxBufferMs(94, 5) == 290,
+          "Tailscale WAN (IC-7851 94 ms RTT, 5 ms jitter) negotiates 290 ms");
+    check(IcomSession::computeAdaptiveTxBufferMs(50, 50) == 300,
+          "extreme jitter clamps cleanly to 300 ms maximum");
+    check(IcomSession::computeAdaptiveTxBufferMs(std::numeric_limits<int>::max(),
+                                                 std::numeric_limits<int>::max()) == 300,
+          "extreme integer values clamp to 300 ms without overflow");
+
+    const auto runStreamRequest = [](int pingRtt, int pingJitter, quint16 configuredBuf,
+                                     bool adaptive, IcomSession& session,
+                                     Packets& ctrlSent, Packets& serialSent,
+                                     Packets& audioSent) -> std::uint32_t {
+        Access::attachControl(session, ctrlSent);
+        Access::attachSerial(session, serialSent);
+        Access::attachAudio(session, audioSent);
+        IcomSession::Params params;
+        params.txBufferMs = configuredBuf;
+        params.adaptiveTxBuffer = adaptive;
+        params.tokenRenewalMs = 60000;
+        params.tokenAckGraceMs = 3000;
+        params.tokenDeadMs = 80000;
+        params.initialMaintenanceMs = 30000;
+        Access::setParams(session, params);
+        if (pingRtt >= 0) {
+            IcomStreamTestAccess::setRttJitter(*Access::controlStream(session), pingRtt, pingJitter);
+        }
+        Access::control(session, loginReply());
+        const auto renewIt = std::find_if(ctrlSent.begin(), ctrlSent.end(),
+                                          [](const auto& p) { return isAuth(p, AuthKind::Renew); });
+        if (renewIt != ctrlSent.end()) {
+            Access::control(session, tokenReply(innerSeqOf(*renewIt), kLoginId, 0));
+        }
+        Access::control(session, capabilitiesPacket(kSelectedRadio));
+        const auto reqIt = std::find_if(ctrlSent.begin(), ctrlSent.end(),
+                                        [](const auto& p) { return p.size() == kLenConnInfo; });
+        return reqIt != ctrlSent.end() ? readBe32(*reqIt, 0x84) : 0u;
+    };
+
+    // 2. Wire conninfo carries adaptive txBufferMs for LAN, Wi-Fi, WAN, and respects overrides.
+    {
+        Packets sent;
+        Packets serialSent;
+        Packets audioSent;
+        IcomSession session;
+        const std::uint32_t wire = runStreamRequest(6, 2, IcomSession::kDefaultTxBufferMs, true,
+                                                    session, sent, serialSent, audioSent);
+        check(wire == 100 && session.negotiatedTxBufferMs() == 100,
+              "LAN control ping RTT (6/2 ms) negotiates 100 ms in conninfo");
+        check(session.txAudioDrainMs() == 120,
+              "txAudioDrainMs reflects negotiated 100 ms txBufferMs (100 + 20 ms pump)");
+        check(session.transportDiagnostics().value(QStringLiteral("media")).toMap()
+                  .value(QStringLiteral("txBufferMs")).toInt() == 100,
+              "transportDiagnostics exposes negotiated txBufferMs");
+    }
+    {
+        Packets sent;
+        Packets serialSent;
+        Packets audioSent;
+        IcomSession session;
+        const std::uint32_t wire = runStreamRequest(21, 9, IcomSession::kDefaultTxBufferMs, true,
+                                                    session, sent, serialSent, audioSent);
+        check(wire == 160 && session.negotiatedTxBufferMs() == 160,
+              "Wi-Fi control ping RTT (21/9 ms) negotiates 160 ms in conninfo");
+    }
+    {
+        Packets sent;
+        Packets serialSent;
+        Packets audioSent;
+        IcomSession session;
+        const std::uint32_t wire = runStreamRequest(94, 5, IcomSession::kDefaultTxBufferMs, true,
+                                                    session, sent, serialSent, audioSent);
+        check(wire == 290 && session.negotiatedTxBufferMs() == 290,
+              "WAN control ping RTT (94/5 ms) negotiates 290 ms in conninfo");
+    }
+    {
+        Packets sent;
+        Packets serialSent;
+        Packets audioSent;
+        IcomSession session;
+        const std::uint32_t wire = runStreamRequest(6, 2, 220, true,
+                                                    session, sent, serialSent, audioSent);
+        check(wire == 220 && session.negotiatedTxBufferMs() == 220,
+              "explicit non-default txBufferMs override (220 ms) is preserved verbatim");
+    }
+    {
+        Packets sent;
+        Packets serialSent;
+        Packets audioSent;
+        IcomSession session;
+        const std::uint32_t wire = runStreamRequest(6, 2, IcomSession::kDefaultTxBufferMs, false,
+                                                    session, sent, serialSent, audioSent);
+        check(wire == 300 && session.negotiatedTxBufferMs() == 300,
+              "adaptiveTxBuffer=false preserves 300 ms default even on LAN");
+    }
+
+    // 3. Unknown RTT (neither ping nor handshake RTT recorded) stays fail-safe at 300 ms.
+    {
+        Packets ctrlSent;
+        Packets serialSent;
+        Packets audioSent;
+        IcomSession session;
+        Access::attachControl(session, ctrlSent);
+        Access::attachSerial(session, serialSent);
+        Access::attachAudio(session, audioSent);
+        Access::selectRadio(session, kSelectedRadio);
+        // Authenticate directly without login/renew timing or ping RTT.
+        Access::pending(session, 1);
+        Access::control(session, tokenReply(1, AuthId{}, 0));
+        const auto reqIt = std::find_if(ctrlSent.begin(), ctrlSent.end(),
+                                        [](const auto& p) { return p.size() == kLenConnInfo; });
+        check(reqIt != ctrlSent.end() && readBe32(*reqIt, 0x84) == 300
+                  && session.negotiatedTxBufferMs() == 300,
+              "unknown RTT with no ping or handshake sample stays at fail-safe 300 ms");
+    }
+
+    // 4. Handshake Login-RTT fallback seeding when control ping reply hasn't landed yet.
+    {
+        Packets ctrlSent;
+        Packets serialSent;
+        Packets audioSent;
+        IcomSession session;
+        Access::attachControl(session, ctrlSent);
+        Access::attachSerial(session, serialSent);
+        Access::attachAudio(session, audioSent);
+        // control->counters().rttMs remains -1 (no ping reply arrived yet).
+        Access::controlReady(session);
+        Access::backdateLoginSent(session, 22);
+        Access::control(session, loginReply());
+
+        const auto renewIt = std::find_if(ctrlSent.begin(), ctrlSent.end(),
+                                          [](const auto& p) { return isAuth(p, AuthKind::Renew); });
+        check(renewIt != ctrlSent.end(), "login reply emits initial token renewal");
+        if (renewIt != ctrlSent.end()) {
+            Access::backdateInitialRenewSent(session, 20);
+            Access::control(session, tokenReply(innerSeqOf(*renewIt), kLoginId, 0));
+        }
+        Access::control(session, capabilitiesPacket(kSelectedRadio));
+
+        const auto reqIt = std::find_if(ctrlSent.begin(), ctrlSent.end(),
+                                        [](const auto& p) { return p.size() == kLenConnInfo; });
+        const std::uint32_t wire = reqIt != ctrlSent.end() ? readBe32(*reqIt, 0x84) : 0u;
+        // Login RTT ~22 ms + Renew RTT ~20 ms -> avg ~21 ms, jitter ~2 ms -> 80 + 42 + 8 = 130 ms
+        // (allow 130..150 ms in case test runner adds a few ms of wall jitter).
+        check(wire >= 120 && wire <= 160 && session.negotiatedTxBufferMs() == static_cast<int>(wire),
+              "handshake Login/Token RTT seeds adaptive txBufferMs before first ping reply");
+    }
+}
+
+void testSessionTxLowLatencyQueueTightening()
+{
+    const auto makeFrame = [](float amplitude) {
+        return std::vector<float>(kAudioFrameBytes / sizeof(std::int16_t), amplitude);
+    };
+    const auto firstAudioSample = [](const Packets& packets) -> float {
+        std::vector<std::uint8_t> pcm;
+        for (const auto& p : packets) {
+            const auto payload = audioPayload(p);
+            pcm.insert(pcm.end(), payload.begin(), payload.end());
+        }
+        const auto decoded = decodeAudio(AudioCodec::Lpcm1ch16, pcm);
+        return decoded.empty() ? -99.0f : decoded.front();
+    };
+
+    TxTestAuthority authority;
+    check(authority.context.permitsDispatch(AetherSDR::TxCoordinator::monotonicMs()),
+          "local TX authority created for session TX queue test");
+
+    // 1. Default mode (txLowLatencyMode == false) retains >80 ms burst for modem/TCI callers.
+    {
+        Packets audioSent;
+        IcomSession session;
+        Access::attachAudio(session, audioSent);
+        check(!session.txLowLatencyMode(), "IcomSession defaults to 250 ms burst-safe TX mode");
+        for (int i = 1; i <= 6; ++i) {
+            session.sendAudio(makeFrame(static_cast<float>(i) * 0.1f), authority.context);
+        }
+        check(Access::txPendingBytes(session) == 6 * kAudioFrameBytes
+                  && Access::txDroppedFrames(session) == 0,
+              "default TX mode retains full 120 ms (6-frame) burst without dropping");
+        Access::txPump(session);
+        check(audioSent.size() == 2 && std::fabs(firstAudioSample(audioSent) - 0.1f) < 1e-3f
+                  && Access::txPendingBytes(session) == 5 * kAudioFrameBytes,
+              "default TX mode drains oldest frame first (0.1) and keeps remaining 5 frames");
+    }
+
+    // 2. Low-latency live-voice mode trims >80 ms bursts down to 40 ms and prevents latch.
+    {
+        Packets audioSent;
+        IcomSession session;
+        Access::attachAudio(session, audioSent);
+        session.setTxLowLatencyMode(true);
+        check(session.txLowLatencyMode(), "setTxLowLatencyMode(true) enables low-latency mode");
+
+        // 2a. Single 6-frame (120 ms) burst trims immediately to <= 40 ms (frames 5 and 6).
+        std::vector<float> burst;
+        burst.reserve(6 * (kAudioFrameBytes / sizeof(std::int16_t)));
+        for (int i = 1; i <= 6; ++i) {
+            const auto frame = makeFrame(static_cast<float>(i) * 0.1f);
+            burst.insert(burst.end(), frame.begin(), frame.end());
+        }
+        session.sendAudio(burst, authority.context);
+        check(Access::txPendingBytes(session) == TxPacketizer::kLiveVoiceTrimTargetBytes
+                  && Access::txDroppedFrames(session) == 4,
+              "single 6-frame burst in low-latency mode trims oldest 4 frames down to 40 ms");
+
+        Access::txPump(session);
+        check(audioSent.size() == 2 && std::fabs(firstAudioSample(audioSent) - 0.5f) < 1e-3f
+                  && Access::txPendingBytes(session) == kAudioFrameBytes,
+              "after burst trim, onTxPump transmits newest audio (0.5) leaving 20 ms cushion (0.6)");
+
+        // 2b. Incremental 6-frame backlog triggers trim at frame 5 (drops 1..3) and stays < 80 ms.
+        session.flushTxAudio();
+        audioSent.clear();
+        for (int i = 1; i <= 6; ++i) {
+            session.sendAudio(makeFrame(static_cast<float>(i) * 0.1f), authority.context);
+        }
+        check(Access::txPendingBytes(session) == 3 * kAudioFrameBytes,
+              "incremental 6-frame submit trims at frame 5 and bounds backlog to 60 ms (3 frames)");
+        Access::txPump(session);
+        check(audioSent.size() == 2 && std::fabs(firstAudioSample(audioSent) - 0.4f) < 1e-3f
+                  && Access::txPendingBytes(session) == 2 * kAudioFrameBytes,
+              "incremental trim preserves newest frames (0.4 sent, 0.5 & 0.6 queued)");
+
+        // 3. Exact 4-frame (80 ms) queue reaching onTxPump() also trims down to 40 ms before pop.
+        session.flushTxAudio();
+        check(Access::txPendingBytes(session) == 0, "flushTxAudio clears pending TX queue cleanly");
+        audioSent.clear();
+        for (int i = 1; i <= 4; ++i) {
+            session.sendAudio(makeFrame(static_cast<float>(i) * 0.1f), authority.context);
+        }
+        check(Access::txPendingBytes(session) == 4 * kAudioFrameBytes,
+              "exact 4-frame (80 ms) queue enters onTxPump");
+        Access::txPump(session);
+        check(audioSent.size() == 2 && std::fabs(firstAudioSample(audioSent) - 0.3f) < 1e-3f
+                  && Access::txPendingBytes(session) == kAudioFrameBytes,
+              "onTxPump trims 80 ms live-voice backlog down to 40 ms and pops 3rd frame (0.3)");
+
+        // 4. flushTxAudio() leaves nothing for onTxPump().
+        audioSent.clear();
+        session.flushTxAudio();
+        Access::txPump(session);
+        check(audioSent.empty() && Access::txPendingBytes(session) == 0,
+              "flushTxAudio discards queued audio so onTxPump emits nothing after key-off");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -1181,6 +1496,8 @@ int main(int argc, char** argv)
     testLivenessDeadAddressAndSleepWake();
     testCleanStopTeardownAndSocketTimeoutSuppression();
     testHighRttStereoAudioArqRecovery();
+    testAdaptiveTxBufferAndHandshakeRttFallback();
+    testSessionTxLowLatencyQueueTightening();
     QCoreApplication::processEvents();
     if (g_failures == 0) {
         std::printf("icom_session_lease_test: all checks passed\n");

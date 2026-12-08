@@ -37,6 +37,10 @@ public:
     // Live IC-705 validation in #4799 matched kappanhang at 300 ms. Keep the
     // session default and every drain calculation on this one source.
     static constexpr quint16 kDefaultTxBufferMs = 300;
+    static constexpr quint16 kMinAdaptiveTxBufferMs = 100;
+    static constexpr quint16 kMaxAdaptiveTxBufferMs = 300;
+
+    [[nodiscard]] static int computeAdaptiveTxBufferMs(int rttMs, int jitterMs) noexcept;
 
     struct Params {
         QHostAddress host;
@@ -57,6 +61,7 @@ public:
         // not sending audio — a receive-only session cannot key by accident.
         bool enableTx = true;
         quint16 txBufferMs = kDefaultTxBufferMs;
+        bool adaptiveTxBuffer = true;
         // Production lease timing. Tests override these values to exercise the
         // renewal watchdog without waiting more than a minute.
         int tokenRenewalMs = 60000;
@@ -130,6 +135,15 @@ public:
     // hold before its modulator. Measured from what is pending NOW, so a
     // finite-stream caller holds PTT for what is actually queued.
     [[nodiscard]] int txAudioDrainMs() const;
+    [[nodiscard]] int negotiatedTxBufferMs() const noexcept
+    {
+        return m_negotiatedTxBufferMs.load(std::memory_order_acquire);
+    }
+    Q_INVOKABLE void setTxLowLatencyMode(bool enabled);
+    [[nodiscard]] bool txLowLatencyMode() const noexcept
+    {
+        return m_txLowLatency.load(std::memory_order_acquire);
+    }
     // Discard queued transmit audio. Call on unkey.
     Q_INVOKABLE void flushTxAudio();
 
@@ -178,6 +192,8 @@ private:
     void cleanupDeadControlAssociation(const QHostAddress& host, quint16 controlPort,
                                        bool releaseLease);
     [[nodiscard]] bool isCurrentControlPacket(std::span<const std::uint8_t> packet) const;
+    void recordHandshakeRttSample(int sampleMs) noexcept;
+    void applyTxLowLatencyConfigLocked() noexcept;
     void requestStreamsIfReady();
     void openMediaStreams();
 
@@ -248,6 +264,12 @@ private:
 
     std::uint16_t m_serialSendSeq = 0;
     std::uint16_t m_audioSendSeq = 1;
+    std::optional<qint64> m_loginSentMonoMs;
+    std::optional<qint64> m_initialRenewSentMonoMs;
+    int m_handshakeRttMs = -1;
+    int m_handshakeJitterMs = 0;
+    std::atomic<int> m_negotiatedTxBufferMs{static_cast<int>(kDefaultTxBufferMs)};
+    std::atomic<bool> m_txLowLatency{false};
     mutable QMutex m_txMutex;
     // Wire clock for the transmit pump: frames owed since the current stream
     // started flowing, so a late or coalesced tick can pay back what it missed

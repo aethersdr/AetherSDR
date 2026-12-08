@@ -14,6 +14,7 @@
 #include <QUdpSocket>
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace AetherSDR::icom {
@@ -127,6 +128,41 @@ IcomSession::IcomSession(QObject* parent) : QObject(parent)
 
 IcomSession::~IcomSession() { stop(); }
 
+int IcomSession::computeAdaptiveTxBufferMs(int rttMs, int jitterMs) noexcept
+{
+    if (rttMs < 0) {
+        return static_cast<int>(kDefaultTxBufferMs);
+    }
+    const int clampedRtt = std::min(rttMs, 1000);
+    const int clampedJitter = std::clamp(jitterMs, 0, 1000);
+    const int raw = 80 + clampedRtt * 2 + clampedJitter * 4;
+    const int rounded = ((raw + 5) / 10) * 10;
+    return std::clamp(rounded, static_cast<int>(kMinAdaptiveTxBufferMs),
+                      static_cast<int>(kMaxAdaptiveTxBufferMs));
+}
+
+void IcomSession::recordHandshakeRttSample(int sampleMs) noexcept
+{
+    const int clamped = std::clamp(sampleMs, 0, 10000);
+    if (m_handshakeRttMs < 0) {
+        m_handshakeRttMs = clamped;
+        m_handshakeJitterMs = 0;
+    } else {
+        m_handshakeJitterMs = std::abs(clamped - m_handshakeRttMs);
+        m_handshakeRttMs = (m_handshakeRttMs + clamped) / 2;
+    }
+}
+
+void IcomSession::applyTxLowLatencyConfigLocked() noexcept
+{
+    if (m_txLowLatency.load(std::memory_order_acquire)) {
+        m_tx.setMaxPendingBytes(TxPacketizer::kLiveVoiceMaxPendingBytes);
+        m_tx.setTrimTargetBytes(TxPacketizer::kLiveVoiceTrimTargetBytes);
+    } else {
+        m_tx.setMaxPendingBytes(TxPacketizer::kMaxPendingBytes);
+    }
+}
+
 qint64 IcomSession::monotonicNowMs() const
 {
     if (!m_leaseClock.isValid()) {
@@ -157,6 +193,12 @@ bool IcomSession::start(const Params& params)
     stop();
     m_params = params;
     m_civAddress.store(params.civAddress, std::memory_order_release);
+    m_negotiatedTxBufferMs.store(static_cast<int>(params.txBufferMs),
+                                 std::memory_order_release);
+    m_loginSentMonoMs.reset();
+    m_initialRenewSentMonoMs.reset();
+    m_handshakeRttMs = -1;
+    m_handshakeJitterMs = 0;
     m_leaseClock.start();
     m_tokenRequestId = params.tokenRequestId != 0
         ? params.tokenRequestId
@@ -184,6 +226,7 @@ bool IcomSession::start(const Params& params)
     {
         QMutexLocker txLock(&m_txMutex);
         m_tx = TxPacketizer(params.codec);
+        applyTxLowLatencyConfigLocked();
         m_txContext = {};
         m_txPumpClock.invalidate();
         m_txFramesSent = 0;
@@ -564,6 +607,12 @@ void IcomSession::stop()
     m_innerSeq = 0;
     m_serialSendSeq = 0;
     m_audioSendSeq = 1;
+    m_loginSentMonoMs.reset();
+    m_initialRenewSentMonoMs.reset();
+    m_handshakeRttMs = -1;
+    m_handshakeJitterMs = 0;
+    m_negotiatedTxBufferMs.store(static_cast<int>(m_params.txBufferMs),
+                                 std::memory_order_release);
     m_civ.reset();
     flushTxAudio();
 }
@@ -606,6 +655,9 @@ void IcomSession::sendRenewal(const QString& reason)
         return;
     }
     const quint16 seq = m_innerSeq++;
+    if (!m_authOk.load(std::memory_order_acquire) && !m_initialRenewSentMonoMs.has_value()) {
+        m_initialRenewSentMonoMs = monotonicNowMs();
+    }
     {
         QMutexLocker lock(&m_stateMutex);
         m_pendingRenewals.insert(seq);
@@ -639,6 +691,7 @@ void IcomSession::onControlReady()
                    << (m_params.password.isEmpty() ? "EMPTY)" : "supplied)")
                    << "token request"
                    << QStringLiteral("0x%1").arg(m_tokenRequestId, 4, 16, QLatin1Char('0'));
+    m_loginSentMonoMs = monotonicNowMs();
     m_control->sendTracked(buildLogin(m_control->localSessionId(), m_control->remoteSessionId(),
                                       m_innerSeq++, m_tokenRequestId,
                                       m_params.username.toStdString(),
@@ -673,6 +726,11 @@ void IcomSession::onControlPayload(const QByteArray& packet)
             return;
         case LoginResult::Ok:
             break;
+        }
+        if (m_loginSentMonoMs.has_value()) {
+            recordHandshakeRttSample(static_cast<int>(
+                std::max<qint64>(0, monotonicNowMs() - *m_loginSentMonoMs)));
+            m_loginSentMonoMs.reset();
         }
         m_authId = id;
         qCInfo(lcIcom) << "login accepted — sending first auth + token request";
@@ -768,6 +826,11 @@ void IcomSession::onControlPayload(const QByteArray& packet)
                 m_lastRenewalResult = QStringLiteral("accepted");
             }
             qCInfo(lcIcom) << "RS-BA1 token renewal accepted: seq" << reply.innerSeq;
+        }
+        if (initialToken && m_initialRenewSentMonoMs.has_value()) {
+            recordHandshakeRttSample(static_cast<int>(
+                std::max<qint64>(0, monotonicNowMs() - *m_initialRenewSentMonoMs)));
+            m_initialRenewSentMonoMs.reset();
         }
         {
             QMutexLocker lock(&m_stateMutex);
@@ -959,7 +1022,34 @@ void IcomSession::requestStreamsIfReady()
     // sockets are bound before the handshake runs.
     req.civLocalPort   = m_serial->localPort();
     req.audioLocalPort = m_audio->localPort();
-    req.txBufferMs = m_params.txBufferMs;
+
+    const IcomStream::Counters controlStats = m_control->counters();
+    int measuredRttMs = controlStats.rttMs;
+    int measuredJitterMs = controlStats.jitterMs;
+    const char* rttSource = "ping";
+    if (measuredRttMs < 0) {
+        if (m_handshakeRttMs >= 0) {
+            measuredRttMs = m_handshakeRttMs;
+            measuredJitterMs = m_handshakeJitterMs;
+            rttSource = "handshake";
+        } else {
+            rttSource = "unknown";
+        }
+    }
+    quint16 effectiveTxBufferMs = m_params.txBufferMs;
+    if (m_params.adaptiveTxBuffer && m_params.txBufferMs == kDefaultTxBufferMs) {
+        effectiveTxBufferMs = static_cast<quint16>(
+            computeAdaptiveTxBufferMs(measuredRttMs, measuredJitterMs));
+    }
+    m_negotiatedTxBufferMs.store(static_cast<int>(effectiveTxBufferMs),
+                                 std::memory_order_release);
+    qCInfo(lcIcom) << "negotiated txBufferMs=" << effectiveTxBufferMs
+                   << "(adaptive=" << m_params.adaptiveTxBuffer
+                   << "configured=" << m_params.txBufferMs
+                   << "rttMs=" << measuredRttMs
+                   << "jitterMs=" << measuredJitterMs
+                   << "source=" << rttSource << ")";
+    req.txBufferMs = effectiveTxBufferMs;
     req.enableTx   = m_params.enableTx;
 
     m_control->sendTracked(buildStreamRequest(req));
@@ -982,12 +1072,18 @@ void IcomSession::openMediaStreams()
 
     if (m_control) {
         const IcomStream::Counters controlStats = m_control->counters();
-        if (controlStats.rttMs >= 0) {
+        int fallbackRttMs = controlStats.rttMs;
+        int fallbackJitterMs = controlStats.jitterMs;
+        if (fallbackRttMs < 0 && m_handshakeRttMs >= 0) {
+            fallbackRttMs = m_handshakeRttMs;
+            fallbackJitterMs = m_handshakeJitterMs;
+        }
+        if (fallbackRttMs >= 0) {
             if (m_serial) {
-                m_serial->setFallbackRtt(controlStats.rttMs, controlStats.jitterMs);
+                m_serial->setFallbackRtt(fallbackRttMs, fallbackJitterMs);
             }
             if (m_audio) {
-                m_audio->setFallbackRtt(controlStats.rttMs, controlStats.jitterMs);
+                m_audio->setFallbackRtt(fallbackRttMs, fallbackJitterMs);
             }
         }
     }
@@ -1296,6 +1392,11 @@ void IcomSession::onTxPump()
             return;
         }
 
+        if (m_txLowLatency.load(std::memory_order_acquire)
+            && m_tx.pendingBytes() >= TxPacketizer::kLiveVoiceMaxPendingBytes) {
+            (void)m_tx.trimOldestFramesTo(TxPacketizer::kLiveVoiceTrimTargetBytes);
+        }
+
         // Frames due since this stream started flowing: one on the first tick,
         // then one per kTxPumpMs of wall clock. AudioEngine and AetherModem may
         // submit larger blocks to build a jitter cushion; that queue depth changes
@@ -1353,7 +1454,14 @@ int IcomSession::txAudioDrainMs() const
     const std::size_t pendingFrames =
         (m_tx.pendingBytes() + kAudioFrameBytes - 1) / kAudioFrameBytes;
     return static_cast<int>(pendingFrames) * kTxPumpMs + kTxPumpMs
-        + static_cast<int>(m_params.txBufferMs);
+        + negotiatedTxBufferMs();
+}
+
+void IcomSession::setTxLowLatencyMode(bool enabled)
+{
+    QMutexLocker txLock(&m_txMutex);
+    m_txLowLatency.store(enabled, std::memory_order_release);
+    applyTxLowLatencyConfigLocked();
 }
 
 bool IcomSession::ownsCivStream() const noexcept
@@ -1555,6 +1663,8 @@ QVariantMap IcomSession::transportDiagnostics() const
     out.insert(QStringLiteral("media"), QVariantMap{
         {QStringLiteral("rxChannels"), rxChannels()},
         {QStringLiteral("sampleRateHz"), m_params.sampleRateHz},
+        {QStringLiteral("txBufferMs"), negotiatedTxBufferMs()},
+        {QStringLiteral("txLowLatencyMode"), txLowLatencyMode()},
         {QStringLiteral("receivedPackets"), QVariant::fromValue<qulonglong>(rxPackets)},
         {QStringLiteral("receivedFrames"), QVariant::fromValue<qulonglong>(rxFrames)},
         {QStringLiteral("concealedFrames"), QVariant::fromValue<qulonglong>(rxConcealedFrames)},
