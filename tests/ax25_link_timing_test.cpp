@@ -71,21 +71,21 @@ LinkTimingProfile vhf1200()
 
 static void testFrameAirtime()
 {
-    // HF 300, paclen 64 (80 preamble + 3 postamble flags = 83 flags):
-    // 82 on-air bytes * 8 * 1.02 = 669 bits, plus 83 * 8 = 664 bits -> ~4444 ms.
+    // HF 300, paclen 64 (80 preamble + 8 postamble flags = 88 flags):
+    // 82 on-air bytes * 8 * 1.02 = 669 bits, plus 88 * 8 = 704 bits -> ~4577 ms.
     const int hfFrame = ax25::frameAirtimeMs(hf300(), 64);
-    CHECK(hfFrame > 4350 && hfFrame < 4550, "HF 300 paclen-64 I-frame is ~4.44 s on the air");
+    CHECK(hfFrame > 4450 && hfFrame < 4700, "HF 300 paclen-64 I-frame is ~4.58 s on the air");
 
     // A supervisory frame (no info field, no PID) is 17 bytes but still pays
     // the full preamble — which is why the preamble dominates the HF budget.
     const int hfAck = ax25::frameAirtimeMs(hf300(), -1);
-    CHECK(hfAck > 2600 && hfAck < 2760, "HF 300 supervisory frame is ~2.68 s on the air");
+    CHECK(hfAck > 2700 && hfAck < 2920, "HF 300 supervisory frame is ~2.81 s on the air");
     CHECK(hfAck > ax25::frameAirtimeMs(hf300(), 64) / 2,
           "on HF the preamble dominates: an empty ack costs more than half a full frame");
 
     // Same frame at 1200 baud is four times quicker.
     const int vhfFrame = ax25::frameAirtimeMs(vhf1200(), 128);
-    CHECK(vhfFrame > 1350 && vhfFrame < 1500, "VHF 1200 paclen-128 I-frame is ~1.43 s");
+    CHECK(vhfFrame > 1400 && vhfFrame < 1550, "VHF 1200 paclen-128 I-frame is ~1.47 s");
 
     // Digipeater hops add 7 address bytes each.
     LinkTimingProfile viaTwo = vhf1200();
@@ -750,9 +750,10 @@ static void testAdaptiveT1AndBackoff()
     CHECK(ax25::backoffT1Ms(5000, 1, -1.0) == 6750 && ax25::backoffT1Ms(5000, 1, 1.0) == 8250,
           "jitter spans +/-10%");
 
-    // Live connection backoff on retries.
+    // Live connection backoff on retries (HF 300 uses 1.5x..3.0x QSB backoff).
     Ax25Connection link;
     link.setLocalAddress(call("N0AAA"));
+    link.setLinkProfile(hf300());
     link.setRetryTimeoutMs(1000);
     link.setDeterministicJitterForTest(0.0);
     QObject::connect(&link, &Ax25Connection::sendFrame, [](const QByteArray&) {});
@@ -761,7 +762,21 @@ static void testAdaptiveT1AndBackoff()
     CHECK(link.effectiveT1Ms() == 1000, "initial T1 equals base");
     const bool retried = spinUntil([&] { return link.retries() >= 1; }, 2500);
     CHECK(retried, "first T1 timeout fires");
-    CHECK(link.effectiveT1Ms() == 1500, "effective T1 backs off to 1.5x on retry 1");
+    CHECK(link.effectiveT1Ms() == 1500, "HF effective T1 backs off to 1.5x on retry 1");
+
+    // Direct VHF 1200 uses gentler backoff (+15% per retry, capped at 1.5x) so
+    // interactive BBS sessions never stall for 15-18 s between retries.
+    Ax25Connection vhfLink;
+    vhfLink.setLocalAddress(call("KI6BCJ-7"));
+    vhfLink.setLinkProfile(vhf1200());
+    vhfLink.setRetryTimeoutMs(1000);
+    vhfLink.setDeterministicJitterForTest(0.0);
+    QObject::connect(&vhfLink, &Ax25Connection::sendFrame, [](const QByteArray&) {});
+    vhfLink.connectTo(call("SJVBBS-1"));
+    const bool vhfRetried = spinUntil([&] { return vhfLink.retries() >= 1; }, 2500);
+    CHECK(vhfRetried, "VHF first T1 timeout fires");
+    CHECK(vhfLink.effectiveT1Ms() == 1150,
+          "direct VHF 1200 backs off gently to 1.15x on retry 1 (not 1.5x)");
 }
 
 static void testDeferredUnpolledRejViaT2()
@@ -884,11 +899,13 @@ static void testRnrBusyPollingAndTimerRecovery()
     link.onFrameReceived(Frame::makeS(call("N0AAA"), call("N0BBB"), FrameType::RR, 1, true, false));
     CHECK(link.unacked() == 0, "clearing RR acknowledges frame 0");
 
-    // Now test AX.25 v2.2 Timer Recovery saving a lost RR ack without resending the I-frame.
-    link.sendData(QByteArray("frame1\r"));
+    // Now test AX.25 v2.2 Timer Recovery saving a lost RR ack on a bulky (>= 64 B)
+    // I-frame without resending the whole payload.
+    const QByteArray bulkyPayload(80, 'X');
+    link.sendData(bulkyPayload);
     sent.clear();
     const bool trPolled = spinUntil([&] { return link.stats().timerRecoveryPolls >= 1; }, 2500);
-    CHECK(trPolled, "first T1 timeout enters Timer Recovery with short RR(P=1) probe");
+    CHECK(trPolled, "first T1 timeout on bulky I-frame enters Timer Recovery with RR(P=1) probe");
     CHECK(link.stats().iResent == 0, "Timer Recovery probe avoids immediately resending bulky I-frame");
     CHECK(!sent.isEmpty() && sent.first().type == FrameType::RR && sent.first().pollFinal,
           "Timer Recovery emits RR(P=1)");
@@ -898,10 +915,24 @@ static void testRnrBusyPollingAndTimerRecovery()
     CHECK(link.unacked() == 0 && link.stats().iResent == 0,
           "lost-RR recovered via short RR(P=1) probe with zero I-frame retransmissions");
 
+    // Short single commands (< 64 B, e.g. "r 20326\r") retransmit directly with
+    // P=1 on T1 expiry instead of wasting a full round on an RR(P=1) probe.
+    const quint32 probesBeforeShort = link.stats().timerRecoveryPolls;
+    link.sendData(QByteArray("r 20326\r"));
+    sent.clear();
+    const bool shortResent = spinUntil([&] { return link.stats().iResent >= 1; }, 2500);
+    CHECK(shortResent, "short command (<64 B) retransmits I-frame directly on first T1 expiry");
+    CHECK(link.stats().timerRecoveryPolls == probesBeforeShort,
+          "short command does not waste a retry round on RR(P=1) Timer Recovery probe");
+    CHECK(!sent.isEmpty() && sent.first().type == FrameType::I && sent.first().pollFinal,
+          "direct short-command retransmit carries P=1");
+    link.onFrameReceived(Frame::makeS(call("N0AAA"), call("N0BBB"), FrameType::RR, 3, true, false));
+    CHECK(link.unacked() == 0, "short command acked cleanly");
+
     // RNR with empty send window (outstanding==0) + newly queued sendData() must still
     // poll on T1 rather than freezing for T3 (60-300 s).
     sent.clear();
-    link.onFrameReceived(Frame::makeS(call("N0AAA"), call("N0BBB"), FrameType::RNR, 2, false, false));
+    link.onFrameReceived(Frame::makeS(call("N0AAA"), call("N0BBB"), FrameType::RNR, 3, false, false));
     link.sendData(QByteArray("queued-while-busy\r"));
     CHECK(link.unacked() == 0 && link.sendQueueBytes() > 0, "data held while peer busy");
     const bool busyQueuedPolled = spinUntil([&] {

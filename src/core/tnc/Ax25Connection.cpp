@@ -87,7 +87,12 @@ int Ax25Connection::effectiveT1Ms() const
         return m_t1Ms;
     }
     const int floorMs = std::min(m_t1Ms, ax25::kAx25MinT1Ms);
-    const double scale = std::min(3.0, 1.0 + 0.5 * static_cast<double>(m_retryCount));
+    // Direct VHF FM paths recover quickly and should not stall for 15-18 s
+    // per retry; reserve the wider 3.0x backoff for HF QSB fades and digi hops.
+    const bool directVhf = (m_profile.baud >= 1200 && m_profile.digiHops == 0);
+    const double step = directVhf ? 0.15 : 0.5;
+    const double maxScale = directVhf ? 1.5 : 3.0;
+    const double scale = std::min(maxScale, 1.0 + step * static_cast<double>(m_retryCount));
     const double jitter = 1.0 + 0.10 * nextJitterUnit();
     const int ms = static_cast<int>(std::lround(m_t1Ms * scale * jitter));
     return std::clamp(ms, floorMs, ax25::kAx25MaxT1Ms);
@@ -347,10 +352,12 @@ void Ax25Connection::recordRttSample(int seq)
     ++m_stats.rttSamples;
 
     // Jacobson / RFC 6298 smoothed RTT + variance (AX.25 v2.2 SRT/T1V analogue).
+    // Start variance at 0.25*sample (not 0.5*sample) because initial T1 is
+    // already model-calibrated; 0.5*sample inflates T1 to 3x RTT after 1 packet.
     const double sample = static_cast<double>(rtt);
     if (!m_srttInitialized) {
         m_srttMs = sample;
-        m_rttVarMs = sample * 0.5;
+        m_rttVarMs = sample * 0.25;
         m_srttInitialized = true;
     } else {
         const double err = sample - m_srttMs;
@@ -1384,10 +1391,24 @@ void Ax25Connection::onT1Timeout()
     if (outstanding() > 0) {
         updateAdaptivePaclenOnRetry();
         // AX.25 v2.2 State 4 (Timer Recovery): send a short RR(P=1) checkpoint
-        // probe first to discover peer N(R) without re-sending bulky I-frames
-        // when only the peer's RR ack was lost. If the probe itself times out,
-        // fall through to retransmitUnacked().
-        if (m_timerRecoveryEnabled && !m_timerRecovery) {
+        // probe first only when resending would cost meaningful airtime (a
+        // multi-frame window or >= 64 B I-frame payload). For a single short
+        // command (< 64 B like "r 20326"), retransmitting the I-frame directly
+        // with P=1 both polls the peer and delivers the command in one burst.
+        constexpr int kMinPayloadBytesForTimerRecoveryProbe = 64;
+        int unackedPayloadBytes = 0;
+        for (int i = 0; i < outstanding(); ++i) {
+            const int seq = (m_va + i) % 8;
+            if (m_iFrameValid[seq]) {
+                const auto decoded = Frame::decode(m_sentIFrames[seq]);
+                if (decoded) {
+                    unackedPayloadBytes += decoded->info.size();
+                }
+            }
+        }
+        const bool worthProbing =
+            (outstanding() > 1) || (unackedPayloadBytes >= kMinPayloadBytesForTimerRecoveryProbe);
+        if (m_timerRecoveryEnabled && worthProbing && !m_timerRecovery) {
             m_timerRecovery = true;
             ++m_stats.timerRecoveryPolls;
             emit activity(QStringLiteral("Timer recovery probe RR(P=1) (try %1/%2)")

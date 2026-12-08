@@ -150,8 +150,7 @@ constexpr int kIcomPttConfirmTimeoutMs = 2000;
 // Default TX tail: safety floor after measured backend drain completes.
 // Keep short (40 ms; 3 HDLC postamble flags already flush the modulator) so
 // half-duplex TX->RX turnaround does not clip fast remote replies.
-constexpr int kTxTailDefaultMs = 40;
-constexpr int kTxDrainMarginMs = 20;
+constexpr int kTxTailDefaultMs = 150;
 constexpr int kCsmaVhfDwaitMs = 100;
 constexpr int kCsmaHfDwaitMs = 200;
 constexpr int kCsmaMaxBusyMs = 5000;
@@ -3165,13 +3164,11 @@ void Ax25HfPacketDecodeDialog::handleTxAudioFinished(quint64 token, int drainMs)
     m_txAwaitingAudioFinish = false;
 
     // The backend measured what is actually still queued on its side (host
-    // queue after padding plus the radio's own TX buffer). Do not double-count
-    // silent m_txTailMs on top of a measured drain budget: wait only for the
-    // drain plus a small margin, or the explicit operator TX tail if larger.
+    // queue after padding plus the radio's own TX buffer). Hold PTT for the
+    // measured drain budget plus the operator's TX tail so network/radio
+    // pipeline jitter never unkeys on top of the closing flag or FCS.
     const int drainBudgetMs = std::max(0, drainMs);
-    const int unkeyDelayMs = (drainBudgetMs > 0)
-        ? std::max(drainBudgetMs + kTxDrainMarginMs, m_txTailMs)
-        : m_txTailMs;
+    const int unkeyDelayMs = drainBudgetMs + m_txTailMs;
     appendSystemLine(QStringLiteral(
         "AX.25 TX path flushed; waiting %1 ms before unkey (%2 ms drain, %3 ms tail).")
         .arg(unkeyDelayMs)

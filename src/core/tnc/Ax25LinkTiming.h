@@ -21,9 +21,9 @@ namespace AetherSDR::ax25 {
 // far end's AGC/PLL, so don't shorten it unilaterally.
 inline constexpr int kAx25Hf300PreambleFlags = 80;   // ~2.13 s at 300 baud
 inline constexpr int kAx25Vhf1200PreambleFlags = 64; // ~0.43 s at 1200 baud
-// 3 trailing flags (~20 ms at 1200 baud, ~80 ms at 300 baud) flush the
-// modulator cleanly without holding dead carrier over a fast remote reply.
-inline constexpr int kAx25TxPostambleFlags = 3;
+// 8 trailing flags (~53 ms at 1200 baud, ~213 ms at 300 baud) protect the
+// closing flag and FCS against radio/LAN PTT-release clipping.
+inline constexpr int kAx25TxPostambleFlags = 8;
 
 // Fixed on-air overhead of an AX.25 frame, in bytes.
 inline constexpr int kAx25AddressBytes = 14;   // dest + src
