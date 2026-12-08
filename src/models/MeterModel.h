@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QString>
 
+#include <cstdint>
 #include <optional>
 
 // MeterDef moved to the core backend layer (aetherd RFC 2.3 / #4070) so the
@@ -200,6 +201,11 @@ public:
     // this one; ageing only the aggregate stamp exercises nothing the SWR
     // gate reads.
     void setLastSwrUpdateMsForTest(qint64 ms);
+    // Test seam: feed converted meter values with an explicit receipt
+    // (including zero monotonicNs for legacy timestamp-less callers).
+    void updateValuesWithReceiptForTest(const QVector<quint16>& ids,
+                                        const QVector<float>& vals,
+                                        ReceiveReceipt receipt);
 
     // Convenience: mic peak level (dBFS) and radio-provided compression (dB).
     float micPeak()  const { return m_micPeak; }
@@ -521,6 +527,9 @@ private:
     float m_swr{1.0f};
     qint64 m_lastTxMeterUpdateMs{0};
     qint64 m_lastFwdPowerUpdateMs{0};
+    std::int64_t m_lastFwdPowerReceiptNs{0};
+    bool m_fwdPowerFastCadence{false};
+    int m_fwdPowerSlowStreak{0};
     qint64 m_lastReflectedPowerUpdateMs{0};
     qint64 m_lastSwrUpdateMs{0};
     float m_micPeak{-50.0f};
