@@ -194,6 +194,8 @@ private:
     friend struct IcomCivBackendTestAccess;
 
     void sendDisconnectSafetyWrites(bool abortCw);
+    void startSession(const IcomSession::Params& params, std::uint64_t sessionGeneration);
+    void cancelPendingHostLookup();
     void sendStandbyCiv(const std::vector<std::uint8_t>& frame);
     void handleStandbyCivFrame(const CivFrame& frame);
     void finishStandbyDisconnect(const QString& message);
@@ -487,6 +489,7 @@ private:
     std::optional<qint64> m_lastScopeRejectionWarningAt;
 
     std::unique_ptr<IcomSession> m_session;
+    int m_pendingHostLookupId = -1;
     std::uint64_t m_sessionGeneration = 0;
     const IcomModel* m_model = nullptr;
     std::string m_ic7110Market;
