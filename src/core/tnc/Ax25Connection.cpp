@@ -117,6 +117,14 @@ void Ax25Connection::notifyTxStarted()
         && m_iFrameValid[m_lastSentSeq] && !m_iFrameResent[m_lastSentSeq]) {
         m_iFrameSentMs[m_lastSentSeq] = m_lastTxStartedMs;
     }
+    // Extend the pending-TX safety watchdog once audio actually starts keying
+    // so T1 never expires mid-transmission and queues a duplicate retry behind it.
+    if (m_externalTxPacing && m_t1PendingTx && m_t1 && m_t1->isActive()) {
+        const int timeoutMs = effectiveT1Ms();
+        const int watchdogMs = std::min(ax25::kAx25MaxT1Ms + kTxPendingSafetyMarginMs,
+                                        timeoutMs + expectedIFrameAirtimeMs() + kTxPendingSafetyMarginMs);
+        m_t1->start(watchdogMs);
+    }
 }
 
 void Ax25Connection::notifyTxCompleted()

@@ -154,7 +154,7 @@ constexpr int kTxTailDefaultMs = 40;
 constexpr int kTxDrainMarginMs = 20;
 constexpr int kCsmaVhfDwaitMs = 100;
 constexpr int kCsmaHfDwaitMs = 200;
-constexpr int kCsmaMaxBusyMs = 15000;
+constexpr int kCsmaMaxBusyMs = 5000;
 constexpr int kCsmaMaxPersistDeferrals = 20;
 constexpr int kTxChunkMs = 20;
 // TX jitter buffer: how far ahead of real time we keep the radio's TX FIFO.
