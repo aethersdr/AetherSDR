@@ -147,11 +147,18 @@ struct IcomCivBackendTestAccess {
         return b.confirmationFor(write) == read && b.semanticKey(write) == b.semanticKey(read);
     }
 
+    static void clearQueue(IcomCivBackend& backend)
+    {
+        (void)backend.m_civScheduler.reset();
+    }
+
     static bool queuedFrame(const IcomCivBackend& backend, const std::vector<std::uint8_t>& frame)
     {
+        const auto match = [&](const auto& request) { return request.request.frame == frame; };
         return std::any_of(backend.m_civScheduler.m_queue.begin(),
-                           backend.m_civScheduler.m_queue.end(),
-                           [&](const auto& request) { return request.request.frame == frame; });
+                           backend.m_civScheduler.m_queue.end(), match)
+            || std::any_of(backend.m_civScheduler.m_inFlight.begin(),
+                           backend.m_civScheduler.m_inFlight.end(), match);
     }
 
     // Longest holdoff for a matching read. A range transition can already have queued an immediate read.
@@ -303,13 +310,13 @@ int main(int argc, char** argv)
                   "unknown IC-705 frequency declines an ATT write");
             for (const auto hz : {74'799'999ULL, 74'800'000ULL, 145'500'000ULL, 14'200'000ULL}) {
                 IcomCivBackendTestAccess::frequencyReply(att, hz);
-                const int before = writes;
-                const auto queued = IcomCivBackendTestAccess::queuedRequestCount(att);
+                IcomCivBackendTestAccess::clearQueue(att);
                 att.setPanAttenuator({}, 1);
                 const bool available = hz < 74'800'000;
-                check(writes == before + int(available)
-                          && (available || IcomCivBackendTestAccess::queuedRequestCount(att) == queued),
-                      "ATT writes and optimistic state follow confirmed IC-705 receive range");
+                const bool attQueued = IcomCivBackendTestAccess::queuedFrame(
+                    att, cmdSetAttenuator(ic705->civAddress, 20));
+                check(writes == 0 && attQueued == available,
+                      "ATT writes follow confirmed IC-705 receive range without optimistic emission");
             }
             check(labelCounts == QList<int>{2, 1, 2},
                   "ATT availability changes once per confirmed range crossing");
@@ -352,8 +359,15 @@ int main(int argc, char** argv)
                       && caps.txPowerMaxWattsAt(14'200'000.0) == 100.0,
                   "IC-7300MK2 retains its unbanded 100 W capability path");
             check(!caps.hasAgcThreshold && !caps.hasAmCarrierLevel && caps.voxControl
-                      && !caps.voxControl->hasDelay,
-                  "IC-7300MK2 declares unimplemented controls unavailable");
+                      && caps.voxControl->hasDelay,
+                  "IC-7300MK2 declares unimplemented controls unavailable and VOX delay available");
+            if (const IcomModel* ic9700 = modelForName("IC-9700")) {
+                IcomCivBackend b9700;
+                IcomCivBackendTestAccess::selectModel(b9700, *ic9700);
+                const RadioCapabilities c9700 = b9700.capabilities();
+                check(c9700.voxControl && !c9700.voxControl->hasDelay,
+                      "IC-9700 keeps VOX delay disabled when voxDelayItem is unset");
+            }
             check(caps.txMonitorControl && caps.speechProcessorControl
                       && caps.speechProcessorControl->levelMaximum == 10
                       && caps.speechProcessorControl->label == QStringLiteral("COMP"),

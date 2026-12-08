@@ -64,6 +64,45 @@ struct IcomCivBackendTestAccess {
     {
         return backend.txAudioGateOpen();
     }
+
+    static void attachSession(IcomCivBackend& backend, std::uint8_t address)
+    {
+        backend.m_session = std::make_unique<IcomSession>();
+        backend.m_session->setCivAddress(address);
+        backend.m_civReported = address;
+        backend.m_civModelId = address;
+    }
+
+    static void queueTxMeterRead(IcomCivBackend& backend, std::uint8_t sub)
+    {
+        const auto frame = cmdReadMeter(backend.m_session->civAddress(), sub);
+        backend.queueRead(frame, backend.semanticKey(frame),
+                          IcomCivScheduler::Priority::ActiveMeter);
+    }
+
+    static void pumpAt(IcomCivBackend& backend, qint64 atMs)
+    {
+        backend.pumpCiv(atMs);
+    }
+
+    static std::size_t inFlightCount(const IcomCivBackend& backend)
+    {
+        return backend.m_civScheduler.stats().inFlightCount;
+    }
+
+    static std::string inFlightKey(const IcomCivBackend& backend)
+    {
+        return backend.m_civScheduler.stats().inFlightKey;
+    }
+
+    static qint64 now(const IcomCivBackend& backend) { return backend.nowMs(); }
+
+    static void clearSchedulerForTxPipeline(IcomCivBackend& backend)
+    {
+        (void)backend.m_civScheduler.reset();
+        backend.m_civScheduler.setTxActive(true);
+        backend.updateReadPipelineWidth();
+    }
 };
 
 } // namespace AetherSDR::icom
@@ -236,6 +275,86 @@ void testClientUnkeyClearsDerivedForwardPower()
           "clearing the derived wattage does not publish an optimistic RX edge");
 }
 
+void testEmergencyUnkeyPreemptsThreeInFlightTxMeters()
+{
+    const IcomModel* ic705 = modelForId(0xA4);
+    check(ic705 != nullptr, "unkey preemption fixture resolves IC-705");
+    if (!ic705) {
+        return;
+    }
+
+    TxTestAuthority authority;
+    IcomCivBackend backend;
+    backend.setTransmitContext(authority.context);
+    IcomCivBackendTestAccess::prepareGeneration(backend, 1);
+    IcomCivBackendTestAccess::selectModel(backend, *ic705);
+    IcomCivBackendTestAccess::attachSession(backend, 0xA4);
+    backend.setMeterVisible(MeterId::Power, true);
+    backend.setMeterVisible(MeterId::Swr, true);
+    backend.setMeterVisible(MeterId::Alc, true);
+
+    IcomCivBackendTestAccess::deliver(backend, pttReadback(0xA4, true), 1);
+    IcomCivBackendTestAccess::clearSchedulerForTxPipeline(backend);
+
+    // Put all 3 TX triplet meter reads in flight at +0, +12, +24 ms.
+    const qint64 t0 = std::max<qint64>(1000, IcomCivBackendTestAccess::now(backend) + 100);
+    IcomCivBackendTestAccess::queueTxMeterRead(backend, meter::kPower);
+    IcomCivBackendTestAccess::queueTxMeterRead(backend, meter::kSwr);
+    IcomCivBackendTestAccess::queueTxMeterRead(backend, meter::kAlc);
+    IcomCivBackendTestAccess::pumpAt(backend, t0);
+    IcomCivBackendTestAccess::pumpAt(backend, t0 + 12);
+    IcomCivBackendTestAccess::pumpAt(backend, t0 + 24);
+    check(IcomCivBackendTestAccess::inFlightCount(backend) == 3,
+          "all 3 TX meter reads are concurrently in flight before unkey");
+
+    // Stage one Po reading into the pending triplet, then unkey immediately.
+    CivFrame po;
+    po.to = kControllerAddress;
+    po.from = 0xA4;
+    po.cmd = cmd::kMeter;
+    po.hasSub = true;
+    po.sub = meter::kPower;
+    po.data = {0x01, 0x43};
+    IcomCivBackendTestAccess::deliver(backend, po, 1);
+
+    bool zeroed = false;
+    bool leakedNonZeroTxPower = false;
+    int batchCount = 0;
+    QObject::connect(&backend, &IRadioBackend::meterUpdate, &backend,
+                     [&](const QString& name, double value) {
+        if (name == QStringLiteral("TX:FWDPWR") && value == 0.0) {
+            zeroed = true;
+        } else if (name == QStringLiteral("TX:FWDPWR") && value > 0.0) {
+            leakedNonZeroTxPower = true;
+        }
+    });
+    QObject::connect(&backend, &IRadioBackend::receiveMetersReady, &backend,
+                     [&](const ReceiveMeterBatch&) { ++batchCount; });
+
+    backend.setKeying(false, authority.operation);
+    check(IcomCivBackendTestAccess::inFlightCount(backend) == 1
+              && IcomCivBackendTestAccess::inFlightKey(backend) == "ptt",
+          "Emergency 1C 00 00 unkey immediately preempts in-flight TX meter pipeline");
+    check(zeroed && batchCount == 0,
+          "Emergency unkey discards staged TX triplet and zeros TX:FWDPWR");
+
+    // Late in-flight Po/SWR/ALC replies arriving both before AND after 1C 00 00
+    // confirmation must not leak non-zero TX:FWDPWR or receiveMetersReady batches.
+    CivFrame swr = po;
+    swr.sub = meter::kSwr;
+    swr.data = {0x00, 0x48};
+    CivFrame alc = po;
+    alc.sub = meter::kAlc;
+    alc.data = {0x00, 0x60};
+    IcomCivBackendTestAccess::deliver(backend, po, 1);
+    IcomCivBackendTestAccess::deliver(backend, pttReadback(0xA4, false), 1);
+    IcomCivBackendTestAccess::deliver(backend, po, 1);
+    IcomCivBackendTestAccess::deliver(backend, swr, 1);
+    IcomCivBackendTestAccess::deliver(backend, alc, 1);
+    check(!leakedNonZeroTxPower && batchCount == 0,
+          "late displaced TX triplet replies after 1C 00 00 emit neither TX:FWDPWR nor batch");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -243,6 +362,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     testCommandIsIntentAndReadbackIsState();
     testClientUnkeyClearsDerivedForwardPower();
+    testEmergencyUnkeyPreemptsThreeInFlightTxMeters();
     if (failures == 0) {
         std::cout << "icom_ptt_authority_test: all checks passed\n";
     }
