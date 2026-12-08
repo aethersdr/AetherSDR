@@ -4,6 +4,7 @@
 // runs synchronously (nested signal emission) — no DSP, radio, or event loop —
 // exactly mirroring how pms_mailbox_test exercises the answering side.
 
+#include "core/tnc/AnsiTerminalBuffer.h"
 #include "core/tnc/Ax25.h"
 #include "core/tnc/Ax25Connection.h"
 #include "core/tnc/HeardList.h"
@@ -508,6 +509,240 @@ static void testConvAndStatusCommands()
     CHECK(client.mode() == TncTerminal::Mode::Converse, "CONV returns to converse mode");
 }
 
+// New TNC parameter commands (FRACK, RETRY, PACLEN, TXDELAY, TXTAIL, MONITOR,
+// ANSI, CHARSET, DISP, CLEAR) and requiresTxAuthorization().
+static void testTncParameterCommands()
+{
+    TncTerminal client;
+    client.setMyCall(QStringLiteral("KI6BCJ-7"));
+
+    int configChanges = 0;
+    int clearCalls = 0;
+    QStringList out;
+    QObject::connect(&client, &TncTerminal::configChanged, [&] { ++configChanges; });
+    QObject::connect(&client, &TncTerminal::clearRequested, [&] { ++clearCalls; });
+    QObject::connect(&client, &TncTerminal::output, [&](const QString& t) { out += t; });
+
+    // Local commands do not require TX authorization; CONNECT/BYE do.
+    CHECK(!client.requiresTxAuthorization(QStringLiteral("DISP")), "DISP needs no TX auth");
+    CHECK(!client.requiresTxAuthorization(QStringLiteral("HELP")), "HELP needs no TX auth");
+    CHECK(!client.requiresTxAuthorization(QStringLiteral("TXD 60")), "TXD needs no TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("C KX9X-1")), "CONNECT requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("BYE")), "BYE requires TX auth");
+
+    client.submitLine(QStringLiteral("FRACK 12"));
+    CHECK(client.retryOverrideSecs() == 12, "FRACK set retry override to 12s");
+    client.submitLine(QStringLiteral("FRACK AUTO"));
+    CHECK(client.retryOverrideSecs() == TncTerminal::kAutoTiming, "FRACK AUTO restored auto");
+
+    client.submitLine(QStringLiteral("RETRY 10"));
+    CHECK(client.maxRetries() == 10, "RETRY updated N2 to 10");
+
+    client.submitLine(QStringLiteral("PACLEN 64"));
+    CHECK(client.paclenOverride() == 64, "PACLEN updated to 64");
+    client.submitLine(QStringLiteral("PACLEN 7")); // out of range (< 16)
+    CHECK(client.paclenOverride() == 64, "out-of-range PACLEN rejected");
+
+    client.submitLine(QStringLiteral("TXD 50"));
+    CHECK(client.txDelayFlags() == 50, "TXD updated TXDELAY flags to 50");
+    client.submitLine(QStringLiteral("TXTAIL 80"));
+    CHECK(client.txTailMs() == 80, "TXTAIL updated to 80 ms");
+
+    client.submitLine(QStringLiteral("MON ON"));
+    CHECK(client.isMonitorEnabled(), "MON ON enabled monitor");
+    client.submitLine(QStringLiteral("ANSI OFF"));
+    CHECK(!client.isAnsiEnabled(), "ANSI OFF disabled ANSI");
+    client.submitLine(QStringLiteral("ANSI ON"));
+    CHECK(client.isAnsiEnabled(), "ANSI ON re-enabled ANSI");
+    client.submitLine(QStringLiteral("CHARSET UTF8"));
+    CHECK(client.charset() == AnsiTerminalBuffer::Charset::Utf8, "CHARSET switched to UTF8");
+    client.submitLine(QStringLiteral("CHARSET CP437"));
+    CHECK(client.charset() == AnsiTerminalBuffer::Charset::Cp437, "CHARSET switched back to CP437");
+
+    CHECK(configChanges >= 10, "parameter commands emitted configChanged");
+
+    out.clear();
+    client.submitLine(QStringLiteral("DISP"));
+    const QString disp = out.join(QString());
+    CHECK(disp.contains(QLatin1String("MYCALL")) && disp.contains(QLatin1String("KI6BCJ-7")),
+          "DISP shows MYCALL");
+    CHECK(disp.contains(QLatin1String("TXDELAY")) && disp.contains(QLatin1String("50")),
+          "DISP shows TXDELAY override");
+    CHECK(disp.contains(QLatin1String("CP437")), "DISP shows active charset");
+
+    client.submitLine(QStringLiteral("CLEAR"));
+    CHECK(clearCalls == 1, "CLEAR emitted clearRequested");
+}
+
+// Context-aware Tab completion for TNC verbs and heard callsigns.
+static void testCompletion()
+{
+    HeardList heard;
+    heard.record(Frame::makeUI(call("BEACON"), call("KX9X-1"), {}, QByteArray("BBS")));
+    heard.record(Frame::makeUI(call("BEACON"), call("W7AET-10"), {}, QByteArray("PMS")));
+
+    TncTerminal client;
+    client.setHeardList(&heard);
+    client.setLastPeerCall(QStringLiteral("K7BBS-1"));
+
+    CHECK(client.completeInput(QStringLiteral("txd")) == QLatin1String("txdelay"),
+          "verb completion preserves lowercase");
+    CHECK(client.completeInput(QStringLiteral("c kx")) == QLatin1String("c kx9x-1"),
+          "CONNECT callsign completion matches heard station and preserves case");
+    CHECK(client.completeInput(QStringLiteral("C W7")) == QLatin1String("C W7AET-10"),
+          "CONNECT callsign completion matches uppercase");
+    CHECK(client.completeInput(QStringLiteral("C K7")) == QLatin1String("C K7BBS-1"),
+          "CONNECT callsign completion falls back to last dialed call");
+    CHECK(client.completeInput(QStringLiteral("charset c")) == QLatin1String("charset cp437"),
+          "CHARSET completion suggests cp437");
+}
+
+// IBM Code Page 437 decoding, ANSI-BBS SGR colors, cursor addressing, split
+// escape sequences across AX.25 frames, bare CR vs CRLF, and 80-col wrapping.
+static void testAnsiCp437Buffer()
+{
+    // CP437 byte mapping spot checks (box drawing & shading blocks).
+    CHECK(AnsiTerminalBuffer::cp437ToUnicode(0xB0) == u'\u2591', "CP437 0xB0 -> light shade");
+    CHECK(AnsiTerminalBuffer::cp437ToUnicode(0xB1) == u'\u2592', "CP437 0xB1 -> medium shade");
+    CHECK(AnsiTerminalBuffer::cp437ToUnicode(0xB2) == u'\u2593', "CP437 0xB2 -> dark shade");
+    CHECK(AnsiTerminalBuffer::cp437ToUnicode(0xDB) == u'\u2588', "CP437 0xDB -> full block");
+    CHECK(AnsiTerminalBuffer::cp437ToUnicode(0xC9) == u'\u2554', "CP437 0xC9 -> double top-left");
+    CHECK(AnsiTerminalBuffer::cp437ToUnicode(0xCD) == u'\u2550', "CP437 0xCD -> double horizontal");
+    CHECK(AnsiTerminalBuffer::cp437ToUnicode(0xBB) == u'\u2557', "CP437 0xBB -> double top-right");
+
+    AnsiTerminalBuffer buf(80, 24);
+    // Feed a CP437 double box header with ANSI SGR split across two I-frames.
+    buf.feedBytes(QByteArray("\x1B[1;36;44"));
+    buf.feedBytes(QByteArray("m\xC9\xCD\xBB\x1B[0m\r\n"));
+
+    const auto& row0 = buf.rowAt(buf.scrollbackSize());
+    CHECK(row0[0].ch == u'\u2554' && row0[1].ch == u'\u2550' && row0[2].ch == u'\u2557',
+          "split CSI + CP437 box glyphs rendered on row 0");
+    CHECK(row0[0].fg == 6 && row0[0].bg == 4 && (row0[0].flags & AnsiTerminalBuffer::kFlagBold),
+          "SGR bold cyan on blue parsed cleanly across frame split");
+    CHECK(buf.cursorRow() == 1 && buf.cursorCol() == 0,
+          "CRLF moved cursor cleanly to row 1 col 0 (no double-spacing)");
+
+    // AX.25 bare CR moves to next line without overprinting.
+    buf.feedBytes(QByteArray("Line 1\rLine 2\r"));
+    CHECK(buf.extractText(buf.scrollbackSize() + 1, 0, buf.scrollbackSize() + 1, 10)
+              == QLatin1String("Line 1"),
+          "bare CR preserved Line 1");
+    CHECK(buf.extractText(buf.scrollbackSize() + 2, 0, buf.scrollbackSize() + 2, 10)
+              == QLatin1String("Line 2"),
+          "bare CR advanced to Line 2");
+
+    // 80-column deferred wrap: writing 80 chars + CRLF advances exactly 1 row.
+    buf.clearAll();
+    buf.feedBytes(QByteArray(80, 'A') + QByteArray("\r\nB"));
+    CHECK(buf.cursorRow() == 1 && buf.cursorCol() == 1,
+          "80-char line + CRLF did not insert blank row");
+    CHECK(buf.rowAt(buf.scrollbackSize() + 1)[0].ch == u'B',
+          "character after 80-col CRLF landed on row 1 col 0");
+
+    // Cursor positioning (CUP) + save/restore (s/u) + erase line (K).
+    buf.clearAll();
+    buf.feedBytes(QByteArray("\x1B[3;5HHello\x1B[s\x1B[1;1HTop\x1B[u!"));
+    CHECK(buf.extractText(buf.scrollbackSize() + 0, 0, buf.scrollbackSize() + 0, 5)
+              == QLatin1String("Top"),
+          "CUP moved cursor to row 1 col 1");
+    CHECK(buf.extractText(buf.scrollbackSize() + 2, 4, buf.scrollbackSize() + 2, 10)
+              == QLatin1String("Hello!"),
+          "SCP/RCP restored cursor after Hello");
+
+    // ESC[2J clears active screen while pushing content into scrollback.
+    buf.feedBytes(QByteArray("\x1B[2JFresh"));
+    CHECK(buf.scrollbackSize() >= 3, "ESC[2J preserved prior screen lines in scrollback");
+    CHECK(buf.extractText(buf.scrollbackSize(), 0, buf.scrollbackSize(), 5)
+              == QLatin1String("Fresh"),
+          "ESC[2J homed cursor to row 0 col 0");
+
+    // UTF-8 mode across split frames.
+    buf.clearAll();
+    buf.setCharset(AnsiTerminalBuffer::Charset::Utf8);
+    // "—"(E2 80 94) split across two feeds.
+    buf.feedBytes(QByteArray("\xE2\x80"));
+    buf.feedBytes(QByteArray("\x94"));
+    CHECK(buf.rowAt(buf.scrollbackSize())[0].ch == u'\u2014',
+          "UTF-8 multi-byte codepoint reassembled across split feed");
+
+    // Dynamic window-size resize preserves content and enforces >= 80 cols.
+    buf.clearAll();
+    buf.setCharset(AnsiTerminalBuffer::Charset::Cp437);
+    buf.feedBytes(QByteArray("Wide window test"));
+    buf.setSize(120, 30);
+    CHECK(buf.cols() == 120 && buf.rows() == 30, "setSize expanded cols and rows");
+    CHECK(buf.extractText(buf.scrollbackSize(), 0, buf.scrollbackSize(), 20)
+              == QLatin1String("Wide window test"),
+          "setSize preserved existing row text");
+    buf.setSize(60, 20);
+    CHECK(buf.cols() == 80 && buf.rows() == 20, "setSize clamped cols to 80 minimum");
+
+    // Local SGR formatting renders CP437 box borders with color while leaving
+    // peer SGR attributes intact.
+    buf.clearAll();
+    buf.feedBytes(QByteArray("\x1B[32m"));
+    buf.writeAnsiLocalText(QStringLiteral("\x1B[1;36m\u2554\u2550\u2557\x1B[0m\n"));
+    const auto& localRow = buf.rowAt(buf.scrollbackSize());
+    CHECK(localRow[0].ch == u'\u2554' && localRow[0].fg == 6
+              && (localRow[0].flags & AnsiTerminalBuffer::kFlagBold),
+          "writeAnsiLocalText applied bold cyan SGR to CP437 box glyph");
+    buf.feedBytes(QByteArray("X"));
+    CHECK(buf.rowAt(buf.scrollbackSize() + 1)[0].fg == 2,
+          "writeAnsiLocalText restored peer SGR color afterwards");
+}
+
+// Verify HELP, DISP, MHEARD, and STATUS produce exact 78-col CP437 tables
+// with zero raw ANSI escapes leaking into plain output().
+static void testDiagnosticTablesAlignment()
+{
+    HeardList heard;
+    heard.record(Frame::makeUI(call("BEACON"), call("KX9X-1"), {},
+                               QByteArray("AetherMailbox 145.050 — type B to exit")));
+
+    TncTerminal client;
+    client.setMyCall(QStringLiteral("KI6BCJ-7"));
+    client.setHeardList(&heard);
+
+    auto verifyTable = [&](const QString& cmd) {
+        QString plain;
+        QString styled;
+        QMetaObject::Connection c1 = QObject::connect(
+            &client, &TncTerminal::output, [&](const QString& t) { plain += t; });
+        QMetaObject::Connection c2 = QObject::connect(
+            &client, &TncTerminal::localOutput,
+            [&](const QString& t, TncTerminal::OutputKind) { styled += t; });
+
+        client.submitLine(cmd);
+        QObject::disconnect(c1);
+        QObject::disconnect(c2);
+
+        CHECK(!plain.contains(QLatin1Char('\x1B')), "plain output has no raw ESC bytes");
+        CHECK(styled.contains(QLatin1Char('\x1B')), "styled localOutput carries ANSI SGR");
+        const QStringList lines = plain.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        CHECK(lines.size() >= 4, "diagnostic table has multiple box rows");
+        bool all78 = true;
+        for (const QString& line : lines) {
+            if (line.size() != 78) {
+                std::fprintf(stderr, "  [%s] bad row width %d: %s\n",
+                             cmd.toUtf8().constData(), int(line.size()),
+                             line.toUtf8().constData());
+                all78 = false;
+            }
+        }
+        CHECK(all78, "every CP437 table row is exactly 78 columns wide");
+        CHECK(lines.first().startsWith(QChar(0x2554)) && lines.first().endsWith(QChar(0x2557)),
+              "table starts with CP437 double top border");
+        CHECK(lines.last().startsWith(QChar(0x255A)) && lines.last().endsWith(QChar(0x255D)),
+              "table ends with CP437 double bottom border");
+    };
+
+    verifyTable(QStringLiteral("HELP"));
+    verifyTable(QStringLiteral("DISP"));
+    verifyTable(QStringLiteral("MHEARD"));
+    verifyTable(QStringLiteral("STATUS"));
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -525,6 +760,10 @@ int main(int argc, char** argv)
     testOutboundFramePolls();
     testRejectExceptionSuppressesStorm();
     testInvalidNrIgnored();
+    testTncParameterCommands();
+    testCompletion();
+    testAnsiCp437Buffer();
+    testDiagnosticTablesAlignment();
 
     if (g_failures == 0)
         std::fprintf(stderr, "tnc_terminal_test: all checks passed\n");

@@ -103,11 +103,17 @@ Turns AetherModem into a KISS-over-TCP TNC so other packet and APRS programs can
 
 ### Terminal
 
-A connected-mode AX.25 client for calling a packet BBS or another station's mailbox.
+A direct-typing, fixed 80-column AX.25 TNC terminal for calling a packet BBS or another station's mailbox.
 
-- **MY CALLSIGN** and **CONNECT TO**, with **Connect**, **Cmd Mode** and **MHeard**.
-- **LINK PARAMETERS:** **Retry s**, **Tries**, **Paclen**, **TXD flags** and **TX Tail ms**. Retry, Paclen and TXD default to **Auto**, worked out from the current baud rate; set a number to override.
-- **Log session to file** records the session.
+- **Direct input:** Click the **Terminal** tab and type straight into the viewport at the `cmd:` prompt. **Tab** completes TNC commands and recently heard callsigns, **↑** / **↓** walks command history, **Ctrl+C** (or `~` alone on a line) returns from Converse mode to `cmd:` without disconnecting, and **Ctrl+L** (or `CLEAR`) clears the screen.
+- **CP437 and ANSI-BBS:** Enabled by default. Classic IBM Code Page 437 box drawing and block characters (`╔═╗║╚╝░▒▓█`) and 16-color ANSI-BBS escape sequences render natively on the 80-column grid. Use `ANSI ON|OFF` and `CHARSET CP437|UTF8` to override.
+- **TNC commands:**
+  - `MYCALL <call>` (`MY`) — set or display your callsign-SSID.
+  - `CONNECT <call> [VIA <digi>,…]` (`C`) — dial a station or BBS; `BYE` (`B`, `D`) disconnects; `CONV` (`K`) returns to Converse mode.
+  - `MHEARD` (`MH`) — list stations heard on frequency; `STATUS` (`S`) prints link counters and measured RTT; `DISP` displays all TNC parameters.
+  - `FRACK <1–60|AUTO>` (`T1`), `RETRY <1–20>` (`N2`), `PACLEN <16–256|AUTO>`, `TXDELAY <1–127|AUTO>` (`TXD`) and `TXTAIL <0–500>` — tune data-link timers and framing (`FRACK`, `PACLEN` and `TXDELAY` default to **Auto**, derived from the active baud rate).
+  - `MONITOR [ON|OFF]` (`MON`) — echo decoded on-air AX.25 frames while in command mode; `LOG [ON|OFF]` records the session transcript to file.
+- The compact top strip shows the current mode (`CMD` / `CONV`), `MYCALL`, connection state, live link telemetry, quick `LOG` and `MON` toggles, and `?` (`HELP`).
 - Each session's measured round-trip time is logged (the **AX.25 Link** log category), which tells a mis-sized timeout from a poor channel.
 - Asking to disconnect a second time ends a disconnect that is still retrying. Turning the modem off stops transmitting and drops the session.
 
@@ -191,7 +197,7 @@ Arming the digipeater is never restored at startup; only its configuration is sa
 
 A transverter's T/R switching is cutting into the preamble, which is shorter at 1200 baud than on HF.
 
-1. On the **Terminal** tab, under **LINK PARAMETERS**, set **TXD flags** (the preamble, in HDLC flags before every frame) to a number higher than **Auto** gives.
+1. On the **Terminal** tab, run `TXDELAY <flags>` (for example `TXD 80`) to raise the leading HDLC flag count above what **Auto** gives, or `TXD AUTO` to restore the profile default.
 
 ## See also
 
