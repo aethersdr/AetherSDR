@@ -1408,9 +1408,9 @@ void RadioModel::setupBackend(const QString& family)
         m_meterModel.updateValues(std::forward<decltype(values)>(values)...);
     });
 
-    // Seed a fresh backend with the mic gain the model holds: a new host modulator
-    // starts at 1.0 while TransmitModel::m_micLevel keeps the operator's position
-    // (not persisted). Gated on hostModulates because Icom
+    // Seed a fresh backend with the mic level the model holds, so its memory
+    // matches the slider until its own stored level is applied at connect
+    // (Hl2Backend::pushInitialState). Gated on hostModulates because Icom
     // owns the value on the radio (CI-V 14 0B; SET 0114 LAN MOD on an IC-9700) and
     // reports it on connect, so pushing would be an unrequested radio write. Slider
     // moves still reach Icom via the typed controlRequested route.

@@ -2076,8 +2076,28 @@ someone to "fix".
 | Control | Backing object | Persistence scope |
 |---|---|---|
 | TX low-cut / high-cut | `Hl2TxDsp` passband | **Per radio**, `ext.txSetpoints` in the RFC #4603 operating-state document |
+| MIC slider | `TxVoiceProcessor` PC mic gain (shared engine) | **Per radio**, `ext.txSetpoints.micPercent` |
 | PROC + NOR/DX/DX+ | `ClientComp` (shared) | **Per client** — the app-global audio-chain settings |
 | 8-band EQ | `ClientEq` (shared) | **Per client** — same |
+
+**The MIC slider is the client PC mic gain, exactly as on a Flex with a PC
+microphone**: a 0–100 % attenuator in `TxVoiceProcessor`, after the AetherTX
+strip and before Quindar and the final limiter (`gui/PcMicGain.h`). 100 % is
+unity; it never adds gain. The modulator's own mic gain (`Hl2TxDsp::setMicGain`)
+stays at 1.0 for every source, so TCI/DAX and AX.25 audio are not scaled by the
+slider, as on a Flex. A quiet microphone is raised at the operating system's
+input level, not here. The value is kept per radio rather than in the global
+`PcMicGain` a Flex PC mic uses: two HL2s can sit behind different microphones,
+and a Flex session's saved gain is never moved by an HL2. A radio with nothing
+stored starts at 100 %. The percent is stored under its own key, `micPercent`,
+and `micLevel` is no longer written: a build from before this change reads
+`micLevel` as modulator gain, so a percent there would come back as up to +40 dB
+on a downgrade, while with no `micLevel` such a build keeps its live slider
+(unity). A document with only the legacy `micLevel` is migrated once by its
+`micLevelCurve`: curve 1 and curve 2 (±20 dB and −20/+40 dB of modulator gain
+about 50) — a level above 50 becomes 100 %, a level at or below 50 the percent
+with the same attenuation (`hl2::micPercentFromCurve2`); curve 3 was already a
+percent.
 
 The TX cut points are per radio because they are a *radio* setpoint in exactly
 the sense the rest of `OperatingState` is: they live in the backend, they are

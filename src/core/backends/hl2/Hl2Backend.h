@@ -28,6 +28,7 @@
 #include "core/backends/hl2/Hl2TelemetrySource.h"   // the shared attribution rule
 #include "core/backends/hl2/Hl2RateCommit.h"
 #include "core/backends/hl2/Hl2Receivers.h"
+#include "core/backends/hl2/Hl2TxLevelPolicy.h"
 #include "core/backends/hl2/MetisProtocol.h"   // Hl2Telemetry
 
 #include <atomic>
@@ -1401,8 +1402,7 @@ private:
     // submitTxAudio(), cleared on each key edge in setKeying().
     bool m_txAudioClientLeveled = false;
     // True once this transmission carried EngineGenerated audio (the WSPR pump).
-    // Gates the unkey mic-gain diagnostic off: no mic slider is in that path. The
-    // AX.25 modem is tagged Microphone, since the slider is its only control.
+    // Gates the unkey mic-gain diagnostic off: no mic slider is in that path.
     bool m_txAudioEngineGenerated = false;
 
     // The passband to push at the modulator for `mode`: the operator's if they
@@ -1451,14 +1451,14 @@ private:
     quint64 m_sessionSwrForwardWindows = 0;
     quint64 m_sessionSwrGateClears = 0;
 
-    // Operator's MIC slider position, 0..100 (50 = unity; see setMicGain()), kept
-    // for reporting alongside the linear gain it maps to.
-    int m_micLevel = 50;
+    // Operator's MIC slider, 0..100 % (100 = unity; see setMicGain()): this
+    // radio's memory of the client PC mic gain.
+    int m_micLevel = hl2::kMicLevelDefaultPercent;
 
-    // Mic level from this radio's restored document, applied once by
-    // pushInitialState() (m_txDsp does not exist at applyRestoredState() time).
-    // -1 = nothing stored or already consumed; not 0, which is the slider's MUTE
-    // (hl2::micSliderToLinear).
+    // Mic level for this radio, staged by applyRestoredState() (the stored one,
+    // or kMicLevelDefaultPercent when nothing is stored) and applied once by
+    // pushInitialState(). -1 = consumed, or a stored value was dropped; not 0,
+    // which is the slider's MUTE.
     int m_restoredMicLevel = -1;
 
     // Voice-chain mirrors for healthSnapshot(): originate on the DSP worker and are
