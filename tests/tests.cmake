@@ -8503,6 +8503,14 @@ target_link_libraries(rigctl_rf_gain_pan_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME rigctl_rf_gain_pan_test COMMAND rigctl_rf_gain_pan_test)
 
+# rigctl `M ?` mode-list framing: the bare reply ends with RPRT 0 like Hamlib's
+# rigctld. Socket-free, driven by command text on a model with no radio.
+add_executable(rigctl_mode_list_rprt_test tests/rigctl_mode_list_rprt_test.cpp)
+target_include_directories(rigctl_mode_list_rprt_test PRIVATE src tests)
+target_link_libraries(rigctl_mode_list_rprt_test PRIVATE
+    aethercore Qt6::Core Qt6::Network)
+add_test(NAME rigctl_mode_list_rprt_test COMMAND rigctl_mode_list_rprt_test)
+
 # MON and VOX on the rigctl and TCI roads refuse where the radio declares no
 # txMonitorControl / voxControl. Injected backend, no socket, nothing keyed.
 add_executable(mon_vox_roads_test tests/mon_vox_roads_test.cpp)
