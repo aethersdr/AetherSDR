@@ -2186,11 +2186,15 @@ void SliceModel::applyChanges(const SliceDelta& d)
         m_qsk = *d.qsk;
         emit qskChanged(m_qsk);
     }
-    if (d.nbFill.has_value()) {
+    // The blanker signals fire on a real change only, as nbLevel does, so a
+    // backend may echo its blanker state freely.
+    if (d.nbFill.has_value() && m_nbFill != *d.nbFill) {
         m_nbFill = *d.nbFill;
         emit nbFillChanged(m_nbFill);
     }
     if (d.nbKind.has_value() || d.nb.has_value()) {
+        const AetherSDR::NoiseBlankerKind oldKind = m_nbKind;
+        const bool wasOn = nbOn();
         // The KIND wins where a backend sent one: it knows which blanker is
         // running. A bare `nb` is a radio's echo, and a bool is all a radio-side
         // blanker has to say — so it must not clobber a host kind with a
@@ -2203,8 +2207,8 @@ void SliceModel::applyChanges(const SliceDelta& d)
         } else if (m_nbKind == AetherSDR::NoiseBlankerKind::Off) {
             m_nbKind = AetherSDR::NoiseBlankerKind::Impulse;
         }
-        emit nbChanged(nbOn());
-        emit nbKindChanged(m_nbKind);
+        if (nbOn() != wasOn) { emit nbChanged(nbOn()); }
+        if (m_nbKind != oldKind) { emit nbKindChanged(m_nbKind); }
     }
     if (d.nr.has_value()) {
         m_nr = *d.nr;
