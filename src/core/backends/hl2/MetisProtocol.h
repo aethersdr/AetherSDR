@@ -133,6 +133,8 @@ inline constexpr std::uint8_t kC0Config = 0x00;   // addr 0x00: sample rate + #R
 inline constexpr std::uint8_t kC0Rx1Freq = 0x04;  // addr 0x02: RX1 NCO frequency (Hz, 32-bit BE)
 inline constexpr std::uint8_t kC0TxFreq  = 0x02;  // addr 0x01: TX1 NCO frequency (Hz, 32-bit BE)
 inline constexpr std::uint8_t kC0TxDrive = 0x12;  // addr 0x09: TX drive level + PA/ATU/Alex bits
+inline constexpr std::uint8_t kC0CwConfig = 0x1E; // addr 0x0f: CWX enable, sidetone volume, CW PTT delay
+inline constexpr std::uint8_t kC0CwHangPitch = 0x20; // addr 0x10: CW hang time, sidetone pitch
 
 // MOX lives in C0 bit 0 of EVERY C&C frame, not in a register of its own: the
 // radio reads it from whatever bank happens to be in flight. So keying is a
@@ -282,6 +284,20 @@ Cc ccTxFreq(std::uint32_t hz) noexcept;
 //              is held and keyed. Leave clear for an I2C-driven ATU on the
 //              N2ADR IO board (Hl2HardwareOptions::atuGateware).
 Cc ccTxDrive(int level, bool paEnable = false, bool atuTune = false) noexcept;
+
+// The AK4951 companion board's own CW sidetone (gateware 74.2, localaudio.v);
+// it plays only while the gateware keys CW itself. 0x0f: C1 bit 0 = CWX enable
+// (dsopenhpsdr1.v), C2 = volume, C3 = CW PTT delay ms (cw_openhpsdr.v). The
+// volume feeds a signed 8-bit multiplier (cw_sidetone.v), so 0..127.
+inline constexpr int kSidetoneVolumeMax = 127;
+Cc ccCwSidetoneVolume(int volume, bool cwxEnable = false, int pttDelayMs = 0) noexcept;
+// 0x10: {C1, C2[1:0]} = 10-bit CW hang time ms (radio.v, cw_openhpsdr.v);
+// {C3, C4[3:0]} = 12-bit sidetone pitch Hz, 200..2250 (cw_sidetone.v).
+inline constexpr int kSidetoneMinHz = 200;
+inline constexpr int kSidetoneMaxHz = 2250;
+Cc ccCwSidetonePitch(int hz, int cwHangTimeMs = 0) noexcept;
+// The 0x0f volume for the operator's CW sidetone switch and monitor gain (0..100).
+int sidetoneVolumeFor(bool sidetoneOn, int monitorGainPercent) noexcept;
 
 // Where the transmit signal leaves the board (#4954): ANT through the onboard PA,
 // or RF1, the AD9866 output alone, with the PA held off. 0x09[19] (pa_enable)

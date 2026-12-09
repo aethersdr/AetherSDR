@@ -1974,6 +1974,7 @@ AudioEngine::AudioEngine(QObject* parent)
     // runtime warning and a silently dropped signal — no transmit audio, no
     // compile error to catch it.
     qRegisterMetaType<AetherSDR::TxAudioSource>("AetherSDR::TxAudioSource");
+    qRegisterMetaType<AetherSDR::TxStripFacts>("AetherSDR::TxStripFacts");
     m_wsprBeacon->prepare(DEFAULT_SAMPLE_RATE);
 
     TxVoiceProcessor::Processors txProcessors;
@@ -9713,6 +9714,16 @@ void AudioEngine::onCwRecordPump()
     emit cwSidetoneRecordPcmReady(pcm);
 }
 
+void AudioEngine::setTxRadioHeldFunctions(quint8 mask)
+{
+    m_txVoiceProcessor->setRadioHeldFunctions(mask);
+}
+
+bool AudioEngine::txRadioHoldsCompression() const
+{
+    return (m_txVoiceProcessor->radioHeldFunctions() >> txIndex(TxVoiceFunction::Compressor)) & 1u;
+}
+
 void AudioEngine::onTxAudioReady()
 {
     // If a TCI client is actively feeding TX audio (binary frames via
@@ -10043,7 +10054,8 @@ void AudioEngine::onTxAudioReady()
     if (!selectTxContext(context)) {
         return;
     }
-    emit txTransportPcmReady(data, TxAudioSource::Microphone, context);
+    emit txTransportPcmReady(data, TxAudioSource::Microphone, context,
+                             m_txVoiceProcessor->lastStripFacts());
 
     // ── Opus TX path: always active for remote_audio_tx ────────────────
     // Sends Opus during both RX (VOX/met_in_rx metering) and TX (voice).
@@ -10348,9 +10360,10 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     // symmetry with the WSPR pump. No PTT gate: Hl2Backend::submitTxAudio drops
     // unkeyed audio, and m_transmitting comes from Flex interlock status.
     if (m_hostModulation) {
-        // Only the AX.25 modem reaches here on a host-modulating radio (RADE is
-        // Flex-only). It transmits at its fixed amplitude (kTxAfskAmplitude = 0.35,
-        // -9.12 dBFS); the MIC slider is not in this path, as on a Flex.
+        // Host-modulated modem and playback audio bypass the strip and the
+        // MIC slider. These blocks carry passesStrip false, so they bypass
+        // the modulator's voice stages. AX.25 uses its fixed AFSK amplitude
+        // (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE is Flex-only.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
@@ -10715,7 +10728,8 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
         emit txFinalMonitorPcmReady(out, source);
         if (selectTxContext(context)) {
             m_daxTxFeed.noteHostBlock();
-            emit txTransportPcmReady(out, source, context);
+            // Past the strip: TCI/DAX, the AX.25 modem, QSO playback, WSPR.
+            emit txTransportPcmReady(out, source, context, TxStripFacts{});
         } else {
             noteDaxTxFeedDrop(DaxTxFeedDrop::NoTxContext);
         }

@@ -6,6 +6,7 @@
 #include "TciExtensionSet.h"
 #include "TciProtocol.h"
 #include "TciClient.h"
+#include "TciLocalClient.h"
 #include "TciAudioHeader.h"
 #include "TciIoWorker.h"
 #include <QThread>
@@ -71,6 +72,8 @@ struct TciClientInfo {
     bool    rxSensors{false};
     bool    txSensors{false};
     bool    hwSensors{false};
+    // An in-process client (a CTR2 USB link) has no address; this names it.
+    QString localLabel;
 };
 
 // TCI WebSocket server — exposes radio state and audio over the TCI protocol.
@@ -128,6 +131,11 @@ public:
     // Cheap to call; intended for the Radio Setup → TCI tab on demand and
     // whenever clientsChanged() fires.
     QVector<TciClientInfo> connectedClients() const;
+
+    // An in-process client with no socket (RFC #7720): see TciLocalClient.
+    // Only while the server is running; otherwise nullptr, with the reason in
+    // *whyNot. The caller owns the result; deleting it disconnects the client.
+    TciLocalClient* attachLocalClient(const QString& label, QString* whyNot = nullptr);
 
     void setAudioEngine(AudioEngine* audio);
     void setLineOutIncludeTx(bool enabled);
@@ -237,6 +245,15 @@ signals:
     // the one in use: emitted before the set, as the RX antenna menus emit
     // flexRxAntennaSelected, so MainWindow releases a KiwiSDR virtual antenna.
     void rxAntennaSetByTci(int sliceId);
+
+private:
+    // Shared by network and in-process clients: per-client state, the init
+    // burst and the first sync. The caller has set the client's sinks.
+    void addClient(TciClient* ws);
+    // An in-process client's text, handled as a network client's text frame.
+    void deliverLocalText(TciClient* ws, const QString& text);
+    class LocalClient;
+    friend class LocalClient;
 
 private slots:
     void onClientOpened(std::shared_ptr<TciClientLifetime> lifetime, QHostAddress address, quint16 endpointPort);

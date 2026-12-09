@@ -95,3 +95,37 @@ void send_udp_to_radio(uint16_t port, const uint8_t *d, uint16_t len)  /* <= 147
     ctr2_tx_send_datagram(&tx, port, d, len, send_report, NULL);
 }
 ```
+
+## TCI mode
+
+A device can carry TCI to AetherSDR's TCI server instead of the radio's Flex
+API stream (capability bit 6, `CTR2_CAP_TCI`; see `ctr2_link.h`). Offer the
+bit in Feature report `0x02`, and use TCI only if the host's Set accepts it.
+Then, in TCI mode:
+
+```c
+static int tci_mode;                        /* the operator's choice, e.g. a menu item */
+static uint32_t accepted;                   /* the host's Set, masked by your offer */
+
+static void answer_hello(void)
+{
+    ctr2_rx_reset(&rx);
+    ctr2_tx_reset(&tx);
+    waiting_for_host = 1;
+    const uint8_t answer = (tci_mode && (accepted & CTR2_CAP_TCI)) ? CTR2_EXT_TCI_READY
+                                                                   : CTR2_TYPE_READY;
+    ctr2_tx_send(&tx, answer, NULL, 0, send_report, NULL);
+}
+
+/* After the host's READY, DATA is TCI text: feed it to a parser that splits
+ * on ';', and send commands as DATA. Send at least one DATA every
+ * CTR2_TCI_KEEPALIVE_MS; ";" alone is enough. */
+void send_tci(const char *cmd, uint16_t len)       /* e.g. "vfo:0,0,14074000;" */
+{
+    ctr2_tx_send(&tx, CTR2_TYPE_DATA, (const uint8_t *)cmd, len, send_report, NULL);
+}
+```
+
+To switch between Flex and TCI, or to restart for any reason, send HELLO. A
+host that accepted the bit answers with its own HELLO, and `answer_hello()`
+picks READY or TCI_READY for the mode the device is in now.

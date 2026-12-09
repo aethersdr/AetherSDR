@@ -7,7 +7,7 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-project(AetherSDR VERSION 26.12.1 LANGUAGES C CXX)
+project(AetherSDR VERSION 26.12.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -1058,6 +1058,7 @@ set(CORE_SOURCES
     src/core/CwxLocalKeyer.cpp
     src/core/IambicKeyer.cpp
     src/core/TxCoordinator.cpp
+    src/core/TxProcessingSettings.cpp   # per-radio TxProcessing document (HL2 voice stages)
     src/core/TxGrantManager.cpp
     src/core/SpectralNR.cpp
     src/core/TimeFrameVoter.cpp
@@ -1096,6 +1097,7 @@ set(CORE_SOURCES
     src/core/Ctr2HidPort.cpp
     src/core/Ctr2HidThreadPort.cpp
     src/core/Ctr2UsbRelay.cpp
+    src/core/TciLocalClient.h
     src/core/SmartCatProtocol.cpp
     src/core/SmartCatSession.cpp
     src/core/OtrspProtocol.cpp
@@ -1597,6 +1599,7 @@ set(GUI_SOURCES
     src/gui/AetherClockApplet.cpp
     src/gui/WfmApplet.cpp
     src/gui/PureSignalApplet.cpp
+    src/gui/TxProcApplet.cpp
     src/gui/WfmLockScope.cpp
     src/gui/ClockAlignmentWidget.cpp
     src/gui/ClientEqApplet.cpp

@@ -245,6 +245,17 @@ void MeterModel::defineMeter(const MeterDef& def)
                             << def.index << def.source << def.sourceIndex;
     }
     else if (isTxWaveformMeter(def)
+             && (def.name == QLatin1String(txStageMeterName(TxStageMeter::EqPeak))
+                 || def.name == QLatin1String(txStageMeterName(TxStageMeter::LevelerGain))
+                 || def.name == QLatin1String(txStageMeterName(TxStageMeter::CfcGain)))) {
+        for (int i = 0; i < kTxStageMeterCount; ++i) {
+            if (def.name == QLatin1String(txStageMeterName(static_cast<TxStageMeter>(i)))) {
+                registerTxWaveformMeter(def, redefinition, m_txStageIdxByTxSource[i],
+                                        m_txStageIdxBySlice[i]);
+            }
+        }
+    }
+    else if (isTxWaveformMeter(def)
              && (def.name == "SC_MIC" || def.name == "SC_FILT_1"
                  || def.name == "SC_FILT_2")) {
         // All waveform meters share the same stable registration policy.
@@ -335,6 +346,10 @@ void MeterModel::removeMeter(int index)
     // once the entry is gone the resolver returns -1 and the reading would
     // outlive the meter it describes.
     const int activeAlcGainIdx = alcGainIndexForActiveTxSlice();
+    std::array<int, kTxStageMeterCount> activeTxStageIdx{};
+    for (int i = 0; i < kTxStageMeterCount; ++i) {
+        activeTxStageIdx[i] = txStageIndexForActiveTxSlice(static_cast<TxStageMeter>(i));
+    }
     // Removal starts a new manifest lifecycle. Existing ownership survives,
     // but newly declared meters need fresh SLC context or the source fallback.
     m_manifestSliceContext = -1;
@@ -385,6 +400,15 @@ void MeterModel::removeMeter(int index)
     m_alcGainIdxBySlice.removeIf(matchesIndex);
     if (index == activeAlcGainIdx && clearAlcGainState()) {
         emit alcGainChanged(m_alcGainDb);
+    }
+    for (int i = 0; i < kTxStageMeterCount; ++i) {
+        m_txStageIdxByTxSource[i].removeIf(matchesIndex);
+        m_txStageIdxBySlice[i].removeIf(matchesIndex);
+        if (index == activeTxStageIdx[i] && m_txStageHasValue[i]) {
+            m_txStageHasValue[i] = false;
+            m_txStageValue[i] = 0.0f;
+            emit txStageMeterChanged(i, 0.0f);
+        }
     }
     // A level must never outlive the meter it describes.
     // Resolve the ACTIVE indices BEFORE erasing: once the entry is gone the
@@ -592,6 +616,10 @@ void MeterModel::clear()
     m_swAlcIdxBySlice.clear();
     m_alcGainIdxByTxSource.clear();
     m_alcGainIdxBySlice.clear();
+    for (int i = 0; i < kTxStageMeterCount; ++i) {
+        m_txStageIdxByTxSource[i].clear();
+        m_txStageIdxBySlice[i].clear();
+    }
     m_paTempIdx = -1;
     m_paCurrentIdx = -1;
     m_hasPaTempValue = false;
@@ -639,6 +667,7 @@ void MeterModel::clear()
     // No signal here: clear() is the disconnect path and every consumer is
     // rebuilt or reset behind it, which is why none of its neighbours emit.
     clearAlcGainState();
+    clearTxStageState();
     m_paTemp = 0.0f;
     m_paCurrent = 0.0f;
     m_supplyVolts = 0.0f;
@@ -681,13 +710,61 @@ void MeterModel::setActiveTxSlice(int sliceIndex)
     // The gain describes the transmitter that was active, so it does not
     // survive the change any more than the ALC level or the compression does.
     const bool alcGainCleared = clearAlcGainState();
+    const unsigned txStagesCleared = clearTxStageState();
     logCompressionSummary("active-slice-change", true);
     emit micMetersChanged(m_micLevel, m_compLevel, m_micPeak, m_compPeak);
     emit swAlcChanged(m_swAlc);
     if (alcGainCleared) {
         emit alcGainChanged(m_alcGainDb);
     }
+    emitTxStageCleared(txStagesCleared);
     emit alcValueChanged(alcValue(), alcUnit());
+}
+
+const char* MeterModel::txStageMeterName(TxStageMeter which)
+{
+    switch (which) {
+    case TxStageMeter::EqPeak:      return "EQPEAK";
+    case TxStageMeter::LevelerGain: return "LEVELERGAIN";
+    case TxStageMeter::CfcGain:     return "CFCGAIN";
+    }
+    return "";
+}
+
+bool MeterModel::hasTxStageMeter(TxStageMeter which) const
+{
+    const auto i = static_cast<std::size_t>(which);
+    return !m_txStageIdxByTxSource[i].isEmpty() || !m_txStageIdxBySlice[i].isEmpty();
+}
+
+int MeterModel::txStageIndexForActiveTxSlice(TxStageMeter which) const
+{
+    // allowSingleImplicit, as for ALCGAIN: a one-modulator backend (the HL2)
+    // declares these without an explicit TX-waveform source index.
+    const auto i = static_cast<std::size_t>(which);
+    return resolveTxWaveformIndex(m_txStageIdxByTxSource[i], m_txStageIdxBySlice[i], true);
+}
+
+unsigned MeterModel::clearTxStageState()
+{
+    unsigned cleared = 0;
+    for (int i = 0; i < kTxStageMeterCount; ++i) {
+        if (m_txStageHasValue[i]) {
+            cleared |= 1u << i;
+        }
+        m_txStageHasValue[i] = false;
+        m_txStageValue[i] = 0.0f;
+    }
+    return cleared;
+}
+
+void MeterModel::emitTxStageCleared(unsigned which)
+{
+    for (int i = 0; i < kTxStageMeterCount; ++i) {
+        if ((which >> i) & 1u) {
+            emit txStageMeterChanged(i, 0.0f);
+        }
+    }
 }
 
 bool MeterModel::clearAlcGainState()
@@ -1051,6 +1128,11 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
     const int activeCompPeakIdx = compPeakIndexForActiveTxSlice();
     const int activeSwAlcIdx = swAlcIndexForActiveTxSlice();
     const int activeAlcGainIdx = alcGainIndexForActiveTxSlice();
+    std::array<int, kTxStageMeterCount> activeTxStageIdx{};
+    for (int i = 0; i < kTxStageMeterCount; ++i) {
+        activeTxStageIdx[i] = txStageIndexForActiveTxSlice(static_cast<TxStageMeter>(i));
+    }
+    unsigned txStageChanged = 0;
     // Resolved once per packet, same shape as activeCompPeakIdx: these must
     // track the ACTIVE TX slice, not whichever block was defined last.
     const int activeScMicIdx   = scMicIndexForActiveTxSlice();
@@ -1197,6 +1279,13 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
             m_alcGainDb = v;
             m_hasAlcGainValue = true;
             alcGainChangedFlag = true;
+        } else if (const auto stage = std::find(activeTxStageIdx.cbegin(), activeTxStageIdx.cend(), idx);
+                   idx >= 0 && stage != activeTxStageIdx.cend()) {
+            // Straight through, dB or dBFS as declared (Hl2Backend::defineMeters).
+            const auto i = static_cast<std::size_t>(stage - activeTxStageIdx.cbegin());
+            m_txStageValue[i] = v;
+            m_txStageHasValue[i] = true;
+            txStageChanged |= 1u << i;
         } else if (activeScMicIdx >= 0 && idx == activeScMicIdx) {
             m_scMic = v;
             m_hasScMicValue = true;
@@ -1324,6 +1413,12 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
     if (alcGainChangedFlag) {
         emit this->alcGainChanged(m_alcGainDb);
         if (!current()) { return; }
+    }
+    for (int i = 0; i < kTxStageMeterCount; ++i) {
+        if ((txStageChanged >> i) & 1u) {
+            emit this->txStageMeterChanged(i, m_txStageValue[static_cast<std::size_t>(i)]);
+            if (!current()) { return; }
+        }
     }
     if (txFilterLevelsChangedFlag) {
         emit txFilterLevelsChanged(m_scFilt1, m_scFilt2);
