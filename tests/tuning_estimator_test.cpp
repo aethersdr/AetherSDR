@@ -493,7 +493,7 @@ struct ModelFixture {
     }
 
     // Prepared audio, in 50 ms frames.
-    void feedSamples(const std::vector<float>& x)
+    void feedSamples(std::span<const float> x)
     {
         for (std::size_t at = 0; at + 1200 <= x.size(); at += 1200) {
             QVector<float> block(x.begin() + static_cast<std::ptrdiff_t>(at),
@@ -760,6 +760,51 @@ void testNarrowFilterModel()
     }
 }
 
+void testWideFilterModel()
+{
+    struct Case {
+        int halfWidthHz;
+        double amplitude;
+        int firstReadingFrame;
+        const char* timingCheck;
+    };
+    // These weak tones reach the unadjusted threshold on the recorded frame
+    // after a filter reset. A narrow-filter margin would delay each reading.
+    for (const Case& c : {Case{60, 0.12, 7, "a 120 Hz filter reads the weak tone on frame 7"},
+                         Case{250, 0.045, 10, "a 500 Hz filter reads the weak tone on frame 10"}}) {
+        ModelFixture f;
+        if (!f.slice) {
+            check(false, "the injected backend creates a CW slice");
+            return;
+        }
+        const int pitch = f.radio.transmitModel().cwPitch();
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        SliceDelta narrow;
+        narrow.filterLow = -25;
+        narrow.filterHigh = 25;
+        f.apply(narrow);
+        f.feed(1.0, pitch);
+        check(model.reading().state == State::Centered, "the tone is centered before widening the filter");
+
+        SliceDelta wide;
+        wide.filterLow = -c.halfWidthHz;
+        wide.filterHigh = c.halfWidthHz;
+        f.apply(wide);
+        check(model.reading().state == State::NoSignal, "widening the filter clears the old reading");
+        f.feed(TuningIndicatorModel::kRetuneSkipMs / 1000.0, pitch, 0.0);
+
+        std::vector<float> samples(c.firstReadingFrame * kHop, 0.0f);
+        addFilteredNoise(samples, pitch - c.halfWidthHz, pitch + c.halfWidthHz, 0.05, 1494);
+        addKeyedTone(samples, pitch, c.amplitude);
+        const std::span<const float> audio(samples);
+        f.feedSamples(audio.first(audio.size() - kHop));
+        check(model.reading().state == State::NoSignal, "the wide-filter tone is not read before the expected frame");
+        f.feedSamples(audio.last(kHop));
+        check(model.reading().state == State::Centered, c.timingCheck);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -779,6 +824,7 @@ int main(int argc, char** argv)
     testRetune();
     testInputStatus();
     testNarrowFilterModel();
+    testWideFilterModel();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
