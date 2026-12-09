@@ -11,6 +11,7 @@
 #include "core/RadioSettingsIdentity.h"
 #include "core/RadioSettingsScope.h"
 #include "core/TxCoordinator.h"
+#include "core/TxStripFacts.h"
 #include "core/PcmFrame.h"
 
 #include <map>
@@ -1135,6 +1136,17 @@ public:
         Q_UNUSED(source);
         Q_UNUSED(context);
     }
+    // The same block with what the AetherTX strip did to it (TxStripFacts.h),
+    // for a backend whose modulator has voice stages of its own (HL2). The
+    // default drops the facts.
+    virtual void submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                                    TxAudioSource source,
+                                    const TxCoordinator::Context& context,
+                                    const TxStripFacts& strip)
+    {
+        Q_UNUSED(strip);
+        submitTxAudio(int16Stereo, sampleRateHz, source, context);
+    }
 
     // Finish a finite processed-audio stream before its caller starts the PTT
     // drain timer. Stateful converters may emit delayed tail samples here;
@@ -1323,6 +1335,11 @@ signals:
     // Radio-authoritative global dial-lock state. RadioModel fans this out to
     // every slice because a radio-global control must not look per-slice.
     void radioDialLockChanged(bool locked);
+    // Voice functions the radio's own modulator holds to the end of the
+    // current over (bit txIndex(TxVoiceFunction), TxProcessingPolicy.h): the
+    // AetherTX strip must skip them until then. 0 between overs. Only a
+    // backend with modulator voice stages (HL2) emits it.
+    void txRadioHeldFunctionsChanged(quint8 mask);
 
     // A fresh transport snapshot. Emitted on a FIXED cadence while connected,
     // not when traffic arrives — the tick has to keep coming after the radio

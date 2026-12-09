@@ -43,6 +43,14 @@ public:
     ~AetherialAudioStrip() override;
 
     void setAudioPathNotice(const QString& text, bool warning);
+
+    // A stage whose function the radio's own modulator runs (Hermes-Lite 2,
+    // TxProcessingOwnerView.h): its row stays in the column, dimmed, with the
+    // second line "In use by the radio", and `reason` shows above its page.
+    // Its enable box stays usable: switching it on hands the function to
+    // AetherTX from the next over. Empty `reason` clears it.
+    void setStageInUseByRadio(Stage stage, const QString& reason);
+    [[nodiscard]] QString stageOwnerNotice() const;
     void closeSettingsIfOpen();
 
     // Forward radio TX filter cutoffs to the embedded EQ canvas so the
@@ -112,6 +120,10 @@ private:
 
     QLabel* m_micDot{nullptr};
     QLabel* m_pcAudioNotice{nullptr};
+    // The reason strip above the page for a stage the radio runs.
+    QLabel* m_stageOwnerNotice{nullptr};
+    QString m_radioReasons[StageCount];
+    void refreshStageOwnerNotice();
     QLabel* m_micLabel{nullptr};
     QLabel* m_txDot{nullptr};
     QLabel* m_txLabel{nullptr};

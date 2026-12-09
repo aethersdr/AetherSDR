@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QStringList>
 
 namespace AetherSDR {
@@ -40,6 +41,10 @@ TncTerminal::TncTerminal(QObject* parent)
 
 TncTerminal::~TncTerminal()
 {
+    // Parent dialog slots and child views may already be gone when
+    // QWidget::~QWidget() deletes this child. Flush and close the log file
+    // without emitting output().
+    const QSignalBlocker blocker(this);
     setLogging(false);
 }
 

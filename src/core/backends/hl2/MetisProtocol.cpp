@@ -227,6 +227,41 @@ Cc ccTxDrive(int level, bool paEnable, bool atuTune) noexcept
     return {kC0TxDrive, static_cast<std::uint8_t>(level), c2, 0x00, 0x00};
 }
 
+Cc ccCwSidetoneVolume(int volume, bool cwxEnable, int pttDelayMs) noexcept
+{
+    volume = std::clamp(volume, 0, kSidetoneVolumeMax);
+    pttDelayMs = std::clamp(pttDelayMs, 0, 255);
+    return {kC0CwConfig, static_cast<std::uint8_t>(cwxEnable ? 0x01 : 0x00),
+            static_cast<std::uint8_t>(volume), static_cast<std::uint8_t>(pttDelayMs), 0x00};
+}
+
+Cc ccCwSidetonePitch(int hz, int cwHangTimeMs) noexcept
+{
+    hz = std::clamp(hz, kSidetoneMinHz, kSidetoneMaxHz);
+    cwHangTimeMs = std::clamp(cwHangTimeMs, 0, 0x3FF);
+    return {kC0CwHangPitch, static_cast<std::uint8_t>((cwHangTimeMs >> 2) & 0xFF),
+            static_cast<std::uint8_t>(cwHangTimeMs & 0x03),
+            static_cast<std::uint8_t>((hz >> 4) & 0xFF), static_cast<std::uint8_t>(hz & 0x0F)};
+}
+
+int sidetoneVolumeFor(bool sidetoneOn, int monitorGainPercent) noexcept
+{
+    if (!sidetoneOn) {
+        return 0;
+    }
+    const int gain = std::clamp(monitorGainPercent, 0, 100);
+    return (gain * kSidetoneVolumeMax + 50) / 100;
+}
+
+Cc ccCwKeyer(const CwKeyerSettings& keyer, int weight) noexcept
+{
+    const int wpm = std::clamp(keyer.speedWpm, kKeyerMinWpm, kKeyerMaxWpm);
+    weight = std::clamp(weight, kKeyerMinWeight, kKeyerMaxWeight);
+    const int mode = !keyer.iambic ? 0b00 : (keyer.iambicMode == 0 ? 0b01 : 0b10);
+    return {kC0CwKeyer, 0x00, static_cast<std::uint8_t>(keyer.swapPaddles ? 0x40 : 0x00),
+            static_cast<std::uint8_t>((mode << 6) | wpm), static_cast<std::uint8_t>(weight)};
+}
+
 Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune) noexcept
 {
     const int applied = txAllowed ? level : 0;

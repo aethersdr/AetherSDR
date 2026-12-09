@@ -1309,9 +1309,10 @@ QWidget* NetworkDiagnosticsDialog::buildTciTab()
     auto* intro = new QLabel(
         "Applications currently connected to this radio's TCI server. "
         "TCI has no client-identity handshake, so clients are listed by "
-        "network endpoint and the role is inferred from the streams each "
-        "client has subscribed to. You can type your own label in the "
-        "Name column — it is saved locally, keyed by IP address.");
+        "network endpoint (a CTR2 on USB by its device) and the role is "
+        "inferred from the streams each client has subscribed to. You can "
+        "type your own label in the Name column — it is saved locally, "
+        "keyed by IP address or USB device.");
     intro->setWordWrap(true);
     AetherSDR::ThemeManager::instance().applyStyleSheet(intro, "QLabel { color: {{color.canon.muted}}; }");
     layout->addWidget(intro);
@@ -1360,7 +1361,8 @@ QWidget* NetworkDiagnosticsDialog::buildTciTab()
     layout->addWidget(m_tciClientTable, 0);
 
     // Persist a user-assigned alias when the Name cell is edited (stored in
-    // the JSON map under one valid key, keyed by client IP held in UserRole).
+    // the JSON map under one valid key: the client's IP, or usb:<label> for a
+    // USB client, held in UserRole).
     // itemChanged also fires during programmatic repopulation —
     // refreshTciClientTable blocks this signal while it runs, so anything
     // arriving here is a genuine user edit.
@@ -1511,16 +1513,24 @@ void NetworkDiagnosticsDialog::refreshTciClientTable()
     for (int r = 0; r < list.size(); ++r) {
         const TciClientInfo& c = list[r];
 
-        auto* nameItem = new QTableWidgetItem(aliases.value(c.peerAddress));
-        nameItem->setData(Qt::UserRole, c.peerAddress);
+        // A USB client has no address to key its label by; its device does.
+        const QString aliasKey = c.localLabel.isEmpty()
+            ? c.peerAddress : QStringLiteral("usb:") + c.localLabel;
+        auto* nameItem = new QTableWidgetItem(aliases.value(aliasKey));
+        nameItem->setData(Qt::UserRole, aliasKey);
         nameItem->setFlags(nameItem->flags() | Qt::ItemIsEditable);
-        nameItem->setToolTip(QStringLiteral(
-            "Your own label for this client (saved locally, keyed by IP)"));
+        nameItem->setToolTip(c.localLabel.isEmpty()
+            ? QStringLiteral("Your own label for this client (saved locally, keyed by IP)")
+            : QStringLiteral("Your own label for this client (saved locally, keyed by "
+                             "its USB device)"));
         m_tciClientTable->setItem(r, 0, nameItem);
 
         // Endpoint, plus the owning local process when the OS could name it
         // (#5087): "127.0.0.1:51234 (wsjtx)", exe path + version in the tip.
-        QString endpoint = c.peerAddress + QStringLiteral(":") + QString::number(c.peerPort);
+        // An in-process client (a CTR2 USB link) has a label, not an address.
+        QString endpoint = c.localLabel.isEmpty()
+            ? c.peerAddress + QStringLiteral(":") + QString::number(c.peerPort)
+            : tr("USB: %1").arg(c.localLabel);
         if (!c.processName.isEmpty())
             endpoint += QStringLiteral(" (%1)").arg(c.processName);
         auto* endpointItem = readOnly(endpoint);

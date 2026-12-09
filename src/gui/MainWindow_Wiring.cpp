@@ -48,6 +48,7 @@
 #include "DisplaySquelchRouting.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
 #include "AcomApplet.h"
@@ -9018,6 +9019,10 @@ void MainWindow::wirePureSignalApplet(IRadioBackend* backend)
     // The applet binds only to an advertised extension and otherwise unbinds.
     if (m_appletPanel && m_appletPanel->pureSignalApplet()) {
         m_appletPanel->pureSignalApplet()->setBackend(backend);
+    }
+    // The HL2 TX proc applet binds on the same rule (hl2.txprocessing).
+    if (m_appletPanel && m_appletPanel->txProcApplet()) {
+        m_appletPanel->txProcApplet()->setBackend(backend);
     }
 }
 
