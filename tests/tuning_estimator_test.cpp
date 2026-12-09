@@ -409,6 +409,18 @@ void testNarrowFilter()
     }
     check(!anyConfident, "a 50 Hz filter's own noise never gives a reading");
 
+    // Just after a reset the noise reference rests on a few frames. These
+    // seeds' noise clears 14 dB over it there (#7748).
+    for (const std::uint64_t seed : {std::uint64_t{1015}, std::uint64_t{1116}}) {
+        std::vector<float> fresh(static_cast<std::size_t>(2 * kRate), 0.0f);
+        addFilteredNoise(fresh, pitch - 25, pitch + 25, 0.05, seed);
+        bool lit = false;
+        for (const auto& r : run(fresh, w, nb)) {
+            lit = lit || r.confident;
+        }
+        check(!lit, "a 50 Hz filter's noise just after a reset never gives a reading");
+    }
+
     // A weak keyed tone: counted in the noise median, its own bins (half the
     // filter) would hide it most of the time.
     std::vector<float> keyed = noise;
@@ -599,7 +611,7 @@ struct ModelFixture {
     }
 
     // Prepared audio, in 50 ms frames.
-    void feedSamples(const std::vector<float>& x)
+    void feedSamples(std::span<const float> x)
     {
         for (std::size_t at = 0; at + 1200 <= x.size(); at += 1200) {
             QVector<float> block(x.begin() + static_cast<std::ptrdiff_t>(at),
@@ -849,31 +861,86 @@ void testInputStatus()
     }
 }
 
-// The model gives the estimator the filter's noise band.
+// The model gives the estimator the filter's noise band, and a narrow band
+// narrows how closely the keyed frames must agree.
 void testNarrowFilterModel()
 {
-    ModelFixture f;
-    if (!f.slice) {
-        check(false, "the injected backend creates a CW slice");
-        return;
+    struct Case {
+        std::uint64_t seed;
+        const char* what;
+    };
+    // 103: without the noise band, its noise reads as a tone. 1022: read as a
+    // tone just after the filter change. 1669: read as a tone with a full hold
+    // unless the frames agree to a sixth of the band (#7748).
+    for (const Case& c : {Case{103, "the model on a 50 Hz filter, its noise alone: no signal throughout"},
+                          Case{1022, "the model just after a change to a 50 Hz filter, its noise alone: no signal"},
+                          Case{1669, "the model on a 50 Hz filter, its noise with a full hold: no signal"}}) {
+        ModelFixture f;
+        if (!f.slice) {
+            check(false, "the injected backend creates a CW slice");
+            return;
+        }
+        const int modelPitch = f.radio.transmitModel().cwPitch();
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        SliceDelta narrow;
+        narrow.filterLow = -25;
+        narrow.filterHigh = 25;
+        f.apply(narrow);
+        check(model.reading().segmentsPerSide == 1, "a 50 Hz filter: 3 segments");
+        std::vector<float> slice(static_cast<std::size_t>(6 * kRate), 0.0f);
+        addFilteredNoise(slice, modelPitch - 25, modelPitch + 25, 0.05, c.seed);
+        bool lit = false;
+        QObject::connect(&model, &TuningIndicatorModel::readingChanged,
+                         [&] { lit = lit || model.reading().state != State::NoSignal; });
+        f.feedSamples(slice);
+        check(!lit && model.reading().state == State::NoSignal, c.what);
     }
-    const int modelPitch = f.radio.transmitModel().cwPitch();
-    TuningIndicatorModel model(f.radio);
-    model.setSlice(f.slice);
-    SliceDelta narrow;
-    narrow.filterLow = -25;
-    narrow.filterHigh = 25;
-    f.apply(narrow);
-    check(model.reading().segmentsPerSide == 1, "a 50 Hz filter: 3 segments");
-    // Seed 103: without the noise band, its noise reads as a tone.
-    std::vector<float> slice(static_cast<std::size_t>(6 * kRate), 0.0f);
-    addFilteredNoise(slice, modelPitch - 25, modelPitch + 25, 0.05, 103);
-    bool lit = false;
-    QObject::connect(&model, &TuningIndicatorModel::readingChanged,
-                     [&] { lit = lit || model.reading().state != State::NoSignal; });
-    f.feedSamples(slice);
-    check(!lit && model.reading().state == State::NoSignal,
-          "the model on a 50 Hz filter, its noise alone: no signal throughout");
+}
+
+void testWideFilterModel()
+{
+    struct Case {
+        int halfWidthHz;
+        double amplitude;
+        int firstReadingFrame;
+        const char* timingCheck;
+    };
+    // These weak tones reach the unadjusted threshold on the recorded frame
+    // after a filter reset. A narrow-filter margin would delay each reading.
+    for (const Case& c : {Case{60, 0.12, 7, "a 120 Hz filter reads the weak tone on frame 7"},
+                         Case{250, 0.045, 10, "a 500 Hz filter reads the weak tone on frame 10"}}) {
+        ModelFixture f;
+        if (!f.slice) {
+            check(false, "the injected backend creates a CW slice");
+            return;
+        }
+        const int pitch = f.radio.transmitModel().cwPitch();
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        SliceDelta narrow;
+        narrow.filterLow = -25;
+        narrow.filterHigh = 25;
+        f.apply(narrow);
+        f.feed(1.0, pitch);
+        check(model.reading().state == State::Centered, "the tone is centered before widening the filter");
+
+        SliceDelta wide;
+        wide.filterLow = -c.halfWidthHz;
+        wide.filterHigh = c.halfWidthHz;
+        f.apply(wide);
+        check(model.reading().state == State::NoSignal, "widening the filter clears the old reading");
+        f.feed(TuningIndicatorModel::kRetuneSkipMs / 1000.0, pitch, 0.0);
+
+        std::vector<float> samples(c.firstReadingFrame * kHop, 0.0f);
+        addFilteredNoise(samples, pitch - c.halfWidthHz, pitch + c.halfWidthHz, 0.05, 1494);
+        addKeyedTone(samples, pitch, c.amplitude);
+        const std::span<const float> audio(samples);
+        f.feedSamples(audio.first(audio.size() - kHop));
+        check(model.reading().state == State::NoSignal, "the wide-filter tone is not read before the expected frame");
+        f.feedSamples(audio.last(kHop));
+        check(model.reading().state == State::Centered, c.timingCheck);
+    }
 }
 
 
@@ -1127,6 +1194,7 @@ int main(int argc, char** argv)
     testRetune();
     testInputStatus();
     testNarrowFilterModel();
+    testWideFilterModel();
     testRttyWindows();
     testRttyMapping();
     testRttyModel();

@@ -8,6 +8,11 @@
 
 #include <math.h>
 
+static int is_control(uint8_t type)
+{
+    return (type >= CTR2_TYPE_HELLO && type <= CTR2_TYPE_CLOSED) || type == CTR2_EXT_TCI_READY;
+}
+
 static uint16_t packets_for(uint16_t len)
 {
     return (uint16_t)(1u + (len + CTR2_DATA_PER_REPORT - 1u) / CTR2_DATA_PER_REPORT);
@@ -64,7 +69,7 @@ static size_t tx_emit(ctr2_tx *tx, uint8_t type, const uint8_t *prefix, uint16_t
 size_t ctr2_tx_send(ctr2_tx *tx, uint8_t type, const uint8_t *payload, uint16_t len,
                     ctr2_report_sink sink, void *ctx)
 {
-    if (type > CTR2_TYPE_CLOSED || len > CTR2_MAX_PAYLOAD) {
+    if ((type > CTR2_TYPE_CLOSED && type != CTR2_EXT_TCI_READY) || len > CTR2_MAX_PAYLOAD) {
         return 0;  /* DATAGRAM goes through ctr2_tx_send_datagram() */
     }
     if ((type == CTR2_TYPE_DATA) != (len > 0)) {
@@ -220,7 +225,7 @@ void ctr2_rx_set_extensions(ctr2_rx *rx, uint32_t caps)
             defined |= CTR2_CAP(t);
         }
     }
-    rx->extensions = caps & defined;
+    rx->extensions = caps & (defined | CTR2_CAP_TCI);
 }
 
 void ctr2_rx_init(ctr2_rx *rx)
@@ -300,7 +305,11 @@ ctr2_rx_result ctr2_rx_feed(ctr2_rx *rx, const uint8_t report[CTR2_REPORT_BYTES]
     }
     packets = (uint16_t)((report[4] << 8) | report[5]);
     length = (uint16_t)((report[6] << 8) | report[7]);
-    if (report[3] >= CTR2_EXT_FIRST) {
+    if (is_control(report[3])) {
+        if (length != 0) {
+            return rx_fail(rx, CTR2_ERR_BAD_LENGTH);
+        }
+    } else if (report[3] >= CTR2_EXT_FIRST) {
         if (length == 0 || length > ctr2_ext_max_length(report[3])) {
             return rx_fail(rx, CTR2_ERR_BAD_LENGTH);
         }
@@ -312,14 +321,12 @@ ctr2_rx_result ctr2_rx_feed(ctr2_rx *rx, const uint8_t report[CTR2_REPORT_BYTES]
         if (length < 3 || length > CTR2_MAX_MESSAGE) {
             return rx_fail(rx, CTR2_ERR_BAD_LENGTH);
         }
-    } else if (length != 0) {
-        return rx_fail(rx, CTR2_ERR_BAD_LENGTH);
     }
     if (packets != packets_for(length)) {
         return rx_fail(rx, CTR2_ERR_PACKET_COUNT);
     }
 
-    if (report[3] >= CTR2_TYPE_HELLO && report[3] <= CTR2_TYPE_CLOSED) {
+    if (is_control(report[3])) {
         /* Control messages (re)synchronize the counter. */
         rx->started = 1;
         rx->expected = (uint8_t)((report[2] + 1u) & CTR2_COUNTER_MASK);

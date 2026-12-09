@@ -22,10 +22,11 @@ namespace AetherSDR {
 //    noise read as a centered signal.
 //  - TuningSteadiness: a reading is trusted only when it holds still. Over the
 //    last `holdFrames` frames, the frames whose peak stands `minSnrDb` above
-//    the noise (the median noise level of those frames) are kept; their
-//    median frequency is the answer when enough of them (`minFrames`,
-//    `minFraction`) lie within `toleranceHz` of it and no competing peak came
-//    within `competingMarginDb`. Otherwise: no signal.
+//    the noise (the median noise level of those frames; more while the hold
+//    fills, see `thinNoiseDb`) are kept; their median frequency is the answer
+//    when enough of them (`minFrames`, `minFraction`) lie within `toleranceHz`
+//    of it and no competing peak came within `competingMarginDb`. Otherwise:
+//    no signal.
 //    A keyed CW signal is silent between elements, so the rule counts the
 //    keyed frames, not every frame.
 //
@@ -45,6 +46,7 @@ public:
         double peakHz = 0.0;     // interpolated frequency of the strongest bin in the window
         double peakDb = 0.0;     // its level, dB re a full-scale sine
         double noiseDb = 0.0;    // median bin level of the noise band, outside the peak's main lobe
+        int noiseBins = 0;       // bins that median was taken from
         double snrDb = 0.0;      // peakDb - noiseDb
         double competingDb = 0.0; // strongest other peak (outside the main lobe), dB
         double competingHz = 0.0;
@@ -109,12 +111,17 @@ public:
         double minFraction = 0.6;     // share of keyed frames within tolerance of the median
         double toleranceHz = 20.0;    // keyed frames this close to the median agree (the bar's centered band is also 20 Hz)
         double competingMarginDb = 6.0; // a competing peak within this of the main peak -> not confident
+        // Until the hold has holdFrames valid frames, its noise reference is a
+        // median of fewer bins and less certain: a frame must clear minSnrDb by
+        // this times (1/sqrt(bins) - 1/sqrt(bins of a full hold)) more. 0 turns
+        // it off.
+        double thinNoiseDb = 40.0;
     };
 
     struct Reading {
         bool confident = false;
         double toneHz = 0.0;   // median keyed frequency when confident
-        int keyedFrames = 0;   // frames above minSnrDb in the hold
+        int keyedFrames = 0;   // frames in the hold that clear the keyed threshold
         int steadyFrames = 0;  // of those, within tolerance of the median
         bool competing = false;
     };

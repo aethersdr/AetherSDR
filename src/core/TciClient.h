@@ -33,6 +33,11 @@ public:
     std::optional<TxCoordinator::Request> ingressRequest;
     QHostAddress address;
     quint16 endpointPort{0};
+    // An in-process client (TciServer::attachLocalClient): no socket and no
+    // I/O-worker entry, so everything it gets goes through the sinks.
+    bool inProcess{false};
+    // What the operator sees in place of its address.
+    QString localLabel;
     QString lastError;
     QWebSocketProtocol::CloseCode lastClose{QWebSocketProtocol::CloseCodeNormal};
     std::function<qint64(const QString&)> textSink;

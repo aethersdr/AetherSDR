@@ -59,7 +59,6 @@ alone. MSVC flags and `Release` builds are unaffected.
 | Option | Default | Purpose and prerequisites |
 |---|---|---|
 | `ENABLE_RTL` | ON | Build the experimental receive-only RTL-SDR USB backend when both `librtlsdr` and single-precision FFTW (`fftw3f`) are found. Missing either disables the backend unless `REQUIRE_RTL=ON`. |
-| `AETHER_HL2_TX_TXA` | ON | Select WDSP's TXA chain as the Hermes-Lite 2 transmit modulator: SSB, AM, DSB and FM. OFF builds the in-tree phasing modulator, which is SSB only; AM, DSB and FM then stay receive-only. This choice has no runtime toggle. |
 
 **Neural CW decoders:** DeepFist and DeepCW build whenever ONNX Runtime is
 found at configure time (Apple Silicon macOS, Linux and Windows; the pinned

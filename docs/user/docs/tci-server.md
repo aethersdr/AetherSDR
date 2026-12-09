@@ -153,6 +153,7 @@ Any program that implements the [TCI protocol](https://github.com/ExpertSDR3/TCI
 - **TCI-Hamlib Adapter** (DL3NEY) — bridges TCI to Hamlib for programs that only support rigctld
 - **eesdr-tci** — a Python TCI client library for scripting
 - **AH-4-style tuner interfaces** and band-pass switch controllers that watch `tune:` (for example HB9DUT's TCI_ICOM_Tuner_Interface)
+- **CTR2 controllers over USB**: a CTR2 whose firmware carries TCI over its USB cable connects through the [CTR2 window](./ctr2-proxy.md#usb-tci), with no network connection of its own. It is listed under **Network Diagnostics → TCI Clients** as **USB:** and its name, and gets no audio.
 
 ## Using several clients at once
 

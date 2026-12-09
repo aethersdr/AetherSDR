@@ -692,6 +692,13 @@ private:
     void enterSplit(int rxSliceId, std::optional<double> offsetMhz = std::nullopt);
     // Why enterSplit(rxSliceId) would refuse, or empty when it would not.
     QString splitEntryBlocker(int rxSliceId) const;
+    // Split on a radio with one receiver per pan (#7669): a second receiver,
+    // tuned to txFreqMhz, becomes the TX slice.
+    void enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz);
+    // Closes the pan enterSplitOnNewReceiver() opened, when it still exists.
+    void closeSplitCreatedPan();
+    // Closes that pan by pointer, for a close deferred past the pan's removal.
+    void closeSplitPan(const QPointer<PanadapterModel>& pan);
     // Split Up N kHz (#311): retunes the TX slice, never the RX slice; with no
     // split yet, enters one at RX + N on rxSliceId (the active slice if -1).
     void applySplitOffsetKHz(double offsetKHz, int rxSliceId = -1);
@@ -766,6 +773,10 @@ private:
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
     // MainWindow_DspApplets.cpp.
     void wireHostModulatedVoiceChain();
+    // The HL2 TX proc applet's owner view (TxProcessingOwnerView.h) pushed to
+    // the surfaces that show it: P/CW's Source line, the EQ applet's owner
+    // line and the AetherTX window's "In use by the radio" rows.
+    void syncTxProcOwners();
     // True when the connected radio modulates on this host, so the Flex command
     // plane is not where the TX audio chain lives. Same capability pair
     // MainWindow_Session.cpp tests before opening the mic.
@@ -2123,6 +2134,8 @@ private:
     quint64 m_splitCreateTicket{0};
     quint64 m_splitCreateRevision{0};
     CreatedSliceReceipt m_splitCreatedSlice;
+    // The pan split opened for its TX receiver (one receiver per pan, #7669).
+    QPointer<PanadapterModel> m_splitCreatedPan;
     QPointer<SliceModel> m_splitRxIdentity;
     int  m_splitRxSliceId{-1};
     int  m_splitTxSliceId{-1};
@@ -2389,11 +2402,15 @@ private:
     // its enable state back onto PROC, and the shared ClientEq enables back onto
     // the graphic EQ. Neither has a change notification.
     QTimer m_hostVoiceChainTimer;
-    // Last PROC state pushed onto that compressor, so the NOR/DX/DX+ presets are
-    // only written when the operator actually changed the level (they overwrite
-    // the Aetherial strip's compressor settings, which share the object).
-    bool m_lastAppliedProcEnable{false};
-    int  m_lastAppliedProcLevel{-1};
+    // The PROC level that compressor is taken to hold, so a NOR/DX/DX+ preset
+    // is only written over the Aetherial strip's settings when the operator's
+    // level differs from it (procCompressorStep). -1: unset, seeded on the next
+    // host-modulating connect (procOnConnect, procAppliedLevelOnOtherConnect).
+    int  m_procAppliedLevel{-1};
+    // An operator PROC move made with no radio connected; the next
+    // host-modulating connect re-pushes it (procOnConnect). A connect to a
+    // radio that runs PROC itself clears it.
+    bool m_procMovedWhileAway{false};
     // True once a Flex-shaped voice control has written into the shared
     // ClientEq/ClientComp in this process, so they hold OUR layout. Gates the
     // connect-time re-push and the family-swap unwind

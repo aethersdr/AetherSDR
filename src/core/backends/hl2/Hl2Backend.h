@@ -3,6 +3,7 @@
 #include "core/backends/AutoRfGainControl.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/ReconnectBusyProbe.h"
+#include "core/TxProcessingSettings.h"
 #include "core/dsp/WdspChannel.h"
 #include "core/dsp/WdspSMeter.h"
 
@@ -27,6 +28,7 @@
 #include "core/backends/hl2/Hl2TelemetrySource.h"   // the shared attribution rule
 #include "core/backends/hl2/Hl2RateCommit.h"
 #include "core/backends/hl2/Hl2Receivers.h"
+#include "core/backends/hl2/Hl2TxLevelPolicy.h"
 #include "core/backends/hl2/MetisProtocol.h"   // Hl2Telemetry
 
 #include <atomic>
@@ -184,6 +186,10 @@ public:
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                        TxAudioSource source,
                        const TxCoordinator::Context& context) override;
+    void submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                            TxAudioSource source,
+                            const TxCoordinator::Context& context,
+                            const TxStripFacts& strip) override;
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     void setTxFilter(int lowHz, int highHz) override;
@@ -275,6 +281,11 @@ public:
     // control refuses rather than clamps (#5395): it never moves the operator's number.
     static constexpr int kAutoRfGainMaxBaselineDb = hl2::kLnaGainMaxDb;
 
+    // The operator's wish when nothing is stored for this radio (RFC #5535: armed by
+    // default). A stored `autoEnabled`, true or false, always wins. Read by the member
+    // initialiser and applyRestoredState(), so the two defaults cannot disagree.
+    static constexpr bool kAutoRfGainArmedByDefault = true;
+
     // The gather behind dspChains()' cache. Static so it cannot reach m_rx: it
     // runs on the I/O thread and m_rx is GUI-thread-owned (push_back/erase
     // reallocate under a reader, #5401). Public as the read-back test seam.
@@ -337,7 +348,14 @@ private:
     friend struct Hl2MixHeadroomTestAccess;
     friend struct Hl2RxAntennaTestAccess;
     friend struct Hl2TxGateTestAccess;
+    // Sets the wanted voice stages and defines the meters, so the stage
+    // meters can be followed from Hl2TxDsp's signals to meterUpdate without
+    // a socket (hl2_tx_stage_meters_test).
+    friend struct Hl2TxStageMeterTestAccess;
     friend struct Hl2UnkeyHoldTestAccess;
+    // Drives the txprocessing.* verbs with a serial and a keyed state, without
+    // a socket (tx_proc_applet_test).
+    friend struct Hl2TxProcessingVerbTestAccess;
     // Hands receiver 0 a configured Hl2RxDsp so the APF and AGC-off verbs can
     // be followed from the seam into WDSP without a socket.
     friend struct Hl2ApfAgcOffTestAccess;
@@ -357,6 +375,8 @@ private:
     // socket or DSP, for hl2_rit_xit_test. Reaches nothing else.
     friend struct Hl2RitXitTestAccess;
     friend struct Hl2Cl1ReferenceTestAccess;
+    // Sets the codec and reaches MetisClient, for hl2_ak4951_sidetone_test.
+    friend struct Hl2GatewareSidetoneTestAccess;
     // Reads whether the connect built the transmit chain, on its own thread.
     friend struct Hl2RxOnlyTxChainTestAccess;
     // Fires link edges through MetisClient's signals and seeds the connect
@@ -528,6 +548,9 @@ private:
     // connectRadio() only; a same-radio reconnect must not reseed.
     void seedReceiverAgc();
     void defineMeters();
+    // TX:EQPEAK, TX:LEVELERGAIN and TX:CFCGAIN for each wanted stage; with
+    // `withdrawUnwanted`, meterRemoved for each that is not (a live change).
+    void defineTxStageMeters(bool withdrawUnwanted);
 
     // Declare/withdraw the S-meter of one receiver above the first. Receiver 0's
     // meter stays in defineMeters() because MeterModel::defineMeter uses the
@@ -601,6 +624,18 @@ private:
     // with extensionError carrying the reason a request was refused.
     void invokePureSignal(const QString& verb, quint64 requestId, const QVariant& arg);
     [[nodiscard]] QVariantMap pureSignalFields() const;
+    // The "hl2" extension's txprocessing.* verbs (get, set): this radio's
+    // TxProcessing feature document (TxProcessingSettings), read and written
+    // for the TX proc applet. `set` is refused while the transmit path is busy
+    // and without a radio identity; a stored change reaches the modulator at
+    // once through Hl2TxDsp::setTxVoiceStages, which starts nothing mid-over,
+    // so it takes effect from the next over. Replies with txProcessingFields().
+    void invokeTxProcessing(const QString& verb, quint64 requestId, const QVariant& arg);
+    [[nodiscard]] QVariantMap txProcessingFields() const;
+    // Hands `s` to the modulator as the wanted stages (all off when the channel
+    // would refuse them, as at connect) and, while connected, re-declares the
+    // stage meters to match.
+    void applyTxProcessingWanted(const TxProcessingSettings& s);
     // Re-derive availability after a connect, rate or receiver change; turns
     // PureSignal off if the change took away what it needs.
     void refreshPureSignalAvailability();
@@ -843,6 +878,17 @@ private:
 
     // The operator's CW pitch via setCwPitch(). Defaults to TransmitModel's 600.
     int m_cwPitchHz = 600;
+    // The operator's CW sidetone switch and monitor gain, TransmitModel's
+    // defaults. Host-owned; mirrored only into the AK4951 gateware sidetone.
+    bool m_cwSidetoneOn = true;
+    int m_cwMonitorGainPct = 50;
+    // Hands the gateware sidetone state to MetisClient (and a pending connect).
+    void pushGatewareSidetone();
+    // The operator's CW sidebar keyer settings. Host-owned; mirrored only into
+    // the AK4951 gateware keyer (0x0b).
+    hl2::CwKeyerSettings m_cwKeyer;
+    // Hands the gateware keyer state to MetisClient (and a pending connect).
+    void pushGatewareKeyer();
     // GUI THREAD ONLY. The sample path reads m_ioDsps instead; see publishIoDsps().
     std::vector<Receiver> m_rx;
     // Whether the last buildReceivers() carried previous receiver state (an
@@ -1101,15 +1147,14 @@ private:
     // a chosen gain. Reset to 0 by resetPersistedState().
     int m_lnaAutoOffsetDb = 0;
     // Automatic control (Hl2AutoGainPolicy.h). This flag is "the loop is RUNNING";
-    // m_autoRfGainWanted is the operator's wish, OFF by default (no `autoEnabled` key
-    // reads false). The shipped +20 dB LNA default is armable; default-on is a
-    // separate decision (#5535). No timer: the policy steps on the telemetry publish,
+    // m_autoRfGainWanted is the operator's wish (kAutoRfGainArmedByDefault when no
+    // `autoEnabled` key is stored). No timer: the policy steps on the telemetry publish,
     // so when the stream stops the offset holds; silence is not a clean converter.
     bool m_autoRfGainEnabled = false;
     // The operator's preference, persisted in currentOperatingState()'s rfGain
     // object (family state, per docs/HERMES.md). Stays true when arming is declined,
     // so the next connect from a trusted baseline arms without asking again.
-    bool m_autoRfGainWanted = false;
+    bool m_autoRfGainWanted = kAutoRfGainArmedByDefault;
     // Why the last arm attempt was declined; empty otherwise, cleared on success.
     QString m_autoRfGainRefusal;
     AetherSDR::hl2::AutoGainState m_autoGainState;
@@ -1357,8 +1402,7 @@ private:
     // submitTxAudio(), cleared on each key edge in setKeying().
     bool m_txAudioClientLeveled = false;
     // True once this transmission carried EngineGenerated audio (the WSPR pump).
-    // Gates the unkey mic-gain diagnostic off: no mic slider is in that path. The
-    // AX.25 modem is tagged Microphone, since the slider is its only control.
+    // Gates the unkey mic-gain diagnostic off: no mic slider is in that path.
     bool m_txAudioEngineGenerated = false;
 
     // The passband to push at the modulator for `mode`: the operator's if they
@@ -1407,14 +1451,14 @@ private:
     quint64 m_sessionSwrForwardWindows = 0;
     quint64 m_sessionSwrGateClears = 0;
 
-    // Operator's MIC slider position, 0..100 (50 = unity; see setMicGain()), kept
-    // for reporting alongside the linear gain it maps to.
-    int m_micLevel = 50;
+    // Operator's MIC slider, 0..100 % (100 = unity; see setMicGain()): this
+    // radio's memory of the client PC mic gain.
+    int m_micLevel = hl2::kMicLevelDefaultPercent;
 
-    // Mic level from this radio's restored document, applied once by
-    // pushInitialState() (m_txDsp does not exist at applyRestoredState() time).
-    // -1 = nothing stored or already consumed; not 0, which is the slider's MUTE
-    // (hl2::micSliderToLinear).
+    // Mic level for this radio, staged by applyRestoredState() (the stored one,
+    // or kMicLevelDefaultPercent when nothing is stored) and applied once by
+    // pushInitialState(). -1 = consumed, or a stored value was dropped; not 0,
+    // which is the slider's MUTE.
     int m_restoredMicLevel = -1;
 
     // Voice-chain mirrors for healthSnapshot(): originate on the DSP worker and are
@@ -1432,6 +1476,12 @@ private:
     // the on-air level up to this target. Seeded with Config's default as a literal
     // (Hl2TxDsp is forward-declared); a static_assert in Hl2Backend.cpp pins them.
     double m_alcTargetPeak = 0.95;
+
+    // The voice stages this radio's TxProcessing row asks of the modulator,
+    // as startConnect() handed them over (all off without a row). defineMeters()
+    // declares a stage's meter only when the stage is wanted, so a radio with
+    // no stage on shows no meter that could never move.
+    WdspChannel::TxVoiceStages m_txStagesWanted;
 
     // The AGC threshold -> WDSP gain ceiling map is
     // Hl2DbReference::agcCeilingDbAtReference() via m_dbRef.agcCeilingDb(), so

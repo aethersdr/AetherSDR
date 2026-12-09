@@ -140,15 +140,30 @@ void TuningIndicatorModel::refresh()
             // competing station.
             m_tracks[0].window = TuningEstimator::rttySearchWindow(mark + shift, shift);
             m_tracks[1].window = TuningEstimator::rttySearchWindow(mark, shift);
+            TuningSteadiness::Params params;
+            params.thinNoiseDb = 0.0;
             for (Track& track : m_tracks) {
                 track.noiseBand = {mark - filterHigh, mark - filterLow};
                 track.competingSkipBins = TuningEstimator::kRttyCompetingSkipBins;
+                track.steadiness.setParams(params);
             }
         } else {
-            m_tracks[0].window = active ? TuningEstimator::cwSearchWindow(filterLow, filterHigh, pitch, kRateHz)
-                                        : TuningEstimator::Window{0, 0};
-            m_tracks[0].noiseBand = TuningEstimator::cwNoiseBand(filterLow, filterHigh, pitch);
-            m_tracks[0].competingSkipBins = TuningEstimator::kCompetingSkipBins;
+            Track& track = m_tracks[0];
+            track.window = active ? TuningEstimator::cwSearchWindow(filterLow, filterHigh, pitch, kRateHz)
+                                  : TuningEstimator::Window{0, 0};
+            track.noiseBand = TuningEstimator::cwNoiseBand(filterLow, filterHigh, pitch);
+            track.competingSkipBins = TuningEstimator::kCompetingSkipBins;
+            // Narrow CW filters need closer agreement and a stronger
+            // signal while the noise reference fills after a reset.
+            const TuningEstimator::Window noise = track.noiseBand.highHz > track.noiseBand.lowHz
+                ? track.noiseBand : track.window;
+            const double noiseWidthHz = noise.highHz - noise.lowHz;
+            TuningSteadiness::Params params;
+            params.toleranceHz = std::clamp(noiseWidthHz / 6.0, 4.0, 20.0);
+            if (noiseWidthHz >= 120.0) {
+                params.thinNoiseDb = 0.0;
+            }
+            track.steadiness.setParams(params);
         }
         clearHold();
         m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);

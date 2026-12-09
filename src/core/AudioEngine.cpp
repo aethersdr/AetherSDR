@@ -1974,6 +1974,7 @@ AudioEngine::AudioEngine(QObject* parent)
     // runtime warning and a silently dropped signal — no transmit audio, no
     // compile error to catch it.
     qRegisterMetaType<AetherSDR::TxAudioSource>("AetherSDR::TxAudioSource");
+    qRegisterMetaType<AetherSDR::TxStripFacts>("AetherSDR::TxStripFacts");
     m_wsprBeacon->prepare(DEFAULT_SAMPLE_RATE);
 
     TxVoiceProcessor::Processors txProcessors;
@@ -9713,6 +9714,16 @@ void AudioEngine::onCwRecordPump()
     emit cwSidetoneRecordPcmReady(pcm);
 }
 
+void AudioEngine::setTxRadioHeldFunctions(quint8 mask)
+{
+    m_txVoiceProcessor->setRadioHeldFunctions(mask);
+}
+
+bool AudioEngine::txRadioHoldsCompression() const
+{
+    return (m_txVoiceProcessor->radioHeldFunctions() >> txIndex(TxVoiceFunction::Compressor)) & 1u;
+}
+
 void AudioEngine::onTxAudioReady()
 {
     // If a TCI client is actively feeding TX audio (binary frames via
@@ -10014,10 +10025,9 @@ void AudioEngine::onTxAudioReady()
     // Expose the post-limiter int16 stream so the QSO recorder captures voice TX
     // for Client-Side recording (#3556). Emitted unconditionally; the recorder
     // slot fast-returns when not recording / not transmitting, so this is cheap.
-    // Mic-chain audio: the OPERATOR's level, set with the mic slider, with the
-    // operator present to hear the result. The backend's ALC stays in play as
-    // protection, and the slider applies — which is exactly what does NOT
-    // happen for the WSPR pump; see startWsprPump().
+    // Mic-chain audio: the OPERATOR's level, set with the MIC slider (the PC mic
+    // gain applied in TxVoiceProcessor above), with the operator present to hear
+    // the result. The backend's ALC stays in play as protection.
     emit txFinalMonitorPcmReady(data, TxAudioSource::Microphone);
 
     // ── TX post-final-limiter scope tap ─────────────────────────
@@ -10044,7 +10054,8 @@ void AudioEngine::onTxAudioReady()
     if (!selectTxContext(context)) {
         return;
     }
-    emit txTransportPcmReady(data, TxAudioSource::Microphone, context);
+    emit txTransportPcmReady(data, TxAudioSource::Microphone, context,
+                             m_txVoiceProcessor->lastStripFacts());
 
     // ── Opus TX path: always active for remote_audio_tx ────────────────
     // Sends Opus during both RX (VOX/met_in_rx metering) and TX (voice).
@@ -10349,11 +10360,10 @@ void AudioEngine::sendModemTxAudio(const QByteArray& float32pcm, const TxCoordin
     // symmetry with the WSPR pump. No PTT gate: Hl2Backend::submitTxAudio drops
     // unkeyed audio, and m_transmitting comes from Flex interlock status.
     if (m_hostModulation) {
-        // Microphone, not EngineGenerated: the tag sets transmit level. Only the AX.25
-        // modem reaches here on a host-modulating radio (RADE is Flex-only). The AFSK
-        // amplitude is fixed (kTxAfskAmplitude = 0.35, -9.12 dBFS) and the packet dialog
-        // has no level control, so the mic slider is its only level; EngineGenerated
-        // would bypass it and pin packet 8.67 dB under the 0.95 (-0.45 dBFS) ALC target.
+        // Host-modulated modem and playback audio bypass the strip and the
+        // MIC slider. These blocks carry passesStrip false, so they bypass
+        // the modulator's voice stages. AX.25 uses its fixed AFSK amplitude
+        // (kTxAfskAmplitude = 0.35, -9.12 dBFS). RADE is Flex-only.
         feedDaxTxAudioInternal(float32pcm, /*markExternalSource=*/false,
                                /*forceRadioDaxRoute=*/true,
                                TxAudioSource::Microphone, context);
@@ -10713,13 +10723,13 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
             dst[i] = static_cast<qint16>(
                 std::clamp(v * 32768.0f, -32768.0f, 32767.0f));
         }
-        // The caller supplies the source tag (see TxAudioSource.h). The HL2 backend
-        // bypasses the mic slider for EngineGenerated alone; with no ALC makeup (#5646)
-        // a beacon transmits at the level it was generated, so the tag must be right.
+        // The caller supplies the source tag (see TxAudioSource.h). No PC mic gain
+        // here: the MIC slider reaches only the captured microphone, as on a Flex.
         emit txFinalMonitorPcmReady(out, source);
         if (selectTxContext(context)) {
             m_daxTxFeed.noteHostBlock();
-            emit txTransportPcmReady(out, source, context);
+            // Past the strip: TCI/DAX, the AX.25 modem, QSO playback, WSPR.
+            emit txTransportPcmReady(out, source, context, TxStripFacts{});
         } else {
             noteDaxTxFeedDrop(DaxTxFeedDrop::NoTxContext);
         }

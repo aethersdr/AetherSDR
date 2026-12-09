@@ -18,6 +18,7 @@
 #include "models/RadioModel.h"
 
 #include "core/backends/hl2/Hl2TxLevelPolicy.h"
+#include "core/backends/hl2/Hl2TxVoiceOwners.h"
 
 #include "Hl2KeyOnRaddr1Fixture.h"
 #include "TestSettingsProfile.h"
@@ -1131,7 +1132,6 @@ static KeyOnReplay replayKeyOn(std::span<const Hl2KeyOnRaddr1> rows, int phaseMs
     return out;
 }
 
-#if AETHER_HL2_TX_TXA
 static void pureSignalOverloadAcrossQueuedDelivery()
 {
     using MetisAccess = hl2::MetisClientTestAccess;
@@ -1235,7 +1235,6 @@ static void pureSignalAttenuationReply()
     check(limit(request("puresignal.att", 31)) == 0,
           "PureSignal: queued calibration work from an earlier enable cycle stays retired");
 }
-#endif
 
 // TX:FWDPWR at key-on, replayed from recorded RADDR-1 words (Hl2KeyOnRaddr1Fixture.h)
 // at ten phases of the publish window. No transmitter, no radio: replayKeyOn
@@ -1409,6 +1408,26 @@ static void restoredDiguTxPassband()
     Access::metisEdge(b, "linkDown");
 }
 
+// #7747: a link lost mid-over ends the over for the strip too. RadioModel
+// relays the hold the modulator publishes and clears it on disconnected(), so
+// the strip cannot go on skipping EQ or compression into the next session.
+static void radioHoldClearedOnDisconnect()
+{
+    RadioModel radio;
+    check(radio.rebuildBackendForTest(QStringLiteral("hl2")), "#7747: install offline HL2");
+    auto* backend = static_cast<Hl2Backend*>(radio.backend());
+    Access::metisEdge(*backend, "linkUp");
+    QSignalSpy held(&radio, &RadioModel::txRadioHeldFunctionsChanged);
+    const quint8 eqAndCompression = static_cast<quint8>(
+        hl2::txFunctionBit(TxVoiceFunction::Eq) | hl2::txFunctionBit(TxVoiceFunction::Compressor));
+    emit backend->txRadioHeldFunctionsChanged(eqAndCompression);
+    check(held.count() == 1 && held.last().at(0).value<quint8>() == eqAndCompression,
+          "#7747: the radio's hold reaches the strip through RadioModel");
+    Access::metisEdge(*backend, "linkDown");
+    check(held.count() >= 2 && held.last().at(0).value<quint8>() == 0,
+          "#7747: a link lost mid-over clears the strip's hold");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("hl2-backend-seam-test"));
@@ -1440,13 +1459,12 @@ int main(int argc, char** argv)
     forwardPowerSkippedHealthRow();
     swrGateHealthRows();
     swrReceiptDuringCertification();
-#if AETHER_HL2_TX_TXA
     pureSignalOverloadAcrossQueuedDelivery();
     pureSignalAttenuationReply();
-#endif
     forwardPowerKeyOnReplay();
     panAveragingSeam();
     restoredDiguTxPassband();
+    radioHoldClearedOnDisconnect();
 
     std::fprintf(stderr, "hl2_backend_seam_test: %s\n",
                  g_failures == 0 ? "all checks passed" : "FAILED");

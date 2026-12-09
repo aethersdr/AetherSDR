@@ -51,6 +51,7 @@ class QThread;
 #include <vector>
 #include <cstdint>
 #include "core/backends/TxAudioSource.h"
+#include "core/TxStripFacts.h"
 
 namespace AetherSDR {
 
@@ -601,6 +602,13 @@ public:
     // Emits txBypassChanged(bool) on transitions.
     void setTxBypassed(bool on);
     bool isTxBypassed() const;
+    // The voice functions the radio's modulator holds to the end of the over
+    // (bit txIndex(TxVoiceFunction)); the strip skips them meanwhile
+    // (TxVoiceProcessor::setRadioHeldFunctions). Any thread.
+    void setTxRadioHeldFunctions(quint8 mask);
+    // Whether the radio's modulator holds the compressor now: its own
+    // compressor runs and publishes TX:COMPPEAK itself.
+    bool txRadioHoldsCompression() const;
 
     // ── Master RX bypass ─────────────────────────────────────────
     // Sibling of the TX bypass plumbing above.  Same snapshot-and-
@@ -831,16 +839,19 @@ signals:
     // origin (contract in TxAudioSource.h):
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
-    //   sendModemTxAudio -> Microphone (AX.25 AFSK: the mic slider is its only level)
-    //   startWsprPump    -> EngineGenerated (unattended; mic slider must not reach it)
+    //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
+    //   startWsprPump    -> EngineGenerated (unattended)
     // A slot that asserts on the tag must compare the enum: QVariant::toBool() reads
     // both ClientLeveled and EngineGenerated as true.
     void txFinalMonitorPcmReady(const QByteArray& int16Stereo,
                                 TxAudioSource source);
     // Same samples, separate transport authority. Recorder/monitor consumers
-    // remain on the unguarded local tap above.
+    // remain on the unguarded local tap above. `strip` is what the AetherTX
+    // strip did to this block (only onTxAudioReady's blocks pass it), carried
+    // so the modulator's owner decision is made from this block's own facts.
     void txTransportPcmReady(const QByteArray& int16Stereo, TxAudioSource source,
-                             const AetherSDR::TxCoordinator::Context& context);
+                             const AetherSDR::TxCoordinator::Context& context,
+                             const AetherSDR::TxStripFacts& strip);
     void modemTxAudioFinished(quint64 token, const AetherSDR::TxCoordinator::Context& context);
     // Local CW/CWX sidetone for the Client-Side QSO recorder (#2539), 24 kHz
     // stereo int16 — the recorder's native WAV format. Pumped on the audio

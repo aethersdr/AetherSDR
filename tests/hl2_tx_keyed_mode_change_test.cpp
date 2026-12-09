@@ -374,10 +374,6 @@ int main(int argc, char** argv)
         return 1;
     }
     QCoreApplication app(argc, argv);
-#if !AETHER_HL2_TX_TXA
-    std::fprintf(stderr, "SKIP: phasing build has no TXA channel\n");
-    return 77;
-#else
     const std::vector<QByteArray> t1k = tone(1000.0, 0.5);
     const std::vector<QByteArray> t200 = tone(200.0, 0.5);
     bool inconclusive = false;
@@ -620,5 +616,4 @@ int main(int argc, char** argv)
     }
     std::fprintf(stderr, "all checks passed\n");
     return 0;
-#endif
 }

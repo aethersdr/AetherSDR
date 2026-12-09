@@ -842,6 +842,15 @@ target_link_libraries(ctr2_usb_relay_test PRIVATE aethercore Qt6::Core Qt6::Netw
 add_test(NAME ctr2_usb_relay_test COMMAND ctr2_usb_relay_test)
 set_tests_properties(ctr2_usb_relay_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
+# TCI over the CTR2 USB link (RFC #7720): TciReady framing, the TCI session,
+# its bounds and the restart rule. Socket-free: a fake TciLocalClient stands
+# in for AetherSDR's own TCI server, and the Flex socket never connects.
+add_executable(ctr2_usb_tci_test tests/ctr2_usb_tci_test.cpp)
+target_include_directories(ctr2_usb_tci_test PRIVATE src)
+target_link_libraries(ctr2_usb_tci_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ctr2_usb_tci_test COMMAND ctr2_usb_tci_test)
+set_tests_properties(ctr2_usb_tci_test PROPERTIES TIMEOUT 60)
+
 # Socket-free Stage-3 resource/service proof: revision stability, atomic
 # snapshot-to-event sequencing, multi-client delivery, unsubscribe,
 # coalescing/resync under pressure, normalized backend reconnect reclaim,
@@ -1423,6 +1432,12 @@ target_link_libraries(wdsp_wbfm_test PRIVATE aethercore)
 add_test(NAME wdsp_wbfm_test COMMAND wdsp_wbfm_test)
 set_tests_properties(wdsp_wbfm_test PROPERTIES TIMEOUT 120)
 
+# WdspChannel::txMeter(): TXA's ALC-gain sign, size and flush sentinel, driven
+# offline through a transmit channel. No socket, no radio.
+add_executable(wdsp_tx_meter_test tests/wdsp_tx_meter_test.cpp)
+target_link_libraries(wdsp_tx_meter_test PRIVATE aethercore)
+add_test(NAME wdsp_tx_meter_test COMMAND wdsp_tx_meter_test)
+
 add_executable(wdsp_channel_test tests/wdsp_channel_test.cpp)
 target_link_libraries(wdsp_channel_test PRIVATE aethercore)
 add_test(NAME wdsp_channel_test COMMAND wdsp_channel_test)
@@ -1546,6 +1561,25 @@ add_executable(hl2_hardware_document_test
 target_include_directories(hl2_hardware_document_test PRIVATE src tests)
 target_link_libraries(hl2_hardware_document_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_hardware_document_test COMMAND hl2_hardware_document_test)
+
+# The AK4951 companion board's gateware CW sidetone registers 0x0f/0x10
+# (#7651): encoder bytes, the rotation on an AK4951 board and never on a bare
+# HL2, and the backend mirroring sidetone switch, monitor gain and pitch.
+# Socket-free, through the MetisClientTestAccess friend seam.
+add_executable(hl2_ak4951_sidetone_test
+    tests/hl2_ak4951_sidetone_test.cpp)
+target_include_directories(hl2_ak4951_sidetone_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_sidetone_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_sidetone_test COMMAND hl2_ak4951_sidetone_test)
+
+# The AK4951 companion board's gateware keyer register 0x0b (#7651): encoder
+# bytes against the RTL's decode, the rotation on an AK4951 board and never on a
+# bare HL2, and the backend mirroring the CW sidebar's speed, iambic and swap.
+add_executable(hl2_ak4951_keyer_test
+    tests/hl2_ak4951_keyer_test.cpp)
+target_include_directories(hl2_ak4951_keyer_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_keyer_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_keyer_test COMMAND hl2_ak4951_keyer_test)
 
 # The CL1 external reference, in the two places it fails silently: the OFF-table
 # recovery record (released only on a CONFIRMED send, kept per radio) and the
@@ -1679,6 +1713,15 @@ target_include_directories(noise_blanker_kind_model_test PRIVATE src tests)
 target_link_libraries(noise_blanker_kind_model_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME noise_blanker_kind_model_test COMMAND noise_blanker_kind_model_test)
 set_tests_properties(noise_blanker_kind_model_test PROPERTIES TIMEOUT 120)
+
+# The blanker signals fire only on a real change (#7475): an unchanged echo of
+# nb, nbKind or nbFill through applyChanges emits nothing, a changed one emits
+# once, and a bare nb=true echo still cannot downgrade a host kind.
+# Socket-free: a SliceModel and its signals.
+add_executable(slice_nb_emit_test tests/slice_nb_emit_test.cpp)
+target_include_directories(slice_nb_emit_test PRIVATE src tests)
+target_link_libraries(slice_nb_emit_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME slice_nb_emit_test COMMAND slice_nb_emit_test)
 
 # The NB2 write path is capability-gated like its read counterpart. `get hostnb`
 # already refuses without RadioCapabilities::hasHostNoiseBlanker; without the
@@ -2626,6 +2669,15 @@ target_compile_definitions(split_qsy_settings_test PRIVATE
 target_link_libraries(split_qsy_settings_test PRIVATE Qt6::Core)
 add_test(NAME split_qsy_settings_test COMMAND split_qsy_settings_test)
 set_tests_properties(split_qsy_settings_test PROPERTIES TIMEOUT 30)
+
+# SPLIT on a radio with one receiver per pan, the HL2 (#7669): the entry policy,
+# plus a source pin on the MainWindow wiring no test target links. No radio.
+add_executable(split_entry_policy_test tests/split_entry_policy_test.cpp)
+target_include_directories(split_entry_policy_test PRIVATE src)
+target_link_libraries(split_entry_policy_test PRIVATE Qt6::Core)
+target_compile_definitions(split_entry_policy_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME split_entry_policy_test COMMAND split_entry_policy_test)
 
 # ThemeManager — RFC #3076 Phase 1.  Verifies the built-in default-dark
 # theme loads from Qt resources, scalar tokens resolve, missing tokens
@@ -8460,6 +8512,14 @@ target_link_libraries(rigctl_rf_gain_pan_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME rigctl_rf_gain_pan_test COMMAND rigctl_rf_gain_pan_test)
 
+# rigctl `M ?` mode-list framing: the bare reply ends with RPRT 0 like Hamlib's
+# rigctld. Socket-free, driven by command text on a model with no radio.
+add_executable(rigctl_mode_list_rprt_test tests/rigctl_mode_list_rprt_test.cpp)
+target_include_directories(rigctl_mode_list_rprt_test PRIVATE src tests)
+target_link_libraries(rigctl_mode_list_rprt_test PRIVATE
+    aethercore Qt6::Core Qt6::Network)
+add_test(NAME rigctl_mode_list_rprt_test COMMAND rigctl_mode_list_rprt_test)
+
 # MON and VOX on the rigctl and TCI roads refuse where the radio declares no
 # txMonitorControl / voxControl. Injected backend, no socket, nothing keyed.
 add_executable(mon_vox_roads_test tests/mon_vox_roads_test.cpp)
@@ -8867,7 +8927,7 @@ add_test(NAME hl2_txdsp_capture_burst_test COMMAND hl2_txdsp_capture_burst_test)
 set_tests_properties(hl2_txdsp_capture_burst_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # What the operator's transmitted audio gets from TXA (#5911): passband shape
-# per mode and the onset. 77 = phasing build, or starved by machine load.
+# per mode and the onset. 77 = starved by machine load.
 add_executable(hl2_tx_passband_onset_test tests/hl2_tx_passband_onset_test.cpp)
 target_include_directories(hl2_tx_passband_onset_test PRIVATE src tests)
 target_link_libraries(hl2_tx_passband_onset_test PRIVATE aethercore Qt6::Core)
@@ -8876,28 +8936,87 @@ set_tests_properties(hl2_tx_passband_onset_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # Transmit latency of the HL2's WDSP TXA channel, offline (#6052): tone onset
 # and impulse delay read off emitted IQ, plus the sideband suppression the
-# latency choices must not cost. TXA-only -- the phasing build has no channel.
-if(AETHER_HL2_TX_TXA)
-    add_executable(hl2_tx_latency_test tests/hl2_tx_latency_test.cpp)
-    target_include_directories(hl2_tx_latency_test PRIVATE src)
-    target_link_libraries(hl2_tx_latency_test PRIVATE aethercore Qt6::Core)
-    add_test(NAME hl2_tx_latency_test COMMAND hl2_tx_latency_test)
+# latency choices must not cost.
+add_executable(hl2_tx_latency_test tests/hl2_tx_latency_test.cpp)
+target_include_directories(hl2_tx_latency_test PRIVATE src)
+target_link_libraries(hl2_tx_latency_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_latency_test COMMAND hl2_tx_latency_test)
 
-    # While keyed, a TX mode, TX filter or TX-slice change is refused (a
-    # mid-over bandpass swap splatters); unkeyed it applies at once. Real
-    # backend, socket-free, nothing on air. 77 = starved by machine load.
-    add_executable(hl2_tx_keyed_mode_change_test tests/hl2_tx_keyed_mode_change_test.cpp)
-    target_include_directories(hl2_tx_keyed_mode_change_test PRIVATE src tests)
-    target_link_libraries(hl2_tx_keyed_mode_change_test PRIVATE aethercore Qt6::Core Qt6::Network)
-    add_test(NAME hl2_tx_keyed_mode_change_test COMMAND hl2_tx_keyed_mode_change_test)
-    set_tests_properties(hl2_tx_keyed_mode_change_test PROPERTIES SKIP_RETURN_CODE 77)
+# While keyed, a TX mode, TX filter or TX-slice change is refused (a
+# mid-over bandpass swap splatters); unkeyed it applies at once. Real
+# backend, socket-free, nothing on air. 77 = starved by machine load.
+add_executable(hl2_tx_keyed_mode_change_test tests/hl2_tx_keyed_mode_change_test.cpp)
+target_include_directories(hl2_tx_keyed_mode_change_test PRIVATE src tests)
+target_link_libraries(hl2_tx_keyed_mode_change_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_tx_keyed_mode_change_test COMMAND hl2_tx_keyed_mode_change_test)
+set_tests_properties(hl2_tx_keyed_mode_change_test PROPERTIES SKIP_RETURN_CODE 77)
 
-    # not registered: manual measurement tool. A mode or passband change on a
-    # running TXA channel, call by call. Real-time paced, minutes long.
-    add_executable(hl2_tx_keyed_mode_change_measure EXCLUDE_FROM_ALL tests/hl2_tx_keyed_mode_change_measure.cpp)
-    target_include_directories(hl2_tx_keyed_mode_change_measure PRIVATE src tests)
-    target_link_libraries(hl2_tx_keyed_mode_change_measure PRIVATE aethercore Qt6::Core)
-endif()
+# not registered: manual measurement tool. A mode or passband change on a
+# running TXA channel, call by call. Real-time paced, minutes long.
+add_executable(hl2_tx_keyed_mode_change_measure EXCLUDE_FROM_ALL tests/hl2_tx_keyed_mode_change_measure.cpp)
+target_include_directories(hl2_tx_keyed_mode_change_measure PRIVATE src tests)
+target_link_libraries(hl2_tx_keyed_mode_change_measure PRIVATE aethercore Qt6::Core)
+
+# WdspChannel's TXA voice stages, offline on the product's channel: every
+# stage off is identical to no stages, then each stage's effect, latency,
+# refusals and allocations. No socket, no radio.
+add_executable(wdsp_tx_stages_test tests/wdsp_tx_stages_test.cpp)
+target_include_directories(wdsp_tx_stages_test PRIVATE src)
+target_link_libraries(wdsp_tx_stages_test PRIVATE aethercore Qt6::Core)
+add_test(NAME wdsp_tx_stages_test COMMAND wdsp_tx_stages_test)
+set_tests_properties(wdsp_tx_stages_test PROPERTIES TIMEOUT 600)
+
+# The transmit channel's IQ hashed per mode and control sequence; builds
+# without the stage API so a tree without the stages can produce the
+# expected hashes (--expect). Alone it checks in-process repeatability.
+add_executable(wdsp_tx_stages_identity_test tests/wdsp_tx_stages_identity_test.cpp)
+target_include_directories(wdsp_tx_stages_identity_test PRIVATE src)
+target_link_libraries(wdsp_tx_stages_identity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME wdsp_tx_stages_identity_test COMMAND wdsp_tx_stages_identity_test)
+
+# Hl2TxDsp's gate on the stages: voice modes and microphone audio only, a
+# change while keyed held until reset(), never a rebuild.
+add_executable(hl2_tx_stages_gate_test tests/hl2_tx_stages_gate_test.cpp)
+target_include_directories(hl2_tx_stages_gate_test PRIVATE src tests)
+target_link_libraries(hl2_tx_stages_gate_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_stages_gate_test COMMAND hl2_tx_stages_gate_test)
+
+# The radio's voice-stage meters (#7524 condition 3): readings, publication
+# on the compiled WDSP, and the backend's names. Socket-free.
+add_executable(hl2_tx_stage_meters_test tests/hl2_tx_stage_meters_test.cpp)
+target_include_directories(hl2_tx_stage_meters_test PRIVATE src tests)
+target_link_libraries(hl2_tx_stage_meters_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_tx_stage_meters_test COMMAND hl2_tx_stage_meters_test)
+
+# The maxi owner policy wired to the stages: one owner per function between
+# the AetherTX strip and the radio, per block, never two (exhaustive).
+add_executable(hl2_tx_voice_owners_test tests/hl2_tx_voice_owners_test.cpp)
+target_include_directories(hl2_tx_voice_owners_test PRIVATE src tests)
+target_link_libraries(hl2_tx_voice_owners_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_voice_owners_test COMMAND hl2_tx_voice_owners_test)
+
+# Hl2TxDsp's IQ hashed with nothing wanted; builds on origin/main too, so
+# --expect proves the default byte-identical across the two builds.
+add_executable(hl2_tx_voice_identity_test tests/hl2_tx_voice_identity_test.cpp)
+target_include_directories(hl2_tx_voice_identity_test PRIVATE src tests)
+target_link_libraries(hl2_tx_voice_identity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_voice_identity_test COMMAND hl2_tx_voice_identity_test)
+
+# The #7524 ruling's routing and ships-off conditions on Hl2TxDsp: voice
+# modes and voice sources get the radio's stages, digital and CW bypass
+# them, and nothing is requested on a fresh install or after an update.
+add_executable(hl2_tx_voice_routing_test tests/hl2_tx_voice_routing_test.cpp)
+target_include_directories(hl2_tx_voice_routing_test PRIVATE src tests)
+target_link_libraries(hl2_tx_voice_routing_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_voice_routing_test COMMAND hl2_tx_voice_routing_test)
+
+# Measurement tool, not a test (no add_test): the radio-stage release
+# transients and the radio-vs-strip level match (hl2-lab
+# runs/maxi-release-steps-2026-11). Real-time paced, minutes long; out of
+# `all`, built by name (--target hl2_tx_release_measure).
+add_executable(hl2_tx_release_measure EXCLUDE_FROM_ALL tests/hl2_tx_release_measure.cpp)
+target_include_directories(hl2_tx_release_measure PRIVATE src tests)
+target_link_libraries(hl2_tx_release_measure PRIVATE aethercore Qt6::Core)
 
 # radiocert's measurement primitives. Header-only by design so this needs no
 # Qt and no link against aethercore — see the test's header comment for why it
@@ -10908,8 +11027,31 @@ add_executable(host_voice_chain_policy_test
 target_include_directories(host_voice_chain_policy_test PRIVATE src)
 add_test(NAME host_voice_chain_policy_test COMMAND host_voice_chain_policy_test)
 
+# One owner per transmit voice function, as full tables, and the mode/source
+# gate it uses. Header-only policy and QString; no aethercore, no socket.
+add_executable(tx_processing_policy_test tests/tx_processing_policy_test.cpp)
+target_include_directories(tx_processing_policy_test PRIVATE src)
+target_link_libraries(tx_processing_policy_test PRIVATE Qt6::Core)
+add_test(NAME tx_processing_policy_test COMMAND tx_processing_policy_test)
+
+add_executable(tx_voice_mode_gate_test tests/tx_voice_mode_gate_test.cpp)
+target_include_directories(tx_voice_mode_gate_test PRIVATE src)
+target_link_libraries(tx_voice_mode_gate_test PRIVATE Qt6::Core)
+add_test(NAME tx_voice_mode_gate_test COMMAND tx_voice_mode_gate_test)
+
+# The per-radio TxProcessing document: ranges, defaults off and the store rules,
+# on a private settings profile. No socket, no radio.
+add_executable(tx_processing_settings_test
+    tests/tx_processing_settings_test.cpp
+    src/core/TxProcessingSettings.cpp
+    $<TARGET_OBJECTS:aether_test_settings>)
+target_include_directories(tx_processing_settings_test PRIVATE src tests)
+target_link_libraries(tx_processing_settings_test PRIVATE Qt6::Core)
+add_test(NAME tx_processing_settings_test COMMAND tx_processing_settings_test)
+
 # #7711: a mic-state movement before the first compressor->PROC mirror tick
-# must not switch the strip's saved compressor off. Real TransmitModel and
+# must not switch the strip's saved compressor off; NOR/DX/DX+ reach it, and a
+# reconnect keeps a strip choice made while away. Real TransmitModel and
 # ClientComp; no socket, no radio.
 add_executable(host_voice_chain_proc_sync_test
     tests/host_voice_chain_proc_sync_test.cpp
@@ -12347,6 +12489,45 @@ add_test(NAME phone_cw_level_meter_state_test
 set_tests_properties(phone_cw_level_meter_state_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The radio's voice-stage gauges (#7524): MeterModel routing of TX:EQPEAK,
+# TX:LEVELERGAIN and TX:CFCGAIN, and the Phone applet's gauges for them.
+add_executable(tx_stage_gauges_test
+    tests/tx_stage_gauges_test.cpp
+    src/gui/PhoneCwApplet.cpp
+    src/gui/TxProcApplet.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+)
+target_include_directories(tx_stage_gauges_test PRIVATE src tests)
+target_link_libraries(tx_stage_gauges_test PRIVATE
+    aethercore Qt6::Core Qt6::Widgets
+)
+set_target_properties(tx_stage_gauges_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_stage_gauges_test
+         COMMAND tx_stage_gauges_test)
+set_tests_properties(tx_stage_gauges_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The HL2 TX proc applet against the real backend's txprocessing.* verbs:
+# visibility, writes and read-back, refused while keyed, owner chips per
+# source, dim-never-hide, accessibility; P/CW's Source line and AetherTX's
+# "In use by the radio" row. Socket-free, nothing keyed.
+add_executable(tx_proc_applet_test
+    tests/tx_proc_applet_test.cpp
+    src/gui/TxProcApplet.cpp
+    src/gui/PhoneCwApplet.cpp
+    src/gui/StageTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+)
+target_include_directories(tx_proc_applet_test PRIVATE src tests)
+target_link_libraries(tx_proc_applet_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Widgets Qt6::Test
+)
+set_target_properties(tx_proc_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_proc_applet_test COMMAND tx_proc_applet_test)
+set_tests_properties(tx_proc_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).
 # Rendered offscreen and read back by pixel: filledFraction() cannot tell a
 # left-anchored bar from a right-anchored one.
@@ -12578,6 +12759,7 @@ set(AETHER_SETTINGS_CONSUMERS
     anan_backend_test
     anan_noise_blanker_readback_test
     noise_blanker_kind_model_test
+    slice_nb_emit_test
     automation_nb2_capability_test
     tci_rx_audio_test
     tci_extension_set_test
@@ -12712,6 +12894,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_pan_limits_declaration_test
     hl2_fm_controls_declaration_test
     hl2_rx_dsp_declaration_test
+    tx_processing_settings_test
     hl2_mode_vocabulary_test
     hl2_client_side_spots_declaration_test
     hl2_gain_split_test
@@ -13524,6 +13707,14 @@ if(APPLE)
     target_link_libraries(sleep_inhibitor_backend_test PRIVATE "-framework IOKit" "-framework CoreFoundation")
 endif()
 add_test(NAME sleep_inhibitor_backend_test COMMAND sleep_inhibitor_backend_test)
+
+# Connected-radio LatencyCritical hold: idempotent set(), release on disconnect
+# and destruction, retry after a failed begin; on macOS the real activity.
+add_executable(latency_critical_hold_test tests/latency_critical_hold_test.cpp)
+target_include_directories(latency_critical_hold_test PRIVATE src)
+target_link_libraries(latency_critical_hold_test PRIVATE aethercore Qt6::Core)
+add_test(NAME latency_critical_hold_test COMMAND latency_critical_hold_test)
+set_tests_properties(latency_critical_hold_test PROPERTIES TIMEOUT 15)
 
 # Anonymous-pipe output injection: no sockets, audio devices or helper processes.
 if(HAVE_PIPEWIRE)

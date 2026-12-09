@@ -60,7 +60,16 @@ void xcompressor (COMPRESSOR a)
 {
 	int i;
 	double mag;
-	if (a->run)
+	// AetherSDR patch 25: bypassed, it does what it does at unity gain below
+	// its clip (keeps the real part, zeroes Q for bp1 to restore), whatever
+	// the gain and the level; bp1 still runs.
+	if (a->run && a->bypass)
+		for (i = 0; i < a->buffsize; i++)
+		{
+			a->outbuff[2 * i + 0] = a->inbuff[2 * i + 0];
+			a->outbuff[2 * i + 1] = 0.0;
+		}
+	else if (a->run)
 		for (i = 0; i < a->buffsize; i++)
 		{
 			mag = sqrt(a->inbuff[2 * i + 0] * a->inbuff[2 * i + 0] + a->inbuff[2 * i + 1] * a->inbuff[2 * i + 1]);
@@ -113,5 +122,15 @@ SetTXACompressorGain (int channel, double gain)
 {
 	EnterCriticalSection (&ch[channel].csDSP);
 	txa[channel].compressor.p->gain = pow (10.0, gain / 20.0);
+	LeaveCriticalSection (&ch[channel].csDSP);
+}
+
+// AetherSDR patch 25: no redesign, unlike SetTXACompressorRun: bp1 keeps
+// running, so the chain's delay and passband do not change.
+PORT void
+SetTXACompressorBypass (int channel, int bypass)
+{
+	EnterCriticalSection (&ch[channel].csDSP);
+	txa[channel].compressor.p->bypass = bypass ? 1 : 0;
 	LeaveCriticalSection (&ch[channel].csDSP);
 }
