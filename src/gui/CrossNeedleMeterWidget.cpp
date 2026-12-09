@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace AetherSDR {
 
@@ -273,6 +274,12 @@ void CrossNeedleMeterWidget::meterSourceChanged() {
     publishAutomationProperties();
 }
 
+void CrossNeedleMeterWidget::setDownRangeHoldMs(int holdMs) {
+    m_rangeSelector.setHoldMs(holdMs);
+    m_rangeHoldTimer.stop();
+    publishAutomationProperties();
+}
+
 bool CrossNeedleMeterWidget::observeRange() {
     if (!m_transmitting && !m_automationFixture) {
         // A late meter packet after RX carries no range information.
@@ -310,8 +317,10 @@ void CrossNeedleMeterWidget::scheduleRangeHold() {
             // samples neither start nor end a hold.
             return;
         }
-        // +1 ms so the deadline has passed when the timer fires.
-        m_rangeHoldTimer.start(static_cast<int>(remaining) + 1);
+        // +1 ms so the deadline has passed when the timer fires, if the
+        // interval has room for it.
+        const qint64 interval = std::min<qint64>(remaining, std::numeric_limits<int>::max() - 1);
+        m_rangeHoldTimer.start(static_cast<int>(interval) + 1);
     }
 }
 
