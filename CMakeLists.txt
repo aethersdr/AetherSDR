@@ -1058,6 +1058,7 @@ set(CORE_SOURCES
     src/core/CwxLocalKeyer.cpp
     src/core/IambicKeyer.cpp
     src/core/TxCoordinator.cpp
+    src/core/TxProcessingSettings.cpp   # per-radio TxProcessing document (HL2 voice stages)
     src/core/TxGrantManager.cpp
     src/core/SpectralNR.cpp
     src/core/TimeFrameVoter.cpp
@@ -1598,6 +1599,7 @@ set(GUI_SOURCES
     src/gui/AetherClockApplet.cpp
     src/gui/WfmApplet.cpp
     src/gui/PureSignalApplet.cpp
+    src/gui/TxProcApplet.cpp
     src/gui/WfmLockScope.cpp
     src/gui/ClockAlignmentWidget.cpp
     src/gui/ClientEqApplet.cpp

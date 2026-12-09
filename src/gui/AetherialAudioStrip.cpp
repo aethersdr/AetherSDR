@@ -23,6 +23,7 @@
 #include "core/ClientReverb.h"
 #include "core/ClientTube.h"
 
+#include <QAccessible>
 #include <QButtonGroup>
 #include <QByteArray>
 #include <QComboBox>
@@ -165,12 +166,31 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_tabs->setHost(host);
     row->addWidget(m_tabs);
 
+    // The page column: the reason strip for a stage the radio runs, then the
+    // page itself.
+    auto* pageCol = new QVBoxLayout;
+    pageCol->setContentsMargins(0, 0, 0, 0);
+    pageCol->setSpacing(6);
+    m_stageOwnerNotice = new QLabel(content);
+    m_stageOwnerNotice->setObjectName(QStringLiteral("aetherTxStageOwnerNotice"));
+    m_stageOwnerNotice->setAccessibleName(tr("Stage owner"));
+    m_stageOwnerNotice->setTextFormat(Qt::RichText);
+    m_stageOwnerNotice->setWordWrap(true);
+    ThemeManager::instance().applyStyleSheet(m_stageOwnerNotice,
+        "QLabel { background: {{color.background.1}}; "
+        "color: {{color.text.primary}}; border: 1px solid {{color.border.strong}}; "
+        "border-radius: 4px; padding: 7px; font-size: 11px; }");
+    m_stageOwnerNotice->hide();
+    pageCol->addWidget(m_stageOwnerNotice);
     m_stack = new QStackedWidget(content);
-    row->addWidget(m_stack, 1);
+    pageCol->addWidget(m_stack, 1);
+    row->addLayout(pageCol, 1);
     body->addLayout(row, 1);
 
     connect(m_tabs, &StageTabBar::stageSelected,
             m_stack, &QStackedWidget::setCurrentIndex);
+    connect(m_tabs, &StageTabBar::stageSelected,
+            this, [this](int) { refreshStageOwnerNotice(); });
     connect(m_tabs, &StageTabBar::footerButtonClicked,
             this, &AetherialAudioStrip::showSettings);
 
@@ -461,6 +481,45 @@ void AetherialAudioStrip::setAudioPathNotice(const QString& text, bool warning)
           "color: {{color.text.primary}}; border: 1px solid {{color.border.strong}}; "
           "border-radius: 4px; padding: 7px; font-size: 11px; }");
     m_pcAudioNotice->setVisible(!text.isEmpty());
+}
+
+void AetherialAudioStrip::setStageInUseByRadio(Stage stage, const QString& reason)
+{
+    if (stage < 0 || stage >= StageCount || m_radioReasons[stage] == reason) return;
+    m_radioReasons[stage] = reason;
+    if (m_tabs) {
+        m_tabs->setStageNote(static_cast<int>(stage),
+                             reason.isEmpty() ? QString() : tr("In use by the radio"),
+                             reason,
+                             reason.isEmpty()
+                                 ? QString()
+                                 : tr("Switching this on hands the function to AetherTX "
+                                      "from the next over"));
+    }
+    refreshStageOwnerNotice();
+}
+
+QString AetherialAudioStrip::stageOwnerNotice() const
+{
+    return m_stageOwnerNotice && !m_stageOwnerNotice->isHidden()
+        ? m_stageOwnerNotice->accessibleDescription() : QString();
+}
+
+void AetherialAudioStrip::refreshStageOwnerNotice()
+{
+    if (!m_stageOwnerNotice || !m_tabs) return;
+    const int current = m_tabs->currentStage();
+    const QString reason = current >= 0 && current < StageCount ? m_radioReasons[current]
+                                                                 : QString();
+    if (m_stageOwnerNotice->accessibleDescription() != reason) {
+        m_stageOwnerNotice->setText(reason.isEmpty() ? QString()
+            : QStringLiteral("<b>%1</b> %2").arg(tr("In use by the radio."),
+                                                 reason.toHtmlEscaped()));
+        m_stageOwnerNotice->setAccessibleDescription(reason);
+        QAccessibleEvent event(m_stageOwnerNotice, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+    m_stageOwnerNotice->setVisible(!reason.isEmpty());
 }
 
 void AetherialAudioStrip::setTxFilterCutoffs(int lowHz, int highHz)

@@ -52,6 +52,7 @@
 #include "SpotModel.h"
 #include "CwxModel.h"
 #include "core/TxCoordinator.h"
+#include "core/TxStripFacts.h"
 #include "TxTimeoutGuard.h"
 #include "DvkModel.h"
 #include "StationAntenna.h"
@@ -1519,6 +1520,8 @@ signals:
     // ntpSources() or a replace in flight changed.
     void ntpSourcesChanged();
     void transmitFrequencyCheckChanged(bool on);
+    // IRadioBackend::txRadioHeldFunctionsChanged, relayed; 0 on disconnect.
+    void txRadioHeldFunctionsChanged(quint8 mask);
     // Straight-key-shaped local CW edges (serial key line, TCI `keyer:trx`,
     // MIDI/keyboard/HID), all via sendCwKey; drives the local sidetone
     // generator. Not emitted for the iambic keyer's sendCwKeyEdge (#4976) or
@@ -1835,9 +1838,15 @@ public:
     // origin decision through unchanged — Microphone, ClientLeveled or
     // EngineGenerated. This seam neither reads it nor branches on it; the
     // backend does (#4796, and the mic-slider bypass for EngineGenerated).
+    // `strip`: what the AetherTX strip did to the block (TxStripFacts.h); the
+    // default is the facts a caller without them implies.
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                        TxAudioSource source,
                        const TxCoordinator::Context& context);
+    void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                       TxAudioSource source,
+                       const TxCoordinator::Context& context,
+                       const TxStripFacts& strip);
     // Ordered completion barrier for a finite modem stream. The token lets the
     // producer reject a stale completion from an aborted transmission.
     void finishTxAudio(quint64 token, const TxCoordinator::Context& context);

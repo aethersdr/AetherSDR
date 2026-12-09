@@ -47,7 +47,7 @@ struct MeterSurface {
 // Verified against the wiring, not assumed. Each `surfaces` entry corresponds
 // to a connect() found in the GUI; a meter listed here with rendered=false has
 // no such connection anywhere.
-inline constexpr std::array<MeterSurface, 10> kMeterSurfaces{{
+inline constexpr std::array<MeterSurface, 13> kMeterSurfaces{{
     // sLevelForSlice(), NOT the sLevel() scalar this row used to name. That
     // scalar had no writer, so half of what this row advertised was a dead
     // path while the row itself said the listing was "verified against the
@@ -84,6 +84,16 @@ inline constexpr std::array<MeterSurface, 10> kMeterSurfaces{{
 
     {"TX:MICPEAK", "dBFS", "MeterModel::micPeak()",
      "Phone/CW applet Level gauge", true},
+
+    // The HL2's own voice stages (WDSP TXA meters, Hl2TxDsp::txStageMeterReadings),
+    // defined only while this radio's TxProcessing row wants the stage (#7524).
+    // The radio's compressor publishes TX:COMPPEAK above instead of a name of its own.
+    {"TX:EQPEAK", "dBFS", "MeterModel::txStageMeterChanged / txStageMeterValue(EqPeak)",
+     "Phone applet Radio EQ gauge (when the meter is defined)", true},
+    {"TX:LEVELERGAIN", "dB", "MeterModel::txStageMeterChanged / txStageMeterValue(LevelerGain)",
+     "Phone applet Radio Leveler gauge (when the meter is defined)", true},
+    {"TX:CFCGAIN", "dB", "MeterModel::txStageMeterChanged / txStageMeterValue(CfcGain)",
+     "Phone applet Radio CFC gauge (when the meter is defined)", true},
 
     {"RAD:PATEMP", "degC", "MeterModel::hwTelemetryChanged / paTemp()",
      "Status bar temperature label; Meter applet", true},

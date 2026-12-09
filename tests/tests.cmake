@@ -1432,6 +1432,12 @@ target_link_libraries(wdsp_wbfm_test PRIVATE aethercore)
 add_test(NAME wdsp_wbfm_test COMMAND wdsp_wbfm_test)
 set_tests_properties(wdsp_wbfm_test PROPERTIES TIMEOUT 120)
 
+# WdspChannel::txMeter(): TXA's ALC-gain sign, size and flush sentinel, driven
+# offline through a transmit channel. No socket, no radio.
+add_executable(wdsp_tx_meter_test tests/wdsp_tx_meter_test.cpp)
+target_link_libraries(wdsp_tx_meter_test PRIVATE aethercore)
+add_test(NAME wdsp_tx_meter_test COMMAND wdsp_tx_meter_test)
+
 add_executable(wdsp_channel_test tests/wdsp_channel_test.cpp)
 target_link_libraries(wdsp_channel_test PRIVATE aethercore)
 add_test(NAME wdsp_channel_test COMMAND wdsp_channel_test)
@@ -8906,6 +8912,67 @@ if(AETHER_HL2_TX_TXA)
     add_executable(hl2_tx_keyed_mode_change_measure EXCLUDE_FROM_ALL tests/hl2_tx_keyed_mode_change_measure.cpp)
     target_include_directories(hl2_tx_keyed_mode_change_measure PRIVATE src tests)
     target_link_libraries(hl2_tx_keyed_mode_change_measure PRIVATE aethercore Qt6::Core)
+
+    # WdspChannel's TXA voice stages, offline on the product's channel: every
+    # stage off is identical to no stages, then each stage's effect, latency,
+    # refusals and allocations. No socket, no radio.
+    add_executable(wdsp_tx_stages_test tests/wdsp_tx_stages_test.cpp)
+    target_include_directories(wdsp_tx_stages_test PRIVATE src)
+    target_link_libraries(wdsp_tx_stages_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME wdsp_tx_stages_test COMMAND wdsp_tx_stages_test)
+    set_tests_properties(wdsp_tx_stages_test PROPERTIES TIMEOUT 600)
+
+    # The transmit channel's IQ hashed per mode and control sequence; builds
+    # without the stage API so a tree without the stages can produce the
+    # expected hashes (--expect). Alone it checks in-process repeatability.
+    add_executable(wdsp_tx_stages_identity_test tests/wdsp_tx_stages_identity_test.cpp)
+    target_include_directories(wdsp_tx_stages_identity_test PRIVATE src)
+    target_link_libraries(wdsp_tx_stages_identity_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME wdsp_tx_stages_identity_test COMMAND wdsp_tx_stages_identity_test)
+
+    # Hl2TxDsp's gate on the stages: voice modes and microphone audio only, a
+    # change while keyed held until reset(), never a rebuild.
+    add_executable(hl2_tx_stages_gate_test tests/hl2_tx_stages_gate_test.cpp)
+    target_include_directories(hl2_tx_stages_gate_test PRIVATE src tests)
+    target_link_libraries(hl2_tx_stages_gate_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME hl2_tx_stages_gate_test COMMAND hl2_tx_stages_gate_test)
+
+    # The radio's voice-stage meters (#7524 condition 3): readings, publication
+    # on the compiled WDSP, and the backend's names. Socket-free.
+    add_executable(hl2_tx_stage_meters_test tests/hl2_tx_stage_meters_test.cpp)
+    target_include_directories(hl2_tx_stage_meters_test PRIVATE src tests)
+    target_link_libraries(hl2_tx_stage_meters_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+    add_test(NAME hl2_tx_stage_meters_test COMMAND hl2_tx_stage_meters_test)
+
+    # The maxi owner policy wired to the stages: one owner per function between
+    # the AetherTX strip and the radio, per block, never two (exhaustive).
+    add_executable(hl2_tx_voice_owners_test tests/hl2_tx_voice_owners_test.cpp)
+    target_include_directories(hl2_tx_voice_owners_test PRIVATE src tests)
+    target_link_libraries(hl2_tx_voice_owners_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME hl2_tx_voice_owners_test COMMAND hl2_tx_voice_owners_test)
+
+    # Hl2TxDsp's IQ hashed with nothing wanted; builds on origin/main too, so
+    # --expect proves the default byte-identical across the two builds.
+    add_executable(hl2_tx_voice_identity_test tests/hl2_tx_voice_identity_test.cpp)
+    target_include_directories(hl2_tx_voice_identity_test PRIVATE src tests)
+    target_link_libraries(hl2_tx_voice_identity_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME hl2_tx_voice_identity_test COMMAND hl2_tx_voice_identity_test)
+
+    # The #7524 ruling's routing and ships-off conditions on Hl2TxDsp: voice
+    # modes and voice sources get the radio's stages, digital and CW bypass
+    # them, and nothing is requested on a fresh install or after an update.
+    add_executable(hl2_tx_voice_routing_test tests/hl2_tx_voice_routing_test.cpp)
+    target_include_directories(hl2_tx_voice_routing_test PRIVATE src tests)
+    target_link_libraries(hl2_tx_voice_routing_test PRIVATE aethercore Qt6::Core)
+    add_test(NAME hl2_tx_voice_routing_test COMMAND hl2_tx_voice_routing_test)
+
+    # Measurement tool, not a test (no add_test): the radio-stage release
+    # transients and the radio-vs-strip level match (hl2-lab
+    # runs/maxi-release-steps-2026-11). Real-time paced, minutes long; out of
+    # `all`, built by name (--target hl2_tx_release_measure).
+    add_executable(hl2_tx_release_measure EXCLUDE_FROM_ALL tests/hl2_tx_release_measure.cpp)
+    target_include_directories(hl2_tx_release_measure PRIVATE src tests)
+    target_link_libraries(hl2_tx_release_measure PRIVATE aethercore Qt6::Core)
 endif()
 
 # radiocert's measurement primitives. Header-only by design so this needs no
@@ -10917,6 +10984,28 @@ add_executable(host_voice_chain_policy_test
 target_include_directories(host_voice_chain_policy_test PRIVATE src)
 add_test(NAME host_voice_chain_policy_test COMMAND host_voice_chain_policy_test)
 
+# One owner per transmit voice function, as full tables, and the mode/source
+# gate it uses. Header-only policy and QString; no aethercore, no socket.
+add_executable(tx_processing_policy_test tests/tx_processing_policy_test.cpp)
+target_include_directories(tx_processing_policy_test PRIVATE src)
+target_link_libraries(tx_processing_policy_test PRIVATE Qt6::Core)
+add_test(NAME tx_processing_policy_test COMMAND tx_processing_policy_test)
+
+add_executable(tx_voice_mode_gate_test tests/tx_voice_mode_gate_test.cpp)
+target_include_directories(tx_voice_mode_gate_test PRIVATE src)
+target_link_libraries(tx_voice_mode_gate_test PRIVATE Qt6::Core)
+add_test(NAME tx_voice_mode_gate_test COMMAND tx_voice_mode_gate_test)
+
+# The per-radio TxProcessing document: ranges, defaults off and the store rules,
+# on a private settings profile. No socket, no radio.
+add_executable(tx_processing_settings_test
+    tests/tx_processing_settings_test.cpp
+    src/core/TxProcessingSettings.cpp
+    $<TARGET_OBJECTS:aether_test_settings>)
+target_include_directories(tx_processing_settings_test PRIVATE src tests)
+target_link_libraries(tx_processing_settings_test PRIVATE Qt6::Core)
+add_test(NAME tx_processing_settings_test COMMAND tx_processing_settings_test)
+
 # #7711: a mic-state movement before the first compressor->PROC mirror tick
 # must not switch the strip's saved compressor off. Real TransmitModel and
 # ClientComp; no socket, no radio.
@@ -12356,6 +12445,45 @@ add_test(NAME phone_cw_level_meter_state_test
 set_tests_properties(phone_cw_level_meter_state_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The radio's voice-stage gauges (#7524): MeterModel routing of TX:EQPEAK,
+# TX:LEVELERGAIN and TX:CFCGAIN, and the Phone applet's gauges for them.
+add_executable(tx_stage_gauges_test
+    tests/tx_stage_gauges_test.cpp
+    src/gui/PhoneCwApplet.cpp
+    src/gui/TxProcApplet.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+)
+target_include_directories(tx_stage_gauges_test PRIVATE src tests)
+target_link_libraries(tx_stage_gauges_test PRIVATE
+    aethercore Qt6::Core Qt6::Widgets
+)
+set_target_properties(tx_stage_gauges_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_stage_gauges_test
+         COMMAND tx_stage_gauges_test)
+set_tests_properties(tx_stage_gauges_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The HL2 TX proc applet against the real backend's txprocessing.* verbs:
+# visibility, writes and read-back, refused while keyed, owner chips per
+# source, dim-never-hide, accessibility; P/CW's Source line and AetherTX's
+# "In use by the radio" row. Socket-free, nothing keyed.
+add_executable(tx_proc_applet_test
+    tests/tx_proc_applet_test.cpp
+    src/gui/TxProcApplet.cpp
+    src/gui/PhoneCwApplet.cpp
+    src/gui/StageTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+)
+target_include_directories(tx_proc_applet_test PRIVATE src tests)
+target_link_libraries(tx_proc_applet_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Widgets Qt6::Test
+)
+set_target_properties(tx_proc_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_proc_applet_test COMMAND tx_proc_applet_test)
+set_tests_properties(tx_proc_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).
 # Rendered offscreen and read back by pixel: filledFraction() cannot tell a
 # left-anchored bar from a right-anchored one.
@@ -12721,6 +12849,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_pan_limits_declaration_test
     hl2_fm_controls_declaration_test
     hl2_rx_dsp_declaration_test
+    tx_processing_settings_test
     hl2_mode_vocabulary_test
     hl2_client_side_spots_declaration_test
     hl2_gain_split_test
