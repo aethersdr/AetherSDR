@@ -54,7 +54,7 @@ public:
         check("Band and speaker command bounds follow public reference",
               Kpa500::buildSetBand(-1).isEmpty() && Kpa500::buildSetBand(11).isEmpty()
               && Kpa500::buildSetBand(0) == "^BN00;" && Kpa500::buildSetBand(10) == "^BN10;"
-              && Kpa500::buildSetSpeaker(true) == "^SP1;" && Kpa500::buildSetSpeaker(false) == "^SP0;");
+              && Kpa500::buildSetSpeaker(true) == "^sp1;" && Kpa500::buildSetSpeaker(false) == "^sp0;");
         Kpa500::Status speaker;
         Kpa500::applyMessage("SP", "1", speaker);
         Kpa500::applyMessage("SP", "2", speaker);
@@ -274,7 +274,7 @@ public:
         writes.clear();
         follow.m_connectCmdsDone = true;
         for (int i = 0; i < 10; ++i) { follow.slowPollTick(); }
-        check("Power-off polling never sends bootloader P via speaker query", !writes.contains("^SP;"));
+        check("Explicit power-off suppresses speaker polling", !writes.contains("^sp;"));
         writes.clear();
         for (int i = 0; i < 25; ++i) { follow.fastPollTick(); follow.slowPollTick(); }
         check("OFF stops normal polling immediately", writes.isEmpty());
@@ -307,6 +307,60 @@ public:
         check("Wake delay is followed only by a power check", writes == QStringList{"P", "^ON;"});
         follow.m_parser.feed("^ON1;");
         check("Explicit wake resumes only after ON readback", !follow.m_powerCheckOnly && follow.lastStatus().powerOn == true);
+
+        Kpa500TestStream speakerStream;
+        Kpa500Connection speakerConnection;
+        speakerConnection.m_device = &speakerStream;
+        speakerConnection.onTransportUp();
+        speakerConnection.m_parser.feed("^ON1;^WS000 000;");
+        for (int i = 0; i <= Kpa500::connectCommands().size(); ++i) {
+            speakerConnection.fastPollTick();
+        }
+        speakerStream.written.clear();
+        for (int i = 0; i < Kpa500::slowPollCommands().size(); ++i) {
+            speakerConnection.slowPollTick();
+        }
+        check("Normal slow polling includes lowercase speaker readback",
+              speakerStream.written.count("^sp;") == 1
+              && !speakerConnection.lastStatus().speakerOn.has_value());
+        speakerConnection.m_parser.feed("^SP1;");
+        check("Uppercase speaker readback is applied to live status",
+              speakerConnection.lastStatus().speakerOn == true);
+
+        speakerStream.written.clear();
+        speakerConnection.setSpeaker(false);
+        check("Speaker changes send lowercase SET and GET and wait for readback",
+              speakerStream.written == "^sp0;^sp;" && speakerConnection.lastStatus().speakerOn == true);
+        speakerConnection.m_parser.feed("^SP0;");
+        check("Speaker control reflects the amplifier's SET readback",
+              speakerConnection.lastStatus().speakerOn == false);
+
+        speakerStream.written.clear();
+        for (int i = 0; i <= Kpa500Connection::kSilentTickLimit; ++i) {
+            speakerConnection.fastPollTick();
+            speakerConnection.slowPollTick();
+        }
+        check("Faceplate shutdown silence never puts a wake byte on the wire",
+              speakerStream.written.contains("^sp;") && !speakerStream.written.contains('P')
+              && !speakerConnection.isResponding() && !speakerConnection.lastStatus().speakerOn.has_value());
+
+        speakerStream.written.clear();
+        speakerConnection.m_lastPowerCheckAt = speakerConnection.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
+        speakerConnection.fastPollTick();
+        check("Quiet recovery starts with only a power query", speakerStream.written == "^ON;");
+        speakerStream.pendingBytes = Kpa500Connection::kMaxPendingWriteBytes;
+        speakerConnection.m_parser.feed("^ON1;");
+        check("A delayed power reply does not write or disconnect a full transport",
+              speakerStream.written == "^ON;" && speakerConnection.isConnected());
+        speakerStream.pendingBytes = 0;
+        for (int i = 0; i <= Kpa500::connectCommands().size(); ++i) {
+            speakerConnection.fastPollTick();
+        }
+        for (int i = 0; i < Kpa500::slowPollCommands().size(); ++i) {
+            speakerConnection.slowPollTick();
+        }
+        check("Polling after a delayed power reply still sends no wake byte",
+              speakerStream.written.contains("^sp;") && !speakerStream.written.contains('P'));
 
         // ── controlAvailable() TX interlock ──────────────────────────────────
         // Confirm that each blocking condition suppresses controlAvailable() and
@@ -709,7 +763,8 @@ public:
               maintenance.maintenanceBusy() && maintenanceStream.written.count("^EW") == 4
               && maintenanceStream.written.count("^ON;") == 4
               && maintenanceStream.written.count("^OS;") == 4
-              && maintenanceStream.written.count("^WS;") == 4);
+              && maintenanceStream.written.count("^WS;") == 4
+              && !maintenanceStream.written.toLower().contains("^sp;"));
         for (int address = 0; address < 224; address += 64) {
             maintenance.m_parser.feed(eepromReply(address, backup.mid(address, std::min(64, 224 - address))));
         }
