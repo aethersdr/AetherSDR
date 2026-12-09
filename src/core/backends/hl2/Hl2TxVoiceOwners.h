@@ -198,13 +198,12 @@ inline Hl2TxVoiceOwnerStep hl2TxVoiceOwnerStep(TxProcessingState& state,
                                                const WdspChannel::TxVoiceStages& wanted,
                                                const WdspChannel::TxVoiceStages& applied,
                                                WdspChannel::Mode mode, TxAudioSource source,
-                                               const TxStripFacts& strip, bool overRunning,
-                                               bool txaBuild = true)
+                                               const TxStripFacts& strip, bool overRunning)
 {
     Hl2TxVoiceOwnerStep out;
     out.transmission = txTransmission(txPolicyModeString(mode), source, strip.passesStrip,
                                       overRunning, knownModeStrings(),
-                                      txReceiveOnlyModeStrings(txaBuild));
+                                      txReceiveOnlyModeStrings());
     const TxProcessingInputs in = hl2TxPolicyInputs(wanted, strip);
     out.decision = txProcessingStep(state, in, out.transmission);
 

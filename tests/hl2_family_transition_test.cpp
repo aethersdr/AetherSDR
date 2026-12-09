@@ -91,24 +91,20 @@ int main(int argc, char** argv)
     // ---- The modes the LIVE HL2 backend declares it will not transmit in ----
     //
     // This asserts the DECLARATION; hl2_txdsp_test holds the modulator half
-    // (TXA build: AM, DSB and FM measured off a real channel; phasing build:
-    // every mode on the list is bit-identical to USB). The guard compares the
+    // (AM, DSB and FM measured off a real TXA channel). The guard compares the
     // string the slice holds, so each alias pair is on the list both ways or
     // neither: dropping one spelling would leave it keying.
     {
         const RadioCapabilities caps = model.backendCapabilities();
-        // AM, DSB, FM and NFM transmit in the TXA build only.
+        // AM, DSB, FM and NFM transmit through TXA.
         const QStringList txaOnly = {
             QStringLiteral("AM"),  QStringLiteral("DSB"),
             QStringLiteral("FM"),  QStringLiteral("NFM"),
         };
-        QStringList declared = {
+        const QStringList declared = {
             QStringLiteral("SAM"),  QStringLiteral("WBFM"),
             QStringLiteral("WFM"),  QStringLiteral("DRM"),
         };
-        if (!AETHER_HL2_TX_TXA) {
-            declared += txaOnly;
-        }
         for (const QString& m : declared) {
             check(modeIsReceiveOnly(caps, m),
                   qPrintable(QStringLiteral("HL2 declares %1 receive-only").arg(m)));
@@ -116,7 +112,7 @@ int main(int argc, char** argv)
         // Exactly these. An ADDITION is a mode in which the operator silently
         // loses MOX, CW keying and TUNE.
         check(caps.receiveOnlyModes.size() == declared.size(),
-              "HL2 declares exactly these modes receive-only in this build");
+              "HL2 declares exactly these modes receive-only");
         // The deliberate exclusions: SSB modulates correctly, and CW keys the
         // gateware NCO through MetisClient::setCwKeyDown without ever reaching
         // Hl2TxDsp. If one of these ever appears on the list it takes an
@@ -130,9 +126,8 @@ int main(int argc, char** argv)
         }
         // Case-insensitively too: the guard compares whatever the slice holds.
         for (const QString& m : txaOnly + QStringList{QStringLiteral("nfm")}) {
-            check(modeIsReceiveOnly(caps, m) == !AETHER_HL2_TX_TXA,
-                  qPrintable(QStringLiteral("HL2 transmits in %1 exactly when "
-                                            "the TXA modulator is built").arg(m)));
+            check(!modeIsReceiveOnly(caps, m),
+                  qPrintable(QStringLiteral("HL2 transmits in %1").arg(m)));
         }
     }
 

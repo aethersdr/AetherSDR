@@ -222,7 +222,7 @@ The same answer shows in three other places:
 
 **Where it is stored.** Under **Settings** the applet shows which HL2 the settings belong to. They are stored for that radio only; another HL2 keeps its own, and nothing is copied between radios. Connecting, reconnecting or switching radios never changes a radio's stored settings: the radio's EQ bands are written only when you move a **TX** band in the EQ applet, or switch **EQ** on, with that radio connected.
 
-TX proc needs the HL2's WDSP modulator. A build with the older phasing modulator (`AETHER_HL2_TX_TXA=OFF`) has no voice stages: the applet is not offered, and no stage gauge is shown.
+All HL2 builds use WDSP’s TXA modulator for transmit.
 
 ## PureSignal
 

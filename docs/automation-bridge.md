@@ -1799,26 +1799,20 @@ inside AetherSDR on the host, not in radio firmware (#5401).
   cannot prove that they reached the DSP; backend read-backs such as this object
   and `get hostnb` expose that distinction.
 - `backend.chains[].chain` — **which** chain the entry describes: on a
-  Hermes-Lite 2, `rx-wdsp` (WDSP on receive) or `hl2-tx` (the SSB transmit
+  Hermes-Lite 2, `rx-wdsp` (WDSP on receive) or `hl2-tx` (the WDSP TXA transmit
   modulator, whose config is a different struct entirely). A backend may run
   more than one chain and they need not share a vocabulary, so key off `chain`
   rather than guessing from which fields are present. `rx-wdsp` entries also
   carry `receiver` — the **DDC index**, not a slice id.
-- `backend.chains[].modulator` — **which transmit modulator this binary was
-  built with**, on an `hl2-tx` entry: `wdsp-txa` (WDSP's TXA chain, selected
-  by default on a fresh configure or explicitly with `-DAETHER_HL2_TX_TXA=ON`)
-  or `phasing` (the in-tree fallback, selected with `-DAETHER_HL2_TX_TXA=OFF`).
-  Existing build caches retain their configured choice. It is decided by the
-  `AETHER_HL2_TX_TXA` compile flag and there is **no runtime switch** — the
-  other chain is not in the process, so an operator cannot select the wrong
-  one. It is reported because they can be running the wrong **build**, and a
-  transmit report that does not say which modulator produced the signal is not
-  actionable.
+- `backend.chains[].modulator` — **which transmit modulator produced the
+  signal**, on an `hl2-tx` entry: always `wdsp-txa` (WDSP's TXA chain). Builds
+  before #7758 could also report `phasing`, the in-tree modulator that has
+  since been removed; a transmit report that does not say which modulator
+  produced the signal is not actionable.
 - On TXA entries, `level` is `channel-config` and `filterLowHz` / `filterHighHz`
   are the signed passband last accepted by the channel (negative for LSB/DIGL).
   `dspBlockSize` is the channel's DSP-rate size; `inputBlockSize` is its audio-rate
-  size, and `dspRateHz` names the DSP rate. Refused requests leave applied values unchanged. Phasing entries retain
-  `dsp-config` and audio-domain positive passband magnitudes.
+  size, and `dspRateHz` names the DSP rate. Refused requests leave applied values unchanged.
 - `wdspChannelId`, `modulatorBlocks`, `modulatorFaultBlocks` — present only
   when the modulator has a WDSP channel behind it (so, `wdsp-txa` only).
   `modulatorFaultBlocks` counts blocks the modulator could not place on the

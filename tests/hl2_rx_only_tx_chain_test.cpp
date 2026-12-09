@@ -111,7 +111,7 @@ int main(int argc, char** argv)
           "the receive-only backend declares txPowerMaxWatts 0, as RX-only radios do");
     check(tx.setupTotal >= 1 && rx.setupTotal >= 1,
           "both connects announced their DSP setup steps");
-    check(rx.setupTotal == tx.setupTotal - (AETHER_HL2_TX_TXA ? 1 : 0),
+    check(rx.setupTotal == tx.setupTotal - 1,
           "the receive-only setup counts no transmit step");
 
     std::printf("%s\n", failures == 0 ? "ALL PASS" : "FAILURES");

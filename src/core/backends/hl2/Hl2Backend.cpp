@@ -284,12 +284,10 @@ double cwBfoOffsetHz(const QString& mode, int pitchHz) noexcept
     return 0.0;
 }
 
-// Default TX passband per mode, in Hz, positive for every mode. RX
-// (RXANBPSetFreqs) selects the sideband by the passband's sign; Hl2TxDsp
-// selects it by mode (isLowerSideband() negates Q) and treats the passband as
-// an audio magnitude, so a negative pair flips LSB/DIGL onto USB
-// (hl2_txdsp_test). WDSP TXA is signed like RXA, so read docs/HERMES.md
-// section 5 before moving TX onto a TXA channel. QString adapter over
+// Default TX passband per mode, in Hz, positive for every mode: an audio
+// magnitude, shared with the readback and the stored eSSB pair. WDSP TXA is
+// signed like RXA; Hl2TxDsp::txaPassband() derives the sign from the mode in one
+// place (docs/HERMES.md section 5). QString adapter over
 // hl2::defaultTxPassbandForModeName, which holds the mapping.
 std::pair<int, int> defaultTxPassbandForMode(const QString& mode) noexcept
 {
@@ -515,10 +513,8 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         emitAllSliceState(/*announceBlankers=*/true);
         defineMeters();
         // This radio's identity is known now: the TX proc applet reads its row.
-        if (Hl2TxDsp::kRunsTxVoiceStages) {
-            emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
-                                 txProcessingFields());
-        }
+        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                             txProcessingFields());
         // Once per connect, after receiver A is published: the remembered
         // notches and receivers B.. come back through the operator's own paths.
         replayRestoredSession();
@@ -2056,8 +2052,6 @@ void Hl2Backend::publishIoDsps()
 
 QString Hl2Backend::pureSignalBlocker() const
 {
-    if (!AETHER_HL2_TX_TXA)
-        return tr("Needs the WDSP TXA transmit build");
     if (!m_txAllowed)
         return tr("Transmit is not available on this host");
     if (!m_connected)
@@ -2384,9 +2378,6 @@ void Hl2Backend::invokeTxProcessing(const QString& verb, quint64 requestId, cons
         if (requestId != 0)
             emit extensionError(requestId, reason);
     };
-    // Not advertised in the phasing build: nothing to read, nothing stored.
-    if (!Hl2TxDsp::kRunsTxVoiceStages)
-        return refuse(tr("This build's transmit modulator has no voice stages."));
     if (verb == QLatin1String("txprocessing.get")) {
         // Nothing to do: the reply below is the state.
     } else if (verb == QLatin1String("txprocessing.set")) {
@@ -2626,7 +2617,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     } else {
         c.boardIdentity = std::nullopt;
     }
-    // No repeater duplex and no tone encode, although the TXA build keys FM:
+    // No repeater duplex and no tone encode, although TXA keys FM:
     // hasFmRepeaterOffset defaults true and this backend overrides no
     // repeater-offset setter, and no tone control reaches TXA's CTCSS encoder,
     // which WdspChannel::open() forces off. Simplex FM without a tone.
@@ -2775,12 +2766,9 @@ RadioCapabilities Hl2Backend::capabilities() const
     // Reported from the gate, not hardcoded: the engine's TX guard keys off this,
     // so a build with transmit disabled must look RX-only from above the seam.
     c.canTransmit = m_txAllowed;
-    // Modes this radio demodulates but does not modulate (Hl2ModeVocabulary.h,
-    // shared with the transmit voice-stage gate). The phasing modulator only
-    // distinguishes sidebands and would send AM/DSB/FM as USB, so that build
-    // refuses them too. The list also refuses TUNE in these modes: it has no
-    // per-activity granularity.
-    c.receiveOnlyModes = txReceiveOnlyModeStrings(AETHER_HL2_TX_TXA != 0);
+    // Shared with the voice-stage gate. This list also refuses TUNE in these
+    // modes because it has no per-activity granularity.
+    c.receiveOnlyModes = txReceiveOnlyModeStrings();
     c.hostModulates = true;
     // Same tap, same seam — see RadioCapabilities::takesTxAudioOverSeam.
     c.takesTxAudioOverSeam = true;             // PC runs the modulator; no on-radio mic jacks
@@ -2895,17 +2883,14 @@ RadioCapabilities Hl2Backend::capabilities() const
     // the opposite of the truth.
     c.extensionNamespaces << QStringLiteral("hl2");
     // The puresignal.* verbs and the "puresignal" status kind, version 1.
-    // Declared on every HL2: whether it can run right now (TXA build, board,
+    // Declared on every HL2: whether it can run right now (transmit, board,
     // span, receivers open) is in the status map's available/unavailableReason.
     {
         QVariantMap hl2Ext = c.extensions.value(QStringLiteral("hl2")).toMap();
         hl2Ext.insert(QStringLiteral("puresignal"), 1);
         // The txprocessing.* verbs and the "txprocessing" status kind,
         // version 1: this radio's TxProcessing document (TX proc applet).
-        // Only where the modulator can run the stages (not the phasing build).
-        if (Hl2TxDsp::kRunsTxVoiceStages) {
-            hl2Ext.insert(QStringLiteral("txprocessing"), 1);
-        }
+        hl2Ext.insert(QStringLiteral("txprocessing"), 1);
         c.extensions.insert(QStringLiteral("hl2"), hl2Ext);
     }
     // Wideband converter view (docs/HERMES.md §13 item 18), declared rather than
@@ -3455,7 +3440,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     // block which of them run (Hl2TxVoiceOwners.h). A document the channel
     // would refuse must not cost the transmitter: then nothing is requested.
     m_txStagesWanted = {};
-    if (Hl2TxDsp::kRunsTxVoiceStages) {
+    {
         const WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(
             TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial)));
         std::string why;
@@ -3498,10 +3483,9 @@ void Hl2Backend::beginDspSetup()
     // No transmit chain on a receive-only backend: m_txAllowed is decided once,
     // in the constructor, so a chain built now could never be keyed.
     Hl2TxDsp* const txDsp = m_txAllowed ? m_txDsp : nullptr;
-    // The TX chain counts as a setup step only in the TXA build, which opens a
-    // WDSP transmit channel (the costliest cold-cache step). The phasing build
-    // only designs two FIR kernels.
-    const int total = actualNumRx + ((AETHER_HL2_TX_TXA && txDsp) ? 1 : 0);
+    // The TX chain counts as a setup step: it opens a WDSP transmit channel,
+    // the costliest cold-cache step.
+    const int total = actualNumRx + (txDsp ? 1 : 0);
 
     // The chains to open, snapshotted on THIS thread. m_rx is GUI-thread-only
     // (see its declaration), so the I/O thread gets a plain vector of the
@@ -3578,11 +3562,8 @@ void Hl2Backend::beginDspSetup()
             else
                 break;   // the GUI thread trims from here; opening past it is waste
         }
-        // Announced only in the build where it is a real step -- see `total`
-        // above. In the phasing build this stays silent, because announcing a
-        // step that is over before the label repaints is worse than saying
-        // nothing.
-        if (AETHER_HL2_TX_TXA && txDsp && self) {
+        // A real step, counted in `total` above.
+        if (txDsp && self) {
             const QString stage = tr("Preparing the transmit chain…");
             const int done = static_cast<int>(chains.size());
             QMetaObject::invokeMethod(self, [self, stage, done, total] {
@@ -7223,17 +7204,13 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
             return chains;
         }
         const Hl2TxDsp::Config& t = txDsp->config();
-        // WHICH MODULATOR THIS BINARY CARRIES. There is no runtime switch --
-        // AETHER_HL2_TX_TXA decides it at compile time and the other chain is
-        // not in the process -- so an operator cannot be on the wrong one. They
-        // can be on the wrong BUILD, though, and a transmit report that does
-        // not say which modulator produced the signal is not actionable. This
-        // is what makes the build visible without making it switchable.
+        // Which modulator produced the signal, so a transmit report names it.
+        // There is one, WDSP TXA; the field stays for clients that read it.
         e[QStringLiteral("modulator")] =
             QString::fromLatin1(Hl2TxDsp::modulatorName());
-        // TXA reports the configuration accepted by WdspChannel; the phasing
-        // implementation reports its local DSP configuration. Neither is RF
-        // readback from the radio.
+        // The configuration accepted by WdspChannel, not RF readback from the
+        // radio. A configured chain always has a channel; the dsp-config
+        // fallback is defensive.
         const int txChannelId = txDsp->wdspChannelId();
         const WdspChannel::Config* channel = txDsp->channelConfig();
         e[QStringLiteral("level")] = channel ? QStringLiteral("channel-config")
@@ -7242,8 +7219,7 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
             e[QStringLiteral("wdspChannelId")] = txChannelId;
             // Blocks the modulator could not place on the wire. NOT omitted
             // when it is zero: "no faults" and "nobody counted" must not look
-            // the same, which is the whole lesson of the silent TXA failure
-            // this build flag exists for.
+            // the same, which is the lesson of the earlier silent TXA failure.
             e[QStringLiteral("modulatorFaultBlocks")] =
                 static_cast<qulonglong>(txDsp->modulatorFaultBlocks());
             e[QStringLiteral("modulatorBlocks")] =
@@ -10014,13 +9990,13 @@ void Hl2Backend::defineTxStageMeters(bool withdrawUnwanted)
         d.description = desc;
         emit meterDefined(d);
     };
-    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.eq.enabled, 13, QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
+    def(m_txStagesWanted.eq.enabled, 13, QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
         -100.0, 0.0, QStringLiteral("Transmit EQ output peak (radio's EQ)"));
-    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.leveler.enabled, 14, QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
+    def(m_txStagesWanted.leveler.enabled, 14, QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
         0.0, WdspChannel::kTxLevelerMaxGainDb, QStringLiteral("Gain the radio's leveler applies"));
     // WDSP's CFC_GAIN: the loudest bin after the CFC's gain, relative to its
     // limit. Above 0 dB the CFC compresses that bin by that much.
-    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.cfc.enabled, 15, QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
+    def(m_txStagesWanted.cfc.enabled, 15, QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
         -20.0, 20.0, QStringLiteral("CFC: loudest bin relative to its limit"));
 }
 

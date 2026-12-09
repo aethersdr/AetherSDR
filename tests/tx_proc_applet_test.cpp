@@ -22,7 +22,7 @@
 //   T-UI-10 binding, replies, statuses and reconnects never write a radio's
 //           row: two radios keep their own EQ curves; only an operator's band
 //           edit is written, to the radio it was made for
-//   T-UI-11 the phasing build advertises, accepts and meters no voice stage
+//   T-UI-11 the backend advertises voice processing and accepts its settings
 //   T-UI-12 dragging an EQ applet band writes the row a bounded few times, not
 //           once per slider tick, and the last value is the one stored
 
@@ -59,7 +59,6 @@ struct Hl2TxProcessingVerbTestAccess {
         emit b.extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
                                b.txProcessingFields());
     }
-    static void defineMeters(Hl2Backend& b) { b.defineMeters(); }
     static const WdspChannel::TxVoiceStages& wanted(const Hl2Backend& b) { return b.m_txStagesWanted; }
     // What the modulator holds as its wanted set, after its queue has run.
     static WdspChannel::TxVoiceStages dspWanted(Hl2Backend& b)
@@ -244,11 +243,9 @@ void writesThroughTheBackend()
     check(w.compressor.enabled && w.compressor.gainDb == 7.0 && w.leveler.enabled
               && w.cfc.enabled && w.eq.enabled && w.phaseRotator.enabled,
           "T-UI-3: the backend's wanted set follows the stored document at once");
-#if defined(AETHER_HL2_TX_TXA) && AETHER_HL2_TX_TXA
     const WdspChannel::TxVoiceStages dsp = Access::dspWanted(b);
     check(dsp.compressor.enabled && dsp.leveler.maxGainDb == 12.0 && dsp.eq.enabled,
           "T-UI-3: ... and reaches the modulator (Hl2TxDsp::setTxVoiceStages)");
-#endif
     {
         Access::setConnected(b, true);
         QSignalSpy defined(&b, &IRadioBackend::meterDefined);
@@ -467,44 +464,24 @@ void eqDragCoalesces()
     applet.setBackend(nullptr);
 }
 
-// T-UI-11: the phasing build (AETHER_HL2_TX_TXA=0) runs no voice stage, so
-// nothing about them is offered, accepted or metered (#7747 review 5).
-void phasingBuildOffersNothing()
+// T-UI-11: the backend advertises voice processing and accepts its settings.
+void backendOffersVoiceStages()
 {
     Hl2Backend b;
     Access::prepare(b, kSerial);
-    const bool runs = hl2::Hl2TxDsp::kRunsTxVoiceStages;
-    check(TxProcApplet::supports(b.capabilities()) == runs,
-          "T-UI-11: hl2.txprocessing is advertised exactly when the modulator runs the stages");
+    check(TxProcApplet::supports(b.capabilities()),
+          "T-UI-11: hl2.txprocessing is advertised");
     QSignalSpy errors(&b, &IRadioBackend::extensionError);
     TxProcessingSettings on;
     on.compressor.wanted = true;
     QJsonObject doc;
     TxProcessingSettings::mergeInto(doc, on);
-    const TxProcessingSettings before = stored();
     b.invokeExtension(QStringLiteral("hl2"), QStringLiteral("txprocessing.set"), 91, doc.toVariantMap());
-    if (runs) {
-        check(errors.isEmpty() && stored().compressor.wanted, "T-UI-11: TXA build: the set is stored");
-        TxProcessingSettings off;
-        QJsonObject d2;
-        TxProcessingSettings::mergeInto(d2, off);
-        b.invokeExtension(QStringLiteral("hl2"), QStringLiteral("txprocessing.set"), 92, d2.toVariantMap());
-    } else {
-        check(errors.count() == 1 && stored() == before && !Access::wanted(b).anyEnabled(),
-              "T-UI-11: phasing build: the set is refused and nothing is stored or wanted");
-        QSignalSpy defs(&b, &IRadioBackend::meterDefined);
-        Access::defineMeters(b);
-        bool stageMeter = false;
-        for (const auto& args : defs) {
-            const QString n = args.at(0).value<MeterDef>().name;
-            stageMeter = stageMeter || n == QStringLiteral("EQPEAK") || n == QStringLiteral("LEVELERGAIN")
-                || n == QStringLiteral("CFCGAIN");
-        }
-        check(!stageMeter, "T-UI-11: phasing build: no stage meter is defined");
-        TxProcApplet applet;
-        applet.setBackend(&b);
-        check(!applet.isAvailable(), "T-UI-11: phasing build: the TX proc applet does not bind");
-    }
+    check(errors.isEmpty() && stored().compressor.wanted, "T-UI-11: the set is stored");
+    TxProcessingSettings off;
+    QJsonObject clear;
+    TxProcessingSettings::mergeInto(clear, off);
+    b.invokeExtension(QStringLiteral("hl2"), QStringLiteral("txprocessing.set"), 92, clear.toVariantMap());
 }
 
 void otherSurfaces()
@@ -568,12 +545,10 @@ int main(int argc, char** argv)
     AppSettings::instance().load();
     qRegisterMetaType<MeterDef>();
     visibilityAndDimming();
-    if (hl2::Hl2TxDsp::kRunsTxVoiceStages) {
-        writesThroughTheBackend();
-        bindingIsReadOnly();
-        eqDragCoalesces();
-    }
-    phasingBuildOffersNothing();
+    writesThroughTheBackend();
+    bindingIsReadOnly();
+    eqDragCoalesces();
+    backendOffersVoiceStages();
     otherSurfaces();
     std::printf("%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;

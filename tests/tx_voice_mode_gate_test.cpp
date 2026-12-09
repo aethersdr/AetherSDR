@@ -28,11 +28,11 @@ void check(bool ok, const QString& what)
 int main()
 {
     const QStringList& known = hl2::knownModeStrings();
-    // Hl2Backend::capabilities().receiveOnlyModes, per modulator build.
+    // Exercise the HL2 list and a capability fixture that also blocks AM, DSB and FM.
     const QStringList rxOnlyTxa{"SAM", "WBFM", "WFM", "DRM"};
-    const QStringList rxOnlyPhasing = rxOnlyTxa + QStringList{"AM", "DSB", "FM", "NFM"};
+    const QStringList rxOnlyRestricted = rxOnlyTxa + QStringList{"AM", "DSB", "FM", "NFM"};
 
-    struct Row { bool txa; bool phasing; };
+    struct Row { bool txa; bool restricted; };
     const QMap<QString, Row> rows = {
         {"LSB", {true, true}},    {"USB", {true, true}},
         {"DSB", {true, false}},   {"AM", {true, false}},
@@ -60,9 +60,9 @@ int main()
                     check(txVoiceStagesAllowed(spelling, s, passes, known, rxOnlyTxa)
                               == (row.txa && open),
                           spelling + " TXA build, source " + QString::number(int(s)));
-                    check(txVoiceStagesAllowed(spelling, s, passes, known, rxOnlyPhasing)
-                              == (row.phasing && open),
-                          spelling + " phasing build, source " + QString::number(int(s)));
+                    check(txVoiceStagesAllowed(spelling, s, passes, known, rxOnlyRestricted)
+                              == (row.restricted && open),
+                          spelling + " restricted modes, source " + QString::number(int(s)));
                 }
             }
             // No vocabulary at all: nothing is known, nothing is allowed.

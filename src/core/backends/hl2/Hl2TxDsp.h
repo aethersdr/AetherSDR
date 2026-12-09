@@ -29,37 +29,24 @@ namespace AetherSDR::hl2 {
 
 // Transmit chain for the Hermes-Lite 2: processed TX audio in (AudioEngine
 // has already applied tone, compressor, EQ), baseband IQ out for EP2. 24 kHz
-// in, fixed 48 kHz out; WDSP's three-rate channel interpolates. SSB and digital
-// in both builds; AM, DSB and FM in the TXA build only (the phasing modulator
-// is SSB-only, and Hl2Backend declares those modes receive-only there).
+// in, fixed 48 kHz out; WDSP's three-rate channel interpolates. SSB, digital,
+// AM, DSB and FM, all through one WDSP TXA channel; there is no other HL2
+// transmit modulator (#5678, #7758).
 //
-// The modulator is chosen only at build time by AETHER_HL2_TX_TXA (no runtime
-// switch): 1 (default) = WDSP TXA channel; 0 = in-tree phasing modulator, not
-// built by any CI job (see CMakeLists.txt). The level chain (mic gain, ALC,
-// clamp, meters) is shared by both.
-//
-// Handedness differs between them:
-//   * Phasing emits the standard analytic signal and must be CONJUGATED for
-//     the HPSDR wire, or every signal goes out on the wrong sideband.
-//   * TXA must NOT be conjugated: fir_bandpass builds exp(-j*w_osc*pos), so it
-//     already has the wire's handedness. The passband SIGN carries the
-//     sideband, since TXASetupBPFilters treats TXA_LSB and TXA_USB identically.
-// Config::filterLowHz/filterHighHz stay positive audio-domain magnitudes; the
-// TXA build applies the sign in applyModeAndFilter(), from txaPassband(). Keep it
-// there: Hl2Backend's table feeds the readback and stored eSSB pair, which want
+// Handedness: TXA must NOT be conjugated. fir_bandpass builds exp(-j*w_osc*pos),
+// so it already has the HPSDR wire's handedness. The passband SIGN carries the
+// sideband, since TXASetupBPFilters treats TXA_LSB and TXA_USB identically.
+// Config::filterLowHz/filterHighHz stay positive audio-domain magnitudes;
+// applyModeAndFilter() applies the sign, from txaPassband(). Keep it there:
+// Hl2Backend's table feeds the readback and stored eSSB pair, which want
 // magnitudes.
-// The TXA build depends on caller cadence; see processAudioBlock.
+// The channel depends on caller cadence; see processAudioBlock.
 class Hl2TxDsp : public QObject {
     Q_OBJECT
 
 public:
     explicit Hl2TxDsp(QObject* parent = nullptr);
     ~Hl2TxDsp() override;
-
-    // Whether this build can run the TXA voice stages at all. The phasing
-    // build (AETHER_HL2_TX_TXA=0) cannot: Hl2Backend then neither advertises
-    // hl2.txprocessing, nor accepts a document, nor defines a stage meter.
-    static constexpr bool kRunsTxVoiceStages = AETHER_HL2_TX_TXA != 0;
 
     struct Config {
         int inputSampleRateHz = 24000;    // AudioEngine TX audio rate
@@ -75,7 +62,7 @@ public:
         double filterLowHz = 300.0;
         double filterHighHz = 2700.0;
         // TXA's AM carrier level and FM peak deviation (Hl2TxLevelPolicy.h).
-        // Inert outside AM/DSB and FM, and in the phasing build. No operator
+        // Inert outside AM/DSB and FM. No operator
         // control reaches either.
         double amCarrierLevel = kTxAmCarrierLevel;
         double fmDeviationHz = kTxFmDeviationHz;
@@ -109,8 +96,8 @@ public:
     };
 
     Q_INVOKABLE bool configure(const Config& config, std::string* error = nullptr);
-    // Applied at once. Hl2Backend refuses both while keyed: in the TXA build a
-    // mid-over bandpass swap splatters.
+    // Applied at once. Hl2Backend refuses both while keyed: a mid-over
+    // bandpass swap splatters.
     Q_INVOKABLE void setMode(WdspChannel::Mode mode);
     Q_INVOKABLE void setFilter(double lowHz, double highHz);
     // Linear gain applied to the audio before modulation. 1.0 = unity.
@@ -118,9 +105,8 @@ public:
     [[nodiscard]] double micGain() const noexcept { return m_micGain; }
 
     // Last applied configuration; check isConfigured() before publishing it.
-    // In the phasing build this struct is the modulator's whole state. In the
-    // TXA build it is what the channel was asked for; the channel's own
-    // readbacks are wdspChannelId() and modulatorFaultBlocks().
+    // It is what the channel was asked for; the channel's own readbacks are
+    // wdspChannelId() and modulatorFaultBlocks().
     [[nodiscard]] const Config& config() const noexcept { return m_config; }
     [[nodiscard]] bool isConfigured() const noexcept { return m_configured; }
     // Read-back validity belongs to the session, unlike reset() on normal unkey.
@@ -129,14 +115,14 @@ public:
     // Gain the ALC is currently applying, in dB. 0 means unity.
     [[nodiscard]] double alcGainDb() const noexcept;
 
-    // Which modulator this binary was built with, for the health snapshot.
+    // The modulator's name for the health snapshot: always "wdsp-txa".
     [[nodiscard]] static const char* modulatorName() noexcept;
 
     // Signed TXA passband for `mode` from the positive audio pair: [+lo, +hi]
     // for USB/DIGU/CWU and unlisted modes, [-hi, -lo] for LSB/DIGL/CWL, and
     // [-hi, +hi] for AM/SAM/DSB/FM. The symmetric band is an audio low-pass:
     // bp0 runs before xammod/xfmmod, which read only I, so a one-sided band
-    // would halve the modulation. Pure; only the TXA build calls it.
+    // would halve the modulation. Pure.
     [[nodiscard]] static std::pair<double, double>
     txaPassband(WdspChannel::Mode mode, double lowHz, double highHz) noexcept;
 
@@ -147,9 +133,9 @@ public:
     // audio that is voice (strip-processed microphone audio, or TCI/DAX). A
     // start or a parameter change waits for the next over; a stop can happen
     // mid-over (closed gate, or the strip took the function). Never a rebuild
-    // (modulatorGeneration() does not move). False for an invalid set, or one
-    // with a stage on in the phasing build, which has no channel; a refused
-    // apply is logged and counted in txVoiceStageFailures(), not retried.
+    // (modulatorGeneration() does not move). False for an invalid set. A
+    // refusal from the active channel is logged and counted in
+    // txVoiceStageFailures(), then retried on the next exchange.
     bool setTxVoiceStages(const WdspChannel::TxVoiceStages& stages);
     // The radio's share of `requested` for an over that starts now with this
     // source and these strip facts. Pure. Without facts: TxStripFacts::assumedFor.
@@ -164,8 +150,7 @@ public:
     // Whether this transmission's stages are latched: from its first block to
     // reset(). A source change inside it re-asserts nothing.
     [[nodiscard]] bool txVoiceLatched() const noexcept { return m_overLatched; }
-    // What the channel runs now, or null without a channel (phasing build,
-    // before configure()).
+    // What the channel runs now, or null without a channel.
     [[nodiscard]] const WdspChannel::TxVoiceStages* appliedTxVoiceStages() const noexcept;
     [[nodiscard]] unsigned long long txVoiceStageFailures() const noexcept { return m_txStageFailures; }
     // What the owner policy gives the radio now (released stages off), or
@@ -206,17 +191,16 @@ public:
     // until the next one (radioHeldFunctionsChanged). 0 between overs.
     [[nodiscard]] std::uint8_t radioHeldFunctions() const noexcept { return m_radioHeld; }
 
-    // The WDSP-allocated channel id, or -1 when this build has none.
+    // The WDSP-allocated channel id, or -1 before the first configure().
     [[nodiscard]] int wdspChannelId() const noexcept;
     [[nodiscard]] const WdspChannel::Config* channelConfig() const noexcept;
     // The TXA channel PureSignal calibrates and corrects (Hl2PureSignal), or
-    // null in the phasing build and before the first configure(). Same thread
+    // null before the first configure(). Same thread
     // as this object only; configure() may replace it, which bumps
     // modulatorGeneration() so the controller can re-seed the new one.
     [[nodiscard]] WdspChannel* pureSignalChannel() noexcept;
     [[nodiscard]] unsigned long long modulatorGeneration() const noexcept { return m_modulatorGeneration; }
 
-#if AETHER_HL2_TX_TXA
     // The TXA channel config buildModulator() opens, as a pure function of
     // Config, so tests/hl2_tx_latency_test.cpp opens the same channel offline.
     [[nodiscard]] static WdspChannel::Config modulatorChannelConfig(const Config& config);
@@ -239,29 +223,26 @@ public:
     {
         return mode == WdspChannel::Mode::Usb || mode == WdspChannel::Mode::Lsb;
     }
-#endif
 
-    // TXA build: longest wait for the worker before the head block is dropped,
+    // Longest wait for the worker before the head block is dropped,
     // 21.33 ms at 24 kHz or one block period if longer. Set in time, not in
     // blocks: the prime margin (42.67 ms) covers the wire while the block waits.
     static constexpr std::size_t kExchangeStallSamples = 512;
 
     // Blocks the modulator could not place on the wire since configure(): each
-    // non-Ok WdspChannel::processIq in the TXA build, always 0 in the phasing
-    // build. Surfaced in the log and health snapshot. Read on the I/O thread,
+    // non-Ok WdspChannel::processIq. Surfaced in the log and health snapshot. Read on the I/O thread,
     // where processAudioBlock also runs, so no atomic.
     [[nodiscard]] unsigned long long modulatorFaultBlocks() const noexcept;
     [[nodiscard]] unsigned long long modulatorBlocks() const noexcept;
     // The part of modulatorFaultBlocks() dropped unexchanged because the worker
-    // had not produced the previous block's output within exchangeStallNs() (TXA
-    // build; 0 in the phasing build). A drop means the worker was starved; any
+    // had not produced the previous block's output within exchangeStallNs().
+    // A drop means the worker was starved; any
     // other fault means the exchange gate failed.
     [[nodiscard]] unsigned long long modulatorStallDrops() const noexcept;
 
     // Test seam: filters the readiness answer the exchange gate acts on. It can
     // only narrow the channel's own answer (make the worker look stalled),
     // never exchange into a channel that is not ready. Empty = unfiltered.
-    // TXA build only; a no-op in the phasing build.
     void setOutputReadyProbeForTest(std::function<bool(bool channelReady)> probe);
 
 public slots:
@@ -275,7 +256,7 @@ public slots:
     // The ALC applies to all. m_inBuffer carries up to dspBlockSize-1 samples
     // between calls; a source change mid-transmission drops that carry.
     //
-    // TXA build: the channel is non-blocking, and one underrun leaves its output
+    // The channel is non-blocking, and one underrun leaves its output
     // ring out of step for the rest of the over (fexchange2 advances r2_outidx
     // anyway). So each exchange waits for the channel's output
     // (exchangeDueBlocks()); a caller faster than real time on average grows a
@@ -321,30 +302,26 @@ signals:
     void radioHeldFunctionsChanged(quint8 mask);
     // The radio's voice stages, published beside micPeak after each block
     // for every stage the channel runs (a stage ramping out after a mid-over
-    // release included), from txStageMeterReadings(). Nothing for a stage that
-    // is off, and nothing in the phasing build, which has no stages.
+    // release included), from txStageMeterReadings(). Off stages emit no readings.
     void eqPeak(float dbfs);
     void levelerGain(float db);
     void cfcGain(float db);
     void compression(float db);
 
 private:
-    // Build (or rebuild) whatever modulator this build compiled in. Both
-    // implementations are total: on a false return nothing is configured.
+    // Build (or rebuild) the TXA channel. Total: on a false return nothing is
+    // configured.
     bool buildModulator(std::string* error);
-    // Push m_config's mode and passband at the modulator. A no-op in the
-    // phasing build, where the mode is read per block and the passband change
-    // is designFilters(); the real work in the TXA build, where BOTH have to
-    // reach the channel and the sideband rides on the passband's sign.
+    // Push m_config's mode and passband at the channel. BOTH have to reach it,
+    // because the sideband rides on the passband's sign.
     void applyModeAndFilter();
     // The one modulation step. Takes LEVELLED audio at inputSampleRateHz --
     // post mic gain, post ALC, post clamp -- and appends wire-order IQ at
-    // outputSampleRateHz to m_iq. Everything above it is shared between builds.
+    // outputSampleRateHz to m_iq.
     void modulate(std::span<const float> audio);
     void resetModulatorState();
     // Runs the owner step for m_lastSource / m_lastStrip and pushes its stages
-    // to the channel; resets first at an over boundary. TXA build; a no-op in
-    // the phasing build.
+    // to the channel; resets first at an over boundary.
     void decideTxVoiceStages();
     unsigned long long m_txStageFailures = 0;
     bool m_stagePushRefused = false;   // the last push was refused: retried per exchange
@@ -383,8 +360,8 @@ private:
     unsigned long long m_modulatorGeneration = 0;
 
     std::vector<float> m_inBuffer;      // pending input audio
-    // Levelled audio for one call: the hand-off point between the shared level
-    // chain and whichever modulator is compiled in. Sized on demand, reused
+    // Levelled audio for one call: the hand-off point between the level chain
+    // and the modulator. Sized on demand, reused
     // across calls so the real-time path does not allocate per block.
     std::vector<float> m_levelled;
     std::vector<std::complex<float>> m_iq;
@@ -401,7 +378,6 @@ private:
     bool m_filterWindowStagesRan = false;
     bool m_filterPrevWindowStagesRan = false;   // its output lags into the next window
 
-#if AETHER_HL2_TX_TXA
     std::unique_ptr<WdspChannel> m_channel;
     // Whether the TXA channel is started; reset() stops it and the next block
     // restarts it. Tracked because setRunning() is a control call.
@@ -437,20 +413,6 @@ private:
     static constexpr std::size_t kPendingWarnSamples = 2048;
     bool m_pendingWarned = false;
     std::function<bool(bool)> m_outputReadyProbe;
-#else
-    // 255 taps at 48 kHz with a Blackman window: enough opposite-sideband
-    // suppression for voice at a 300 Hz low edge, not at the digital modes'
-    // 150 Hz (measured 22.06 dB on {150, 3000}), which is why TXA is the default.
-    static constexpr std::size_t kTaps = 255;
-
-    // The phasing modulator's only reading of the mode: LSB, CWL and DIGL.
-    bool isLowerSideband() const;
-
-    std::vector<float> m_bandpass;      // real bandpass
-    std::vector<float> m_hilbert;       // quadrature half of the analytic bandpass
-    std::vector<float> m_hist;          // shared delay line
-    std::size_t m_histPos = 0;
-#endif
 };
 
 }  // namespace AetherSDR::hl2

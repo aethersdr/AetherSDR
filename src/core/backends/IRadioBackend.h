@@ -1234,7 +1234,8 @@ public:
     // What the DSP is ACTUALLY configured with, as opposed to what the model asked
     // for; the probe for model/DSP divergence, which `get_state` (model-side) cannot
     // see. One entry per chain, each with a `chain` key naming it, because chains
-    // need not share a vocabulary (HL2: WDSP on RX, a phasing modulator on TX).
+    // need not share a vocabulary (HL2: a WDSP RX channel and a TXA channel,
+    // configured by different structs).
     // Empty by default: a backend that cannot answer reports nothing, not zeros.
     virtual QVariantList dspChains() const { return {}; }
 
