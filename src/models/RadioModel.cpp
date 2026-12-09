@@ -1874,6 +1874,8 @@ void RadioModel::resetFrontEndOverload()
 
 void RadioModel::teardownBackend()
 {
+    // Replacing a backend can end its session without onDisconnected().
+    m_latencyCritical.set(false);
     resetRadioObservations();
     if (m_backend) { m_backend->retireReceiveData(); }
     retireObservationSession();
