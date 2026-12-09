@@ -746,11 +746,11 @@ int main(int argc, char** argv)
                    "clicking emits livePreviewToggled with the new state");
 
             const QString baseTip = box->toolTip();
-            dlg.setLivePreviewAvailable(false, QStringLiteral("Needs macOS 26"));
+            dlg.setLivePreviewAvailable(false, QStringLiteral("Needs sherpa-onnx"));
             expect(!box->isEnabled(), "unavailable disables the checkbox");
-            expect(box->accessibleDescription() == QStringLiteral("Needs macOS 26"),
+            expect(box->accessibleDescription() == QStringLiteral("Needs sherpa-onnx"),
                    "the reason reaches a screen reader via accessibleDescription");
-            expect(box->toolTip().contains(QStringLiteral("Needs macOS 26")),
+            expect(box->toolTip().contains(QStringLiteral("Needs sherpa-onnx")),
                    "the reason is also in the tooltip");
             auto* recognizer = dlg.findChild<QComboBox*>(
                 QStringLiteral("CopyAssistLivePreviewRecognizer"));
@@ -790,40 +790,40 @@ int main(int argc, char** argv)
         if (combo != nullptr) {
             QSignalSpy spy(&dlg, &CopyAssistSettingsDialog::livePreviewRecognizerChanged);
             dlg.addLivePreviewRecognizer(QStringLiteral("sherpa"), QStringLiteral("Kroko"));
-            dlg.addLivePreviewRecognizer(QStringLiteral("apple"), QStringLiteral("Apple"));
+            dlg.addLivePreviewRecognizer(QStringLiteral("alt"), QStringLiteral("Alternate"));
             expect(spy.isEmpty() && dlg.currentLivePreviewRecognizer() == QStringLiteral("sherpa"),
                    "adding recognizers selects the first without emitting");
             const QString baseTip = combo->toolTip();
 
-            dlg.setCurrentLivePreviewRecognizer(QStringLiteral("apple"));
-            expect(spy.isEmpty() && dlg.currentLivePreviewRecognizer() == QStringLiteral("apple"),
+            dlg.setCurrentLivePreviewRecognizer(QStringLiteral("alt"));
+            expect(spy.isEmpty() && dlg.currentLivePreviewRecognizer() == QStringLiteral("alt"),
                    "setCurrentLivePreviewRecognizer selects without emitting");
             combo->setCurrentIndex(combo->findData(QStringLiteral("sherpa")));
             expect(spy.count() == 1 && spy.last().at(0).toString() == QStringLiteral("sherpa"),
                    "an operator choice emits the recognizer id");
 
-            const QString why = QStringLiteral("Needs macOS 26");
-            dlg.setLivePreviewRecognizerAvailable(QStringLiteral("apple"), false, why);
+            const QString why = QStringLiteral("Needs alternate runtime");
+            dlg.setLivePreviewRecognizerAvailable(QStringLiteral("alt"), false, why);
             auto* model = qobject_cast<QStandardItemModel*>(combo->model());
-            const int appleIndex = combo->findData(QStringLiteral("apple"));
-            QStandardItem* appleItem =
-                model != nullptr && appleIndex >= 0 ? model->item(appleIndex) : nullptr;
-            expect(appleItem != nullptr && !appleItem->isEnabled(),
+            const int altIndex = combo->findData(QStringLiteral("alt"));
+            QStandardItem* altItem =
+                model != nullptr && altIndex >= 0 ? model->item(altIndex) : nullptr;
+            expect(altItem != nullptr && !altItem->isEnabled(),
                    "an unavailable recognizer is dimmed and unselectable");
-            expect(appleItem != nullptr
-                       && appleItem->data(Qt::AccessibleDescriptionRole).toString() == why
-                       && appleItem->data(Qt::ToolTipRole).toString() == why,
+            expect(altItem != nullptr
+                       && altItem->data(Qt::AccessibleDescriptionRole).toString() == why
+                       && altItem->data(Qt::ToolTipRole).toString() == why,
                    "its reason is in the item's accessible description and tooltip");
             expect(combo->accessibleDescription().isEmpty() && combo->toolTip() == baseTip,
                    "the combo carries no reason while an available one is chosen");
 
-            dlg.setCurrentLivePreviewRecognizer(QStringLiteral("apple"));
+            dlg.setCurrentLivePreviewRecognizer(QStringLiteral("alt"));
             expect(combo->accessibleDescription() == why && combo->toolTip().contains(why),
                    "an unavailable current choice puts its reason on the combo");
 
-            dlg.setLivePreviewRecognizerAvailable(QStringLiteral("apple"), true, QString());
-            expect(appleItem != nullptr && appleItem->isEnabled()
-                       && appleItem->data(Qt::AccessibleDescriptionRole).toString().isEmpty()
+            dlg.setLivePreviewRecognizerAvailable(QStringLiteral("alt"), true, QString());
+            expect(altItem != nullptr && altItem->isEnabled()
+                       && altItem->data(Qt::AccessibleDescriptionRole).toString().isEmpty()
                        && combo->accessibleDescription().isEmpty()
                        && combo->toolTip() == baseTip,
                    "becoming available clears every reason");

@@ -47,6 +47,9 @@ int main(int argc, char** argv)
     fault.stage = QString::fromLatin1(kAsrStageDiscovery);
     fault.appVersion = QStringLiteral("test+") + QStringLiteral(AETHER_BUILD_SHA);
     CopyAssistSettings::setValue(QStringLiteral("AsrLastFault"), asrAttemptToJson(fault));
+    // A saved legacy "apple" preview recognizer must fall back silently to sherpa.
+    CopyAssistSettings::setValue(QStringLiteral("AsrLivePreviewRecognizer"),
+                                 QStringLiteral("apple"));
     CopyAssistPanel panel;
     CopyAssistController controller(nullptr, &panel);
     panel.show();
@@ -118,7 +121,13 @@ int main(int argc, char** argv)
         dialog ? dialog->findChild<QComboBox*>(QStringLiteral("CopyAssistModelCombo")) : nullptr;
     auto* previewBox =
         dialog ? dialog->findChild<QCheckBox*>(QStringLiteral("CopyAssistLivePreview")) : nullptr;
-    const bool previewPossible = sherpaLivePreviewSupported() || appleLivePreviewSupported();
+    auto* recognizerCombo =
+        dialog ? dialog->findChild<QComboBox*>(QStringLiteral("CopyAssistLivePreviewRecognizer"))
+               : nullptr;
+    expect(recognizerCombo && recognizerCombo->count() == 1
+               && dialog->currentLivePreviewRecognizer() == QStringLiteral("sherpa"),
+           "a legacy saved apple recognizer falls back to sherpa, the sole listed recognizer");
+    const bool previewPossible = sherpaLivePreviewSupported();
     const int noneIndex = modelCombo ? modelCombo->findData(QStringLiteral("none")) : -1;
     expect(modelCombo && previewBox && (noneIndex >= 0) == previewPossible,
            "the model list offers None exactly where a preview recognizer can run");

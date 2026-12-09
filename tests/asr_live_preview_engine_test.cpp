@@ -2,7 +2,7 @@
 // its own thread, is fed the same 16 kHz timeline the segmenter's edges are
 // reported on, is finalised at every segment close, and neither its audio nor
 // its results wait behind a decode. The fake fires results from its own
-// thread, as the Apple recogniser does.
+// thread to exercise cross-thread callback delivery.
 
 #include "asr/AsrEngine.h"
 #include "asr/IAsrBackend.h"
