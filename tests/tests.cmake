@@ -11017,7 +11017,8 @@ target_link_libraries(tx_processing_settings_test PRIVATE Qt6::Core)
 add_test(NAME tx_processing_settings_test COMMAND tx_processing_settings_test)
 
 # #7711: a mic-state movement before the first compressor->PROC mirror tick
-# must not switch the strip's saved compressor off. Real TransmitModel and
+# must not switch the strip's saved compressor off; NOR/DX/DX+ reach it, and a
+# reconnect keeps a strip choice made while away. Real TransmitModel and
 # ClientComp; no socket, no radio.
 add_executable(host_voice_chain_proc_sync_test
     tests/host_voice_chain_proc_sync_test.cpp
