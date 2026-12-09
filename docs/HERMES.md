@@ -1925,7 +1925,18 @@ The marker is already the transmit carrier frequency. `cwPitch` continues to
 control the receive BFO and local sidetone; adding the pitch to transmit IQ
 would move the on-air signal away from the displayed frequency. Sidebar speed,
 iambic mode and paddle swap configure the local keyer, while Break In and Delay
-configure the HL2 PTT envelope.
+configure the HL2 PTT envelope. With the AK4951 codec declared they also set
+the gateware keyer behind the key jack, register `0x0b` (`ccCwKeyer`: C2 bit 6
+swap, C3 mode and speed 1..60 WPM, C4 weight 50), in the C&C rotation and
+again on every change (`hl2_ak4951_keyer_test`). A changed `0x0b`, `0x0f` or
+`0x10` (the session's first write included) goes out only after a fresh EP6
+frame (past the PTT fence, received after the change, at most 10 ms old)
+reports `ptt_resp` clear; until then the rotation repeats the last applied
+bank. Gateware 74.2 ends the keyer's countdowns on equality (`iambic.v`
+:187, :230, :248, :258, :284, :305), so a target moved below a running count
+waits for the 18-bit wrap, ~5.46 s. Residual: a key-down after the radio
+built that frame and before the write lands (PTT delay: no margin; speed and
+hang: ~20 ms at 60 WPM).
 
 HL2 also declares the client-owned `Cw` operating-state domain. AetherSDR stores
 the complete sidebar surface (speed, pitch, Break In, delay, sidetone enable,

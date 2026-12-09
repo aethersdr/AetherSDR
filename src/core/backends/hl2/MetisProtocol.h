@@ -135,6 +135,7 @@ inline constexpr std::uint8_t kC0TxFreq  = 0x02;  // addr 0x01: TX1 NCO frequenc
 inline constexpr std::uint8_t kC0TxDrive = 0x12;  // addr 0x09: TX drive level + PA/ATU/Alex bits
 inline constexpr std::uint8_t kC0CwConfig = 0x1E; // addr 0x0f: CWX enable, sidetone volume, CW PTT delay
 inline constexpr std::uint8_t kC0CwHangPitch = 0x20; // addr 0x10: CW hang time, sidetone pitch
+inline constexpr std::uint8_t kC0CwKeyer = 0x16;  // addr 0x0b: gateware keyer speed, mode, weight, swap
 
 // MOX lives in C0 bit 0 of EVERY C&C frame, not in a register of its own: the
 // radio reads it from whatever bank happens to be in flight. So keying is a
@@ -298,6 +299,26 @@ inline constexpr int kSidetoneMaxHz = 2250;
 Cc ccCwSidetonePitch(int hz, int cwHangTimeMs = 0) noexcept;
 // The 0x0f volume for the operator's CW sidetone switch and monitor gain (0..100).
 int sidetoneVolumeFor(bool sidetoneOn, int monitorGainPercent) noexcept;
+
+// The gateware iambic keyer behind the key jack (gateware 74.2, cw_openhpsdr.v).
+// 0x0b: C2 bit 6 = paddle swap, C3[5:0] = speed WPM, C3[7:6] = mode (00 straight
+// or bug, 01 iambic A, 10 iambic B), C4[6:0] = weight, C4 bit 7 = letter spacing.
+// Speed 1..60 and weight 33..66 are the ranges the RTL declares; the dash
+// counter (iambic.v) is sized for weight 66 at the slowest speed.
+inline constexpr int kKeyerMinWpm = 1;
+inline constexpr int kKeyerMaxWpm = 60;
+inline constexpr int kKeyerMinWeight = 33;
+inline constexpr int kKeyerMaxWeight = 66;
+inline constexpr int kKeyerWeightNominal = 50;
+// The operator's CW sidebar keyer settings, at TransmitModel's defaults.
+struct CwKeyerSettings {
+    int speedWpm = 20;
+    bool iambic = true;      // false = straight key or bug
+    int iambicMode = 0;      // 0 = mode A, 1 = mode B
+    bool swapPaddles = false;
+    bool operator==(const CwKeyerSettings&) const = default;
+};
+Cc ccCwKeyer(const CwKeyerSettings& keyer, int weight = kKeyerWeightNominal) noexcept;
 
 // Where the transmit signal leaves the board (#4954): ANT through the onboard PA,
 // or RF1, the AD9866 output alone, with the PA held off. 0x09[19] (pa_enable)

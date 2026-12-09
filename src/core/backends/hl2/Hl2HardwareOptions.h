@@ -149,6 +149,14 @@ struct Hl2HardwareOptions {
         return codec == Codec::Ak4951;
     }
 
+    // Whether the gateware keyer register 0x0b is written from the CW sidebar:
+    // the key jack keys through it on the AK4951 board (gateware 74.2
+    // control.v). Same verification limit as hasGatewareSidetone().
+    [[nodiscard]] constexpr bool hasGatewareKeyer() const noexcept
+    {
+        return codec == Codec::Ak4951;
+    }
+
     // The speaker level as a multiplier, already clamped. 0.0 when there is no
     // codec, so a caller that forgets to check hasLocalCodec() produces silence
     // rather than sending samples to a radio whose audio slot is EADDR.

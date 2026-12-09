@@ -253,6 +253,15 @@ int sidetoneVolumeFor(bool sidetoneOn, int monitorGainPercent) noexcept
     return (gain * kSidetoneVolumeMax + 50) / 100;
 }
 
+Cc ccCwKeyer(const CwKeyerSettings& keyer, int weight) noexcept
+{
+    const int wpm = std::clamp(keyer.speedWpm, kKeyerMinWpm, kKeyerMaxWpm);
+    weight = std::clamp(weight, kKeyerMinWeight, kKeyerMaxWeight);
+    const int mode = !keyer.iambic ? 0b00 : (keyer.iambicMode == 0 ? 0b01 : 0b10);
+    return {kC0CwKeyer, 0x00, static_cast<std::uint8_t>(keyer.swapPaddles ? 0x40 : 0x00),
+            static_cast<std::uint8_t>((mode << 6) | wpm), static_cast<std::uint8_t>(weight)};
+}
+
 Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune) noexcept
 {
     const int applied = txAllowed ? level : 0;

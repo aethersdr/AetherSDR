@@ -751,7 +751,7 @@ void MetisClient::stopSession(bool sendStopPacket)
     failPendingBandscopeFrame(QStringLiteral("the radio stopped streaming"));
     m_params.bandscope = false;
     // An interrupted write must not finish in the next session. Four kinds of
-    // bank: the two below, the AK4951 sidetone banks (in the predicate), and the
+    // bank: the two below, the AK4951 sidetone and keyer banks (in the predicate), and the
     // CL1 VersaClock sequence (dropQueuedCl1Banks()):
     //   - the IO board's five-bank I2C write, which a later session would
     //     complete against a board that may have been power-cycled since;
@@ -765,10 +765,10 @@ void MetisClient::stopSession(bool sendStopPacket)
     std::erase_if(m_oneShot, [](const Cc& bank) {
         const bool ioBoardWrite = bank[0] == kC0I2c2 && bank[1] == kI2cCookieWrite
                                && bank[2] == (kI2cStopAtEnd | kIoBoardI2cAddr);
-        // The sidetone banks belong to this board: the next session may be a
-        // bare HL2, and an AK4951 session restates both in its rotation.
+        // The sidetone and keyer banks belong to this board: the next session may
+        // be a bare HL2, and an AK4951 session restates them in its rotation.
         return ioBoardWrite || bank[0] == kC0TxDrive
-            || bank[0] == kC0CwConfig || bank[0] == kC0CwHangPitch;
+            || bank[0] == kC0CwConfig || bank[0] == kC0CwHangPitch || bank[0] == kC0CwKeyer;
     });
     m_ioBoardTxFreqSent = false;
     // Same rule, higher stakes: a half-sent VersaClock sequence finishing in
@@ -1236,6 +1236,25 @@ void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz)
         queueOneShotIfRunning(ccCwSidetoneVolume(volume));
     if (pitchChanged)
         queueOneShotIfRunning(ccCwSidetonePitch(pitchHz));
+}
+
+void MetisClient::setGatewareKeyer(bool present, const CwKeyerSettings& keyer)
+{
+    const bool changed = (present && !m_params.gatewareKeyer) || !(keyer == m_params.keyer);
+    m_params.gatewareKeyer = present;
+    m_params.keyer = keyer;
+    if (changed)
+        markGatedChanged(kC0CwKeyer);
+    if (!present) {
+        // Forgotten, as setGatewareSidetone() does: back on AK4951 the first write waits.
+        m_gated[static_cast<std::size_t>(gatedIndex(kC0CwKeyer))] = GatedBank{std::nullopt, m_pttReports};
+        // As setGatewareSidetone(): a queued 0x0b must not outlive the codec.
+        std::erase_if(m_oneShot, [](const Cc& bank) { return bank[0] == kC0CwKeyer; });
+        return;
+    }
+    if (changed) {
+        queueOneShotIfRunning(ccCwKeyer(keyer));
+    }
 }
 
 void MetisClient::submitSpeakerAudio(const QByteArray& interleavedInt16)
@@ -2306,22 +2325,25 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
     } else {
         // The rotation is every receiver's NCO, then gain, then 0x0e (ADC
         // assignment / TX LNA gain): numRx + 2 slots, plus the route bank and,
-        // on an AK4951 board, the two sidetone banks below. Each receiver's NCO is RE-ASSERTED rather than sent
+        // on an AK4951 board, the two sidetone banks and the keyer bank below. Each receiver's NCO is RE-ASSERTED rather than sent
         // once, for the same reason the config bank is — a radio that resets or
         // reconnects mid-session must not be left with a stale NCO on the
         // receivers nobody happens to be tuning.
         //
         // At 381 EP2 packets/s and four receivers that refreshes each bank ~64
-        // times a second, ~48 on an AK4951 board (~42 with the route bank), which
+        // times a second, ~42 on an AK4951 board (~38 with the route bank), which
         // is well inside anything the operator can see.
         // `slotCount`, not `slots`: Qt #defines `slots` to nothing.
         // Plus the 0x09 route bank once this session's route has left ANT
         // (m_txRouteInRotation); a session that never did has no such slot.
-        // Then, on an AK4951 board only, the two gateware sidetone banks.
+        // Then, on an AK4951 board only, the two gateware sidetone banks and the
+        // gateware keyer bank.
         const std::size_t nFreq = m_ccRxFreq.size();
         const std::size_t routeSlots = m_txRouteInRotation ? 1 : 0;
         const std::size_t sidetoneSlots = m_params.gatewareSidetone ? 2 : 0;
-        const std::size_t slotCount = nFreq + 2 + routeSlots + sidetoneSlots;
+        const std::size_t keyerSlots = m_params.gatewareKeyer ? 1 : 0;
+        const std::size_t sidetoneAt = nFreq + 2 + routeSlots;
+        const std::size_t slotCount = sidetoneAt + sidetoneSlots + keyerSlots;
         const std::size_t slot = m_roundRobin % slotCount;
         if (slot < nFreq)
             b = m_ccRxFreq[slot];
@@ -2331,12 +2353,14 @@ std::array<std::uint8_t, kUsbPacketSize> MetisClient::buildNextControlPacket(qin
             b = m_ccTxLnaGain;
         else if (slot == nFreq + 2 && routeSlots != 0)
             b = txDriveBank();
-        else if (slot == nFreq + 2 + routeSlots)
+        else if (sidetoneSlots != 0 && slot == sidetoneAt)
             b = gatedRotationBank(ccCwSidetoneVolume(m_params.sidetoneVolume), nowMs)
                     .value_or(currentGainBank());
-        else
+        else if (sidetoneSlots != 0 && slot == sidetoneAt + 1)
             b = gatedRotationBank(ccCwSidetonePitch(m_params.sidetonePitchHz), nowMs)
                     .value_or(currentGainBank());
+        else
+            b = gatedRotationBank(ccCwKeyer(m_params.keyer), nowMs).value_or(currentGainBank());
         ++m_roundRobin;
     }
     // MOX rides in C0 bit 0 of EVERY frame, so BOTH sub-frames carry it -- the
@@ -3135,6 +3159,7 @@ int MetisClient::gatedIndex(std::uint8_t c0) noexcept
     switch (c0 & ~kC0MoxBit) {
     case kC0CwConfig:    return 0;
     case kC0CwHangPitch: return 1;
+    case kC0CwKeyer:     return 2;
     default:             return -1;
     }
 }
