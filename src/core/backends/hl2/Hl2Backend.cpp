@@ -3360,6 +3360,9 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     mp.ditherBit   = m_hw.ditherBitOnWire();
     mp.randomBit   = m_hw.randomBit;
     mp.hasCodec    = m_hw.hasLocalCodec();
+    mp.gatewareSidetone = m_hw.hasGatewareSidetone();
+    mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
+    mp.sidetonePitchHz  = m_cwPitchHz;
     mp.cl1RefClock = m_hw.cl1RefClock;
     // Identity for the CL1 latch, which is per-radio while MetisClient is not.
     mp.radioSerial = m_radioSerial;
@@ -4329,11 +4332,20 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         const TxPassband filter = std::get<TxPassband>(request.value);
         setTxFilter(filter.lowHz, filter.highHz); break;
     }
+    // The host sidetone stays LocalOnly; the AK4951 gateware sidetone mirrors it.
+    case Field::CwSidetone:
+        m_cwSidetoneOn = std::get<bool>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwMonitorGain:
+        m_cwMonitorGainPct = std::get<int>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
     // ClientComp and the host keyer consume the model's local notifications.
     case Field::ProcessorEnabled: case Field::ProcessorLevel:
     case Field::CwSpeed: case Field::CwBreakIn: case Field::CwDelay:
-    case Field::CwSidetone: case Field::CwIambic: case Field::CwIambicMode:
-    case Field::CwSwap: case Field::CwMonitorGain: case Field::CwMonitorPan:
+    case Field::CwIambic: case Field::CwIambicMode:
+    case Field::CwSwap: case Field::CwMonitorPan:
         return ReceiveDispatch::LocalOnly;
     case Field::MicInput:
         return std::get<QString>(request.value) == QLatin1String("PC")
@@ -6066,6 +6078,22 @@ void Hl2Backend::logRitXit(const char* what, int ddc, bool on, int hz) const
                   << (ddc == m_txDdc ? "(transmit)" : "(receive only)");
 }
 
+void Hl2Backend::pushGatewareSidetone()
+{
+    const bool present = m_hw.hasGatewareSidetone();
+    const int volume = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
+    if (m_pendingConnect) {
+        m_pendingConnect->mp.gatewareSidetone = present;
+        m_pendingConnect->mp.sidetoneVolume = volume;
+        m_pendingConnect->mp.sidetonePitchHz = m_cwPitchHz;
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, "setGatewareSidetone", Qt::QueuedConnection,
+                                  Q_ARG(bool, present), Q_ARG(int, volume),
+                                  Q_ARG(int, m_cwPitchHz));
+    }
+}
+
 void Hl2Backend::setCwPitch(int hz)
 {
     // TransmitModel's own range. Clamped again rather than trusted: this is a
@@ -6086,6 +6114,7 @@ void Hl2Backend::setCwPitch(int hz)
         return;
     }
     m_cwPitchHz = hz;
+    pushGatewareSidetone();
 
     // Re-push every CW receiver. The pitch moves the BFO, and the BFO is baked
     // into BOTH the shift and the demodulator's passband, so a pitch change
@@ -6330,6 +6359,9 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
         QMetaObject::invokeMethod(m_metis, "setDitherRandomBits", Qt::QueuedConnection,
                                   Q_ARG(bool, m_hw.ditherBitOnWire()),
                                   Q_ARG(bool, m_hw.randomBit));
+    }
+    if (m_hw.hasGatewareSidetone() != before.hasGatewareSidetone()) {
+        pushGatewareSidetone();
     }
     if (m_hw.hasLocalCodec() != before.hasLocalCodec()) {
         // The resampler's carry describes a stream that is about to stop or
@@ -8450,6 +8482,11 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     m_fwdTotalSkipped = 0;
     m_lnaSessionPin = false;
     m_driveDefaultPercent = -1;
+    // The CW sidetone is this radio's document too (RadioModel restores the
+    // model without a request), so the gateware sidetone adopts it here.
+    m_cwSidetoneOn = state.cwSidetone < 0 ? true : state.cwSidetone != 0;
+    m_cwMonitorGainPct = state.monGainCw >= 0 && state.monGainCw <= 100 ? state.monGainCw : 50;
+    pushGatewareSidetone();
     m_rfPowerPercent = 100;       // TransmitModel's session default
     m_sampleRateHz = 48000;       // construction default — radio B must not
                                   // inherit radio A's span (PR #4619 review)
