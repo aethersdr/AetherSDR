@@ -2479,6 +2479,13 @@ target_include_directories(hl2_link_stats_model_seam_test PRIVATE src tests)
 target_link_libraries(hl2_link_stats_model_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_link_stats_model_seam_test COMMAND hl2_link_stats_model_seam_test)
 
+# The adaptive throttle on a local-shaping backend: each cap is announced
+# before its synchronous echo, so the lift restores the operator's rates.
+add_executable(adaptive_throttle_echo_order_test tests/adaptive_throttle_echo_order_test.cpp)
+target_include_directories(adaptive_throttle_echo_order_test PRIVATE src tests)
+target_link_libraries(adaptive_throttle_echo_order_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME adaptive_throttle_echo_order_test COMMAND adaptive_throttle_echo_order_test)
+
 add_executable(client_eq_test
     tests/client_eq_test.cpp
     src/core/ClientEq.cpp
@@ -12526,6 +12533,7 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    adaptive_throttle_echo_order_test
     automation_pan_close_reason_test
     flex_command_session_test
     flex_lan_session_test

@@ -2383,6 +2383,7 @@ private:
     friend class RadioSetupControlTestAccess;
     friend class SessionControlTestAccess;
     friend class RadioAdministrationTestAccess;
+    friend class AdaptiveThrottleEchoTestAccess;
     struct PendingAdministrationWrite {
         RadioControlSession session{};
         SessionCommandGuard guard;
