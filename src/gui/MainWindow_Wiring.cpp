@@ -8923,6 +8923,8 @@ bool MainWindow::activeSplitPair(SliceModel*& rx, SliceModel*& tx) const
     SliceModel* soleRx = nullptr;
     int pairs = 0;
     for (auto it = txByPan.cbegin(); it != txByPan.cend(); ++it) {
+        // A cross-pan split is indexed on both pans. Count it on its TX pan.
+        if (it.key() != it.value()->panId()) { continue; }
         if (auto* partner = rxByPan.value(it.key(), nullptr)) {
             soleTx = it.value();
             soleRx = partner;
