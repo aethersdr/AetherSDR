@@ -280,6 +280,11 @@ public:
     // control refuses rather than clamps (#5395): it never moves the operator's number.
     static constexpr int kAutoRfGainMaxBaselineDb = hl2::kLnaGainMaxDb;
 
+    // The operator's wish when nothing is stored for this radio (RFC #5535: armed by
+    // default). A stored `autoEnabled`, true or false, always wins. Read by the member
+    // initialiser and applyRestoredState(), so the two defaults cannot disagree.
+    static constexpr bool kAutoRfGainArmedByDefault = true;
+
     // The gather behind dspChains()' cache. Static so it cannot reach m_rx: it
     // runs on the I/O thread and m_rx is GUI-thread-owned (push_back/erase
     // reallocate under a reader, #5401). Public as the read-back test seam.
@@ -1141,15 +1146,14 @@ private:
     // a chosen gain. Reset to 0 by resetPersistedState().
     int m_lnaAutoOffsetDb = 0;
     // Automatic control (Hl2AutoGainPolicy.h). This flag is "the loop is RUNNING";
-    // m_autoRfGainWanted is the operator's wish, OFF by default (no `autoEnabled` key
-    // reads false). The shipped +20 dB LNA default is armable; default-on is a
-    // separate decision (#5535). No timer: the policy steps on the telemetry publish,
+    // m_autoRfGainWanted is the operator's wish (kAutoRfGainArmedByDefault when no
+    // `autoEnabled` key is stored). No timer: the policy steps on the telemetry publish,
     // so when the stream stops the offset holds; silence is not a clean converter.
     bool m_autoRfGainEnabled = false;
     // The operator's preference, persisted in currentOperatingState()'s rfGain
     // object (family state, per docs/HERMES.md). Stays true when arming is declined,
     // so the next connect from a trusted baseline arms without asking again.
-    bool m_autoRfGainWanted = false;
+    bool m_autoRfGainWanted = kAutoRfGainArmedByDefault;
     // Why the last arm attempt was declined; empty otherwise, cleared on success.
     QString m_autoRfGainRefusal;
     AetherSDR::hl2::AutoGainState m_autoGainState;
