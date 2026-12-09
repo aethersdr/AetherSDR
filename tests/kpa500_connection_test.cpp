@@ -54,7 +54,7 @@ public:
         check("Band and speaker command bounds follow public reference",
               Kpa500::buildSetBand(-1).isEmpty() && Kpa500::buildSetBand(11).isEmpty()
               && Kpa500::buildSetBand(0) == "^BN00;" && Kpa500::buildSetBand(10) == "^BN10;"
-              && Kpa500::buildSetSpeaker(true) == "^SP1;" && Kpa500::buildSetSpeaker(false) == "^SP0;");
+              && Kpa500::buildSetSpeaker(true) == "^sp1;" && Kpa500::buildSetSpeaker(false) == "^sp0;");
         Kpa500::Status speaker;
         Kpa500::applyMessage("SP", "1", speaker);
         Kpa500::applyMessage("SP", "2", speaker);
@@ -274,7 +274,7 @@ public:
         writes.clear();
         follow.m_connectCmdsDone = true;
         for (int i = 0; i < 10; ++i) { follow.slowPollTick(); }
-        check("Power-off polling never sends bootloader P via speaker query", !writes.contains("^SP;"));
+        check("Explicit power-off suppresses speaker polling", !writes.contains("^sp;"));
         writes.clear();
         for (int i = 0; i < 25; ++i) { follow.fastPollTick(); follow.slowPollTick(); }
         check("OFF stops normal polling immediately", writes.isEmpty());
@@ -308,89 +308,59 @@ public:
         follow.m_parser.feed("^ON1;");
         check("Explicit wake resumes only after ON readback", !follow.m_powerCheckOnly && follow.lastStatus().powerOn == true);
 
-        // ── Faceplate power-off: silence window and stale replies must never send P ──
-        // m_speakerQueryPending is true from the setPower(true) above but harmless:
-        // the SP consumption path lives inside the connect-cmd transition block, which
-        // is not entered when m_connectCmdsDone is already forced to true here.
-        follow.m_connectCmdsDone = true;
-        follow.m_parser.feed("^WS000 000;^OS0;");
-        writes.clear();
-        // Stop feeding replies and run timers past the silence deadline.
+        Kpa500TestStream speakerStream;
+        Kpa500Connection speakerConnection;
+        speakerConnection.m_device = &speakerStream;
+        speakerConnection.onTransportUp();
+        speakerConnection.m_parser.feed("^ON1;^WS000 000;");
+        for (int i = 0; i <= Kpa500::connectCommands().size(); ++i) {
+            speakerConnection.fastPollTick();
+        }
+        speakerStream.written.clear();
+        for (int i = 0; i < Kpa500::slowPollCommands().size(); ++i) {
+            speakerConnection.slowPollTick();
+        }
+        check("Normal slow polling includes lowercase speaker readback",
+              speakerStream.written.count("^sp;") == 1
+              && !speakerConnection.lastStatus().speakerOn.has_value());
+        speakerConnection.m_parser.feed("^SP1;");
+        check("Uppercase speaker readback is applied to live status",
+              speakerConnection.lastStatus().speakerOn == true);
+
+        speakerStream.written.clear();
+        speakerConnection.setSpeaker(false);
+        check("Speaker changes send lowercase SET and GET and wait for readback",
+              speakerStream.written == "^sp0;^sp;" && speakerConnection.lastStatus().speakerOn == true);
+        speakerConnection.m_parser.feed("^SP0;");
+        check("Speaker control reflects the amplifier's SET readback",
+              speakerConnection.lastStatus().speakerOn == false);
+
+        speakerStream.written.clear();
         for (int i = 0; i <= Kpa500Connection::kSilentTickLimit; ++i) {
-            follow.fastPollTick();
-            follow.slowPollTick();
+            speakerConnection.fastPollTick();
+            speakerConnection.slowPollTick();
         }
-        {
-            bool wakeByteEmitted = false;
-            for (const QString& w : writes) {
-                if (w.contains(QLatin1Char('P'))) { wakeByteEmitted = true; }
-            }
-            check("Faceplate power-off: silence window never emits a byte containing P",
-                  !wakeByteEmitted);
-        }
+        check("Faceplate shutdown silence never puts a wake byte on the wire",
+              speakerStream.written.contains("^sp;") && !speakerStream.written.contains('P')
+              && !speakerConnection.isResponding() && !speakerConnection.lastStatus().speakerOn.has_value());
 
-        // Ozy311 P2 regression: a stale ^ON1; from before the faceplate power-off
-        // (delayed 0.7–8 s in the serial buffer) arrives after the first quiet-mode
-        // probe.  The protocol cannot distinguish it from a genuine probe response;
-        // the guard is m_speakerQueryPending being false (already consumed at the
-        // initial connect), not m_powerCheckPending.  No byte containing P must be
-        // emitted even as the connect-cmd sequence re-runs for the quiet-mode exit.
-        const int nConnect = static_cast<int>(Kpa500::connectCommands().size());
-        writes.clear();
-        follow.m_speakerQueryPending = false;    // flag already consumed at connect time
-        follow.m_lastPowerCheckAt = follow.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
-        follow.fastPollTick();                   // quiet mode fires ^ON;
-        follow.m_parser.feed("^ON1;");           // stale pre-shutdown reply arrives
-        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
-        {
-            bool wakeByteEmitted = false;
-            for (const QString& w : writes) {
-                if (w.contains(QLatin1Char('P'))) { wakeByteEmitted = true; }
-            }
-            check("Stale ^ON1; matching quiet-mode probe: no byte containing P emitted (Ozy P2)",
-                  !wakeByteEmitted);
+        speakerStream.written.clear();
+        speakerConnection.m_lastPowerCheckAt = speakerConnection.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
+        speakerConnection.fastPollTick();
+        check("Quiet recovery starts with only a power query", speakerStream.written == "^ON;");
+        speakerStream.pendingBytes = Kpa500Connection::kMaxPendingWriteBytes;
+        speakerConnection.m_parser.feed("^ON1;");
+        check("A delayed power reply does not write or disconnect a full transport",
+              speakerStream.written == "^ON;" && speakerConnection.isConnected());
+        speakerStream.pendingBytes = 0;
+        for (int i = 0; i <= Kpa500::connectCommands().size(); ++i) {
+            speakerConnection.fastPollTick();
         }
-
-        // ^SP; must come after the connect-cmd sequence via fastPollTick when
-        // m_speakerQueryPending is set — not immediately after ^ON1;.
-        writes.clear();
-        follow.m_connectCmdsDone = false;
-        follow.m_connectCmdIndex = 0;
-        follow.m_speakerQueryPending = true;
-        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
-        check("^SP; is sent exactly once after connect-cmds when speakerQueryPending is set",
-              writes.contains("^SP;") && writes.count("^SP;") == 1);
-
-        // ON8ST should-fix: m_speakerQueryPending is cleared unconditionally at
-        // the connect-cmd transition — not only when the send conditions are met.
-        // Test with powerOn unknown (nullopt) to exercise the skip-send path.
-        // fastPollTick() bails early when maintenanceBusy(), so the transition
-        // can only be reached when maintenance is not active; powerOn unknown is
-        // the reachable condition under which the send is skipped.
-        writes.clear();
-        follow.m_connectCmdsDone = false;
-        follow.m_connectCmdIndex = 0;
-        follow.m_speakerQueryPending = true;
-        follow.m_status.powerOn = std::nullopt;   // unknown — send must be skipped
-        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
-        check("speakerQueryPending cleared unconditionally even when powerOn unknown at connect-cmd transition",
-              !follow.m_speakerQueryPending && !writes.contains("^SP;"));
-        // Restore power and deliver a stale ^ON1; — flag is false, no SP.
-        follow.m_status.powerOn = true;
-        follow.m_connectCmdsDone = true;
-        for (int i = 0; i <= Kpa500Connection::kSilentTickLimit; ++i) { follow.fastPollTick(); }
-        follow.m_lastPowerCheckAt = follow.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
-        follow.fastPollTick();             // quiet mode fires ^ON;
-        follow.m_parser.feed("^ON1;");     // stale reply
-        for (int i = 0; i <= nConnect; ++i) { follow.fastPollTick(); }
-        {
-            bool wakeByteEmitted = false;
-            for (const QString& w : writes) {
-                if (w.contains(QLatin1Char('P'))) { wakeByteEmitted = true; }
-            }
-            check("Stale ^ON1; after skipped-SP connect: no byte containing P emitted (ON8ST)",
-                  !wakeByteEmitted);
+        for (int i = 0; i < Kpa500::slowPollCommands().size(); ++i) {
+            speakerConnection.slowPollTick();
         }
+        check("Polling after a delayed power reply still sends no wake byte",
+              speakerStream.written.contains("^sp;") && !speakerStream.written.contains('P'));
 
         // ── controlAvailable() TX interlock ──────────────────────────────────
         // Confirm that each blocking condition suppresses controlAvailable() and
@@ -793,7 +763,8 @@ public:
               maintenance.maintenanceBusy() && maintenanceStream.written.count("^EW") == 4
               && maintenanceStream.written.count("^ON;") == 4
               && maintenanceStream.written.count("^OS;") == 4
-              && maintenanceStream.written.count("^WS;") == 4);
+              && maintenanceStream.written.count("^WS;") == 4
+              && !maintenanceStream.written.toLower().contains("^sp;"));
         for (int address = 0; address < 224; address += 64) {
             maintenance.m_parser.feed(eepromReply(address, backup.mid(address, std::min(64, 224 - address))));
         }

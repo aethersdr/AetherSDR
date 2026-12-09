@@ -1,5 +1,6 @@
 #include "Kpa500Protocol.h"
 
+#include <QByteArrayView>
 #include <QStringList>
 
 namespace AetherSDR {
@@ -179,6 +180,11 @@ bool applyMessage(const QString& cmd, const QString& arg, Status& status, bool* 
 
 QByteArray buildQuery(const char* cmd)
 {
+    // Rev. A2: running firmware accepts either case, but the bootloader
+    // recognizes uppercase P as a standalone power-on command.
+    if (QByteArrayView(cmd) == "SP") {
+        return QByteArrayLiteral("^sp;");
+    }
     return QByteArray("^") + cmd + ';';
 }
 
@@ -216,7 +222,7 @@ QByteArray buildSetBand(int band)
 
 QByteArray buildSetSpeaker(bool on)
 {
-    return on ? QByteArrayLiteral("^SP1;") : QByteArrayLiteral("^SP0;");
+    return on ? QByteArrayLiteral("^sp1;") : QByteArrayLiteral("^sp0;");
 }
 
 QByteArray buildSetFanSpeed(int n)
@@ -251,14 +257,12 @@ const QStringList& fastPollCommands()
 const QStringList& slowPollCommands()
 {
     // Config/status that rarely changes — one command rotated per 500 ms.
-    // SP is intentionally absent: ^SP; contains the bootloader wake byte P and
-    // must never be sent on a timer.  It is queried as a follow-up inside the
-    // ON reply handler, immediately after the amp confirms it is on.
     static const QStringList kSlow{
         QStringLiteral("TM"),  // PA temperature
         QStringLiteral("VI"),  // voltage + current
         QStringLiteral("ON"),  // power status
         QStringLiteral("FC"),  // fan minimum speed
+        QStringLiteral("SP"),  // fault speaker; queried only while confirmed on
     };
     return kSlow;
 }
