@@ -28,6 +28,7 @@ In CW and CWL, a row of small segments to the left of the frequency shows how fa
 - **Block on the right:** you are tuned above the signal. Tune down. **Block on the left:** you are tuned below it. Tune up.
 - Hover over the bar to read the offset: **centered**, **no signal**, or the offset in hertz, for example **tuned 40 Hz high**. Screen readers announce the same text.
 - No block means **no signal**: nothing steady enough to read, or two signals too close together to tell apart.
+- In a 50 Hz filter, noise alone can, rarely, light the block for a moment. At 100 Hz and wider this was not seen in testing.
 - It searches the receive filter plus half its width on either side, up to 150 Hz from the pitch. As you turn the dial, the block follows the last trusted signal while it is still in the search range and new audio arrives. A jump away clears the block until there is a steady reading at the new frequency. Between characters and words, the last reading can stay for about 2.5 seconds.
 - While you transmit, and for half a second after, the bar shows no signal.
 - It works with any CW decoder and with the decoder panel closed. On Flex, without a DAX RX channel assigned to the active slice, the tooltip and screen reader say **RX: shared audio**. This audio mixes all audible slices and follows speaker gain and mute. To listen to the active slice on its own, assign it a DAX RX channel (1–8). If that channel's transport is unavailable, the bar reports **RX: unavailable**.

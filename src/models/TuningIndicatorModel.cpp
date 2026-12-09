@@ -126,6 +126,17 @@ void TuningIndicatorModel::refresh()
         m_window = active ? TuningEstimator::cwSearchWindow(filterLow, filterHigh, pitch, kRateHz)
                           : TuningEstimator::Window{0, 0};
         m_noiseBand = TuningEstimator::cwNoiseBand(filterLow, filterHigh, pitch);
+        // A noise band under 120 Hz gives the noise reference few bins and its
+        // peaks little room to disagree. There the keyed frames must agree to a
+        // sixth of the band (a tone agrees to a hertz or two), and a thin
+        // reference just after a reset must be cleared by more. From 120 Hz up:
+        // 20 Hz agreement and no extra margin.
+        const TuningEstimator::Window noise = m_noiseBand.highHz > m_noiseBand.lowHz ? m_noiseBand : m_window;
+        const double noiseWidthHz = noise.highHz - noise.lowHz;
+        TuningSteadiness::Params params = m_steadiness.params();
+        params.toleranceHz = std::clamp(noiseWidthHz / 6.0, 4.0, 20.0);
+        params.thinNoiseDb = noiseWidthHz < 120.0 ? TuningSteadiness::Params{}.thinNoiseDb : 0.0;
+        m_steadiness.setParams(params);
         clearHold();
         m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);
     }
