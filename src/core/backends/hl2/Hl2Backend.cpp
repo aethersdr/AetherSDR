@@ -514,6 +514,11 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         pushInitialState();
         emitAllSliceState(/*announceBlankers=*/true);
         defineMeters();
+        // This radio's identity is known now: the TX proc applet reads its row.
+        if (Hl2TxDsp::kRunsTxVoiceStages) {
+            emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                                 txProcessingFields());
+        }
         // Once per connect, after receiver A is published: the remembered
         // notches and receivers B.. come back through the operator's own paths.
         replayRestoredSession();
@@ -649,9 +654,28 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         // The gain the ALC applies, a separate meter from TX:ALC (a level):
         // they move in opposite directions. Mirrored into m_alcGainDb for
         // healthSnapshot() and published as TX:ALCGAIN for MeterModel.
+    // What the modulator holds to the end of the over, for the strip to skip.
+    connect(m_txDsp, &Hl2TxDsp::radioHeldFunctionsChanged, this,
+            &IRadioBackend::txRadioHeldFunctionsChanged);
     connect(m_txDsp, &Hl2TxDsp::alcGain, this, [this](float db) {
         m_alcGainDb = db;
         emit meterUpdate(QStringLiteral("TX:ALCGAIN"), db);
+    });
+    // The radio's own voice stages (#7524 condition 3), published only while
+    // the stage runs. The compressor reuses TX:COMPPEAK, the meter the Phone
+    // applet's compression gauge already reads; while the radio's compressor
+    // runs, MainWindow's ClientComp poll leaves that meter to it.
+    connect(m_txDsp, &Hl2TxDsp::eqPeak, this, [this](float dbfs) {
+        emit meterUpdate(QStringLiteral("TX:EQPEAK"), dbfs);
+    });
+    connect(m_txDsp, &Hl2TxDsp::levelerGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:LEVELERGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::cfcGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:CFCGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::compression, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:COMPPEAK"), db);
     });
     // The modulator's own copy of the mic gain, for healthSnapshot(). Reported
     // ALONGSIDE m_micLevel rather than instead of it: the operator's request and
@@ -2306,6 +2330,109 @@ void Hl2Backend::invokePureSignal(const QString& verb, quint64 requestId, const 
         emit extensionResult(requestId, pureSignalFields());
 }
 
+QVariantMap Hl2Backend::txProcessingFields() const
+{
+    TxProcessingSettings::LoadStatus status = TxProcessingSettings::LoadStatus::Missing;
+    const TxProcessingSettings s =
+        TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), &status);
+    QJsonObject doc;
+    TxProcessingSettings::mergeInto(doc, s);
+    const char* stored = "missing";
+    switch (status) {
+    case TxProcessingSettings::LoadStatus::Loaded:      stored = "loaded"; break;
+    case TxProcessingSettings::LoadStatus::Missing:     stored = "missing"; break;
+    case TxProcessingSettings::LoadStatus::NoSerial:    stored = "noSerial"; break;
+    case TxProcessingSettings::LoadStatus::NewerSchema: stored = "newerSchema"; break;
+    case TxProcessingSettings::LoadStatus::Unreadable:  stored = "unreadable"; break;
+    }
+    return QVariantMap{
+        {QStringLiteral("settings"), doc.toVariantMap()},
+        {QStringLiteral("radioId"), m_radioSerial},
+        {QStringLiteral("stored"), QString::fromLatin1(stored)},
+        {QStringLiteral("keyed"), transmitPathBusy()},
+    };
+}
+
+void Hl2Backend::applyTxProcessingWanted(const TxProcessingSettings& s)
+{
+    WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(s);
+    std::string why;
+    // EP2's rate is fixed (Hl2TxDsp::Config); m_txDsp's own copy lives on the
+    // I/O thread.
+    if (!WdspChannel::txVoiceStagesValid(wanted, Hl2TxDsp::Config{}.outputSampleRateHz, &why)) {
+        // As at connect: a document the channel would refuse costs nothing.
+        qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
+                              " no voice stages requested:" << QString::fromStdString(why);
+        wanted = {};
+    }
+    m_txStagesWanted = wanted;
+    // Hl2TxDsp starts nothing and changes no parameter mid-over; the set is
+    // refused while keyed above it, so this is the next over's set.
+    QMetaObject::invokeMethod(m_txDsp, [dsp = m_txDsp, wanted] {
+        if (!dsp->setTxVoiceStages(wanted)) {
+            qCWarning(lcHl2Tx) << "HL2: the modulator refused the TxProcessing stages";
+        }
+    }, Qt::QueuedConnection);
+    if (m_connected) {
+        defineTxStageMeters(/*withdrawUnwanted=*/true);
+    }
+}
+
+void Hl2Backend::invokeTxProcessing(const QString& verb, quint64 requestId, const QVariant& arg)
+{
+    const auto refuse = [this, requestId](const QString& reason) {
+        if (requestId != 0)
+            emit extensionError(requestId, reason);
+    };
+    // Not advertised in the phasing build: nothing to read, nothing stored.
+    if (!Hl2TxDsp::kRunsTxVoiceStages)
+        return refuse(tr("This build's transmit modulator has no voice stages."));
+    if (verb == QLatin1String("txprocessing.get")) {
+        // Nothing to do: the reply below is the state.
+    } else if (verb == QLatin1String("txprocessing.set")) {
+        if (arg.typeId() != QMetaType::QVariantMap)
+            return refuse(QStringLiteral("txprocessing.set: expects the TxProcessing document as a map"));
+        // The stages change only between overs: a change made now could not
+        // be heard until the next one, and must not look applied.
+        if (transmitPathBusy())
+            return refuse(tr("On the air. Unkey to change."));
+        if (m_radioSerial.isEmpty())
+            return refuse(tr("No radio identity yet: nothing can be stored for this radio."));
+        QStringList issues;
+        const TxProcessingSettings next =
+            TxProcessingSettings::fromJson(QJsonObject::fromVariantMap(arg.toMap()), &issues);
+        if (!issues.isEmpty())
+            return refuse(issues.constFirst());
+        if (const QString invalid = next.validate(); !invalid.isEmpty())
+            return refuse(invalid);
+        const RadioSettingsScope scope(QStringLiteral("hl2"), m_radioSerial);
+        switch (TxProcessingSettings::save(scope, next)) {
+        case TxProcessingSettings::SaveResult::Saved:
+            AppSettings::instance().save();
+            applyTxProcessingWanted(next);
+            break;
+        case TxProcessingSettings::SaveResult::Unchanged:
+            break;
+        case TxProcessingSettings::SaveResult::NewerSchema:
+            return refuse(tr("This radio's TX processing settings come from a newer version; not overwritten."));
+        case TxProcessingSettings::SaveResult::Unreadable:
+            return refuse(tr("This radio's TX processing settings cannot be read; not overwritten."));
+        case TxProcessingSettings::SaveResult::NoSerial:
+            return refuse(tr("No radio identity yet: nothing can be stored for this radio."));
+        case TxProcessingSettings::SaveResult::Invalid:
+            return refuse(tr("Refused: a value is out of range."));
+        case TxProcessingSettings::SaveResult::WriteFailed:
+            return refuse(tr("The settings could not be written."));
+        }
+        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                             txProcessingFields());
+    } else {
+        return refuse(QStringLiteral("hl2: unknown verb %1").arg(verb));
+    }
+    if (requestId != 0)
+        emit extensionResult(requestId, txProcessingFields());
+}
+
 void Hl2Backend::clearPureSignalAutoCalibrate()
 {
     // Single, Reset and Restore switch Auto off; Hl2PureSignal does the same
@@ -2646,20 +2773,12 @@ RadioCapabilities Hl2Backend::capabilities() const
     // Reported from the gate, not hardcoded: the engine's TX guard keys off this,
     // so a build with transmit disabled must look RX-only from above the seam.
     c.canTransmit = m_txAllowed;
-    // Modes this radio demodulates but does not modulate. SAM is a receive
-    // detector (TXA would send plain AM), WDSP TX has no WBFM mode, and there
-    // is no DRM encoder. Both spellings of an alias are listed because
-    // refuseKeyInReceiveOnlyMode() compares the slice's string. The list also
-    // refuses TUNE in these modes: it has no per-activity granularity.
-    c.receiveOnlyModes = {QStringLiteral("SAM"),  QStringLiteral("WBFM"),
-                          QStringLiteral("WFM"),  QStringLiteral("DRM")};
-    // AM, DSB and FM (NFM is the same TXA mode) are modulated by the TXA build
-    // only. The phasing modulator only distinguishes sidebands and would send
-    // them as USB, so that build keeps refusing them.
-    if (!AETHER_HL2_TX_TXA) {
-        c.receiveOnlyModes << QStringLiteral("AM")  << QStringLiteral("DSB")
-                           << QStringLiteral("FM")  << QStringLiteral("NFM");
-    }
+    // Modes this radio demodulates but does not modulate (Hl2ModeVocabulary.h,
+    // shared with the transmit voice-stage gate). The phasing modulator only
+    // distinguishes sidebands and would send AM/DSB/FM as USB, so that build
+    // refuses them too. The list also refuses TUNE in these modes: it has no
+    // per-activity granularity.
+    c.receiveOnlyModes = txReceiveOnlyModeStrings(AETHER_HL2_TX_TXA != 0);
     c.hostModulates = true;
     // Same tap, same seam — see RadioCapabilities::takesTxAudioOverSeam.
     c.takesTxAudioOverSeam = true;             // PC runs the modulator; no on-radio mic jacks
@@ -2779,6 +2898,12 @@ RadioCapabilities Hl2Backend::capabilities() const
     {
         QVariantMap hl2Ext = c.extensions.value(QStringLiteral("hl2")).toMap();
         hl2Ext.insert(QStringLiteral("puresignal"), 1);
+        // The txprocessing.* verbs and the "txprocessing" status kind,
+        // version 1: this radio's TxProcessing document (TX proc applet).
+        // Only where the modulator can run the stages (not the phasing build).
+        if (Hl2TxDsp::kRunsTxVoiceStages) {
+            hl2Ext.insert(QStringLiteral("txprocessing"), 1);
+        }
         c.extensions.insert(QStringLiteral("hl2"), hl2Ext);
     }
     // Wideband converter view (docs/HERMES.md §13 item 18), declared rather than
@@ -3323,6 +3448,23 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     // a default-constructed Config would have said. Assigned from `tc` and not
     // from the default so it stays correct the day this Config sets the field.
     m_alcTargetPeak = tc.alcTargetPeak;
+    // The voice stages the operator wants from the radio: this radio's own
+    // TxProcessing row, all off without one. The owner policy decides per
+    // block which of them run (Hl2TxVoiceOwners.h). A document the channel
+    // would refuse must not cost the transmitter: then nothing is requested.
+    m_txStagesWanted = {};
+    if (Hl2TxDsp::kRunsTxVoiceStages) {
+        const WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(
+            TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial)));
+        std::string why;
+        if (WdspChannel::txVoiceStagesValid(wanted, tc.outputSampleRateHz, &why)) {
+            tc.txStages = wanted;
+            m_txStagesWanted = wanted;
+        } else {
+            qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
+                                  " no voice stages requested:" << QString::fromStdString(why);
+        }
+    }
 
     // Echo the passband the modulator is configured with, so the Phone applet
     // shows a restored value. Emitted now rather than after the async open:
@@ -6387,6 +6529,15 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudioBlock(int16Stereo, sampleRateHz, source, context,
+                       TxStripFacts::assumedFor(source));
+}
+
+void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                                    TxAudioSource source,
+                                    const TxCoordinator::Context& context,
+                                    const TxStripFacts& strip)
+{
     if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -6434,8 +6585,8 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
         mono[static_cast<std::size_t>(n)] = 0.5f * (l + r);
     }
     QMetaObject::invokeMethod(m_txDsp,
-                              [dsp = m_txDsp, mono = std::move(mono), source, context] {
-        dsp->processAudioBlock(mono, source, context);
+                              [dsp = m_txDsp, mono = std::move(mono), source, context, strip] {
+        dsp->processAudioBlock(mono, source, context, strip);
     }, Qt::QueuedConnection);
 }
 
@@ -7195,6 +7346,10 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
     if (ns == QLatin1String("hl2")) {
         if (verb.startsWith(QLatin1String("puresignal."))) {
             invokePureSignal(verb, requestId, arg);
+            return;
+        }
+        if (verb.startsWith(QLatin1String("txprocessing."))) {
+            invokeTxProcessing(verb, requestId, arg);
             return;
         }
         // Manual frequency calibration. Completes LOCALLY — unlike the Flex
@@ -9834,6 +9989,43 @@ void Hl2Backend::defineMeters()
     // Full scale is the converter's top count (about 2.07 A); hl2PaCurrentAmps().
     def(12, QStringLiteral("RAD"), QStringLiteral("PACURRENT"), QStringLiteral("Amps"),
         0.0, hl2PaCurrentAmps(4095), QStringLiteral("PA drain current"));
+    defineTxStageMeters(/*withdrawUnwanted=*/false);
+}
+
+void Hl2Backend::defineTxStageMeters(bool withdrawUnwanted)
+{
+    // The radio's voice stages (Hl2TxDsp::txStageMeterReadings), each only
+    // when this radio's TxProcessing row wants it: a stage that is off never
+    // publishes, and a meter that can never move must not be shown. The
+    // compressor needs none of its own: it publishes TX:COMPPEAK (meter 8).
+    // No meter for the phase rotator (an all-pass filter changes no level).
+    auto def = [this, withdrawUnwanted](bool wanted, int index, const QString& name,
+                                        const QString& unit,
+                      double low, double high, const QString& desc) {
+        if (!wanted) {
+            if (withdrawUnwanted) {
+                emit meterRemoved(index);
+            }
+            return;
+        }
+        MeterDef d;
+        d.index = index;
+        d.source = QStringLiteral("TX");
+        d.name = name;
+        d.unit = unit;
+        d.low = low;
+        d.high = high;
+        d.description = desc;
+        emit meterDefined(d);
+    };
+    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.eq.enabled, 13, QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
+        -100.0, 0.0, QStringLiteral("Transmit EQ output peak (radio's EQ)"));
+    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.leveler.enabled, 14, QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
+        0.0, WdspChannel::kTxLevelerMaxGainDb, QStringLiteral("Gain the radio's leveler applies"));
+    // WDSP's CFC_GAIN: the loudest bin after the CFC's gain, relative to its
+    // limit. Above 0 dB the CFC compresses that bin by that much.
+    def(Hl2TxDsp::kRunsTxVoiceStages && m_txStagesWanted.cfc.enabled, 15, QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
+        -20.0, 20.0, QStringLiteral("CFC: loudest bin relative to its limit"));
 }
 
 void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)

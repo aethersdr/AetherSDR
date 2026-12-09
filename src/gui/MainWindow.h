@@ -52,6 +52,7 @@
 #include "core/CwCallsignSpotter.h"
 #include "core/RttyDecoder.h"
 #include "models/DecoderAudioModel.h"
+#include "models/TuningIndicatorModel.h"
 #include "core/QsoRecorder.h"
 #include "RxPlaybackTransmitter.h"
 #include "core/ClientPuduMonitor.h"
@@ -242,6 +243,7 @@ class PipeWireAudioBridge;
 using DaxBridge = PipeWireAudioBridge;
 #endif
 class VfoWidget;
+class TuningIndicatorBar;
 class WfmDemodulator;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
@@ -764,6 +766,10 @@ private:
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
     // MainWindow_DspApplets.cpp.
     void wireHostModulatedVoiceChain();
+    // The HL2 TX proc applet's owner view (TxProcessingOwnerView.h) pushed to
+    // the surfaces that show it: P/CW's Source line, the EQ applet's owner
+    // line and the AetherTX window's "In use by the radio" rows.
+    void syncTxProcOwners();
     // True when the connected radio modulates on this host, so the Flex command
     // plane is not where the TX audio chain lives. Same capability pair
     // MainWindow_Session.cpp tests before opening the mic.
@@ -987,6 +993,9 @@ private:
     void onAutoRfGainArmSettled(bool armed);
     void setActivePanApplet(PanadapterApplet* applet);
     void routeCwDecoderOutput();
+    // Feeds the tuning indicator's reading to the active slice's VFO flag and
+    // blanks the bar it was on before (#1494).
+    void applyTuningIndicator();
     // Show a decoder panel on exactly one applet — the current decoder target —
     // and hide it on every other pan, so a moved target can't leave a stale
     // dock (#4409). `setter` is setCwPanelVisible or setRttyPanelVisible.
@@ -1498,6 +1507,8 @@ private:
 #endif
     CwRxModel         m_cwDecoder;
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
+    std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
+    QPointer<TuningIndicatorBar> m_tuningBarShown;
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;

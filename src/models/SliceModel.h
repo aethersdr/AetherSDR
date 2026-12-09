@@ -480,7 +480,7 @@ signals:
     void receiveDspRequested(const AetherSDR::SliceDspRequest& request);
     void receiveAudioRequested(const AetherSDR::SliceAudioRequest& request);
     void receiveSquelchRequested(const AetherSDR::SliceSquelchRequest& request);
-    void receiveRxAntennaRequested(const QString& antenna);
+    void receiveRxAntennaRequested(const QString& antenna, const QString& previous = {});
     void receiveLockRequested(bool locked);
     void controlRequested(const AetherSDR::SliceControlRequest& request);
 

@@ -23,8 +23,12 @@ AetherSDR's own command or transmit paths.
 
 ## Requirements
 
-- AetherSDR connected to a radio that accepts more than one client, over the
-  LAN or a VPN. The proxy is unavailable on SmartLink connections.
+- For the radio's own control stream (Flex): AetherSDR connected to a radio
+  that accepts more than one client, over the LAN or a VPN. That stream is
+  unavailable on SmartLink connections.
+- For **USB TCI** (a controller that carries TCI over USB; see
+  [USB TCI](#usb-tci)): AetherSDR connected to any radio, and its
+  [TCI server](./tci-server.md) turned on.
 - **USB mode** needs a CTR2-Max running Lynovation's firmware v2.00.00 or
   later, or AetherCTR2 (AetherSDR installs it; see
   [Installing AetherCTR2 on a CTR2-Max](#installing-aetherctr2-on-a-ctr2-max)),
@@ -185,6 +189,35 @@ on firmware with USB support, or an AetherKnob.
   exact case) and continues with at least one more character appears in the
   list under that name, as long as the whole name is printable ASCII and at
   most 32 characters long.
+
+## USB TCI
+
+A CTR2-Max running Lynovation's firmware v3.00.00 or later can carry TCI over
+the USB cable instead of the FlexRadio's own control stream. It then reaches
+AetherSDR's [TCI server](./tci-server.md) as one more TCI client, and through
+it whichever radio AetherSDR is connected to, FlexRadio or not. The controller
+chooses which one it uses (on Lynovation's firmware, **USB TCI** in its
+**Mode** menu); AetherSDR follows.
+
+- Turn on the TCI server (the **Enabled** button in the **TCI Server**
+  applet), then start the controller's row as usual. In USB mode **Start**
+  works with any radio AetherSDR is connected to.
+- While it carries TCI, the row reads **Relaying TCI**, and the details
+  below the list say it goes to AetherSDR's TCI server. The controller also
+  appears in **Network Diagnostics → TCI Clients** as **USB:** and its name.
+- With a radio that is not a FlexRadio, the **Radio** row reads the radio's
+  name followed by **(USB TCI only)**: a controller asking for the radio's own
+  control stream is told why it can't have it.
+- A controller in TCI mode keeps its link when AetherSDR disconnects or
+  switches radios, as a network TCI client does. Other relays stop, as
+  before.
+- A controller whose firmware has no USB TCI can use only the FlexRadio's
+  own control stream. Where there is none to give it (a non-Flex radio, or
+  SmartLink), its row stops with the reason after the first try, and it
+  starts again automatically only when AetherSDR next connects to a radio.
+- No audio travels over USB TCI.
+- When the controller is unplugged or stopped, or goes silent for 15
+  seconds, its TCI client is disconnected and anything it keyed is released.
 
 ## Installing AetherCTR2 on a CTR2-Max
 
@@ -408,7 +441,17 @@ The relay needs a direct LAN or VPN connection to the radio.
 ### "This radio does not accept another client alongside AetherSDR"
 
 The connected radio has no multi-client sessions, so the CTR2 cannot join as a
-second client. The proxy cannot be used with this radio.
+second client. Wi-Fi mode cannot be used with this radio. In USB mode a
+controller that supports [USB TCI](#usb-tci) still works through the TCI
+server; one whose firmware has no USB TCI stops with this reason.
+
+### "CTR2 asked for TCI: Turn on the TCI server"
+
+The controller asked for [USB TCI](#usb-tci) while AetherSDR's TCI server was
+off.
+
+1. Turn on the TCI server: the **Enabled** button in the **TCI Server** applet.
+2. The controller asks again within a few seconds.
 
 ### USB mode is dimmed: "This build has no USB HID support (hidapi)"
 
@@ -448,7 +491,10 @@ one CTR2 break each other's link, so only one AetherSDR may use it at a time.
 
 ### The proxy stopped on its own
 
-It stops when AetherSDR disconnects or switches radios.
+It stops when AetherSDR disconnects or switches radios, except a USB relay
+whose controller is in [USB TCI](#usb-tci) mode. A controller whose firmware
+has no USB TCI also stops when AetherSDR's radio has no FlexRadio control
+stream to give it.
 
 1. Reconnect AetherSDR to the radio.
 2. Check the mode and settings again, then press **Start**.

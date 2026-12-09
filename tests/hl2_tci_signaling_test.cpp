@@ -27,6 +27,7 @@
 
 #include "TestSettingsProfile.h"
 #include "core/AudioEngine.h"
+#include "core/LogManager.h"
 #include "core/backends/ReceiveCommand.h"
 #include "core/backends/RestoredRadioState.h"
 #include "core/backends/TransmitDelta.h"
@@ -40,6 +41,7 @@
 #include "models/TransmitModel.h"
 
 #include <QCoreApplication>
+#include <QLoggingCategory>
 #include <QSignalSpy>
 #ifdef HAVE_WEBSOCKETS
 #include "core/TciClient.h"
@@ -139,6 +141,10 @@ public:
     }
     static bool hasPendingTrx(TciServer& s) { return s.m_pendingTrxRequest.has_value(); }
     static bool splitRequested(TciServer& s) { return s.m_routingState.splitRequested(); }
+
+    // The running flag alone: attachLocalClient() needs a running server, and
+    // starting one would open its listening socket.
+    static void setRunning(TciServer& s, bool on) { s.m_running.store(on); }
 
     static void trx(TciServer& s, TciClient* c, const TciProtocol::TrxRequest& r) {
         s.handleTrxRequest(c, r);
@@ -408,6 +414,134 @@ static void testCarrierFirstControllerRestartsTheTune()
               && w.toClient.contains(QStringLiteral("tune:0,true;")),
           "the controller's restart keys the tune and is confirmed");
     w.send(QStringLiteral("tune:0,false;"));
+}
+
+// RFC #7720: an in-process client (a CTR2 USB link carrying TCI) is a client
+// like any other, and what it keys ends with it (Principle VI).
+static void testInProcessClientKeyDiesWithIt()
+{
+    for (int scenario = 0; scenario != 2; ++scenario) {
+        RadioModel model;
+        prepareTxFixture(model);
+        auto server = std::make_unique<TciServer>(&model);
+        QString why;
+        check(server->attachLocalClient(QStringLiteral("CTR2-Max"), &why) == nullptr
+                  && !why.isEmpty(),
+              "no in-process client while the TCI server is off, and the reason is given");
+        Hl2TciSignalingTest::setRunning(*server, true);
+        QPointer<TciLocalClient> usb = server->attachLocalClient(QStringLiteral("CTR2-Max"), &why);
+        check(usb, "an in-process client attaches while the server runs");
+        if (!usb) { return; }
+        QStringList received;
+        QString closedReason;
+        QObject::connect(usb, &TciLocalClient::textReceived,
+                         [&received](const QString& t) { received << t; });
+        QObject::connect(usb, &TciLocalClient::closed,
+                         [&closedReason](const QString& r) { closedReason = r; });
+        TuneWire::settle();
+        check(received.isEmpty(), "nothing reaches it before start()");
+        usb->start();
+        check(received.join(QString()).contains(QStringLiteral("protocol:"))
+                  && received.join(QString()).contains(QStringLiteral("ready;")),
+              "start() delivers the init burst held since attaching");
+        const QVector<TciClientInfo> clients = server->connectedClients();
+        check(clients.size() == 1 && clients[0].localLabel == QStringLiteral("CTR2-Max"),
+              "it is listed by its label");
+        check(usb->sendText(QStringLiteral("tune:0,true;")), "its text is accepted");
+        TuneWire::settle();
+        check(model.transmitModel().isTuning(), "fixture: the in-process client's tune keys");
+        if (scenario == 0) {
+            delete usb.data();
+            TuneWire::settle();
+            check(!model.transmitModel().isTuning(),
+                  "deleting the in-process client stops the tune it started");
+            check(server->connectedClients().isEmpty(), "and removes the client");
+        } else {
+            server->stop();
+            // stop() deleteLater()s its clients; their deletion tells this one.
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            TuneWire::settle();
+            check(!model.transmitModel().isTuning(), "stopping the server stops its tune");
+            check(!closedReason.isEmpty(), "the in-process client is told the session ended");
+            check(!usb || !usb->sendText(QStringLiteral("tune:0,true;")),
+                  "and it can send nothing more");
+            delete usb.data();
+        }
+        Hl2TciSignalingTest::setRunning(*server, false);
+    }
+}
+
+// The same for a PTT key (trx). An in-process client's key has no I/O-worker
+// ingress request: the server takes its own producer's request, as for any
+// client whose text it did not get from the worker. (A CW key, `keyer`, is
+// released by the same disconnect path, releaseTciKeyer(); this HL2 fixture
+// declines a remote CW key, so it cannot show one held.)
+static void testInProcessClientTrxDiesWithIt()
+{
+    RadioModel model;
+    prepareTxFixture(model);
+    auto server = std::make_unique<TciServer>(&model);
+    Hl2TciSignalingTest::setRunning(*server, true);
+    QPointer<TciLocalClient> usb = server->attachLocalClient(QStringLiteral("CTR2-Max"));
+    check(usb, "fixture: an in-process client attaches");
+    if (!usb) { return; }
+    usb->start();
+    usb->sendText(QStringLiteral("trx:0,true;"));
+    TuneWire::settle();
+    check(model.transmitModel().isTransmitting() || model.isRadioTransmitting(),
+          "fixture: the in-process client's trx keys");
+    delete usb.data();
+    TuneWire::settle();
+    check(!model.transmitModel().isTransmitting() && !model.isRadioTransmitting(),
+          "deleting the in-process client releases its trx key");
+    Hl2TciSignalingTest::setRunning(*server, false);
+}
+
+// The label comes from the device's USB descriptor strings, and the attach and
+// detach lines are emitted .noquote(): a line break in it must not start a
+// forged record in the log (#5087).
+static QStringList g_catLog;
+static void captureCatLog(QtMsgType, const QMessageLogContext& ctx, const QString& msg)
+{
+    if (ctx.category && qstrcmp(ctx.category, "aether.cat") == 0) {
+        g_catLog << msg;
+    }
+}
+
+static void testInProcessLabelIsEscapedInTheLog()
+{
+    RadioModel model;
+    prepareTxFixture(model);
+    auto server = std::make_unique<TciServer>(&model);
+    Hl2TciSignalingTest::setRunning(*server, true);
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.cat.info=true"));
+    g_catLog.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(captureCatLog);
+    QPointer<TciLocalClient> usb = server->attachLocalClient(
+        QStringLiteral("CTR2 \"x\"\r\nTciServer: forged"));
+    const bool attached = !usb.isNull();
+    if (attached) {
+        delete usb.data();
+        TuneWire::settle();
+    }
+    qInstallMessageHandler(previous);
+    QLoggingCategory::setFilterRules(QString());
+    Hl2TciSignalingTest::setRunning(*server, false);
+    check(attached, "fixture: an in-process client attaches");
+    QStringList lines;
+    for (const QString& m : std::as_const(g_catLog)) {
+        if (m.contains(QStringLiteral("in-process client"))) {
+            lines << m;
+        }
+    }
+    check(lines.size() == 2, "fixture: the attach and detach lines are logged");
+    for (const QString& m : std::as_const(lines)) {
+        check(!m.contains(QLatin1Char('\n')) && !m.contains(QLatin1Char('\r')),
+              "a line break in the label does not reach the log");
+        check(m.contains(QStringLiteral("\\x0d\\x0aTciServer: forged"))
+                  && m.contains(QStringLiteral("CTR2 \\\"x\\\"")),
+              "the label is logged escaped");
+    }
 }
 
 // A TCI-started tune has no TxCoordinator producer: nothing but this server
@@ -974,6 +1108,9 @@ int main(int argc, char** argv)
     AetherSDR::testLocalTuneIsBroadcastAfterTheCarrier();
     AetherSDR::testTciTuneRequestIsConfirmed();
     AetherSDR::testTciTuneDiesWithItsClient();
+    AetherSDR::testInProcessClientKeyDiesWithIt();
+    AetherSDR::testInProcessClientTrxDiesWithIt();
+    AetherSDR::testInProcessLabelIsEscapedInTheLog();
     AetherSDR::testCarrierFirstControllerRestartsTheTune();
     AetherSDR::testRadioReportedTuneIsBroadcast();
 #endif

@@ -20,6 +20,7 @@
 #include "MixerControlAvailability.h"
 #include "PcMicGain.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "PersistentDialog.h"
 #include "SpectrumOverlayMenu.h"
 #include "RfGainPresentation.h"
@@ -1256,7 +1257,7 @@ void MainWindow::disconnectFromRadioByUser()
     // operator's rates rather than the cap for the next session.
     if (m_adaptiveThrottleActive)
         restorePreCapPanRates();
-    m_radioModel.disconnectFromRadio();
+    m_radioModel.disconnectFromRadio(true);
 }
 
 void MainWindow::maybeAutoConnectToDiscoveredRadio(const RadioInfo& info)
@@ -1596,6 +1597,11 @@ void MainWindow::wireRadioModel()
 
     connect(&m_radioModel, &RadioModel::connectionError,
             this, &MainWindow::onConnectionError);
+    connect(&m_radioModel, &RadioModel::disconnectStatus, this,
+            [this](const QString& message) {
+        statusBar()->showMessage(message, 8000);
+        if (m_connPanel->isVisible()) { m_connPanel->setStatusText(message); }
+    }, Qt::QueuedConnection);
     // Radio configuration advice: shown, but it does NOT touch the session.
     // Deliberately not onConnectionError — see IRadioBackend::configurationWarning.
     // Advice belongs in the panel while it is open. Mid-session warnings need
@@ -2265,7 +2271,11 @@ void MainWindow::wireRadioModel()
             // a transmission that has ended, and left on the face it reads as
             // the gain being applied now.
             m_appletPanel->phoneCwApplet()->resetAlcGain();
+            m_appletPanel->txProcApplet()->resetTxStageMeters();
         }
+        // The radio's stages change only between overs: TX proc refuses a
+        // change while transmitting, and says so.
+        m_appletPanel->txProcApplet()->setTransmitting(tx);
         if (tx) {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator, "QLabel { color: white; background: {{color.accent.danger}}; font-weight: bold; "
                 "font-size: 21px; border-radius: 4px; padding: 0px 1px; }");
@@ -3323,6 +3333,11 @@ void MainWindow::wireRxDemodAudioSinks()
             &m_cwCallsignSpotter, &CwCallsignSpotter::clear);
     connect(m_cwAudio.get(), &DecoderAudioModel::sourceReset,
             this, &MainWindow::clearLiveCwContact);
+
+    // Tuning indicator (#1494): its own route, so it reads with decoding off.
+    m_tuningIndicator = std::make_unique<TuningIndicatorModel>(m_radioModel);
+    connect(m_tuningIndicator.get(), &TuningIndicatorModel::readingChanged,
+            this, &MainWindow::applyTuningIndicator);
 
     // RFC #5468 A5: selected receiver/DAX tap, before speaker gain/mute/mix.
     m_rttyAudio = std::make_unique<DecoderAudioModel>(

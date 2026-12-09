@@ -9,6 +9,7 @@
 #include "SMeterWidget.h"
 #include "CrossNeedleMeterApplet.h"
 #include "CrossNeedleMeterSettings.h"
+#include "CrossNeedleMeterWidget.h"
 #include "VuMeterSettings.h"
 #include "TunerApplet.h"
 #include "AmpApplet.h"
@@ -29,6 +30,7 @@
 #include "AetherClockApplet.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxProcApplet.h"
 #include "MiniPanApplet.h"
 #include "WaveApplet.h"
 #include "ClientEqApplet.h"
@@ -169,7 +171,7 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
@@ -788,6 +790,14 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     connect(m_pureSignalApplet, &PureSignalApplet::availabilityChanged,
             this, &AppletPanel::setPureSignalAvailable);
 
+    // HL2 "TX proc": the radio's own transmit voice stages, on the same gate.
+    m_txProcApplet = new TxProcApplet;
+    m_appletOrder.append(makeEntry("TXP", "TX proc", m_txProcApplet, true,
+                                   m_drawer, m_drawerLayout));
+    markHardwareConditional("TXP");
+    connect(m_txProcApplet, &TxProcApplet::availabilityChanged,
+            this, &AppletPanel::setTxProcAvailable);
+
     // Tuner / Amp entries use makeEntry like everything else;
     // MainWindow toggles tray-button visibility via setTunerVisible /
     // setAmpVisible once the hardware reports its presence.  Until
@@ -1219,6 +1229,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     loadButtonLayout();
     setWfmAvailable(m_wfmApplet->isAvailable());
     setPureSignalAvailable(m_pureSignalApplet->isAvailable());
+    setTxProcAvailable(m_txProcApplet->isAvailable());
     applyBarLayout();
 
     // Restore drawer open/closed state (default closed).  Signals blocked
@@ -1325,6 +1336,13 @@ void AppletPanel::setMeterTransmitting(bool transmitting)
 {
     m_sMeter->setTransmitting(transmitting);
     m_crossNeedleApplet->setTransmitting(transmitting);
+}
+
+void AppletPanel::meterSourceChanged()
+{
+    if (CrossNeedleMeterWidget* meter = crossNeedleMeterWidget()) {
+        meter->meterSourceChanged();
+    }
 }
 
 void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)
@@ -1837,6 +1855,11 @@ void AppletPanel::setWfmAvailable(bool available)
 void AppletPanel::setPureSignalAvailable(bool available)
 {
     setPresentationAvailable(QStringLiteral("PS"), available);
+}
+
+void AppletPanel::setTxProcAvailable(bool available)
+{
+    setPresentationAvailable(QStringLiteral("TXP"), available);
 }
 
 void AppletPanel::setPresentationAvailable(const QString& id, bool available)

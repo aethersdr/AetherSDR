@@ -87,6 +87,7 @@
 #include "VkampApplet.h"
 #include "Kpa1500Applet.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "PhoneApplet.h"
 #include "EqApplet.h"
 #include "WaveApplet.h"
@@ -1651,10 +1652,15 @@ MainWindow::MainWindow(QWidget* parent)
     // hop. Recorder/monitor consumers stay on the unguarded tap.
     connect(m_audio, &AudioEngine::txTransportPcmReady,
             this, [this](const QByteArray& pcm, TxAudioSource source,
-                         const TxCoordinator::Context& context) {
+                         const TxCoordinator::Context& context,
+                         const TxStripFacts& strip) {
         m_radioModel.submitTxAudio(pcm, AudioEngine::DEFAULT_SAMPLE_RATE,
-                                   source, context);
+                                   source, context, strip);
     });
+    // The strip skips what the radio's modulator holds to the end of the over
+    // (TxVoiceProcessor::setRadioHeldFunctions; atomic, so a direct call).
+    connect(&m_radioModel, &RadioModel::txRadioHeldFunctionsChanged, m_audio,
+            [this](quint8 mask) { m_audio->setTxRadioHeldFunctions(mask); });
     wireModemAudioCompletion();
     wireTxAudioAuthority();
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
@@ -6665,14 +6671,21 @@ void MainWindow::buildUI()
     hbox->addWidget(m_pgxlContainer);
 
     // KPA500 main-window indicator — RFC #7092.
-    // Passive widget (no click / no aetherStateCycle): show/hide on detectedChanged only.
+    // Clickable: left click cycles OPERATE↔STANDBY and clears FAULT (#7549).
+    // Show/hide on detectedChanged only (not on radio-disconnect teardown).
     m_kpa500Separator = addSep();
     m_kpa500Separator->setVisible(false);
 
     m_kpa500Container = new QWidget;
     m_kpa500Container->setObjectName(QStringLiteral("kpa500Indicator"));
+    // Cursor and tooltip are set dynamically by updateKpa500Style(). (#7549)
     m_kpa500Container->setToolTip("Elecraft KPA500");
     m_kpa500Container->setAccessibleName("KPA500: Unknown");
+    // aetherStateCycle not set: the action wording is per-state (switch to
+    // Standby / Operate / clear fault), so updateKpa500Style() sets the
+    // accessible description directly rather than using the generic pattern. (#7549)
+    m_kpa500Container->installEventFilter(this);
+    keyboardOperable(m_kpa500Container);
     m_kpa500Container->setVisible(false);
     {
         auto* vbox = new QVBoxLayout(m_kpa500Container);
@@ -7090,6 +7103,16 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 if (x.isValid)
                     xvtrBands.append({x.name, x.rfFreq, QString("X%1").arg(x.index)});
             }
+            if (m_radioModel.usesClientTransverters()) {
+                // Client-side transverters (non-Flex): the button tunes the
+                // bottom of the RF window, which activates the transverter.
+                for (const ClientTransverter& t
+                     : m_radioModel.clientTransverters().transverters()) {
+                    if (t.isUsable()) {
+                        xvtrBands.append({t.name, t.rfLowMhz(), QString(), true});
+                    }
+                }
+            }
             const ModelCapabilities caps = m_radioModel.capabilities();
             const QVector<DeclaredBandRange> declaredBandRanges =
                 m_radioModel.backendCapabilities().declaredBandRanges;
@@ -7109,7 +7132,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 bandApplet->setDeclaredBands(declaredBands, declaredBandRanges);
                 QVector<BandApplet::XvtrBand> appletXvtrBands;
                 for (const auto& x : xvtrBands) {
-                    appletXvtrBands.append({x.name, x.rfFreqMhz, x.stackKey});
+                    appletXvtrBands.append({x.name, x.rfFreqMhz, x.stackKey, x.clientOwned});
                 }
                 bandApplet->setXvtrBands(appletXvtrBands);
                 applyTuningRangeToBandApplet();
@@ -8338,7 +8361,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
                 // The VFO's filter grid and the RX applet's are two views of one
                 // radio; only the applet was being told what the hardware has.
                 vfo->setRadioFilterControl(
-                    connected ? caps.rxFilterControl : RxFilterControl{});
+                    connected ? caps.filterControlForSlice(vfo->boundSliceId()) : RxFilterControl{});
                 vfo->setRadioFilterWidths(connected ? caps.rxFilterWidthsHz
                                                     : QList<int>{});
             }
@@ -8387,6 +8410,12 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         // connect does not inherit it.
         m_appletPanel->phoneCwApplet()->setHasAlcGainMeter(
             connected && m_radioModel.meterModel().hasAlcGainMeter());
+        // The radio's voice-stage gauges (#7524, in TX proc), on the same rule.
+        for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
+            m_appletPanel->txProcApplet()->setHasTxStageMeter(
+                i, connected && m_radioModel.meterModel().hasTxStageMeter(
+                                    static_cast<MeterModel::TxStageMeter>(i)));
+        }
     }
 
     // The 8-band graphic EQ is shown on every family: ClientEq implements it
@@ -9809,6 +9838,8 @@ void MainWindow::setActivePanApplet(PanadapterApplet* applet)
 void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
     PanadapterApplet* target = nullptr;
@@ -9976,6 +10007,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setSlice(s);
         m_cwAudio->setEnabled(shouldRunRx);
     }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
@@ -10513,6 +10545,8 @@ void MainWindow::toggleAetherialStrip()
         // writes the same TX filter command to the radio.
         connect(m_aetherialStrip, &AetherialAudioStrip::cutoffsDragRequested,
                 this, &MainWindow::onEqCutoffsDragRequested);
+        // A stage the HL2's own modulator runs shows as "In use by the radio".
+        syncTxProcOwners();
         // Stage bypass via the strip's chain tiles → same handler the
         // docked Chain applet's signal connects to, so both chain
         // widgets repaint and the matching applet refreshes.

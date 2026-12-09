@@ -39,6 +39,7 @@
 #include <array>
 #include <optional>
 #include "SliceModel.h"
+#include "ClientTransverter.h"
 #include "MeterModel.h"
 #include "PanadapterModel.h"
 #include "PanBandTransitions.h"
@@ -51,6 +52,7 @@
 #include "SpotModel.h"
 #include "CwxModel.h"
 #include "core/TxCoordinator.h"
+#include "core/TxStripFacts.h"
 #include "TxTimeoutGuard.h"
 #include "DvkModel.h"
 #include "StationAntenna.h"
@@ -496,7 +498,7 @@ public:
     // "use the operator's own presets", which is what every radio without a
     // fixed IF ladder wants and what a disconnected app should show.
     QList<int> radioFilterWidthsHz() const;
-    RxFilterControl radioFilterControl() const;
+    RxFilterControl radioFilterControl(int sliceId = -1) const;
     void selectRadioFilterPreset(int sliceId, int presetId);
     // Whether the RADIO computes the waterfall black level per tile
     // (RadioCapabilities::hasRadioSideWaterfallAutoBlack) — the HW position of
@@ -758,6 +760,11 @@ public:
                                const DaxTxAudioPermit& captured,
                                std::function<void(const DaxTxAudioPermit&)> completion);
     QJsonObject daxTxOwnershipSnapshot() const;
+    // What the model knows about each stage of the DAX TX chain, for
+    // DaxTxChain::build(): the stream, its radio-reported owner and selection,
+    // another client's selected dax_tx stream if there is one, the radio's
+    // `transmit dax` flag and the interlock's transmit state (#4640).
+    QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
     bool daxTxStreamReady() const;
@@ -1028,7 +1035,7 @@ public:
     void resolveMultiFlexConflict(quint32 handle);
     // Called by MainWindow when the user cancels the conflict dialog.
     void cancelMultiFlexConflict();
-    void disconnectFromRadio();
+    void disconnectFromRadio(bool requestStandby = false);
     void forceDisconnect();  // Close TCP but allow auto-reconnect
     // Send `radio reboot` (FlexLib Radio.cs:2575), surface a notification to
     // the operator, then trigger forceDisconnect so the standard reconnect
@@ -1513,6 +1520,8 @@ signals:
     // ntpSources() or a replace in flight changed.
     void ntpSourcesChanged();
     void transmitFrequencyCheckChanged(bool on);
+    // IRadioBackend::txRadioHeldFunctionsChanged, relayed; 0 on disconnect.
+    void txRadioHeldFunctionsChanged(quint8 mask);
     // Straight-key-shaped local CW edges (serial key line, TCI `keyer:trx`,
     // MIDI/keyboard/HID), all via sendCwKey; drives the local sidetone
     // generator. Not emitted for the iambic keyer's sendCwKeyEdge (#4976) or
@@ -1534,6 +1543,7 @@ signals:
     // Radio CONFIGURATION advice that does not end the session. See
     // IRadioBackend::configurationWarning for why this is a separate channel.
     void configurationWarning(const QString& msg);
+    void disconnectStatus(const QString& message);
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951): forwarded from
     // WanConnection. UI is expected to prompt the operator and call
     // accept/rejectPresentedWanCert() in response.
@@ -1828,9 +1838,15 @@ public:
     // origin decision through unchanged — Microphone, ClientLeveled or
     // EngineGenerated. This seam neither reads it nor branches on it; the
     // backend does (#4796, and the mic-slider bypass for EngineGenerated).
+    // `strip`: what the AetherTX strip did to the block (TxStripFacts.h); the
+    // default is the facts a caller without them implies.
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                        TxAudioSource source,
                        const TxCoordinator::Context& context);
+    void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                       TxAudioSource source,
+                       const TxCoordinator::Context& context,
+                       const TxStripFacts& strip);
     // Ordered completion barrier for a finite modem stream. The token lets the
     // producer reject a stale completion from an aborted transmission.
     void finishTxAudio(quint64 token, const TxCoordinator::Context& context);
@@ -2478,7 +2494,7 @@ private:
     void dispatchSliceWfmDeemphasis(int microseconds);
     void dispatchSliceWfm(const SliceWfmRequest& request);
     void dispatchSliceSquelch(const SliceSquelchRequest& request);
-    void dispatchSliceRxAntenna(const QString& antenna);
+    void dispatchSliceRxAntenna(const QString& antenna, const QString& previous);
     void dispatchSliceLock(bool locked);
     void dispatchSliceControl(const SliceControlRequest& request);
     void dispatchTransmitControl(const TransmitControlRequest& request);
@@ -2603,7 +2619,13 @@ private:
                                            std::function<void()> finished = {});
     ReceiveDispatch dispatchCwxRequest(const CwTextRequest& request, TxCoordinator::Operation operation,
                                        int epoch, int nChars, RadioControlFence current);
-    bool dispatchCwxText(const QString& text, TxCoordinator::Operation operation);
+    bool dispatchCwxText(const QString& text, TxCoordinator::Operation operation, int wpm);
+    // A radio-side text keyer (CI-V) is handed the whole message at once and
+    // reports nothing while it plays, so the model ends the Cwx activity at
+    // hand-off. Until this time (txMonotonicMs) the message may still be
+    // keying the radio between break-in gaps; 0 when nothing is playing.
+    qint64 m_cwxMayPlayUntilMs{0};
+    bool cwxMayStillBePlaying() const;
     void finishCwxDispatch(int epoch, bool untrackedMacro, TxCoordinator::Intent intent);
     TxCoordinator::Completion trackCwxQueue(const TxCoordinator::Operation& operation);
     bool hostCwTextRoute() const;
@@ -3018,8 +3040,59 @@ public:
     };
     const QMap<int, XvtrInfo>& xvtrList() const { return m_xvtrList; }
 
+    // Client-side transverters for a backend that declares
+    // RadioCapabilities::clientTransverters. RadioModel translates RF<->IF at
+    // the backend seam, so every model and consumer above it (VFO, pan, spots,
+    // TCI, rigctl, logging) sees RF. Receive-only: see refuseKeyInReceiveOnlyMode().
+    bool usesClientTransverters() const { return m_backend && m_clientXvtrsAvailable; }
+    const ClientTransverterSet& clientTransverters() const { return m_clientXvtrs; }
+    // The transverter that makes this session receive-only, or none. Every
+    // change to it republishes capabilities, so a reader bound to
+    // capabilitiesChanged (TCI tx_enable) follows it.
+    const ClientTransverter* activeClientTransverter() const
+    {
+        return usesClientTransverters() ? m_clientXvtrs.active() : nullptr;
+    }
+    // False, with nothing stored or applied, when the connected backend does
+    // not qualify (no capability record, or more than one receiver).
+    bool setClientTransverters(const QVector<ClientTransverter>& list);
+    // The frequency a slice transmits on. Equal to its frequency, except under a
+    // client transverter with its own TX LO (QO-100: RX 10489.540 transmits on
+    // 2400.040), which TCI tx_frequency and logging must report.
+    double transmitFrequencyMhz(const SliceModel* slice) const;
+    // Seam entry points for the headless control plane, which tunes a slice or
+    // pan without a SliceModel intent. They carry the same RF->IF translation
+    // as the desktop path; calling the backend directly would send RF raw.
+    // Returns a local refusal message, or an empty string after dispatch.
+    QString requestBackendSliceTune(int sliceId, const SliceTuneRequest& request);
+    void requestBackendPanCenter(const QString& backendPanId, double hz,
+                                 IRadioBackend::PanCenterIntent intent);
+
 private:
     QMap<int, XvtrInfo> m_xvtrList;
+    ClientTransverterSet m_clientXvtrs;
+    bool m_clientXvtrsAvailable{false};
+    void loadClientTransverters();
+    // Qualification is the backend's, not the session's: recomputed when its
+    // capabilities change and dropped with it in teardownBackend().
+    void refreshClientTransverterQualification();
+    void clearClientTransverterState();
+    void saveClientTransverters();
+    void noteClientTransverterActivation(int previousIndex);
+    // Evaluate on a copy so a local refusal leaves the selection unchanged.
+    std::optional<double> probeClientTransverterRadioMhz(double requestedMhz,
+                                                         ClientTransverterSet& probe,
+                                                         QString& refusal);
+    void commitClientTransverterProbe(const ClientTransverterSet& probe);
+    void cacheClientTransverterNativeRange();
+    QString clientTransverterReceiveOnlyMessage(const ClientTransverter& t) const;
+    // The record, on a backend with one receiver: the active transverter is a
+    // single model-wide state.
+    bool backendQualifiesForClientTransverters() const;
+    // Puts back what the radio last reported after a refused tune, so the
+    // slice does not go on showing a frequency the radio is not on.
+    void showLastReportedSliceFrequency(SliceModel* slice);
+    QHash<int, double> m_xvtrReportedRadioMhz;
 
     // Backward-compat helpers for active panadapter (Phase 1)
     QString activeWfId() const {
@@ -3155,6 +3228,8 @@ private:
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
     bool        radioReceivingForTransmitDax() const;
+    bool        localTxCompletionDrained() const;
+    void        observePttForSelection(bool keyed);
     QSet<quint32> m_deadDaxRxSeen;
     QSet<quint32> m_externalDaxTxSeen;
     QSet<quint32> m_externalDaxRxSeen;

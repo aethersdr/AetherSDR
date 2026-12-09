@@ -25,6 +25,10 @@ public:
     explicit EqApplet(QWidget* parent = nullptr);
 
     void setEqualizerModel(EqualizerModel* model);
+    // On a Hermes-Lite 2 the TX bands are also the radio's own EQ: one line
+    // says who runs them ("Transmit EQ: Radio", ...). Empty hides the line, as
+    // on every other radio.
+    void setTxOwnerStatus(const QString& text);
 
 private:
     void buildUI();
@@ -41,6 +45,7 @@ private:
     QPushButton* m_txBtn{nullptr};
 
     QWidget* m_resetBtn{nullptr};
+    QLabel* m_txOwnerLabel{nullptr};
 
     std::array<QSlider*, EqualizerModel::BandCount> m_sliders{};
     std::array<QLabel*,  EqualizerModel::BandCount> m_valueLabels{};

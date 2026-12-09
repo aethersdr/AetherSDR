@@ -183,6 +183,36 @@ uint16_t ctr2_ext_max_length(uint8_t type);
  * is malformed. They start at in + 1. */
 size_t ctr2_wide_count(const uint8_t *in, size_t len);
 
+/* TCI links: capability bit 6, message type TCI_READY (0x46), device ->
+ * host only. TCI_READY is a control message like READY: one header, no
+ * payload, any counter, and the sender resets its counter first. A device
+ * that negotiated the bit answers HELLO with TCI_READY instead of READY to
+ * ask for a TCI session in place of the radio connection. The host attaches
+ * one on its TCI server and answers READY (or CLOSED if it can't, e.g. its
+ * TCI server is off). Until CLOSED, DATA carries TCI text both ways as a
+ * byte stream split anywhere: feed it to a TCI parser that splits on ';'.
+ * DATAGRAM is not allowed on a TCI link.
+ *   - Restart: a HELLO from a device that negotiated the bit gets the host's
+ *     own HELLO back; answer it with READY (Flex) or TCI_READY (TCI) for the
+ *     mode the device is in now. Without the bit, the host answers a device
+ *     HELLO with a fresh radio connection and READY, as in version 0.
+ *   - Keepalive: in a TCI session send at least one DATA every
+ *     CTR2_TCI_KEEPALIVE_MS; a bare ";" (an empty TCI command) is enough.
+ *     The host ends a session that sends nothing for CTR2_TCI_SILENT_MS, or
+ *     that takes no report while output waits for CTR2_TCI_STALL_MS.
+ *   - Send commands whole or split; the host passes text to its server up
+ *     to the last ';' and allows CTR2_TCI_MAX_PARTIAL bytes without one.
+ *   - Never ask for TCI audio, IQ or line-out: the host carries no binary
+ *     frames.
+ * Send TCI_READY only when the host's Set accepted the bit; a host without
+ * it never does. */
+#define CTR2_EXT_TCI_READY      0x46u
+#define CTR2_CAP_TCI            (1ul << 6)
+#define CTR2_TCI_KEEPALIVE_MS   5000u
+#define CTR2_TCI_SILENT_MS      15000u
+#define CTR2_TCI_STALL_MS       5000u
+#define CTR2_TCI_MAX_PARTIAL    4096u
+
 /* Capability negotiation: HID Feature report CTR2_FEATURE_REPORT_ID,
  * CTR2_FEATURE_BYTES after the report ID:
  *   ['C']['X'][extension version 0x01][0x00][capabilities, 32 bits MSB first]
@@ -214,7 +244,8 @@ typedef struct {
 void ctr2_tx_reset(ctr2_tx *tx);
 
 /* Sends one message: the header report, then ceil(len / 7) data reports.
- * DATA needs 1..CTR2_MAX_PAYLOAD bytes; HELLO/READY/CLOSED take len 0.
+ * DATA needs 1..CTR2_MAX_PAYLOAD bytes; HELLO/READY/CLOSED and
+ * CTR2_EXT_TCI_READY take len 0.
  * Returns the number of reports sent, or 0 if the arguments are invalid.
  * Longer DATA must be split by the caller into several messages. */
 size_t ctr2_tx_send(ctr2_tx *tx, uint8_t type, const uint8_t *payload, uint16_t len,
@@ -280,7 +311,8 @@ void ctr2_rx_reset(ctr2_rx *rx);
  * framing errors. Zero (after ctr2_rx_init) is plain version 0. Pass exactly the
  * negotiated set: what the device offered, intersected with what the host
  * accepted (a device stores the host's SET masked by its own offer). A bit
- * for a type with no defined length is ignored. */
+ * for a type with no defined length is ignored, except CTR2_CAP_TCI, whose
+ * TCI_READY is a control message. */
 void ctr2_rx_set_extensions(ctr2_rx *rx, uint32_t caps);
 
 /* After ctr2_rx_reset: starts the sequence so the next message must carry

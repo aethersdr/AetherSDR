@@ -943,15 +943,11 @@ void PanadapterApplet::appendCwText(const QString& text, float cost)
 
     const QString color = cwCostColor(cost);
 
-    m_cwText->moveCursor(QTextCursor::End);
     // Switching back from TX → RX inserts a separator space so the [TX]
-    // burst and the following RX text don't run together (#2417).
-    if (m_lastCwTextSource == CwTextSource::Tx)
-        m_cwText->insertPlainText(QStringLiteral(" "));
-    m_lastCwTextSource = CwTextSource::Rx;
-    m_cwText->insertHtml(QString("<span style=\"color:%1\">%2</span>")
-        .arg(color, clean.toHtmlEscaped()));
-    m_cwText->moveCursor(QTextCursor::End);
+    // burst and the following RX text don't run together (#2417, #7302).
+    CwDecodeText::appendHtmlRun(m_cwText, m_lastCwTextSource, CwTextSource::Rx,
+        QString("<span style=\"color:%1\">%2</span>")
+            .arg(color, clean.toHtmlEscaped()));
 
     emit cwRxTextDisplayed(clean);
 }
@@ -1072,16 +1068,11 @@ void PanadapterApplet::appendCwTextTx(const QString& text, float cost)
     if (clean.trimmed().isEmpty()) return;
 
     constexpr const char* kTxColor = "#5fc8ff";
-    m_cwText->moveCursor(QTextCursor::End);
     // Separator space on Rx→Tx boundary so the two colored runs don't
-    // visually merge.  None→Tx (panel empty) gets no leading space.
-    if (m_lastCwTextSource == CwTextSource::Rx)
-        m_cwText->insertPlainText(QStringLiteral(" "));
-    m_lastCwTextSource = CwTextSource::Tx;
-    m_cwText->insertHtml(
+    // visually merge.  None→Tx (panel empty) gets no leading space (#7302).
+    CwDecodeText::appendHtmlRun(m_cwText, m_lastCwTextSource, CwTextSource::Tx,
         QString("<span style=\"color:%1\">%2</span>")
             .arg(QLatin1String(kTxColor), clean.toHtmlEscaped()));
-    m_cwText->moveCursor(QTextCursor::End);
 }
 
 void PanadapterApplet::setCwInputHint(const QString& hint, const QString& reason)
