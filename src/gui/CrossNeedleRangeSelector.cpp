@@ -70,7 +70,8 @@ qint64 CrossNeedleRangeSelector::holdRemainingMs(qint64 nowMs) const {
     if (m_holdStartMs < 0) {
         return 0;
     }
-    return std::max<qint64>(0, m_holdStartMs + m_holdMs - nowMs);
+    const qint64 elapsedMs = std::max(nowMs, m_holdStartMs) - m_holdStartMs;
+    return std::max<qint64>(0, m_holdMs - elapsedMs);
 }
 
 void CrossNeedleRangeSelector::setHoldMs(qint64 holdMs) {

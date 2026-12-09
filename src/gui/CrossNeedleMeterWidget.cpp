@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace AetherSDR {
 
@@ -316,8 +317,10 @@ void CrossNeedleMeterWidget::scheduleRangeHold() {
             // samples neither start nor end a hold.
             return;
         }
-        // +1 ms so the deadline has passed when the timer fires.
-        m_rangeHoldTimer.start(static_cast<int>(remaining) + 1);
+        // +1 ms so the deadline has passed when the timer fires, if the
+        // interval has room for it.
+        const qint64 interval = std::min<qint64>(remaining, std::numeric_limits<int>::max() - 1);
+        m_rangeHoldTimer.start(static_cast<int>(interval) + 1);
     }
 }
 

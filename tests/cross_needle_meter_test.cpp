@@ -1643,6 +1643,13 @@ void testRangeSelector() {
     Selector zeroHold;
     zeroHold.setHoldMs(0);
     report("a hold length below 1 ms is raised to 1 ms", zeroHold.holdMs() == 1);
+    Selector longHold;
+    longHold.setCeiling(100, false);
+    constexpr qint64 kLongestHold = std::numeric_limits<qint64>::max();
+    longHold.setHoldMs(kLongestHold);
+    longHold.observe(30.0, 1000);
+    report("the maximum hold counts down from a nonzero start time",
+           longHold.holdPending() && longHold.holdRemainingMs(1001) == kLongestHold - 1);
 }
 
 // #6433: the reason for the range switch. On whatever range the switch settles,
