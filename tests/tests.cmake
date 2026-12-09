@@ -13708,6 +13708,14 @@ if(APPLE)
 endif()
 add_test(NAME sleep_inhibitor_backend_test COMMAND sleep_inhibitor_backend_test)
 
+# Connected-radio LatencyCritical hold: idempotent set(), release on disconnect
+# and destruction, retry after a failed begin; on macOS the real activity.
+add_executable(latency_critical_hold_test tests/latency_critical_hold_test.cpp)
+target_include_directories(latency_critical_hold_test PRIVATE src)
+target_link_libraries(latency_critical_hold_test PRIVATE aethercore Qt6::Core)
+add_test(NAME latency_critical_hold_test COMMAND latency_critical_hold_test)
+set_tests_properties(latency_critical_hold_test PROPERTIES TIMEOUT 15)
+
 # Anonymous-pipe output injection: no sockets, audio devices or helper processes.
 if(HAVE_PIPEWIRE)
     add_executable(pipewire_rx_bridge_test tests/pipewire_rx_bridge_test.cpp)

@@ -27,6 +27,7 @@
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
+#include "core/AppActivity.h"
 #include "core/SleepInhibitor.h"
 #include "core/DaxTxPolicy.h"
 #include "core/DaxTxAudioPermit.h"
@@ -3287,6 +3288,7 @@ private:
     void restoreAutomationSliceFixtureBaseline();
 
     SleepInhibitor m_sleepInhibitor;     // prevents OS idle sleep while connected
+    LatencyCriticalHold m_latencyCritical;   // macOS: asks for timer precision while connected
     bool m_radioWakeActive = false;
     quint64 m_radioWakeGeneration = 0;
     QString m_radioWakeModel;
