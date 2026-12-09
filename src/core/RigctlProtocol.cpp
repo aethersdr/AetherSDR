@@ -912,7 +912,10 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
             QStringLiteral("USB LSB CW CWR AM AMS FM PKTUSB PKTLSB RTTY");
         if (m_extended)
             return QStringLiteral("set_mode:\nModes: %1\nPassbands: 0\n").arg(kModes) + rprt(0);
-        return kModes + "\n";
+        // Hamlib's rigctld ends the bare mode list with RPRT 0 too. Clients
+        // that read the list until RPRT (WaveLogGate's QSY path) otherwise
+        // wait out their own timeout on every call.
+        return kModes + "\n" + rprt(0);
     }
 
     // VFOB/SUB addresses the split TX slice (see cmdSetFreq) — enable split on
