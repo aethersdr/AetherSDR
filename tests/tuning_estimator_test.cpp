@@ -4,8 +4,10 @@
 // on RadioModel with an injected backend (no socket, no TX transport): the
 // CW/CWL mapping onto 40 Hz segments (the block follows the tuning), the
 // transmit blank, the reset on a retune, the hold through gaps, hidden
-// outside CW, the audio back after a reconnect, and a narrow filter's own
-// noise read as no signal.
+// outside CW and RTTY, the audio back after a reconnect, and a narrow
+// filter's own noise read as no signal. RTTY: one window per tone against
+// the slice's Mark and Shift, the tones named by RF, "centered" only when
+// both are, a tone's own keying sidebands not counted as a competing station.
 //
 // Every input here is CONSTRUCTED: made-up tones, keying and noise, or
 // hand-built frames. They check the arithmetic and the rule only; how the
@@ -35,6 +37,7 @@
 #include <memory>
 #include <numbers>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace AetherSDR;
@@ -108,6 +111,32 @@ void addKeyedTone(std::vector<float>& x, double hz, double amplitude)
     }
 }
 
+// An RTTY station keying random letters: start bit (space), five data bits,
+// 1.5 stop bits (mark), continuous phase. CONSTRUCTED, as the rest.
+void addFsk(std::vector<float>& x, double markHz, double spaceHz, double baud, double amplitude, std::uint64_t seed)
+{
+    Noise letters(seed);
+    const double bit = kRate / baud;
+    double phase = 0.0;
+    std::size_t i = 0;
+    while (i < x.size()) {
+        const int letter = 1 + static_cast<int>(std::abs(letters.next()) * 1000.0) % 30;
+        std::vector<std::pair<double, bool>> bits{{1.0, false}};
+        for (int b = 0; b < 5; ++b) {
+            bits.push_back({1.0, ((letter >> b) & 1) != 0});
+        }
+        bits.push_back({1.5, true});
+        double end = static_cast<double>(i);
+        for (const auto& [length, mark] : bits) {
+            end += length * bit;
+            for (; i < x.size() && static_cast<double>(i) < end; ++i) {
+                phase += 2.0 * std::numbers::pi * (mark ? markHz : spaceHz) / kRate;
+                x[i] += static_cast<float>(amplitude * std::sin(phase));
+            }
+        }
+    }
+}
+
 void addNoise(std::vector<float>& x, double sigma, std::uint64_t seed)
 {
     Noise n(seed);
@@ -134,13 +163,14 @@ void addFilteredNoise(std::vector<float>& x, double lowHz, double highHz, double
 
 // Runs the estimator over `x` at the indicator's rate; returns each reading.
 std::vector<TuningSteadiness::Reading> run(const std::vector<float>& x, TuningEstimator::Window w,
-                                           TuningEstimator::Window noise = {0, 0})
+                                           TuningEstimator::Window noise = {0, 0},
+                                           int competingSkipBins = TuningEstimator::kCompetingSkipBins)
 {
     TuningEstimator est;
     TuningSteadiness steadiness;
     std::vector<TuningSteadiness::Reading> out;
     for (std::size_t end = static_cast<std::size_t>(est.fftSize()); end <= x.size(); end += kHop) {
-        out.push_back(steadiness.push(est.analyze(std::span<const float>(x.data(), end), w, noise)));
+        out.push_back(steadiness.push(est.analyze(std::span<const float>(x.data(), end), w, noise, competingSkipBins)));
     }
     return out;
 }
@@ -329,6 +359,40 @@ void testOnAudio()
     check(!anyConfident, "two equal tones in the window never give a reading");
 }
 
+// RTTY's skip leaves out a peak up to 5 bins (29 Hz) from the tone, where
+// its keying sidebands sit; CW still counts an equal tone 25 Hz away as
+// competing. At 45.45 Bd, the amateur rate, each tone of a keyed station is
+// then trusted on every reading once the hold has filled; with CW's skip,
+// readings drop out.
+void testCompetingSkip()
+{
+    std::vector<float> x(4096, 0.0f);
+    addTone(x, 600.0, 0.1);
+    addTone(x, 625.0, 0.1);
+    addNoise(x, 0.001, 5);
+    TuningEstimator est;
+    const auto close = [](const TuningEstimator::Frame& f) {
+        return f.hasCompeting && f.peakDb - f.competingDb < 6.0;
+    };
+    check(close(est.analyze(x, {450, 750})), "CW: an equal tone 25 Hz away competes");
+    check(!close(est.analyze(x, {450, 750}, {0, 0}, TuningEstimator::kRttyCompetingSkipBins)),
+          "RTTY: a peak 25 Hz from the tone is left out");
+
+    std::vector<float> fsk(static_cast<std::size_t>(60 * kRate), 0.0f);
+    addFsk(fsk, 2125.0, 2295.0, 45.45, 0.1, 50);
+    addNoise(fsk, 0.001, 1494);
+    const auto settled = static_cast<std::size_t>((1.5 * kRate - 4096) / kHop) + 1; // the first reading past 1.5 s
+    for (int tone : {2125, 2295}) {
+        const auto readings = run(fsk, TuningEstimator::rttySearchWindow(tone, 170), {0, 0},
+                                  TuningEstimator::kRttyCompetingSkipBins);
+        bool always = readings.size() > settled;
+        for (std::size_t i = settled; i < readings.size(); ++i) {
+            always = always && readings[i].confident;
+        }
+        check(always, "RTTY 45.45 Bd keyed letters: each tone trusted on every reading after 1.5 s");
+    }
+}
+
 // Estimate the noise from the filter's +/-25 Hz passband even when the
 // search window extends to +/-50 Hz.
 void testNarrowFilter()
@@ -411,6 +475,60 @@ void testMapping()
     check(r.state == State::Off && r.offsetHz == 30 && r.segment == 1,
           "CWL: a tone above the pitch = the signal below the slice = tuned high: block right");
     check(map(570.0, -1).segment == -1, "CWL: a tone below the pitch = tuned low: block left");
+}
+
+
+void testRttyWindows()
+{
+    // ±60 Hz per tone, less at a narrow Shift: 12 Hz (two bins) short of half of it.
+    auto w = TuningEstimator::rttySearchWindow(2125, 170);
+    check(w.lowHz == 2065 && w.highHz == 2185, "RTTY: +/-60 Hz around a tone at 170 Hz shift");
+    w = TuningEstimator::rttySearchWindow(2125, 850);
+    check(w.lowHz == 2065 && w.highHz == 2185, "RTTY: still +/-60 Hz at 850 Hz shift");
+    w = TuningEstimator::rttySearchWindow(2125, 100);
+    check(w.lowHz == 2087 && w.highHz == 2163, "RTTY: 100 Hz shift: +/-38 Hz");
+    bool apart = true;
+    for (int shift = 24; shift <= 2000; ++shift) {
+        const auto upper = TuningEstimator::rttySearchWindow(2125, shift);
+        const auto lower = TuningEstimator::rttySearchWindow(2125 + shift, shift);
+        apart = apart && lower.lowHz - upper.highHz >= 24;
+    }
+    check(apart, "RTTY: the two windows stay two main lobes apart at every Shift");
+}
+
+void testRttyMapping()
+{
+    const auto map = [](double lowerHz, double upperHz, int mark = 2125, int shift = 170) {
+        return TuningIndicatorModel::mapRttyReading(lowerHz > 0 ? steadyAt(lowerHz) : TuningSteadiness::Reading{},
+                                                    upperHz > 0 ? steadyAt(upperHz) : TuningSteadiness::Reading{},
+                                                    mark, shift);
+    };
+    auto r = map(2295.0, 2125.0);
+    check(r.rtty && r.state == State::Centered && r.lower.state == State::Centered
+              && r.upper.state == State::Centered && r.segmentsPerSide == 1,
+          "RTTY: the lower RF tone at mark + shift and the upper at mark: centered, 3 boxes per tone");
+    r = map(2325.0, 2155.0);
+    check(r.state == State::Off && r.lower.offsetHz == 30 && r.upper.offsetHz == 30 && r.lower.segment == 1
+              && r.upper.segment == 1 && r.offsetHz == 30,
+          "RTTY: both tones 30 Hz up in audio = the slice 30 Hz above the station: both blocks right");
+    r = map(2265.0, 2095.0);
+    check(r.state == State::Off && r.offsetHz == -30 && r.lower.segment == -1 && r.upper.segment == -1,
+          "RTTY: both tones 30 Hz down in audio = tuned 30 Hz low: both blocks left");
+    r = map(2320.0, 2160.0);
+    check(r.offsetHz == 30 && r.lower.offsetHz == 25 && r.upper.offsetHz == 35, "RTTY: the overall offset is the mean");
+    r = map(2325.0, 2125.0);
+    check(r.state == State::Off && r.lower.state == State::Off && r.lower.segment == 1
+              && r.upper.state == State::Centered && r.upper.segment == 0,
+          "RTTY: a 200 Hz station on a 170 Hz slice: the upper tone centered, the lower one box right");
+    r = map(0.0, 2125.0);
+    check(r.state == State::Off && r.lower.state == State::NoSignal && r.upper.state == State::Centered,
+          "RTTY: one tone only: never centered");
+    r = map(0.0, 0.0);
+    check(r.state == State::NoSignal, "RTTY: neither tone: no signal");
+    r = map(2975.0, 2125.0, 2125, 850);
+    check(r.state == State::Centered && r.segmentsPerSide == 1, "RTTY: 850 Hz shift, 3 boxes per tone");
+    r = map(1170.0, 1000.0, 1000, 170);
+    check(r.state == State::Centered, "RTTY: the targets follow the slice's mark");
 }
 
 class Source final : public IRadioBackend {
@@ -502,6 +620,26 @@ struct ModelFixture {
             QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
         }
     }
+
+
+    // `seconds` of both RTTY tones at once (amplitude 0.1 each; 0 = the noise
+    // alone) in light noise. CONSTRUCTED: steady tones check the targets and
+    // the per-tone rules; testRttyKeyedModel feeds a keyed station.
+    void feedTones(double seconds, double upperHz, double lowerHz, double amplitude = 0.1)
+    {
+        const int blocks = static_cast<int>(seconds * 20.0 + 0.5);
+        for (int b = 0; b < blocks; ++b) {
+            QVector<float> block(1200);
+            for (float& v : block) {
+                v = static_cast<float>(amplitude * (std::sin(phase) + std::sin(lowerPhase)) + 0.001 * noise.next());
+                phase += 2.0 * std::numbers::pi * upperHz / kRate;
+                lowerPhase += 2.0 * std::numbers::pi * lowerHz / kRate;
+            }
+            emit source->sliceAudioFrameReady(3, *producer.produce(block));
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    }
+    double lowerPhase = 0.0;
 };
 
 void testModel()
@@ -805,6 +943,237 @@ void testWideFilterModel()
     }
 }
 
+
+// RTTY (#1494): two tones against the slice's Mark and Shift, named by RF.
+void testRttyModel()
+{
+    ModelFixture f;
+    if (!f.slice) {
+        check(false, "the injected backend creates a CW slice");
+        return;
+    }
+    SliceDelta rtty;
+    rtty.mode = QStringLiteral("RTTY");
+    rtty.filterLow = -285; // what a FLEX-8400 reports in RTTY (SimBackend)
+    rtty.filterHigh = 115;
+    f.apply(rtty);
+    TuningIndicatorModel model(f.radio);
+    model.setSlice(f.slice);
+    auto r = model.reading();
+    check(r.rtty && r.state == State::NoSignal && r.segmentsPerSide == 1, "an RTTY slice: no signal yet, two tones");
+    const int mark = f.slice->rttyMark();
+    const int shift = f.slice->rttyShift();
+
+    f.feedTones(1.5, mark, mark + shift);
+    r = model.reading();
+    check(r.state == State::Centered && r.lower.state == State::Centered && r.upper.state == State::Centered,
+          "RTTY on its targets: both tones centered");
+
+    SliceDelta retune;
+    retune.frequency = f.slice->frequency() + 30.0e-6;
+    f.apply(retune);
+    r = model.reading();
+    check(r.state == State::Off && r.offsetHz == 30 && r.lower.segment == 1 && r.upper.segment == 1,
+          "the dial 30 Hz up: both trusted tones follow it at once, tuned 30 Hz high");
+    f.feedTones(1.5, mark + 30, mark + shift + 30);
+    r = model.reading();
+    check(r.state == State::Off && r.lower.offsetHz == 30 && r.upper.offsetHz == 30,
+          "new audio agrees with the projection");
+
+    SliceDelta jump;
+    jump.frequency = f.slice->frequency() + 0.005;
+    f.apply(jump);
+    check(model.reading().state == State::NoSignal, "a jump out of range clears both tones");
+    f.feedTones(1.5, mark, mark + shift + 30);
+    r = model.reading();
+    check(r.state == State::Off && r.upper.state == State::Centered && r.lower.state == State::Off
+              && r.lower.segment == 1,
+          "a 200 Hz station on a 170 Hz slice: upper tone centered, lower tone one box right, never centered");
+
+    SliceDelta back;
+    back.frequency = f.slice->frequency() - 0.005;
+    f.apply(back);
+    f.feed(1.5, mark);
+    r = model.reading();
+    check(r.state == State::Off && r.upper.state == State::Centered && r.lower.state == State::NoSignal,
+          "the mark tone alone (idle): the lower tone reads no signal, the bar is not centered");
+
+    SliceDelta shiftOnly;
+    shiftOnly.rttyShift = 200;
+    f.apply(shiftOnly);
+    check(model.reading().state == State::NoSignal, "a Shift change alone clears the reading");
+    f.feedTones(1.5, mark, mark + 200);
+    check(model.reading().state == State::Centered, "Shift 200, filter unchanged: the lower tone's target moves with it");
+
+    SliceDelta wide;
+    wide.rttyShift = 850;
+    wide.filterLow = -925; // ModeFilterPresets' 1000 Hz preset at 850 Hz shift
+    wide.filterHigh = 75;
+    f.apply(wide);
+    check(model.reading().state == State::NoSignal, "a Shift change clears the reading");
+    f.feedTones(1.5, mark, mark + 850);
+    check(model.reading().state == State::Centered, "850 Hz shift: the lower tone's target moves with it");
+
+    SliceDelta markMove;
+    markMove.rttyMark = 1000;
+    f.apply(markMove);
+    check(model.reading().state == State::NoSignal, "a Mark change clears the reading");
+    f.feedTones(1.5, 1000, 1850);
+    check(model.reading().state == State::Centered, "the targets follow the slice's Mark");
+
+    TransmitModel& tx = f.radio.transmitModel();
+    tx.setTransmitting(true);
+    check(model.reading().state == State::NoSignal, "transmitting clears both tones");
+    f.feedTones(1.0, 1000, 1850);
+    check(model.reading().state == State::NoSignal, "our own sending is never read");
+    tx.setTransmitting(false);
+    f.feedTones(0.45, 1000, 1850);
+    check(model.reading().state == State::NoSignal, "still blank 0.45 s after transmitting");
+    f.feedTones(1.5, 1000, 1850);
+    check(model.reading().state == State::Centered, "back after the blank");
+
+    f.feedTones(2.0, 1000, 1850, 0.0);
+    check(model.reading().state == State::Centered, "a 2 s gap: both trusted tones are still shown");
+    f.feedTones(1.2, 1000, 1850, 0.0);
+    check(model.reading().state == State::NoSignal, "a 3.2 s gap: no signal");
+
+    SliceDelta digl;
+    digl.mode = QStringLiteral("DIGL");
+    f.apply(digl);
+    check(model.reading().state == State::Hidden && !model.reading().rtty, "DIGL is not RTTY: hidden");
+}
+
+// Narrow Shifts (#1494): each tone's window ends 12 Hz short of half the Shift.
+// Measured with steady CONSTRUCTED tones (Marks 1000-3400): from Shift 100 Hz a
+// 30 Hz mistuning reads; a station on its targets reads centered at every Mark
+// from 72 Hz, at some from 68 Hz, and below 68 Hz at none.
+void testRttyNarrowShiftModel()
+{
+    struct Result {
+        TuningIndicatorModel::Reading reading;
+        bool lit = false;
+    };
+    // `offHz` moves both tones; a negative `offHz` feeds the passband's noise alone.
+    const auto readAt = [](int shift, int offHz) {
+        Result out;
+        ModelFixture f;
+        if (!f.slice) {
+            return out;
+        }
+        SliceDelta rtty;
+        rtty.mode = QStringLiteral("RTTY");
+        rtty.filterLow = -285;
+        rtty.filterHigh = 115;
+        rtty.rttyShift = shift;
+        f.apply(rtty);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        QObject::connect(&model, &TuningIndicatorModel::readingChanged, [&] {
+            out.lit = out.lit || model.reading().lower.state != State::NoSignal
+                || model.reading().upper.state != State::NoSignal;
+        });
+        const int mark = f.slice->rttyMark();
+        if (offHz < 0) {
+            std::vector<float> x(static_cast<std::size_t>(6 * kRate), 0.0f);
+            addFilteredNoise(x, mark - 115, mark + 285, 0.05, 103);
+            f.feedSamples(x);
+        } else {
+            f.feedTones(1.5, mark + offHz, mark + shift + offHz);
+        }
+        out.reading = model.reading();
+        return out;
+    };
+    auto r = readAt(50, 0);
+    check(!r.lit && r.reading.state == State::NoSignal, "RTTY Shift 50: a station on its targets never lights the bar");
+    r = readAt(75, 0);
+    check(r.reading.state == State::Centered, "RTTY Shift 75: a station on its targets reads centered");
+    r = readAt(75, 30);
+    check(r.reading.state == State::NoSignal, "RTTY Shift 75: 30 Hz off is outside the +/-25 Hz windows");
+    r = readAt(85, 0);
+    check(r.reading.state == State::Centered, "RTTY Shift 85: on its targets reads centered");
+    r = readAt(100, 30);
+    check(r.reading.state == State::Off && r.reading.offsetHz == 30 && r.reading.lower.segment == 1
+              && r.reading.upper.segment == 1,
+          "RTTY Shift 100: a 30 Hz mistuning reads on both tones");
+    r = readAt(75, -1);
+    check(!r.lit && r.reading.state == State::NoSignal, "RTTY Shift 75: the passband's noise alone never lights the bar");
+}
+
+// RTTY's noise reference is the part of each window inside the filter (#1494).
+// A preset can leave 35 Hz of a window outside the filter; CONSTRUCTED noise
+// alone must not light the bar there.
+void testRttyFilterNoiseModel()
+{
+    struct Case {
+        int shift;
+        int filterLow; // ModeFilterPresets: the preset centred between the two tones
+        int filterHigh;
+        const char* message;
+    };
+    for (const Case& c : {Case{450, -475, 25, "RTTY Shift 450, 500 Hz preset: noise alone never lights the bar"},
+                          Case{200, -225, 25, "RTTY Shift 200, 250 Hz preset: noise alone never lights the bar"}}) {
+        for (std::uint64_t seed : {101u, 102u, 103u}) {
+            ModelFixture f;
+            if (!f.slice) {
+                check(false, "the injected backend creates a CW slice");
+                return;
+            }
+            SliceDelta rtty;
+            rtty.mode = QStringLiteral("RTTY");
+            rtty.filterLow = c.filterLow;
+            rtty.filterHigh = c.filterHigh;
+            rtty.rttyShift = c.shift;
+            f.apply(rtty);
+            TuningIndicatorModel model(f.radio);
+            model.setSlice(f.slice);
+            bool lit = false;
+            QObject::connect(&model, &TuningIndicatorModel::readingChanged, [&] {
+                lit = lit || model.reading().lower.state != State::NoSignal
+                    || model.reading().upper.state != State::NoSignal;
+            });
+            const int mark = f.slice->rttyMark();
+            std::vector<float> x(static_cast<std::size_t>(10 * kRate), 0.0f);
+            addFilteredNoise(x, mark - c.filterHigh, mark - c.filterLow, 0.05, seed);
+            f.feedSamples(x);
+            check(!lit, c.message);
+        }
+    }
+}
+
+// A keyed RTTY station through the model (#1494), CONSTRUCTED letters at 50
+// and 75 Bd: a tone's keying sidebands are not a competing station, so the bar
+// holds centered.
+void testRttyKeyedModel()
+{
+    for (double baud : {50.0, 75.0}) {
+        ModelFixture f;
+        if (!f.slice) {
+            check(false, "the injected backend creates a CW slice");
+            return;
+        }
+        SliceDelta rtty;
+        rtty.mode = QStringLiteral("RTTY");
+        rtty.filterLow = -285;
+        rtty.filterHigh = 115;
+        f.apply(rtty);
+        TuningIndicatorModel model(f.radio);
+        model.setSlice(f.slice);
+        const int mark = f.slice->rttyMark();
+        std::vector<float> x(static_cast<std::size_t>(60 * kRate), 0.0f);
+        addFsk(x, mark, mark + f.slice->rttyShift(), baud, 0.1, 50);
+        addNoise(x, 0.001, 1494);
+        bool always = true;
+        for (std::size_t at = 0; at + kHop <= x.size(); at += kHop) {
+            f.feedSamples(std::vector<float>(x.begin() + static_cast<std::ptrdiff_t>(at),
+                                             x.begin() + static_cast<std::ptrdiff_t>(at + kHop)));
+            if (at >= static_cast<std::size_t>(1.5 * kRate)) {
+                always = always && model.reading().state == State::Centered;
+            }
+        }
+        check(always, "RTTY keyed letters at 50 and 75 Bd: the bar centered on every reading after 1.5 s");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -817,6 +1186,7 @@ int main(int argc, char** argv)
     testSteadiness();
     testCompeting();
     testOnAudio();
+    testCompetingSkip();
     testNarrowFilter();
     testMapping();
     testModel();
@@ -825,6 +1195,12 @@ int main(int argc, char** argv)
     testInputStatus();
     testNarrowFilterModel();
     testWideFilterModel();
+    testRttyWindows();
+    testRttyMapping();
+    testRttyModel();
+    testRttyNarrowShiftModel();
+    testRttyKeyedModel();
+    testRttyFilterNoiseModel();
     if (g_failures) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
