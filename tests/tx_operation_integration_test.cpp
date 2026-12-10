@@ -4912,7 +4912,7 @@ void tciTuneStopsOnlyWhatItMayStop()
     }
 
     // TCI 2.1 §3.5: another client may take control 200 ms after the owner
-    // last changed the tune. Both sides of the window are pinned.
+    // started the tune. Both sides of the window are pinned.
     f.commands.clear();
     TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
     check(tx.isTuning(), "fixture: a client's tune is on for the window checks");
@@ -4935,13 +4935,13 @@ void tciTuneStopsOnlyWhatItMayStop()
     TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
     now += 150;
     TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
-    now += 150;
+    now += 49;
     TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
-    check(tx.isTuning(), "the window runs from the owner's last change, not its first");
-    now += 50;
+    check(tx.isTuning(), "199 ms after the start, with a repeated start between, another client's stop is refused");
+    now += 1;
     TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
     check(f.commands.contains("tune:off") && !tx.isTuning(),
-          "200 ms after the owner's last change, another client's stop applies");
+          "a repeated start does not restart the window: 200 ms after the start, another client's stop applies");
     for (int i = 0; i < 5; ++i) {
         QCoreApplication::processEvents();
     }

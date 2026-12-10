@@ -827,7 +827,7 @@ private:
     QPointer<TciClient> m_tuneClient;  // the TCI client whose request started the tune
     int m_tuneClientTrx { 0 };
     // TCI 2.1 §3.5: another client may stop the owner's tune once 200 ms have
-    // passed since the owner last changed it. Monotonic; a test seam.
+    // passed after the client started it. Monotonic; a test seam.
     static constexpr qint64 kTuneClientHoldMs = 200;
     qint64 m_tuneClientChangedAtMs { 0 };
     std::function<qint64()> m_tuneNow { [] { return TxCoordinator::monotonicMs(); } };

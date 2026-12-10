@@ -306,7 +306,7 @@ Notes:
 
 ### Tune notifications
 
-`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops. As TCI 2.1 §3.5 describes, another client's `tune:<trx>,false` is refused until 200 ms after that client last sent `tune:` (its start, or a repeat of it), and is answered with `tune:<trx>,true;`; after that it stops the tune. AetherSDR's own stops (TUNE, TX cancel, emergency stop, the transmit time-out) always apply, and any client can stop a tune started in AetherSDR or by the radio. `tune:-1,true` keys nothing.
+`tune:<trx>,true|false;` is broadcast to **every** client on every tune edge, whether the tune came from the TX applet, any TCI client or the radio, and it follows the matching `trx:`. A `tune:` SET always gets an answer, and the init burst includes the current `tune:` state. A tune that a TCI client started stops when that client disconnects or the server stops. As TCI 2.1 §3.5 describes, another client's `tune:<trx>,false` is refused until 200 ms after that client started the tune (a repeated start does not restart the window), and is answered with `tune:<trx>,true;`; after that it stops the tune. AetherSDR's own stops (TUNE, TX cancel, emergency stop, the transmit time-out) always apply, and any client can stop a tune started in AetherSDR or by the radio. `tune:-1,true` keys nothing.
 
 ### Sensor telemetry
 
