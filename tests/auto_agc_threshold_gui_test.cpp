@@ -772,16 +772,38 @@ private slots:
 #endif
     }
 
-    void tciDeliversAudioNeedsARunningServerAndAnAudioClient()
+    void tciDeliversAudioOnlyToTheSliceOwningTheSubscribedRoute()
     {
 #ifdef HAVE_WEBSOCKETS
+        Fixture fixture;
+        TciServer tci(&fixture.radio);
+        fixture.backend->modeStatus(0, QStringLiteral("DIGU"), QStringLiteral("med"), 5);
+        fixture.backend->modeStatus(3, QStringLiteral("DIGU"), QStringLiteral("med"), 2);
+        settle();
+        const auto receiver = [&](int sliceId) {
+            return tci.daxAudioReceiverForSlice(fixture.radio.slice(sliceId));
+        };
+        QCOMPARE(receiver(0), 0);
+        QCOMPARE(receiver(3), 1);
         TciClientInfo idle;
         TciClientInfo streaming;
         streaming.audio = true;
-        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(true, {}));
-        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(true, {idle}));
-        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(false, {streaming}));
-        QVERIFY(AgcCalibrationDialog::tciDeliversAudio(true, {idle, streaming}));
+        streaming.audioReceiver = 1;
+        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(true, {}, receiver(3)));
+        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(true, {idle}, receiver(3)));
+        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(false, {streaming}, receiver(3)));
+        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(true, {idle, streaming}, receiver(0)));
+        QVERIFY(AgcCalibrationDialog::tciDeliversAudio(true, {idle, streaming}, receiver(3)));
+
+        streaming.audioReceiver = -1;
+        QVERIFY(AgcCalibrationDialog::tciDeliversAudio(true, {streaming}, receiver(0)));
+        QVERIFY(AgcCalibrationDialog::tciDeliversAudio(true, {streaming}, receiver(3)));
+        fixture.backend->modeStatus(3, QStringLiteral("DIGU"), QStringLiteral("med"), 5);
+        settle();
+        // A shared DAX channel has exactly one owner.
+        QCOMPARE(receiver(0), 0);
+        QCOMPARE(receiver(3), -1);
+        QVERIFY(!AgcCalibrationDialog::tciDeliversAudio(true, {streaming}, receiver(3)));
 #else
         QSKIP("HAVE_WEBSOCKETS not set; TciClientInfo requires TciServer");
 #endif
@@ -818,12 +840,21 @@ private slots:
         }
         QVERIFY(source && startStop);
         const QString pcNoClient =
-            QStringLiteral("Audio source: PC Audio (no TCI client is receiving audio)");
+            QStringLiteral("Audio source: PC Audio (no TCI client is receiving this slice's audio)");
         const QString tciSource = QStringLiteral("Audio source: TCI (DIGU/DIGL)");
         QCOMPARE(source->text(), pcNoClient);
 
         receiving = true;
         emit tci.clientsChanged();
+        settle();
+        QCOMPARE(source->text(), tciSource);
+
+        receiving = false;
+        emit tci.rxBindingsChanged();
+        settle();
+        QCOMPARE(source->text(), pcNoClient);
+        receiving = true;
+        emit tci.rxBindingsChanged();
         settle();
         QCOMPARE(source->text(), tciSource);
 

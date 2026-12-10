@@ -3588,6 +3588,19 @@ TciRxBinding TciServer::sliceRxBinding(int sliceId) const
     return binding;
 }
 
+int TciServer::daxAudioReceiverForSlice(const SliceModel* slice) const
+{
+    if (!slice || slice->daxChannel() < 1) {
+        return -1;
+    }
+    const quint64 key = TciIoWorker::rxRouteKey(true, slice->daxChannel());
+    const TciRxBinding binding = m_rxBindings.value(key);
+    if (m_rxBindingOwners.value(key) != slice || !binding.current()) {
+        return -1;
+    }
+    return binding.trx;
+}
+
 void TciServer::refreshRxBindings()
 {
     QHash<quint64, TciRxBinding> next;

@@ -68,11 +68,7 @@ public:
                          QWidget* parent = nullptr);
     ~AgcCalibrationDialog() override;
 
-    // TCI is the calibration source only while it can deliver audio: the
-    // server is running and a connected client streams receive audio. The
-    // public client list names a client's TCI receiver, not its DAX channel,
-    // so this cannot tell which slice the client listens to.
-    static bool tciDeliversAudio(bool running, const QVector<TciClientInfo>& clients);
+    static bool tciDeliversAudio(bool running, const QVector<TciClientInfo>& clients, int receiver);
     // Replaces the live TciServer query above. The live query needs a bound
     // socket and a real client, so the GUI tests drive this one instead.
     using TciAudioProbe = std::function<bool()>;
