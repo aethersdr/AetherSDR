@@ -109,7 +109,7 @@ The panadapter is the radio's own scope, and the radio owns the scope mode. On t
 
 [Lock view](./panadapter-controls.md#lock-view) is available in Scroll-F and Fixed, and dimmed in Center.
 
-Tuning works the same way as on other radios: click, drag the tuned-frequency marker, scroll the wheel, type a frequency, or recall a memory. A tune that leaves the window brings the window with it. The original IC-7300 has Center only, and the Scope row is dimmed with that reason. On the IC-9700 the panadapter follows one scope, MAIN or SUB, and that is the one read and initialized; in Dual scope the other scope is not drawn.
+Tuning works the same way as on other radios: click, drag the tuned-frequency marker, scroll the wheel, type a frequency, or recall a memory. A tune that leaves the window brings the window with it. The original IC-7300 has Center only, and the Scope row is dimmed with that reason. On the IC-9700 the panadapter follows the scope selected on the radio. With **SUB** selected, it shows SUB's spectrum and waterfall and preserves SUB's scope mode. If the operating VFO is on another band, bringing that VFO into view leaves SUB's window in place. Tap the **MAIN/SUB** badge on the radio's spectrum scope to change the displayed receiver. In Dual scope the panadapter follows one receiver.
 
 ### PC Audio and data modes
 
