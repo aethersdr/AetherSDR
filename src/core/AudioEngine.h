@@ -1393,6 +1393,7 @@ private:
 
     friend class AudioEngineRatesTestAccess;
     friend class AudioEngineTxInputMissingTestAccess;  // #7078
+    friend class AudioEngineMicCapturePeakTestAccess;
     void captureLineOutAudio(const QByteArray& pcm, int sampleRate);
     void resetLineOutCapture();
     PcmProducer m_lineOutProducer;

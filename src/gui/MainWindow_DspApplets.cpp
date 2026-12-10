@@ -270,10 +270,9 @@ void MainWindow::wireMicInputLevel()
             [this](float peakDbfs, int durationMs, TxAudioSource source) {
         m_micInputLevel->addCaptureBlock(peakDbfs, durationMs, source, computerMicVoiceKeyed());
     });
-    connect(&m_radioModel, &RadioModel::operatorTransmitChanged, this, [this](bool keyed) {
-        if (!keyed) {
-            m_micInputLevel->transmitEnded();
-        }
+    // The engine sends no blocks between overs, so each edge starts a new judgement.
+    connect(&m_radioModel, &RadioModel::operatorTransmitChanged, this, [this](bool) {
+        m_micInputLevel->transmitEnded();
     });
     connect(m_micInputLevel, &MicInputLevelController::microphoneQuiet,
             this, &MainWindow::showMicInputNotice);

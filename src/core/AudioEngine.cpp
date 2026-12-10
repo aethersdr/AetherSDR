@@ -8906,9 +8906,12 @@ void AudioEngine::accumulateMicCapturePeak(const TxMicChannelNormalizer::Diagnos
     if (diagnostics.frames <= 0 || diagnostics.inputSampleRate <= 0) {
         return;
     }
+    // Measured only while we transmit: capture also runs on receive for the
+    // PC-mic meter, and the window must start at the key, not before it.
     // RADE encodes the microphone even in DAX TX mode.
     const bool daxOwnsTx = m_daxTxMode && !m_radeMode.load(std::memory_order_acquire);
-    if (daxOwnsTx || m_txMicHeld.load(std::memory_order_acquire)) {
+    if (!m_transmitting.load(std::memory_order_acquire) || daxOwnsTx
+        || m_txMicHeld.load(std::memory_order_acquire)) {
         m_micCapturePeak = 0.0f;
         m_micCaptureMs = 0.0;
         return;

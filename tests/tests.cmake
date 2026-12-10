@@ -396,6 +396,13 @@ target_link_libraries(audio_engine_tx_input_missing_test PRIVATE aethercore Qt6:
 add_test(NAME audio_engine_tx_input_missing_test COMMAND audio_engine_tx_input_missing_test)
 set_tests_properties(audio_engine_tx_input_missing_test PROPERTIES TIMEOUT 120)
 
+# The quiet-microphone capture peak is measured only while we transmit, from the
+# key on. Real engine through the friend seam; no capture device or socket.
+add_executable(audio_engine_mic_capture_peak_test tests/audio_engine_mic_capture_peak_test.cpp)
+target_link_libraries(audio_engine_mic_capture_peak_test PRIVATE aethercore Qt6::Core)
+add_test(NAME audio_engine_mic_capture_peak_test COMMAND audio_engine_mic_capture_peak_test)
+set_tests_properties(audio_engine_mic_capture_peak_test PROPERTIES TIMEOUT 120)
+
 # #5687 follow-up: managed Kiwi sources must actually be given an NNR filter.
 # Drives the real DSP initializer through the friend seam; no sockets/devices.
 add_executable(nnr_external_source_test tests/nnr_external_source_test.cpp)
@@ -12798,6 +12805,7 @@ set(AETHER_SETTINGS_CONSUMERS
     audio_engine_rates_test
     audio_engine_pcm_lifetime_test
     audio_engine_tx_input_missing_test
+    audio_engine_mic_capture_peak_test
     nnr_external_source_test
     nnr_model_publication_test
     automation_nnr_probe_test
