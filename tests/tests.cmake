@@ -6744,13 +6744,6 @@ if (ENABLE_ASR)
     set_target_properties(asr_live_preview_engine_test PROPERTIES AUTOMOC ON)
     add_test(NAME asr_live_preview_engine_test COMMAND asr_live_preview_engine_test)
 
-    # Apple live-preview bridge on a real recording; needs macOS 26 and the
-    # on-device model, so it is run by hand.
-    if (APPLE)
-        add_executable(apple_live_preview_smoke tests/apple_live_preview_smoke.cpp) # not registered: manual, needs a recording and macOS 26
-        target_link_libraries(apple_live_preview_smoke PRIVATE aetherasr Qt6::Core)
-    endif()
-
     # sherpa-onnx live preview on a real recording and model; run by hand.
     add_executable(sherpa_live_preview_smoke tests/sherpa_live_preview_smoke.cpp) # not registered: manual, needs a recording and a streaming model
     target_link_libraries(sherpa_live_preview_smoke PRIVATE aetherasr Qt6::Core)
