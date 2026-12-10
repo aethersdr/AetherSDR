@@ -176,11 +176,12 @@ measures the TCI audio for that channel — a TCI client (for example WSJT-X ove
 TCI) must be receiving on the slice; no PC Audio required. In every other mode,
 in DIGU/DIGL with no DAX channel assigned, and when clients receive only
 other slices or no client receives audio, it measures this computer's audio,
-so turn **PC Audio** on first. If no audio arrives, Auto Sweep stops at its first
-step, puts the setting back and reports which source was silent. A slider move
-with no audio records no point and says which source is silent, unless a
-recommendation is on show; that stays. When the TCI source is in use, only
-radio-side NR blocks a sweep; client-side NR (NR2/NR4/DFNR etc.) does not
+so turn **PC Audio** on first. On Flex radios, PC Audio can mix unmuted slices.
+Mute the other slices before sweeping with PC Audio. If no audio arrives, Auto
+Sweep stops at its first step, puts the setting back and reports which source
+was silent. A slider move with no audio records no point and says which source
+is silent, unless a recommendation is on show; that stays. When TCI is in use,
+only radio-side NR blocks a sweep; client-side NR (NR2/NR4/DFNR etc.) does not
 affect TCI audio. With AGC **Off** (TargetLevel strategy), the target-level solve
 always uses PC Audio regardless of mode.
 Close the window with the corner ✕, Esc or Ctrl+W; closing it during
