@@ -93,6 +93,10 @@ void capEchoNeverBecomesTheOperatorValue()
 
     // MainWindow's state: the adaptiveThrottleChanged handler, and the widget
     // values behind the fpsReported / waterfallLineDurationReported filter.
+    // These lambdas mirror, and do not exercise, the handler at
+    // MainWindow.cpp:2224 and the filters at MainWindow_Wiring.cpp:3758-3781.
+    // Both are same-thread (direct) connections; if either becomes queued or
+    // gains a step, update this copy, because this test will not notice.
     bool active = false;
     QSet<int> fpsCapsSent;
     QSet<int> wfRatesSent;
