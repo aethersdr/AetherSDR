@@ -444,6 +444,9 @@ private:
                           const TxCoordinator::Request& txRequest, bool wantsAudio,
                           const DaxTxAudioPermit& daxPermit);
     void retireTrxRequest(TciClient* client, const TxCoordinator::Request& request);
+    void holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxRequest& request,
+                             const TxCoordinator::Request& txRequest, bool wantsAudio,
+                             const DaxTxAudioPermit& daxPermit);
     bool trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const;
     void tuneSliceAndConfirm(
         TciClient* client, int trx, int channel, int sliceId, long long frequencyHz);
@@ -734,8 +737,10 @@ private:
         bool wantsAudio{false};
         DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
         bool waitingForDax{false};
+        bool heldForRelease{false};
     };
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
+    quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand
     {
         enum class Kind {
@@ -808,6 +813,10 @@ private:
     bool m_tciPttRequestedOn { false };
     bool m_tciPttConfirmedOn { false };
     bool m_tciPttCancelPending { false };
+    // The owner has released a confirmed over and the radio has not reported
+    // the unkey yet. A key-up from the owner in this window is held, not
+    // answered from the still-keyed state.
+    bool m_tciPttReleasing { false };
     quint64 m_tciPttGeneration { 0 };
     // Icom publishes an optimistic local unkey edge before CI-V readback. Hold
     // the TCI presentation in a short bounded settle window, but complete it
