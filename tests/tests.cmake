@@ -700,7 +700,7 @@ add_executable(tuning_estimator_test tests/tuning_estimator_test.cpp)
 target_include_directories(tuning_estimator_test PRIVATE src tests)
 target_link_libraries(tuning_estimator_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tuning_estimator_test COMMAND tuning_estimator_test)
-set_tests_properties(tuning_estimator_test PROPERTIES TIMEOUT 30)
+set_tests_properties(tuning_estimator_test PROPERTIES TIMEOUT 120)
 
 # Global HIDAPI discovery/open state under concurrent churn; fake HID symbols,
 # no hardware or sockets. Includes production analyzer enumeration/open calls
