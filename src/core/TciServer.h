@@ -123,6 +123,9 @@ public:
     // its revocation token is current, independently of listener state.
     TciRxBinding sliceRxBinding(int sliceId) const;
 
+    // TCI receiver that receives this slice's DAX audio, or -1 without a route.
+    int daxAudioReceiverForSlice(const SliceModel* slice) const;
+
     // (ownsDaxChannel() and the cross-consumer peeking it existed for were
     // replaced by per-consumer holds in PanadapterStream's centralized DAX
     // channel manager — see acquireDaxChannel/releaseDaxChannel. #3305)
