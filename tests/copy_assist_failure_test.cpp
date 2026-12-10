@@ -126,7 +126,7 @@ int main(int argc, char** argv)
                : nullptr;
     expect(recognizerCombo && recognizerCombo->count() == 1
                && dialog->currentLivePreviewRecognizer() == QStringLiteral("sherpa"),
-           "a legacy saved apple recognizer falls back to sherpa, the sole listed recognizer");
+           "the picker lists only sherpa after restoring a saved Apple choice");
     const bool previewPossible = sherpaLivePreviewSupported();
     const int noneIndex = modelCombo ? modelCombo->findData(QStringLiteral("none")) : -1;
     expect(modelCombo && previewBox && (noneIndex >= 0) == previewPossible,
@@ -139,14 +139,28 @@ int main(int argc, char** argv)
         const QSignalBlocker quiet(dialog);
         dialog->setLabelSpeakers(on);
     };
-    if (noneIndex >= 0 && speakerBox) {
+    if (!previewPossible) {
+        std::puts("[SKIP] Preview factory and None mode require sherpa-onnx");
+    } else {
+        auto* previewModels = controller.findChild<AsrModelManager*>(
+            QStringLiteral("CopyAssistPreviewModels"), Qt::FindDirectChildrenOnly);
+        if (noneIndex < 0 || !previewBox || !speakerBox || !previewModels) {
+            expect(false, "the sherpa fixture exposes the None tier, its controls and model manager");
+            return 1;
+        }
         CopyAssistSettings::setValue(QStringLiteral("AsrLivePreview"), QStringLiteral("False"));
         dialog->setLivePreviewChecked(false);
         setSpeakerBoxQuietly(true);
         modelCombo->setCurrentIndex(noneIndex);
         app.processEvents();
         auto* noneEngine = controller.findChild<AsrEngine*>();
-        // The recognizer itself starts on Enable, once its model is verified.
+        expect(noneEngine && !noneEngine->isLivePreviewEnabled(),
+               "the preview waits for its verified model");
+        // Deliver the cache-hit notification while decoding is off. The engine
+        // installs the factory without downloading a model or starting inference.
+        emit previewModels->alreadyPresent(profile.path());
+        expect(noneEngine && noneEngine->isLivePreviewEnabled(),
+               "a saved Apple choice installs the sherpa preview factory once its model is ready");
         expect(noneEngine && noneEngine->livePreviewTranscribes(),
                "None builds an engine whose preview is the transcript");
         expect(previewBox->isChecked() && !previewBox->isEnabled()

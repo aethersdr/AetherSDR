@@ -482,7 +482,9 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     m_settings->addLivePreviewRecognizer(sherpaId, tr("Kroko streaming, English (sherpa-onnx)"));
     m_settings->setLivePreviewRecognizerAvailable(sherpaId, sherpaOk, sherpaReason);
     m_settings->setLivePreviewAvailable(sherpaOk, sherpaOk ? QString() : sherpaReason);
-    m_settings->setCurrentLivePreviewRecognizer(livePreviewRecognizer());
+    // An unknown saved ID leaves the first listed recognizer selected.
+    m_settings->setCurrentLivePreviewRecognizer(
+        CopyAssistSettings::value(QStringLiteral("AsrLivePreviewRecognizer"), sherpaId).toString());
     m_settings->setLivePreviewChecked(
         CopyAssistSettings::value(QStringLiteral("AsrLivePreview"), QStringLiteral("False"))
             .toString()
@@ -505,6 +507,7 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     // the others, on the first Enable that wants them (not at engine build, the
     // same rule as the speaker model, #4737).
     m_previewModels = new AsrModelManager(this);
+    m_previewModels->setObjectName(QStringLiteral("CopyAssistPreviewModels"));
     connect(m_previewModels, &AsrModelManager::progress, this, [this](qint64 got, qint64 total) {
         if (!previewModelWanted()) {
             return; // Copy Assist or the sherpa preview went off mid-download
@@ -1318,7 +1321,7 @@ void CopyAssistController::applyLivePreview()
     LivePreviewFactory factory;
     bool usingSherpa = false;
     if (on) {
-        const QString which = livePreviewRecognizer();
+        const QString which = m_settings->currentLivePreviewRecognizer();
         if (which == QLatin1String(kPreviewSherpa) && sherpaLivePreviewSupported()) {
             if (!m_previewModelDir.isEmpty()) {
                 if (!m_sherpaPreviewFactory) {
@@ -1353,17 +1356,10 @@ bool CopyAssistController::livePreviewOn() const
                   == QStringLiteral("True");
 }
 
-QString CopyAssistController::livePreviewRecognizer() const
-{
-    // Kroko (sherpa-onnx) is the only live preview recognizer; any legacy or
-    // unknown saved value falls back to it.
-    return QString::fromLatin1(kPreviewSherpa);
-}
-
 bool CopyAssistController::previewModelWanted() const
 {
     const bool on = livePreviewOn();
-    return m_enabled && on && livePreviewRecognizer() == QLatin1String(kPreviewSherpa)
+    return m_enabled && on && m_settings->currentLivePreviewRecognizer() == QLatin1String(kPreviewSherpa)
            && sherpaLivePreviewSupported();
 }
 
@@ -1374,7 +1370,7 @@ bool CopyAssistController::previewLanguageMismatch() const
         return false;
     }
     const bool on = livePreviewOn();
-    if (!on || livePreviewRecognizer() != QLatin1String(kPreviewSherpa)
+    if (!on || m_settings->currentLivePreviewRecognizer() != QLatin1String(kPreviewSherpa)
         || !sherpaLivePreviewSupported()) {
         return false;
     }

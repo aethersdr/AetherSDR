@@ -13,7 +13,7 @@ platforms: ["Linux", "Windows", "macOS (Apple Silicon)"]
 
 :::
 
-Copy Assist is on-device speech-to-text for received voice. It transcribes what you are hearing on SSB, AM or FM into a live, scrolling text panel docked under the waterfall — an aid for weak or noisy copy, for accessibility, and for following nets and contests. It runs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your own computer (and, for the [live preview](#live-preview), sherpa-onnx or Apple's on-device recognizer), is **receive-only**, and never keys the transmitter.
+Copy Assist is on-device speech-to-text for received voice. It transcribes what you are hearing on SSB, AM or FM into a live, scrolling text panel docked under the waterfall — an aid for weak or noisy copy, for accessibility, and for following nets and contests. It runs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your own computer (and, for the [live preview](#live-preview), sherpa-onnx), is **receive-only**, and never keys the transmitter.
 
 Copy Assist is host-side, so it works with every supported radio family, including receive-only setups and sessions with TX disabled.
 
@@ -249,7 +249,7 @@ If you built AetherSDR yourself and the reason says the build has no sherpa-onnx
 
 ### The live preview shows nonsense
 
-Kroko understands English only, and the status line says so when **Language** is set to anything else. For another language, turn the preview off; the final decoded transcript is unaffected.
+Kroko understands English only, and the status line says so when **Language** is set to anything else. For another language, select a multilingual transcription model and set **Language** to the language you want. You can then turn off **Show a live preview while the model decodes**. With **None (live preview only)** selected, the preview stays on and supplies the entire transcript.
 
 ## See also
 
