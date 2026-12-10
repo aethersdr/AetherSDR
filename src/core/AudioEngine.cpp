@@ -10470,6 +10470,7 @@ bool AudioEngine::selectTxContext(const TxCoordinator::Context& context)
 
 void AudioEngine::setDaxTxMode(bool on)
 {
+    m_daxTxModeWrites.fetch_add(1);
     const bool previous = m_daxTxMode.exchange(on);
     if (previous != on) {
         qCDebug(lcDax) << "AudioEngine: DAX TX mode"

@@ -330,6 +330,9 @@ public:
     // DAX TX: VirtualAudioBridge feeds float32 PCM for VITA-49 TX
     void setDaxTxMode(bool on);
     bool isDaxTxMode() const { return m_daxTxMode.load(); }
+    // Counts every setDaxTxMode() call, so a borrower can tell whether anyone
+    // else wrote the mode while it held it.
+    quint64 daxTxModeWrites() const { return m_daxTxModeWrites.load(); }
     // true: radio DAX TX route (transmit dax=1, PCC 0x0123 int16 mono)
     // false: low-latency PC mic route (transmit dax=0, PCC 0x03E3 float32 stereo)
     void setDaxTxUseRadioRoute(bool on);
@@ -1204,6 +1207,7 @@ private:
     QByteArray    m_daxPreTxBuffer;      // short rolling pre-TX buffer for low-latency DAX mode
     std::atomic<bool> m_radeMode{false}; // RADE digital voice mode active (atomic: cross-thread)
     std::atomic<float> m_pcMicGain{1.0f};     // client-side PC mic gain (0.0-1.0)
+    std::atomic<quint64> m_daxTxModeWrites{0};
     std::atomic<bool>  m_daxTxMode{false};    // DAX TX mode: VirtualAudioBridge handles TX
     QElapsedTimer      m_txSourceStartTime;
     std::atomic<bool>  m_txInputDeviceMissing{false};

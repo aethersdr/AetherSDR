@@ -3121,6 +3121,39 @@ public:
         }
         return true;
     }
+    // #7737: the TX slice can change mode during a TCI over (a modulation:
+    // command or the GUI), and on macOS / PipeWire updateDaxTxMode() then
+    // writes the engine's DAX TX mode. That write is newer than the value saved
+    // at prepare, so the over's cleanup must leave it: DIGU -> USB would
+    // otherwise mute the mic on the next voice over, USB -> DIGU would refuse
+    // DAX transmit audio.
+    static bool txSliceModeChangeDuringOverIsKept()
+    {
+        RadioConnection plane;
+        RadioModel model;
+        model.m_connection = &plane;
+        const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
+        AudioEngine audio;
+        TciServer server(&model);
+        server.setAudioEngine(&audio);
+        audio.setDaxTxMode(true);          // DIGU TX slice before the over
+        server.prepareTxAudio();
+        audio.setDaxTxMode(false);         // slice -> USB mid-over (updateDaxTxMode)
+        server.stopTxChrono();
+        if (audio.isDaxTxMode()) {
+            std::printf("      DIGU -> USB during the over: DAX TX mode put back on\n");
+            return false;
+        }
+        // And the reverse: USB before the over, DIGU during it.
+        server.prepareTxAudio();
+        audio.setDaxTxMode(true);          // slice -> DIGU mid-over
+        server.stopTxChrono();
+        if (!audio.isDaxTxMode()) {
+            std::printf("      USB -> DIGU during the over: DAX TX mode put back off\n");
+            return false;
+        }
+        return true;
+    }
     // DSB is a mode on every backend that has one (Flex, ANAN, HL2), but TCI
     // knew no name for it: a radio-side DSB went out as usb, and a client's
     // modulation:0,dsb was refused. It is advertised, and it round-trips.
@@ -3598,6 +3631,8 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::txAudioRestoresTransmitDaxAsFound();
     const bool engineDaxRestored
         = AetherSDR::TciServerReviewTest::txAudioRestoresEngineDaxTxModeAsFound();
+    const bool engineDaxNewerKept
+        = AetherSDR::TciServerReviewTest::txSliceModeChangeDuringOverIsKept();
     const bool dsbMode
         = AetherSDR::TciServerReviewTest::dsbRoundTripsAndIsAdvertised();
     const bool rxCtunEx
@@ -3709,6 +3744,8 @@ int main(int argc, char** argv)
                 daxRestored ? "PASS" : "FAIL");
     std::printf("%s  TCI TX hands the engine's DAX TX mode back as found (#7737)\n",
                 engineDaxRestored ? "PASS" : "FAIL");
+    std::printf("%s  a TX slice mode change during a TCI over keeps its DAX TX mode (#7737)\n",
+                engineDaxNewerKept ? "PASS" : "FAIL");
     std::printf("%s  init burst announces TCI protocol 2.1\n",
                 initProtocol ? "PASS" : "FAIL");
     std::printf("%s  DSB maps to dsb both ways and is in modulations_list\n",
@@ -3763,7 +3800,7 @@ int main(int argc, char** argv)
         && routeLogStaleCache && routeLogSampleOrder && routeLogSanitizes
         && native24kPayload && fourIqStreams && sharedPanChannel
         && borrowRefused && iqRearms && iqClientScoped && txPermission && modePermission
-        && chronoIdle && chronoCatchUp && daxRestored && engineDaxRestored && initProtocol
+        && chronoIdle && chronoCatchUp && daxRestored && engineDaxRestored && engineDaxNewerKept && initProtocol
         && dsbMode && rxCtunEx && guiSplit && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
         ? 0 : 1;
 }

@@ -841,6 +841,9 @@ private:
     // The engine's DAX TX mode as prepareTxAudio() found it, handed back by
     // stopTxChrono() (#7737).
     bool m_daxTxModeBeforeTxAudio { false };
+    // daxTxModeWrites() just after TCI set the mode: a different count at the
+    // end of the over means a newer writer (a TX slice mode change) owns it.
+    quint64 m_daxTxModeWritesAtPrepare { 0 };
     bool              m_txUseRadioRoute{true};
     float             m_txGain{1.0f};
     OverflowMode      m_overflowMode{OverflowMode::Clip};
