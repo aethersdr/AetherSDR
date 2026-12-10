@@ -122,7 +122,8 @@ CanonMessageBox* MicInputLevelController::openRaiseDialog(QWidget* parent)
                  levelText(reading), target),
         parent);
     box->setInformativeText(
-        tr("This changes the system setting, for every program that uses this microphone."));
+        tr("This changes the system setting, for every program that uses this microphone. "
+           "It takes effect at once, also during a transmission."));
     QPushButton* cancel = box->addButton(tr("Cancel"), CanonMessageBox::Role::Reject);
     QPushButton* accept = box->addButton(tr("Raise"), CanonMessageBox::Role::Accept);
     accept->setObjectName(QStringLiteral("micInputLevelRaiseConfirm"));

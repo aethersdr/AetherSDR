@@ -13,6 +13,9 @@ inline constexpr float kMicPeakTargetDbfs = -12.0f;
 inline constexpr float kNoSpeechPeakDbfs = -60.0f;
 inline constexpr float kUnmeasuredRaiseScalar = 0.75f;
 inline constexpr float kSmallestRaiseDb = 1.0f;
+// The largest single raise. The peak behind it may hold a hesitant start, so a
+// quiet over that is still quiet after the step proposes the rest.
+inline constexpr float kLargestRaiseDb = 12.0f;
 
 // What the operating system reports for one capture device. A device may offer
 // the scalar, the decibels, both or neither, each with its own writability.
@@ -40,7 +43,7 @@ struct InputLevelRaise {
     bool  toMaximum{false};
 };
 
-// One step, only upward. The scalar-to-dB taper differs per device, so a step
+// One step of at most kLargestRaiseDb, only upward. The scalar-to-dB taper differs per device, so a step
 // computed in dB is set in dB; a scalar step is a fixed position, never computed.
 inline std::optional<InputLevelRaise> proposeInputLevelRaise(
     const OsInputVolumeReading& reading, const std::optional<MicPeakMeasurement>& measured,
@@ -52,7 +55,8 @@ inline std::optional<InputLevelRaise> proposeInputLevelRaise(
         && *reading.decibels - *measured->inputDecibels < 0.5f
         && *measured->inputDecibels - *reading.decibels < 0.5f;
     if (usable && reading.decibelsSettable && reading.maxDecibels) {
-        const float wanted = *reading.decibels + (kMicPeakTargetDbfs - measured->peakDbfs);
+        const float wanted = *reading.decibels
+            + std::min(kMicPeakTargetDbfs - measured->peakDbfs, kLargestRaiseDb);
         const float target = std::min(wanted, *reading.maxDecibels);
         if (target - *reading.decibels < kSmallestRaiseDb) {
             return std::nullopt;

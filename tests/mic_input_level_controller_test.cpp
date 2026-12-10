@@ -182,13 +182,43 @@ private slots:
         QCOMPARE(mic.writes, 0);
         QVERIFY(box->accessibleDescription().contains(
             QStringLiteral("The system input level of Test Mic is 28 % / 37 dB. Set it to "
-                           "51 dB?")));
+                           "49 dB?")));
+        // Accept applies the level now, so the dialog says so: it is usually
+        // answered while still keyed.
+        QVERIFY(box->accessibleDescription().contains(
+            QStringLiteral("It takes effect at once, also during a transmission.")));
         QCOMPARE(controller->openRaiseDialog(nullptr), box.data());
         button(box, "micInputLevelRaiseConfirm")->click();
         QCOMPARE(mic.writes, 1);
-        QCOMPARE(*mic.decibels, 51.0f);
+        QCOMPARE(*mic.decibels, 49.0f);
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished.first().at(0).toBool(), true);
+        QTRY_VERIFY(!box);
+    }
+
+    void oneRaiseIsAtMostTwelveDecibels()
+    {
+        FakeMic mic;
+        const auto controller = controllerFor(mic);
+        quietOver(*controller, -45.0f);
+        QPointer<CanonMessageBox> box = controller->openRaiseDialog(nullptr);
+        QVERIFY(box);
+        QVERIFY(box->accessibleDescription().contains(
+            QStringLiteral("Set it to 49 dB?")));
+        button(box, "micInputLevelRaiseConfirm")->click();
+        QCOMPARE(*mic.decibels, 49.0f);
+        QTRY_VERIFY(!box);
+
+        // Still quiet on the next over: the rest is proposed, up to the maximum.
+        controller->transmitEnded();
+        quietOver(*controller, -33.0f);
+        box = controller->openRaiseDialog(nullptr);
+        QVERIFY(box);
+        QVERIFY(box->accessibleDescription().contains(
+            QStringLiteral("Set it to 54 dB (the maximum)?")));
+        button(box, "micInputLevelRaiseConfirm")->click();
+        QCOMPARE(*mic.decibels, 54.0f);
+        QCOMPARE(mic.writes, 2);
         QTRY_VERIFY(!box);
     }
 

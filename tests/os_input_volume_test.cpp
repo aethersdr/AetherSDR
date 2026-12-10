@@ -175,13 +175,23 @@ void testProposal()
     OsInputVolume volume = volumeFor(device);
     const OsInputVolumeReading reading = volume.read(kMic);
 
-    auto raise = proposeInputLevelRaise(reading, measuredAt(-26.0f, 37.0f), kMic);
+    auto raise = proposeInputLevelRaise(reading, measuredAt(-24.0f, 37.0f), kMic);
     check("a measured peak is raised to -12 dBFS, in dB",
-          raise && raise->unit == InputLevelRaise::Unit::Decibels && near(raise->value, 51.0f)
+          raise && raise->unit == InputLevelRaise::Unit::Decibels && near(raise->value, 49.0f)
+              && !raise->toMaximum);
+    raise = proposeInputLevelRaise(reading, measuredAt(-26.0f, 37.0f), kMic);
+    check("one step is at most 12 dB",
+          raise && raise->unit == InputLevelRaise::Unit::Decibels && near(raise->value, 49.0f)
               && !raise->toMaximum);
     raise = proposeInputLevelRaise(reading, measuredAt(-45.0f, 37.0f), kMic);
-    check("and is capped at the device maximum",
+    check("a very quiet peak also gets 12 dB, not 33",
+          raise && near(raise->value, 49.0f) && !raise->toMaximum);
+
+    device.elements[0] = {0.7f, 49.0f};
+    raise = proposeInputLevelRaise(volume.read(kMic), measuredAt(-33.0f, 49.0f), kMic);
+    check("a later quiet over proposes the rest, capped at the device maximum",
           raise && near(raise->value, 54.0f) && raise->toMaximum);
+    device.elements[0] = {0.2785f, 37.0f};
 
     raise = proposeInputLevelRaise(reading, std::nullopt, kMic);
     check("without a measurement the step is 75 %",
