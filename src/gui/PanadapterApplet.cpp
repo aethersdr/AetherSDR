@@ -500,6 +500,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     rttyBar->addWidget(baudLabel);
 
     m_rttyBaudCombo = new QComboBox;
+    m_rttyBaudCombo->setObjectName(QStringLiteral("rttyBaudCombo"));
     m_rttyBaudCombo->setStyleSheet(comboStyle);
     m_rttyBaudCombo->setFixedWidth(52);
     m_rttyBaudCombo->setToolTip("Symbol rate (baud)");
@@ -510,16 +511,6 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     };
     for (auto& b : baudRates)
         m_rttyBaudCombo->addItem(b.label, static_cast<double>(b.val));
-    {
-        const double saved = AppSettings::instance().value("RttyDecoderBaud", "45.45").toDouble();
-        int bestIdx = 0;
-        double bestDiff = 1e9;
-        for (int i = 0; i < m_rttyBaudCombo->count(); ++i) {
-            double diff = std::abs(m_rttyBaudCombo->itemData(i).toDouble() - saved);
-            if (diff < bestDiff) { bestDiff = diff; bestIdx = i; }
-        }
-        m_rttyBaudCombo->setCurrentIndex(bestIdx);
-    }
     connect(m_rttyBaudCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         const float baud = static_cast<float>(m_rttyBaudCombo->currentData().toDouble());
         AppSettings::instance().setValue("RttyDecoderBaud", QString::number(static_cast<double>(baud)));
@@ -530,6 +521,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
 
     // Rev toggle
     m_rttyRevBtn = new QPushButton("REV");
+    m_rttyRevBtn->setObjectName(QStringLiteral("rttyReverseButton"));
     m_rttyRevBtn->setCheckable(true);
     m_rttyRevBtn->setFixedSize(32, 16);
     m_rttyRevBtn->setToolTip("Reverse polarity: space above mark (LSB / inverted signal)");
@@ -538,10 +530,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
         " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 8px; padding: 0; }"
         "QPushButton:checked { color: {{color.accent}}; border-color: {{color.accent}}; }"
         "QPushButton:hover   { color: {{color.text.primary}}; }");
-    {
-        const bool saved = AppSettings::instance().value("RttyDecoderReverse", "false").toString() == "true";
-        m_rttyRevBtn->setChecked(saved);
-    }
+    restoreRttyBaudAndReverse();
     connect(m_rttyRevBtn, &QPushButton::toggled, this, [this](bool rev) {
         AppSettings::instance().setValue("RttyDecoderReverse", rev ? "true" : "false");
         AppSettings::instance().save();
@@ -1285,12 +1274,30 @@ void PanadapterApplet::setRttyPanelVisible(bool visible)
         // A programmatic edit made while hidden is saved before the reload,
         // so it is shown rather than replaced and then written back.
         flushRttySens();
+        restoreRttyBaudAndReverse();
         const QSignalBlocker blocker(m_rttySensSlider);
         m_rttySensSlider->setValue(RttyDecodeSettings::sensitivity());
     } else {
         flushRttySens();
     }
     m_rttyPanel->setVisible(visible);
+}
+
+void PanadapterApplet::restoreRttyBaudAndReverse()
+{
+    const AppSettings& settings = AppSettings::instance();
+    const double savedBaud = settings.value("RttyDecoderBaud", "45.45").toDouble();
+    int nearest = 0;
+    for (int i = 1; i < m_rttyBaudCombo->count(); ++i) {
+        if (std::abs(m_rttyBaudCombo->itemData(i).toDouble() - savedBaud)
+            < std::abs(m_rttyBaudCombo->itemData(nearest).toDouble() - savedBaud)) {
+            nearest = i;
+        }
+    }
+    const QSignalBlocker baudBlocker(m_rttyBaudCombo);
+    const QSignalBlocker reverseBlocker(m_rttyRevBtn);
+    m_rttyBaudCombo->setCurrentIndex(nearest);
+    m_rttyRevBtn->setChecked(settings.value("RttyDecoderReverse", "false").toString() == "true");
 }
 
 void PanadapterApplet::flushRttySens()

@@ -6,7 +6,9 @@
 #include "models/CwDecodeSettings.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QEventLoop>
+#include <QPushButton>
 #include <QSlider>
 #include <QTextEdit>
 #include <QTimer>
@@ -114,7 +116,18 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    QComboBox* firstBaud = outgoingPan.findChild<QComboBox*>(QStringLiteral("rttyBaudCombo"));
+    QPushButton* firstReverse = outgoingPan.findChild<QPushButton*>(QStringLiteral("rttyReverseButton"));
+    QComboBox* secondBaud = incomingPan.findChild<QComboBox*>(QStringLiteral("rttyBaudCombo"));
+    QPushButton* secondReverse = incomingPan.findChild<QPushButton*>(QStringLiteral("rttyReverseButton"));
+    check(firstBaud && firstReverse && secondBaud && secondReverse, "Both panes expose Baud and REV");
+    if (!firstBaud || !firstReverse || !secondBaud || !secondReverse) {
+        return 1;
+    }
+
     outgoingPan.setRttyPanelVisible(true);
+    firstBaud->setCurrentText(QStringLiteral("75"));
+    firstReverse->setChecked(true);
     firstSens->setValue(80);
     outgoingPan.setRttyPanelVisible(false);
     incomingPan.setRttyPanelVisible(true);
@@ -123,6 +136,10 @@ int main(int argc, char** argv)
     incomingPan.appendRttyText(QStringLiteral("B"), 0.95f);
     check(decoded->toPlainText() == QStringLiteral("B"), "The destination filters at the new Sens");
 
+    check(incomingPan.rttyBaud() == 75.0f && incomingPan.rttyReverse(),
+          "The destination supplies the selected baud and polarity to the decoder");
+    secondBaud->setCurrentText(QStringLiteral("100"));
+    secondReverse->setChecked(false);
     secondSens->setValue(20);
     incomingPan.setRttyPanelVisible(true);
     check(secondSens->value() == 20, "Refreshing the same pane preserves the current edit");
@@ -132,6 +149,8 @@ int main(int argc, char** argv)
     check(RttyDecodeSettings::sensitivity() == 20, "The previous pan's timer preserves the newer edit");
     incomingPan.setRttyPanelVisible(false);
     outgoingPan.setRttyPanelVisible(true);
+    check(outgoingPan.rttyBaud() == 100.0f && !outgoingPan.rttyReverse(),
+          "The new baud and normal polarity follow the decoder back");
     check(firstSens->value() == 20, "An already saved RTTY Sens edit follows the decoder back");
 
     // An edit made on a hidden pane (no UI path, but setValue can) is shown
