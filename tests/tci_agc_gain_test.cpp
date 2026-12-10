@@ -3,6 +3,10 @@
 // converts for every backend; a KiwiSDR receive replacement, whose value is
 // already its AGC threshold in dB, passes through unchanged.
 //
+// TCI agc_mode in the spec words (TCI 2.1 §AGC_MODE): normal, fast, off. A SET
+// of normal selects the radio's med; replies report med and slow as normal; a
+// word the spec does not define is ignored.
+//
 // Socket-free: an injected stub backend and TciProtocol driven by command
 // text. Nothing is keyed.
 
@@ -42,11 +46,18 @@ public:
     void setSliceFrequency(int, double) override {}
     void setSliceMode(int, const QString&) override {}
     void setSliceFilter(int, int, int) override {}
-    void setSliceAgc(int, const QString&, int) override {}
+    void setSliceAgc(int, const QString& mode, int) override
+    {
+        lastAgcMode = mode;
+        ++agcRequests;
+    }
     void setPanCenter(const QString&, double, PanCenterIntent) override {}
     void setKeying(bool, const TxCoordinator::Operation&,
                    const TxCoordinator::Completion&) override {}
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+
+    QString lastAgcMode;
+    int agcRequests{0};
 };
 
 struct Fixture {
@@ -80,6 +91,13 @@ struct Fixture {
     {
         SliceDelta delta;
         delta.agcThreshold = level;
+        emit backend->sliceChanged(0, delta);
+    }
+
+    void setRadioAgcMode(const QString& mode)
+    {
+        SliceDelta delta;
+        delta.agcMode = mode;
         emit backend->sliceChanged(0, delta);
     }
 
@@ -210,6 +228,98 @@ void testPathChangeBeforeDeliveryDropsTheSet()
     check(f.slice->agcThreshold() == 72, "a KiwiSDR SET is not delivered to the knob");
 }
 
+void testAgcModeWordMaps()
+{
+    check(TciProtocol::tciAgcMode(QStringLiteral("med")) == QStringLiteral("normal"),
+          "the radio's med reports as normal");
+    check(TciProtocol::tciAgcMode(QStringLiteral("slow")) == QStringLiteral("normal"),
+          "slow, which TCI has no word for, reports as normal");
+    check(TciProtocol::tciAgcMode(QStringLiteral("fast")) == QStringLiteral("fast"),
+          "fast reports as fast");
+    check(TciProtocol::tciAgcMode(QStringLiteral("Off")) == QStringLiteral("off"),
+          "off reports as off, in lower case");
+    check(TciProtocol::agcModeForTciWord(QStringLiteral("normal")) == QStringLiteral("med"),
+          "normal selects med");
+    check(TciProtocol::agcModeForTciWord(QStringLiteral("NORMAL")) == QStringLiteral("med"),
+          "the case of a SET word does not matter");
+    check(TciProtocol::agcModeForTciWord(QStringLiteral("Fast")) == QStringLiteral("fast"),
+          "fast selects fast");
+    check(TciProtocol::agcModeForTciWord(QStringLiteral("off")) == QStringLiteral("off"),
+          "off selects off");
+    check(TciProtocol::agcModeForTciWord(QStringLiteral("med")).isEmpty()
+              && TciProtocol::agcModeForTciWord(QStringLiteral("slow")).isEmpty()
+              && TciProtocol::agcModeForTciWord(QStringLiteral("auto")).isEmpty(),
+          "med, slow and other words TCI does not define select nothing");
+}
+
+void testAgcModeRepliesUseTciWords()
+{
+    Fixture f;
+    TciProtocol tci(&f.radio);
+    f.setRadioAgcMode(QStringLiteral("slow"));
+    check(f.send(tci, QStringLiteral("agc_mode:0")) == QStringLiteral("agc_mode:0,normal;"),
+          "agc_mode:0 reads a slice on slow as normal");
+    check(tci.generateInitBurst().contains(QStringLiteral("agc_mode:0,normal;")),
+          "the init burst carries the same word");
+    f.setRadioAgcMode(QStringLiteral("fast"));
+    check(f.send(tci, QStringLiteral("agc_mode:0")) == QStringLiteral("agc_mode:0,fast;"),
+          "agc_mode:0 reads fast as fast");
+}
+
+void testAgcModeSetTakesTciWords()
+{
+    Fixture f;
+    TciProtocol tci(&f.radio);
+    f.setRadioAgcMode(QStringLiteral("off"));
+
+    f.send(tci, QStringLiteral("agc_mode:0,NORMAL"));
+    check(f.backend->lastAgcMode == QStringLiteral("med"),
+          "agc_mode:0,NORMAL asks the radio for med");
+    check(tci.pendingNotification() == QStringLiteral("agc_mode:0,normal;"),
+          "and tells the other clients normal");
+    check(f.send(tci, QStringLiteral("agc_mode:0")) == QStringLiteral("agc_mode:0,normal;"),
+          "GET then reads normal");
+
+    f.send(tci, QStringLiteral("agc_mode:0,fast"));
+    check(f.backend->lastAgcMode == QStringLiteral("fast"), "agc_mode:0,fast asks for fast");
+    check(tci.pendingNotification() == QStringLiteral("agc_mode:0,fast;"),
+          "and tells the other clients fast");
+
+    f.send(tci, QStringLiteral("agc_mode:0,off"));
+    check(f.backend->lastAgcMode == QStringLiteral("off"), "agc_mode:0,off asks for off");
+
+    const int before = f.backend->agcRequests;
+    for (const char* word : {"slow", "med", "auto"}) {
+        f.send(tci, QStringLiteral("agc_mode:0,%1").arg(QLatin1String(word)));
+        if (!tci.pendingNotification().isEmpty()) {
+            check(false, "an ignored SET announces nothing");
+        }
+    }
+    check(f.backend->agcRequests == before, "slow, med and auto SETs are ignored");
+    check(f.slice->agcMode() == QStringLiteral("off"), "the slice stays on off");
+}
+
+void testAgcModeKiwiReplacement()
+{
+    Fixture f;
+    TciProtocol tci(&f.radio);
+    f.slice->setExternalReceiveAudioReplacementMute(true, false);
+    if (!f.slice->externalReceiveReplacementActive()) {
+        check(false, "the KiwiSDR receive replacement could not be enabled");
+        return;
+    }
+    // Start from fast: the replacement's default is med, which cannot tell a
+    // mapped normal from an ignored one.
+    f.send(tci, QStringLiteral("agc_mode:0,fast"));
+    check(f.slice->receiveAgcMode() == QStringLiteral("fast"),
+          "a KiwiSDR replacement takes fast");
+    f.send(tci, QStringLiteral("agc_mode:0,normal"));
+    check(f.slice->receiveAgcMode() == QStringLiteral("med"),
+          "a KiwiSDR replacement takes normal as med");
+    check(f.send(tci, QStringLiteral("agc_mode:0")) == QStringLiteral("agc_mode:0,normal;"),
+          "and reads it back as normal");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -225,6 +335,10 @@ int main(int argc, char** argv)
     testKiwiReplacementPassesThrough();
     testHugeAndNonFiniteValuesStayBounded();
     testPathChangeBeforeDeliveryDropsTheSet();
+    testAgcModeWordMaps();
+    testAgcModeRepliesUseTciWords();
+    testAgcModeSetTakesTciWords();
+    testAgcModeKiwiReplacement();
 
     std::printf("%s: %d failure(s)\n", g_failed ? "FAIL" : "PASS", g_failed);
     return g_failed ? 1 : 0;
