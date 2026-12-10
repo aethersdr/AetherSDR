@@ -3009,15 +3009,39 @@ void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request
     }
 }
 
+void TciServer::queuePendingTrxRequest(PendingTrxRequest next)
+{
+    // One slot: a different client's queued key-up is refused, not dropped
+    // without a reply, before the new request takes its place.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->client
+        && m_pendingTrxRequest->client != next.client) {
+        const PendingTrxRequest displaced = *m_pendingTrxRequest;
+        m_pendingTrxRequest.reset();
+        qCInfo(lcCat) << "TCI PTT: trx" << displaced.request.trx
+                      << "declined - another client's key-up took its place in the queue";
+        retireTrxRequest(displaced.client, displaced.txRequest);
+        if (displaced.client && displaced.client->live()) {
+            replyText(displaced.client,
+                      QStringLiteral("trx:%1,false;").arg(displaced.request.trx));
+        }
+    }
+    m_pendingTrxRequest = std::move(next);
+}
+
 void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxRequest& request,
                                     const TxCoordinator::Request& txRequest, bool wantsAudio,
                                     const DaxTxAudioPermit& daxPermit)
 {
+    // A repeat keeps the first deadline; a trx:false clears the held request.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease
+        && m_pendingTrxRequest->client == client) {
+        return;
+    }
     // Replayed by drainDeferredRoutingAndPtt() once the unkey has cleared the
     // owner; until then the radio is still keyed from the released over, and
     // answering trx:true from that state would report a key-up never made.
-    m_pendingTrxRequest = PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
-                                              false, true };
+    queuePendingTrxRequest(PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
+                                               false, true });
     const quint64 generation = ++m_heldKeyUpGeneration;
     const QPointer<TciServer> self(this);
     const QPointer<TciClient> requester(client);
@@ -3150,7 +3174,8 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
     if (request.transmitting
         && (m_routeTransitionInFlight || m_tciPttCancelPending
             || m_icomUnkeySettle.isSettling())) {
-        m_pendingTrxRequest = PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit };
+        queuePendingTrxRequest(
+            PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit });
         return;
     }
     if (request.transmitting && m_tciPttReleasing && m_tciPttClient == client) {

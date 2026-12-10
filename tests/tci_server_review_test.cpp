@@ -2272,6 +2272,85 @@ public:
         return !f.unkeyReplays();
     }
 
+    static bool repeatedKeyUpKeepsTheFirstDeadline()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        spin(800);
+        // A repeat under operator MOX must not restart the hold limit.
+        f.send(true);
+        if (!f.replies.isEmpty() || !f.server.m_pendingTrxRequest) {
+            std::printf("      repeat during the hold was answered or dropped: %s\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        spin(800);
+        if (f.replies != QStringList{QStringLiteral("trx:0,false;")}
+            || f.server.m_pendingTrxRequest) {
+            std::printf("      held key-up not refused 1.25 s after the first: %s, held=%d\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+            return false;
+        }
+        return !f.unkeyReplays();
+    }
+
+    static bool releaseStateEndsWithTheOver()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        (void)f.unkeyReplays();
+        // A fresh, confirmed over by the same client: its repeated key-up is a
+        // steady-over repeat, not a key-up during an unkey.
+        f.server.m_tciPttClient = &f.client;
+        f.server.m_tciPttConfirmedOn = true;
+        f.model.m_radioTransmitting = true;
+        f.server.onRadioTransmittingChanged(true);
+        f.replies.clear();
+        f.send(true);
+        if (f.replies != QStringList{QStringLiteral("trx:0,true;")}
+            || f.server.m_pendingTrxRequest) {
+            std::printf("      next over's repeated key-up was held: %s\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        return true;
+    }
+
+    static bool heldKeyUpRefusesAnotherClientsQueuedKeyUp()
+    {
+        ReleaseFixture f;
+        TciClient other;
+        QStringList otherReplies;
+        other.textSink = [&otherReplies](const QString& message) -> qint64 {
+            otherReplies.append(message.trimmed());
+            return message.size();
+        };
+        f.server.m_pendingTrxRequest = TciServer::PendingTrxRequest {
+            &other, TciProtocol::TrxRequest{1, true, QString()}, {}, false,
+            DaxTxAudioPermit::blocked() };
+        f.send(false);
+        f.send(true);
+        if (otherReplies != QStringList{QStringLiteral("trx:1,false;")}) {
+            std::printf("      displaced client got: %s\n",
+                        qPrintable(otherReplies.join(QLatin1Char(' '))));
+            return false;
+        }
+        return f.replies.isEmpty() && f.server.m_pendingTrxRequest
+            && f.server.m_pendingTrxRequest->heldForRelease
+            && f.server.m_pendingTrxRequest->client == &f.client;
+    }
+
+    static bool heldKeyUpOfAGoneClientIsNotReplayed()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        f.client.lifetime->live.store(false, std::memory_order_release);
+        return !f.unkeyReplays() && !f.server.m_pendingTrxRequest && f.replies.isEmpty();
+    }
+
     static bool lateKeyIsAbortedOnModelThread()
     {
         RadioModel model;
@@ -3789,6 +3868,10 @@ int main(int argc, char** argv)
     const bool heldDropped = AetherSDR::TciServerReviewTest::releaseDuringHeldKeyUpDropsIt();
     const bool steadyRepeat = AetherSDR::TciServerReviewTest::repeatedKeyUpInSteadyOverIsAnswered();
     const bool heldRefused = AetherSDR::TciServerReviewTest::heldKeyUpIsRefusedAfterTimeLimit();
+    const bool heldDeadline = AetherSDR::TciServerReviewTest::repeatedKeyUpKeepsTheFirstDeadline();
+    const bool releaseEnds = AetherSDR::TciServerReviewTest::releaseStateEndsWithTheOver();
+    const bool heldDisplaces = AetherSDR::TciServerReviewTest::heldKeyUpRefusesAnotherClientsQueuedKeyUp();
+    const bool heldGone = AetherSDR::TciServerReviewTest::heldKeyUpOfAGoneClientIsNotReplayed();
     std::printf("%s  release fences queued key input without renewing it\n", inputFence ? "PASS" : "FAIL");
     std::printf("%s  worker streams and revokes TX while owner is stalled\n", workerStall ? "PASS" : "FAIL");
     std::printf("%s  late key abort runs on model owner\n", lateKeyAbort ? "PASS" : "FAIL");
@@ -3796,10 +3879,15 @@ int main(int argc, char** argv)
     std::printf("%s  release before the unkey drops a held key-up\n", heldDropped ? "PASS" : "FAIL");
     std::printf("%s  repeated key-up in a steady over is answered keyed\n", steadyRepeat ? "PASS" : "FAIL");
     std::printf("%s  held key-up is refused when the unkey never comes\n", heldRefused ? "PASS" : "FAIL");
+    std::printf("%s  a repeated key-up keeps the first hold deadline\n", heldDeadline ? "PASS" : "FAIL");
+    std::printf("%s  the release state ends with the over\n", releaseEnds ? "PASS" : "FAIL");
+    std::printf("%s  a held key-up refuses another client's queued key-up\n", heldDisplaces ? "PASS" : "FAIL");
+    std::printf("%s  a gone client's held key-up is not replayed\n", heldGone ? "PASS" : "FAIL");
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
         && workerStall && lateKeyAbort && inputFence && validProfile
-        && keyUpHeld && heldDropped && steadyRepeat && heldRefused && freeDvModeAliases
+        && keyUpHeld && heldDropped && steadyRepeat && heldRefused
+        && heldDeadline && releaseEnds && heldDisplaces && heldGone && freeDvModeAliases
         && deferredAbort && unownedAudioRefused && observableFailure
         && payloadFreeDisconnect && outboundTextAccounting && pttBindsReceiver
         && pttUsesStableMap && ownershipJoin

@@ -739,6 +739,7 @@ private:
         bool waitingForDax{false};
         bool heldForRelease{false};
     };
+    void queuePendingTrxRequest(PendingTrxRequest next);
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
     quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand
