@@ -135,6 +135,8 @@ Labeled with the current mode (for example **USB**):
 - per-mode filter preset grid;
 - **Marker:** button that cycles this slice's frequency marker Off → 1 px → 3 px, and a filter-edge toggle. These override the defaults set in **View → VFO Marker Size** (Off / 1 px / 3 px, default 3 px) and **View → VFO Filter Edge** (Show / Hide, default Show). Changing a View default updates every flag without overwriting a per-slice choice.
 
+In NT (NAVTEX) mode, the factory presets keep the low cut at 95 Hz. The **100** preset spans 95–195 Hz, and **1.5K** spans 95–1595 Hz.
+
 ##### Adaptive RX filter (USB and LSB)
 
 Under the filter presets in USB and LSB, **Adaptive RX filter** automatically fits the receive passband to the width of the signal you are hearing.
