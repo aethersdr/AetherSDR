@@ -6026,7 +6026,7 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
         if (!m_model) {
             return;
         }
-        // Never key for a client that has gone away; a stop always applies.
+        // Never key for a client that has gone away.
         if (request.tune && !(client && client->live())) {
             return;
         }
@@ -6038,11 +6038,22 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
             if (!joining) {
                 m_tuneClient = client;
                 m_tuneClientTrx = request.trx;
+                // A repeated start changes nothing, so it does not restart
+                // TCI 2.1 §3.5's window.
+                m_tuneClientChangedAtMs = m_tuneNow();
             }
             tx.startTune(TransmitModel::PttSource::Dax);
             if (!joining && !tx.isTuning()) {
                 m_tuneClient.clear();
             }
+        } else if (m_tuneClient && m_tuneClient != client && m_tuneClient->live()
+                   && m_tuneNow() - m_tuneClientChangedAtMs < kTuneClientHoldMs) {
+            // TCI 2.1 §3.5: another client cannot take control of the tune
+            // until 200 ms after the client started it (#5873). Every non-TCI
+            // stop still applies, and the operator's tune stays stoppable over
+            // TCI (#6200).
+            qCWarning(lcCat) << "TCI: tune stop ignored: another client started the tune"
+                             << (m_tuneNow() - m_tuneClientChangedAtMs) << "ms ago";
         } else {
             tx.stopTune();
         }

@@ -852,6 +852,11 @@ private:
     bool m_lastTuneSent { false };   // tune state as last broadcast (#3327)
     QPointer<TciClient> m_tuneClient;  // the TCI client whose request started the tune
     int m_tuneClientTrx { 0 };
+    // TCI 2.1 §3.5: another client may stop the owner's tune once 200 ms have
+    // passed after the client started it. Monotonic; a test seam.
+    static constexpr qint64 kTuneClientHoldMs = 200;
+    qint64 m_tuneClientChangedAtMs { 0 };
+    std::function<qint64()> m_tuneNow { [] { return TxCoordinator::monotonicMs(); } };
     bool m_tuneBroadcastQueued { false };
     QList<QPair<QPointer<TciClient>, int>> m_tuneRequesters;  // owed an answer
     float             m_cachedSLevel[8]{-130,-130,-130,-130,-130,-130,-130,-130};
