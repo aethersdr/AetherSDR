@@ -10629,6 +10629,22 @@ void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters
     m_tciTxAudioCounters = std::move(counters);
 }
 
+void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    // RADE owning transmit audio, or DAX TX mode off, refuses a bridge block
+    // here, where it is counted (#4640). RADE is read once, so the reason
+    // counted is the gate that refused the block.
+    const bool rade = m_radeMode.load(std::memory_order_acquire);
+    if (rade || !m_daxTxMode.load()) {
+        if (!inPcm.isEmpty()) {
+            m_daxTxFeed.noteBlock();
+            noteDaxTxFeedDrop(rade ? DaxTxFeedDrop::RadeActive : DaxTxFeedDrop::DaxTxModeOff);
+        }
+        return;
+    }
+    feedDaxTxAudio(inPcm, context);
+}
+
 void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
     // The built-in WSPR source owns the DAX TX stream for its one-shot frame.

@@ -1397,10 +1397,10 @@ bool MainWindow::startDax()
     });
     connect(m_daxBridge, &DaxBridge::txAudioReady,
             this, [this](const QByteArray& pcm, const TxCoordinator::Context& context) {
-        if (m_audio->isRadeMode()) return;
-        if (!m_audio->isDaxTxMode()) return;
+        // RADE and the DAX TX mode are checked, and a refusal counted, on the
+        // engine's thread (feedDaxBridgeTxAudio).
         QMetaObject::invokeMethod(m_audio, [audio = m_audio, pcm, context] {
-            audio->feedDaxTxAudio(pcm, context);
+            audio->feedDaxBridgeTxAudio(pcm, context);
         });
     });
 
