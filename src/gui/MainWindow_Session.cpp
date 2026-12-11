@@ -1798,11 +1798,26 @@ void MainWindow::wireRadioModel()
     // The slice a band recall re-created: send the typed frequency that was
     // waiting for it (#7664). Queued, so every sliceAdded handler has run and
     // the slice's widgets exist before the tune and its reveal.
+    // It is found by its pan, not its number: with a second slice on the pan
+    // the radio hands the numbers back the other way round (#7760). A slot
+    // that belongs to a radio program never gets it, and neither does a slice
+    // on another band than the one typed. GEN covers everything outside the
+    // named bands, so it cannot tell two slices apart and is not used to.
     connect(&m_radioModel, &RadioModel::sliceAdded, this, [this](SliceModel* s) {
-        if (!s) {
+        if (!s || m_radioModel.isSlotForeign(s->sliceId())) {
             return;
         }
-        if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId())) {
+        const auto onTargetBand = [s](const BandRecallTypedTune::Tune& held) {
+            if (s->frequency() <= 0.0) {
+                return true;
+            }
+            const QString sliceBand = BandSettings::bandForFrequency(s->frequency());
+            const QString targetBand = BandSettings::bandForFrequency(held.mhz);
+            return sliceBand == targetBand || sliceBand == QLatin1String("GEN")
+                   || targetBand == QLatin1String("GEN");
+        };
+        if (const auto tune = m_bandRecallTypedTune.sliceAdded(s->sliceId(), s->panId(),
+                                                               onTargetBand)) {
             QTimer::singleShot(0, this, [this, tune = *tune]() {
                 applyTypedTuneAfterBandRecall(tune);
             });
