@@ -160,6 +160,10 @@ std::vector<std::vector<std::uint8_t>> CivReassembler::feed(std::span<const std:
             continue;
         }
 
+        if (m_buf.size() == 2 && b == kCivPreamble) {
+            continue;
+        }
+
         m_buf.push_back(b);
 
         // Rule 2: 0xFD is the documented terminator; 0xFC also ends a frame in
@@ -309,6 +313,81 @@ int levelRawToPercent(int raw)
     return std::clamp(raw, 0, 255) * 100 / 255;
 }
 
+int steppedLevelToRaw(int step, int maxStep) noexcept
+{
+    if (maxStep <= 0) {
+        return 0;
+    }
+    const int pos = std::clamp(step, 0, maxStep);
+    return (pos * 256 + 128) / (maxStep + 1);
+}
+
+int rawToSteppedLevel(int raw, int maxStep) noexcept
+{
+    if (maxStep <= 0) {
+        return 0;
+    }
+    return std::clamp(raw, 0, 255) * (maxStep + 1) / 256;
+}
+
+int nrStepToRaw(int step) noexcept
+{
+    return steppedLevelToRaw(step, kNrStepMax);
+}
+
+int rawToNrStep(int raw) noexcept
+{
+    return rawToSteppedLevel(raw, kNrStepMax);
+}
+
+int nrPercentToRaw(int percent) noexcept
+{
+    const int clamped = std::clamp(percent, 0, 100);
+    const int step = static_cast<int>(
+        std::lround(static_cast<double>(clamped) * kNrStepMax / 100.0));
+    return nrStepToRaw(step);
+}
+
+int nrRawToPercent(int raw) noexcept
+{
+    const int step = rawToNrStep(raw);
+    return static_cast<int>(std::lround(static_cast<double>(step) * 100.0 / kNrStepMax));
+}
+
+int compStepToRaw(int step) noexcept
+{
+    return steppedLevelToRaw(step, kCompStepMax);
+}
+
+int rawToCompStep(int raw) noexcept
+{
+    return rawToSteppedLevel(raw, kCompStepMax);
+}
+
+int cwSpeedWpmToRaw(int wpm, bool useMk2Table) noexcept
+{
+    const int index = std::clamp(wpm, kCwSpeedMinWpm, kCwSpeedMaxWpm) - kCwSpeedMinWpm;
+    if (useMk2Table) {
+        return kMk2CwSpeedRawStarts[static_cast<std::size_t>(index)];
+    }
+    return static_cast<int>(std::lround(static_cast<double>(index) * 255.0 / 42.0));
+}
+
+int cwSpeedRawToWpm(int raw, bool useMk2Table) noexcept
+{
+    const int clamped = std::clamp(raw, 0, 255);
+    if (useMk2Table) {
+        for (std::size_t i = kMk2CwSpeedRawStarts.size(); i > 0; --i) {
+            if (kMk2CwSpeedRawStarts[i - 1] <= clamped) {
+                return kCwSpeedMinWpm + static_cast<int>(i - 1);
+            }
+        }
+        return kCwSpeedMinWpm;
+    }
+    return static_cast<int>(
+        std::lround(static_cast<double>(kCwSpeedMinWpm) + static_cast<double>(clamped) * 42.0 / 255.0));
+}
+
 // ---------------------------------------------------------------------------
 // Modes
 // ---------------------------------------------------------------------------
@@ -318,11 +397,11 @@ std::optional<CivMode> modeFromNeutral(const std::string& neutral, bool& dataMod
     const std::string u = upper(neutral);
     dataModeOut = false;
 
-    if (u == "LSB")  return CivMode::Lsb;
-    if (u == "USB")  return CivMode::Usb;
-    if (u == "AM")   return CivMode::Am;
-    if (u == "CW" || u == "CWU") return CivMode::Cw;
-    if (u == "CWL")  return CivMode::CwR;
+    if (u == "LSB")  { return CivMode::Lsb; }
+    if (u == "USB")  { return CivMode::Usb; }
+    if (u == "AM")   { return CivMode::Am; }
+    if (u == "CW" || u == "CWU") { return CivMode::Cw; }
+    if (u == "CWL" || u == "CWR") { return CivMode::CwR; }
     if (u == "FM" || u == "NFM") return CivMode::Fm;
     if (u == "WFM" || u == "WBFM") return CivMode::Wfm;
     // The data modes are the SAME sideband with the DATA flag set — that flag
@@ -399,8 +478,9 @@ std::string upperMode(const std::string& mode)
 FilterLadder ladderFor(const std::string& mode)
 {
     const std::string u = upperMode(mode);
-    if (u == "CW" || u == "CWU" || u == "CWL")
+    if (u == "CW" || u == "CWU" || u == "CWL" || u == "CWR") {
         return {1200, 500, 250};
+    }
     if (u == "RTTY" || u == "RTTYR")
         return {2400, 500, 250};
     // SAM belongs here, and its absence was the visible bug: it fell through to
@@ -498,8 +578,9 @@ std::pair<int, int> passbandForModeAndFilter(const std::string& mode, int filter
     // CW is symmetric about the PITCH, not the carrier — the radio centres its
     // filter on the tone, and the slice frequency already is the tone.
     const std::string u = upperMode(mode);
-    if (u == "CW" || u == "CWU" || u == "CWL")
+    if (u == "CW" || u == "CWU" || u == "CWL" || u == "CWR") {
         return {-width / 2, width / 2};
+    }
 
     if (!isSingleSideband(mode))
         return {-width / 2, width / 2};   // AM, SAM, FM, WFM straddle the carrier
@@ -685,8 +766,9 @@ int passbandCentreHz(const std::string& mode, int widthHz) noexcept
     const std::string u = upperMode(mode);
     // CW's slice frequency IS the tone (see passbandForModeAndFilter), so the
     // passband is centred on it and the offset here is zero.
-    if (u == "CW" || u == "CWU" || u == "CWL")
+    if (u == "CW" || u == "CWU" || u == "CWL" || u == "CWR") {
         return 0;
+    }
     if (!isSingleSideband(mode))
         return 0;   // AM, SAM, FM, WFM straddle the carrier
     // The RTTY mark frequency is configurable (SET 0050: 1275/1615/2125 Hz)
@@ -1077,6 +1159,154 @@ std::optional<RepeaterToneRegister> decodeRepeaterToneRegister(
 std::vector<std::uint8_t> cmdReadTransmitFrequency(std::uint8_t to)
 {
     return buildFrameSub(to, cmd::kControl, control::kReadTxFreq);
+}
+
+std::optional<std::uint64_t> decodeTransmitFrequency(std::span<const std::uint8_t> payload)
+{
+    return decodeFreqExact(payload, kFreqBytes);
+}
+
+std::vector<std::uint8_t> cmdReadToneSquelch(std::uint8_t to)
+{
+    return cmdReadFunction(to, func::kToneSquelch);
+}
+
+std::vector<std::uint8_t> cmdSetToneSquelch(std::uint8_t to, bool on)
+{
+    return cmdSetFunction(to, func::kToneSquelch, on ? 1 : 0);
+}
+
+std::optional<bool> decodeBoolFunction(std::span<const std::uint8_t> payload)
+{
+    if (payload.size() != 1 || payload[0] > 0x01) {
+        return std::nullopt;
+    }
+    return payload[0] != 0;
+}
+
+std::vector<std::uint8_t> cmdReadCompositeSquelch(std::uint8_t to)
+{
+    return cmdReadMeter(to, meter::kCompositeSquelch);
+}
+
+std::optional<bool> decodeSquelchOpen(std::span<const std::uint8_t> payload)
+{
+    return decodeBoolFunction(payload);
+}
+
+std::vector<std::uint8_t> cmdReadIfFilterShape(std::uint8_t to)
+{
+    return cmdReadFunction(to, func::kIfFilterShape);
+}
+
+std::vector<std::uint8_t> cmdSetIfFilterShape(std::uint8_t to, IfFilterShape shape)
+{
+    return cmdSetFunction(to, func::kIfFilterShape, static_cast<int>(shape));
+}
+
+std::optional<IfFilterShape> decodeIfFilterShape(std::span<const std::uint8_t> payload)
+{
+    if (payload.size() != 1 || payload[0] > 0x01) {
+        return std::nullopt;
+    }
+    return static_cast<IfFilterShape>(payload[0]);
+}
+
+std::vector<std::uint8_t> cmdReadAgcTimeConstant(std::uint8_t to)
+{
+    return buildFrameSub(to, cmd::kSetting, settingSub::kAgcTimeConstant);
+}
+
+std::vector<std::uint8_t> cmdSetAgcTimeConstant(std::uint8_t to, int code)
+{
+    const std::array<std::uint8_t, 1> body{
+        encodeBcdByte(std::clamp(code, 0, kAgcTimeConstantMax))};
+    return buildFrameSub(to, cmd::kSetting, settingSub::kAgcTimeConstant, body);
+}
+
+std::optional<int> decodeAgcTimeConstant(std::span<const std::uint8_t> payload)
+{
+    if (payload.size() != 1) {
+        return std::nullopt;
+    }
+    const std::uint8_t byte = payload[0];
+    if ((byte & 0x0f) > 9 || ((byte >> 4) & 0x0f) > 9) {
+        return std::nullopt;
+    }
+    const int value = decodeBcdByte(byte);
+    if (value < 0 || value > kAgcTimeConstantMax) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<double> agcTimeConstantSeconds(int code, bool amMode) noexcept
+{
+    static constexpr std::array<double, 14> kSsbSeconds{
+        0.0, 0.1, 0.2, 0.3, 0.5, 0.8, 1.2, 1.6, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0};
+    static constexpr std::array<double, 14> kAmSeconds{
+        0.0, 0.3, 0.5, 0.8, 1.2, 1.6, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+    if (code < 0 || code > kAgcTimeConstantMax) {
+        return std::nullopt;
+    }
+    const auto index = static_cast<std::size_t>(code);
+    return amMode ? kAmSeconds[index] : kSsbSeconds[index];
+}
+
+std::vector<std::uint8_t> cmdReadApfWidth(std::uint8_t to)
+{
+    return cmdReadFunction(to, func::kApf);
+}
+
+std::vector<std::uint8_t> cmdSetApfWidth(std::uint8_t to, ApfWidth width)
+{
+    return cmdSetFunction(to, func::kApf, static_cast<int>(width));
+}
+
+std::optional<ApfWidth> decodeApfWidth(std::span<const std::uint8_t> payload)
+{
+    if (payload.size() != 1 || payload[0] > 0x03) {
+        return std::nullopt;
+    }
+    return static_cast<ApfWidth>(payload[0]);
+}
+
+std::vector<std::uint8_t> cmdReadApfCenter(std::uint8_t to)
+{
+    return cmdReadLevel(to, level::kApfCenter);
+}
+
+std::vector<std::uint8_t> cmdSetApfCenter(std::uint8_t to, int raw)
+{
+    return cmdSetLevel(to, level::kApfCenter, raw);
+}
+
+int apfCenterRawToOffsetHz(int raw) noexcept
+{
+    const int clamped = std::clamp(raw, 0, 255);
+    if (clamped == kApfCenterDefaultRaw) {
+        return 0;
+    }
+    const double span = clamped < kApfCenterDefaultRaw
+        ? static_cast<double>(kApfCenterDefaultRaw)
+        : static_cast<double>(255 - kApfCenterDefaultRaw);
+    const double scaled = static_cast<double>(clamped - kApfCenterDefaultRaw) / span
+        * static_cast<double>(kApfCenterMaxOffsetHz);
+    return static_cast<int>(std::lround(scaled / kApfCenterStepHz)) * kApfCenterStepHz;
+}
+
+int apfCenterOffsetHzToRaw(int offsetHz) noexcept
+{
+    const int clamped = std::clamp(offsetHz, -kApfCenterMaxOffsetHz, kApfCenterMaxOffsetHz);
+    if (clamped == 0) {
+        return kApfCenterDefaultRaw;
+    }
+    const double span = clamped < 0
+        ? static_cast<double>(kApfCenterDefaultRaw)
+        : static_cast<double>(255 - kApfCenterDefaultRaw);
+    const double raw = static_cast<double>(kApfCenterDefaultRaw)
+        + static_cast<double>(clamped) / static_cast<double>(kApfCenterMaxOffsetHz) * span;
+    return std::clamp(static_cast<int>(std::lround(raw)), 0, 255);
 }
 
 std::vector<std::uint8_t> cmdReadTuneOffset(std::uint8_t to, std::uint8_t sub)

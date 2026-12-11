@@ -3,7 +3,9 @@
 #include "core/AppSettings.h"
 #include "core/backends/icom/IcomProtocol.h"
 
+#include <QHostAddress>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QtGlobal>
 #include <QJsonObject>
 
@@ -46,7 +48,9 @@ quint16 portOr(const QJsonObject& obj, const char* field, quint16 fallback)
 
 QString marketKey(const QString& host, quint16 port)
 {
-    return QStringLiteral("%1|%2").arg(host.trimmed().toLower()).arg(port);
+    const QString normalized = IcomSettings::normalizeHost(host);
+    const QString keyHost = normalized.isEmpty() ? host.trimmed().toLower() : normalized;
+    return QStringLiteral("%1|%2").arg(keyHost).arg(port);
 }
 
 }  // namespace
@@ -136,15 +140,50 @@ void IcomSettings::setUsername(const QString& username)
     writeObj(obj);
 }
 
+QString IcomSettings::normalizeHost(const QString& host)
+{
+    QString cleaned = host.trimmed();
+    if (cleaned.startsWith(QLatin1Char('[')) && cleaned.endsWith(QLatin1Char(']'))
+        && cleaned.size() >= 2) {
+        cleaned = cleaned.mid(1, cleaned.size() - 2).trimmed();
+    }
+    if (cleaned.isEmpty()) {
+        return {};
+    }
+    for (const QChar ch : cleaned) {
+        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7F) {
+            return {};
+        }
+    }
+    const QHostAddress addr(cleaned);
+    if (!addr.isNull()) {
+        return addr.toString();
+    }
+    if (cleaned.size() > 1 && cleaned.endsWith(QLatin1Char('.'))) {
+        cleaned.chop(1);
+    }
+    static const QRegularExpression kHostNameRe(
+        QStringLiteral("^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$"));
+    if (cleaned.size() <= 253 && kHostNameRe.match(cleaned).hasMatch()) {
+        return cleaned.toLower();
+    }
+    return {};
+}
+
 QString IcomSettings::lastHost()
 {
-    return readObj().value(QLatin1String(kFieldLastHost)).toString();
+    return normalizeHost(readObj().value(QLatin1String(kFieldLastHost)).toString());
 }
 
 void IcomSettings::setLastHost(const QString& host)
 {
     QJsonObject obj = readObj();
-    obj[QLatin1String(kFieldLastHost)] = host;
+    const QString normalized = normalizeHost(host);
+    if (normalized.isEmpty()) {
+        obj.remove(QLatin1String(kFieldLastHost));
+    } else {
+        obj[QLatin1String(kFieldLastHost)] = normalized;
+    }
     writeObj(obj);
 }
 

@@ -110,6 +110,11 @@ struct IcomCivBackendTestAccess {
         identity.data = {model};
         backend.onCivFrame(identity,7);
         (void)backend.m_civScheduler.reset();
+        backend.m_connectHydrating = false;
+        backend.updateReadPipelineWidth();
+        backend.m_civTrace.clear();
+        backend.m_lanOutputReadStartedAt.reset();
+        backend.m_lanOutputUnknownWarned = false;
         if (knownLanOutput) { backend.m_lanOutput = 0; }
     }
     static void inject(IcomCivBackend& backend, std::vector<std::uint8_t> body,
@@ -134,6 +139,12 @@ struct IcomCivBackendTestAccess {
     {
         return sent(b, wire) || std::ranges::any_of(b.m_civScheduler.m_queue,
             [&](const auto& queued) { return queued.request.frame == wire; });
+    }
+    static bool inFlightAny(const IcomCivBackend& b, const std::vector<std::uint8_t>& frame)
+    {
+        const std::string key = b.semanticKey(frame);
+        return std::ranges::any_of(b.m_civScheduler.m_inFlight,
+            [&](const auto& slot) { return slot.request.key == key; });
     }
     static int borrowedSlot(const IcomCivBackend& b, int receiver) { return b.m_receivers[receiver].borrowedSlot; }
     static std::size_t snapshots(const IcomCivBackend& b) { return b.m_dualSavedPresets.size(); }
@@ -479,8 +490,9 @@ void checkLanOutputStartup()
     using Access = IcomCivBackendTestAccess;
     LanOutputStartup delayed(0x8e), unanswered(0x98), rejected(0xb2);
     const auto afIf = cmdReadSetting(0x50, delayed.item);
+    // Queue two operator reads ahead of AF/IF so after one timeout wave, AF/IF still waits.
+    Access::queueOperatorMenuRead(delayed.backend, 63);
     Access::queueOperatorMenuRead(delayed.backend, 64);
-    Access::queueOperatorMenuRead(delayed.backend, 65);
     for (auto* startup : {&delayed, &unanswered, &rejected}) {
         Access::pollLan(startup->backend);
         startup->feedAudio();
@@ -499,11 +511,11 @@ void checkLanOutputStartup()
     Access::pollLan(delayed.backend);
     check(!Access::sent(delayed.backend, afIf) && delayed.warnings.isEmpty(),
           "over five seconds in the startup queue does not warn about an unsent AF/IF read");
-    Access::inject(delayed.backend, {0x1a, 0x05, 0x00, 0x65, 0x00});
+    Access::inject(delayed.backend, {0x1a, 0x05, 0x00, 0x64, 0x00});
     Access::pump(delayed.backend);
-    check(Access::inFlight(delayed.backend, afIf), "AF/IF gets the first available startup control slot");
+    check(Access::inFlightAny(delayed.backend, afIf), "AF/IF gets the first available startup control slot");
     Access::inject(delayed.backend, {0x1a, 0x05, 0x00, 0x66, 0x00});
-    check(Access::inFlight(delayed.backend, afIf) && delayed.backend.profileMap().value("lanOutput") == -1,
+    check(Access::inFlightAny(delayed.backend, afIf) && delayed.backend.profileMap().value("lanOutput") == -1,
           "a reply for another menu item leaves AF/IF pending");
     delayed.reply(0);
     delayed.feedAudio();
@@ -558,16 +570,16 @@ void checkLanOutputReconnect()
     startup.feedAudio();
     check(startup.audioFrames == frames, "after a reconnect, audio waits for this session's AF readback");
 
-    Access::queueOperatorMenuRead(startup.backend, 92);  // IC-7610 DATA1 input, ahead of AF/IF
+    Access::queueOperatorMenuRead(startup.backend, 92);  // IC-7610 DATA1 input
     Access::pollLan(startup.backend);
     Access::expireLanGrace(startup.backend);
     Access::pollLan(startup.backend);
-    check(!Access::inFlight(startup.backend, afIf) && startup.warnings.isEmpty(),
+    check(!Access::inFlightAny(startup.backend, afIf) && startup.warnings.isEmpty(),
           "after a reconnect, the previous session's grace clock does not warn about an unsent read");
     Access::inject(startup.backend, {0xfa});
     Access::pump(startup.backend);
     Access::pollLan(startup.backend);
-    check(Access::inFlight(startup.backend, afIf) && startup.warnings.isEmpty(),
+    check(Access::inFlightAny(startup.backend, afIf) && startup.warnings.isEmpty(),
           "after a reconnect, the grace period starts when this session sends AF/IF");
     Access::expireLanGrace(startup.backend);
     Access::pollLan(startup.backend);
@@ -1009,6 +1021,11 @@ int main(int argc, char** argv)
               && IcomCivBackendTestAccess::audioFrames(backend,1) == inputFrames,
               "native stereo fragments advance MAIN/SUB on the same sample timeline");
         IcomCivBackendTestAccess::audio(backend,pcm);
+        check(sliceAudio[0] && sliceAudio[1] && speakerFrames == 0,
+              "TX-to-RX MONI tail mutes speaker mix while preserving per-slice decoder audio");
+        // Confirming MONI OFF (16 45 00) immediately clears the TX-to-RX tail.
+        IcomCivBackendTestAccess::inject(backend, {0x16, 0x45, 0x00});
+        IcomCivBackendTestAccess::audio(backend,pcm);
         check(sliceAudio[0] && sliceAudio[1] && speakerFrames, "stereo RX produces separate decoder feeds and one speaker mix");
         for (int block = 0; block < 3; ++block) { IcomCivBackendTestAccess::audio(backend,pcm); }
         check(std::abs(receiverSample[0] - 0.25f) < 0.001f
@@ -1141,6 +1158,164 @@ int main(int argc, char** argv)
         check(IcomCivBackendTestAccess::inFlightReadKey(levels, read)
                   == IcomCivBackendTestAccess::writeKey(levels, write),
               "a receiver-addressed MAIN read shares its write's generation key");
+    }
+
+    // ---- Stage 2B IC-7851 & Dual-Receiver Full Completion -----------------
+    {
+        using Access = IcomCivBackendTestAccess;
+        RadioModel radio;
+        if (!radio.rebuildBackendForTest(QStringLiteral("icom"))) { return 1; }
+        auto& backend = static_cast<IcomCivBackend&>(*radio.backend());
+        backend.disconnectRadio();
+        // Prepare and inspect the connect hydration burst before clearing.
+        IcomCivBackend hydrate;
+        bool connectEmittedUnconfirmedGain = false;
+        QObject::connect(&hydrate, &IRadioBackend::sliceChanged,
+            [&](int id, const SliceDelta& d) {
+                if (id == 0 && d.audioGain) { connectEmittedUnconfirmedGain = true; }
+            });
+        Access::prepare(hydrate, 0x8e);
+        check(!connectEmittedUnconfirmedGain,
+              "IC-7851 publishDualPan(0) does not emit unconfirmed audioGain before 29 00 14 01");
+        // Verify connect does NOT overwrite front-panel scope mode (27 14 00 03).
+        check(!Access::sent(hydrate, cmdScopeMode(0x50, 3, 0)),
+              "IC-7851 connect preserves front-panel scope mode (no 27 14 00 03 write)");
+        check(hydrate.capabilities().canRefreshMemories,
+              "IC-7851 exposes native memory refresh capability");
+        check(hydrate.capabilities().fmToneModes.contains(QStringLiteral("ctcss_txrx")),
+              "IC-7851 exposes Basic FM TSQL tone modes");
+        check(hydrate.capabilities().hasSupplyVoltageTelemetry
+                  && hydrate.capabilities().hasPaCurrentTelemetry,
+              "IC-7851 exposes Vd and Id meter telemetry");
+
+        // Verify opening SUB pan preserves an earlier 29 01 14 01 readback (never clobbers with 100)
+        // and does not emit 100 when SUB AF gain is unconfirmed.
+        {
+            IcomCivBackend unconfirmedSub;
+            Access::prepare(unconfirmedSub, 0x8e);
+            bool sawUnconfirmedSubGain = false;
+            QObject::connect(&unconfirmedSub, &IRadioBackend::sliceChanged,
+                [&](int id, const SliceDelta& d) {
+                    if (id == 1 && d.audioGain) { sawUnconfirmedSubGain = true; }
+                });
+            check(unconfirmedSub.createPanadapter(), "unconfirmed SUB pan opens");
+            Access::inject(unconfirmedSub, {0x07, 0xc2, 1});
+            Access::inject(unconfirmedSub, {0x27, 0x14, 1, 3});
+            check(!sawUnconfirmedSubGain,
+                  "opening SUB pan does not emit unconfirmed audioGain = 100");
+        }
+
+        // Verify SUB receiver 29 01 controls and readbacks (G1-5).
+        Access::prepare(backend, 0x8e);
+        // Hydrate SUB AF gain (raw 77 -> 30%) before opening SUB pan.
+        Access::inject(backend, {0x29, 0x01, 0x14, 0x01, 0x00, 0x77});
+        int openSubGain = -1;
+        QObject::connect(&backend, &IRadioBackend::sliceChanged,
+            [&](int id, const SliceDelta& d) {
+                if (id == 1 && d.audioGain) { openSubGain = *d.audioGain; }
+            });
+        check(backend.createPanadapter(), "IC-7851 opens SUB for 29 01 control verification");
+        Access::inject(backend, {0x07, 0xc2, 1});
+        Access::inject(backend, {0x27, 0x14, 1, 3});
+        check(openSubGain == 30,
+              "opening SUB pan preserves earlier confirmed 29 01 14 01 AF gain");
+        Access::clearCommands(backend);
+
+        int subAfGain = -1;
+        int subSquelch = -1;
+        QString subAgc;
+        int subNrLevel = -1;
+        bool subNr = false;
+        bool subNb = false;
+        bool subAnf = false;
+        bool subMn = false;
+        QString subToneMode;
+        int subPreamp = -1;
+        int subAtten = -1;
+        QObject::connect(&backend, &IRadioBackend::sliceChanged,
+            [&](int id, const SliceDelta& d) {
+                if (id != 1) { return; }
+                if (d.audioGain) { subAfGain = *d.audioGain; }
+                if (d.squelchLevel) { subSquelch = *d.squelchLevel; }
+                if (d.agcMode) { subAgc = *d.agcMode; }
+                if (d.nr) { subNr = *d.nr; }
+                if (d.nrLevel) { subNrLevel = *d.nrLevel; }
+                if (d.nb) { subNb = *d.nb; }
+                if (d.anf) { subAnf = *d.anf; }
+                if (d.mn) { subMn = *d.mn; }
+                if (d.fmToneMode) { subToneMode = *d.fmToneMode; }
+            });
+        QObject::connect(&backend, &IRadioBackend::panPreampChanged,
+            [&](const QString& pan, int step) { if (pan == QLatin1String("1")) { subPreamp = step; } });
+        QObject::connect(&backend, &IRadioBackend::panAttenuatorChanged,
+            [&](const QString& pan, int step) { if (pan == QLatin1String("1")) { subAtten = step; } });
+
+        // AF gain writes 29 01 14 01 (and does NOT emit optimistically).
+        backend.setSliceAudioGain(1, 50);
+        check(subAfGain == -1
+                  && Access::sentOrQueued(backend,
+                      buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,4>{0x14, 0x01, 0x01, 0x28})),
+              "SUB AF gain writes 29 01 14 01 without optimistic emission");
+        Access::inject(backend, {0x29, 0x01, 0x14, 0x01, 0x01, 0x28});
+        check(subAfGain == 50, "SUB AF gain 29 01 14 01 readback publishes sliceChanged(1)");
+
+        // Squelch, AGC, Preamp, ATT, NR, NB, ANF, MN, TSQL all route through 29 01.
+        Access::clearCommands(backend);
+        backend.setSliceSquelch(1, true, 40);
+        backend.setSliceAgc(1, QStringLiteral("fast"), 0);
+        backend.setPanPreamp(QStringLiteral("1"), 2);
+        backend.setPanAttenuator(QStringLiteral("1"), 2); // 6 dB on IC-7851 8-step ladder
+        backend.setSliceNoiseReduction(1, true, 50);
+        backend.setSliceNoiseBlanker(1, NoiseBlankerKind::Impulse, 30, kDefaultNoiseBlankerFill);
+        backend.setSliceAutoNotch(1, true);
+        backend.setSliceManualNotch(1, true, 60);
+        backend.setSliceFmToneMode(1, QStringLiteral("ctcss_txrx"));
+        check(Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x12, 0x01}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x02, 0x02}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,2>{0x11, 0x06}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x40, 0x01}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x22, 0x01}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x41, 0x01}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x48, 0x01}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x42, 0x00}))
+                  && Access::sentOrQueued(backend, buildFrameSub(0x50, 0x29, 1, std::array<std::uint8_t,3>{0x16, 0x43, 0x01})),
+              "all SUB controls route cleanly through 29 01 with Basic TSQL mutual exclusion");
+
+        // Verify 29 01 readbacks update SUB slice and pan state.
+        Access::inject(backend, {0x29, 0x01, 0x14, 0x03, 0x01, 0x02});
+        Access::inject(backend, {0x29, 0x01, 0x16, 0x12, 0x01});
+        Access::inject(backend, {0x29, 0x01, 0x16, 0x02, 0x02});
+        Access::inject(backend, {0x29, 0x01, 0x11, 0x06});
+        Access::inject(backend, {0x29, 0x01, 0x16, 0x40, 0x01});
+        Access::inject(backend, {0x29, 0x01, 0x14, 0x06, 0x01, 0x36}); // step 8 -> 53%
+        Access::inject(backend, {0x29, 0x01, 0x16, 0x22, 0x01});
+        Access::inject(backend, {0x29, 0x01, 0x16, 0x41, 0x01});
+        Access::inject(backend, {0x29, 0x01, 0x16, 0x48, 0x01});
+        Access::inject(backend, {0x29, 0x01, 0x16, 0x43, 0x01});
+        check(subSquelch == 40 && subAgc == QLatin1String("fast") && subPreamp == 2
+                  && subAtten == 2 && subNr && subNrLevel == nrRawToPercent(136)
+                  && subNb && subAnf && subMn && subToneMode == QLatin1String("ctcss_txrx"),
+              "SUB 29 01 readbacks decode into sliceChanged(1) and panChanged(1)");
+
+        // Verify post-27 1E blank all-zero sweep suppression on dual-RX (G7-4).
+        Access::clearCommands(backend);
+        const std::uint64_t framesBefore = Access::scopeFrames(backend, 0);
+        // Dispatch a 27 1E write to arm blankSweepUntilMs.
+        backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("scope.preset"),
+                                99, QStringLiteral("6 4 14000000 14200000"));
+        std::vector<std::uint8_t> blankSweep{0x27, 0, 0, 1, 1, 3};
+        const auto lowEdge = encodeFreq(14'000'000);
+        const auto highEdge = encodeFreq(14'200'000);
+        blankSweep.insert(blankSweep.end(), lowEdge.begin(), lowEdge.end());
+        blankSweep.insert(blankSweep.end(), highEdge.begin(), highEdge.end());
+        blankSweep.push_back(0);
+        blankSweep.resize(blankSweep.size() + 689, 0); // all-zero sweep
+        Access::inject(backend, blankSweep);
+        check(Access::scopeFrames(backend, 0) == framesBefore,
+              "dual-RX suppresses post-27 1E all-zero blank sweep");
+        Access::inject(backend, makeScope(0, 3, 14'000'000, 14'200'000));
+        check(Access::scopeFrames(backend, 0) == framesBefore + 1,
+              "subsequent non-zero sweep publishes normally after blank sweep drop");
     }
     return failures ? 1 : 0;
 }

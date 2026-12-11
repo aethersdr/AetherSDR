@@ -27,6 +27,14 @@ namespace AetherSDR::icom {
 // defaults that record is seeded with.
 inline constexpr int kScopePointsIc705 = 475;
 inline constexpr int kScopeMaxAmplitude = 160;   // the published data range, 0..160
+inline constexpr double kScopeDbPerUnitIc705 = 0.5;
+inline constexpr double kScopeSpanDbIc705 = kScopeMaxAmplitude * kScopeDbPerUnitIc705;
+
+inline constexpr int kScopePointsIc7851 = 689;
+inline constexpr int kScopeMaxAmplitudeIc7851 = 200;
+inline constexpr int kScopeDivisionsUsbIc7851 = 15;
+inline constexpr double kScopeDbPerUnitIc7851 = 0.72;
+inline constexpr double kScopeSpanDbIc7851 = kScopeMaxAmplitudeIc7851 * kScopeDbPerUnitIc7851;
 
 struct ScopeGeometry {
     int points       = kScopePointsIc705;
@@ -36,6 +44,16 @@ struct ScopeGeometry {
     // CI-V guide, not inferred.
     int divisionsLan = 1;
     int divisionsUsb = 11;
+
+    [[nodiscard]] static constexpr ScopeGeometry ic705() noexcept
+    {
+        return {kScopePointsIc705, kScopeMaxAmplitude, 1, 11};
+    }
+
+    [[nodiscard]] static constexpr ScopeGeometry ic7851() noexcept
+    {
+        return {kScopePointsIc7851, kScopeMaxAmplitudeIc7851, 1, kScopeDivisionsUsbIc7851};
+    }
 };
 
 enum class ScopeMode : std::uint8_t {
@@ -98,7 +116,7 @@ struct ScopeCalibration {
     // Display value 0 maps here.
     double floorDbm = -140.0;
     // Display value maxAmplitude maps to floorDbm + spanDb.
-    double spanDb = 80.0;
+    double spanDb = kScopeSpanDbIc705;
     // The radio's own reference level (0x27 0x19), in dB. Shifts the whole
     // trace; read it back rather than assuming zero, because the operator can
     // change it from the front panel and we would otherwise track 20 dB out.
@@ -107,6 +125,15 @@ struct ScopeCalibration {
     // reads this yet; it exists so the UI can eventually distinguish "estimated"
     // from "measured" rather than the distinction living only in a comment.
     bool measured = false;
+
+    [[nodiscard]] static constexpr ScopeCalibration forGeometry(const ScopeGeometry& geom) noexcept
+    {
+        ScopeCalibration cal;
+        if (geom.points == kScopePointsIc7851 && geom.maxAmplitude == kScopeMaxAmplitudeIc7851) {
+            cal.spanDb = kScopeSpanDbIc7851;
+        }
+        return cal;
+    }
 };
 
 // Convert one sweep to dBm using `cal`. Length matches frame.raw.
@@ -155,7 +182,11 @@ public:
         std::size_t expected;
         std::size_t received;
     };
-    explicit ScopeDecoder(ScopeGeometry geom = {}) : m_geom(geom) {}
+    ScopeDecoder() = default;
+    explicit ScopeDecoder(ScopeGeometry geom)
+        : m_geom(geom)
+        , m_geometryLocked(geom.points > 0)
+    {}
 
     // Feed one CI-V frame. Returns a complete sweep when this frame finished
     // one; nullopt while a multi-division sweep is still assembling, or when
@@ -163,13 +194,16 @@ public:
     [[nodiscard]] std::optional<ScopeFrame> feed(const CivFrame& frame);
 
     void reset() noexcept;
+    void setGeometry(ScopeGeometry geom) noexcept;
     [[nodiscard]] const ScopeGeometry& geometry() const noexcept { return m_geom; }
+    [[nodiscard]] bool geometryLocked() const noexcept { return m_geometryLocked; }
     // Diagnostic for the most recent feed; absent for incomplete/ignored frames.
     [[nodiscard]] const std::optional<Rejection>& rejection() const noexcept { return m_rejection; }
 
 private:
     std::optional<Rejection> m_rejection;
     ScopeGeometry m_geom;
+    bool m_geometryLocked = false;
     ScopeFrame m_partial;
     bool m_assembling = false;
     int  m_expectedDivision = 0;

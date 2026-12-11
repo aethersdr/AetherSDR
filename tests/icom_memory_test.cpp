@@ -94,6 +94,24 @@ std::vector<std::uint8_t> ic7300Record()
     putName(p);
     return p;
 }
+
+std::vector<std::uint8_t> ic7851Record()
+{
+    // IC-7851 1A 00 reply payload: 2B channel + 1B select + 14B single VFO block + 10B name = 27B.
+    std::vector<std::uint8_t> p(27, 0x20);
+    p[0] = 0x00; p[1] = 0x17;
+    p[2] = 0x01; // star select 1, non-split
+    const std::vector<std::uint8_t> freq = encodeFreq(14'074'000);
+    std::copy(freq.begin(), freq.end(), p.begin() + 3);
+    p[8] = 0x01; // USB
+    p[9] = 0x02; // FIL2
+    p[10] = 0x20; // DATA variant D2 (high nibble 2), tone OFF (low nibble 0)
+    p[11] = 0x00; p[12] = 0x08; p[13] = 0x85; // 88.5 Hz
+    p[14] = 0x00; p[15] = 0x08; p[16] = 0x85; // 88.5 Hz
+    const char name[] = "20M FT8   ";
+    std::copy(std::begin(name), std::end(name) - 1, p.begin() + 17);
+    return p;
+}
 }  // namespace
 
 int main()
@@ -194,8 +212,108 @@ int main()
     const auto recall = buildExtendedMemoryRecallFrames(
         0xA2, CivMode::Fm, false, 2, RepeaterOffsetDirection::Up,
         600'000, 0x09, 100.0, 100.0, 23, false, false);
-    check(recall && recall->size() == 7,
-          "extended IC-705/IC-9700 recall preserves the ordered command plan");
+    check(recall && recall->size() == 6
+              && (*recall)[0] == cmdSetVfoMode(0xA2, CivMode::Fm, false, 2)
+              && (*recall)[1] == cmdSetRepeaterOffsetDirection(0xA2, RepeaterOffsetDirection::Up)
+              && (*recall)[2] == cmdSetRepeaterOffset(0xA2, 600'000)
+              && (*recall)[3] == cmdSetRepeaterToneRegister(0xA2, repeaterTone::kTxCtcss, 1000)
+              && (*recall)[4] == cmdSetRepeaterToneRegister(0xA2, repeaterTone::kRxCtcss, 1000)
+              && (*recall)[5] == cmdSetFunction(0xA2, repeaterAccess::kFunction, 0x09),
+          "extended CTCSS TX/RX recall orders 26 00 -> 0F -> 0D -> 1B 00/01 -> 16 5D and skips unused DTCS");
+
+    const auto recallNoMode = buildExtendedMemoryRecallFrames(
+        0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Simplex,
+        0, 0x00, 0.0, 0.0, 0, false, false, false);
+    check(recallNoMode && recallNoMode->size() == 2
+              && (*recallNoMode)[0]
+                  == cmdSetRepeaterOffsetDirection(0xA4, RepeaterOffsetDirection::Simplex)
+              && (*recallNoMode)[1] == cmdSetFunction(0xA4, repeaterAccess::kFunction, 0x00),
+          "simplex tone-off recall with includeMode=false skips 26 00, 0D, and all 1B writes");
+
+    const auto recallTxOnly = buildExtendedMemoryRecallFrames(
+        0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Down,
+        600'000, 0x01, 141.3, 0.0, 23, false, false);
+    check(recallTxOnly && recallTxOnly->size() == 5
+              && (*recallTxOnly)[1]
+                  == cmdSetRepeaterOffsetDirection(0xA4, RepeaterOffsetDirection::Down)
+              && (*recallTxOnly)[2] == cmdSetRepeaterOffset(0xA4, 600'000)
+              && (*recallTxOnly)[3]
+                  == cmdSetRepeaterToneRegister(0xA4, repeaterTone::kTxCtcss, 1413)
+              && (*recallTxOnly)[4] == cmdSetFunction(0xA4, repeaterAccess::kFunction, 0x01),
+          "TONE-only recall writes 1B 00 and omits 1B 01/1B 02");
+
+    const auto recallZeroTone = buildExtendedMemoryRecallFrames(
+        0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Down,
+        600'000, 0x01, 0.0, 0.0, 23, false, false);
+    check(recallZeroTone && recallZeroTone->size() == 4
+              && (*recallZeroTone)[3] == cmdSetFunction(0xA4, repeaterAccess::kFunction, 0x01),
+          "extended recall never emits an invalid 000.0 Hz CTCSS register write");
+
+    const auto recallDtcsSimplex = buildExtendedMemoryRecallFrames(
+        0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Simplex,
+        600'000, 0x03, 0.0, 0.0, 23, true, false);
+    check(recallDtcsSimplex && recallDtcsSimplex->size() == 4
+              && (*recallDtcsSimplex)[1]
+                  == cmdSetRepeaterOffsetDirection(0xA4, RepeaterOffsetDirection::Simplex)
+              && (*recallDtcsSimplex)[2]
+                  == cmdSetRepeaterToneRegister(0xA4, repeaterTone::kDtcs, 23, true, false)
+              && (*recallDtcsSimplex)[3] == cmdSetFunction(0xA4, repeaterAccess::kFunction, 0x03),
+          "simplex DTCS recall omits 0D and emits 1B 02 before 16 5D");
+
+    const auto recallMixed = buildExtendedMemoryRecallFrames(
+        0xA4, CivMode::Fm, false, 1, RepeaterOffsetDirection::Up,
+        5'000'000, 0x07, 100.0, 0.0, 23, false, true);
+    check(recallMixed && recallMixed->size() == 6
+              && (*recallMixed)[3]
+                  == cmdSetRepeaterToneRegister(0xA4, repeaterTone::kTxCtcss, 1000)
+              && (*recallMixed)[4]
+                  == cmdSetRepeaterToneRegister(0xA4, repeaterTone::kDtcs, 23, false, true)
+              && (*recallMixed)[5] == cmdSetFunction(0xA4, repeaterAccess::kFunction, 0x07),
+          "mixed CTCSS TX / DTCS RX recall emits 1B 00 and 1B 02 before 16 5D");
+
+    // IC-7851 single-VFO 1A 00 memory decode.
+    check(cmdReadMemory(0x8E, MemoryDialect::Ic7851, -1, 17)
+              == std::vector<std::uint8_t>({0xFE, 0xFE, 0x8E, 0xE0, 0x1A,
+                                            0x00, 0x00, 0x17, 0xFD}),
+          "IC-7851 memory read address is two-byte BCD channel");
+    check(memoryIndex(MemoryDialect::Ic7851, -1, 1) == 0
+              && memoryIndex(MemoryDialect::Ic7851, -1, 99) == 98,
+          "IC-7851 channel index maps 1..99 to 0..98");
+
+    const auto blank7851 = decodeMemory(
+        MemoryDialect::Ic7851, std::vector<std::uint8_t>{0x00, 0x17, 0xFF});
+    check(blank7851 && !blank7851->occupied && blank7851->channel == 17,
+          "IC-7851 blank memory decodes as unoccupied");
+
+    const auto m7851 = decodeMemory(MemoryDialect::Ic7851, ic7851Record());
+    check(m7851 && m7851->occupied && m7851->group == -1 && m7851->channel == 17
+              && m7851->frequencyHz == 14'074'000ULL && m7851->mode == "DIGU"
+              && m7851->filter == 2 && m7851->dataMode == 2 && !m7851->split
+              && m7851->recallable && m7851->name == "20M FT8",
+          "IC-7851 27-byte single-VFO memory (14B VFO + 10B name + D2 variant) decodes");
+
+    auto trimmed7851 = ic7851Record();
+    trimmed7851.resize(24);
+    const auto m7851Trimmed = decodeMemory(MemoryDialect::Ic7851, trimmed7851);
+    check(m7851Trimmed && m7851Trimmed->occupied && m7851Trimmed->name == "20M FT8",
+          "IC-7851 memory with trimmed trailing name spaces decodes cleanly");
+
+    auto psk7851 = ic7851Record();
+    psk7851[8] = 0x12;
+    psk7851[10] = 0x00;
+    const auto m7851Psk = decodeMemory(MemoryDialect::Ic7851, psk7851);
+    check(m7851Psk && m7851Psk->occupied && m7851Psk->mode == "PSK" && !m7851Psk->recallable,
+          "IC-7851 PSK memory decodes as visible display-only");
+
+    auto badData7851 = ic7851Record();
+    badData7851[10] = 0x40;
+    check(!decodeMemory(MemoryDialect::Ic7851, badData7851),
+          "IC-7851 rejects DATA variant above D3");
+
+    auto oversized7851 = ic7851Record();
+    oversized7851.push_back(0x20);
+    check(!decodeMemory(MemoryDialect::Ic7851, oversized7851),
+          "IC-7851 rejects payload longer than 27 bytes");
 
     if (failures == 0) {
         std::printf("icom_memory_test: all checks passed\n");
