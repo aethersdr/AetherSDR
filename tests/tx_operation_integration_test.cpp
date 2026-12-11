@@ -332,6 +332,25 @@ public:
         server.m_tciPttCancelPending = false;
         server.drainDeferredRoutingAndPtt();
     }
+    // An owed route finish waiting on its retry timer (#7589): until it runs,
+    // every drain returns before replaying deferred PTT input.
+    static void oweTciRouteRetry(TciServer& server)
+    {
+        server.m_owedRouteFinish = TciServer::OwedRouteFinish{};
+        if (!server.m_owedRouteRetryTimer) {
+            server.m_owedRouteRetryTimer = new QTimer(&server);
+            server.m_owedRouteRetryTimer->setSingleShot(true);
+        }
+        server.m_owedRouteRetryTimer->start(60000);
+    }
+    static void settleTciOwedRoute(TciServer& server)
+    {
+        server.m_owedRouteRetryTimer->stop();
+        server.m_owedRouteFinish.reset();
+        server.drainDeferredRoutingAndPtt();
+    }
+    static bool tciKeyUpHeldForRelease(const TciServer& server)
+    { return server.m_pendingTrxRequest && server.m_pendingTrxRequest->heldForRelease; }
 #endif
     static void stopEvidence(RadioModel& radio, const TxStopEvidence& evidence)
     {
@@ -4597,6 +4616,71 @@ void tciCwTextEndsWithItsClient()
     }
 }
 
+// #7812 follow-up: a key-up sent during the owner's own unkey is held until the
+// unkey edge's drain replays it. An owed route retry (#7589) can hold that
+// drain back, so the entry outlives the release. A new over keyed by the same
+// client in that gap must take its place: the hold timer must not decline it
+// mid-over, and the drain must not replay it once that over ends.
+void tciNewOverSupersedesItsHeldKeyUp()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    // The radio reports its own PTT, as a Flex does through interlock status:
+    // the TX edges below come only from radioKeyedEdge(), so the radio can
+    // stay keyed after the release, the window this test needs.
+    f.backend->caps.hasRadioPttReadback = true;
+    TciClient socket;
+    QStringList replies;
+    socket.textSink = [&replies](const QString& message) -> qint64 {
+        replies.append(message.trimmed());
+        return message.size();
+    };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    A::tciRequest(server, socket, true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::tciRequest(server, socket, false);     // release; the radio is still keyed
+    drain();
+    A::tciRequest(server, socket, true);      // held during the owner's own unkey
+    drain();
+    A::oweTciRouteRetry(server);
+    A::radioKeyedEdge(f.radio, false);        // the unkey edge's drain is held back
+    drain();
+    check(A::tciKeyUpHeldForRelease(server),
+          "held key-up: an owed route retry leaves it held after the release ends");
+
+    f.commands.clear();
+    replies.clear();
+    A::tciRequest(server, socket, true);      // a new over by the same client
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    check(f.commands.contains(QStringLiteral("mox:on")) && !A::hasDeferredTciRequest(server),
+          "held key-up: a new over by its client keys and takes the held entry's place");
+
+    AetherTest::pumpFor(1500);                // past the hold limit
+    check(!replies.contains(QStringLiteral("trx:0,false;"))
+              && !f.commands.contains(QStringLiteral("mox:off")),
+          "held key-up: the hold timer does not decline the new over");
+
+    A::tciRequest(server, socket, false);
+    drain();
+    A::radioKeyedEdge(f.radio, false);
+    drain();
+    A::settleTciOwedRoute(server);
+    drain();
+    check(f.commands.count(QStringLiteral("mox:on")) == 1,
+          "held key-up: it is not replayed after the new over ends");
+}
+
 void tciProducerLifetimes()
 {
     // Drive the production server handler with disconnected WebSocket
@@ -5166,6 +5250,7 @@ int main(int argc, char** argv)
     tciHardwareAndCwIgnoreDaxSelection();
     tciHostModulationIgnoresDaxSelection();
     tciProducerLifetimes();
+    tciNewOverSupersedesItsHeldKeyUp();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();

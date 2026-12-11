@@ -3042,6 +3042,9 @@ void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxReq
     // answering trx:true from that state would report a key-up never made.
     queuePendingTrxRequest(PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
                                                false, true });
+    qCDebug(lcCat) << "TCI PTT: trx" << request.trx
+                   << "held - the previous over is still unkeying; replayed once it ends,"
+                   << "declined after" << kTciPttReleaseHoldMs << "ms";
     const quint64 generation = ++m_heldKeyUpGeneration;
     const QPointer<TciServer> self(this);
     const QPointer<TciClient> requester(client);
@@ -3245,6 +3248,18 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             drainDeferredRoutingAndPtt();
         }
         return;
+    }
+
+    // The release that held this client's earlier key-up has ended, so this
+    // key-up starts a new over and takes that entry's place. Dropped here,
+    // before the asynchronous promote: otherwise the hold timer could decline,
+    // or a later drain replay, the request this over now keys with. The drain
+    // that replays a held key-up can be held back by an owed route (#7589).
+    if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease
+        && m_pendingTrxRequest->client == client) {
+        qCDebug(lcCat) << "TCI PTT: trx" << request.trx
+                       << "starts a new over - the key-up held during the last unkey is dropped";
+        m_pendingTrxRequest.reset();
     }
 
     if (m_tciPttClient && m_tciPttClient != client) {
