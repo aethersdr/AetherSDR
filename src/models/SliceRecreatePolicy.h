@@ -36,6 +36,11 @@ struct Inputs {
     double lastFreqMhz{0.0};
     // Client-persisted last mode (AppSettings "LastMode"). Empty means unset.
     QString lastMode;
+    // True when a slot is reserved for a program on the radio (an FT8 or WSPR
+    // receiver). On a one-pan connect the radio puts that slice on our restored
+    // pan, centered on its own frequency, so LastFrequency is the better guess
+    // for the operator. Which pan the reserved slice is on is not known (#7685).
+    bool radioProgramHoldsSlice{false};
 };
 
 struct Decision {
@@ -48,7 +53,9 @@ struct Decision {
 // Pure decision, no I/O. Reuse path: put the slice at the restored pan's own
 // center (radio-authoritative); LastFrequency may be on another band entirely
 // and land outside the span. LastFrequency / 14.225 are fallbacks only until
-// the pan's center is reported. Create path: LastFrequency or 14.225 MHz.
+// the pan's center is reported. The exception is a radio program holding a
+// slot: then LastFrequency, when set, is taken as the operator's (#7685).
+// Create path: LastFrequency or 14.225 MHz.
 inline Decision decide(const Inputs& in)
 {
     Decision d;
@@ -57,7 +64,9 @@ inline Decision decide(const Inputs& in)
 
     if (in.hasRestoredPan) {
         d.action = Action::ReuseRestoredPan;
-        if (in.restoredPanCenterMhz > 0.0) {
+        if (in.radioProgramHoldsSlice && in.lastFreqMhz > 0.0) {
+            d.freqMhz = in.lastFreqMhz;
+        } else if (in.restoredPanCenterMhz > 0.0) {
             d.freqMhz = in.restoredPanCenterMhz;
         } else if (in.lastFreqMhz > 0.0) {
             d.freqMhz = in.lastFreqMhz;

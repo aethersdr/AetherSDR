@@ -12877,6 +12877,8 @@ void RadioModel::ensureDefaultSlicePreferringRestoredPan()
         in.hasRestoredPan = true;
         in.restoredPanCenterMhz = restored->centerMhz();
     }
+    // Any reserved slot counts: which pan it sits on is not tracked (#7685).
+    in.radioProgramHoldsSlice = !m_reservedSlices.isEmpty();
 
     const SliceRecreatePolicy::Decision d = SliceRecreatePolicy::decide(in);
     const QString freqStr = QString::number(d.freqMhz, 'f', 6);
