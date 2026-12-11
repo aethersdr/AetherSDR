@@ -4152,10 +4152,10 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         && m_radioModel.declaredBands().contains(bandName, Qt::CaseInsensitive)) {
         // Radio-declared band (RadioModel::declaredBands): pass the name
         // through as the band-stack key (e.g. band=440 on an IC-9700 gateway).
-        // resolveBandStackKey() runs first, so native slots and same-named
-        // user XVTRs win (#4191); a declaring bridge must honour both bare Flex
-        // keys and its declared tokens. CaseInsensitive so "23CM" from
-        // CAT/memory recall matches.
+        // resolveBandStackKey() runs first, so native slots, same-named user
+        // XVTRs (#4191) and a valid user XVTR whose RF lies in the band win; a
+        // declaring bridge must honour both bare Flex keys and its declared
+        // tokens. CaseInsensitive so "23CM" from CAT/memory recall matches.
         stackKey = bandName;
     }
 
@@ -4173,7 +4173,7 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
             << " key=" << stackKey
             << " freq_hint_mhz=" << QString::number(freqMhz, 'f', 6)
             << " mode_hint=" << mode
-            << " xvtr=" << xvtrForBandSummary(bandName, xvtrs);
+            << " xvtr=" << xvtrForBandSummary(stackKey, xvtrs);
         // A band stack restore is radio-authoritative and may carry a dBm
         // range different from a just-released scale drag. Abandon that
         // client request before the band command so the restored range

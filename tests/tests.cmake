@@ -6634,6 +6634,7 @@ add_executable(xvtr_policy_test
 )
 target_include_directories(xvtr_policy_test PRIVATE src)
 target_link_libraries(xvtr_policy_test PRIVATE Qt6::Core)
+add_test(NAME xvtr_policy_test COMMAND xvtr_policy_test)
 
 # Client-side transverter RF<->IF translation for non-Flex backends
 add_executable(client_transverter_test

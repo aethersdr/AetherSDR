@@ -1,9 +1,13 @@
 #include "XvtrPolicy.h"
 
+#include "BandDefs.h"
+
 #include <QMap>
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <utility>
 
 namespace AetherSDR::XvtrPolicy {
 
@@ -63,6 +67,20 @@ bool usesLegacyLowIfMaxPower(const QString& radioModel)
            model == QLatin1String("FLEX-6600M");
 }
 
+const BandDef* bandPlanEntry(const QString& bandName)
+{
+    for (const BandDef& band : kBands) {
+        if (bandName == QLatin1String(band.name))
+            return &band;
+    }
+    return nullptr;
+}
+
+std::pair<int, int> setupRank(const Transverter& xvtr)
+{
+    return {xvtr.order < 0 ? std::numeric_limits<int>::max() : xvtr.order, xvtr.index};
+}
+
 } // namespace
 
 BandStackKeyResult resolveBandStackKey(const QString& bandName,
@@ -86,6 +104,25 @@ BandStackKeyResult resolveBandStackKey(const QString& bandName,
             continue;
 
         return {QString("X%1").arg(xvtr.index), {}};
+    }
+
+    // No transverter is named after the band. The operator names a transverter
+    // freely on the radio ("144", "VHF"), while callers ask by the band-plan
+    // label a frequency falls in ("2m"), so fall back to the valid transverter
+    // whose RF frequency lies in that band-plan entry (#7662). A same-named
+    // transverter has already won above (#4191). With several in one entry the
+    // lowest setup order wins, then the lowest index; an entry with no order
+    // sorts last.
+    if (const BandDef* band = bandPlanEntry(bandName)) {
+        const Transverter* best = nullptr;
+        for (const auto& xvtr : xvtrs) {
+            if (!xvtr.isValid || xvtr.rfFreqMhz < band->lowMhz || xvtr.rfFreqMhz > band->highMhz)
+                continue;
+            if (!best || setupRank(xvtr) < setupRank(*best))
+                best = &xvtr;
+        }
+        if (best)
+            return {QString("X%1").arg(best->index), {}};
     }
 
     return {
