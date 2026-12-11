@@ -9927,9 +9927,12 @@ void RadioModel::applyAdaptiveFrameRate(NetState newState, NetState oldState)
         m_pendingThrottleLift = false;
         qCDebug(lcProtocol) << "RadioModel: adaptive throttle engaged — fps cap"
                             << newCap << "/ wf rate" << adaptiveWfRateForCap(newCap);
+        // Announce before sending: a backend that shapes rates locally echoes
+        // the cap synchronously, and the echo filter must already know it is
+        // ours, or the cap lands in the widget as the operator's value (#7794).
+        emit adaptiveThrottleChanged(throttling, newCap);
         for (auto it = m_panadapters.cbegin(); it != m_panadapters.cend(); ++it)
             sendAdaptiveCapToPan(it.key(), newCap);
-        emit adaptiveThrottleChanged(throttling, newCap);
     } else {
         // Min-dwell guard: if we just engaged, don't lift yet — let the link
         // stabilise before restoring full fps. evaluateNetworkQuality() will
