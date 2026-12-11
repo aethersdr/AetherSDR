@@ -285,6 +285,13 @@ public:
     static int agcGainDbForLevel(int level);
     static int agcLevelForGainDb(double db);
 
+    // TCI 2.1 §AGC_MODE has three modes (normal, fast, off); the slice has
+    // four (off, slow, med, fast). normal is the medium setting, and slow,
+    // which TCI has no word for, reports as normal. agcModeForTciWord returns
+    // an empty string for a word TCI does not define: the SET is ignored.
+    static QString tciAgcMode(const QString& radioMode);
+    static QString agcModeForTciWord(const QString& word);
+
     // IQ center (DDS) for a slice = its populated panadapter center in Hz.
     // Falls back to the slice frequency while the pan is absent or its center
     // still holds the model placeholder (#3910, #3913 review).

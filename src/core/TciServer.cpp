@@ -4047,7 +4047,7 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     wireValue(&SliceModel::xitChanged, "xit_offset",
               [slice] { return QString::number(slice->xitFreq()); });
     wireValue(&SliceModel::agcModeChanged, "agc_mode",
-              [slice] { return slice->receiveAgcMode().toLower(); });
+              [slice] { return TciProtocol::tciAgcMode(slice->receiveAgcMode()); });
     const auto announceAgcGain = wireValue(&SliceModel::agcThresholdChanged, "agc_gain",
         [slice] { return QString::number(TciProtocol::agcGainDb(slice)); });
     connect(slice, &SliceModel::externalReceiveAgcThresholdChanged, this,

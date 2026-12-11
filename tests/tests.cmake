@@ -8489,8 +8489,8 @@ target_link_libraries(hl2_pan_center_range_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_pan_center_range_test COMMAND hl2_pan_center_range_test)
 
-# TCI agc_gain in dB (TCI 2.1 §AGC_GAIN): socket-free stub backend and
-# TciProtocol driven by command text. Nothing is bound, opened or keyed.
+# TCI agc_gain in dB and agc_mode words (TCI 2.1 §AGC_GAIN, §AGC_MODE): socket-free
+# stub backend and TciProtocol driven by command text. Nothing is bound, opened or keyed.
 add_executable(tci_agc_gain_test tests/tci_agc_gain_test.cpp)
 target_include_directories(tci_agc_gain_test PRIVATE src tests)
 target_link_libraries(tci_agc_gain_test PRIVATE aethercore Qt6::Core Qt6::Network)
