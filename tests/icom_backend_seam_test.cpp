@@ -2231,6 +2231,51 @@ void testScopeSelectorChangeReadsTheOtherScope()
           "a scope found in Center is initialised to SCROLL-F on that scope alone");
 }
 
+void testSubScopeKeepsItsWindowOnMainReveal()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-9700");
+    Access::scrollF(backend);
+    Access::deliver(backend, frequencyEcho(145'008'457));
+    QSignalSpy notices(&backend, &IRadioBackend::configurationWarning);
+    const CivFrame center = *scopeEdgeSweep(445'500'000, 500'000, 0xA2, 0x00, 0x01);
+    Access::deliver(backend, center);
+    const auto modes = writes(Access::issued(backend), cmd::kScope, scope::kMode);
+    check(modes.size() == 1 && modes.front().data.size() == 1 && modes.front().data[0] == 0x01
+              && slotSelects(Access::issued(backend)).empty(),
+          "an initial SUB sweep in Center reads its mode and keeps its preset");
+    check(notices.size() == 1 && notices.first().at(0).toString().contains(QStringLiteral("SUB scope")),
+          "connecting on SUB identifies the displayed scope");
+    const CivFrame sub = *scopeEdgeSweep(445'000'000, 446'000'000, 0xA2, 0x03, 0x01);
+    Access::deliver(backend, sub);
+    Access::deliver(backend, frame(cmd::kScope, scope::kEdgeNumber, {0x01, 0x04}));
+    QSignalSpy frames(&backend, &IRadioBackend::spectrumFrameReady);
+    QSignalSpy pan(&backend, &IRadioBackend::panCenterBandwidthChanged);
+    Access::deliver(backend, sub);
+    const QByteArray original = frames.isEmpty() ? QByteArray{} : frames.last().at(1).toByteArray();
+    Access::forget(backend);
+    backend.setPanCenter(QStringLiteral("0"), 145'058'000.0, IRadioBackend::PanCenterIntent::Range);
+    backend.setPanBandwidth(QStringLiteral("0"), 200'000.0);
+    Access::settleScope(backend);
+    frames.clear();
+    pan.clear();
+    Access::deliver(backend, sub);
+    check(edgeWrites(Access::issued(backend)).empty() && slotSelects(Access::issued(backend)).empty(),
+          "a 2 m reveal cannot write a 2 m edge window onto the 70 cm SUB scope");
+    check(frames.size() == 1 && !original.isEmpty() && frames.last().at(1).toByteArray() == original,
+          "the SUB sweep keeps its measured bins after a cross-band reveal");
+    check(!pan.isEmpty() && pan.last().at(1).toDouble() == 445.5
+              && pan.last().at(2).toDouble() == 1.0,
+          "the pan keeps the SUB sweep's frequency axis");
+
+    Access::forget(backend);
+    backend.setPanCenter(QStringLiteral("0"), 445'480'000.0, IRadioBackend::PanCenterIntent::Drag);
+    Access::settleScope(backend);
+    const auto edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1 && edges.front().range == 2,
+          "a pan drag within the displayed SUB band still writes its own range");
+}
+
 // A VFO move AetherSDR did not command (the dial) is followed; our own is not.
 void testScrollFFollowsTheDial()
 {
@@ -2678,6 +2723,7 @@ int main(int argc, char** argv)
     testScrollFPanIntents();
     testScrollFFollowsTheDial();
     testScopeSelectorChangeReadsTheOtherScope();
+    testSubScopeKeepsItsWindowOnMainReveal();
     testDualScopeFollowsOneScope();
     testIc7110MainVfoAndSelectedBand();
     testIc7110RegionalReadbackAndTune();
