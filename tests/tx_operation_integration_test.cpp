@@ -4373,6 +4373,52 @@ void tciHostModulationIgnoresDaxSelection()
         "TCI worker PCM reaches host modulation and the injected audio seam despite blocked DAX selection");
 }
 
+void tciTxVoiceModeFollowsTxSlice()
+{
+    // #7066 / #7379: the TX voice DSP may only see audio for a TX slice in a
+    // voice mode. TciServer keeps AudioEngine's gate on the live TX slice.
+    DaxTciFixture f(true, QStringLiteral("USB"));
+    // MainWindow wires every slice as RadioModel adds it; the fixture does not.
+    f.server.wireSlice(0, f.f.radio.slice(0));
+    AudioEngine audio;
+    check(!audio.tciTxVoiceMode(), "TCI voice-mode gate is closed before any server sets it");
+    f.server.setAudioEngine(&audio);
+    check(audio.tciTxVoiceMode(), "a TX slice in USB opens the TCI voice-mode gate on attach");
+    f.mode(QStringLiteral("DIGU"));
+    check(!audio.tciTxVoiceMode(), "switching the TX slice to DIGU closes the gate");
+    f.mode(QStringLiteral("RTTY"));
+    check(!audio.tciTxVoiceMode(), "RTTY keeps the gate closed");
+    f.mode(QStringLiteral("FDVU"));
+    check(!audio.tciTxVoiceMode(), "FreeDV keeps the gate closed");
+    f.mode(QStringLiteral("LSB"));
+    check(audio.tciTxVoiceMode(), "back to LSB reopens the gate");
+    // 2026-11-23 ruling: CW never passes the chain; DFM and DSTR may.
+    f.mode(QStringLiteral("CW"));
+    check(!audio.tciTxVoiceMode(), "CW closes the gate");
+    f.mode(QStringLiteral("CWL"));
+    check(!audio.tciTxVoiceMode(), "CWL keeps the gate closed");
+    f.mode(QStringLiteral("DFM"));
+    check(audio.tciTxVoiceMode(), "DFM opens the gate");
+    f.mode(QStringLiteral("DSTR"));
+    check(audio.tciTxVoiceMode(), "DSTR keeps the gate open");
+    f.mode(QStringLiteral("USB"));
+    check(audio.tciTxVoiceMode(), "back to USB keeps the gate open");
+    f.txSlice(false);
+    check(!audio.tciTxVoiceMode(), "no TX slice closes the gate");
+    f.txSlice(true);
+    check(audio.tciTxVoiceMode(), "a voice-mode slice regaining TX reopens the gate");
+
+    DaxTciFixture digital(true, QStringLiteral("DIGU"));
+    AudioEngine digitalAudio;
+    digital.server.setAudioEngine(&digitalAudio);
+    check(!digitalAudio.tciTxVoiceMode(), "a TX slice already in DIGU keeps the gate closed on attach");
+
+    DaxTciFixture cw(true, QStringLiteral("CW"));
+    AudioEngine cwAudio;
+    cw.server.setAudioEngine(&cwAudio);
+    check(!cwAudio.tciTxVoiceMode(), "a TX slice already in CW keeps the gate closed on attach");
+}
+
 void tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath()
 {
     // #5985: a PTT owner that goes silent is aborted at the keepalive window,
@@ -5165,6 +5211,7 @@ int main(int argc, char** argv)
     tciRefusedPromotionCannotClassifyFreshRequest();
     tciHardwareAndCwIgnoreDaxSelection();
     tciHostModulationIgnoresDaxSelection();
+    tciTxVoiceModeFollowsTxSlice();
     tciProducerLifetimes();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
