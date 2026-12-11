@@ -40,6 +40,30 @@ int speechProcessorLevelFromRaw(int maximum, int raw) noexcept
     return step <= 4 ? 0 : (step <= 7 ? 1 : 2);
 }
 
+int noiseReductionStepFromRaw(int raw) noexcept
+{
+    return std::clamp(raw, 0, 255) * (kNoiseReductionMaxStep + 1) / 256;
+}
+
+int noiseReductionRawFromStep(int step) noexcept
+{
+    const int bounded = std::clamp(step, 0, kNoiseReductionMaxStep);
+    return (bounded * 256 + 128) / (kNoiseReductionMaxStep + 1);
+}
+
+int noiseReductionPercentFromRaw(int raw) noexcept
+{
+    const int step = noiseReductionStepFromRaw(raw);
+    return (step * 100 + kNoiseReductionMaxStep / 2) / kNoiseReductionMaxStep;
+}
+
+int noiseReductionRawFromPercent(int percent) noexcept
+{
+    const int bounded = std::clamp(percent, 0, 100);
+    const int step = (bounded * kNoiseReductionMaxStep + 50) / 100;
+    return noiseReductionRawFromStep(step);
+}
+
 namespace {
 
 // Every CI-V message this backend names, wired or not: the bar is a constant in
@@ -199,10 +223,11 @@ constexpr std::array kSpecs = {
                 "on-at-0 write."},
     ControlSpec{"nr.level", 0x14, 0x06, true, "Noise reduction level",
                 Plane::Slice, Encoding::Level255, Wiring::Both,
-                0, 255, "%", 0, 100,
+                0, 255, "step", 0, 15,
                 "setSliceNoiseReduction", "dspNRBtn", true,
-                "Only pushed while NR is enabled: the register survives the "
-                "function being switched off."},
+                "16 hardware steps (0..15) returning bucket midpoints 8..248 "
+                "(step = raw * 16 / 256, raw = (step * 256 + 128) / 16). "
+                "Only pushed while NR is enabled."},
     ControlSpec{"cw.pitch", 0x14, 0x09, true, "CW pitch",
                 Plane::Transmit, Encoding::Level255, Wiring::Both,
                 0, 255, "Hz", 300, 900,
@@ -232,10 +257,11 @@ constexpr std::array kSpecs = {
                 "the notch is off, so the marker and the notch agree on enable."},
     ControlSpec{"comp.level", 0x14, 0x0E, true, "Speech compressor level",
                 Plane::Transmit, Encoding::Level255, Wiring::Both,
-                0, 255, "%", 0, 100,
+                0, 255, "step", 0, 10,
                 "setSpeechProcessor", "txProcBtn", true,
-                "Two registers make one operator control: 16 44 is the enable, "
-                "this is how hard."},
+                "11 hardware steps (0..10) on IC-705/IC-7300MK2/IC-7851 returning "
+                "bucket midpoints 11..244 (continuous 0..100% on IC-9700). "
+                "16 44 is the enable; this is the compression level."},
     ControlSpec{"nb.level", 0x14, 0x12, true, "Noise blanker level",
                 Plane::Slice, Encoding::Level255, Wiring::Both,
                 0, 255, "%", 0, 100,
@@ -279,9 +305,16 @@ constexpr std::array kSpecs = {
                 Plane::Slice, Encoding::OnOff, Wiring::Both,
                 0, 1, "on/off", 0, 1,
                 "setSliceFmToneMode", "vfoFmToneContainer", true,
-                "CTCSS transmit tone only. Written last during memory recall "
-                "because an IC-705 frequency change can clear the enable.",
+                "CTCSS transmit tone only. Mutually exclusive with 16 43 TSQL "
+                "on Basic-dialect radios.",
                 IcomFeature::FmRepeaterBasic},
+    ControlSpec{"repeater.tsql", 0x16, 0x43, true, "Tone squelch enable",
+                Plane::Slice, Encoding::OnOff, Wiring::Both,
+                0, 1, "on/off", 0, 1,
+                "setSliceFmToneMode", "vfoFmToneContainer", true,
+                "Basic-dialect CTCSS tone squelch switch (IC-7300MK2, IC-7851). "
+                "Clear 16 42 before enabling 16 43.",
+                IcomFeature::FmRepeaterCtcssRx},
     ControlSpec{"repeater.access", 0x16, 0x5D, true,
                 "FM repeater access selector",
                 Plane::Slice, Encoding::Enum, Wiring::DecodeOnly,
@@ -542,6 +575,12 @@ constexpr std::array kSpecs = {
                 IcomFeature::GpsTimeConfiguration},
 
     // ---- Identity / power ------------------------------------------------
+    ControlSpec{"squelch.composite", 0x15, 0x05, true, "Composite squelch status",
+                Plane::Meter, Encoding::OnOff, Wiring::DecodeOnly,
+                0, 1, "on/off", 0, 1,
+                "", "", false,
+                "Composite squelch (noise + CTCSS TSQL/DTCS/DSQL/CSQL). Polled "
+                "during RX when tone or digital squelch is active."},
     ControlSpec{"id", 0x19, 0x00, true, "Transceiver ID",
                 Plane::Radio, Encoding::None, Wiring::Both,
                 0, 255, "civ-addr", 0, 255,
@@ -629,6 +668,19 @@ std::span<const ControlSpec> controlSpecs(const IcomModelProfile& profile)
 bool controlSupported(const IcomModel& model, const IcomModelProfile& profile,
                       const ControlSpec& spec) noexcept
 {
+    if (spec.id == "squelch.composite") {
+        return profile.hasCompositeSquelch;
+    }
+    if (spec.id == "repeater.tsql") {
+        return profile.supports(IcomFeature::FmRepeaterCtcssRx)
+            && profile.fmRepeater
+            && profile.fmRepeater->dialect == FmRepeaterDialect::Basic;
+    }
+    if (spec.id == "repeater.access.ctcss") {
+        return profile.supports(IcomFeature::FmRepeaterCtcssRx)
+            && profile.fmRepeater
+            && profile.fmRepeater->dialect == FmRepeaterDialect::Extended;
+    }
     if (spec.requiredFeature == IcomFeature::Scope) {
         // Scope startup and status handling have always followed identity
         // geometry. Keep the registry aligned with that real wire behavior;
