@@ -10192,6 +10192,11 @@ target_include_directories(tx_timeout_radio_model_test PRIVATE src tests)
 target_link_libraries(tx_timeout_radio_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_timeout_radio_model_test COMMAND tx_timeout_radio_model_test)
 
+add_executable(tci_cw_msg_test tests/tci_cw_msg_test.cpp)
+target_include_directories(tci_cw_msg_test PRIVATE src tests)
+target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tci_cw_msg_test COMMAND tci_cw_msg_test)
+
 add_executable(tx_operation_integration_test tests/tx_operation_integration_test.cpp)
 target_include_directories(tx_operation_integration_test PRIVATE src tests)
 target_link_libraries(tx_operation_integration_test PRIVATE aethercore Qt6::Core)

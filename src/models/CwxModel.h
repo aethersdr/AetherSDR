@@ -131,6 +131,11 @@ public:
     // An unknown-length macro appended to a batch invalidates its end index,
     // but must not cancel text that is still queued for transport delivery.
     void abandonDrainWatch();
+    // Counts every clearBuffer() call: panel Esc/stop, control actions, TCI
+    // cw_macros_stop, RadioModel's own clears. Work that waits outside the
+    // buffer (a TCI cw_msg waiting for TX admission) compares it to know
+    // that an operator stop came in meanwhile.
+    quint64 clearCount() const { return m_clearCount; }
     void setSpeed(int wpm);
     // Adopt a radio-authoritative speed without emitting a command back to the
     // radio. Used by non-Flex keyers after their connect-time readback.
@@ -221,6 +226,7 @@ private:
     quint64 m_nextBlock{1};
     int     m_cwxEndIndex{-1};   // radio_index to watch for; -1 = not tracking
     int     m_drainEpoch{0};     // bumped on ESC/clear/disconnect (#3949)
+    quint64 m_clearCount{0};     // every clearBuffer() call, see clearCount()
     QString m_macros[12];
     QString m_dxCall;
     MacroTemplateStore m_macroTemplates;
