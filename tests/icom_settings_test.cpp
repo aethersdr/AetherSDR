@@ -99,6 +99,37 @@ int main(int argc, char** argv)
     check(!IcomSettings::usesDefaultPorts(), "a custom triplet is not reported as standard");
     check(IcomSettings::civAddress() == 0xB6, "the MK2's address round-trips");
 
+    // Hostname and IPv4 normalization: trim whitespace, strip [...] brackets and
+    // trailing DNS root dot, lowercase hostnames, canonicalize IPv4, and reject
+    // control characters or internal whitespace.
+    check(IcomSettings::normalizeHost(QStringLiteral("  IC7300.Example.LOCAL.  "))
+              == QStringLiteral("ic7300.example.local"),
+          "FQDN normalizes case, whitespace, and trailing dot");
+    check(IcomSettings::normalizeHost(QStringLiteral("[ic-705.local]"))
+              == QStringLiteral("ic-705.local"),
+          "bracketed hostname strips brackets");
+    check(IcomSettings::normalizeHost(QStringLiteral("[192.0.002.50]"))
+              == QStringLiteral("192.0.2.50"),
+          "bracketed IPv4 canonicalizes cleanly");
+    check(IcomSettings::normalizeHost(QStringLiteral("bad host\n")).isEmpty(),
+          "whitespace and control characters are rejected at boundary");
+    check(IcomSettings::normalizeHost(QStringLiteral("[]")).isEmpty(),
+          "empty brackets are rejected");
+
+    IcomSettings::setLastHost(QStringLiteral("  [Radio.Example.LOCAL.]  "));
+    check(IcomSettings::lastHost() == QStringLiteral("radio.example.local"),
+          "lastHost persists normalized FQDN without overwriting with IP");
+    IcomSettings::setLastHost(QStringLiteral("  198.51.100.20  "));
+    check(IcomSettings::lastHost() == QStringLiteral("198.51.100.20"),
+          "lastHost persists canonical IPv4");
+    IcomSettings::setLastHost(QStringLiteral("bad\nhost"));
+    check(IcomSettings::lastHost().isEmpty(),
+          "invalid lastHost clears field rather than persisting bad input");
+    IcomSettings::setIc7110Market(QStringLiteral("[Radio.Example.LOCAL]"), 50001, QStringLiteral("US"));
+    check(IcomSettings::ic7110Market(QStringLiteral("radio.example.local"), 50001)
+              == QStringLiteral("US"),
+          "endpoint market lookup normalizes bracketed and mixed-case hostnames");
+
     IcomSettings::setBasePort(52001);
     check(IcomSettings::controlPort() == 52001, "custom base port becomes control");
     check(IcomSettings::serialPort() == 52002, "custom base plus one becomes CI-V");

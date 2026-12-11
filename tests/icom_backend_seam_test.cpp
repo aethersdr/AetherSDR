@@ -83,6 +83,7 @@ struct IcomCivBackendTestAccess {
         b.onCivFrame(frame, generation);
     }
     static IcomSession* session(const IcomCivBackend& b) { return b.m_session.get(); }
+    static int pendingHostLookupId(const IcomCivBackend& b) { return b.m_pendingHostLookupId; }
     static void expectPttConfirmation(IcomCivBackend& b, bool keyed)
     {
         b.m_keyed = !keyed;
@@ -2643,6 +2644,41 @@ void testRadioModelStandbyConsent()
     IcomSettings::reset();
 }
 
+void testHostnameValidationAndLookupCancel()
+{
+    using Access = IcomCivBackendTestAccess;
+    IcomCivBackend backend;
+    QSignalSpy errors(&backend, &IRadioBackend::connectionError);
+
+    RadioConnectRequest req;
+    req.host = QStringLiteral("   ");
+    backend.connectRadio(req);
+    check(errors.size() == 1 && !Access::session(backend),
+          "empty Icom host emits connectionError without creating a session");
+
+    errors.clear();
+    req.host = QStringLiteral("bad\nhost");
+    backend.connectRadio(req);
+    check(errors.size() == 1 && !Access::session(backend),
+          "invalid control-character Icom host emits connectionError");
+
+    errors.clear();
+    req.host = QStringLiteral("::1");
+    backend.connectRadio(req);
+    check(errors.size() == 1 && errors.last().at(0).toString().contains(QStringLiteral("IPv4"))
+              && !Access::session(backend),
+          "IPv6 literal emits clear RS-BA1 IPv4-only connectionError");
+
+    errors.clear();
+    req.host = QStringLiteral("nonexistent.example.invalid");
+    backend.connectRadio(req);
+    backend.disconnectRadio();
+    QCoreApplication::processEvents();
+    check(Access::pendingHostLookupId(backend) == -1 && !Access::session(backend)
+              && errors.isEmpty(),
+          "disconnectRadio cancels pending async hostname lookup cleanly");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("icom-backend-seam-test"));
@@ -2710,6 +2746,7 @@ int main(int argc, char** argv)
     testTraceTags();
     testLeaseKeys();
     testScrubReasserts();
+    testHostnameValidationAndLookupCancel();
 
     if (g_failures == 0) {
         std::printf("icom_backend_seam_test: all checks passed\n");

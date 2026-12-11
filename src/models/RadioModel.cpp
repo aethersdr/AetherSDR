@@ -2912,8 +2912,9 @@ RadioModel::RadioModel(QObject* parent)
         // A backend can decline a busy probe without emitting a lifecycle
         // signal. Let the next tick retry; the LAN owner deduplicates its dial.
         if (isConnected()) { return; }
-        if (!m_intentionalDisconnect && !m_lastInfo.address.isNull()) {
-            qCDebug(lcProtocol) << "RadioModel: auto-reconnecting to" << m_lastInfo.address.toString();
+        if (!m_intentionalDisconnect && m_lastInfo.hasConnectTarget()) {
+            const QString reconnectHost = m_lastInfo.connectHost();
+            qCDebug(lcProtocol) << "RadioModel: auto-reconnecting to" << reconnectHost;
             // A retry is an attempt too (#4912). This path does NOT go through
             // connectToRadio() — it re-drives the connection/backend directly —
             // so the flag has to be set here as well or an armed reconnect
@@ -2921,7 +2922,7 @@ RadioModel::RadioModel(QObject* parent)
             m_connectAttemptActive = true;
             resetGpsState();
             // Restore the limits this radio declared: onDisconnected() cleared them, and this
-            // path reconnects to m_lastInfo.address, the same radio. Not in onConnected():
+            // path reconnects to m_lastInfo, the same radio. Not in onConnected():
             // connectViaWan() never sets m_lastInfo, so re-seeding there would hand a WAN
             // session the previous radio's limits.
             m_declaredMaxSlices = m_lastInfo.maxSlices > 0 ? m_lastInfo.maxSlices : 0;
@@ -2933,7 +2934,7 @@ RadioModel::RadioModel(QObject* parent)
             clearAutomationSliceFixtures();
             if (m_backend) {
                 RadioConnectRequest req;
-                req.host   = m_lastInfo.address.toString();
+                req.host   = reconnectHost;
                 req.port   = m_lastInfo.port;
                 req.serial = m_lastInfo.serial;
                 req.version = m_lastInfo.version;
@@ -4168,7 +4169,8 @@ void RadioModel::connectToRadio(const RadioInfo& info)
     const bool lanDialOrConnected = m_connection && (isConnected() || m_connectAttemptActive);
     const bool hasLanSession = m_backend && m_backend->connectionSession().has_value();
     if (!m_wanConn && lanDialOrConnected
-        && info.address == m_lastInfo.address && info.port == m_lastInfo.port
+        && info.address == m_lastInfo.address && info.hostname == m_lastInfo.hostname
+        && info.port == m_lastInfo.port
         && info.serial == m_lastInfo.serial && info.family == m_lastInfo.family
         && info.model == m_lastInfo.model && info.version == m_lastInfo.version
         && info.maxSlices == m_lastInfo.maxSlices && info.maxPanadapters == m_lastInfo.maxPanadapters
@@ -4303,7 +4305,7 @@ void RadioModel::connectToRadio(const RadioInfo& info)
                        info.guiClientHosts);
     if (m_backend) {
         RadioConnectRequest req;
-        req.host   = info.address.toString();
+        req.host   = info.connectHost();
         req.port   = info.port;
         req.serial = info.serial;
         req.version = info.version;
@@ -4627,7 +4629,7 @@ bool RadioModel::wakeIcomRadio(int modelId, int address, QString* error)
     // Namespace, not family (#5262 M1): this reaches for the icom `power.wake`
     // verb, so the question is whether the backend answers that namespace.
     if (m_radioWakeActive || !backendDeclaresExtension(QStringLiteral("icom"))
-        || !isConnected() || m_lastInfo.address.isNull()) {
+        || !isConnected() || !m_lastInfo.hasConnectTarget()) {
         if (error) { *error = tr("Connect to the Icom network first, and finish any active wake."); }
         return false;
     }
@@ -4670,7 +4672,7 @@ bool RadioModel::wakeIcomRadio(int modelId, int address, QString* error)
         // Own this single reconnect instead of arming the repeating retry timer.
         // Pin only this attempt to the operator's wake destination, never settings.
         RadioConnectRequest request;
-        request.host = selectedRadio.address.toString();
+        request.host = selectedRadio.connectHost();
         request.port = selectedRadio.port;
         request.serial = selectedRadio.serial;
         request.version = selectedRadio.version;
@@ -7816,8 +7818,10 @@ void RadioModel::onConnected()
     // Automatic reconnect enters through the backend and bypasses
     // connectToRadio(), so restore the selected endpoint after disconnect
     // cleared the previous session's radio-authoritative network identity.
-    if (m_ip.isEmpty() && !m_lastInfo.address.isNull()) {
-        m_ip = m_lastInfo.address.toString();
+    if (m_ip.isEmpty() && m_lastInfo.hasConnectTarget()) {
+        m_ip = !m_lastInfo.address.isNull()
+            ? m_lastInfo.address.toString()
+            : m_lastInfo.hostname;
         emit infoChanged();
     }
 
@@ -9422,7 +9426,7 @@ void RadioModel::onDisconnected()
         qCDebug(lcProtocol) << "RadioModel: WAN disconnected";
         releaseWanStatus();
         m_wanConn = nullptr;
-    } else if (!m_intentionalDisconnect && !m_radioWakeActive && !m_lastInfo.address.isNull()) {
+    } else if (!m_intentionalDisconnect && !m_radioWakeActive && m_lastInfo.hasConnectTarget()) {
         qCDebug(lcProtocol) << "RadioModel: unexpected disconnect — reconnecting in 3s";
         m_reconnectTimer.start();
     }
@@ -9433,8 +9437,9 @@ void RadioModel::onDisconnected()
     // channel described on m_sessionRadioOwnsMemories. An intentional disconnect
     // (or no address to return to) genuinely ends the session and hands the bank
     // back, which is the same state the app starts in.
-    if (m_intentionalDisconnect || m_lastInfo.address.isNull())
+    if (m_intentionalDisconnect || !m_lastInfo.hasConnectTarget()) {
         m_sessionRadioOwnsMemories = false;
+    }
     if (endingStatusSession && retiringSetupSession == controlSession()) {
         resetSetupObservations();
     }
@@ -9471,7 +9476,7 @@ void RadioModel::onConnectionError(const QString& msg)
     m_connectAttemptActive = false;
     // A refused connect may never emit disconnected, but the radio can recover
     // after expiring a stale session. Keep retrying the same discovered radio.
-    if (!m_wanConn && !m_intentionalDisconnect && !m_lastInfo.address.isNull()
+    if (!m_wanConn && !m_intentionalDisconnect && m_lastInfo.hasConnectTarget()
             && !m_reconnectTimer.isActive()) {
         qCDebug(lcProtocol) << "RadioModel: connection error — reconnecting in 5s";
         m_reconnectTimer.start();
@@ -10334,7 +10339,16 @@ bool RadioModel::recallCachedMemory(int index)
             target->applyRecalledFmRepeater(direction, offsetMhz, toneMode, toneHz);
         }
     }
-    target->setSquelch(memory.squelch, memory.squelchLevel);
+    // Only command squelch when the memory carries squelch state. Imported radio
+    // memories from rigs that do not store per-channel squelch leave squelch
+    // absent; commanding (false, 0) on recall would open FM squelch wide.
+    const bool applySquelch = memory.hasSquelch
+        || memory.squelch
+        || memory.squelchLevel > 0
+        || memory.importSource.isEmpty();
+    if (applySquelch) {
+        target->setSquelch(memory.squelch, memory.squelchLevel);
+    }
 
     qCInfo(lcProtocol).noquote().nospace()
         << "RadioModel: recalled cached memory " << index
@@ -10468,8 +10482,14 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d)
     if (d.dtcsRxReverse)  m.dtcsRxReverse  = *d.dtcsRxReverse;
     if (d.recallable)     m.recallable     = *d.recallable;
     if (d.step)           m.step           = *d.step;
-    if (d.squelch)        m.squelch        = *d.squelch;
-    if (d.squelchLevel)   m.squelchLevel   = *d.squelchLevel;
+    if (d.squelch) {
+        m.squelch    = *d.squelch;
+        m.hasSquelch = true;
+    }
+    if (d.squelchLevel) {
+        m.squelchLevel = *d.squelchLevel;
+        m.hasSquelch   = true;
+    }
     if (d.rxFilterLow)    m.rxFilterLow    = *d.rxFilterLow;
     if (d.rxFilterHigh)   m.rxFilterHigh   = *d.rxFilterHigh;
     if (d.rttyMark)       m.rttyMark       = *d.rttyMark;
