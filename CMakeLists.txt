@@ -1270,6 +1270,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_SessionControls.cpp
     src/models/RadioModel_Administration.cpp
     src/models/RadioModel_Utilities.cpp
+    src/models/MemoryAutomation.cpp
     src/models/RadioModel_StoredControls.cpp
     src/models/RadioModel_RadioObservations.cpp
     src/models/RadioModel_TransferControls.cpp

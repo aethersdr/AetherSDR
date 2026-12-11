@@ -172,6 +172,15 @@ def test_field_mapping():
     check("streams → cmd=streams action(scope)",
           r.get("cmd") == "streams" and r.get("action") == "radio", str(r))
 
+    for action in ('list', 'get', 'create', 'update', 'delete'):
+        tool = "memory_" + action
+        schema = next(item for item in aether_mcp.TOOLS if item["name"] == tool)["inputSchema"]
+        args = {key: ({"name": "Club"} if key == "fields" else "sample")
+                for key in schema["required"]}
+        check(tool + " forwards structured fields", run_tool(tool, args) == [
+            {"cmd": "memory", "action": action, "params": args}])
+        check(tool + " rejects unknown schema fields", schema["additionalProperties"] is False)
+
     r = run_tool("memory_profile",
                  {"action": "start", "interval_ms": 2000,
                   "max_samples": 500})[-1]

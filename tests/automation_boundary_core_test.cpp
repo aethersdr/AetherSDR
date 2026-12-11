@@ -416,6 +416,26 @@ void memoryActivate()
           "memory activate keeps index and pan", reply);
 }
 
+void memoryObserveOnly()
+{
+    RadioModel radio;
+    AutomationServer server;
+    server.setRadioModel(&radio);
+    server.setReadOnly(true);
+    auto call = [&](const QString& action, const QJsonObject& params = {}) {
+        return Access::request(server, QJsonObject{{"cmd", "memory"}, {"action", action}, {"params", params}});
+    };
+    const auto listed = call("list");
+    check(ok(listed) && listed["store"].toObject()["kind"] == "local_bank", "observe-only can list the local bank", listed);
+    const QString store = listed["store"].toObject()["id"].toString();
+    const auto missing = call("get", {{"id", store + ":99999"}});
+    check(missing["reason"] == "not_found", "observe-only get reaches the entry lookup", missing);
+    for (const QString& action : {"create", "update", "delete", "activate"}) {
+        const auto refused = call(action);
+        check(!ok(refused) && errorOf(refused).contains("read-only mode"), "observe-only refuses memory " + action, refused);
+    }
+}
+
 class RefusingConnection final : public QObject, public IConnectionAutomation
 {
 public:
@@ -699,6 +719,7 @@ int main(int argc, char** argv)
     interlockProbe();
     jsonIdAndMhzContract();
     memoryActivate();
+    memoryObserveOnly();
     deferredConnectFailures();
     fmRepeaterAndTransmit();
     dexpOmittedOnSim();
