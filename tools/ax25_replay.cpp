@@ -33,11 +33,12 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     if (argc < 2) {
-        std::fprintf(stderr, "usage: %s <capture.wav> [baud=1200]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <capture.wav> [baud=1200] [fixLevel=2]\n", argv[0]);
         return 2;
     }
     const QString path = QString::fromLocal8Bit(argv[1]);
     const int baud = (argc >= 3) ? QString::fromLocal8Bit(argv[2]).toInt() : 1200;
+    const int fixLevel = (argc >= 4) ? QString::fromLocal8Bit(argv[3]).toInt() : 2;
 
     std::vector<float> samples;
     int sampleRate = 0;
@@ -59,7 +60,10 @@ int main(int argc, char** argv)
     for (Ax25TonePolarity polarity : {Ax25TonePolarity::Normal, Ax25TonePolarity::Inverted}) {
     AetherAx25LibmodemShim shim;  // NOLINT — block intentionally indented one level
 
-    shim.configure(ax25DemodConfigForProfile(profile, polarity));
+    Ax25DemodConfig cfg = ax25DemodConfigForProfile(profile, polarity);
+    cfg.sampleRate = sampleRate;
+    cfg.fcsFixLevel = fixLevel;
+    shim.configure(cfg);
     std::printf("\n##### Decoder: %s #####\n", shim.demodDescription().toLocal8Bit().constData());
 
     int decoded = 0;
