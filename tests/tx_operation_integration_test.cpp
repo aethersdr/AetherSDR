@@ -332,6 +332,7 @@ public:
         server.m_tciPttCancelPending = false;
         server.drainDeferredRoutingAndPtt();
     }
+    static const TciClient* tciPttOwner(const TciServer& server) { return server.m_tciPttClient.data(); }
 #endif
     static void stopEvidence(RadioModel& radio, const TxStopEvidence& evidence)
     {
@@ -4815,6 +4816,257 @@ void tciKeyerPracticeToneKeepsItsOwner()
     check(edges == QList<bool>({true, false}), "a client that disconnects holding a practice tone ends it");
 }
 
+// TCI PTT has one owner; a keyer: key-down from another client is refused
+// while it holds it, so it cannot key over the owner's elements. With no
+// owner every client keys, and a refused client's key-up lifts nothing.
+void tciKeyerRefusedWhileAnotherClientHoldsTciPtt()
+{
+    using AetherTest::pumpFor;
+    Fixture f;
+    TciClient owner;
+    TciClient other;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "with no TCI PTT owner any client's key-down keys");
+    f.commands.clear();
+    send(other, "keyer:0,false,0;");
+    check(f.commands.contains("cw:off"), "fixture: that client's key-up lifts it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, true);
+    check(f.commands.contains("mox:on")
+              && TxOperationIntegrationTestAccess::tciPttOwner(server) == &owner,
+          "fixture: one client holds TCI PTT");
+    f.commands.clear();
+    send(owner, "keyer:0,true,40;");
+    check(f.commands.contains("cw:on"), "the TCI PTT owner keys its CW");
+    send(owner, "keyer:0,false;");
+
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:on"),
+          "another client's key-down is refused while a client holds TCI PTT");
+    send(other, "keyer:0,false,300;");
+    check(!f.commands.contains("cw:off"), "the refused client's key-up lifts nothing");
+
+    send(owner, "keyer:0,true;");
+    check(f.commands.contains("cw:on"), "the owner keys after another client was refused");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,false,300;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:off"),
+          "a refused client's press and release never lift the owner's held key");
+    send(owner, "keyer:0,false;");
+    check(f.commands.contains("cw:off"), "the owner's own key-up lifts its key");
+
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, false);
+    check(TxOperationIntegrationTestAccess::tciPttOwner(server) == nullptr,
+          "fixture: the owner released TCI PTT");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "once no client holds TCI PTT the other client keys again");
+    send(other, "keyer:0,false,0;");
+}
+
+// CwKeyer sends each paddle element as keyer:0,true,<ms>; with no key-up.
+// The duration ends the element: the key comes up after <ms> through the same
+// owner path as the client's own key-up, and any later keyer command from that
+// client replaces or cancels the pending release.
+void tciKeyerDurationEndsTheElement()
+{
+    using AetherTest::pumpFor;
+    using AetherTest::waitFor;
+    {
+        Fixture f;
+        TciClient remote;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addTciTextClient(server, remote, f.radio);
+        TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true,40;"));
+        check(f.commands.contains("cw:on"), "a timed TCI key-down keys the CW");
+        check(waitFor([&f] { return f.commands.contains("cw:off"); }, 3000),
+              "a timed TCI key-down releases the key after its duration");
+    }
+
+    RadioModel radio;
+    radio.setBackendForTest(std::make_unique<SimBackend>(), QStringLiteral("sim"));
+    TransmitDelta practice;
+    practice.txSliceMode = QStringLiteral("CW");
+    practice.cwBreakIn = false;
+    practice.cwSidetone = true;
+    radio.transmitModel().applyChanges(practice);
+    QList<bool> edges;
+    QObject::connect(&radio, &RadioModel::cwKeyDownChanged, [&edges](bool down) { edges << down; });
+    TciServer server(&radio);
+    TciClient owner;
+    TciClient other;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(owner, "keyer:0,true,40;");
+    check(edges == QList<bool>({true}), "a timed element keys down");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "a timed element comes up by itself after its duration");
+
+    // A key-up before the timer fires releases now; the stale timer never
+    // releases a later untimed key-down.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,false;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "a key-up cancels the pending release; a later key-down outlives the old timer");
+    send(owner, "keyer:0,false;");
+
+    // An untimed key-down from the same client cancels the pending release.
+    edges.clear();
+    send(owner, "keyer:0,true,150;");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "an untimed key-down cancels the pending timed release");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "the client's own key-up still releases it");
+
+    // A second timed key-down replaces the first one's release.
+    edges.clear();
+    send(owner, "keyer:0,true,40;");
+    send(owner, "keyer:0,true,4000;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "a later timed key-down replaces the pending release");
+    send(owner, "keyer:0,false;");
+
+    // Another client's timed element never ends, or starts, the owner's key.
+    edges.clear();
+    send(owner, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(400);
+    check(edges == QList<bool>({true}), "another client's timed element leaves the owner's key alone");
+    send(owner, "keyer:0,false;");
+    check(edges == QList<bool>({true, false}), "fixture: the owner's key is up");
+
+    // Zero is untimed, as before (the spec's own first press is keyer:0,true,0;).
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(300);
+    check(edges == QList<bool>({true}), "a zero duration is an untimed key-down");
+    send(owner, "keyer:0,false;");
+
+    // Fail closed: a duration that cannot be honoured is a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,abc;");
+    const QString tooLong = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs + 1);
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges.isEmpty(), "an unparseable or over-long duration never keys down");
+    send(owner, "keyer:0,true;");
+    TxOperationIntegrationTestAccess::tciText(owner, tooLong);
+    check(edges == QList<bool>({true, false}), "an over-long duration releases a held key");
+    edges.clear();
+    const QString longest = QStringLiteral("keyer:0,true,%1;").arg(TciProtocol::kKeyerMaxDurationMs);
+    TxOperationIntegrationTestAccess::tciText(owner, longest);
+    check(edges == QList<bool>({true}), "the longest allowed duration keys down");
+    send(owner, "keyer:0,false;");
+    // A negative duration is junk under either reading: a key-up, never a latch.
+    edges.clear();
+    send(owner, "keyer:0,true,-1;");
+    check(edges.isEmpty(), "a negative duration never keys down");
+    send(owner, "keyer:0,true;");
+    send(owner, "keyer:0,true,-1;");
+    check(edges == QList<bool>({true, false}), "a negative duration releases a held key");
+
+    // A client is read as TCI 2.1 only from its first release that carries a
+    // duration: a release without one leaves its presses timed.
+    {
+        auto* late = new TciClient; // the server deletes it on disconnect
+        TxOperationIntegrationTestAccess::addTciTextClient(server, *late, radio);
+        edges.clear();
+        send(*late, "keyer:0,true,40;");
+        send(*late, "keyer:0,false;");
+        send(*late, "keyer:0,true,40;");
+        check(waitFor([&edges] { return edges.size() == 4; }, 3000)
+                  && edges == QList<bool>({true, false, true, false}),
+              "a release without a duration leaves the client's presses timed");
+        edges.clear();
+        send(*late, "keyer:0,false,40;");
+        send(*late, "keyer:0,true,40;");
+        pumpFor(300);
+        check(edges == QList<bool>({true}),
+              "after its first timed release a client's press duration is a pause, not a hold");
+        send(*late, "keyer:0,true,-1;");
+        check(edges == QList<bool>({true, false}),
+              "a 2.1 client's negative duration still fails closed");
+        emit late->disconnected();
+        for (int i = 0; i < 5; ++i) {
+            QCoreApplication::processEvents();
+        }
+    }
+
+    // TCI 2.1 (docs/specs/tci, KEYER): arg3 is the duration of the state the
+    // event ends. On a press it is the pause before it, not how long to hold.
+    // The spec's own sequence: press, release after 60 ms, press after a 60 ms
+    // pause, then a dah held 180 ms.
+    edges.clear();
+    send(owner, "keyer:0,true,0;");
+    pumpFor(60);
+    send(owner, "keyer:0,false,60;");
+    pumpFor(60);
+    send(owner, "keyer:0,true,60;");
+    pumpFor(150);
+    check(edges == QList<bool>({true, false, true}),
+          "spec 2.1: a press after a 60 ms pause stays down until the client's release");
+    send(owner, "keyer:0,false,180;");
+    check(edges.size() >= 3 && !edges.last(), "fixture: the client's release takes the key up");
+    // A press after a pause of more than 5 s (between words or overs).
+    edges.clear();
+    send(owner, "keyer:0,true,6000;");
+    check(edges == QList<bool>({true}), "spec 2.1: a press after a 6 s pause keys down");
+    send(owner, "keyer:0,false,60;");
+    // The 5000 ms bound is on a hold, not a pause: a 2.1 press after an hour
+    // keys down and stays down until its release.
+    edges.clear();
+    send(owner, "keyer:0,true,3600000;");
+    pumpFor(200);
+    check(edges == QList<bool>({true}), "a 2.1 client's press after a pause over 5000 ms keys down and holds");
+    send(owner, "keyer:0,false,200;");
+    check(edges == QList<bool>({true, false}), "fixture: the 2.1 client's release takes the key up");
+    // Another client keeps its own reading: its timed element still ends itself.
+    edges.clear();
+    send(other, "keyer:0,true,40;");
+    check(waitFor([&edges] { return edges.size() == 2; }, 3000)
+              && edges == QList<bool>({true, false}),
+          "one client's 2.1 releases leave another client's presses timed");
+
+    // A client that disconnects with a timed element pending releases it once.
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, radio);
+    edges.clear();
+    send(*leaving, "keyer:0,true,150;");
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(edges == QList<bool>({true, false}), "a disconnect releases a pending timed element");
+    send(owner, "keyer:0,true;");
+    pumpFor(400);
+    check(edges == QList<bool>({true, false, true}),
+          "the gone client's timer never releases another client's key");
+    send(owner, "keyer:0,false;");
+    check(!radio.isRadioTransmitting(), "practice keying over TCI never transmits");
+}
+
 void tciPermissionRequiresConfirmedOwnership()
 {
     QStringList sent;
@@ -5168,6 +5420,8 @@ int main(int argc, char** argv)
     tciProducerLifetimes();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
+    tciKeyerDurationEndsTheElement();
+    tciKeyerRefusedWhileAnotherClientHoldsTciPtt();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
     tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();
