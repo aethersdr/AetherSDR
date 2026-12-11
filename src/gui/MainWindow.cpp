@@ -4228,6 +4228,11 @@ void MainWindow::reapplyStartupGeometryAfterShow()
 void MainWindow::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
+    // A native geometry restore (Windows sets the client rect directly) can
+    // leave the window narrower than its floor; re-measuring lets it give way.
+    if (minimumWidth() > width()) {
+        updateStatusBarMinimumWidth();
+    }
 #ifdef Q_OS_WIN
     // A maximize can deliver the widget size after the window-state event.
     if (isMaximized() && event->oldSize() != event->size()) {
@@ -10790,7 +10795,6 @@ void MainWindow::toggleMinimalMode(bool on)
         // Restore title bar and status bar
         m_titleBar->setMinimalMode(false);
         statusBar()->show();
-        updateStatusBarMinimumWidth();
 
         // Restore full geometry
         QByteArray geom = QByteArray::fromBase64(
@@ -10806,6 +10810,8 @@ void MainWindow::toggleMinimalMode(bool on)
         if (!geom.isEmpty())
             restoreNativeClientRect(QStringLiteral("fullMode"));
 #endif
+        // Measured against the restored width: the floor never exceeds it.
+        updateStatusBarMinimumWidth();
 
         // Now show the spectrum, one turn later (see the note above the
         // splitter restore).  Queued BEFORE the canvas re-entry below, which
