@@ -3072,6 +3072,88 @@ public:
         }
         return true;
     }
+    // #7737: TCI also turns the ENGINE's DAX TX mode on for its over, and must
+    // hand that back as found too. Written off at the end of every over, a
+    // digital-mode TX slice lost it, and the DAX bridge's transmit audio was
+    // refused until the slice's mode changed (Linux and macOS).
+    static bool txAudioRestoresEngineDaxTxModeAsFound()
+    {
+        for (const bool before : {false, true}) {
+            RadioConnection plane;
+            RadioModel model;
+            model.m_connection = &plane;
+            const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
+            AudioEngine audio;
+            TciServer server(&model);
+            server.setAudioEngine(&audio);
+            audio.setDaxTxMode(before);
+
+            server.prepareTxAudio();
+            if (!audio.isDaxTxMode()) {
+                std::printf("      before=%d: TCI TX did not turn the DAX TX mode on\n", before);
+                return false;
+            }
+            // A second prepare inside the same over must not take the mode
+            // TCI set itself for the one to hand back.
+            server.prepareTxAudio();
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != before) {
+                std::printf("      before=%d: DAX TX mode left at %d after TCI TX\n",
+                            before, audio.isDaxTxMode());
+                return false;
+            }
+            // A second stop must not write the mode again.
+            audio.setDaxTxMode(!before);
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != !before) {
+                std::printf("      before=%d: a repeated stop rewrote the DAX TX mode\n", before);
+                return false;
+            }
+            // The next over starts from what it finds then, not from the
+            // first over's saved value.
+            server.prepareTxAudio();
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != !before) {
+                std::printf("      before=%d: a later over handed back the first over's mode\n",
+                            before);
+                return false;
+            }
+        }
+        return true;
+    }
+    // #7737: the TX slice can change mode during a TCI over (a modulation:
+    // command or the GUI), and on macOS / PipeWire updateDaxTxMode() then
+    // writes the engine's DAX TX mode. That write is newer than the value saved
+    // at prepare, so the over's cleanup must leave it: DIGU -> USB would
+    // otherwise mute the mic on the next voice over, USB -> DIGU would refuse
+    // DAX transmit audio.
+    static bool txSliceModeChangeDuringOverIsKept()
+    {
+        RadioConnection plane;
+        RadioModel model;
+        model.m_connection = &plane;
+        const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
+        AudioEngine audio;
+        TciServer server(&model);
+        server.setAudioEngine(&audio);
+        audio.setDaxTxMode(true);          // DIGU TX slice before the over
+        server.prepareTxAudio();
+        audio.setDaxTxMode(false);         // slice -> USB mid-over (updateDaxTxMode)
+        server.stopTxChrono();
+        if (audio.isDaxTxMode()) {
+            std::printf("      DIGU -> USB during the over: DAX TX mode put back on\n");
+            return false;
+        }
+        // And the reverse: USB before the over, DIGU during it.
+        server.prepareTxAudio();
+        audio.setDaxTxMode(true);          // slice -> DIGU mid-over
+        server.stopTxChrono();
+        if (!audio.isDaxTxMode()) {
+            std::printf("      USB -> DIGU during the over: DAX TX mode put back off\n");
+            return false;
+        }
+        return true;
+    }
     // DSB is a mode on every backend that has one (Flex, ANAN, HL2), but TCI
     // knew no name for it: a radio-side DSB went out as usb, and a client's
     // modulation:0,dsb was refused. It is advertised, and it round-trips.
@@ -3547,6 +3629,10 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::initBurstAnnouncesTci21();
     const bool daxRestored
         = AetherSDR::TciServerReviewTest::txAudioRestoresTransmitDaxAsFound();
+    const bool engineDaxRestored
+        = AetherSDR::TciServerReviewTest::txAudioRestoresEngineDaxTxModeAsFound();
+    const bool engineDaxNewerKept
+        = AetherSDR::TciServerReviewTest::txSliceModeChangeDuringOverIsKept();
     const bool dsbMode
         = AetherSDR::TciServerReviewTest::dsbRoundTripsAndIsAdvertised();
     const bool rxCtunEx
@@ -3656,6 +3742,10 @@ int main(int argc, char** argv)
                 chronoCatchUp ? "PASS" : "FAIL");
     std::printf("%s  TCI TX hands transmit dax back as found (#6538)\n",
                 daxRestored ? "PASS" : "FAIL");
+    std::printf("%s  TCI TX hands the engine's DAX TX mode back as found (#7737)\n",
+                engineDaxRestored ? "PASS" : "FAIL");
+    std::printf("%s  a TX slice mode change during a TCI over keeps its DAX TX mode (#7737)\n",
+                engineDaxNewerKept ? "PASS" : "FAIL");
     std::printf("%s  init burst announces TCI protocol 2.1\n",
                 initProtocol ? "PASS" : "FAIL");
     std::printf("%s  DSB maps to dsb both ways and is in modulations_list\n",
@@ -3710,7 +3800,7 @@ int main(int argc, char** argv)
         && routeLogStaleCache && routeLogSampleOrder && routeLogSanitizes
         && native24kPayload && fourIqStreams && sharedPanChannel
         && borrowRefused && iqRearms && iqClientScoped && txPermission && modePermission
-        && chronoIdle && chronoCatchUp && daxRestored && initProtocol
+        && chronoIdle && chronoCatchUp && daxRestored && engineDaxRestored && engineDaxNewerKept && initProtocol
         && dsbMode && rxCtunEx && guiSplit && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
         ? 0 : 1;
 }

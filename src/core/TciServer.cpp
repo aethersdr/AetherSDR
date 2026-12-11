@@ -5818,7 +5818,11 @@ void TciServer::prepareTxAudio()
     // PCC 0x0123) — matches the dax=1 command sent below.
     if (m_audio) {
         m_audio->setDaxTxUseRadioRoute(m_txUseRadioRoute);
+        // The mode is the engine's, shared with the TX slice's digital mode
+        // and the DAX bridge: note what it was, to hand it back (#7737).
+        m_daxTxModeBeforeTxAudio = m_audio->isDaxTxMode();
         m_audio->setDaxTxMode(true);
+        m_daxTxModeWritesAtPrepare = m_audio->daxTxModeWrites();
     }
 
     // Create the TX resampler with the 48 kHz default (WSJT-X). onBinaryMessage
@@ -5928,7 +5932,14 @@ void TciServer::stopTxChrono()
 {
     m_io->post([io = m_io.get()] { io->stopChrono(); });
     m_txChronoClient = nullptr;
-    if (m_audio && m_txAudioPrepared) { m_audio->setDaxTxMode(false); }
+    // Hand the engine's DAX TX mode back as prepareTxAudio() found it: a
+    // digital-mode TX slice and the DAX bridge rely on it after the over (#7737).
+    // A write during the over (the TX slice changed mode) is newer than the
+    // saved value and stays.
+    if (m_audio && m_txAudioPrepared
+        && m_audio->daxTxModeWrites() == m_daxTxModeWritesAtPrepare) {
+        m_audio->setDaxTxMode(m_daxTxModeBeforeTxAudio);
+    }
     m_txAudioPrepared = false;
     if (m_model) {
         m_model->releaseTransmitDax(RadioModel::DaxTxFlagHolder::Tci);
