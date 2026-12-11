@@ -8738,6 +8738,18 @@ target_link_libraries(flex_display_observation_test PRIVATE aethercore Qt6::Core
 set_target_properties(flex_display_observation_test PROPERTIES AUTOMOC ON)
 add_test(NAME flex_display_observation_test COMMAND flex_display_observation_test)
 
+# A pan added after the first shows the RF gain its model already holds (#7816).
+# Socket-free. AETHER_SOURCE_DIR because the last block reads
+# MainWindow_Session.cpp as text: MainWindow cannot be built in a test, so that
+# block pins the panadapterAdded seed.
+add_executable(pan_rf_gain_seed_test tests/pan_rf_gain_seed_test.cpp)
+target_include_directories(pan_rf_gain_seed_test PRIVATE src tests)
+target_compile_definitions(pan_rf_gain_seed_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(pan_rf_gain_seed_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(pan_rf_gain_seed_test PROPERTIES AUTOMOC ON)
+add_test(NAME pan_rf_gain_seed_test COMMAND pan_rf_gain_seed_test)
+
 # aetherd RFC 2.3 template — pan decode/normalize chain (incl. wnb_level guard).
 add_executable(aetherd_pan_decode_test tests/aetherd_pan_decode_test.cpp)
 target_include_directories(aetherd_pan_decode_test PRIVATE src)
@@ -12897,6 +12909,7 @@ set(AETHER_SETTINGS_CONSUMERS
     icom_control_profile_test
     control_resource_service_test
     flex_display_observation_test
+    pan_rf_gain_seed_test
     control_slice_frequency_test
     control_receive_test
     app_control_host_test
