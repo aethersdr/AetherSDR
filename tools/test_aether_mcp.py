@@ -95,6 +95,22 @@ def test_field_mapping():
     check("grab_widget honors caller-supplied path (#4249)",
           r.get("path") == "/tmp/shot.png", str(r))
 
+    args = {"target": "SpectrumWidget", "inline": False}
+    with patch("os.path.getsize", side_effect=AssertionError("file-only capture touched the PNG")):
+        result = aether_mcp.handle_tool("grab_widget", args)
+    check("file-only capture returns bridge metadata", len(result["content"]) == 1
+          and json.loads(result["content"][0]["text"])["path"] == "/nonexistent.png")
+    with tempfile.TemporaryDirectory() as tmp:
+        png = Path(tmp) / "sample.png"
+        png.write_bytes(b"png")
+        with patch.object(aether_mcp, "bridge_request", return_value={"ok": True, "path": str(png)}):
+            preview = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget"})
+        check("small capture defaults to inline preview", preview["content"][1]["type"] == "image")
+        with patch.object(aether_mcp, "bridge_request", return_value={"ok": False, "error": "missing"}):
+            failure = aether_mcp.handle_tool("grab_widget", {"target": "missing", "path": str(png)})
+        check("failed capture never attaches stale PNG", len(failure["content"]) == 1
+              and json.loads(failure["content"][0]["text"])["ok"] is False)
+
     reqs = run_tool("dump_tree", {})
     check("dump_tree sends cmd=dumpTree", reqs[-1].get("cmd") == "dumpTree", str(reqs))
 

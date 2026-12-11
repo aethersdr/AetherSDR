@@ -129,13 +129,51 @@ QT_QPA_PLATFORM=offscreen AETHER_AUTOMATION=1 ./build/AetherSDR.app/Contents/Mac
 
 ---
 
+## Repeatable CLI proofs
+
+Run `python3 tools/automation_probe.py --socket SOCKET batch proof.json`.
+Use `batch -` or just `batch` to read the same JSON array from stdin.
+For example, on a proof instance launched with TX disabled:
+
+```json
+[
+  {"request": {"cmd": "whoami"}, "expect": {"txAllowed": false}},
+  {"request": {"cmd": "grab", "target": "connectionPanel"}}
+]
+```
+
+The probe checks the plan's structure before connecting, reads the build SHA
+with `ping`, then runs the steps in order on the same authenticated connection.
+For a build-specific proof, add a first `ping` step with `expect` set to
+`{"build.sha": "YOUR_BUILD_SHA"}`. A request uses the bridge's JSON fields.
+`expect` maps dotted object paths to exact JSON scalar values. A missing field
+fails even when the expected value is `null`.
+
+For asynchronous model updates, put a separate read after the action:
+
+```json
+{"request": {"cmd": "get", "model": "slice", "selector": "active", "property": "mode"}, "expect": {"value": "USB"}, "wait_ms": 3000}
+```
+
+`wait_ms` accepts 1–120000 milliseconds and polls a successful `get`, `ping`,
+or `whoami` reply until its fields match. A bridge error stops the batch.
+Other requests run once with a 120-second response timeout. Earlier actions
+may have taken effect when a later step fails. Use a specialized runner for
+operations that need conditional restoration, log subscriptions, or TX cleanup.
+
+Stdout contains one JSON verdict with `buildSha`, the count of passed steps,
+and paths reported by successful captures. A failed step adds its one-based
+index, command and error, plus the expected and observed field when available.
+Step zero identifies the initial connection and build check. The CLI exits
+nonzero on failure. Use `--verbose` to write individual replies to stderr.
+
 ## MCP server — drive the bridge from any AI assistant
 
 `tools/aether_mcp.py` wraps this bridge in the Model Context Protocol, so
 an MCP-capable coding assistant (Claude Code, Cursor, Copilot, Codex CLI,
 Gemini CLI, …) can validate your PR against the running app natively —
-no socket scripting required. This is the recommended way for
-contributors to self-verify UI changes before requesting review.
+no socket scripting required. Use MCP to explore a UI change interactively.
+Use a [CLI batch](#repeatable-cli-proofs) to rerun a known proof.
 
 **Setup** (zero dependencies — plain Python 3):
 
@@ -154,7 +192,7 @@ contributors to self-verify UI changes before requesting review.
 
 **Typed tools.** Activity reporting — `set_agent_activity`; process handoff — `app_instance`;
 introspection — `bridge_status`,
-`dump_tree` (with a `filter` arg), `grab_widget` (PNG inline; optional
+`dump_tree` (with a `filter` arg), `grab_widget` (set `inline: false` for metadata and file path only; optional
 `path` for where the PNG is written, else a temp file),
 `get_state`, `get_log`, `floors`, `streams`; driving — `invoke`, `gesture`
 (on a target-not-found failure it appends `did_you_mean` candidates),
