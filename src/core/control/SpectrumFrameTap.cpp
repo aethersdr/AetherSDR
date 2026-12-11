@@ -94,14 +94,14 @@ QByteArray SpectrumFrameCodec::encode(const DataPlaneSpectrumFrame& frame)
     std::memcpy(p, kMagic, sizeof(kMagic));
     p[4] = static_cast<char>(kVersion);
     p[5] = static_cast<char>(kKindSpectrum);
-    putLe<quint16>(p + 6, 0);
-    putLe<quint32>(p + 8, frame.streamId);
-    putLe<quint64>(p + 12, frame.sequence);
-    putLe<qint64>(p + 20, frame.emittedNs);
-    putLe<quint32>(p + 28, static_cast<quint32>(bins));
-    putLe<quint32>(p + 32, floatBits(frame.decodeScale.minDbm));
-    putLe<quint32>(p + 36, floatBits(frame.decodeScale.maxDbm));
-    putLe<quint64>(p + 40, frame.decodeScale.generation);
+    putLe<quint16>(p + kOffsetReserved, 0);
+    putLe<quint32>(p + kOffsetStreamId, frame.streamId);
+    putLe<quint32>(p + kOffsetBinCount, static_cast<quint32>(bins));
+    putLe<quint64>(p + kOffsetSequence, frame.sequence);
+    putLe<qint64>(p + kOffsetEmittedNs, frame.emittedNs);
+    putLe<quint64>(p + kOffsetGeneration, frame.decodeScale.generation);
+    putLe<quint32>(p + kOffsetMinDbm, floatBits(frame.decodeScale.minDbm));
+    putLe<quint32>(p + kOffsetMaxDbm, floatBits(frame.decodeScale.maxDbm));
     for (qsizetype i = 0; i < bins; ++i) {
         quint32 bits = 0;
         std::memcpy(&bits, &frame.binsDbm[i], sizeof(bits));
@@ -119,21 +119,21 @@ std::optional<DataPlaneSpectrumFrame> SpectrumFrameCodec::decode(const QByteArra
     if (std::memcmp(p, kMagic, sizeof(kMagic)) != 0
         || static_cast<quint8>(p[4]) != kVersion
         || static_cast<quint8>(p[5]) != kKindSpectrum
-        || getLe<quint16>(p + 6) != 0) {
+        || getLe<quint16>(p + kOffsetReserved) != 0) {
         return std::nullopt;
     }
-    const quint32 bins = getLe<quint32>(p + 28);
+    const quint32 bins = getLe<quint32>(p + kOffsetBinCount);
     if (bins == 0 || bins > static_cast<quint32>(kMaxBins)
         || bytes.size() != kHeaderBytes + static_cast<qsizetype>(bins) * 4) {
         return std::nullopt;
     }
     DataPlaneSpectrumFrame frame;
-    frame.streamId = getLe<quint32>(p + 8);
-    frame.sequence = getLe<quint64>(p + 12);
-    frame.emittedNs = getLe<qint64>(p + 20);
-    frame.decodeScale.minDbm = bitsFloat(getLe<quint32>(p + 32));
-    frame.decodeScale.maxDbm = bitsFloat(getLe<quint32>(p + 36));
-    frame.decodeScale.generation = getLe<quint64>(p + 40);
+    frame.streamId = getLe<quint32>(p + kOffsetStreamId);
+    frame.sequence = getLe<quint64>(p + kOffsetSequence);
+    frame.emittedNs = getLe<qint64>(p + kOffsetEmittedNs);
+    frame.decodeScale.generation = getLe<quint64>(p + kOffsetGeneration);
+    frame.decodeScale.minDbm = bitsFloat(getLe<quint32>(p + kOffsetMinDbm));
+    frame.decodeScale.maxDbm = bitsFloat(getLe<quint32>(p + kOffsetMaxDbm));
     frame.binsDbm.resize(static_cast<qsizetype>(bins));
     for (quint32 i = 0; i < bins; ++i) {
         const quint32 bits = getLe<quint32>(p + kHeaderBytes + i * 4);

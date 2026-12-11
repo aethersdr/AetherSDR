@@ -164,18 +164,30 @@ bool testCodecWireIsLittleEndian()
     frame.binsDbm = {1.0f};   // 0x3f800000
     const QByteArray w = SpectrumFrameCodec::encode(frame);
     const unsigned char expected[] = {
-        'A', 'E', 'S', 'P', 1, 1, 0, 0,
-        0x44, 0x33, 0x22, 0x11,
-        1, 0, 0, 0, 0, 0, 0, 0,
-        2, 0, 0, 0, 0, 0, 0, 0,
-        1, 0, 0, 0,
-        0x00, 0x00, 0x02, 0xc3,
-        0x00, 0x00, 0x20, 0xc2,
-        8, 7, 6, 5, 4, 3, 2, 1,
-        0x00, 0x00, 0x80, 0x3f};
+        'A', 'E', 'S', 'P', 1, 1, 0, 0,   //  0 magic, version, kind, reserved
+        0x44, 0x33, 0x22, 0x11,           //  8 streamId
+        1, 0, 0, 0,                       // 12 binCount
+        1, 0, 0, 0, 0, 0, 0, 0,           // 16 sequence
+        2, 0, 0, 0, 0, 0, 0, 0,           // 24 emittedNs
+        8, 7, 6, 5, 4, 3, 2, 1,           // 32 decode generation
+        0x00, 0x00, 0x02, 0xc3,           // 40 decode minDbm
+        0x00, 0x00, 0x20, 0xc2,           // 44 decode maxDbm
+        0x00, 0x00, 0x80, 0x3f};          // 48 bins
     return check(w.size() == static_cast<qsizetype>(sizeof(expected))
                      && std::memcmp(w.constData(), expected, sizeof(expected)) == 0,
                  "the wire bytes are the documented little-endian layout");
+}
+
+bool testCodecFieldsAreNaturallyAligned()
+{
+    using C = SpectrumFrameCodec;
+    return check(C::kOffsetSequence % 8 == 0 && C::kOffsetEmittedNs % 8 == 0
+                     && C::kOffsetGeneration % 8 == 0,
+                 "the 64-bit fields sit at 8-byte-aligned offsets")
+        && check(C::kOffsetStreamId % 4 == 0 && C::kOffsetBinCount % 4 == 0
+                     && C::kOffsetMinDbm % 4 == 0 && C::kOffsetMaxDbm % 4 == 0
+                     && C::kHeaderBytes % 8 == 0 && C::kOffsetReserved % 2 == 0,
+                 "the 32-bit fields, the bins and the reserved u16 are aligned");
 }
 
 bool testCodecRejectsMalformed()
@@ -187,8 +199,8 @@ bool testCodecRejectsMalformed()
     QByteArray badVersion = good; badVersion[4] = 2;
     QByteArray badKind = good;   badKind[5] = 2;
     QByteArray badReserved = good; badReserved[6] = 1;
-    QByteArray zeroBins = good;  std::memset(zeroBins.data() + 28, 0, 4);
-    QByteArray huge = good;      std::memset(huge.data() + 28, 0xff, 4);
+    QByteArray zeroBins = good;  std::memset(zeroBins.data() + SpectrumFrameCodec::kOffsetBinCount, 0, 4);
+    QByteArray huge = good;      std::memset(huge.data() + SpectrumFrameCodec::kOffsetBinCount, 0xff, 4);
     return check(SpectrumFrameCodec::decode(good).has_value(), "the control frame decodes")
         && check(!SpectrumFrameCodec::decode(good.left(SpectrumFrameCodec::kHeaderBytes - 1)), "short header refused")
         && check(!SpectrumFrameCodec::decode(good.left(good.size() - 1)), "truncated bins refused")
@@ -217,6 +229,7 @@ int main()
         & testRefusalsChangeNothing()
         & testCodecRoundTripIsBitExact()
         & testCodecWireIsLittleEndian()
+        & testCodecFieldsAreNaturallyAligned()
         & testCodecRejectsMalformed();
     std::printf(ok ? "control_spectrum_frame_tap_test: PASS\n" : "control_spectrum_frame_tap_test: FAIL\n");
     return ok ? 0 : 1;

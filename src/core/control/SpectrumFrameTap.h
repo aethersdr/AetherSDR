@@ -49,7 +49,10 @@ public:
     [[nodiscard]] int streamCount() const { return static_cast<int>(m_streams.size()); }
 
     // Stream closed (its pan is gone): its pending frame, counter and sequence
-    // are dropped, and its slot under kMaxStreams is free again.
+    // are dropped, and its slot under kMaxStreams is free again. An id that
+    // comes back restarts at sequence 1 (Flex reuses pan stream ids), so the
+    // frame alone cannot tell a reopened stream from a reset or a reorder; the
+    // transport must carry that (a stream-closed event, or a per-id epoch).
     void remove(quint32 streamId) { m_streams.remove(streamId); }
 
     // Session end: pending frames, counters and sequences are dropped.
@@ -64,15 +67,24 @@ private:
     QHash<quint32, Stream> m_streams;
 };
 
-// Proposed binary frame, version 1, little-endian:
+// Proposed binary frame, version 1, little-endian, every field naturally
+// aligned (a zero-copy or BigInt64Array reader needs it):
 //   0  char[4] magic "AESP"     4  u8 version (1)    5  u8 kind (1 = spectrum)
-//   6  u16 reserved (0)         8  u32 streamId     12  u64 sequence
-//  20  i64 emittedNs           28  u32 binCount     32  f32 decode minDbm
-//  36  f32 decode maxDbm       40  u64 decode generation (0 = no scale)
+//   6  u16 reserved (0)         8  u32 streamId     12  u32 binCount
+//  16  u64 sequence            24  i64 emittedNs    32  u64 decode generation (0 = no scale)
+//  40  f32 decode minDbm       44  f32 decode maxDbm
 //  48  f32 bins[binCount]
 // One frame is at most the control codec's message cap.
 class SpectrumFrameCodec final {
 public:
+    static constexpr int kOffsetReserved = 6;
+    static constexpr int kOffsetStreamId = 8;
+    static constexpr int kOffsetBinCount = 12;
+    static constexpr int kOffsetSequence = 16;
+    static constexpr int kOffsetEmittedNs = 24;
+    static constexpr int kOffsetGeneration = 32;
+    static constexpr int kOffsetMinDbm = 40;
+    static constexpr int kOffsetMaxDbm = 44;
     static constexpr int kHeaderBytes = 48;
     static constexpr quint8 kVersion = 1;
     static constexpr quint8 kKindSpectrum = 1;
