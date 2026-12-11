@@ -58,6 +58,7 @@ inline constexpr int kReorderHoldMs = 100;
 // link is not having a glitch, it is broken, and asking for a hundred packets
 // makes it worse.
 inline constexpr int kMaxRetransmitRun = 10;
+inline constexpr int kMaxRetransmitSequences = 64;
 
 // ---------------------------------------------------------------------------
 // Packet types
@@ -222,6 +223,7 @@ struct SeqRange {
 enum class AuthKind : std::uint8_t {
     Deauth   = 0x01,
     First    = 0x02,   // first auth, immediately after login
+    Release  = 0x04,
     Renew    = 0x05,   // token request and 60 s renewal
 };
 
@@ -249,7 +251,7 @@ using RadioId = std::array<std::uint8_t, 16>;
                                                     std::string_view password);
 
 // Outcome of the 0x60 login reply.
-enum class LoginResult { Ok, BadCredentials, NotALoginReply };
+enum class LoginResult { Ok, BadCredentials, Busy, Error, NotALoginReply };
 [[nodiscard]] LoginResult parseLoginReply(std::span<const std::uint8_t> pkt, AuthId& authId);
 
 [[nodiscard]] std::vector<std::uint8_t> buildAuth(std::uint32_t localSid,
@@ -257,6 +259,23 @@ enum class LoginResult { Ok, BadCredentials, NotALoginReply };
                                                    std::uint16_t innerSeq,
                                                    const AuthId& authId,
                                                    AuthKind kind);
+
+[[nodiscard]] std::vector<std::uint8_t> buildAuthRelease(std::uint32_t localSid,
+                                                          std::uint32_t remoteSid,
+                                                          std::uint16_t innerSeq,
+                                                          const AuthId& authId,
+                                                          const RadioId& radioId);
+
+struct ControlOpReply {
+    bool valid = false;
+    std::uint8_t op = 0;
+    std::uint16_t innerSeq = 0;
+    std::uint32_t status = 0;
+    AuthId authId{};
+};
+[[nodiscard]] ControlOpReply parseControlOpReply(std::span<const std::uint8_t> pkt);
+
+[[nodiscard]] std::vector<std::uint8_t> redactControlPacketForLog(std::span<const std::uint8_t> pkt);
 
 // A 0x40 requesttype=0x05 packet is only an ordinary successful renewal when
 // its response word is zero. The radio also sends the same reply shape with
@@ -291,7 +310,7 @@ struct AuthReply {
 // What the 0x50 status packet is telling us. The radio uses one packet shape
 // for "your auth failed" and "you have been disconnected", distinguished by
 // bytes we have to test in the right order.
-enum class StatusKind { None, AuthFailed, Disconnected, Ok };
+enum class StatusKind { None, AuthFailed, Busy, Disconnected, Ok };
 [[nodiscard]] StatusKind parseStatus(std::span<const std::uint8_t> pkt);
 
 // Audio codec identifiers, as negotiated in the stream request. Values are a
