@@ -2342,6 +2342,36 @@ public:
             && f.server.m_pendingTrxRequest->client == &f.client;
     }
 
+    // The held request's timer must leave alone a different client's
+    // deferred key-up that displaced it.
+    static bool heldTimerLeavesADisplacingRequest()
+    {
+        ReleaseFixture f;
+        TciClient other;
+        QStringList otherReplies;
+        other.textSink = [&otherReplies](const QString& message) -> qint64 {
+            otherReplies.append(message.trimmed());
+            return message.size();
+        };
+        f.send(false);
+        f.send(true);
+        f.server.queuePendingTrxRequest(TciServer::PendingTrxRequest {
+            &other, TciProtocol::TrxRequest{1, true, QString()}, {}, false,
+            DaxTxAudioPermit::blocked() });
+        spin(1500);
+        const bool ok = f.replies == QStringList{QStringLiteral("trx:0,false;")}
+            && otherReplies.isEmpty() && f.server.m_pendingTrxRequest
+            && f.server.m_pendingTrxRequest->client == &other
+            && !f.server.m_pendingTrxRequest->heldForRelease;
+        if (!ok) {
+            std::printf("      owner=[%s] other=[%s]\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        qPrintable(otherReplies.join(QLatin1Char(' '))));
+        }
+        f.server.m_pendingTrxRequest.reset();
+        return ok;
+    }
+
     static bool heldKeyUpOfAGoneClientIsNotReplayed()
     {
         ReleaseFixture f;
@@ -3872,6 +3902,7 @@ int main(int argc, char** argv)
     const bool releaseEnds = AetherSDR::TciServerReviewTest::releaseStateEndsWithTheOver();
     const bool heldDisplaces = AetherSDR::TciServerReviewTest::heldKeyUpRefusesAnotherClientsQueuedKeyUp();
     const bool heldGone = AetherSDR::TciServerReviewTest::heldKeyUpOfAGoneClientIsNotReplayed();
+    const bool heldTimerScoped = AetherSDR::TciServerReviewTest::heldTimerLeavesADisplacingRequest();
     std::printf("%s  release fences queued key input without renewing it\n", inputFence ? "PASS" : "FAIL");
     std::printf("%s  worker streams and revokes TX while owner is stalled\n", workerStall ? "PASS" : "FAIL");
     std::printf("%s  late key abort runs on model owner\n", lateKeyAbort ? "PASS" : "FAIL");
@@ -3883,11 +3914,13 @@ int main(int argc, char** argv)
     std::printf("%s  the release state ends with the over\n", releaseEnds ? "PASS" : "FAIL");
     std::printf("%s  a held key-up refuses another client's queued key-up\n", heldDisplaces ? "PASS" : "FAIL");
     std::printf("%s  a gone client's held key-up is not replayed\n", heldGone ? "PASS" : "FAIL");
+    std::printf("%s  the hold timer leaves a displacing request alone\n", heldTimerScoped ? "PASS" : "FAIL");
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
         && workerStall && lateKeyAbort && inputFence && validProfile
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
-        && heldDeadline && releaseEnds && heldDisplaces && heldGone && freeDvModeAliases
+        && heldDeadline && releaseEnds && heldDisplaces && heldGone
+        && heldTimerScoped && freeDvModeAliases
         && deferredAbort && unownedAudioRefused && observableFailure
         && payloadFreeDisconnect && outboundTextAccounting && pttBindsReceiver
         && pttUsesStableMap && ownershipJoin
