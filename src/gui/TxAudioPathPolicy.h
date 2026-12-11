@@ -98,6 +98,31 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
         && mode.compare(u"DIGL", Qt::CaseInsensitive) != 0;
 }
 
+// Whether the computer's microphone capture is what a voice key transmits.
+// A radio's own microphone, DAX TX and the radio's voice keyer are other sources.
+[[nodiscard]] inline bool computerMicFeedsTransmit(const RadioCapabilities& caps,
+                                                   QStringView micSelection, bool daxOn,
+                                                   bool pcAudioEnabled, bool voiceKeyerPlaying,
+                                                   bool radeActive = false)
+{
+    if (!caps.canTransmit || voiceKeyerPlaying) {
+        return false;
+    }
+    if (radeActive) {
+        return true;
+    }
+    if (daxOn) {
+        return false;
+    }
+    if (caps.hostModulates) {
+        return true;
+    }
+    if (caps.takesTxAudioOverSeam) {
+        return pcAudioEnabled;
+    }
+    return caps.hasSelectableMicInputs && micSelection == u"PC";
+}
+
 // Once per stretch of NoInputDevice on a host-modulated radio: a voice key
 // raises the notice the first time only, and it re-arms when the route leaves
 // that state (an input device is found, PC Audio goes off, the radio

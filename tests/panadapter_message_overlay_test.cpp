@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QPushButton>
 #include <QEventLoop>
 #include <QVariantMap>
 
@@ -307,6 +308,59 @@ void testNonCollapsibleCardRejectsCollapse()
           "an unknown id is refused");
 }
 
+// Action buttons: on the card, inside it at any pan width, announced with the
+// card's text, run once and close the card. Other cards carry none.
+void testCardActions()
+{
+    for (const int width : {900, 420, 260}) {
+        PanadapterMessageOverlay overlay;
+        overlay.resize(width, 500);
+        overlay.show();
+        int opened = 0;
+        int raised = 0;
+        PanadapterOverlayMessage m;
+        m.id = QStringLiteral("quiet.card");
+        m.title = QStringLiteral("Notice");
+        m.detail = QStringLiteral("Your microphone is very quiet, and the sentence that says "
+                                  "so is long enough to wrap on every width tested here.");
+        m.timeoutMs = 20000;
+        m.actions = {{QStringLiteral("Open sound settings"), [&opened] { ++opened; }},
+                     {QStringLiteral("Raise input level..."), [&raised] { ++raised; }}};
+        overlay.upsertMessage(m);
+        const QVariantMap settled = settledMessage(overlay, m.id);
+        check(settled.value(QStringLiteral("actions")).toStringList().size() == 2,
+              "the snapshot lists the actions");
+        const QVariantMap g = settled.value(QStringLiteral("geometry")).toMap();
+        const QRect card(g.value(QStringLiteral("x")).toInt(), g.value(QStringLiteral("y")).toInt(),
+                         g.value(QStringLiteral("w")).toInt(), g.value(QStringLiteral("h")).toInt());
+        const QList<QPushButton*> buttons = overlay.findChildren<QPushButton*>();
+        check(buttons.size() == 2, "a card with two actions has two buttons");
+        for (QPushButton* button : buttons) {
+            check(button->isVisible() && card.contains(button->geometry()),
+                  "the button is visible inside its card");
+            check(button->accessibleName() == button->text()
+                      && button->accessibleDescription() == m.detail,
+                  "the button is announced with the card's text");
+            check(button->focusPolicy() & Qt::TabFocus, "the button is reachable by keyboard");
+        }
+        if (buttons.size() == 2) {
+            check(!buttons[0]->geometry().intersects(buttons[1]->geometry()),
+                  "the buttons do not overlap");
+            buttons[1]->click();
+            check(raised == 1 && opened == 0, "a click runs its own action");
+            buttons[1]->click();
+            check(raised == 1, "a closing card runs nothing more");
+        }
+        check(waitForMessageRemoval(overlay, m.id), "a click closes the card");
+    }
+
+    PanadapterMessageOverlay overlay;
+    overlay.resize(900, 500);
+    overlay.upsertMessage(kiwiCard());
+    settledMessage(overlay, QStringLiteral("kiwi.connection"));
+    check(overlay.findChildren<QPushButton*>().isEmpty(), "a card without actions has no button");
+}
+
 void testRhiFailureStateAndWarningContract()
 {
     SpectrumRhiFailureState state;
@@ -364,6 +418,7 @@ int main(int argc, char** argv)
     testExpandRestoresTheFullCard();
     testCollapsedCardStillPaints();
     testNonCollapsibleCardRejectsCollapse();
+    testCardActions();
     testRhiFailureStateAndWarningContract();
     if (failures == 0) {
         std::puts("Panadapter message overlay tests passed");
