@@ -61,7 +61,7 @@ struct IcomCivBackendTestAccess {
         backend.onCivFrame(frame, 1);
     }
 
-    static bool queuesNativeControlPolls(IcomCivBackend& backend)
+    static bool queuesNativeControlPolls(IcomCivBackend& backend, int expectedDataTbwItem = 17)
     {
         backend.m_controlPollPhase = 2;
         backend.m_dataMode = true;
@@ -74,7 +74,66 @@ struct IcomCivBackendTestAccess {
             && queued(cmdReadLevel(address, level::kCwPitch))
             && queued(cmdReadLevel(address, level::kKeySpeed))
             && queued(cmdReadFunction(address, func::kTxBandwidth))
-            && queued(cmdReadSetting(address, 17));
+            && queued(cmdReadSetting(address, expectedDataTbwItem));
+    }
+
+    static std::optional<IcomCivScheduler::Priority> queuedPriority(
+        const IcomCivBackend& backend, const std::vector<std::uint8_t>& frame)
+    {
+        for (const auto& queued : backend.m_civScheduler.m_queue) {
+            if (queued.request.frame == frame) {
+                return queued.request.priority;
+            }
+        }
+        return std::nullopt;
+    }
+
+    static void triggerConnectBurst(IcomCivBackend& backend)
+    {
+        backend.sendConnectReadBurst();
+    }
+
+    static void setMode(IcomCivBackend& backend, CivMode mode)
+    {
+        backend.m_mode = mode;
+    }
+
+    static void setXfcReleaseRequired(IcomCivBackend& backend, bool required)
+    {
+        backend.m_xfcReleaseRequired = required;
+    }
+
+    static void triggerMeterTick(IcomCivBackend& backend)
+    {
+        backend.m_lastPttPollMs = -1000;
+        backend.onMeterTick();
+    }
+
+    static void triggerLinkTick(IcomCivBackend& backend, int phaseBefore)
+    {
+        backend.m_controlPollPhase = phaseBefore;
+        backend.onLinkTick();
+    }
+
+    static void clearQueue(IcomCivBackend& backend)
+    {
+        (void)backend.m_civScheduler.reset();
+    }
+
+    static bool tunerReadRejectedByNg(IcomCivBackend& backend)
+    {
+        const std::uint8_t addr = backend.m_session->civAddress();
+        const auto read = cmdReadTuner(addr);
+        backend.queueRead(read, backend.semanticKey(read), IcomCivScheduler::Priority::Control);
+        const auto now = backend.m_civScheduler.m_queue.front().enqueuedAtMs;
+        if (!backend.m_civScheduler.takeNext(now)) { return false; }
+        CivFrame ng;
+        ng.from = addr;
+        ng.to = kControllerAddress;
+        ng.cmd = kCivNg;
+        backend.m_sessionGeneration = 1;
+        backend.onCivFrame(ng, 1);
+        return backend.m_tunerReadRejected;
     }
 
     static void selectCwMode(IcomCivBackend& backend, bool reverse)
@@ -733,6 +792,83 @@ int main(int argc, char** argv)
         IcomCivBackendTestAccess::prepareSession(b, *model);
         IcomCivBackendTestAccess::deliverSquelch(b, 0);
         check(on == false, "after an operator disconnect, a connect-time 0 reads as off");
+    }
+
+    // ---- IC-705 startup readiness priority, squelch polling, FM-only repeater/XFC
+    // polling, and tuner NG backoff ----
+    if (const IcomModel* ic705 = modelForName("IC-705")) {
+        {
+            IcomCivBackend startup;
+            IcomCivBackendTestAccess::prepareSession(startup, *ic705);
+            IcomCivBackendTestAccess::triggerConnectBurst(startup);
+            const std::uint8_t addr = ic705->civAddress;
+            check(IcomCivBackendTestAccess::queuedPriority(startup, cmdReadFrequency(addr))
+                      == IcomCivScheduler::Priority::Control,
+                  "IC-705 startup frequency read is queued at Control priority");
+            check(IcomCivBackendTestAccess::queuedPriority(startup, cmdReadVfoMode(addr))
+                      == IcomCivScheduler::Priority::Control,
+                  "IC-705 startup VFO mode read is queued at Control priority");
+            check(IcomCivBackendTestAccess::queuedPriority(startup, cmdReadLevel(addr, level::kRfPower))
+                      == IcomCivScheduler::Priority::Control,
+                  "IC-705 startup RF power read is queued at Control priority");
+            check(IcomCivBackendTestAccess::queuedPriority(startup, cmdReadFunction(addr, func::kAgc))
+                      == IcomCivScheduler::Priority::Control,
+                  "IC-705 startup AGC read is queued at Control priority");
+            check(IcomCivBackendTestAccess::queuedPriority(startup, cmdReadLevel(addr, level::kMicGain))
+                      == IcomCivScheduler::Priority::Maintenance,
+                  "IC-705 non-gating startup level reads stay at Maintenance priority");
+        }
+        {
+            IcomCivBackend polled;
+            IcomCivBackendTestAccess::prepareSession(polled, *ic705);
+            check(IcomCivBackendTestAccess::queuesNativeControlPolls(polled, 22),
+                  "IC-705 periodic polling includes squelch, CW, and active DATA TBW (SET 0022)");
+        }
+        {
+            IcomCivBackend modePolls;
+            IcomCivBackendTestAccess::prepareSession(modePolls, *ic705);
+            const std::uint8_t addr = ic705->civAddress;
+            IcomCivBackendTestAccess::setMode(modePolls, CivMode::Usb);
+            IcomCivBackendTestAccess::triggerMeterTick(modePolls);
+            check(!IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadTransmitFrequencyCheck(addr)),
+                  "USB mode suppresses 4 Hz XFC polling");
+            IcomCivBackendTestAccess::triggerLinkTick(modePolls, 1); // phase 2
+            check(!IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterAccess(addr))
+                      && !IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)),
+                  "USB mode suppresses periodic FM repeater polls");
+
+            IcomCivBackendTestAccess::clearQueue(modePolls);
+            IcomCivBackendTestAccess::setXfcReleaseRequired(modePolls, true);
+            IcomCivBackendTestAccess::triggerMeterTick(modePolls);
+            check(IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadTransmitFrequencyCheck(addr)),
+                  "active XFC release obligation keeps XFC polling even outside FM");
+
+            IcomCivBackendTestAccess::clearQueue(modePolls);
+            IcomCivBackendTestAccess::setXfcReleaseRequired(modePolls, false);
+            IcomCivBackendTestAccess::setMode(modePolls, CivMode::Fm);
+            IcomCivBackendTestAccess::triggerMeterTick(modePolls);
+            check(IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadTransmitFrequencyCheck(addr)),
+                  "FM mode polls XFC");
+            IcomCivBackendTestAccess::triggerLinkTick(modePolls, 1); // phase 2
+            check(IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterAccess(addr))
+                      && IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)),
+                  "FM mode polls repeater access and offset direction");
+        }
+        {
+            IcomCivBackend tunerBackoff;
+            IcomCivBackendTestAccess::prepareSession(tunerBackoff, *ic705);
+            const std::uint8_t addr = ic705->civAddress;
+            IcomCivBackendTestAccess::triggerLinkTick(tunerBackoff, 1); // phase 2 (tuner bucket)
+            check(IcomCivBackendTestAccess::queuedFrame(tunerBackoff, cmdReadTuner(addr)),
+                  "IC-705 polls tuner before any FA rejection");
+            IcomCivBackendTestAccess::clearQueue(tunerBackoff);
+            check(IcomCivBackendTestAccess::tunerReadRejectedByNg(tunerBackoff),
+                  "accepted FA on 1C 01 marks tuner read rejected");
+            IcomCivBackendTestAccess::clearQueue(tunerBackoff);
+            IcomCivBackendTestAccess::triggerLinkTick(tunerBackoff, 1); // phase 2 (tuner bucket)
+            check(!IcomCivBackendTestAccess::queuedFrame(tunerBackoff, cmdReadTuner(addr)),
+                  "periodic tuner polling stops after accepted 1C 01 FA rejection");
+        }
     }
     return g_failures ? 1 : 0;
 }
