@@ -5,8 +5,16 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <cmath>
 
 namespace AetherSDR {
+
+namespace {
+constexpr int kMinAdaptivePaclen = 32;
+constexpr int kCleanAcksBeforePaclenGrow = 4;
+constexpr int kPaclenGrowStep = 16;
+constexpr int kTxPendingSafetyMarginMs = 10000;
+} // namespace
 
 using ax25::Address;
 using ax25::Frame;
@@ -32,9 +40,128 @@ Ax25Connection::Ax25Connection(QObject* parent)
 
 void Ax25Connection::applyRecommendedTimers()
 {
+    m_t1ManualOverride = false;
+    m_t2ManualOverride = false;
+    m_t3ManualOverride = false;
     m_t1Ms = ax25::recommendedT1Ms(m_profile, m_paclen);
-    m_t2Ms = ax25::recommendedT2Ms(m_t1Ms);
+    m_t2Ms = ax25::recommendedT2Ms(m_t1Ms, m_profile.baud);
     m_t3Ms = ax25::recommendedT3Ms(m_t1Ms);
+}
+
+void Ax25Connection::setPaclen(int bytes)
+{
+    m_paclen = qBound(16, bytes, 256);
+    m_effectivePaclen = m_paclen;
+    m_cleanAckStreak = 0;
+}
+
+void Ax25Connection::setRetryTimeoutMs(int t1)
+{
+    m_t1Ms = qBound(1000, t1, 60000);
+    m_t1ManualOverride = true;
+}
+
+void Ax25Connection::setDeterministicJitterForTest(double jitterUnit)
+{
+    m_useDeterministicJitter = true;
+    m_deterministicJitter = std::clamp(jitterUnit, -1.0, 1.0);
+}
+
+double Ax25Connection::nextJitterUnit() const
+{
+    if (m_useDeterministicJitter) {
+        return m_deterministicJitter;
+    }
+    // Lightweight xorshift32 PRNG in [-1.0, +1.0] to break half-duplex lockstep.
+    quint32 x = m_jitterState;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    m_jitterState = x;
+    return (static_cast<double>(x & 0xFFFFu) / 32767.5) - 1.0;
+}
+
+int Ax25Connection::effectiveT1Ms() const
+{
+    if (!m_retryBackoffEnabled || m_retryCount <= 0) {
+        return m_t1Ms;
+    }
+    const int floorMs = std::min(m_t1Ms, ax25::kAx25MinT1Ms);
+    // Direct VHF FM paths recover quickly and should not stall for 15-18 s
+    // per retry; reserve the wider 3.0x backoff for HF QSB fades and digi hops.
+    const bool directVhf = (m_profile.baud >= 1200 && m_profile.digiHops == 0);
+    const double step = directVhf ? 0.15 : 0.5;
+    const double maxScale = directVhf ? 1.5 : 3.0;
+    const double scale = std::min(maxScale, 1.0 + step * static_cast<double>(m_retryCount));
+    const double jitter = 1.0 + 0.10 * nextJitterUnit();
+    const int ms = static_cast<int>(std::lround(m_t1Ms * scale * jitter));
+    return std::clamp(ms, floorMs, ax25::kAx25MaxT1Ms);
+}
+
+void Ax25Connection::syncTimersForHopCount()
+{
+    if (m_profile.digiHops == m_via.size()) {
+        return;
+    }
+    m_profile.digiHops = m_via.size();
+    if (!m_t1ManualOverride) {
+        m_t1Ms = ax25::recommendedT1Ms(m_profile, m_paclen);
+        if (!m_t2ManualOverride) {
+            m_t2Ms = ax25::recommendedT2Ms(m_t1Ms, m_profile.baud);
+        }
+        if (!m_t3ManualOverride) {
+            m_t3Ms = ax25::recommendedT3Ms(m_t1Ms);
+        }
+    }
+}
+
+void Ax25Connection::notifyTxStarted(const QByteArray& raw)
+{
+    if (m_externalTxPacing && m_t1PendingTx && !raw.isEmpty()
+        && !m_t1PendingFrame.isEmpty() && raw != m_t1PendingFrame) {
+        return;
+    }
+    m_lastTxStartedMs = m_clock.elapsed();
+    if (m_t1PendingTx) {
+        m_t1TxOnAir = true;
+    }
+    if (m_lastSentSeq >= 0 && m_lastSentSeq < 8
+        && m_iFrameValid[m_lastSentSeq] && !m_iFrameResent[m_lastSentSeq]) {
+        m_iFrameSentMs[m_lastSentSeq] = m_lastTxStartedMs;
+    }
+    // Extend the pending-TX safety watchdog once audio actually starts keying
+    // so T1 never expires mid-transmission and queues a duplicate retry behind it.
+    if (m_externalTxPacing && m_t1PendingTx && m_t1 && m_t1->isActive()) {
+        const int timeoutMs = effectiveT1Ms();
+        const int watchdogMs = std::min(ax25::kAx25MaxT1Ms + kTxPendingSafetyMarginMs,
+                                        timeoutMs + expectedIFrameAirtimeMs() + kTxPendingSafetyMarginMs);
+        m_t1->start(watchdogMs);
+    }
+}
+
+void Ax25Connection::notifyTxCompleted(const QByteArray& raw)
+{
+    if (!m_externalTxPacing || !m_t1PendingTx || m_state == State::Disconnected) {
+        return;
+    }
+    if (!raw.isEmpty() && !m_t1PendingFrame.isEmpty() && raw != m_t1PendingFrame) {
+        return;
+    }
+    m_t1PendingTx = false;
+    m_t1TxOnAir = false;
+    m_t1PendingFrame.clear();
+    const int targetMs = effectiveT1Ms();
+    int elapsedTxMs = 0;
+    if (m_lastTxStartedMs >= 0) {
+        const qint64 delta = m_clock.elapsed() - m_lastTxStartedMs;
+        if (delta > 0) {
+            elapsedTxMs = static_cast<int>(std::min<qint64>(delta, targetMs / 2));
+        }
+    }
+    const int floorMs = std::min(m_t1Ms, ax25::kAx25MinT1Ms);
+    const int remainingMs = std::max(floorMs, targetMs - elapsedTxMs);
+    stopT3();
+    m_t1->start(remainingMs);
 }
 
 Ax25Connection::~Ax25Connection() = default;
@@ -58,11 +185,26 @@ void Ax25Connection::startT1()
     // the peer still alive". Polling an idle link while frames are in flight
     // would just add traffic to a link that is already waiting.
     stopT3();
-    m_t1->start(m_t1Ms);
+    const int timeoutMs = effectiveT1Ms();
+    if (m_externalTxPacing) {
+        m_t1PendingTx = true;
+        m_t1TxOnAir = false;
+        m_t1PendingFrame = m_lastEmittedFrame;
+        // Safety watchdog while the frame waits in the radio TX/CSMA FIFO;
+        // notifyTxCompleted() re-arms T1 accurately once PTT releases.
+        const int watchdogMs = std::min(ax25::kAx25MaxT1Ms + kTxPendingSafetyMarginMs,
+                                        timeoutMs + expectedIFrameAirtimeMs() + kTxPendingSafetyMarginMs);
+        m_t1->start(watchdogMs);
+    } else {
+        m_t1->start(timeoutMs);
+    }
 }
 
 void Ax25Connection::stopT1()
 {
+    m_t1PendingTx = false;
+    m_t1TxOnAir = false;
+    m_t1PendingFrame.clear();
     m_t1->stop();
 }
 
@@ -117,6 +259,62 @@ void Ax25Connection::noteLinkProgress()
 {
     m_retryCount = 0;
     m_rejRecoveries = 0;
+    m_rnrPollCount = 0;
+    m_timerRecovery = false;
+}
+
+void Ax25Connection::updateAdaptivePaclenOnRetry()
+{
+    if (!m_adaptivePaclenEnabled) {
+        return;
+    }
+    m_cleanAckStreak = 0;
+    if (m_retryCount >= 2 && m_effectivePaclen > kMinAdaptivePaclen) {
+        const int next = std::max(kMinAdaptivePaclen, m_effectivePaclen / 2);
+        if (next != m_effectivePaclen) {
+            m_effectivePaclen = next;
+            emit activity(QStringLiteral("Adaptive PACLEN reduced to %1 B (retries=%2)")
+                .arg(m_effectivePaclen).arg(m_retryCount));
+        }
+    }
+}
+
+void Ax25Connection::updateAdaptivePaclenOnCleanAck()
+{
+    if (!m_adaptivePaclenEnabled) {
+        return;
+    }
+    ++m_cleanAckStreak;
+    if (m_cleanAckStreak >= kCleanAcksBeforePaclenGrow && m_effectivePaclen < m_paclen) {
+        m_cleanAckStreak = 0;
+        m_effectivePaclen = std::min(m_paclen, m_effectivePaclen + kPaclenGrowStep);
+        emit activity(QStringLiteral("Adaptive PACLEN increased to %1 B").arg(m_effectivePaclen));
+    }
+}
+
+void Ax25Connection::clearReorderBuffer()
+{
+    for (int i = 0; i < 8; ++i) {
+        m_rxReorderBuf[i].clear();
+        m_rxReorderValid[i] = false;
+    }
+    m_srejSentMask = 0;
+}
+
+void Ax25Connection::drainReorderBuffer()
+{
+    while (m_rxReorderValid[m_vr]) {
+        const QByteArray payload = std::move(m_rxReorderBuf[m_vr]);
+        m_rxReorderBuf[m_vr].clear();
+        m_rxReorderValid[m_vr] = false;
+        m_srejSentMask &= static_cast<quint8>(~(1u << m_vr));
+        ++m_stats.iRcvd;
+        if (!payload.isEmpty()) {
+            m_stats.infoBytesReceived += static_cast<quint64>(payload.size());
+            emit dataReceived(payload);
+        }
+        m_vr = (m_vr + 1) % 8;
+    }
 }
 
 qint64 Ax25Connection::sessionDurationMs() const
@@ -153,15 +351,48 @@ void Ax25Connection::recordRttSample(int seq)
     }
     ++m_stats.rttSamples;
 
+    // Jacobson / RFC 6298 smoothed RTT + variance (AX.25 v2.2 SRT/T1V analogue).
+    // Start variance at 0.25*sample (not 0.5*sample) because initial T1 is
+    // already model-calibrated; 0.5*sample inflates T1 to 3x RTT after 1 packet.
+    const double sample = static_cast<double>(rtt);
+    if (!m_srttInitialized) {
+        m_srttMs = sample;
+        m_rttVarMs = sample * 0.25;
+        m_srttInitialized = true;
+    } else {
+        const double err = sample - m_srttMs;
+        m_rttVarMs = 0.75 * m_rttVarMs + 0.25 * std::abs(err);
+        m_srttMs = 0.875 * m_srttMs + 0.125 * sample;
+    }
+
+    if (m_adaptiveT1Enabled && !m_t1ManualOverride) {
+        const int modelFloor = std::max(
+            ax25::kAx25MinT1Ms,
+            static_cast<int>(std::lround(expectedRoundTripMs() * 1.15)));
+        const int rto = static_cast<int>(std::lround(m_srttMs + 4.0 * m_rttVarMs));
+        const int adapted = std::clamp(rto, modelFloor, ax25::kAx25MaxT1Ms);
+        if (adapted != m_t1Ms) {
+            m_t1Ms = adapted;
+            if (!m_t2ManualOverride) {
+                m_t2Ms = ax25::recommendedT2Ms(m_t1Ms, m_profile.baud);
+            }
+            if (!m_t3ManualOverride) {
+                m_t3Ms = ax25::recommendedT3Ms(m_t1Ms);
+            }
+        }
+    }
+
     qCInfo(lcAx25Link).noquote()
         << QStringLiteral("link rtt peer=%1 ns=%2 rttMs=%3 t1Ms=%4 headroomPct=%5 "
-                          "avgRttMs=%6 samples=%7")
+                          "avgRttMs=%6 srttMs=%7 rttVarMs=%8 samples=%9")
                .arg(m_remote.toString())
                .arg(seq)
                .arg(rtt)
                .arg(m_t1Ms)
                .arg(m_t1Ms > 0 ? (100 * (m_t1Ms - rtt)) / m_t1Ms : 0)
                .arg(m_stats.averageRttMs())
+               .arg(static_cast<qint64>(std::lround(m_srttMs)))
+               .arg(static_cast<qint64>(std::lround(m_rttVarMs)))
                .arg(m_stats.rttSamples);
 }
 
@@ -244,18 +475,42 @@ void Ax25Connection::logSessionClose(bool byPeer)
 
 void Ax25Connection::startT2()
 {
+    m_t2BusyDeferrals = 0;
     m_t2->start(m_t2Ms);
 }
 
 void Ax25Connection::stopT2()
 {
+    m_t2BusyDeferrals = 0;
     m_t2->stop();
 }
 
 void Ax25Connection::onT2Timeout()
 {
-    // The peer's burst has gone idle; send the single coalesced acknowledgement.
-    if (m_state == State::Connected && m_ackPending) {
+    // If the peer is actively transmitting the next frame of a burst, defer
+    // emitting an intermediate RR/REJ rather than queuing a redundant ack.
+    constexpr int kMaxT2BusyDeferrals = 8; // up to 2.0 s extra burst guard
+    constexpr int kT2BusyDeferMs = 250;
+    if (m_state == State::Connected && (m_rejPending || m_ackPending)
+        && m_channelBusyProvider && m_channelBusyProvider()
+        && m_t2BusyDeferrals < kMaxT2BusyDeferrals) {
+        ++m_t2BusyDeferrals;
+        m_t2->start(kT2BusyDeferMs);
+        return;
+    }
+    m_t2BusyDeferrals = 0;
+
+    // The peer's burst has gone idle; emit either a deferred REJ/SREJ or a
+    // single coalesced RR acknowledgement.
+    if (m_state == State::Connected && m_rejPending) {
+        m_rejPending = false;
+        if (m_srejNegotiated && (m_srejSentMask & (1u << m_vr)) == 0) {
+            sendSrejFor(m_vr, /*pollFinal=*/false);
+        } else if (!m_rejectSent) {
+            m_rejectSent = true;
+            sendSupervisory(FrameType::REJ, /*pollFinal=*/false, /*command=*/false);
+        }
+    } else if (m_state == State::Connected && m_ackPending) {
         ++m_stats.t2Acks;
         sendAck(/*pollFinal=*/false);
     }
@@ -270,13 +525,33 @@ void Ax25Connection::sendAck(bool pollFinal)
     sendSupervisory(FrameType::RR, pollFinal, /*command=*/false);
 }
 
+QVector<Address> Ax25Connection::reverseViaPath(const QVector<Address>& via)
+{
+    QVector<Address> reversed;
+    reversed.reserve(via.size());
+    for (int i = via.size() - 1; i >= 0; --i) {
+        Address hop = via.at(i);
+        hop.hasBeenRepeated = false;
+        reversed.append(hop);
+    }
+    return reversed;
+}
+
 QByteArray Ax25Connection::transmit(Frame frame)
 {
-    if (frame.type == FrameType::I)
+    return transmitWithVia(std::move(frame), m_via);
+}
+
+QByteArray Ax25Connection::transmitWithVia(Frame frame, const QVector<Address>& via)
+{
+    if (frame.type == FrameType::I) {
         ++m_stats.iSent;
-    else if (frame.type == FrameType::REJ)
+    } else if (frame.type == FrameType::REJ) {
         ++m_stats.rejSent;
-    frame.via = m_via; // attach the digipeater path (H=0, not yet repeated)
+    } else if (frame.type == FrameType::SREJ) {
+        ++m_stats.srejSent;
+    }
+    frame.via = via; // attach the digipeater path (H=0, not yet repeated)
     emit activity(QStringLiteral("TX %1 %2>%3%4%5")
         .arg(ax25::frameTypeName(frame.type),
              frame.src.toString(),
@@ -284,11 +559,12 @@ QByteArray Ax25Connection::transmit(Frame frame)
              frame.type == FrameType::I
                  ? QStringLiteral(" NS=%1 NR=%2").arg(frame.ns).arg(frame.nr)
                  : (frame.type == FrameType::RR || frame.type == FrameType::RNR
-                    || frame.type == FrameType::REJ)
+                    || frame.type == FrameType::REJ || frame.type == FrameType::SREJ)
                        ? QStringLiteral(" NR=%1").arg(frame.nr)
                        : QString(),
              frame.pollFinal ? QStringLiteral(" P/F") : QString()));
     const QByteArray raw = frame.encode();
+    m_lastEmittedFrame = raw;
     emit sendFrame(raw);
     return raw;
 }
@@ -303,6 +579,40 @@ void Ax25Connection::sendSupervisory(FrameType type, bool pollFinal, bool comman
     transmit(Frame::makeS(m_remote, m_local, type, m_vr, pollFinal, command));
 }
 
+void Ax25Connection::sendSrejFor(int seq, bool pollFinal)
+{
+    const int target = seq & 7;
+    m_srejSentMask |= static_cast<quint8>(1u << target);
+    transmit(Frame::makeS(m_remote, m_local, FrameType::SREJ, target, pollFinal, /*command=*/false));
+}
+
+void Ax25Connection::sendXidFrame(bool pollFinal, bool command)
+{
+    ax25::XidParams params;
+    params.halfDuplex = true;
+    params.rejSupported = true;
+    params.srejSupported = true;
+    params.mod8 = true;
+    params.mod128 = false;
+    params.rxPaclenBytes = m_paclen;
+    params.rxWindow = m_window;
+    params.t1Ms = m_t1Ms;
+    params.n2Retries = m_n2;
+
+    Frame xid = Frame::makeU(m_remote, m_local, FrameType::XID, pollFinal, command);
+    xid.info = ax25::encodeXidInfo(params);
+    ++m_stats.xidExchanges;
+    transmit(std::move(xid));
+}
+
+void Ax25Connection::sendXidNegotiation()
+{
+    if (m_state != State::Connected || !m_remote.isValid()) {
+        return;
+    }
+    sendXidFrame(/*pollFinal=*/true, /*command=*/true);
+}
+
 void Ax25Connection::enterConnected(const Address& peer)
 {
     m_remote = peer;
@@ -310,20 +620,37 @@ void Ax25Connection::enterConnected(const Address& peer)
     m_vs = m_vr = m_va = 0;
     m_retryCount = 0;
     m_rejRecoveries = 0;
+    m_rnrPollCount = 0;
     m_peerBusy = false;
     m_ackPending = false;
+    m_rejPending = false;
     m_rejectSent = false;
+    m_timerRecovery = false;
+    m_srejNegotiated = false;
+    m_srttMs = 0.0;
+    m_rttVarMs = 0.0;
+    m_srttInitialized = false;
+    m_effectivePaclen = m_paclen;
+    m_cleanAckStreak = 0;
+    m_lastSentSeq = -1;
+    m_lastTxStartedMs = -1;
+    m_t1PendingTx = false;
     m_stats = Stats{}; // fresh telemetry for this session
     m_sendBuffer.clear();
-    for (bool& valid : m_iFrameValid)
+    clearReorderBuffer();
+    for (bool& valid : m_iFrameValid) {
         valid = false;
-    for (qint64& sentMs : m_iFrameSentMs)
+    }
+    for (qint64& sentMs : m_iFrameSentMs) {
         sentMs = -1;
-    for (bool& resent : m_iFrameResent)
+    }
+    for (bool& resent : m_iFrameResent) {
         resent = false;
+    }
     m_sessionStartMs = m_clock.elapsed();
     stopT1();
     stopT2();
+    syncTimersForHopCount();
     logSessionOpen();
     emit activity(QStringLiteral("Connected to %1").arg(peer.toString()));
     emit connected(peer);
@@ -341,20 +668,37 @@ void Ax25Connection::enterDisconnected(bool byPeer)
     m_state = State::Disconnected;
     m_sessionStartMs = 0;
     m_sendBuffer.clear();
-    for (bool& valid : m_iFrameValid)
+    clearReorderBuffer();
+    for (bool& valid : m_iFrameValid) {
         valid = false;
-    for (qint64& sentMs : m_iFrameSentMs)
+    }
+    for (qint64& sentMs : m_iFrameSentMs) {
         sentMs = -1;
-    for (bool& resent : m_iFrameResent)
+    }
+    for (bool& resent : m_iFrameResent) {
         resent = false;
+    }
     m_vs = m_vr = m_va = 0;
     m_retryCount = 0;
     m_rejRecoveries = 0;
+    m_rnrPollCount = 0;
     m_peerBusy = false;
     m_ackPending = false;
+    m_rejPending = false;
     m_rejectSent = false;
+    m_timerRecovery = false;
+    m_srejNegotiated = false;
+    m_srttMs = 0.0;
+    m_rttVarMs = 0.0;
+    m_srttInitialized = false;
+    m_effectivePaclen = m_paclen;
+    m_cleanAckStreak = 0;
+    m_lastSentSeq = -1;
+    m_lastTxStartedMs = -1;
+    m_t1PendingTx = false;
     m_remote = Address{};
     m_via.clear();
+    syncTimersForHopCount();
     m_local = m_primary; // back to answering on either address when idle
     emit activity(QStringLiteral("Disconnected from %1 (%2)")
         .arg(peer.toString(), byPeer ? QStringLiteral("by peer") : QStringLiteral("local")));
@@ -363,23 +707,30 @@ void Ax25Connection::enterDisconnected(bool byPeer)
 
 void Ax25Connection::connectTo(const Address& peer, const QVector<Address>& via)
 {
-    if (m_state != State::Disconnected || !peer.isValid())
+    if (m_state != State::Disconnected || !peer.isValid()) {
         return;
+    }
     m_via.clear();
     for (Address hop : via) { // freshly-keyed: none repeated yet
         hop.hasBeenRepeated = false;
         m_via.append(hop);
     }
+    syncTimersForHopCount();
     m_local = m_primary; // outbound calls always go out under our primary address
     m_remote = peer;
     m_state = State::Connecting;
     m_vs = m_vr = m_va = 0;
     m_retryCount = 0;
     m_rejRecoveries = 0;
+    m_rnrPollCount = 0;
     m_peerBusy = false;
+    m_timerRecovery = false;
+    m_srejNegotiated = false;
     m_sendBuffer.clear();
-    for (bool& valid : m_iFrameValid)
+    clearReorderBuffer();
+    for (bool& valid : m_iFrameValid) {
         valid = false;
+    }
     emit activity(QStringLiteral("Connecting to %1").arg(peer.toString()));
     sendUFrame(FrameType::SABM, /*pollFinal=*/true, /*command=*/true);
     startT1();
@@ -392,12 +743,13 @@ void Ax25Connection::onFrameReceived(const Frame& frame)
     // dialed so every response in the session uses that address. While in a
     // session, only the dialed address matches.
     if (m_state == State::Disconnected) {
-        if (frame.dest == m_primary)
+        if (frame.dest == m_primary) {
             m_local = m_primary;
-        else if (m_alias.isValid() && frame.dest == m_alias)
+        } else if (m_alias.isValid() && frame.dest == m_alias) {
             m_local = m_alias;
-        else
+        } else {
             return;
+        }
     } else if (frame.dest != m_local) {
         return;
     }
@@ -410,57 +762,56 @@ void Ax25Connection::onFrameReceived(const Frame& frame)
                  ? QStringLiteral(" NS=%1 NR=%2").arg(frame.ns).arg(frame.nr)
                  : QString()));
 
-    // A final (F=1 response) from our actual peer proves it heard our poll, so
-    // reset the retry budget (AX.25 2.2 6.7.1.3). Only here: resetting on any ack
-    // would let a stale N(R) hold us below N2 forever, and a third party's F=1 on a
-    // shared channel must not count. REJ recovery is bounded separately by
-    // m_rejRecoveries. m_remote is set before SABM, so a UA while Connecting
-    // qualifies.
-    if (m_state != State::Disconnected && !frame.command && frame.pollFinal
-        && frame.src == m_remote)
-        m_retryCount = 0;
+    // Peer isolation: while in any non-Disconnected state, never let a third
+    // party's frames corrupt V(A)/V(R), inject data, hijack Connecting, or
+    // tear down an active session. Politely refuse connect/data requests with
+    // DM routed back along the caller's reversed digipeater path.
+    if (m_state != State::Disconnected && frame.src != m_remote) {
+        if (frame.type == FrameType::SABM || frame.type == FrameType::SABME
+            || frame.type == FrameType::DISC || frame.type == FrameType::I) {
+            transmitWithVia(Frame::makeU(frame.src, m_local, FrameType::DM,
+                                         frame.pollFinal, /*command=*/false),
+                            reverseViaPath(frame.via));
+            emit activity(QStringLiteral("Refused %1 %2 (busy with %3)")
+                .arg(ax25::frameTypeName(frame.type), frame.src.toString(), m_remote.toString()));
+        }
+        return;
+    }
 
     // Lost-UA recovery: while awaiting our SABM's UA, a connected-mode frame
-    // (I/RR/RNR/REJ) from the peer proves it accepted; adopt the link and let the
-    // switch below handle the frame, rather than SABM-retransmitting (each resets
-    // the peer's link). The fall-through relies on enterConnected() resetting
-    // V(R)=V(S)=V(A)=0 (with MAXFRAME=1 the peer's first I-frame is N(S)=0 and any
-    // N(R) acks zero slots). If that reset ever leaves V(R) non-zero, re-sync V(R)
-    // to frame.ns here or the first I-frame is dropped as out-of-sequence.
-    if (m_state == State::Connecting && frame.src == m_remote
+    // from our peer with N(R)==0 (we have sent zero I-frames) proves it
+    // accepted our SABM; adopt the link rather than resetting the peer with
+    // another SABM. Requiring frame.nr == 0 prevents stale frames from a prior
+    // session from falsely adopting a desynchronized link.
+    if (m_state == State::Connecting && frame.src == m_remote && frame.nr == 0
         && (frame.type == FrameType::I || frame.type == FrameType::RR
-            || frame.type == FrameType::RNR || frame.type == FrameType::REJ)) {
+            || frame.type == FrameType::RNR || frame.type == FrameType::REJ
+            || frame.type == FrameType::SREJ)) {
         emit activity(QStringLiteral("Adopting link to %1 (UA lost; peer already connected)")
             .arg(m_remote.toString()));
         stopT1();
         enterConnected(m_remote);
     }
 
+    const bool wasT1Active = m_t1->isActive();
+
     switch (frame.type) {
     case FrameType::SABM: {
-        // One caller at a time: if busy with a different peer, refuse politely.
-        if (m_state == State::Connected && m_remote != frame.src) {
-            transmit(Frame::makeU(frame.src, m_local, FrameType::DM,
-                                  frame.pollFinal, /*command=*/false));
-            emit activity(QStringLiteral("Refused %1 (busy with %2)")
-                .arg(frame.src.toString(), m_remote.toString()));
-            return;
-        }
-        // Accept (new connect or reconnect). UA first, then announce.
+        // Accept (new connect or reconnect from same peer). Reverse any inbound
+        // digipeater path so UA and all session replies return through the digis.
         m_remote = frame.src;
+        m_via = reverseViaPath(frame.via);
         transmit(Frame::makeU(m_remote, m_local, FrameType::UA,
                               frame.pollFinal, /*command=*/false));
         enterConnected(frame.src);
         break;
     }
     case FrameType::SABME: {
-        // A v2.2 peer asking for the mod-128 sequence space. We are mod-8 only,
-        // so refuse promptly rather than staying silent: DM is what tells the
-        // caller to fall back to SABM immediately instead of burning its whole
-        // retry budget on an unanswered SABME. Refusing this one frame type is
-        // what makes v2.2 stations connect at all.
-        transmit(Frame::makeU(frame.src, m_local, FrameType::DM,
-                              frame.pollFinal, /*command=*/false));
+        // A v2.2 peer asking for mod-128. Refuse promptly with DM along the
+        // reversed digipeater path so the caller falls back to SABM immediately.
+        transmitWithVia(Frame::makeU(frame.src, m_local, FrameType::DM,
+                                     frame.pollFinal, /*command=*/false),
+                        reverseViaPath(frame.via));
         emit activity(QStringLiteral("Refused SABME from %1 (mod-128 unsupported; "
                                      "peer should retry with SABM)")
             .arg(frame.src.toString()));
@@ -470,27 +821,29 @@ void Ax25Connection::onFrameReceived(const Frame& frame)
         break;
     }
     case FrameType::DISC: {
-        if (m_state != State::Disconnected && frame.src == m_remote) {
+        if (m_state != State::Disconnected) {
             sendUFrame(FrameType::UA, frame.pollFinal, /*command=*/false);
             enterDisconnected(/*byPeer=*/true);
         } else {
-            transmit(Frame::makeU(frame.src, m_local, FrameType::DM,
-                                  frame.pollFinal, /*command=*/false));
+            transmitWithVia(Frame::makeU(frame.src, m_local, FrameType::DM,
+                                         frame.pollFinal, /*command=*/false),
+                            reverseViaPath(frame.via));
         }
         break;
     }
     case FrameType::UA: {
-        if (m_state == State::Connecting && frame.src == m_remote) {
+        if (m_state == State::Connecting) {
+            m_retryCount = 0;
             stopT1();
             enterConnected(m_remote); // our SABM was accepted
         } else if (m_state == State::Disconnecting) {
+            m_retryCount = 0;
             enterDisconnected(/*byPeer=*/false);
         }
         break;
     }
     case FrameType::DM: {
-        if (m_state == State::Connecting && frame.src == m_remote) {
-            // The peer refused our connect request.
+        if (m_state == State::Connecting) {
             emit activity(QStringLiteral("Connect refused by %1 (DM)").arg(m_remote.toString()));
             emit connectFailed(m_remote, QStringLiteral("refused (DM)"));
             enterDisconnected(/*byPeer=*/true);
@@ -501,110 +854,204 @@ void Ax25Connection::onFrameReceived(const Frame& frame)
     }
     case FrameType::I: {
         if (m_state != State::Connected) {
-            transmit(Frame::makeU(frame.src, m_local, FrameType::DM,
-                                  frame.pollFinal, /*command=*/false));
+            transmitWithVia(Frame::makeU(frame.src, m_local, FrameType::DM,
+                                         frame.pollFinal, /*command=*/false),
+                            reverseViaPath(frame.via));
             break;
         }
         ackUpTo(frame.nr);
+        if (outstanding() == 0 && wasT1Active) {
+            // Peer answered our T3 idle-link poll with live traffic.
+            m_retryCount = 0;
+            m_timerRecovery = false;
+            m_rnrPollCount = 0;
+        }
         if (frame.ns == m_vr) {
-            // In-sequence: accept and advance V(R). Clears any reject exception.
+            // In-sequence: accept, advance V(R), and drain any contiguous
+            // out-of-sequence frames already retained in our reorder buffer.
             ++m_stats.iRcvd;
-            m_rejectSent = false;
+            m_rxReorderBuf[m_vr].clear();
+            m_rxReorderValid[m_vr] = false;
+            m_srejSentMask &= static_cast<quint8>(~(1u << m_vr));
             if (!frame.info.isEmpty()) {
                 m_stats.infoBytesReceived += static_cast<quint64>(frame.info.size());
                 emit dataReceived(frame.info);
             }
             m_vr = (m_vr + 1) % 8;
-            m_ackPending = true;
-            // If we have data to send, it piggybacks the ack (N(R)) for free.
-            pumpOutbound();
-            if (m_ackPending) {
-                if (frame.pollFinal) {
-                    // The peer polled us: it has stopped transmitting and is
-                    // waiting for a final, so ack immediately.
-                    sendAck(/*pollFinal=*/true);
+            drainReorderBuffer();
+
+            // Check whether another gap still sits ahead of the new V(R).
+            bool hasBufferedAhead = false;
+            for (int off = 1; off <= 3; ++off) {
+                if (m_rxReorderValid[(m_vr + off) % 8]) {
+                    hasBufferedAhead = true;
+                    break;
+                }
+            }
+            m_rejectSent = false;
+            m_rejPending = false;
+            if (!hasBufferedAhead) {
+                m_srejSentMask = 0;
+                m_ackPending = true;
+                pumpOutbound();
+                if (m_ackPending) {
+                    if (frame.pollFinal) {
+                        sendAck(/*pollFinal=*/true);
+                    } else {
+                        startT2();
+                    }
+                }
+            } else {
+                // Another missing frame precedes already-buffered data.
+                m_ackPending = false;
+                if (frame.pollFinal || !m_deferUnpolledReject) {
+                    stopT2();
+                    if (m_srejNegotiated && (m_srejSentMask & (1u << m_vr)) == 0) {
+                        sendSrejFor(m_vr, /*pollFinal=*/frame.pollFinal);
+                    } else {
+                        m_rejectSent = true;
+                        sendSupervisory(FrameType::REJ, /*pollFinal=*/frame.pollFinal,
+                                        /*command=*/false);
+                    }
                 } else {
-                    // Unpolled mid-burst frame: defer the ack so we don't key the
-                    // radio (and go deaf) while the peer is still sending the rest
-                    // of its window. T2 sends the coalesced RR once the burst ends.
+                    m_rejPending = true;
                     startT2();
                 }
             }
         } else if (isDuplicateIFrame(frame.ns)) {
-            // Duplicate of an accepted frame: our ack was lost, so re-ack immediately
-            // (the peer has finished its burst and is listening). Silence here deadlocks
-            // the link until N2.
+            // Duplicate of an accepted frame: our ack was lost, so re-ack immediately.
             ++m_stats.iDuplicate;
             emit activity(QStringLiteral("Duplicate I NS=%1 (ack lost) — re-acking N(R)=%2")
                 .arg(frame.ns).arg(m_vr));
-            // The duplicate's N(R) may have acknowledged our own outstanding
-            // frame up at ackUpTo(), freeing the send window — so pump before
-            // acking, exactly as the in-sequence path does. Omitting this
-            // stalled the link dead: with the window free and T1 stopped,
-            // nothing was left to trigger the next segment, so a mailbox with
-            // 516 bytes still queued sat silent for the full 126 s until T3
-            // shook it loose. Observed live 2026-07-31 with iDuplicate=1.
-            // An I-frame carries N(R) and acknowledges for free, so the
-            // explicit RR is only needed when nothing went out.
             m_ackPending = true;
             pumpOutbound();
-            if (m_ackPending)
+            if (m_ackPending) {
                 sendAck(/*pollFinal=*/frame.pollFinal);
+            }
         } else {
-            // Out of sequence: send REJ once per gap (reject exception, echoing P/F), then
-            // discard further out-of-sequence frames silently, even polled ones. Answering
-            // each poll makes the peer retransmit immediately, while our slow T/R
-            // turnaround is still keyed, so we'd miss the frame we need.
-            stopT2();
+            // Out of sequence (real gap): retain payload in the 7-slot reorder
+            // buffer so it does not have to be retransmitted cleanly if the
+            // missing V(R) arrives next. Compatible with both AX.25 v2.0 and v2.2.
+            const int slot = frame.ns & 7;
+            if (!m_rxReorderValid[slot]) {
+                m_rxReorderBuf[slot] = frame.info;
+                m_rxReorderValid[slot] = true;
+                ++m_stats.iBuffered;
+            } else {
+                ++m_stats.iDropped;
+            }
+
             m_ackPending = false;
-            ++m_stats.iDropped;
-            if (!m_rejectSent) {
-                m_rejectSent = true;
-                sendSupervisory(FrameType::REJ, /*pollFinal=*/frame.pollFinal,
-                                /*command=*/false);
+            if (m_srejNegotiated) {
+                if ((m_srejSentMask & (1u << m_vr)) == 0) {
+                    if (frame.pollFinal || !m_deferUnpolledReject) {
+                        m_rejPending = false;
+                        stopT2();
+                        sendSrejFor(m_vr, /*pollFinal=*/frame.pollFinal);
+                    } else {
+                        m_rejPending = true;
+                        startT2();
+                    }
+                }
+            } else if (!m_rejectSent) {
+                if (frame.pollFinal || !m_deferUnpolledReject) {
+                    m_rejectSent = true;
+                    m_rejPending = false;
+                    stopT2();
+                    sendSupervisory(FrameType::REJ, /*pollFinal=*/frame.pollFinal,
+                                    /*command=*/false);
+                } else {
+                    // Unpolled mid-burst gap on half-duplex: defer REJ until
+                    // either P=1 arrives or T2 detects burst idle.
+                    m_rejPending = true;
+                    startT2();
+                }
             }
         }
         break;
     }
     case FrameType::RR: {
-        if (m_state != State::Connected)
+        if (m_state != State::Connected) {
             break;
+        }
         ++m_stats.rrRcvd;
+        const bool wasPeerBusy = m_peerBusy;
+        const bool wasTimerRecovery = m_timerRecovery;
         m_peerBusy = false;
+
+        // AX.25 v1.x frames carry identical C-bits and decode with isV1=true.
+        // Treat a polled v1.x RR arriving while T1 is active as an F=1 response
+        // so we do not ping-pong a spurious RR(F=1) back at legacy TNCs.
+        const bool isFinalResponse =
+            (!frame.command && frame.pollFinal) || (frame.isV1 && frame.pollFinal && wasT1Active);
+        const bool isCommandPoll = frame.command && frame.pollFinal && !isFinalResponse;
+
         ackUpTo(frame.nr);
-        // Answer a command poll with a final. If we're missing a frame (reject
-        // exception), re-request it with a REJ rather than a plain RR, so a peer
-        // that only resends on an explicit REJ knows to retransmit the gap.
-        if (frame.command && frame.pollFinal)
-            sendSupervisory(m_rejectSent ? FrameType::REJ : FrameType::RR,
-                            /*pollFinal=*/true, /*command=*/false);
-        pumpOutbound();
+        if (outstanding() == 0 && wasT1Active) {
+            m_retryCount = 0;
+            m_timerRecovery = false;
+            m_rnrPollCount = 0;
+        }
+
+        if (isCommandPoll) {
+            if (m_srejNegotiated && (m_srejSentMask & (1u << m_vr)) != 0) {
+                sendSrejFor(m_vr, /*pollFinal=*/true);
+            } else {
+                sendSupervisory(m_rejectSent ? FrameType::REJ : FrameType::RR,
+                                /*pollFinal=*/true, /*command=*/false);
+            }
+        }
+
+        if (outstanding() > 0 && ((wasTimerRecovery && isFinalResponse) || wasPeerBusy)) {
+            // Peer confirmed live and missing from V(A) (or cleared RNR busy):
+            // retransmit unacked frames now without resetting retry budget on
+            // zero N(R) progress.
+            m_timerRecovery = false;
+            retransmitUnacked();
+        } else {
+            pumpOutbound();
+        }
         break;
     }
     case FrameType::RNR: {
-        if (m_state != State::Connected)
+        if (m_state != State::Connected) {
             break;
+        }
         ++m_stats.rnrRcvd;
+        const bool isFinalResponse =
+            (!frame.command && frame.pollFinal) || (frame.isV1 && frame.pollFinal && wasT1Active);
+        const bool isCommandPoll = frame.command && frame.pollFinal && !isFinalResponse;
+
         m_peerBusy = true;
         ackUpTo(frame.nr);
-        if (frame.command && frame.pollFinal)
+        if (isCommandPoll) {
             sendSupervisory(m_rejectSent ? FrameType::REJ : FrameType::RR,
                             /*pollFinal=*/true, /*command=*/false);
+        }
+        if (isFinalResponse && wasT1Active) {
+            // Peer answered our busy probe; tolerate temporary RNR up to 2*N2 rounds.
+            if (++m_rnrPollCount <= m_n2 * 2) {
+                m_retryCount = 0;
+            }
+        }
+        // Keep polling the busy peer via T1 whenever we have outstanding frames
+        // or queued data, so a lost clearing RR cannot stall us until T3.
+        if (outstanding() > 0 || !m_sendBuffer.isEmpty()) {
+            if (!m_t1->isActive()) {
+                startT1();
+            }
+        }
         break;
     }
     case FrameType::REJ: {
-        if (m_state != State::Connected)
+        if (m_state != State::Connected) {
             break;
+        }
         ++m_stats.rejRcvd;
+        const bool isCommandPoll = frame.command && frame.pollFinal && !frame.isV1;
         m_peerBusy = false;
-        // Confirm the frames the peer DID receive (everything before N(R)).
+        m_timerRecovery = false;
         ackUpTo(frame.nr);
-        // Bound REJ recovery. This used to be an unconditional
-        // `m_retryCount = 0`, which meant a peer that REJ'd without ever
-        // accepting the retransmission reset our budget on every REJ: N2 was
-        // never reached and we retransmitted forever, keying the radio
-        // indefinitely on a link that was never going to recover. The counter
-        // is cleared by real progress (V(A) advancing) in ackUpTo().
         if (++m_rejRecoveries > m_n2) {
             emit activity(QStringLiteral("Link failure: %1 REJ recovery rounds without "
                                          "progress").arg(m_rejRecoveries - 1));
@@ -620,16 +1067,71 @@ void Ax25Connection::onFrameReceived(const Frame& frame)
             enterDisconnected(/*byPeer=*/true);
             break;
         }
-        // Resend the still-outstanding I-frames [V(A), V(S)) from our store.
-        // NOTE: we must NOT do `m_vs = frame.nr; pumpOutbound();` — the frames'
-        // payload was already consumed from m_sendBuffer when first sent, so
-        // pumpOutbound() would resend nothing, the link would silently desync
-        // (the peer keeps REJ-ing, never receives the frame, and finally drops
-        // us), and rewinding V(S) would also discard the unacked frames.
-        if (outstanding() > 0)
-            retransmitUnacked();   // replays [V(A), V(S)) from m_sentIFrames[]
-        else
-            pumpOutbound();        // nothing outstanding: push any new data
+        updateAdaptivePaclenOnRetry();
+        if (outstanding() > 0) {
+            retransmitUnacked();
+        } else {
+            if (isCommandPoll) {
+                sendSupervisory(m_rejectSent ? FrameType::REJ : FrameType::RR,
+                                /*pollFinal=*/true, /*command=*/false);
+            }
+            pumpOutbound();
+        }
+        break;
+    }
+    case FrameType::SREJ: {
+        if (m_state != State::Connected) {
+            break;
+        }
+        ++m_stats.srejRcvd;
+        m_peerBusy = false;
+        m_timerRecovery = false;
+        // Per AX.25 v2.2 §4.3.2.2, SREJ with P/F=1 also acknowledges all
+        // frames prior to N(R).
+        if (frame.pollFinal) {
+            ackUpTo(frame.nr);
+        }
+        if (++m_rejRecoveries > m_n2) {
+            emit activity(QStringLiteral("Link failure: %1 SREJ recovery rounds without "
+                                         "progress").arg(m_rejRecoveries - 1));
+            sendUFrame(FrameType::DM, /*pollFinal=*/false, /*command=*/false);
+            enterDisconnected(/*byPeer=*/true);
+            break;
+        }
+        updateAdaptivePaclenOnRetry();
+        if (!retransmitSingle(frame.nr, frame.pollFinal)) {
+            if (frame.command && frame.pollFinal && !frame.isV1) {
+                sendSupervisory(m_rejectSent ? FrameType::REJ : FrameType::RR,
+                                /*pollFinal=*/true, /*command=*/false);
+            }
+            pumpOutbound();
+        }
+        break;
+    }
+    case FrameType::XID: {
+        ++m_stats.xidExchanges;
+        const auto params = ax25::decodeXidInfo(frame.info);
+        if (params) {
+            if (params->srejSupported && m_state == State::Connected) {
+                m_srejNegotiated = true;
+            }
+            if (params->rxPaclenBytes >= 16 && params->rxPaclenBytes < m_paclen) {
+                m_effectivePaclen = std::min(m_effectivePaclen, params->rxPaclenBytes);
+            }
+        }
+        if (frame.command && m_state == State::Connected) {
+            sendXidFrame(/*pollFinal=*/frame.pollFinal, /*command=*/false);
+        }
+        break;
+    }
+    case FrameType::TEST: {
+        if (frame.command) {
+            Frame reply = Frame::makeU(frame.src, m_local, FrameType::TEST,
+                                       frame.pollFinal, /*command=*/false);
+            reply.info = frame.info;
+            transmitWithVia(std::move(reply),
+                            m_state == State::Disconnected ? reverseViaPath(frame.via) : m_via);
+        }
         break;
     }
     case FrameType::FRMR: {
@@ -646,16 +1148,11 @@ void Ax25Connection::onFrameReceived(const Frame& frame)
         break; // UI handled elsewhere (beacons / monitor); ignore here.
     }
 
-    // Safety net: never sit idle with data still queued. Every branch above
-    // that frees the send window is meant to pump, but one that forgets stalls
-    // the link outright — T1 is stopped because nothing is outstanding, and
-    // nothing is left to start the next segment until T3 fires two minutes
-    // later. That is a silent, total stop with the operator watching a half-
-    // delivered menu, and it is worth making structural rather than trusting
-    // every present and future branch to remember. Bounded by the send window,
-    // so it can never key more than the one frame that branch owed anyway.
-    if (m_state == State::Connected && !m_sendBuffer.isEmpty() && outstanding() < m_window)
+    // Safety net: never sit idle with data still queued (unless peer is busy).
+    if (m_state == State::Connected && !m_peerBusy
+        && !m_sendBuffer.isEmpty() && outstanding() < m_window) {
         pumpOutbound();
+    }
 
     // Single choke point for idle detection: every state change reachable from
     // the air arrives through this switch, so arming here catches them all
@@ -668,9 +1165,7 @@ void Ax25Connection::ackUpTo(int nr)
     nr &= 7;
     // A valid N(R) acknowledges somewhere in [V(A), V(S)]. Reject an N(R) that
     // claims frames we never sent — applying it would walk V(A) past V(S) around
-    // the mod-8 ring and corrupt the send window (observed: a peer REJ/RR with a
-    // stale N(R) inflated `outstanding()` and triggered bogus retransmits). AX.25
-    // treats this as a link error; we conservatively ignore it.
+    // the mod-8 ring and corrupt the send window.
     const int toAck = (nr - m_va + 8) % 8;
     if (toAck > outstanding()) {
         ++m_stats.invalidNr;
@@ -680,7 +1175,11 @@ void Ax25Connection::ackUpTo(int nr)
     }
     // Free acknowledged I-frame slots in the range [V(A), nr).
     while (m_va != nr) {
+        const bool cleanFirstTry = !m_iFrameResent[m_va];
         recordRttSample(m_va);
+        if (cleanFirstTry) {
+            updateAdaptivePaclenOnCleanAck();
+        }
         m_iFrameValid[m_va] = false;
         m_iFrameSentMs[m_va] = -1;
         m_iFrameResent[m_va] = false;
@@ -688,22 +1187,14 @@ void Ax25Connection::ackUpTo(int nr)
         m_va = (m_va + 1) % 8;
     }
     // The window actually moved: the peer received something new. That is the
-    // one unambiguous proof of progress, and the only thing that clears the
-    // REJ-recovery counter.
-    if (toAck > 0)
+    // one unambiguous proof of progress, and clears retry/REJ counters.
+    if (toAck > 0) {
         noteLinkProgress();
+    }
     if (outstanding() == 0) {
         stopT1();
     } else if (toAck > 0) {
-        // Only a real acknowledgement re-arms T1. Restarting it on a frame that
-        // acknowledged nothing let a peer hold the timer open indefinitely: with
-        // frames still outstanding, every arriving RR — including a stale one,
-        // or the peer's own retransmissions — pushed the deadline out, so a lost
-        // frame could go undetected for far longer than T1. Observed live:
-        // t1Timeouts=0 on a link whose measured round trip was 20.4 s against a
-        // T1 of 12.6 s, which made the retry statistics unusable for tuning.
-        // With no progress we leave the running timer exactly where it is; it
-        // was started when the outstanding frame was sent.
+        // Only a real acknowledgement re-arms T1; stale N(R) must never postpone it.
         startT1();
     }
     armT3IfIdle();
@@ -711,25 +1202,34 @@ void Ax25Connection::ackUpTo(int nr)
 
 void Ax25Connection::sendData(const QByteArray& data)
 {
-    if (m_state != State::Connected || data.isEmpty())
+    if (m_state != State::Connected || data.isEmpty()) {
         return;
+    }
     m_sendBuffer.append(data);
+    if (m_peerBusy) {
+        if (!m_t1->isActive()) {
+            startT1(); // poll busy peer rather than sitting silent until T3
+        }
+        return;
+    }
     pumpOutbound();
 }
 
 void Ax25Connection::pumpOutbound()
 {
-    if (m_state != State::Connected || m_peerBusy)
+    if (m_state != State::Connected || m_peerBusy) {
         return;
+    }
     while (!m_sendBuffer.isEmpty() && outstanding() < m_window) {
-        const QByteArray segment = m_sendBuffer.left(m_paclen);
+        const int segLimit = m_adaptivePaclenEnabled
+            ? std::clamp(m_effectivePaclen, 16, m_paclen)
+            : m_paclen;
+        const QByteArray segment = m_sendBuffer.left(segLimit);
         m_sendBuffer.remove(0, segment.size());
         const int ns = m_vs;
         // Poll on the frame that fills the window or empties our buffer (for the
         // default window=1, that's every frame). P=1 obliges the half-duplex peer
-        // to acknowledge immediately rather than deferring its ack — without it,
-        // a peer that batches acks leaves our frame unacknowledged until T1 and we
-        // retransmit needlessly (the observed multi-second command stalls).
+        // to acknowledge immediately rather than deferring its ack.
         const bool poll = m_sendBuffer.isEmpty() || (outstanding() + 1) >= m_window;
         Frame iFrame = Frame::makeI(m_remote, m_local, ns, m_vr,
                                     /*pollFinal=*/poll, segment);
@@ -738,6 +1238,7 @@ void Ax25Connection::pumpOutbound()
         // round-trip sample (see recordRttSample / Karn's algorithm).
         m_iFrameSentMs[ns] = m_clock.elapsed();
         m_iFrameResent[ns] = false;
+        m_lastSentSeq = ns;
         m_stats.infoBytesSent += static_cast<quint64>(segment.size());
         m_vs = (m_vs + 1) % 8;
         // Store the exact bytes sent (digipeater path included) for retransmit.
@@ -767,6 +1268,7 @@ void Ax25Connection::retransmitUnacked()
                 raw = decoded->encode();
                 m_sentIFrames[seq] = raw;
             }
+            m_lastEmittedFrame = raw;
             emit sendFrame(raw);
             ++sent;
             ++m_stats.iResent;
@@ -779,16 +1281,50 @@ void Ax25Connection::retransmitUnacked()
     if (sent == 0) {
         // Nothing to resend; poll the peer to checkpoint.
         sendSupervisory(FrameType::RR, /*pollFinal=*/true, /*command=*/true);
+    } else {
+        // Retransmitted I-frames carry updated N(R) = V(R), so cancel any
+        // deferred standalone RR that would otherwise collide on half-duplex.
+        m_ackPending = false;
+        stopT2();
     }
     emit activity(QStringLiteral("T1 retransmit (%1 frame(s), try %2/%3)")
         .arg(sent).arg(m_retryCount).arg(m_n2));
     startT1();
 }
 
+bool Ax25Connection::retransmitSingle(int seq, bool pollFinal)
+{
+    seq &= 7;
+    const int offset = (seq - m_va + 8) % 8;
+    if (offset >= outstanding() || !m_iFrameValid[seq]) {
+        return false;
+    }
+    QByteArray raw = m_sentIFrames[seq];
+    auto decoded = Frame::decode(raw);
+    if (decoded) {
+        decoded->nr = m_vr;
+        decoded->pollFinal = pollFinal;
+        raw = decoded->encode();
+        m_sentIFrames[seq] = raw;
+    }
+    m_lastEmittedFrame = raw;
+    emit sendFrame(raw);
+    ++m_stats.iResent;
+    m_iFrameResent[seq] = true;
+    m_ackPending = false;
+    stopT2();
+    emit activity(QStringLiteral("SREJ retransmit NS=%1 (try %2/%3)")
+        .arg(seq).arg(m_retryCount).arg(m_n2));
+    startT1();
+    return true;
+}
+
 void Ax25Connection::onT1Timeout()
 {
-    if (m_state == State::Disconnected)
+    if (m_state == State::Disconnected) {
         return;
+    }
+    m_t1PendingTx = false;
     ++m_stats.t1Timeouts;
 
     // The diagnostic that tells a mis-sized timer apart from a bad channel. If
@@ -842,6 +1378,46 @@ void Ax25Connection::onT1Timeout()
         sendUFrame(FrameType::DISC, /*pollFinal=*/true, /*command=*/true);
         startT1();
         return;
+    }
+
+    // Peer reported RNR (busy): never blast I-frames; poll with RR(P=1) to
+    // check whether the busy condition cleared.
+    if (m_peerBusy) {
+        sendSupervisory(FrameType::RR, /*pollFinal=*/true, /*command=*/true);
+        startT1();
+        return;
+    }
+
+    if (outstanding() > 0) {
+        updateAdaptivePaclenOnRetry();
+        // AX.25 v2.2 State 4 (Timer Recovery): send a short RR(P=1) checkpoint
+        // probe first only when resending would cost meaningful airtime (a
+        // multi-frame window or >= 64 B I-frame payload). For a single short
+        // command (< 64 B like "r 20326"), retransmitting the I-frame directly
+        // with P=1 both polls the peer and delivers the command in one burst.
+        constexpr int kMinPayloadBytesForTimerRecoveryProbe = 64;
+        int unackedPayloadBytes = 0;
+        for (int i = 0; i < outstanding(); ++i) {
+            const int seq = (m_va + i) % 8;
+            if (m_iFrameValid[seq]) {
+                const auto decoded = Frame::decode(m_sentIFrames[seq]);
+                if (decoded) {
+                    unackedPayloadBytes += decoded->info.size();
+                }
+            }
+        }
+        const bool worthProbing =
+            (outstanding() > 1) || (unackedPayloadBytes >= kMinPayloadBytesForTimerRecoveryProbe);
+        if (m_timerRecoveryEnabled && worthProbing && !m_timerRecovery) {
+            m_timerRecovery = true;
+            ++m_stats.timerRecoveryPolls;
+            emit activity(QStringLiteral("Timer recovery probe RR(P=1) (try %1/%2)")
+                .arg(m_retryCount).arg(m_n2));
+            sendSupervisory(FrameType::RR, /*pollFinal=*/true, /*command=*/true);
+            startT1();
+            return;
+        }
+        m_timerRecovery = false;
     }
     retransmitUnacked();
 }

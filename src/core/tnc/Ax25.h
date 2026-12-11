@@ -49,6 +49,7 @@ enum class FrameType {
     RR,   // Receive Ready (supervisory)
     RNR,  // Receive Not Ready (supervisory)
     REJ,  // Reject (supervisory)
+    SREJ, // Selective Reject (AX.25 v2.2 supervisory)
     SABM, // Set Async Balanced Mode (connect request, mod-8)
     // Set Async Balanced Mode Extended (connect request, mod-128 / AX.25 v2.2).
     // We are a mod-8 implementation and never send this, but we must DECODE it:
@@ -63,8 +64,26 @@ enum class FrameType {
     UA,   // Unnumbered Acknowledge
     FRMR, // Frame Reject
     UI,   // Unnumbered Information (connectionless, e.g. APRS / beacons)
+    XID,  // Exchange Identification (AX.25 v2.2 parameter negotiation)
+    TEST, // Test (AX.25 v2.2 link-layer echo test)
     Unknown,
 };
+
+// AX.25 v2.2 XID negotiated link parameters (Format ID 0x82, Group ID 0x80).
+struct XidParams {
+    bool halfDuplex{true};
+    bool srejSupported{false};
+    bool rejSupported{true};
+    bool mod8{true};
+    bool mod128{false};
+    int rxPaclenBytes{0}; // 0 = omitted
+    int rxWindow{0};      // 0 = omitted
+    int t1Ms{0};          // 0 = omitted
+    int n2Retries{0};     // 0 = omitted
+};
+
+QByteArray encodeXidInfo(const XidParams& params);
+std::optional<XidParams> decodeXidInfo(const QByteArray& info);
 
 // A decoded / to-be-encoded AX.25 frame (mod-8 sequence space).
 struct Frame {
@@ -81,9 +100,12 @@ struct Frame {
     // True when this frame is a *command* (vs response). For mod-8 AX.25 v2.x the
     // command/response sense lives in the two address C bits; we surface it here.
     bool command{true};
+    // True when both address C-bits were identical (AX.25 v1.x frame where
+    // command/response sense is not signalled on the wire).
+    bool isV1{false};
 
     quint8 pid{0xF0}; // protocol id (I and UI frames). 0xF0 = no layer 3.
-    QByteArray info;  // payload (I and UI frames)
+    QByteArray info;  // payload (I, UI, FRMR, XID, TEST frames)
 
     // Build the raw on-air frame (address..info, no FCS).
     QByteArray encode() const;
