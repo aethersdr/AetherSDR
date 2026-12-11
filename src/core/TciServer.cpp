@@ -5873,7 +5873,8 @@ void TciServer::handleTuneRequest(TciClient* client, const TciProtocol::TuneRequ
 // text plays leaves nothing held, so its key-up is ignored (#7347 ruling); one
 // the radio declined while practising holds its practice sidetone instead.
 // A timed key-down (CwKeyer's elements) is released after its duration through
-// that same key-up path; the client's next keyer command replaces it.
+// that same key-up path; the client's next keyer command replaces it. A
+// key-down from a client other than the TCI PTT owner is refused.
 void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request)
 {
     if (!m_model || !client) {
@@ -5905,6 +5906,18 @@ void TciServer::handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRe
         if (!client->live()) {
             return;
         }
+        // TCI PTT has one owner: while another client holds it, this client's
+        // key-down is refused, as its trx: is, and holds nothing, so its key-up
+        // lifts nothing. keyer: has no reply; the refusal is logged once a run.
+        if (m_tciPttClient && m_tciPttClient != client) {
+            if (!state->keyerRefusalLogged) {
+                state->keyerRefusalLogged = true;
+                qCWarning(lcCat) << "TCI keyer: key-down declined - another client holds TCI PTT"
+                                 << "peer=" << client->peerAddress().toString();
+            }
+            return;
+        }
+        state->keyerRefusalLogged = false;
         if (state->keyerHeld) {
             // Still down: only its pending release is replaced or cancelled.
             armTciKeyerRelease(client, *state, request.durationMs);

@@ -366,6 +366,8 @@ The third argument is read per client. In TCI 2.1 it is the length of the state 
 
 A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does not key again; it only replaces the pending timed release, if any. When something else lifted the key, the client sends its key-up before its next key-down keys again.
 
+While one client holds TCI PTT (`trx:<n>,true;`), a `keyer:` key-down from any other client is refused: it does not key, it holds nothing, and its key-up releases nothing. `keyer:` has no reply, so the refusal shows only in the log. A client that holds TCI PTT keys its own CW as before, and with no client holding TCI PTT every client may key.
+
 ### AetherSDR extension set
 
 AetherSDR offers its own TCI commands as one opt-in set. A client that does not

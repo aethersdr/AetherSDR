@@ -318,6 +318,7 @@ public:
         server.m_tciPttCancelPending = false;
         server.drainDeferredRoutingAndPtt();
     }
+    static const TciClient* tciPttOwner(const TciServer& server) { return server.m_tciPttClient.data(); }
 #endif
     static void stopEvidence(RadioModel& radio, const TxStopEvidence& evidence)
     {
@@ -4667,6 +4668,68 @@ void tciKeyerPracticeToneKeepsItsOwner()
     check(edges == QList<bool>({true, false}), "a client that disconnects holding a practice tone ends it");
 }
 
+// TCI PTT has one owner; a keyer: key-down from another client is refused
+// while it holds it, so it cannot key over the owner's elements. With no
+// owner every client keys, and a refused client's key-up lifts nothing.
+void tciKeyerRefusedWhileAnotherClientHoldsTciPtt()
+{
+    using AetherTest::pumpFor;
+    Fixture f;
+    TciClient owner;
+    TciClient other;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
+    const auto send = [](TciClient& c, const char* text) {
+        TxOperationIntegrationTestAccess::tciText(c, QString::fromLatin1(text));
+    };
+
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "with no TCI PTT owner any client's key-down keys");
+    f.commands.clear();
+    send(other, "keyer:0,false,0;");
+    check(f.commands.contains("cw:off"), "fixture: that client's key-up lifts it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, true);
+    check(f.commands.contains("mox:on")
+              && TxOperationIntegrationTestAccess::tciPttOwner(server) == &owner,
+          "fixture: one client holds TCI PTT");
+    f.commands.clear();
+    send(owner, "keyer:0,true,40;");
+    check(f.commands.contains("cw:on"), "the TCI PTT owner keys its CW");
+    send(owner, "keyer:0,false;");
+
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,true;");
+    send(other, "keyer:0,true,40;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:on"),
+          "another client's key-down is refused while a client holds TCI PTT");
+    send(other, "keyer:0,false,300;");
+    check(!f.commands.contains("cw:off"), "the refused client's key-up lifts nothing");
+
+    send(owner, "keyer:0,true;");
+    check(f.commands.contains("cw:on"), "the owner keys after another client was refused");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    send(other, "keyer:0,false,300;");
+    pumpFor(200);
+    check(!f.commands.contains("cw:off"),
+          "a refused client's press and release never lift the owner's held key");
+    send(owner, "keyer:0,false;");
+    check(f.commands.contains("cw:off"), "the owner's own key-up lifts its key");
+
+    TxOperationIntegrationTestAccess::tciRequest(server, owner, false);
+    check(TxOperationIntegrationTestAccess::tciPttOwner(server) == nullptr,
+          "fixture: the owner released TCI PTT");
+    f.commands.clear();
+    send(other, "keyer:0,true,0;");
+    check(f.commands.contains("cw:on"), "once no client holds TCI PTT the other client keys again");
+    send(other, "keyer:0,false,0;");
+}
+
 // CwKeyer sends each paddle element as keyer:0,true,<ms>; with no key-up.
 // The duration ends the element: the key comes up after <ms> through the same
 // owner path as the client's own key-up, and any later keyer command from that
@@ -5123,6 +5186,7 @@ int main(int argc, char** argv)
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
     tciKeyerDurationEndsTheElement();
+    tciKeyerRefusedWhileAnotherClientHoldsTciPtt();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
     tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();

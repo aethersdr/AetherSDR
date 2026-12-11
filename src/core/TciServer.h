@@ -499,6 +499,8 @@ private:
         // Bumped by every keyer command and release: a timed element's
         // release fires only while it is still the latest.
         quint64 keyerReleaseGeneration{0};
+        // A key-down refused for another client's TCI PTT has been logged.
+        bool keyerRefusalLogged{false};
         DaxTxAudioPermit pttDaxPermit{DaxTxAudioPermit::blocked()};
         bool pttWantsAudio{false};
         std::optional<DaxTxAudioPermit> ingressDaxPermit;
