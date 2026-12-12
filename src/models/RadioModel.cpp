@@ -2268,6 +2268,9 @@ RadioModel::RadioModel(QObject* parent)
     connect(&m_daxTxGuardTimer, &QTimer::timeout, this, &RadioModel::refreshDaxTxOwnershipGuards);
     connect(this, &RadioModel::profileLoadStarted, this, &RadioModel::refreshDaxTxOwnershipGuards);
     connect(this, &RadioModel::profileLoadCompleted, this, &RadioModel::refreshDaxTxOwnershipGuards);
+    connect(this, &RadioModel::radioTransmitConfirmed, this, [this](bool keyed) {
+        m_tuneStopIdle = keyed ? 0 : m_tuneStopAwaitingIdle;
+    });
     connect(this, &RadioModel::radioTransmitConfirmed, this, &RadioModel::observePttForSelection);
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::publishDaxTxOwnership);
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::publishDaxTxOwnership);
@@ -3991,6 +3994,10 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             m_radioTransmitting = radioTx;
             m_interlockState = state;
             m_daxTxSelectionRxObserved = radioReceivingForTransmitDax();
+            // UNKEY_REQUESTED can still have RF up. Wait for a settled state
+            // reported after this stop, even if the UI has already gone idle.
+            m_tuneStopIdle = (state == QLatin1String("READY") || state == QLatin1String("RECEIVE"))
+                ? m_tuneStopAwaitingIdle : 0;
             emit radioTransmittingChanged(radioTx);
 
             // Hardware PTT (mic, ACC, RCA TXREQ) and VOX key the radio without

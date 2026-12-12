@@ -5,6 +5,7 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 #include <utility>
 
 #include "core/backends/TunerDelta.h"
@@ -61,6 +62,10 @@ public:
     bool    pttB()      const { return m_pttB; }      // port B keyed
     bool    isOperate() const { return m_operate; }
     bool    isBypass()  const { return m_bypass; }
+    // The button may show a pending command. Only a tuner report confirms it.
+    std::optional<bool> reportedOperate() const { return m_reportedOperate; }
+    std::optional<bool> reportedBypass() const { return m_reportedBypass; }
+    quint64 modeSourceGeneration() const { return m_modeSourceGeneration; }
     bool    isTuning()  const { return m_tuning; }
     int     relayC1()   const { return m_relayC1; }
     int     relayL()    const { return m_relayL; }
@@ -178,6 +183,10 @@ private:
     bool    m_pttB{false};
     bool    m_operate{false};
     bool    m_bypass{false};
+    std::optional<bool> m_reportedOperate;
+    std::optional<bool> m_reportedBypass;
+    quint64 m_modeSourceGeneration{0};
+    void resetModeSource();
     bool    m_tuning{false};
     int     m_relayC1{0};
     int     m_relayL{0};

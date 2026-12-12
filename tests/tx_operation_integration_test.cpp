@@ -14,6 +14,9 @@
 #include "core/TxGrantManager.h"
 #include "core/SerialPortController.h"
 #include "models/SliceModel.h"
+#include "models/SwrSweepTarget.h"
+#include "models/TunerModel.h"
+#include "core/backends/TunerDelta.h"
 #include "core/backends/DaxTxStream.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/flex/FlexCwControls.h"
@@ -1164,6 +1167,127 @@ void perIntentCompletion()
           "TUNE becomes available after all local CW contributions drain");
     f.radio.transmitModel().stopTune();
     f.radio.setTransmit(false);
+}
+
+void sweepSessionAndTunerGuards()
+{
+    Fixture f;
+    SliceModel* slice = f.radio.slice(0);
+    const QString pan = slice->panId();
+    TunerModel& tuner = f.radio.tunerModel();
+    TunerDelta initial;
+    initial.handle = QStringLiteral("0x0011");
+    initial.operate = true;
+    initial.bypass = false;
+    tuner.applyChanges(initial);
+    const SwrSweepTarget target = SwrSweepTarget::capture(f.radio, slice);
+    check(target.selected(f.radio, pan), "sweep captures the current owned TX slice");
+    SwrSweepTarget stale = target;
+    ++stale.session.connectionGeneration;
+    check(!stale.selected(f.radio, pan)
+              && stale.afterStop(f.radio, 0, 350) == SwrSweepTarget::StopAction::SkipRestore,
+          "a stale radio session cannot start or restore a sweep");
+    tuner.setBypass(true);
+    check(tuner.isBypass() && !target.bypassReady(tuner),
+          "sweep refuses an optimistic BYPASS without a status reply");
+    TunerDelta report;
+    report.bypass = true;
+    tuner.applyChanges(report);
+    check(target.bypassReady(tuner), "sweep accepts the same tuner's BYPASS report");
+    report.bypass = false;
+    tuner.applyChanges(report);
+    check(!target.bypassReady(tuner), "sweep stops on loss of bypass with radio metering");
+    tuner.setOperate(false);
+    const auto pendingStandby = SwrSweepTarget::capture(f.radio, slice);
+    check(!pendingStandby.bypassReady(tuner),
+          "an optimistic STANDBY cannot bypass the OPERATE guard");
+    report.operate = false;
+    tuner.applyChanges(report);
+    check(pendingStandby.bypassReady(tuner), "a reported STANDBY requires no bypass");
+    tuner.setHandle(QStringLiteral("0x0012"));
+    report.operate = true;
+    report.bypass = true;
+    tuner.applyChanges(report);
+    check(!target.bypassReady(tuner), "a replacement tuner cannot confirm or inherit a sweep");
+    SliceDelta moved;
+    moved.txSlice = false;
+    slice->applyChanges(moved);
+    check(!target.selected(f.radio, pan), "sweep rejects TX reassignment during confirmation");
+    f.backend->connected = false;
+    check(f.radio.automationRemoveSliceFixture(0), "retire the original sweep slice");
+    f.installTxSlice();
+    f.backend->connected = true;
+    check(f.radio.slice(0) && f.radio.slice(0) != slice && !target.selected(f.radio, pan),
+          "a replacement slice with the same ID cannot inherit the sweep");
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(!target.slice && !target.selected(f.radio, pan), "a retired slice fails closed after deletion");
+}
+
+void sweepStopEvidence()
+{
+    {
+        Fixture f;
+        f.backend->caps.hasRadioPttReadback = true;
+        f.radio.transmitModel().startTune();
+        emit f.radio.radioTransmitConfirmed(false);
+        const quint64 stop = f.radio.stopTuneForRestore();
+        const SwrSweepTarget target = SwrSweepTarget::capture(f.radio, f.radio.slice(0));
+        using StopAction = SwrSweepTarget::StopAction;
+        check(target.afterStop(f.radio, stop, 350) == StopAction::Wait,
+              "the minimum wait does not prove TUNE stopped");
+        check(target.afterStop(f.radio, stop, 1800) == StopAction::SkipRestore,
+              "a missing stop confirmation times out without restoring settings");
+        check(stop && !f.radio.transmitModel().isTuning() && !f.radio.tuneStopConfirmed(stop),
+              "optimistic tune-off and an earlier idle report cannot authorize restoration");
+        emit f.radio.radioTransmitConfirmed(true);
+        check(!f.radio.tuneStopConfirmed(stop), "keyed readback keeps the sweep restore pending");
+        emit f.radio.radioTransmitConfirmed(false);
+        check(target.afterStop(f.radio, stop, 349) == StopAction::Wait
+                  && target.afterStop(f.radio, stop, 350) == StopAction::Restore,
+              "fresh PTT-off readback allows restoration after the minimum wait");
+        f.radio.transmitModel().startTune();
+        check(!f.radio.tuneStopConfirmed(stop), "new TUNE retires the previous stop receipt");
+        f.radio.transmitModel().stopTune();
+    }
+    {
+        Fixture f;
+        const auto interlock = [&](const QString& state) {
+            f.radio.handleStatusForTest(QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
+        };
+        interlock(QStringLiteral("READY"));
+        f.radio.transmitModel().startTune();
+        const quint64 stop = f.radio.stopTuneForRestore();
+        check(stop && !f.radio.tuneStopConfirmed(stop), "stale interlock READY cannot confirm stop");
+        interlock(QStringLiteral("UNKEY_REQUESTED"));
+        check(!f.radio.tuneStopConfirmed(stop), "unkey requested is not settled receive");
+        interlock(QStringLiteral("NOT_READY"));
+        check(!f.radio.tuneStopConfirmed(stop), "NOT_READY cannot confirm the sweep stop");
+        interlock(QStringLiteral("READY"));
+        check(f.radio.tuneStopConfirmed(stop), "settled interlock READY confirms stop");
+    }
+    {
+        Fixture f;
+        TxCoordinator::Completion pending;
+        f.backend->tuneWriter = [&](bool on, const auto&, const auto& completion) {
+            if (!on) {
+                pending = completion;
+            }
+        };
+        f.radio.transmitModel().startTune();
+        const quint64 stop = f.radio.stopTuneForRestore();
+        check(stop && !f.radio.tuneStopConfirmed(stop), "command-only backend still has a queued stop");
+        emit f.radio.radioTransmitConfirmed(false);
+        check(!f.radio.tuneStopConfirmed(stop), "idle while the stop is still queued is stale");
+        pending = {};
+        check(!f.radio.tuneStopConfirmed(stop), "dropping a queued stop cannot prove radio idle");
+        f.radio.transmitModel().startTune();
+        const quint64 nextStop = f.radio.stopTuneForRestore();
+        pending.finish();
+        check(nextStop && !f.radio.tuneStopConfirmed(nextStop),
+              "queue completion without a radio report cannot authorize sweep restoration");
+        emit f.radio.radioTransmitConfirmed(false);
+        check(f.radio.tuneStopConfirmed(nextStop), "idle after the stop leaves the queue is fresh");
+    }
 }
 
 void primaryRoutes()
@@ -5086,6 +5210,8 @@ int main(int argc, char** argv)
     if (!settings.isValid()) { return 1; }
     QCoreApplication app(argc, argv);
     interlockSourceReconciliation();
+    sweepSessionAndTunerGuards();
+    sweepStopEvidence();
     primaryRoutes();
     perIntentCompletion();
     overlappingCwContributions();

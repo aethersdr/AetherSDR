@@ -38,8 +38,8 @@ bandwidth marked.
    [What gets swept](#what-gets-swept)).
 4. Click **Start Sweep**. The panadapter widens to show the whole band and the
    curve is drawn as the sweep runs. Press **Esc** to stop early.
-5. When it finishes, the slice frequency, tune power and panadapter range are
-   put back as they were.
+5. Once the radio confirms a return to receive, AetherSweep restores the
+   tune power and the original TX slice's frequency if it is still selected.
 6. **Save CSV** exports the result; **Clear Sweep** removes the overlay.
 
 The sweep can also be started from **Tools → Start SWR Scan...**, which sweeps
@@ -94,9 +94,12 @@ refused while a sweep is running, and when there is no sweep to save.
 If a 4O3A Tuner Genius XL is present and in OPERATE, AetherSweep puts it into
 **BYPASS** automatically before applying RF, waits for the relays to settle,
 and reads SWR from the radio — so you measure the antenna and feedline, not
-the tuner's match. The tuner is returned to its previous state after the
-sweep. If the tuner does not confirm bypass, the sweep stops before
-transmitting.
+the tuner's match. AetherSweep restores the previous tuner setting after
+the radio confirms a return to receive. If bypass is unconfirmed, the sweep stops before
+transmitting. A pending change to STANDBY also needs confirmation from the
+tuner before the sweep can start. The sweep stops if the TGXL leaves bypass,
+the TX slice changes or the original radio session ends. If the radio changes
+while the confirmation dialog is open, check the TX slice and start a new sweep.
 
 ## Reference
 
@@ -137,6 +140,12 @@ than measure through the tuner.
 
 1. Check the TGXL is connected and responding (see [TGXL Tuner Control](./tgxl-tuner-control.md)).
 2. Start the sweep again.
+
+### The status bar reports TUNE stop unconfirmed
+
+AetherSweep skipped restoring power, frequency and tuner settings because the
+radio did not confirm a return to receive. This also happens on radios without
+receive status feedback. Check the radio and its settings before continuing.
 
 ### Save CSV is refused
 

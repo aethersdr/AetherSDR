@@ -22,6 +22,7 @@
 #include "models/BandPlanManager.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+#include "models/SwrSweepTarget.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -29,6 +30,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTextStream>
@@ -36,6 +38,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace AetherSDR {
 
@@ -202,15 +205,21 @@ void MainWindow::updateSwrSweepOverlay(double currentFreqMhz)
 
 void MainWindow::commandSwrSweepFrequency(double freqMhz, int settleMs)
 {
-    auto* s = m_radioModel.slice(m_swrSweep.sliceId);
-    if (!s) {
-        finishSwrSweep(true, QStringLiteral("SWR sweep stopped: slice closed"));
+    const SwrSweepTarget& target = m_swrSweep.target;
+    if (!m_swrSweep.running || m_swrSweep.phase != SwrSweepPhase::Sweeping) {
         return;
     }
-
-    s->setFrequency(freqMhz);
-    if (auto* sw = spectrumForSlice(s))
-        sw->setSliceOverlayFreq(s->sliceId(), freqMhz);
+    if (!target.selected(m_radioModel, m_swrSweep.panId) || m_splitActive
+        || !target.bypassReady(m_radioModel.tunerModel())) {
+        finishSwrSweep(true, tr("SWR sweep stopped because the TX slice or tuner changed."));
+        return;
+    }
+    target.slice->setFrequency(freqMhz);
+    if (target.slice) {
+        if (auto* sw = spectrumForSlice(target.slice)) {
+            sw->setSliceOverlayFreq(target.slice->sliceId(), freqMhz);
+        }
+    }
 
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     m_swrSweep.commandIssuedAtMs = now;
@@ -218,24 +227,27 @@ void MainWindow::commandSwrSweepFrequency(double freqMhz, int settleMs)
     updateSwrSweepOverlay(freqMhz);
 }
 
+bool MainWindow::swrSweepTargetReady(const SwrSweepTarget& target, const QString& pan,
+                                     std::optional<double> frequency) const
+{
+    const auto& tx = m_radioModel.transmitModel();
+    const auto& amp = m_radioModel.amplifier();
+    return target.selected(m_radioModel, pan) && !m_splitActive && spectrumForSlice(target.slice)
+        && (!frequency || qFuzzyCompare(target.slice->frequency(), *frequency))
+        && !tx.isTuning() && !tx.isMox() && !tx.isTransmitting() && !m_radioModel.isRadioTransmitting()
+        && !(amp.present() && amp.operate()) && target.sameTuner(m_radioModel.tunerModel());
+}
+
 void MainWindow::beginSwrSweepRf()
 {
-    if (!m_swrSweep.running)
-        return;
-
-    auto* s = m_radioModel.slice(m_swrSweep.sliceId);
-    if (!s) {
-        finishSwrSweep(true, QStringLiteral("SWR sweep stopped: slice closed"));
+    if (!m_swrSweep.running) {
         return;
     }
-
-    if (m_swrSweep.meterSource == SwrSweepMeterSource::Tgxl) {
-        const auto& tuner = m_radioModel.tunerModel();
-        if (!tuner.isPresent() || !tuner.isOperate() || !tuner.isBypass()) {
-            finishSwrSweep(true,
-                           QStringLiteral("SWR sweep stopped: TGXL bypass was not confirmed"));
-            return;
-        }
+    const SwrSweepTarget& target = m_swrSweep.target;
+    if (!swrSweepTargetReady(target, m_swrSweep.panId, m_swrSweep.originalFreqMhz)
+        || !target.bypassReady(m_radioModel.tunerModel())) {
+        finishSwrSweep(true, tr("SWR sweep stopped because the radio or tuner changed."));
+        return;
     }
 
     const QString bandName = BandSettings::bandForFrequency(m_swrSweep.originalFreqMhz);
@@ -248,8 +260,19 @@ void MainWindow::beginSwrSweepRf()
     applyPanRangeRequest(m_swrSweep.panId, displayCenter, displayBw, "swr-sweep");
 
     commandSwrSweepFrequency(m_swrSweep.frequencies.first(), kSwrSweepInitialSettleMs);
-    m_radioModel.transmitModel().startTune();
+    if (!m_swrSweep.running || m_swrSweep.phase != SwrSweepPhase::Sweeping) {
+        return;
+    }
+    if (!swrSweepTargetReady(target, m_swrSweep.panId, std::nullopt)
+        || !target.bypassReady(m_radioModel.tunerModel())) {
+        finishSwrSweep(true, tr("SWR sweep stopped because the TX slice or tuner changed."));
+        return;
+    }
     m_swrSweep.tuneStarted = true;
+    m_radioModel.transmitModel().startTune();
+    if (!m_swrSweep.running || m_swrSweep.phase != SwrSweepPhase::Sweeping) {
+        return;
+    }
     m_swrSweepTimer.start(kSwrSweepPollMs);
 
     statusBar()->showMessage(
@@ -392,19 +415,31 @@ void MainWindow::startSwrSweep(int requestedSliceId, int sweepPowerWatts,
         return;
     }
 
-    // License gate.  First-press shows a modal disclaimer; subsequent
-    // presses are silent once the user ticks "Remember my answer" and
-    // accepts.  Placed after all preconditions clear so the dialog only
-    // fires when an actual transmission would follow.
-    if (!SwrSweepLicenseDialog::confirm(this)) {
+    // The confirmation dialog runs a nested event loop. A new object can
+    // occupy the same slice ID before the operator accepts.
+    const SwrSweepTarget target = SwrSweepTarget::capture(m_radioModel, s);
+    const QString pan = s->panId();
+    const double frequency = s->frequency();
+    const QPointer<MainWindow> window(this);
+    if (!SwrSweepLicenseDialog::confirm(this) || !window || m_swrSweep.running) {
+        return;
+    }
+    if (!swrSweepTargetReady(target, pan, frequency)) {
+        statusBar()->showMessage(tr("SWR sweep canceled because the radio changed."), 5000);
+        return;
+    }
+    auto& tuner = m_radioModel.tunerModel();
+    if (target.requiresBypass && !tuner.reportedBypass().has_value()) {
+        statusBar()->showMessage(tr("SWR sweep canceled. Waiting for TGXL bypass status."), 5000);
         return;
     }
 
     m_swrSweep = SwrSweepState{};
     m_swrSweep.running = true;
-    m_swrSweep.sliceId = s->sliceId();
-    m_swrSweep.panId = s->panId();
-    m_swrSweep.originalFreqMhz = s->frequency();
+    m_swrSweep.target = target;
+    m_swrSweep.sliceId = target.slice->sliceId();
+    m_swrSweep.panId = pan;
+    m_swrSweep.originalFreqMhz = frequency;
     m_swrSweep.originalBandName = bandName;
     m_swrSweep.frequencies = sweepFreqs;
     m_swrSweep.currentIndex = 0;
@@ -413,10 +448,8 @@ void MainWindow::startSwrSweep(int requestedSliceId, int sweepPowerWatts,
     m_swrSweep.minimumForwardPowerW = qBound(0.05f,
                                              static_cast<float>(sweepPowerWatts) * 0.05f,
                                              1.0f);
-    auto& tuner = m_radioModel.tunerModel();
-    m_swrSweep.tgxlOriginalOperate = tuner.isOperate();
-    m_swrSweep.tgxlOriginalBypass = tuner.isBypass();
-    if (tuner.isPresent() && tuner.isOperate()) {
+    if (target.requiresBypass) {
+        m_swrSweep.tgxlOriginalBypass = *tuner.reportedBypass();
         m_swrSweep.sourceLabel = QStringLiteral("TGXL BYPASS");
         // Read radio-side SWR even when TGXL is bypassed: in bypass the TGXL
         // is a passive wire-through and stops emitting RL meter packets, so
@@ -424,7 +457,7 @@ void MainWindow::startSwrSweep(int requestedSliceId, int sweepPowerWatts,
         // the antenna directly through the bypassed relays — equivalent
         // reading, reliably emitted during the tune carrier.  (#2229)
         m_swrSweep.meterSource = SwrSweepMeterSource::Radio;
-        if (!tuner.isBypass()) {
+        if (!m_swrSweep.tgxlOriginalBypass) {
             m_swrSweep.tgxlBypassRequested = true;
             m_swrSweep.tgxlRestoreNeeded = true;
         }
@@ -434,7 +467,7 @@ void MainWindow::startSwrSweep(int requestedSliceId, int sweepPowerWatts,
             : QString();
     }
 
-    if (auto* sw = spectrumForSlice(s)) {
+    if (auto* sw = spectrumForSlice(target.slice)) {
         m_swrSweep.originalPanCenterMhz = sw->centerMhz();
         m_swrSweep.originalPanBandwidthMhz = sw->bandwidthMhz();
     }
@@ -447,6 +480,10 @@ void MainWindow::startSwrSweep(int requestedSliceId, int sweepPowerWatts,
     setSwrSweepInputsLocked(true);
     tx.setTunePower(sweepPowerWatts);
 
+    if (!m_swrSweep.running || !swrSweepTargetReady(target, pan, frequency)) {
+        finishSwrSweep(true, tr("SWR sweep stopped because the radio changed."));
+        return;
+    }
     if (m_swrSweep.tgxlBypassRequested) {
         m_swrSweep.phase = SwrSweepPhase::WaitingForTgxlBypass;
         m_swrSweep.phaseStartedAtMs = QDateTime::currentMSecsSinceEpoch();
@@ -470,13 +507,20 @@ void MainWindow::advanceSwrSweep()
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const auto& tuner = m_radioModel.tunerModel();
 
+    const SwrSweepTarget& target = m_swrSweep.target;
+    if (!m_radioModel.controlSessionCurrent(target.session)) {
+        m_swrSweep.finalAborted = true;
+        m_swrSweep.finalReason = tr("SWR sweep stopped because the radio session ended.");
+        completeSwrSweepFinish();
+        return;
+    }
     if (m_swrSweep.phase == SwrSweepPhase::WaitingForTgxlBypass) {
-        if (!tuner.isPresent() || !tuner.isOperate()) {
+        if (!target.sameTuner(tuner)) {
             finishSwrSweep(true,
                            QStringLiteral("SWR sweep stopped: TGXL is no longer available"));
             return;
         }
-        if (tuner.isBypass()) {
+        if (target.bypassReady(tuner)) {
             m_swrSweep.phase = SwrSweepPhase::TgxlBypassSettle;
             m_swrSweep.phaseStartedAtMs = now;
             statusBar()->showMessage(
@@ -492,7 +536,7 @@ void MainWindow::advanceSwrSweep()
     }
 
     if (m_swrSweep.phase == SwrSweepPhase::TgxlBypassSettle) {
-        if (!tuner.isPresent() || !tuner.isOperate() || !tuner.isBypass()) {
+        if (!target.bypassReady(tuner)) {
             finishSwrSweep(true,
                            QStringLiteral("SWR sweep stopped: TGXL left bypass"));
             return;
@@ -503,19 +547,21 @@ void MainWindow::advanceSwrSweep()
     }
 
     if (m_swrSweep.phase == SwrSweepPhase::StoppingTune) {
-        const bool waitedMinimum = now - m_swrSweep.phaseStartedAtMs >= kSwrSweepTuneStopWaitMs;
-        const bool stopped = !m_radioModel.transmitModel().isTuning();
-        const bool timedOut = now - m_swrSweep.phaseStartedAtMs >= kSwrSweepTuneStopTimeoutMs;
-        if (!waitedMinimum || (!stopped && !timedOut))
-            return;
-
-        finishSwrSweepAfterTuneStopped();
+        const qint64 elapsed = now - m_swrSweep.phaseStartedAtMs;
+        const auto action = target.afterStop(m_radioModel, m_swrSweep.stopReceipt, elapsed);
+        if (action == SwrSweepTarget::StopAction::Restore) {
+            finishSwrSweepAfterTuneStopped();
+        } else if (action == SwrSweepTarget::StopAction::SkipRestore) {
+            m_swrSweep.finalAborted = true;
+            completeSwrSweepFinish();
+            statusBar()->showMessage(tr("TUNE stop unconfirmed. Sweep settings were not restored. Check the radio."));
+        }
         return;
     }
 
     if (m_swrSweep.phase == SwrSweepPhase::RestoringTgxl) {
-        const bool restored = !tuner.isPresent()
-            || tuner.isBypass() == m_swrSweep.tgxlOriginalBypass;
+        const bool restored = target.sameTuner(tuner)
+            && tuner.reportedBypass() == m_swrSweep.tgxlOriginalBypass;
         if (restored) {
             completeSwrSweepFinish();
             return;
@@ -527,17 +573,14 @@ void MainWindow::advanceSwrSweep()
         return;
     }
 
-    auto* s = m_radioModel.slice(m_swrSweep.sliceId);
-    if (!s) {
-        finishSwrSweep(true, QStringLiteral("SWR sweep stopped: slice closed"));
+    if (m_swrSweep.phase != SwrSweepPhase::Sweeping) {
         return;
     }
-
-    if (m_swrSweep.phase != SwrSweepPhase::Sweeping)
+    if (!target.selected(m_radioModel, m_swrSweep.panId) || m_splitActive) {
+        finishSwrSweep(true, tr("SWR sweep stopped because the TX slice changed."));
         return;
-
-    if (m_swrSweep.meterSource == SwrSweepMeterSource::Tgxl
-        && (!tuner.isPresent() || !tuner.isOperate() || !tuner.isBypass())) {
+    }
+    if (!target.bypassReady(tuner)) {
         finishSwrSweep(true, QStringLiteral("SWR sweep stopped: TGXL left bypass"));
         return;
     }
@@ -612,10 +655,14 @@ void MainWindow::finishSwrSweep(bool aborted, const QString& reason)
         return;
     }
 
-    if (m_radioModel.isConnected() && m_swrSweep.tuneStarted) {
-        m_radioModel.transmitModel().stopTune();
+    if (!m_radioModel.controlSessionCurrent(m_swrSweep.target.session)) {
+        completeSwrSweepFinish();
+        return;
+    }
+    if (m_swrSweep.tuneStarted) {
         m_swrSweep.phase = SwrSweepPhase::StoppingTune;
         m_swrSweep.phaseStartedAtMs = QDateTime::currentMSecsSinceEpoch();
+        m_swrSweep.stopReceipt = m_radioModel.stopTuneForRestore();
         m_swrSweepTimer.start(kSwrSweepPollMs);
         statusBar()->showMessage(tr("Stopping SWR sweep tune carrier..."), 2500);
         return;
@@ -629,20 +676,22 @@ void MainWindow::finishSwrSweepAfterTuneStopped()
     if (!m_swrSweep.running)
         return;
 
-    if (m_radioModel.isConnected()) {
+    const SwrSweepTarget& target = m_swrSweep.target;
+    const auto& tx = m_radioModel.transmitModel();
+    if (m_radioModel.controlSessionCurrent(target.session)
+        && !tx.isTuning() && !tx.isTransmitting() && !tx.isMox() && !m_radioModel.isRadioTransmitting()
+        && (!m_swrSweep.tuneStarted || m_radioModel.tuneStopConfirmed(m_swrSweep.stopReceipt))) {
         // TUNE power first, while still on the swept band: a radio that keeps
         // TUNE power per band (HL2) records it under the band it is set on.
         if (m_swrSweep.originalTunePower != m_swrSweep.sweepTunePower)
             m_radioModel.transmitModel().setTunePower(m_swrSweep.originalTunePower);
-        if (!m_swrSweep.preserveBandSwitchOnFinish) {
-            if (auto* s = m_radioModel.slice(m_swrSweep.sliceId);
-                s && m_swrSweep.originalFreqMhz > 0.0) {
-                s->setFrequency(m_swrSweep.originalFreqMhz);
-            }
+        const bool restoreSlice = !m_swrSweep.preserveBandSwitchOnFinish && m_swrSweep.tuneStarted
+            && target.selected(m_radioModel, m_swrSweep.panId);
+        if (restoreSlice && m_swrSweep.originalFreqMhz > 0.0) {
+            target.slice->setFrequency(m_swrSweep.originalFreqMhz);
         }
 
-        if (!m_swrSweep.preserveBandSwitchOnFinish
-            && m_swrSweep.finalAborted && !m_swrSweep.panId.isEmpty()
+        if (restoreSlice && m_swrSweep.finalAborted && !m_swrSweep.panId.isEmpty()
             && m_swrSweep.originalPanCenterMhz > 0.0
             && m_swrSweep.originalPanBandwidthMhz > 0.0) {
             applyPanRangeRequest(m_swrSweep.panId,
@@ -652,11 +701,7 @@ void MainWindow::finishSwrSweepAfterTuneStopped()
         }
 
         auto& tuner = m_radioModel.tunerModel();
-        if (m_swrSweep.tgxlRestoreNeeded
-            && tuner.isPresent()
-            && tuner.isOperate()
-            && (tuner.isBypass() != m_swrSweep.tgxlOriginalBypass
-                || m_swrSweep.tgxlBypassRequested)) {
+        if (m_swrSweep.tgxlRestoreNeeded && target.sameTuner(tuner)) {
             tuner.setBypass(m_swrSweep.tgxlOriginalBypass);
             m_swrSweep.phase = SwrSweepPhase::RestoringTgxl;
             m_swrSweep.phaseStartedAtMs = QDateTime::currentMSecsSinceEpoch();

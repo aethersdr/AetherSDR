@@ -1205,6 +1205,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/SwrSweepTarget.h": {
+  "tag": "universal",
+  "note": "AetherSweep checks the original radio session, TX slice and tuner identity and requires confirmed bypass and receive state through the shared models.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/TnfModel.h": {
   "tag": "universal",
   "note": "Tracking notch filter state (freq/width/depth/permanent, global enable) \u2014 generic DSP notch surface; kv parse is transport detail",
