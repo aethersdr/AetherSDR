@@ -357,6 +357,10 @@ public:
     // Call at bridge delivery (Linux and macOS). Captures the gates before
     // queueing the block and its accounting onto the engine thread (#4640).
     void feedDaxBridgeTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
+    // A TCI client's TX audio. While it keeps arriving, other audio on the
+    // DAX path (feedDaxTxAudio: the DAX bridge) is dropped as tci_active, so
+    // the two never interleave on the one TX stream (#7827).
+    void feedTciTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
     // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
     void feedDecodedSpeech(const QByteArray& pcm);
@@ -1126,6 +1130,7 @@ private:
     // WSPR pump both feed with markExternalSource false, and only one of them is
     // EngineGenerated. Deriving the tag from the flag is what put AX.25 in the
     // beacon's bucket, and a beacon's bucket has no mic slider in it.
+    void feedExternalTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
     void feedDaxTxAudioInternal(const QByteArray& float32pcm,
                                 bool markExternalSource,
                                 bool forceRadioDaxRoute,
@@ -1598,6 +1603,11 @@ private:
     // webcam mic that produces continuous ambient packets.
     QElapsedTimer m_tciAudioTimer;
     static constexpr qint64 kTciAudioActiveWindowMs = 200;
+    // Started only by TCI frames (feedTciTxAudio), unlike m_tciAudioTimer,
+    // which the DAX bridge starts too. Same window: TCI frames arrive in
+    // clumps up to ~55 ms apart, and the radio is unkeyed well within 200 ms
+    // of a TCI client's last frame. (#7827)
+    QElapsedTimer m_tciTxSourceTimer;
     QTimer* m_wsprPumpTimer{nullptr};
     QElapsedTimer m_wsprPumpClock;
     qint64 m_wsprPumpedFrames{0};
