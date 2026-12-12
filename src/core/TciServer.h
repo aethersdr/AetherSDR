@@ -738,8 +738,10 @@ private:
         DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
         bool waitingForDax{false};
         bool heldForRelease{false};
+        QDeadlineTimer releaseDeadline{QDeadlineTimer::Forever};
     };
     void queuePendingTrxRequest(PendingTrxRequest next);
+    void declineHeldKeyUp();
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
     quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand

@@ -21,6 +21,7 @@
 #include "IqStatusFixture.h"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QAbstractSocket>
 #include <QEventLoop>
 #include <QHostAddress>
@@ -2218,6 +2219,92 @@ public:
         }
     };
 
+    static bool icomReleaseHoldsUntilConfirmed()
+    {
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        f.send(false);
+        f.send(true);
+        const quint64 generation = f.server.m_icomUnkeySettle.activeGeneration();
+        f.model.m_radioTransmitting = false;
+        f.server.onRadioTransmittingChanged(false);
+        f.server.onRadioTransmitConfirmed(false);
+        if (!generation || !f.server.m_pendingTrxRequest || !f.server.m_tciPttClient) {
+            return false;
+        }
+        const QStringList log = captureCatLog([&] {
+            f.server.finishIcomUnkeySettle(generation);
+        });
+        return log.filter(QStringLiteral("cannot be resolved")).size() == 1
+            && !f.server.m_pendingTrxRequest && !f.server.m_tciPttClient;
+    }
+
+    static bool icomReleaseCannotReplayExpiredPress()
+    {
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        f.send(false);
+        f.send(true);
+        spin(650);
+        if (!f.server.m_icomUnkeySettle.isAwaitingConfirmation()
+            || f.server.m_icomUnkeySettle.isSettling()) {
+            return false;
+        }
+        f.send(true);
+        spin(850);
+        const bool declined = !f.server.m_pendingTrxRequest
+            && f.server.m_tciPttClient == &f.client
+            && f.replies == QStringList{QStringLiteral("trx:0,false;")};
+        f.model.m_radioTransmitting = false;
+        const QStringList log = captureCatLog([&] {
+            f.server.onRadioTransmitConfirmed(false);
+        });
+        return declined && !f.server.m_tciPttClient
+            && log.filter(QStringLiteral("cannot be resolved")).isEmpty();
+    }
+
+    static bool icomExpiredBeforeTimerDelivery()
+    {
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        TciClient other;
+        QStringList replies;
+        other.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        f.send(false);
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
+        if (!f.server.m_pendingTrxRequest || f.server.m_pendingTrxRequest->releaseDeadline.isForever()) {
+            return false;
+        }
+        f.server.m_pendingTrxRequest->releaseDeadline = QDeadlineTimer(0);
+        f.server.finishIcomUnkeySettle(f.server.m_icomUnkeySettle.activeGeneration());
+        f.model.m_radioTransmitting = false;
+        const QStringList log = captureCatLog([&] {
+            f.server.onRadioTransmitConfirmed(false);
+        });
+        return !f.server.m_pendingTrxRequest && !f.server.m_tciPttClient && f.replies.isEmpty()
+            && replies == QStringList{QStringLiteral("trx:1,false;")}
+            && log.filter(QStringLiteral("cannot be resolved")).isEmpty();
+    }
+
+    static bool icomReleaseCancelsPendingPress()
+    {
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        f.send(false);
+        f.send(true);
+        f.send(false);
+        f.model.m_radioTransmitting = false;
+        f.server.onRadioTransmitConfirmed(false);
+        const QStringList log = captureCatLog([&] {
+            f.server.finishIcomUnkeySettle(f.server.m_icomUnkeySettle.activeGeneration());
+        });
+        return !f.server.m_pendingTrxRequest && !f.server.m_tciPttClient
+            && log.filter(QStringLiteral("cannot be resolved")).isEmpty();
+    }
+
     static bool keyUpDuringOwnUnkeyIsHeld()
     {
         ReleaseFixture f;
@@ -3984,6 +4071,14 @@ int main(int argc, char** argv)
     const bool workerStall = AetherSDR::TciServerReviewTest::workerKeepsStreamingDuringOwnerStall();
     const bool lateKeyAbort = AetherSDR::TciServerReviewTest::lateKeyIsAbortedOnModelThread();
     const bool inputFence = AetherSDR::TciServerReviewTest::ingressReleaseFencesEarlierCommands();
+    const bool icomTimely = AetherSDR::TciServerReviewTest::icomReleaseHoldsUntilConfirmed();
+    const bool icomExpired = AetherSDR::TciServerReviewTest::icomReleaseCannotReplayExpiredPress();
+    const bool icomOverdue = AetherSDR::TciServerReviewTest::icomExpiredBeforeTimerDelivery();
+    std::printf("%s  late RX before timer delivery respects the second client's deadline\n", icomOverdue ? "PASS" : "FAIL");
+    const bool icomCancel = AetherSDR::TciServerReviewTest::icomReleaseCancelsPendingPress();
+    std::printf("%s  Icom release replays once after confirmed RX\n", icomTimely ? "PASS" : "FAIL");
+    std::printf("%s  Icom late RX cannot replay a timed-out press\n", icomExpired ? "PASS" : "FAIL");
+    std::printf("%s  Icom release cancels a pending press\n", icomCancel ? "PASS" : "FAIL");
     const bool keyUpHeld = AetherSDR::TciServerReviewTest::keyUpDuringOwnUnkeyIsHeld();
     const bool heldDropped = AetherSDR::TciServerReviewTest::releaseDuringHeldKeyUpDropsIt();
     const bool steadyRepeat = AetherSDR::TciServerReviewTest::repeatedKeyUpInSteadyOverIsAnswered();
@@ -4008,6 +4103,7 @@ int main(int argc, char** argv)
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
         && workerStall && lateKeyAbort && inputFence && validProfile
+        && icomTimely && icomExpired && icomOverdue && icomCancel
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
         && heldDeadline && releaseEnds && heldDisplaces && heldGone
         && heldTimerScoped && freeDvModeAliases

@@ -29,6 +29,7 @@
 #include "TciIoWorker.h"
 #include "TciClient.h"
 #include <QAbstractSocket>
+#include <QDeadlineTimer>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -2947,6 +2948,11 @@ void TciServer::drainDeferredRoutingAndPtt()
         return;
     }
     if (m_pendingTrxRequest->waitingForDax) { return; }
+    // A delayed event loop can deliver a readback before an overdue timer.
+    if (m_pendingTrxRequest->heldForRelease && m_pendingTrxRequest->releaseDeadline.hasExpired()) {
+        declineHeldKeyUp();
+        return;
+    }
 
     const PendingTrxRequest pending = *m_pendingTrxRequest;
     m_pendingTrxRequest.reset();
@@ -3041,24 +3047,29 @@ void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxReq
     // owner; until then the radio is still keyed from the released over, and
     // answering trx:true from that state would report a key-up never made.
     queuePendingTrxRequest(PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
-                                               false, true });
+                                               false, true, QDeadlineTimer(kTciPttReleaseHoldMs, Qt::PreciseTimer) });
     const quint64 generation = ++m_heldKeyUpGeneration;
-    const QPointer<TciServer> self(this);
-    const QPointer<TciClient> requester(client);
-    QTimer::singleShot(kTciPttReleaseHoldMs, this,
-                       [self, requester, txRequest, generation, trx = request.trx]() {
-        if (!self || generation != self->m_heldKeyUpGeneration || !self->m_pendingTrxRequest
-            || !self->m_pendingTrxRequest->heldForRelease) {
-            return;
-        }
-        self->m_pendingTrxRequest.reset();
-        qCWarning(lcCat) << "TCI PTT: trx" << trx
-                         << "declined - the radio did not finish the previous unkey in time";
-        if (requester) {
-            self->retireTrxRequest(requester, txRequest);
-            self->replyText(requester, QStringLiteral("trx:%1,false;").arg(trx));
+    QTimer::singleShot(kTciPttReleaseHoldMs, Qt::PreciseTimer, this, [this, generation] {
+        if (generation == m_heldKeyUpGeneration && m_pendingTrxRequest
+            && m_pendingTrxRequest->heldForRelease) {
+            declineHeldKeyUp();
         }
     });
+}
+
+void TciServer::declineHeldKeyUp()
+{
+    const PendingTrxRequest pending = *m_pendingTrxRequest;
+    m_pendingTrxRequest.reset();
+    qCWarning(lcCat) << "TCI PTT: trx" << pending.request.trx
+                     << "declined - the radio did not finish the previous unkey in time";
+    if (pending.client) {
+        const QPointer<TciServer> self(this);
+        retireTrxRequest(pending.client, pending.txRequest);
+        if (self && pending.client && pending.client->live()) {
+            replyText(pending.client, QStringLiteral("trx:%1,false;").arg(pending.request.trx));
+        }
+    }
 }
 
 void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxRequest& request)
@@ -3160,8 +3171,16 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         }
         m_model->noteDaxTxInput(txRequest);
     }
-    if (request.transmitting && m_icomUnkeySettle.isAwaitingConfirmation()
-        && !m_icomUnkeySettle.isSettling()) {
+    // The 500 ms presentation window can expire long before CI-V reports RX.
+    // Keep a press made inside it on the original release deadline, including
+    // repeats after the window. A fresh press after expiry stays refused.
+    if (request.transmitting && m_icomUnkeySettle.isAwaitingConfirmation()) {
+        if (m_icomUnkeySettle.isSettling()
+            || (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease
+                && m_pendingTrxRequest->client == client)) {
+            holdKeyUpForRelease(client, request, txRequest, wantsAudio, daxPermit);
+            return;
+        }
         const bool transmitting = m_tciPttClient == client;
         retireTrxRequest(client, txRequest);
         if (receiver && requester) {
@@ -3171,9 +3190,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         }
         return;
     }
-    if (request.transmitting
-        && (m_routeTransitionInFlight || m_tciPttCancelPending
-            || m_icomUnkeySettle.isSettling())) {
+    if (request.transmitting && (m_routeTransitionInFlight || m_tciPttCancelPending)) {
         queuePendingTrxRequest(
             PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit });
         return;
