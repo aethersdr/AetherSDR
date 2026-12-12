@@ -3559,7 +3559,7 @@ void TciServer::setAudioEngine(AudioEngine* audio)
         // One diagnostics read then covers both layers (#4640).
         audio->setTciTxAudioCounters(m_io->txAudioCounters());
         connect(m_io.get(), &TciIoWorker::txPcmReady, audio,
-                &AudioEngine::feedDaxTxAudio, Qt::QueuedConnection);
+                &AudioEngine::feedTciTxAudio, Qt::QueuedConnection);
         connect(audio, &QObject::destroyed, this, [this] {
             m_audio = nullptr;
             m_lineOutCaptureWanted = false;

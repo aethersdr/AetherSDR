@@ -3465,7 +3465,7 @@ When this client has no stream and another client holds the selected one, the
 
 `feed` holds those counters: blocks in on the DAX path, packets sent
 (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
-dropped inside the audio engine by reason (`wspr_active`,
+dropped inside the audio engine by reason (`wspr_active`, `tci_active`,
 `stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
 `mic_voice_active`, `input_rejected`). Final stream-permit refusals count packets
 in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block

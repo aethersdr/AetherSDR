@@ -107,6 +107,7 @@ private:
 // emitDaxTxPacket().
 enum class DaxTxFeedDrop {
     WsprActive,            // the built-in WSPR beacon owns the stream for its frame
+    TciActive,             // a TCI client is feeding this over's audio; another DAX source yields
     StreamNotSelected,     // no confirmed, selected dax_tx stream for this client
     NoTxContext,           // the transmit coordinator did not admit this audio
     RadioNotTransmitting,  // the radio is not keyed for this audio (low-latency route, modem PTT gate)
@@ -122,6 +123,7 @@ public:
     {
         switch (drop) {
         case DaxTxFeedDrop::WsprActive:           return QLatin1String("wspr_active");
+        case DaxTxFeedDrop::TciActive:            return QLatin1String("tci_active");
         case DaxTxFeedDrop::StreamNotSelected:    return QLatin1String("stream_not_selected");
         case DaxTxFeedDrop::NoTxContext:          return QLatin1String("no_tx_context");
         case DaxTxFeedDrop::RadioNotTransmitting: return QLatin1String("radio_not_transmitting");
