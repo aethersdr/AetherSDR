@@ -70,8 +70,9 @@ bool usesLegacyLowIfMaxPower(const QString& radioModel)
 const BandDef* bandPlanEntry(const QString& bandName)
 {
     for (const BandDef& band : kBands) {
-        if (bandName == QLatin1String(band.name))
+        if (bandName == QLatin1String(band.name)) {
             return &band;
+        }
     }
     return nullptr;
 }
@@ -116,13 +117,16 @@ BandStackKeyResult resolveBandStackKey(const QString& bandName,
     if (const BandDef* band = bandPlanEntry(bandName)) {
         const Transverter* best = nullptr;
         for (const auto& xvtr : xvtrs) {
-            if (!xvtr.isValid || xvtr.rfFreqMhz < band->lowMhz || xvtr.rfFreqMhz > band->highMhz)
+            if (!xvtr.isValid || xvtr.rfFreqMhz < band->lowMhz || xvtr.rfFreqMhz > band->highMhz) {
                 continue;
-            if (!best || setupRank(xvtr) < setupRank(*best))
+            }
+            if (!best || setupRank(xvtr) < setupRank(*best)) {
                 best = &xvtr;
+            }
         }
-        if (best)
+        if (best) {
             return {QString("X%1").arg(best->index), {}};
+        }
     }
 
     return {
