@@ -1,5 +1,6 @@
 #include "PhoneCwApplet.h"
 #include "GuardedSlider.h"
+#include "CenterMarkSlider.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "ComboStyle.h"
 #include "HGauge.h"
@@ -7,6 +8,7 @@
 #include "models/TransmitModel.h"
 #include "Theme.h"
 #include "core/AppSettings.h"
+#include "ShortcutActionMarker.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +25,7 @@
 #include <QHBoxLayout>
 #include <QSignalBlocker>
 #include <QTimer>
+#include <QFocusEvent>
 #include <QDir>
 #include <QStandardPaths>
 #include "core/ThemeManager.h"
@@ -435,6 +438,7 @@ void PhoneCwApplet::buildPhonePanel()
         row->setSpacing(4);
 
         m_procBtn = new QPushButton("PROC");
+        markShortcutAction(m_procBtn, "speech_proc_toggle");
         m_procBtn->setCheckable(true);
         m_procBtn->setFixedHeight(22);
         m_procBtn->setFixedWidth(48);
@@ -486,7 +490,6 @@ void PhoneCwApplet::buildPhonePanel()
         // presets name themselves in the tick labels, so this stays hidden
         // until a continuous presentation is selected.
         m_procValueLabel = new QLabel("0");
-        m_procValueLabel->setStyleSheet(kLabelStyle);
         m_procValueLabel->setFixedWidth(22);
         m_procValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_procValueLabel->setAccessibleName("Compressor level value");
@@ -494,6 +497,7 @@ void PhoneCwApplet::buildPhonePanel()
         row->addWidget(m_procValueLabel, 0, Qt::AlignBottom);
 
         m_daxBtn = new QPushButton("DAX");
+        markShortcutAction(m_daxBtn, "dax_toggle");
         m_daxBtn->setCheckable(true);
         m_daxBtn->setFixedHeight(22);
         m_daxBtn->setFixedWidth(48);
@@ -522,12 +526,58 @@ void PhoneCwApplet::buildPhonePanel()
         vbox->addLayout(row);
     }
 
+    // ── Source: which compressor runs (Hermes-Lite 2) ───────────────────
+    // A status, not a selector: on an HL2 PROC drives AetherTX's compressor,
+    // and the radio's own compressor is switched in the TX proc applet. Built
+    // hidden; setCompressorSource() shows it while an HL2 is bound.
+    {
+        m_procSourceRow = new QWidget;
+        m_procSourceRow->setObjectName(QStringLiteral("procSourceRow"));
+        auto* col = new QVBoxLayout(m_procSourceRow);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(2);
+        auto* row = new QHBoxLayout;
+        row->setSpacing(0);
+        auto* name = new QLabel(tr("Source"));
+        name->setFixedWidth(52);
+        row->addWidget(name);
+        m_procSource = new QWidget;
+        m_procSource->setObjectName(QStringLiteral("procSource"));
+        m_procSource->setAccessibleName(tr("Speech processor source"));
+        auto* segs = new QHBoxLayout(m_procSource);
+        segs->setContentsMargins(0, 0, 0, 0);
+        segs->setSpacing(0);
+        m_procSourceRadio = new QLabel(tr("Radio"));
+        m_procSourceRadio->setObjectName(QStringLiteral("procSourceRadio"));
+        m_procSourceAetherTx = new QLabel(tr("AetherTX"));
+        m_procSourceAetherTx->setObjectName(QStringLiteral("procSourceAetherTx"));
+        for (QLabel* seg : {m_procSourceRadio, m_procSourceAetherTx}) {
+            seg->setAlignment(Qt::AlignCenter);
+            seg->setFixedHeight(22);
+            segs->addWidget(seg, 1);
+        }
+        row->addWidget(m_procSource, 1);
+        col->addLayout(row);
+        m_procSourceReason = new QLabel;
+        m_procSourceReason->setObjectName(QStringLiteral("procSourceReason"));
+        m_procSourceReason->setWordWrap(true);
+        // One setStyleSheet() site for the kLabelStyle labels of the PROC row
+        // and this one, since tools/audit_colours.py ratchets on call sites.
+        for (QLabel* label : {m_procValueLabel, name, m_procSourceReason})
+            label->setStyleSheet(kLabelStyle);
+        col->addWidget(m_procSourceReason);
+        m_procSourceRow->setVisible(false);
+        vbox->addWidget(m_procSourceRow);
+        applyCompressorSource();
+    }
+
     // ── MON button + monitor volume slider ───────────────────────────────
     {
         auto* row = new QHBoxLayout;
         row->setSpacing(4);
 
         m_monBtn = new QPushButton("MON");
+        markShortcutAction(m_monBtn, "tx_monitor_toggle");
         m_monBtn->setCheckable(true);
         m_monBtn->setFixedHeight(22);
         m_monBtn->setFixedWidth(48);
@@ -640,11 +690,16 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     // Changing sessions must not turn a range clamp into a radio command.
     const QSignalBlocker blocker(m_speedSlider);
+    const bool speedRangeChanged = m_speedSlider->minimum() != minWpm
+                                   || m_speedSlider->maximum() != maxWpm;
     m_speedSlider->setRange(minWpm, maxWpm);
     auto* speedValidator = qobject_cast<QIntValidator*>(
         const_cast<QValidator*>(m_speedEdit->validator()));
     speedValidator->setRange(minWpm, maxWpm);
-    if (!m_speedEdit->hasFocus() || !m_speedEdit->hasAcceptableInput()) {
+    // Capability refreshes can arrive between digits. Intermediate input
+    // belongs to the active edit unless the supported range actually changes.
+    if (!m_speedEdit->hasFocus()
+        || (speedRangeChanged && !m_speedEdit->hasAcceptableInput())) {
         m_speedEdit->setText(QString::number(m_speedSlider->value()));
     }
     m_speedEdit->setAccessibleDescription(
@@ -653,6 +708,8 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     m_pitchMaxHz = maxPitchHz;
     m_pitchStepHz = pitchStepHz;
     const QSignalBlocker pitchBlocker(m_pitchSlider);
+    const bool pitchRangeChanged = m_pitchSlider->minimum() != minPitchHz
+                                   || m_pitchSlider->maximum() != maxPitchHz;
     m_pitchSlider->setRange(minPitchHz, maxPitchHz);
     if (m_model) {
         m_pitchSlider->setValue(m_model->cwPitch());
@@ -662,7 +719,10 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     auto* pitchValidator = qobject_cast<QIntValidator*>(
         const_cast<QValidator*>(m_pitchEdit->validator()));
     pitchValidator->setRange(minPitchHz, maxPitchHz);
-    if (!m_pitchEdit->hasFocus() || !m_pitchEdit->hasAcceptableInput()) {
+    // Same rule as speed: a refresh with an unchanged range leaves the
+    // active pitch edit alone, even while its first digits are Intermediate.
+    if (!m_pitchEdit->hasFocus()
+        || (pitchRangeChanged && !m_pitchEdit->hasAcceptableInput())) {
         m_pitchEdit->setText(QString::number(
             m_model ? m_model->cwPitch() : m_pitchSlider->value()));
     }
@@ -742,6 +802,7 @@ void PhoneCwApplet::buildCwPanel()
         m_delayEdit->setFixedWidth(kValueW);
         m_delayEdit->setAlignment(Qt::AlignCenter);
         m_delayEdit->setValidator(new QIntValidator(0, 2000, m_delayEdit));
+        m_delayEdit->installEventFilter(this);   // focus-out restore, #7325
         m_delayEdit->setAccessibleName("CW delay value");
         m_delayEdit->setAccessibleDescription("CW break-in delay in milliseconds, 0 to 2000");
         row->addWidget(m_delayEdit);
@@ -775,8 +836,8 @@ void PhoneCwApplet::buildCwPanel()
 
         m_speedSlider = new GuardedSlider(Qt::Horizontal);
         m_speedSlider->setRange(5, 100);
-        m_speedSlider->setAccessibleName("CW speed");
-        m_speedSlider->setAccessibleDescription("CW keying speed in words per minute");
+        m_speedSlider->setAccessibleName(tr("CW speed"));
+        m_speedSlider->setAccessibleDescription(tr("CW keying speed in words per minute"));
         applyPrimarySliderStyle(m_speedSlider);
         row->addWidget(m_speedSlider, 1);
 
@@ -784,8 +845,9 @@ void PhoneCwApplet::buildCwPanel()
         m_speedEdit->setFixedWidth(kValueW);
         m_speedEdit->setAlignment(Qt::AlignCenter);
         m_speedEdit->setValidator(new QIntValidator(5, 100, m_speedEdit));
-        m_speedEdit->setAccessibleName("CW speed value");
-        m_speedEdit->setAccessibleDescription("CW keying speed in words per minute, 5 to 100");
+        m_speedEdit->installEventFilter(this);   // focus-out restore, #7325
+        m_speedEdit->setAccessibleName(tr("CW speed value"));
+        m_speedEdit->setAccessibleDescription(tr("CW keying speed in words per minute, 5 to 100"));
         row->addWidget(m_speedEdit);
 
         connect(m_speedSlider, &QSlider::valueChanged, this, [this](int v) {
@@ -821,17 +883,18 @@ void PhoneCwApplet::buildCwPanel()
         m_pitchSlider->setSingleStep(m_pitchStepHz);
         m_pitchSlider->setPageStep(m_pitchStepHz * 10);
         m_pitchSlider->setValue(600);
-        m_pitchSlider->setAccessibleName("CW pitch");
-        m_pitchSlider->setAccessibleDescription("CW sidetone pitch in Hz, 100 to 6000");
+        m_pitchSlider->setAccessibleName(tr("CW pitch"));
+        m_pitchSlider->setAccessibleDescription(tr("CW sidetone pitch in Hz, 100 to 6000"));
         applyPrimarySliderStyle(m_pitchSlider);
         row->addWidget(m_pitchSlider, 1);
 
         m_pitchEdit = new QLineEdit("600");
         m_pitchEdit->setAlignment(Qt::AlignCenter);
         m_pitchEdit->setFixedWidth(kValueW);
-        m_pitchEdit->setAccessibleName("CW pitch frequency");
-        m_pitchEdit->setAccessibleDescription("CW sidetone pitch in Hz, 100 to 6000");
+        m_pitchEdit->setAccessibleName(tr("CW pitch frequency"));
+        m_pitchEdit->setAccessibleDescription(tr("CW sidetone pitch in Hz, 100 to 6000"));
         m_pitchEdit->setValidator(new QIntValidator(m_pitchMinHz, m_pitchMaxHz, m_pitchEdit));
+        m_pitchEdit->installEventFilter(this);   // focus-out restore, #7325
         row->addWidget(m_pitchEdit);
 
         connect(m_pitchSlider, &QSlider::valueChanged,
@@ -869,6 +932,7 @@ void PhoneCwApplet::buildCwPanel()
         m_sidetoneEdit->setFixedWidth(kValueW);
         m_sidetoneEdit->setAlignment(Qt::AlignCenter);
         m_sidetoneEdit->setValidator(new QIntValidator(0, 100, m_sidetoneEdit));
+        m_sidetoneEdit->installEventFilter(this);   // focus-out restore, #7325
         m_sidetoneEdit->setAccessibleName("Sidetone volume value");
         m_sidetoneEdit->setAccessibleDescription("CW sidetone monitor volume, 0 to 100");
         row->addWidget(m_sidetoneEdit);
@@ -907,11 +971,15 @@ void PhoneCwApplet::buildCwPanel()
         lLbl->setStyleSheet(kDimLabelStyle);
         row->addWidget(lLbl);
 
-        m_cwPanSlider = new GuardedSlider(Qt::Horizontal);
+        // The same centre-out pan as the RX applet and the VFO audio tab:
+        // centre mark, double-click recentres, and the drag readout and the
+        // accessible value say C, L30 or R30 rather than the raw 0-100 sent
+        // as mon_pan_cw (#7260).
+        m_cwPanSlider = new CenterMarkSlider(50, Qt::Horizontal);
         m_cwPanSlider->setRange(0, 100);
         m_cwPanSlider->setValue(50);
-        m_cwPanSlider->setAccessibleName("CW audio pan");
-        m_cwPanSlider->setAccessibleDescription("CW monitor audio pan, left to right");
+        m_cwPanSlider->setAccessibleName(tr("CW audio pan"));
+        m_cwPanSlider->setAccessibleDescription(tr("CW monitor audio pan, left to right"));
         applyPrimarySliderStyle(m_cwPanSlider);
         row->addWidget(m_cwPanSlider, 1);
 
@@ -923,8 +991,6 @@ void PhoneCwApplet::buildCwPanel()
             if (!m_updatingFromModel && m_model)
                 m_model->setMonPanCw(v);
         });
-        // Double-click recenters the pan to 50 (center).
-        m_cwPanSlider->installEventFilter(this);
 
         vbox->addLayout(row);
     }
@@ -1051,6 +1117,7 @@ void PhoneCwApplet::buildCwPanel()
         m_apfEdit->setFixedWidth(kValueW);
         m_apfEdit->setAlignment(Qt::AlignCenter);
         m_apfEdit->setValidator(new QIntValidator(0, 100, m_apfEdit));
+        m_apfEdit->installEventFilter(this);   // focus-out restore, #7325
         m_apfEdit->setAccessibleName("APF bandwidth value");
         m_apfEdit->setAccessibleDescription("CW audio peaking filter bandwidth, 0 to 100");
         row->addWidget(m_apfEdit);
@@ -1312,7 +1379,8 @@ void PhoneCwApplet::syncPhoneFromModel()
 
     // A genuine selectable PC input is Flex client audio and therefore owns
     // PcMicGain.  On Icom/HL2 the single "PC" label is synthetic: the backend
-    // still owns and reports its modulation level, so adopt that radio value.
+    // owns and reports the level (on the HL2 its per-radio PC mic gain), so
+    // adopt that radio value.
     const bool clientOwnsGain =
         m_radeActive
         || (m_selectableMicInputs
@@ -1540,6 +1608,62 @@ void PhoneCwApplet::setHasAlcGainMeter(bool has)
     m_alcGainGauge->setVisible(has);
 }
 
+void PhoneCwApplet::setCompressorSource(TxFunctionOwner owner, bool shown)
+{
+    if (owner == m_procSourceOwner && shown == m_procSourceShown) {
+        return;
+    }
+    m_procSourceOwner = owner;
+    m_procSourceShown = shown;
+    applyCompressorSource();
+}
+
+void PhoneCwApplet::applyCompressorSource()
+{
+    if (!m_procSourceRow) {
+        return;
+    }
+    m_procSourceRow->setVisible(m_procSourceShown);
+    // The lit segment carries the word; Off lights neither and says so below.
+    const auto style = [](QLabel* seg, bool lit) {
+        ThemeManager::instance().applyStyleSheet(seg, lit
+            ? QStringLiteral("QLabel { background: {{color.accent}}; color: {{color.canon.onAccent}};"
+                             " border: 1px solid {{color.accent}}; font-size: 11px; font-weight: bold; }")
+            : QStringLiteral("QLabel { background: {{color.background.1}}; color: {{color.control.inactive}};"
+                             " border: 1px solid {{color.border.subtle}}; font-size: 11px; }"));
+    };
+    style(m_procSourceRadio, m_procSourceOwner == TxFunctionOwner::Radio);
+    style(m_procSourceAetherTx, m_procSourceOwner == TxFunctionOwner::AetherTx);
+    QString description;
+    QString reason;
+    switch (m_procSourceOwner) {
+    case TxFunctionOwner::Radio:
+        description = tr("Radio: the Hermes-Lite 2 compresses");
+        break;
+    case TxFunctionOwner::AetherTx:
+        description = tr("AetherTX: its Compressor stage is on");
+        reason = tr("In use by AetherTX: its Compressor is on.");
+        break;
+    case TxFunctionOwner::Off:
+    default:
+        description = tr("Off");
+        reason = tr("Off: no compressor in use.");
+        break;
+    }
+    if (m_procSource->accessibleDescription() != description) {
+        m_procSource->setAccessibleDescription(description);
+        QAccessibleEvent event(m_procSource, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+    if (m_procSourceReason->text() != reason) {
+        m_procSourceReason->setText(reason);
+        m_procSourceReason->setAccessibleName(reason);
+        QAccessibleEvent event(m_procSourceReason, QAccessible::NameChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+    m_procSourceReason->setVisible(!reason.isEmpty());
+}
+
 void PhoneCwApplet::setAlcMeterUnit(const QString& unit)
 {
     if (unit == m_alcMeterUnit) {
@@ -1600,9 +1724,43 @@ void PhoneCwApplet::updateAlc(float alc)
 
 bool PhoneCwApplet::eventFilter(QObject* obj, QEvent* ev)
 {
-    if (obj == m_cwPanSlider && ev->type() == QEvent::MouseButtonDblClick) {
-        m_cwPanSlider->setValue(50);
-        return true;
+    if (ev->type() == QEvent::FocusOut
+        && (obj == m_speedEdit || obj == m_pitchEdit || obj == m_delayEdit
+            || obj == m_sidetoneEdit || obj == m_apfEdit)) {
+        // QLineEdit emits no editingFinished for Intermediate text ("2" under
+        // a 5 WPM floor, "6" under 100 Hz, an empty field, or an over-range
+        // number with no more digits than the maximum, such as "3000" in the
+        // 0-2000 delay), so nothing commits and the field would keep showing
+        // what was typed (#7325). Put the current
+        // value back once the edit has finished its own focus-out: restoring
+        // here would make the text acceptable in time for editingFinished,
+        // and the pitch path would send a cw pitch command for no change.
+        // Leaving for the edit's own context menu, or for another window,
+        // keeps a half-typed value, as before.
+        const Qt::FocusReason reason = static_cast<QFocusEvent*>(ev)->reason();
+        if (reason != Qt::PopupFocusReason && reason != Qt::ActiveWindowFocusReason) {
+            auto* edit = static_cast<QLineEdit*>(obj);
+            QTimer::singleShot(0, edit, [this, edit] {
+                if (edit->hasFocus() || edit->hasAcceptableInput()) {
+                    return;
+                }
+                // Each edit's slider follows the radio even while the edit
+                // has focus; pitch reads the model, as setCwControlLimits does.
+                int value = 0;
+                if (edit == m_pitchEdit) {
+                    value = m_model ? m_model->cwPitch() : m_pitchSlider->value();
+                } else if (edit == m_speedEdit) {
+                    value = m_speedSlider->value();
+                } else if (edit == m_delayEdit) {
+                    value = m_delaySlider->value();
+                } else if (edit == m_sidetoneEdit) {
+                    value = m_sidetoneSlider->value();
+                } else {
+                    value = m_apfSlider->value();
+                }
+                edit->setText(QString::number(value));
+            });
+        }
     }
     return QWidget::eventFilter(obj, ev);
 }

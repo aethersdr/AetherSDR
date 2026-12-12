@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QString>
 #include "TxCoordinator.h"
+#include "SerialOpenError.h"
 
 #if defined(HAVE_SERIALPORT) || defined(Q_OS_WIN)
 #include <QElapsedTimer>
@@ -80,9 +81,19 @@ public:
     void setPaddleSwap(bool swap) { m_paddleSwap = swap; }
     bool paddleSwap() const { return m_paddleSwap; }
 
-    // Load/save configuration from AppSettings
-    void loadSettings();
-    void saveSettings();
+    // Apply configuration from AppSettings. The port is opened only while
+    // SerialPortOpen is "True" (the operator's request for this session);
+    // SerialAutoOpen is consumed once at startup by MainWindow (#6972).
+    // Returns false if applying the settings could not open the requested port.
+    bool loadSettings();
+
+    // Startup, GUI thread, before the first loadSettings(). Legacy releases
+    // reopened the port when either SerialAutoOpen or SerialPortOpen was true,
+    // so the first launch after upgrade carries SerialPortOpen=True into
+    // SerialAutoOpen once and writes SerialAutoOpenMigrated; after that the
+    // Auto-open checkbox alone decides. Then seeds this session's request
+    // (SerialPortOpen) from SerialAutoOpen and saves (#6972 ruling (a)).
+    static void seedStartupSettings();
 
 public slots:
     void setTransmitting(bool tx);
@@ -95,13 +106,23 @@ signals:
                          const TxCoordinator::Request& straightKeyInput);
     void txInputsCancelled();
     void errorOccurred(const QString& msg);
+    // The observed result of every open() and close() (#6972). On failure,
+    // open is false and error/nativeCode/failureKind (SerialOpenFailureKind)
+    // describe it; group is set only when joining it is the remedy. device is
+    // the full system path (/dev/ttyUSB0, COM3).
+    void connectionStateChanged(bool open, const QString& device,
+                                const QString& error, int nativeCode,
+                                int failureKind, const QString& group);
 
 private:
     friend class TxOperationIntegrationTestAccess;
+    friend class SerialInputBaselineTestAccess;
     void publishPttInput(bool active, const TxCoordinator::Request& input = {});
     void publishKeyInput(bool down, const TxCoordinator::Request& input = {});
     void publishPaddleInput(bool dit, bool dah, const TxCoordinator::Request& input = {});
     void retireTxInputs();
+    // Discard queued input and publish the release of held PTT, key and paddle.
+    void releaseHeldTxInputs();
     TxCoordinator::Producer m_txProducer;
     TxCoordinator::Request m_pttInput;
     TxCoordinator::Request m_keyInput;
@@ -113,6 +134,7 @@ private:
     std::atomic<quint64> m_inputPortEpoch{0};
     void applyPin(PinFunction targetFn, bool active);
     void updatePolling();
+    void reportOpenFailure(const SerialOpenFailure& failure);
 
     // Output state
     PinFunction m_dtrFn{PinFunction::None};
@@ -137,8 +159,40 @@ private:
     bool          m_lastKeyDown{false};
     bool          m_lastDitActive{false};
     bool          m_lastDahActive{false};
+    // The roles, polarities and paddle swap the current baseline was taken
+    // under. An in-place reload acts only on the pins whose settings differ.
+    InputFunction m_baseCtsFn{InputFunction::None};
+    InputFunction m_baseDsrFn{InputFunction::None};
+    InputFunction m_baseDcdFn{InputFunction::None};
+    bool          m_baseCtsActiveHigh{false};
+    bool          m_baseDsrActiveHigh{false};
+    bool          m_baseDcdActiveHigh{false};
+    bool          m_basePaddleSwap{false};
+    void          recordBaselineSettings();
+    // A paddle line active at open, ignored until it is released.
+    bool          m_ditHeldAtOpen{false};
+    bool          m_dahHeldAtOpen{false};
     QElapsedTimer m_debounceTimer;
     static constexpr int DEBOUNCE_MS = 20;
+
+    // What the CW key and paddle roles read from one sample of the input lines.
+    struct CwLines {
+        bool hasKey = false;
+        bool keyDown = false;
+        bool hasPaddle = false;
+        bool dit = false;
+        bool dah = false;
+    };
+    CwLines cwLines(bool ctsActive, bool dsrActive, bool dcdActive) const;
+    // The lines as they read at open are the baseline for every role, so a line
+    // already active keys nothing until it is released and pressed again.
+    void baselineInputs(bool ctsRaw, bool dsrRaw, bool dcdRaw);
+    // loadSettings() with the port already open: release held inputs, then
+    // baseline under the new polarity and roles.
+    void rebaselineInPlace(bool ctsRaw, bool dsrRaw, bool dcdRaw);
+    // One sample of the raw input lines, from the poll or the Win32 watcher.
+    void applyInputSample(bool ctsRaw, bool dsrRaw, bool dcdRaw,
+                          const TxCoordinator::Request& input);
 #endif
 
 // On Windows, HAVE_SERIALPORT is typically defined (Qt6::SerialPort ships for Windows),

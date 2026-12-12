@@ -1,6 +1,7 @@
 #pragma once
 #include "core/backends/ModelControlRequest.h"
 #include <array>
+#include <optional>
 #include <QPointer>
 
 #include <QObject>
@@ -15,6 +16,7 @@
 #include <functional>
 #include <atomic>
 #include <memory>
+#include <utility>
 
 class QTimer;
 
@@ -124,6 +126,7 @@ public:
     bool    companderOn()           const { return m_companderOn; }
     int     companderLevel()        const { return m_companderLevel; }
     bool    daxOn()                 const { return m_daxOn; }
+    std::optional<bool> reportedDax() const { return m_reportedDax; }
     // `transmit dax` commands sent but not yet answered. Until the radio's
     // reply lands, a status for an EARLIER command can still arrive and put
     // daxOn() back to a value already superseded; daxRequested() is what the
@@ -209,6 +212,9 @@ public:
     QString txSliceMode()     const { return m_txSliceMode; }
     bool tuneAvailable() const { return m_tuneAvailable; }
     void setTuneAvailable(bool available);
+    // Whether the selected TX antenna passes through the internal ATU.
+    bool atuAvailable() const { return m_atuAvailable; }
+    void setAtuAvailable(bool available);
     bool    showTxInWaterfall() const { return m_showTxInWaterfall; }
 
     // ── APD getters ─────────────────────────────────────────────────────────
@@ -279,9 +285,10 @@ public:
         TciHardware  = 1,   // TCI radio-direct PTT (e.g. Stream Deck plugin)
         Footswitch   = 2,   // future: serial-PTT or other hardware path
         Tune         = 3,   // local TUNE/two-tone carrier
-        Dax          = 4,   // external digital-audio PTT path
+        Dax          = 4,   // producer feeding this client's DAX TX stream
         Atu          = 5,   // internal automatic-tuner carrier
         Wspr         = 6,   // local generated WSPR audio
+        Cat          = 7,   // CAT PTT (rigctld, SmartSDR-CAT); carries no audio
     };
 
     // Source of the most recently *initiated* key-up. Set by the keying entry
@@ -343,6 +350,17 @@ public:
     void setTxModeGetter(TxModeGetter getter);
     using PttPreflight = std::function<QString(PttSource)>;
     void setPttPreflight(PttPreflight preflight);
+    // Phone-mode PTT release holds the unkey this long so the speech tail
+    // still airs. 0 = off. Clamped to TxOffDelaySettings' range. Applies only
+    // to releases routed through requestPttOff() (not CAT/DAX producers, which
+    // release directly); hardware PTT wired to the radio unkeys at the radio.
+    void setTxOffDelayMs(int ms);
+    [[nodiscard]] int txOffDelayMs() const { return m_txOffDelayMs; }
+    [[nodiscard]] bool txOffDelayPending() const { return m_txOffDelayTimer != nullptr; }
+    // PC mic only: true once the audio window has passed in a longer hold.
+    [[nodiscard]] bool txOffDelayMicMuted() const { return m_txOffDelayMicMuted; }
+    // The radio reported it is no longer transmitting: end a pending hold now.
+    void expireTxOffDelayNow();
     // TUNE admission (#5422). RadioModel returns a non-empty message while a
     // client CW source is keying (key edge down, paddle held, CWX in flight);
     // startTune()/startTwoToneTune() are then refused and pttBlocked() carries
@@ -352,6 +370,12 @@ public:
     // other direction. Unset = always admitted.
     using TuneAdmission = std::function<QString()>;
     void setTuneAdmission(TuneAdmission admission);
+    // Asked before VOX is switched on, since the radio then keys itself on
+    // audio. A non-empty answer leaves VOX as it is and raises
+    // voxEnableRefused(); requestVoxEnable(true) then returns 0. Never asked
+    // for VOX off, level or delay. Unset = always admitted.
+    using VoxAdmission = std::function<QString()>;
+    void setVoxAdmission(VoxAdmission admission) { m_voxAdmission = std::move(admission); }
 
     enum class KeyingIntent { Mox, Tune, Atu };
     // Installed by the engine. Admission precedes optimistic state and every
@@ -402,6 +426,8 @@ public:
 
     // ── Mic / monitor / processor commands ────────────────────────────────
     void setMicSelection(const QString& input);
+    quint64 micSelectionIntentRevision() const
+    { return m_controlIntentRevisions[static_cast<size_t>(TransmitControlRequest::Field::MicInput)]; }
     void setMicLevel(int level);
     void setMicAcc(bool on);
     void setSpeechProcessorEnable(bool on);
@@ -473,6 +499,9 @@ public:
     // Receive-only engines acknowledge pitch after their DSP bank is adopted.
     void setReceiveCwPitchConfirmation(bool confirmed) { m_confirmReceiveCwPitch = confirmed; }
     bool confirmsReceiveCwPitch() const { return m_confirmReceiveCwPitch; }
+    // The pitch last carried by an applied delta this session (a backend report
+    // or a restored state); the local setter never sets it. Empty after reset.
+    std::optional<int> reportedCwPitch() const { return m_reportedCwPitch; }
     void setCwBreakIn(bool on);
     void setCwDelay(int ms);
     void setCwSidetone(bool on);
@@ -495,6 +524,7 @@ public:
     void setHoldBreakInDelay(bool on);
 
 signals:
+    void txOffDelayMicMuteChanged(bool muted);
     void stateChanged();
     // The answer to requestVoxEnable(): which request, what it asked for, and
     // whether the radio applied it. current is false when a VOX change was
@@ -518,6 +548,7 @@ signals:
     void hasTunerMemoriesChanged(bool present);
     void tuneChanged(bool tuning);
     void tuneAvailabilityChanged(bool available);
+    void atuAvailabilityChanged(bool available);
     void moxChanged(bool mox);
     // Fires whenever m_transmitting changes — from setMox() (optimistic edge)
     // OR from setTransmitting() (interlock-driven: CW break-in, VOX, footswitch).
@@ -609,6 +640,8 @@ signals:
     void commandReady(const QString& cmd);
     void controlRequested(const AetherSDR::TransmitControlRequest& request);
     void pttBlocked(const QString& message);
+    // VOX on was refused by the VOX admission; nothing was sent.
+    void voxEnableRefused(const QString& message);
     void atuTuneFailed(AetherSDR::ATUStatus status, const QString& message);
     // Quindar active-phase signal (#2262).  Emitted on the GUI thread
     // immediately when intro/outro starts and again when each finishes,
@@ -645,6 +678,11 @@ private:
     bool runPttPreflight(PttSource source, bool resyncMoxOnBlock = true);
     bool tuneAdmitted();   // #5422: false (pttBlocked emitted, toggle resynced) while CW is keyed
     void cancelPendingQuindarOff();
+    void cancelPendingTxOffDelay();
+    bool txOffDelayApplies() const;
+    void cancelTxOffDelayMicTimer();
+    void setTxOffDelayMicMuted(bool muted);
+    void continuePttOff(const PttRelease& release);
     void dispatchMoxOff(const PttRelease& release);
     PttRelease capturePttRelease(PttRelease release);
 
@@ -653,9 +691,18 @@ private:
     TxModeGetter             m_txModeGetter;
     PttPreflight             m_pttPreflight;
     TuneAdmission            m_tuneAdmission;   // #5422
+    VoxAdmission             m_voxAdmission;
+    // The VOX admission's refusal, or empty; asked only for VOX on.
+    QString voxOnRefusal() const;
     KeyingAdmission          m_keyingAdmission;
     QTimer*                  m_pendingMoxOffTimer{nullptr};
     bool                     m_quindarOutroInFlight{false};
+    int                      m_txOffDelayMs{0};
+    // Non-null exactly while a held release is waiting; invalidatePttRelease()
+    // clears it, so a re-key, reset or stop always drops the pending unkey.
+    QTimer*                  m_txOffDelayTimer{nullptr};
+    QTimer*                  m_txOffDelayMicTimer{nullptr};
+    bool                     m_txOffDelayMicMuted{false};
     PttOffHook               m_pttOffHook;
     std::shared_ptr<std::atomic<bool>> m_pttReleaseFence;
     std::function<void()> m_pttReleaseAbandoned;
@@ -695,6 +742,7 @@ private:
     bool    m_companderOn{false};
     int     m_companderLevel{0};
     bool    m_daxOn{false};
+    std::optional<bool> m_reportedDax;
     bool    m_sbMonitor{false};
     int     m_monGainSb{50};
 
@@ -718,6 +766,7 @@ private:
     // CW state
     int  m_cwSpeed{20};       // 5–100 WPM
     bool    m_confirmReceiveCwPitch{false};
+    std::optional<int> m_reportedCwPitch;
     int  m_cwPitch{600};      // 100–6000 Hz
     bool m_cwBreakIn{false};
     int  m_cwDelay{500};      // 0–2000 ms
@@ -752,6 +801,7 @@ private:
     int     m_maxPowerLevel{100};
     QString m_tuneMode{"single_tone"};
     bool m_tuneAvailable = true;
+    bool m_atuAvailable = true;
     QString m_txSliceMode;   // empty until first transmit status; "FDVU", "FDVL", "USB", etc.
     bool    m_showTxInWaterfall{false};
 

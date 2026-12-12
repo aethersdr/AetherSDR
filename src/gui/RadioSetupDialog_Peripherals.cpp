@@ -13,6 +13,7 @@
 
 #include "RadioSetupDialog.h"
 #include "RadioSetupDialogCommon.h"
+#include "CanonMessageBox.h"
 #include "Kpa500AdvancedWidget.h"
 #include "Kxpa100AdvancedWidget.h"
 #include "models/Kxpa100Model.h"
@@ -26,11 +27,13 @@
 #include "core/AcomConnection.h"
 #include "core/AppSettings.h"
 #include "core/Kpa1500Connection.h"
+#include "core/Kpa1500Discovery.h"
 #include "core/Kpa500Connection.h"
 #include "core/LpMeterConnection.h"
 #include "core/PeripheralRemovalGuard.h"
 #include "core/PeripheralSettings.h"
 #include "core/PgxlConnection.h"
+#include "core/MicrohamTrioSettings.h"
 #include "core/RfkitConnection.h"
 #include "core/SpeConnection.h"
 #include "core/TgxlConnection.h"
@@ -38,6 +41,7 @@
 #include "core/VkampConnection.h"
 #include "models/AmpModel.h"
 #include "models/AntennaGeniusModel.h"
+#include "models/MicrohamTrioModel.h"
 #include "models/RadioModel.h"
 #include "models/TunerModel.h"
 
@@ -48,6 +52,9 @@
 #include <QStyledItemDelegate>
 #include <QAction>
 #include <QCheckBox>
+#include <QAbstractButton>
+#include <QRadioButton>
+#include <QButtonGroup>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QEvent>
@@ -69,6 +76,7 @@
 #include <QTimer>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStandardItemModel>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QVector>
@@ -95,6 +103,7 @@ struct PeripheralDeviceUi {
         Kxpa100,          // KXPA100 amplifier with optional tuner
         Kat500,           // KAT500 serial or TCP tuner
         Kpa500,           // Serial with selectable baud, or raw TCP
+        Trio,             // microHAM Trio: host + port, its state and port names
     };
 
     // Identity
@@ -133,10 +142,30 @@ struct PeripheralDeviceUi {
     std::function<QString()> discoveredHost;  // radio-reported address, if any
     int discoveredPort{0};
     std::function<void()> afterRemoval;       // device-specific teardown after Remove
-    std::function<void()> openWebUi;          // ShackSwitch only
+    std::function<void()> openWebUi;          // ShackSwitch and the Trio
     std::function<void(const QString&, quint16)> connectNetwork;  // serial-or-network devices
     std::function<void(const QString&)> connectSerial;
+    // Optional third mode: a device on the radio's own USB port, reached
+    // through the radio's passthrough cable (LP-100A). Choices are
+    // {serial number, label} pairs of the cables the radio reports.
+    std::function<void(const QString&)> connectRadioCable;
+    std::function<QVector<QPair<QString, QString>>()> radioCables;
+    // Asked before connecting; false when the operator declines.
+    std::function<bool(const QString& serial)> confirmRadioCable;
+    // True when the radio reports this serial at all, of any type: an excluded
+    // type is not "not reported by the radio".
+    std::function<bool(const QString& serial)> radioCableReported;
+    // Why Radio USB cannot be used on this radio; empty when it can.
+    std::function<QString()> radioUsbUnavailableReason;
+    QComboBox* radioCableCombo{nullptr};
+    std::function<void()> resetRadioCable;  // forget the selection (Remove)
+    // Optional poll-interval row (LP-100A). Stored under settingsGroup/"PollIntervalMs".
+    std::function<void(int)> applyPollInterval;
+    int pollIntervalDefaultMs{0};
+    int pollIntervalMinMs{0};
+    int pollIntervalMaxMs{0};
     std::function<QString()> description;
+    std::function<void()> refreshExtra;       // optional: device-specific widgets
 
     // Serial-or-network presentation
     std::function<QString()> deviceInfo;
@@ -187,6 +216,9 @@ struct PeripheralDeviceUi {
             return {};
         }
         QWidget* current = addressStack->currentWidget();
+        if (auto* cable = qobject_cast<QComboBox*>(current)) {
+            return cable->currentData().toString();  // Radio USB: the cable's serial
+        }
         if (QComboBox* serial = current->findChild<QComboBox*>()) {
             QString text = serial->currentData().toString();
             if (text == QStringLiteral("__custom__")) {
@@ -511,6 +543,7 @@ void finishDetailPage(DetailPage& detail, PeripheralDeviceUi& ui,
     detail.layout->addWidget(detail.group, 0, Qt::AlignTop);
 
     if (ui.kind == PeripheralDeviceUi::Kind::AuthNetwork
+        || ui.kind == PeripheralDeviceUi::Kind::Trio
         || (ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100)) {
         // TGXL and PGXL can also be reached through the radio, so for them the
         // toggle chooses the direct link over the radio's relay.
@@ -530,7 +563,8 @@ void finishDetailPage(DetailPage& detail, PeripheralDeviceUi& ui,
             : RadioSetupDialog::tr(
                   "Connect to %1 on startup, when discovery reports it, and after a drop. "
                   "Turn off to connect only when you click Connect.").arg(ui.label));
-        if ((ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100)) {
+        if (ui.kind == PeripheralDeviceUi::Kind::Trio
+            || (ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100)) {
             autoConnect->setAccessibleDescription(RadioSetupDialog::tr(
                 "Connect to %1 on startup. Turn off to connect only when you click Connect.")
                 .arg(ui.label));
@@ -563,11 +597,26 @@ void finishDetailPage(DetailPage& detail, PeripheralDeviceUi& ui,
     // Remember the help text of the fields that are locked while connected.
     for (QWidget* field : {static_cast<QWidget*>(ui.addressEdit), static_cast<QWidget*>(ui.addressStack),
                            static_cast<QWidget*>(ui.portSpin), static_cast<QWidget*>(ui.portStack),
-                           static_cast<QWidget*>(ui.modeCombo), static_cast<QWidget*>(ui.baudCombo)}) {
+                           static_cast<QWidget*>(ui.modeCombo), static_cast<QWidget*>(ui.baudCombo),
+                           static_cast<QWidget*>(ui.radioCableCombo)}) {
         if (field) {
             ui.fieldHelp.insert(field, {field->accessibleDescription(), field->toolTip()});
         }
     }
+}
+
+// The "Web UI" button of a device whose own web page can be opened; its
+// click runs ui.openWebUi.
+QPushButton* makeWebUiButton(PeripheralDeviceUi& ui, const QString& toolTip)
+{
+    auto* button = new QPushButton(QStringLiteral("⚙ Web UI"));
+    button->setObjectName(QStringLiteral("peripheralWebUi_%1").arg(ui.id));
+    button->setAccessibleName(RadioSetupDialog::tr("Open the %1 web interface").arg(ui.label));
+    button->setAccessibleDescription(toolTip);
+    button->setToolTip(toolTip);
+    PeripheralDeviceUi* const u = &ui;
+    QObject::connect(button, &QPushButton::clicked, button, [u]() { u->openWebUi(); });
+    return button;
 }
 
 QPushButton* makeConnectButton(PeripheralDeviceUi& ui)
@@ -635,6 +684,9 @@ void resetFields(PeripheralDeviceUi& ui)
     }
     if (ui.codeEdit) {
         ui.codeEdit->clear();
+    }
+    if (ui.resetRadioCable) {
+        ui.resetRadioCable();
     }
     ui.state = PeripheralDeviceStatus{};
 }
@@ -994,11 +1046,7 @@ void RadioSetupDialog::buildAuthNetworkDevice(PeripheralDeviceUi& ui, QWidget* s
 
     QList<QWidget*> extras;
     if (ui.openWebUi) {
-        ui.webUiButton = new QPushButton(QStringLiteral("⚙ Web UI"));
-        ui.webUiButton->setObjectName(QStringLiteral("peripheralWebUi_%1").arg(ui.id));
-        ui.webUiButton->setAccessibleName(tr("Open the %1 web interface").arg(ui.label));
-        ui.webUiButton->setToolTip(tr("Open ShackSwitch web interface"));
-        connect(ui.webUiButton, &QPushButton::clicked, this, [u]() { u->openWebUi(); });
+        ui.webUiButton = makeWebUiButton(ui, tr("Open ShackSwitch web interface"));
         extras.append(ui.webUiButton);
     }
 
@@ -1021,6 +1069,9 @@ void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget*
     ui.modeCombo->addItem("Serial", "Serial");
 #endif
     ui.modeCombo->addItem("Network", "Network");
+    if (ui.connectRadioCable) {
+        ui.modeCombo->addItem(tr("Radio USB"), "Radio");
+    }
     if (!ui.networkTooltip.isEmpty()) {
         ui.modeCombo->setToolTip(ui.networkTooltip);
     }
@@ -1088,6 +1139,62 @@ void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget*
     netLay->addWidget(netIpEdit);
     const int netPageIdx = ui.addressStack->addWidget(netPage);
 
+    // Radio USB: the cables the radio reports, by serial number and name.
+    int radioPageIdx = -1;
+    QComboBox* radioCableCombo = nullptr;
+    if (ui.connectRadioCable) {
+        radioCableCombo = new QComboBox;
+        radioCableCombo->setObjectName(QStringLiteral("peripheralRadioCable_%1").arg(ui.id));
+        radioCableCombo->setAccessibleName(tr("%1 radio USB cable").arg(ui.label));
+        radioCableCombo->setAccessibleDescription(
+            tr("The USB cable on the radio this device is plugged into. Connecting sets "
+               "that cable to passthrough at the device's serial speed."));
+        radioCableCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        radioCableCombo->setMinimumContentsLength(14);
+        auto reseedCables = [combo = QPointer<QComboBox>(radioCableCombo), u, group]() {
+            if (!combo) {
+                return;
+            }
+            const QString current = combo->count() > 0
+                ? combo->currentData().toString()
+                : PeripheralSettings::deviceString(group, "RadioCable");
+            const QSignalBlocker block(combo);
+            combo->clear();
+            for (const auto& [serial, label] : u->radioCables()) {
+                combo->addItem(label, serial);
+            }
+            if (!current.isEmpty() && combo->findData(current) < 0
+                && !(u->radioCableReported && u->radioCableReported(current))) {
+                combo->addItem(tr("%1 (not reported by the radio)").arg(current), current);
+            }
+            const int idx = combo->findData(current);
+            combo->setCurrentIndex(idx >= 0 ? idx : 0);
+        };
+        reseedCables();
+        pageReseeds->append(reseedCables);
+        ui.radioCableCombo = radioCableCombo;
+        ui.resetRadioCable = [combo = QPointer<QComboBox>(radioCableCombo), reseedCables]() {
+            if (!combo) {
+                return;
+            }
+            {
+                const QSignalBlocker block(combo);
+                combo->clear();
+            }
+            reseedCables();
+        };
+        if (m_model) {
+            UsbCableModel* cables = &m_model->usbCableModel();
+            for (auto signal : {&UsbCableModel::cableAdded, &UsbCableModel::cableRemoved,
+                                // plugged_in and name changes; replies never emit this.
+                                &UsbCableModel::cableChanged}) {
+                connect(cables, signal, radioCableCombo, reseedCables);
+                connect(cables, signal, radioCableCombo, refresh);  // availability
+            }
+        }
+        radioPageIdx = ui.addressStack->addWidget(radioCableCombo);
+    }
+
     // Port column: fixed text for serial (mandated by the device's own protocol
     // spec) or a port spin box for network mode.
     ui.portStack = new QStackedWidget;
@@ -1110,9 +1217,21 @@ void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget*
     netPortSpin->setValue(PeripheralSettings::deviceInt(group, "ManualPort", ui.defaultPort));
     netPortSpin->setAccessibleName(tr("%1 network port").arg(ui.label));
     const int netPortIdx = ui.portStack->addWidget(netPortSpin);
+    int radioSpeedIdx = -1;
+    if (radioPageIdx >= 0) {
+        auto* radioSpeedLbl = new QLabel(tr("%1 (set on the radio)").arg(ui.fixedBaud));
+        setTone(radioSpeedLbl, Tone::Hint);
+        radioSpeedIdx = ui.portStack->addWidget(radioSpeedLbl);
+    }
 
     auto applyMode = [stack = ui.addressStack, ports = ui.portStack,
-                      serialPageIdx, serialBaudIdx, netPageIdx, netPortIdx](const QString& mode) {
+                      serialPageIdx, serialBaudIdx, netPageIdx, netPortIdx,
+                      radioPageIdx, radioSpeedIdx](const QString& mode) {
+        if (mode == "Radio" && radioPageIdx >= 0) {
+            stack->setCurrentIndex(radioPageIdx);
+            ports->setCurrentIndex(radioSpeedIdx);
+            return;
+        }
 #ifdef HAVE_SERIALPORT
         if (mode == "Serial" && serialPageIdx >= 0) {
             stack->setCurrentIndex(serialPageIdx);
@@ -1147,7 +1266,7 @@ void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget*
 
     ui.connectButton = makeConnectButton(ui);
     connect(ui.connectButton, &QPushButton::clicked, this,
-            [u, group, netIpEdit, netPortSpin, serialCombo, serialCustomEdit, refresh]() {
+            [u, group, netIpEdit, netPortSpin, serialCombo, serialCustomEdit, radioCableCombo, refresh]() {
         if (u->isConnected() || (u->isConnecting && u->isConnecting())) {
             u->disconnectNow();
             return;
@@ -1166,6 +1285,19 @@ void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget*
             PeripheralSettings::setDeviceInt(group, "ManualPort", port);
             u->state.connecting = true;
             u->connectNetwork(ip, static_cast<quint16>(port));
+        } else if (mode == "Radio" && radioCableCombo) {
+            const QString cable = radioCableCombo->currentData().toString();
+            if (cable.isEmpty()) {
+                refresh();
+                return;
+            }
+            if (u->confirmRadioCable && !u->confirmRadioCable(cable)) {
+                refresh();
+                return;
+            }
+            PeripheralSettings::setDeviceString(group, "RadioCable", cable);
+            u->state.connecting = true;
+            u->connectRadioCable(cable);
         }
 #ifdef HAVE_SERIALPORT
         else {
@@ -1217,6 +1349,25 @@ void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget*
     addFormRow(detail, tr("Connection Type"), ui.modeCombo);
     addFormRow(detail, tr("Address/Serial Port"), ui.addressStack);
     addFormRow(detail, tr("TCP Port/Speed"), ui.portStack);
+    if (ui.applyPollInterval) {
+        auto* pollSpin = new QSpinBox;
+        pollSpin->setObjectName(QStringLiteral("peripheralPollInterval_%1").arg(ui.id));
+        pollSpin->setRange(ui.pollIntervalMinMs, ui.pollIntervalMaxMs);
+        pollSpin->setSingleStep(50);
+        pollSpin->setSuffix(tr(" ms"));
+        pollSpin->setKeyboardTracking(false);  // apply the typed value once, not per keystroke
+        pollSpin->setValue(PeripheralSettings::deviceInt(group, "PollIntervalMs", ui.pollIntervalDefaultMs));
+        pollSpin->setAccessibleName(tr("%1 poll interval").arg(ui.label));
+        pollSpin->setAccessibleDescription(
+            tr("How often AetherSDR asks the device for a reading when no other program "
+               "is polling it, %1 to %2 milliseconds. Applies immediately.")
+                .arg(ui.pollIntervalMinMs).arg(ui.pollIntervalMaxMs));
+        connect(pollSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [u, group](int ms) {
+            PeripheralSettings::setDeviceInt(group, "PollIntervalMs", ms);
+            u->applyPollInterval(ms);
+        });
+        addFormRow(detail, tr("Poll Interval"), pollSpin);
+    }
     if (ui.deviceInfo) {
         ui.deviceInfoLabel = new QLabel(ui.deviceInfo());
         ui.deviceInfoLabel->setObjectName(QStringLiteral("peripheralDeviceInfo_%1").arg(ui.id));
@@ -1625,6 +1776,43 @@ void RadioSetupDialog::buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackPa
     addFormRow(detail, tr("IP Address"), ui.addressEdit);
     addFormRow(detail, tr("Port"), ui.portSpin);
 
+    // Opt-in, off by default. The vendor's REST API has no tune command; only an
+    // amplifier whose owner installed the community-modified restServer.py has
+    // one. Nothing is ever sent to find out, so a stock amplifier sees no new
+    // traffic and its sleep timer is never touched.
+    auto* tuneEnabled = new QCheckBox(tr("Amplifier runs the modified server (TUNE)"));
+    tuneEnabled->setObjectName(QStringLiteral("rfkitTuneEnabled"));
+    tuneEnabled->setAccessibleName(tr("RF-KIT amplifier runs the modified REST server, show TUNE"));
+    tuneEnabled->setToolTip(
+        tr("Shows a TUNE button in the RF-KIT applet. Tick this only if the amplifier's "
+           "REST server (restServer.py) was modified to accept a tune request; the vendor's "
+           "own does not, and the amplifier's updater overwrites the modification. The "
+           "amplifier tunes only while the radio is already sending a tune carrier. "
+           "AetherSDR never keys the radio. Off by default."));
+    tuneEnabled->setChecked(PeripheralSettings::deviceInt("Rfkit", "ModifiedServer", 0) != 0);
+    connect(tuneEnabled, &QCheckBox::toggled, this, [this](bool on) {
+        PeripheralSettings::setDeviceInt("Rfkit", "ModifiedServer", on ? 1 : 0);
+        if (m_rfkit) {
+            m_rfkit->setTuneEnabled(on);
+        }
+    });
+    addFormRow(detail, tr("TUNE"), tuneEnabled);
+
+    // Removing the amplifier forgets the opt-in too: a re-added (possibly stock
+    // or updater-reverted) amplifier starts with TUNE off, the ruled default.
+    const auto previousAfterRemoval = ui.afterRemoval;
+    ui.afterRemoval = [this, previousAfterRemoval, tuneEnabled]() {
+        if (previousAfterRemoval) {
+            previousAfterRemoval();
+        }
+        PeripheralSettings::clearDeviceField("Rfkit", "ModifiedServer");
+        const QSignalBlocker blocked(tuneEnabled);
+        tuneEnabled->setChecked(false);
+        if (m_rfkit) {
+            m_rfkit->setTuneEnabled(false);
+        }
+    };
+
     m_peripheralRowSavers.append([u]() {
         if (!u->addressEdit || !u->addressEdit->text().trimmed().isEmpty()) {
             return;
@@ -1642,6 +1830,357 @@ void RadioSetupDialog::buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackPa
         }
     });
     finishDetailPage(detail, ui, {});
+}
+
+// The page shows what the Trio reports and changes nothing on it. The model
+// owns the session. Every string the Trio supplies is shown as plain text.
+void RadioSetupDialog::buildTrioDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
+                                       const std::function<void()>& refresh)
+{
+    PeripheralDeviceUi* const u = &ui;
+    const QPointer<MicrohamTrioModel> trio = m_trio;
+    const QString group = QLatin1String(MicrohamTrioSettings::kPeripheralId);
+    DetailPage detail = beginDetailPage(ui, stackParent);
+    const MicrohamTrioSettings saved = MicrohamTrioSettings::load();
+
+    ui.addressEdit = new QLineEdit;
+    ui.addressEdit->setObjectName(QStringLiteral("peripheralAddress_%1").arg(ui.id));
+    ui.addressEdit->setPlaceholderText(QStringLiteral("e.g. 192.168.1.70"));
+    ui.addressEdit->setText(saved.host);
+    ui.addressEdit->setAccessibleName(tr("Trio address"));
+    ui.addressEdit->setAccessibleDescription(
+        tr("IP address or host name of the microHAM Trio. The Trio is not discovered on the "
+           "network; enter the address its own menu shows."));
+
+    ui.portSpin = makePortSpin(ui);
+    ui.portSpin->setValue(saved.port);
+    ui.portSpin->setAccessibleName(tr("Trio web port"));
+    ui.portSpin->setAccessibleDescription(
+        tr("Port of the Trio's web interface, 1 to 65535, default %1")
+            .arg(MicrohamTrioSettings::kDefaultPort));
+
+    ui.connectButton = makeConnectButton(ui);
+    ui.connectButton->setAccessibleName(tr("Connect or disconnect the microHAM Trio"));
+    connect(ui.connectButton, &QPushButton::clicked, this, [u, refresh]() {
+        if (u->isConnected() || (u->isConnecting && u->isConnecting())) {
+            u->disconnectNow();
+            refresh();
+            return;
+        }
+        u->state.attention = Attention::None;
+        u->state.message.clear();
+        u->state.note.clear();
+        const QString ip = u->addressEdit->text().trimmed();
+        if (ip.isEmpty()) {
+            refresh();
+            return;
+        }
+        u->connectNetwork(ip, static_cast<quint16>(u->portSpin->value()));
+        refresh();
+    });
+
+    // Test connection: one session, the state read, released. Stores nothing.
+    auto* testButton = new QPushButton(tr("Test"));
+    testButton->setObjectName(QStringLiteral("peripheralTest_%1").arg(ui.id));
+    testButton->setAccessibleName(tr("Test the connection to the microHAM Trio"));
+    testButton->setAccessibleDescription(tr(
+        "Connects once, reads the Trio's state and labels, and releases the session. "
+        "It selects nothing and stores nothing."));
+    testButton->setToolTip(testButton->accessibleDescription());
+    auto* testResult = new QLabel(detail.page);
+    testResult->setObjectName(QStringLiteral("peripheralTrioTestResult"));
+    testResult->setAccessibleName(tr("Trio connection test result"));
+    testResult->setWordWrap(true);
+    testResult->setTextFormat(Qt::PlainText);
+    testResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    testResult->hide();
+    connect(testButton, &QPushButton::clicked, this, [u, trio, testResult, refresh]() {
+        if (!trio) {
+            return;
+        }
+        testResult->setText(RadioSetupDialog::tr("Testing\u2026"));
+        setTone(testResult, Tone::Hint);
+        testResult->show();
+        trio->testConnection(u->addressEdit->text(), static_cast<quint16>(u->portSpin->value()));
+        refresh();
+    });
+    if (trio) {
+        connect(trio, &MicrohamTrioModel::testFinished, testResult,
+                [testResult](bool reachable, const QString& report) {
+            testResult->setText(report);
+            testResult->setAccessibleDescription(report);
+            setTone(testResult, reachable ? Tone::Ok : Tone::Error);
+            testResult->show();
+            QAccessibleEvent event(testResult, QAccessible::DescriptionChanged);
+            QAccessible::updateAccessibility(&event);
+        });
+    }
+    // Test sits next to the address it tests.
+    auto* addressRow = new QWidget;
+    auto* addressLayout = new QHBoxLayout(addressRow);
+    addressLayout->setContentsMargins(0, 0, 0, 0);
+    addressLayout->setSpacing(6);
+    addressLayout->addWidget(ui.addressEdit, 1);
+    addressLayout->addWidget(testButton);
+    addFormRow(detail, tr("IP Address"), addressRow);
+    addFormRow(detail, tr("Port"), ui.portSpin);
+
+    // What the Trio reports: the radio with focus, its antenna, and every
+    // port's label. Selections are the controller's own echo, not relay sense.
+    ui.deviceInfo = [trio]() {
+        if (!trio) {
+            return QString();
+        }
+        const MicrohamTrioModel::View view = trio->view();
+        if (!view.snapshot) {
+            return RadioSetupDialog::tr("No state read yet.");
+        }
+        QString text = MicrohamTrioModel::describeBinding(view) + QLatin1Char('\n')
+            + MicrohamTrioModel::describeState(*view.snapshot);
+        if (!view.stateCurrent) {
+            text += QLatin1Char('\n') + RadioSetupDialog::tr("(as last read; not connected now)");
+        }
+        return text;
+    };
+    ui.deviceInfoLabel = new QLabel(ui.deviceInfo());
+    ui.deviceInfoLabel->setObjectName(QStringLiteral("peripheralDeviceInfo_%1").arg(ui.id));
+    ui.deviceInfoLabel->setAccessibleName(tr("%1 state").arg(ui.label));
+    ui.deviceInfoLabel->setWordWrap(true);
+    ui.deviceInfoLabel->setTextFormat(Qt::PlainText);
+    ui.deviceInfoLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    ui.deviceInfoLabel->setToolTip(
+        tr("As the Trio reports its selections. AetherSDR switches nothing on the Trio."));
+    setTone(ui.deviceInfoLabel, Tone::Value);
+    addFormRow(detail, tr("Trio State"), ui.deviceInfoLabel);
+
+    // Radio Ports and Antenna Ports: the Trio's names as it reports them, and
+    // on the radio ports the marker "this AetherSDR" (stored per radio).
+    // Choosing it changes nothing on the Trio.
+    auto* portsPanel = new QWidget(detail.page);
+    portsPanel->setObjectName(QStringLiteral("peripheralTrioPorts"));
+    portsPanel->setMaximumWidth(760);
+    auto* portsLayout = new QVBoxLayout(portsPanel);
+    portsLayout->setContentsMargins(0, 0, 0, 0);
+    auto* radioGroup = new QGroupBox(tr("Radio Ports"), portsPanel);
+    radioGroup->setObjectName(QStringLiteral("peripheralTrioRadioPorts"));
+    auto* radioGrid = new QGridLayout(radioGroup);
+    auto* antennaGroup = new QGroupBox(tr("Antenna Ports"), portsPanel);
+    antennaGroup->setObjectName(QStringLiteral("peripheralTrioAntennaPorts"));
+    auto* antennaGrid = new QGridLayout(antennaGroup);
+    portsLayout->addWidget(radioGroup);
+    portsLayout->addWidget(antennaGroup);
+
+    // The rows follow the Trio's buttons.
+    struct PortRow {
+        QString group;
+        QString key;
+        QLabel* name{nullptr};
+        QAbstractButton* marker{nullptr};   // radio ports only
+    };
+    auto rows = std::make_shared<QVector<PortRow>>();
+    auto rowKeys = std::make_shared<QStringList>();
+    auto* thisRadio = new QButtonGroup(radioGroup);
+    thisRadio->setExclusive(true);
+    auto* notOnTrio = new QRadioButton(tr("This AetherSDR is on none of them"), radioGroup);
+    notOnTrio->setObjectName(QStringLiteral("peripheralTrioNotOnTrio"));
+    thisRadio->addButton(notOnTrio);
+    // A marker the model could not store stays unchecked; the row's status
+    // line (announced, applyStatusLabel) says why, until a store succeeds.
+    auto bindingNoteFor = [](MicrohamTrioModel::BindResult result) {
+        switch (result) {
+        case MicrohamTrioModel::BindResult::Ok:
+            return QString();
+        case MicrohamTrioModel::BindResult::NoTrio:
+            return RadioSetupDialog::tr("this radio's Trio port was not stored: no Trio is set up");
+        case MicrohamTrioModel::BindResult::NoRadioIdentity:
+            return RadioSetupDialog::tr("this radio's Trio port was not stored: the radio has no identity yet");
+        case MicrohamTrioModel::BindResult::NoState:
+            return RadioSetupDialog::tr("this radio's Trio port was not stored: the Trio has not been read yet");
+        case MicrohamTrioModel::BindResult::NoSuchPort:
+            return RadioSetupDialog::tr("this radio's Trio port was not stored: the Trio no longer has that port");
+        case MicrohamTrioModel::BindResult::WriteFailed:
+            break;
+        }
+        return RadioSetupDialog::tr("this radio's Trio port could not be saved; nothing was changed");
+    };
+    auto applyBindingResult = [u, bindingNoteFor](MicrohamTrioModel::BindResult result) {
+        static const QString kPrefix = RadioSetupDialog::tr("this radio's Trio port");
+        if (result == MicrohamTrioModel::BindResult::Ok) {
+            if (u->state.note.startsWith(kPrefix)) {
+                u->state.note.clear();
+            }
+            return;
+        }
+        u->state.note = bindingNoteFor(result);
+    };
+
+    ui.refreshExtra = [=]() {
+        if (!trio) {
+            return;
+        }
+        const MicrohamTrioModel::View view = trio->view();
+        QStringList keys;
+        if (view.snapshot) {
+            for (const MicrohamTrio::Button& button : view.snapshot->radio.buttons) {
+                keys << QStringLiteral("radio:") + button.key;
+            }
+            for (const MicrohamTrio::Button& button : view.snapshot->antenna.buttons) {
+                keys << QStringLiteral("antenna:") + button.key;
+            }
+        }
+        if (keys != *rowKeys && view.snapshot) {
+            // New set of buttons: rebuild the rows.
+            for (const PortRow& row : *rows) {
+                for (QWidget* w : {static_cast<QWidget*>(row.name), static_cast<QWidget*>(row.marker)}) {
+                    if (w) {
+                        if (auto* b = qobject_cast<QAbstractButton*>(w)) {
+                            thisRadio->removeButton(b);
+                        }
+                        delete w;
+                    }
+                }
+            }
+            for (QLabel* caption : radioGroup->findChildren<QLabel*>(QStringLiteral("trioPortCaption"))) {
+                delete caption;
+            }
+            for (QLabel* caption : antennaGroup->findChildren<QLabel*>(QStringLiteral("trioPortCaption"))) {
+                delete caption;
+            }
+            rows->clear();
+            *rowKeys = keys;
+            int radioRow = 0;
+            for (const MicrohamTrio::Button& button : view.snapshot->radio.buttons) {
+                auto* caption = new QLabel(button.name, radioGroup);
+                caption->setObjectName(QStringLiteral("trioPortCaption"));
+                caption->setTextFormat(Qt::PlainText);
+                auto* name = new QLabel(button.label, radioGroup);
+                name->setObjectName(QStringLiteral("peripheralTrioName_radio_%1").arg(button.key));
+                name->setTextFormat(Qt::PlainText);
+                name->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                name->setAccessibleName(RadioSetupDialog::tr("Trio %1 name").arg(button.name));
+                auto* marker = new QRadioButton(RadioSetupDialog::tr("this AetherSDR"), radioGroup);
+                marker->setObjectName(QStringLiteral("peripheralTrioThis_%1").arg(button.key));
+                marker->setAccessibleName(RadioSetupDialog::tr("This AetherSDR is on Trio %1")
+                                              .arg(button.name));
+                thisRadio->addButton(marker);
+                QObject::connect(marker, &QRadioButton::clicked, marker,
+                                 [trio, key = button.key, refresh, applyBindingResult]() {
+                    if (trio) {
+                        applyBindingResult(trio->bindRadioSlot(key));
+                    }
+                    refresh();
+                });
+                radioGrid->addWidget(caption, radioRow, 0);
+                radioGrid->addWidget(name, radioRow, 1);
+                radioGrid->addWidget(marker, radioRow, 2);
+                ++radioRow;
+                rows->append({QStringLiteral("radio"), button.key, name, marker});
+            }
+            radioGrid->addWidget(notOnTrio, radioRow, 1, 1, 2);
+            int antennaRow = 0;
+            for (const MicrohamTrio::Button& button : view.snapshot->antenna.buttons) {
+                auto* caption = new QLabel(button.name, antennaGroup);
+                caption->setObjectName(QStringLiteral("trioPortCaption"));
+                caption->setTextFormat(Qt::PlainText);
+                auto* name = new QLabel(button.label, antennaGroup);
+                name->setObjectName(QStringLiteral("peripheralTrioName_antenna_%1").arg(button.key));
+                name->setTextFormat(Qt::PlainText);
+                name->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                name->setAccessibleName(RadioSetupDialog::tr("Trio %1 name").arg(button.name));
+                antennaGrid->addWidget(caption, antennaRow, 0);
+                antennaGrid->addWidget(name, antennaRow, 1);
+                ++antennaRow;
+                rows->append({QStringLiteral("antenna"), button.key, name, nullptr});
+            }
+        }
+        // Names follow the Trio. The markers share an exclusive group, in which
+        // a checked button cannot be unchecked: off while they are set.
+        thisRadio->setExclusive(false);
+        for (const PortRow& row : *rows) {
+            const MicrohamTrio::Selector* group = !view.snapshot ? nullptr
+                : row.group == QLatin1String("radio") ? &view.snapshot->radio : &view.snapshot->antenna;
+            const MicrohamTrio::Button* button = group ? group->find(row.key) : nullptr;
+            if (button && row.name->text() != button->label) {
+                row.name->setText(button->label);
+            }
+            if (row.marker) {
+                const QSignalBlocker blocked(row.marker);
+                row.marker->setChecked(view.binding == MicrohamTrioBinding::Stored::Bound
+                                       && view.slotKey == row.key);
+                row.marker->setEnabled(view.radioKnown && view.configured);
+            }
+        }
+        {
+            const QSignalBlocker blocked(notOnTrio);
+            notOnTrio->setChecked(view.binding == MicrohamTrioBinding::Stored::NotOnTrio);
+            notOnTrio->setEnabled(view.radioKnown && view.configured && view.snapshot.has_value());
+        }
+        thisRadio->setExclusive(true);
+        radioGroup->setEnabled(view.snapshot.has_value());
+        antennaGroup->setEnabled(view.snapshot.has_value());
+    };
+    QObject::connect(notOnTrio, &QRadioButton::clicked, notOnTrio, [trio, refresh, applyBindingResult]() {
+        if (trio) {
+            applyBindingResult(trio->setNotOnTrio());
+        }
+        refresh();
+    });
+    ui.refreshExtra = [previous = ui.refreshExtra, testButton, trio]() {
+        previous();
+        testButton->setEnabled(trio && !trio->isTesting());
+    };
+
+    // The Trio serves one session: the browser takes it from this app, so the
+    // session is closed first and Connect takes it back. A held session
+    // opens its own address, not one typed in the field since.
+    ui.openWebUi = [u, trio, refresh]() {
+        if (!trio) {
+            return;
+        }
+        const bool held = trio->hasSession();
+        const QString host = held ? trio->view().host : u->addressEdit->text().trimmed();
+        const int port = held ? trio->view().port : u->portSpin->value();
+        if (host.isEmpty()) {
+            return;
+        }
+        if (held) {
+            trio->releaseForBrowser();
+            u->state.note = RadioSetupDialog::tr("released to the Trio's web page; Connect takes it back");
+        }
+        QUrl url;
+        url.setScheme(QStringLiteral("http"));
+        url.setHost(host);
+        if (port != 80) {
+            url.setPort(port);
+        }
+        url.setPath(QStringLiteral("/"));
+        QDesktopServices::openUrl(url);
+        refresh();
+    };
+    ui.webUiButton = makeWebUiButton(ui, tr(
+        "Open the Trio's own web page in your browser. The Trio serves one session, so this "
+        "app lets go of it first; click Connect to take it back."));
+
+    // An address cleared on the page forgets the Trio through its model, the
+    // one owner of what is stored.
+    m_peripheralRowSavers.append([u, group, trio]() {
+        if (!u->addressEdit || !u->addressEdit->text().trimmed().isEmpty()) {
+            return;
+        }
+        const bool stored = !PeripheralSettings::deviceString(group, "ManualIp").isEmpty();
+        if (trio) {
+            if (stored || trio->view().configured) {
+                trio->removeTrio();
+            }
+            return;
+        }
+        if (stored) {
+            MicrohamTrioSettings::remove();
+        }
+    });
+    finishDetailPage(detail, ui, {ui.webUiButton});
+    detail.layout->insertWidget(detail.layout->count() - 1, testResult);
+    detail.layout->insertWidget(detail.layout->count() - 1, portsPanel);
 }
 
 void RadioSetupDialog::buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stackParent,
@@ -1662,12 +2201,36 @@ void RadioSetupDialog::buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stack
     ui.portSpin = makePortSpin(ui);
     ui.portSpin->setValue(PeripheralSettings::deviceInt("Kpa1500", "ManualPort", ui.defaultPort));
     ui.portSpin->setAccessibleName(tr("KPA1500 control port"));
-    ui.portSpin->setAccessibleDescription(tr("TCP control port, 1 to 65535, default 1500"));
+    ui.portSpin->setAccessibleDescription(
+        tr("Control port, 1 to 65535, default 1500. The amplifier uses the same port for TCP "
+           "and UDP"));
+
+    // The amp serves the same command set over TCP and UDP on one port.
+    ui.modeCombo = new QComboBox;
+    ui.modeCombo->setObjectName(QStringLiteral("peripheralTransport_%1").arg(ui.id));
+    ui.modeCombo->setAccessibleName(tr("KPA1500 transport"));
+    ui.modeCombo->setAccessibleDescription(
+        tr("TCP or UDP. UDP polls the meters faster and confirms every control by reading it "
+           "back. Takes effect the next time you connect."));
+    for (auto t : {Kpa1500::Transport::Tcp, Kpa1500::Transport::Udp}) {
+        ui.modeCombo->addItem(Kpa1500::transportLabel(t), Kpa1500::transportSettingValue(t));
+    }
+    {
+        const QString saved = Kpa1500::transportSettingValue(Kpa1500::transportFromSettingValue(
+            PeripheralSettings::deviceString("Kpa1500", "Transport")));
+        const int idx = ui.modeCombo->findData(saved);
+        ui.modeCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+    }
+    connect(ui.modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [combo = ui.modeCombo](int idx) {
+        PeripheralSettings::setDeviceString("Kpa1500", "Transport",
+                                            combo->itemData(idx).toString());
+    });
 
     ui.connectButton = makeConnectButton(ui);
     ui.connectButton->setAccessibleName(tr("Connect or disconnect the Elecraft KPA1500"));
-    connect(ui.connectButton, &QPushButton::clicked, this, [u, refresh]() {
-        if (u->isConnected()) {
+    connect(ui.connectButton, &QPushButton::clicked, this, [this, u, refresh]() {
+        if (u->isConnected() || (u->isConnecting && u->isConnecting())) {
             u->disconnectNow();
             return;
         }
@@ -1679,8 +2242,18 @@ void RadioSetupDialog::buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stack
             return;
         }
         const int port = u->portSpin->value();
+        if (ip != PeripheralSettings::deviceString("Kpa1500", "ManualIp")) {
+            // A saved MAC belongs to the amp at the old address; Wake-on-LAN
+            // must not be aimed at it. The new amp's ^MA replaces it.
+            PeripheralSettings::clearDeviceField("Kpa1500", "MacAddress");
+            if (m_kpa1500) {
+                m_kpa1500->setWakeMacAddress(QString());
+            }
+        }
         PeripheralSettings::setDeviceString("Kpa1500", "ManualIp", ip);
         PeripheralSettings::setDeviceInt("Kpa1500", "ManualPort", port);
+        PeripheralSettings::setDeviceString("Kpa1500", "Transport",
+                                            u->modeCombo->currentData().toString());
         u->state.connecting = true;
         refresh();
         u->connectNetwork(ip, static_cast<quint16>(port));
@@ -1689,8 +2262,91 @@ void RadioSetupDialog::buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stack
 
     addFormRow(detail, tr("IP Address"), ui.addressEdit);
     addFormRow(detail, tr("Port"), ui.portSpin);
+    addFormRow(detail, tr("Transport"), ui.modeCombo);
 
-    m_peripheralRowSavers.append([u]() {
+    // Find: the amp answers ^SN over UDP from any client, so a sweep of this
+    // computer's networks locates it without knowing its address.
+    auto* findHint = new QLabel;
+    findHint->setObjectName(QStringLiteral("peripheralFindHint_%1").arg(ui.id));
+    findHint->setWordWrap(true);
+    applyLabelStyle(findHint);
+    findHint->hide();
+    addFormRow(detail, QString(), findHint);
+
+    auto* findButton = new QPushButton(tr("Find"));
+    findButton->setObjectName(QStringLiteral("peripheralFind_%1").arg(ui.id));
+    findButton->setAccessibleName(tr("Find Elecraft KPA1500 on the network"));
+    findButton->setAccessibleDescription(
+        tr("Asks every address on this computer's local networks for a KPA1500 serial number "
+           "on the port above, over UDP, and fills in the address of the amplifier that "
+           "answers. Sends queries only."));
+    auto* discovery = new Kpa1500Discovery(findButton);
+    const QString findDescription = findButton->accessibleDescription();
+    auto updateFindAvailability = [findButton, u, findDescription]() {
+        const bool connected = u->isConnected();
+        findButton->setEnabled(!connected);
+        const QString reason = connected ? tr("Disconnect to search for a different amplifier")
+                                         : QString();
+        findButton->setToolTip(reason);
+        findButton->setAccessibleDescription(connected ? reason : findDescription);
+    };
+    updateFindAvailability();
+    connect(m_kpa1500, &Kpa1500Connection::connected, findButton, updateFindAvailability);
+    connect(m_kpa1500, &Kpa1500Connection::disconnected, findButton, updateFindAvailability);
+    connect(findButton, &QPushButton::clicked, this, [findButton, findHint, discovery, u]() {
+        if (discovery->isRunning()) {
+            return;
+        }
+        findButton->setEnabled(false);
+        findButton->setText(tr("Searching…"));
+        findHint->setText(tr("Searching this computer's networks on UDP port %1…")
+                              .arg(u->portSpin->value()));
+        findHint->show();
+        discovery->start(static_cast<quint16>(u->portSpin->value()));
+    });
+    connect(discovery, &Kpa1500Discovery::failed, findButton,
+            [findButton, findHint, updateFindAvailability](const QString& error) {
+        findButton->setText(tr("Find"));
+        updateFindAvailability();
+        findHint->setText(tr("Find could not open a UDP socket: %1").arg(error));
+    });
+    connect(discovery, &Kpa1500Discovery::finished, findButton,
+            [findButton, findHint, discovery, u, updateFindAvailability](int count) {
+        findButton->setText(tr("Find"));
+        updateFindAvailability();
+        const QList<Kpa1500Discovery::Found> amps = discovery->results();
+        auto describe = [](const Kpa1500Discovery::Found& f) {
+            return f.firmware.isEmpty()
+                ? tr("KPA1500 S/N %1 at %2").arg(f.serialNumber, f.address.toString())
+                : tr("KPA1500 S/N %1 (firmware %2) at %3")
+                      .arg(f.serialNumber, f.firmware, f.address.toString());
+        };
+        if (count == 0 || amps.isEmpty()) {
+            findHint->setText(
+                tr("No KPA1500 answered on UDP port %1. Check that the amplifier is on the same "
+                   "network and its port matches, or enter its address by hand.")
+                    .arg(u->portSpin->value()));
+            return;
+        }
+        if (amps.size() == 1) {
+            u->addressEdit->setText(amps.first().address.toString());
+            findHint->setText(tr("Found %1. Press Connect.").arg(describe(amps.first())));
+            return;
+        }
+        findHint->setText(tr("Found %1 amplifiers. Pick one:").arg(amps.size()));
+        QMenu menu(findButton);
+        for (const Kpa1500Discovery::Found& f : amps) {
+            QAction* pick = menu.addAction(describe(f));
+            const QString address = f.address.toString();
+            connect(pick, &QAction::triggered, findButton, [u, findHint, address]() {
+                u->addressEdit->setText(address);
+                findHint->setText(tr("Selected %1. Press Connect.").arg(address));
+            });
+        }
+        menu.exec(findButton->mapToGlobal(QPoint(0, findButton->height())));
+    });
+
+    m_peripheralRowSavers.append([this, u]() {
         if (!u->addressEdit || !u->addressEdit->text().trimmed().isEmpty()) {
             return;
         }
@@ -1700,13 +2356,17 @@ void RadioSetupDialog::buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stack
         }
         PeripheralSettings::clearDeviceField("Kpa1500", "ManualIp");
         PeripheralSettings::clearDeviceField("Kpa1500", "ManualPort");
+        PeripheralSettings::clearDeviceField("Kpa1500", "MacAddress");
+        if (m_kpa1500) {
+            m_kpa1500->setWakeMacAddress(QString());
+        }
         // Connected or still retrying: a reconnect loop aimed at the cleared
         // address would otherwise keep dialing it until restart.
         if (u->description().startsWith(savedIp + ":")) {
             u->disconnectNow();
         }
     });
-    finishDetailPage(detail, ui, {});
+    finishDetailPage(detail, ui, {findButton});
 }
 
 namespace {
@@ -2096,10 +2756,20 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
                             PeripheralDeviceUi::Kind::Kpa1500, Kpa1500::kDefaultPort);
         ui->settingsGroup = QStringLiteral("Kpa1500");
         ui->isConnected = [this]() { return m_kpa1500->isConnected(); };
+        // Asleep with its link down, the amp is still being reached for:
+        // the row offers Disconnect, which ends that state.
+        ui->isConnecting = [this]() { return m_kpa1500->isAsleepOffline(); };
         ui->disconnectNow = [this]() { m_kpa1500->disconnect(); };
-        ui->connectNetwork = [this](const QString& h, quint16 p) { m_kpa1500->connectNetwork(h, p); };
+        ui->connectNetwork = [this](const QString& h, quint16 p) {
+            m_kpa1500->setTransport(Kpa1500::transportFromSettingValue(
+                PeripheralSettings::deviceString("Kpa1500", "Transport")));
+            m_kpa1500->connectNetwork(h, p);
+        };
         ui->description = [this]() { return m_kpa1500->description(); };
-        ui->afterRemoval = [this]() { m_kpa1500->disconnect(); };
+        ui->afterRemoval = [this]() {
+            m_kpa1500->disconnect();
+            m_kpa1500->setWakeMacAddress(QString());
+        };
         buildKpa1500Device(*ui, detailStack, refresh);
     }
     if (m_rfkit) {
@@ -2115,6 +2785,21 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         ui->description = [this]() { return m_rfkit->description(); };
         ui->afterRemoval = [this]() { m_rfkit->disconnect(); };
         buildRfkitDevice(*ui, detailStack, refresh);
+    }
+    if (m_trio) {
+        // microHAM Trio antenna switch: read-only, changes nothing on it
+        // (docs/peripherals-settings-ui.md).
+        auto ui = addDevice(QLatin1String(MicrohamTrioSettings::kPeripheralId), tr("microHAM Trio"),
+                            QStringLiteral("microHAM Trio"), PeripheralDeviceUi::Kind::Trio,
+                            MicrohamTrioSettings::kDefaultPort);
+        ui->settingsGroup = QLatin1String(MicrohamTrioSettings::kPeripheralId);
+        ui->isConnected = [this]() { return m_trio->isConnected(); };
+        ui->isConnecting = [this]() { return m_trio->isConnecting(); };
+        ui->disconnectNow = [this]() { m_trio->disconnect(); };
+        ui->connectNetwork = [this](const QString& h, quint16 p) { m_trio->connectNetwork(h, p); };
+        ui->description = [this]() { return m_trio->description(); };
+        ui->afterRemoval = [this]() { m_trio->removeTrio(); };
+        buildTrioDevice(*ui, detailStack, refresh);
     }
     if (m_kpa500) {
         auto ui = addDevice(QStringLiteral("kpa500"), tr("Elecraft KPA500"),
@@ -2209,6 +2894,76 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         ui->disconnectNow = [this]() { m_lpMeter->disconnect(); };
         ui->connectNetwork = [this](const QString& h, quint16 p) { m_lpMeter->connectNetwork(h, p); };
         ui->connectSerial = [this](const QString& port) { m_lpMeter->connectSerial(port); };
+        ui->connectRadioCable = [this](const QString& serial) { m_lpMeter->connectRadioCable(serial); };
+        ui->radioCables = [this]() {
+            QVector<QPair<QString, QString>> choices;
+            if (!m_model) {
+                return choices;
+            }
+            const auto& cables = m_model->usbCableModel().cables();
+            for (auto it = cables.cbegin(); it != cables.cend(); ++it) {
+                // Bit, BCD and LDPA cables drive other equipment; retyping one
+                // would erase its settings on the radio. The meter's FT232R
+                // first appears as CAT.
+                if (it->type != QLatin1String("cat") && it->type != QLatin1String("passthrough")) {
+                    continue;
+                }
+                const QString label = it->name.isEmpty()
+                    ? it.key()
+                    : QStringLiteral("%1 — %2").arg(it.key(), it->name);
+                choices.append({it.key(), it->present ? label : tr("%1 (unplugged)").arg(label)});
+            }
+            return choices;
+        };
+        ui->radioCableReported = [this](const QString& serial) {
+            return m_model && m_model->usbCableModel().cables().contains(serial);
+        };
+        ui->radioUsbUnavailableReason = [this, u = ui.get()]() {
+            return u->radioCables().isEmpty()
+                ? tr("The radio reports no CAT or passthrough USB cable for the LP-100A.")
+                : QString();
+        };
+        ui->confirmRadioCable = [this](const QString& serial) {
+            if (!m_model) {
+                return true;
+            }
+            const auto& cables = m_model->usbCableModel().cables();
+            const auto it = cables.constFind(serial);
+            if (it == cables.constEnd()) {
+                return true;  // it waits for the radio
+            }
+            // Asked whenever any setting would change, as the prompt says.
+            LpMeter::CableSnapshot settings = m_lpMeter->radioCableSnapshot(serial);
+            settings.pluggedIn = true;  // an unplugged cable keeps its settings
+            if (LpMeter::cableReady(settings)) {
+                return true;
+            }
+            const QString name = it->name.isEmpty() ? serial
+                                                    : QStringLiteral("%1 (%2)").arg(serial, it->name);
+            CanonMessageBox box(tr("Use This USB Cable?"),
+                                tr("Set USB cable %1 on the radio to passthrough at 115200 8N1 "
+                                   "for the LP-100A?").arg(name),
+                                this);
+            box.setObjectName(QStringLiteral("lp100aRadioCableConfirm"));
+            box.setInformativeText(
+                tr("Its %1 settings on the radio will be replaced, and it stays in passthrough "
+                   "after you disconnect. Choose this only if the LP-100A is the device on "
+                   "this cable.").arg(it->type.toUpper()));
+            auto* cancel = box.addButton(tr("Cancel"), CanonMessageBox::Role::Reject);
+            cancel->setObjectName(QStringLiteral("lp100aRadioCableCancel"));
+            auto* apply = box.addButton(tr("Set to Passthrough"), CanonMessageBox::Role::Destructive);
+            apply->setObjectName(QStringLiteral("lp100aRadioCableApply"));
+            box.setDefaultButton(cancel);
+            box.exec();
+            return box.clickedButton() == apply;
+        };
+        ui->applyPollInterval = [this](int ms) {
+            m_lpMeter->setPollIntervalMs(ms);
+            emit lpMeterPollIntervalChanged(static_cast<int>(m_lpMeter->pollIntervalMs()));
+        };
+        ui->pollIntervalDefaultMs = static_cast<int>(LpMeter::PollGate::kSoloPollIntervalMs);
+        ui->pollIntervalMinMs = static_cast<int>(LpMeter::PollGate::kSoloPollIntervalMs);
+        ui->pollIntervalMaxMs = static_cast<int>(LpMeter::PollGate::kMaxSoloPollIntervalMs);
         ui->description = [this]() { return m_lpMeter->description(); };
         ui->afterRemoval = [this]() { m_lpMeter->disconnect(); };
         buildSerialNetworkDevice(*ui, detailStack, refresh, serialReseeds);
@@ -2244,6 +2999,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         }
         if (m_rfkit) {
             m_rfkit->setAutoReconnect(on);
+        }
+        if (m_trio) {
+            m_trio->setAutoReconnect(on);
         }
         if (m_kpa500) {
             m_kpa500->setAutoReconnect(on && PeripheralSettings::autoConnect("kpa500"));
@@ -2493,6 +3251,11 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             PeripheralSettings::clearDeviceConnection(ui.settingsGroup);
             if ((ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100)) {
                 PeripheralSettings::clearDeviceField(ui.settingsGroup, "BaudRate");
+                PeripheralSettings::resetAutoConnect(ui.id);
+                const QSignalBlocker blocked(ui.autoConnectCheck);
+                ui.autoConnectCheck->setChecked(true);
+            }
+            if (ui.kind == PeripheralDeviceUi::Kind::Trio) {
                 PeripheralSettings::resetAutoConnect(ui.id);
                 const QSignalBlocker blocked(ui.autoConnectCheck);
                 ui.autoConnectCheck->setChecked(true);
@@ -2799,10 +3562,13 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             const bool connected = ui.isConnected();
             ui.state.source = sourceOf(ui);
             const bool connecting = effectivelyConnecting(ui);
-            const bool kpaConnecting = (ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100) && connecting;
+            const bool kpaConnecting = (ui.kind == PeripheralDeviceUi::Kind::Kpa500 || ui.kind == PeripheralDeviceUi::Kind::Kat500 || ui.kind == PeripheralDeviceUi::Kind::Kxpa100 || ui.kind == PeripheralDeviceUi::Kind::Trio) && connecting;
             ui.connectButton->setText(connected ? tr("Disconnect")
                 : kpaConnecting ? tr("Cancel") : tr("Connect"));
             applyStatusLabel(ui);
+            if (ui.refreshExtra) {
+                ui.refreshExtra();
+            }
             if (ui.deviceInfoLabel && ui.deviceInfo) {
                 const QString info = ui.deviceInfo();
                 if (ui.deviceInfoLabel->text() != info) {
@@ -2825,6 +3591,27 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             if (ui.editHint) {
                 ui.editHint->setText(reason);
                 ui.editHint->setVisible(locked);
+            }
+            if (ui.radioUsbUnavailableReason && ui.modeCombo) {
+                // Radio USB stays listed but dimmed, with the reason, on a radio
+                // that offers no cable for it.
+                const QString why = ui.radioUsbUnavailableReason();
+                if (auto* items = qobject_cast<QStandardItemModel*>(ui.modeCombo->model())) {
+                    if (QStandardItem* item = items->item(ui.modeCombo->findData(QStringLiteral("Radio")))) {
+                        item->setEnabled(why.isEmpty());
+                        item->setData(why.isEmpty() ? QVariant() : QVariant(why), Qt::ToolTipRole);
+                        item->setData(why.isEmpty() ? QVariant() : QVariant(why), Qt::AccessibleDescriptionRole);
+                    }
+                }
+                const bool radioMode = ui.modeCombo->currentData().toString() == QLatin1String("Radio");
+                const bool blocked = radioMode && !why.isEmpty() && !connected && !connecting;
+                // Re-enabled once a cable is reported, and locked like the other
+                // connection fields while connected.
+                updateFieldAvailability(ui, ui.radioCableCombo, locked || blocked,
+                                        blocked ? why : reason);
+                ui.connectButton->setEnabled(!blocked);
+                ui.connectButton->setToolTip(blocked ? why : QString());
+                ui.connectButton->setAccessibleDescription(blocked ? why : QString());
             }
             if (ui.serialRefreshButton) {
                 ui.serialRefreshButton->setEnabled(!locked);
@@ -3021,9 +3808,16 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     }
     if (m_kpa1500) {
         wireLinkDevice(QStringLiteral("kpa1500"), m_kpa1500);
+        connect(m_kpa1500, &Kpa1500Connection::asleepOfflineChanged, this,
+                [onLink]() { onLink(QStringLiteral("kpa1500")); });
     }
     if (m_rfkit) {
         wireLinkDevice(QStringLiteral("rfkit"), m_rfkit);
+    }
+    if (m_trio) {
+        wireLinkDevice(QLatin1String(MicrohamTrioSettings::kPeripheralId), m_trio);
+        // A state push, an attempt starting, a release.
+        connect(m_trio, &MicrohamTrioModel::changed, this, refresh);
     }
     if (m_kat500) {
         wireLinkDevice(QStringLiteral("kat500"), m_kat500);

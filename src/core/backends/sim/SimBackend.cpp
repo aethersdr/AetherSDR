@@ -1,4 +1,5 @@
 #include "core/backends/sim/SimBackend.h"
+#include "core/backends/flex/FlexLanSession.h"
 #include "core/AppActivity.h"
 
 #include <QtEndian>
@@ -75,10 +76,11 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
     connect(m_connThread, &QThread::started, m_connection, &RadioConnection::init);
     m_connThread->start();
 
-    // Re-emit wire errors as the interface's own signal (as FlexBackend does).
-    // connected and disconnected are re-emitted by the ordered handlers below.
-    connect(m_connection, &RadioConnection::errorOccurred,
-            this, &IRadioBackend::connectionError);
+    m_statusIngress.bind(m_connection);
+    m_lanSession = std::make_unique<FlexLanSession>(m_connection, m_panStream, &m_statusIngress);
+    connect(m_lanSession.get(), &FlexLanSession::starting, this, &IRadioBackend::connectionSessionStarting);
+    connect(m_lanSession.get(), &FlexLanSession::errorOccurred, this, &IRadioBackend::connectionError);
+    connect(m_lanSession.get(), &FlexLanSession::versionReceived, this, &IRadioBackend::connectionVersionReceived);
 
     // Route the synthetic wire's demo intents back into this backend: ANF/NB to the
     // mixer, VFO/mode to the seam slice intents (the demo SliceModel's intent path
@@ -101,24 +103,26 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
     // ordered handler (#6095): gate and pan list are set before connected(), so a
     // slot sees isConnected() and a pan it creates is not reset; the base class
     // bumps pcmSession() on connected(), so the startSession() capture follows it.
-    connect(m_connection, &RadioConnection::connected, this, [this]() {
+    connect(m_lanSession.get(), &FlexLanSession::connected, this, [this]() {
         m_connected = true;
         // The wire script claims pan 0; dynamic creates append (#4887 ph 4).
         m_wirePanIds = QStringList{wirePanIdFor(0)};
         m_pansAwaitingGeometry.clear();
         pushPanIndicesToSource();
+        const QPointer<SimBackend> alive(this);
         emit connected();
+        if (!alive || !m_connected || !m_lanSession->isConnected()) { return; }
         QMetaObject::invokeMethod(m_signalSource, [source = m_signalSource, session = pcmSession()] {
             source->startSession(session);
         },
                                   Qt::QueuedConnection);
-        QTimer::singleShot(150, this, [this]() {
-            if (m_connected) emitInitialState();
+        QTimer::singleShot(150, this, [this, session = pcmSession()]() {
+            if (m_connected && session == pcmSession()) { emitInitialState(); }
         });
     });
     // One handler closes the forward gate and THEN announces disconnected()
     // (#6084), so no queued worker row can be delivered in between.
-    connect(m_connection, &RadioConnection::disconnected, this, [this]() {
+    connect(m_lanSession.get(), &FlexLanSession::disconnected, this, [this]() {
         m_connected = false;
         m_wirePanIds.clear();
         m_pansAwaitingGeometry.clear();
@@ -130,19 +134,51 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
     // Seam geometry for dynamically created pans (#4887 phase 4): each needs the
     // panCenterBandwidthChanged bridge pan 0 gets in emitInitialState(), but only
     // after RadioModel has claimed the pan or the geometry is cached by index and
-    // the pane starts blank. The zero-timer hop runs after RadioModel's own queued
-    // copy of this status, regardless of connection order.
-    connect(m_connection, &RadioConnection::statusReceived, this,
-            [this](const QString& object, const QMap<QString, QString>& kvs) {
-        Q_UNUSED(kvs);
-        if (m_pansAwaitingGeometry.isEmpty()
-            || !object.startsWith(QLatin1String("display pan ")))
+    // the pane starts blank. The zero-timer hop runs after RadioModel has handled
+    // the accepted line, regardless of connection order.
+
+    m_statusIngress.setDecodeValues(false);   // the native producer owns the values
+    // Identity only: a TGXL named in replayed captured status.
+    connect(&m_statusIngress, &FlexStatusIngress::tunerChanged, this, &IRadioBackend::tunerChanged);
+    connect(&m_statusIngress, &FlexStatusIngress::amplifierChanged, this, &IRadioBackend::amplifierChanged);
+    // The native producer has no setup inventory; replayed setup status is the Demo's.
+    connect(&m_statusIngress, &FlexStatusIngress::setupStatusObserved, this, &IRadioBackend::setupStatusObserved);
+    // Radio-global values are the native producer's; the synthetic wire's
+    // client, oscillator and static-network reports are relayed.
+    connect(&m_statusIngress, &FlexStatusIngress::radioStatusObserved, this,
+            [this](const RadioStatusObservation& observation) {
+        if (observation.kind != RadioStatusObservation::Kind::Radio) { emit radioStatusObserved(observation); }
+    });
+    // Slice identity, ownership, presence and mode list: Demo publishes its
+    // values through its native sliceChanged producer.
+    connect(&m_statusIngress, &FlexStatusIngress::sliceObserved, this,
+            [this](const SliceObservation& observation) {
+        SliceObservation lifecycle = observation;
+        lifecycle.values = {};
+        lifecycle.values.inUse = observation.values.inUse;
+        emit sliceObserved(lifecycle);
+    });
+    connect(&m_statusIngress, &FlexStatusIngress::displayObserved, this,
+            [this](DisplayObservation observation) {
+        if (!m_connected) { return; }
+        // Demo geometry/rates come from its native producer. The synthetic
+        // connection supplies resource identity and resize observations only.
+        DisplayValues dimensions;
+        dimensions.xPixels = observation.values.xPixels;
+        dimensions.yPixels = observation.values.yPixels;
+        observation.values = dimensions;
+        emit displayObserved(observation);
+    });
+    connect(&m_statusIngress, &FlexStatusIngress::lineAccepted, this,
+            [this](const ParsedMessage& line) {
+        if (line.type != MessageType::Status || m_pansAwaitingGeometry.isEmpty()
+            || !line.object.startsWith(QLatin1String("display pan ")))
             return;
-        const QString panId = object.section(QLatin1Char(' '), 2, 2).toLower();
+        const QString panId = line.object.section(QLatin1Char(' '), 2, 2).toLower();
         if (!m_pansAwaitingGeometry.remove(panId))
             return;
-        QTimer::singleShot(0, this, [this, panId]() {
-            if (!m_connected)
+        QTimer::singleShot(0, this, [this, panId, session = pcmSession()]() {
+            if (!m_connected || session != pcmSession())
                 return;
             emit panCenterBandwidthChanged(panId, m_sliceFreqMhz,
                                            kDemoPanBandwidthMhz);
@@ -153,11 +189,13 @@ SimBackend::SimBackend(QObject* parent) : IRadioBackend(parent)
 
 SimBackend::~SimBackend()
 {
+    m_lanSession.reset();
     // Mirror FlexBackend teardown: sever our lifecycle observation first, then
     // tear down connection (BlockingQueued disconnect → deleteLater → thread
     // quit/wait), then panStream — the #502 order.
     if (m_connection)
         disconnect(m_connection, nullptr, this, nullptr);
+    m_statusIngress.unbind();
 
     // The producer goes first: stop the tick on its own thread, then let the
     // thread drain — the same BlockingQueued-stop shape as the two below.
@@ -258,9 +296,10 @@ RadioCapabilities SimBackend::capabilities() const
     caps.receiveFilterControl = std::nullopt; // demo passband setters only echo state
     caps.receiveAudioControl = std::nullopt; // no independently controlled RX mixer yet
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
+    caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;
     caps.dspParameters = std::nullopt;
-    caps.receivePanCenterControl = std::nullopt; // spectrum remains anchored to the VFO
+    caps.receivePanCenterControl = std::nullopt; // no DDC: a center request only moves the display
     caps.receivePanBandwidthControl = std::nullopt; // fixed synthetic span
     caps.canReboot = false;
     caps.hasRemoteOnControl = false;
@@ -279,10 +318,15 @@ RadioCapabilities SimBackend::capabilities() const
     caps.family = familyName();
     caps.cwReceiveControl = std::nullopt;
     caps.panDisplayControl = PanDisplayControl{{PanDisplayField::Geometry}, {PanGeometryComponent::Center}};
+    caps.sessionControl = std::nullopt;  // no SmartSDR client session to bootstrap
     caps.panLifecycleControl = PanLifecycleControl{PanLifecycleControl::Creation::Answered,
         {PanLifecycleAction::Create, PanLifecycleAction::Remove}};
+    // No Flex stream plane: receive audio is native and graphic EQ is host-side.
+    caps.audioStreamControl = std::nullopt;
+    caps.radioGraphicEqControl = std::nullopt;
     // The demo cannot key at all (Principle VI), let alone synthesise tones.
     caps.twoToneGenerator = std::nullopt;
+    caps.boardIdentity = std::nullopt;  // no hardware board
     caps.firmwareUpdateSource = std::nullopt;  // synthetic radio; nothing to compare.
     caps.manufacturer = QStringLiteral("AetherSDR");
     caps.model  = demoModelName();
@@ -325,6 +369,9 @@ RadioCapabilities SimBackend::capabilities() const
     // `band_zoom=`/`segment_zoom=`, so it declares absence explicitly -- the
     // case a bare hasCommandPlane() test would have got wrong.
     caps.panZoomModes = std::nullopt;
+    // setPanCenter() echoes whatever center is asked and a slice tune never
+    // moves it, so the whole span holds.
+    caps.panViewHold = RadioCapabilities::PanViewHold{1.0};
     caps.panFrameRateShaping = std::nullopt;  // demo; no client owner is declared for FFT FPS
     // The demo radio stores no display state: the client keeps the waterfall rate.
     caps.panWaterfallRateShaping =
@@ -348,6 +395,7 @@ RadioCapabilities SimBackend::capabilities() const
     caps.takesTxAudioOverSeam = false;
     caps.hasRadioPttReadback = false;
     caps.radioPttObservation = std::nullopt;
+    caps.txSliceControl = std::nullopt;
     // Continuous/unknown — the operator keeps their own width list.
     caps.rxFilterWidthsHz = {};
     caps.hasTxFilterControls = false;   // RX-only; no transmit passband exists
@@ -360,6 +408,7 @@ RadioCapabilities SimBackend::capabilities() const
     // a simulator that cannot key has nothing to be full duplex about.
     caps.hasRadioSideCwKeyer = false;
     caps.cwTextControl = std::nullopt;
+    caps.hostCwKeyingControl = std::nullopt;
     caps.hasVoiceKeyer = false;
     caps.hasFullDuplex = false;
     caps.hasWaveforms = false;
@@ -399,8 +448,15 @@ RadioCapabilities SimBackend::capabilities() const
     return caps;
 }
 
-void SimBackend::connectRadio(const RadioConnectRequest& /*request*/)
+void SimBackend::connectRadio(const RadioConnectRequest& request)
 {
+    if (!request.serial.isEmpty()) {
+        if (m_connected || m_lanSession->active()) { return; }
+        RadioConnectRequest demo = request;
+        demo.serial = demoSerial();
+        m_lanSession->connectRadio(demo);
+        return;
+    }
     if (m_connected) {
         return;   // idempotent — a second connect is a no-op, not a reset
     }
@@ -416,31 +472,30 @@ void SimBackend::connectRadio(const RadioConnectRequest& /*request*/)
 
 void SimBackend::disconnectRadio()
 {
+    disconnectRadio({});
+}
+
+void SimBackend::disconnectRadio(const RadioDisconnectRequest& request)
+{
     retirePcmStreams();
-    if (!m_connected) {
-        return;
-    }
-    QMetaObject::invokeMethod(m_signalSource, &SimSignalSource::stop,
-                              Qt::QueuedConnection);
+    const bool lanActive = m_lanSession->active();
+    m_lanSession->disconnectRadio(request);
+    if (lanActive) { return; }
+    if (!m_connected) { return; }
+    QMetaObject::invokeMethod(m_signalSource, &SimSignalSource::stop, Qt::QueuedConnection);
     m_connected = false;
     emit sliceRemoved(kSliceId);
+    emit disconnected();
+}
 
-    // Tear the synthetic connection down too: RadioModel treats the vended
-    // RadioConnection as the live link (Route A hybrid), so it must not stay
-    // Connected after `sim disconnect`. Its synthetic branch emits disconnected(),
-    // reaching RadioModel::onDisconnected and our ctor handler, which re-emits it
-    // on the seam.
-    // Only that branch reports the disconnect, so delegate only when we were dialled
-    // through it; a bare connectRadio() (unit test) disconnects here. Queued.
-    if (m_connection && m_connection->isSyntheticDemo()) {
-        QMetaObject::invokeMethod(m_connection,
-                                  [conn = m_connection] { conn->disconnectFromRadio(); });
-        // No emit here: that teardown comes back as RadioConnection::disconnected,
-        // which our ctor re-emits as IRadioBackend::disconnected. Emitting now
-        // would report the same disconnect twice on the seam.
-    } else {
-        emit disconnected();
-    }
+std::optional<ConnectionSession> SimBackend::connectionSession() const
+{
+    return m_lanSession->snapshot();
+}
+
+ReceiveTransportResult SimBackend::startReceiveTransport(bool rebind)
+{
+    return m_lanSession->startReceiveTransport(rebind);
 }
 
 bool SimBackend::isConnected() const { return m_connected; }
@@ -454,33 +509,17 @@ void SimBackend::emitInitialState()
     radio.slicesAvailable = capabilities().maxSlices;
     emit radioChanged(radio);
 
-    // Pan center/bandwidth via the typed seam. On the live (hybrid) path this is
-    // what actually drives the VFO/display: RadioModel decodes real Flex pan wire
-    // status only through FlexBackend (decodePanCenterBandwidth is m_flexBackend-
-    // gated), which is null in demo mode — so the wire "display pan center=14.100"
-    // the synthetic connection sends is delivered but never decoded. Emitting the
-    // normalized panCenterBandwidthChanged here bridges that gap through the seam
-    // RadioModel already wires for every backend. panId must match the wire pan id
-    // ("0x40000000") RadioModel claimed. (RFC #4288 — the VFO=0 fix.)
+    // Native Demo values accompany the synthetic resource lifecycle; synthetic
+    // display observations carry only identity and dimensions.
     emit panCenterBandwidthChanged(QStringLiteral("0x40000000"),
                                    m_sliceFreqMhz, kDemoPanBandwidthMhz);
+    pushPanCenterToSource(m_sliceFreqMhz);
 
-    // …and the waterfall rate, for exactly the same reason. The synthetic connect
-    // declares it on a proper `display waterfall` status line, but RadioModel
-    // decodes that through m_flexBackend->decodeWaterfallLineDuration(), which is
-    // null in demo mode — so the value was parsed off the wire and dropped, and
-    // PanadapterModel::waterfallLineDuration() stayed 0 while the neutral row
-    // pacer fell back to its own default. panWaterfallLineDurationChanged is the
-    // universal seam signal RadioModel wires for every backend, so emitting it
-    // here closes the gap.
     emit panWaterfallLineDurationChanged(QStringLiteral("0x40000000"),
                                          kWaterfallRate);
 
-    // One active slice on a sensible default, so the UI has something live to
-    // show the moment demo mode connects. Same rationale as the pan above: the
-    // wire "slice 0 RF_frequency=14.100" is delivered but decodeSliceStatus is
-    // Flex-only, so without this typed emit the slice model never gets a
-    // frequency and the VFO reads 0.
+    // SimBackend owns the canonical receiver values. Its synthetic transport
+    // contributes lifecycle/ownership only, so native state is published once.
     SliceDelta slice;
     slice.letter = QStringLiteral("A");
     slice.panId = QStringLiteral("0x40000000");
@@ -514,17 +553,37 @@ void SimBackend::setSliceMode(int sliceId, const QString& mode)
     if (!m_connected || sliceId != kSliceId) {
         return;
     }
+    const bool wasRtty = m_sliceMode.toUpper() == QLatin1String("RTTY");
     m_sliceMode = mode;
-    // Lower-sideband family: LSB, DIGL, CWL. Everything else demodulates
-    // USB-style. Drives which side of the VFO the birdie is audible on.
+    // Lower-sideband family: LSB, DIGL, CWL, and RTTY, which a FLEX-8400
+    // demodulates lower sideband with the dial at the 2125 Hz mark (#7420).
+    // Everything else demodulates USB-style. Drives which side of the VFO the
+    // birdie and the RTTY station are audible on.
     const QString up = mode.toUpper();
+    const bool rtty = up == QLatin1String("RTTY");
     const bool lsb = (up == QLatin1String("LSB") || up == QLatin1String("DIGL")
-                      || up == QLatin1String("CWL"));
-    QMetaObject::invokeMethod(m_signalSource, [src = m_signalSource, lsb] {
+                      || up == QLatin1String("CWL") || rtty);
+    QMetaObject::invokeMethod(m_signalSource, [src = m_signalSource, lsb, rtty] {
         src->setLowerSideband(lsb);
+        src->setRttyMode(rtty);
     }, Qt::QueuedConnection);
     SliceDelta d;
     d.mode = m_sliceMode;
+    // The RTTY passband a FLEX-8400 reports (filter_lo=-285 filter_hi=115):
+    // around M and S, as ModeFilterPresets centers it. The previous passband
+    // comes back when RTTY is left.
+    if (rtty && !wasRtty) {
+        m_preRttyFilter = {m_filterLowHz, m_filterHighHz};
+        m_filterLowHz = -285;
+        m_filterHighHz = 115;
+    } else if (!rtty && wasRtty) {
+        m_filterLowHz = m_preRttyFilter.first;
+        m_filterHighHz = m_preRttyFilter.second;
+    }
+    if (rtty != wasRtty) {
+        d.filterLow = m_filterLowHz;
+        d.filterHigh = m_filterHighHz;
+    }
     emit sliceChanged(kSliceId, d);
 }
 
@@ -593,6 +652,16 @@ void SimBackend::setPanCenter(const QString& panId, double hz, PanCenterIntent)
     }
     emit panCenterBandwidthChanged(QStringLiteral("0x40000000"),
                                    hz / 1.0e6, kDemoPanBandwidthMhz);
+    pushPanCenterToSource(hz / 1.0e6);
+}
+
+void SimBackend::pushPanCenterToSource(double mhz)
+{
+    // The spectrum rows are drawn around pan 0's center, which does not
+    // follow the dial; RF-anchored signals are placed relative to it (#7420).
+    QMetaObject::invokeMethod(m_signalSource, [src = m_signalSource, mhz] {
+        src->setPanCenterMhz(mhz);
+    }, Qt::QueuedConnection);
 }
 
 void SimBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)
@@ -783,7 +852,7 @@ bool SimBackend::applyFault(const QString& fault, const QVariant& arg)
         // Queued, so the caller's extensionResult precedes disconnected() on the
         // bare path too (rule 6). Until it lands isConnected() stays true: a sim
         // verb in the same turn passes the gate, a same-turn connectRadio() no-ops.
-        QMetaObject::invokeMethod(this, &SimBackend::disconnectRadio, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this] { disconnectRadio(); }, Qt::QueuedConnection);
         return true;
     }
     if (f == QLatin1String("malformed")) {
@@ -837,14 +906,8 @@ void SimBackend::injectHighSwr(double ratio)
 
 void SimBackend::injectDropSlice()
 {
-    // Yank the active slice out from under AE — exercises slice-gone teardown
-    // (VFO removal, TX-slice re-evaluation). Push it as the wire status AE decodes
-    // ("slice 0 … removed"), NOT the interface sliceRemoved signal: RadioModel
-    // consumes slice removal only through handleSliceStatus (the Flex backend
-    // never emits IRadioBackend::sliceRemoved), so the wire path is the one that
-    // actually reaches the teardown. A reconnect restores it via emitInitialState.
-    // AE detects slice removal via in_use=0 (RadioModel.cpp onStatusReceived),
-    // not a "removed" token — send the wire form AE actually acts on.
+    // Exercise the same typed retirement path as a radio's in_use=0 report.
+    // Reconnect restores the canonical receiver via emitInitialState().
     pushFaultStatus(QStringLiteral(
         "SDE300001|slice 0 client_handle=0xDE300001 in_use=0"));
 }
@@ -852,7 +915,7 @@ void SimBackend::injectDropSlice()
 void SimBackend::injectMalformedStatus()
 {
     // Push a deliberately garbled slice status so AE's decoder must fail closed
-    // (present-only + ok-guarded carry — decodeSliceStatus drops malformed present
+    // (present-only + ok-guarded carry — the slice decoder drops malformed present
     // fields rather than applying them). A real radio never sends this; AE must
     // NOT retune/reset the VFO to 0 or crash. Assertion: VFO/slice unaffected.
     // RF_frequency is non-numeric garbage; the ok-guarded toDouble drops it.
@@ -936,7 +999,7 @@ bool SimBackend::createPanadapterWithId(QString* createdId)
     // the SAME "display pan"/"display waterfall" status shape the synthetic
     // connect script uses (RadioConnection::startSyntheticDemoConnect), so
     // RadioModel claims it over the wire and ONE path creates a demo pane.
-    // The normalized geometry bridge is emitted by the ctor's statusReceived
+    // The normalized geometry bridge is emitted by the ctor's status-ingress
     // listener once the claim has landed.
     if (!m_connected)
         return false;

@@ -146,6 +146,17 @@ bool IcomCivScheduler::hasPendingKeyPrefix(
                        });
 }
 
+const IcomCivScheduler::Request* IcomCivScheduler::replayableWrite(std::uint64_t sequence,
+                                                               std::int64_t nowMs) const
+{
+    if (!m_inFlight || m_inFlight->sequence != sequence || !m_inFlight->request.acceptsGenericReply
+        || nowMs - m_inFlightAtMs >= kReadTimeoutMs
+        || m_inFlight->generation != m_generations.at(m_inFlight->request.key)) {
+        return nullptr;
+    }
+    return &m_inFlight->request;
+}
+
 void IcomCivScheduler::expireRead(std::int64_t nowMs)
 {
     if (!m_inFlight) {
@@ -186,6 +197,23 @@ bool IcomCivScheduler::hasQueuedOrInFlight(std::string_view key) const noexcept
     return (m_inFlight && m_inFlight->request.key == key)
         || std::any_of(m_queue.cbegin(), m_queue.cend(),
                        [key](const Queued& queued) { return queued.request.key == key; });
+}
+
+void IcomCivScheduler::invalidateMatching(const std::function<bool(const Request&)>& matches)
+{
+    std::erase_if(m_queue, [&](const Queued& queued) { return matches(queued.request); });
+    const auto invalidate = [&](const Queued& queued) {
+        if (matches(queued.request)) {
+            auto& generation = m_generations.at(queued.request.key);
+            generation = std::max(generation, queued.generation + 1);
+        }
+    };
+    if (m_inFlight) {
+        invalidate(*m_inFlight);
+    }
+    for (const Expired& expired : m_expired) {
+        invalidate(expired.request);
+    }
 }
 
 void IcomCivScheduler::dropStaleExpired(std::int64_t nowMs)
@@ -301,7 +329,7 @@ std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_
     m_stats.inFlightKey = m_inFlight ? m_inFlight->request.key : std::string{};
 
     return Dispatch{std::move(selected.request.frame), std::move(selected.request.key),
-                    selected.request.priority, selected.generation,
+                    selected.request.priority, selected.generation, selected.sequence,
                     selected.request.supersedes, selected.request.txCommand};
 }
 
@@ -431,7 +459,6 @@ IcomCivScheduler::ResetResult IcomCivScheduler::reset(TerminalOutcome outcome) n
     m_inFlight.reset();
     m_expired.clear();
     m_generations.clear();
-    m_sequence = 0;
     m_lastDispatchMs = 0;
     m_inFlightAtMs = 0;
     m_backgroundSinceMeter = false;

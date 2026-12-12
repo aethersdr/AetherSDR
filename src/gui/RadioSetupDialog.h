@@ -44,6 +44,7 @@ class Kpa500Connection;
 class Kat500Model;
 class Kxpa100Model;
 class LpMeterConnection;
+class MicrohamTrioModel;
 struct PeripheralDeviceUi;
 
 // Radio Setup: the searchable, category-based configuration window, a canon
@@ -66,7 +67,8 @@ public:
                               QWidget* parent = nullptr,
                               Kat500Model* kat500 = nullptr,
                               Kxpa100Model* kxpa100 = nullptr,
-                              RfkitConnection* rfkit = nullptr);
+                              RfkitConnection* rfkit = nullptr,
+                              MicrohamTrioModel* trio = nullptr);
     void selectTab(const QString& tabName);
     void done(int result) override;
     // Like selectTab("Serial & Controllers"), but also scrolls the page so
@@ -79,6 +81,10 @@ public:
     void revealKxpa100AdvancedSettings();
     void refreshFlexControlButtonActions();
     void setFlexControlConnectionStatus(bool connected, const QString& port = {});
+    // Observed serial PTT/CW port state from SerialPortController (#6972).
+    // error is the last open failure's summary, empty when there is none.
+    void setSerialPortConnectionStatus(bool open, const QString& device,
+                                       const QString& error);
     // Result of the automation-bridge start the Network-tab toggle kicked off
     // (#4181). The start is ASYNCHRONOUS — the token read has to land before
     // the socket can listen — so the toggle handler can't know whether the
@@ -91,6 +97,8 @@ public:
 signals:
     void txBandSettingsRequested();
     void serialSettingsChanged();
+    // The LP-100A poll interval the connection now uses, for the applet tooltip.
+    void lpMeterPollIntervalChanged(int ms);
     // Fired when the user toggles SliceLetterDisplay mode in the Themes
     // tab so MainWindow can push a refresh through all slice-letter
     // widgets (the AppSettings value is what's actually consulted at
@@ -196,6 +204,7 @@ private:
     QWidget* buildAudioTab();
     QWidget* buildFiltersTab();
     QWidget* buildXvtrTab();
+    QWidget* buildClientXvtrTab();
     QWidget* buildAntennaNamesTab();
     QWidget* buildApdTab();
     void     refreshApdSamplerCombo(const QString& txAnt);
@@ -223,6 +232,8 @@ private:
                             const std::function<void()>& refresh);
     void buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
                           const std::function<void()>& refresh);
+    void buildTrioDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
+                         const std::function<void()>& refresh);
     PeripheralDeviceUi* peripheralDevice(const QString& id) const;
     QWidget* buildUiEnhancementsTab();
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951) — Pinned Certificates list
@@ -267,6 +278,7 @@ private:
     Kpa500Connection* m_kpa500{nullptr};
     Kat500Model* m_kat500{nullptr};
     Kxpa100Model* m_kxpa100{nullptr};
+    MicrohamTrioModel* m_trio{nullptr};
     QTreeWidget* m_navigation{nullptr};
     QStackedWidget* m_pages{nullptr};
     QLabel* m_pageTitle{nullptr};
@@ -304,6 +316,13 @@ private:
     QHash<QString, QComboBox*> m_flexControlActionCombos;
     QHash<QString, QString> m_flexControlActionDefaults;
     QLabel* m_flexControlStatusLabel{nullptr};
+    QLabel* m_serialStatusLabel{nullptr};
+    QPushButton* m_serialOpenButton{nullptr};
+    QPushButton* m_serialCloseButton{nullptr};
+    // Last pushed state; the Serial page is built lazily and applies it then.
+    bool m_serialPortOpen{false};
+    QString m_serialPortDevice;
+    QString m_serialPortError;
     QGroupBox* m_flexControlGroup{nullptr};
     QPushButton* m_flexControlDetectButton{nullptr};
     QPushButton* m_flexControlCloseButton{nullptr};
@@ -388,6 +407,9 @@ private:
     // drives the same lambda so the pane also updates while it is open.
     std::function<void()>     m_audioDeviceReseed;
     QMetaObject::Connection   m_droopStatusConnection;
+    // The HL2 Hardware page's reseed on extensionStatus("hl2", "hw").
+    QMetaObject::Connection   m_hl2HwStatusConnection;
+    QPointer<QObject>         m_hl2HwStatusBackend;   // the backend it is bound to
     QHash<QString, QComboBox*> m_apdSamplerCombos;
 
     // Peripherals tab — savers run on dialog close to persist field edits

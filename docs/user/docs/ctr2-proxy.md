@@ -23,8 +23,12 @@ AetherSDR's own command or transmit paths.
 
 ## Requirements
 
-- AetherSDR connected to a radio that accepts more than one client, over the
-  LAN or a VPN. The proxy is unavailable on SmartLink connections.
+- For the radio's own control stream (Flex): AetherSDR connected to a radio
+  that accepts more than one client, over the LAN or a VPN. That stream is
+  unavailable on SmartLink connections.
+- For **USB TCI** (a controller that carries TCI over USB; see
+  [USB TCI](#usb-tci)): AetherSDR connected to any radio, and its
+  [TCI server](./tci-server.md) turned on.
 - **USB mode** needs a CTR2-Max running Lynovation's firmware v2.00.00 or
   later, or AetherCTR2 (AetherSDR installs it; see
   [Installing AetherCTR2 on a CTR2-Max](#installing-aetherctr2-on-a-ctr2-max)),
@@ -49,13 +53,15 @@ Closing the window does not stop the relay.
 The relay starts when you press **Start**, or by itself with **Start
 automatically** (see [Starting automatically](#starting-automatically)). Each
 time it starts, its setup (mode, device, listen address and port) is saved and
-offered again at the next launch.
+offered again at the next launch. In USB mode several controllers can relay at
+the same time, a CTR2 and an AetherKnob for example, each with its own
+**Start** (see [Using USB mode](#using-usb-mode)).
 
 The **Mode** selector offers **Wi-Fi** and **USB**.
 
 <img src="/img/screens/ctr2-applet.png" width="248" alt="CTR2 Proxy applet. Mode is set to USB with a Rescan button, the USB selector reads Select CTR2 USB device, and the Radio row (blacked out here) sits beside a dimmed Start button. An amber hint reads Select the CTR2 USB device, followed by State: Stopped and traffic counters of 0 B to the radio and to the CTR2." />
 
-*The CTR2 relay controls before a CTR2 is selected, from before they moved into the CTR2 window. The radio's address is blacked out.*
+*The CTR2 relay controls before a CTR2 is selected, from before they moved into the CTR2 window and before USB mode listed each controller in its own row. The radio's address is blacked out.*
 
 > **Check the mode the first time.** On builds with USB support, USB is the
 > default until the relay has been started once. Lynovation's M5Dial-based
@@ -70,7 +76,19 @@ connects to a radio. The choice is saved.
 
 - If the CTR2 is not plugged in yet, AetherSDR keeps looking every few seconds
   and starts the relay when it appears.
-- Pressing **Stop** holds it off until AetherSDR next connects to a radio.
+- In USB mode it starts every controller it has relayed before that is plugged
+  in. Until it has relayed one, it starts the selected one.
+- Pressing **Stop** holds that controller off until AetherSDR next connects to
+  a radio, even if it is unplugged and plugged back in meanwhile.
+- A controller it remembers shows **Forget** beside its **Start** while it is
+  not relaying. **Forget** removes it from the remembered list, and any
+  **Stop** hold with it, so it is no longer started by itself. Once you have
+  forgotten every controller, nothing is started by itself, the selected one
+  included, until you press **Start** on one.
+- A controller it remembers that is not plugged in keeps a dimmed row, after
+  the plugged-in ones: its name, its USB IDs and serial number, **Not
+  connected**, and only **Forget**, so you can forget a controller you no
+  longer have. Plug it back in and the row becomes its normal row again.
 - In USB mode it starts a CTR2-Max (on Lynovation's firmware or AetherCTR2),
   a CTR2-MIDI or an AetherKnob. A CTR2-Max on firmware older than v2.00.00, or
   a CTR2-MIDI on firmware without USB support, never answers; see
@@ -104,13 +122,25 @@ so you only pick the device and press **Start**. It needs a CTR2-Max running
 Lynovation's firmware v2.00.00 or later or AetherCTR2 (see below), a CTR2-MIDI
 on firmware with USB support, or an AetherKnob.
 
-- The **USB** device list shows candidate HID devices, with known CTR2 boards
-  and the AetherKnob named and listed first. While the relay is stopped the
-  list refreshes itself every 2 seconds, so a CTR2-Max that switches between
-  its stock firmware and AetherCTR2 shows up as it is now; **Rescan** refreshes
-  it (and the local addresses) at once.
-  USB discovery is shared with other HID controllers, so you can rescan while
-  an encoder is reconnecting. Stopping one controller leaves the others available.
+- The **USB** list has a row for each candidate HID device, with known CTR2
+  boards and the AetherKnob named and listed first. Each row shows the
+  controller's firmware version when known, its state, and its own **Start**
+  or **Stop**, so several controllers relay at once, each as its own client of
+  the radio. Select a row to see that controller's state, traffic and last
+  error below it, and to aim the CTR2-Max firmware part at it; selecting a row
+  starts or stops nothing.
+- A row's firmware version is read when you select the row or start its
+  relay, and the row keeps showing it after you select another row or stop
+  the relay. AetherSDR remembers it until it quits, or until a firmware
+  install or **Restart into** on that controller. A controller with no serial
+  number loses it when unplugged.
+- The list refreshes itself every 2 seconds, also while controllers relay, so
+  one plugged in later appears, and a CTR2-Max that switches between its stock
+  firmware and AetherCTR2 shows up as it is now; **Rescan** refreshes it (and
+  the local addresses) at once. USB discovery is shared with other HID
+  controllers, so you can rescan while an encoder is reconnecting.
+- A firmware install or **Restart into** stops only the selected controller's
+  relay; the others keep relaying.
 - **Linux:** a udev rule for the CTR2 ships with the build. If the device
   cannot be opened, **Start** offers to install the rule
   (`/etc/udev/rules.d/70-aethersdr-ctr2.rules`) through `pkexec`, asking for
@@ -118,8 +148,8 @@ on firmware with USB support, or an AetherKnob.
   AetherKnob, and the USB serial port of ESP32-S3 boards (which the CTR2-Max
   uses in download mode, for firmware installs) to whoever is logged in at the
   computer, and to no one else.
-- **AetherKnob** (an AetherSDR controller on the Elecrow CrowPanel 2.1"
-  rotary display) uses USB mode the same way. It appears in the list as
+- **AetherKnob** (an AetherSDR controller on the Waveshare
+  ESP32-S3-Knob-Touch-LCD-1.8 rotary display) uses USB mode the same way. It appears in the list as
   **AetherKnob**. While it is relaying, AetherSDR also sends it a 32-bar
   spectrum for its center display. While receiving it shows the audio you
   are hearing (after the radio's DSP, AetherSDR's noise reduction and the
@@ -159,6 +189,35 @@ on firmware with USB support, or an AetherKnob.
   exact case) and continues with at least one more character appears in the
   list under that name, as long as the whole name is printable ASCII and at
   most 32 characters long.
+
+## USB TCI
+
+A CTR2-Max running Lynovation's firmware v3.00.00 or later can carry TCI over
+the USB cable instead of the FlexRadio's own control stream. It then reaches
+AetherSDR's [TCI server](./tci-server.md) as one more TCI client, and through
+it whichever radio AetherSDR is connected to, FlexRadio or not. The controller
+chooses which one it uses (on Lynovation's firmware, **USB TCI** in its
+**Mode** menu); AetherSDR follows.
+
+- Turn on the TCI server (the **Enabled** button in the **TCI Server**
+  applet), then start the controller's row as usual. In USB mode **Start**
+  works with any radio AetherSDR is connected to.
+- While it carries TCI, the row reads **Relaying TCI**, and the details
+  below the list say it goes to AetherSDR's TCI server. The controller also
+  appears in **Network Diagnostics → TCI Clients** as **USB:** and its name.
+- With a radio that is not a FlexRadio, the **Radio** row reads the radio's
+  name followed by **(USB TCI only)**: a controller asking for the radio's own
+  control stream is told why it can't have it.
+- A controller in TCI mode keeps its link when AetherSDR disconnects or
+  switches radios, as a network TCI client does. Other relays stop, as
+  before.
+- A controller whose firmware has no USB TCI can use only the FlexRadio's
+  own control stream. Where there is none to give it (a non-Flex radio, or
+  SmartLink), its row stops with the reason after the first try, and it
+  starts again automatically only when AetherSDR next connects to a radio.
+- No audio travels over USB TCI.
+- When the controller is unplugged or stopped, or goes silent for 15
+  seconds, its TCI client is disconnected and anything it keyed is released.
 
 ## Installing AetherCTR2 on a CTR2-Max
 
@@ -337,7 +396,8 @@ firmware, and restarts the CTR2-Max into it.
 
 While running, the **CTR2 Relay** part of the window shows:
 
-- **State:** Stopped, Listening, Connecting, Relaying, Closing or Error.
+- **State:** Stopped, Listening, Connecting, Relaying, Closing or Error. In
+  USB mode, for the selected controller, whose name it starts with.
 - The endpoints: the listener, the connected CTR2, and the radio.
 - A table of counters, toward the radio (`↑ Radio`) and toward the CTR2
   (`↓ CTR2`): **Bytes** relayed, bytes **Queued** and not yet sent, and in USB
@@ -346,12 +406,16 @@ While running, the **CTR2 Relay** part of the window shows:
   connections that were turned away.
 - The last error, kept apart from the relayed data.
 
-Stop the proxy to change its settings.
+Stop the proxy to change its settings. In USB mode, stop every controller to
+change the mode.
 
 ### Limits
 
 - It always relays to the radio AetherSDR is connected to, captured at
-  **Start**, and **stops when AetherSDR disconnects or switches radios**.
+  **Start**, and **stops when AetherSDR disconnects or switches radios**. In
+  USB mode every controller relays to that same radio, and all of them stop.
+- Wi-Fi mode relays one CTR2 at a time; several controllers at once need USB
+  mode.
 - It is unavailable on SmartLink connections and on radios without
   multi-client sessions.
 - It is not a VPN or tunnel; the PC must be reachable from the CTR2 and the
@@ -377,7 +441,17 @@ The relay needs a direct LAN or VPN connection to the radio.
 ### "This radio does not accept another client alongside AetherSDR"
 
 The connected radio has no multi-client sessions, so the CTR2 cannot join as a
-second client. The proxy cannot be used with this radio.
+second client. Wi-Fi mode cannot be used with this radio. In USB mode a
+controller that supports [USB TCI](#usb-tci) still works through the TCI
+server; one whose firmware has no USB TCI stops with this reason.
+
+### "CTR2 asked for TCI: Turn on the TCI server"
+
+The controller asked for [USB TCI](#usb-tci) while AetherSDR's TCI server was
+off.
+
+1. Turn on the TCI server: the **Enabled** button in the **TCI Server** applet.
+2. The controller asks again within a few seconds.
 
 ### USB mode is dimmed: "This build has no USB HID support (hidapi)"
 
@@ -417,7 +491,10 @@ one CTR2 break each other's link, so only one AetherSDR may use it at a time.
 
 ### The proxy stopped on its own
 
-It stops when AetherSDR disconnects or switches radios.
+It stops when AetherSDR disconnects or switches radios, except a USB relay
+whose controller is in [USB TCI](#usb-tci) mode. A controller whose firmware
+has no USB TCI also stops when AetherSDR's radio has no FlexRadio control
+stream to give it.
 
 1. Reconnect AetherSDR to the radio.
 2. Check the mode and settings again, then press **Start**.

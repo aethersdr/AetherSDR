@@ -27,7 +27,7 @@ production; it only exists when you ask for it via an env var.
 | Visually check a dialog or applet layout | **Yes** — `grab <widget>` → view the PNG. |
 | Click a button or move a slider programmatically | **Yes** — `invoke <target> <action> [value]`. |
 | Read live model truth (freq, mode, center, dBm, NB/NR) | **Yes** — `get radio\|slice\|pan …`. Assert on state, no pixels. |
-| Key the radio (MOX/PTT/Tune) | **Only deliberately** — `invoke` refuses transmit controls by design; the dedicated [transmit verbs](#transmit-verbs--gated) (`key`/`cwx`/`txtest`/`atu`/`transmit`) work **only** under `AETHER_AUTOMATION_ALLOW_TX=1` (see [TX safety](#tx-safety)). |
+| Key the radio (MOX/PTT/Tune) | **Only deliberately** — `invoke` refuses transmit controls by design; the dedicated [transmit verbs](#transmit-verbs--gated) (`key`/`cwx`/`txtest`/`atu`) work **only** under `AETHER_AUTOMATION_ALLOW_TX=1` (see [TX safety](#tx-safety)). Drive (`transmit rfpower\|tunepower`) never keys and needs no permission; the power ceiling bounds it. |
 | Read client-side DSP / window / floor state | **Yes** — `get dsp`, `dumpTree` `windowState`, `floors`. |
 
 ---
@@ -152,7 +152,7 @@ contributors to self-verify UI changes before requesting review.
 2. Launch through `app_instance` (recommended for a fresh proof build), or
    manually with `AETHER_AUTOMATION=1 ./build/AetherSDR`.
 
-**Tools exposed** (25 typed tools): process handoff — `app_instance`;
+**Typed tools.** Activity reporting — `set_agent_activity`; process handoff — `app_instance`;
 introspection — `bridge_status`,
 `dump_tree` (with a `filter` arg), `grab_widget` (PNG inline; optional
 `path` for where the PNG is written, else a temp file),
@@ -168,11 +168,34 @@ The verbs kept behind `bridge_command` on purpose: the low-level widget
 primitives (`close`, `hover`, `tooltip`, `scrollTo`, `drag`, `showMenu`,
 `contextMenu`, `rightClick`, `hitTest`, `clickAt`, `doubleClick`,
 `doubleClickAt` — `invoke`/`grab` cover the common cases), the transmit-keying verbs (`key`, `txtest`,
-`atu`, `cwx`, `testtone`, `transmit` — gated by
+`atu`, `cwx`, `testtone` — gated by
 `AETHER_AUTOMATION_ALLOW_TX`, deliberately less convenient), the non-keying
+`transmit` drive verb (no permission, bounded by the power ceiling) and
 `txwaterfall` display toggle, and the
 niche/complex ones (`dss`, `layout`, `scale`, `panmessage`, `tci`,
 `station`, `resize`, `qrz`).
+
+**Agent activity.** Before driving AetherSDR through MCP or Computer Use, send
+a short phrase such as “Testing meters”. Include what you are checking when it fits. For example, call
+`set_agent_activity({"text":"Reading the meters to check which signal levels are available."})`.
+When the step changes, call
+`set_agent_activity({"text":"Tuning Slice A to 14.105 MHz and checking the readback."})`.
+Short labels such as “Testing tuning” also work. Finish with
+`set_agent_activity({"text":""})`. Existing radio notices take priority.
+The wrapper pins the app instance and holds a local connection for the claim.
+On success, `expiresInMs` gives the remaining claim lifetime in milliseconds
+while active. The wrapper releases its pin at expiry or on a failed connection
+to that instance. The next call resolves the currently selected app.
+With the raw bridge, send `{"cmd":"agentActivity","text":"Testing meters"}`
+on a connection you keep open. The same connection can replace or clear the
+text. A competing caller receives `busy`. Closing the owner connection,
+stopping the bridge, or five minutes without an explicit owner report clears the
+badge and notice. For a long step, repeat its text before the deadline. Other
+tool calls leave the deadline unchanged. The bridge strips Unicode control and format
+characters, including bidi and zero-width controls, simplifies whitespace, and displays the first 64 Unicode
+code points. Only an explicitly empty string releases the claim. Nonempty input
+that leaves no display text returns an error and preserves the current report.
+Observe-only sessions cannot claim the indicator.
 
 **Prompts and resources.** The server also exposes an MCP **prompt**,
 `validate_ui_change` (the loop below as a guided workflow — pass your
@@ -217,6 +240,12 @@ child process environment using the app's existing `AETHER_MCP_TOKEN` runtime
 override; the token is never a command-line argument, MCP result, discovery
 field, log message, or settings value.
 
+Launch preserves an inherited `AETHER_SETTINGS_DIR`, or uses the normal saved
+profile when it is unset. It honors `AutoConnectToLastRadio` and can connect
+the saved radio during startup. Use a profile and connection authorized for
+the task. The launcher does not disable autoconnect, change saved preferences,
+or force simulator mode.
+
 Each launch gets a unique explicit local socket and safe label. The wrapper
 pins TX automation off with `AETHER_AUTOMATION_NO_TX=1`, removes any inherited
 TX-enable flag, and refuses success unless token-free `ping` reports that auth
@@ -254,7 +283,9 @@ unrelated operator, DAX, or TCI transmissions; the force-unkey watchdog arms
 when the bridge actually accepts a TX-capable action.
 
 For proof-build process owners, `AETHER_AUTOMATION_NO_TX=1` pins this gate off
-even when the operator preference was previously enabled. The Radio Setup
+even when the operator preference was previously enabled. The HL2 backend
+reads the same answer (`AutomationBridgeSettings::launchTxAllowed()`) for its
+own transmit gate in an automation run, so the two layers agree. The Radio Setup
 checkbox is disabled for that process and live attempts to enable it are
 ignored. `app_instance launch` always sets this pin and verifies it through
 authenticated `whoami` before returning success.
@@ -349,7 +380,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`menu list \| open <name>`](#menu) | Enumerate / pop a menu-bar menu. |
 | | [`resize <w> <h> [target]`](#resize) | Resize a window (drives panadapter `x_pixels`). |
 | | [`window <state> [target]`](#window) | maximize / restore / minimize / fullscreen. |
-| | [`titlebar <action> [id]`](#titlebar) | Drive the unified title bar: selectRadio / showDiscovery / minimize / maximize / close. |
+| | [`titlebar <action> [id]`](#titlebar) | Drive the unified title bar: selectRadio / showRadioMenu / showDiscovery / minimize / maximize / close. |
 | | [`shortcut <id>`](#shortcut) | Fire a ShortcutManager/MIDI action by id (TX-guarded). |
 | | [`midi cc <0-127>`](#midi) | Inject a learned VFO Tune Knob CC event (RX-only). |
 | | [`scrollTo <target>`](#scrollto-alias-ensurevisible) | Scroll a widget into its scroll-area viewport. |
@@ -371,7 +402,9 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`get hostnb`](#get-hostnb) | Host-side noise blanker, read from the backend (HL2 and ANAN). |
 | | `get waveforms` | Installed waveform list, WFP state, local D-STAR service/configuration, delivery health/metrics, and recent waveform status reports. |
 | | [`get dax`](#get-dax) | DAX RX channel-ownership table (holders/streams, #3305). |
+| | [`get daxtx`](#get-daxtx) | This client's radio-confirmed DAX TX ownership, audio readiness, pending request, and guard reasons. |
 | | [`get txtimer`](#get-txtimer) | Status-bar transmit-timer state (visible/running/holding/fading/elapsed). |
+| | [`get serial`](#get-serial) | Serial PTT/CW port — observed open state and the last open failure (#6972). |
 | | [`get titlebar`](#get-titlebar) | Unified 52 px title bar — brand, radio tabs, audio cluster, window chrome. |
 | **Connection** | [`connect …`](#connect--disconnect) | list / show / hide / local / ip / wait. |
 | | [`disconnect`](#connect--disconnect) | Normal user disconnect. |
@@ -385,7 +418,8 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`dss <action>`](#dss) | Inject/read 3D stacked-trace + waterfall scrollback state. |
 | | [`streams [radio\|resync\|reset]`](#streams) | Radio-side display-stream leak detector. |
 | | [`txwaterfall on\|off`](#txwaterfall) | Toggle "show TX in waterfall". |
-| **DAX / TCI** | [`tci start\|status\|stop\|send\|trace\|routes`](#tci) | TCI client simulator (multi-client via `@id` / `rx=N`) plus ordered protocol and route diagnostics. |
+| **DAX / TCI** | [`daxTx take\|release\|status`](#daxtx) | Request this client's DAX TX stream selection or yield; never keys TX. |
+| | [`tci start\|status\|stop\|send\|trace\|routes`](#tci) | TCI client simulator (multi-client via `@id` / `rx=N`) plus ordered protocol and route diagnostics. |
 | **Observability** | [`log <action>`](#log) | Runtime log-category control + ring-buffer tail/subscribe. |
 | | [`mark <text>`](#mark) | Drop a sequenced timeline marker. |
 | | [`audioCapture <action>`](#audiocapture) | Bounded PCM capture for sync diagnostics. |
@@ -731,9 +765,16 @@ popup at a time and only while it is open; an empty combo is refused up front
 > was deliberately narrowed from the old `…/tune/atu/vox/…` set: `tune`/`atu`/`vox`
 > false-blocked **RX-only** buttons like **"Tune Now"** (net/spot retune) and VOX
 > toggles, and the genuine keying TUNE/ATU buttons all carry `markTxKeying()`
-> anyway, so the marker still covers them (#3918). Setpoint
-> **sliders/combos** like `Tune power`, `RF power`, or `VOX level` are never
-> blocked — moving a value setter can't transmit.
+> anyway, so the marker still covers them (#3918). The **drive setpoints**
+> `RF power`, `Tune power` and the TX Band Settings per-band RF/Tune power
+> edits carry a second marker, `markTxSetpoint()`
+> (`aetherTxSetpoint`, `"txSetpoint": true` in `dumpTree`). They never key, so
+> TX permission does not gate them (#5851): `invoke`, the pointer verbs and
+> `transmit rfpower|tunepower` set them without it. What bounds drive is the
+> power ceiling, `AETHER_AUTOMATION_TX_MAX_POWER`, below. The same holds for
+> the `rf_power_up` / `rf_power_down` shortcuts, the slider keyboard-lease keys
+> and `tci send` of `drive:` / `tune_drive:`: none needs TX permission. Other
+> setpoints like `VOX level` or `Microphone gain` are not blocked either.
 >
 > **VOX:** `invoke "VOX voice-operated transmit" setChecked false` disarms
 > without TX permission; `0`, `off`, `no`, and `unchecked` are also accepted.
@@ -752,6 +793,22 @@ popup at a time and only while it is open; an empty combo is refused up front
 > ATU cycle can have its own drive policy. Hardware-in-the-loop tests need a
 > separate authorized watt ceiling and a fresh calibrated forward-power
 > watchdog. See [`docs/automation/TX_TEST_PROMPT.md`](automation/TX_TEST_PROMPT.md).
+>
+> The ceiling holds whenever it is armed, **with TX permission too**, on every
+> `markTxSetpoint()` control (the RF/Tune power sliders and the TX Band Settings
+> per-band RF/Tune power edits), keyed on the marker rather than the name
+> (#5851). Where the bridge knows the target value it clamps (`invoke` `setValue`,
+> `setText`, `editText`, `submit`; `transmit rfpower|tunepower`); `tci send` sends
+> its payload as written, so a `drive:`/`tune_drive:` SET above the ceiling is
+> refused instead. Where it does not know the value it refuses while armed:
+> pointer input on a setpoint, `invoke … wheel`, the `rf_power_up` /
+> `rf_power_down` shortcuts through `shortcut` and `keyevent`, and a `keyevent`
+> lease key (arrows, Page, Home/End) on a focused power slider. These are
+> refused in both directions: `rf_power_down`, Down/Left, PageDown and Home
+> cannot raise drive, but the bridge does not tell steps apart, so a session
+> turns power down under an armed ceiling with `invoke setValue` or `transmit
+> rfpower|tunepower`. Clicking a per-band edit, which only focuses it, is
+> refused while armed for the same reason.
 
 ### `get`
 Read live model state — assert on truth without a screenshot. Requires a radio
@@ -787,13 +844,14 @@ connects).
 | `flags` (or `vfoFlags`) | `all` (default) / `<sliceId>` | VFO flag attachment snapshot: each flag’s slice id, expected radio pan id, attached UI pan id/index, geometry, visibility, and `attachedToExpectedPan`; also reports `missingSlices`. |
 | `panstats` | `<panIndex>` / `<objectName>` (default: all) | per-panadapter render-cost counters — see [`get panstats`](#get-panstats) |
 | `eqstats` | Client EQ canvas objectName (default: all) | analyzer paint/cache counters — see [`get eqstats`](#get-eqstats) |
-| `tracedebug` | `<panIndex>` / `<objectName>` (default: all) | per-panadapter Flex/Kiwi FFT and 3D trace diagnostics — see [`get tracedebug`](#get-tracedebug) |
+| `tracedebug` | `<panIndex>` / `<objectName>` (default: all; property `bins` needs one) | per-panadapter Flex/Kiwi FFT and 3D trace diagnostics — see [`get tracedebug`](#get-tracedebug) |
 | `display` | `<panIndex>` / `<objectName>` (default: all) | per-panadapter **Display panel** settings — see [`get display`](#get-display) |
 | `wavestats` | `—` / scope objectName | waveform-scope paint/append counters — see [`get wavestats`](#get-wavestats) |
 | `clients` | — | connected-client roster, per-pan ownership, foreign dBm-write counters and evictions — see [`get clients`](#get-clients) |
 | `dax` | — | DAX RX channel-ownership table — see [`get dax`](#get-dax) |
+| `daxtx` | — (optional property) | This client's DAX TX stream identity, observed ownership, media readiness, pending operation, and live refusal reasons — see [`get daxtx`](#get-daxtx) |
 | `waveforms` | — | installed legacy/Docker waveforms (each container with `environmentKeys`: its environment variable names, never their values), WFP state, local Digital Voice service/mode configuration and delivery metrics, raw radio `mode_list` values, duplicate counts, last maintenance response, and recent `waveform status` reports |
-| `ntp` | — (optional property) | the radio's own NTP time sources (SmartSDR 4.3.16, BigBend platform): `available` (the radio has them), `maxSources`, and `sources`, each with `id`, `address`, `directive` (server/pool/peer), `description`, `enabled`, `selected`, `inUse` (selected, or chrony state `selected`), `prefer`, `state` (raw chrony state), `stratum` and `reach` (−1 while unknown), and `updating` (an edit's remove-and-create is in flight; `enabled` is the radio's live value). Read-only; edits go through Radio Setup ▸ Time. |
+| `ntp` | — (optional property) | the radio's own NTP time sources (SmartSDR 4.3.16 or later): `available` (the radio has them), `maxSources`, and `sources`, each with `id`, `address`, `directive` (server/pool/peer), `description`, `enabled`, `selected`, `inUse` (selected, or chrony state `selected`), `prefer`, `state` (raw chrony state), `stratum` and `reach` (−1 while unknown), and `updating` (an edit's remove-and-create is in flight; `enabled` is the radio's live value). Read-only; edits go through Radio Setup ▸ Time. |
 
 Read-only Flex metadata is available as `get radio` → `iaruRegion` (1–3 or
 `null`) and `get slice` / `get slices` → `chainMode` (bounded radio-reported
@@ -993,6 +1051,34 @@ causal comparisons while keeping the radio/display configuration fixed. As of
 v26.8.1, the total includes Client EQ paint time; captures from older builds do
 not include that component and are not directly comparable.
 
+### Window repaint scheduling
+
+`repaintScheduling on|off` enables or bypasses display-paced delivery of
+`QEvent::UpdateRequest` for existing windows containing a live pan. This is a
+transient profiling control, unavailable in Observe-only mode. It changes no
+radio state, meter ballistics, or stream rate. Newly participating windows start
+enabled on the shared-window QRhi path on Windows, Linux and macOS, including
+QRhi software drivers (WARP, llvmpipe, etc.). QPainter builds
+(`AETHER_GPU_SPECTRUM=OFF`) and legacy native-pan windows start disabled.
+After a `repaintScheduling` call, windows that join later (for example a pan
+floated afterwards) start in the requested state instead, for the rest of the
+process. Disabling delivers any pending final update immediately.
+
+`get repaintstats [reset]` reports one entry per participating window:
+`enabled`, `frameIntervalMs`, `requests`, `deferredRequests`,
+`updateDeliveries`, `updateDeliveriesPerSec`, `pending`, and `sinceSeconds`.
+These count QWidget update-request deliveries, not screen presentations,
+backing-store copy bytes, or hardware GPU work. Reset clears counters without
+discarding a pending repaint or restarting its deadline.
+
+The window scheduler works with both `AETHER_GPU_SPECTRUM=ON` and `OFF`.
+When enabled, the pan scheduler marks widgets dirty immediately and leaves
+frame pacing to the window. Qt merges the dirty regions, avoiding a second
+timer that could miss an already queued window update.
+After disabling, the pan scheduler resumes its original coalescing interval.
+Use identical screen geometry, FFT/waterfall rates and input trajectories when
+comparing; retain the delivered drag-event count as part of each sample.
+
 ### `get eqstats`
 
 Per-Client-EQ-canvas paint and cache counters. The bridge finds widgets by
@@ -1048,10 +1134,12 @@ cost a few integer adds per frame.
 | field | meaning |
 |---|---|
 | `gpuFrameMsPerSec` | **the headline number** — main-thread ms consumed per wall-second preparing + encoding this pan's GPU frames |
+| `submissionIntervalP50Ms`, `submissionIntervalP95Ms`, `submissionIntervalP99Ms`, `submissionIntervalMaxMs`, `submissionIntervalSamples`, `submissionIntervalSaturated` | first 65,536 intervals between `QRhiWidget::frameSubmitted` signals since reset (`submissionIntervalSaturated` turns true once the cap is reached and later intervals are no longer recorded); includes window compositions reusing the pan's texture, so it is distinct from fresh pan render FPS, display presentation latency, and GPU execution time |
 | `ingestMsPerSec` | `updateSpectrum()` cost (EMA smoothing, noise floor, waterfall fallback pacing) |
 | `fftBuildMsPerSec` / `fftVboBytesPerSec` | FFT trace resample + vertex bake cost and VBO upload volume |
 | `overlayRebuilds*`, `overlayUploadBytesPerSec` | static-overlay QPainter repaints (should be ~0/s when idle) |
-| `overlayDirtyCauses` | first-cause attribution for each overlay rebuild (`smartMtr`, `detect`, `other`) |
+| `overlayFrequencyRebuildsPerSec`, `overlayFrequencyRebuildMsPerSec` | GPU frames that repainted and uploaded only the frequency-anchored layer (slice markers, off-screen indicators) for a slice retune, leaving the background and screen-space layers alone; not counted in `overlayRebuilds*` |
+| `overlayDirtyCauses` | first-cause attribution for each overlay rebuild (`smartMtr`, `detect`, `slice`, `other`). Two keys are not full rebuilds, so leave them out when summing causes against `overlayRebuilds*`: `smartMtrStrip` counts GPU frames that repainted and uploaded only the SmartMTR value-label strip, and `sliceFreqLayer` counts slice retunes that marked only the frequency layer (see `overlayFrequencyRebuilds*`) |
 | `previewOverlayTransformsPerSec` | GPU-only remaps of the retained frequency-overlay texture during pan/zoom; these should not produce matching full-image rebuilds/uploads |
 | `previewOverlayCommitRefreshes` | exact CPU overlay refreshes performed when pan/zoom previews commit |
 | `previewScaleRefreshesPerSec`, `previewScalePaintMsPerSec`, `previewScaleUploadBytesPerSec` | narrow frequency-scale strip refreshes during preview; separates the small correctness update from full-pan overlay work |
@@ -1095,6 +1183,64 @@ used by the stacked trace renderer.
    "flexBins":{"count":768,"finiteCount":768},
    "kiwiBins":{"count":768,"finiteCount":768}}]}
 ```
+
+**The bins themselves** (#5806). With `property` `bins` and one pan as the
+selector, the reply carries that pan's last decoded frame instead of statistics:
+
+```json
+→ {"cmd":"get","model":"tracedebug","selector":"0","property":"bins"}
+← {"ok":true,"model":"tracedebug","property":"bins","pan":{
+   "panIndex":0,"name":"SpectrumWidget","kiwiWaterfallActive":false,
+   "count":1024,"finiteCount":1024,"fftFrameSequence":5120,"ageMs":31,"settledFrames":12,
+   "centerHz":3775000,"spanHz":384000,"lowHz":3583000,"binHz":375,
+   "encoderRangeValid":true,"encoderMinDbm":-140,"encoderMaxDbm":-20,"encoderYPixels":700,
+   "bins":[-121.4,-121.9,...]}}
+```
+
+- `bins` is the last radio frame exactly as the widget decoded it: never
+  smoothed, never reprojected after a pan or zoom, never cropped. It runs from
+  `lowHz` in steps of `binHz` (`spanHz` / `count`), the pan geometry the
+  widget showed when the frame arrived. It is the whole computed frame: on a
+  radio that declares `hasDdcPanEdgeRolloff` (ANAN) the display shows only its
+  central part, over a narrower span. A non-finite bin is `null`.
+- `ageMs` is the time since that frame arrived (monotonic clock).
+  `fftFrameSequence` tells two reads of the same frame apart. `settledFrames`
+  counts the frames received since the geometry last changed.
+- A frame carries no frequency geometry of its own, so the widget only pairs it
+  with the geometry it is showing once that geometry has been steady for 3
+  frames. Until then the reply is a refusal, `ok:false` with the reason:
+
+  ```json
+  ← {"ok":false,"error":"tracedebug bins: geometry changed 1 frames ago; wait for 3 settled frames"}
+  ```
+
+  The refusals: `no frame decoded yet` (also after the display was cleared,
+  on disconnect or a profile load); `pan animation running`; `a pan or zoom is
+  in progress` (a drag, or a zoom still settling or waiting to be sent); `a
+  requested pan or zoom is not yet confirmed by the radio` (on a radio that
+  confirms geometry: from the request until its echo, at most 2 s);
+  `geometry changed after the last frame` and `geometry changed N frames ago`
+  (any change of centre or bandwidth, shown or requested); `the last frame
+  was decoded across a dBm range change`; and, while Receive Sync delays the
+  spectrum, `the frame was held by Receive Sync; no age or geometry can be
+  established` (a held frame may arrive after the pan moved; after one, 3
+  unheld frames must follow). Turn Receive Sync off to measure. A refused client retries after a
+  frame interval, or up to 2 s for an unconfirmed request. A
+  retune the widget has not been told about yet (made elsewhere, before its
+  status arrives) cannot be seen here.
+- The values are in the units the backend delivered; nothing here calibrates
+  them. On Flex they are decoded from the radio's pixel encoding, so one
+  amplitude step is `(encoderMaxDbm - encoderMinDbm) / (encoderYPixels - 1)`.
+  These fields belong to the returned frame: `encoderMinDbm`/`encoderMaxDbm`
+  are the dBm range that frame was decoded with (the stream's decode scale
+  when it reports one, else the widget's encoder range as the frame arrived),
+  and `encoderYPixels` is the y-pixel count the widget held as it arrived.
+  On HL2 they come from a host-side FFT, absolute only once a full-scale
+  reference has been measured (`Hl2DbReference::isCalibrated()`).
+- When `kiwiWaterfallActive` is true, the pan is showing a KiwiSDR source and
+  `bins` is still the radio's frame, not the trace on screen.
+- A selector is required: `bins` without one is an error, and so is a selector
+  that matches no pan.
 
 `selector` filters by pan index (`get tracedebug 0`) or objectName. Key fields:
 
@@ -1148,6 +1294,45 @@ The refusal comes before the TX gate — it is about what the evidence would
 claim, so it applies even when `AETHER_AUTOMATION_ALLOW_TX=1`. Ordinary TUNE
 remains available in supported modes.
 
+### `radiocert tx`: the rf stimulus and the SWR gate
+
+The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
+`tone=<dBFS>` (−60 to −3) sets that level for both, and every other keyed stage
+keeps −20. The run never raises the level or the drive by itself, and the
+`AETHER_AUTOMATION_TX_MAX_POWER` ceiling still clamps drive; the report's
+`radio.txPowerCeilingPercent` is that ceiling, `rfPowerClampedFromPercent` the
+operator setting it lowered. Where a backend withholds SWR below its own forward
+gate (the health keys `forwardPowerSwrGateCounts` and `forwardPowerSwrGateClears`), `rf`
+reports `swrResult: gate-not-reached` with the gate, the key's forward peak, the
+tone and the drive, instead of "no SWR reading".
+`meter-scale` publishes `swr` and `micPeakDbfs` only from a confirmed key and a
+fresh meter. Otherwise the value is `null` and is not judged, and `swrNote`
+says the SWR was not measurable.
+Full drive does not establish adequate stimulus: a quiet tone can still leave
+the forward reading below the gate. Check the selected tone level and
+independently measured forward power before drawing conclusions about the
+detector or its scaling.
+
+The receive-only `rx-sidebands` stage judges each mode's reference tone relative
+to its own background. Silent captures and non-finite measurements do not count
+as recovered carriers, so muted audio cannot produce an `expected` pattern.
+
+The `rx-sidebands`, `sideband` and `lifecycle` stages measure through the
+automation audio capture, which needs `AETHER_AUTOMATION=1` at launch. Without
+it each of those stages reports `INCONCLUSIVE — audio capture unavailable` with
+the engine's reason, publishes no levels, and does not key. A capture that arms
+but returns no audio is reported as a missing receive-audio path, not as a
+quiet band, and `rx-sidebands` then reports `summary.pattern: no-audio`.
+`sideband` reports a refused key as INCONCLUSIVE with `keyConfirmed: false`,
+and does not key its second leg. Its probe uses at most 5% drive and respects both
+the starting drive and the bridge ceiling. The DSP check needs a fresh keyed
+TX:MICPEAK sample. Carrier suppression uses fresh forward watts from the silent
+key. Missing readings are reported as `null`. The lifecycle stage records the
+peak sample amplitude across the output channels during transmit, including
+zero for a continuing stream of digital silence. Icom MONI returns transmitter
+monitor audio. The sideband stage on Icom leaves MONI alone and requests
+verification on a separate receiver.
+
 ### `radiocert meters`: control readback, interlock and the SQL line
 
 `radiocert meters [freqMhz] [sql=<MHz>]` runs three non-keying stages before its
@@ -1161,7 +1346,7 @@ keyed ones. With bridge TX permission off, every key is refused and counted in
 | `squelch-scale` | Parks the dial 1.5 kHz below the `sql=` carrier (default: the RX reference carrier), finds the lowest level that drops the operator's audio by 20 dB, confirms it at ±1 level, and compares the published line there with the carrier's pan peak. If Auto SQL is published, it repeats the search on band noise 10 kHz away. | the line is more than 6 dB from the carrier, or Auto's widest margin is below the noise gate |
 
 `squelch-scale` is `INCONCLUSIVE` for a carrier above S9 (−73 dBm), for one that
-fades during the search, and when there is no audio with squelch open. Both squelch
+fades during the search, for a peak at the pan floor, and when there is no audio with squelch open. Both squelch
 stages decline while the RX applet's SQL button reads AUTO, because Auto SQL rewrites
 the slice on every pan frame; when the button can't be found, the report says the
 state was not observable. `freqMhz` and `sql=` take `tune`'s validation (finite,
@@ -1403,7 +1588,7 @@ comparing screenshots.
    "fftHeatMap":true,"showGrid":true,
    "fftLineWidth":1.0,"fftSmoothing":0,"fftDecombHz":0,"fftLineColor":"#00e5ff",
    "fftFillAlpha":0.7,"fftFillColor":"#00e5ff",
-   "noiseFloorEnable":false,"noiseFloorPosition":75,
+   "noiseFloorEnable":false,"noiseFloorPosition":75,"viewLocked":false,
    "wfBlankerEnabled":false,"wfBlankerThreshold":1.15,"wfBlankerMode":0,
    "wfBlackLevel":15,"wfAutoBlack":true,"wfAutoBlackOffset":50,
    "wfAutoBlackRadioSide":false,"effectiveWfAutoBlackRadioSide":false,
@@ -1432,6 +1617,11 @@ Field notes:
 - `dssFloorDepth` and `noiseFloorPosition` are stored per display source;
   `kiwiWaterfallActive` says which one these resolved from, so a Flex-vs-Kiwi
   mismatch reads as a labelled difference rather than a mystery failure.
+- `viewLocked` is the pan's Lock view state (the `pan N/panViewLockBtn`
+  chrome button). Toggle it with
+  `invoke "pan 0/panViewLockBtn" toggle`; it reads `false` and the button is
+  disabled on a radio that declares no `panViewHold` (ANAN, RTL, an Icom
+  whose scope is in Center).
 - `fftAverage`, `fftFps`, `fftWeightedAvg` and `wfLineDuration` are
   radio-authoritative: the values here are what the widget last saw from radio
   status, and they settle a turn or two after a command.
@@ -1485,9 +1675,9 @@ hierarchy from #4339 in the same snapshot.
 | `waterfallTextureW/H` / `waterfallImageW/H` | live GPU waterfall texture and retained CPU waterfall image extents |
 | `waterfallTextureMatchesImage` | the CPU waterfall image fits within its GPU texture (texture ≥ image in both dimensions), so the upload is safe; holds across pop-out initialization even when the texture is floored larger than a small retained image (#4319) |
 | `fullFrameTexturesEvenAligned` | both full-frame textures have even width and height (the #4319 upload-safety invariant), independent of the auto-sized QRhi color buffer |
-| `nativeWindow` | macOS only: `true` when the `SpectrumWidget` currently has an actual native child window (`windowHandle()` exists); expected for the default Metal path and `false` with `AETHER_PAN_NO_NATIVE_WINDOW=1` |
+| `nativeWindow` | macOS only: `true` when the `SpectrumWidget` has a native child window. All supported builds default to shared composition (`false`); `AETHER_PAN_NATIVE_WINDOW=1` restores the legacy native path for diagnosis. Qt older than 6.12 is unsupported; `AETHER_PAN_NO_NATIVE_WINDOW` is obsolete because sharing is the default. |
 | `nativeAncestorsBlocked` | macOS only: whether the leaf has `WA_DontCreateNativeAncestors`, preventing its native-window request from promoting the surrounding QWidget tree |
-| `nativeAncestorCount` | macOS only: number of QWidget ancestors marked `WA_NativeWindow`; the isolated default Metal path expects `0` |
+| `nativeAncestorCount` | macOS only: number of QWidget ancestors marked `WA_NativeWindow`; both shared composition and the isolated native path expect `0` |
 
 `selector` filters by pan index (`get rhi 0`) or objectName. On non-GPU builds
 each entry reports `gpu:false` and omits the buffer fields. The three native
@@ -1609,33 +1799,28 @@ inside AetherSDR on the host, not in radio firmware (#5401).
   cannot prove that they reached the DSP; backend read-backs such as this object
   and `get hostnb` expose that distinction.
 - `backend.chains[].chain` — **which** chain the entry describes: on a
-  Hermes-Lite 2, `rx-wdsp` (WDSP on receive) or `hl2-tx` (the SSB transmit
+  Hermes-Lite 2, `rx-wdsp` (WDSP on receive) or `hl2-tx` (the WDSP TXA transmit
   modulator, whose config is a different struct entirely). A backend may run
   more than one chain and they need not share a vocabulary, so key off `chain`
   rather than guessing from which fields are present. `rx-wdsp` entries also
   carry `receiver` — the **DDC index**, not a slice id.
-- `backend.chains[].modulator` — **which transmit modulator this binary was
-  built with**, on an `hl2-tx` entry: `wdsp-txa` (WDSP's TXA chain, selected
-  by default on a fresh configure or explicitly with `-DAETHER_HL2_TX_TXA=ON`)
-  or `phasing` (the in-tree fallback, selected with `-DAETHER_HL2_TX_TXA=OFF`).
-  Existing build caches retain their configured choice. It is decided by the
-  `AETHER_HL2_TX_TXA` compile flag and there is **no runtime switch** — the
-  other chain is not in the process, so an operator cannot select the wrong
-  one. It is reported because they can be running the wrong **build**, and a
-  transmit report that does not say which modulator produced the signal is not
-  actionable.
+- `backend.chains[].modulator` — **which transmit modulator produced the
+  signal**, on an `hl2-tx` entry: always `wdsp-txa` (WDSP's TXA chain). Builds
+  before #7758 could also report `phasing`, the in-tree modulator that has
+  since been removed; a transmit report that does not say which modulator
+  produced the signal is not actionable.
 - On TXA entries, `level` is `channel-config` and `filterLowHz` / `filterHighHz`
   are the signed passband last accepted by the channel (negative for LSB/DIGL).
   `dspBlockSize` is the channel's DSP-rate size; `inputBlockSize` is its audio-rate
-  size, and `dspRateHz` names the DSP rate. Refused requests leave applied values unchanged. Phasing entries retain
-  `dsp-config` and audio-domain positive passband magnitudes.
+  size, and `dspRateHz` names the DSP rate. Refused requests leave applied values unchanged.
 - `wdspChannelId`, `modulatorBlocks`, `modulatorFaultBlocks` — present only
   when the modulator has a WDSP channel behind it (so, `wdsp-txa` only).
   `modulatorFaultBlocks` counts blocks the modulator could not place on the
   wire, and is present **even at zero**: "no blocks were dropped" and "nobody
   counted" must not look the same. Non-zero means the modulator is being fed
-  faster than it can drain, or has stalled; it is logged on `aether.hl2.tx`
-  at the same moment.
+  faster than it can drain, or has stalled. It is logged on `aether.hl2.tx`
+  at once; on the HL2 the bridge value can trail the log by up to one refresh
+  (below).
 - `backend.chains[].level` — **how close to the DSP the values came from**.
   "Read-back" is used loosely, and the difference decides what a mismatch
   proves:
@@ -1650,18 +1835,35 @@ inside AetherSDR on the host, not in radio firmware (#5401).
     mistake for a real setting: a receiver with no channel behind it, or a
     transmit chain that has never been configured, refused its `configure()`, or
     been torn down by a disconnect, is exactly the state worth seeing.
+- **The HL2 answers from a cache** (`IRadioBackend` thread-contract rule 3),
+  so `get dsp` never waits on the radio's I/O thread. A verb that changes a
+  reported field schedules a publish, which is gathered on the I/O thread
+  behind the verb's own DSP change and lands on the next GUI-thread turn after
+  that, so the new value is one round trip through the I/O thread late. A
+  disconnect or a connect failure turns the `hl2-tx` entry `not-configured` at
+  once. A disconnect leaves the receivers' channels in place, so their `rx-wdsp`
+  entries keep reporting them; a receiver teardown or a connect failure changes
+  them with the next publish. The live readings — `wdspNotchCount`,
+  `appliedNoiseBlanker`, `modulatorBlocks`, `modulatorFaultBlocks` — are
+  re-gathered every second, so they are up to about 1 s old, and longer while
+  the I/O thread is busy (a cold WDSP open). After a verb, **poll** until the
+  field converges; a single read straight after the verb can see the value
+  from before it. `wait_for` and `assert_state` compare the whole property as
+  text, so for `backend` poll `get dsp backend` and compare the field itself.
 - **`dsp-config` describes the DSP, not the wire.** It is not liveness and not
   keying. Normal unkeying and transient link loss retain the applied
   configuration and still report `dsp-config`; for link state read
   [`connectState`](#connectstate) on `get radio`.
 - **`backend` is absent entirely when the gather is empty.** No backend
-  attached, a backend that does not implement the read-back, and a gather that
-  could not be made all produce **no `backend` key at all** — never an empty
+  attached and a backend that does not implement the read-back both produce
+  **no `backend` key at all** — never an empty
   object and never an empty `chains` list, because an empty object would read as
   "we asked, and the answer is nothing". `get dsp backend` errors with
   `unknown property 'backend' for dsp` in exactly the cases the bare form omits
-  it. **A caller must not read the absence as "this radio has no chains"** — it
-  means the question went unanswered, which is a different fact. Both directions
+  it. The HL2 answers from its cache and always reports at least its `hl2-tx`
+  entry, so on an HL2 the key is never absent. **A caller must not read the
+  absence as "this radio has no chains"** — it means the question went
+  unanswered, which is a different fact. Both directions
   are pinned by `tests/automation_dsp_backend_readback_test.cpp`.
 - A trailing property narrows it: `get dsp active` → `{"value":"NR2"}`, and
   `get dsp backend` returns the identical object the bare form reports. The
@@ -2405,9 +2607,10 @@ The click is **TX-guarded** like `invoke`, but stricter: the guard walks the
 **whole ancestor chain** of the widget under the point (Qt propagates an
 unaccepted press to parents, so a click on a passive child of a keying control
 must be refused too) and is refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — a
-coordinate click is never a hole around the keying gate. Clicks on the RF/Tune
-power sliders are refused while `AETHER_AUTOMATION_TX_MAX_POWER` is armed (a
-groove click can't be clamped — use `invoke … setValue`, which is). A disabled
+coordinate click is never a hole around the keying gate. Clicks on a TX setpoint
+(`markTxSetpoint()`: the RF/Tune power sliders, the per-band power edits) are
+refused while `AETHER_AUTOMATION_TX_MAX_POWER` is armed (a groove click can't be
+clamped — use `invoke … setValue`, which is). A disabled
 widget under the point is refused (`"disabled":true`), same as `invoke`.
 
 Delivery is deferred one main-loop turn (`"deferred":true`), so any popup/dialog
@@ -2542,6 +2745,11 @@ State changes are synchronous (no nested event loop), so the reply's
 resolution (`topLevelWindowForTarget`): a child `target` resolves to its
 `window()`.
 
+Replies also include `screenName`, `screenDpr`, `screenRefreshRate`, and
+`screenAvailableGeometry` (logical coordinates). Use these to verify the
+intended monitor and scale before a render benchmark. Geometry can settle
+after the action; re-query once the window has settled before sampling.
+
 ### `shortcut`
 Fire a registered `ShortcutManager` action by id — the **exact** path a MIDI
 controller mapping takes (`fireShortcut` → `action(id)->handler()` in
@@ -2581,6 +2789,13 @@ needs key **release** edges. The bridge replies with a distinct
 truth, no bridge-side id list to drift. RX-only actions (the zoom shortcuts
 included) need no flag.
 
+Actions that set transmit drive without keying (`setsTxDrive`, declared with
+`transmitDrive()` in the control-action registry: `rf_power_up` and
+`rf_power_down`) need no TX permission (#5851). While
+`AETHER_AUTOMATION_TX_MAX_POWER` is armed they are refused, up and down alike,
+as is a `keyevent` press of their key: a step's size is unknown to the bridge.
+The operator's own keyboard is never gated.
+
 ### `midi`
 Inject one MIDI Control Change value through the same learned VFO Tune Knob
 relative decoder used by physical controllers. This focused automation surface
@@ -2612,6 +2827,7 @@ Panadapter lifecycle — create or tear down a pan regardless of how it was open
 |---|---|---|
 | `create` (alias `add`) | — | request a new panadapter through the backend's declared lifecycle control. |
 | `center` | `<mhz>` | recenter the active pan — the band-change lever (a plain `tune` only moves the slice and clamps to the pan's RF range, #292). **MHz, not Hz**: the [four refusals listed under `tune`](#tune) apply here too, with `pan center` in the message. Optimistic receive controls also clamp to a declared pan-centre range, where present; confirmed receive controls retain backend validation. The low edge of the display stays at or above 0 Hz. Without a declared range, an unguarded out-of-range centre can still be stored and advertised over TCI (`dds:`) even though the radio rejects it. |
+| `range` | `<panId\|index\|active> <center MHz> <width MHz>` | request an atomic native center/width change through the normal model geometry path. Re-poll radio-reported geometry; admission is not confirmation. |
 | `close` (alias `remove`) | `<panId>` (`0x…`) / `<index>` (panIndex) / `active` / `all` | request removal of owned pan(s). Flex requests cleanup of the original paired waterfall too. A single target preserves the last pan; `all` allows requesting its removal but never overrides a native refusal or foreign ownership. |
 
 Replies describe request admission, not observed completion — re-poll `get pans`.
@@ -2620,6 +2836,21 @@ its waterfall may appear later. Unknown outcomes are not automatically retried.
 Each close entry reports `requested`; the compatibility field `closed` names the
 request list, not confirmed removals. An aggregate `ok:true` means at least one
 close request was dispatched, so inspect every entry after a partial refusal.
+A refused entry also carries `reason`: `transmitting` (the pan hosts the TX
+slice while keyed, on a backend that refuses that close, such as the HL2),
+`not-owned`, `remove-not-supported`, `inventory-uncertain`,
+`not-connected`, `stale-session`, `no-such-pan`, `pan-replaced`, or
+`backend-refused` (declined after the model's up-front checks: by the
+backend, or by the model's own re-check once `panAboutToRemove` has run).
+A single-target close of the last pan is refused for the whole request with
+`refused: cannot close the last panadapter`, not as an entry `reason`.
+
+```json
+→ {"cmd":"pan","action":"close","value":"all"}
+← {"ok":true,"pan":"close","requested":true,
+   "closed":[{"panId":"0x40000000","resolved":true,"requested":true},
+             {"panId":"0x40000001","resolved":true,"requested":false,"reason":"transmitting"}]}
+```
 Every `pan` action is RX/config only; none keys the transmitter.
 
 Floating and docking use the production pan title-bar control rather than a
@@ -2782,10 +3013,15 @@ read callback.
 ← {"ok":true,"disconnect":true,"requested":true,"deferred":true}
 ```
 
+For an IC-705 or IC-7300MK2 with **Enter standby on Disconnect** enabled in the connection dialog, `disconnect` follows the same standby checks as the visible Disconnect action. The bridge response acknowledges scheduling. Read the radio's connection state and the UI status message for the outcome. **Wake Icom on connect** is independent of standby.
+
 Bare-line forms are also accepted:
 
 ```text
 connect list
+connect profiles
+connect profile stations <station-id>
+connect profile operators <operator-id>
 connect show
 connect hide
 connect local first
@@ -2795,6 +3031,19 @@ connect ip 192.168.1.21 hl2
 connect wait 30000
 disconnect
 ```
+
+`connect profiles` returns the credential-free, versioned connection workspace: saved locations and
+their connection paths, operator audio/layout preferences, account labels and
+references, and the selected IDs. The API retains the `stations` collection name
+for compatibility with saved documents; the UI calls these **Locations**.
+It never contains passwords or refresh tokens.
+It is available in Observe-only mode. `connect profile stations|operators <id>`
+persists a selection, including while a radio is live. Location selection does
+not connect or change audio. Explicitly switching operators recalls the saved
+computer audio/layout preferences, without changing radio-owned state, and is refused while transmitting. This mutation is refused
+in Observe-only mode. Profile creation and editing are exercised through the
+normal `connectionProfileEditor` widgets with `invoke`. In an Observe-only session the
+`connect profiles` reply shows every email and user name field as `[REDACTED]`.
 
 `connect show` and `connect hide` idempotently show/raise or hide the
 modeless **Connect to Radio** dialog for visual debugging; they do not toggle,
@@ -3163,6 +3412,122 @@ is inside the 1.5 s removal grace window (it disappears once the removal
 lands); a channel entry that persists with holders across a consumer teardown
 proves the co-hold path.
 
+### `get daxtx`
+
+Read this client's DAX TX stream selection separately from the radio-global
+DAX input flag in `get transmit` and from TX-slice/keying authority. The
+snapshot is read-only on every backend; unsupported or disconnected sessions
+report an unavailable state and explicit guard reasons.
+
+```json
+→ {"cmd":"get","model":"daxtx"}
+← {"ok":true,"model":"daxtx","daxtx":{
+     "available":true,"streamId":"0x84000000","clientHandle":"0x12345678",
+     "txKnown":true,"uncertain":false,"owned":false,"ready":false,"pending":false,
+     "state":"released","error":"","canTake":true,"canRelease":true,
+     "takeReason":"","releaseReason":""}}
+
+→ {"cmd":"get","model":"daxtx","property":"owned"}
+← {"ok":true,"model":"daxtx","property":"owned","value":false}
+```
+
+Every field supports the same `property` narrowing, including booleans,
+identity strings and reasons. Bare lines use `get daxtx [property]`; there is
+no stream selector.
+
+The reply also carries `txChain`, beside `daxtx` and not inside it (`daxtx` is
+unchanged, and the `txChain` property returns the block alone). `txChain` is the
+DAX TX chain's own verdict, the same block the Help → Slice Troubleshooting…
+report carries as `audio_devices.tx_chain`. It answers "audio is being sent and there
+is no RF" by naming the first stage that is missing:
+
+| Stage | True when |
+|---|---|
+| `stream_created` | this client has a `dax_tx` stream |
+| `stream_selected` | the radio reports that stream as this client's and selected |
+| `dax_source_on` | while transmitting: the radio has reported `transmit dax=1`, or the active producer uses the low-latency route. WSPR and other producers holding the DAX source require the radio's flag even when the engine default is low latency. The detail identifies pending changes and missing radio status. In receive it is not judged (`judged` is false): TCI and AetherSDR's own sources set the flag at key-up, and a CAT, footswitch or MOX over uses it as it stands |
+| `radio_transmitting` | the interlock reports transmit |
+| `audio_reaching_radio` | since the last key-up (`feed.keyed_seq`), the most recent block on the DAX path went out (`feed.last_outcome` is `sent`), and the TCI layer has not dropped a frame after it for a reason other than `not_tx_client`. `last_outcome_seq` orders the two layers and the key-up; an outcome older than the key-up belongs to an earlier over and is not counted |
+
+`first_missing` is the first stage that is false, `verdict` says it in a
+sentence, and `foreign_owner` is the handle of another client that holds a
+selected `dax_tx` stream, when there is one. The stream and key stages describe
+the moment of the read. The counters run from app start, so the audio stage is
+judged on the most recent engine outcome and the transmit owner's latest TCI drop
+(`last_owner_drop` and `last_owner_drop_seq`) since the key-up. Traffic from other
+clients leaves that owner's fault visible until newer engine output. Neither a good over earlier
+in the session nor a block dropped in receive speaks for the over in progress.
+It is not judged on age: one good block followed by silence still reads as
+present until the next key-up.
+
+When this client has no stream and another client holds the selected one, the
+`stream_created` detail names that client instead of advising a new stream.
+
+`feed` holds those counters: blocks in on the DAX path, packets sent
+(FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
+dropped inside the audio engine by reason (`wspr_active`,
+`stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
+`mic_voice_active`, `input_rejected`). Final stream-permit refusals count packets
+in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
+refusals enter `blocks_dropped`. The snapshot includes
+`blocks_dropped`, `last_drop`, `last_outcome` (`none`, `sent` or `dropped`),
+`last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
+beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
+means the packet left the audio engine: one refused at the very end of an over
+is still counted. On Linux and macOS, bridge audio stopped before the engine
+(RADE active, or the engine's DAX TX mode off) is not counted by either layer. `feed.tci` is the TCI layer's count
+of frames that never got that far (`not_tx_client`, `tx_context_closed`,
+`malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
+is null only when the app has no TCI server object. A new drop reason is
+logged once per episode under `aether.dax` or `aether.cat`, not once per block.
+
+| Field | Meaning |
+|---|---|
+| `available` | The current session supports DAX TX stream ownership. |
+| `streamId`, `clientHandle` | Current stream and confirmed client identity, as hex strings; zero means no confirmed identity. They are output only. |
+| `txKnown`, `owned` | Whether selection is known, and whether the latest radio observation selects this client's stream. Read `owned` only with `txKnown` and `uncertain=false`. |
+| `uncertain` | A request was interrupted or timed out without confirmation. The last observation is retained, but the applet shows **Unknown** until fresh radio status arrives. |
+| `ready` | The distinct, revocable DAX audio permission. An owned stream can still have audio blocked after a timeout or uncertain operation. This grants no keying permission. |
+| `pending` | Creation or a selection/yield request is awaiting completion. |
+| `state` | `unavailable`, `no-stream`, `creating`, `unknown`, `released`, `taking`, `owned`, `releasing`, `refused`, or `timed-out`. |
+| `error` | The latest refusal/timeout reason; it does not replace the last radio observation. |
+| `canTake`, `canRelease` | Whether each explicit operation can currently be admitted. These are live guard verdicts, not a future reservation. |
+| `takeReason`, `releaseReason` | The current reason an operation cannot be admitted, or an empty string. |
+
+### `daxTx`
+
+`daxTx take`, `daxTx release`, and `daxTx status` address only this client's
+DAX TX stream. JSON uses `{"cmd":"daxTx","action":"take"}`; `daxtx` is a
+verb alias. The typed MCP tool is `dax_tx` with the same action enum.
+
+```json
+→ {"cmd":"daxTx","action":"take"}
+← {"ok":true,"action":"take","pending":true,
+   "daxtx":{"state":"taking","txKnown":true,"owned":false,
+            "ready":false,"pending":true, …}}
+```
+
+`ok:true` means the model admitted the request, including an idempotent
+request whose desired state is already confirmed. It does **not** confirm
+radio selection. Read `pending`, `state`, `error` and the radio-observed
+`txKnown`/`owned` fields, then re-poll `get daxtx`; an accepted command reply
+alone never changes the ownership indicator. A refused request returns
+`ok:false`, its actual `error`, and the current `daxtx` snapshot.
+
+Take may create this client's stream before requesting its selection.
+Release yields only its confirmed local stream. The model refuses unsupported,
+disconnected, foreign/unknown, busy, or profile-load-held operations. Take
+also requires this client's confirmed TX slice. Only one ownership operation
+can be pending; an identical request is idempotent and a conflicting request
+is refused. No stream ID, raw command or status-injection parameter is accepted.
+
+Neither action keys the radio, changes the global DAX input flag, moves the
+TX slice, starts an audio producer, persists a selection, or resumes a failed
+transmit request. Ownership is not taken on connect, status, mode change or
+settings restore. The operator must initiate any later transmission separately.
+`status` is allowed in observe-only mode; take/release require writable bridge
+access but do not require `AETHER_AUTOMATION_ALLOW_TX` because they never key.
+
 ### `get txtimer`
 Read the status-bar transmit timer's state. The timer sits just left of the
 **PC Audio** button and runs **only** for operator-driven phone/data transmits
@@ -3188,6 +3553,34 @@ dummy-load MOX key, `running=true` + `elapsedMs` climbing; after unkey,
 `running=false`, `holding=true`, `text` frozen; ~15 s later `fading=true` then
 `visible=false`. A TUNE, two-tone, ATU, DAX, TCI, or CW transmit must leave
 `visible=false` throughout.
+
+### `get serial`
+Read the serial PTT/CW port (**Radio Setup → Serial & Controllers**) as the
+controller last reported it — not the saved Open request. Works with no radio
+connected and never keys.
+
+```json
+→ {"cmd":"get","model":"serial"}
+← {"ok":true,"model":"serial","available":true,"open":false,
+   "device":"/dev/ttyUSB0","error":"Permission denied: Can't open /dev/ttyUSB0 (errno 13)",
+   "errorCode":13,"failureKind":1,"group":"dialout","errorDialogVisible":true,
+   "openRequested":false,"autoOpen":false}
+```
+
+Fields: `open` (the port is actually open), `device` (full system path of the
+last open/close), `error` (summary of the last failed open, empty after a
+successful open or a close), `errorCode` (errno, or the Win32 error; 0 when not
+known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4 other),
+`group` (the group whose membership would grant access; set only for a Linux
+permission failure where that is the remedy), `errorDialogVisible` (the "Serial
+Port Open Failed" dialog is showing), `openRequested` (the session's
+`SerialPortOpen` request; a failed open withdraws it), `autoOpen` (the startup
+preference). `available` is false in builds without Qt SerialPort. A trailing
+property narrows it: `get serial open` → `{"value":false}`. To prove the failure
+path without transmitting, select a port the user cannot open (or one that is
+not present), run `invoke serialOpenButton click`, then assert `open=false`,
+`error` non-empty and `errorDialogVisible=true`. Use `serialCloseButton` for
+the serial PTT/CW **Close** control.
 
 ### `get titlebar`
 Read the unified 52 px title bar — the single strip that owns the brand mark,
@@ -3254,12 +3647,19 @@ tab is actually showing it. `radios.discovered[].canRename` says whether the swi
 offers Rename… for that radio (client-owned nickname) or routes to Radio
 Setup instead.
 `radios.overflowing` reports whether the bounded tab viewport is
-currently clipping configured radios. `radios.tabs[].visibleInTabs` is the
-retained tab preference and `visible` is current widget visibility (which can
-also change in minimal mode). `radios.tabs[].linkCarrier` identifies
-the one tab carrying discovery/heartbeat state. `radios.tabs[].kind` distinguishes `radio` from `workspace`. Radio `status` is
-one of `connected` / `available` / `in use`, lower-case and untranslated.
-AetherLab has `status: "workspace"` and never carries the radio link indicator.
+currently clipping configured shortcuts. The app supplies up to two recent radio
+shortcuts plus independent workspace tabs. `radios.discovered` retains the full
+saved/discovered drawer list; its `visibleInTabs` identifies current shortcuts.
+`radios.tabs[].visible` is widget visibility (which can also change in minimal mode). `radios.tabs[].linkCarrier` identifies
+the one tab carrying discovery/heartbeat state. `radios.tabs[].status` is one of `connected`, `available`,
+`in use`, `saved`, `unavailable`, `sign-in required`, `connecting`, `disconnecting`, or `failed` — a lower-case,
+untranslated token. `serial` identifies the hardware separately from the stable workspace tab `id`;
+`location` names its saved Location. `canConnect`, `connectReason`, and `canCancel` describe connection
+availability. `radios.contextMenuVisible` reports an open per-tab menu. `radios.reordering` is true during a tab reorder drag.
+The `radios.tabs` array is in visual order; inspect it after `drag radioTab_<id> <dx> 0`, then restart
+the same isolated settings profile and compare the order. A drag changes neither `activeId` nor the session.
+`kind` distinguishes radio tabs from workspace tabs. AetherLab has `status: "workspace"`
+and never carries the radio-link indicator.
 The text the tab *renders* is sentence case and translated (`Connected`,
 `Available`, `In use`, and `Link lost` while the link alarm is up), so
 `statusLine` and `accessibleName` deliberately disagree with `status` on
@@ -3280,16 +3680,17 @@ use QWidget window operations; they do **not** prove a native traffic-light
 click, native hover menu, or Windows Snap Layouts. Those require native UI
 testing on the target OS.
 
-The radio switcher is also drivable with existing generic bridge verbs:
-`invoke radioSwitcherSearch setText <query>`,
-`invoke radioSwitcherActions_<radio-id> click`, then invoke the visible menu's
-`radioSwitcher_disconnect_<radio-id>`, `radioSwitcher_rename_<radio-id>`,
-`radioSwitcher_setup_<radio-id>`, or `radioSwitcher_remove_<radio-id>` action.
-Removed tabs offer `radioSwitcher_restore_<radio-id>`. These are widget/action
-targets, not new bridge verbs. `radioNicknameEditor` and `saveRadioNickname`
-exercise client-owned naming. Radio-owned naming uses Radio Setup instead.
-`connectManuallyRow` opens the IP connection page, and `radioSwitcherRescan`
-requests discovery without connecting. Inspect enabled states before invoking.
+Open a tab's real context menu with `titlebar showRadioMenu <id>`, then use generic `invoke` on
+`radioSwitcher_connect_<id>`, `radioSwitcher_disconnect_<id>`, `radioSwitcher_cancel_<id>`,
+`radioSwitcher_rename_<id>`, `radioSwitcher_settings_<id>`, or `radioSwitcher_remove_<id>`.
+Inspect enabled states and status tips before invoking. Opening a menu never activates its radio.
+`radioSwitchConfirm` accepts a replacement; `radioSwitchRetry` and `radioSwitchReconnectPrevious`
+exercise failure recovery. Rename uses `connectionProfileName` and the existing profile editor.
+
+`titlebar showDiscovery` retains the searchable saved/discovered picker for inspection and restoration;
+its menus use the same actions. The title-bar **⋯ More radios** opens this drawer.
+`connectManuallyRow` opens Locations, preserving the browsed context. In the connection dialog, `connectionRadioRestoreTab`
+restores a saved tab and `connectionBackToStation` returns from IP recovery to Locations.
 
 ```json
 → {"cmd":"titlebar","action":"selectRadio","target":"1234-5678-9012-3456"}
@@ -3299,8 +3700,9 @@ requests discovery without connecting. Inspect enabled states before invoking.
 
 | Action | Effect |
 |---|---|
-| `selectRadio <id>` | Clicks the radio tab whose `id` matches; errors if there is no such tab. |
-| `showDiscovery` | Opens the "Discovered radios" popover the `+` button owns. |
+| `selectRadio <id>` | Clicks the visible tab matching its workspace ID (or hardware serial). Requests connect/switch; the active highlight follows successful connection. |
+| `showRadioMenu <id>` | Opens the visible tab’s context menu without selecting or connecting it. |
+| `showDiscovery` | Opens the searchable saved/discovered radio picker. |
 | `minimize` / `maximize` / `close` | Activates the matching caption control. |
 
 Every action is validated synchronously — an unknown action or a missing tab
@@ -3368,6 +3770,12 @@ over loopback and offers two profiles after draining the init burst through
 Removes the external-WebSocket dependency for TCI/DAX lifecycle testing.
 Requires the TCI server to be running (toggle via `invoke tciEnable click` if
 needed).
+
+A payload that sets drive (`drive:<trx>,<value>` or `tune_drive:<trx>,<value>`)
+needs no TX permission (#5851). While `AETHER_AUTOMATION_TX_MAX_POWER` is armed,
+a SET above the ceiling (or one whose value cannot be read as `trx,power`) is
+refused; at or below it, it is sent. The read forms (`drive:0;`) stay open.
+External TCI clients are not affected.
 
 ```json
 → {"cmd":"tci","action":"start"}            // optional value = port
@@ -3447,6 +3855,16 @@ the request to the radio path but radio-authoritative keyed state never returned
 Read that snapshot beside `civ incident`: together they distinguish WebSocket
 ingress, TCI routing, CI-V scheduling, the serial data pipe, the RS-BA1 lease,
 and broad UDP/socket loss.
+
+`txAudio` in the same snapshot counts TX audio frames from TCI clients:
+`frames_in`, `frames_forwarded` to the audio engine, and `dropped` by reason
+(`not_tx_client`: the sender does not hold transmit, which includes a refused
+key-up; `tx_context_closed`; `malformed`), with `last_drop`. The same counts
+are `feed.tci` in [`get daxtx`](#get-daxtx)'s `txChain`, beside what the audio
+engine then did with the forwarded frames. A client whose audio shows only as
+`not_tx_client` never reached the radio. Every forwarded frame is one
+`blocks_in` there, including one dropped as `wspr_active` while the built-in
+WSPR beacon is sending.
 
 For Icom, `unkeySettleCount` counts the bounded TCI presentation barriers used
 after an owned unkey. A growing `suppressedRekeyCount` means delayed CI-V
@@ -3610,7 +4028,7 @@ Capture points:
 | `raw` | Flex/Kiwi float32 stereo PCM as it enters AudioEngine, useful for arrival-timing diagnostics |
 | `post` | Source-tagged Flex/Kiwi float32 stereo after client DSP/resampling, just before each source output FIFO |
 | `output` | Source-tagged Flex/Kiwi float32 stereo as the final mixer consumes each source FIFO; this is the Auto Assist estimator timing point |
-| `final` | Final mixed float32 stereo bytes accepted by the RX audio sink |
+| `final` | Final float32 stereo mix, for the frames the RX audio sink accepted. On a mono RX device (`channel_count` 1 in `get audio`) the sink is written their (L+R)/2 downmix, and the capture keeps the stereo mix (`channels: 2`) |
 
 The JSON file contains chunks with `point`, `source`, optional `sourceId`,
 `sampleRate`, `channels`, `format: "float32le"`, `startNs`, `frames`, and
@@ -3848,9 +4266,9 @@ other side has.
 → {"cmd":"health"}
 ← {"ok":true,"connected":true,"rows":[
      {"key":"micLevel","section":"Transmit voice chain",
-      "label":"Mic slider (0-100, 50 = unity)","value":80},
+      "label":"Mic slider (0-100 %, client PC mic gain, 100 = unity)","value":80},
      {"key":"micGainAppliedLinear",
-      "label":"Mic gain at the modulator (linear)","value":15.849},
+      "label":"Mic gain at the modulator (linear)","value":1.0},
      {"key":"rfPowerPercent","label":"Drive requested (0-100)","value":60},
      {"key":"txDriveRegister","label":"Drive written (raw 0-255)","value":153},
      {"key":"txDriveGated","label":"Drive held at 0 by the TX gate","value":false},
@@ -4230,6 +4648,74 @@ Icom CI-V and RS-BA1 session diagnostics. The read-only actions work in an
 observe-only bridge; raw injection remains TX-gated because arbitrary CI-V can
 key or retune the radio.
 
+For MAIN/SUB profiles, `civ profile` includes receiver-bound `scopeFrames`,
+`scopeAgeMs`, `audioFrames` and `audioRms`. Scope counters count accepted native
+sweeps; audio frames count processed input sample frames before monitor gain
+or mute, including any transport loss-concealment silence. These are separate
+from repaint/FPS counters and do not establish exact received sample time or
+loss-free network replay.
+
+MAIN/SUB profiles also report `visible`, `scopeEdgeSlot`, `borrowedEdgeSlot`,
+`borrowedScopePresets` (original range/slot contents), `subOpening`, `subClosing`
+and `dualWatchOwned`. Use `pan create` / `pan close` through the normal model
+path to test MAIN-only connection, confirmed SUB enable and retirement. Closed
+SUB scope frames must not recreate its pane. Background drag and zoom must
+change radio-reported window edges, preserve both dial frequencies and leave
+the other receiver's window unchanged, including when both use the same band.
+
+For Icom antenna checks, use `slice select <id>` before `slice rxant <port>`.
+`get slice <id>` reports `rxAntennaList` and `txAntennaList` alongside the
+current values. The bridge returns `requested: true` when it submits a choice.
+The backend can still refuse it or cancel it before dispatch. Confirm the result
+with `get slice <id> rxAntenna` and the tagged `29 <receiver> 12` reply in
+`civ trace`.
+
+`modulationInputs` reports separate DATA OFF/D1/D2/D3 menu numbers and
+radio-read source values/names. Missing values mean no readback yet. These
+are global menus, selected by the TX receiver's DATA variant, not local focus.
+`txReceiver` and `txFrequencyHz` expose split and actual `1C 03` readback;
+`pendingTxReceiver` is present while a VFO TX selection is unconfirmed.
+`lanOutput` is `-1` until the AF/IF menu answers, `0` for AF and `1` for IF.
+Both unknown and IF withhold PC receive audio. An unknown value lasting five
+seconds produces one configuration warning per connection; a late AF reply
+opens the receive audio path. Scope size/mode rejection logs under
+`aether.icom.pan` are limited to one warning per five seconds and include
+expected/received waveform counts or the unsupported mode.
+
+On IC-7610, IC-7760 and modern-scope IC-785x, `civ dualwatch on` and
+`civ dualwatch off` request the `07 C2` setting. The IC-7110 uses `16 59`.
+Connection startup reads Dualwatch. After a change, use `civ profile` to
+check the radio-confirmed `dualWatch` boolean (null until known).
+
+On the IC-7110, `civ scopesource main` or `civ scopesource sub` selects the
+single streamed scope with `27 12`. In `civ profile`, `selectedBand` is the
+front-panel control focus, `scopeSource` is the radio-confirmed scope source,
+and `scopeFrameSource` identifies the accepted waveform. These fields use
+`0` for MAIN and `1` for SUB. The single editable slice belongs to MAIN.
+SUB is a scope preview. The app reports a CI-V refusal in the status bar.
+Scope selection and Dualwatch changes require a writable bridge and work
+with TX automation disabled. `scope.enabled` and
+`scope.outputEnabled` report the scope display and waveform-output switches.
+`lanOutput` reports the Wi-Fi output setting from SET 0122. Its values are
+`-1` while unknown, `0` for AF and `1` for IF. Only AF opens the shared
+station monitor.
+
+`civ scopepreset <range> <slot>` requests a preset read; adding `<lower-Hz>
+<upper-Hz>` explicitly writes whole-kHz edges inside that range, up to 1 MHz
+wide. `civ scopeslot <receiver> <slot>` selects a physical scope's edge slot.
+Both are narrow RX/configuration actions, not arbitrary CI-V injection. Confirm
+`scopePresetValues` / receiver `scopeEdgeSlot` in `civ profile`. These actions
+support exact restore checks without enabling TX automation. `scopeRestoring`
+marks the bounded disconnect phase, which serializes saved preset/selection
+writes and waits for matching readbacks before deauthenticating.
+
+`civ session` also exposes `transport.media`: `receivedPackets`,
+`receivedFrames`, `concealedFrames`, `concealmentBlocks`, `rxChannels` and
+`sampleRateHz`. Frame counts are per channel at the negotiated source rate.
+Received frames exclude inserted silence; outer UDP idles do not add media
+frames. Compare counter deltas within one connection, and report concealment
+separately from speaker underruns or renderer FPS.
+
 **`civ session`** reports the media lease and each independent UDP stream:
 
 ```json
@@ -4565,6 +5051,8 @@ Bare-line forms: `modem profile hf300`, `modem on`, `modem digi status`,
 
 These verbs **key the live transmitter** and are refused unless the app was
 launched with `AETHER_AUTOMATION_ALLOW_TX=1` (the same rail as a keying `invoke`).
+The exception is [`transmit`](#transmit), which sets drive and never keys: it
+needs no TX permission, and the power ceiling bounds it (#5851).
 A force-unkey watchdog (`AETHER_AUTOMATION_TX_MAX_MS`, default 20 s) drops an
 automation-originated continuous key that runs too long, and the bridge
 force-unkeys its own active TX lease on stop. Merely enabling TX permission
@@ -4640,18 +5128,18 @@ antenna gates in [`TX_TEST_PROMPT.md`](automation/TX_TEST_PROMPT.md).
 
 ### `transmit`
 Set the transmit drive — `rfpower` (RF Power) or `tunepower` (Tune Power), 0..100.
-TX-gated like `key`, and the gate is reported **before** the value is validated so
-it cannot be probed with nonsense.
+Not TX-gated: drive never keys, so it needs no TX permission (#5851). What bounds
+it is the power ceiling.
 
 The value is additionally **clamped to `AETHER_AUTOMATION_TX_MAX_POWER`**. That
 ceiling is enforced elsewhere in `invoke()`'s widget path, keyed on the control's
-accessible name, so a verb reaching `TransmitModel` directly would otherwise inherit
+`markTxSetpoint()` marker, so a verb reaching `TransmitModel` directly would otherwise inherit
 no bound at all — on the surface most likely to be feeding a transverter or an
 amplifier. When a request is clamped the reply says so rather than quietly honouring
 a different number than was asked for.
 
 ```json
-→ {"cmd":"transmit","action":"rfpower","value":"25"}   # gated
+→ {"cmd":"transmit","action":"rfpower","value":"25"}
 ← {"ok":true,"transmit":"rfpower","rfPower":25,"tunePower":10}
 
 → {"cmd":"transmit","action":"rfpower","value":"90"}   # ceiling of 30 in force
@@ -4696,13 +5184,21 @@ Every failure is a one-line object: `{"ok":false,"error":"<message>"}` — e.g.
 
 ---
 
-## Stick Pro analyzer bring-up
+## RigExpert Stick analyzer bring-up
 
 `lab status|devices|connect <index>|sweep <startHz> <stopHz> <intervals> isolated|stop|disconnect`
 controls the AetherLab USB proof of concept (RFC #6471). `status`
 returns identity, all accepted raw/derived samples, count hypothesis, terminal
 state and the last 128 HID reports. `devices` explicitly scans normal-mode
-Stick Pro interfaces. `connect` queries VER/FULLINFO and never starts RF.
+Stick 230, 500, Pro and XPro interfaces. `connect` queries VER/FULLINFO and
+requires an identity matching the USB model; it never starts RF.
+
+`model`, `experimental`, `minFrequencyHz` and `maxFrequencyHz` are included in
+session and device metadata. `identityVerified` reports whether the session
+received a matching VER identity. `supportedModels` lists all four profiles.
+Stick 230, 500 and XPro are experimental with hardware testing pending. Limits
+are 0.1–230, 0.1–500, 0.1–600 and 0.1–1000 MHz respectively. A Pro profile does
+not imply full qualification; the existing limited bench evidence still applies.
 
 Acquisition requires `AETHER_AUTOMATION_ALLOW_LAB_RF=1` on the app process and
 an explicit `isolated` token. This permission is separate from radio TX.
@@ -4718,7 +5214,7 @@ The app must be connected to the instrument on the MCP server's host.
 See [the implementation and qualification guide](./rigexpert-usb-poc.md).
 
 AetherLab is embedded in the main window. Invoke `aetherLabAction` to open it,
-`radioSwitcherAetherLab` in the open **+** popover, or `radioTab_aetherlab`
+`radioSwitcherAetherLab` in the open **More radios** drawer, or `radioTab_aetherlab`
 after first use. Invoke `aetherLabReturn` to stop the analyzer session and
 restore the radio workspace. The `titlebar` tab model distinguishes
 `kind: "workspace"` / `status: "workspace"` from radio entries, and the radio
@@ -4822,8 +5318,12 @@ when canvas mode is enabled. Valid IDs are `1`, `2v`, `2h`, `2h1`, `12h`,
 `3v`, `2x2`, `4v`, `3h2`, `2x3`, `4h3`, and `2x4`.
 
 Pan creation and removal settle asynchronously. The initial reply includes
-`targetPanCount`, active-main `panCount`, global `globalPanCount`, and
-`settling`. Poll `workspace status` until the active main surface has the
+`layout`, `targetPanCount`, active-main `panCount`, global `globalPanCount`,
+and `settling`. When a smaller layout's close is refused (a keyed TX pan, a pan
+another client owns), the shrink stops there and no earlier pan closes in its
+place. `layout` and `targetPanCount` then describe the layout actually applied
+to the pans that remain, which is also the `PanadapterLayout` that is saved;
+`layout` is the previous layout when nothing closed. Poll `workspace status` until the active main surface has the
 target pan count before asserting its live rectangles. Floating pans and pans
 on extra surfaces are outside that count and remain untouched. To prove the
 rectangles persisted, disable and re-enable canvas mode (or restart with the
@@ -4894,8 +5394,8 @@ The complete registry, generated from the `add(...)` table in `AutomationServer.
 
 `droopcal status|start|stop|apply|discard` requires a connected ANAN backend
 with `hostDroopCalibration`. Other families refuse the request before any
-backend call. `start` measures the receiver noise floor across ANAN's six
-DDC0 rates; use an antenna termination as described in Radio Setup → Droop
+backend call. `start` measures RX1's noise floor across ANAN's six DDC
+rates; use an antenna termination as described in Radio Setup → Droop
 Correction. `stop` keeps the partial result, `apply` installs and saves it,
 and `discard` drops the staged measurements.
 
@@ -4932,13 +5432,15 @@ socket-free production-router tests; live firmware, visible GUI meters and
 audio devices require separate hardware validation.
 
 <!-- BEGIN GENERATED VERB TABLE (tools/gen_bridge_docs.py) -->
-<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 81 verbs. -->
+<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 84 verbs. -->
 
 | Verb | Aliases | Description |
 |---|---|---|
+| `agentActivity` | — | Report operator-visible activity on a held connection (JSON text, empty to release) |
 | `ping` | — | liveness check → app + version + build identity + whether a token is required |
 | `verbs` | — | list every bridge verb with aliases and help (this table) |
 | `dumpTree` | — | serialize the full widget tree as JSON |
+| `repaintScheduling` | — | repaintScheduling <on\|off> — compare display-paced window repaint delivery; does not change radio state |
 | `floors` | — | per-pan measured noise + display floor (dBm) |
 | `gauge` | `gauges` | gauge [<target>] — value, peak and painted fraction of one gauge, or every gauge when no target is given |
 | `text` | `getText` | text <target> — full plain text of a QTextEdit/QPlainTextEdit view |
@@ -4961,8 +5463,9 @@ audio devices require separate hardware validation.
 | `clickAt` | `clickat` | clickAt <x> <y> \| clickAt <target> <x> <y> — TX-guarded coordinate click |
 | `invoke` | — | invoke <target> <action> [value…] — drive a control (TX-guarded) |
 | `get` | — | get <model> [selector] [property] — live model snapshot; get eqstats [selector] [reset] reports Client EQ paint/cache counters |
+| `daxTx` | `daxtx` | daxTx <take\|release\|status> — this client's DAX TX stream ownership; never keys TX |
 | `meterwindow` | — | meterwindow <start [duration_ms]\|status\|stop> — bounded meter ages and unrounded peaks; never keys TX |
-| `connect` | — | connect <list\|show\|hide\|local\|ip\|wait> [args] |
+| `connect` | — | connect <list\|profiles\|profile stations\|operators <id>\|show\|hide\|local\|ip\|wait> [args] |
 | `disconnect` | — | disconnect from the radio |
 | `txtest` | — | txtest <twotone\|off> — TX-gated test signal |
 | `atu` | — | atu <bypass\|start> — antenna tuner (start is TX-gated) |
@@ -4974,21 +5477,21 @@ audio devices require separate hardware validation.
 | `tune` | — | tune <mhz> [sliceId] — set a slice frequency (default: the active slice) |
 | `freqcal` | — | freqcal [get\|set <ppb>\|from_vfo <reference_mhz>\|reset] — manual frequency calibration (radios that cannot calibrate themselves) |
 | `bandscope` | — | bandscope [status\|on\|off] — Hermes-Lite 2 wideband bandscope gate (endpoint 0x04); uncalibrated pre-DDC ADC headroom, reported in `health` |
-| `droopcal` | — | droopcal [status\|start\|stop\|apply\|discard] — ANAN-G2 DDC0 droop calibration sweep (radios with a measured DDC edge droop) |
+| `droopcal` | — | droopcal [status\|start\|stop\|apply\|discard] — ANAN-G2 DDC droop calibration sweep (radios with a measured DDC edge droop) |
 | `targettune` | — | targettune <mhz> — absolute tune through band-stack preselection |
 | `memory` | — | memory activate <index> [panId] — recall a radio memory |
 | `cwx` | — | cwx <send\|speed\|stop> [args] — CWX keyer (send is TX-gated) |
 | `sim` | — | sim <swr\|dropslice\|stallscope\|disconnect\|malformed\|clear> [arg] — demo fault injection (RFC #4288; only valid when the demo is connected) |
 | `record` | — | record <start\|stop\|status\|path\|dir> [args] |
 | `testtone` | — | testtone <on\|off> [freqHz levelDb] |
-| `pan` | — | pan <create\|add\|remove\|close\|center\|rfgain\|autorfgain\|float\|dock> [value] — float/dock drive PanadapterStack's real reparent path (#4864); autorfgain takes on\|off, 'mode <bandscope\|ramp\|probe\|binary>' for which control law, or 'floor <dB>' for how far below the operator's own RF gain an automatic control may go |
+| `pan` | — | pan <create\|add\|remove\|close\|center\|range\|rfgain\|autorfgain\|float\|dock> [value] — float/dock drive PanadapterStack's real reparent path (#4864); autorfgain takes on\|off, 'mode <bandscope\|ramp\|probe\|binary>' for which control law, or 'floor <dB>' for how far below the operator's own RF gain an automatic control may go |
 | `workspace` | — | workspace <status\|enable\|disable\|edit\|place\|list\|switch\|create\|bind\|import-floats\|pan-layout\|palette\|window\|move\|add> — the canvas, its workspaces and its extra windows as data; arg shapes in docs/automation-bridge.md (#4887 ph4/ph6/ph7) |
 | `layout` | — | layout <rearrange <id>\|get> — splitter layout exerciser |
 | `scale` | — | scale [pct] — report/persist the UI scale factor |
 | `panmessage` | — | panmessage <add\|remove\|clear\|list> <pan> [id timeout [tone=…] title\|detail] |
 | `dss` | — | dss <snapshot\|reset\|inject\|scrollback\|live> [pan] [args] |
 | `streams` | — | streams [radio\|inventory\|resync\|refresh\|reset] — stream diagnostics |
-| `lab` | — | lab <status\|devices\|connect index\|sweep startHz stopHz intervals isolated\|stop\|disconnect> — Stick Pro USB PoC (RF requires AETHER_AUTOMATION_ALLOW_LAB_RF=1) |
+| `lab` | — | lab <status\|devices\|connect index\|sweep startHz stopHz intervals isolated\|stop\|disconnect> — RigExpert Stick USB PoC (RF requires AETHER_AUTOMATION_ALLOW_LAB_RF=1) |
 | `devices` | — | devices <list\|ulanzi\|ulanzi-start\|ulanzi-stop> — external-device diagnostics and lifecycle control |
 | `modem` | `aethermodem` | modem <status\|profile hf300\|profile vhf1200\|on\|off\|preamble <flags\|auto>\|digi [status\|on\|off\|beacon]> — AetherModem demod profile, TXDELAY, RX tap, WIDE1-1 fill-in digipeater, and decoder health |
 | `link` | `ax25` | link <status\|connect <call> [via <digi>]\|disconnect\|mycall <call>\|listen <call>\|alias <call>\|pms on\|off> — connected-mode AX.25 terminal + mailbox, with measured RTT vs configured T1 |
@@ -4997,15 +5500,15 @@ audio devices require separate hardware validation.
 | `audioCapture` | — | audioCapture <start\|stop\|status\|read\|probeNr2Stereo\|probeDspStereo> [args] — RN2 probe accepts rate=Legacy24k\|Native48k output=PreserveRxStereo\|ProcessedMono blocks=<frames,...> |
 | `txwaterfall` | — | txwaterfall <on\|off> — show keyed TX in the waterfall |
 | `liveness` | — | liveness — per-class data ages and the producer->consumer meter join |
-| `civ` | — | civ <wake <model-id-hex> <address-hex>\|send <hex>\|trace [all]\|session\|scheduler\|incident> — CI-V inject, frame trace, lease/scheduler health, or last incident (Icom; send is TX-gated) |
+| `civ` | — | civ <wake <model-id-hex> <address-hex>\|send <hex>\|trace [all]\|profile\|dualwatch on\|off\|scopesource main\|sub\|scopepreset <range> <slot> [lower-Hz upper-Hz]\|scopeslot <receiver> <slot>\|session\|scheduler\|incident> — CI-V inject, frame trace, receiver profile, lease/scheduler health, or last incident (Icom; send is TX-gated) |
 | `controls` | — | controls <map\|meters\|scrub [id\|plane]> — the CI-V control and meter registry joined against what is actually wired, and a linkage check that drives every settable control without moving any of them (Icom) |
-| `radiocert` | — | radiocert <tune\|rx\|tx\|meters\|all\|persist> [freqMhz] [sql=<MHz>] — bring-up diagnostic; sql= is the steady carrier the meters squelch-scale stage measures; persist is a read-only snapshot for tools/radiocert_persist.py (tx/meters key) |
-| `transmit` | — | transmit <rfpower\|tunepower> <0..100> — transmit drive (TX-gated) |
+| `radiocert` | — | radiocert <tune\|rx\|tx\|meters\|all\|persist> [freqMhz] [sql=<MHz>] [tone=<dBFS>] — bring-up diagnostic; sql= is the steady carrier the meters squelch-scale stage measures; tone= is the rf and meter-scale stages' test-tone level (default -20, -60 to -3); persist is a read-only snapshot for tools/radiocert_persist.py (tx/meters key) |
+| `transmit` | — | transmit <rfpower\|tunepower> <0..100> — transmit drive (bounded by the power ceiling) |
 | `key` | — | key <ptt on\|off \| mox> — semantic keying (TX-gated) |
 | `station` | — | station <name> — set the GUI-client station name |
 | `resize` | — | resize <w> <h> [target] — resize a window |
 | `window` | — | window <maximize\|restore\|minimize\|fullscreen> [target] |
-| `titlebar` | — | titlebar <selectRadio <id>\|showDiscovery\|minimize\|maximize\|close> — drive the unified title bar's own controls |
+| `titlebar` | — | titlebar <selectRadio <id>\|showRadioMenu <id>\|showDiscovery\|minimize\|maximize\|close> — drive the unified title bar's own controls |
 | `applet` | — | applet <dock <left\|right>\|float <on\|off>\|show\|hide\|state> — drive the applet panel's dock side, floating and visibility |
 | `shortcut` | — | shortcut <id> — fire a ShortcutManager/MIDI action (TX-gated) |
 | `keyevent` | — | keyevent <press\|release> <action-id\|key-seq> — inject a real key edge through the app event filter (momentary shortcuts only — PTT hold, and the CW keys once bound: their ids ship unbound, so KeyInjectUnbound until the operator binds them in Configure Shortcuts; press is TX-gated; a literal Tab/Backtab moves focus yet reports consumed) |

@@ -22,13 +22,14 @@
 #include "core/MacMicPermission.h"
 #include "core/AppActivity.h"
 #include "core/AutomationServer.h"
+#include "core/control/AppControlHost.h"
 #include "QtPlatformChoice.h"
 
 #ifdef Q_OS_MACOS
 #include "MacStartupAbortGuard.h"
 #endif
 
-#include "core/backends/hl2/Hl2EmergencyStop.h"
+#include "core/FatalSignalRelease.h"
 
 #include <QApplication>
 #include <QGuiApplication>
@@ -38,6 +39,7 @@
 #include <optional>
 #include <QStyleFactory>
 #include <QDir>
+#include <QFileInfo>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QFile>
@@ -47,6 +49,7 @@
 #include <QTimer>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 #ifdef _WIN32
 #include <io.h>
@@ -279,6 +282,35 @@ static int runInstallCli(int argc, char* argv[])
     }
     return EXIT_SUCCESS;
 }
+
+// ── `AetherSDR --aetherd [options]` — the headless engine of this release ─────
+// An AppImage only ever starts this binary, so a service that wants the engine
+// (aetherd) from the AppImage, or from an install, asks for it here. aetherd sits
+// beside this binary; exec replaces this process, so a service manager's signals
+// reach aetherd itself. Nothing of the app starts first: no Qt, no settings.
+static int runAetherd(int argc, char* argv[])
+{
+    // /proc/self/exe directly: binaryDir()'s fallback needs a QCoreApplication,
+    // and none exists here.
+    const QString exe = QFileInfo(QStringLiteral("/proc/self/exe")).symLinkTarget();
+    const QString dir = exe.isEmpty() ? QString() : QFileInfo(exe).absolutePath();
+    if (!QDir::isAbsolutePath(dir)) {
+        // No /proc/self/exe: never resolve "aetherd" against the working directory.
+        std::fprintf(stderr, "AetherSDR: cannot start the headless engine: this binary's directory is unknown\n");
+        return 127;
+    }
+    const QByteArray path = QDir(dir).filePath(QStringLiteral("aetherd")).toLocal8Bit();
+    std::vector<char*> args;
+    args.push_back(const_cast<char*>(path.constData()));
+    for (int i = 2; i < argc; ++i) {
+        args.push_back(argv[i]);
+    }
+    args.push_back(nullptr);
+    ::execv(path.constData(), args.data());
+    std::fprintf(stderr, "AetherSDR: cannot start the headless engine %s: %s\n",
+                 path.constData(), std::strerror(errno));
+    return 127;
+}
 #endif
 
 // The Qt platform-selection decision made on a Wayland session, recorded before
@@ -314,6 +346,15 @@ int main(int argc, char* argv[])
 #ifdef Q_OS_LINUX
     if (argc >= 2 && qstrcmp(argv[1], "--install") == 0) {
         return runInstallCli(argc, argv);
+    }
+    if (argc >= 2 && qstrcmp(argv[1], "--aetherd") == 0) {
+        return runAetherd(argc, argv);
+    }
+#else
+    if (argc >= 2 && qstrcmp(argv[1], "--aetherd") == 0) {
+        // Never start the app (and its radio auto-connect) in the engine's place.
+        std::fprintf(stderr, "AetherSDR: --aetherd is available only on Linux\n");
+        return 127;
     }
 #endif
 
@@ -476,12 +517,11 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    // Release the Hermes-Lite 2 if this process is killed or crashes: a signal
-    // skips Hl2Backend's destructor, and an HL2 never told to stop keeps streaming,
-    // then ignores discovery until power-cycled. Installed after the macOS startup
-    // guard restores SIGABRT so the guard can't overwrite it. No-op while
-    // disconnected; see Hl2EmergencyStop.h for why it acts inside the handler.
-    AetherSDR::hl2::installEmergencyStopSignalHandlers();
+    // Release the radio if this process is killed: a signal skips every
+    // destructor (an HL2 never told to stop streams on, then ignores discovery
+    // until power-cycled). Installed after the macOS startup guard restores
+    // SIGABRT so the guard can't overwrite it. No-op while disconnected.
+    AetherSDR::installFatalSignalRelease();
 
     app.setApplicationName("AetherSDR");
     app.setApplicationVersion(AETHERSDR_VERSION);
@@ -647,7 +687,7 @@ int main(int argc, char* argv[])
     {
         QDir rootDir(configRoot);
         // App debug logs — every aethersdr-*.log, plus the aethersdr.log
-        // symlink (we remove it; LogManager will recreate inside logs/).
+        // alias (LogManager recreates it inside logs/ on POSIX only).
         for (const QString& f : rootDir.entryList({"aethersdr-*.log"},
                                                   QDir::Files | QDir::Hidden)) {
             const QString src = configRoot + "/" + f;
@@ -746,31 +786,6 @@ int main(int argc, char* argv[])
                 qWarning().noquote() << lines.at(1);
             }
         }
-
-        // Symlink aethersdr.log → latest timestamped file (for Support dialog)
-        const QString symlink = logDir + "/aethersdr.log";
-#ifdef Q_OS_UNIX
-        // Atomic replace: create temp symlink, then rename() over the old one.
-        // POSIX guarantees rename() is atomic within a single filesystem,
-        // closing the TOCTOU window that the previous remove()+link() pair
-        // left open between the two calls. (Principle XIV)
-        const QByteArray symlinkBytes = symlink.toLocal8Bit();
-        const QByteArray tmpBytes     = (symlink + QStringLiteral(".new")).toLocal8Bit();
-        const QByteArray targetBytes  = logPath.toLocal8Bit();
-        ::unlink(tmpBytes.constData());  // clear stale temp from a prior crash
-        if (::symlink(targetBytes.constData(), tmpBytes.constData()) != 0) {
-            qWarning("failed to create temp log symlink: %s", strerror(errno));
-        } else if (::rename(tmpBytes.constData(), symlinkBytes.constData()) != 0) {
-            qWarning("failed to rename log symlink into place: %s", strerror(errno));
-            ::unlink(tmpBytes.constData());
-        }
-#else
-        // Windows: QFile::link creates a .lnk shortcut; non-atomic is
-        // acceptable here since the symlink is only consumed by the
-        // Support dialog locally.
-        QFile::remove(symlink);
-        QFile::link(logPath, symlink);
-#endif
     } else {
         fprintf(stderr, "Warning: could not open log file %s\n", logPath.toLocal8Bit().constData());
     }
@@ -825,6 +840,27 @@ int main(int argc, char* argv[])
         const bool bridgePersisted = AetherSDR::AutomationBridgeSettings::enabled();
         if (qEnvironmentVariableIsSet("AETHER_AUTOMATION") || bridgePersisted)
             window.startAutomationBridge();
+
+        // --control-socket <name>: serve aetherd's local v1 control endpoint for
+        // this window's radio, receive verbs only, so an on-radio panel daemon
+        // can drive the radio the app holds (docs/aetherd-app-control-socket.md).
+        // Off unless asked for. Declared after the window, so it goes first.
+        std::unique_ptr<AetherSDR::control::AppControlHost> controlHost;
+        if (const QStringList args = app.arguments();
+            args.contains(QStringLiteral("--control-socket"))) {
+            const QString name = args.value(args.indexOf(QStringLiteral("--control-socket")) + 1);
+            QString error;
+            if (!name.isEmpty() && !name.startsWith(QLatin1Char('-'))) {
+                controlHost = AetherSDR::control::AppControlHost::start(&window.radioModel(), name, &error);
+            } else {
+                error = QStringLiteral("--control-socket needs a name");
+            }
+            if (controlHost) {
+                qInfo() << "local control endpoint:" << controlHost->endpoint();
+            } else {
+                qWarning() << "local control endpoint not served:" << error;
+            }
+        }
 
         exitCode = app.exec();
     }

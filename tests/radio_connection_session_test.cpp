@@ -2,12 +2,14 @@
 // listener, network peer, discovery, or radio is used by this test.
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/FlexPttWireSession.h"
+#include "core/LogManager.h"
 
 #include <QSignalSpy>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QNetworkProxy>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QtTest>
 #include <algorithm>
 #include <cstring>
@@ -18,6 +20,8 @@ class MemorySocket final : public QTcpSocket {
 public:
     explicit MemorySocket(QObject* parent) : QTcpSocket(parent) { open(ReadWrite); }
     QByteArray input;
+    QByteArray output;
+    qint64 writeLimit{-2};
     int connectAttempts{0};
     qintptr reportedDescriptor{-1};
     // Report retained-engine state without creating or adopting an OS socket.
@@ -32,6 +36,12 @@ public:
     }
     qint64 bytesAvailable() const override { return input.size() + QTcpSocket::bytesAvailable(); }
 protected:
+    qint64 writeData(const char* data, qint64 size) override
+    {
+        const qint64 count = writeLimit == -2 ? size : std::min(size, writeLimit);
+        if (count > 0) { output.append(data, count); }
+        return count;
+    }
     qint64 readData(char* data, qint64 size) override
     {
         const qint64 count = std::min(size, qint64(input.size()));
@@ -70,6 +80,8 @@ public:
     {
         connection.m_state.store(ConnectionState::Disconnected);
     }
+    static void connectedState(RadioConnection& connection)
+    { connection.m_state.store(ConnectionState::Connected); }
     static void beginDemo(RadioConnection& connection) { connection.startSyntheticDemoConnect(); }
     static quint64 sessionGeneration(const RadioConnection& connection)
     {
@@ -90,9 +102,95 @@ public:
 };
 }
 
+// Status lines among the transport's lineReceived emissions.
+static int statusLines(const QSignalSpy& spy)
+{
+    int count = 0;
+    for (const QList<QVariant>& args : spy) {
+        count += args.at(0).value<AetherSDR::ParsedMessage>().type == AetherSDR::MessageType::Status;
+    }
+    return count;
+}
+
 class RadioConnectionSessionTest final : public QObject {
     Q_OBJECT
 private slots:
+    // A pan status carrying only WNB keys stays out of the RX log but still
+    // reaches status ingress; every other line keeps its RX log entry (#6069).
+    void wnbOnlyPanStatusSkipsRxLog()
+    {
+        // Force aether.connection debug on for this case only; reinstalling the
+        // previous filter re-applies whatever rules were in force before.
+        static QLoggingCategory::CategoryFilter previousFilter = nullptr;
+        previousFilter = QLoggingCategory::installFilter([](QLoggingCategory* category) {
+            if (previousFilter) { previousFilter(category); }
+            if (qstrcmp(category->categoryName(), "aether.connection") == 0) {
+                category->setEnabled(QtDebugMsg, true);
+            }
+        });
+        const auto restoreFilter = qScopeGuard([] { QLoggingCategory::installFilter(previousFilter); });
+        QVERIFY(lcConnection().isDebugEnabled());
+
+        RadioConnection connection;
+        MemorySocket* socket = RadioConnectionSessionTestAccess::attach(connection);
+        QSignalSpy lines(&connection, &RadioConnection::lineReceived);
+        static QStringList captured;
+        const auto handler = [](QtMsgType type, const QMessageLogContext& context, const QString& text) {
+            if (type == QtDebugMsg && qstrcmp(context.category, "aether.connection") == 0
+                && text.startsWith(QStringLiteral("RX:"))) {
+                captured.append(text);
+            }
+        };
+        const auto capture = [&](const QByteArray& bytes) {
+            captured.clear();
+            const QtMessageHandler previous = qInstallMessageHandler(handler);
+            RadioConnectionSessionTestAccess::feed(connection, *socket, bytes);
+            qInstallMessageHandler(previous);
+            return captured;
+        };
+
+        QVERIFY(capture("S0|display pan 0x40000000 wnb=1 wnb_level=50 wnb_updating=1\n"
+                        "S0|display pan 0x40000000 wnb=1 wnb_level=50 wnb_updating=0\n"
+                        "S0|display pan 0x40000000 wnb_updating=1\n").isEmpty());
+        QCOMPARE(statusLines(lines), 3);
+        const ParsedMessage second = lines.at(1).at(0).value<ParsedMessage>();
+        QCOMPARE(second.object, QStringLiteral("display pan 0x40000000"));
+        QCOMPARE(second.kvs.value(QStringLiteral("wnb_level")), QStringLiteral("50"));
+        QCOMPARE(second.kvs.value(QStringLiteral("wnb_updating")), QStringLiteral("0"));
+
+        const QStringList logged = capture(
+            "S0|display pan 0x40000000 center=14.225 wnb_updating=1\n"
+            "S0|display pan 0x40000000 removed\n"
+            "S0|display pan 0x40000000 removed wnb=0\n"
+            "S0|display pan 0x40000000 wnb_future=1 wnb_updating=0\n"
+            "R17|0|wnb_updating=1\n"
+            "S0|slice 0 wnb_updating=1\n");
+        QCOMPARE(logged.size(), 6);
+        QVERIFY(logged.at(0).contains(QStringLiteral("center=14.225")));
+        QVERIFY(logged.at(1).contains(QStringLiteral("removed")));
+        QCOMPARE(lines.size(), 9);
+    }
+
+    void commandWriteReportsActualByteOutcome()
+    {
+        RadioConnection connection;
+        MemorySocket* socket = RadioConnectionSessionTestAccess::attach(connection);
+        RadioConnectionSessionTestAccess::connectedState(connection);
+        using Result = FlexCommandSession::WriteResult;
+        socket->writeLimit = -1;
+        QCOMPARE(connection.dispatchCommand(1, QStringLiteral("info")), Result::NotWritten);
+        socket->writeLimit = 0;
+        QCOMPARE(connection.dispatchCommand(2, QStringLiteral("info")), Result::NotWritten);
+        socket->writeLimit = 3;
+        QCOMPARE(connection.dispatchCommand(3, QStringLiteral("info")), Result::Unknown);
+        QCOMPARE(socket->output, QByteArray("C3|"));
+        socket->output.clear();
+        socket->writeLimit = -2;
+        QCOMPARE(connection.dispatchCommand(4, QStringLiteral("info")), Result::Written);
+        QCOMPARE(socket->output, QByteArray("C4|info\n"));
+        QCOMPARE(socket->socketDescriptor(), qintptr(-1));
+    }
+
     void wrongFamilyExplicitSourceFailsBeforeDial()
     {
         RadioConnection connection;
@@ -172,7 +270,7 @@ private slots:
         RadioConnection connection;
         MemorySocket* socket = RadioConnectionSessionTestAccess::attach(connection);
         QSignalSpy connected(&connection, &RadioConnection::connected);
-        QSignalSpy statuses(&connection, &RadioConnection::statusReceived);
+        QSignalSpy statuses(&connection, &RadioConnection::lineReceived);
         RadioInfo info;
         // Independent compatibility expectation: do not obtain the input from
         // the production constant, which would hide an accidental serial change.
@@ -180,7 +278,7 @@ private slots:
         info.address = QHostAddress(QHostAddress::LocalHost);
         connection.connectToRadio(info);
         QTRY_COMPARE_WITH_TIMEOUT(connected.size(), 1, 1000);
-        QTRY_VERIFY_WITH_TIMEOUT(statuses.size() >= 4, 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(statusLines(statuses) >= 4, 1000);
         QCOMPARE(socket->connectAttempts, 0);
         QCOMPARE(socket->socketDescriptor(), qintptr(-1));
         QVERIFY(connection.isSyntheticDemo());
@@ -188,8 +286,9 @@ private slots:
         int waterfalls = 0;
         int pans = 0;
         for (const QList<QVariant>& status : statuses) {
-            const QString line = status.at(0).toString();
-            const QMap<QString, QString> fields = status.at(1).value<QMap<QString, QString>>();
+            const ParsedMessage message = status.at(0).value<ParsedMessage>();
+            const QString line = message.object;
+            const QMap<QString, QString> fields = message.kvs;
             if (line.startsWith(QStringLiteral("display waterfall "))) {
                 // 100 is a rate; replacing it with Demo's 48 ms cadence must fail.
                 QCOMPARE(fields.value(QStringLiteral("line_duration")), QStringLiteral("100"));
@@ -240,7 +339,7 @@ private slots:
         MemorySocket* socket = RadioConnectionSessionTestAccess::attach(connection);
         QStringList writes;
         RadioConnectionSessionTestAccess::beginPtt(connection, writes);
-        QSignalSpy messages(&connection, &RadioConnection::messageReceived);
+        QSignalSpy messages(&connection, &RadioConnection::lineReceived);
         RadioConnectionSessionTestAccess::feed(connection, *socket, "\n\r\n \n\t\r\n \t \n");
         QCOMPARE(messages.count(), 0);
         RadioConnectionSessionTestAccess::feed(connection, *socket,
@@ -414,7 +513,7 @@ private slots:
         QSignalSpy versions(&connection, &RadioConnection::versionReceived);
         QSignalSpy connected(&connection, &RadioConnection::connected);
         QSignalSpy responses(&connection, &RadioConnection::commandResponse);
-        QSignalSpy statuses(&connection, &RadioConnection::statusReceived);
+        QSignalSpy statuses(&connection, &RadioConnection::lineReceived);
         QSignalSpy pings(&connection, &RadioConnection::pingRttMeasured);
         feed(partial);
         if (boundary == 0) {
@@ -436,7 +535,7 @@ private slots:
         QCOMPARE(connected.size(), 1);
         QCOMPARE(connection.clientHandle(), 0x00ABCDEFu);
         QCOMPARE(responses.size(), 0);
-        QCOMPARE(statuses.size(), 0);
+        QCOMPARE(statusLines(statuses), 0);
         feed("R42|0|late\n");
         QCOMPARE(pings.size(), 0); // an old ping must not measure the new session
         QCOMPARE(socket->socketDescriptor(), qintptr(-1));
@@ -492,6 +591,28 @@ private slots:
         QCOMPARE(connected.size(), 1);
         connection.disconnectFromRadio();
     }
+    void deferredDemoCommandsKeepTheirOriginalSession()
+    {
+        RadioConnection connection;
+        RadioConnectionSessionTestAccess::attach(connection);
+        RadioConnectionSessionTestAccess::beginDemo(connection);
+        QTRY_VERIFY(connection.isConnected());
+        QSignalSpy statuses(&connection, &RadioConnection::lineReceived);
+        connection.writeCommand(1, QStringLiteral("slice tune 0 7.244"));
+        connection.writeCommand(2, QStringLiteral("slice set 0 mode=LSB filter_lo=-2800"));
+        connection.disconnectFromRadio();
+        RadioConnectionSessionTestAccess::beginDemo(connection);
+        QTRY_VERIFY(connection.isConnected());
+        QTest::qWait(100); // drain command echoes and both sessions' initial bursts
+        for (const QList<QVariant>& status : statuses) {
+            const ParsedMessage message = status.at(0).value<ParsedMessage>();
+            QVERIFY(message.kvs.value(QStringLiteral("RF_frequency")) != QLatin1String("7.244000"));
+            QVERIFY(message.kvs.value(QStringLiteral("mode")) != QLatin1String("LSB"));
+            QVERIFY(message.kvs.value(QStringLiteral("filter_lo")) != QLatin1String("-2800"));
+        }
+        connection.disconnectFromRadio();
+    }
+
     void newDemoSessionResetsOldBytes()
     {
         RadioConnection connection;

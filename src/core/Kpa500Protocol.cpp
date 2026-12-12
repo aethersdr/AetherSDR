@@ -1,5 +1,6 @@
 #include "Kpa500Protocol.h"
 
+#include <QByteArrayView>
 #include <QStringList>
 
 namespace AetherSDR {
@@ -179,6 +180,11 @@ bool applyMessage(const QString& cmd, const QString& arg, Status& status, bool* 
 
 QByteArray buildQuery(const char* cmd)
 {
+    // Rev. A2: running firmware accepts either case, but the bootloader
+    // recognizes uppercase P as a standalone power-on command.
+    if (QByteArrayView(cmd) == "SP") {
+        return QByteArrayLiteral("^sp;");
+    }
     return QByteArray("^") + cmd + ';';
 }
 
@@ -216,7 +222,7 @@ QByteArray buildSetBand(int band)
 
 QByteArray buildSetSpeaker(bool on)
 {
-    return on ? QByteArrayLiteral("^SP1;") : QByteArrayLiteral("^SP0;");
+    return on ? QByteArrayLiteral("^sp1;") : QByteArrayLiteral("^sp0;");
 }
 
 QByteArray buildSetFanSpeed(int n)

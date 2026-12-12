@@ -7,6 +7,7 @@
 #include <QScopeGuard>
 #include "ControlAvailabilityRegistry.h"
 #include "AntennaChoiceGate.h"
+#include "StationAntennaMenu.h"
 #include "SplitAudioProfile.h"
 #include "VfoDisplayDefaults.h"
 #ifdef HAVE_CW_RX_BACKENDS
@@ -18,6 +19,7 @@
 #include "FmTonePresentation.h"
 #include "gui/CtcssToneLabel.h"
 #include "PhaseKnob.h"
+#include "TuningIndicatorBar.h"
 #include "ModeFilterPresets.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "SmartMtrWidget.h"
@@ -27,12 +29,14 @@
 #include "ComboStyle.h"
 #include "FrequencyEntryParser.h"
 #include "GuardedSlider.h"
+#include "CenterMarkSlider.h"
 #include "RxApplet.h"
 #include "SliceColorManager.h"
 #include "SliceLabel.h"
 #include "core/DigitalVoiceFeature.h"
 #include "core/KiwiSdrManager.h"
 #include "core/KiwiSdrProtocol.h"
+#include "core/MemoryFieldValues.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
@@ -63,6 +67,7 @@
 #include <QHBoxLayout>
 #include <QGridLayout>
 #include <QMenu>
+#include <QToolTip>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QDialog>
@@ -119,65 +124,6 @@ protected:
     }
 private:
     const float& m_value;
-};
-
-// Slider that resets to a default value on double-click.
-// Extends GuardedSlider for controls-lock support (#745).
-class ResetSlider : public GuardedSlider {
-public:
-    explicit ResetSlider(int resetVal, Qt::Orientation o, QWidget* parent = nullptr)
-        : GuardedSlider(o, parent), m_resetVal(resetVal) {}
-protected:
-    void mouseDoubleClickEvent(QMouseEvent*) override { setValue(m_resetVal); }
-private:
-    int m_resetVal;
-};
-
-// ResetSlider filled from the centre outward with a centre-mark dot, for pan /
-// balance controls. Over-paints the stylesheet's (0 -> handle) sub-page with
-// groove colour, then fills (centre -> handle) in accent, clipped around the
-// handle disc.
-class CenterMarkSlider : public ResetSlider {
-public:
-    explicit CenterMarkSlider(int resetVal, Qt::Orientation o, QWidget* parent = nullptr)
-        : ResetSlider(resetVal, o, parent) {}
-protected:
-    void paintEvent(QPaintEvent* ev) override {
-        ResetSlider::paintEvent(ev);
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-
-        auto& tm = AetherSDR::ThemeManager::instance();
-        const int cx = width() / 2;
-        const int cy = height() / 2;
-        const int grooveY = cy - 2;
-
-        QStyleOptionSlider opt;
-        initStyleOption(&opt);
-        const QRect handleRect = style()->subControlRect(
-            QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, this);
-        const int handleCx = handleRect.center().x();
-
-        QPainterPath clip;
-        clip.addRect(rect());
-        QPainterPath handlePath;
-        handlePath.addEllipse(handleRect.adjusted(-1, -1, 1, 1));
-        p.setClipPath(clip.subtracted(handlePath));
-
-        p.setPen(Qt::NoPen);
-        if (handleCx < cx) {
-            p.setBrush(tm.color("color.background.1"));
-            p.drawRect(QRect(0, grooveY, handleCx, 4));
-            p.setBrush(tm.color("color.accent"));
-            p.drawRect(QRect(handleCx, grooveY, cx - handleCx, 4));
-        } else {
-            p.setBrush(tm.color("color.background.1"));
-            p.drawRect(QRect(0, grooveY, cx, 4));
-        }
-
-        p.setBrush(QColor("#608090"));
-        p.drawEllipse(QPointF(cx, cy), 2.5, 2.5);
-    }
 };
 
 // Button that paints a solid left- or right-pointing triangle.
@@ -808,21 +754,27 @@ void VfoWidget::buildUI()
             return;
         }
         QPointer<SliceModel> slice = m_slice;
+        const QVector<StationAntennaView> stations =
+            m_radioModel ? m_radioModel->stationAntennaViews() : QVector<StationAntennaView>{};
+        const bool station = !stations.isEmpty();
+        const bool published = !slice->rxAntennaList().isEmpty()
+            || (m_radioModel && !m_radioModel->antennaList().isEmpty());
         // Nothing real to choose -- the radio published no port and no Kiwi
-        // receiver is on offer: refuse visibly instead of opening a menu of
-        // invented ANT1/ANT2 whose pick moves the label and nothing else.
+        // receiver or station switch is on offer: refuse visibly instead of
+        // opening a menu of invented ANT1/ANT2 whose pick moves the label only.
         {
             const bool connected = m_radioModel && m_radioModel->isConnected();
-            const bool published = !slice->rxAntennaList().isEmpty()
-                || (m_radioModel && !m_radioModel->antennaList().isEmpty());
             const bool virtualAntennas = m_kiwiSdrManager
                 && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
-            if (rxAntennaChoiceRefused(connected, published, virtualAntennas)) {
+            if (rxAntennaChoiceRefused(connected, published, virtualAntennas, station)) {
                 emit antennaChoiceRefused(false);
                 return;
             }
         }
-        QStringList menuOptions = rxAntennaOptions();
+        // With a station switch and no port of the radio's own, the switch's
+        // ports are the whole list: no invented radio port beside them.
+        QStringList menuOptions =
+            published || !station ? rxAntennaOptions() : QStringList{};
         if (m_kiwiSdrManager) {
             for (const QString& ant : m_kiwiSdrManager->virtualAntennaTokens()) {
                 if (!ant.isEmpty() && !menuOptions.contains(ant)) {
@@ -830,7 +782,7 @@ void VfoWidget::buildUI()
                 }
             }
         }
-        if (menuOptions.isEmpty()) {
+        if (menuOptions.isEmpty() && !station) {
             menuOptions << QStringLiteral("ANT1") << QStringLiteral("ANT2");
         }
         const QString activeKiwiProfile =
@@ -856,11 +808,25 @@ void VfoWidget::buildUI()
             act->setToolTip(ant);
             act->setStatusTip(ant);
         }
+        // A Kiwi receiver on this slice is what it hears: no switch port is checked.
+        addStationAntennaMenus(*menu, stations, false, activeKiwiProfile.isEmpty());
         connect(menu, &QMenu::triggered, this, [this, slice](QAction* sel) {
             if (!sel || !slice) {
                 return;
             }
             const QString token = sel->data().toString();
+            if (const auto pick = stationAntennaPickFrom(sel->data())) {
+                const QString refusal = m_radioModel
+                    ? m_radioModel->selectStationAntenna(pick->id, pick->token, false)
+                    : QString();
+                // Only a pick that was taken ends the slice's Kiwi receiver.
+                if (refusal.isEmpty()) {
+                    emit flexRxAntennaSelected(slice->sliceId());
+                } else {
+                    showStationAntennaRefusal(m_rxAntBtn, refusal);
+                }
+                return;
+            }
             const QString profileId = m_kiwiSdrManager
                 ? m_kiwiSdrManager->profileIdForVirtualAntennaToken(token)
                 : QString();
@@ -886,11 +852,14 @@ void VfoWidget::buildUI()
         QPointer<SliceModel> slice = m_slice;
         // Same rule for TX, without the Kiwi escape: a virtual receiver is
         // never a transmit destination (AntennaChoiceGate.h).
+        const QVector<StationAntennaView> stations =
+            m_radioModel ? m_radioModel->stationAntennaViews() : QVector<StationAntennaView>{};
+        const bool station = !stations.isEmpty();
+        const bool published = !m_slice->txAntennaList().isEmpty()
+            || (m_radioModel && !m_radioModel->antennaList().isEmpty());
         {
             const bool connected = m_radioModel && m_radioModel->isConnected();
-            const bool published = !m_slice->txAntennaList().isEmpty()
-                || (m_radioModel && !m_radioModel->antennaList().isEmpty());
-            if (txAntennaChoiceRefused(connected, published)) {
+            if (txAntennaChoiceRefused(connected, published, station)) {
                 emit antennaChoiceRefused(true);
                 return;
             }
@@ -898,7 +867,8 @@ void VfoWidget::buildUI()
         QMenu* menu = new QMenu(m_txAntBtn);
         menu->setToolTipsVisible(true);  // raw token behind the alias (#5546)
         connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
-        const QStringList options = txAntennaOptions();
+        const QStringList options =
+            published || !station ? txAntennaOptions() : QStringList{};
         for (const QString& ant : options) {
             auto* act = menu->addAction(antennaMenuLabel(ant, options));
             act->setData(ant);
@@ -907,11 +877,22 @@ void VfoWidget::buildUI()
             act->setToolTip(ant);
             act->setStatusTip(ant);
         }
-        connect(menu, &QMenu::triggered, this, [slice](QAction* sel) {
+        addStationAntennaMenus(*menu, stations, true);
+        connect(menu, &QMenu::triggered, this, [this, slice](QAction* sel) {
             if (!sel || !slice) {
                 return;
             }
-            slice->setTxAntenna(sel->data().toString());
+            const QString token = sel->data().toString();
+            if (const auto pick = stationAntennaPickFrom(sel->data())) {
+                const QString refusal = m_radioModel
+                    ? m_radioModel->selectStationAntenna(pick->id, pick->token, true)
+                    : QString();
+                if (!refusal.isEmpty()) {
+                    showStationAntennaRefusal(m_txAntBtn, refusal);
+                }
+                return;
+            }
+            slice->setTxAntenna(token);
         });
         menu->popup(m_txAntBtn->mapToGlobal(QPoint(0, m_txAntBtn->height())));
     });
@@ -1149,7 +1130,7 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [stretch] [frequency] ───────────────
+    // ── Frequency row: [RADE badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
@@ -1164,6 +1145,9 @@ void VfoWidget::buildUI()
         freqRow->addWidget(m_radeStatusLabel);
 #endif
         freqRow->addStretch(1);
+        // Tuning indicator (#1494), left of the readout; blank until fed.
+        m_tuningBar = new TuningIndicatorBar(this);
+        freqRow->addWidget(m_tuningBar, 0, Qt::AlignVCenter);
         freqRow->addWidget(m_freqStack);
         root->addLayout(freqRow);
     }
@@ -1753,6 +1737,7 @@ void VfoWidget::buildTabContent()
         m_panSlider = new CenterMarkSlider(50, Qt::Horizontal);
         m_panSlider->setRange(0, 100);
         m_panSlider->setValue(50);
+        m_panSlider->setAccessibleName(tr("Audio pan"));
         applyPrimarySliderStyle(m_panSlider);
         panRow->addWidget(m_panSlider, 1);
         auto* panR = new QLabel("R");
@@ -2088,7 +2073,7 @@ void VfoWidget::buildTabContent()
         m_aetherVoiceBtn->setFixedHeight(26);
         m_aetherVoiceBtn->setStyleSheet(kDspToggle);
         m_aetherVoiceBtn->setAccessibleName("AetherTX");
-        m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: gate, EQ, compressor, de-esser, tube, voice processor, reverb, output");
+        m_aetherVoiceBtn->setToolTip("Open AetherTX — the transmit chain: RN2, tube, EQ, compressor, exciter, reverb, output");
         connect(m_aetherVoiceBtn, &QPushButton::clicked, this,
                 &VfoWidget::aetherVoiceRequested);
 
@@ -2257,10 +2242,17 @@ void VfoWidget::buildTabContent()
         }
 
         // DSP button tooltips
-        m_nrBtn->setToolTip("Radio-side noise reduction \u2014 attenuates uncorrelated background noise.");
+        // Not "radio-side": on a radio that sends IQ (HL2, ANAN, RTL) this is the
+        // NR inside this computer's receive channel, and the AetherRX modules are
+        // a different stage with similar names, so the tooltip says which is which.
+        m_nrBtn->setToolTip("Receiver noise reduction \u2014 attenuates uncorrelated background noise. "
+                            "Runs in the radio, or, for a radio that sends IQ, in this computer's receive "
+                            "channel, so TCI clients and decoders get the processed audio too. "
+                            "Not the AetherRX modules (NR2, RN2, ...), which run later, on the audio this computer plays.");
         m_nbBtn->setToolTip("Noise blanker \u2014 detects and removes fast impulse noise from sparks and switching sources. "
                             "Where this host runs the blanker, clicking again selects NB2, which reconstructs the blanked window instead of silencing it.");
-        m_anfBtn->setToolTip("Auto notch filter \u2014 detects and cancels persistent unwanted tones.");
+        m_anfBtn->setToolTip("Auto notch filter \u2014 detects and cancels persistent unwanted tones. "
+                             "Runs in the radio, or, for a radio that sends IQ, in this computer's receive channel.");
         m_apfBtn->setToolTip("CW audio peaking filter \u2014 narrows the audio passband around the CW pitch frequency to improve S/N.");
         m_nrlBtn->setToolTip("Leaky LMS adaptive filter \u2014 preserves correlated signals while removing uncorrelated noise. Best for daily SSB/CW.");
         m_nrsBtn->setToolTip("Spectral subtraction with voice activity detection \u2014 cuts noise most aggressively between words.");
@@ -2393,7 +2385,7 @@ void VfoWidget::buildTabContent()
                 markLbl->setStyleSheet(kDimLabel);
                 markLbl->setAlignment(Qt::AlignCenter);
                 lblRow->addWidget(markLbl, 1);
-                auto* shiftLbl = new QLabel("Space");
+                auto* shiftLbl = new QLabel("Shift");
                 shiftLbl->setStyleSheet(kDimLabel);
                 shiftLbl->setAlignment(Qt::AlignCenter);
                 lblRow->addWidget(shiftLbl, 1);
@@ -2408,6 +2400,12 @@ void VfoWidget::buildTabContent()
 
                 static constexpr int MARK_STEP = 25;
                 static constexpr int SHIFT_STEP = 5;
+                // The app's RTTY range (ruling on #7093); a step that would
+                // pass either edge is not taken.
+                static constexpr int MARK_MIN = MemoryFields::kRttyMarkMinHz;
+                static constexpr int MARK_MAX = MemoryFields::kRttyMarkMaxHz;
+                static constexpr int SHIFT_MIN = MemoryFields::kRttyShiftMinHz;
+                static constexpr int SHIFT_MAX = MemoryFields::kRttyShiftMaxHz;
 
                 // Mark selector: ◀ 2125 ▶
                 auto* markMinus = new TriBtn(TriBtn::Left);
@@ -2420,10 +2418,12 @@ void VfoWidget::buildTabContent()
                 selRow->addWidget(markPlus);
 
                 auto markDown = [this] {
-                    if (m_slice) m_slice->setRttyMark(m_slice->rttyMark() - MARK_STEP);
+                    if (m_slice && m_slice->rttyMark() - MARK_STEP >= MARK_MIN)
+                        m_slice->setRttyMark(m_slice->rttyMark() - MARK_STEP);
                 };
                 auto markUp = [this] {
-                    if (m_slice) m_slice->setRttyMark(m_slice->rttyMark() + MARK_STEP);
+                    if (m_slice && m_slice->rttyMark() + MARK_STEP <= MARK_MAX)
+                        m_slice->setRttyMark(m_slice->rttyMark() + MARK_STEP);
                 };
                 connect(markMinus, &QPushButton::clicked, this, markDown);
                 connect(markPlus, &QPushButton::clicked, this, markUp);
@@ -2432,7 +2432,7 @@ void VfoWidget::buildTabContent()
 
                 selRow->addSpacing(4);
 
-                // Space selector: ◀ 170 ▶
+                // Shift selector: ◀ 170 ▶
                 auto* shiftMinus = new TriBtn(TriBtn::Left);
                 selRow->addWidget(shiftMinus);
                 m_shiftLabel = new ScrollableLabel("170");
@@ -2443,10 +2443,12 @@ void VfoWidget::buildTabContent()
                 selRow->addWidget(shiftPlus);
 
                 auto shiftDown = [this] {
-                    if (m_slice) m_slice->setRttyShift(m_slice->rttyShift() - SHIFT_STEP);
+                    if (m_slice && m_slice->rttyShift() - SHIFT_STEP >= SHIFT_MIN)
+                        m_slice->setRttyShift(m_slice->rttyShift() - SHIFT_STEP);
                 };
                 auto shiftUp = [this] {
-                    if (m_slice) m_slice->setRttyShift(m_slice->rttyShift() + SHIFT_STEP);
+                    if (m_slice && m_slice->rttyShift() + SHIFT_STEP <= SHIFT_MAX)
+                        m_slice->setRttyShift(m_slice->rttyShift() + SHIFT_STEP);
                 };
                 connect(shiftMinus, &QPushButton::clicked, this, shiftDown);
                 connect(shiftPlus, &QPushButton::clicked, this, shiftUp);
@@ -3168,6 +3170,7 @@ void VfoWidget::buildTabContent()
         lbl->setStyleSheet(kLabelStyle);
         row->addWidget(lbl);
         m_daxCmb = new GuardedComboBox;
+        m_daxCmb->setObjectName(QStringLiteral("vfoDaxChannel"));
         populateDaxCombo();  // capacity-gated; rebuilt on connect (setRadioModel)
         AetherSDR::applyComboStyle(m_daxCmb);
         row->addWidget(m_daxCmb, 1);
@@ -3671,24 +3674,26 @@ void VfoWidget::applyRadioSideDspVisibility()
     const auto controls = m_radioModel && m_radioModel->isConnected()
         ? m_radioModel->backendCapabilities().receiveDspControl : std::nullopt;
     using Feature = ReceiveDspControl::Feature;
+    // A declared record decides per feature: an undeclared one is hidden, a
+    // declared one shows and its mode gating is the availability restriction.
     const auto supplied = [&controls](Feature feature, bool legacy) {
         return controls ? controls->features.contains(feature) : legacy;
     };
-    m_nrBtn->setVisible(m_nrModeOk && (controls || supplied(Feature::Nr, m_hasRadioSideDsp)));
+    m_nrBtn->setVisible(m_nrModeOk && supplied(Feature::Nr, m_hasRadioSideDsp));
     // NB is the one member of the trio that does NOT need the radio to run its
     // own DSP: on a direct-sampling backend this host blanks the IQ itself, so
     // the button drives something real. OR'd rather than replaced, because on a
     // Flex the blanker is still the radio's — see
     // RadioCapabilities::hasHostNoiseBlanker.
-    m_nbBtn->setVisible(m_nbModeOk && (controls || supplied(Feature::Nb, m_hasRadioSideDsp || m_hasHostNoiseBlanker)));
-    m_anfBtn->setVisible(m_anfModeOk && (controls || supplied(Feature::Anf, m_hasRadioSideDsp)));
+    m_nbBtn->setVisible(m_nbModeOk && supplied(Feature::Nb, m_hasRadioSideDsp || m_hasHostNoiseBlanker));
+    m_anfBtn->setVisible(m_anfModeOk && supplied(Feature::Anf, m_hasRadioSideDsp));
     // The LMS/FFT three carry a SECOND capability on top of the first. A radio
     // can run its own DSP without running FlexRadio's — see
     // RadioCapabilities::hasLmsNoiseFilters.
     m_nrlBtn->setVisible(m_nrlModeOk && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
     m_anflBtn->setVisible(m_anflModeOk && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
     m_anftBtn->setVisible(m_anftModeOk && m_hasRadioSideDsp && m_hasLmsNoiseFilters);
-    m_mnBtn->setVisible(m_mnModeOk && (controls || supplied(Feature::ManualNotch, m_hasRadioSideDsp && m_hasManualNotch)));
+    m_mnBtn->setVisible(m_mnModeOk && supplied(Feature::ManualNotch, m_hasRadioSideDsp && m_hasManualNotch));
     if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
 }
 
@@ -4660,6 +4665,56 @@ void VfoWidget::onSmartMtrRepainted()
     emit smartMtrLabelsChanged();
 }
 
+namespace {
+
+// The SmartMTR value-label layout, shared by drawSmartMtrLabels() and
+// smartMtrLabelsCoverageRect() so the GPU redraw band cannot drift from what
+// is drawn.
+struct SmartMtrLabelLayout {
+    SmartMtrGeometry g;
+    QFont font;
+    double lineH{0.0};    // one text row
+    double stripTop{0.0}; // labels sit just below the flag
+    double lineW{1.0};    // marker line width
+};
+
+SmartMtrLabelLayout smartMtrLabelLayout(const QFont& baseFont,
+                                        const QRect& meterRect,
+                                        int flagBottom)
+{
+    using namespace SmartMtrUnits;
+    SmartMtrLabelLayout l;
+    l.g = SmartMtrGeometry::fit(meterRect);
+    l.font = baseFont;
+    l.font.setPixelSize(qMax(8, qRound(l.g.len(kLabelHeightNormal))));
+    l.font.setWeight(QFont::Light);
+    l.lineH = QFontMetricsF(l.font).height();
+    l.stripTop = flagBottom + 2.0;
+    l.lineW = qMax(1.0, l.g.len(1.0));
+    return l;
+}
+
+} // namespace
+
+QRect VfoWidget::smartMtrLabelsCoverageRect() const
+{
+    if (!m_smartMtrWidget || !m_smartMtr || m_collapsed
+        || m_smartMtrWidget->size().isEmpty() || !parentWidget()
+        || m_smartMtrWidget->extremeLabels().isEmpty()) {
+        return {};
+    }
+    const auto l = smartMtrLabelLayout(font(), m_smartMtrWidget->rect(),
+                                       y() + height());
+    // Marker movement affects the entire width; only these two text rows
+    // need to be repainted. The pad holds the ±1 px text outline and the
+    // round-capped marker halo, which reaches (lineW + 2) / 2 past each end.
+    const double pad = qMax(3.0, (l.lineW + 2.0) / 2.0 + 1.0);
+    const int top = qFloor(l.stripTop - pad);
+    const int bottom = qCeil(l.stripTop + 2.0 * l.lineH + pad);
+    return QRect(0, top, parentWidget()->width(), bottom - top)
+        .intersected(parentWidget()->rect());
+}
+
 void VfoWidget::drawSmartMtrLabels(QPainter& p) const
 {
     using namespace SmartMtrUnits;
@@ -4677,18 +4732,17 @@ void VfoWidget::drawSmartMtrLabels(QPainter& p) const
     if (labels.isEmpty())
         return;
 
-    const auto g = SmartMtrGeometry::fit(m_smartMtrWidget->rect());
-
-    QFont f = font();
-    f.setPixelSize(qMax(8, qRound(g.len(kLabelHeightNormal))));
-    f.setWeight(QFont::Light);
+    const auto layout = smartMtrLabelLayout(font(), m_smartMtrWidget->rect(),
+                                            y() + height());
+    const auto& g = layout.g;
+    const QFont& f = layout.font;
     const QFontMetricsF fm(f);
-    const double lineH = fm.height();
+    const double lineH = layout.lineH;
 
     const double gap = 2.0;                       // px between line and labels
-    const double stripTop = y() + height() + 2.0; // labels sit just below the flag
+    const double stripTop = layout.stripTop;
     const double lineBottom = stripTop + 2.0 * lineH;
-    const double lineW = qMax(1.0, g.len(1.0));
+    const double lineW = layout.lineW;
     const double kUnitDim = 0.55; // unit text + connector line dim factor
 
     p.save();
@@ -4872,6 +4926,24 @@ float VfoWidget::signalDbmToMeterFraction(float dbm)
     return 1.0f;
 }
 
+void VfoWidget::updateMeterIfPixelsChanged()
+{
+    const QRect bar = meterBarRect();
+    const int fill = static_cast<int>(m_signalMeterFraction * bar.width());
+    const bool sameScale = bar == m_lastRequestedMeterBar
+        && m_relativeSignal == m_lastRequestedMeterRelative;
+    if (!m_collapsed && !m_smartMtr && sameScale && fill == m_lastRequestedMeterFill) {
+        // The smoother still advances at its normal cadence. An identical
+        // integer fill width has no new pixels to paint, on either backend.
+        // Numeric labels retain their own QWidget update notifications.
+        return;
+    }
+    m_lastRequestedMeterBar = bar;
+    m_lastRequestedMeterFill = fill;
+    m_lastRequestedMeterRelative = m_relativeSignal;
+    update();
+}
+
 void VfoWidget::updateSignalMeterTarget()
 {
     if (m_relativeSignal) {
@@ -4888,7 +4960,7 @@ void VfoWidget::updateSignalMeterTarget()
     if (m_smartMtr || (m_relativeSignal && !m_relativeSignalValid)) {
         m_signalMeterAnimation.stop();
         m_signalMeterFraction = m_targetSignalMeterFraction;
-        if (!m_smartMtr) { update(); }
+        if (!m_smartMtr) { updateMeterIfPixelsChanged(); }
         return;
     }
 
@@ -4897,7 +4969,7 @@ void VfoWidget::updateSignalMeterTarget()
         if (m_signalMeterAnimation.isActive()) {
             m_signalMeterAnimation.stop();
         }
-        update();
+        updateMeterIfPixelsChanged();
         return;
     }
 
@@ -4938,10 +5010,15 @@ void VfoWidget::animateSignalMeter()
         m_signalMeterFraction += delta * alpha;
     }
 
-    update();
+    updateMeterIfPixelsChanged();
 }
 
 // ── Slice connection ──────────────────────────────────────────────────────────
+
+int VfoWidget::boundSliceId() const
+{
+    return m_slice ? m_slice->sliceId() : -1;
+}
 
 void VfoWidget::setSlice(SliceModel* slice)
 {
@@ -6987,8 +7064,13 @@ void VfoWidget::populateDaxCombo()
     const int want = (dc >= 1 && dc <= n) ? dc : 0;
     m_daxCmb->clear();
     QStringList items{QStringLiteral("Off")};
-    for (int i = 1; i <= n; ++i)
-        items << QString::number(i);
+    for (int i = 1; i <= n; ++i) {
+        // A program on the radio holding a channel (#7139): still selectable,
+        // but choosing it takes the channel from that program.
+        const QString holder = m_radioModel ? m_radioModel->daxChannelReservedBy(i) : QString();
+        items << (holder.isEmpty() ? QString::number(i)
+                                   : QStringLiteral("%1 (%2)").arg(i).arg(holder));
+    }
     m_daxCmb->addItems(items);
     m_daxCmb->setCurrentIndex(want);
 }
@@ -7058,9 +7140,12 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         disconnect(m_radioModel, &RadioModel::slotOccupancyChanged, this, &VfoWidget::updateDspParameterResetControls);
         disconnect(m_radioModel, &RadioModel::antennaAliasesChanged,
                    this, &VfoWidget::updateAntennaButtons);
+        disconnect(m_radioModel, &RadioModel::stationAntennasChanged, this, nullptr);
         disconnect(m_radioModel, &RadioModel::infoChanged,
                    this, &VfoWidget::populateDaxCombo);
         disconnect(m_radioModel, &RadioModel::connectionStateChanged,
+                   this, &VfoWidget::populateDaxCombo);
+        disconnect(m_radioModel, &RadioModel::reservedDaxChanged,
                    this, &VfoWidget::populateDaxCombo);
         disconnect(m_radioModel, &RadioModel::capabilitiesChanged,
                    this, nullptr);
@@ -7102,16 +7187,14 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
         m_filterAvailability->registerRestriction(m_txAntBtn,
             tr("This radio is receive-only; no transmit antenna is available"),
-            [](bool connected, const RadioCapabilities& caps) {
-                return !connected || caps.canTransmit;
-            });
+            txAntennaFieldAvailable);
         m_filterAvailability->registerRestriction(m_rxAntBtn,
             tr("This receiver has one fixed receive input"),
             [this](bool connected, const RadioCapabilities& caps) {
                 const bool virtualAntennas = m_kiwiSdrManager
                     && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
-                return !connected || caps.canTransmit || !m_slice
-                    || m_slice->rxAntennaList().size() != 1 || virtualAntennas;
+                return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
+                    m_radioModel && m_radioModel->hasStationAntennas());
             });
         using Feature = ReceiveDspControl::Feature;
         const auto signalAvailable = [this](bool connected, const RadioCapabilities& caps, Feature feature) {
@@ -7180,10 +7263,18 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
     if (m_radioModel) {
         connect(m_radioModel, &RadioModel::antennaAliasesChanged,
                 this, &VfoWidget::updateAntennaButtons);
+        // Re-evaluate the RX ANT restriction first (a switch bound later opens
+        // it), then redraw, so a lifted restriction does not restore a stale tooltip.
+        connect(m_radioModel, &RadioModel::stationAntennasChanged, this, [this] {
+            if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
+            updateAntennaButtons();
+        });
         // Rebuild the DAX list when the radio (hence its capacity) becomes known.
         connect(m_radioModel, &RadioModel::infoChanged,
                 this, &VfoWidget::populateDaxCombo);
         connect(m_radioModel, &RadioModel::connectionStateChanged,
+                this, &VfoWidget::populateDaxCombo);
+        connect(m_radioModel, &RadioModel::reservedDaxChanged,
                 this, &VfoWidget::populateDaxCombo);
         connect(m_radioModel, &RadioModel::capabilitiesChanged, this,
                 [this](bool connected, const RadioCapabilities& caps) {
@@ -7448,7 +7539,7 @@ QStringList VfoWidget::rxAntennaOptions() const
     }
 
     if (m_radioModel) {
-        for (const QString& ant : m_radioModel->knownAntennaTokens()) {
+        for (const QString& ant : m_radioModel->rxAntennaMenuTokens()) {
             append(ant);
         }
     }
@@ -7529,6 +7620,18 @@ void VfoWidget::updateAntennaButton(QPushButton* button, const QString& token, b
         : QStringLiteral("%1 antenna port: %2")
               .arg(tx ? QStringLiteral("Transmit") : QStringLiteral("Receive"),
                    full));
+
+    // A Kiwi receiver on this slice still wins for RX.
+    if (profileId.isEmpty()) {
+        if (const auto station = stationAntennaField(m_radioModel, m_slice, tx)) {
+            const QString stationText =
+                fm.elidedText(station->text, Qt::ElideRight, kMaxWidth - kPad);
+            button->setText(stationAntennaActionText(stationText));
+            button->setFixedWidth(
+                qBound(kMinWidth, fm.horizontalAdvance(stationText) + kPad, kMaxWidth));
+            button->setToolTip(station->toolTip);
+        }
+    }
     if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
 }
 

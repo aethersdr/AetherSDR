@@ -1,4 +1,5 @@
 #include "WaveformsDialog.h"
+#include "AetherGpsTools.h"
 #include "CanonIndicators.h"
 #include "core/DigitalVoiceWaveformProcess.h"
 #include "core/DigitalVoiceWaveformSettings.h"
@@ -10,7 +11,12 @@
 #include "core/TailnetShimDownloader.h"
 #include "core/RadioHealthClient.h"
 #include "core/RadioHealthPackage.h"
+#include "core/AetherGpsPackage.h"
+#include "core/Ft8Agent.h"
+#include "core/WsprAgent.h"
 #include "TailnetShimDialog.h"
+#include "Ft8ConfigureWindow.h"
+#include "WsprConfigureWindow.h"
 #include "WaveformEnvironmentDialog.h"
 #include "FramelessResizer.h"
 #include "CanonMessageBox.h"
@@ -123,17 +129,6 @@ WfpSupportUiState wfpSupportUiState(const RadioModel* radioModel)
     };
 }
 
-QString wfpRuntimeStatusText(const FlexWaveformModel& wfModel)
-{
-    const QString powerText = wfModel.wfpPowered()
-        ? QObject::tr("WFP ON")
-        : QObject::tr("WFP OFF");
-    const QString readyText = wfModel.wfpReady()
-        ? QObject::tr("READY")
-        : QObject::tr("NOT READY");
-    return QObject::tr("%1, %2").arg(powerText, readyText);
-}
-
 TailnetShimPackage remoteAccessPackageFor(const RadioModel* radioModel)
 {
     return remoteAccessUsesNativePackage(radioModel->capabilities().platform)
@@ -153,26 +148,10 @@ QString dockerInstallBlockerText(const RadioModel* radioModel,
     const RadioPlatform platform = radioModel
         ? radioModel->capabilities().platform
         : RadioPlatform::Unknown;
-    switch (dockerWaveformInstallBlocker(connected, platform,
-                                         wfModel.wfpStatusSeen(),
-                                         wfModel.wfpPowered(),
-                                         wfModel.wfpReady())) {
-    case DockerWaveformInstallBlocker::None:
-        return {};
-    case DockerWaveformInstallBlocker::NotConnected:
-        return QObject::tr(
-            "Connect to a radio before installing Docker waveform images.");
-    case DockerWaveformInstallBlocker::UnsupportedPlatform:
-        return QObject::tr(
-            "This radio platform does not support on-radio Docker waveform "
-            "deployment.");
-    case DockerWaveformInstallBlocker::RuntimeStatusUnknown:
-        return QObject::tr(
-            "WFP runtime status has not been reported by this radio.");
-    case DockerWaveformInstallBlocker::WfpNotReady:
-        return wfpRuntimeStatusText(wfModel);
-    }
-    return {};
+    return dockerInstallBlockerMessage(
+        dockerWaveformInstallBlocker(connected, platform, wfModel.wfpStatusSeen(),
+                                     wfModel.wfpPowered(), wfModel.wfpReady()),
+        wfModel.wfpPowered(), wfModel.wfpReady());
 }
 
 QString existingParentDirectoryForPath(const QFileInfo& info)
@@ -838,6 +817,11 @@ bool confirmRadioWaveformRemoval(QWidget* parent, const QString& name, bool isCo
 
     const QPointer<QWidget> parentGuard(parent);
     ScopedChildWidget<CanonMessageBox> box(title, question, parent);
+    if (isTailnetShimWaveform(name, isContainer)) {
+        box.get()->setInformativeText(
+            QObject::tr("This takes the radio off your tailnet, and any remote session ends.\n\n%1")
+                .arg(TailnetShimDialog::offTailnetWarning()));
+    }
     // Return keeps the waveform; removing it takes a click.
     box.get()->setDefaultButton(box.get()->addButton(QObject::tr("Cancel"),
                                                      CanonMessageBox::Role::Reject));
@@ -1189,7 +1173,7 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
         m_dstarAdvancedBtn->isChecked() ? Qt::DownArrow : Qt::RightArrow);
     dstarRoot->addWidget(m_dstarAdvancedBtn);
 
-    m_dstarAdvancedPanel = new QWidget;
+    m_dstarAdvancedPanel = new QWidget(dstarBody);
     m_dstarAdvancedPanel->setObjectName(QStringLiteral("DStarAdvancedPanel"));
     auto* advancedLayout = new QVBoxLayout(m_dstarAdvancedPanel);
     advancedLayout->setContentsMargins(0, 0, 0, 0);
@@ -1403,6 +1387,19 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     // this AetherSDR pins and verified by SHA-256 before it is installed.
     m_installRemoteAccessAction = installMenu->addAction(
         tr("Remote Access (Tailscale)"), this, &WaveformsDialog::onInstallRemoteAccessClicked);
+    // The WSPR receiver ships inside AetherSDR, pinned like the health tools.
+    m_installWsprAction = installMenu->addAction(
+        tr("WSPR Receiver"), this, &WaveformsDialog::onInstallWsprClicked);
+    // The FT8 receiver ships the same way. Without this entry the only route
+    // was "Legacy Waveform..." pointed at a file the operator had to find --
+    // and the package is not on their disk, so in practice there was no route
+    // at all from the UI.
+    m_installFt8Action = installMenu->addAction(
+        tr("FT8 Receiver"), this, &WaveformsDialog::onInstallFt8Clicked);
+    // AetherGPS ships inside AetherSDR too; the AetherGPS window's checkbox
+    // installs the same package.
+    m_installAetherGpsAction = installMenu->addAction(
+        tr("AetherGPS"), this, &WaveformsDialog::onInstallAetherGpsClicked);
     installMenu->addSeparator();
     installMenu->addAction(tr("Legacy Waveform (.ssdr_waveform)..."),
                            this, &WaveformsDialog::onInstallLegacyClicked);
@@ -1513,6 +1510,21 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
             this, &WaveformsDialog::refreshWaveformList);
     connect(&wfModel, &FlexWaveformModel::waveformsChanged,
             this, &WaveformsDialog::updateHealthBar);
+    // The AetherGPS entry follows the radio's list and the AetherGPS window's
+    // installs; the Install button follows every window's uploads.
+    m_gpsTools = new AetherGpsTools(m_radioModel, this);
+    connect(m_gpsTools, &AetherGpsTools::changed,
+            this, &WaveformsDialog::updateInstallButtonState);
+    // The AetherGPS row's Remove follows the shared wait.
+    connect(m_gpsTools, &AetherGpsTools::changed, this, [this] {
+        const bool awaiting = m_gpsTools->awaitingRadio();
+        if (awaiting != m_gpsAwaitingShown) {
+            m_gpsAwaitingShown = awaiting;
+            refreshWaveformList();
+        }
+    });
+    connect(WaveformInstallActivity::instance(), &WaveformInstallActivity::changed,
+            this, &WaveformsDialog::updateInstallButtonState);
     connect(&wfModel, &FlexWaveformModel::commandFinished,
             this, &WaveformsDialog::onWaveformCommandFinished);
     connect(&wfModel, &FlexWaveformModel::restarted,
@@ -1554,8 +1566,14 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     }
     connect(m_radioModel, &RadioModel::connectionStateChanged,
             this, &WaveformsDialog::updateInstallButtonState);
-    connect(m_radioModel, &RadioModel::connectionStateChanged,
-            this, &WaveformsDialog::updateHealthBar);
+    connect(m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+        // An uninstall the radio never answered (the session ended) must not
+        // leave the health checkbox disabled.
+        if (!connected) {
+            m_healthBusy = false;
+        }
+        updateHealthBar();
+    });
     connect(m_radioModel, &RadioModel::infoChanged,
             this, &WaveformsDialog::refreshStatus);
     connect(m_radioModel, &RadioModel::infoChanged,
@@ -1576,7 +1594,7 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
 
 void WaveformsDialog::updateInstallButtonState()
 {
-    const bool busy  = m_installer && m_installer->isInstalling();
+    const bool busy  = WaveformInstaller::anyInstalling();
     const bool connected = m_radioModel && m_radioModel->isConnected();
     m_installBtn->setEnabled(!busy && connected);
 
@@ -1612,6 +1630,67 @@ void WaveformsDialog::updateInstallButtonState()
                   .arg(version);
         m_installRemoteAccessAction->setToolTip(remoteTip);
         m_installRemoteAccessAction->setStatusTip(remoteTip);
+    }
+    if (m_installWsprAction) {
+        // A radio with a Waveform Processor takes the container, whose settings
+        // survive a reboot, under the Docker gate; any other, the legacy
+        // waveform. Its spots are read over the LAN or through Remote Access.
+        const bool reachable = wspr::reachableRadio(m_radioModel->isWan(), m_radioModel->radioAddress());
+        const bool hasWaveforms = m_radioModel->backendCapabilities().hasWaveforms;
+        const bool native = remoteAccessPackageFor(m_radioModel) == TailnetShimPackage::Native;
+        const bool runtimeReady = native || dockerReady;
+        m_installWsprAction->setEnabled(!busy && connected && hasWaveforms && reachable && runtimeReady);
+        const QString wsprTip = busy ? tr("A waveform install is already in progress.")
+            : !connected            ? tr("Connect to a radio before installing the WSPR receiver.")
+            : !hasWaveforms         ? tr("This radio doesn't run waveforms.")
+            : !reachable            ? tr("Connect over the radio's local network or Remote Access to install "
+                                         "the WSPR receiver.")
+            : !runtimeReady         ? dockerBlocker
+                                    : tr("Install the WSPR receiver (version %1), a receive-only WSPR "
+                                         "decoder that runs on the radio.")
+                                          .arg(QString::fromLatin1(WsprPackage::kVersion));
+        m_installWsprAction->setToolTip(wsprTip);
+        m_installWsprAction->setStatusTip(wsprTip);
+    }
+    if (m_installFt8Action) {
+        // The WSPR receiver's gate: the container on a radio with a Waveform
+        // Processor, under the Docker gate; any other, the legacy waveform.
+        const bool reachable = ft8::reachableRadio(m_radioModel->isWan(), m_radioModel->radioAddress());
+        const bool hasWaveforms = m_radioModel->backendCapabilities().hasWaveforms;
+        const bool native = remoteAccessPackageFor(m_radioModel) == TailnetShimPackage::Native;
+        const bool runtimeReady = native || dockerReady;
+        m_installFt8Action->setEnabled(!busy && connected && hasWaveforms && reachable && runtimeReady);
+        const QString ft8Tip = busy ? tr("A waveform install is already in progress.")
+            : !connected            ? tr("Connect to a radio before installing the FT8 receiver.")
+            : !hasWaveforms         ? tr("This radio doesn't run waveforms.")
+            : !reachable            ? tr("Connect over the radio's local network or Remote Access to install "
+                                         "the FT8 receiver.")
+            : !runtimeReady         ? dockerBlocker
+                                    : tr("Install the FT8 receiver (version %1), a receive-only FT8 "
+                                         "decoder that runs on the radio.")
+                                          .arg(QString::fromLatin1(Ft8Package::kVersion));
+        m_installFt8Action->setToolTip(ft8Tip);
+        m_installFt8Action->setStatusTip(ft8Tip);
+    }
+    if (m_installAetherGpsAction) {
+        // AetherGPS's checkbox's own gate: the container on a radio with a
+        // Waveform Processor, under the Docker gate; any other, the legacy
+        // waveform. Busy also covers an AetherGPS change from either window
+        // that the radio has yet to list.
+        const bool gpsBusy = busy || (m_gpsTools && m_gpsTools->busy());
+        // m_gpsTools exists whenever there is a model.
+        const bool blocked = !m_gpsTools || m_gpsTools->blocker() != AetherGpsBlocker::None;
+        const bool installed = m_gpsTools && m_gpsTools->installed();
+        m_installAetherGpsAction->setEnabled(!gpsBusy && !blocked && !installed);
+        const QString gpsTip = busy ? tr("A waveform install is already in progress.")
+            : gpsBusy               ? tr("Waiting for the radio to finish the last AetherGPS change.")
+            : blocked               ? m_gpsTools->blockerReason()
+            : installed             ? tr("AetherGPS is already installed on this radio.")
+                                    : tr("Install AetherGPS (version %1), which shares the radio's GPS "
+                                         "on your network.")
+                                          .arg(QString::fromLatin1(AetherGpsPackage::kVersion));
+        m_installAetherGpsAction->setToolTip(gpsTip);
+        m_installAetherGpsAction->setStatusTip(gpsTip);
     }
     if (busy) {
         m_installDockerAction->setToolTip(tr("A waveform install is already in progress."));
@@ -1655,6 +1734,183 @@ void WaveformsDialog::onInstallRemoteAccessClicked()
         return;
     }
     installRemoteAccess(remoteAccessPackageFor(m_radioModel) == TailnetShimPackage::Container);
+}
+
+void WaveformsDialog::onInstallFt8Clicked()
+{
+    if (!m_radioModel || !m_radioModel->isConnected()) {
+        return;
+    }
+    const bool docker = remoteAccessPackageFor(m_radioModel) == TailnetShimPackage::Container;
+    if (docker) {
+        const QString blocker = dockerInstallBlockerText(m_radioModel, m_radioModel->flexWaveformModel());
+        if (!blocker.isEmpty()) {
+            showDockerWfpNotReadyDialog(this, blocker);
+            return;
+        }
+    }
+    // The package ships inside AetherSDR; the installer wants a file.
+    QString error;
+    const QString path = ft8::writeBundledPackage(
+        docker ? Ft8Package::kContainer : Ft8Package::kLegacy,
+        QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+            + QStringLiteral("/waveforms/aether-ft8-%1").arg(QString::fromLatin1(Ft8Package::kVersion)),
+        &error);
+    if (path.isEmpty()) {
+        ScopedChildWidget<CanonMessageBox> box(tr("FT8 Receiver Not Installed"), error, this);
+        box.get()->setDefaultButton(box.get()->addButton(tr("OK"), CanonMessageBox::Role::Accept));
+        box.get()->exec();
+        return;
+    }
+    installWaveformPath(docker, path, m_radioModel, m_radioModel->controlSession());
+}
+
+void WaveformsDialog::onInstallWsprClicked()
+{
+    if (!m_radioModel || !m_radioModel->isConnected()) {
+        return;
+    }
+    installWspr(remoteAccessPackageFor(m_radioModel) == TailnetShimPackage::Container);
+}
+
+void WaveformsDialog::onInstallAetherGpsClicked()
+{
+    if (!m_radioModel || !m_radioModel->isConnected()) {
+        return;
+    }
+    installAetherGps(remoteAccessPackageFor(m_radioModel) == TailnetShimPackage::Container);
+}
+
+bool WaveformsDialog::installAetherGps(bool docker)
+{
+    if (docker) {
+        const QString blocker = dockerInstallBlockerText(m_radioModel, m_radioModel->flexWaveformModel());
+        if (!blocker.isEmpty()) {
+            showDockerWfpNotReadyDialog(this, blocker);
+            return false;
+        }
+    }
+    QString error;
+    const QString path = AetherGpsTools::writePackage(docker, &error);
+    if (path.isEmpty()) {
+        ScopedChildWidget<CanonMessageBox> box(tr("AetherGPS Not Installed"), error, this);
+        box.get()->setDefaultButton(box.get()->addButton(tr("OK"), CanonMessageBox::Role::Accept));
+        box.get()->exec();
+        return false;
+    }
+    const QPointer<AetherGpsTools> tools(m_gpsTools);
+    installWaveformPath(docker, path, m_radioModel, m_radioModel->controlSession(), false,
+                        [tools](bool ok) {
+                            if (ok && tools) {
+                                tools->awaitListing(true);   // until the radio lists it
+                            }
+                        });
+    return true;
+}
+
+bool WaveformsDialog::installWspr(bool docker)
+{
+    if (docker) {
+        const QString blocker = dockerInstallBlockerText(m_radioModel, m_radioModel->flexWaveformModel());
+        if (!blocker.isEmpty()) {
+            showDockerWfpNotReadyDialog(this, blocker);
+            return false;
+        }
+    }
+    // The package ships inside AetherSDR; the installer wants a file.
+    QString error;
+    const QString path = wspr::writeBundledPackage(
+        docker ? WsprPackage::kContainer : WsprPackage::kLegacy,
+        QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+            + QStringLiteral("/waveforms/aether-wspr-%1").arg(QString::fromLatin1(WsprPackage::kVersion)),
+        &error);
+    if (path.isEmpty()) {
+        ScopedChildWidget<CanonMessageBox> box(tr("WSPR Receiver Not Installed"), error, this);
+        box.get()->setDefaultButton(box.get()->addButton(tr("OK"), CanonMessageBox::Role::Accept));
+        box.get()->exec();
+        return false;
+    }
+    installWaveformPath(docker, path, m_radioModel, m_radioModel->controlSession());
+    return true;
+}
+
+void WaveformsDialog::updateWspr(bool container, const std::function<void(bool)>& done)
+{
+    if (!m_radioModel || !m_radioModel->isConnected()) {
+        if (done) {
+            done(false);
+        }
+        return;
+    }
+    // The installed row says which package this is.
+    const bool docker = container;
+    const QString name = QString::fromLatin1(kWsprWaveformName);
+    const QString removeAction = docker ? QStringLiteral("remove_container") : QStringLiteral("uninstall");
+    FlexWaveformModel& waveforms = m_radioModel->flexWaveformModel();
+    setRowNotice(name, tr("Updating…"), QStringLiteral("pending"), true);
+
+    // The radio accepts the removal at once and takes a few seconds to carry
+    // it out; install again once it no longer lists the receiver.
+    struct Pending {
+        bool done{false};
+        QMetaObject::Connection listed;
+        QMetaObject::Connection replied;
+    };
+    auto pending = std::make_shared<Pending>();
+    auto* bound = new QTimer(this);
+    bound->setSingleShot(true);
+    const QPointer<RadioModel> modelGuard(m_radioModel);
+    const RadioControlSession chosenSession = m_radioModel->controlSession();
+    auto finish = [this, pending, bound, docker, done, modelGuard, chosenSession](bool install) {
+        if (pending->done) {
+            return;
+        }
+        pending->done = true;
+        disconnect(pending->listed);
+        disconnect(pending->replied);
+        bound->stop();
+        bound->deleteLater();
+        const bool started = install && radioStillChosen(modelGuard, chosenSession) && installWspr(docker);
+        if (done) {
+            done(started);
+        }
+    };
+    pending->listed = connect(&waveforms, &FlexWaveformModel::waveformsChanged, this, [&waveforms, finish] {
+        for (const FlexWaveformEntry& w : waveforms.waveforms()) {
+            if (isWsprWaveform(w.name)) {
+                return;
+            }
+        }
+        finish(true);
+    });
+    pending->replied = connect(&waveforms, &FlexWaveformModel::commandFinished, this,
+                               [this, name, removeAction, docker, finish](
+                                   const QString& action, const QString& which, bool ok, const QString& message) {
+        if (action == removeAction && which == name && !ok) {
+            finish(false);
+            const QString why = message.isEmpty() ? tr("the radio refused it") : message;
+            showWaveformInstallResultDialog(
+                this, tr("Update Failed"),
+                docker ? tr("The radio didn't remove the WSPR receiver's container: %1").arg(why)
+                       : tr("The radio didn't uninstall the WSPR receiver: %1").arg(why));
+        }
+    });
+    // Installing over a receiver the radio still lists would collide with
+    // it: if the removal isn't seen in time, say so rather than install.
+    connect(bound, &QTimer::timeout, this, [this, name, finish] {
+        finish(false);
+        setRowNotice(name, tr("Update didn't finish"), QStringLiteral("error"), false);
+        showWaveformInstallResultDialog(
+            this, tr("Update Failed"),
+            tr("The radio still lists the WSPR receiver after 30 seconds. Remove it from the Waveforms "
+               "list, then install the WSPR receiver again."));
+    });
+    bound->start(30'000);
+    if (docker) {
+        waveforms.requestRemoveContainer(name);
+    } else {
+        waveforms.requestUninstall(name);
+    }
 }
 
 void WaveformsDialog::installRemoteAccess(bool container)
@@ -1723,7 +1979,7 @@ void WaveformsDialog::installRemoteAccess(bool container)
         updateInstallButtonState();
         // A reconnect during the download may have brought a different radio.
         if (RadioModel* radio = radioStillChosen(modelGuard, chosenSession)) {
-            installWaveformPath(docker, path, radio);
+            installWaveformPath(docker, path, radio, chosenSession);
         }
     });
     *failConn = connect(m_shimDownloader, &TailnetShimDownloader::failed, this,
@@ -1838,7 +2094,7 @@ void WaveformsDialog::updateHealthBar()
         m_radioModel->isConnected(), m_radioModel->backendCapabilities().hasWaveforms,
         m_radioModel->isWan(), radiohealth::isLanIpv4(address));
     const bool available = blocker == RadioHealthBlocker::None;
-    const bool busy = m_healthBusy || (m_installer && m_installer->isInstalling());
+    const bool busy = m_healthBusy || WaveformInstaller::anyInstalling();
     {
         const QSignalBlocker block(m_healthCheck);
         m_healthCheck->setChecked(installed);
@@ -1947,7 +2203,7 @@ void WaveformsDialog::onHealthToggled(bool install)
         m_healthLabel->setText(error);
         return;
     }
-    installWaveformPath(false, path, m_radioModel, true);
+    installWaveformPath(false, path, m_radioModel, m_radioModel->controlSession(), true);
     updateHealthBar();
 }
 
@@ -1974,14 +2230,15 @@ void WaveformsDialog::installWaveformFile(const QString& title,
         return;
     }
 
-    installWaveformPath(docker, path, modelGuard);
+    installWaveformPath(docker, path, modelGuard, chosenSession);
 }
 
 void WaveformsDialog::installWaveformPath(bool docker, const QString& path, RadioModel* model,
-                                          bool quiet)
+                                          const RadioControlSession& session, bool quiet,
+                                          const std::function<void(bool ok)>& finished)
 {
     const QPointer<RadioModel> modelGuard(model);
-    if (!modelGuard || m_radioModel != modelGuard.data() || !modelGuard->isConnected()) {
+    if (!modelGuard || m_radioModel != modelGuard.data() || !modelGuard->controlSessionCurrent(session)) {
         return;
     }
 
@@ -1996,7 +2253,8 @@ void WaveformsDialog::installWaveformPath(bool docker, const QString& path, Radi
         }
     }
 
-    if (m_installer && m_installer->isInstalling()) {
+    // One upload at a time, including AetherGPS's own installer.
+    if (WaveformInstaller::anyInstalling()) {
         return;
     }
 
@@ -2024,7 +2282,7 @@ void WaveformsDialog::installWaveformPath(bool docker, const QString& path, Radi
                                                    .arg(msg));
                     }
                 }, Qt::SingleShotConnection);
-        m_installer->installLegacyWaveform(path);
+        m_installer->installLegacyWaveform(path, session);
         return;
     }
 
@@ -2054,7 +2312,10 @@ void WaveformsDialog::installWaveformPath(bool docker, const QString& path, Radi
     });
 
     connect(m_installer, &WaveformInstaller::finished,
-            this, [this, progress](bool ok, const QString& msg) {
+            this, [this, progress, finished](bool ok, const QString& msg) {
+                if (finished) {
+                    finished(ok);
+                }
                 progress->close();
                 progress->deleteLater();
                 updateInstallButtonState();
@@ -2068,9 +2329,9 @@ void WaveformsDialog::installWaveformPath(bool docker, const QString& path, Radi
     progress->show();
 
     if (docker) {
-        m_installer->installDockerWaveform(path);
+        m_installer->installDockerWaveform(path, session);
     } else {
-        m_installer->installLegacyWaveform(path);
+        m_installer->installLegacyWaveform(path, session);
     }
 }
 
@@ -2493,6 +2754,43 @@ void WaveformsDialog::refreshWaveformList()
             });
         }
 
+        // The WSPR receiver: Configure… opens its settings.
+        if (isWsprWaveform(name)) {
+            configureBtn = new QPushButton(tr("Configure…"), actionWidget);
+            configureBtn->setAccessibleName(tr("Configure the WSPR receiver"));
+            connect(configureBtn, &QPushButton::clicked, this, [this, isContainer]() {
+                static QPointer<WsprConfigureWindow> open;
+                if (open) {
+                    open->raise();
+                    open->activateWindow();
+                    return;
+                }
+                auto* window = new WsprConfigureWindow(m_radioModel, this);
+                window->setAttribute(Qt::WA_DeleteOnClose);
+                connect(window, &WsprConfigureWindow::reinstallRequested, this,
+                        [this, isContainer, window = QPointer<WsprConfigureWindow>(window)] {
+                    updateWspr(isContainer, [window](bool started) {
+                        if (window && !started) {
+                            window->reinstallFailed();
+                        }
+                    });
+                });
+                open = window;
+                window->show();
+            });
+        }
+
+        // The FT8 receiver: Configure… opens its settings. Narrower than the
+        // WSPR window because the agent takes fewer settings; RFC #7114
+        // proposes one capability-driven window for every shim instead.
+        if (isFt8Waveform(name)) {
+            configureBtn = new QPushButton(tr("Configure…"), actionWidget);
+            configureBtn->setAccessibleName(tr("Configure the FT8 receiver"));
+            connect(configureBtn, &QPushButton::clicked, this, [this]() {
+                Ft8ConfigureWindow::showFor(m_radioModel, this);
+            });
+        }
+
         // Docker containers carry a radio-held environment (SmartSDR 4.3.16).
         // Dimmed with the reason on a radio that cannot edit it.
         QPushButton* environmentBtn = nullptr;
@@ -2508,8 +2806,15 @@ void WaveformsDialog::refreshWaveformList()
             });
         }
 
+        // Dimmed with the reason on a radio whose firmware refuses the command
+        // (FLEX-6000, #6990). It is presented like Environment… above, but the
+        // gate is the radio platform here, not a backend capability.
         auto* restartBtn = new QPushButton(tr("Restart"), actionWidget);
         restartBtn->setAccessibleName(tr("Restart waveform %1").arg(name));
+        const QString restartUnavailable = waveformRestartUnavailableReason(
+            m_radioModel ? m_radioModel->capabilities().platform : RadioPlatform::Unknown);
+        restartBtn->setToolTip(restartUnavailable);
+        restartBtn->setAccessibleDescription(restartUnavailable);
         connect(restartBtn, &QPushButton::clicked, this, [this, name]() {
             setRowNotice(name, tr("Restarting…"), QStringLiteral("pending"), true);
             m_radioModel->flexWaveformModel().requestRestart(name);
@@ -2520,11 +2825,17 @@ void WaveformsDialog::refreshWaveformList()
         auto* removeBtn = new QPushButton(removeLabel, actionWidget);
         removeBtn->setAccessibleName(tr("%1 waveform %2").arg(removeLabel, name));
         connect(removeBtn, &QPushButton::clicked, this, [this, name, isContainer]() {
-            if (!confirmRadioWaveformRemoval(this, name, isContainer)) {
-                return;
-            }
+            const QPointer<WaveformsDialog> self(this);
+            const QPointer<RadioModel> model(m_radioModel);
+            if (!model) { return; }
+            const RadioControlSession session = model->controlSession();
+            if (!confirmRadioWaveformRemoval(this, name, isContainer) || !self || !model
+                || !model->controlSessionCurrent(session)) { return; }
             setRowNotice(name, isContainer ? tr("Removing…") : tr("Uninstalling…"),
                          QStringLiteral("pending"), true);
+            if (isAetherGpsWaveform(name) && m_gpsTools) {
+                m_gpsTools->awaitListing(false);   // holds the AetherGPS checkbox too
+            }
             if (isContainer) {
                 m_radioModel->flexWaveformModel().requestRemoveContainer(name);
             } else {
@@ -2532,8 +2843,10 @@ void WaveformsDialog::refreshWaveformList()
             }
         });
 
-        restartBtn->setEnabled(!rowPending);
-        removeBtn->setEnabled(!rowPending);
+        restartBtn->setEnabled(restartUnavailable.isEmpty() && !rowPending);
+        // An AetherGPS change from the AetherGPS window holds its row too.
+        const bool gpsChanging = isAetherGpsWaveform(name) && m_gpsTools && m_gpsTools->awaitingRadio();
+        removeBtn->setEnabled(!rowPending && !gpsChanging);
         const int actionButtonWidth = std::max({
             installedWaveformActionButtonWidth(restartBtn, removeBtn),
             styledWaveformActionButtonWidth(restartBtn),
@@ -2666,9 +2979,15 @@ void WaveformsDialog::onWaveformCommandFinished(const QString& action, const QSt
     } else if (!ok) {
         // A successful removal takes the row away; only a failure needs words.
         setRowNotice(name, tr("Remove failed: %1").arg(why), QStringLiteral("error"), false);
+        if (isAetherGpsWaveform(name) && m_gpsTools) {
+            m_gpsTools->stopWaiting();
+        }
     } else {
         m_rowNotices.remove(name);
         refreshWaveformList();
+        if (isAetherGpsWaveform(name) && m_gpsTools) {
+            m_gpsTools->awaitListing(false);   // until the radio drops it
+        }
     }
 }
 

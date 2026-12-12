@@ -1,7 +1,9 @@
 #include "SpectrumOverlayMenu.h"
 #include "FrontEndOverloadIndicator.h"
 #include "core/TxKeyingMarker.h"
+#include "ActivePlanBand.h"
 #include "AntennaChoiceGate.h"
+#include "StationAntennaMenu.h"
 #include "DeclaredBandMenuPolicy.h"
 #include "DisplaySettings.h"
 #include "DspParamPopup.h"
@@ -24,6 +26,8 @@
 #include <QPushButton>
 #include <QComboBox>
 #include <QStandardItemModel>
+#include <QAbstractItemView>
+#include <QToolTip>
 #include <QSlider>
 #include <QLabel>
 #include <QAccessible>
@@ -35,6 +39,7 @@
 #include <QHBoxLayout>
 #include <QSignalBlocker>
 #include <QEvent>
+#include <QScopedValueRollback>
 #include <QFrame>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -52,6 +57,15 @@
 #include "core/ThemeManager.h"
 
 namespace AetherSDR {
+
+// A station port in the RX ANT combo: its pick in this role, and as item data
+// a key no radio token takes ("station:<id>:<token>").
+static constexpr int kStationAntennaRole = Qt::UserRole + 1;
+
+static QString stationAntennaComboKey(const QString& id, const QString& token)
+{
+    return QStringLiteral("station:%1:%2").arg(id, token);
+}
 
 static constexpr int BTN_W = 68;
 static constexpr int BTN_H = 22;
@@ -107,7 +121,8 @@ static QString autoRfGainHelpToolTip()
     return QStringLiteral(
         "Automatic RF Gain — reduces gain when the radio's converter clips.\n"
         "The slider becomes the CEILING: this can only take gain away, never add.\n"
-        "Off by default. Does nothing while transmitting.");
+        "On by default; switching it off is remembered per radio.\n"
+        "Does nothing while transmitting.");
 }
 
 static constexpr int kKiwiSdrWaterfallRateMax = 4;
@@ -357,52 +372,6 @@ static constexpr BandGridEntry BAND_GRID[] = {
     {"2",    "2m",  144.200,  "USB"},   // 17 — FLEX-6700
 };
 
-// Broad, non-regulatory grouping windows map a frequency that is already
-// proven to lie inside the active BandPlanManager to the matching menu key.
-// Actual membership and gaps come only from the active regional plan.
-struct BandPlanLookup {
-    const char* bandName;
-    double searchLowMhz;
-    double searchHighMhz;
-};
-
-static constexpr BandPlanLookup kBandPlanLookup[] = {
-    {"2200m", 0.1, 0.2}, {"630m", 0.4, 0.5},
-    {"160m", 1.7, 2.1}, {"80m", 3.4, 4.1}, {"60m", 5.2, 5.5},
-    {"40m", 6.9, 7.4}, {"30m", 10.0, 10.2}, {"20m", 13.9, 14.5},
-    {"17m", 18.0, 18.3}, {"15m", 20.9, 21.6}, {"12m", 24.8, 25.1},
-    {"10m", 27.9, 30.0}, {"6m", 49.0, 54.5}, {"4m", 69.0, 71.0},
-    {"2m", 143.0, 149.0}, {"1.25m", 221.0, 226.0},
-    {"440", 419.0, 451.0}, {"33cm", 901.0, 929.0},
-    {"23cm", 1239.0, 1301.0},
-};
-
-static QString activePlanBandForFrequency(const BandPlanManager* manager,
-                                          double freqMhz)
-{
-    if (!manager) {
-        return QStringLiteral("GEN");
-    }
-
-    bool inActivePlan = false;
-    for (const BandPlanManager::Segment& segment : manager->segments()) {
-        if (freqMhz >= segment.lowMhz && freqMhz <= segment.highMhz) {
-            inActivePlan = true;
-            break;
-        }
-    }
-    if (!inActivePlan) {
-        return QStringLiteral("GEN");
-    }
-
-    for (const BandPlanLookup& lookup : kBandPlanLookup) {
-        if (freqMhz >= lookup.searchLowMhz && freqMhz <= lookup.searchHighMhz) {
-            return QString::fromLatin1(lookup.bandName);
-        }
-    }
-    return QStringLiteral("GEN");
-}
-
 // Indices into BAND_GRID for the built-in transverter bands.  Used by
 // the conditional VHF row in setXvtrBands().
 constexpr int kBandIdxXvtr = 15;
@@ -507,9 +476,8 @@ SpectrumOverlayMenu::SpectrumOverlayMenu(QWidget* parent)
     m_wheelGuard->guardTree(
         m_memoryPanel, SpectrumOverlayWheelGuard::BoundaryMode::Consume);
 
-    // The panel can be opened before the panadapter reaches its restored
-    // height. Re-clamp it whenever that host subsequently resizes so the
-    // QScrollArea retains a real scroll range instead of extending off-screen.
+    // An open Display or Memory panel must follow the panadapter height
+    // as it resizes so its last row stays reachable by scrolling.
     if (parentWidget()) {
         parentWidget()->installEventFilter(this);
     }
@@ -636,7 +604,10 @@ void SpectrumOverlayMenu::buildAntPanel()
     antLabel->setFixedWidth(kLabelW);
     antRow->addWidget(antLabel);
     m_rxAntCmb = new GuardedComboBox;
+    m_rxAntCmb->setObjectName(QStringLiteral("panRxAntennaCombo"));
     AetherSDR::applyComboStyle(m_rxAntCmb);
+    // A refresh skipped while the list is open is replayed when it closes.
+    m_rxAntCmb->view()->installEventFilter(this);
     antRow->addWidget(m_rxAntCmb, 1);
     vbox->addLayout(antRow);
 
@@ -644,6 +615,31 @@ void SpectrumOverlayMenu::buildAntPanel()
             this, [this](int index) {
         if (m_updatingFromModel || index < 0)
             return;
+        if (const auto pick = stationAntennaPickFrom(
+                m_rxAntCmb->itemData(index, kStationAntennaRole))) {
+            if (m_radioModel) {
+                // The pick re-enters refreshAntennaCombo() through
+                // stationAntennasChanged, inside this combo's own index
+                // signal: held off here, it runs queued below.
+                const QString refusal = [this, &pick] {
+                    const QScopedValueRollback<bool> inPick(m_rxAntennaPickInProgress, true);
+                    return m_radioModel->selectStationAntenna(pick->id, pick->token, false);
+                }();
+                // Only a pick that was taken ends the slice's Kiwi receiver.
+                if (refusal.isEmpty()) {
+                    if (SliceModel* target =
+                            antennaTargetSliceForPan(m_radioModel, m_slice, m_panId)) {
+                        emit flexRxAntennaSelected(target->sliceId());
+                    }
+                } else {
+                    showStationAntennaRefusal(m_rxAntCmb, refusal);
+                }
+            }
+            // The switch's echo, not the pick, decides what the combo shows.
+            QMetaObject::invokeMethod(this, [this] { refreshAntennaCombo(); },
+                                      Qt::QueuedConnection);
+            return;
+        }
         QString ant = m_rxAntCmb->itemData(index).toString();
         if (ant.isEmpty())
             ant = m_rxAntCmb->itemText(index);
@@ -672,7 +668,7 @@ void SpectrumOverlayMenu::buildAntPanel()
                 || (m_radioModel && !m_radioModel->antennaList().isEmpty());
             const bool virtualAntennas = m_kiwiSdrManager
                 && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
-            if (rxAntennaChoiceRefused(connected, published, virtualAntennas)) {
+            if (rxAntennaChoiceRefused(connected, published, virtualAntennas, false)) {
                 emit antennaChoiceRefused(false);
                 // Queued: this runs inside the combo's own index signal, and
                 // the refresh clears and refills that combo.
@@ -865,7 +861,8 @@ void SpectrumOverlayMenu::buildAntPanel()
         "QPushButton { background: {{color.background.1}}; "
         "border: 1px solid {{color.background.2}}; border-radius: 3px; "
         "color: {{color.text.secondary}}; font-size: 11px; padding: 1px 4px; }"
-        "QPushButton:hover { border-color: {{color.accent.bright}}; }"
+        "QPushButton:enabled:hover { border-color: {{color.accent.bright}}; }"
+        "QPushButton:disabled { color: {{color.text.disabled}}; }"
         "QPushButton:checked { background: {{color.accent.dim}}; "
         "border-color: {{color.accent.bright}}; color: {{color.text.primary}}; }";
 
@@ -932,15 +929,13 @@ void SpectrumOverlayMenu::buildAntPanel()
     auto* wnbRow = new QHBoxLayout;
     wnbRow->setSpacing(4);
     m_wnbBtn = new QPushButton("WNB");
+    m_wnbBtn->setObjectName(QStringLiteral("panWnbBtn"));
     m_wnbBtn->setCheckable(true);
     m_wnbBtn->setFixedSize(48, 22);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_wnbBtn, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.2}}; "
-        "border-radius: 2px; color: {{color.text.primary}}; font-size: 11px; font-weight: bold; }"
-        "QPushButton:checked { background: {{color.background.2}}; color: {{color.text.primary}}; "
-        "border: 1px solid {{color.accent.dim}}; }"
-        "QPushButton:hover { border: 1px solid {{color.accent.dim}}; }");
+    applyToggleButtonStyle(m_wnbBtn, ToggleTribe::Success);
     wnbRow->addWidget(m_wnbBtn);
     m_wnbSlider = new GuardedSlider(Qt::Horizontal);
+    m_wnbSlider->setObjectName(QStringLiteral("panWnbLevel"));
     m_wnbSlider->setRange(0, 100);
     m_wnbSlider->setValue(50);
     applyPrimarySliderStyle(m_wnbSlider);
@@ -1083,8 +1078,7 @@ void SpectrumOverlayMenu::buildAntPanel()
     m_loopABtn->setToolTip("Toggle the LoopA receive loop/preselector path for this panadapter.");
     m_loopBBtn->setToolTip("Toggle the LoopB receive loop/preselector path for this panadapter.");
     m_rfGainSlider->setToolTip("Adjusts receiver IF gain. Lower values reduce strong-signal overload.");
-    m_wnbBtn->setToolTip("Wideband noise blanker \u2014 suppresses correlated impulse noise across the full panadapter bandwidth.");
-    m_wnbSlider->setToolTip("Adjusts WNB threshold. Higher values blank more aggressively.");
+    setWnbAvailability(true, true);
     m_swrStartBtn->setToolTip("Run a low-power tune sweep across the current TX band and plot SWR on the panadapter.");
     m_swrClearBtn->setToolTip("Clear the displayed SWR sweep trace.");
     m_swrSaveBtn->setToolTip("Export the most recent SWR sweep (frequency + SWR) to a CSV file.");
@@ -1163,6 +1157,8 @@ void SpectrumOverlayMenu::setRadioModel(RadioModel* model)
                    this, &SpectrumOverlayMenu::refreshAntennaCombo);
         disconnect(m_radioModel, &RadioModel::panNoiseFloorRangeAvailabilityChanged,
                    this, &SpectrumOverlayMenu::syncNoiseFloorRange);
+        disconnect(m_radioModel, &RadioModel::stationAntennasChanged,
+                   this, &SpectrumOverlayMenu::refreshAntennaCombo);
     }
     if (m_panRxAntennaConnection) {
         disconnect(m_panRxAntennaConnection);
@@ -1179,6 +1175,8 @@ void SpectrumOverlayMenu::setRadioModel(RadioModel* model)
                 this, &SpectrumOverlayMenu::refreshAntennaCombo);
         connect(m_radioModel, &RadioModel::panNoiseFloorRangeAvailabilityChanged,
                 this, &SpectrumOverlayMenu::syncNoiseFloorRange);
+        connect(m_radioModel, &RadioModel::stationAntennasChanged,
+                this, &SpectrumOverlayMenu::refreshAntennaCombo);
     }
     wirePanadapterRxAntenna();
     refreshAntennaCombo();
@@ -1289,11 +1287,28 @@ QString SpectrumOverlayMenu::currentRxAntennaToken() const
     return m_rxAntCmb ? m_rxAntCmb->currentData().toString() : QString();
 }
 
+// The combo key of the first station device that reports an RX position.
+static QString reportedStationRxKey(const QVector<StationAntennaView>& stations)
+{
+    const auto reported = std::find_if(stations.cbegin(), stations.cend(),
+        [](const StationAntennaView& view) { return !view.rxCurrent.isEmpty(); });
+    return reported == stations.cend() ? QString()
+        : stationAntennaComboKey(reported->id, reported->rxCurrent);
+}
+
 void SpectrumOverlayMenu::refreshAntennaCombo()
 {
     if (!m_rxAntCmb)
         return;
-    const QString cur = currentRxAntennaToken();
+    // Not under an open list (the switch's state changes often), nor inside
+    // the combo's own index signal: remembered, and replayed when the list
+    // closes (eventFilter) or by the pick's queued refresh.
+    if (m_rxAntennaPickInProgress || (m_rxAntCmb->view() && m_rxAntCmb->view()->isVisible())) {
+        m_antennaComboRefreshPending = true;
+        return;
+    }
+    m_antennaComboRefreshPending = false;
+    QString cur = currentRxAntennaToken();
     QStringList options;
     auto append = [&options](const QString& token) {
         if (!token.isEmpty() && !options.contains(token)) {
@@ -1303,28 +1318,50 @@ void SpectrumOverlayMenu::refreshAntennaCombo()
 
     SliceModel* targetSlice =
         antennaTargetSliceForPan(m_radioModel, m_slice, m_panId);
-    if (targetSlice) {
-        for (const QString& token : targetSlice->rxAntennaList()) {
-            append(token);
-        }
-    }
-    const bool publishedReceiveOnly = targetSlice && !targetSlice->rxAntennaList().isEmpty()
-        && m_radioModel && m_radioModel->isConnected()
-        && !m_radioModel->backendCapabilities().canTransmit;
-    if (!publishedReceiveOnly) {
-        for (const QString& token : m_antList) {
-            append(token);
-        }
-        if (m_radioModel) {
-            for (const QString& token : m_radioModel->knownAntennaTokens()) {
+    const QVector<StationAntennaView> stations =
+        m_radioModel ? m_radioModel->stationAntennaViews() : QVector<StationAntennaView>{};
+    const bool published = (targetSlice && !targetSlice->rxAntennaList().isEmpty())
+        || (m_radioModel && !m_radioModel->antennaList().isEmpty());
+    // A station switch with no radio port beside it is the whole list.
+    const bool stationOnly = !stations.isEmpty() && !published;
+    const bool kiwiShown = m_kiwiSdrManager
+        && !m_kiwiSdrManager->profileIdForVirtualAntennaToken(cur).isEmpty();
+    if (!stationOnly) {
+        if (targetSlice) {
+            for (const QString& token : targetSlice->rxAntennaList()) {
                 append(token);
             }
         }
-        append(cur);
-        if (options.isEmpty()) {
-            append(QStringLiteral("ANT1"));
-            append(QStringLiteral("ANT2"));
+        const bool publishedReceiveOnly = targetSlice && !targetSlice->rxAntennaList().isEmpty()
+            && m_radioModel && m_radioModel->isConnected()
+            && !m_radioModel->backendCapabilities().canTransmit;
+        if (!publishedReceiveOnly) {
+            for (const QString& token : m_antList) {
+                append(token);
+            }
+            if (m_radioModel) {
+                for (const QString& token : m_radioModel->rxAntennaMenuTokens()) {
+                    append(token);
+                }
+            }
+            append(cur);
+            if (options.isEmpty()) {
+                append(QStringLiteral("ANT1"));
+                append(QStringLiteral("ANT2"));
+            }
         }
+        // At most one radio RX port (the HL2's "ANT"): that port is always in
+        // use, so the switch's position is the current row, as in the RX ANT
+        // field (stationAntennaField). Nothing reported keeps the radio's.
+        if (!kiwiShown && targetSlice && m_radioModel
+            && radioAntennaCount(*m_radioModel, *targetSlice, false) <= 1) {
+            const QString key = reportedStationRxKey(stations);
+            if (!key.isEmpty()) {
+                cur = key;
+            }
+        }
+    } else if (!kiwiShown) {
+        cur = reportedStationRxKey(stations);
     }
     if (m_kiwiSdrManager) {
         for (const QString& token : m_kiwiSdrManager->virtualAntennaTokens()) {
@@ -1335,6 +1372,39 @@ void SpectrumOverlayMenu::refreshAntennaCombo()
     m_rxAntCmb->clear();
     for (const QString& ant : options) {
         m_rxAntCmb->addItem(antennaComboLabel(ant, options), ant);
+    }
+    // A combo has no submenu: each device is a disabled heading row titled as
+    // a station switch, its ports indented under it. A port that cannot be
+    // picked now is disabled with its reason, and so is every port of a
+    // device that cannot be used at all.
+    auto* items = qobject_cast<QStandardItemModel*>(m_rxAntCmb->model());
+    for (const StationAntennaView& view : stations) {
+        if (view.rx.isEmpty() && view.unavailable.isEmpty()) {
+            continue;
+        }
+        m_rxAntCmb->addItem(stationAntennaMenuTitle(view.heading));
+        int row = m_rxAntCmb->count() - 1;
+        m_rxAntCmb->setItemData(row,
+            stationAntennaToolTip(view.unavailable.isEmpty() ? view.note : view.unavailable),
+            Qt::ToolTipRole);
+        if (items) {
+            items->item(row)->setEnabled(false);
+        }
+        for (const StationAntennaChoice& choice : view.rx) {
+            const bool enabled = choice.enabled && view.unavailable.isEmpty();
+            m_rxAntCmb->addItem(QStringLiteral("  ") + choice.label,
+                                stationAntennaComboKey(view.id, choice.token));
+            row = m_rxAntCmb->count() - 1;
+            m_rxAntCmb->setItemData(row, stationAntennaActionData(view.id, choice.token),
+                                    kStationAntennaRole);
+            m_rxAntCmb->setItemData(row,
+                stationAntennaToolTip(enabled ? choice.hint
+                        : !view.unavailable.isEmpty() ? view.unavailable : choice.reason),
+                Qt::ToolTipRole);
+            if (items && !enabled) {
+                items->item(row)->setEnabled(false);
+            }
+        }
     }
     setRxAntennaComboToken(cur);
     updateLoopButtonVisibility();
@@ -1388,6 +1458,11 @@ void SpectrumOverlayMenu::setSlice(SliceModel* slice)
     connect(m_slice, &SliceModel::rxAntennaChanged, this, [this](const QString& ant) {
         if (m_panadapter && !m_panadapter->rxAntenna().isEmpty())
             return;
+        // A station switch may own the current row: let the refresh decide.
+        if (m_radioModel && !m_radioModel->stationAntennaViews().isEmpty()) {
+            refreshAntennaCombo();
+            return;
+        }
         m_updatingFromModel = true;
         setRxAntennaComboToken(ant);
         m_updatingFromModel = false;
@@ -1573,19 +1648,30 @@ void SpectrumOverlayMenu::toggleMemoryPanel()
     hideAllSubPanels();
     if (!wasVisible && m_memoryPanel) {
         m_memoryPanelVisible = true;
-        const int panelH = m_memoryPanel->sizeHint().height();
-        int panelY = y();
-        if (auto* parent = parentWidget())
-            panelY = std::clamp(panelY, m_topLimit,
-                                qMax(m_topLimit, parent->height() - panelH));
-        else
-            panelY = std::max(m_topLimit, panelY);
-        m_memoryPanel->move(x() + width(), panelY);
+        layoutMemoryPanel();
         m_memoryPanel->raise();
         m_memoryPanel->show();
         m_menuBtns[kBtnMemoryBrowse]->setStyleSheet(kMenuBtnActive);
         m_memoryPanel->focusClosestToFrequency(m_slice ? m_slice->frequency() : -1.0);
     }
+}
+
+void SpectrumOverlayMenu::layoutMemoryPanel()
+{
+    if (!m_memoryPanel) {
+        return;
+    }
+
+    constexpr int kPreferredHeight = 460;
+    const QWidget* host = m_memoryPanel->parentWidget();
+    const int hostHeight = host ? host->height() : m_topLimit + kPreferredHeight;
+    const int panelHeight = std::min(kPreferredHeight, std::max(0, hostHeight - m_topLimit));
+    // Pin only the current available height so layout minimum hints cannot
+    // expand the table beyond the host and hide its scrollbar.
+    m_memoryPanel->setFixedHeight(panelHeight);
+    const int panelY = std::clamp(y(), m_topLimit,
+                                 std::max(m_topLimit, hostHeight - panelHeight));
+    m_memoryPanel->move(x() + width(), panelY);
 }
 
 // ── Sub-panel toggle helpers ──────────────────────────────────────────────────
@@ -1875,6 +1961,19 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         m_heatMapBtn->setObjectName("displayHeatMapBtn");
         m_showGridBtn->setObjectName("displayShowGridBtn");
         m_weightedAvgBtn->setObjectName("displayWeightedAvgBtn");
+        // Link Rates: while on, moving FFT FPS or WtrFall Rate on this pan sets
+        // every open pan to the same rate (#6799). One flag per radio, shown in
+        // every pan's panel; turning it on changes no rate by itself.
+        makeToggle(tr("Link Rates"), m_linkRatesBtn);
+        m_linkRatesBtn->setObjectName("displayLinkRatesBtn");
+        m_linkRatesBtn->setToolTip(tr(
+            "Link display rates across pans: while on, moving FFT FPS or WtrFall "
+            "Rate on any panadapter sets every open panadapter to that rate. "
+            "Turning it on changes no rate by itself."));
+        m_linkRatesBtn->setAccessibleName(tr("Link display rates across pans"));
+        m_linkRatesBtn->setAccessibleDescription(tr(
+            "When checked, FFT FPS and waterfall rate changes apply to every open "
+            "panadapter."));
 
         grid->addWidget(toggleRow, row, 0, 1, 4);
         ++row;
@@ -1887,6 +1986,9 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         });
         connect(m_weightedAvgBtn, &QPushButton::toggled, this, [this](bool on) {
             emit fftWeightedAverageChanged(on);
+        });
+        connect(m_linkRatesBtn, &QPushButton::toggled, this, [this](bool on) {
+            emit linkPanDisplayRatesChanged(on);
         });
     }
 
@@ -3026,6 +3128,15 @@ void SpectrumOverlayMenu::syncWfLineDuration(int rate)
     m_rateLabel->setText(rateSliderLabelText(sliderValue));
 }
 
+void SpectrumOverlayMenu::syncLinkPanDisplayRates(bool on)
+{
+    if (!m_linkRatesBtn) {
+        return;
+    }
+    const QSignalBlocker blocker(m_linkRatesBtn);
+    m_linkRatesBtn->setChecked(on);
+}
+
 void SpectrumOverlayMenu::syncExtraDisplaySettings(bool blankerOn, float blankerThresh,
                                                     int bgOpacity,
                                                     int freqGridSpacingKhz,
@@ -3248,13 +3359,16 @@ void SpectrumOverlayMenu::setAutoRfGainEnabled(bool on)
     applyAutoRfGainToSlider(on);
 }
 
-// WNB is a radio-side noise blanker; on a backend without one the row would
-// control nothing, so button and slider are hidden as a unit.
-void SpectrumOverlayMenu::setRadioSideDspAvailable(bool available)
+void SpectrumOverlayMenu::setWnbAvailability(bool hasRadioDsp, bool supported)
 {
-    if (m_wnbRow) {
-        m_wnbRow->setVisible(available);
-    }
+    m_wnbRow->setVisible(hasRadioDsp || supported);
+    m_wnbRow->setEnabled(supported);
+    const QString reason = tr("Wideband noise blanker is unavailable on this radio.");
+    m_wnbBtn->setToolTip(supported
+        ? tr("Suppresses correlated impulse noise across the panadapter bandwidth.") : reason);
+    m_wnbSlider->setToolTip(supported
+        ? tr("Adjusts WNB threshold. Higher values blank more aggressively.") : reason);
+    m_wnbRow->setToolTip(supported ? QString() : reason);
 }
 
 void SpectrumOverlayMenu::setNotchesSupported(bool supported)
@@ -3369,12 +3483,11 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
     if (!m_preampRow || !m_attenuatorRow)
         return;
 
-    // A one-entry list is not a control. A radio that reports only "OFF" has
-    // nothing to switch between, and a button that can never change is worse
-    // than no button at all.
     const auto apply = [](QWidget* row, QPushButton* btn, const QStringList& labels,
-                          int step, const QString& what) {
-        const bool present = labels.size() > 1;
+                          int step, const QString& what, const QString& unavailable = {}) {
+        const bool available = labels.size() > 1;
+        const bool present = available || (labels.size() == 1 && !unavailable.isEmpty());
+        btn->setEnabled(available);
         row->setVisible(present);
         if (!present)
             return;
@@ -3384,14 +3497,14 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
         // convention the backend publishes its label list in.
         QSignalBlocker b(btn);
         btn->setChecked(step > 0);
-        btn->setToolTip(QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
+        btn->setToolTip(!available ? unavailable : QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
                             .arg(what, position, labels.join(" / ")));
     };
 
     apply(m_preampRow, m_preampBtn, m_preampLabels, m_preampStep,
           QStringLiteral("preamp"));
     apply(m_attenuatorRow, m_attenuatorBtn, m_attenuatorLabels, m_attenuatorStep,
-          QStringLiteral("attenuator"));
+          QStringLiteral("attenuator"), tr("Attenuation is unavailable at the current receive frequency."));
 }
 
 // The buttons do not own their state: a click emits the request and they
@@ -3676,7 +3789,8 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     m_xvtrBandBtns.clear();
     const bool radioDeclaredBandSet = !m_declaredBands.isEmpty();
     const int xvtrBandCount = configuredXvtrBandCount(
-        radioDeclaredBandSet, bands.size());
+        radioDeclaredBandSet, bands.size(),
+        !bands.isEmpty() && bands.first().clientOwned);
     for (int i = 0; i < xvtrBandCount; ++i) {
         auto* btn = new QPushButton(bands[i].name, m_bandPanel);
         btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
@@ -3895,7 +4009,7 @@ void SpectrumOverlayMenu::updateActiveBandHighlight()
 
     // Declared band ranges from connected backend/gateway.
     for (const auto& range : m_declaredBandRanges) {
-        if (range.lowHz > 0.0 && range.highHz > 0.0) {
+        if (!range.name.isEmpty() && range.lowHz > 0.0 && range.highHz > 0.0) {
             const double lowMhz = range.lowHz / 1.0e6;
             const double highMhz = range.highHz / 1.0e6;
             if (freq >= lowMhz && freq <= highMhz) {
@@ -3934,9 +4048,22 @@ void SpectrumOverlayMenu::updateActiveBandHighlight()
 
 bool SpectrumOverlayMenu::eventFilter(QObject* obj, QEvent* event)
 {
-    if (obj == parentWidget() && event->type() == QEvent::Resize
-        && m_displayPanelVisible) {
-        layoutDisplayPanel();
+    if (m_rxAntCmb && obj == m_rxAntCmb->view() && event->type() == QEvent::Hide
+        && m_antennaComboRefreshPending) {
+        // Queued: the list may close inside the combo's own index signal.
+        QMetaObject::invokeMethod(this, [this] {
+            if (m_antennaComboRefreshPending) {
+                refreshAntennaCombo();
+            }
+        }, Qt::QueuedConnection);
+    }
+    if (obj == parentWidget() && event->type() == QEvent::Resize) {
+        if (m_displayPanelVisible) {
+            layoutDisplayPanel();
+        }
+        if (m_memoryPanelVisible) {
+            layoutMemoryPanel();
+        }
     }
     return QWidget::eventFilter(obj, event);
 }

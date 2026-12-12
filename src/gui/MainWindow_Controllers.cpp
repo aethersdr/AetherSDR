@@ -9,6 +9,7 @@
 #include "models/AntennaAnalyzerModel.h"
 
 #include "FlexControlDialog.h"
+#include "FramelessMessageBox.h"
 #include "MainWindowHelpers.h"
 #include "MidiTxDispatch.h"
 #include "MixerControlAvailability.h"
@@ -1977,7 +1978,8 @@ bool MainWindow::dispatchScopedMidiTx(const QString& id, float value,
         [this](const QString& action, bool press, const std::shared_ptr<TxController>& source) {
             (void)handleScopedCwMomentaryShortcut(action, press, source, false);
         },
-        [this](const QString& why) { statusBar()->showMessage(why, 6000); });
+        [this](const QString& why) { statusBar()->showMessage(why, 6000); },
+        [this](int index, const TxController::Input& input) { fireCwxMacro(index, input); });
 }
 
 void MainWindow::registerMidiParams()
@@ -2054,15 +2056,7 @@ void MainWindow::registerMidiParams()
     // The RADIO's own NR and ANF, refused where the radio has none (HL2,
     // ANAN, RTL: the VFO hides these buttons). The host modules (NR2, RN2,
     // NR4, DFNR) have their own parameters below.
-    reg("rx.nrEnable", "Noise Reduction", "RX", P::Toggle, 0, 1,
-        [this](float v) {
-            if (auto* s = activeSlice()) {
-                if (!m_radioModel.requestRadioNoiseReduction(s, v > 0.5f)) {
-                    showUnsupportedControlNotice();
-                }
-            }
-        },
-        [this]() -> float { auto* s = activeSlice(); return s && s->nrOn() ? 1 : 0; });
+    // rx.nrEnable is a registry action (MainWindow_ControlActions.cpp).
 
     reg("rx.anfEnable", "Auto Notch", "RX", P::Toggle, 0, 1,
         [this](float v) {
@@ -2114,6 +2108,11 @@ void MainWindow::registerMidiParams()
 
     reg("rx.nr2Enable", "NR2 (Spectral)", "RX", P::Toggle, 0, 1,
         [this](float v) {
+            // Only a value that changes the method is a selection; a controller
+            // resending its current state is not.
+            if ((v > 0.5f) != m_audio->nr2Enabled()) {
+                m_aetherDspModePolicy.noteUserOverride();
+            }
             if (v > 0.5f) {
                 enableNr2WithWisdom();
             } else {
@@ -2123,15 +2122,36 @@ void MainWindow::registerMidiParams()
         [this]() -> float { return m_audio->nr2Enabled() ? 1 : 0; });
 
     reg("rx.rn2Enable", "RN2 (RNNoise)", "RX", P::Toggle, 0, 1,
-        [this](float v) { QMetaObject::invokeMethod(m_audio, [this, v]() { m_audio->setRn2Enabled(v > 0.5f); }); },
+        [this](float v) {
+            // Only a value that changes the method is a selection; a controller
+            // resending its current state is not.
+            if ((v > 0.5f) != m_audio->rn2Enabled()) {
+                m_aetherDspModePolicy.noteUserOverride();
+            }
+            QMetaObject::invokeMethod(m_audio, [this, v]() { m_audio->setRn2Enabled(v > 0.5f); });
+        },
         [this]() -> float { return m_audio->rn2Enabled() ? 1 : 0; });
 
     reg("rx.nr4Enable", "NR4 (Spectral Bleach)", "RX", P::Toggle, 0, 1,
-        [this](float v) { QMetaObject::invokeMethod(m_audio, [this, v]() { m_audio->setNr4Enabled(v > 0.5f); }); },
+        [this](float v) {
+            // Only a value that changes the method is a selection; a controller
+            // resending its current state is not.
+            if ((v > 0.5f) != m_audio->nr4Enabled()) {
+                m_aetherDspModePolicy.noteUserOverride();
+            }
+            QMetaObject::invokeMethod(m_audio, [this, v]() { m_audio->setNr4Enabled(v > 0.5f); });
+        },
         [this]() -> float { return m_audio->nr4Enabled() ? 1 : 0; });
 
     reg("rx.dfnrEnable", "DFNR (DeepFilter)", "RX", P::Toggle, 0, 1,
-        [this](float v) { QMetaObject::invokeMethod(m_audio, [this, v]() { m_audio->setDfnrEnabled(v > 0.5f); }); },
+        [this](float v) {
+            // Only a value that changes the method is a selection; a controller
+            // resending its current state is not.
+            if ((v > 0.5f) != m_audio->dfnrEnabled()) {
+                m_aetherDspModePolicy.noteUserOverride();
+            }
+            QMetaObject::invokeMethod(m_audio, [this, v]() { m_audio->setDfnrEnabled(v > 0.5f); });
+        },
         [this]() -> float { return m_audio->dfnrEnabled() ? 1 : 0; });
 
     reg("rx.stepUp", "Step Size Up", "RX", P::Trigger, 0, 1,
@@ -2161,9 +2181,7 @@ void MainWindow::registerMidiParams()
         });
 
     // ── TX ──────────────────────────────────────────────────────────────
-    reg("tx.rfPower", "RF Power", "TX", P::Slider, 0, 100,
-        [this](float v) { m_radioModel.transmitModel().setRfPower(static_cast<int>(v)); },
-        [this]() -> float { return m_radioModel.transmitModel().rfPower(); });
+    // tx.rfPower is a registry action (MainWindow_ControlActions.cpp).
 
     reg("tx.tunePower", "Tune Power", "TX", P::Slider, 0, 100,
         [this](float v) { m_radioModel.transmitModel().setTunePower(static_cast<int>(v)); },
@@ -2186,9 +2204,7 @@ void MainWindow::registerMidiParams()
         [this](float) { m_radioModel.transmitModel().atuStart(); });
 
     // ── Phone/CW ────────────────────────────────────────────────────────
-    reg("phone.micLevel", "Mic Level", "Phone/CW", P::Slider, 0, 100,
-        [this](float v) { m_radioModel.transmitModel().setMicLevel(static_cast<int>(v)); },
-        [this]() -> float { return m_radioModel.transmitModel().micLevel(); });
+    // phone.micLevel is a registry action (MainWindow_ControlActions.cpp).
 
     reg("phone.monGain", "Monitor Volume", "Phone/CW", P::Slider, 0, 100,
         [this](float v) {
@@ -2523,51 +2539,9 @@ void MainWindow::registerMidiParams()
             });
     }
 
-    // ── Band Up / Down (cycle through the band list above) ────────────
-    // Replaces the earlier placeholders that only logged a debug line.
-    static constexpr int kBandCount =
-        static_cast<int>(sizeof(kMidiBands) / sizeof(MidiBand));
-    auto cycleBand = [this, fireShortcut](int direction) {
-        // Find the current band by matching the active slice's frequency
-        // against canonical band centres.  If no slice or no match,
-        // start at index 0 / -1 so the first cycle still does something.
-        static const double freqs[kBandCount] = {
-            1.900, 3.800, 5.357, 7.200, 10.125, 14.225,
-            18.118, 21.300, 24.940, 28.400, 50.125, 146.000
-        };
-        int currentIdx = -1;
-        if (auto* s = activeSlice()) {
-            const double fMhz = s->frequency();
-            double bestDelta = 1e9;
-            for (int i = 0; i < kBandCount; ++i) {
-                const double d = std::abs(fMhz - freqs[i]);
-                if (d < bestDelta) { bestDelta = d; currentIdx = i; }
-            }
-        }
-        const int next = ((currentIdx < 0 ? 0 : currentIdx) + direction
-                          + kBandCount) % kBandCount;
-        fireShortcut(kMidiBands[next].idShort);
-    };
-    reg("global.bandUp", "Band Up", "Global", P::Trigger, 0, 1,
-        [cycleBand](float) { cycleBand(+1); });
-    reg("global.bandDown", "Band Down", "Global", P::Trigger, 0, 1,
-        [cycleBand](float) { cycleBand(-1); });
+    // Band Up/Down and Mode Up/Down are registry actions
+    // (MainWindow_ControlActions.cpp), published below.
 
-    // ── Mode Up / Down (cycle through the mode list above) ───────────
-    auto cycleMode = [this, fireShortcut, modes](int direction) {
-        auto* s = activeSlice();
-        const QString next = nextCycledMode(modes, s ? s->mode() : QString(), direction,
-                                            s ? s->modeList() : QStringList());
-        if (next.isEmpty()) {
-            return;
-        }
-        const QString idShort = QString("mode_%1").arg(next.toLower());
-        fireShortcut(idShort.toUtf8().constData());
-    };
-    reg("global.modeUp", "Mode Up", "Global", P::Trigger, 0, 1,
-        [cycleMode](float) { cycleMode(+1); });
-    reg("global.modeDown", "Mode Down", "Global", P::Trigger, 0, 1,
-        [cycleMode](float) { cycleMode(-1); });
 
     // ── Slice / display / filter / DSP triggers (mirror keyboard) ──────
     reg("global.splitToggle", "Split Toggle", "Slice", P::Trigger, 0, 1,
@@ -2664,6 +2638,16 @@ void MainWindow::registerMidiParams()
             auto* s = activeSlice();
             return (s && s->playOn()) ? 1.0f : 0.0f;
         });
+
+    // ── Registry-declared actions (ControlActionRegistry) ───────────────
+    m_controlActions.publishMidi([&reg](const ControlActionMidiSpec& spec) {
+        const P type = spec.kind == ControlAction::Kind::Level  ? P::Slider
+                     : spec.kind == ControlAction::Kind::Toggle ? P::Toggle
+                                                                 : P::Trigger;
+        reg(spec.id.toUtf8().constData(), spec.name.toUtf8().constData(),
+            spec.category.toUtf8().constData(), type, spec.rangeMin, spec.rangeMax,
+            spec.set, spec.get);
+    });
 }
 #endif
 
@@ -2680,6 +2664,15 @@ void MainWindow::setupCtr2Proxy()
     // radios here never retargets a running relay.
     m_ctr2ProxyModel = new Ctr2ProxyModel(this);
     const auto pushRadio = [this] {
+        // USB controllers carrying TCI work with any radio (RFC #7720).
+        QString connectedLabel;
+        if (m_radioModel.isConnected()) {
+            connectedLabel = m_radioModel.model();
+            if (!m_radioModel.name().isEmpty() && m_radioModel.name() != connectedLabel) {
+                connectedLabel += QStringLiteral(" \"%1\"").arg(m_radioModel.name());
+            }
+        }
+        m_ctr2ProxyModel->setAetherConnected(m_radioModel.isConnected(), connectedLabel.trimmed());
         if (!m_radioModel.isConnected()) {
             m_ctr2ProxyModel->setAetherRadio({}, 0, {}, tr("Connect AetherSDR to a radio first"));
             return;
@@ -2708,6 +2701,19 @@ void MainWindow::setupCtr2Proxy()
             [pushRadio](bool) { pushRadio(); });
     connect(&m_radioModel, &RadioModel::infoChanged, m_ctr2ProxyModel, pushRadio);
     pushRadio();
+#ifdef HAVE_WEBSOCKETS
+    // A controller whose link carries TCI becomes a client of this server.
+    m_ctr2ProxyModel->setTciClientFactory(
+        [this](const QString& label, QString* whyNot) -> TciLocalClient* {
+            TciServer* server = tciServer();
+            if (!server) {
+                if (whyNot)
+                    *whyNot = tr("AetherSDR's TCI server is not available");
+                return nullptr;
+            }
+            return server->attachLocalClient(label, whyNot);
+        });
+#endif
     // Controllers that negotiate it get the audio spectrum: the TX audio over
     // the TX filter while transmitting, else the RX audio over the active
     // slice's passband (in CW, centered on the pitch to show zero beat).
@@ -2792,10 +2798,9 @@ void MainWindow::wireExternalControllers()
     connect(m_serialPort, &SerialPortController::txInputsCancelled, this, [this, serialProducer] {
         m_radioModel.abortTxProducerInputs(serialProducer, TransmitModel::PttSource::Mox);
     });
-    connect(m_serialPort, &SerialPortController::externalPttChanged,
-            this, [this](bool active, const TxCoordinator::Request& input) {
-        (void)m_radioModel.setProducerTransmit(input, active, TransmitModel::PttSource::Mox);
-    });
+    m_radioModel.connectSerialPttInput(m_serialPort);
+    connect(m_serialPort, &SerialPortController::connectionStateChanged,
+            this, &MainWindow::handleSerialConnectionState);
     connect(m_serialPort, &SerialPortController::cwKeyChanged,
             this, [this](bool down, const TxCoordinator::Request& input) {
         (void)m_radioModel.requestProducerCw(input, down, false, true, {}, QStringLiteral("serial:cwkey"));
@@ -2811,6 +2816,9 @@ void MainWindow::wireExternalControllers()
             m_serialCwPaddleInput = input;
         } else if (!input.sameRequest(m_serialCwPaddleInput)) {
             return;
+        }
+        if (held != m_serialCwPaddleHeld) {
+            m_radioModel.setProducerCwPaddleHeld(input, held);
         }
         m_serialCwPaddleHeld = held;
         m_lastCwPaddleTraceId.store(0, std::memory_order_relaxed);
@@ -2954,7 +2962,10 @@ void MainWindow::wireExternalControllers()
             m_midiTuneIdleTimer.start();
             applyTuneRequest(s, m_midiTuneTargetMhz, TuneIntent::IncrementalTune,
                              "midi-relative");
+            return;
         }
+        // Any registry level bound as a relative CC (encoders): step it.
+        m_controlActions.stepLevel(paramId, steps);
     });
 
     MidiSettings::instance().load();
@@ -3343,7 +3354,8 @@ void MainWindow::wireExternalControllers()
             if (action != 1) return;
 
             auto* a = m_shortcutManager.action(id);
-            if (a && a->keysTx) { (void)fireShortcutAction(id, true, controller); }
+            // Operator surface, keysTx only: the power ceiling is a bridge rail.
+            if (a && a->keysTx) { (void)fireShortcutAction(id, true, false, controller); }
             else if (a && a->handler) { a->handler(); }
             else qDebug() << "Ulanzi Dial: unknown shortcut" << id;
         }
@@ -3417,9 +3429,8 @@ void MainWindow::wireExternalControllers()
 
     // Init that must happen on the worker thread (serial port open, etc.)
 #ifdef HAVE_SERIALPORT
-    QMetaObject::invokeMethod(m_serialPort, [this] {
-        m_serialPort->loadSettings();
-    });
+    SerialPortController::seedStartupSettings();
+    queueSerialPortSettings();
     m_flexControl->setInvertDirection(
         AppSettings::instance().value("FlexControlInvertDir", "False").toString() == "True");
     if (AppSettings::instance().value("FlexControlAutoDetect", "True").toString() == "True") {
@@ -3489,6 +3500,123 @@ void MainWindow::wireExternalControllers()
             m_hidEncoder->loadSettings();
         });
     }
+#endif
+}
+
+#ifdef HAVE_SERIALPORT
+void MainWindow::queueSerialPortSettings()
+{
+    const quint64 revision = ++m_serialSettingsRevision;
+    QMetaObject::invokeMethod(m_serialPort, [this, revision] {
+        if (m_serialPort->loadSettings()) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [this, revision] {
+            // A failed attempt cannot withdraw a newer Open request.
+            if (revision == m_serialSettingsRevision) {
+                auto& settings = AppSettings::instance();
+                settings.setValue("SerialPortOpen", "False");
+                settings.save();
+            }
+        });
+    });
+}
+
+void MainWindow::handleSerialConnectionState(bool open, const QString& device,
+                                             const QString& error, int nativeCode,
+                                             int failureKind, const QString& group)
+{
+    const auto kind = static_cast<SerialOpenFailureKind>(failureKind);
+    m_serialPortOpen = open;
+    m_serialPortDevice = device;
+    if (open || kind == SerialOpenFailureKind::None) {
+        m_serialPortError.clear();
+        m_serialPortErrorCode = 0;
+        m_serialPortFailureKind = 0;
+        m_serialPortGroup.clear();
+        if (open && m_serialOpenErrorBox) {
+            m_serialOpenErrorBox->close();
+        }
+    } else {
+        SerialOpenFailure failure;
+        failure.kind = kind;
+        failure.device = device;
+        failure.error = error;
+        failure.nativeCode = nativeCode;
+        failure.group = group;
+        m_serialPortError = serialOpenFailureSummary(failure);
+        m_serialPortErrorCode = nativeCode;
+        m_serialPortFailureKind = failureKind;
+        m_serialPortGroup = group;
+
+        if (!device.isEmpty())
+            showSerialOpenError(failure);
+    }
+    if (m_radioSetupDialog)
+        m_radioSetupDialog->setSerialPortConnectionStatus(open, device, m_serialPortError);
+}
+
+void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
+{
+    // Replace, never stack: two queued loadSettings() can both fail before
+    // the withdrawn request reaches the worker.
+    if (m_serialOpenErrorBox)
+        m_serialOpenErrorBox->close();
+
+    QWidget* parent = (m_radioSetupDialog && m_radioSetupDialog->isVisible())
+        ? static_cast<QWidget*>(m_radioSetupDialog.data()) : this;
+    const QString title = QStringLiteral("Serial Port Open Failed");
+    auto* box = new FramelessMessageBox(parent);
+    box->setObjectName(QStringLiteral("serialOpenErrorDialog"));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setIcon(QMessageBox::Warning);
+    box->setWindowTitle(title);
+    // Plain text: the error and device path come from the OS, not from us.
+    box->setTextFormat(Qt::PlainText);
+    box->setText(serialOpenFailureSummary(failure) + QStringLiteral("\n\n")
+                 + serialOpenFailureAdvice(failure));
+    // Selectable so the commands can be copied. They are only shown, never run.
+    box->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    box->setAccessibleName(title);
+    box->setAccessibleDescription(serialOpenFailureSummary(failure));
+    box->setStandardButtons(QMessageBox::Ok);
+    box->setDefaultButton(QMessageBox::Ok);
+    m_serialOpenErrorBox = box;
+    box->setFramelessMode(
+        AppSettings::instance().value("FramelessWindow", "True").toString()
+        == QLatin1String("True"));
+    // setFramelessMode() can clear the native title on macOS; restore it.
+    box->setWindowTitle(title);
+    box->setWindowModality(Qt::NonModal);
+    box->show();
+    box->raise();
+    box->activateWindow();
+}
+#endif
+
+QJsonObject MainWindow::automationSerialSnapshot() const
+{
+#ifdef HAVE_SERIALPORT
+    QJsonObject data{
+        {QStringLiteral("available"), true},
+        {QStringLiteral("open"), m_serialPortOpen},
+        {QStringLiteral("device"), m_serialPortDevice},
+        {QStringLiteral("error"), m_serialPortError},
+        {QStringLiteral("errorCode"), m_serialPortErrorCode},
+        {QStringLiteral("failureKind"), m_serialPortFailureKind},
+        {QStringLiteral("group"), m_serialPortGroup},
+        {QStringLiteral("errorDialogVisible"),
+         m_serialOpenErrorBox && m_serialOpenErrorBox->isVisible()},
+    };
+    const auto& s = AppSettings::instance();
+    data[QStringLiteral("openRequested")] =
+        s.value("SerialPortOpen", "False").toString() == QLatin1String("True");
+    data[QStringLiteral("autoOpen")] =
+        s.value("SerialAutoOpen", "False").toString() == QLatin1String("True");
+    return data;
+#else
+    return QJsonObject{{QStringLiteral("available"), false},
+                       {QStringLiteral("open"), false}};
 #endif
 }
 

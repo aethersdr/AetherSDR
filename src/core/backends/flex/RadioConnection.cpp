@@ -227,11 +227,11 @@ void RadioConnection::injectFaultStatus(const QString& line)
 void RadioConnection::emitSyntheticStatus(const QString& line)
 {
     // Parse the raw status line into (object, kvs) exactly as the real receive
-    // path does, then emit statusReceived — so RadioModel sees an identical
-    // payload to a live radio's. (RFC #4288 Stage 3)
+    // path does, then emit it — so RadioModel sees an identical payload to a
+    // live radio's. (RFC #4288 Stage 3)
     const ParsedMessage msg = CommandParser::parseLine(line);
     if (msg.type == MessageType::Status) {
-        emit statusReceived(msg.object, msg.kvs);
+        emit lineReceived(msg, m_lineEpoch.load());
     }
 }
 
@@ -366,7 +366,8 @@ void RadioConnection::disconnectFromRadio()
 
 void RadioConnection::gracefulDisconnect(quint32 handle,
                                          const QString& rxStreamId,
-                                         quint32 streamRemoveSeq)
+                                         quint32 streamRemoveSeq,
+                                         quint32 keepaliveStopSeq)
 {
     if (!m_socket || m_socket->state() == QAbstractSocket::UnconnectedState) {
         disconnectFromRadio();
@@ -377,6 +378,14 @@ void RadioConnection::gracefulDisconnect(quint32 handle,
 
     QElapsedTimer totalTimer;
     totalTimer.start();
+    // The keepalive disable command is outside FlexLib. On FLEX-6700 firmware
+    // 4.3.16.42034, its sequenced acknowledgement before TCP close prevents
+    // the radio from rejecting the next connection after idle.
+    const bool keepaliveStopped = m_syntheticDemo ||
+        sendCommandAndWait(keepaliveStopSeq, QStringLiteral("keepalive disable"), 2000);
+    if (!keepaliveStopped) {
+        qCWarning(lcConnection) << "RadioConnection: keepalive shutdown was not acknowledged before close";
+    }
     bool streamRemoveAcked = rxStreamId.isEmpty();
     qint64 streamRemoveMs = -1;
 
@@ -400,6 +409,7 @@ void RadioConnection::gracefulDisconnect(quint32 handle,
     qCInfo(lcConnection).nospace()
         << "RadioConnection: disconnect summary "
         << "handle=" << formatHexId(handle)
+        << " keepaliveAck=" << (keepaliveStopped ? "yes" : "no")
         << " streamId=" << (rxStreamId.isEmpty() ? QStringLiteral("<none>") : rxStreamId)
         << " streamSeq=" << streamRemoveSeq
         << " streamAck=" << (streamRemoveAcked ? "yes" : "no")
@@ -408,10 +418,18 @@ void RadioConnection::gracefulDisconnect(quint32 handle,
         << " totalMs=" << totalTimer.elapsed();
 }
 
+bool RadioConnection::writeSessionCommand(quint32 seq, const QString& command,
+                                          quint64 generation, const SessionCommandGuard& guard)
+{
+    if (!sessionWriteAdmitted(generation, guard)) { return false; }
+    writeCommand(seq, command);
+    return true;
+}
+
 bool RadioConnection::writeAdministrationCommand(quint32 seq, const QString& command,
     quint64 generation, const SessionCommandGuard& guard)
 {
-    if (!guard.current() || generation != m_sessionGeneration || !isConnected()) { return false; }
+    if (!sessionWriteAdmitted(generation, guard)) { return false; }
     if (m_commandSinkForTest) {
         m_commandSinkForTest(seq, command);
         return true;
@@ -421,6 +439,19 @@ bool RadioConnection::writeAdministrationCommand(quint32 seq, const QString& com
     }
     return guard.current() && generation == m_sessionGeneration && isConnected()
         && writeSocketCommand(seq, command);
+}
+
+FlexCommandSession::WriteResult RadioConnection::dispatchCommand(quint32 seq, const QString& command)
+{
+    if (!isConnected()) { return FlexCommandSession::WriteResult::NotWritten; }
+    if (m_commandSinkForTest || m_syntheticDemo) {
+        writeCommand(seq, command);
+        return FlexCommandSession::WriteResult::Written;
+    }
+    if (m_independentPtt) {
+        m_independentPtt->otherCommand(command, TxCoordinator::monotonicMs());
+    }
+    return writeSocketCommandResult(seq, command);
 }
 
 void RadioConnection::writeCommand(quint32 seq, const QString& command)
@@ -455,8 +486,10 @@ void RadioConnection::writeCommand(quint32 seq, const QString& command)
                     const QString line =
                         QStringLiteral("SDE300001|slice 0 client_handle=0xDE300001 "
                                        "RF_frequency=%1").arg(mhz, 0, 'f', 6);
-                    QTimer::singleShot(0, this, [this, line] {
-                        if (m_syntheticDemo) emitSyntheticStatus(line);
+                    QTimer::singleShot(0, this, [this, line, generation = m_sessionGeneration.load()] {
+                        if (m_syntheticDemo && generation == m_sessionGeneration) {
+                            emitSyntheticStatus(line);
+                        }
                     });
                     emit demoVfoChanged(mhz);
                 }
@@ -493,16 +526,17 @@ void RadioConnection::writeCommand(quint32 seq, const QString& command)
                 }
             }
             if (!echo.isEmpty()) {
-                // Defer the echo to the next event-loop cycle. Emitting
-                // statusReceived synchronously here re-enters SliceModel, which
-                // can re-emit the mode intent → back into writeCommand → infinite
-                // recursion → crash. A real radio's echo also arrives async (over
-                // the socket), so this matches reality and breaks the loop.
+                // Defer the echo to the next event-loop cycle, as a real radio's
+                // arrives over the socket. A synchronous echo once re-entered
+                // SliceModel (mode intent → writeCommand → recursion); the status
+                // ingress hop is queued now, and the deferral keeps it that way.
                 const QString line =
                     QStringLiteral("SDE300001|slice 0 client_handle=0xDE300001 %1")
                         .arg(echo.join(QLatin1Char(' ')));
-                QTimer::singleShot(0, this, [this, line] {
-                    if (m_syntheticDemo) emitSyntheticStatus(line);
+                QTimer::singleShot(0, this, [this, line, generation = m_sessionGeneration.load()] {
+                    if (m_syntheticDemo && generation == m_sessionGeneration) {
+                        emitSyntheticStatus(line);
+                    }
                 });
             }
             emit commandResponse(seq, 0, QString());
@@ -604,8 +638,13 @@ void RadioConnection::updateIndependentPttTimer()
 
 bool RadioConnection::writeSocketCommand(quint32 seq, const QString& command)
 {
+    return writeSocketCommandResult(seq, command) == FlexCommandSession::WriteResult::Written;
+}
+
+FlexCommandSession::WriteResult RadioConnection::writeSocketCommandResult(quint32 seq, const QString& command)
+{
     if (!isConnected() || !m_socket || isSyntheticDemo()) {
-        return false;
+        return FlexCommandSession::WriteResult::NotWritten;
     }
 
     const QByteArray data = CommandParser::buildCommand(seq, command);
@@ -615,9 +654,10 @@ bool RadioConnection::writeSocketCommand(quint32 seq, const QString& command)
     } else {
         qCDebug(lcConnection) << "TX:" << data.trimmed();
     }
-    const bool written = m_socket->write(data) == data.size();
+    const qint64 written = m_socket->write(data);
     m_socket->flush();   // force immediate kernel send for keepalive reliability
-    return written;
+    return written == data.size() ? FlexCommandSession::WriteResult::Written
+        : written <= 0 ? FlexCommandSession::WriteResult::NotWritten : FlexCommandSession::WriteResult::Unknown;
 }
 
 void RadioConnection::onSocketConnected()
@@ -707,12 +747,22 @@ void RadioConnection::processLine(const QString& line)
             m_lastPingSeq = 0;
         }
     }
-    if (!isGps && !isPingReply) {
+    const ParsedMessage msg = CommandParser::parseLine(line);
+    // A pan status carrying only WNB keys repeats every few seconds while
+    // WNB is on; keep it out of the RX log. It still reaches status ingress.
+    const bool isWnbOnly = msg.type == MessageType::Status
+        && msg.object.startsWith(QLatin1String("display pan 0x"))
+        && msg.object.count(u' ') == 2
+        && !msg.kvs.isEmpty()
+        && std::all_of(msg.kvs.keyBegin(), msg.kvs.keyEnd(), [](const QString& key) {
+            return key == QLatin1String("wnb") || key == QLatin1String("wnb_level")
+                || key == QLatin1String("wnb_updating");
+        });
+    if (!isGps && !isPingReply && !isWnbOnly) {
         qCDebug(lcConnection) << "RX:" << line;
     }
 
-    ParsedMessage msg = CommandParser::parseLine(line);
-    emit messageReceived(msg);
+    emit lineReceived(msg, m_lineEpoch.load());
 
     switch (msg.type) {
     case MessageType::Version: {
@@ -758,9 +808,6 @@ void RadioConnection::processLine(const QString& line)
     }
     case MessageType::Response:
         emit commandResponse(msg.sequence, msg.resultCode, msg.object);
-        break;
-    case MessageType::Status:
-        emit statusReceived(msg.object, msg.kvs);
         break;
     default:
         break;
@@ -835,9 +882,11 @@ bool RadioConnection::sendCommandAndWait(quint32 seq, const QString& command, in
 
     connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
 
-    writeCommand(seq, command);
     timer.start(timeoutMs);
-    loop.exec();
+    writeCommand(seq, command);
+    if (!received && m_socket->state() != QAbstractSocket::UnconnectedState) {
+        loop.exec();
+    }
 
     disconnect(responseConn);
     disconnect(disconnectedConn);
@@ -852,7 +901,7 @@ bool RadioConnection::sendCommandAndWait(quint32 seq, const QString& command, in
                           << "seq" << seq
                           << "code" << Qt::hex << responseCode
                           << "body" << responseBody;
-    return true;
+    return responseCode == 0;
 }
 
 void RadioConnection::writeDisconnectMarker()

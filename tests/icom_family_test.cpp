@@ -17,6 +17,7 @@
 #include "core/backends/icom/IcomControls.h"
 #include "core/backends/icom/IcomModels.h"
 #include "core/backends/icom/CivCodec.h"
+#include "core/backends/hl2/MetisProtocol.h"
 #include "models/BandDefs.h"
 #include "models/DeclaredBands.h"
 #include "models/SliceModel.h"
@@ -24,9 +25,12 @@
 
 #include <QCoreApplication>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <string>
+#include <type_traits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -120,8 +124,14 @@ int main(int argc, char** argv)
           "Icom is identified as an experimental radio family");
     check(!ic7300Mk2Notice,
           "CI-V-resolved IC-7300MK2 is not classified as experimental");
-    check(ic705Notice && ic705Notice->displayName == QStringLiteral("Icom"),
-          "another identified Icom model remains experimental");
+    check(!ic705Notice,
+          "CI-V-resolved IC-705 is not classified as experimental");
+    for (const QString& model : {QStringLiteral("IC-9700"), QStringLiteral("Unknown Icom"),
+                                 QStringLiteral("IC-7050")}) {
+        const auto notice = experimentalRadioDescriptor(QStringLiteral("icom"), model);
+        check(notice && icomNotice && notice->noticeSettingKey == icomNotice->noticeSettingKey,
+              "other and unresolved Icom identities retain the family notice");
+    }
     check(experimentalRadioIdentityPending(
               QStringLiteral("icom"), QStringLiteral("Unknown Icom")),
           "an unresolved Icom identity waits before family classification");
@@ -149,7 +159,66 @@ int main(int argc, char** argv)
               == ExperimentalRadioIdentityHold::None,
           "non-Icom families classify on the connected edge");
     check(hl2Notice && hl2Notice->displayName == QStringLiteral("Hermes-Lite 2"),
-          "Hermes-Lite 2 is identified as an experimental radio family");
+          "an HL2 with no gateware identity is classified as experimental");
+
+    // The supported HL2 (#7257): gateware 74 on a board that does not name
+    // itself. The tier reads the backend's typed board identity (#7311), built
+    // here from the discovery reply through the same pure mapping the backend
+    // publishes; the display label is not an input at all.
+    const auto hl2Identity = [](std::uint8_t major, std::optional<std::uint8_t> minor) {
+        hl2::DiscoveryReply reply;
+        reply.boardId = 0x06;
+        reply.gatewareVersion = major;
+        reply.gatewareMinor = minor;
+        const std::string version = hl2::gatewareVersionText(reply);
+        RadioCapabilities::BoardIdentity identity;
+        identity.board = QString::fromLatin1(hl2::boardIdFor(
+            hl2::boardForGatewareMinor(hl2::gatewareMinorFromVersionText(version))));
+        if (const auto parsed = hl2::gatewareMajorFromVersionText(version)) {
+            identity.gatewareMajor = *parsed;
+        }
+        return identity;
+    };
+    const auto hl2DescriptorFor = [&](std::uint8_t major, std::optional<std::uint8_t> minor) {
+        return experimentalRadioDescriptor(QStringLiteral("hl2"), QStringLiteral("Hermes-Lite 2"),
+                                           hl2Identity(major, minor));
+    };
+    check(!hl2DescriptorFor(74, 3),
+          "board id 6 with stock gateware 74.3 is not classified as experimental");
+    check(!hl2DescriptorFor(74, std::nullopt),
+          "board id 6 with gateware 74 and no minor is not classified as experimental");
+    check(hl2DescriptorFor(73, 3).has_value(),
+          "an HL2 on gateware 73 remains experimental");
+    check(hl2DescriptorFor(75, 3).has_value(),
+          "an HL2 on gateware 75 remains experimental");
+    check(hl2DescriptorFor(74, hl2::kGatewareMinorSquareSdr2).has_value(),
+          "a SQUARE SDR 2 that names itself remains experimental, even on gateware 74");
+    check(hl2DescriptorFor(75, hl2::kGatewareMinorSquareSdr2).has_value(),
+          "a SQUARE SDR 2 on its own 75.52 gateware remains experimental");
+    check(hl2DescriptorFor(74, hl2::kGatewareMinorSquare3).has_value(),
+          "a SQUARE 3 that names itself remains experimental");
+    check(experimentalRadioDescriptor(QStringLiteral("hl2"), QStringLiteral("Hermes-Lite 2"),
+                                      std::nullopt)
+              .has_value(),
+          "an HL2 whose backend declares no board identity remains experimental");
+    check(experimentalRadioDescriptor(
+              QStringLiteral("hl2"), QStringLiteral("Hermes-Lite 2"),
+              RadioCapabilities::BoardIdentity{QStringLiteral("hl2"), std::nullopt})
+              .has_value(),
+          "an HL2 with no reported gateware major remains experimental");
+    check(experimentalRadioDescriptor(
+              QStringLiteral("anan"), QString(),
+              RadioCapabilities::BoardIdentity{QStringLiteral("hl2"), 74})
+              .has_value(),
+          "the HL2 gateware rule does not promote another family");
+    // The acceptance line of #7311: the tier has no label input, so a reworded
+    // or translated "Gateware" cannot reach it. A four-string call, the shape
+    // the label rode in on, no longer compiles.
+    static_assert(!std::is_invocable_v<decltype(experimentalRadioDescriptor),
+                                       QString, QString, QString, QString>,
+                  "experimentalRadioDescriptor() must take no display label");
+    static_assert(!std::is_invocable_v<decltype(isSupportedHl2Identity), QString, QString>,
+                  "isSupportedHl2Identity() must take no display label");
     check(ananNotice && ananNotice->displayName == QStringLiteral("ANAN-G2"),
           "ANAN-G2 is identified as an experimental radio family");
     check(!experimentalRadioDescriptor(QStringLiteral("flex")),
@@ -211,11 +280,38 @@ int main(int argc, char** argv)
         if (ic705 && ic9700) {
             icom::IcomCivBackendTestAccess::selectModel(*selectedBackend, *ic705);
             const RadioCapabilities ic705Caps = selectedBackend->capabilities();
+            check(wsprSeamAudioRouteReady(true, ic705Caps),
+                  "an identified IC-705 accepts an armed WSPR seam-audio route without host modulation");
+            RadioCapabilities noSeam = ic705Caps;
+            noSeam.takesTxAudioOverSeam = false;
+            check(!wsprSeamAudioRouteReady(true, noSeam),
+                  "the WSPR route fails closed if the current backend cannot take seam audio");
             check(ic705Caps.fmToneModes.contains(QStringLiteral("dtcs_txrx"))
                       && ic705Caps.fmToneModes.contains(
                           QStringLiteral("ctcss_tx_dtcs_rx"))
                       && ic705Caps.fmDtcsCodes.size() == 104,
                   "IC-705 advertises its documented complete DTCS UI vocabulary");
+
+            // Disconnected Icom declares no playout prefill; an active mono
+            // RS-BA1 LAN session (e.g. IC-7300MK2 / IC-705) declares the same
+            // 200/400 ms jitter playout policy as stereo LAN sessions.
+            const auto* ic7300Mk2 = icom::modelForId(0xB6);
+            check(ic7300Mk2 != nullptr, "the IC-7300MK2 model profile exists");
+            if (ic7300Mk2) {
+                icom::IcomCivBackend playoutBackend;
+                icom::IcomCivBackendTestAccess::selectModel(playoutBackend, *ic7300Mk2);
+                check(!playoutBackend.capabilities().receiveAudioPlayout.has_value(),
+                      "disconnected Icom leaves receiveAudioPlayout absent");
+                icom::IcomCivBackendTestAccess::setConnected(playoutBackend, true);
+                const auto playout = playoutBackend.capabilities().receiveAudioPlayout;
+                check(playout.has_value()
+                          && playout->prefillMs == 200
+                          && playout->bufferCapMs == 400,
+                      "active mono Icom LAN session declares 200/400 ms receiveAudioPlayout");
+                icom::IcomCivBackendTestAccess::setConnected(playoutBackend, false);
+                check(!playoutBackend.capabilities().receiveAudioPlayout.has_value(),
+                      "disconnecting Icom clears receiveAudioPlayout");
+            }
 
             icom::IcomCivBackendTestAccess::selectModel(*selectedBackend, *ic9700);
             const RadioCapabilities ic9700Caps = selectedBackend->capabilities();
@@ -437,14 +533,6 @@ int main(int argc, char** argv)
         }
     }
 
-    RadioCapabilities transmittingIcom = caps;
-    transmittingIcom.canTransmit = true;
-    check(wsprSeamAudioRouteReady(true, transmittingIcom),
-          "an armed Icom seam-audio route is ready without host modulation");
-    transmittingIcom.takesTxAudioOverSeam = false;
-    check(!wsprSeamAudioRouteReady(true, transmittingIcom),
-          "the WSPR route fails closed if the current backend cannot take seam audio");
-
     const auto ic705Mod = icom::modulationProfileFor(
         *icom::modelForId(0xA4));
     const auto ic9700Mod = icom::modulationProfileFor(
@@ -628,7 +716,7 @@ int main(int argc, char** argv)
             tunerModels.push_back(model.civAddress);
         }
     }
-    check(tunerModels == std::vector<std::uint8_t>{0xA4, 0x98, 0x8E, 0x94, 0xB6},
+    check(tunerModels == std::vector<std::uint8_t>{0xA4, 0x98, 0xB2, 0x8E, 0x94, 0xB6},
           "each evidenced internal/external-tuner model opts into tuner control");
 
     // ── TX bandwidth: the models genuinely differ ─────────────────────────
@@ -789,11 +877,9 @@ int main(int argc, char** argv)
             //     surviving count against the tokens written turns that silence
             //     into a red test.
             //
-            // (2) Every declared band lies INSIDE this row's own tuning range.
-            //     The range already disables unreachable band buttons, so a
-            //     declaration reaching past it renders a button that is drawn
-            //     and then greyed out — the row contradicting itself, in the
-            //     UI. Containment keeps the two statements one statement.
+            // (2) Each band button must tune to a frequency the radio supports.
+            //     Model-specific decks can cover a regional subset of the US
+            //     allocation used by the default band grid.
             const QString raw = QString::fromUtf8(
                 m.bands.data(), static_cast<int>(m.bands.size()));
             const QStringList declared = parseDeclaredBands(raw);
@@ -805,11 +891,20 @@ int main(int argc, char** argv)
                 for (const auto& def : kBands) {
                     if (name != QLatin1String(def.name))
                         continue;
-                    check(def.lowMhz * 1e6 >= static_cast<double>(m.tuningMinHz)
-                              && def.highMhz * 1e6
-                                     <= static_cast<double>(m.tuningMaxHz),
-                          "and lies inside the tuning range the same row "
-                          "declares");
+                    const auto defaultHz = static_cast<std::uint64_t>(def.defaultFreqMhz * 1e6);
+                    check(icom::supportsFrequency(m, defaultHz),
+                          "the band button's default frequency is tunable");
+                    const auto decks = icom::bandsFor(m);
+                    const auto deck = std::ranges::find(decks, def.name, &icom::IcomBand::name);
+                    if (deck != decks.end()) {
+                        check(deck->lowHz <= defaultHz && defaultHz <= deck->highHz
+                                  && m.tuningMinHz <= deck->lowHz && deck->highHz <= m.tuningMaxHz,
+                              "the band button tunes inside its model-specific RF deck");
+                    } else {
+                        check(def.lowMhz * 1e6 >= static_cast<double>(m.tuningMinHz)
+                                  && def.highMhz * 1e6 <= static_cast<double>(m.tuningMaxHz),
+                              "the declared band lies inside the model's tuning range");
+                    }
                     break;
                 }
             }
@@ -914,7 +1009,7 @@ int main(int argc, char** argv)
     check(icom::modelForName("IC-705") == icom::modelForName("ic705"),
           "and all of them are the same model");
     check(icom::modelForName("") == nullptr, "an empty name resolves nothing");
-    check(icom::modelForName("IC-7760") == nullptr,
+    check(icom::modelForName("IC-9999") == nullptr,
           "a model absent from the table resolves nothing - which is the case "
           "only the broadcast address query can rescue");
 

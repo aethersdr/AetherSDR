@@ -17,8 +17,18 @@ namespace AetherSDR {
 
 namespace {
 
-QString keyFor(const QString& radioSerial)
+QString keyFor(const QString& radioSerial, TailnetShimTokenStore::Entry entry)
 {
+    // One keychain entry per shim, per radio. A new shim adds a case here;
+    // the entries are independent, so a token is never shared between them.
+    switch (entry) {
+    case TailnetShimTokenStore::Entry::Wspr:
+        return QStringLiteral("AetherWSPR/AdminToken/") + radioSerial;
+    case TailnetShimTokenStore::Entry::Ft8:
+        return QStringLiteral("AetherFT8/AdminToken/") + radioSerial;
+    case TailnetShimTokenStore::Entry::TailnetShim:
+        break;
+    }
     return QStringLiteral("TailnetShim/AdminToken/") + radioSerial;
 }
 
@@ -55,7 +65,8 @@ bool TailnetShimTokenStore::persistentStoreAvailable()
 
 void TailnetShimTokenStore::save(const QString& radioSerial, const QString& token,
                                  QObject* context,
-                                 std::function<void(bool persisted, const QString& error)> done)
+                                 std::function<void(bool persisted, const QString& error)> done,
+                                 Entry entry)
 {
     // Without a serial every radio would share one entry, and one radio's
     // token would be offered to another. Refuse, and say why.
@@ -68,7 +79,7 @@ void TailnetShimTokenStore::save(const QString& radioSerial, const QString& toke
         }
         return;
     }
-    const QString key = keyFor(radioSerial);
+    const QString key = keyFor(radioSerial, entry);
     ++saveGenerations()[key];
     if (token.isEmpty()) {
         sessionTokens().remove(key);
@@ -109,7 +120,7 @@ void TailnetShimTokenStore::save(const QString& radioSerial, const QString& toke
 }
 
 void TailnetShimTokenStore::load(const QString& radioSerial, QObject* context,
-                                 std::function<void(const QString&)> callback)
+                                 std::function<void(const QString&)> callback, Entry entry)
 {
     // As save() does: with no context the callback still runs, on the app.
     if (!context) {
@@ -120,7 +131,7 @@ void TailnetShimTokenStore::load(const QString& radioSerial, QObject* context,
         QTimer::singleShot(0, context, [callback = std::move(callback)] { callback(QString()); });
         return;
     }
-    const QString key = keyFor(radioSerial);
+    const QString key = keyFor(radioSerial, entry);
     const QString session = sessionTokens().value(key);
 #ifdef HAVE_KEYCHAIN
     if (session.isEmpty()) {

@@ -8,9 +8,20 @@ downmixing, metering taps, and VITA/Opus packetization details, see
 [AetherSDR Audio Pipeline](audio-pipeline.md). This page is a thread and
 high-level routing overview; it intentionally omits many audio-stage details.
 
+### Flex display and telemetry handoff
+
+`PanadapterStream` decodes spectrum, waterfall and meters on the existing network
+worker, then deposits owning observations into `FlexReceiveData`. One queued
+wake drains a bounded batch on the `FlexBackend` owner thread. Typed backend
+signals reach `RadioModel`, which feeds the existing display and meter models.
+The waterfall row retains its radio timecode, bounds and auto-black observation;
+it is not synthesized from the Flex FFT. Transport telemetry is sampled on the
+worker and cached by the backend. Audio/DAX/IQ keep their existing routes.
+See [limits and lifetime rules](../aetherd-flex-receive-data.md).
+
 ### Data Pipelines
 
-Multi-thread architecture — up to 13 threads depending on features enabled:
+Multi-thread architecture — up to 14 threads depending on features enabled:
 - **Main thread**: GUI rendering (paintEvent), RadioModel + all sub-models, TciServer control/routing/PTT, user input
 - **Connection thread**: RadioConnection (TCP 4992 I/O, kernel TCP_INFO RTT)
 - **Audio thread**: AudioEngine (RX/TX audio; NR2/RN2/NR4/DFNR/BNR/MNR DSP, QAudioSink/Source)
@@ -21,6 +32,7 @@ Multi-thread architecture — up to 13 threads depending on features enabled:
 - **CwDecoder thread**: ggmorse decode loop (QThread::create, on-demand)
 - **DAX IQ thread**: DaxIqModel worker (byte-swap + pipe I/O)
 - **AX.25 TNC thread**: AetherAx25LibmodemShim worker (HDLC/AX.25 + AFSK decode, on-demand when the AetherModem/packet tab is active)
+- **Data2G receive thread** (`Data2gReceive`): Data2gReceiveModel worker for AetherModem's receive-only HF Data monitor (on-demand: runs only while Monitor is on, HAVE_DATA2G). The vendored core's own helper threads are switched off (decode pool of one, pocketfft threading compiled out), so this is the only thread the monitor adds.
 - **RADE thread**: RADEEngine neural encoder/decoder (on-demand, HAVE_RADE)
 - **BNR**: NvidiaAfxFilter — in-process NVIDIA Maxine AFX GPU denoiser (runtime-loaded, HAVE_NVIDIA_AFX; runs inline on the audio thread, no dedicated thread)
 - **DXCC parse thread**: DxccColorProvider ADIF log parser (one-shot at startup)
@@ -28,7 +40,7 @@ Multi-thread architecture — up to 13 threads depending on features enabled:
 
 Thread names: Qt propagates `QThread::objectName()` to the OS thread name when it starts a thread, which covers the workers above. The main thread names itself `AetherSDR-GUI` in `main.cpp` (Qt-side only on Linux, where the main thread is the thread-group leader and its kernel name is the process name — renaming it would rename the process for `ps` and `pgrep`); the raw `std::thread` workers (`IambicKeyer`, `CwxLocalKeyer`, `AsyncLogWriter`) and the RtMidi callback thread (`MidiIn`) name themselves through `src/core/ThreadName.h`, which is Qt-free so the keyers' pthread-only test targets stay that way.
 
-Thread QoS: the threads that carry audio and data streams — `AudioEngine`, `PanadapterStream`, `TciIo`, `hl2-io`, `anan-io`, `DaxIq`, `RADEEngine` and the demo radio's `SimSignalSource` — plus `hl2-dsp-build` / `anan-dsp-build` (they hold the FFTW planner mutex the io threads take, so a lower class would be a priority inversion) start through `startStreamThread()` (`src/core/AppActivity.h`), which calls `QThread::setServiceLevel(QThread::QualityOfService::High)` before `start()`. On macOS that is `QOS_CLASS_USER_INTERACTIVE` (the GUI thread's class; P-cores); on Windows it opts the thread out of EcoQoS power throttling; on Linux Qt makes it a no-op. Never add `setPriority()` / `start(priority)` to these threads: on macOS an explicit priority silently cancels the QoS class. Process-wide, `keepAppActive()` (`src/core/AppActivity.h`, called once from `main.cpp`) holds for the app's lifetime a macOS `NSActivityUserInitiatedAllowingIdleSystemSleep` activity (no App Nap; idle sleep still allowed; the option set also disables sudden/automatic termination, so logout sends a normal quit) and on Windows a process power-throttling opt-out (HighQoS, timer resolution honoured while minimized and silent on Windows 11, where older Windows rejecting the timer bit is logged as expected and leaves the HighQoS opt-out in place; the second `SetProcessInformation` call carries both bits because each call replaces the control mask). It never blocks sleep. Idle sleep is governed on every OS by "Prevent system sleep while connected" (`InhibitSleepWhileConnected`, `SleepInhibitor`, #1420), on by default, held from connect to disconnect. It blocks sleep only, never the screen lock: on Linux it uses GNOME's `org.gnome.SessionManager` suspend inhibit, else KDE's `org.freedesktop.PowerManagement.Inhibit`, else a systemd-logind `sleep` block (which polkit grants to an active desktop session; a manual Sleep then needs admin).
+Thread QoS: the threads that carry audio and data streams — `AudioEngine`, `PanadapterStream`, `TciIo`, `hl2-io`, `anan-io`, `DaxIq`, `RADEEngine` and the demo radio's `SimSignalSource` — plus `hl2-dsp-build` / `anan-dsp-build` (they hold the FFTW planner mutex the io threads take, so a lower class would be a priority inversion) start through `startStreamThread()` (`src/core/AppActivity.h`), which calls `QThread::setServiceLevel(QThread::QualityOfService::High)` before `start()`. On macOS that is `QOS_CLASS_USER_INTERACTIVE` (the GUI thread's class; P-cores); on Windows it opts the thread out of EcoQoS power throttling; on Linux Qt makes it a no-op. Never add `setPriority()` / `start(priority)` to these threads: on macOS an explicit priority silently cancels the QoS class. Process-wide, `keepAppActive()` (`src/core/AppActivity.h`, called once from `main.cpp`) holds for the app's lifetime a macOS `NSActivityUserInitiatedAllowingIdleSystemSleep` activity (no App Nap; idle sleep still allowed; the option set also disables sudden/automatic termination, so logout sends a normal quit) and on Windows a process power-throttling opt-out (HighQoS, timer resolution honoured while minimized and silent on Windows 11, where older Windows rejecting the timer bit is logged as expected and leaves the HighQoS opt-out in place; the second `SetProcessInformation` call carries both bits because each call replaces the control mask). It never blocks sleep. While a radio is connected, each `RadioModel` also holds a macOS `NSActivityLatencyCritical` activity (`LatencyCriticalHold`, taken in `onConnected()`, released in `onDisconnected()`, on backend teardown and on destruction), which asks macOS for its highest timer and I/O precision while the app is in the background; no in-app measurement yet shows a difference. It carries no sleep or App Nap bits and may increase energy use while held. It is a no-op on Windows and Linux. Idle sleep is governed on every OS by "Prevent system sleep while connected" (`InhibitSleepWhileConnected`, `SleepInhibitor`, #1420), on by default, held from connect to disconnect. It blocks sleep only, never the screen lock: on Linux it uses GNOME's `org.gnome.SessionManager` suspend inhibit, else KDE's `org.freedesktop.PowerManagement.Inhibit`, else a systemd-logind `sleep` block (which polkit grants to an active desktop session; a manual Sleep then needs admin).
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -227,6 +239,7 @@ SPOT PIPELINES:                             ◄── SPOT WORKER THREAD
 | **CwDecoder** | ggmorse decode loop | ~0% | QThread::create | On-demand start/stop per CW mode |
 | **DAX IQ** | DaxIqModel worker | ~0% | moveToThread | Byte-swap + pipe I/O |
 | **AX.25 TNC** | AetherAx25LibmodemShim worker | ~0% | moveToThread | HDLC/AX.25 + AFSK decode; on-demand when the packet tab is active |
+| **Data2G receive** | Data2gReceiveModel worker | not yet measured in-app | moveToThread | Receive-only HF Data monitor; exists only while Monitor is on |
 | **DXCC** | DxccColorProvider ADIF parser | ~0% | moveToThread | One-shot at startup |
 | **RADE** | RADEEngine neural encoder/decoder | ~0% | moveToThread | On-demand, HAVE_RADE |
 | **BNR** | NvidiaAfxFilter in-process AFX denoiser | varies | audio thread | local NVIDIA GPU, HAVE_NVIDIA_AFX |
@@ -281,6 +294,14 @@ on the main thread — GUI accesses models directly with no pointer indirection.
 Each worker thread has a single responsibility and communicates exclusively via
 auto-queued signals. The main thread handles only paintEvent + model updates.
 
+The primary PCM playback queue also accepts backend-neutral transport timing
+through `RadioCapabilities::receiveAudioPlayout` and
+`AudioEngine::setReceiveJitterBuffer`. Its prefill is consumed during delivery
+gaps and restored after starvation; it is separate from Receive Sync's reserved
+presentation delay. Networked Icom LAN receive requests 200 ms prefill / 400 ms
+cap through this shared queue. Decoder taps retain their independent pre-monitor
+timeline.
+
 **GPU-accelerated rendering (#391):** When `AETHER_GPU_SPECTRUM=ON` (default),
 `SpectrumWidget` inherits `QRhiWidget` instead of `QWidget`. The waterfall is
 a GPU texture with incremental row uploads (~6KB/frame via ring buffer offset
@@ -288,6 +309,30 @@ in fragment shader). The FFT spectrum is a vertex buffer with per-vertex heat
 map colors (blue→cyan→green→yellow→red). Overlays (grid, band plan, scales,
 markers) are painted by QPainter into a cached QImage, uploaded as a texture
 only when state changes. Main thread CPU reduced from ~97% to ~28%.
+
+**Backing-store composition:** AetherSDR requires Qt 6.12 or newer. On macOS, pans share
+the top-level Metal composition instead of each requesting a native child
+window. This avoids repeated copies of the large QWidget backing store for
+separate pan compositions. `AETHER_PAN_NATIVE_WINDOW=1` restores the legacy
+native-leaf workaround for diagnosis; ancestor isolation remains paired with it.
+There is no older-Qt default branch. The superseded
+`AETHER_PAN_NO_NATIVE_WINDOW` opt-out is unnecessary because sharing is the default.
+The original bug, Qt surface-handling implementation and live validation are
+linked in the [performance report](../performance/backing-store-redraws.md#macos-native-window-workaround).
+
+`WindowRepaintScheduler` is enabled by default for shared QRhi windows on
+**Windows, Linux and macOS**, including QRhi software drivers such as WARP
+and llvmpipe. It batches QWidget update-request delivery at the window's
+screen refresh cadence. Radio/model updates, input handling and
+elapsed-time meter ballistics continue normally. The existing pan scheduler
+marks pan regions dirty immediately when the window owns pacing; Qt merges
+them into its pending window update instead of adding a second frame delay. The native-leaf fallback keeps the original pan
+pacing because window pacing reduced its fresh-pan frame rate in profiling.
+The `AETHER_GPU_SPECTRUM=OFF` QPainter build also keeps its original pan pacing: immediate
+dirty delivery reduced its paint throughput in profiling. Window pacing can
+still be enabled explicitly through the bridge for comparisons. VFO meter
+updates skip unchanged integer bar widths on both backends, without changing
+the numeric readout or smoother's state. No repaint timer runs while idle.
 
 **Key QRhi lesson:** `fract()` must be in the fragment shader, not vertex
 shader. Per-vertex `fract()` when UV spans 0→1 produces identical values

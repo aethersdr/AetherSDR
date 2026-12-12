@@ -12,7 +12,7 @@
 
 namespace AetherSDR {
 
-// Note: antenna-list splitting now lives in FlexBackend::decodeSliceStatus
+// Note: antenna-list splitting now lives in FlexSliceStatus::decodeValues
 // (aetherd RFC 2.3); SliceModel receives the already-split QStringList.
 
 SliceModel::SliceModel(int id, QObject* parent)
@@ -381,11 +381,12 @@ void SliceModel::notifyReceiveFilterIntent(SliceFilterRequest::Origin origin)
 
 void SliceModel::setRxAntenna(const QString& ant)
 {
-    if (m_rxAntenna == ant) return;
+    if (m_rxAntenna == ant) { return; }
+    const QString previous = m_rxAntenna;
     m_rxAntenna = ant;
     publishReceiveIntent(m_rxAntennaIntentRevision,
                          [this, ant] { emit rxAntennaChanged(ant); },
-                         [this, ant] { emit receiveRxAntennaRequested(ant); });
+                         [this, ant, previous] { emit receiveRxAntennaRequested(ant, previous); });
 }
 
 void SliceModel::setTxAntenna(const QString& ant)
@@ -396,7 +397,7 @@ void SliceModel::setTxAntenna(const QString& ant)
     const auto current = captureControlIntent(field);
     m_txAntenna = ant;
     emit controlRequested({field, ant});
-    if (!current()) { return; }
+    if (!current() || m_txAntenna != ant) { return; }
     emit txAntennaChanged(ant);
 }
 
@@ -1882,8 +1883,24 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (d.audioMute) {
         m_receiveObservation.muted = d.audioMute;
     }
+    if (d.agcThreshold) {
+        m_receiveObservation.agcThreshold = *d.agcThreshold >= 0 && *d.agcThreshold <= 100
+            ? d.agcThreshold : std::nullopt;
+    }
+    if (d.nb) {
+        m_receiveObservation.noiseBlanker = d.nb;
+    }
+    if (d.nr) {
+        m_receiveObservation.noiseReduction = d.nr;
+    }
+    if (d.ritOn) {
+        m_receiveObservation.ritEnabled = d.ritOn;
+    }
+    if (d.ritFreq) {
+        m_receiveObservation.ritOffsetHz = d.ritFreq;
+    }
     // aetherd RFC 2.3: the Flex slice-status wire decode moved to
-    // FlexBackend::decodeSliceStatus, which emits sliceChanged(sliceId, changes)
+    // FlexSliceStatus::decodeValues, carried in the typed slice observation
     // with normalized, canonically-named typed values. This applies those
     // canonical keys — no SmartSDR key names or "1"/string parsing remain here;
     // only the model's business logic (filter-polarity normalization, the
@@ -2179,11 +2196,15 @@ void SliceModel::applyChanges(const SliceDelta& d)
         m_qsk = *d.qsk;
         emit qskChanged(m_qsk);
     }
-    if (d.nbFill.has_value()) {
+    // The blanker signals fire on a real change only, as nbLevel does, so a
+    // backend may echo its blanker state freely.
+    if (d.nbFill.has_value() && m_nbFill != *d.nbFill) {
         m_nbFill = *d.nbFill;
         emit nbFillChanged(m_nbFill);
     }
     if (d.nbKind.has_value() || d.nb.has_value()) {
+        const AetherSDR::NoiseBlankerKind oldKind = m_nbKind;
+        const bool wasOn = nbOn();
         // The KIND wins where a backend sent one: it knows which blanker is
         // running. A bare `nb` is a radio's echo, and a bool is all a radio-side
         // blanker has to say — so it must not clobber a host kind with a
@@ -2196,8 +2217,8 @@ void SliceModel::applyChanges(const SliceDelta& d)
         } else if (m_nbKind == AetherSDR::NoiseBlankerKind::Off) {
             m_nbKind = AetherSDR::NoiseBlankerKind::Impulse;
         }
-        emit nbChanged(nbOn());
-        emit nbKindChanged(m_nbKind);
+        if (nbOn() != wasOn) { emit nbChanged(nbOn()); }
+        if (m_nbKind != oldKind) { emit nbKindChanged(m_nbKind); }
     }
     if (d.nr.has_value()) {
         m_nr = *d.nr;
@@ -2328,6 +2349,19 @@ void SliceModel::applyChanges(const SliceDelta& d)
             if (m_wfmStereoStatus != status) {
                 m_wfmStereoStatus = status;
                 emit wfmStereoStatusChanged(status);
+            }
+            break;
+        }
+    }
+    if (d.squelchGate) {
+        const SquelchGateState gate = *d.squelchGate;
+        switch (gate) {
+        case SquelchGateState::Unavailable:
+        case SquelchGateState::Closed:
+        case SquelchGateState::Open:
+            if (m_squelchGate != gate) {
+                m_squelchGate = gate;
+                emit squelchGateChanged(gate);
             }
             break;
         }

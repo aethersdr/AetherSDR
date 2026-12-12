@@ -9,3 +9,23 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # init and analyze must run the same codeql-action version or the analyze
+    # step fails, so bump them in one PR.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
+
+  # The user docs site (Docusaurus). Fixes outside a parent's semver range
+  # use package.json "overrides", which Dependabot does not bump:
+  # recheck those pins when Docusaurus moves.
+  - package-ecosystem: "npm"
+    directory: "/docs/user"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # The @docusaurus/* packages pin each other exactly; bump them together.
+    groups:
+      docusaurus:
+        patterns:
+          - "@docusaurus/*"

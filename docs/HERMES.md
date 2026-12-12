@@ -621,17 +621,12 @@ in `third_party/wdsp/upstream/` and were **not** confirmed on the air.
   independently by `hl2_rxdsp_test` and `hl2_shift_test`. This is the single
   least intuitive fact in the whole backend and everything in §16 follows from
   it.
-- **TX — in `Hl2TxDsp`'s phasing build (`AETHER_HL2_TX_TXA=OFF`) — is the mirror
-  image: the MODE selects the sideband and the bandpass is an audio-domain
-  magnitude.** The phasing modulator filters with one real
-  bandpass plus a Hilbert pair built from **positive** edges, and chooses the
-  sideband in `isLowerSideband()`, which negates Q. Handing it the RX table's
-  signed pairs put LSB and DIGL on the upper sideband — caught by
-  `hl2_txdsp_test` before it shipped, which is why `Hl2Backend` keeps two
-  separate tables (`defaultPassbandForMode` signed for RX,
-  `defaultTxPassbandForMode` positive for TX).
-- **That positive-edges rule is `Hl2TxDsp`'s and NOT WDSP's —
-  `SetTXABandpassFreqs` is signed, exactly like RXA.** `TXA.c`'s
+- **TX: `Hl2Backend` keeps a separate, POSITIVE table.** `defaultPassbandForMode`
+  is signed for RX; `defaultTxPassbandForMode` holds audio-domain magnitudes for
+  TX, because the readback and the stored eSSB pair want magnitudes. (The
+  in-tree phasing modulator that preceded TXA chose the sideband by mode and
+  took those positive edges directly; it was removed, #7758.)
+- **WDSP's `SetTXABandpassFreqs` is signed, exactly like RXA.** `TXA.c`'s
   `TXASetupBPFilters` handles `TXA_LSB` and `TXA_USB` in the *same* fall-through
   case, with one identical `CalcBandpassFilter (…, f_low, f_high, 2.0)`; no
   per-mode sideband branch exists outside `TXA_AM_LSB` / `TXA_AM_USB`, which
@@ -647,8 +642,7 @@ in `third_party/wdsp/upstream/` and were **not** confirmed on the air.
   TXA's bandpass both reach it through `CalcBandpassFilter`/`fir_bandpass` with
   `rtype = 1`, so this one function is the mechanism behind both the RX bullet
   above and the TX correction here.
-- **TX AM, DSB and FM (TXA build only; the phasing build refuses to key them)
-  take a SYMMETRIC passband, and that is not a sideband rule.** For `TXA_AM`, `TXA_DSB`, `TXA_SAM` and `TXA_FM`, `TXASetupBPFilters`
+- **TX AM, DSB and FM take a SYMMETRIC passband, and that is not a sideband rule.** For `TXA_AM`, `TXA_DSB`, `TXA_SAM` and `TXA_FM`, `TXASetupBPFilters`
   runs `bp0` *before* `xammod`/`xfmmod`, and both modulators read only the I
   output — so the band is an audio low-pass. `Hl2TxDsp::txaPassband()` maps the
   positive `{100, 3000}` to `[-3000, +3000]` (piHPSDR's `tx_set_filter` uses the
@@ -657,17 +651,15 @@ in `third_party/wdsp/upstream/` and were **not** confirmed on the air.
   `create_txa` builds switched **on** (100 Hz, level 0.10), and pushes the AM
   carrier (0.5) and FM deviation (5000 Hz) from `Hl2TxLevelPolicy.h`.
 
-The trap: RXA and the phasing modulator use **opposite conventions**, and both look
+The trap: the RX table is signed and the TX table is not, and both look
 plausible. A table written for one and reused for the other is silently wrong on
-exactly half the modes. The second trap is assuming the first one describes
-WDSP's transmit path: it does not.
+exactly half the modes.
 
-> **The default build transmits through a WDSP TXA channel**
-> (`AETHER_HL2_TX_TXA=ON`, #5678; see the option in `CMakeLists.txt`). It takes
-> `defaultTxPassbandForMode`'s positive pair and signs it per sideband in
-> `Hl2TxDsp::applyModeAndFilter()` (LSB, CWL and DIGL negated), and it does **not**
-> conjugate: the signed passband already gives the wire's handedness. The
-> phasing modulator above is the `AETHER_HL2_TX_TXA=OFF` fallback.
+> **The HL2 transmits through a WDSP TXA channel** (#5678, #5779; the only
+> transmit modulator since #7758). It takes `defaultTxPassbandForMode`'s
+> positive pair and signs it per sideband in `Hl2TxDsp::applyModeAndFilter()`
+> (LSB, CWL and DIGL negated), and it does **not** conjugate: the signed
+> passband already gives the wire's handedness.
 
 ### CW has no BFO unless you build one
 
@@ -734,8 +726,8 @@ convergence must be verified on real hardware through the automation bridge.
   this host — so the operator's mode and threshold live in the client's
   operating-state document or nowhere. They ride the RFC #4603 `Agc` domain as
   typed universal fields (`RestoredRadioState::agcMode` /
-  `agcThreshold` — 0..100 operator units, NOT dB; the backend multiplies by
-  `kAgcCeilingDbPerUnit` to reach real dB), captured on every `setSliceAgc` and
+  `agcThreshold` — 0..100 operator units, NOT dB; the backend maps them to
+  real dB with `Hl2DbReference::agcCeilingDbAtReference()`), captured on every `setSliceAgc` and
   seeded back onto **every** receiver by `Hl2Backend::seedReceiverAgc()`.
 - **"Flat" means ONE remembered pair, not one AGC.** The runtime control is
   per-receiver — `setSliceAgc(sliceId, …)` resolves `ddcForSlice()` and writes a
@@ -1040,11 +1032,8 @@ sub-actions, so action-level drift is invisible to CI.
    `get_state model=dsp` now carries a `backend` object alongside the
    client-side chain: `family`, and a `chains` list. Each entry names its
    `chain` (`rx-wdsp` or `hl2-tx` — this radio runs WDSP on receive, and
-   optionally a WDSP TXA channel on transmit whose config is a different struct;
-   `modulator` on that entry names the transmit modulator the binary was built
-   with: `wdsp-txa` on a fresh default configure or with `-DAETHER_HL2_TX_TXA=ON`,
-   and `phasing` with `-DAETHER_HL2_TX_TXA=OFF`. Existing build caches retain
-   their configured choice, and there is no runtime switch between them) and
+   a WDSP TXA channel on transmit whose config is a different struct;
+   `modulator` on that entry names the transmit modulator, `wdsp-txa`) and
    its `level`, because "read-back" is used loosely and the
    difference decides what a mismatch proves: `channel-config` is what
    `WdspChannel` was OPENED with after clamping or refusal, `dsp-config` is the
@@ -1681,8 +1670,8 @@ Audited against this branch's merge base, `6f46eea7`.
 | ~~19~~ | ~~Filter board band switching (J16 / I2C `0x20`)~~ **DONE** — PA bias + config EEPROM still open | O §8 | Band filters auto-select from the slice frequency (`Hl2Backend::applyBandFilter`). PA bias and the config EEPROM are untouched and still want the RQST/ACK path | — |
 | 20 | ~~Multi-slice: index-space mapping object~~ | A3 §3 | **DONE — §19.** `Hl2Receivers.h`. The WDSP channel really is not the DDC index: ids come from a shared 32-slot pool, so after a TX channel has come and gone receiver 0 is routinely not channel 0 | S |
 | 21 | Diversity as a **pre-channel combiner** | A3 §6 | `divEXT` takes two DDC streams and yields one. Modelling it as a two-input slice fights the DSP layer | M |
-| 22 | Hardware-managed T/R LNA gain (`0x0e[15]`) | A2 §A2 | Quisk uses it; lower latency than any host round trip; PureSignal needs an unclipped feedback path | S |
-| 23 | PureSignal | O §11, A1 §B6 | Needs everything above. Consumes 4 RX (2 feedback), halving the slice budget | L |
+| ~~22~~ | ~~Hardware-managed T/R LNA gain (`0x0e[15]`)~~ **DONE** | A2 §A2 | The round robin's `0x0e` bank is `ccTxLnaGain()`: while the receive gain is above `kRxGainDuringTxCapDb` (+8 dB) it sets `[15]`, `[14]` and the cap's code in `[13:8]`, and `ad9866.v` (FAST_LNA) swaps that gain in for exactly the time `tx_en` is high, so the restore needs no host edge. At or below the cap, and with PureSignal on (its keyed `0x0a` bank owns the gain), the bank stays all-zero. Always on, no setting (`Hl2RxGainDuringTx.h` has the derivation). Limits: a SLOW_LNA gateware ignores `0x0e`; and with the receive gain above the cap, CW keyed on the radio's own jack (`cw_on`) runs at the cap instead of the gateware's built-in `-12 dB`, because `[15]` serves both; and `ad9866.v` clears `en_tx_gain` only at configuration, not on run/stop, so after a disconnect at a gain above the cap the radio keeps the +8 dB keyed gain, and another client inherits it, until a client writes `0x0e` or the radio is power-cycled | — |
+| 23 | PureSignal | O §11, A1 §B6 | **DONE**. HL2 wire facts (consulted from MI0BOT's Thetis fork, see THIRD_PARTY_LICENSES): `0x0a` C2 bit 6 enables the feedback path, DDC2 carries the coupler feedback and DDC3 the TX DAC reference, keyed LNA gain is `19 - att` (att -28..31). WDSP `calcc` runs the calibration and the correction. `Hl2PureSignal` is an original controller built on calcc's `SetPSControl` / `GetPSInfo` interface: `Hl2PsController` turns Off / Auto / Single / Restore into calcc control flags and follows calcc's state, and `Hl2PsGain` moves the keyed feedback gain after each calcc attempt whose level is outside 128 < fb <= 181. The stream is floored at four DDCs while PS is on, so the slice ceiling drops to 2 and spans that cannot carry four DDCs refuse it. Controls live in the PureSignal applet (HL2 only). Row 22 is not a prerequisite for this path: the keyed gain is written per MOX edge from the host | L |
 
 ### Tier 5 — the RX audio bus (added after the §18 audit)
 
@@ -1697,7 +1686,7 @@ radio. See §18 for the full audit and the proposed seam.
 | 27 | AetherClock off DAX-channel identity onto slice identity | §18.6, gap 17 | WWV/WWVB decode. Depends on 26 | S |
 | 28 | `hasDaxAudio` / `hasDaxIq` / tap kinds / `rxAudioSampleRateHz` capabilities | §18.5 | Lets features decline honestly instead of binding to nothing. Depends on 26. On HL2 the tap-kinds answer is `Demod` only (item 30) | S |
 | 29 | Retire the `kiwi : "flex"` source-tag ternary | §18.2, gap 19 | Blocks a third concurrent family; `AsrTapPolicy` cannot disambiguate. Fold into 26 | XS |
-| ~~30~~ | ~~Measure whether TCI's post-AGC feed costs WSJT-X decodes~~ **DONE (#5629)** | §18.5 | Measured offline against WSJT-X's FT8 decoder: no measurable loss alone or beside a +10/+20 dB signal, 32 of 82 weak decodes lost beside +30 dB and 58 of 76 beside +40 dB. `agcMode = "off"` recovers them, so no `Wideband` tap is built; DIGU/DIGL open with AGC off instead, up to 29 dB quieter (§18.5) | — |
+| ~~30~~ | ~~Measure whether TCI's post-AGC feed costs WSJT-X decodes~~ **DONE (#5629)** | §18.5 | Measured offline against WSJT-X's FT8 decoder: no measurable loss alone or beside a +10/+20 dB signal, 32 of 82 weak decodes lost beside +30 dB and 58 of 76 beside +40 dB. `agcMode = "off"` recovers them, so no `Wideband` tap is built; DIGU/DIGL open with AGC off instead, about 0.6·T − 10 dB quieter (§18.5) | — |
 
 ### Tier 4 — deliberate divergences, do NOT "fix" by reflex
 
@@ -1777,7 +1766,7 @@ from 6 dB to 100 dB; opposite-sideband suppression is 85 dB.
 | EP6 response C0 | `ACK` (bit 7) **changes how the rest of C0 decodes**: ACK=0 → RADDR in `[6:3]` (4 bits) + Dot/Dash/PTT; ACK=1 → RADDR in `[6:1]` (6 bits) |
 | TX inhibit | **Active low** — the bit is SET when transmit is permitted |
 | SWR | Counts are **voltage**-proportional → `(Vf+Vr)/(Vf−Vr)`, **no square root**. Validated by reading 1.0:1 into a dummy load |
-| **Wire handedness** | The wire is the **conjugate** of the standard analytic convention. RX: the **spectrum** takes the conjugate (`std::conj` in `Hl2RxDsp::processIqBlock`) and WDSP takes the **raw wire**, because RXA selects the opposite sign to its passband bounds — see §16.1. TX: the default WDSP TXA modulator does **not** conjugate, its signed passband already gives the wire's handedness; the phasing modulator (`AETHER_HL2_TX_TXA=OFF`) and the TUNE/tone generator conjugate. Getting TX wrong transmits every signal on the wrong sideband — see §14.6 |
+| **Wire handedness** | The wire is the **conjugate** of the standard analytic convention. RX: the **spectrum** takes the conjugate (`std::conj` in `Hl2RxDsp::processIqBlock`) and WDSP takes the **raw wire**, because RXA selects the opposite sign to its passband bounds — see §16.1. TX: the WDSP TXA modulator does **not** conjugate, its signed passband already gives the wire's handedness; the TUNE/tone generator conjugates. Getting TX wrong transmits every signal on the wrong sideband — see §14.6 |
 | PA enable vs handedness | A tune carrier sits at **zero offset**, where handedness has no effect. TUNE therefore works even when the sideband convention is wrong, and is useless as evidence for it |
 
 ### 14.4 Seam gaps this phase exposed
@@ -1860,6 +1849,62 @@ keeps both workflows consistent:
   manual MOX/PTT envelope;
 - the EP2 builder generates a zero-offset carrier at the TX NCO with a 5 ms
   raised-cosine edge, paced by the fixed 48 kHz transmit stream;
+- a keyer edge carries its scheduled instant (`CwControlRequest::scheduledAt`),
+  and `MetisClient` applies it at that instant's EP2 sample plus
+  the edge lead plus the over's shift (#5065). The lead is the operator's
+  setting (`Hl2Settings::cwEdgeLeadMs`, the `Hl2` object's `cwEdgeLeadMs`,
+  0..100 ms, default 40; `cwlead.get` / `cwlead.set`, #7245): applied at once
+  between overs and when the over ends during one, so an over never changes
+  lead. 0 is safe (a late edge shifts the over, lengths exact); 100 keeps the
+  lead plus the largest shift inside the 32-edge schedule at host text's 100 WPM. A key-down also
+  carries its own key-up instant (`CwControlRequest::releaseAt`), so both edges
+  are scheduled when the element is admitted and its length never depends on
+  the key-up's own GUI hop. A key-down that arrives after its sample is never
+  dropped or truncated: it and every later edge of the over move later by the
+  lateness (the shift only grows until the over ends), so only the space before
+  it is longer; past `kCwMaxEdgeShiftMs` (250 ms) it is refused and the over
+  has no carrier until it ends, with one "TX failed" notice per over
+  (`MetisClient::cwOverRefused` → `IRadioBackend::transmitFailed` → the
+  `tx-failed:` interlock notice); MOX still falls with the break-in hang. The
+  over ends at `clearCwKeying()`, or in `MetisClient::buildNextControlPacket`
+  once CW mode is off (its operation lapsed), MOX is down and no key-down
+  whose operation is still live is pending. That second path does what
+  `clearCwKeying()` does to the schedule and shift: it drops the remaining
+  (stale) edges with their completions, clears the shift and the refusal and
+  applies a lead asked for during the over, so the next over keys at its own
+  timing. A lapse while MOX stays up (manual MOX, or the break-in hang, which
+  holds the last key-up's completion and so its operation) is a gap inside
+  the over and keeps all of it. A
+  keyer stopped mid-element keeps the element's deadline as the key-up's
+  `scheduledAt` (as for every other backend) and carries the stop instant in
+  `releaseAt`; the HL2 keys up there. The break-in hang counts from the shifted key-up's wire
+  instant. A late key-up without a release is applied at once; a scheduled
+  key-down is forced up after a 5 WPM dah plus the default lead. Admission of each
+  element stays on the engine-owning thread. A scheduled key-up carries the
+  element's completion, and `MetisClient` holds it until that key-up (or the
+  element's own release) is written to EP2 and its 5 ms fall has ended, so
+  the model ends the element's intent only once it is on the wire; a flush
+  drops it. A key-up written while
+  a later edge is pending keeps the held CW operation the next key-down
+  entered with, so a host-text element's 5 ms fall is never cut by its own
+  completion. Host CW text (`HostCwTextEngine`) ends a run when its keyer
+  drains, and fences the run's producer only once no element of it is
+  pending (under break-in, the hang's end), so its last element, still a lead
+  away from EP2 when the keyer drains, goes out whole; the next text starts a
+  word space after it; a stop or refusal ends the run at once. Edges without an instant (straight key, TCI `keyer:`) take
+  effect on the next frame built: an unscheduled key-down flushes pending
+  scheduled edges and is a hold of its own, kept while its own operation
+  permits dispatch, so a paddle's release clears only the paddle's
+  contribution; an unscheduled key-up ends every hold. With key sources
+  overlapping, the last one wins: an unscheduled key-down drops the keyer
+  elements already inside the edge lead and keeps the carrier on through its
+  hold, and an unscheduled key-up cuts a keyer element in progress. Unkeying manual
+  MOX/PTT (break-in off) flushes the schedule at once: the operator's unkey
+  wins, so an element still inside the lead (plus any shift) is cut or not
+  sent. The
+  `cwlead.get` / `cwlead.set` requests from the HL2 Hardware page use their
+  own request-id range, `0x08…` (`hl2_cw_element_completion_test` pins the
+  completion, hold and fall behaviour);
 - CW owns the IQ payload until that PTT envelope ends, so queued microphone IQ
   cannot leak into inter-element spaces;
 - both MOX and carrier generation remain behind `MetisClient`'s final
@@ -1869,7 +1914,18 @@ The marker is already the transmit carrier frequency. `cwPitch` continues to
 control the receive BFO and local sidetone; adding the pitch to transmit IQ
 would move the on-air signal away from the displayed frequency. Sidebar speed,
 iambic mode and paddle swap configure the local keyer, while Break In and Delay
-configure the HL2 PTT envelope.
+configure the HL2 PTT envelope. With the AK4951 codec declared they also set
+the gateware keyer behind the key jack, register `0x0b` (`ccCwKeyer`: C2 bit 6
+swap, C3 mode and speed 1..60 WPM, C4 weight 50), in the C&C rotation and
+again on every change (`hl2_ak4951_keyer_test`). A changed `0x0b`, `0x0f` or
+`0x10` (the session's first write included) goes out only after a fresh EP6
+frame (past the PTT fence, received after the change, at most 10 ms old)
+reports `ptt_resp` clear; until then the rotation repeats the last applied
+bank. Gateware 74.2 ends the keyer's countdowns on equality (`iambic.v`
+:187, :230, :248, :258, :284, :305), so a target moved below a running count
+waits for the 18-bit wrap, ~5.46 s. Residual: a key-down after the radio
+built that frame and before the write lands (PTT delay: no margin; speed and
+hang: ~20 ms at 60 WPM).
 
 HL2 also declares the client-owned `Cw` operating-state domain. AetherSDR stores
 the complete sidebar surface (speed, pitch, Break In, delay, sidetone enable,
@@ -1922,9 +1978,8 @@ have exposed the bug was the one that always looked fine.
 
 **Why the loopback could not have caught it, and what changed.** The second row
 above is worth being precise about. `hl2_tx_loopback_test` measures a loop that
-flips handedness twice — into wire order on the way out (the tone generator and
-the phasing build by conjugating, the default TXA modulator by its signed
-passband), `Hl2RxDsp`'s conjugate for the panadapter on the way back — so a
+flips handedness twice — into wire order on the way out (the tone generator by
+conjugating, the TXA modulator by its signed passband), `Hl2RxDsp`'s conjugate for the panadapter on the way back — so a
 handedness error present at BOTH ends cancels
 exactly. Whichever sign that test asserted, it was blind to a global flip; it
 was another instrument sharing the convention. The test now takes an
@@ -1989,9 +2044,10 @@ second receiver remains the only check that comes from outside it.
   it is a real frequency error with no calibration knob. A per-unit ppm trim
   belongs alongside the power-calibration curve above.
 - **`RTTY` has no HL2 mode mapping.** It is advertised in the TCI
-  `modulations_list` and falls through `modeFromString` to the USB fallback —
-  the same class of silent defect as the `CW` gap in §16.7. Left unmapped rather
-  than guessed at; WDSP has no RTTY mode, so it needs a deliberate decision.
+  `modulations_list`, and `Hl2Backend::setSliceMode` refuses it (it is not in
+  `hl2::knownModeStrings`), so the slice stays on its previous mode rather than
+  becoming USB. Left unmapped rather than guessed at; WDSP has no RTTY mode, so
+  it needs a deliberate decision.
 
 ### 14.9 The voice chain: what persists per radio, and what does not
 
@@ -2008,8 +2064,28 @@ someone to "fix".
 | Control | Backing object | Persistence scope |
 |---|---|---|
 | TX low-cut / high-cut | `Hl2TxDsp` passband | **Per radio**, `ext.txSetpoints` in the RFC #4603 operating-state document |
+| MIC slider | `TxVoiceProcessor` PC mic gain (shared engine) | **Per radio**, `ext.txSetpoints.micPercent` |
 | PROC + NOR/DX/DX+ | `ClientComp` (shared) | **Per client** — the app-global audio-chain settings |
 | 8-band EQ | `ClientEq` (shared) | **Per client** — same |
+
+**The MIC slider is the client PC mic gain, exactly as on a Flex with a PC
+microphone**: a 0–100 % attenuator in `TxVoiceProcessor`, after the AetherTX
+strip and before Quindar and the final limiter (`gui/PcMicGain.h`). 100 % is
+unity; it never adds gain. The modulator's own mic gain (`Hl2TxDsp::setMicGain`)
+stays at 1.0 for every source, so TCI/DAX and AX.25 audio are not scaled by the
+slider, as on a Flex. A quiet microphone is raised at the operating system's
+input level, not here. The value is kept per radio rather than in the global
+`PcMicGain` a Flex PC mic uses: two HL2s can sit behind different microphones,
+and a Flex session's saved gain is never moved by an HL2. A radio with nothing
+stored starts at 100 %. The percent is stored under its own key, `micPercent`,
+and `micLevel` is no longer written: a build from before this change reads
+`micLevel` as modulator gain, so a percent there would come back as up to +40 dB
+on a downgrade, while with no `micLevel` such a build keeps its live slider
+(unity). A document with only the legacy `micLevel` is migrated once by its
+`micLevelCurve`: curve 1 and curve 2 (±20 dB and −20/+40 dB of modulator gain
+about 50) — a level above 50 becomes 100 %, a level at or below 50 the percent
+with the same attenuation (`hl2::micPercentFromCurve2`); curve 3 was already a
+percent.
 
 The TX cut points are per radio because they are a *radio* setpoint in exactly
 the sense the rest of `OperatingState` is: they live in the backend, they are
@@ -2738,7 +2814,7 @@ Also fixed here: `modeFromString` knew `"CWU"` but not `"CW"` — the spelling
 reports — so plain CW fell through to the USB fallback and was demodulated as
 SSB. `NFM` was missing for the same reason. **Any mode name that appears in the
 TCI `modulations_list` needs a mapping, or it silently becomes USB.** `RTTY`
-still has this gap.
+has none and is refused instead (§14.8).
 
 ---
 
@@ -3196,10 +3272,11 @@ RadioModel::rxAudioReady(RxAudioTap tap, int sliceId, QByteArray pcm, int rateHz
   and `Hl2Backend::requestSliceAgc` drops it in DIGU/DIGL, so a bookmark
   cannot bring an AGC mode into a data mode; its threshold still applies.
   With AGC off the gain is the AGC-off
-  level: 10 dB at the default level of 10, against a 39 dB AGC ceiling at the
-  default threshold and LNA gain. DIGU/DIGL are therefore up to 29 dB quieter
-  on the speaker and on the TCI level meter (arithmetic on the two settings,
-  not a measurement); #5629's AGC-off arm ran at that same 10 dB. The
+  level: 10 dB at the default level of 10, against an AGC ceiling of
+  0.6·T + (20 − LNA) dB. DIGU/DIGL are therefore about 0.6·T − 10 dB quieter
+  on the speaker and on the TCI level meter at the default LNA gain: 29 dB at
+  AGC-T 65, 41 dB at AGC-T 85 (measured on hardware by radiocert's `rx-sidebands` stage:
+  29.6 dB and 41.1 dB); #5629's AGC-off arm ran at that same 10 dB. The
   operator raises the level with the AGC-T slider while AGC is off, and the
   level is remembered per receiver (`RestoredRadioState::agcOffLevels`, §5 AGC),
   so the compensation holds across launches. The
@@ -4718,5 +4795,5 @@ superseded design. Whether a zoom now keeps the audio clean is **open**, and
 closing it needs hardware — as does the length of the unmuted latch window
 above.
 
-The TXA modulator (the default, `AETHER_HL2_TX_TXA=ON`) and its evidence are described in
+The TXA modulator and its evidence are described in
 [HL2 TXA configuration and lifecycle](hl2-txa-configuration-diff.md).

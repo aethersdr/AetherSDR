@@ -9,9 +9,7 @@
 #include "StageTabBar.h"
 #include "ClientEqApplet.h"
 #include "StripCompPanel.h"
-#include "StripDeEssPanel.h"
 #include "StripEqPanel.h"
-#include "StripGatePanel.h"
 #include "StripPuduPanel.h"
 #include "StripReverbPanel.h"
 #include "StripTubePanel.h"
@@ -20,13 +18,12 @@
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
-#include "core/ClientDeEss.h"
 #include "core/ClientEq.h"
-#include "core/ClientGate.h"
 #include "core/ClientPudu.h"
 #include "core/ClientReverb.h"
 #include "core/ClientTube.h"
 
+#include <QAccessible>
 #include <QButtonGroup>
 #include <QByteArray>
 #include <QComboBox>
@@ -63,9 +60,7 @@ namespace {
 AudioEngine::TxChainStage toChainStage(AetherialAudioStrip::Stage s)
 {
     switch (s) {
-        case AetherialAudioStrip::Gate:   return AudioEngine::TxChainStage::Gate;
         case AetherialAudioStrip::Eq:     return AudioEngine::TxChainStage::Eq;
-        case AetherialAudioStrip::DeEss:  return AudioEngine::TxChainStage::DeEss;
         case AetherialAudioStrip::Comp:   return AudioEngine::TxChainStage::Comp;
         case AetherialAudioStrip::Tube:   return AudioEngine::TxChainStage::Tube;
         case AetherialAudioStrip::Enh:    return AudioEngine::TxChainStage::Enh;
@@ -77,15 +72,17 @@ AudioEngine::TxChainStage toChainStage(AetherialAudioStrip::Stage s)
 AetherialAudioStrip::Stage fromChainStage(AudioEngine::TxChainStage s)
 {
     switch (s) {
-        case AudioEngine::TxChainStage::Gate:   return AetherialAudioStrip::Gate;
+        case AudioEngine::TxChainStage::Gate:   return AetherialAudioStrip::StageCount;  // retired
         case AudioEngine::TxChainStage::Eq:     return AetherialAudioStrip::Eq;
-        case AudioEngine::TxChainStage::DeEss:  return AetherialAudioStrip::DeEss;
+        case AudioEngine::TxChainStage::DeEss:  return AetherialAudioStrip::StageCount;  // retired
         case AudioEngine::TxChainStage::Comp:   return AetherialAudioStrip::Comp;
         case AudioEngine::TxChainStage::Tube:   return AetherialAudioStrip::Tube;
         case AudioEngine::TxChainStage::Enh:    return AetherialAudioStrip::Enh;
         case AudioEngine::TxChainStage::Reverb: return AetherialAudioStrip::Reverb;
-        default:                                return AetherialAudioStrip::StageCount;
+        case AudioEngine::TxChainStage::None:   return AetherialAudioStrip::StageCount;
     }
+    // No default: a new stage must be mapped above, or -Wswitch says so.
+    return AetherialAudioStrip::StageCount;
 }
 
 } // namespace
@@ -169,31 +166,46 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_tabs->setHost(host);
     row->addWidget(m_tabs);
 
+    // The page column: the reason strip for a stage the radio runs, then the
+    // page itself.
+    auto* pageCol = new QVBoxLayout;
+    pageCol->setContentsMargins(0, 0, 0, 0);
+    pageCol->setSpacing(6);
+    m_stageOwnerNotice = new QLabel(content);
+    m_stageOwnerNotice->setObjectName(QStringLiteral("aetherTxStageOwnerNotice"));
+    m_stageOwnerNotice->setAccessibleName(tr("Stage owner"));
+    m_stageOwnerNotice->setTextFormat(Qt::RichText);
+    m_stageOwnerNotice->setWordWrap(true);
+    ThemeManager::instance().applyStyleSheet(m_stageOwnerNotice,
+        "QLabel { background: {{color.background.1}}; "
+        "color: {{color.text.primary}}; border: 1px solid {{color.border.strong}}; "
+        "border-radius: 4px; padding: 7px; font-size: 11px; }");
+    m_stageOwnerNotice->hide();
+    pageCol->addWidget(m_stageOwnerNotice);
     m_stack = new QStackedWidget(content);
-    row->addWidget(m_stack, 1);
+    pageCol->addWidget(m_stack, 1);
+    row->addLayout(pageCol, 1);
     body->addLayout(row, 1);
 
     connect(m_tabs, &StageTabBar::stageSelected,
             m_stack, &QStackedWidget::setCurrentIndex);
+    connect(m_tabs, &StageTabBar::stageSelected,
+            this, [this](int) { refreshStageOwnerNotice(); });
     connect(m_tabs, &StageTabBar::footerButtonClicked,
             this, &AetherialAudioStrip::showSettings);
 
     m_tube        = new StripTubePanel        (m_audio, this);
-    m_gate        = new StripGatePanel        (m_audio, this);
     m_eq          = new StripEqPanel          (m_audio, this);
     m_comp        = new StripCompPanel        (m_audio, this);
-    m_dess        = new StripDeEssPanel       (m_audio, this);
     m_pudu        = new StripPuduPanel        (m_audio, this);
     m_reverb      = new StripReverbPanel      (m_audio, this);
     m_waveform    = new StripWaveformPanel    (m_audio, this);
     m_finalOutput = new StripFinalOutputPanel (m_audio, this);
 
     // In chain order, which is also the order the signal meets them.
-    addStage(Gate,    QStringLiteral("Gate"),       makeStagePage(m_gate));
-    addStage(Eq,      QStringLiteral("EQ"),         makeStagePage(m_eq));
-    addStage(DeEss,   QStringLiteral("De-esser"),   makeStagePage(m_dess));
-    addStage(Comp,    QStringLiteral("Compressor"), makeStagePage(m_comp));
     addStage(Tube,    QStringLiteral("Tube"),       makeStagePage(m_tube));
+    addStage(Eq,      QStringLiteral("EQ"),         makeStagePage(m_eq));
+    addStage(Comp,    QStringLiteral("Compressor"), makeStagePage(m_comp));
     addStage(Enh,     QStringLiteral("Exciter"),    makeStagePage(m_pudu));
     addStage(Reverb,  QStringLiteral("Reverb"),     makeStagePage(m_reverb));
 
@@ -319,9 +331,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
         tr("Settings: save, load, import and export transmit chain profiles."));
 
     // Pin every panel to its TX engine instance, then show the first stage.
-    if (m_gate)        m_gate->showForTx();
     if (m_eq)          m_eq->showForPath(ClientEqApplet::Path::Tx);
-    if (m_dess)        m_dess->showForTx();
     if (m_comp)        m_comp->showForTx();
     if (m_tube)        m_tube->showForTx();
     if (m_pudu)        m_pudu->showForTx();
@@ -330,9 +340,7 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     if (m_waveform)    m_waveform->showForTx();
 
     // One panel to a page: the tab already names it, so the plate comes off.
-    for (QWidget* panel : {static_cast<QWidget*>(m_gate),
-                           static_cast<QWidget*>(m_eq),
-                           static_cast<QWidget*>(m_dess),
+    for (QWidget* panel : {static_cast<QWidget*>(m_eq),
                            static_cast<QWidget*>(m_comp),
                            static_cast<QWidget*>(m_tube),
                            static_cast<QWidget*>(m_pudu),
@@ -343,8 +351,8 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     tidyEmbeddedPanel(m_finalOutput, /*keepTitle=*/true);
     tidyEmbeddedPanel(m_waveform, /*keepTitle=*/true);
 
-    m_tabs->setCurrentStage(Gate);
-    m_stack->setCurrentIndex(Gate);
+    m_tabs->setCurrentStage(Tube);
+    m_stack->setCurrentIndex(Tube);
 
     // The Client* stages are plain classes with no change signal, and the
     // docked chain applet writes the same flags, so the boxes are polled
@@ -364,10 +372,8 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     // they have no engine to enumerate bands for, and the canvas displays
     // the "(no EQ connected)" placeholder.
     m_tube->showForTx();
-    m_gate->showForTx();
     m_eq->showForPath(ClientEqApplet::Path::Tx);
     m_comp->showForTx();
-    m_dess->showForTx();
     m_pudu->showForTx();
     m_reverb->showForTx();
     m_waveform->showForTx();
@@ -396,9 +402,7 @@ bool AetherialAudioStrip::stageEnabled(Stage stage) const
 {
     if (!m_audio) return false;
     switch (stage) {
-        case Gate:   return m_audio->clientGateTx()  && m_audio->clientGateTx()->isEnabled();
         case Eq:     return m_audio->clientEqTx()    && m_audio->clientEqTx()->isEnabled();
-        case DeEss:  return m_audio->clientDeEssTx() && m_audio->clientDeEssTx()->isEnabled();
         case Comp:   return m_audio->clientCompTx()  && m_audio->clientCompTx()->isEnabled();
         case Tube:   return m_audio->clientTubeTx()  && m_audio->clientTubeTx()->isEnabled();
         case Enh:    return m_audio->clientPuduTx()  && m_audio->clientPuduTx()->isEnabled();
@@ -411,19 +415,9 @@ void AetherialAudioStrip::setStageEnabled(Stage stage, bool on)
 {
     if (!m_audio) return;
     switch (stage) {
-        case Gate:
-            if (auto* g = m_audio->clientGateTx()) {
-                g->setEnabled(on); m_audio->saveClientGateSettings();
-            }
-            break;
         case Eq:
             if (auto* e = m_audio->clientEqTx()) {
                 e->setEnabled(on); m_audio->saveClientEqSettings();
-            }
-            break;
-        case DeEss:
-            if (auto* d = m_audio->clientDeEssTx()) {
-                d->setEnabled(on); m_audio->saveClientDeEssSettings();
             }
             break;
         case Comp:
@@ -487,6 +481,45 @@ void AetherialAudioStrip::setAudioPathNotice(const QString& text, bool warning)
           "color: {{color.text.primary}}; border: 1px solid {{color.border.strong}}; "
           "border-radius: 4px; padding: 7px; font-size: 11px; }");
     m_pcAudioNotice->setVisible(!text.isEmpty());
+}
+
+void AetherialAudioStrip::setStageInUseByRadio(Stage stage, const QString& reason)
+{
+    if (stage < 0 || stage >= StageCount || m_radioReasons[stage] == reason) return;
+    m_radioReasons[stage] = reason;
+    if (m_tabs) {
+        m_tabs->setStageNote(static_cast<int>(stage),
+                             reason.isEmpty() ? QString() : tr("In use by the radio"),
+                             reason,
+                             reason.isEmpty()
+                                 ? QString()
+                                 : tr("Switching this on hands the function to AetherTX "
+                                      "from the next over"));
+    }
+    refreshStageOwnerNotice();
+}
+
+QString AetherialAudioStrip::stageOwnerNotice() const
+{
+    return m_stageOwnerNotice && !m_stageOwnerNotice->isHidden()
+        ? m_stageOwnerNotice->accessibleDescription() : QString();
+}
+
+void AetherialAudioStrip::refreshStageOwnerNotice()
+{
+    if (!m_stageOwnerNotice || !m_tabs) return;
+    const int current = m_tabs->currentStage();
+    const QString reason = current >= 0 && current < StageCount ? m_radioReasons[current]
+                                                                 : QString();
+    if (m_stageOwnerNotice->accessibleDescription() != reason) {
+        m_stageOwnerNotice->setText(reason.isEmpty() ? QString()
+            : QStringLiteral("<b>%1</b> %2").arg(tr("In use by the radio."),
+                                                 reason.toHtmlEscaped()));
+        m_stageOwnerNotice->setAccessibleDescription(reason);
+        QAccessibleEvent event(m_stageOwnerNotice, QAccessible::DescriptionChanged);
+        QAccessible::updateAccessibility(&event);
+    }
+    m_stageOwnerNotice->setVisible(!reason.isEmpty());
 }
 
 void AetherialAudioStrip::setTxFilterCutoffs(int lowHz, int highHz)
@@ -606,9 +639,7 @@ void AetherialAudioStrip::refreshAllPanelsFromEngine()
     // labels stay stale.
     if (m_eq)     m_eq->refreshFromEngine();
     if (m_tube)   m_tube->syncControlsFromEngine();
-    if (m_gate)   m_gate->syncControlsFromEngine();
     if (m_comp)   m_comp->syncControlsFromEngine();
-    if (m_dess)   m_dess->syncControlsFromEngine();
     if (m_pudu)   m_pudu->syncControlsFromEngine();
     if (m_reverb) m_reverb->syncControlsFromEngine();
     if (m_waveform)    m_waveform->syncControlsFromEngine();

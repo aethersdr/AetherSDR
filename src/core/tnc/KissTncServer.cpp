@@ -3,10 +3,11 @@
 #include "core/LogManager.h"
 
 #include <QHostAddress>
+#include <QScopeGuard>
+#include <QSignalBlocker>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
-#include <QScopeGuard>
 
 namespace AetherSDR {
 
@@ -17,6 +18,9 @@ KissTncServer::KissTncServer(QObject* parent)
 
 KissTncServer::~KissTncServer()
 {
+    // Parent dialog slots may already be gone when QWidget::~QWidget() deletes
+    // this child. Stop the listener without emitting signals during teardown.
+    const QSignalBlocker blocker(this);
     stop();
 }
 

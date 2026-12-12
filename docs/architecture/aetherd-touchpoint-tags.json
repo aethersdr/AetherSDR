@@ -1,7 +1,25 @@
 {
+ "core/RemoteSession.h": {
+  "tag": "universal",
+  "note": "isRemoteRadioSession(): whether a session is remote (WAN, routed, or a radio at a tailnet address), shared by the connection panel and RadioModel for the Radio Setup IP gate, network-quality thresholds, NTP gate, discovery socket and low-bandwidth default. Reads only RadioInfo's core-profile address and isRouted; no protocol message, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ReceiveData.h": {
+  "tag": "universal",
+  "note": "Backend-neutral receive payloads: spectrum frames, waterfall rows, meter batches, leases and per-category stream counters. No vendor surface; Flex fills them below the seam (FlexReceiveData).",
+  "split": "",
+  "confidence": "high"
+ },
  "core/backends/NtpSourceRequest.h": {
   "tag": "universal",
   "note": "Seam vocabulary for a radio-held NTP time source list: the definition and request types with the firmware's id/address/description allowlists, the reported source state and its present-only delta. No wire text; FlexBackend encodes and decodes it (SmartSDR 4.3.16) and capabilities().ntpSourceControl gates it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/SquelchGate.h": {
+  "tag": "universal",
+  "note": "Family-neutral squelch gate state (SliceDelta::squelchGate) and its sample-counted publication hold, SquelchGateReporter. No wire text and no family header; the HL2 receive DSP fills it from WDSP fmsq, and RxApplet shows it on the SQL slider.",
   "split": "",
   "confidence": "high"
  },
@@ -71,6 +89,18 @@
   "split": "",
   "confidence": "high"
  },
+ "core/AetherGpsPackage.h": {
+  "tag": "peripheral(aether-gps)",
+  "note": "Pinned version, Qt resource paths, sizes and SHA-256s of the AetherGPS relay packages (tools/aether-gps: a FLEX-6000 legacy waveform and a FLEX-8000/Aurora container) that ship in AetherSDR, and the writer that hands one to the installer. Not SmartSDR wire: AetherSDR's own radio-side app, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/RadioHealthPackage.h).",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/GpsdSkyClient.h": {
+  "tag": "peripheral(aether-gps)",
+  "note": "A gpsd client for the AetherGPS relay on the radio (tools/aether-gps): watches SKY on TCP 2947 at the radio's LAN or tailnet-shim address and parses each satellite for AetherGPS's Sky View. Not SmartSDR wire: gpsd's public JSON protocol, served by AetherSDR's own relay that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/RadioHealthClient.h).",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RadioHealthClient.h": {
   "tag": "peripheral(radio-health)",
   "note": "Reads one JSON line from the radio health agent on the radio's LAN address (TCP 48994) and summarizes free storage, memory and CPU for the Waveforms window's health bar. Not SmartSDR wire: AetherSDR's own TCP service (the radio health agent, tools/radio-health) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/TailnetShimClient.h).",
@@ -80,6 +110,18 @@
  "core/RadioHealthPackage.h": {
   "tag": "peripheral(radio-health)",
   "note": "Pinned version, Qt resource path, size and SHA-256 of the radio health agent package that ships inside AetherSDR, plus its waveform name and port. Not SmartSDR wire: AetherSDR's own TCP service (the radio health agent, tools/radio-health) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/TailnetShimClient.h).",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/WsprAgent.h": {
+  "tag": "peripheral(wspr-agent)",
+  "note": "The WSPR receiver's status, spots and settings (types, bounded JSON parsing, the settings body, the SpotHub DxSpot) and its pinned package. Not SmartSDR wire: AetherSDR's own HTTP service on TCP 48995 (the WSPR receiver, tools/wspr-agent) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/RadioHealthClient.h).",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/WsprAgentClient.h": {
+  "tag": "peripheral(wspr-agent)",
+  "note": "Polls the WSPR receiver's /v1/status and reads and saves its /v1/config at the radio's LAN or tailnet-shim address. Not SmartSDR wire: AetherSDR's own HTTP service on TCP 48995 (the WSPR receiver, tools/wspr-agent) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/RadioHealthClient.h).",
   "split": "",
   "confidence": "high"
  },
@@ -209,12 +251,6 @@
   "split": "",
   "confidence": "high"
  },
- "core/ClientDeEss.h": {
-  "tag": "universal",
-  "note": "Client TX DSP de-esser (sidechain bandpass + dynamics, meters); radio-agnostic engine DSP chain stage",
-  "split": "",
-  "confidence": "high"
- },
  "core/ClientDisplaySettings.h": {
   "tag": "ui-support",
   "note": "Radio-scoped client persistence for locally shaped display state (waterfall cadence, FFT FPS, the dBm range) under the ClientDisplay feature document; UI settings plumbing, not radio-owned display state.",
@@ -235,7 +271,7 @@
  },
  "core/ClientGate.h": {
   "tag": "universal",
-  "note": "Client TX-chain downward expander/noise gate DSP (thresh/ratio/hold + meters) \u2014 radio-agnostic engine DSP.",
+  "note": "Client RX-chain downward expander/noise gate DSP (thresh/ratio/hold + meters); the TX gate is retired (RN2 replaces it) \u2014 radio-agnostic engine DSP.",
   "split": "",
   "confidence": "high"
  },
@@ -337,7 +373,7 @@
  },
  "core/DvkWavTransfer.h": {
   "tag": "vendor(flex)",
-  "note": "DVK WAV upload/download via SmartSDR 'dvk' verbs + ad-hoc TCP port streaming; FlexLib 5MB limit baked in",
+  "note": "DVK WAV conversion and bounded byte transport; typed file-transfer requests delegate slot selection and Flex wire negotiation to the backend.",
   "split": "",
   "confidence": "high"
  },
@@ -373,7 +409,7 @@
  },
  "core/FirmwareUploader.h": {
   "tag": "vendor(flex)",
-  "note": "SmartSDR firmware upload: 'file upload' cmd, .ssdr files, Flex TCP ports 4995/42607 \u2014 pure Flex protocol",
+  "note": "Firmware bytes and radio-confirmed outcome handling; typed negotiation delegates Flex commands and port parsing to the backend.",
   "split": "",
   "confidence": "high"
  },
@@ -395,6 +431,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/FatalSignalRelease.h": {
+  "tag": "universal",
+  "note": "Family-neutral termination-signal release (#7163): the app shells install the SIGTERM/SIGINT/SIGHUP/SIGQUIT handlers, and each backend that holds a radio registers an async-signal-safe release (the HL2 its pre-armed stop datagram). Holds function pointers only; no wire code, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/QtAudioBackendGuard.h": {
   "tag": "ui-support",
   "note": "Pre-QApplication probe that keeps Qt 6.12's QtMultimedia off a PipeWire backend that would crash; client startup plumbing, not radio state.",
@@ -404,6 +446,12 @@
  "core/GreenHeronProtocol.h": {
   "tag": "peripheral(greenheron)",
   "note": "Pure framing/parsing/encoding for the Green Heron Everyware wire protocol \u2014 the antenna switches and the rotator both, which share one TCP connection. No sockets, no timers, so the parser can be tested against verbatim captured bytes. Peripheral accessory transport, NOT radio-family wire and NOT behind the IRadioBackend radio seam. See docs/green-heron-everyware.md.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/MicrohamTrioSettings.h": {
+  "tag": "peripheral(microhamtrio)",
+  "note": "Where the microHAM TRIO antenna switch's configuration is kept: its address and port under Peripherals.trio in the Peripherals settings blob, beside the row's AutoConnect, and the radio-scoped TrioBinding feature document naming the Trio radio port a radio is cabled to. Peripheral accessory configuration, not radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -449,9 +497,15 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Kpa1500Discovery.h": {
+  "tag": "peripheral(kpa1500)",
+  "note": "Read-only UDP discovery for the standalone Elecraft KPA1500 amplifier. The Peripherals settings page owns its bounded query sweep; no radio-family wire, backend access or TX authority.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/Kpa1500Connection.h": {
   "tag": "peripheral(kpa1500)",
-  "note": "Direct TCP control/status client (port 1500, ^CP-configurable) for the Elecraft KPA1500 amplifier \u2014 a standalone Ethernet accessory with no FlexRadio awareness at all, same precedent as core/AcomConnection.h, core/SpeConnection.h and core/VkampConnection.h. Unlike PGXL/TGXL the Flex radio neither discovers it nor proxies its telemetry, so port 1500 is the only control channel. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/kpa1500-amplifier-design.md.",
+  "note": "Direct TCP/UDP control/status client (port 1500, ^CP-configurable) for the Elecraft KPA1500 amplifier \u2014 a standalone Ethernet accessory with no FlexRadio awareness at all, same precedent as core/AcomConnection.h, core/SpeConnection.h and core/VkampConnection.h. Unlike PGXL/TGXL the Flex radio neither discovers it nor proxies its telemetry, so port 1500 is the only control channel. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/kpa1500-amplifier-design.md.",
   "split": "",
   "confidence": "high"
  },
@@ -643,7 +697,7 @@
  },
  "core/ProfileTransfer.h": {
   "tag": "vendor(flex)",
-  "note": "SmartSDR .ssdr_cfg database import/export over Flex TCP transfer protocol (meta_subset, ports 4995/42607)",
+  "note": "SmartSDR profile package preparation and staged ZIP validation; typed file-transfer requests delegate Flex wire negotiation to the backend.",
   "split": "",
   "confidence": "high"
  },
@@ -883,14 +937,14 @@
  },
  "core/WaveformInstaller.h": {
   "tag": "vendor(flex)",
-  "note": "Uploads Docker waveform images via SmartSDR fw 4.2.18 'file upload' TCP protocol \u2014 Flex-only ecosystem.",
+  "note": "Waveform package preparation and byte transport; typed file-transfer requests delegate Flex wire negotiation to the backend.",
   "split": "",
   "confidence": "high"
  },
  "core/WfmDemodulator.h": {
   "tag": "mixed(flex)",
-  "note": "WFM demod around WfmDsp: demod/Doppler-offset intent is core; IQ source is DAX IQ + SmartSDR cmds (flex)",
-  "split": "WFM demod capability + freq-offset/volume intent = core-profile; DAX IQ capture device/channel, DaxIqModel wiring, SmartSDR commandReady = flex",
+  "note": "WFM demod around WfmDsp: demod/Doppler-offset intent is core; IQ source remains Flex DAX IQ, with typed pan binding",
+  "split": "WFM demod capability + freq-offset/volume intent = core-profile; DAX IQ capture device/channel and DaxIqModel wiring = flex. Command encoding is behind IRadioBackend.",
   "confidence": "high"
  },
  "core/WfmSettings.h": {
@@ -1021,25 +1075,25 @@
  },
  "models/DaxIqModel.h": {
   "tag": "vendor(flex)",
-  "note": "Flex DAX IQ streams: dax_iq stream create/rate cmds, 4-ch DAX model, pipes to SDR apps \u2014 DAX is Flex-only",
+  "note": "Flex DAX IQ streams: typed create/remove/rate requests, four-channel model and pipes to SDR apps; Flex status parsing remains in the model",
   "split": "",
   "confidence": "high"
  },
  "models/DvkModel.h": {
   "tag": "mixed(flex)",
-  "note": "Voice keyer slots/commands are core-profile; status parsing + FlexLib SsdrErrors mapping are flex.",
-  "split": "Core: voice-keyer slots/status + rec/preview/playback intent. Vendor: SmartSDR status parsing, SsdrErrors code mapping, reply correlation.",
+  "note": "Typed voice-keyer requests and session-scoped reply identities are core-profile; SmartSDR status parsing and SsdrErrors mapping remain flex.",
+  "split": "Core: voice-keyer slots/status and typed recording/preview/playback intent. Backend: command encoding. Remaining vendor work: SmartSDR status parsing and SsdrErrors code mapping.",
   "confidence": "high"
  },
  "models/EqualizerModel.h": {
   "tag": "universal",
-  "note": "8-band TX/RX audio EQ state (enable + band gains) \u2014 core capability; SmartSDR wire parsing/cmds move to flex adapter",
+  "note": "8-band TX/RX audio EQ state and typed enable/band-gain intent are universal; Flex encoding is backend-owned, legacy status parsing remains",
   "split": "",
   "confidence": "high"
  },
  "models/FlexWaveformModel.h": {
   "tag": "vendor(flex)",
-  "note": "FlexLib waveform/WFP container management: parses SmartSDR waveform status, emits Flex protocol commands",
+  "note": "Flex waveform/WFP status mirror with typed management intents; the backend encodes commands.",
   "split": "",
   "confidence": "high"
  },
@@ -1061,6 +1115,18 @@
   "split": "",
   "confidence": "high"
  },
+ "models/MicrohamTrioModel.h": {
+  "tag": "peripheral(microhamtrio)",
+  "note": "microHAM TRIO client: one held web-socket session to a standalone antenna-switch controller reached by an operator-entered address with no discovery, the state it reports (radio focus, antenna, labels), the radio's port on it (stored per radio), and this radio's antenna picked from the antenna menus (split implied by RX differing from TX), refused while the radio may radiate. Works with any radio or none. Same precedent as models/GreenHeronModel.h and models/AntennaGeniusModel.h. A peripheral accessory, NOT behind the IRadioBackend radio seam.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/MicrohamTrioRadioLink.h": {
+  "tag": "peripheral(microhamtrio)",
+  "note": "Joins the TRIO model to the connected radio: hands it the radio's settings scope and its transmitting state, and registers the Trio with RadioModel's registry of station devices as a family-neutral station-antenna source (models/StationAntenna.h). RadioModel names no peripheral. Peripheral glue, NOT behind the IRadioBackend radio seam.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/MemoryEntry.h": {
   "tag": "universal",
   "note": "POD memory-channel record (freq/mode/offset/tone/squelch/filter/digital offsets) \u2014 canonical memories surface",
@@ -1079,6 +1145,12 @@
   "split": "Core: meter defs/values, S-meter, TX pwr/SWR, mic/ALC, telemetry. Flex: VITA-49 scaling, TGXL/PGXL handles, COMPPEAK slice quirks",
   "confidence": "high"
  },
+ "models/RadioSwrValidityFilter.h": {
+  "tag": "universal",
+  "note": "Trust gate for a radio's SWR stream against instantaneous forward power (attack-immediately/timed-release envelope, low-SWR and below-unity confirmation). Pure value logic, no vendor ties; consumed by the S-meter and by TCI tx_sensors.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/NetEntry.h": {
   "tag": "ui-support",
   "note": "Net scheduler entry: RRULE/timezone/reminder metadata, operator-scoped local JSON; radio state only via embedded MemoryEntry",
@@ -1091,9 +1163,9 @@
   "split": "Core: center/bandwidth, dBm range, antenna list, RF gain, WNB, fps/waterfall cadence. Flex ext: daxiqChannel, clientHandle, VITA-49 stream IDs, loopA/B, preamp string, applyPanStatus/applyWaterfallStatus kv parsing of SmartSDR status.",
   "confidence": "high"
  },
- "models/ProfileLoadCommand.h": {
-  "tag": "vendor(flex)",
-  "note": "Parses SmartSDR 'profile global/tx/mic load' wire command + recall-hold timing/suppression sentinels; Flex-only",
+ "models/ProfileLoadPolicy.h": {
+  "tag": "universal",
+  "note": "Profile recall timing and topology classification shared by engine policy and presentation; wire classification is private to the Flex backend",
   "split": "",
   "confidence": "high"
  },
@@ -1124,6 +1196,12 @@
  "models/SpotModel.h": {
   "tag": "universal",
   "note": "Panadapter spot store (callsign/freq/mode/lifetime/priority) on canonical state; kv ingest is trivially generic",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/StationAntenna.h": {
+  "tag": "universal",
+  "note": "Plain data for a station device outside the radio, an antenna switch, as the RX ANT and TX ANT menus offer it in a submenu per device beside the radio's own ports: tokens, labels and the shared refusal sentences, never the device. Family-neutral; a device registers in RadioModel's registry of station devices (addStationAntennaSource), not behind IRadioBackend.",
   "split": "",
   "confidence": "high"
  },
@@ -1345,7 +1423,7 @@
  },
  "core/backends/hl2/Hl2EmergencyStop.h": {
   "tag": "vendor(hl2)",
-  "note": "Async-signal-safe release path for the Hermes-Lite 2 (an HL2 left streaming at a dead host keeps sending EP6, stops answering discovery, and needs a physical power cycle \u2014 reproduced three times). Family wire behavior invoked from main.cpp's signal handler; pre-existing coupling, frozen into the EB3 baseline. Generalizes to an engine-level 'release every backend on fatal signal' hook.",
+  "note": "Async-signal-safe release path for the Hermes-Lite 2 (an HL2 left streaming at a dead host keeps sending EP6, stops answering discovery, and needs a physical power cycle \u2014 reproduced three times). Family wire behavior below the seam: armEmergencyStop() registers fireEmergencyStop() with core/FatalSignalRelease.h, whose handlers the app shells install (#7163), so no file above the seam includes it.",
   "split": "",
   "confidence": "high"
  },
@@ -1421,6 +1499,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/DiversityPairPolicy.h": {
+  "tag": "universal",
+  "note": "Pure decision logic for which two diversity slices form one receive pair (radio diversity_index, pan fallback) \u2014 no QObject, no I/O, no model access. Canonical slice state only.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/DisplayPresence.h": {
   "tag": "ui-support",
   "note": "Host display-presence probe used to choose the desktop Qt platform before QApplication; startup/rendering plumbing, not radio state.",
@@ -1436,6 +1520,12 @@
  "core/MiniPanSettings.h": {
   "tag": "ui-support",
   "note": "Client-side persistence for the mini-pan applet span; UI configuration, not radio-owned state or a daemon protocol resource.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/TxOffDelaySettings.h": {
+  "tag": "ui-support",
+  "note": "Client-side persistence for the phone-mode TX off delay (one nested AppSettings object, Principle V). The radio interlock stores key-on delays only, so there is no radio-owned value to defer to; no wire commands or vendor coupling.",
   "split": "",
   "confidence": "high"
  },
@@ -1637,6 +1727,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/TuningIndicatorModel.h": {
+  "tag": "universal",
+  "note": "CW and RTTY tuning indicator reading for the active slice (#1494): tone offset from the CW pitch, or each RTTY tone's from the slice's Mark and Shift, over its own decoder audio route, steadiness gate, 40 Hz segments; visual only, but its route may open the slice's DAX receive stream.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/ReceiverSlotCount.h": {
   "tag": "universal",
   "note": "How many receiver letters (A, B, C, ...) the UI offers \u2014 the RX applet's slice tabs and the CAT applet's VFO targets \u2014 tracked from the connection/capability/slice edges. Family-agnostic: the backend's declared ceiling, floored by the slots live receivers occupy (#5775, #5776).",
@@ -1792,5 +1888,89 @@
   "note": "FlexLib-authoritative CWX command encoding and bounded queue-reply decoding. Only backend implementations and socket-free wire fixtures consume it.",
   "split": "",
   "confidence": "high"
+ },
+ "models/ConnectionWorkspace.h": {
+  "tag": "ui-support",
+  "note": "Local connection memberships, credential references and operator audio/layout preferences; no radio operating state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/HfGatewayModemModel.h": {
+  "tag": "universal",
+  "note": "Receive-only external modem status, monitoring and configuration for AetherModem. The model owns the host-port client and exposes no radio or transmit control.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Data2gReceiveModel.h": {
+  "tag": "universal",
+  "note": "Receive-only Data2G monitor fed mono 24 kHz audio from the AX.25 receive model's existing tap; decode runs on its own worker with a bounded queue and generation retirement. No radio protocol, no audio source of its own and no transmit authority.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/flex/VitaRxReorder.h": {
+  "tag": "vendor(flex)",
+  "note": "Bounded Flex VITA count/timestamp receive ordering and loss resolution; private to the Flex stream path.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/Ft8Agent.h": {
+  "tag": "peripheral(ft8-agent)",
+  "note": "The FT8 receiver's status, cycles, spots and settings (types, bounded JSON parsing, the settings body, the SpotHub DxSpot) and its pinned package. Not SmartSDR wire: AetherSDR's own HTTP service on TCP 48997 (the FT8 receiver, tools/ft8-agent) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/WsprAgent.h and core/RadioHealthClient.h).",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/Ft8AgentClient.h": {
+  "tag": "peripheral(ft8-agent)",
+  "note": "Polls the FT8 receiver's /v1/status and reads and saves its /v1/config at the radio's LAN or tailnet-shim address. Not SmartSDR wire: AetherSDR's own HTTP service on TCP 48997 (the FT8 receiver, tools/ft8-agent) that happens to run on the radio as a legacy waveform, so a direct-transport peripheral, NOT behind the IRadioBackend radio seam (same shape as core/WsprAgentClient.h and core/RadioHealthClient.h).",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/aetherd/RemoteEngineCredentials.h": {
+  "tag": "ui-support",
+  "note": "Process-session cache of paired remote-engine records (address, certificate fingerprint, bearer token) that the aetherd family's connect path reads, primed by the connection panel. Credential plumbing shared by connection UI and backend, never a control-protocol field or radio-state resource.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/aetherd/RemoteEngineStore.h": {
+  "tag": "ui-support",
+  "note": "Client-side record of paired remote aetherd engines (name, LAN and tailnet addresses, certificate fingerprint) in one settings object, with the token in the OS keychain. Connection plumbing, not live radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/aetherd/RemoteEngineDiscovery.h": {
+  "tag": "ui-support",
+  "note": "Desktop half of aetherd's own LAN advertisement (AETHERD-DISCOVER 1 on UDP 4996), feeding the connection panel's Remote engine section. aetherd's open protocol, not a vendor wire; names engines only and sends nothing to them.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/aetherd/RemoteEnginePairing.h": {
+  "tag": "ui-support",
+  "note": "One-shot pairing.complete exchange with a remote aetherd over wss://, pinned by the pairing code's check digits, driven by the connection panel. Credential acquisition plumbing, not a control-protocol client of the radio.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/control/AppControlHost.h": {
+  "tag": "universal",
+  "note": "The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/TxProcessingPolicy.h": {
+  "tag": "universal",
+  "note": "Who runs each transmit voice function (off, the radio's modulator, or the AetherTX strip): a pure, family-neutral policy over strip facts and the operator's wishes. Any backend whose modulator has voice stages of its own uses it unchanged.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/TxProcessingOwnerView.h": {
+  "tag": "universal",
+  "note": "The same owner policy asked for the microphone and for TCI voice, for the operator surfaces (TX proc applet, P/CW Source line, EQ applet, AetherTX window). Pure; no family knowledge.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/TxProcessingSettings.h": {
+  "tag": "mixed(hl2)",
+  "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
+  "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
+  "confidence": "medium"
  }
 }

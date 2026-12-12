@@ -48,6 +48,18 @@ your session or keying the radio. It still requires the access token.
 
 You can also start the bridge for a single run by launching with `AETHER_AUTOMATION=1`. In that case the Enabled/Disabled button is grayed out, because the environment variable wins.
 
+### Agent control indicator
+
+When an agent reports its first step, the Orbit badge in the lower-left status
+bar shows its name. Its current step appears beside the Band/Segment Zoom
+controls. A cyan dot beside the sentence gently pulses as the client repaints
+while the step is active and the window is in front. The pulse stops when the
+window is hidden, covered, or minimized. Reduced Motion keeps the dot steady. The activity can use
+up to 64 characters. Hover over Orbit for the full text when the window is narrow.
+Radio notices temporarily take priority. The badge and activity clear when the
+agent finishes, disconnects, or goes five minutes without reporting its step.
+A second agent gets a busy response while the first holds the indicator.
+
 ### Access token
 
 Every verb except `ping` is refused without the matching token. The token is kept in your operating system's secret store (macOS Keychain, Windows Credential Manager, or libsecret/KWallet on Linux), never in the settings database.
@@ -73,6 +85,13 @@ The token decides which client you have deliberately let in. It is not a wall ag
   On Windows use `python` (or `py -3`).
 
 It offers typed tools (`bridge_status`, `dump_tree`, `grab_widget`, `get_state`, `get_log`, `invoke`, `tune`, `slice`, `pan`, `record`, `menu`, `connect`, `capture_audio`, `wait_for`, `assert_state` and more), plus a raw `bridge_command` for everything else, a `validate_ui_change` prompt, and read-only state resources. The transmit verbs are deliberately reachable only through `bridge_command`.
+
+The `app_instance` tool can launch the build in a specified AetherSDR worktree.
+It preserves the selected saved profile, including an inherited
+`AETHER_SETTINGS_DIR`, and honors `AutoConnectToLastRadio`. The app can connect
+your saved radio during startup; use only a profile and connection authorized
+for the task. The launcher leaves saved preferences unchanged and pins TX
+automation off. It does not force simulator mode.
 
 ### Editing the radio nickname
 
@@ -109,7 +128,7 @@ keys the transmitter.
 - The bridge refuses to operate any control that keys the transmitter (MOX/PTT, TUNE, ATU, CWX send, packet/APRS send) through its generic "click this control" path, whoever is asking.
 - The dedicated transmit verbs (`key`, `cwx`, `txtest`, `atu`, `transmit`, …) work only when you have allowed TX: tick **Allow TX via MCP**, or launch with `AETHER_AUTOMATION_ALLOW_TX=1`.
 - A force-unkey watchdog drops a bridge-started transmission that runs too long (`AETHER_AUTOMATION_TX_MAX_MS`, default 20 s). It does not affect your own, DAX or TCI transmissions.
-- `AETHER_AUTOMATION_NO_TX=1` pins TX off for that process even if you allowed it before.
+- `AETHER_AUTOMATION_NO_TX=1` pins TX off for that process even if you allowed it before. On a Hermes-Lite 2 in an automation run (`AETHER_AUTOMATION=1`) it also closes the radio's own transmit gate, so nothing in that process can key it.
 
 You remain responsible for every emission the bridge makes on your behalf. See [Before You Transmit](./before-you-transmit.md).
 
@@ -127,6 +146,8 @@ Tick **Observe only** to hand a client visibility without control. The bridge th
 dispatch, not whether a display has appeared or disappeared. Re-poll `get pans`
 to observe the result. Each entry in a close response includes `requested`;
 `closed` is the compatibility name for that request list, not proof of removal.
+A refused entry also names why in `reason`, for example `transmitting` for the
+TX pan while keyed on the Hermes-Lite 2.
 An explicit `pan close all` may request the last pan's removal, but still respects
 backend refusals and display ownership. A normal single-pan close preserves the
 last pan. No pan action enables transmit.

@@ -200,54 +200,40 @@ int main(int argc, char** argv)
         const QVariantMap t = tx.isEmpty() ? QVariantMap{} : tx.at(0).toMap();
         check(t.value(QStringLiteral("chain")).toString() == QLatin1String("hl2-tx")
                   && t.value(QStringLiteral("level")).toString()
-                         == QLatin1String(AETHER_HL2_TX_TXA ? "channel-config" : "dsp-config"),
+                         == QLatin1String("channel-config"),
               "it is named and levelled as the TX chain");
         check(near(t.value(QStringLiteral("filterLowHz")).toDouble(), 100.0)
                   && near(t.value(QStringLiteral("filterHighHz")).toDouble(), 3900.0),
               "and reports the modulator's CURRENT passband");
 
-        // WHICH MODULATOR PRODUCED THE SIGNAL. There is no runtime switch --
-        // AETHER_HL2_TX_TXA decides it at build time and the other chain is not
-        // in the process -- so this is not a control, it is the readback that
-        // makes a transmit bug report actionable. Checked against the macro
-        // rather than against a literal, so the day the default flips this
-        // fails to compile a wrong expectation rather than passing quietly.
-        check(t.value(QStringLiteral("modulator")).toString()
-                  == QLatin1String(AETHER_HL2_TX_TXA ? "wdsp-txa" : "phasing"),
-              "the TX chain names the modulator this binary was built with");
-        // The level-4 reads exist exactly where a WDSP channel does, and the
-        // fault counter is present WHENEVER the channel is -- including at
+        // WHICH MODULATOR PRODUCED THE SIGNAL: the readback that makes a
+        // transmit bug report actionable.
+        check(t.value(QStringLiteral("modulator")).toString() == QLatin1String("wdsp-txa"),
+              "the TX chain names its modulator");
+        // The fault counter is present whenever the channel is -- including at
         // zero. "No blocks were dropped" and "nobody counted" must not look the
-        // same: that they did is the whole reason the prior TXA attempt failed
-        // silently, and the reason this is a build flag at all.
-        if (AETHER_HL2_TX_TXA) {
-            check(t.value(QStringLiteral("dspBlockSize")).toInt() == 1024
-                      && t.value(QStringLiteral("inputBlockSize")).toInt() == 512,
-                  "TXA readback distinguishes DSP-rate and input-rate block sizes");
-            check(t.value(QStringLiteral("wdspChannelId")).toInt() >= 0,
-                  "the TXA modulator reports the channel WDSP allocated");
-            check(t.contains(QStringLiteral("modulatorFaultBlocks")),
-                  "and reports dropped blocks even when there are none");
-        } else {
-            check(!t.contains(QStringLiteral("wdspChannelId")),
-                  "the phasing modulator claims no WDSP channel");
-        }
+        // same: that they did is why the prior TXA attempt failed silently.
+        check(t.value(QStringLiteral("dspBlockSize")).toInt() == 1024
+                  && t.value(QStringLiteral("inputBlockSize")).toInt() == 512,
+              "TXA readback distinguishes DSP-rate and input-rate block sizes");
+        check(t.value(QStringLiteral("wdspChannelId")).toInt() >= 0,
+              "the TXA modulator reports the channel WDSP allocated");
+        check(t.contains(QStringLiteral("modulatorFaultBlocks")),
+              "and reports dropped blocks even when there are none");
 
         dsp.setMode(WdspChannel::Mode::Lsb);
         const QVariantMap lsb = Hl2Backend::gatherDspChains({}, &dsp).last().toMap();
         check(near(lsb.value(QStringLiteral("filterLowHz")).toDouble(),
-                   AETHER_HL2_TX_TXA ? -3900.0 : 100.0)
+                   -3900.0)
                   && near(lsb.value(QStringLiteral("filterHighHz")).toDouble(),
-                          AETHER_HL2_TX_TXA ? -100.0 : 3900.0),
+                          -100.0),
               "LSB reports the signed passband accepted by the TXA channel");
-        if (AETHER_HL2_TX_TXA) {
-            dsp.setFilter(0.0, 0.0); // Refused by WdspChannel; readback stays applied.
-            const QVariantMap refused = Hl2Backend::gatherDspChains({}, &dsp).last().toMap();
-            check(near(refused.value(QStringLiteral("filterLowHz")).toDouble(), -3900.0)
-                      && near(refused.value(QStringLiteral("filterHighHz")).toDouble(), -100.0),
-                  "a refused filter request does not overwrite applied readback");
-            dsp.setFilter(100.0, 3900.0);
-        }
+        dsp.setFilter(0.0, 0.0); // Refused by WdspChannel; readback stays applied.
+        const QVariantMap refused = Hl2Backend::gatherDspChains({}, &dsp).last().toMap();
+        check(near(refused.value(QStringLiteral("filterLowHz")).toDouble(), -3900.0)
+                  && near(refused.value(QStringLiteral("filterHighHz")).toDouble(), -100.0),
+              "a refused filter request does not overwrite applied readback");
+        dsp.setFilter(100.0, 3900.0);
         dsp.setMode(WdspChannel::Mode::Usb);
         const QVariantMap usb = Hl2Backend::gatherDspChains({}, &dsp).last().toMap();
         check(near(usb.value(QStringLiteral("filterLowHz")).toDouble(), 100.0)
@@ -296,35 +282,52 @@ int main(int argc, char** argv)
     check(unconfigured(Hl2Backend::gatherDspChains({}, &dsp)),
           "session deactivation hides all previous-session values");
 
-    // Actual backend lifecycle, without ever starting a transport. Read-back
-    // crosses the same I/O queue as invalidation, so it also checks ordering.
+    // Actual backend lifecycle, without ever starting a transport. dspChains()
+    // answers from a cache the I/O thread publishes into: a configure is seen
+    // once settled, and every withdrawal is seen AT ONCE, with no settle, then
+    // again after the I/O queue has drained behind it.
     {
         using Access = AetherSDR::hl2::Hl2DspReadbackTestAccess;
         Hl2Backend backend;
+        const auto settled = [&backend] {
+            backend.settleDspChainsForTest();
+            return backend.dspChains();
+        };
         check(unconfigured(backend.dspChains()), "fresh backend reports TX not-configured");
-        check(Access::configure(backend) && !unconfigured(backend.dspChains()),
+        check(unconfigured(settled()), "and a fresh gather agrees");
+        check(Access::configure(backend) && !unconfigured(settled()),
               "backend reads its configured I/O-owned modulator");
         backend.disconnectRadio();
         check(unconfigured(backend.dspChains()), "disconnect withdraws the session config");
+        check(unconfigured(settled()), "and the I/O thread's next publish agrees");
         check(Access::configure(backend, Qt::QueuedConnection), "queue a new configuration");
         backend.disconnectRadio();
         check(unconfigured(backend.dspChains()),
+              "cancellation withdraws a configuration already queued");
+        check(unconfigured(settled()),
               "cancellation invalidation runs after a configuration already queued");
         check(Access::configure(backend), "restore before receiver teardown");
+        check(!unconfigured(settled()), "restored");
         Access::tearDown(backend);
         check(unconfigured(backend.dspChains()), "receiver teardown withdraws TX read-back");
+        check(unconfigured(settled()), "and stays withdrawn once the I/O queue drains");
         check(Access::configure(backend), "restore before injected link loss");
+        check(!unconfigured(settled()), "restored before link loss");
         Access::linkDown(backend);
         check(!unconfigured(backend.dspChains()),
               "link loss preserves the applied configuration of retained DSP");
+        check(!unconfigured(settled()), "and the I/O thread still reports it");
         check(Access::configure(backend), "restore before injected connection failure");
+        check(!unconfigured(settled()), "restored before connection failure");
         Access::connectFailed(backend);
         check(unconfigured(backend.dspChains()), "connection failure withdraws TX read-back");
+        check(unconfigured(settled()), "and stays withdrawn once the I/O queue drains");
         check(Access::configure(backend), "restore before transient link loss");
+        check(!unconfigured(settled()), "restored before transient link loss");
         Access::linkDown(backend);
-        check(!unconfigured(backend.dspChains()), "transient silence retains config");
+        check(!unconfigured(settled()), "transient silence retains config");
         Access::linkUp(backend);
-        check(!unconfigured(backend.dspChains()), "link resume preserves the same valid config");
+        check(!unconfigured(settled()), "link resume preserves the same valid config");
     }
 
     // A restored MIC level is a one-shot connect seed. MetisClient re-emits
@@ -336,14 +339,12 @@ int main(int argc, char** argv)
         Hl2Backend backend;
         AetherSDR::RestoredRadioState restored;
         restored.extensionSchemaVersion = 1;
-        // Stamped with the curve, as every document this build writes is. The
-        // case is about the seed being one-shot; the curve keeps it from
-        // silently becoming a migration case as well.
+        // Under micPercent, as every document this build writes is, so the
+        // case about the seed being one-shot does not silently become a
+        // migration case as well.
         restored.extension = QJsonObject{
             {QStringLiteral("txSetpoints"),
-             QJsonObject{{QStringLiteral("micLevel"), 70},
-                         {QStringLiteral("micLevelCurve"),
-                          AetherSDR::hl2::kMicLevelCurve}}}};
+             QJsonObject{{QStringLiteral("micPercent"), 70}}}};
         backend.applyRestoredState(restored);
 
         Access::pushInitialState(backend);
@@ -356,22 +357,20 @@ int main(int argc, char** argv)
               "a transient link-up does not replay stale MIC state");
     }
 
-    // A document written before the slider's upper leg was widened carries no
-    // curve, and its level means what curve 1 said it meant. Restoring the raw
-    // number would double the gain the operator chose — 70 was +8 dB and is
-    // +16 dB on curve 2 — so the POSITION moves and the level does not.
-    //
-    // The three legs are the three things that can go wrong: an unstamped upper
-    // position must migrate, an unstamped position at or below unity must not
-    // (both curves agree there, and moving it would be the invention the
-    // restore path refuses), and a stamped position must be taken as written
-    // however high it is, or the migration would fire again on every connect.
+    // The percent lives under micPercent and is taken as written. A document
+    // without it is a legacy one: micLevel means what its curve said. A curve-2
+    // level above unity (modulator gain) has no attenuator equivalent and
+    // becomes 100 %; at or below unity it becomes the percent with the same
+    // attenuation; 0 stays a mute. Curve 1 (unstamped) goes through curve 2
+    // first. A legacy micLevel stamped curve 3 was already a percent (builds of
+    // this change before the key moved). The migrated level is written back
+    // under micPercent, so the migration is one-shot.
     {
         using Access = AetherSDR::hl2::Hl2DspReadbackTestAccess;
-        // A fresh backend per leg: applyRestoredState arms a one-shot seed, so
-        // reusing one would have the second leg read the first leg's state.
+        // A fresh backend per row: applyRestoredState arms a one-shot seed.
         const auto restoredLevel = [](const QJsonObject& txSetpoints) {
             Hl2Backend backend;
+            backend.setMicGain(77);   // a live level the restore must replace
             AetherSDR::RestoredRadioState restored;
             restored.extensionSchemaVersion = 1;
             restored.extension =
@@ -380,28 +379,52 @@ int main(int argc, char** argv)
             Access::pushInitialState(backend);
             return Access::micLevel(backend);
         };
-
-        const int curve1Hot =
-            restoredLevel(QJsonObject{{QStringLiteral("micLevel"), 70}});
-        std::printf("  mic curve: unstamped 70 restores as %d "
-                    "(curve 1 said %+.1f dB; curve 2 says %+.1f dB there)\n",
-                    curve1Hot, (70 - 50) * 0.4,
-                    AetherSDR::hl2::micSliderToGainDb(curve1Hot));
-        check(curve1Hot == 60,
-              "an unstamped level above unity is read on curve 1 and moved");
-        check(std::fabs(AetherSDR::hl2::micSliderToGainDb(curve1Hot)
-                        - (70 - 50) * 0.4) < 0.001,
-              "the migrated position puts the curve-1 gain on the air");
-
-        check(restoredLevel(QJsonObject{{QStringLiteral("micLevel"), 30}}) == 30,
-              "an unstamped level below unity is unchanged — both curves agree");
-
+        struct Row { int stored; int percent; };
+        // Curve 2 -> percent: 100 * 10^((L - 50) * 0.4 / 20), nearest.
+        const Row curve2[] = {{0, 0},   {1, 10},  {10, 16},  {25, 32},  {40, 63},
+                              {49, 95}, {50, 100}, {51, 100}, {75, 100}, {100, 100}};
+        for (const Row& row : curve2) {
+            const int got = restoredLevel(QJsonObject{
+                {QStringLiteral("micLevel"), row.stored},
+                {QStringLiteral("micLevelCurve"), 2}});
+            std::printf("  mic curve 2: %3d restores as %3d %% (want %3d)\n",
+                        row.stored, got, row.percent);
+            check(got == row.percent, "a curve-2 level migrates to the client attenuator");
+        }
+        // Curve 1 (no stamp): 70 was +8 dB, 30 was -8 dB.
+        const Row curve1[] = {{0, 0}, {30, 40}, {50, 100}, {70, 100}, {100, 100}};
+        for (const Row& row : curve1) {
+            const int got = restoredLevel(
+                QJsonObject{{QStringLiteral("micLevel"), row.stored}});
+            std::printf("  mic curve 1: %3d restores as %3d %% (want %3d)\n",
+                        row.stored, got, row.percent);
+            check(got == row.percent, "an unstamped (curve-1) level migrates too");
+        }
         check(restoredLevel(QJsonObject{
                   {QStringLiteral("micLevel"), 70},
                   {QStringLiteral("micLevelCurve"),
                    AetherSDR::hl2::kMicLevelCurve}}) == 70,
-              "a stamped level is taken as written, so the migration is "
-              "one-shot");
+              "a legacy level stamped curve 3 is a percent and taken as written");
+        // micPercent is read as written: 40 would migrate to 63 as curve 1.
+        for (const int percent : {0, 1, 40, 70, 100}) {
+            const int got = restoredLevel(
+                QJsonObject{{QStringLiteral("micPercent"), percent}});
+            std::printf("  micPercent: %3d restores as %3d %%\n", percent, got);
+            check(got == percent, "a stored micPercent is taken as written");
+        }
+        check(restoredLevel(QJsonObject{
+                  {QStringLiteral("micPercent"), 30},
+                  {QStringLiteral("micLevel"), 100},
+                  {QStringLiteral("micLevelCurve"), 2}}) == 30,
+              "micPercent wins over a legacy micLevel in the same document");
+        check(restoredLevel(QJsonObject{
+                  {QStringLiteral("micPercent"), 250},
+                  {QStringLiteral("micLevel"), 40},
+                  {QStringLiteral("micLevelCurve"), 2}}) == 77,
+              "an unreadable micPercent is dropped, not replaced by the legacy key");
+        check(restoredLevel(QJsonObject{
+                  {QStringLiteral("filterLowHz"), 300}}) == 100,
+              "a radio with no stored level starts at 100 %, the Flex PC default");
     }
 
     if (g_failures == 0) {

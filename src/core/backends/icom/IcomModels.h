@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -60,6 +61,7 @@ struct IcomModel {
     // tuningMinHz/tuningMaxHz — icom_family_test pins that containment. Unknown names
     // are dropped at the boundary, so a typo costs a button, never a bogus one.
     std::string_view bands;
+    std::string_view market{};  // Explicit regional variant for IC-7110 receive coverage.
 
     [[nodiscard]] bool isKnown() const noexcept { return civAddress != 0; }
 };
@@ -162,7 +164,17 @@ txBandwidthProfileFor(const IcomModel& model);
 
 // Look up the model ID payload returned by CI-V 19 00. Unknown IDs return
 // nullptr; a configured command address is never an input to this lookup.
-[[nodiscard]] const IcomModel* modelForId(std::uint8_t id);
+[[nodiscard]] const IcomModel* modelForId(std::uint8_t id, std::string_view market = {});
+
+// The hull of every receive envelope modelForId() can return for this ID: the
+// base row and each regional variant. A readback is plausible whichever region
+// the operator chose, so this, not the selected market, bounds it. It walks
+// the same market list as modelForId(), not a named "widest" region.
+struct IcomTuningEnvelope {
+    std::uint64_t minHz = 0;
+    std::uint64_t maxHz = 0;
+};
+[[nodiscard]] std::optional<IcomTuningEnvelope> regionalTuningEnvelope(std::uint8_t id);
 
 // Canonical profile-name lookup for tools/tests. Never use operator-defined
 // RS-BA1 names to identify connected hardware.
@@ -181,10 +193,8 @@ txBandwidthProfileFor(const IcomModel& model);
 // still tune and listen.
 [[nodiscard]] const IcomModel& unknownModel();
 
-// One RF deck: a range this model can tune, and the PA rating inside it.
-//
-// A model needs this only when its tunable range is NOT the single continuous
-// interval [tuningMinHz, tuningMaxHz] — which, today, means the IC-9700 alone.
+// One continuous tuning range. A name identifies an amateur band only if the
+// range belongs to that band. A positive power is a documented PA rating.
 struct IcomBand {
     std::string_view name;
     std::uint64_t lowHz = 0;
@@ -258,6 +268,7 @@ struct AttenStep {
     int db;
 };
 [[nodiscard]] std::span<const AttenStep> attenStepsFor(const IcomModel& model);
+[[nodiscard]] std::span<const AttenStep> attenStepsFor(const IcomModel& model, std::uint64_t frequencyHz);
 
 // A control family, not a UI capability. ControlSpec rows name one of these so
 // the automation registry can report the EFFECTIVE model-specific surface
@@ -281,6 +292,8 @@ enum class IcomFeature : std::uint8_t {
     GpsTimeConfiguration,
     MemoryChannels,
     AntennaTuner,
+    SelectedBandDualwatch,
+    AntennaRouting,
 };
 
 enum class MemoryDialect : std::uint8_t {
@@ -319,7 +332,7 @@ struct SetMenuProfile {
 };
 
 // Which Fixed Edges range table (CivCodec.h) a model uses.
-enum class ScopeEdgeTable : std::uint8_t { None, Hf, Ic705, Ic9700 };
+enum class ScopeEdgeTable : std::uint8_t { None, Hf, Hf60, Ic705, Ic9700 };
 
 struct ScopeCommandProfile {
     bool center = false;
@@ -346,6 +359,15 @@ struct CwTextKeyerProfile {
 struct RxAntennaProfile {
     bool selectable = false;
     bool readbackAvailable = false;
+};
+
+// Command 29 <receiver> 12 <port> <RX-ANT flag>. A negative SET item
+// denotes a fixed connector. An RX-only ANT4 is selected with the flag.
+struct AntennaRoutingProfile {
+    std::uint8_t portCount;
+    std::array<int, 3> connectorItems;
+    int rxConnectorItem = -1;
+    bool ant4ReceiveOnlyOption = false;
 };
 
 // Model-specific GPS and clock command shape. SET-menu item numbers are not
@@ -422,6 +444,17 @@ struct SquelchScaleProfile {
 // here. Adding a radio is intentionally metadata-first and conservative: code
 // migrated to a facet must treat its absence as unsupported and must never
 // borrow another model's command shape or calibration.
+// Absolute MAIN/SUB addressing (25/26/29), two simultaneous 689-bin scopes.
+// SET-menu items are decimal numbers encoded as two BCD bytes on the wire.
+struct DualReceiverProfile {
+    int lanOutputItem = -1;
+    std::array<int, 3> dataInputItems{};
+    double scopeSpanDb = 100.0;
+    double referenceMinDb = -30.0;
+    double referenceMaxDb = 10.0;
+    bool adcOverflowRead = true;
+};
+
 struct IcomModelProfile {
     bool supportedBringup = false;
     bool hasGpsHardware = false;
@@ -438,16 +471,21 @@ struct IcomModelProfile {
 
     std::span<const IcomBand> bands{};
     std::optional<ModulationProfile> modulation{};
+    std::optional<DualReceiverProfile> dualReceiver{};
     std::optional<TxBandwidthProfile> txBandwidth{};
     std::optional<FmRepeaterProfile> fmRepeater{};
     std::optional<CwTextKeyerProfile> cwTextKeyer{};
     std::optional<RxAntennaProfile> rxAntenna{};
+    std::optional<AntennaRoutingProfile> antennaRouting{};
     std::optional<GpsProfile> gps{};
     SetMenuProfile setMenu{};
     ScopeCommandProfile scope{};
     MeterCalibrationProfile meters{};
     std::optional<SquelchScaleProfile> squelchScale{};
     std::optional<PowerOnProfile> powerOn{};
+    // SET > Network item for the native radio's remote power-off policy.
+    // Only a live Standby/Shutdown readback permits the power-off command.
+    std::optional<int> remoteStandbyItem{};
     std::optional<CivRecoveryProfile> civRecovery{};
     std::optional<MemoryProfile> memory{};
     std::optional<NetworkConfigurationProfile> networkConfiguration{};
@@ -455,14 +493,22 @@ struct IcomModelProfile {
     // Zero means no frequency restriction on the model ladder.
     std::uint64_t preampTwoStageUpperExclusiveHz = 0;
     std::span<const AttenStep> attenuatorSteps{};
+    std::uint64_t attenuatorUpperExclusiveHz = 0;
     std::span<const std::string_view> modes{};
     std::span<const std::string_view> receiveOnlyModes{};
+    // 07 D2 operating-band selection, 16 59 SUB on/off and one selectable
+    // scope. 25/26 address MAIN's selected/unselected VFOs.
+    bool selectedBandDualwatch = false;
+    // Decimal 1A 05 item used to distinguish AF speaker audio from a 12 kHz IF.
+    std::optional<int> networkAfIfItem{};
 
     [[nodiscard]] const FeatureEvidence* evidenceFor(IcomFeature feature) const noexcept;
     [[nodiscard]] bool supports(IcomFeature feature) const noexcept;
 };
 
 [[nodiscard]] const IcomModelProfile& profileFor(const IcomModel& model) noexcept;
+// Negotiation hint only; CI-V identity remains the capability authority.
+[[nodiscard]] int preferredRxChannelsForModelHint(std::uint8_t modelId) noexcept;
 [[nodiscard]] std::string_view featureName(IcomFeature feature) noexcept;
 [[nodiscard]] std::string_view evidenceName(EvidenceKind evidence) noexcept;
 

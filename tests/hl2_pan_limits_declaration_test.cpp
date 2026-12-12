@@ -40,6 +40,7 @@
 #include <QFile>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 using namespace AetherSDR;
@@ -165,7 +166,7 @@ int main(int argc, char** argv)
     // `display pan set … min_dbm=…` is Flex wire text. RadioModel::sendCmd drops
     // it at hasCommandPlane(), which is m_wanConn || m_connection, and
     // m_connection is assigned only inside the dynamic_cast<FlexBackend*> branch
-    // of RadioModel::setupBackend. FlexBackend::decodePanRange is the only
+    // of RadioModel::setupBackend. Flex display status is the only
     // reader of min_dbm anywhere in the tree.
     //
     check(!caps.radioOwnsDbmScale,
@@ -233,6 +234,14 @@ int main(int argc, char** argv)
     // the other three.
     check(caps.panSpanModel && caps.panSpanModel->radioWide,
           "one DDC rate for the whole radio — span is shared, not per-panadapter");
+
+    // Lock view can hold only the part of the span the NCO leaves alone:
+    // setSliceFrequency() recenters once the slice is past
+    // kUsablePassbandFraction (0.8) of the half-span. Declaring the whole span
+    // would promise a still view that jumps half a span under a locked drag.
+    check(caps.panViewHold.has_value()
+              && std::abs(caps.panViewHold->holdableSpanFraction - 0.8) < 1e-12,
+          "the HL2 declares a Lock view hold of 0.8 of the span (NCO recenter zone)");
 
     // ---- the Y axis is dBFS wearing a dBm label ----
     //

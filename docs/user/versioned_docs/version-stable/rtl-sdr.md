@@ -23,7 +23,7 @@ Building from source: the `ENABLE_RTL` option is on by default and takes effect 
 ## Setup
 
 1. Plug in the dongle.
-2. Open **File → Connect to Radio...** → **On This Network**. Supported dongles on USB are listed with the network radios.
+2. Open **File → Connect to Radio...** → **Nearby radios**. Supported dongles on USB are listed with the network radios.
 3. Select the dongle and click **Connect Selected Radio**.
 
 The radio tab shows **Connected** with a green status dot once the USB connection is established. Amber indicates discovery; a USB receiver does not need a network heartbeat to show its connected state.
@@ -82,6 +82,8 @@ The RTL receive meter reports relative RF peak-bin level in **dBFS**, not calibr
 
 Use the [TCI Server](./tci-server.md) on Linux, macOS or Windows. On Linux and macOS, [DAX Virtual Audio](./dax-virtual-audio.md) can also export receive audio when the build includes WebSockets support. DAX input 1 follows TCI receiver 0, and the applet shows its slice assignment. Linux DAX is mono; macOS DAX and stereo TCI retain left and right WFM audio. Speaker volume and mute do not change either export; receiver squelch still applies.
 
+> **Receive audio is mono (L = R) in SSB and CW, as it already was in AM and SAM.** Anything that mixes left and right to one channel (TCI mono, the decoders, Linux DAX) now gets about 3 dB more in SSB and CW; if you set an application's input level (for example WSJT-X) against the old level, check it once. WFM keeps its stereo.
+
 [AetherModem](./aethermodem-packet-radio.md) can decode packets from the selected RTL slice. For VHF APRS, choose **FM** or **FM-N** and **1200 baud**. The modem follows slice selection; it has no fixed-source selector or APRS-IS gateway.
 
 ### Multi-receiver evaluation
@@ -122,6 +124,10 @@ Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed b
 - DX cluster, RBN, WSJT-X, POTA and manual spots are never drawn on the panadapter ([#6039](https://github.com/aethersdr/AetherSDR/issues/6039)).
 
 ## Troubleshooting
+
+### The app closes during an RTL retune or disconnect
+
+Update to a build that includes the [RTL transfer cancellation fix](https://github.com/aethersdr/AetherSDR/issues/7397). Older builds could release USB transfers while cancellation callbacks were still pending; the crashes were seen on Windows. If the problem continues after updating, include the AetherSDR version and the Windows crash report when filing an issue.
 
 ### No dongle in the list and no RTL-SDR (USB) radio type
 

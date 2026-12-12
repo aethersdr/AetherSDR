@@ -316,6 +316,7 @@ counts radio bytes only. Each AUDIO_SPECTRUM frame of 32 bars is 7 reports
 | `0x43` CW_TEXT | 3 | host → device | (2–33 bytes) `[confidence 0..3][1..32 bytes of text]`: CW decoded by AetherSDR's CW decoder from the active slice (while it runs: the slice in CW and RX decoding on), as it arrives, about a character at a time with word gaps as spaces. Filtered by the CW panel's sensitivity threshold; newlines become spaces and only printable ASCII is sent. Confidence 0 is the most certain (decoder cost < 0.15), then 1 (< 0.35), 2 (< 0.60) and 3, the bands the CW panel colors. |
 | `0x44` FIRMWARE | 4 | both | (1–517 bytes) `[op][...]`: replaces the device's application over the link. Never negotiated by the relay; only AetherSDR's firmware updater uses it, on a session of its own. See *Firmware updates* below. |
 | (none) WIDE_REPORTS | 5 | both | No message: type `0x45` is never sent. Bundles the link's reports in HID report `0x04`, up to seven to a USB transfer, about 49 KB/s each way. See *Wide reports* below. |
+| `0x46` TCI_READY | 6 | device → host | (0 bytes) A control message: the device's answer to HELLO when it wants this link to carry TCI instead of the radio stream. See *TCI links* below. |
 
 **Wide reports.** A device that offers bit 5 declares a second report beside
 report `0x01`: report ID `0x04`, 63 bytes, Input and Output. Once the host
@@ -350,6 +351,58 @@ Feature report layout (`ctr2_caps_encode` / `ctr2_caps_decode`), sending
 (`ctr2_tx_send_extension`) and the accepted set
 (`ctr2_rx_set_extensions`). AetherSDR's tests cross-check it against the
 application in both directions.
+
+### TCI links
+
+A controller can carry TCI to AetherSDR's own TCI server instead of the
+radio's Flex API stream (RFC #7720). TCI reaches whichever radio AetherSDR is
+connected to, Flex or not, and a controller uses one or the other per link,
+never both at once.
+
+- **Negotiation.** The device offers bit 6 in Feature report `0x02` and uses
+  TCI only if the host's Set accepts it. A host without TCI links never
+  accepts it; a device in its TCI mode should then say this AetherSDR does
+  not support USB TCI.
+- **TCI_READY (`0x46`)** is sent device → host only. It is a control
+  message like READY: one header, packet count 1, payload 0, any counter,
+  and the sender resets its counter first. It amends two rules above: it is
+  not sequenced like DATA, and it is sent before the link relays.
+- **Asking for TCI.** A device that wants TCI for this link answers the
+  host's HELLO with TCI_READY instead of READY. The host takes it under the
+  same conditions as READY (no link up, and a HELLO sent since the last link
+  ended), attaches a client to its TCI server in place of the radio
+  connection, and answers READY, or CLOSED when it cannot (its TCI server is
+  off). A late TCI_READY is ignored, like a late READY. Then the server's
+  init burst arrives as DATA.
+- **Restart.** A HELLO from a device that negotiated bit 6 does not get a
+  radio connection: the host ends the current link (TCI session or radio
+  connection), discards its output and answers with its own HELLO. The
+  device answers that with READY (Flex) or TCI_READY (TCI) for the mode it
+  is in now. A mode change, a reset and a resynchronization all take this
+  path. A device without bit 6 sees version 0 unchanged.
+- **DATA is TCI text** in both directions, UTF-8, split anywhere. The host
+  passes the device's bytes to its server up to the last `;` (which never
+  occurs inside a UTF-8 sequence) and holds the rest; more than 4096 bytes
+  without a `;` is a link fault. The server's text goes to the device in
+  order. A device splits it on `;`, as any TCI client does.
+- **No UDP and no binary frames.** DATAGRAM on a TCI link is a framing
+  error, and RELAY_UDP_PORT is not sent. TCI audio, IQ and line-out are never
+  carried; a device should not request them. Other negotiated extensions
+  (AUDIO_SPECTRUM, AUDIO_SPECTRUM_LINEAR, CW_TEXT) flow as on a Flex link.
+- **CLOSED** ends the session from either side. From the device it gets no
+  reply. When the server ends it (TCI turned off), the host sends CLOSED and
+  calls again at the slower rate.
+- **Bounds.** TCI text is queued like DATA, never dropped. More than 32 KB
+  waiting for the device ends the session with CLOSED. In a TCI session the
+  device sends at least one DATA every 5 s (`;` alone is enough, and is not
+  passed to the server); the host ends a session that sends nothing for
+  15 s, or that takes no report while output waits for 5 s. Ending a
+  session disconnects its TCI client, which releases any key it holds, as
+  for a network TCI client that drops.
+
+The client is a TCI client like any other: the same init burst, per-client
+state and TX arbitration. AetherSDR adds no TCI command for it; only the
+transport differs.
 
 ### Firmware updates
 
@@ -593,6 +646,7 @@ Each line is one 8-byte report (after the report ID), in hex.
 | DATA `abcdef\n` (exactly 7 bytes), counter 0x02 | `FF 00 02 00 00 02 00 07` / `02 61 62 63 64 65 66 0A` |
 | DATA `00 FF 0A`, counter 0x7E | `FF 00 7E 00 00 02 00 03` / `7E 00 FF 0A 00 00 00 00` |
 | DATAGRAM to port 4992 (`0x1380`), bytes `01 02 03`, counter 0x03 | `FF 00 03 04 00 02 00 05` / `03 13 80 01 02 03 00 00` |
+| TCI_READY (extension bit 6), counter 0x00 | `FF 00 00 46 00 01 00 00` |
 
 ### Reference implementation for the firmware
 
@@ -647,7 +701,9 @@ USB a complete replacement for Wi-Fi.
 | Link codec (v0) | `src/core/Ctr2HidFraming.{h,cpp}` |
 | HID device access on its own I/O thread (hidapi) | `src/core/Ctr2HidPort.{h,cpp}` |
 | Link state machine, radio TCP connection and per-link UDP socket | `src/core/Ctr2UsbRelay.{h,cpp}` |
-| CTR2 window: Wi-Fi or USB, device list; radio follows AetherSDR's connection | `src/models/Ctr2ProxyModel`, `src/gui/Ctr2ProxyPanel` |
+| TCI links: the session, the `;` split and the link's bounds | `src/core/Ctr2UsbRelay.cpp` (`TciSession`) |
+| The in-process TCI client a TCI link attaches (no socket) | `src/core/TciLocalClient.h`, `TciServer::attachLocalClient` |
+| CTR2 window: Wi-Fi or USB, device list; radio follows AetherSDR's connection; USB starts with any radio | `src/models/Ctr2ProxyModel`, `src/gui/Ctr2ProxyPanel` |
 | Extension negotiation (Feature report `0x02`), on the HID I/O thread | `src/core/Ctr2HidThreadPort.cpp`, `src/core/Ctr2HidapiPort.cpp` |
 | AUDIO_SPECTRUM producer: the Client EQ RX tap (post-EQ), or the TX EQ tap while transmitting, its own 2048-point analyzer (reset on each RX/TX switch), 32 bars at 20 Hz, floor-level bars while the tap in use is not being written, only while a negotiating device is relaying | `src/gui/Ctr2AudioSpectrumFeeder` |
 
@@ -691,7 +747,7 @@ default for any ESP32-S3 and only the product string tells them apart:
 | `303A:1001` (Espressif) | `ESP32S3_DEV` | CTR2-Max, and the CTR2-Nano in development |
 | `303A:1001` (Espressif) | `M5STACK_DIAL` | CTR2 units based on the M5Stack M5Dial |
 | `2886:0056` (Seeed) | `XIAO_ESP32S3` | CTR2-MIDI (Seeed XIAO) |
-| `303A:1001` (Espressif) | `AETHER_KNOB` | AetherKnob (Elecrow CrowPanel 2.1" rotary display) |
+| `303A:1001` (Espressif) | `AETHER_KNOB` | AetherKnob (Waveshare ESP32-S3-Knob-Touch-LCD-1.8) |
 | `303A:1001` (Espressif) | `Aether*` | Other controller firmware on the same link, named by its product string (case-sensitive prefix plus at least one character; printable ASCII, at most 32 characters) |
 
 UDP registration is settled on hardware: the radio ignores a registration

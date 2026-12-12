@@ -66,9 +66,10 @@ struct CivFrame {
 // Build a frame. `to` is the radio's CI-V address.
 [[nodiscard]] std::vector<std::uint8_t> buildFrame(std::uint8_t to, std::uint8_t cmd,
                                                    std::span<const std::uint8_t> payload = {});
-// Explicit Power ON only. Native-network framing is selected by the model profile.
+// Native-network wake framing is selected by the model profile.
 [[nodiscard]] std::vector<std::uint8_t> cmdPowerOn(std::uint8_t to,
     std::size_t extraPreambleBytes = 0, std::uint8_t from = kControllerAddress);
+[[nodiscard]] std::vector<std::uint8_t> cmdPowerOff(std::uint8_t to);
 
 [[nodiscard]] std::vector<std::uint8_t> buildFrameSub(std::uint8_t to, std::uint8_t cmd,
                                                       std::uint8_t sub,
@@ -159,6 +160,7 @@ inline constexpr std::uint8_t kReadFreq     = 0x03;
 inline constexpr std::uint8_t kReadMode     = 0x04;
 inline constexpr std::uint8_t kSetFreq      = 0x05;
 inline constexpr std::uint8_t kSetMode      = 0x06;
+inline constexpr std::uint8_t kVfoControl   = 0x07; // selection, MAIN/SUB and Dualwatch
 inline constexpr std::uint8_t kReadRepeaterOffset = 0x0C; // 100 Hz units, LE BCD
 inline constexpr std::uint8_t kSetRepeaterOffset  = 0x0D;
 inline constexpr std::uint8_t kDuplex       = 0x0F;   // 10 simplex, 11 down, 12 up
@@ -178,7 +180,8 @@ inline constexpr std::uint8_t kScope        = 0x27;
 // (20 dB, HF and 50 MHz only); other models publish other steps, which is
 // why the backend advertises the positions rather than assuming them.
 inline constexpr std::uint8_t kAttenuator  = 0x11;
-// IC-7300MK2 receive-only antenna switch: sub 00, 00=main antenna, 01=RX-ANT.
+// Antenna selection. The IC-7300MK2 uses port 00 and an RX-ANT flag.
+// The IC-7610, IC-7760 and IC-785x address this command per receiver with 29.
 inline constexpr std::uint8_t kRxAntenna   = 0x12;
 // RIT / dTX. Icom calls transmit incremental tuning "dTX"; the operator-facing
 // name everywhere else is XIT, and they are the same control.
@@ -614,6 +617,18 @@ struct PassbandEdges {
 [[nodiscard]] std::vector<std::uint8_t> cmdReadAttenuator(std::uint8_t to);
 [[nodiscard]] std::vector<std::uint8_t> cmdReadRxAntenna(std::uint8_t to);
 [[nodiscard]] std::vector<std::uint8_t> cmdSetRxAntenna(std::uint8_t to, bool rxAntenna);
+
+struct AntennaSelection {
+    std::uint8_t port;   // Zero-based CI-V port.
+    bool rxAntenna;
+    bool operator==(const AntennaSelection&) const = default;
+};
+[[nodiscard]] std::vector<std::uint8_t> cmdReadReceiverAntenna(std::uint8_t to, std::uint8_t receiver);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetReceiverAntenna(std::uint8_t to, std::uint8_t receiver,
+                                                              AntennaSelection selection);
+[[nodiscard]] bool isReceiverAntennaCommand(const CivFrame& frame);
+[[nodiscard]] std::optional<AntennaSelection> decodeReceiverAntenna(const CivFrame& frame);
+
 enum class RepeaterOffsetDirection : std::uint8_t {
     Simplex = 0x10,
     Down = 0x11,
@@ -729,6 +744,9 @@ inline constexpr std::array<ScopeEdgeRange, 3> kScopeEdgeRangesIc9700{{
 // "Set the upper Edge frequency within 1 MHz of the lower frequency" (MK2
 // Advanced Manual, Fixed Edges). Icom publishes no minimum; 5 kHz is the
 // narrowest Center span.
+inline constexpr int kScopeEdgeWriteIntervalMs = 200;
+inline constexpr double kScopeDragVfoMarginFraction = 0.02;
+inline constexpr double kScopeDragVfoMarginMinHz = 2000.0;
 inline constexpr std::uint64_t kScopeFixedEdgeMaxWidthHz = 1'000'000;
 inline constexpr std::uint64_t kScopeFixedEdgeMinWidthHz = 5'000;
 
@@ -748,7 +766,7 @@ struct ScopeEdgeWindow {
                                                    double centreHz,
                                                    double widthHz) noexcept;
 [[nodiscard]] std::vector<std::uint8_t> cmdScopeSpan(std::uint8_t to, int spanHz);
-[[nodiscard]] std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db);
+[[nodiscard]] std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db, std::uint8_t selector = 0);
 
 // RIT / dTX. The OFFSET is a signed magnitude: two BCD bytes little-endian
 // holding 0000..9999 Hz, then a sign byte (00 plus, 01 minus) — the same

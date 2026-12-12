@@ -46,6 +46,17 @@ inline const QStringList& publishedModeStrings() noexcept
     return kPublished;
 }
 
+// Modes this radio demodulates but does not modulate (RadioCapabilities::
+// receiveOnlyModes). SAM is a receive detector (TXA would send plain AM), WDSP
+// TX has no WBFM mode, and there is no DRM encoder. Both spellings of an
+// alias are listed: refuseKeyInReceiveOnlyMode() compares the slice's string.
+inline const QStringList& txReceiveOnlyModeStrings()
+{
+    static const QStringList kReceiveOnly = {QStringLiteral("SAM"), QStringLiteral("WBFM"),
+                                             QStringLiteral("WFM"), QStringLiteral("DRM")};
+    return kReceiveOnly;
+}
+
 // The OFFERED spelling of an accepted one -- uppercased, and with each alias
 // pair collapsed onto the member publishedModeStrings() carries.
 //

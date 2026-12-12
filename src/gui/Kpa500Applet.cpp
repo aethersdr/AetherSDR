@@ -624,8 +624,9 @@ void Kpa500Applet::refresh()
         m_power->setToolTip(action);
         m_power->setAccessibleDescription(action);
     }
-    available(m_standby, powered && m_status.operate.has_value() && !busy, busy ? busyReason : unavailable);
-    available(m_operate, powered && m_status.operate.has_value() && !busy, busy ? busyReason : unavailable);
+    const bool modeControlReady = powered && m_status.forwardPowerW.has_value() && !busy;
+    available(m_standby, modeControlReady && m_status.operate.has_value(), busy ? busyReason : unavailable);
+    available(m_operate, modeControlReady && m_status.operate.has_value(), busy ? busyReason : unavailable);
     m_standby->setChecked(powered && m_status.operate == false);
     m_operate->setChecked(powered && m_status.operate == true);
     available(m_band, powered && m_status.band.has_value() && !followTx() && !m_maintenanceBusy, m_maintenanceBusy ? busyReason : followTx() ? tr("Disable Follow TX flag in Settings to select a manual band") : unavailable);
@@ -637,7 +638,9 @@ void Kpa500Applet::refresh()
     { const QSignalBlocker blocker(m_fan); m_fan->setCurrentIndex(m_status.fanMinSpeed.value_or(-1)); }
     available(m_speaker, live && m_status.speakerOn.has_value() && m_status.powerOn.value_or(false) && !m_maintenanceBusy, unavailable);
     { const QSignalBlocker blocker(m_speaker); m_speaker->setChecked(m_status.speakerOn.value_or(false)); }
-    available(m_clear, powered && m_status.faultCode.value_or(0) > 0 && !busy, busy ? busyReason : tr("No confirmed fault to clear"));
+    const bool hasFault = m_status.faultCode.value_or(0) > 0;
+    const QString clearReason = hasFault ? unavailable : tr("No confirmed fault to clear");
+    available(m_clear, modeControlReady && hasFault, busy ? busyReason : clearReason);
     QString state;
     if (!m_connected) { state = tr("DISCONNECTED"); }
     else if (!m_responding) { state = tr("NO RESPONSE · power unknown"); }

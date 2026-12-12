@@ -17,8 +17,6 @@ namespace AetherSDR {
 class AudioEngine;
 class StageTabBar;
 class StripTubePanel;
-class StripDeEssPanel;
-class StripGatePanel;
 class StripEqPanel;
 class StripCompPanel;
 class StripPuduPanel;
@@ -37,13 +35,22 @@ class AetherialAudioStrip : public CanonWindow {
 public:
     // The tabs, in the order they appear and in the order the signal meets
     // them. Used as a stack index, so entries are appended, never inserted.
-    enum Stage { Gate = 0, Eq, DeEss, Comp, Tube, Enh, Reverb, Output,
+    // No Gate (RN2 on the Tube page replaces it) and no De-esser: both retired.
+    enum Stage { Tube = 0, Eq, Comp, Enh, Reverb, Output,
                  StageCount };
 
     explicit AetherialAudioStrip(AudioEngine* engine, QWidget* parent = nullptr);
     ~AetherialAudioStrip() override;
 
     void setAudioPathNotice(const QString& text, bool warning);
+
+    // A stage whose function the radio's own modulator runs (Hermes-Lite 2,
+    // TxProcessingOwnerView.h): its row stays in the column, dimmed, with the
+    // second line "In use by the radio", and `reason` shows above its page.
+    // Its enable box stays usable: switching it on hands the function to
+    // AetherTX from the next over. Empty `reason` clears it.
+    void setStageInUseByRadio(Stage stage, const QString& reason);
+    [[nodiscard]] QString stageOwnerNotice() const;
     void closeSettingsIfOpen();
 
     // Forward radio TX filter cutoffs to the embedded EQ canvas so the
@@ -113,6 +120,10 @@ private:
 
     QLabel* m_micDot{nullptr};
     QLabel* m_pcAudioNotice{nullptr};
+    // The reason strip above the page for a stage the radio runs.
+    QLabel* m_stageOwnerNotice{nullptr};
+    QString m_radioReasons[StageCount];
+    void refreshStageOwnerNotice();
     QLabel* m_micLabel{nullptr};
     QLabel* m_txDot{nullptr};
     QLabel* m_txLabel{nullptr};
@@ -149,10 +160,8 @@ private:
     QTimer*              m_checkTimer{nullptr};
     bool                 m_buildingCombo{false};
     StripTubePanel*    m_tube{nullptr};
-    StripGatePanel*    m_gate{nullptr};
     StripEqPanel*      m_eq{nullptr};
     StripCompPanel*    m_comp{nullptr};
-    StripDeEssPanel*   m_dess{nullptr};
     StripPuduPanel*    m_pudu{nullptr};
     StripReverbPanel*  m_reverb{nullptr};
     StripWaveformPanel*    m_waveform{nullptr};

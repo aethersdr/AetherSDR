@@ -18,6 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aether_mcp  # noqa: E402
@@ -159,6 +160,14 @@ def test_field_mapping():
           r.get("cmd") == "menu" and r.get("action") == "open"
           and r.get("value") == "File", str(r))
 
+    for action in ("take", "release", "status"):
+        r = run_tool("dax_tx", {"action": action})[-1]
+        check(f"dax_tx {action} → exact non-keying ownership action",
+              r == {"cmd": "daxTx", "action": action}, str(r))
+    for invalid in ({"action": "toggle"}, {"action": "take", "streamId": "0x40000001"}, {}):
+        check("dax_tx rejects malformed or caller-selected stream without transport",
+              not run_tool("dax_tx", invalid), str(invalid))
+
     r = run_tool("streams", {"scope": "radio"})[-1]
     check("streams → cmd=streams action(scope)",
           r.get("cmd") == "streams" and r.get("action") == "radio", str(r))
@@ -210,6 +219,83 @@ def test_token_attached():
         aether_mcp.bridge_socket_path = orig_sockpath
         aether_mcp.bridge_request = orig_req
         del os.environ["AETHER_MCP_TOKEN"]
+
+
+def test_agent_activity_session():
+    bridge = Mock(sock_path="/tmp/first.sock")
+    bridge.request.side_effect = [
+        {"ok": True, "active": True}, {"ok": True, "active": True},
+        {"ok": True, "active": True}, {"ok": True, "active": False}]
+    work = Mock()
+    with patch.object(aether_mcp, "Bridge", side_effect=[bridge, work]) as factory, \
+         patch.dict(os.environ, {"AETHER_MCP_SOCKET": "/tmp/first.sock"}, clear=False):
+        try:
+            result = aether_mcp.handle_tool("set_agent_activity", {})
+            check("missing text cannot accidentally release activity", result.get("isError"))
+            aether_mcp.handle_tool("set_agent_activity", {"text": "Testing meters"})
+            os.environ["AETHER_MCP_SOCKET"] = "/tmp/second.sock"
+            check("active wrapper pins its selected application",
+                  aether_mcp.bridge_socket_path() == "/tmp/first.sock")
+            _REAL_BRIDGE_REQUEST({"cmd": "get", "model": "meters"})
+            aether_mcp.handle_tool("set_agent_activity", {"text": "Testing meters"})
+            aether_mcp.handle_tool("set_agent_activity", {"text": "Testing tuning"})
+            aether_mcp.handle_tool("set_agent_activity", {"text": ""})
+            requests = [args[0][0] for args in bridge.request.call_args_list]
+            check("only explicit activity reports use the owner connection",
+                  factory.call_count == 2 and work.request.call_count == 1
+                  and [r.get("text") for r in requests] == ["Testing meters", "Testing meters", "Testing tuning", ""])
+            check("release closes the connection and drops the instance pin",
+                  bridge.close.call_count == 1 and aether_mcp.bridge_socket_path() == "/tmp/second.sock")
+        finally:
+            aether_mcp._close_activity_bridge()
+
+
+def test_agent_activity_pin_cleanup():
+    def claim():
+        aether_mcp.handle_tool("set_agent_activity", {"text": "Testing meters"})
+
+    owner = Mock(sock_path="/old")
+    owner.request.return_value = {"ok": True, "active": True, "expiresInMs": 300000}
+    with patch.dict(os.environ, {"AETHER_MCP_SOCKET": "/old"}, clear=True), \
+         patch.object(aether_mcp, "Bridge", return_value=owner) as factory, \
+         patch.object(aether_mcp.time, "monotonic", return_value=0) as clock:
+        try:
+            claim()
+            os.environ["AETHER_MCP_SOCKET"] = "/next"
+            clock.return_value = 299
+            check("instance pinned before deadline", aether_mcp.bridge_socket_path() == "/old")
+            clock.return_value = 300
+            check("expiry drops the pin", aether_mcp.bridge_socket_path() == "/next" and owner.close.called)
+            os.environ["AETHER_MCP_SOCKET"] = "/old"
+            claim()
+            os.environ["AETHER_MCP_SOCKET"] = "/next"
+            factory.side_effect = ConnectionRefusedError()
+            try:
+                _REAL_BRIDGE_REQUEST({"cmd": "get", "model": "meters"})
+            except ConnectionRefusedError:
+                pass
+            check("failed connect drops pin without retry", aether_mcp.bridge_socket_path() == "/next"
+                  and factory.call_count == 3)
+            factory.side_effect = None
+            claim()
+            owner.request.return_value = {
+                "ok": False, "error": "activity must contain display text; send an empty string to release"}
+            aether_mcp.handle_tool("set_agent_activity", {"text": "​"})
+            check("an undisplayable report keeps the claim and pin",
+                  aether_mcp.bridge_socket_path() == "/old" and aether_mcp._activity_bridge is owner)
+            owner.request.return_value = {"ok": False, "error": "unauthorized: missing or invalid token"}
+            aether_mcp.handle_tool("set_agent_activity", {"text": "Testing meters"})
+            check("a refused report on the held connection drops the pin",
+                  aether_mcp.bridge_socket_path() == "/next" and aether_mcp._activity_bridge is None)
+            owner.request.return_value = {"ok": True, "active": True, "expiresInMs": 300000}
+            claim()
+            owner.request.side_effect = BrokenPipeError()
+            result = aether_mcp.handle_tool("app_instance", {"action": "launch"})
+            check("dead owner does not block a fresh launch",
+                  "requires AETHER_MCP_TOKEN" in result["content"][0]["text"]
+                  and aether_mcp._activity_bridge is None)
+        finally:
+            aether_mcp._close_activity_bridge()
 
 
 def test_gesture_session():
@@ -396,7 +482,8 @@ def test_secure_app_instance():
     original_bridge = aether_mcp.Bridge
     original_os = aether_mcp.os
     saved_env = {key: os.environ.get(key) for key in (
-        "AETHER_MCP_TOKEN", "AETHER_MCP_SOCKET", "AETHER_AUTOMATION_ALLOW_TX")}
+        "AETHER_MCP_TOKEN", "AETHER_MCP_SOCKET", "AETHER_AUTOMATION_ALLOW_TX",
+        "AETHER_SETTINGS_DIR")}
     popen_calls = []
     bridge_requests = []
     tx_allowed = [False]
@@ -541,6 +628,31 @@ def test_secure_app_instance():
                   stopped.get("running") is False and process.terminated
                   and aether_mcp._owned_app is None, str(stopped))
 
+            from unittest.mock import patch
+            selected_profile = Path(temp_root) / "operator-profile"
+            selected_profile.mkdir()
+            # A sentinel checks launcher writes/cleanup, not Qt settings parsing.
+            saved_profile = selected_profile / "saved-profile.txt"
+            saved_state = "AutoConnectToLastRadio=True\nLastConnectedRadioSerial=saved-target\n"
+            saved_profile.write_text(saved_state, encoding="utf-8")
+            for profile in (str(selected_profile), None):
+                if profile is None:
+                    os.environ.pop("AETHER_SETTINGS_DIR", None)
+                else:
+                    os.environ["AETHER_SETTINGS_DIR"] = profile
+                with patch.object(aether_mcp.subprocess, "run") as config:
+                    result = json.loads(aether_mcp.handle_tool(
+                        "app_instance", {"action": "launch", "worktree": str(worktree)})
+                        ["content"][0]["text"])
+                    launch_env = popen_calls[-1][1]["env"]
+                    check("app_instance preserves selected/default profile without config commands",
+                          result.get("authenticated") is True and not config.called
+                          and launch_env.get("AETHER_SETTINGS_DIR") == profile,
+                          str(result))
+                    aether_mcp.handle_tool("app_instance", {"action": "stop"})
+                check("app_instance leaves saved autoconnect and last-radio fixture intact",
+                      saved_profile.read_text(encoding="utf-8") == saved_state)
+
             os.environ.pop("AETHER_MCP_TOKEN", None)
             before = len(popen_calls)
             refused = aether_mcp.handle_tool(
@@ -632,6 +744,12 @@ def test_jsonrpc_robustness():
     check("batch array rejected -32600", -32600 in codes, str(resps))
     served = [r for r in resps if r.get("id") == 7 and "result" in r]
     check("loop keeps serving after bad input", len(served) == 1, str(resps))
+    launch_tool = next(tool for tool in served[0]["result"]["tools"]
+                       if tool["name"] == "app_instance")
+    description = launch_tool["description"]
+    check("published launch contract names saved-profile autoconnect",
+          "AutoConnectToLastRadio" in description
+          and "disables radio autoconnect" not in description, description)
 
 
 def test_robustness_tools():
@@ -782,6 +900,8 @@ def test_read_only_reflected():
 if __name__ == "__main__":
     test_field_mapping()
     test_token_attached()
+    test_agent_activity_session()
+    test_agent_activity_pin_cleanup()
     test_gesture_session()
     test_owned_process_shutdown()
     test_secure_app_instance()

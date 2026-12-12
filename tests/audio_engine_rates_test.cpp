@@ -1,10 +1,10 @@
 // RFC #5468 A2: drive the production RX queue/DSP/mixer with a memory-backed
 // output device. No QAudioSink, socket peer, radio connection, or RF is used.
 #include "TestSettingsProfile.h"
+#include "RxOverflowCapture.h"
 #include "core/AudioEngine.h"
 #include "core/AudioFormatNegotiator.h"
 #include "core/ClientComp.h"
-#include "core/ClientDeEss.h"
 #include "core/ClientEq.h"
 #include "core/ClientGate.h"
 #include "core/ClientPudu.h"
@@ -13,6 +13,7 @@
 #include "core/Resampler.h"
 
 #include <QBuffer>
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEvent>
@@ -59,6 +60,8 @@ public:
     {
         engine.m_lineOutDrainClock.restart();
     }
+    static void drainWithPlayback(AudioEngine& engine, qsizetype freeBytes, qsizetype queuedBytes)
+    { engine.drainRxAudio(freeBytes, queuedBytes); }
     static qsizetype rawBytes(const AudioEngine& engine)
     {
         qsizetype result = engine.m_rxBuffer.size();
@@ -66,6 +69,15 @@ public:
             result += packet.size();
         }
         return result;
+    }
+    static void appendOutput(AudioEngine& engine, const QByteArray& pcm)
+    {
+        engine.m_rxOutputBuffer.append(pcm);
+    }
+    static QByteArray outputPcm(const AudioEngine& engine) { return engine.m_rxOutputBuffer; }
+    static void trimMain(AudioEngine& engine, qsizetype rawBytes)
+    {
+        engine.trimMainRxBuffers(rawBytes);
     }
     static qsizetype outputBytes(const AudioEngine& engine)
     {
@@ -82,6 +94,10 @@ public:
     static int producerRate(const AudioEngine& engine) { return engine.m_rxProducerRate.load(); }
     static int outputRate(const AudioEngine& engine) { return engine.m_rxOutputRate.load(); }
     static void deviceRate(AudioEngine& engine, int rate) { engine.setRxDeviceRate(rate); }
+    static void deviceChannels(AudioEngine& engine, int channels)
+    {
+        engine.m_rxDeviceChannels.store(channels);
+    }
     static bool prepareKiwi(AudioEngine& engine)
     {
         engine.m_dspInitializationTasks.waitForFinished();
@@ -603,6 +619,84 @@ void negotiationOpenFailure()
     }
 }
 
+double monoAmplitude(const QByteArray& pcm, int rate, double frequency)
+{
+    const qsizetype frames = pcm.size() / static_cast<qsizetype>(sizeof(float));
+    const qsizetype count = std::min<qsizetype>(rate / 2, frames / 2);
+    if (count < 100) {
+        return 0.0;
+    }
+    const auto* samples = reinterpret_cast<const float*>(pcm.constData());
+    double real = 0.0;
+    double imaginary = 0.0;
+    for (qsizetype index = 0; index < count; ++index) {
+        const double phase = kTau * frequency * static_cast<double>(index) / rate;
+        const float value = samples[frames - count + index];
+        real += value * std::cos(phase);
+        imaginary += value * std::sin(phase);
+    }
+    return 2.0 * std::hypot(real, imaginary) / static_cast<double>(count);
+}
+
+// #7616: a mono-only output (a Bluetooth hands-free link) is written the
+// average of the stereo mix, and its byte budget counts mono frames. A device
+// change retries an RX open that failed, but not after a deliberate stop.
+void monoDeviceAndRetry()
+{
+    {
+        constexpr int kRate = 24000;
+        constexpr qsizetype kMonoFrameBytes = static_cast<qsizetype>(sizeof(float));
+        Fixture fixture(kRate);
+        AudioEngineRatesTestAccess::deviceChannels(fixture.engine, 1);
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {kRate, PcmLayout::Stereo});
+        constexpr int kTicks = 100;
+        for (int tick = 0; tick < kTicks; ++tick) {
+            feed(fixture.engine, producer, tone(kRate, kRate / 100, tick * (kRate / 100)));
+            // The device reports its free space in mono frames: 10 ms of them.
+            AudioEngineRatesTestAccess::drain(fixture.engine, kRate / 100 * kMonoFrameBytes);
+        }
+        const qsizetype steadyFrames = fixture.output.data().size() / kMonoFrameBytes;
+        std::printf("mono device: %lld frames written for %d produced\n",
+                    static_cast<long long>(steadyFrames), kTicks * kRate / 100);
+        check(steadyFrames >= kTicks * kRate / 100 * 9 / 10,
+              "a mono device's byte budget drains a mono frame per producer frame");
+        for (int tick = 0; tick < 8; ++tick) {
+            AudioEngineRatesTestAccess::drain(fixture.engine, kRate * kMonoFrameBytes);
+        }
+        const QByteArray output = fixture.output.data();
+        const auto* samples = reinterpret_cast<const float*>(output.constData());
+        const bool allFinite = std::all_of(samples, samples + output.size() / kMonoFrameBytes,
+                                           [](float value) { return std::isfinite(value); });
+        const double left = monoAmplitude(output, kRate, 1000);
+        const double right = monoAmplitude(output, kRate, 2300);
+        std::printf("mono device: 1000 Hz %.4f (L 0.30), 2300 Hz %.4f (R 0.17)\n", left, right);
+        check(allFinite && output.size() % kMonoFrameBytes == 0
+                  && output.size() / kMonoFrameBytes <= kTicks * kRate / 100,
+              "a mono device is written whole mono frames, never interleaved stereo");
+        check(std::abs(left - 0.15) < 0.015 && std::abs(right - 0.085) < 0.01,
+              "a mono device plays (L+R)/2 of the stereo mix");
+        check(fixture.engine.rxDeviceChannelCount() == 1,
+              "diagnostics read the mono device's channel count");
+        AudioEngineRatesTestAccess::closeSink(fixture.engine);
+        check(fixture.engine.rxDeviceChannelCount() == 2,
+              "closing the RX sink resets the channel count to stereo");
+    }
+    {
+        NegotiatingFixture fixture({24000});
+        fixture.failedOpens = 2;
+        check(!fixture.engine.startRxStream() && fixture.requestedRates.size() == 1,
+              "the RX open fails");
+        fixture.engine.setOutputDevice(QAudioDevice{}, AudioDeviceSelection::Fallback);
+        check(fixture.requestedRates.size() == 2,
+              "a device change retries an RX open that failed");
+        fixture.engine.stopRxStream();
+        fixture.engine.setOutputDevice(QAudioDevice{}, AudioDeviceSelection::Fallback);
+        check(fixture.requestedRates.size() == 2,
+              "after a deliberate stop, a device change leaves RX stopped");
+    }
+}
+
 void negotiationLifetimeAndCoalescing()
 {
     for (int staleCase = 0; staleCase < 4; ++staleCase) {
@@ -792,6 +886,134 @@ void transitionsAndRejection()
 
 void queueBudgetsAndDeviceTransitions()
 {
+    for (int rate : {24000, 48000}) {
+        Fixture fixture(rate);
+        fixture.engine.setReceiveJitterBuffer(200, 400);
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {rate, PcmLayout::Stereo});
+        feed(fixture.engine, producer, tone(rate, rate / 5));
+        AudioEngineRatesTestAccess::drainWithPlayback(fixture.engine, rate / 5 * kFrameBytes, 0);
+        const qsizetype initial = fixture.output.data().size();
+        check(initial == rate / 5 * kFrameBytes, "initial prefill can move entirely into the playback device");
+        AudioEngineRatesTestAccess::drainWithPlayback(fixture.engine,
+            rate / 100 * kFrameBytes, rate * 19 / 100 * kFrameBytes);
+        feed(fixture.engine, producer, tone(rate, rate / 100));
+        AudioEngineRatesTestAccess::drainWithPlayback(fixture.engine,
+            rate / 100 * kFrameBytes, rate * 18 / 100 * kFrameBytes);
+        check(fixture.output.data().size() == initial + rate / 100 * kFrameBytes,
+              "empty software queue does not restart prefill while the device is still playing");
+        AudioEngineRatesTestAccess::drainWithPlayback(fixture.engine, rate / 100 * kFrameBytes, 0);
+        const qsizetype afterStarvation = fixture.output.data().size();
+        feed(fixture.engine, producer, tone(rate, rate / 10));
+        fixture.tick();
+        check(fixture.output.data().size() == afterStarvation,
+              "actual device and software starvation restarts bounded stereo prefill");
+    }
+    // Without jitter prefill (e.g. single-receiver IC-705 at 48 kHz), an empty
+    // software queue while the audio sink still holds queued playback audio is
+    // not an underrun; only empty software AND empty device queue count.
+    for (int rate : {24000, 48000}) {
+        Fixture fixture(rate);
+        const quint64 before = fixture.engine.rxBufferUnderrunCount();
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, rate / 10 * kFrameBytes);
+        check(fixture.engine.rxBufferUnderrunCount() == before,
+              "empty software queue while playback sink holds audio does not count as underrun");
+        AudioEngineRatesTestAccess::drainWithPlayback(
+            fixture.engine, rate / 100 * kFrameBytes, 0);
+        check(fixture.engine.rxBufferUnderrunCount() == before + 1,
+              "empty software and empty playback sink still increments underrun count");
+    }
+    for (int rate : {24000, 48000}) {
+        Fixture fixture(rate);
+        fixture.engine.setRxBufferCapMs(100);
+        fixture.engine.setReceiveJitterBuffer(200, 400);
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {rate, PcmLayout::Stereo});
+        feed(fixture.engine, producer, tone(rate, rate / 10));
+        fixture.tick();
+        check(fixture.output.data().isEmpty(), "shared jitter buffer waits for its initial stereo prefill");
+        feed(fixture.engine, producer, tone(rate, rate / 10, rate / 10));
+        fixture.tick();
+        for (int tick = 1; tick < 100; ++tick) {
+            if (tick % 20 == 0) {
+                feed(fixture.engine, producer, tone(rate, rate / 5, rate / 5 * (tick / 20)));
+            }
+            fixture.tick();
+        }
+        check(fixture.output.data().size() == rate * kFrameBytes,
+              "one shared stereo clock plays continuously across repeated 200 ms delivery gaps");
+        const auto beforeRefill = fixture.output.data().size();
+        fixture.tick(); // drain empty: one starvation incident, then refill
+        feed(fixture.engine, producer, tone(rate, rate / 10));
+        fixture.tick();
+        check(fixture.output.data().size() == beforeRefill,
+              "a starved stereo stream refills before resuming playback");
+        feed(fixture.engine, producer, tone(rate, rate / 10));
+        fixture.tick();
+        check(fixture.output.data().size() == beforeRefill + rate / 100 * kFrameBytes,
+              "refill resumes both channels together");
+        feed(fixture.engine, producer, tone(rate, rate * 3 / 5));
+        check(AudioEngineRatesTestAccess::rawBytes(fixture.engine) <= rate * kFrameBytes * 4 / 10,
+              "network jitter buffering bounds accumulated stereo backlog to its cap");
+        fixture.engine.setReceiveJitterBuffer(0, 0);
+        fixture.finish();
+    }
+    // Single-receiver Icom LAN feeds 24 kHz stereo PCM into a 48 kHz speaker
+    // sink. Simulate periodic 150 ms Wi-Fi stalls every 500 ms with 150 ms
+    // arrival bursts against the default 100 ms user AudioBufferMs: with the
+    // 200/400 ms playout policy active, playback stays continuous with zero
+    // underruns even when the sink itself holds up to 250 ms (macOS CoreAudio).
+    {
+        Fixture fixture(48000);
+        fixture.engine.setRxBufferCapMs(100);
+        fixture.engine.setReceiveJitterBuffer(200, 400);
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {24000, PcmLayout::Stereo});
+        constexpr qsizetype kSinkCapacityBytes = 48000 * 250 / 1000 * kFrameBytes;
+        constexpr qsizetype kTickOutBytes = 48000 / 100 * kFrameBytes;
+        qsizetype sinkQueued = 0;
+        int sampleOffset = 0;
+        const quint64 initialUnderruns = fixture.engine.rxBufferUnderrunCount();
+        // Prefill phase: 20 ms arrivals until 200 ms is buffered.
+        for (int tick = 0; tick < 20; ++tick) {
+            if (tick % 2 == 0) {
+                feed(fixture.engine, producer, tone(24000, 480, sampleOffset));
+                sampleOffset += 480;
+            }
+            const qsizetype beforeOut = fixture.output.data().size();
+            AudioEngineRatesTestAccess::drainWithPlayback(
+                fixture.engine, kSinkCapacityBytes - sinkQueued, sinkQueued);
+            sinkQueued += fixture.output.data().size() - beforeOut;
+            sinkQueued = std::max<qsizetype>(0, sinkQueued - kTickOutBytes);
+        }
+        check(sinkQueued > 0, "24->48 kHz jitter prefill primes the playback sink");
+        // Run 4 consecutive 500 ms cycles at exact real-time cadence: each cycle
+        // stalls for 150 ms (ticks 0..14), bursts 160 ms at tick 15, then
+        // resumes 20 ms arrivals on ticks 17, 19, ..., 49 (160 + 340 = 500 ms).
+        for (int cycle = 0; cycle < 4; ++cycle) {
+            for (int tick = 0; tick < 50; ++tick) {
+                if (tick == 15) {
+                    feed(fixture.engine, producer, tone(24000, 24000 * 160 / 1000, sampleOffset));
+                    sampleOffset += 24000 * 160 / 1000;
+                } else if (tick > 15 && tick % 2 == 1) {
+                    feed(fixture.engine, producer, tone(24000, 480, sampleOffset));
+                    sampleOffset += 480;
+                }
+                const qsizetype beforeOut = fixture.output.data().size();
+                AudioEngineRatesTestAccess::drainWithPlayback(
+                    fixture.engine, kSinkCapacityBytes - sinkQueued, sinkQueued);
+                sinkQueued += fixture.output.data().size() - beforeOut;
+                check(sinkQueued >= kTickOutBytes,
+                      "200/400 ms playout cushion absorbs 150 ms Wi-Fi stalls without starving the sink");
+                sinkQueued = std::max<qsizetype>(0, sinkQueued - kTickOutBytes);
+            }
+        }
+        check(fixture.engine.rxBufferUnderrunCount() == initialUnderruns,
+              "repeated 150 ms Wi-Fi stalls produce zero RX underruns under 200/400 ms playout");
+        fixture.engine.setReceiveJitterBuffer(0, 0);
+        fixture.finish();
+    }
     for (int producerRate : {24000, 48000}) {
         Fixture fixture(44100);
         fixture.engine.setRxBufferCapMs(100);
@@ -799,11 +1021,20 @@ void queueBudgetsAndDeviceTransitions()
         producer.start(PcmPurpose::Speaker, -1, {producerRate, PcmLayout::Stereo});
         feed(fixture.engine, producer, tone(producerRate, producerRate / 4));
         AudioEngineRatesTestAccess::drain(fixture.engine, 0);
-        check(AudioEngineRatesTestAccess::rawBytes(fixture.engine)
-                  == producerRate / 10 * kFrameBytes,
-              "raw queue cap uses producer duration at either producer rate");
-        check(fixture.engine.receivePresentationAudioQueues().flexRawBufferMs == 100,
-              "raw queue diagnostics report producer milliseconds");
+        const qsizetype rawFrames =
+            AudioEngineRatesTestAccess::rawBytes(fixture.engine) / kFrameBytes;
+        const qsizetype outputFrames =
+            AudioEngineRatesTestAccess::outputBytes(fixture.engine) / kFrameBytes;
+        const qsizetype queuedProducerFrames = rawFrames
+            + (outputFrames * producerRate + fixture.deviceRate - 1) / fixture.deviceRate;
+        check(queuedProducerFrames <= producerRate / 10
+                  && queuedProducerFrames >= producerRate * 94 / 1000,
+              "combined queue cap uses producer duration and retains the bounded tail");
+        const AudioEngine::ReceivePresentationAudioQueues queues =
+            fixture.engine.receivePresentationAudioQueues();
+        check(std::abs(queues.flexRawBufferMs + queues.flexOutputBufferMs
+                  - queuedProducerFrames * 1000 / producerRate) <= 1,
+              "combined queue diagnostics report each rate domain in milliseconds");
         fixture.engine.setRxBufferCapMs(1000);
         fixture.engine.setReceivePresentationDelays(100, 0);
         feed(fixture.engine, producer, tone(producerRate, producerRate / 5, producerRate / 4));
@@ -833,6 +1064,46 @@ void queueBudgetsAndDeviceTransitions()
         check(std::abs(changed.size() / kFrameBytes - 24000) <= 512
               && amplitude(changed, 24000, 0, 1000) > 0.27,
               "remaining producer continues at the new device rate without retiming");
+    }
+}
+
+void revokedDelayReduction()
+{
+    for (bool nr2 : {false, true}) {
+        Fixture fixture(48000);
+        fixture.engine.setNr2Enabled(nr2);
+        check(fixture.engine.nr2Enabled() == nr2, "retirement processing mode applies");
+        fixture.engine.setReceivePresentationDelays(100, 0);
+        PcmProducer producer;
+        producer.start(PcmPurpose::Speaker, -1, {24000, PcmLayout::Stereo});
+        feed(fixture.engine, producer, tone(24000, 2400));
+        fixture.capture();
+        producer.invalidate();
+        fixture.engine.setReceivePresentationDelays(0, 0);
+        check(fixture.captured(QStringLiteral("post")).isEmpty(),
+              "delay reduction cannot process or publish a revoked PCM lease");
+        check(AudioEngineRatesTestAccess::rawBytes(fixture.engine) == 0
+                  && AudioEngineRatesTestAccess::outputBytes(fixture.engine) == 0,
+              "delay reduction retires revoked source queues");
+        fixture.finish();
+        check(fixture.output.data().isEmpty(), "retired audio cannot reach the speaker");
+
+        PcmProducer replacement;
+        replacement.start(PcmPurpose::Speaker, -1, {24000, PcmLayout::Stereo});
+        feed(fixture.engine, replacement, QVector<float>(4800, 0.0f));
+        fixture.finish();
+        const QByteArray output = fixture.output.data();
+        const auto* samples = reinterpret_cast<const float*>(output.constData());
+        double maxSample = 0.0;
+        for (qsizetype sample = 0; sample < output.size() / sizeof(float); ++sample) {
+            maxSample = std::max(maxSample, std::fabs(static_cast<double>(samples[sample])));
+        }
+        std::printf("revoked replacement bytes=%lld raw=%lld outputQueue=%lld maxSample=%g\n",
+            static_cast<long long>(output.size()),
+            static_cast<long long>(AudioEngineRatesTestAccess::rawBytes(fixture.engine)),
+            static_cast<long long>(AudioEngineRatesTestAccess::outputBytes(fixture.engine)), maxSample);
+        check(!output.isEmpty() && finite(output) && maxSample == 0.0,
+              "replacement silence cannot carry the revoked source's converter history");
     }
 }
 
@@ -890,6 +1161,319 @@ bool enableEffect(AudioEngine& engine, Effect effect)
 #endif
     }
     return false;
+}
+
+void rawOverflowFade()
+{
+    for (int producerRate : {24000, 48000}) {
+        for (int deviceRate : {24000, 44100, 48000}) {
+            for (int overflowFrames : {128, producerRate / 50 - 1, producerRate / 50 + 1}) {
+                Fixture fixture(deviceRate);
+                PcmProducer producer;
+                producer.start(PcmPurpose::Speaker, -1, {producerRate, PcmLayout::Stereo});
+                for (int packet = 0; packet < 20; ++packet) {
+                    feed(fixture.engine, producer, QVector<float>(producerRate / 100 * 2, 0.25f));
+                    fixture.tick();
+                }
+                fixture.finish();
+                fixture.output.buffer().clear();
+                fixture.output.seek(0);
+                fixture.engine.setRxBufferCapMs(100);
+                check(AudioEngineRatesTestAccess::outputBytes(fixture.engine) == 0,
+                      "raw-only overflow begins without processed output");
+                feed(fixture.engine, producer,
+                     QVector<float>((producerRate / 10 + overflowFrames) * 2, 0.25f));
+                fixture.finish();
+                const QByteArray output = fixture.output.data();
+                check(!output.isEmpty() && finite(output), "raw overflow retains finite speaker audio");
+                const auto* samples = reinterpret_cast<const float*>(output.constData());
+                const double first = output.isEmpty() ? 0.0 : samples[0];
+                const double expected = 0.25 / (deviceRate * 2 / 1000);
+                const double peak = output.isEmpty() ? 0.0
+                    : *std::max_element(samples, samples + output.size() / sizeof(float));
+                std::printf("raw fade producer=%d device=%d overflow=%d frames=%lld first=%g expected=%g peak=%g\n",
+                    producerRate, deviceRate, overflowFrames, static_cast<long long>(output.size() / kFrameBytes),
+                    first, expected, peak);
+                check(first > 0.0 && first <= expected * 1.05 && peak > 0.24,
+                      "the retained raw-only speaker tail receives the existing fade");
+                check(output.size() / kFrameBytes <= deviceRate / 10,
+                      "raw-only overflow retains at most the configured 100 ms");
+            }
+        }
+    }
+}
+
+void delayedOverflowBounded()
+{
+    // An overflow while a presentation delay holds raw audio cuts only the
+    // oldest excess; the held delay is neither drained through DSP nor
+    // emitted to the post-DSP taps ahead of schedule.
+    for (Effect effect : {Effect::None, Effect::Rn2}) {
+        for (int delayMs : {500, 2000}) {
+            Fixture fixture(48000);
+            fixture.engine.setRxBufferCapMs(100);
+            if (!enableEffect(fixture.engine, effect)) {
+                continue;
+            }
+            AudioEngineRatesTestAccess::prepareKiwi(fixture.engine);
+            fixture.engine.setReceivePresentationDelays(delayMs, 0, {});
+            PcmProducer producer;
+            producer.start(PcmPurpose::Speaker, -1, {24000, PcmLayout::Stereo});
+            quint64 phase = 0;
+            for (int packet = 0; packet < delayMs / 10 + 30; ++packet) {
+                feed(fixture.engine, producer, tone(24000, 240, phase));
+                phase += 240;
+                fixture.tick();
+            }
+            fixture.capture();
+            const qsizetype heldFrames =
+                AudioEngineRatesTestAccess::rawBytes(fixture.engine) / kFrameBytes;
+            const int capFrames = 24000 * (delayMs + 100) / 1000;
+            const int burstFrames = capFrames + 24000 * 50 / 1000 - int(heldFrames);
+            feed(fixture.engine, producer, tone(24000, burstFrames, phase));
+            const qsizetype rawFrames =
+                AudioEngineRatesTestAccess::rawBytes(fixture.engine) / kFrameBytes;
+            const qsizetype outputFrames =
+                AudioEngineRatesTestAccess::outputBytes(fixture.engine) / kFrameBytes;
+            const qsizetype postFrames =
+                fixture.captured(QStringLiteral("post")).size() / kFrameBytes;
+            std::printf("delayed overflow %s delay=%d held=%lld raw=%lld output=%lld post=%lld\n",
+                effectName(effect), delayMs, static_cast<long long>(heldFrames),
+                static_cast<long long>(rawFrames), static_cast<long long>(outputFrames),
+                static_cast<long long>(postFrames));
+            check(rawFrames >= 24000 * delayMs / 1000,
+                  "overflow keeps the presentation delay held as raw input");
+            check(postFrames > 0 && postFrames <= 48000 * 100 / 1000,
+                  "overflow processes only the excess and its fade tail through DSP");
+            check(rawFrames + (outputFrames * 24000 + 47999) / 48000 <= capFrames,
+                  "overflow restores the combined presentation cap");
+        }
+    }
+}
+
+void boundedNrTrim()
+{
+    for (Effect effect : {Effect::Rn2, Effect::Dfnr}) {
+        for (int producerRate : {24000, 48000}) {
+            for (bool presentation : {true, false}) {
+                bool supported = true;
+                const auto render = [&](bool stalled) {
+                    Fixture fixture(producerRate);
+                    PcmProducer producer;
+                    producer.start(PcmPurpose::Speaker, -1, {producerRate, PcmLayout::Stereo});
+                    feed(fixture.engine, producer, QVector<float>(256, 0.0f));
+                    fixture.finish();
+                    if (!enableEffect(fixture.engine, effect)) {
+                        supported = false;
+                        return QByteArray{};
+                    }
+#ifdef HAVE_DFNR
+                    if (effect == Effect::Dfnr) {
+                        fixture.engine.setDfnrAttenLimit(0.0f);
+                    }
+#endif
+                    if (stalled && presentation) {
+                        fixture.engine.setReceivePresentationDelays(5000, 0, {});
+                    }
+                    const int frames = producerRate * (presentation ? 4 : 9) / (presentation ? 1 : 10) + 128;
+                    for (int offset = 0; offset < frames;) {
+                        const int count = std::min(producerRate / 50, frames - offset);
+                        feed(fixture.engine, producer, QVector<float>(count * 2, 0.0f));
+                        offset += count;
+                        if (!stalled) {
+                            AudioEngineRatesTestAccess::drain(fixture.engine,
+                                producerRate / 50 * kFrameBytes);
+                        }
+                    }
+                    if (stalled) {
+                        check(AudioEngineRatesTestAccess::rawBytes(fixture.engine)
+                                  == frames * kFrameBytes,
+                              "stalled NR trim starts with the intended queued raw backlog");
+                        if (presentation) {
+                            fixture.engine.setReceivePresentationDelays(0, 0, {});
+                        } else {
+                            fixture.engine.setRxBufferCapMs(50);
+                            AudioEngineRatesTestAccess::drain(fixture.engine, 0);
+                        }
+                        const qsizetype visible = AudioEngineRatesTestAccess::rawBytes(fixture.engine)
+                            + AudioEngineRatesTestAccess::outputBytes(fixture.engine);
+                        check(visible <= (presentation ? 0 : producerRate / 20 * kFrameBytes),
+                              "the requested visible queue reduction is actually complete");
+                    }
+                    fixture.output.buffer().clear();
+                    fixture.output.seek(0);
+                    for (int packet = 0; packet < 40; ++packet) {
+                        feed(fixture.engine, producer, tone(producerRate, producerRate / 100,
+                            packet * (producerRate / 100), 1700, 2300));
+                        fixture.tick();
+                    }
+                    fixture.finish();
+                    return fixture.output.data();
+                };
+                const QByteArray expected = render(false);
+                const QByteArray trimmed = supported ? render(true) : QByteArray{};
+                if (!supported) {
+                    std::printf("bounded NR %s producer=%d unavailable; case skipped\n",
+                        effectName(effect), producerRate);
+                    continue;
+                }
+                const double reference = amplitude(expected, producerRate, 0, 1700);
+                const double actual = amplitude(trimmed, producerRate, 0, 1700);
+                std::printf("bounded NR %s producer=%d presentation=%d reference=%g actual=%g frames=%lld\n",
+                    effectName(effect), producerRate, presentation, reference, actual,
+                    static_cast<long long>(trimmed.size() / kFrameBytes));
+                check(finite(trimmed) && reference > 0.01 && actual >= reference * 0.9,
+                      "fresh speaker audio cannot remain behind an NR-owned old backlog");
+            }
+        }
+    }
+}
+
+void steadyOutputOverflowFade()
+{
+    const auto maxDelta = [](const QByteArray& pcm) {
+        const auto* samples = reinterpret_cast<const float*>(pcm.constData());
+        double maximum = 0.0;
+        for (qsizetype index = 2; index < pcm.size() / sizeof(float); index += 2) {
+            maximum = std::max(maximum,
+                std::fabs(static_cast<double>(samples[index]) - samples[index - 2]));
+        }
+        return maximum;
+    };
+    for (int deviceRate : {24000, 48000, 192000}) {
+        Fixture fixture(deviceRate);
+        const qsizetype capFrames = deviceRate / 10;
+        const qsizetype burstFrames = deviceRate * 128 / 24000;
+        const QByteArray burst = bytes(QVector<float>(burstFrames * 2, 0.25f));
+        AudioEngineRatesTestAccess::appendOutput(fixture.engine,
+            bytes(QVector<float>((capFrames + burstFrames) * 2, 0.25f)));
+        AudioEngineRatesTestAccess::trimMain(fixture.engine, 2400 * kFrameBytes);
+        const QByteArray first = AudioEngineRatesTestAccess::outputPcm(fixture.engine);
+        AudioEngineRatesTestAccess::appendOutput(fixture.engine, burst);
+        AudioEngineRatesTestAccess::trimMain(fixture.engine, 2400 * kFrameBytes);
+        const QByteArray second = AudioEngineRatesTestAccess::outputPcm(fixture.engine);
+        check(first.size() == capFrames * kFrameBytes
+                  && second.size() == first.size(),
+              "repeated steady overflow retains the same bounded speaker tail");
+        check(finite(first) && finite(second), "overflow fade stays finite");
+        check(!first.isEmpty() && reinterpret_cast<const float*>(first.constData())[0] < 0.25f,
+              "overflow still applies the existing playback fade");
+        const double firstStep = maxDelta(first);
+        const double secondStep = maxDelta(second);
+        std::printf("steady overflow device=%d firstStep=%g secondStep=%g\n",
+            deviceRate, firstStep, secondStep);
+        check(first == second && secondStep <= firstStep + 1.0e-7,
+              "one overflow cannot compound the fade into a sharper transition");
+    }
+}
+
+// Replay genuine contiguous input with and without delayed device draining.
+// Post-DSP samples must match even when the speaker backlog has to be dropped.
+void overflowPreservesDspHistory()
+{
+    const QByteArray capturedPcm = qUncompress(QByteArray::fromBase64(kRxOverflowCapture));
+    check(capturedPcm.size() == 24 * 128 * kFrameBytes, "captured packet fixture decodes");
+    for (Effect effect : {Effect::None, Effect::Eq, Effect::Nr2}) {
+        for (int deviceRate : {24000, 44100, 48000}) {
+            const auto render = [&](bool burst) {
+                Fixture fixture(deviceRate);
+                fixture.engine.setRxBufferCapMs(100);
+                PcmProducer producer;
+                producer.start(PcmPurpose::Speaker, -1, {24000, PcmLayout::Stereo});
+                // Establish the typed producer before enabling its processing state.
+                feed(fixture.engine, producer, QVector<float>(256, 0.0f));
+                fixture.finish();
+                check(enableEffect(fixture.engine, effect), "overflow effect enables");
+                // Let the EQ's intentional per-block parameter ramp settle before
+                // comparing histories under different drain block partitions.
+                for (int packet = 0; packet < 64; ++packet) {
+                    feed(fixture.engine, producer, QVector<float>(256, 0.0f));
+                    fixture.finish();
+                }
+                const qsizetype beforePlayback = fixture.output.size();
+                fixture.capture();
+                for (int repeat = 0; repeat < 4; ++repeat) {
+                    for (int packet = 0; packet < 24; ++packet) {
+                        QVector<float> samples(256);
+                        std::memcpy(samples.data(), capturedPcm.constData()
+                            + packet * 128 * kFrameBytes, 128 * kFrameBytes);
+                        feed(fixture.engine, producer, std::move(samples));
+                        if (!burst) {
+                            fixture.finish();
+                        }
+                        const qsizetype queued = AudioEngineRatesTestAccess::rawBytes(fixture.engine)
+                            + AudioEngineRatesTestAccess::outputBytes(fixture.engine) * 24000 / deviceRate;
+                        check(queued <= 2400 * kFrameBytes,
+                              "combined raw and speaker-ready backlog stays within 100 ms");
+                    }
+                    if (burst) {
+                        fixture.finish();
+                    }
+                }
+                fixture.finish();
+                const QByteArray processed = fixture.captured(QStringLiteral("post"));
+                check(finite(fixture.output.data()), "overflow speaker output is finite stereo");
+                if (burst) {
+                    check(fixture.output.size() - beforePlayback
+                              < 4 * capturedPcm.size() * deviceRate / 24000,
+                          "overflow discards speaker backlog instead of growing latency");
+                }
+                return processed;
+            };
+            const QByteArray contiguous = render(false);
+            const QByteArray burst = render(true);
+            double maxDifference = 0.0;
+            if (burst.size() == contiguous.size()) {
+                const auto* expected = reinterpret_cast<const float*>(contiguous.constData());
+                const auto* actual = reinterpret_cast<const float*>(burst.constData());
+                for (qsizetype sample = 0; sample < burst.size() / sizeof(float); ++sample) {
+                    maxDifference = std::max(maxDifference,
+                        std::fabs(static_cast<double>(expected[sample]) - actual[sample]));
+                }
+            }
+            std::printf("overflow effect=%s device=%d expectedBytes=%lld actualBytes=%lld maxDifference=%g\n",
+                effectName(effect), deviceRate, static_cast<long long>(contiguous.size()),
+                static_cast<long long>(burst.size()), maxDifference);
+            // FFTW/SRC block partitions can differ by a few float rounding bits.
+            check(!contiguous.isEmpty() && burst.size() == contiguous.size()
+                      && maxDifference <= 1.0e-7,
+                  "overflow advances every captured sample through unchanged DSP history");
+        }
+    }
+    Fixture stalled(48000);
+    stalled.engine.setRxBufferCapMs(100);
+    PcmProducer producer;
+    producer.start(PcmPurpose::Speaker, -1, {24000, PcmLayout::Stereo});
+    feed(stalled.engine, producer, QVector<float>(256, 0.0f));
+    stalled.finish();
+    check(enableEffect(stalled.engine, Effect::Nr2), "stalled-sink NR2 enables");
+    stalled.capture();
+    constexpr int kPackets = 4096;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    qint64 maxFeedNs = 0;
+    for (int packet = 0; packet < kPackets; ++packet) {
+        QVector<float> samples(256);
+        std::memcpy(samples.data(), capturedPcm.constData()
+            + packet % 24 * 128 * kFrameBytes, 128 * kFrameBytes);
+        const qint64 before = elapsed.nsecsElapsed();
+        feed(stalled.engine, producer, std::move(samples));
+        maxFeedNs = std::max(maxFeedNs, elapsed.nsecsElapsed() - before);
+        if (packet % 100 == 0) {
+            AudioEngineRatesTestAccess::drain(stalled.engine, 0);
+        }
+        check(AudioEngineRatesTestAccess::rawBytes(stalled.engine)
+                  + AudioEngineRatesTestAccess::outputBytes(stalled.engine) / 2
+                      <= 2400 * kFrameBytes,
+              "long stalled sink cannot accumulate an unbounded raw or output backlog");
+    }
+    std::printf("overflow stalled_packets=%d virtual_ms=%g elapsed_ms=%lld max_feed_us=%g\n",
+        kPackets, kPackets * 128.0 / 24.0, static_cast<long long>(elapsed.elapsed()),
+        maxFeedNs / 1000.0);
+    stalled.finish();
+    check(stalled.captured(QStringLiteral("post")).size() == kPackets * 256 * kFrameBytes,
+          "long stalled sink processes each received sample once without losing DSP history");
+
 }
 
 struct Rendered {
@@ -1230,12 +1814,12 @@ void printUsage(const char* program)
 {
     std::fprintf(stderr,
         "usage: %s [--case=rateMatrix|bandwidthAndMono|negotiatedSpeakerOutput|"
-        "negotiationOpenFailure|negotiationLifetimeAndCoalescing|auxiliaryAcrossNegotiation|"
+        "negotiationOpenFailure|monoDeviceAndRetry|negotiationLifetimeAndCoalescing|auxiliaryAcrossNegotiation|"
         "transitionsAndRejection|queueBudgetsAndDeviceTransitions|lineOutDrainCatchUp|"
         "concurrentSourcesAndEffects|"
         "effects-bypass|effects-EQ|effects-NR2|effects-RN2|effects-NR4|"
         "effects-DFNR|effects-MNR|kiwiDeviceRateMatrix|processingStateReset|"
-        "legacyReplacementAndKiwiReset|fixedProcessingDomains]\n", program);
+        "legacyReplacementAndKiwiReset|fixedProcessingDomains|overflowPreservesDspHistory|revokedDelayReduction|steadyOutputOverflowFade|rawOverflowFade|boundedNrTrim]\n", program);
 }
 
 std::optional<AudioCase> parseCase(int argc, char** argv, bool& valid)
@@ -1254,6 +1838,7 @@ std::optional<AudioCase> parseCase(int argc, char** argv, bool& valid)
              AudioCase{"bandwidthAndMono", std::nullopt},
              AudioCase{"negotiatedSpeakerOutput", std::nullopt},
              AudioCase{"negotiationOpenFailure", std::nullopt},
+             AudioCase{"monoDeviceAndRetry", std::nullopt},
              AudioCase{"negotiationLifetimeAndCoalescing", std::nullopt},
              AudioCase{"auxiliaryAcrossNegotiation", std::nullopt},
              AudioCase{"transitionsAndRejection", std::nullopt},
@@ -1271,6 +1856,12 @@ std::optional<AudioCase> parseCase(int argc, char** argv, bool& valid)
              AudioCase{"processingStateReset", std::nullopt},
              AudioCase{"legacyReplacementAndKiwiReset", std::nullopt},
              AudioCase{"fixedProcessingDomains", std::nullopt},
+             AudioCase{"overflowPreservesDspHistory", std::nullopt},
+             AudioCase{"revokedDelayReduction", std::nullopt},
+             AudioCase{"steadyOutputOverflowFade", std::nullopt},
+             AudioCase{"rawOverflowFade", std::nullopt},
+             AudioCase{"boundedNrTrim", std::nullopt},
+             AudioCase{"delayedOverflowBounded", std::nullopt},
          }) {
         if (std::strcmp(name, candidate.name) == 0) {
             return candidate;
@@ -1317,6 +1908,9 @@ int main(int argc, char** argv)
     if (selected("negotiationOpenFailure")) {
         runStage("negotiationOpenFailure", negotiationOpenFailure);
     }
+    if (selected("monoDeviceAndRetry")) {
+        runStage("monoDeviceAndRetry", monoDeviceAndRetry);
+    }
     if (selected("negotiationLifetimeAndCoalescing")) {
         runStage("negotiationLifetimeAndCoalescing", negotiationLifetimeAndCoalescing);
     }
@@ -1344,6 +1938,24 @@ int main(int argc, char** argv)
         runStage("legacyReplacementAndKiwiReset", legacyReplacementAndKiwiReset);
     }
     if (selected("fixedProcessingDomains")) { runStage("fixedProcessingDomains", fixedProcessingDomains); }
+    if (selected("revokedDelayReduction")) {
+        runStage("revokedDelayReduction", revokedDelayReduction);
+    }
+    if (selected("steadyOutputOverflowFade")) {
+        runStage("steadyOutputOverflowFade", steadyOutputOverflowFade);
+    }
+    if (selected("rawOverflowFade")) {
+        runStage("rawOverflowFade", rawOverflowFade);
+    }
+    if (selected("boundedNrTrim")) {
+        runStage("boundedNrTrim", boundedNrTrim);
+    }
+    if (selected("delayedOverflowBounded")) {
+        runStage("delayedOverflowBounded", delayedOverflowBounded);
+    }
+    if (selected("overflowPreservesDspHistory")) {
+        runStage("overflowPreservesDspHistory", overflowPreservesDspHistory);
+    }
     std::printf("AudioEngine rates: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

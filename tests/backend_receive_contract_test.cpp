@@ -1,3 +1,4 @@
+#include "FlexSliceStatusTestSupport.h"
 // #5890 / #5554 section 2.3: bounded seed for the first M4 receive group.
 // No firmware peer, connect to hardware, USB enumeration, or keying. The
 // registry distinguishes protocol declarations from desktop implementations.
@@ -22,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <utility>
 
@@ -138,7 +140,7 @@ const std::array kFamilies{
     Family{"flex", make<FlexBackend>, true, true, "slice sink + independent status decode"},
     Family{"hl2", make<hl2::Hl2Backend>, true, true, "pre-connect receiver configuration (not DSP completion)"},
     Family{"icom", make<icom::IcomCivBackend>, false, false, "scheduled CI-V + independent frame decode"},
-    Family{"anan", make<anan::AnanBackend>, false, false, "pre-connect receiver configuration (not DSP completion)"},
+    Family{"anan", make<anan::AnanBackend>, true, true, "pre-connect receiver configuration (not DSP completion)"},
     Family{"sim", make<SimBackend>, true, false, "production Demo session state (not hardware/filter DSP)"},
 #ifdef AETHER_BACKEND_RTL
     Family{"rtl", make<rtl::RtlSdrBackend>, true, true, "cold refusal only; USB/DDC dispatch not covered"},
@@ -149,7 +151,23 @@ const std::array kFamilies{
 
 SliceDelta last(const QSignalSpy& observations)
 {
-    return observations.isEmpty() ? SliceDelta{} : qvariant_cast<SliceDelta>(observations.last().at(1));
+    if (observations.isEmpty()) { return {}; }
+    const QList<QVariant>& report = observations.last();
+    return report.size() == 1 ? report.at(0).value<SliceObservation>().values
+                              : report.at(1).value<SliceDelta>();
+}
+
+// RadioCapabilities::PanViewHold per family; negative = must be absent. Absent
+// refuses Lock view, so a dropped declaration disables it with no other symptom.
+double expectedPanViewHold(const char* family)
+{
+    if (std::strcmp(family, "flex") == 0 || std::strcmp(family, "sim") == 0) {
+        return 1.0;
+    }
+    if (std::strcmp(family, "hl2") == 0) {
+        return 0.8;  // Hl2Backend::kUsablePassbandFraction
+    }
+    return -1.0;  // icom, anan, rtl: the view moves with the slice
 }
 
 void declarations()
@@ -166,6 +184,11 @@ void declarations()
                   && caps.receiveFilterControl.has_value() == family.daemonFilter,
               "daemon capability declarations are independent of desktop verb support");
         check(!backend->isConnected(), "constructing the contract fixture never connects hardware");
+        const double hold = expectedPanViewHold(family.name);
+        check(hold < 0.0 ? !caps.panViewHold.has_value()
+                         : caps.panViewHold.has_value()
+                               && std::abs(caps.panViewHold->holdableSpanFraction - hold) < 1e-12,
+              "the family declares its Lock view hold window (absent refuses)");
     }
 }
 
@@ -181,9 +204,9 @@ void flexCommandsAndObservations()
         FlexBackend backend;
         QStringList commands;
         int genericCommands = 0;
-        backend.setSliceCommandSink([&](const QString& command) { commands.append(command); });
-        backend.setCommandSink([&](const QString&) { ++genericCommands; });
-        QSignalSpy observations(&backend, &IRadioBackend::sliceChanged);
+        backend.setSliceCommandSinkForTest([&](const QString& command) { commands.append(command); });
+        backend.setCommandSinkForTest([&](const QString&) { ++genericCommands; });
+        QSignalSpy observations(&backend, &IRadioBackend::sliceObserved);
         test::SeamThreadAffinityProbe affinity(&backend);
         test::attachAllSeamSignals(affinity);
         request(backend, kOperations[i]);
@@ -192,7 +215,7 @@ void flexCommandsAndObservations()
         check(observations.isEmpty(), "Flex dispatch does not manufacture observed state");
         // Intentionally differs from every request. A client cannot mistake
         // acceptance for confirmation or overwrite an authoritative answer.
-        backend.decodeSliceStatus(0, {{"RF_frequency", "14.260000"}, {"mode", "USB"},
+        publishFlexSliceStatus(backend, 0, {{"RF_frequency", "14.260000"}, {"mode", "USB"},
             {"filter_lo", "100"}, {"filter_hi", "2900"},
             {"agc_mode", "slow"}, {"agc_threshold", "65"}});
         const SliceDelta observed = last(observations);
@@ -300,8 +323,8 @@ void intentVariants()
     FlexBackend flex;
     QStringList commands;
     int genericCommands = 0;
-    flex.setSliceCommandSink([&](const QString& command) { commands.append(command); });
-    flex.setCommandSink([&](const QString&) { ++genericCommands; });
+    flex.setSliceCommandSinkForTest([&](const QString& command) { commands.append(command); });
+    flex.setCommandSinkForTest([&](const QString&) { ++genericCommands; });
     flex.requestSliceTune(2, {7'100'000, SliceTuneRequest::PanIntent::AllowRecenter});
     flex.requestSliceFilter(2, {-2700, -100, SliceFilterRequest::Origin::ModeNormalization});
     flex.requestSliceFilter(2, {-2600, -200, SliceFilterRequest::Origin::Adaptive});
@@ -333,9 +356,9 @@ void receiveControlContracts()
     FlexBackend flex;
     QStringList commands;
     int generic = 0;
-    flex.setSliceCommandSink([&](const QString& command) { commands.append(command); });
-    flex.setCommandSink([&](const QString&) { ++generic; });
-    QSignalSpy observations(&flex, &IRadioBackend::sliceChanged);
+    flex.setSliceCommandSinkForTest([&](const QString& command) { commands.append(command); });
+    flex.setCommandSinkForTest([&](const QString&) { ++generic; });
+    QSignalSpy observations(&flex, &IRadioBackend::sliceObserved);
     const std::array keys{"nb", "nr", "anf", "", "apf", "lms_nr", "speex_nr",
                           "rnnoise", "nrf", "lms_anf", "anft"};
     for (std::size_t i = 0; i < keys.size(); ++i) {
@@ -385,7 +408,7 @@ void receiveControlContracts()
               "slice set 3 rxant=RX_A", "slice lock 3", "slice unlock 3"} && generic == 0,
           "Flex routes all controls through guarded slice sink; squelch uses separate changed fields");
     check(observations.isEmpty(), "dispatch does not manufacture Flex radio observations");
-    flex.decodeSliceStatus(3, {{"audio_level", "29"}, {"audio_mute", "0"}, {"audio_pan", "20"},
+    publishFlexSliceStatus(flex, 3, {{"audio_level", "29"}, {"audio_mute", "0"}, {"audio_pan", "20"},
         {"nb", "0"}, {"nb_level", "33"}, {"squelch", "0"}, {"squelch_level", "18"},
         {"rxant", "ANT1"}, {"lock", "1"}});
     const SliceDelta truth = last(observations);
@@ -528,7 +551,7 @@ void hostConfiguration()
             const auto& anan = static_cast<const anan::AnanBackend&>(*backend);
             check(last(observations).agcMode == QStringLiteral("fast") && last(observations).agcThreshold == 50
                       && anan.agcModeForTest() == 4
-                      && anan.agcMaxGainDbForTest() == anan::AnanBackend::agcKnobDb(50),
+                      && std::abs(anan.agcMaxGainDbForTest() - anan::AnanBackend::agcKnobDb(50)) < 1e-9,
                   "ANAN publishes the WDSP AGC configuration it retains");
         }
         check(affinity.violations().isEmpty(), "driven host backend signals stay on the owner thread");
@@ -799,12 +822,22 @@ void ananNoiseBlankerDispatch()
           "typed ANAN blanker preserves the enable/level pair for either edited field");
     check(backend.requestSliceDsp(1, {SliceDspRequest::Feature::Nb,
               SliceDspRequest::Field::Enabled, true, 90}) == ReceiveDispatch::Unsupported
-              && backend.requestSliceDsp(0, {SliceDspRequest::Feature::Nr,
+              && backend.requestSliceDsp(0, {SliceDspRequest::Feature::Anf,
                   SliceDspRequest::Field::Enabled, true, 90}) == ReceiveDispatch::Unsupported
               && backend.requestSliceDsp(0, {SliceDspRequest::Feature::Nb,
                   SliceDspRequest::Field::Level, true, 101}) == ReceiveDispatch::Unsupported
               && !backend.noiseBlankerOnForTest() && backend.noiseBlankerLevelForTest() == 35,
           "invalid identities, unsupported DSP and invalid levels cannot alter ANAN NB state");
+    // ANR is the one other DSP intent ANAN runs, and it leaves the blanker alone.
+    QSignalSpy nr(&backend, &IRadioBackend::sliceChanged);
+    check(backend.requestSliceDsp(0, {SliceDspRequest::Feature::Nr,
+              SliceDspRequest::Field::Enabled, true, 40}) == ReceiveDispatch::Dispatched
+              && last(nr).nr == true && last(nr).nrLevel == 50
+              && backend.requestSliceDsp(0, {SliceDspRequest::Feature::Nr,
+                  SliceDspRequest::Field::Level, false, 40}) == ReceiveDispatch::Dispatched
+              && last(nr).nr == true && last(nr).nrLevel == 40
+              && !backend.noiseBlankerOnForTest() && backend.noiseBlankerLevelForTest() == 35,
+          "typed ANAN noise reduction edits one field at a time and is echoed");
 }
 
 void hl2WorkerDispatch()

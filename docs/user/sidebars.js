@@ -23,6 +23,7 @@ const sidebars = {
         "your-first-session",
         "installation",
         "first-connection",
+        "station-profiles",
         "before-you-transmit"
       ]
     },
@@ -33,6 +34,8 @@ const sidebars = {
         "supported-radios",
         "flexradio",
         "radio-health-tools",
+        "wspr-receiver",
+        "ft8-receiver",
         "hermes-lite-2",
         "networked-icom",
         "anan-g2",

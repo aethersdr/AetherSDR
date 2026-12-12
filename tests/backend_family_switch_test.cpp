@@ -21,7 +21,9 @@
 // No socket, no device, no radio: construction, teardown, and the in-process
 // synthetic wire only.
 
+#include "TestSanitizerBuild.h"
 #include "TestSettingsProfile.h"
+#include "core/backends/flex/CommandParser.h"
 #include "core/backends/flex/RadioConnection.h"
 #include "core/RadioDiscovery.h"
 #include "core/backends/SliceDelta.h"
@@ -50,19 +52,6 @@
 
 using namespace AetherSDR;
 
-// A sanitizer build runs this workload — 12 cold family switches that construct
-// and join HL2/ANAN worker threads each time — several times slower, and
-// sanitizers.yml runs the suite unfiltered. Scale the time budgets rather than
-// leave a correct-but-slow run to fail on wall clock; the watchdog below is the
-// hard hang detector either way.
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-#  define AETHER_TEST_SANITIZED 1
-#elif defined(__has_feature)
-#  if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-#    define AETHER_TEST_SANITIZED 1
-#  endif
-#endif
-
 namespace {
 int g_failures = 0;
 void check(bool ok, const QString& what)
@@ -78,6 +67,11 @@ void spin(int ms)
     loop.exec();
 }
 
+// A sanitizer build runs this workload — 12 cold family switches that construct
+// and join HL2/ANAN worker threads each time — several times slower, and
+// sanitizers.yml runs the suite unfiltered. Scale the time budgets rather than
+// leave a correct-but-slow run to fail on wall clock; the watchdog below is the
+// hard hang detector either way.
 #ifdef AETHER_TEST_SANITIZED
 constexpr int kSlowdown = 6;
 #else
@@ -166,7 +160,7 @@ SliceDelta seamSlice()
 // How many capabilitiesChanged the model emits across ONE connect edge. The
 // #4599 defect class is a connection installed per backend whose sender AND
 // receiver both outlive it, so it gains a live copy per family switch and this
-// count multiplies. The number itself does not matter — only that twelve
+// count multiplies. The number itself does not matter — only that sixteen
 // switches do not change it.
 int capabilityEmissionsForOneConnect(RadioModel& model, const char* label)
 {
@@ -212,6 +206,8 @@ int main(int argc, char** argv)
             QStringLiteral("icom"), QStringLiteral("rtl"),  QStringLiteral("flex"),
             QStringLiteral("hl2"),  QStringLiteral("sim"),  QStringLiteral("icom"),
             QStringLiteral("flex"), QStringLiteral("anan"), QStringLiteral("flex"),
+            QStringLiteral("aetherd"), QStringLiteral("sim"), QStringLiteral("aetherd"),
+            QStringLiteral("flex"),
         };
         std::printf("-- cold cycle\n");
         for (const QString& family : cycle) {
@@ -219,14 +215,14 @@ int main(int argc, char** argv)
         }
 
         // 3. #4599's defect class: per-backend wiring must not accumulate across
-        //    those twelve switches. A connection installed in setupBackend()
+        //    those sixteen switches. A connection installed in setupBackend()
         //    whose sender and receiver are both `this` survives
         //    teardownBackend() and gains one live copy per switch; its symptom
         //    is N capabilitiesChanged per connect edge.
         std::printf("-- accumulation check (#4599 defect class)\n");
         g_phase.store("accumulation");
         const int afterCycleCaps = capabilityEmissionsForOneConnect(model, "accumulation");
-        std::printf("  after 12 switches: %d capabilitiesChanged on one connect edge\n",
+        std::printf("  after 16 switches: %d capabilitiesChanged on one connect edge\n",
                     afterCycleCaps);
         check(afterCycleCaps == baselineCaps,
               QStringLiteral("per-connect capabilitiesChanged does not grow with switches (%1 -> %2)")
@@ -312,11 +308,11 @@ int main(int argc, char** argv)
             check(conn && conn->thread() != QThread::currentThread(),
                   "inject: that connection lives on its own thread");
             if (conn) {
+                // A current-session line, so only the family switch can stop it.
                 QMetaObject::invokeMethod(conn, [conn] {
-                    QMap<QString, QString> kvs;
-                    kvs.insert(QStringLiteral("client_handle"), QStringLiteral("0xDE300001"));
-                    kvs.insert(QStringLiteral("RF_frequency"), QStringLiteral("14.100000"));
-                    emit conn->statusReceived(QStringLiteral("slice 0"), kvs);
+                    emit conn->lineReceived(CommandParser::parseLine(QStringLiteral(
+                        "SDE300001|slice 0 client_handle=0xDE300001 RF_frequency=14.100000")),
+                        conn->lineEpoch());
                 }, Qt::BlockingQueuedConnection);
             }
         }
@@ -418,6 +414,21 @@ int main(int argc, char** argv)
             check(model.backend() == flexBackend, "wan: prepare on flex kept the same backend");
             check(rebuilt.count() == before, "wan: prepare on flex rebuilt nothing");
         }
+
+        // SmartLink preparation uses the real production family switch, without dialling.
+        switchTo(model, QStringLiteral("sim"), rebuilt);
+        model.connectToRadio(demoInfo());
+        check(waitForConnected(model, true), QStringLiteral("WAN preparation: simulator is live"));
+        check(!model.prepareWanConnection() && model.family() == QStringLiteral("sim"),
+              QStringLiteral("WAN preparation refuses to replace a live session"));
+        model.disconnectFromRadio();
+        check(waitForConnected(model, false), QStringLiteral("WAN preparation waits for source teardown"));
+        const int beforeWan = rebuilt.count();
+        check(model.prepareWanConnection() && model.family() == QStringLiteral("flex") && model.panStream(),
+              QStringLiteral("WAN preparation replaces the simulator with the real stream transport"));
+        check(rebuilt.count() == beforeWan + 1, QStringLiteral("WAN preparation announces exactly one backend replacement"));
+        check(model.prepareWanConnection() && rebuilt.count() == beforeWan + 1,
+              QStringLiteral("WAN preparation reuses an already prepared transport"));
         switchTo(model, QStringLiteral("hl2"), rebuilt);
 
         // 7. Destroy the model with a backend attached (the app-exit path). The

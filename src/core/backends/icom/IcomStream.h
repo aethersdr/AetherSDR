@@ -87,7 +87,7 @@ public:
     // allocated its own would be able to send a sequence this stream cannot
     // replay — which presents as a retransmit request that can never be
     // satisfied and a stream that stalls behind it.
-    void sendTracked(std::vector<std::uint8_t> packet);
+    void sendTracked(std::vector<std::uint8_t> packet, std::function<bool()> replayAllowed = {});
     void sendTrackedTxAudio(std::vector<std::uint8_t> packet, const TxCoordinator::Context& context);
     void sendTrackedTxCommand(std::vector<std::uint8_t> packet, const TxCoordinator::Command& command);
 
@@ -142,10 +142,14 @@ private:
     void handleRetransmitRequest(std::span<const std::uint8_t> pkt);
     void deliver(const QByteArray& packet);
     void queueForReorder(quint16 seq, const QByteArray& packet);
-    void drainReorder();
+    void queueForReorderAt(quint16 seq, const QByteArray& packet, qint64 nowMs);
+    void drainReorder(qint64 nowMs);
+    void requestMissing(quint16 first, int count);
+    void onReorderTickAt(qint64 nowMs, bool force = false);
     void retain(quint16 seq, const std::vector<std::uint8_t>& packet,
                 const std::optional<TxCoordinator::Context>& context = {},
-                const std::optional<TxCoordinator::Command>& command = {});
+                const std::optional<TxCoordinator::Command>& command = {},
+                std::function<bool()> replayAllowed = {});
 
 public:
     // The sequences currently held for retransmit, oldest first.
@@ -170,7 +174,8 @@ private:
     // idle cadence never relaxes.
     void sendTrackedImpl(std::vector<std::uint8_t> packet, bool isPayload,
                          std::optional<TxCoordinator::Context> context = {},
-                         std::optional<TxCoordinator::Command> command = {});
+                         std::optional<TxCoordinator::Command> command = {},
+                         std::function<bool()> replayAllowed = {});
 
     QUdpSocket* m_socket = nullptr;
     QTimer* m_idleTimer = nullptr;
@@ -204,6 +209,7 @@ private:
         std::vector<std::uint8_t> bytes;
         std::optional<TxCoordinator::Context> context;
         std::optional<TxCoordinator::Command> command;
+        std::function<bool()> replayAllowed{};
         bool superseded{false};
     };
     QMap<quint16, ReplayPacket> m_replay;
@@ -217,9 +223,11 @@ private:
 
     // Reorder buffer (Serial and Audio only).
     QMap<quint16, QByteArray> m_reorder;
+    QMap<quint16, qint64> m_reorderArrivals;
     quint16 m_lastDelivered = 0;
     bool m_haveDelivered = false;
-    QElapsedTimer m_headWait;      // how long the head of a gap has been waiting
+    qint64 m_headSinceMs = -1;
+    quint16 m_waitingFor = 0;
     bool m_gapPending = false;
 
     QElapsedTimer m_pingSentAt;

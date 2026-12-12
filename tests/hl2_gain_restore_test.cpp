@@ -30,26 +30,32 @@ int bandGain(const RestoredRadioState& state, const QString& band)
 // THE OPERATOR'S AUTOMATIC-GAIN PREFERENCE, as it will be written to disk.
 // `m_autoRfGainWanted` is private and correctly has no accessor -- what it
 // means is only observable where it acts, which is the document
-// currentOperatingState() produces and applyRestoredState() reads back. Absent
-// reads as false, matching applyRestoredState's own `toBool(false)`.
+// currentOperatingState() produces and applyRestoredState() reads back. Every
+// capture writes the key, so absent here reads false: "the document says nothing".
 bool autoGainWanted(const RestoredRadioState& state)
 {
     return state.extension.value(QStringLiteral("rfGain")).toObject()
         .value(QStringLiteral("autoEnabled")).toBool(false);
 }
 
+bool hasAutoGainKey(const RestoredRadioState& state)
+{
+    return state.extension.value(QStringLiteral("rfGain")).toObject()
+        .contains(QStringLiteral("autoEnabled"));
+}
+
 // A profile with no per-band gains, so the connect baseline comes from
 // `defaultDb` and each leg below can set the baseline it needs explicitly.
+// The switch is STORED either way, as every capture stores it: an absent key
+// means the armed-by-default first run, which the legs below are not about.
 RestoredRadioState autoGainProfile(bool wanted)
 {
     RestoredRadioState state;
     state.rfFrequencyHz = 14'074'000.0;
     state.sampleRateHz = 48'000;
     state.extensionSchemaVersion = 1;
-    QJsonObject rfGain{{QStringLiteral("defaultDb"), 20}};
-    if (wanted) {
-        rfGain.insert(QStringLiteral("autoEnabled"), true);
-    }
+    QJsonObject rfGain{{QStringLiteral("defaultDb"), 20},
+                       {QStringLiteral("autoEnabled"), wanted}};
     state.extension = QJsonObject{{QStringLiteral("rfGain"), rfGain}};
     return state;
 }
@@ -395,7 +401,9 @@ int main(int argc, char** argv)
             });
         check(shown == -12 && writes == 0 && backend.attenuationDbForTest() == 12,
               "ANAN startup preserves per-radio attenuation despite stale family display gain");
-        check(backend.currentOperatingState().extension == state.extension,
+        // The rfGain part only: the extension also carries RX1's RIT and NR now.
+        check(backend.currentOperatingState().extension.value(QStringLiteral("rfGain"))
+                  == state.extension.value(QStringLiteral("rfGain")),
               "legacy display restore leaves both ANAN ADC values intact");
     }
     // THE OPERATOR'S "OFF" MUST REACH THE PROFILE (#5828).
@@ -579,6 +587,80 @@ int main(int argc, char** argv)
             check(mirror.saves() > savesBeforeDisarm && !mirror.storedAutoGain(),
                   "push positive control: the disarm reaches the profile by the path that worked");
         }
+    }
+    // ---- ARMED BY DEFAULT: what a first run writes, and what it never overrides ----
+    // The wish is observable only in the document, so these legs read it there and
+    // through a real RadioStateMemory store/load. The connect-edge arm itself is
+    // hl2_auto_gain_law_test's subject (it can fire linkUp; this harness cannot).
+    {
+        const RadioSettingsScope freshScope(QStringLiteral("hl2"),
+                                            QStringLiteral("AA:BB:CC:DD:EE:02"));
+        const RestoredRadioState nothingStored = RadioStateMemory::load(freshScope, caps);
+        check(!hasAutoGainKey(nothingStored),
+              "precondition: a radio this profile has never seen has no stored switch");
+        GainSession session(nothingStored);
+        const RestoredRadioState captured = session.backend.currentOperatingState();
+        check(hasAutoGainKey(captured) && autoGainWanted(captured),
+              "a fresh profile's first capture records the switch as wanted");
+        check(!session.backend.autoRfGainEnabled(),
+              "and the wish alone runs nothing before the link is up");
+        check(RadioStateMemory::store(freshScope, caps, captured),
+              "the first-run document goes through the production store");
+        const RestoredRadioState reloaded = RadioStateMemory::load(freshScope, caps);
+        check(hasAutoGainKey(reloaded) && autoGainWanted(reloaded),
+              "and comes back wanted from disk");
+    }
+    {
+        // A document written before the key existed: per-band memory, no switch.
+        GainSession session(rememberedGain());
+        check(autoGainWanted(session.backend.currentOperatingState()),
+              "a stored profile without the key takes the default too");
+    }
+    {
+        // THE OPERATOR'S OFF, through disk and back, is never replaced by the default.
+        const RadioSettingsScope offScope(QStringLiteral("hl2"),
+                                          QStringLiteral("AA:BB:CC:DD:EE:03"));
+        {
+            GainSession session(RadioStateMemory::load(offScope, caps));
+            check(autoGainWanted(session.backend.currentOperatingState()),
+                  "positive control: this radio starts wanted, so the off below moves something");
+            session.backend.setAutoRfGain(false);
+            check(RadioStateMemory::store(offScope, caps,
+                                          session.backend.currentOperatingState()),
+                  "the operator's off is stored");
+        }
+        const RestoredRadioState reloaded = RadioStateMemory::load(offScope, caps);
+        check(hasAutoGainKey(reloaded) && !autoGainWanted(reloaded),
+              "the stored document says off, explicitly");
+        GainSession session(reloaded);
+        check(!autoGainWanted(session.backend.currentOperatingState())
+                  && !session.backend.autoRfGainEnabled(),
+              "a stored off stays off in the next session: the default does not override it");
+    }
+    {
+        // A malformed switch is not a choice: it is dropped to the default, like every
+        // other field applyRestoredState() validates.
+        RestoredRadioState state = autoGainProfile(false);
+        QJsonObject rfGain = state.extension.value(QStringLiteral("rfGain")).toObject();
+        rfGain.insert(QStringLiteral("autoEnabled"), QStringLiteral("false"));
+        state.extension.insert(QStringLiteral("rfGain"), rfGain);
+        GainSession session(state);
+        check(autoGainWanted(session.backend.currentOperatingState()),
+              "a non-boolean autoEnabled reads as the default, not as a choice");
+    }
+    // OTHER RADIOS: the default lives in Hl2Backend. Every other backend offers no
+    // automatic RF gain control at all, so there is nothing for a default to arm.
+    {
+        anan::AnanBackend backend;
+        backend.applyRestoredState(RestoredRadioState{});
+        check(backend.autoRfGainControl() == nullptr,
+              "ANAN offers no automatic RF gain control, before or after a restore");
+        check(!backend.currentOperatingState().extension.value(QStringLiteral("rfGain"))
+                   .toObject().contains(QStringLiteral("autoEnabled")),
+              "and its document carries no auto-gain switch");
+        hl2::Hl2Backend hl2Backend;
+        check(hl2Backend.autoRfGainControl() != nullptr,
+              "positive control: the HL2 does offer the control");
     }
     // Cross-family compatibility at the exact display-restore seam. No Flex or
     // Icom backend is instantiated or changed; their current domain is empty.

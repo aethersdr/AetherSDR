@@ -31,6 +31,7 @@
 
 #include "DssRenderer.h"
 #include "SpectrumPreviewLogic.h"
+#include "SpectrumTraceBins.h"
 #include "WaterfallHistoryBuffer.h"
 #include "WaterfallTimeMarkers.h"
 #include "WaterfallTimeScaleLock.h"
@@ -113,6 +114,7 @@ enum class SpectrumRenderMode : int {
 class SpectrumWidget : public SPECTRUM_BASE_CLASS {
     Q_OBJECT
     friend struct SpectrumOffscreenTestAccess;
+    friend struct TxMaskTestAccess;   // #5204 TX waterfall mask vs filter drag
     // Expose the measured FFT noise floor (and the pan index that identifies
     // which spectrum this is) to the automation bridge so a driver can read
     // them generically via QObject::property() in dumpTree — without coupling
@@ -178,16 +180,11 @@ public:
     void prepareForShutdown(); // tear down QRhi/native resources before QWidget backing store destruction
     QString rendererDescription() const;
     void setRenderScheduler(PanadapterRenderScheduler* scheduler);
-    // macOS: whether the pan gets its own native NSView (historical default —
-    // #714). AETHER_PAN_NO_NATIVE_WINDOW=1 opts out to validate the cheaper
-    // composited path (no per-present raster flushSubWindow blend). Keep the
-    // native path as the production default because current Qt/macOS versions
-    // can otherwise leave a QRhiWidget inside a raster top-level window with no
-    // Metal surface, producing a transparent panadapter.
+    // The required Qt 6.12 stack supports shared top-level Metal composition.
+    // Native child surfaces are an explicit diagnostic override (#714).
+    // Source references and live evidence: docs/performance/backing-store-redraws.md.
     static bool nativeWindowPreferred() {
-        static const bool noNative =
-            qEnvironmentVariableIntValue("AETHER_PAN_NO_NATIVE_WINDOW") == 1;
-        return !noNative;
+        return qEnvironmentVariableIntValue("AETHER_PAN_NATIVE_WINDOW") == 1;
     }
     // macOS: apply the native-window isolation policy as one unit — request the
     // native Metal leaf (WA_NativeWindow) *and* block ancestor promotion
@@ -217,6 +214,8 @@ public:
     Q_INVOKABLE QVariantMap automationDssSetScrollback(bool live,
                                                        int offsetRows);
     Q_INVOKABLE QVariantMap traceDebugSnapshot();
+    // The trace's bins themselves, for `get tracedebug <pan> bins` (#5806).
+    Q_INVOKABLE QVariantMap traceBinsSnapshot() const;
     // Every value the Display panel owns, as one flat map keyed by the panel's
     // own control names. Exists so "Clone to all Pans" (and any future
     // display-preference change) is provable field-by-field over the automation
@@ -257,8 +256,10 @@ public:
                         const QString& id,
                         int durationMs = 5000);
 
-    // Feed a new FFT frame. bins are scaled dBm values.
-    void updateSpectrum(const QVector<float>& binsDbm, const SpectrumDecodeScale& decodeScale = {});
+    // Feed a new FFT frame. bins are scaled dBm values. heldForPresentation:
+    // Receive Sync queued it; `get tracedebug <pan> bins` refuses it.
+    void updateSpectrum(const QVector<float>& binsDbm, const SpectrumDecodeScale& decodeScale = {},
+                        bool heldForPresentation = false);
 
     // Feed a single waterfall row from a VITA-49 waterfall tile.
     // lowFreqMhz/highFreqMhz describe the tile's frequency span.
@@ -424,6 +425,10 @@ public:
     void setSquelchScale(std::optional<SquelchLevelScale> scale);
     const std::optional<SquelchLevelScale>& squelchScale() const { return m_squelchScale; }
     double centerMhz()    const { return m_centerMhz; }
+    // Where the view is heading: the pan-follow animation's destination while
+    // it runs, otherwise centerMhz(). Follow steps chain from this so a step
+    // landing mid-glide does not restart from the glide's interim position.
+    double panCenterTargetMhz() const;
     double bandwidthMhz() const { return m_bandwidthMhz; }
     // Width of the frequency canvas, in logical pixels: the widget width minus
     // the right-edge dBm / waterfall-time strip that is painted on top of it.
@@ -471,24 +476,38 @@ public:
         m_resetFftSmoothingOnNextFrame = true;
     }
 
-    // Enable/disable the "S"/"B" (segment/band zoom) buttons and explain why
-    // when disabled. Both send FlexLib wire text (band_zoom=/segment_zoom=,
-    // see togglePanZoomModeForPan()) that only a Flex radio's command plane
-    // ever answers -- on every other backend the click was a silent no-op,
-    // with nothing on screen saying so. Called per-radio model, same as
-    // setBandwidthLimits() above.
-    void setBandSegmentZoomAvailable(bool available)
+    // Flex uses radio-owned zoom flags; a radio declaring a native scope span
+    // (Icom today) zooms by setting that span. Keyed on the declaration, not
+    // the family, so the text stays right for the next backend that declares it.
+    // `blockedReason` says why the buttons are dimmed, when the caller knows.
+    void setBandSegmentZoomAvailable(bool available, bool nativeSpan = false,
+                                     const QString& blockedReason = {})
     {
-        const QString tip = available
-            ? QString()
-            : tr("Band/segment zoom is available on FlexRadio only.");
-        if (m_zoomBandBtn) {
-            m_zoomBandBtn->setEnabled(available);
-            m_zoomBandBtn->setToolTip(tip);
+        m_bandSegZoomAvailable = available;
+        m_bandSegZoomNativeSpan = nativeSpan;
+        m_bandSegZoomBlockedReason = blockedReason;
+        // Lock view dims a pair that would otherwise be live; a pair that is
+        // dimmed for its own reason keeps it, since unlocking would not help.
+        const bool live = available && !m_viewLocked;
+        const QString tip = !available
+            ? (!blockedReason.isEmpty() ? blockedReason
+               : nativeSpan ? tr("Waiting for the radio's scope geometry.")
+                            : tr("Band and segment zoom are not available."))
+            : m_viewLocked ? viewLockZoomTip()
+            : nativeSpan
+                ? tr("Zoom using the radio's scope span; the tuned frequency stays unchanged.")
+                : QString();
+        // Refreshed on capability, limit and placement changes: skip no-ops.
+        if (m_zoomBandBtn && m_zoomBandBtn->isEnabled() == live
+            && m_zoomBandBtn->toolTip() == tip) {
+            return;
         }
-        if (m_zoomSegBtn) {
-            m_zoomSegBtn->setEnabled(available);
-            m_zoomSegBtn->setToolTip(tip);
+        for (QPushButton* btn : {m_zoomBandBtn, m_zoomSegBtn}) {
+            if (btn) {
+                btn->setEnabled(live);
+                btn->setToolTip(tip);
+                btn->setAccessibleDescription(tip);
+            }
         }
     }
 
@@ -505,6 +524,9 @@ public:
     // exactly what the constructor built: enabled, no tooltip, no description.
     void setSpanControlPlacement(bool live, bool radioWide, bool spanFixed = false)
     {
+        m_spanControlLive = live;
+        m_spanControlRadioWide = radioWide;
+        m_spanControlFixed = spanFixed;
         QString outTip;
         QString inTip;
         QString desc;
@@ -523,6 +545,12 @@ public:
                       "panadapters, so its −/+ buttons are on one pane only (the one "
                       "holding the transmit slice, or the first panadapter). A span "
                       "change from any pane changes them all.");
+            outTip = desc;
+            inTip = desc;
+        }
+        if (m_viewLocked && live) {
+            live = false;
+            desc = viewLockZoomTip();
             outTip = desc;
             inTip = desc;
         }
@@ -848,7 +876,14 @@ public:
     };
 
     // Add or update a slice overlay (called per-slice on any state change).
-    bool isDraggingFilter() const { return m_draggingFilter != FilterEdge::None; }
+    // True while a filter-edge drag is moving this slice's overlay. The drag
+    // writes activeOverlay(), so other slices on the pan are not held back.
+    bool isDraggingFilterOf(int sliceId) const
+    {
+        if (m_draggingFilter == FilterEdge::None) { return false; }
+        const SliceOverlay* dragged = activeOverlay();
+        return dragged && dragged->sliceId == sliceId;
+    }
     void setSliceOverlay(int sliceId, double freq, int fLow, int fHigh,
                          bool tx, bool active, const QString& mode = {},
                          int rttyMark = 2125, int rttyShift = 170,
@@ -874,6 +909,22 @@ public:
     void setSliceOverlayAdaptiveActive(int sliceId, bool active);
     void setCenterLockSliceId(int sliceId);
     int centerLockSliceId() const { return m_centerLockSliceId; }
+    // Lock view (see PanViewLockPolicy.h). setViewLocked() is the programmatic
+    // path (restore, Center Lock exclusivity); only the operator's own toggle
+    // emits viewLockToggled().
+    void setViewLocked(bool locked);
+    bool viewLocked() const { return m_viewLocked; }
+    bool viewLockAvailable() const { return m_viewLockAvailable; }
+    // Dim the Lock view button (never hide it) on a backend whose pan center is
+    // tied to the slice, saying why in the tooltip and accessible description.
+    void setViewLockAvailable(bool available, const QString& reason = QString());
+    // RadioCapabilities::PanViewHold::holdableSpanFraction (1.0 when the radio
+    // holds the whole span, or when disconnected).
+    void setViewHoldFraction(double fraction);
+    // Whether mhz is inside the hold window: the drawn range (after any
+    // edge-taper crop) narrowed to the radio's holdable fraction — what "on
+    // screen" means for Lock view.
+    bool frequencyInView(double mhz) const;
     double wfRowLowMhz() const { return m_lastWfRowLowMhz; }
     double wfRowHighMhz() const { return m_lastWfRowHighMhz; }
     // Slice Link (cross-panadapter VFO link). MainWindow pushes every current
@@ -936,6 +987,34 @@ public:
     };
     void setSpotMarkers(const QVector<SpotMarker>& markers);
 
+    // Live WSJT-X Rx/Tx frequency overlay (#4526). One entry per WSJT-X
+    // instance currently reporting Status — MainWindow expires an instance's
+    // entry after it goes quiet, so this list is never fed a stale marker
+    // that just sits there after WSJT-X exits or loses network. Deliberately
+    // separate from SpotMarker/drawSpotMarkers(): this is the digital-mode
+    // program's live Rx/Tx position, not a DX spot, and the issue calls out
+    // that the two must stay visually distinct.
+    struct WsjtxMarker {
+        QString id;               // WSJT-X instance id, for tooltip/debugging only
+        double  dialFreqHz{0.0};  // raw radio dial frequency, no audio offset
+        double  rxFreqHz{0.0};    // dial + Rx audio offset (full RF)
+        double  txFreqHz{0.0};    // dial + Tx audio offset (full RF)
+        bool    transmitting{false};
+        QString mode;             // WSJT-X mode name ("FT8"/"FT4"/"FT2"/...), drives
+                                  // the double-line occupied-bandwidth width below.
+    };
+    void setWsjtxMarkers(const QVector<WsjtxMarker>& markers);
+    // Per-pan, unlike setShowTuneGuides/setExtendedFrequencyLine (which
+    // propagate globally to every sibling SpectrumWidget). Deliberately NOT
+    // global here: the whole point of the overlay is one WSJT-X instance per
+    // band/slice, so an operator showing it on the 20 m pan and hiding it on
+    // the 40 m pan is the normal case, not an edge case. Persisted as part of
+    // the WsjtxOverlay config object — see WsjtxOverlayConfig.h. Lives in this pan's own
+    // right-click menu next to Show Tune Guides (#4526 follow-up: moved here
+    // from a Spots-dialog checkbox).
+    void setShowWsjtxFreq(bool on);
+    bool showWsjtxFreq() const { return m_showWsjtxFreq; }
+
     struct SpotCluster {
         QRect rect;
         QVector<SpotMarker> spots;
@@ -953,6 +1032,16 @@ public:
 
     void setShowSpots(bool on) { m_showSpots = on; m_hoveredSpotKey.clear(); update(); }
     bool showSpots() const { return m_showSpots; }
+    // Per-pan spot marker visibility (#5711). Gates drawSpotMarkers() and all
+    // hit-testing for this pan independently of the global IsSpotsEnabled flag.
+    // Persisted via ClientDisplaySettings; default on.
+    void setSpotMarkersOnPan(bool on);
+    bool spotMarkersOnPan() const { return m_spotMarkersOnPan; }
+    // Called only from wirePanDisplayStatus() to seed the restore target
+    // without scheduling a redundant write of the value just read. Same side
+    // effects as setSpotMarkersOnPan() (overlay dirty, hover/hit clear on
+    // off), but no signal — the value was just read from disk. (#5711)
+    void loadSpotMarkersOnPan(bool on);
     void setShowSHistory(bool on)    { m_showSHistory = on;    update(); }
     bool showSHistory() const         { return m_showSHistory; }
     void setShowSHistoryQrm(bool on) { m_showSHistoryQrm = on; update(); }
@@ -1030,6 +1119,14 @@ signals:
     void sliceDragActiveChanged(bool active);
     void sliceDragCancelled();
     void spotTriggered(int spotIndex);
+    // Emitted when the per-pan WSJT-X Rx/Tx overlay is switched on so
+    // MainWindow can start the UDP listener if the radio is already connected
+    // (the auto-start path in onConnectionStateChanged only runs at connect
+    // time and would miss a mid-session toggle). (#4526)
+    void wsjtxListenerNeeded();
+    // Emitted when the per-pan spot marker toggle changes so MainWindow can
+    // schedule the ClientDisplaySettings write. (#5711)
+    void spotMarkersOnPanChanged(bool on);
     // Emitted when the user changes both center and bandwidth as one explicit
     // pan/zoom operation and the radio should apply them coherently. Splitting
     // those into separate commands was a known source of waterfall edge loss
@@ -1038,7 +1135,7 @@ signals:
     void frequencyRangeChanged(double centerMhz, double bandwidthMhz);
     // Emitted when the user drags the frequency scale bar to change bandwidth.
     void bandwidthChangeRequested(double newBandwidthMhz);
-    // Band/segment zoom: radio handles center/bandwidth (SmartSDR pcap: "band_zoom=1" / "segment_zoom=1")
+    // Band/segment zoom: the connected backend handles radio flags or native span.
     void bandZoomRequested();
     void segmentZoomRequested();
     // Emitted when the user drags the waterfall to pan the center frequency.
@@ -1080,6 +1177,9 @@ signals:
     void popOutRequested(bool popOut);  // true=float, false=dock
     void sliceTxRequested(int sliceId);
     void centerLockRequested(int sliceId, bool locked);
+    // Operator clicked the Lock view button (MainWindow persists the choice and
+    // clears Center Lock on this pan).
+    void viewLockToggled(bool locked);
     void sliceLinkRequested(int aSliceId, int bSliceId, bool on);
     // Emitted when FFT bin-mapping dimensions change so MainWindow can re-push
     // xpixels/ypixels to the radio (#1511).
@@ -1122,6 +1222,10 @@ private:
     // floor of 1 ms -- is decided here once.
     void raiseWarningCard(const QString& id, const QString& title,
                           const QString& detail, int durationMs);
+    // Shared body for setSpotMarkersOnPan / loadSpotMarkersOnPan: flips
+    // m_spotMarkersOnPan, clears hover/hit state on false, marks overlay
+    // dirty. Returns true if the value changed. (#5711)
+    bool applySpotMarkersOnPan(bool on);
     void setFrequencyRangeInternal(double centerMhz, double bandwidthMhz,
                                    bool animateSmallNudges, bool confirmedObservation = false);
     double effectiveGridStepMhz(int widgetWidth) const;
@@ -1159,6 +1263,7 @@ private:
     void drawTnfMarkers(QPainter& p, const QRect& specRect,
                         const QRect& wfRect = QRect());
     void drawSpotMarkers(QPainter& p, const QRect& specRect);
+    void drawWsjtxMarkers(QPainter& p, const QRect& specRect, const QRect& wfRect);
     void drawSwrSweep(QPainter& p, const QRect& specRect);
     void drawAutoSqlFloor(QPainter& p, const QRect& specRect);
     void drawSquelchLine(QPainter& p, const QRect& specRect);
@@ -1239,6 +1344,15 @@ private:
                                              double oldBandwidthMhz,
                                              double newCenterMhz,
                                              double newBandwidthMhz);
+    // The waterfall shader maps each row through its own frequency frame. The
+    // one predicate for both the shader flag and the view-frame decision.
+    bool waterfallRowFramesReady() const;
+    // Brings the waterfall/3D rows to a new view frame by the cheapest correct
+    // route for the active pipeline (see waterfallViewFrameAction()).
+    void applyWaterfallViewFrameChange(double oldCenterMhz,
+                                       double oldBandwidthMhz,
+                                       double newCenterMhz,
+                                       double newBandwidthMhz);
     bool updateFrequencyPreview(double oldCenterMhz, double oldBandwidthMhz,
                                 double newCenterMhz, double newBandwidthMhz);
     void scheduleFrequencyPreviewFrame();
@@ -1249,6 +1363,7 @@ private:
                                      bool force = false);
     void applyPanDragCenter(double newCenterMhz, bool force);
     void beginPanDrag(int startX);
+    void endBandwidthDrag();
     void schedulePanDragDeferredUpdate();
     void schedulePanDragSettleUpdate();
     void scheduleFrequencyRangeSettleUpdate(double centerMhz, double bandwidthMhz);
@@ -1676,6 +1791,9 @@ private:
     std::function<bool()> m_dbmRangeCommandEligible;
     qint64 m_encoderRangeChangedMs{0};
     quint64 m_fftFrameSequence{0};
+    // The last frame as received, for `get tracedebug <pan> bins`; only
+    // updateSpectrum() writes it. See noteTraceGeometryChange().
+    SpectrumTraceBins::FrameCapture m_traceCapture;
     quint64 m_renderedFftFrameSequence{0};
     quint64 m_renderedEncoderRangeGeneration{0};
     qint64 m_renderedTraceMs{0};
@@ -2245,6 +2363,8 @@ private:
     int  m_notchMaxWidthHz{12000};
     bool m_tnfGlobalEnabled{true};
     QVector<SpotMarker> m_spotMarkers;
+    QVector<WsjtxMarker> m_wsjtxMarkers;
+    bool m_showWsjtxFreq{false};
     QVector<SwrSweepPoint> m_swrSweepPoints;
     bool   m_swrSweepRunning{false};
     double m_swrSweepCurrentFreqMhz{-1.0};
@@ -2262,6 +2382,7 @@ private:
 
     QVector<SpotCluster> m_spotClusters;
     bool m_showSpots{true};
+    bool m_spotMarkersOnPan{true};  // per-pan gate for drawSpotMarkers() (#5711)
     bool m_showSHistory{false};
     bool m_showSHistoryQrm{false};
     bool m_sHistorySnapToStep{false};
@@ -2302,6 +2423,25 @@ private:
     QPushButton* m_zoomBandBtn{nullptr};
     QPushButton* m_zoomOutBtn{nullptr};
     QPushButton* m_zoomInBtn{nullptr};
+    QPushButton* m_viewLockBtn{nullptr};
+    bool m_viewLocked{false};
+    bool m_viewLockAvailable{true};
+    QString m_viewLockUnavailableReason;
+    double m_viewHoldFraction{1.0};
+    // Last arguments of setBandSegmentZoomAvailable()/setSpanControlPlacement(),
+    // replayed whenever Lock view changes.
+    bool m_bandSegZoomAvailable{true};
+    bool m_bandSegZoomNativeSpan{false};
+    QString m_bandSegZoomBlockedReason;
+    bool m_spanControlLive{true};
+    bool m_spanControlRadioWide{false};
+    bool m_spanControlFixed{false};
+    QString viewLockZoomTip() const;
+    void updateViewLockToolTip();
+    // Lock view hold window width (PanViewLockPolicy::holdBandwidthMhz).
+    double viewLockHoldBandwidthMhz() const;
+    // Click-to-tune target: on-step, and kept inside a locked hold window.
+    double snapClickTarget(double rawMhz) const;
 
     // See setPanEdgeTaperEnabled()'s own comment.
     bool m_edgeTaperEnabled{false};
@@ -2360,7 +2500,14 @@ private:
     QImage m_overlayStatic;     // screen-space chrome — drawn ABOVE FFT
     QImage m_overlayFrequency;  // frequency-anchored markers — drawn ABOVE FFT
     QImage m_frequencyScalePreviewImage;  // narrow partial-upload staging strip
+    // Preserve only the pre-label pixels in the SmartMTR text band. Meter
+    // animation can then restore/repaint/upload this band without touching the
+    // frequency overlay, background or other screen-space chrome.
+    QImage m_smartMtrLabelBaseStrip;
+    QRect m_smartMtrLabelStripPx;
+    bool m_smartMtrLabelsDirty{false};
     bool m_overlayStaticDirty{true};
+    bool m_overlayFrequencyDirty{false};  // frequency layer only; see markFrequencyOverlayDirty()
     bool m_overlayNeedsUpload{true};
     bool m_overlayFrequencyNeedsUpload{true};
     bool m_frequencyScalePreviewNeedsUpload{false};
@@ -2471,6 +2618,9 @@ private:
     // ── panstats: per-widget frame-cost counters (automation bridge) ─────────
     // Always-on: a handful of integer adds per frame plus one QElapsedTimer
     // read per instrumented section. Snapshot/reset via panstatsSnapshot().
+    QElapsedTimer m_submissionClock;
+    QVector<qint64> m_submissionIntervalsNs;
+    static constexpr qsizetype kMaxSubmissionIntervals = 65536; // ~18 min at 60 fps
     struct PanStats {
         QElapsedTimer clock;              // wall interval since last reset
         quint64 updateSpectrumCalls{0};   // FFT frames ingested
@@ -2482,6 +2632,8 @@ private:
         quint64 overlayRebuilds{0};       // static+bg QPainter repaints
         quint64 overlayRebuildUs{0};
         quint64 overlayUploadBytes{0};    // static+bg texture bytes uploaded
+        quint64 overlayFrequencyRebuilds{0};  // frequency-layer-only repaints
+        quint64 overlayFrequencyRebuildUs{0};
         quint64 previewOverlayTransforms{0};
         quint64 previewOverlayCommitRefreshes{0};
         quint64 previewScaleRefreshes{0};
@@ -2520,6 +2672,19 @@ private:
         }
     } m_panStats;
 
+    // SmartMTR value change: GPU builds restore and re-upload only the label
+    // band; otherwise identical to markOverlayDirty("smartMtr").
+    void invalidateSmartMtrLabels();
+    // A slice frequency change: GPU builds repaint and re-upload only the
+    // frequency-anchored layer, since a tune moves nothing in the background
+    // or screen-space chrome. Falls back to markOverlayDirty() whenever the
+    // chrome reads slice positions too (see overlayRepaintForSliceChange()).
+    void markFrequencyOverlayDirty();
+    // The cursor frequency readout is on screen (same condition it paints under).
+    bool cursorReadoutShowing() const;
+    // Union of every flag's label band, in widget coordinates.
+    QRect smartMtrLabelsCoverageRect() const;
+
     // Mark the static overlay for repaint and schedule a frame update.
     // In non-GPU mode this is just update(). `cause` feeds the panstats
     // dirty-cause breakdown — annotate call sites that can fire at frame rate.
@@ -2551,6 +2716,12 @@ private:
                             double newCenterMhz, double newBandwidthMhz);
     bool reprojectSpectrum(double oldCenterMhz, double oldBandwidthMhz,
                            double newCenterMhz, double newBandwidthMhz);
+    // Called wherever the displayed or requested centre/bandwidth changes, so
+    // traceBinsSnapshot() refuses until the new geometry has settled frames.
+    void noteTraceGeometryChange() { m_traceCapture.noteGeometryChange(); }
+    // A range, centre or edge-pan request the widget sent to the radio.
+    void noteTraceGeometryRequest(double centerMhz, double bandwidthMhz);
+    bool traceGeometryInFlight() const;
 };
 
 } // namespace AetherSDR

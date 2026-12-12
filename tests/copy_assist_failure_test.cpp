@@ -3,14 +3,19 @@
 #include "AetherBuildIdentity.h"
 #include "asr/AsrCrashMarker.h"
 #include "asr/AsrEngine.h"
+#include "asr/AsrModelCatalog.h"
+#include "asr/LivePreview.h"
 #include "asr/AsrModelManager.h"
 #include "core/AppSettings.h"
 #include "gui/AsrAudioTap.h"
 #include "gui/CopyAssistController.h"
 #include "gui/CopyAssistPanel.h"
 #include "gui/CopyAssistSettings.h"
+#include "gui/CopyAssistSettingsDialog.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
@@ -42,6 +47,9 @@ int main(int argc, char** argv)
     fault.stage = QString::fromLatin1(kAsrStageDiscovery);
     fault.appVersion = QStringLiteral("test+") + QStringLiteral(AETHER_BUILD_SHA);
     CopyAssistSettings::setValue(QStringLiteral("AsrLastFault"), asrAttemptToJson(fault));
+    // A saved legacy "apple" preview recognizer must fall back silently to sherpa.
+    CopyAssistSettings::setValue(QStringLiteral("AsrLivePreviewRecognizer"),
+                                 QStringLiteral("apple"));
     CopyAssistPanel panel;
     CopyAssistController controller(nullptr, &panel);
     panel.show();
@@ -105,5 +113,72 @@ int main(int argc, char** argv)
     app.processEvents();
     expect(status->text() == QStringLiteral("Disabled") && !engine->isEnabled()
                && busy->isHidden(), "manual disable retains its ordinary status and shutdown");
+
+    // The "None" model: no backend, the live preview is the transcript. Last,
+    // because switching models rebuilds the engine the pointers above name.
+    auto* dialog = panel.findChild<CopyAssistSettingsDialog*>();
+    auto* modelCombo =
+        dialog ? dialog->findChild<QComboBox*>(QStringLiteral("CopyAssistModelCombo")) : nullptr;
+    auto* previewBox =
+        dialog ? dialog->findChild<QCheckBox*>(QStringLiteral("CopyAssistLivePreview")) : nullptr;
+    auto* recognizerCombo =
+        dialog ? dialog->findChild<QComboBox*>(QStringLiteral("CopyAssistLivePreviewRecognizer"))
+               : nullptr;
+    expect(recognizerCombo && recognizerCombo->count() == 1
+               && dialog->currentLivePreviewRecognizer() == QStringLiteral("sherpa"),
+           "the picker lists only sherpa after restoring a saved Apple choice");
+    const bool previewPossible = sherpaLivePreviewSupported();
+    const int noneIndex = modelCombo ? modelCombo->findData(QStringLiteral("none")) : -1;
+    expect(modelCombo && previewBox && (noneIndex >= 0) == previewPossible,
+           "the model list offers None exactly where a preview recognizer can run");
+    auto* speakerBox =
+        dialog ? dialog->findChild<QCheckBox*>(QStringLiteral("CopyAssistLabelSpeakers")) : nullptr;
+    // Blocked so the controller never hears the toggle: it would fetch the
+    // speaker model. The box itself still updates.
+    const auto setSpeakerBoxQuietly = [&](bool on) {
+        const QSignalBlocker quiet(dialog);
+        dialog->setLabelSpeakers(on);
+    };
+    if (!previewPossible) {
+        std::puts("[SKIP] Preview factory and None mode require sherpa-onnx");
+    } else {
+        auto* previewModels = controller.findChild<AsrModelManager*>(
+            QStringLiteral("CopyAssistPreviewModels"), Qt::FindDirectChildrenOnly);
+        if (noneIndex < 0 || !previewBox || !speakerBox || !previewModels) {
+            expect(false, "the sherpa fixture exposes the None tier, its controls and model manager");
+            return 1;
+        }
+        CopyAssistSettings::setValue(QStringLiteral("AsrLivePreview"), QStringLiteral("False"));
+        dialog->setLivePreviewChecked(false);
+        setSpeakerBoxQuietly(true);
+        modelCombo->setCurrentIndex(noneIndex);
+        app.processEvents();
+        auto* noneEngine = controller.findChild<AsrEngine*>();
+        expect(noneEngine && !noneEngine->isLivePreviewEnabled(),
+               "the preview waits for its verified model");
+        // Deliver the cache-hit notification while decoding is off. The engine
+        // installs the factory without downloading a model or starting inference.
+        emit previewModels->alreadyPresent(profile.path());
+        expect(noneEngine && noneEngine->isLivePreviewEnabled(),
+               "a saved Apple choice installs the sherpa preview factory once its model is ready");
+        expect(noneEngine && noneEngine->livePreviewTranscribes(),
+               "None builds an engine whose preview is the transcript");
+        expect(previewBox->isChecked() && !previewBox->isEnabled()
+                   && !previewBox->accessibleDescription().isEmpty(),
+               "None shows the preview setting on and locked, with the reason");
+        expect(noneEngine && !noneEngine->isSpeakerLabelingEnabled() && speakerBox->isChecked()
+                   && !speakerBox->isEnabled() && !speakerBox->accessibleDescription().isEmpty(),
+               "None labels no speakers, greying the box with the reason but keeping its check");
+        setSpeakerBoxQuietly(false); // so the next engine has no speaker model to load
+        modelCombo->setCurrentIndex(modelCombo->findData(AsrModelCatalog::defaultTierId()));
+        app.processEvents();
+        auto* whisperEngine = controller.findChild<AsrEngine*>();
+        expect(whisperEngine && !whisperEngine->livePreviewTranscribes()
+                   && !whisperEngine->isLivePreviewEnabled() && !previewBox->isChecked()
+                   && previewBox->isEnabled(),
+               "a model again gives back the operator's preview choice (off here)");
+        expect(speakerBox->isEnabled() && speakerBox->accessibleDescription().isEmpty(),
+               "a model again makes speaker labels available");
+    }
     return failures == 0 ? 0 : 1;
 }

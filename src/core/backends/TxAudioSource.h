@@ -7,13 +7,13 @@ namespace AetherSDR {
 // Where a block of transmit audio ORIGINATED, which decides whose level it is.
 // Carried by IRadioBackend::submitTxAudio(); only Hl2TxDsp::processAudioBlock()
 // acts on it.
-//   Microphone       operator-levelled: the capture chain and the AX.25 modem
-//                    (fixed kTxAfskAmplitude). The mic slider applies.
+//   Microphone       operator-levelled: the capture chain (the MIC slider is
+//                    applied before it, in TxVoiceProcessor) and the AX.25 modem
+//                    (fixed kTxAfskAmplitude).
 //   ClientLeveled    TCI/DAX client audio already power-controlled by its sender
-//                    (WSJT-X Pwr); no makeup gain (#4796). The mic slider applies
-//                    as a proportional attenuator.
+//                    (WSJT-X Pwr); no makeup gain (#4796).
 //   EngineGenerated  shaped and levelled by this engine, unattended (the WSPR
-//                    pump keys 111.6 s frames). The mic slider does NOT apply.
+//                    pump keys 111.6 s frames).
 // Three states, not a bool, because the mic and the engine's beacon need
 // different treatment since Hl2TxDsp lost its ALC makeup (#5646).
 enum class TxAudioSource {

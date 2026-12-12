@@ -4,17 +4,22 @@ name: Update Manifest
 # (RFC #5304 Phase 2; the format is docs/architecture/update-manifest.md).
 #
 # build    reads only: waits for the release's payload assets, extracts each
-#          payload, and writes manifest.json plus one patch bundle per payload
-#          and per earlier release (tools/build_update_manifest.py). Linux's
+#          payload, and writes manifest-v2.json, the GitHub-only manifest.json
+#          (RFC #6964; full downloads only once the bundles are on R2) and one patch bundle per payload and per earlier
+#          release (tools/build_update_manifest.py). Linux's
 #          `full` is the release tarball the AppImage build attached, once it
 #          is shown to hold exactly the payload's files. macOS's payload and
 #          `full` is the app tarball the macOS DMG build attached (Phase 4),
 #          with the DAX driver's source hash (hal-plugin/ at the tag).
-# publish  runs in the update-signing environment (main and v* tags only,
-#          maintainer approval): signs the manifest with the Ed25519 update key, verifies
-#          the signature against packaging/update-signing.pub, attaches the
-#          bundles to the release and puts the manifest on
-#          updates.aethersdr.com (an R2 bucket written by this job alone).
+# publish  runs in the update-signing environment (the main branch only, no
+#          approval) and runs only code fetched at the workflow's commit,
+#          never the build artifact's: signs both manifests with the Ed25519
+#          update key, verifies each signature against packaging/update-signing.pub,
+#          puts the bundles where manifest-v2.json names them (the release, or
+#          updates.aethersdr.com with UPDATE_PAYLOAD_BASE=r2) and puts both
+#          manifests on updates.aethersdr.com (an R2 bucket written only
+#          by jobs in the update-signing environment: this one and Release
+#          Offload's, which moves the files people don't download there).
 #
 # A dispatch with publish=false is a dry run: build only, the outputs kept as
 # a workflow artifact.
@@ -40,9 +45,12 @@ permissions:
   contents: read
 
 # AppImage, Windows Installer and macOS DMG trigger this, so one tag produces
-# up to three runs. They queue rather than race; GitHub keeps one pending run
-# per group, so a third trigger cancels the one still pending, and a run that
-# finds the manifest already published stops.
+# up to three runs. A run whose missing files belong to a build still running
+# stops as deferred, and that build's completion starts the run that builds the
+# manifest (macOS DMG takes hours longer than the others). They queue rather
+# than race; GitHub keeps one pending run per group, so a third trigger cancels
+# the one still pending, and a run that finds the manifest already published
+# stops.
 concurrency:
   group: update-manifest-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.workflow_run.head_branch }}
   cancel-in-progress: false
@@ -51,7 +59,7 @@ jobs:
   build:
     if: >
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (contains(fromJSON('["success", "failure", "cancelled", "timed_out"]'), github.event.workflow_run.conclusion) &&
        contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event) &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
@@ -59,7 +67,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
-      publish: ${{ steps.plan.outputs.publish }}
+      publish: ${{ steps.assets.outputs.deferred == 'true' && 'deferred' || steps.plan.outputs.publish }}
     steps:
       # The tag reaches scripts only through the environment, and only once it
       # has the shape of a stable release tag: vYY.M.patch with an optional
@@ -180,6 +188,7 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
           TARBALLS: ${{ steps.tarballs.outputs.expected }}
           APP_TARBALLS: ${{ steps.apptarballs.outputs.expected }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           want="x86_64.AppImage aarch64.AppImage Windows-x64-portable.zip"
           if [ "$TARBALLS" = true ]; then
@@ -190,6 +199,16 @@ jobs:
             app="macOS-apple-silicon.app.tar.zst macOS-intel.app.tar.zst"
           fi
           base="$want"
+          # Which build attaches each file, so a missing one can be traced to it.
+          builder() {
+            case "$1" in
+              *.AppImage|*.tar.zst) case "$1" in macOS-*) echo "macOS DMG" ;; *) echo "AppImage" ;; esac ;;
+              *.zip) echo "Windows Installer" ;;
+            esac
+          }
+          status_of() {
+            gh run list --workflow "$1" --branch "$TAG" --limit 1 --json status --jq '.[0].status // ""'
+          }
           for i in $(seq 1 90); do
             names=$(gh release view "$TAG" --json assets --jq '[.assets[].name] | join(" ")')
             # The macOS app tarballs are waited for only while the tag's macOS
@@ -222,6 +241,24 @@ jobs:
               echo "macos=$macos" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            # A build-triggered run does not wait out a build still running:
+            # that build's own completion triggers the run that publishes.
+            # A dispatch keeps waiting, since nothing follows it.
+            if [ "$EVENT_NAME" = workflow_run ]; then
+              for w in $missing; do
+                b=$(builder "$w")
+                [ -n "$b" ] || continue
+                # Only a build known to be in flight starts a later run. No run
+                # for the tag, or a failed query, keeps waiting and ends red.
+                case "$(status_of "$b")" in
+                  queued|in_progress|waiting|requested|pending)
+                    echo "::notice::Deferred: $b is still running and will start the run that builds this manifest."
+                    echo "deferred=true" >> "$GITHUB_OUTPUT"
+                    exit 0
+                    ;;
+                esac
+              done
+            fi
             echo "Waiting for:$missing  ($i/90)"
             sleep 20
           done
@@ -229,19 +266,31 @@ jobs:
           exit 1
 
       - name: Install unsquashfs and zstd
-        if: ${{ steps.plan.outputs.publish != 'already' }}
+        if: ${{ steps.plan.outputs.publish != 'already' && steps.assets.outputs.deferred != 'true' }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q squashfs-tools zstd
 
-      - name: Build the manifest and patch bundles
-        if: ${{ steps.plan.outputs.publish != 'already' }}
+      # Two manifests (RFC #6964): manifest-v2.json for the bridge client,
+      # and manifest.json, GitHub downloads only, for copies without it: the
+      # same patches while they are on the release page, full downloads only
+      # once they are on updates.aethersdr.com. The UPDATE_PAYLOAD_BASE repository variable says where
+      # manifest-v2.json puts the patch bundles: unset or "github" keeps them
+      # on the release page; "r2" puts them on updates.aethersdr.com.
+      - name: Build the manifests and patch bundles
+        if: ${{ steps.plan.outputs.publish != 'already' && steps.assets.outputs.deferred != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.tag.outputs.tag }}
           TARBALLS: ${{ steps.tarballs.outputs.expected }}
           MACOS: ${{ steps.assets.outputs.macos }}
+          PAYLOAD_BASE: ${{ vars.UPDATE_PAYLOAD_BASE }}
         run: |
+          payload_base="${PAYLOAD_BASE:-github}"
+          case "$payload_base" in
+            github|r2) ;;
+            *) echo "::error::UPDATE_PAYLOAD_BASE must be github or r2."; exit 1 ;;
+          esac
           # --fetch-from-github requires every payload: a download that still
           # fails after retries stops the run rather than leaving a platform out.
           no_tarballs=
@@ -255,12 +304,12 @@ jobs:
           # shellcheck disable=SC2086
           python3 "$RUNNER_TEMP/tool/build_update_manifest.py" --tag "$TAG" --out update-out \
             --fetch-from-github --depth 4 --work "$RUNNER_TEMP/update-work" \
-            --public-key "$RUNNER_TEMP/tool/update-signing.pub" $no_tarballs $macos
-          cp "$RUNNER_TEMP/tool/publish_update_manifest.py" "$RUNNER_TEMP/tool/build_update_manifest.py" update-out/
+            --public-key "$RUNNER_TEMP/tool/update-signing.pub" --payload-base "$payload_base" \
+            $no_tarballs $macos
           ls -l update-out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ steps.plan.outputs.publish != 'already' }}
+        if: ${{ steps.plan.outputs.publish != 'already' && steps.assets.outputs.deferred != 'true' }}
         with:
           name: update-manifest-${{ steps.tag.outputs.tag }}
           path: update-out/
@@ -286,53 +335,74 @@ jobs:
           name: update-manifest-${{ needs.build.outputs.tag }}
           path: update-out
 
-      - name: Fetch the public key
+      # The artifact is data only: the code that runs beside the key comes
+      # from the workflow's own commit, as the public key does, never from
+      # the build job, which unpacks the release's payloads.
+      - name: Fetch the public key and the publisher
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
-          gh api "repos/$GH_REPO/contents/packaging/update-signing.pub?ref=$WORKFLOW_SHA" \
-            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/update-signing.pub"
+          for f in packaging/update-signing.pub tools/publish_update_manifest.py \
+                   tools/build_update_manifest.py; do
+            gh api "repos/$GH_REPO/contents/$f?ref=$WORKFLOW_SHA" \
+              -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/$(basename "$f")"
+            test -s "$RUNNER_TEMP/$(basename "$f")"
+          done
           openssl pkey -pubin -in "$RUNNER_TEMP/update-signing.pub" -noout
 
       # Sign, then verify against the committed public key before anything
       # is uploaded: a wrong or rotated secret fails here, loudly, instead of
       # publishing a manifest no client can verify.
-      # The key signs only a schema-1 manifest for THIS tag, with a key_id,
-      # whose every URL is one of this release's downloads; checked before
-      # the key is written to disk.
-      - name: Sign and verify the manifest
+      # The key signs only schema-1 manifests for THIS tag, with a key_id,
+      # whose every URL is one of this release's downloads. manifest.json
+      # names GitHub only: identical to manifest-v2.json while the patch
+      # bundles are on the release page, full downloads only once they are on
+      # updates.aethersdr.com. Checked before the key is written to disk.
+      - name: Sign and verify the manifests
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
-          python3 update-out/publish_update_manifest.py validate --tag "$TAG" --dir update-out
+          python3 "$RUNNER_TEMP/publish_update_manifest.py" validate --tag "$TAG" --dir update-out
           key="$RUNNER_TEMP/update-signing.pem"
           trap 'rm -f "$key"' EXIT
           ( umask 077; printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key" )
-          openssl pkeyutl -sign -rawin -inkey "$key" -in update-out/manifest.json \
-            -out update-out/manifest.json.sig
-          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/update-signing.pub" \
-            -in update-out/manifest.json -sigfile update-out/manifest.json.sig
-          test "$(stat -c %s update-out/manifest.json.sig)" = 64
+          for m in manifest-v2.json manifest.json; do
+            openssl pkeyutl -sign -rawin -inkey "$key" -in "update-out/$m" \
+              -out "update-out/$m.sig"
+            openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/update-signing.pub" \
+              -in "update-out/$m" -sigfile "update-out/$m.sig"
+            test "$(stat -c %s "update-out/$m.sig")" = 64
+          done
 
+      # Bundles go on the release page only while manifest-v2.json names them
+      # there; with UPDATE_PAYLOAD_BASE=r2 the publish step below uploads
+      # them to updates.aethersdr.com instead, before any manifest.
       - name: Attach the patch bundles to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
+          base=$(python3 "$RUNNER_TEMP/publish_update_manifest.py" payload-base --tag "$TAG" --dir update-out)
+          echo "Patch bundles: $base"
+          if [ "$base" != github ]; then
+            exit 0
+          fi
           shopt -s nullglob
           bundles=(update-out/*.update.tar)
           if [ ${#bundles[@]} -gt 0 ]; then
             gh release upload "$TAG" "${bundles[@]}" --clobber
           fi
 
-      # tools/publish_update_manifest.py writes the release's pair, reads it
-      # back and verifies it, then promotes latest/ only when this is GitHub's
-      # latest release AND latest/ does not already name a newer one (re-read
-      # just before the write; this job's concurrency group closes the rest).
+      # tools/publish_update_manifest.py uploads any bundles manifest-v2.json
+      # names on updates.aethersdr.com and checks their SHA-256, writes the
+      # release's two pairs, reads them back and verifies them, then promotes
+      # both latest/ pairs only when this is GitHub's latest release AND
+      # neither latest/ manifest already names a newer one (re-read just
+      # before the write; this job's concurrency group closes the rest).
       # R2's S3 API with a token scoped to this one bucket (its id is the
       # access key, the SHA-256 of its value the secret), signed by curl
       # itself: no third-party uploader holds the credentials.
@@ -346,7 +416,7 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-          python3 update-out/publish_update_manifest.py publish --tag "$TAG" --latest-tag "$latest" \
+          python3 "$RUNNER_TEMP/publish_update_manifest.py" publish --tag "$TAG" --latest-tag "$latest" \
             --public-key "$RUNNER_TEMP/update-signing.pub" --dir update-out
 
       # What clients see, through the public site: complete, or this fails.
@@ -357,7 +427,7 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-          state=$(python3 update-out/publish_update_manifest.py check --tag "$TAG" \
+          state=$(python3 "$RUNNER_TEMP/publish_update_manifest.py" check --tag "$TAG" \
             --latest-tag "$latest" --public-key "$RUNNER_TEMP/update-signing.pub")
           echo "Publication of $TAG: $state"
           test "$state" = complete

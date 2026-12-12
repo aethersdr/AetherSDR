@@ -361,6 +361,7 @@ WDSP_API void SetType (int channel, int type);
 
 WDSP_API void SetTXACompressorGain (int channel, double gain);
 WDSP_API void SetTXACompressorRun (int channel, int run);
+WDSP_API void SetTXACompressorBypass (int channel, int bypass);   /* AetherSDR patch 25 */
 
 /*  ---- dexp.c ------------------------------------------------------------ */
 
@@ -521,6 +522,7 @@ WDSP_API void SetRXAFMSQMP (int channel, int mp);
 WDSP_API void SetRXAFMSQNC (int channel, int nc);
 WDSP_API void SetRXAFMSQRun (int channel, int run);
 WDSP_API void SetRXAFMSQThreshold (int channel, double threshold);
+WDSP_API int GetRXAFMSQGateOpen (int channel);   // AetherSDR patch 24
 
 /*  ---- gain.c ------------------------------------------------------------ */
 

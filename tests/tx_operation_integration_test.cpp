@@ -1,6 +1,12 @@
+#include "FlexCommandTestSupport.h"
+#include "FlexSliceStatusTestSupport.h"
+#include "FlexRadioStatusTestSupport.h"
 // Socket-free production-path tests. Only an injected transport recorder is
 // used; no radio, peer, listener, discovery or transmitter is opened.
+#include "core/backends/flex/FlexCwxStatus.h"
+#include "core/backends/flex/FlexStatusIngress.h"
 #include "TestSettingsProfile.h"
+#include "TestEventLoop.h"
 #include "TxTestAuthority.h"
 #include "CwxControlTestFixture.h"
 #include "models/RadioModel.h"
@@ -8,7 +14,9 @@
 #include "core/TxGrantManager.h"
 #include "core/SerialPortController.h"
 #include "models/SliceModel.h"
+#include "core/backends/DaxTxStream.h"
 #include "core/backends/flex/FlexBackend.h"
+#include "core/backends/flex/FlexCwControls.h"
 #include "core/backends/flex/FlexPttWireSession.h"
 #include "core/backends/flex/CommandParser.h"
 #include "core/ClientQuindarTone.h"
@@ -16,24 +24,36 @@
 #include "core/RigctlProtocol.h"
 #include "core/SmartCatProtocol.h"
 #include "core/AudioEngine.h"
+#include "core/DaxTxAudioPermit.h"
 #include "core/TciServer.h"
+#include "core/backends/sim/SimBackend.h"
 #include "core/LocalVoiceKeyerStore.h"
 #include "core/VoiceKeyerSettings.h"
+#include "core/TxOffDelaySettings.h"
+#include "core/AppSettings.h"
 #include "models/VoiceKeyer.h"
 #include "models/VoiceKeyerController.h"
 #ifdef HAVE_WEBSOCKETS
+#include "core/TciAudioHeader.h"
 #include "core/TciClient.h"
+#include "core/TciIoWorker.h"
+#include "core/TciKeepAlive.h"
+#include "core/TciProtocol.h"
 #endif
 
 #include <QCoreApplication>
+#include <QJsonDocument>
+#include <QLoggingCategory>
 #include <QEvent>
 #include <QEventLoop>
 #include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTimer>
 #include <QThread>
 #include <QtEndian>
 #include <cstdio>
+#include <algorithm>
 #include <memory>
 #include <limits>
 #include <vector>
@@ -43,6 +63,14 @@ using namespace AetherSDR;
 namespace AetherSDR {
 class TxOperationIntegrationTestAccess {
 public:
+    static void clientStatus(RadioModel& radio, quint32 handle, bool localPtt, bool full)
+    {
+        observeRadioStatus(radio, QStringLiteral("client 0x%1%2").arg(handle, 0, 16)
+            .arg(full ? QStringLiteral(" connected") : QString()), {{"local_ptt", localPtt ? "1" : "0"}});
+    }
+    static void connectInert(RadioConnection& connection)
+    { connection.m_state.store(ConnectionState::Connected); }
+    static void resetInert(RadioConnection& connection) { connection.resetSessionState(); }
     static void setClientIdentity(RadioConnection& connection, quint32 handle)
     {
         connection.m_handle.store(handle);
@@ -72,6 +100,30 @@ public:
         if (connection) {
             connection->m_handle.store(handle);
         }
+        radio.publishDaxTxOwnership();
+    }
+    static void observeTciDaxStream(RadioModel& radio, const DaxTxStreamDelta& delta)
+    {
+        // Test injection omits the production Flex decoder bindings. Supply both
+        // audio identity and DAX-selection observations; decoding is tested separately.
+        AudioStreamDelta audio;
+        audio.streamId = delta.streamId;
+        audio.kind = AudioStreamKind::DaxTransmit;
+        audio.clientHandle = delta.clientHandle;
+        audio.removed = delta.removed;
+        audio.invalidOwner = delta.invalidOwner;
+        radio.applyAudioStreamDelta(audio);
+        radio.observeDaxTxStream(delta);
+    }
+    static void bindAudioEncoder(RadioModel& radio, FlexBackend& encoder)
+    {
+        FlexCommandTestAccess::bind(radio, encoder);
+    }
+    static std::function<void(int, const QString&)> takeDaxCreateReply(RadioModel& radio)
+    {
+        QCoreApplication::sendPostedEvents(radio.m_connection, QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(&FlexCommandTestAccess::session(radio), QEvent::MetaCall);
+        return FlexCommandTestAccess::takeFirstReply(radio);
     }
     static bool tciPromotion(TciServer& server, int sliceId)
     {
@@ -93,6 +145,87 @@ public:
         client.txProducer = radio.registerTxProducer(&socket);
         server.m_clients.append(std::move(client));
     }
+    // A client whose text goes the production route: onTextMessage -> TciProtocol.
+    static void addTciTextClient(TciServer& server, TciClient& socket, RadioModel& radio)
+    {
+        addTciClient(server, socket, radio);
+        server.clientStateFor(&socket)->protocol =
+            new TciProtocol(&radio, &server.m_routingState, &server.m_trxMap);
+        QObject::connect(&socket, &TciClient::textMessageReceived, &server, &TciServer::onTextMessage);
+        QObject::connect(&socket, &TciClient::disconnected, &server, &TciServer::onClientDisconnected);
+    }
+    static void tciText(TciClient& socket, const QString& text)
+    {
+        emit socket.textMessageReceived(text);
+        for (int i = 0; i < 5; ++i) {
+            QCoreApplication::processEvents();
+        }
+    }
+    static TxCoordinator::Request tciProducerRequest(TciServer& server, TciClient& socket)
+    {
+        return server.clientStateFor(&socket)->txProducer.request();
+    }
+    static void addNativeTciClient(TciServer& server, TciClient& socket, RadioModel& radio,
+                                   bool activated = true, bool holdText = false)
+    {
+        addTciClient(server, socket, radio);
+        TciServer::ClientState* state = server.clientStateFor(&socket);
+        std::unique_ptr<TciProtocol> protocol = std::make_unique<TciProtocol>(
+            &radio, &server.m_routingState, &server.m_trxMap);
+        state->protocol = protocol.release(); // existing controller owns protocol teardown
+        QObject::connect(&socket, &TciClient::textMessageReceived,
+                         &server, &TciServer::onTextMessage);
+        TciIoWorker::Client native;
+        native.lifetime = socket.lifetime;
+        native.activated = activated;
+        native.textInFlight = holdText;
+        if (activated) { native.producer = state->txProducer; }
+        server.m_io->m_clients.insert(socket.id(), std::move(native));
+    }
+    static void nativeTciText(TciServer& server, TciClient& socket, const QString& text)
+    {
+        server.m_io->receiveText(socket.id(), text);
+    }
+    static qsizetype queuedNativeTciTexts(const TciServer& server, const TciClient& socket)
+    {
+        const auto client = server.m_io->m_clients.constFind(socket.id());
+        return client == server.m_io->m_clients.cend() ? 0
+            : static_cast<qsizetype>(client->texts.size());
+    }
+    static DaxTxAudioPermit queuedNativeTciPermit(const TciServer& server, const TciClient& socket)
+    {
+        const auto client = server.m_io->m_clients.constFind(socket.id());
+        return client != server.m_io->m_clients.cend() && !client->texts.empty()
+            ? client->texts.front().daxPermit : DaxTxAudioPermit::blocked();
+    }
+    static TxCoordinator::Request queuedNativeTciRequest(const TciServer& server, const TciClient& socket)
+    {
+        const auto client = server.m_io->m_clients.constFind(socket.id());
+        return client != server.m_io->m_clients.cend() && !client->texts.empty()
+            ? client->texts.front().input : TxCoordinator::Request{};
+    }
+    static void releaseNativeTciText(TciServer& server, TciClient& socket, bool activate)
+    {
+        if (activate) {
+            server.m_io->activate(socket.id(), server.clientStateFor(&socket)->txProducer);
+        } else {
+            server.m_io->m_clients[socket.id()].textInFlight = false;
+            server.m_io->dispatchText(socket.id());
+        }
+    }
+    // The I/O worker captures the next text's request but holds it from the
+    // model, as a busy event loop would.
+    static void holdNativeTciText(TciServer& server, TciClient& socket)
+    {
+        server.m_io->m_clients[socket.id()].textInFlight = true;
+    }
+    static TxCoordinator::Request tciClientRequest(TciServer& server, TciClient& socket)
+    { return server.clientStateFor(&socket)->pttRequest; }
+    static TxCoordinator::Context tciMedia(const TciServer& server) { return server.m_tciTxContext; }
+    static bool tciWantsAudio(const TciServer& server) { return server.m_tciPttWantsAudio; }
+    static bool hasDeferredTciRequest(const TciServer& server) { return server.m_pendingTrxRequest.has_value(); }
+    static bool deferredTciWantsAudio(const TciServer& server)
+    { return server.m_pendingTrxRequest && server.m_pendingTrxRequest->wantsAudio; }
     static void tciRequest(TciServer& server, TciClient& socket, bool on, int receiver = 0)
     {
         server.handleTrxRequest(&socket, {receiver, on, QStringLiteral("tci")});
@@ -109,6 +242,10 @@ public:
     static void discardTciInputs(TciServer& server, TciClient& socket)
     {
         server.clientStateFor(&socket)->txProducer.discardInputs();
+    }
+    static void invalidateTciProducer(TciServer& server, TciClient& socket)
+    {
+        server.clientStateFor(&socket)->txProducer.invalidate();
     }
     static void deferTciRoute(TciServer& server) { server.m_routeTransitionInFlight = true; }
     static void drainTciRoute(TciServer& server)
@@ -135,6 +272,40 @@ public:
     }
     // Incremented only for a frame that passed the ownership + header gates.
     static qint64 tciAudioBlocks(const TciServer& server) { return server.m_io->m_txAudioBlocks; }
+    // Keepalive seams: an injected clock and a transport that never reports
+    // the abort back, as a dead peer's socket may not.
+    static void injectTciKeepAlive(TciServer& server, TciClient& socket, const qint64* now,
+                                   int* pings, int* aborts)
+    {
+        TciIoWorker& io = *server.m_io;
+        io.m_keepAliveNow = [now] { return *now; };
+        io.m_keepAlivePing = [pings](quint64) { ++*pings; };
+        io.m_keepAliveAbort = [aborts](quint64) { ++*aborts; };
+        io.m_clients[socket.id()].keepAlive = TciKeepAlive(*now);
+    }
+    static void tciKeepAliveTick(TciServer& server) { server.m_io->checkKeepAlive(); }
+    // TX audio straight into the IO worker, with the transmit holder and the
+    // coordinator context set by hand: no listener, no socket.
+    static void tciReceiveBinary(TciServer& server, quint64 client, const QByteArray& frame)
+    {
+        server.m_io->receiveBinary(client, frame);
+    }
+    static void setTciTxHolder(TciServer& server, quint64 client, const TxCoordinator::Context& context)
+    {
+        server.m_io->m_txClient = client;
+        server.m_io->m_tciTxContext = context;
+    }
+    static QJsonObject tciTxAudio(const TciServer& server) { return server.m_io->txAudioSnapshot(); }
+    // The worker's own close path: live goes false and the producer is
+    // invalidated before the controller hears clientClosed.
+    static void dropNativeTciClient(TciServer& server, TciClient& socket)
+    {
+        server.m_io->socketDisconnected(socket.id());
+    }
+    static void wireTciDisconnect(TciServer& server, TciClient& socket)
+    {
+        QObject::connect(&socket, &TciClient::disconnected, &server, &TciServer::onClientDisconnected);
+    }
 #endif
     static void transmitDelta(RadioModel& radio, const TransmitDelta& delta)
     {
@@ -142,8 +313,26 @@ public:
     }
     static bool cwxDrainArmed(const RadioModel& radio) { return radio.m_cwxDrainArmed; }
     static bool txSessionClosing(const RadioModel& radio) { return radio.m_txSessionClosing; }
-    static qsizetype pendingReplies(const RadioModel& radio) { return radio.m_pendingCallbacks.size(); }
+    static qsizetype pendingReplies(const RadioModel& radio) { return FlexCommandTestAccess::pending(const_cast<RadioModel&>(radio)); }
     static TxCoordinator& coordinator(RadioModel& radio) { return radio.m_txCoordinator; }
+    // Host transmit time-out (RFC #7021): injected clock, hand-emitted keyed edge.
+    static void txTimeoutClock(RadioModel& radio, qint64* now)
+    { radio.m_txTimeout.setClock([now] { return *now; }); }
+    static void radioKeyedEdge(RadioModel& radio, bool on)
+    {
+        radio.m_radioTransmitting = on;
+        emit radio.radioTransmittingChanged(on);
+    }
+    static void txTimeoutTick(RadioModel& radio) { radio.onTxTimeoutTick(); }
+#ifdef HAVE_WEBSOCKETS
+    // What abortTciPtt()'s 1250 ms fail-closed barrier does when it ends with
+    // the radio idle: lift it and drain the deferred PTT input.
+    static void endTciUnkeyBarrier(TciServer& server)
+    {
+        server.m_tciPttCancelPending = false;
+        server.drainDeferredRoutingAndPtt();
+    }
+#endif
     static void stopEvidence(RadioModel& radio, const TxStopEvidence& evidence)
     {
         radio.acknowledgeIndependentTxStop(evidence);
@@ -163,44 +352,31 @@ public:
     }
     static void bindTxEncoder(RadioModel& radio, FlexBackend& encoder)
     {
-        encoder.setTxCommandSink([&radio](const QString& command, const TxCoordinator::Command& fence) {
-            radio.sendTxKeyingCommand(command, fence);
-        });
+        FlexCommandTestAccess::bind(radio, encoder);
     }
     static void bindCwxEncoder(RadioModel& radio, FlexBackend& encoder)
     {
-        encoder.setCwxConfigurationSink([&radio](const QString& wire, const RadioControlFence& current) {
-            return radio.sendCwxConfigurationCommand(wire, current);
-        });
-        encoder.setCwxCommandSink([&radio](const QString& wire, const TxCoordinator::Command& command,
-                                          const RadioControlFence& current, FlexBackend::CommandReply reply) {
-            return radio.sendTxTcpCommand(wire, command.operation, command.keying,
-                [completion = command.completion] { completion.finish(); }, std::move(reply), current);
-        });
+        FlexCommandTestAccess::bind(radio, encoder);
     }
-    static void injectTcp(RadioModel& radio, RadioConnection& connection, QStringList& commands)
+    static void injectTcp(RadioModel& radio, RadioConnection& connection, QStringList& commands);
+    static void teardownWithPendingReply(RadioModel& radio, FlexCommandTestAccess::Reply callback)
     {
-        connection.m_commandSinkForTest = [&commands](quint32, const QString& command) { commands << command; };
-        radio.m_family = QStringLiteral("flex");
-        radio.m_connection = &connection;
-    }
-    static void teardownWithPendingReply(RadioModel& radio, RadioModel::ResponseCallback callback)
-    {
-        radio.m_pendingCallbacks.insert(1234, std::move(callback));
+        FlexCommandTestAccess::insertReply(FlexCommandTestAccess::session(radio), 1234, std::move(callback));
         radio.teardownBackend();
     }
     static void insertPendingReply(RadioModel& radio, quint32 sequence,
-                                   RadioModel::ResponseCallback callback)
+                                   FlexCommandTestAccess::Reply callback)
     {
-        radio.m_pendingCallbacks.insert(sequence, std::move(callback));
+        FlexCommandTestAccess::insertReply(FlexCommandTestAccess::session(radio), sequence, std::move(callback));
     }
     static qsizetype pendingReplyCount(const RadioModel& radio)
     {
-        return radio.m_pendingCallbacks.size();
+        return FlexCommandTestAccess::pending(const_cast<RadioModel&>(radio));
     }
     static void disconnect(RadioModel& radio)
     {
         radio.onDisconnected();
+        FlexCommandTestAccess::session(radio).retire(QStringLiteral("Disconnected."));
     }
     static RadioConnection* connection(RadioModel& radio)
     {
@@ -208,10 +384,25 @@ public:
     }
     static quint32 firstPendingReplySequence(const RadioModel& radio)
     {
-        return radio.m_pendingCallbacks.isEmpty() ? 0 : radio.m_pendingCallbacks.cbegin().key();
+        return FlexCommandTestAccess::firstSequence(const_cast<RadioModel&>(radio));
+    }
+    static void primeInertSession(RadioModel& radio)
+    {
+        QMetaObject::invokeMethod(radio.m_connection, [connection = radio.m_connection] {
+            if (!connection->m_commandSinkForTest) {
+                connection->m_commandSinkForTest = [](quint32, const QString&) {};
+            }
+        }, Qt::BlockingQueuedConnection);
+        radio.m_connection->m_state.store(ConnectionState::Connected);
+        radio.m_txSessionClosing = false;
+        radio.m_sessionCommands = SessionCommandGuard::create();
+        radio.m_sessionWire = radio.m_connection;
+        radio.m_sessionWireGeneration = radio.m_connection->commandSessionGeneration();
+        FlexCommandTestAccess::session(radio);
     }
     static void beginMultiFlexProbe(RadioModel& radio)
     {
+        primeInertSession(radio);
         radio.peekForMultiFlexConflictThen([] {});
     }
     static bool hasMultiFlexContinuation(const RadioModel& radio)
@@ -221,11 +412,13 @@ public:
     static void disconnectClientsThen(RadioModel& radio, const QList<quint32>& handles,
                                       std::function<void()> continuation)
     {
+        primeInertSession(radio);
         radio.disconnectClientHandlesThen(handles, std::move(continuation));
     }
     static void primeGuiRegistration(RadioModel& radio, PanadapterStream& stream,
                                      QStringList& commands)
     {
+        primeInertSession(radio);
         radio.m_family = QStringLiteral("flex");
         radio.m_panStream = &stream;
         radio.m_connection->m_commandSinkForTest =
@@ -243,28 +436,26 @@ public:
         radio.m_family = QStringLiteral("flex");
         radio.m_connection->m_commandSinkForTest =
             [&commands](quint32, const QString& c) { commands << c; };
-        radio.m_rxAudio.streamId = 0x12345678;
+        radio.m_connection->m_state.store(ConnectionState::Connected);
+        FlexCommandTestAccess::session(radio);
+        radio.m_connection->m_handle.store(0x71);
+        AudioStreamDelta audio;
+        audio.streamId = 0x12345678;
+        audio.kind = AudioStreamKind::RemoteReceive;
+        audio.clientHandle = 0x71;
+        radio.applyAudioStreamDelta(audio);
+        radio.m_rxAudio.streamId = audio.streamId;
         radio.createAudioStream();   // `stream remove` whose callback chains more sendCmds
     }
     static bool intentionalDisconnect(const RadioModel& radio) { return radio.m_intentionalDisconnect; }
     static bool reconnectArmed(const RadioModel& radio) { return radio.m_reconnectTimer.isActive(); }
-    static void setNetCwIdentity(RadioModel& radio, RadioConnection& connection, quint32 handle)
-    {
-        connection.m_handle = handle;
-        radio.m_netCwIndex = 37;
-        radio.m_netCwClock.invalidate();
-    }
-    static void resetNetCwClock(RadioModel& radio) { radio.m_netCwClock.invalidate(); }
+    static void captureCwLifecycle(RadioModel& radio, QStringList& commands);
+    static void closeTxAdmission(RadioModel& radio) { radio.resetTxOperations(); }
+    static void setNetCwIdentity(RadioModel& radio, RadioConnection& connection, quint32 handle);
+    static void resetNetCwClock(RadioModel& radio);
     static void injectNetCwTransport(RadioModel& radio, PanadapterStream& stream,
-                                    std::function<void(const QByteArray&)> sink)
-    {
-        // No init(), start(), sockets, or synthetic firmware. Only replace
-        // the final writer and drive the real public CW methods/scheduler.
-        stream.m_packetSinkForTest = std::move(sink);
-        radio.m_family = QStringLiteral("flex");
-        radio.m_panStream = &stream;
-        radio.m_netCwStreamId = 0x12345678;
-    }
+                                    std::function<void(const QByteArray&)> sink);
+
 };
 } // namespace AetherSDR
 
@@ -291,6 +482,12 @@ public:
     std::function<void(const TxCoordinator::Operation&)> cwTextWriter;
     Writer cwTextQueueWriter;
     std::vector<RadioControlCompletion> selectionReplies;
+    std::function<ReceiveDispatch(const AudioStreamRequest&, const AudioStreamCompletion&)> audioWriter;
+    ReceiveDispatch requestAudioStream(const AudioStreamRequest& request,
+                                       const AudioStreamCompletion& completion) override
+    {
+        return audioWriter ? audioWriter(request, completion) : ReceiveDispatch::Unsupported;
+    }
     ReceiveDispatch requestTxSlice(int, bool, const RadioControlCompletion& completion,
                                    const RadioControlFence& current) override
     {
@@ -305,6 +502,24 @@ public:
         caps.hasRadioSideCwKeyer = true;
         caps.hasTuner = true;
     }
+    QList<RadioControlCompletion> localPttReplies;
+    ReceiveDispatch requestLocalPtt(const RadioControlCompletion& done, const RadioControlFence& current) override
+    {
+        if (!current()) { return ReceiveDispatch::Unsupported; }
+        localPttReplies << done;
+        return ReceiveDispatch::Dispatched;
+    }
+    std::unique_ptr<FlexCwControls> cwControls;
+    ReceiveDispatch requestCwControl(const CwControlRequest& request, const TxCoordinator::Command& command) override
+    {
+        if (cwControls) { return cwControls->request(request, command); }
+        if (request.kind == CwControlRequest::Kind::PttEnvelope) {
+            return IRadioBackend::requestCwControl(request, command);
+        }
+        setCwKeying(request.down, request.breakIn, request.breakInDelayMs, command.operation, command.completion);
+        return ReceiveDispatch::Dispatched;
+    }
+    void retireCwTransport() override { if (cwControls) { cwControls->retire(); } }
     int txAudioFrames{0};
     TxCoordinator::Context capturedTransmitContext() const { return transmitContext(); }
     void submitTxAudio(const QByteArray&, int, TxAudioSource,
@@ -385,6 +600,59 @@ public:
     void abortCwText(const TxCoordinator::Operation&, const TxCoordinator::Completion&) override { *commands << "cwx:abort"; }
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
 };
+
+} // namespace
+namespace AetherSDR {
+void TxOperationIntegrationTestAccess::injectTcp(RadioModel& radio, RadioConnection& connection, QStringList& commands)
+{
+    connection.m_state.store(ConnectionState::Connected);
+    connection.m_commandSinkForTest = [&commands](quint32, const QString& command) { commands << command; };
+    radio.m_family = QStringLiteral("flex");
+    radio.m_connection = &connection;
+    auto* backend = static_cast<RecordingBackend*>(radio.m_backend.get());
+    if (!backend->cwControls) { backend->cwControls = std::make_unique<FlexCwControls>(nullptr); }
+    backend->cwControls->setTxSink([&radio](const QString& command, const TxCoordinator::Command& fence) {
+        return FlexCommandTestAccess::tx(radio, command, fence);
+    });
+}
+void TxOperationIntegrationTestAccess::captureCwLifecycle(RadioModel& radio, QStringList& commands)
+{
+    auto& controls = *static_cast<RecordingBackend*>(radio.m_backend.get())->cwControls;
+    controls.m_current = [&radio] { return !radio.m_txSessionClosing; };
+    controls.setTxSink([&commands](const QString& command, const TxCoordinator::Command& fence) {
+        const TxCoordinator::Dispatch dispatch = fence.beginDispatch(TxCoordinator::monotonicMs());
+        if (dispatch) { commands << command; }
+        return bool(dispatch);
+    });
+}
+void TxOperationIntegrationTestAccess::setNetCwIdentity(RadioModel& radio, RadioConnection& connection, quint32 handle)
+{
+    connection.m_handle = handle;
+    auto& controls = *static_cast<RecordingBackend*>(radio.m_backend.get())->cwControls;
+    controls.m_handle = handle;
+    controls.m_index = 37;
+    controls.m_clockStartMs = -1;
+}
+void TxOperationIntegrationTestAccess::resetNetCwClock(RadioModel& radio)
+{
+    static_cast<RecordingBackend*>(radio.m_backend.get())->cwControls->m_clockStartMs = -1;
+}
+void TxOperationIntegrationTestAccess::injectNetCwTransport(RadioModel& radio, PanadapterStream& stream,
+                                                          std::function<void(const QByteArray&)> sink)
+{
+    stream.m_packetSinkForTest = std::move(sink);
+    radio.m_family = QStringLiteral("flex");
+    radio.m_panStream = &stream;
+    auto* backend = static_cast<RecordingBackend*>(radio.m_backend.get());
+    if (!backend->cwControls) { backend->cwControls = std::make_unique<FlexCwControls>(&stream); }
+    backend->cwControls->m_stream = &stream;
+    backend->cwControls->m_streamId = 0x12345678;
+    backend->cwControls->setTxSink([&radio](const QString& command, const TxCoordinator::Command& fence) {
+        return FlexCommandTestAccess::tx(radio, command, fence);
+    });
+}
+} // namespace AetherSDR
+namespace {
 
 struct Fixture {
     // Recorder outlives the RadioModel's backend and its shutdown cleanup.
@@ -598,7 +866,7 @@ void flexSharedProtocolEligibility()
 {
     FlexBackend backend;
     quint32 sequence = 100;
-    backend.setIndependentTxSequenceProvider([&sequence] { return ++sequence; });
+    backend.setIndependentTxSequenceProviderForTest([&sequence] { return ++sequence; });
     for (QStringView model : {u"FLEX-6300", u"FLEX-6400", u"FLEX-6400M", u"FLEX-6500",
              u"FLEX-6600", u"FLEX-6600M", u"FLEX-6700", u"FLEX-8400", u"FLEX-8400M",
              u"FLEX-8600", u"FLEX-8600M"}) {
@@ -614,7 +882,7 @@ void flexSharedProtocolEligibility()
     TxOperationIntegrationTestAccess::flexPrologue(backend, QStringLiteral("2.0.0.0"));
     check(backend.independentTxControl().activities == 0, "unknown TCP API has no independent backend TX activity");
     TxOperationIntegrationTestAccess::flexPrologue(backend, QStringLiteral("1.4.0.0"));
-    backend.setIndependentTxSequenceProvider({});
+    backend.setIndependentTxSequenceProviderForTest({});
     check(backend.independentTxControl().activities == 0, "shared command sequence provider is still required");
 }
 
@@ -1083,15 +1351,16 @@ void flexEncoding()
     TxTestAuthority authority;
     QStringList commands;
     FlexBackend backend;
-    backend.setCommandSink([&](const QString& command) { commands << command; });
+    backend.setCommandSinkForTest([&](const QString& command) { commands << command; });
     backend.setKeying(true, authority.operation);
     backend.setTune(true, 10, authority.operation);
     backend.setAtu(true, authority.operation);
     check(commands.isEmpty(), "primary Flex keying never falls back to an unfenced generic sink");
     std::vector<bool> keying;
-    backend.setTxCommandSink([&](const QString& command, const TxCoordinator::Command& fence) {
+    backend.setTxCommandSinkForTest([&](const QString& command, const TxCoordinator::Command& fence) {
         commands << command;
         keying.push_back(fence.keying);
+        return true;
     });
     backend.setKeying(true, authority.operation);
     backend.setKeying(false, authority.operation);
@@ -1311,7 +1580,7 @@ void pendingCallbackDisconnectExpiry()
         const bool invoked = QMetaObject::invokeMethod(
             connection, "commandResponse", Qt::BlockingQueuedConnection,
             Q_ARG(quint32, sequence), Q_ARG(int, code), Q_ARG(QString, body));
-        QCoreApplication::sendPostedEvents(&radio, QEvent::MetaCall);
+        QCoreApplication::sendPostedEvents(&FlexCommandTestAccess::session(radio), QEvent::MetaCall);
         return invoked;
     };
 
@@ -1842,7 +2111,7 @@ void queuedCwxConfiguration()
         check(tcp == QStringList({"cwx wpm 31"}),
               "first operator speed reaches the terminal before the replacement edit");
         f.radio.cwxModel().setSpeed(35);
-        f.radio.cwxModel().applyStatus({{"wpm", "31"}});
+        f.radio.cwxModel().applyStatusDelta(flexCwxStatus({{"wpm", "31"}}));
         check(f.radio.cwxModel().speed() == 35,
               "older operator WPM echo cannot overwrite the newer pending selection");
         f.radio.cwxModel().send("NEW");
@@ -1850,8 +2119,8 @@ void queuedCwxConfiguration()
         QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
         check(tcp == QStringList({"cwx wpm 31", "cwx wpm 35", "cwx send \"NEW\" 1"}),
               "delayed first-speed status cannot drop the replacement WPM before text");
-        f.radio.cwxModel().applyStatus({{"wpm", "35"}});
-        f.radio.cwxModel().applyStatus({{"wpm", "33"}});
+        f.radio.cwxModel().applyStatusDelta(flexCwxStatus({{"wpm", "35"}}));
+        f.radio.cwxModel().applyStatusDelta(flexCwxStatus({{"wpm", "33"}}));
         check(f.radio.cwxModel().speed() == 33,
               "uncorrelated radio WPM remains authoritative after operator echoes settle");
     }
@@ -1978,6 +2247,53 @@ void disconnectDuringEnteredWrite()
     loop.exec();
     check(!coordinator.recovering() && !coordinator.hasInFlightDispatches(),
           "teardown acknowledgment completes after dispatch return without a permanent latch");
+}
+
+void localPttAuthoritativeOwnership()
+{
+    QStringList tcp;
+    RadioConnection connection;
+    Fixture f;
+    TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, tcp);
+    TxOperationIntegrationTestAccess::setClientIdentity(connection, 0xAu);
+    TxOperationIntegrationTestAccess::clientStatus(f.radio, 0xAu, false, true);
+    f.radio.requestLocalPtt();
+    check(f.backend->localPttReplies.size() == 1, "local PTT uses the typed request");
+    f.backend->localPttReplies.last()({RadioControlReply::Kind::Accepted, 0, {}});
+    check(!f.radio.clientInfoMap().value(0xAu).localPtt, "accepted reply does not invent ownership");
+    TxOperationIntegrationTestAccess::clientStatus(f.radio, 0xAu, true, false);
+    check(f.radio.clientInfoMap().value(0xAu).localPtt, "partial status confirms local PTT");
+    f.radio.requestLocalPtt();
+    TxOperationIntegrationTestAccess::clientStatus(f.radio, 0xAu, false, true);
+    f.backend->localPttReplies.last()({RadioControlReply::Kind::Accepted, 0, {}});
+    check(!f.radio.clientInfoMap().value(0xAu).localPtt, "newer full status wins over reply");
+    f.radio.requestLocalPtt();
+    TxOperationIntegrationTestAccess::setClientIdentity(connection, 0xBu);
+    TxOperationIntegrationTestAccess::clientStatus(f.radio, 0xBu, false, true);
+    f.backend->localPttReplies.last()({RadioControlReply::Kind::Accepted, 0, {}});
+    check(!f.radio.clientInfoMap().value(0xBu).localPtt, "old handle reply cannot claim a new client");
+    check(tcp.isEmpty() && !f.radio.transmitOperation().permitsDispatch(TxCoordinator::monotonicMs()),
+          "PTT ownership never grants TX or writes keying");
+}
+
+void closingCwAdmissionRetainsCleanup()
+{
+    QList<QByteArray> packets;
+    QStringList wire;
+    PanadapterStream stream;
+    Fixture f;
+    TxOperationIntegrationTestAccess::injectNetCwTransport(f.radio, stream,
+        [&](const QByteArray& packet) { packets << packet; });
+    TxOperationIntegrationTestAccess::captureCwLifecycle(f.radio, wire);
+    f.radio.sendCwKeyEdge(true);
+    f.radio.sendCwPtt(true);
+    TxOperationIntegrationTestAccess::closeTxAdmission(f.radio);
+    check(wire.filter("cw key 0 ").size() == 1 && wire.filter("cw ptt 0 ").size() == 1,
+          "session admission closes before original carrier and PTT cleanup reach synchronous writer");
+    const qsizetype before = wire.size();
+    f.radio.sendCwKeyEdge(true);
+    f.radio.sendCwPtt(true);
+    check(wire.size() == before, "closed admission refuses new carrier and PTT starts");
 }
 
 void queuedNetCwEdges()
@@ -2363,6 +2679,315 @@ void serialInputQueueLifetimes()
     check(f.commands.isEmpty(), "serial press captured before reconnect cannot acquire in replacement session");
 }
 
+void waitMs(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+void txOffDelayHoldsPhoneRelease()
+{
+    Fixture f;
+    TransmitModel& tx = f.radio.transmitModel();
+    tx.setTxOffDelayMs(100);
+
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    check(f.commands == QStringList({"mox:on"}) && tx.txOffDelayPending() && tx.isTransmitting(),
+          "TX off delay keeps the radio keyed after a phone-mode release");
+    waitMs(180);
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.txOffDelayPending()
+              && !tx.isTransmitting(),
+          "TX off delay unkeys exactly once when it expires");
+
+    f.commands.clear();
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    check(!tx.txOffDelayPending(), "re-keying inside the TX off delay drops the held unkey");
+    waitMs(180);
+    check(!f.commands.contains("mox:off") && tx.isTransmitting(),
+          "a superseded TX off delay cannot unkey the continued transmission");
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    waitMs(180);
+    check(f.commands.last() == "mox:off" && !tx.isTransmitting(),
+          "the continued transmission still gets its own delayed release");
+
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    f.radio.forceDisconnect();
+    check(!tx.txOffDelayPending(), "disconnect cancels a pending TX off delay");
+    const qsizetype afterDisconnect = f.commands.size();
+    waitMs(180);
+    check(f.commands.size() == afterDisconnect,
+          "nothing is sent for a TX off delay canceled by disconnect");
+}
+
+void txOffDelayProducerCancellation()
+{
+    // Producer PTT (what the footswitch and TCI hardware PTT use) must hold the
+    // unkey, and abort or a radio-reported TX end must not wait out the timer.
+    Fixture f;
+    TransmitModel& tx = f.radio.transmitModel();
+    tx.setTxOffDelayMs(300);
+    const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+    const TxCoordinator::Request request = producer.request();
+
+    check(f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox),
+          "producer PTT keys");
+    f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+    waitMs(60);
+    check(f.commands == QStringList({"mox:on"}) && tx.txOffDelayPending() && tx.isTransmitting(),
+          "producer PTT release is held and the radio stays keyed (TX audio keeps flowing)");
+    f.radio.abortProducerPtt(request, TransmitModel::PttSource::Mox);
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.txOffDelayPending()
+              && !tx.isTransmitting(),
+          "abort inside the hold unkeys at once and drops the timer");
+    const qsizetype afterAbort = f.commands.size();
+    waitMs(400);
+    check(f.commands.size() == afterAbort, "an aborted hold never sends a second unkey");
+
+    f.commands.clear();
+    const TxCoordinator::Producer second = f.radio.registerTxProducer();
+    const TxCoordinator::Request secondRequest = second.request();
+    check(f.radio.requestProducerPttOn(secondRequest, TransmitModel::PttSource::Mox),
+          "producer PTT keys again");
+    f.radio.requestProducerPttOff(secondRequest, TransmitModel::PttSource::Mox);
+    check(tx.txOffDelayPending(), "second release is held");
+    tx.expireTxOffDelayNow();
+    waitMs(60);
+    check(!tx.txOffDelayPending() && f.commands.last() == "mox:off",
+          "a radio-reported TX end completes the held release without waiting out the delay");
+}
+
+void useTxOffDelayMic(Fixture& f, const QString& mic)
+{
+    TransmitDelta delta;
+    delta.micSelection = mic;
+    TxOperationIntegrationTestAccess::transmitDelta(f.radio, delta);
+}
+
+void txOffDelayMicWindow()
+{
+    {
+        Fixture f;
+        TransmitModel& tx = f.radio.transmitModel();
+        useTxOffDelayMic(f, QStringLiteral("BAL"));
+        tx.setTxOffDelayMs(800);
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        check(f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox),
+              "the mic window case keys through the producer path");
+        f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+        waitMs(TxOffDelaySettings::kAudioWindowMs + 150);
+        check(tx.txOffDelayPending() && f.commands == QStringList({"mox:on"}),
+              "a radio-side mic stays keyed for the operator's delay, past the audio window");
+        check(!tx.txOffDelayMicMuted(), "a radio-side mic hold never reports a client mute");
+        waitMs(600);
+        check(!tx.txOffDelayPending() && f.commands == QStringList({"mox:on", "mox:off"}),
+              "a radio-side mic unkeys when the operator's delay ends");
+    }
+    {
+        Fixture f;
+        TransmitModel& tx = f.radio.transmitModel();
+        useTxOffDelayMic(f, QStringLiteral("PC"));
+        tx.setTxOffDelayMs(800);
+        QList<bool> edges;
+        QObject::connect(&tx, &TransmitModel::txOffDelayMicMuteChanged, &f.radio,
+                         [&](bool muted) { edges.append(muted); });
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        check(f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox),
+              "the mic window case keys through the producer path");
+        f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+        check(!tx.txOffDelayMicMuted(), "a PC mic stays live at the start of the hold");
+        waitMs(TxOffDelaySettings::kAudioWindowMs + 150);
+        check(tx.txOffDelayMicMuted() && tx.txOffDelayPending()
+                  && f.commands == QStringList({"mox:on"}),
+              "a PC mic is muted after the audio window while the radio stays keyed");
+        waitMs(600);
+        check(!tx.txOffDelayMicMuted() && f.commands == QStringList({"mox:on", "mox:off"})
+                  && edges == QList<bool>({true, false}),
+              "the PC mic mute clears when the held release completes");
+    }
+    {
+        Fixture f;
+        TransmitModel& tx = f.radio.transmitModel();
+        useTxOffDelayMic(f, QStringLiteral("PC"));
+        tx.setTxOffDelayMs(5000);
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        check(f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox),
+              "the mic window case keys through the producer path");
+        f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+        waitMs(TxOffDelaySettings::kAudioWindowMs + 150);
+        check(tx.txOffDelayMicMuted(), "the PC mic is muted before the re-key");
+        const TxCoordinator::Producer second = f.radio.registerTxProducer();
+        const TxCoordinator::Request again = second.request();
+        check(f.radio.requestProducerPttOn(again, TransmitModel::PttSource::Mox),
+              "the re-key is admitted during the hold");
+        check(!tx.txOffDelayMicMuted() && !tx.txOffDelayPending()
+                  && !f.commands.contains("mox:off"),
+              "re-keying inside the hold gives the PC mic back at once");
+        f.radio.requestProducerPttOff(again, TransmitModel::PttSource::Mox);
+        TransmitDelta stopped;
+        stopped.mox = false;
+        TxOperationIntegrationTestAccess::transmitDelta(f.radio, stopped);
+        waitMs(60);
+        check(!tx.txOffDelayMicMuted() && !tx.txOffDelayPending(),
+              "a radio-reported end of TX inside the audio window leaves no mute behind");
+        waitMs(TxOffDelaySettings::kAudioWindowMs + 100);
+        check(!tx.txOffDelayMicMuted(), "an ended hold cannot mute the PC mic later");
+    }
+    {
+        Fixture f;
+        TransmitModel& tx = f.radio.transmitModel();
+        useTxOffDelayMic(f, QStringLiteral("PC"));
+        tx.setTxOffDelayMs(TxOffDelaySettings::kAudioWindowMs - 100);
+        bool muted = false;
+        QObject::connect(&tx, &TransmitModel::txOffDelayMicMuteChanged, &f.radio,
+                         [&](bool on) { muted = muted || on; });
+        const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+        const TxCoordinator::Request request = producer.request();
+        check(f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox),
+              "the mic window case keys through the producer path");
+        f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+        waitMs(TxOffDelaySettings::kAudioWindowMs + 150);
+        check(!muted && f.commands == QStringList({"mox:on", "mox:off"}),
+              "a delay inside the audio window never mutes the PC mic");
+    }
+}
+
+void txOffDelayRadioReportedStop()
+{
+    Fixture f;
+    TransmitModel& tx = f.radio.transmitModel();
+    useTxOffDelayMic(f, QStringLiteral("PC"));
+    tx.setTxOffDelayMs(5000);
+    const TxCoordinator::Producer producer = f.radio.registerTxProducer();
+    const TxCoordinator::Request request = producer.request();
+    check(f.radio.requestProducerPttOn(request, TransmitModel::PttSource::Mox),
+          "producer PTT keys for the backend readback case");
+    f.radio.requestProducerPttOff(request, TransmitModel::PttSource::Mox);
+    check(tx.txOffDelayPending(), "the release is held before any readback");
+
+    TransmitDelta stillKeyed;
+    stillKeyed.mox = true;
+    TxOperationIntegrationTestAccess::transmitDelta(f.radio, stillKeyed);
+    waitMs(30);
+    check(tx.txOffDelayPending() && f.commands == QStringList({"mox:on"}),
+          "a keyed backend readback leaves the hold running");
+
+    TransmitDelta stopped;
+    stopped.mox = false;
+    TxOperationIntegrationTestAccess::transmitDelta(f.radio, stopped);
+    waitMs(60);
+    check(!tx.txOffDelayPending() && f.commands == QStringList({"mox:on", "mox:off"}),
+          "a backend RX readback completes the held release without waiting out the delay");
+}
+
+void txOffDelayScope()
+{
+    Fixture f;
+    TransmitModel& tx = f.radio.transmitModel();
+
+    tx.setTxOffDelayMs(0);
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.txOffDelayPending(),
+          "a zero TX off delay releases immediately");
+
+    tx.setTxOffDelayMs(100);
+    tx.setTxModeGetter([] { return QStringLiteral("CW"); });
+    f.commands.clear();
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.txOffDelayPending(),
+          "CW is not held by the TX off delay");
+
+    tx.setTxModeGetter([] { return QStringLiteral("DIGU"); });
+    f.commands.clear();
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.requestPttOff(TransmitModel::PttSource::Mox);
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.txOffDelayPending(),
+          "digital modes are not held by the TX off delay");
+
+    tx.setTxModeGetter([] { return QStringLiteral("USB"); });
+    f.commands.clear();
+    tx.requestPttOn(TransmitModel::PttSource::Dax);
+    tx.requestPttOff(TransmitModel::PttSource::Dax);
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.txOffDelayPending(),
+          "DAX-sourced PTT is not held even on a phone mode");
+
+    tx.setTxOffDelayMs(50000);
+    check(tx.txOffDelayMs() == 2000, "TX off delay is capped at 2000 ms");
+    tx.setTxOffDelayMs(-5);
+    check(tx.txOffDelayMs() == 0, "a negative TX off delay reads as off");
+}
+
+void txOffDelaySettingsRoundTrip()
+{
+    auto& s = AppSettings::instance();
+    s.remove(QStringLiteral("TxOffDelay"));
+    check(TxOffDelaySettings::delayMs() == 0, "an absent TX off delay setting reads as off");
+    TxOffDelaySettings::setDelayMs(250);
+    check(TxOffDelaySettings::delayMs() == 250, "TX off delay setting round-trips");
+    TxOffDelaySettings::setDelayMs(99999);
+    check(TxOffDelaySettings::delayMs() == TxOffDelaySettings::kMaxMs,
+          "writing an oversized TX off delay stores the cap");
+    s.setValue(QStringLiteral("TxOffDelay"), QStringLiteral("{\"ms\":50000}"));
+    check(TxOffDelaySettings::delayMs() == 0,
+          "a hand-edited out-of-range TX off delay reads as off, not as a long hold");
+    s.setValue(QStringLiteral("TxOffDelay"), QStringLiteral("{\"ms\":2001}"));
+    check(TxOffDelaySettings::delayMs() == 0,
+          "a stored TX off delay just above the 2000 ms maximum is refused on read");
+    s.setValue(QStringLiteral("TxOffDelay"), QStringLiteral("{\"ms\":2000}"));
+    check(TxOffDelaySettings::delayMs() == 2000,
+          "a stored TX off delay at the 2000 ms maximum is accepted on read");
+    s.setValue(QStringLiteral("TxOffDelay"), QStringLiteral("not json"));
+    check(TxOffDelaySettings::delayMs() == 0, "a malformed TX off delay setting reads as off");
+    s.remove(QStringLiteral("TxOffDelay"));
+}
+
+void serialFootswitchUsesProducerPttPaths()
+{
+    Fixture f;
+    SerialPortController source;
+    const TxCoordinator::Producer producer = f.radio.registerTxProducer(&source);
+    source.setTxProducer(producer);
+    f.radio.connectSerialPttInput(&source);
+    const auto drain = [] { QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall); };
+    TxOperationIntegrationTestAccess::serialPtt(source, true, producer.request());
+    drain();
+    check(f.commands == QStringList({"mox:on"}), "serial footswitch press keys");
+    TxOperationIntegrationTestAccess::serialPtt(source, false);
+    drain();
+    check(f.commands == QStringList({"mox:on", "mox:off"}), "serial footswitch release unkeys once");
+}
+
+void serialFootswitchGetsTxOffDelay()
+{
+    Fixture f;
+    f.radio.transmitModel().setTxOffDelayMs(100);
+    SerialPortController source;
+    const TxCoordinator::Producer producer = f.radio.registerTxProducer(&source);
+    source.setTxProducer(producer);
+    f.radio.connectSerialPttInput(&source);
+    const auto drain = [] { QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall); };
+    TxOperationIntegrationTestAccess::serialPtt(source, true, producer.request());
+    drain();
+    check(f.commands == QStringList({"mox:on"}), "serial footswitch press keys");
+    TxOperationIntegrationTestAccess::serialPtt(source, false);
+    drain();
+    check(f.commands == QStringList({"mox:on"}) && f.radio.transmitModel().txOffDelayPending(),
+          "serial footswitch release is held by the TX off delay");
+    waitMs(180);
+    check(f.commands == QStringList({"mox:on", "mox:off"}),
+          "serial footswitch release unkeys once the TX off delay expires");
+}
+
 // Both test-injection entry points tear the old backend down, which closes
 // admission for the dying session. Neither is followed by an onConnected()
 // edge, so each has to drain the latch itself or every later TX intent in that
@@ -2390,6 +3015,263 @@ void testInjectionReopensAdmission()
               "rebuildBackendForTest reopens admission like setBackendForTest");
     }
 }
+// RFC #7021 latch through the real producers (d274): a client that keeps
+// asking to transmit after the time-out is refused every time, and only its
+// own off followed by a new on keys again. The refused key's teardown, on
+// whichever route the producer uses, is never a release.
+void txTimeoutLatchThroughProducers()
+{
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+    const auto expire = [&drain](Fixture& f, qint64& now) {
+        TxOperationIntegrationTestAccess::radioKeyedEdge(f.radio, true);
+        now += 180000;
+        TxOperationIntegrationTestAccess::txTimeoutTick(f.radio);
+        drain();
+        TxOperationIntegrationTestAccess::radioKeyedEdge(f.radio, false);
+        drain();
+    };
+#ifdef HAVE_WEBSOCKETS
+    {
+        Fixture f;
+        TciClient socket;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addTciClient(server, socket, f.radio);
+        qint64 now = 1000000;
+        TxOperationIntegrationTestAccess::txTimeoutClock(f.radio, &now);
+        TxOperationIntegrationTestAccess::tciRequest(server, socket, true);
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/TCI: the client keys through TciServer");
+        expire(f, now);
+        check(f.radio.txTimeoutLatched(), "TOT/TCI: the expiry latches while the client holds trx true");
+        bool allRefused = true;
+        for (int i = 0; i != 5; ++i) {
+            f.commands.clear();
+            TxOperationIntegrationTestAccess::tciRequest(server, socket, true);
+            drain();
+            TxOperationIntegrationTestAccess::endTciUnkeyBarrier(server);
+            drain();
+            allRefused = allRefused && !f.commands.contains("mox:on") && f.radio.txTimeoutLatched();
+        }
+        check(allRefused, "TOT/TCI: every re-sent trx true after the expiry is refused (d274)");
+        TxOperationIntegrationTestAccess::tciRequest(server, socket, false);
+        drain();
+        check(!f.radio.txTimeoutLatched(), "TOT/TCI: the client's trx false releases the latch");
+        f.commands.clear();
+        TxOperationIntegrationTestAccess::endTciUnkeyBarrier(server);
+        TxOperationIntegrationTestAccess::tciRequest(server, socket, true);
+        drain();
+        TxOperationIntegrationTestAccess::endTciUnkeyBarrier(server);
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/TCI: a new trx true after the release keys again");
+        TxOperationIntegrationTestAccess::tciRequest(server, socket, false);
+        drain();
+    }
+    {
+        // d276: through the native IO path, with TciServer's real 1250 ms
+        // refusal barrier. Re-sends outpace the barrier, so one is still
+        // deferred when the off arrives; the off must release the latch and
+        // the deferred on must never key.
+        Fixture f;
+        TciClient socket;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addNativeTciClient(server, socket, f.radio);
+        qint64 now = 1000000;
+        TxOperationIntegrationTestAccess::txTimeoutClock(f.radio, &now);
+        const auto send = [&](const char* text) {
+            TxOperationIntegrationTestAccess::nativeTciText(server, socket, QString::fromLatin1(text));
+            drain();
+            AetherTest::pumpFor(20);
+        };
+        send("trx:0,true;");
+        check(f.commands.contains("mox:on"), "TOT/TCI native: the client keys through the IO path");
+        expire(f, now);
+        f.commands.clear();
+        send("trx:0,true;");   // refused; arms the refusal barrier
+        send("trx:0,true;");   // deferred behind the barrier
+        AetherTest::pumpFor(400);
+        send("trx:0,true;");   // still deferred
+        check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
+              "TOT/TCI native: re-sends inside the barrier are held");
+        send("trx:0,false;");
+        check(!f.radio.txTimeoutLatched(),
+              "TOT/TCI native: an off while a re-send is still deferred releases the latch (d276)");
+        AetherTest::pumpFor(1400);   // the barrier ends and drains
+        check(!f.commands.contains("mox:on"),
+              "TOT/TCI native: the deferred re-send never keys after the off");
+        send("trx:0,true;");
+        AetherTest::pumpFor(1400);
+        check(f.commands.contains("mox:on"), "TOT/TCI native: a new trx true after the off keys");
+        send("trx:0,false;");
+        AetherTest::pumpFor(1400);
+
+        // The d276 sequence: the last re-send was refused and retired, and the
+        // barrier has ended, before the off arrives. The IO path carries no
+        // request for an off, so only the client's producer can release it.
+        send("trx:0,true;");
+        expire(f, now);
+        f.commands.clear();
+        send("trx:0,true;");
+        AetherTest::pumpFor(1400);
+        send("trx:0,true;");
+        AetherTest::pumpFor(1400);
+        check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
+              "TOT/TCI native: each answered re-send is refused");
+        send("trx:0,false;");
+        check(!f.radio.txTimeoutLatched(),
+              "TOT/TCI native: an off after the last re-send was answered releases the latch (d276)");
+        AetherTest::pumpFor(1400);
+        send("trx:0,true;");
+        AetherTest::pumpFor(1400);
+        check(f.commands.contains("mox:on"), "TOT/TCI native: and the next trx true keys");
+        send("trx:0,false;");
+    }
+    {
+        // oz457 on HL2 (4 of 11 expiries re-keyed): a repeat trx true captured
+        // on the I/O path just before the stop is invalidated by it, refused
+        // before admission and retired through retireTrxRequest(). That
+        // teardown is not a release, so the client's next repeat is refused.
+        Fixture f;
+        TciClient socket;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addNativeTciClient(server, socket, f.radio);
+        qint64 now = 1000000;
+        TxOperationIntegrationTestAccess::txTimeoutClock(f.radio, &now);
+        const auto send = [&](const char* text) {
+            TxOperationIntegrationTestAccess::nativeTciText(server, socket, QString::fromLatin1(text));
+            drain();
+            AetherTest::pumpFor(20);
+        };
+        send("trx:0,true;");
+        check(f.commands.contains("mox:on"), "TOT/TCI captured: the client keys through the IO path");
+        TxOperationIntegrationTestAccess::holdNativeTciText(server, socket);
+        TxOperationIntegrationTestAccess::nativeTciText(server, socket, QStringLiteral("trx:0,true;"));
+        check(TxOperationIntegrationTestAccess::queuedNativeTciRequest(server, socket).valid(),
+              "TOT/TCI captured: the repeat is captured on the IO path, not yet promoted");
+        expire(f, now);
+        check(f.radio.txTimeoutLatched()
+                  && !TxOperationIntegrationTestAccess::queuedNativeTciRequest(server, socket).valid(),
+              "TOT/TCI captured: the time-out stop latches and invalidates the captured repeat");
+        f.commands.clear();
+        TxOperationIntegrationTestAccess::releaseNativeTciText(server, socket, false);
+        drain();
+        AetherTest::pumpFor(1400);   // the refusal barrier ends and drains
+        check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
+              "TOT/TCI captured: the stale repeat is refused and its retirement is not a release");
+        send("trx:0,true;");
+        AetherTest::pumpFor(1400);
+        check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
+              "TOT/TCI captured: the client's next repeated trx true is still refused");
+        send("trx:0,false;");
+        check(!f.radio.txTimeoutLatched(), "TOT/TCI captured: the client's trx false releases");
+    }
+#endif
+    {
+        Fixture f;
+        qint64 now = 1000000;
+        TxOperationIntegrationTestAccess::txTimeoutClock(f.radio, &now);
+        RigctlProtocol cat(&f.radio);
+        (void)cat.handleLine("T 1");
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/rigctl: the client keys through its producer");
+        expire(f, now);
+        bool allRefused = f.radio.txTimeoutLatched();
+        for (int i = 0; i != 5; ++i) {
+            f.commands.clear();
+            (void)cat.handleLine("T 1");
+            drain();
+            allRefused = allRefused && !f.commands.contains("mox:on") && f.radio.txTimeoutLatched();
+        }
+        check(allRefused, "TOT/rigctl: every re-sent T 1 after the expiry is refused");
+        (void)cat.handleLine("T 0");
+        drain();
+        check(!f.radio.txTimeoutLatched(), "TOT/rigctl: T 0 releases the latch");
+        f.commands.clear();
+        (void)cat.handleLine("T 1");
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/rigctl: a new T 1 after the release keys again");
+        (void)cat.handleLine("T 0");
+        drain();
+        // A refused T 1 and its T 0 handled in one turn: the off still releases.
+        (void)cat.handleLine("T 1");
+        drain();
+        expire(f, now);
+        (void)cat.handleLine("T 1");
+        (void)cat.handleLine("T 0");
+        drain();
+        check(!f.radio.txTimeoutLatched(), "TOT/rigctl: T 0 queued behind a refused T 1 releases");
+        f.commands.clear();
+        (void)cat.handleLine("T 1");
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/rigctl: and the next T 1 keys");
+        (void)cat.handleLine("T 0");
+        drain();
+    }
+    {
+        Fixture f;
+        qint64 now = 1000000;
+        TxOperationIntegrationTestAccess::txTimeoutClock(f.radio, &now);
+        SmartCatProtocol cat(&f.radio);
+        (void)cat.processCommand("TX");
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/SmartCAT: the client keys through its producer");
+        expire(f, now);
+        bool allRefused = f.radio.txTimeoutLatched();
+        for (int i = 0; i != 5; ++i) {
+            f.commands.clear();
+            (void)cat.processCommand("TX");
+            drain();
+            allRefused = allRefused && !f.commands.contains("mox:on") && f.radio.txTimeoutLatched();
+        }
+        check(allRefused, "TOT/SmartCAT: every re-sent TX after the expiry is refused");
+        (void)cat.processCommand("RX");
+        drain();
+        check(!f.radio.txTimeoutLatched(), "TOT/SmartCAT: RX releases the latch");
+        f.commands.clear();
+        (void)cat.processCommand("TX");
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/SmartCAT: a new TX after the release keys again");
+        (void)cat.processCommand("RX");
+        drain();
+        (void)cat.processCommand("TX");
+        drain();
+        expire(f, now);
+        (void)cat.processCommand("TX");   // refused
+        (void)cat.processCommand("RX");   // same turn, same request
+        drain();
+        check(!f.radio.txTimeoutLatched(), "TOT/SmartCAT: RX right after a refused TX releases");
+        f.commands.clear();
+        (void)cat.processCommand("TX");
+        drain();
+        check(f.commands.contains("mox:on"), "TOT/SmartCAT: and the next TX keys");
+        (void)cat.processCommand("RX");
+        drain();
+    }
+    {
+        // CWX is sent text with no off: a CAT client's send_morse during an
+        // over must not hold the latch once the expiry stopped it.
+        Fixture f;
+        qint64 now = 1000000;
+        TxOperationIntegrationTestAccess::txTimeoutClock(f.radio, &now);
+        RigctlProtocol cat(&f.radio);
+        (void)cat.handleLine("\\send_morse CQ CQ");
+        drain();
+        check(f.commands.filter(QRegularExpression(QStringLiteral("^cwx:(?!abort)"))).size() == 1,
+              "TOT/rigctl CWX: send_morse is admitted through the client's producer");
+        expire(f, now);
+        f.commands.clear();
+        const auto desktop = f.radio.localTxController()->capture(TxController::Activity::Mox);
+        const bool latched = f.radio.txTimeoutLatched();
+        check(!latched && desktop.start() && f.commands.contains("mox:on"),
+              "TOT/rigctl CWX: after the expiry, radio idle, local MOX is admitted");
+        desktop.stop();
+        drain();
+    }
+}
+
 void protocolProducerLifetimes()
 {
     const auto drain = [] {
@@ -2785,6 +3667,936 @@ void producerTuneAndAtu()
 }
 
 #ifdef HAVE_WEBSOCKETS
+struct DaxTciFixture {
+    static constexpr quint32 kStream = 0x4a000001;
+    QStringList wire;
+    RadioConnection identity;
+    FlexBackend audioEncoder;
+    Fixture f{false};
+    TciClient client;
+    TciServer server{&f.radio};
+
+    explicit DaxTciFixture(bool selected = true, const QString& mode = QStringLiteral("DIGU"),
+                           bool activated = true, bool holdText = false, bool withStream = true)
+    {
+        f.backend->caps.hasDaxStreams = true;
+        f.backend->caps.hasMultiClientSessions = true;
+        f.backend->caps.audioStreamControl = audioEncoder.capabilities().audioStreamControl;
+        f.backend->audioWriter = [this](const AudioStreamRequest& request, const AudioStreamCompletion& completion) {
+            return audioEncoder.requestAudioStream(request, completion);
+        };
+        TxOperationIntegrationTestAccess::injectTcp(f.radio, identity, wire);
+        TxOperationIntegrationTestAccess::bindAudioEncoder(f.radio, audioEncoder);
+        TxOperationIntegrationTestAccess::bindTciOwnershipIdentity(f.radio, &identity);
+        applyFlexSliceStatus(f.radio, 0, {
+            {QStringLiteral("in_use"), QStringLiteral("1")},
+            {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
+        SliceDelta sliceState;
+        sliceState.inUse = true;
+        sliceState.active = true;
+        sliceState.txSlice = true;
+        sliceState.mode = mode;
+        sliceState.frequency = 14.2;
+        sliceState.panId = QStringLiteral("0x40000000");
+        if (SliceModel* slice = f.radio.slice(0)) { slice->applyChanges(sliceState); }
+        if (withStream) { stream(selected); }
+        TxOperationIntegrationTestAccess::addNativeTciClient(
+            server, client, f.radio, activated, holdText);
+        check(f.radio.slice(0) && f.radio.sliceOwnedByUs(0)
+            && f.radio.daxTxStreamReady() == (withStream && selected),
+              "TCI DAX fixture supplies confirmed local slice and synthetic stream status");
+        f.commands.clear();
+        wire.clear();
+    }
+
+    void stream(bool selected, quint32 id = kStream, quint32 owner = 0x12345678)
+    {
+        DaxTxStreamDelta delta;
+        delta.streamId = id;
+        delta.clientHandle = owner;
+        delta.tx = selected;
+        TxOperationIntegrationTestAccess::observeTciDaxStream(f.radio, delta);
+    }
+    void mode(const QString& value)
+    {
+        SliceDelta delta;
+        delta.mode = value;
+        if (SliceModel* slice = f.radio.slice(0)) { slice->applyChanges(delta); }
+    }
+    void txSlice(bool selected)
+    {
+        SliceDelta delta;
+        delta.txSlice = selected;
+        if (SliceModel* slice = f.radio.slice(0)) { slice->applyChanges(delta); }
+    }
+    void text(const QString& message)
+    { TxOperationIntegrationTestAccess::nativeTciText(server, client, message); }
+    void interlock(const QString& state)
+    {
+        f.radio.handleStatusForTest(QStringLiteral("interlock"), {
+            {QStringLiteral("state"), state},
+            {QStringLiteral("tx_client_handle"), QStringLiteral("0x12345678")}});
+    }
+};
+
+void tciCreatesOnlyAnAbsentDaxStream()
+{
+    for (const bool selected : {false, true}) {
+        for (const bool statusFirst : {false, true}) {
+            DaxTciFixture f(true, QStringLiteral("USB"), true, false, false);
+            QStringList notices;
+            QObject::connect(&f.f.radio, &RadioModel::interlockNotificationRequested, &f.f.radio,
+                [&](const QString& message, const QString&, const QString&) { notices << message; });
+            const DaxTxAudioPermit absent = f.f.radio.daxTxAudioPermit();
+            check(absent.allowsStreamCreation() && !absent.permits() && !absent.permitsStream(0),
+                "an absent-stream snapshot permits allocation but cannot carry media");
+            f.text(QStringLiteral("trx:0,true,tci;"));
+            const auto create = TxOperationIntegrationTestAccess::takeDaxCreateReply(f.f.radio);
+            check(create && f.wire.count(QStringLiteral("stream create type=dax_tx")) == 1
+                && TxOperationIntegrationTestAccess::hasDeferredTciRequest(f.server)
+                && !f.f.commands.contains(QStringLiteral("mox:on")),
+                "the original TCI audio input creates exactly one missing stream before keying");
+            f.text(QStringLiteral("trx:0,true,tci;"));
+            check(f.wire.count(QStringLiteral("stream create type=dax_tx")) == 1,
+                "repeated on during allocation does not duplicate creation");
+            if (statusFirst) { f.stream(selected); }
+            else if (create) { create(0, QStringLiteral("0x4a000001")); }
+            check(!f.f.commands.contains(QStringLiteral("mox:on")),
+                "neither stream allocation nor status alone authorizes TCI keying");
+            if (statusFirst && create) { create(0, QStringLiteral("0x4a000001")); }
+            else { f.stream(selected); }
+            check(f.f.commands.contains(QStringLiteral("mox:on")) == selected
+                && !TxOperationIntegrationTestAccess::hasDeferredTciRequest(f.server),
+                "both ACK/status orders resume only an originally selected stream");
+            check(!absent.allowsStreamCreation()
+                && std::none_of(f.wire.cbegin(), f.wire.cend(), [](const QString& command) {
+                    return command.startsWith(QStringLiteral("stream set "));
+                }), "creation retires its input snapshot and never takes selection automatically");
+            check(TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client).valid() == selected,
+                "a deselected creation retires its original TCI request");
+            std::printf("    %s, %s: notices=%lld\n", selected ? "selected" : "deselected",
+                        statusFirst ? "status first" : "ACK first", static_cast<long long>(notices.size()));
+            check(selected ? notices.isEmpty()
+                           : notices.size() == 1 && notices.front().startsWith(QLatin1String("TCI"))
+                                 && notices.front().contains(QLatin1String("DAX TX stream")),
+                  selected ? "a stream created selected raises no refusal notice"
+                  : statusFirst ? "a stream created deselected says why when its status beats the ACK (#4640)"
+                                : "a stream created deselected says why when its ACK comes first (#4640)");
+        }
+    }
+    DaxTciFixture existing(false);
+    QStringList refusalNotices;
+    QObject::connect(&existing.f.radio, &RadioModel::interlockNotificationRequested, &existing.f.radio,
+        [&](const QString& message, const QString&, const QString&) { refusalNotices << message; });
+    existing.text(QStringLiteral("trx:0,true,tci;"));
+    check(existing.wire.isEmpty() && !existing.f.commands.contains(QStringLiteral("mox:on")),
+        "a confirmed deselected stream is refused without creation or selection");
+    std::printf("    TCI refusal notices=%lld \"%s\"\n", static_cast<long long>(refusalNotices.size()),
+                refusalNotices.isEmpty() ? "" : qPrintable(refusalNotices.front()));
+    check(refusalNotices.size() == 1 && refusalNotices.front().startsWith(QLatin1String("TCI"))
+          && refusalNotices.front().contains(QLatin1String("DAX TX stream")),
+        "that TCI refusal tells the operator the DAX TX stream is not selected (#4640)");
+    DaxTciFixture invalid(true, QStringLiteral("DIGU"), true, false, false);
+    invalid.text(QStringLiteral("trx:999,true,tci;"));
+    check(invalid.wire.isEmpty() && !invalid.f.commands.contains(QStringLiteral("mox:on")),
+        "an invalid receiver cannot allocate a stream as a side effect of refused PTT");
+    DaxTciFixture released(true, QStringLiteral("DIGU"), true, false, false);
+    released.text(QStringLiteral("trx:0,true,tci;"));
+    const auto create = TxOperationIntegrationTestAccess::takeDaxCreateReply(released.f.radio);
+    const TxCoordinator::Request original =
+        TxOperationIntegrationTestAccess::tciClientRequest(released.server, released.client);
+    released.stream(false);
+    released.stream(true);
+    if (create) { create(0, QStringLiteral("0x4a000001")); }
+    check(!original.valid() && !released.f.commands.contains(QStringLiteral("mox:on")),
+        "a deselected status before ACK permanently retires that input even if selection returns");
+}
+
+QStringList* g_daxRefusalLines = nullptr;
+QtMessageHandler g_daxRefusalForward = nullptr;
+void captureDaxRefusalLine(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    if (g_daxRefusalLines && qstrcmp(context.category, "aether.dax") == 0
+        && message.contains(QLatin1String("DAX-audio key-up refused"))) {
+        *g_daxRefusalLines << message;
+    } else if (g_daxRefusalForward) {
+        g_daxRefusalForward(type, context, message);
+    }
+}
+
+// A client retrying a refused key-up in a loop logs one line per notice.
+void tciDeselectedRefusalLogsPerNotice()
+{
+    constexpr qsizetype kRetries = 20;
+    DaxTciFixture f(false);
+    QStringList notices;
+    QStringList replies;
+    QStringList lines;
+    QObject::connect(&f.f.radio, &RadioModel::interlockNotificationRequested, &f.f.radio,
+        [&](const QString& message, const QString&, const QString&) { notices << message; });
+    f.client.textSink = [&](const QString& message) {
+        replies << message;
+        return static_cast<qint64>(message.size());
+    };
+    g_daxRefusalLines = &lines;
+    g_daxRefusalForward = qInstallMessageHandler(captureDaxRefusalLine);
+    for (qsizetype i = 0; i < kRetries; ++i) { f.text(QStringLiteral("trx:0,true,tci;")); }
+    qInstallMessageHandler(g_daxRefusalForward);
+    g_daxRefusalForward = nullptr;
+    g_daxRefusalLines = nullptr;
+    f.client.textSink = {};
+    std::printf("    %lld retries: refusals=%lld notices=%lld log lines=%lld\n",
+                static_cast<long long>(kRetries),
+                static_cast<long long>(replies.count(QStringLiteral("trx:0,false;"))),
+                static_cast<long long>(notices.size()), static_cast<long long>(lines.size()));
+    check(f.wire.isEmpty() && !f.f.commands.contains(QStringLiteral("mox:on"))
+          && replies.count(QStringLiteral("trx:0,false;")) == kRetries,
+        "every retry is still refused with trx:0,false and no radio command");
+    check(!notices.isEmpty() && lines.size() == notices.size() && lines.size() < kRetries,
+        "a retry loop logs one refusal line per notice, not one per request");
+}
+
+QStringList* g_txChainWarnings = nullptr;
+QStringList* g_txChainInfos = nullptr;
+QtMessageHandler g_txChainForward = nullptr;
+void captureTxChainLine(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    const bool ours = qstrcmp(context.category, "aether.dax") == 0 || qstrcmp(context.category, "aether.cat") == 0;
+    if (ours && type == QtWarningMsg && g_txChainWarnings) { *g_txChainWarnings << message; }
+    else if (ours && type == QtInfoMsg && g_txChainInfos) { *g_txChainInfos << message; }
+    else if (g_txChainForward) { g_txChainForward(type, context, message); }
+}
+
+// The refusal already warns once (#7646). The audio a client goes on sending
+// after it is counted, and must not add a second warning for the same refusal.
+void tciRefusedKeyUpAudioAddsNoSecondWarning()
+{
+    constexpr int kFrames = 50;
+    DaxTciFixture f(false);
+    TciAudioHeader header{};
+    header.sampleRate = 48000;
+    header.format = 3;
+    header.length = 8;
+    header.type = 2;
+    header.channels = 2;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+    QStringList warnings;
+    QStringList infos;
+    g_txChainWarnings = &warnings;
+    g_txChainInfos = &infos;
+    g_txChainForward = qInstallMessageHandler(captureTxChainLine);
+    // aether.cat shows warnings only by default; let its info line through.
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.cat.info=true"));
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    for (int i = 0; i < kFrames; ++i) {
+        TxOperationIntegrationTestAccess::tciReceiveBinary(f.server, f.client.id(), frame);
+    }
+    QLoggingCategory::setFilterRules(QString());
+    qInstallMessageHandler(g_txChainForward);
+    g_txChainForward = nullptr;
+    g_txChainWarnings = g_txChainInfos = nullptr;
+    const QJsonObject txAudio = TxOperationIntegrationTestAccess::tciTxAudio(f.server);
+    std::printf("    refused key-up then %d frames: warnings=%lld infos=%lld not_tx_client=%d\n", kFrames,
+                static_cast<long long>(warnings.size()), static_cast<long long>(infos.size()),
+                txAudio.value("dropped").toObject().value("not_tx_client").toInt());
+    for (const QString& line : warnings) { std::printf("      warning: %s\n", qPrintable(line)); }
+    check(txAudio.value("dropped").toObject().value("not_tx_client").toInt() == kFrames
+          && txAudio.value("frames_forwarded").toInt() == 0,
+          "audio sent after a refused key-up is counted as not_tx_client");
+    check(warnings.size() == 1 && warnings.front().contains(QLatin1String("DAX-audio key-up refused")),
+          "the refusal is the only warning: the dropped audio adds none");
+    check(infos.size() == 1 && infos.front().contains(QLatin1String("reason=not_tx_client")),
+          "the dropped audio logs one informational line for the episode");
+}
+
+void tciDaxCreationKeepsOriginalRequest()
+{
+    for (int interruption = 0; interruption < 7; ++interruption) {
+        DaxTciFixture f(true, QStringLiteral("DIGU"), true, false, false);
+        f.text(QStringLiteral("trx:0,true,tci;"));
+        const TxCoordinator::Request original =
+            TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client);
+        const auto create = TxOperationIntegrationTestAccess::takeDaxCreateReply(f.f.radio);
+        check(create && original.valid(), "allocation retains the original unadmitted TCI input");
+        if (interruption == 0) { f.text(QStringLiteral("trx:0,false;")); }
+        else if (interruption == 1) {
+            TxOperationIntegrationTestAccess::disconnectTciClient(f.server, f.client);
+        } else if (interruption == 2) {
+            if (create) { create(1, QStringLiteral("refused")); }
+        } else if (interruption == 3) {
+            if (create) { create(0, QStringLiteral("0x4a000001")); }
+            f.stream(true, DaxTciFixture::kStream, 0x87654321);
+        } else if (interruption == 4) {
+            check(AetherTest::waitFor([&original] { return !original.valid(); }, 4000),
+                "unconfirmed stream preparation retires its input within a bounded deadline");
+        } else if (interruption == 5) {
+            TxOperationIntegrationTestAccess::disconnect(f.f.radio);
+        } else {
+            applyFlexSliceStatus(f.f.radio, 0, {}, true);
+        }
+        if (interruption != 2 && interruption != 3 && create) {
+            create(0, QStringLiteral("0x4a000001"));
+        }
+        f.stream(true);
+        TxOperationIntegrationTestAccess::drainTciRoute(f.server);
+        check(!original.valid() && !f.f.commands.contains(QStringLiteral("mox:on")),
+            "off, disconnect, refusal, foreign identity, timeout or slice retirement cannot revive the original input");
+        if (interruption != 1 && interruption != 5 && interruption != 6) {
+            f.text(QStringLiteral("trx:0,true,tci;"));
+            check(f.f.commands.contains(QStringLiteral("mox:on")),
+                "a later explicit input can use a fresh confirmed route after failed preparation");
+        }
+    }
+    DaxTciFixture queued(true, QStringLiteral("DIGU"), true, true);
+    queued.text(QStringLiteral("trx:0,true,tci;"));
+    DaxTxStreamDelta removed;
+    removed.streamId = DaxTciFixture::kStream;
+    removed.removed = true;
+    TxOperationIntegrationTestAccess::observeTciDaxStream(queued.f.radio, removed);
+    TxOperationIntegrationTestAccess::releaseNativeTciText(queued.server, queued.client, false);
+    check(!queued.f.commands.contains(QStringLiteral("mox:on")) && queued.wire.isEmpty(),
+        "an input captured against an existing stream cannot bootstrap after that stream disappears");
+
+    DaxTciFixture reused(true, QStringLiteral("DIGU"), true, false, false);
+    reused.text(QStringLiteral("trx:0,true,tci;"));
+    const auto create = TxOperationIntegrationTestAccess::takeDaxCreateReply(reused.f.radio);
+    if (create) { create(0, QStringLiteral("0x4a000001")); }
+    TxOperationIntegrationTestAccess::observeTciDaxStream(reused.f.radio, removed);
+    reused.stream(true);
+    check(!reused.f.commands.contains(QStringLiteral("mox:on")),
+        "retiring and reusing an allocated numeric ID cannot resume old preparation");
+
+    DaxTciFixture shared(true, QStringLiteral("DIGU"), true, false, false);
+    TciClient other;
+    TxOperationIntegrationTestAccess::addNativeTciClient(shared.server, other, shared.f.radio);
+    shared.text(QStringLiteral("trx:0,true,tci;"));
+    const TxCoordinator::Request owner =
+        TxOperationIntegrationTestAccess::tciClientRequest(shared.server, shared.client);
+    const auto sharedCreate = TxOperationIntegrationTestAccess::takeDaxCreateReply(shared.f.radio);
+    TxOperationIntegrationTestAccess::nativeTciText(shared.server, other, QStringLiteral("trx:0,true,tci;"));
+    TxOperationIntegrationTestAccess::nativeTciText(shared.server, other, QStringLiteral("trx:0,true,mic;"));
+    TxOperationIntegrationTestAccess::nativeTciText(shared.server, other, QStringLiteral("trx:0,false;"));
+    check(owner.valid() && shared.wire.count(QStringLiteral("stream create type=dax_tx")) == 1,
+        "another TCI client cannot replace or cancel the original allocation request");
+    if (sharedCreate) { sharedCreate(0, QStringLiteral("0x4a000001")); }
+    shared.stream(true);
+    check(shared.f.commands.count(QStringLiteral("mox:on")) == 1
+        && TxOperationIntegrationTestAccess::tciClientRequest(shared.server, shared.client).sameRequest(owner)
+        && !TxOperationIntegrationTestAccess::tciClientRequest(shared.server, other).valid(),
+        "only the original client resumes after shared stream preparation");
+}
+
+void daxSelectionRecoversAfterAnOver()
+{
+    DaxTciFixture f;
+    f.interlock(QStringLiteral("READY"));
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    const TxCoordinator::Operation over = f.f.radio.transmitOperation();
+    check(!f.f.radio.daxTxOwnershipSnapshot().value(QStringLiteral("canRelease")).toBool(),
+        "stream selection stays blocked while TCI is keyed");
+    f.interlock(QStringLiteral("TRANSMITTING"));
+    f.text(QStringLiteral("trx:0,false;"));
+    check(f.f.radio.transmitOwnershipPending()
+        && !f.f.radio.daxTxOwnershipSnapshot().value(QStringLiteral("canRelease")).toBool(),
+        "local key-up alone cannot reuse a READY observation from before the over");
+    for (const QString state : {QStringLiteral("PTT_REQUESTED"), QStringLiteral("UNKEY_REQUESTED")}) {
+        f.interlock(state);
+        check(!f.f.radio.daxTxOwnershipSnapshot().value(QStringLiteral("canRelease")).toBool(),
+            "intermediate not-transmitting interlock states do not permit selection");
+    }
+    f.interlock(QStringLiteral("READY"));
+    const QJsonObject idle = f.f.radio.daxTxOwnershipSnapshot();
+    check(idle.value(QStringLiteral("canTake")).toBool() && idle.value(QStringLiteral("canRelease")).toBool()
+        && f.f.radio.transmitOwnershipPending() && !over.permitsDispatch(TxCoordinator::monotonicMs()),
+        "fresh settled RX enables non-keying selection while retaining unconfirmed TX ownership");
+    TxCoordinator& coordinator = TxOperationIntegrationTestAccess::coordinator(f.f.radio);
+    const TxCoordinator::Actor other = coordinator.registerActor({true, 0});
+    check(!coordinator.acquire(other, TxCoordinator::monotonicMs()).accepted(),
+        "settled RX for selection still cannot admit another TX actor");
+
+    f.f.commands.clear();
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    TxCoordinator::Completion terminal;
+    f.f.backend->keyingWriter = [&](bool on, const TxCoordinator::Operation&,
+                                     const TxCoordinator::Completion& completion) {
+        if (!on) { terminal = completion; }
+    };
+    f.text(QStringLiteral("trx:0,false;"));
+    f.interlock(QStringLiteral("READY"));
+    check(!f.f.radio.daxTxOwnershipSnapshot().value(QStringLiteral("canRelease")).toBool(),
+        "a fresh READY cannot bypass delayed local terminal cleanup");
+    terminal.finish();
+    check(f.f.radio.daxTxOwnershipSnapshot().value(QStringLiteral("canRelease")).toBool(),
+        "selection becomes available once the original terminal cleanup drains");
+}
+
+void selectionAfterUnchangedPttReadback()
+{
+    for (const bool earlyUnkey : {false, true}) {
+        DaxTciFixture f;
+        RadioModel& radio = f.f.radio;
+        f.f.backend->caps.hasRadioPttReadback = true;
+        SliceDelta antennas;
+        antennas.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
+        antennas.txAntenna = QStringLiteral("ANT1");
+        SliceModel* slice = radio.slice(0);
+        slice->applyChanges(antennas);
+        f.text(QStringLiteral("aethersdr_ext_enable:true;"));
+
+        radio.setTransmit(true);
+        if (earlyUnkey) {
+            for (const bool keyed : {true, false}) {
+                TransmitDelta delta;
+                delta.mox = keyed;
+                radio.applyBackendTransmitDeltaForTest(delta);
+                radio.radioTransmitConfirmed(keyed);
+            }
+        }
+        radio.setTransmit(false);
+        check(radio.transmitOwnershipPending()
+                  && !radio.daxTxOwnershipSnapshot().value("canRelease").toBool(),
+              "DAX selection waits for fresh PTT readback after key-up");
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        check(slice->txAntenna() == QStringLiteral("ANT1"),
+              "TCI antenna selection waits for fresh PTT readback after key-up");
+
+        radio.radioTransmitConfirmed(false);
+        check(radio.transmitOwnershipPending()
+                  && radio.daxTxOwnershipSnapshot().value("canRelease").toBool(),
+              earlyUnkey ? "DAX selection recovers after early radio unkey"
+                         : "DAX selection recovers when the key was never observed");
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        check(slice->txAntenna() == QStringLiteral("ANT2"),
+              earlyUnkey ? "TCI antenna selection recovers after early radio unkey"
+                         : "TCI antenna selection recovers when the key was never observed");
+    }
+}
+
+void tciTxAntennaSetAfterAnOver()
+{
+    DaxTciFixture f;
+    QStringList rx;
+    f.client.textSink = [&rx](const QString& text) {
+        if (text.startsWith(QStringLiteral("aethersdr_"))) { rx << text.trimmed(); }
+        return static_cast<qint64>(text.size());
+    };
+    f.f.backend->caps.canTransmit = true;
+    SliceDelta lists;
+    lists.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
+    lists.txAntenna = QStringLiteral("ANT1");
+    if (SliceModel* slice = f.f.radio.slice(0)) { slice->applyChanges(lists); }
+    f.interlock(QStringLiteral("READY"));
+    f.text(QStringLiteral("aethersdr_ext_enable:true;"));
+
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    f.interlock(QStringLiteral("TRANSMITTING"));
+    f.text(QStringLiteral("trx:0,false;"));
+    f.interlock(QStringLiteral("READY"));
+    rx.clear();
+    f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+    check(f.f.radio.slice(0) && f.f.radio.slice(0)->txAntenna() == QStringLiteral("ANT2")
+        && !rx.contains(QStringLiteral("aethersdr_tx_antenna:0,ANT1;")),
+        "a TX-antenna set is accepted after a completed over on settled RX");
+}
+
+// The once-per-keyed-period notice re-arms when a TCI over has ended on
+// settled RX, though the over's TX ownership is still unconfirmed.
+void tciTxAntennaRefusalReArmsAfterAnOver()
+{
+    DaxTciFixture f;
+    QStringList rx;
+    f.client.textSink = [&rx](const QString& text) {
+        if (text.startsWith(QStringLiteral("aethersdr_"))) { rx << text.trimmed(); }
+        return static_cast<qint64>(text.size());
+    };
+    int warnings = 0;
+    QObject::connect(&f.f.radio, &RadioModel::configurationWarning,
+                     [&warnings](const QString&) { ++warnings; });
+    f.f.backend->caps.canTransmit = true;
+    SliceDelta lists;
+    lists.txAntennaList = QStringList{QStringLiteral("ANT1"), QStringLiteral("ANT2")};
+    lists.txAntenna = QStringLiteral("ANT1");
+    if (SliceModel* slice = f.f.radio.slice(0)) { slice->applyChanges(lists); }
+    f.interlock(QStringLiteral("READY"));
+    f.text(QStringLiteral("aethersdr_ext_enable:true;"));
+
+    for (int over = 1; over <= 2; ++over) {
+        f.text(QStringLiteral("trx:0,true,tci;"));
+        f.interlock(QStringLiteral("TRANSMITTING"));
+        rx.clear();
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        f.text(QStringLiteral("aethersdr_tx_antenna:0,ANT2;"));
+        check(f.f.radio.slice(0) && f.f.radio.slice(0)->txAntenna() == QStringLiteral("ANT1")
+            && rx.count(QStringLiteral("aethersdr_tx_antenna:0,ANT1;")) == 2 && warnings == over,
+            over == 1 ? "a TX-antenna set during a TCI over is refused and noticed once"
+                      : "the next over's refusal is noticed again after settled RX");
+        f.text(QStringLiteral("trx:0,false;"));
+        f.interlock(QStringLiteral("READY"));
+    }
+    check(f.f.radio.transmitOwnershipPending(),
+        "the notice re-armed while the over's TX ownership is still retained");
+}
+
+void tciNativeDaxInputKeepsCapturedGrant()
+{
+    for (const bool beforeActivation : {false, true}) {
+        DaxTciFixture f(true, QStringLiteral("DIGU"), !beforeActivation, !beforeActivation);
+        const DaxTxAudioPermit original = f.f.radio.daxTxAudioPermit();
+        f.text(QStringLiteral("trx:0,true,tci;"));
+        const TxCoordinator::Request queued =
+            TxOperationIntegrationTestAccess::queuedNativeTciRequest(f.server, f.client);
+        check(TxOperationIntegrationTestAccess::queuedNativeTciTexts(f.server, f.client) == 1
+            && TxOperationIntegrationTestAccess::queuedNativeTciPermit(f.server, f.client).sameGrant(original)
+            && queued.valid() == !beforeActivation && f.f.commands.isEmpty(),
+            "native TCI enqueue pins the original grant before activation or controller delivery");
+        f.stream(false);
+        f.stream(true);
+        check(!original.permits() && f.f.radio.daxTxStreamReady()
+            && !f.f.radio.daxTxAudioPermit().sameGrant(original),
+            "synthetic loss and retake establish a distinct live grant for the same stream ID");
+        TxOperationIntegrationTestAccess::releaseNativeTciText(f.server, f.client, beforeActivation);
+        check(!f.f.commands.contains(QStringLiteral("mox:on"))
+            && !TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client).valid()
+            && f.f.radio.daxTxOwnershipSnapshot().value(QStringLiteral("canTake")).toBool(),
+            "old native or preactivation TCI input cannot borrow the replacement DAX grant");
+        f.text(QStringLiteral("trx:0,true,tci;"));
+        check(f.f.commands.contains(QStringLiteral("mox:on"))
+            && TxOperationIntegrationTestAccess::tciMedia(f.server).permitsDispatch(TxCoordinator::monotonicMs()),
+            "fresh native input after retake still keys and carries permitted DAX media");
+    }
+}
+
+void tciDeferredDaxInputCannotSurviveRetake()
+{
+    DaxTciFixture f;
+    TxOperationIntegrationTestAccess::deferTciRoute(f.server);
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    const TxCoordinator::Request original =
+        TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client);
+    check(original.valid() && TxOperationIntegrationTestAccess::hasDeferredTciRequest(f.server)
+        && TxOperationIntegrationTestAccess::deferredTciWantsAudio(f.server)
+        && f.f.commands.isEmpty(), "DAX PTT retains its original input while routing is deferred");
+    f.stream(false);
+    check(!original.valid(), "DAX loss retires the original deferred request before route drainage");
+    f.stream(true);
+    TxOperationIntegrationTestAccess::drainTciRoute(f.server);
+    check(!original.valid() && !TxOperationIntegrationTestAccess::hasDeferredTciRequest(f.server)
+        && !f.f.commands.contains(QStringLiteral("mox:on")),
+        "loss and retake retire deferred DAX input before route drainage can key it");
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    check(f.f.commands.contains(QStringLiteral("mox:on")),
+        "deferred-input retirement does not block a fresh explicit DAX request");
+}
+
+void tciPromotingDaxInputCannotSurviveRetake()
+{
+    DaxTciFixture f;
+    f.txSlice(false);
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    const RadioControlCompletion reply = f.f.backend->selectionReplies.empty()
+        ? RadioControlCompletion{} : f.f.backend->selectionReplies.front();
+    const TxCoordinator::Request original =
+        TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client);
+    check(reply && f.f.backend->selectionReplies.size() == 1
+        && original.valid() && !f.f.commands.contains(QStringLiteral("mox:on")),
+        "DAX PTT promotion waits on an injected typed reply without keying");
+    f.stream(false);
+    check(!original.valid(), "DAX loss retires the original promoting request before its reply");
+    f.stream(true);
+    f.txSlice(true);
+    if (reply) {
+        reply({RadioControlReply::Kind::Accepted, 0, {}});
+    }
+    check(!original.valid() && !f.f.commands.contains(QStringLiteral("mox:on"))
+        && !f.server.routingSnapshot().value(QStringLiteral("routeTransitionInFlight")).toBool(),
+        "successful promotion ACK after retake cannot renew the original DAX input");
+    f.text(QStringLiteral("trx:0,true,tci;"));
+    check(f.f.commands.contains(QStringLiteral("mox:on")),
+        "fresh DAX input keys the promoted owned slice after the old callback is retired");
+}
+
+void tciDeferredAudioClassificationStaysOriginal()
+{
+    for (const bool originallyDigital : {false, true}) {
+        DaxTciFixture f(originallyDigital,
+            originallyDigital ? QStringLiteral("DIGU") : QStringLiteral("USB"));
+        TxOperationIntegrationTestAccess::deferTciRoute(f.server);
+        f.text(QStringLiteral("trx:0,true;"));
+        check(TxOperationIntegrationTestAccess::hasDeferredTciRequest(f.server)
+            && TxOperationIntegrationTestAccess::deferredTciWantsAudio(f.server) == originallyDigital,
+            "an implicit TCI audio choice is classified before the first route deferral");
+        f.mode(originallyDigital ? QStringLiteral("USB") : QStringLiteral("DIGU"));
+        TxOperationIntegrationTestAccess::drainTciRoute(f.server);
+        const TxCoordinator::Context media = TxOperationIntegrationTestAccess::tciMedia(f.server);
+        check(f.f.commands.contains(QStringLiteral("mox:on"))
+            && TxOperationIntegrationTestAccess::tciWantsAudio(f.server) == originallyDigital
+            && media.permitsDispatch(TxCoordinator::monotonicMs()),
+            "a later mode change cannot reclassify the deferred original TCI input");
+        f.stream(false);
+        check(media.permitsDispatch(TxCoordinator::monotonicMs()) == !originallyDigital,
+            "only originally digital TCI media inherits DAX revocation after a deferred mode change");
+    }
+}
+
+void tciRefusedInputCannotClassifyFreshRequest()
+{
+    for (const bool selected : {false, true}) {
+        for (const bool refusedAudio : {false, true}) {
+            DaxTciFixture f(selected, QStringLiteral("USB"));
+            f.text(refusedAudio ? QStringLiteral("trx:999,true,tci;")
+                                : QStringLiteral("trx:999,true,mic;"));
+            check(!TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client).valid()
+                && !f.f.commands.contains(QStringLiteral("mox:on")),
+                "a definitive TCI refusal retires the captured request without keying");
+            const bool freshAudio = !refusedAudio;
+            f.text(freshAudio ? QStringLiteral("trx:0,true,tci;")
+                              : QStringLiteral("trx:0,true,mic;"));
+            const bool shouldKey = !freshAudio || selected;
+            const bool keyed = f.f.commands.contains(QStringLiteral("mox:on"));
+            check(keyed == shouldKey
+                && (!keyed || TxOperationIntegrationTestAccess::tciWantsAudio(f.server) == freshAudio),
+                "a fresh TCI input uses its own source classification and DAX selection grant");
+            if (keyed) {
+                check(TxOperationIntegrationTestAccess::tciMedia(f.server)
+                        .permitsDispatch(TxCoordinator::monotonicMs()),
+                    "a fresh admitted TCI request carries its own permitted media");
+            }
+        }
+    }
+}
+
+void tciRefusedPromotionCannotClassifyFreshRequest()
+{
+    for (const bool selected : {false, true}) {
+        for (const bool refusedAudio : {false, true}) {
+            if (refusedAudio && !selected) { continue; }
+            DaxTciFixture f(selected, QStringLiteral("USB"));
+            f.txSlice(false);
+            f.text(refusedAudio ? QStringLiteral("trx:0,true,tci;")
+                                : QStringLiteral("trx:0,true,mic;"));
+            const TxCoordinator::Request original =
+                TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client);
+            const RadioControlCompletion reply = f.f.backend->selectionReplies.empty()
+                ? RadioControlCompletion{} : f.f.backend->selectionReplies.front();
+            check(reply && original.valid(), "a TCI promotion retains its input while awaiting the reply");
+            if (!reply) { continue; }
+            reply({RadioControlReply::Kind::Refused, 1, QStringLiteral("refused")});
+            check(!original.valid()
+                && !TxOperationIntegrationTestAccess::tciClientRequest(f.server, f.client).valid()
+                && !TxOperationIntegrationTestAccess::hasDeferredTciRequest(f.server)
+                && !f.f.commands.contains(QStringLiteral("mox:on")),
+                "a refused promotion retires the original TCI input without keying");
+            f.txSlice(true);
+            const bool freshAudio = !refusedAudio;
+            f.text(freshAudio ? QStringLiteral("trx:0,true,tci;")
+                              : QStringLiteral("trx:0,true,mic;"));
+            const bool keyed = f.f.commands.contains(QStringLiteral("mox:on"));
+            check(keyed == (!freshAudio || selected)
+                && (!keyed || TxOperationIntegrationTestAccess::tciWantsAudio(f.server) == freshAudio),
+                "a fresh input after a refused promotion rechecks its source and DAX grant");
+        }
+    }
+}
+
+void tciHardwareAndCwIgnoreDaxSelection()
+{
+    {
+        DaxTciFixture f(false, QStringLiteral("USB"));
+        f.text(QStringLiteral("trx:0,true,mic;"));
+        const TxCoordinator::Context media = TxOperationIntegrationTestAccess::tciMedia(f.server);
+        check(!f.f.radio.daxTxAudioPermit().permits()
+            && f.f.commands.contains(QStringLiteral("mox:on"))
+            && !TxOperationIntegrationTestAccess::tciWantsAudio(f.server)
+            && media.permitsDispatch(TxCoordinator::monotonicMs()),
+            "explicit TCI microphone PTT works while DAX selection is blocked");
+        f.stream(true);
+        f.stream(false);
+        check(media.permitsDispatch(TxCoordinator::monotonicMs())
+            && !f.f.commands.contains(QStringLiteral("mox:off")),
+            "DAX grant revocation cannot cancel an independent microphone PTT request");
+    }
+    {
+        Fixture f;
+        f.backend->caps.hasDaxStreams = true;
+        TciClient client;
+        TciServer server(&f.radio);
+        TxOperationIntegrationTestAccess::addNativeTciClient(server, client, f.radio);
+        TxOperationIntegrationTestAccess::nativeTciText(server, client, QStringLiteral("cw_macros:0,CQ;"));
+        for (int i = 0; i < 4; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+        check(!f.radio.daxTxAudioPermit().permits() && f.commands.contains(QStringLiteral("cwx:CQ"))
+            && !f.commands.contains(QStringLiteral("mox:on")),
+            "native TCI CW text reaches its existing keyer route without a DAX grant");
+    }
+}
+
+void tciHostModulationIgnoresDaxSelection()
+{
+    // Exercise the HL2 capability path with the existing injected seam;
+    // no Metis transport or HL2 DSP instance is constructed.
+    Fixture f;
+    f.backend->caps.hostModulates = true;
+    f.backend->caps.takesTxAudioOverSeam = true;
+    AudioEngine audio;
+    audio.setHostModulation(true);
+    TciClient client;
+    TciServer server(&f.radio);
+    server.setAudioEngine(&audio);
+    TxOperationIntegrationTestAccess::addNativeTciClient(server, client, f.radio);
+    TxOperationIntegrationTestAccess::wireTciBinary(server, client);
+    QObject::connect(&audio, &AudioEngine::txTransportPcmReady,
+        [&](const QByteArray& pcm, TxAudioSource source, const TxCoordinator::Context& context) {
+            if (context.beginDispatch(TxCoordinator::monotonicMs())) {
+                f.backend->submitTxAudio(pcm, 24000, source, context);
+            }
+        });
+    TxOperationIntegrationTestAccess::nativeTciText(server, client, QStringLiteral("trx:0,true,tci;"));
+    check(!f.radio.daxTxAudioPermit().permits() && f.commands.contains(QStringLiteral("mox:on"))
+        && TxOperationIntegrationTestAccess::tciWantsAudio(server)
+        && TxOperationIntegrationTestAccess::tciMedia(server).permitsDispatch(TxCoordinator::monotonicMs()),
+        "the host-modulating TCI audio path keys without a Flex DAX grant");
+    TciAudioHeader header{};
+    header.type = 2;
+    header.format = 3;
+    header.sampleRate = 48000;
+    header.channels = 1;
+    header.length = 1920;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(1920 * static_cast<int>(sizeof(float)), '\0'));
+    TxOperationIntegrationTestAccess::sendTciBinary(client, frame);
+    for (int i = 0; i < 4; ++i) {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    }
+    check(TxOperationIntegrationTestAccess::tciAudioBlocks(server) > 0 && f.backend->txAudioFrames > 0,
+        "TCI worker PCM reaches host modulation and the injected audio seam despite blocked DAX selection");
+}
+
+void tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath()
+{
+    // #5985: a PTT owner that goes silent is aborted at the keepalive window,
+    // and the abort reaches TciServer::onClientDisconnected() -> abortTciPtt()
+    // through the worker's clientClosed, with no socket and no peer. The
+    // transport seam never reports the abort, so teardown cannot rest on it.
+    Fixture f;
+    QPointer<TciClient> client = new TciClient;   // onClientDisconnected deleteLater()s it
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addNativeTciClient(server, *client, f.radio);
+    TxOperationIntegrationTestAccess::wireTciDisconnect(server, *client);
+    qint64 now = 1000;
+    int pings = 0;
+    int aborts = 0;
+    int edges = 0;
+    QObject::connect(&f.radio, &RadioModel::radioTransmittingChanged, [&edges] { ++edges; });
+    TxOperationIntegrationTestAccess::injectTciKeepAlive(server, *client, &now, &pings, &aborts);
+    const qint64 lastHeard = now;
+    for (; now < lastHeard + TciKeepAlive::kSilentDropWindowMs; now += TciKeepAlive::kPollMs) {
+        TxOperationIntegrationTestAccess::tciKeepAliveTick(server);
+    }
+    check(pings == 1 && aborts == 0 && f.commands.isEmpty() && edges == 0,
+          "an idle client gets one probe and nothing keys");
+
+    TxOperationIntegrationTestAccess::nativeTciText(server, *client, QStringLiteral("trx:0,true;"));
+    check(f.commands == QStringList({QStringLiteral("mox:on")}), "fixture: the TCI client owns PTT");
+    // No re-seed: the trx text itself, through receiveText(), renews the deadline.
+    const qint64 keyedAt = now;
+    for (; now < keyedAt + TciKeepAlive::kSilentDropWindowMs; now += TciKeepAlive::kPollMs) {
+        TxOperationIntegrationTestAccess::tciKeepAliveTick(server);
+    }
+    check(aborts == 0 && pings == 2 && f.commands == QStringList({QStringLiteral("mox:on")}),
+          "the inbound trx renewed the deadline: one new probe, and the owner stays keyed");
+    TxOperationIntegrationTestAccess::tciKeepAliveTick(server);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    check(aborts == 1 && f.commands == QStringList({QStringLiteral("mox:on"), QStringLiteral("mox:off")}),
+          "at the window the transport is aborted and the owner's PTT is released");
+    for (int i = 0; i < 30; ++i) {
+        now += TciKeepAlive::kPollMs;
+        TxOperationIntegrationTestAccess::tciKeepAliveTick(server);
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    check(aborts == 1 && f.commands.count(QStringLiteral("mox:on")) == 1,
+          "the expired client is not aborted twice and nothing re-keys");
+    delete client.data();
+}
+
+void tciCwTextEndsWithItsClient()
+{
+    // #6187: a client that closes right after cw_macros_stop loses the stop,
+    // and one that just vanishes never sends it. Either way its CW text must
+    // end with it. Worker close path, no socket and no peer.
+    const auto pump = [] {
+        for (int i = 0; i < 4; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+    const auto connectClient = [](TciServer& server, RadioModel& radio) {
+        QPointer<TciClient> client = new TciClient;   // onClientDisconnected deleteLater()s it
+        TxOperationIntegrationTestAccess::addNativeTciClient(server, *client, radio);
+        TxOperationIntegrationTestAccess::wireTciDisconnect(server, *client);
+        return client;
+    };
+    using A = TxOperationIntegrationTestAccess;
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,CQ CQ CQ;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ CQ CQ")}), "fixture: the client's CW text went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ CQ CQ"), QStringLiteral("cwx:abort")}),
+              "a client that closes mid-message has its CW text stopped");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_msg:CQ;"));
+        pump();
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:CQ"), QStringLiteral("cwx:abort")}),
+              "cw_msg text ends with its client too");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> sender = connectClient(server, f.radio);
+        QPointer<TciClient> bystander = connectClient(server, f.radio);
+        A::nativeTciText(server, *sender, QStringLiteral("cw_macros:0,TEST;"));
+        pump();
+        A::dropNativeTciClient(server, *bystander);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:TEST")}),
+              "another client closing leaves this client's CW text alone");
+        A::dropNativeTciClient(server, *sender);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:TEST"), QStringLiteral("cwx:abort")}),
+              "and the sender closing stops it");
+        delete sender.data();
+        delete bystander.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        check(f.commands == QStringList({QStringLiteral("cwx:OP")}), "fixture: the operator's own CW text went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP")}),
+              "a client that sent no CW text does not stop the operator's when it closes");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,MINE;"));
+        pump();
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        A::dropNativeTciClient(server, *client);
+        pump();
+        // The radio's one text buffer now holds the operator's text as well,
+        // and a clear would take that with it. The model's rule, as for rigctld.
+        check(f.commands == QStringList({QStringLiteral("cwx:MINE"), QStringLiteral("cwx:OP")}),
+              "once the operator has added text of their own, a client closing does not clear the buffer");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        // The other order. The client is the latest sender, so its text is
+        // stopped, and the radio's one buffer cannot give up the client's text
+        // and keep the operator's: the earlier text goes with it.
+        f.radio.cwxModel().send(QStringLiteral("OP"));
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,MINE;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP"), QStringLiteral("cwx:MINE")}),
+              "fixture: the operator's text, then the client's, went out");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:OP"), QStringLiteral("cwx:MINE"), QStringLiteral("cwx:abort")}),
+              "a client that sent the latest CW text clears the buffer when it closes, earlier operator text included");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> first = connectClient(server, f.radio);
+        QPointer<TciClient> second = connectClient(server, f.radio);
+        A::nativeTciText(server, *first, QStringLiteral("cw_macros:0,ONE;"));
+        pump();
+        A::nativeTciText(server, *second, QStringLiteral("cw_macros:0,TWO;"));
+        pump();
+        A::dropNativeTciClient(server, *first);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:TWO")}),
+              "with two clients' text queued, the earlier sender closing leaves the buffer alone");
+        A::dropNativeTciClient(server, *second);
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:TWO"), QStringLiteral("cwx:abort")}),
+              "and the later sender closing clears it");
+        delete first.data();
+        delete second.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        // Accepted, but the client is gone before the model is asked.
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,LATE;"));
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.filter(QStringLiteral("cwx:LATE")).isEmpty(),
+              "CW text from a client that has already closed is not sent");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,ONE;"));
+        pump();
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros_stop;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("cwx:ONE"), QStringLiteral("cwx:abort")}),
+              "cw_macros_stop still stops the text");
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,TWO;"));
+        pump();
+        check(f.commands.size() == 3 && f.commands.last() == QStringLiteral("cwx:TWO"),
+              "and the client can send again after its stop");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.size() == 4 && f.commands.last() == QStringLiteral("cwx:abort"),
+              "the text sent after a stop ends with its client as well");
+        delete client.data();
+    }
+    {
+        Fixture f;
+        TciServer server(&f.radio);
+        QPointer<TciClient> client = connectClient(server, f.radio);
+        A::nativeTciText(server, *client, QStringLiteral("trx:0,true;"));
+        A::nativeTciText(server, *client, QStringLiteral("cw_macros:0,OVER;"));
+        pump();
+        // trx:false retires the client's captured inputs; the text is still in the radio.
+        A::nativeTciText(server, *client, QStringLiteral("trx:0,false;"));
+        pump();
+        check(f.commands == QStringList({QStringLiteral("mox:on"), QStringLiteral("cwx:OVER"), QStringLiteral("mox:off")}),
+              "fixture: trx:false ends the over and leaves the text in the radio");
+        A::dropNativeTciClient(server, *client);
+        pump();
+        check(f.commands.size() == 4 && f.commands.last() == QStringLiteral("cwx:abort"),
+              "text sent inside a trx over still ends with its client after trx:false");
+        delete client.data();
+    }
+}
+
 void tciProducerLifetimes()
 {
     // Drive the production server handler with disconnected WebSocket
@@ -2856,6 +4668,153 @@ void tciProducerLifetimes()
           "worker-side input revocation still permits owner-thread PTT cleanup");
 }
 
+// #5873: keyer: reached RadioModel::sendCwKey unbound, in the operator's own
+// CwKey slot, so any TCI client's key-up released the operator's straight key.
+void tciKeyerReleasesOnlyItsOwnKey()
+{
+    Fixture f;
+    TciClient remote;
+    TciClient other;
+    TciServer server(&f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, remote, f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
+
+    f.radio.sendCwKey(true, QStringLiteral("operator"));
+    check(f.commands == QStringList({"cw:on"}), "fixture: the operator's straight key is down");
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,false;"));
+    check(!f.commands.contains("cw:off"), "a TCI client's key-up never releases the operator's key");
+    f.radio.sendCwKey(false, QStringLiteral("operator"));
+    check(f.commands.contains("cw:off"), "the operator's own key-up still releases it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true;"));
+    check(f.commands.contains("cw:on"), "a TCI client keys its own CW");
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("keyer:0,false;"));
+    check(!f.commands.contains("cw:off"), "another TCI client's key-up never releases it");
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,false;"));
+    check(f.commands.contains("cw:off"), "the client's own key-up releases it");
+
+    // Both hold a key: neither client's key-up releases the other's.
+    for (const bool remoteFirst : {true, false}) {
+        TciClient& first = remoteFirst ? remote : other;
+        TciClient& last = remoteFirst ? other : remote;
+        TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true;"));
+        TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("keyer:0,true;"));
+        f.commands.clear();
+        TxOperationIntegrationTestAccess::tciText(first, QStringLiteral("keyer:0,false;"));
+        check(!f.commands.contains("cw:off"), "with two TCI keys down, the first key-up releases only its own");
+        TxOperationIntegrationTestAccess::tciText(last, QStringLiteral("keyer:0,false;"));
+        check(f.commands.contains("cw:off"), "with two TCI keys down, the last key-up releases the key");
+    }
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true;"));
+    check(f.commands.contains("cw:on"), "fixture: the client keys again");
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,junk;"));
+    check(f.commands.contains("cw:off"), "an unparseable state still means key up (fail closed)");
+
+    // Captured at the input boundary, as trx: is: a key-down whose request is
+    // revoked before the model applies it never keys.
+    f.commands.clear();
+    remote.ingressRequest = TxOperationIntegrationTestAccess::tciProducerRequest(server, remote);
+    emit remote.textMessageReceived(QStringLiteral("keyer:0,true;"));
+    remote.ingressRequest.reset();
+    TxOperationIntegrationTestAccess::discardTciInputs(server, remote);
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(!f.commands.contains("cw:on"), "a key-down revoked before the model applies it never keys");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true;"));
+    check(f.commands.contains("cw:on"), "fixture: the client's key is down");
+    f.commands.clear();
+    f.radio.sendCwKey(false, QStringLiteral("operator"));
+    check(f.commands.contains("cw:off"), "the operator's own key-up still takes the key up");
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,false;"));
+
+    // On the heap: onClientDisconnected ends in deleteLater().
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, f.radio);
+    TxOperationIntegrationTestAccess::tciText(*leaving, QStringLiteral("keyer:0,true;"));
+    check(f.commands.contains("cw:on"), "fixture: the leaving client's key is down");
+    f.commands.clear();
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(f.commands.contains("cw:off"), "a client that disconnects with its key down releases it");
+
+    // A revoked request is still owed its key-up: the key is down on the radio
+    // whether or not the client may keep keying (#6721 review).
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,true;"));
+    check(f.commands.contains("cw:on"), "fixture: the client's key is down before its input is discarded");
+    TxOperationIntegrationTestAccess::discardTciInputs(server, remote);
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(remote, QStringLiteral("keyer:0,false;"));
+    check(f.commands.contains("cw:off"), "a key-up after the client's inputs were discarded still lifts its key");
+
+    // The I/O worker invalidates the producer before it reports the close.
+    auto* dropped = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *dropped, f.radio);
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(*dropped, QStringLiteral("keyer:0,true;"));
+    check(f.commands.contains("cw:on"), "fixture: the dropped client's key is down");
+    TxOperationIntegrationTestAccess::invalidateTciProducer(server, *dropped);
+    f.commands.clear();
+    emit dropped->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(f.commands.contains("cw:off"), "a disconnect after the producer was invalidated still releases the key");
+}
+
+// #6721 review: the Demo backend refuses every key edge, so a TCI key-down
+// becomes a practice sidetone. The client that started it still owns it: only
+// its own key-up or disconnect ends it, never another client's key-up.
+void tciKeyerPracticeToneKeepsItsOwner()
+{
+    RadioModel radio;
+    radio.setBackendForTest(std::make_unique<SimBackend>(), QStringLiteral("sim"));
+    check(!radio.backendCapabilities().canTransmit, "fixture: the Demo backend cannot key");
+    TransmitDelta practice;
+    practice.txSliceMode = QStringLiteral("CW");
+    practice.cwBreakIn = false;
+    practice.cwSidetone = true;
+    radio.transmitModel().applyChanges(practice);
+    QList<bool> edges;
+    QObject::connect(&radio, &RadioModel::cwKeyDownChanged, [&edges](bool down) { edges << down; });
+    TciServer server(&radio);
+    TciClient owner;
+    TciClient other;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, radio);
+
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("keyer:0,true;"));
+    check(edges == QList<bool>({true}), "a declined TCI key-down sounds the practice sidetone");
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("keyer:0,false;"));
+    check(edges == QList<bool>({true}), "another TCI client's key-up leaves the practice tone alone");
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("keyer:0,false;"));
+    check(edges == QList<bool>({true, false}), "the owning client's key-up ends its practice tone");
+    check(!radio.isRadioTransmitting(), "practice keying over TCI never transmits");
+
+    // On the heap: onClientDisconnected ends in deleteLater().
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, radio);
+    edges.clear();
+    TxOperationIntegrationTestAccess::tciText(*leaving, QStringLiteral("keyer:0,true;"));
+    check(edges == QList<bool>({true}), "fixture: the leaving client's practice tone is on");
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(edges == QList<bool>({true, false}), "a client that disconnects holding a practice tone ends it");
+}
+
 void tciPermissionRequiresConfirmedOwnership()
 {
     QStringList sent;
@@ -2876,8 +4835,8 @@ void tciPermissionRequiresConfirmedOwnership()
         }
     });
     const QMap<QString, QString> early{{QStringLiteral("in_use"), QStringLiteral("1")}};
-    f.radio.handleSliceStatusForTest(0, early);
-    f.radio.handleSliceStatusForTest(1, early);
+    applyFlexSliceStatus(f.radio, 0, early);
+    applyFlexSliceStatus(f.radio, 1, early);
     SliceDelta tx;
     tx.txSlice = true;
     tx.mode = QStringLiteral("USB");
@@ -2894,13 +4853,13 @@ void tciPermissionRequiresConfirmedOwnership()
     check(!TxOperationIntegrationTestAccess::tciPromotion(server, 0),
           "an unknown owner cannot bypass permission by requesting TX directly");
     for (const QString& owner : {QStringLiteral("0x0"), QStringLiteral("invalid")}) {
-        f.radio.handleSliceStatusForTest(0, {{QStringLiteral("client_handle"), owner}});
+        applyFlexSliceStatus(f.radio, 0, {{QStringLiteral("client_handle"), owner}});
         check(!TciProtocol::transmitPermitted(&f.radio, f.radio.slice(0)),
               "zero or malformed ownership does not grant TX permission");
     }
     TxOperationIntegrationTestAccess::bindTciOwnershipIdentity(f.radio, &identity);
     sent.clear();
-    f.radio.handleSliceStatusForTest(0, {
+    applyFlexSliceStatus(f.radio, 0, {
         {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
     check(sent.contains(QStringLiteral("tx_enable:0,true;"))
               && !sent.contains(QStringLiteral("tx_enable:1,true;"))
@@ -2917,18 +4876,18 @@ void tciPermissionRequiresConfirmedOwnership()
     TxOperationIntegrationTestAccess::tciRequest(server, client, false, 1);
     TxOperationIntegrationTestAccess::tciSplit(server, false);
     sent.clear();
-    f.radio.handleSliceStatusForTest(1, {
+    applyFlexSliceStatus(f.radio, 1, {
         {QStringLiteral("client_handle"), QStringLiteral("0x87654321")}});
     check(!f.radio.slice(1) && f.radio.isSlotForeign(1)
               && sent.contains(QStringLiteral("tx_enable:1,false;"))
               && !TxOperationIntegrationTestAccess::tciPromotion(server, 1),
           "foreign owner settlement removes RX and explicitly denies TX");
     sent.clear();
-    f.radio.handleSliceStatusForTest(0, {
+    applyFlexSliceStatus(f.radio, 0, {
         {QStringLiteral("client_handle"), QStringLiteral("0x87654321")}});
     check(!f.radio.slice(0) && sent.contains(QStringLiteral("tx_enable:0,false;")),
           "a receiver transferred away loses permission before the close debounce");
-    f.radio.handleSliceStatusForTest(0, {
+    applyFlexSliceStatus(f.radio, 0, {
         {QStringLiteral("in_use"), QStringLiteral("1")},
         {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
     check(TciProtocol::transmitPermitted(&f.radio, f.radio.slice(0)),
@@ -2945,7 +4904,7 @@ void tciPermissionRequiresConfirmedOwnership()
               && !TxOperationIntegrationTestAccess::tciPromotion(server, 0),
           "reconnect reclamation cannot reuse the old session's ownership proof");
     sent.clear();
-    f.radio.handleSliceStatusForTest(0, {
+    applyFlexSliceStatus(f.radio, 0, {
         {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
     check(sent.contains(QStringLiteral("tx_enable:0,true;")),
           "fresh owner confirmation republishes permission after reconnect");
@@ -2979,15 +4938,15 @@ void tciPromotionRechecksPermissionAfterReply()
               "owned receiver promotion waits for the injected command reply");
         return f.backend->selectionReplies.back();
     };
-    f.radio.handleSliceStatusForTest(0, ours);
+    applyFlexSliceStatus(f.radio, 0, ours);
     RadioControlCompletion reply = begin();
-    f.radio.handleSliceStatusForTest(0, {
+    applyFlexSliceStatus(f.radio, 0, {
         {QStringLiteral("client_handle"), QStringLiteral("0x87654321")}});
     reply({RadioControlReply::Kind::Accepted, 0, {}});
     check(replied && !permitted,
           "a successful promotion reply cannot key a receiver whose ownership changed");
 
-    f.radio.handleSliceStatusForTest(0, ours);
+    applyFlexSliceStatus(f.radio, 0, ours);
     reply = begin();
     SliceDelta mode;
     mode.mode = QStringLiteral("WFM");
@@ -3005,6 +4964,121 @@ void tciPromotionRechecksPermissionAfterReply()
 }
 #endif
 } // namespace
+
+// ~RadioModel must unkey a held MOX, whether the model holds the last reference
+// to its local TxController or a GUI copy (TxApplet) outlives it. This backend
+// completes writes synchronously, so it sees exactly one mox:off; a queued
+// transport can see a second, redundant one.
+void teardownReleasesHeldMoxOnce()
+{
+    for (const bool copyOutlivesModel : {false, true}) {
+        QStringList teardown;
+        std::shared_ptr<TxController> outliving;
+        {
+            auto f = std::make_unique<Fixture>();
+            std::shared_ptr<TxController> controller = f->radio.localTxController();
+            (void)controller->capture(TxController::Activity::Mox).start();
+            check(f->commands == QStringList{QStringLiteral("mox:on")},
+                  "teardown fixture: the captured MOX keys once");
+            if (copyOutlivesModel) {
+                outliving = std::move(controller);
+            }
+            controller.reset();
+            f->backend->commands = &teardown;
+            f.reset();
+        }
+        outliving.reset();
+        check(teardown == QStringList{QStringLiteral("mox:off")},
+              copyOutlivesModel
+                  ? "a MOX held through a controller copy that outlives the model unkeys once at teardown"
+                  : "a MOX held through the model's own controller unkeys once at teardown");
+    }
+}
+
+#ifdef HAVE_WEBSOCKETS
+// TX audio that stops in the TCI IO worker, before AudioEngine, is counted by
+// the gate that stopped it (#4640). The server is never started, so no socket
+// is opened.
+void tciTxAudioDropsAreCountedByReason()
+{
+    using Access = TxOperationIntegrationTestAccess;
+    RadioModel model;
+    TciServer server(&model);
+    TciAudioHeader header{};
+    header.sampleRate = 48000;
+    header.format = 3;
+    header.length = 8;
+    header.type = 2;
+    header.channels = 2;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+    const auto txAudio = [&] { return Access::tciTxAudio(server); };
+    const auto dropped = [&](const char* reason) {
+        return txAudio().value("dropped").toObject().value(QLatin1String(reason)).toInt();
+    };
+    const auto show = [&](const char* when) {
+        std::printf("    %s: %s\n", when, QJsonDocument(txAudio()).toJson(QJsonDocument::Compact).constData());
+    };
+    check(txAudio().value("frames_in").toInt() == 0 && txAudio().value("last_drop").toString().isEmpty()
+          && txAudio().value("last_outcome").toString() == QLatin1String("none"),
+          "a TCI server that has seen no TX audio reports zero frames and no drop");
+
+    Access::tciReceiveBinary(server, 42, frame);  // client 42 holds no transmit
+    Access::tciReceiveBinary(server, 42, frame);
+    show("sender does not hold transmit");
+    check(txAudio().value("frames_in").toInt() == 2 && txAudio().value("frames_forwarded").toInt() == 0
+          && dropped("not_tx_client") == 2
+          && txAudio().value("last_drop").toString() == QLatin1String("not_tx_client")
+          && txAudio().value("last_outcome").toString() == QLatin1String("dropped"),
+          "TX audio from a client that does not hold transmit is counted as not_tx_client");
+
+    // The client holds transmit, but the coordinator no longer admits its audio.
+    Access::setTciTxHolder(server, 42, TxCoordinator::Context{});
+    Access::tciReceiveBinary(server, 42, frame);
+    show("transmit context closed");
+    check(dropped("tx_context_closed") == 1
+          && txAudio().value("last_drop").toString() == QLatin1String("tx_context_closed"),
+          "TX audio the coordinator no longer admits is counted as tx_context_closed");
+
+    // Admitted, but not a usable TX audio frame: too short, then the wrong type.
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    Access::setTciTxHolder(server, 42, coordinator.mediaContext(producer, operation));
+    Access::tciReceiveBinary(server, 42, frame.left(8));
+    header.type = 1;
+    QByteArray rxTyped(reinterpret_cast<const char*>(&header), sizeof(header));
+    rxTyped.append(QByteArray(8 * static_cast<int>(sizeof(float)), '\0'));
+    Access::tciReceiveBinary(server, 42, rxTyped);
+    show("malformed frames");
+    check(dropped("malformed") == 2 && txAudio().value("last_drop").toString() == QLatin1String("malformed")
+          && txAudio().value("frames_in").toInt() == 5,
+          "a frame that is not usable TX audio is counted as malformed");
+
+    // A good frame from the admitted client is forwarded, not dropped.
+    Access::tciReceiveBinary(server, 42, frame);
+    show("good frame from the transmit holder");
+    check(txAudio().value("frames_forwarded").toInt() == 1 && dropped("malformed") == 2
+          && txAudio().value("last_outcome").toString() == QLatin1String("forwarded"),
+          "a good frame from the transmit holder is forwarded and is the last outcome");
+    for (const QString& reason : txAudio().value("dropped").toObject().keys()) {
+        check(dropped(qPrintable(reason)) >= 1, "every TCI drop reason was exercised");
+    }
+    Access::setTciTxHolder(server, 0, TxCoordinator::Context{});
+
+    // The same counts are in `tci routes`, and AudioEngine carries them so one
+    // read covers both layers.
+    check(server.routingSnapshot().value("txAudio").toObject() == txAudio(),
+          "tci routes publishes the same counts as txAudio");
+    AudioEngine audio;
+    server.setAudioEngine(&audio);
+    const QJsonObject viaAudio = audio.daxTxFeedDiagnostics().value("tci").toObject();
+    check(viaAudio.value("frames_in").toInt() == 6 && viaAudio.value("frames_forwarded").toInt() == 1,
+          "AudioEngine's feed diagnostics carry the TCI layer's counts");
+    server.setAudioEngine(nullptr);
+}
+#endif
 
 int main(int argc, char** argv)
 {
@@ -3025,6 +5099,7 @@ int main(int argc, char** argv)
     queuedPrimaryKeying();
     voiceKeyerDisconnectStopsLikeMox();
     teardownAdmission();
+    teardownReleasesHeldMoxOnce();
     pendingCallbackDisconnectExpiry();
     guiRegistrationDropIsNotARejection();
     expiringCallbackCannotRepopulateTheMap();
@@ -3036,6 +5111,8 @@ int main(int argc, char** argv)
     cwxCompletionAndRefusal();
     cwxFailureAndSpeedRestore();
     flexCwxLifecycle();
+    localPttAuthoritativeOwnership();
+    closingCwAdmissionRetainsCleanup();
     queuedCwxConfiguration();
     queuedCwxErase();
     queuedNetCwEdges();
@@ -3050,12 +5127,21 @@ int main(int argc, char** argv)
     scopedWsprRoutes();
     cwxCallbackLifetimes();
     serialInputQueueLifetimes();
+    txOffDelayHoldsPhoneRelease();
+    txOffDelayScope();
+    txOffDelaySettingsRoundTrip();
+    serialFootswitchUsesProducerPttPaths();
+    serialFootswitchGetsTxOffDelay();
+    txOffDelayProducerCancellation();
+    txOffDelayRadioReportedStop();
+    txOffDelayMicWindow();
     testInjectionReopensAdmission();
     grantedModelBindingAndHandoff();
     grantedModelWireStopIdentity();
     grantedModelPreflightAndCancellation();
     grantedModelSessionAndActivityBoundaries();
     protocolProducerLifetimes();
+    txTimeoutLatchThroughProducers();
     producerNormalTails();
     producerTuneAndAtu();
     producerCwxQueue();
@@ -3063,9 +5149,30 @@ int main(int argc, char** argv)
     cwQueueDoesNotOwnManualPtt();
     protocolCwxLifetimes();
 #ifdef HAVE_WEBSOCKETS
+    tciCreatesOnlyAnAbsentDaxStream();
+    tciDeselectedRefusalLogsPerNotice();
+    tciRefusedKeyUpAudioAddsNoSecondWarning();
+    tciDaxCreationKeepsOriginalRequest();
+    daxSelectionRecoversAfterAnOver();
+    selectionAfterUnchangedPttReadback();
+    tciTxAntennaSetAfterAnOver();
+    tciTxAntennaRefusalReArmsAfterAnOver();
+    tciNativeDaxInputKeepsCapturedGrant();
+    tciDeferredDaxInputCannotSurviveRetake();
+    tciPromotingDaxInputCannotSurviveRetake();
+    tciDeferredAudioClassificationStaysOriginal();
+    tciRefusedInputCannotClassifyFreshRequest();
+    tciRefusedPromotionCannotClassifyFreshRequest();
+    tciHardwareAndCwIgnoreDaxSelection();
+    tciHostModulationIgnoresDaxSelection();
     tciProducerLifetimes();
+    tciKeyerReleasesOnlyItsOwnKey();
+    tciKeyerPracticeToneKeepsItsOwner();
+    tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
+    tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();
     tciPromotionRechecksPermissionAfterReply();
+    tciTxAudioDropsAreCountedByReason();
 #endif
     return failures ? 1 : 0;
 }

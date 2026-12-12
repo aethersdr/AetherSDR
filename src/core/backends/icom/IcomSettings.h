@@ -22,9 +22,11 @@ public:
     static QString username();
     static void setUsername(const QString& username);
 
-    // Client-owned, opt-in connection policy, stored in the Icom document.
+    // Independent client opt-ins for network wake and standby.
     static bool wakeOnConnect();
     static void setWakeOnConnect(bool enabled);
+    static bool standbyOnDisconnect();
+    static void setStandbyOnDisconnect(bool enabled);
 
     // The last host connected to, so the connect dialog can offer it back.
     static QString lastHost();
@@ -74,6 +76,9 @@ public:
     // has set one", and leave its field blank in the second case rather than
     // presenting the IC-705's address as a deliberate choice.
     static constexpr std::uint8_t kDefaultCivAddress = 0xA4;
+
+    static QString ic7110Market(const QString& host, quint16 port);
+    static void setIc7110Market(const QString& host, quint16 port, const QString& market);
 
     // Restore every field to its default.
     static void reset();

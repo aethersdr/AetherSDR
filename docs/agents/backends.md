@@ -31,7 +31,7 @@ landed; steps 3 and 4 are in progress — the current implementation status is
 the RFC's appendix "Implementation status", and the per-stage contracts are
 the `docs/aetherd-*.md` documents it links.
 
-`IRadioBackend` (`src/core/backends/`) has **six** implementors, selected at
+`IRadioBackend` (`src/core/backends/`) has **seven** implementors, selected at
 connect time by a `family` string through `makeBackend()`. The seam's known
 gaps and the multi-radio migration order are tracked in #5262 (M0–M6) and the
 review meta-issue #5554 — read both before changing anything in this table's
@@ -56,12 +56,13 @@ tool's `--check` on every PR and fails naming the signal you missed.
 
 | Family | Backend | Notes |
 |---|---|---|
-| `flex` | `FlexBackend` (`src/core/backends/flex/`) | SmartSDR wire stack; the Panadapter / Slice / Meter / Transmit / Amp / Tuner status+command paths decode behind it (2.2b–2.4) |
+| `flex` | `FlexBackend` (`src/core/backends/flex/`) | SmartSDR wire stack; every status and message line enters through its `FlexStatusIngress`, and the Panadapter / Slice / Meter / Transmit / Amp / Tuner status+command paths decode behind it (2.2b–2.4) |
 | `hl2` | `Hl2Backend` (`src/core/backends/hl2/`) | Hermes-Lite 2, shipped v26.7.4 — Metis/HPSDR transport, raw-IQ RX/TX DSP done in-client |
 | `icom` | `IcomCivBackend` (`src/core/backends/icom/`) | Networked Icom, shipped v26.8.2 — CI-V command plane inside the RS-BA1 UDP transport; the radio owns its own state, so `clientSettingsDomains` is empty |
 | `sim` | `SimBackend` (`src/core/backends/sim/`) | Synthetic demo backend, shipped v26.7.4 — generates its own audio + spectrum, RX-only by construction (Principle VI) |
 | `anan` | `AnanBackend` (`src/core/backends/anan/`) | ANAN-G2 receive support over openHPSDR Ethernet Protocol 2; raw-IQ RX DSP runs in-client and TX remains absent by construction |
 | `rtl` | `RtlSdrBackend` (`src/core/backends/rtl/`) | RTL-SDR USB receive backend; raw-IQ RX DSP runs in-client and the backend is RX-only by construction |
+| `aetherd` | `RemoteEngineBackend` (`src/core/backends/aetherd/`) | A remote aetherd over its WebSocket listener ([`aetherd-remote-backend.md`](../aetherd-remote-backend.md)); mirrors the engine's resources, never connects or releases its radio, RX-only by construction; `clientSettingsDomains` is empty. Needs Qt WebSockets: without it `makeBackend("aetherd")` returns `nullptr` |
 
 ### Rules for step 3 (aetherd control plane)
 
@@ -69,7 +70,10 @@ tool's `--check` on every PR and fails naming the signal you missed.
   catalogue, never in a transport or via QObject reflection.
 - No protocol TX method is advertised before the step-4 arbiter exists.
 - The desktop adapter has not landed; UI code still consumes models directly,
-  and that remains correct.
+  and that remains correct. The remote-engine backend
+  ([`docs/aetherd-remote-backend.md`](../aetherd-remote-backend.md), family
+  `aetherd`) is not that adapter: it is a radio family whose "radio" is a
+  remote aetherd, feeding the same models as every other family.
 - The Flex PTT hardware evidence covers FLEX-6700 firmware 4.2.18.41174; do
   not claim other models were tested
   ([`docs/aetherd-flex-ptt-stop-evidence.md`](../aetherd-flex-ptt-stop-evidence.md)).
@@ -101,6 +105,100 @@ Contract: [`docs/aetherd-stage4-tx-coordinator.md`](../aetherd-stage4-tx-coordin
   authorization changes and reconnect fence stale work. Keep TX audio context
   through backend queues and retries. Producer identity does not confer an
   independent actor grant.
+
+## Radio and client status observations
+
+`FlexStatusIngress` decodes Flex `radio`, `radio oscillator`,
+`radio static_net_params` and `client 0x…` reports, LAN and WAN alike, into
+present-only `RadioStatusObservation` values stamped with the status epoch
+(`FlexRadioStatus.cpp`). Existing `RadioDelta` fields remain the radio-global
+contract, and `FlexBackend` announces a capability revision after a model-name
+change is applied. RadioModel applies a report only while its observation
+session is open for that epoch; the ingress hop and the transport's disconnect
+both reach the model in wire order, so a forced or duplicate-identity
+disconnect of this client lands before the session ends. The model owns client
+inventory, discovery precedence and notification policy; delayed client
+notices keep the original client incarnation. Demo relays client, oscillator
+and static-network reports and keeps its own radio-global values. No daemon
+method or TX authority is added by this status migration.
+
+## Flex LAN session ownership
+
+`FlexLanSession`, private to the backend, coordinates the existing TCP and UDP
+workers. `IRadioBackend::connectRadio` takes the selected endpoint and bind
+preferences; `connectionSessionStarting` opens the model's observation session
+before the dial is queued. Lifecycle notifications capture their epoch on the
+transport thread and cross the same single queued hop as status. Cancellation
+retires that epoch before draining TCP cleanup and stopping UDP, so an abandoned
+attempt cannot connect, publish status, or close its replacement.
+
+The backend publishes a copied `ConnectionSession` at the accepted handshake.
+Endpoint classification and receive startup use that snapshot rather than
+borrowing mutable TCP-worker fields. `startReceiveTransport` returns the bound
+port after startup or rebind. Disconnect retires ordinary command admission,
+waits up to two seconds for a sequenced keepalive-disable acknowledgment, then
+removes only the supplied session-owned receive stream and closes TCP. Cleanup
+uses the existing shared sequence allocator; backend destruction also retires
+keepalive before closing its transport. A missing or refused cleanup reply is
+logged, and shutdown remains bounded. Receive registrations are cleared before
+announcing the session's end.
+
+Forced, terminal and Multi-Flex-cancel disconnects request deferred TCP cleanup:
+the session and receive deliveries retire immediately, and `isConnected()` is
+false while the worker drains. Replacement dials wait for that drain to finish,
+including its nested event loops. The default disconnect and backend destruction
+wait for actual cleanup completion, even after a deferred close was requested.
+
+RadioModel retains GUI registration, settings, presentation, and desktop retry
+policy. The daemon's connection target requires fresh intent after failure.
+SmartLink retains its existing transport owner; selecting another route retires
+the previous session. Demo uses the same lifecycle coordinator for its selected
+synthetic transport, while its native engine API remains socket-free. Neither
+worker topology nor TX authority changes.
+
+## Flex command and reply ownership
+
+`FlexCommandSession` owns each transport session's sequence allocator, pending
+replies and expiry timer. `FlexBackend` installs its own typed-control routes;
+`RadioModel` supplies policy and receives results, without a raw command writer
+or reply map. The `ForTest` sink setters are encoding and transport injections
+only. LAN queues immutable writes to its existing worker. SmartLink retains its
+transport owner and uses the same ledger for controls and heartbeat sequencing.
+
+Register a pending reply before invoking the writer: Demo can answer immediately.
+LAN replies capture their original epoch on the producer and cross one queued
+hop, preserving status-before-reply order. A write receipt means only that the
+local transport accepted the bytes; it does not confirm execution or radio idle.
+Cancellation before dispatch is distinct from an unknown result after a partial
+or completed write. Nothing is replayed on reconnect.
+
+Entries expire after 30 seconds by default. Ordinary admission is capped at
+4096 pending entries, with 64 reserved for classified cleanup. Closing admission
+revokes ordinary writes immediately; already-queued cleanup may drain through
+the original transport before retirement cancels it too. TX requests retain
+their original `TxCoordinator` operation and deadlines at the final writer.
+Sequence exhaustion refuses further admission until a new transport epoch.
+
+Profile-load timing, deferred pan intent, local memory storage, registration and
+administrative intent remain model policy. The backend enforces the profile
+write hold after encoding. Full SmartLink ownership, DSP relocation and process
+isolation remain separate work.
+
+## Display status observations
+
+`FlexStatusIngress` decodes Flex panadapter/waterfall reports, LAN and WAN
+alike, into present-only `DisplayObservation` values stamped with the status
+epoch they arrived in. RadioModel applies one, live or deferred, only while its
+observation session is open for that epoch. The session closes at disconnect,
+reconnect and backend teardown, so a queued or deferred report never acquires
+new-session authority. RadioModel owns the bounded inventory, ownership,
+pairing, retirement and publication policy. Initialize available fields before
+publishing a new or reclaimed pan; optional waterfall status may follow later.
+Explicit foreign or zero ownership revokes writes while a held pan remains quiet.
+Do not clear confirmed ownership evidence to relieve cache pressure: an incomplete
+inventory refuses controls until reconnect. Repeated cadence reports remain
+observations even when their numeric values do not change. Native backend values
+and Demo's synthetic lifecycle retain their distinct existing routes.
 
 ## In-process audio and spectrum — one route each
 
@@ -144,7 +242,8 @@ baseline warn; a new violation or a grown baseline errors.
   tracked-legacy set warns, new usage errors). EB2 is a per-file **count**, so
   a lateral swap inside a tracked file passes flat.
 - **EB3** — no file **above the radio seam** (all of `src/gui/`, `src/core/`,
-  `src/models/`, plus `src/main.cpp` and `src/MacStartupAbortGuard.{h,cpp}`,
+  `src/models/`, the `src/aetherd/` shell, plus `src/main.cpp` and
+  `src/MacStartupAbortGuard.{h,cpp}`,
   **except** `src/core/backends/`) may include a **vendor header** — a
   radio-family wire class tagged `vendor(...)` in
   `docs/architecture/aetherd-touchpoint-tags.json`. Accessory transports are
@@ -181,6 +280,24 @@ connection/backend generations fence calibration and transverter creation;
 acceptance does not confirm completion. Entity editors retain their original
 session, and USB inventory is retired at disconnect/replacement. Preserve the
 client-owned TX-waterfall flag and station settings separately from radio state.
+Flex setup reports cross the seam as `SetupStatusObservation`: transverters,
+USB cables and bits, licensing, and filter sharpness. `FlexStatusIngress`
+decodes them (`FlexSetupStatus.cpp`), bounding each field and keeping
+absent-versus-empty, and stamps the status epoch; RadioModel applies one only
+while the observation session it shares with display reports is open for that
+epoch. RadioModel mints an identity for each transverter and cable, retired on
+removal, cable-family replacement and session end; an editor holds the identity
+it opened with, and its write is refused at the final write once that identity
+is retired. Filter sharpness commands on firmware 4.3.16 do not echo status to
+their originating client, so accepted values are retained with per-field
+revisions and later status always wins. These are radio-global inventories, not
+client-owned slice data. The model keeps at most 256 transverters, 256 USB
+cables and 128 license feature names, and rejects new entries beyond those
+bounds without evicting existing state. The latest subscription expiration
+selects the displayed subscription, including lapsed ones. Reported feature
+records remain authoritative; CW auto-tune uses an active subscription only
+when firmware has not reported that feature.
+
 Profile and memory dialogs use typed `ProfileRequest` / `MemoryRequest` values
 through `RadioModel`; `FlexStoredControls` owns encoding, including recall
 corrections. Local memories consume neutral patches directly and retain their
@@ -192,6 +309,13 @@ sessions are rechecked after cache signals, which can synchronously retire them.
 Neutral storage validation covers supported backend modes and wide FM filters;
 the legacy Flex editor dropdown is not the storage vocabulary.
 These desktop operations add no daemon catalogue methods or TX authority.
+NetCW carrier edges and CW PTT envelopes also use typed backend requests.
+RadioModel retains admission, producer ownership and sidetone policy;
+FlexCwControls owns the stream, framing, timestamp/index counters and redundant
+UDP scheduling with the operation-fenced TCP backstop. Queue completion includes
+cancelled work and is never radio-idle evidence. Local PTT requests retain their
+original session/client; only radio client status changes confirmed ownership.
+
 CWX buffered-keyer requests are typed `CwTextRequest` values; Flex owns their
 encoding and queue-reply decoding. Native text keyers retain the existing
 `sendCwText` adapter, with one actual sender per backend. Keep original producer,
@@ -216,6 +340,14 @@ and refuses any pending creation whose discarded history makes ownership
 uncertain, rather than issuing a cleanup receipt from incomplete evidence.
 GUI, CAT and TCI retain their existing topology, frequency, focus and audio
 policies. TX assignment is not keying and grants no extra TX authority.
+Band-stack recall runs through `RadioModel` with a value copy of the bookmark;
+the GUI supplies its existing tuning policy. Each step rechecks the original
+session, slice, pan and ownership, and a newer recall supersedes the older tail.
+Physical antenna requests and radio AGC behind external receive replacement use
+typed backend verbs. CAT tuning steps use the same typed preset route as desktop
+controls and retain the queued request's original session and slice identity.
+A completed recall requests one slice-status refresh so a mode-change status
+cannot leave AGC values stale on firmware that only acknowledges AGC writes.
 Desktop spot, pan-utility and net/tuning-step requests also use typed backend
 verbs; their desktop-only field-set records are not daemon permissions. Spot
 batches retain their original control session and Clear All epoch and detach
@@ -230,10 +362,34 @@ HL2 host-keyer, sidetone and compressor settings return local-only receipts;
 their existing local consumers still apply them (#6153). Icom CW controls retain
 the current keyer capability gate; its replacement belongs to #6110.
 
+Audio stream create/remove and IQ-rate intents use `AudioStreamRequest`;
+graphic EQ uses `GraphicEqRequest`, and pan IQ binding extends the typed display
+control. Capability records describe actual dispatch, not daemon permissions.
+Flex owns encoding; native audio and host EQ must not fall through to Flex text.
+The engine validates original-session stream ownership and incarnation, retains
+bounded unconfirmed-allocation reservations, and revokes the immutable-deadline
+guard before a stale queued write can reach the transport. Allocation grants no
+DAX TX selection, global DAX-input mutation or keying authority. Keep sample/DSP
+paths unchanged during this control-plane migration; the legacy status readers
+are not evidence that their touchpoints are fully converted.
+
 If your change trips any of these, restructure the change — do not move the
 file, weaken the check, or add an exemption. Engine code that needs a UI
 callback defines a gui-free interface in `core/` (e.g. `IConnectionAutomation`)
 that the gui implements.
+
+### Flex receive-data ownership
+
+Flex spectrum, waterfall and normalized meter batches cross `IRadioBackend` on
+its owner thread. `FlexReceiveData` bounds the worker-to-owner backlog before
+posting a single drain wake. Consumers validate the session/resource lease;
+retirement revokes even a payload already detached for delivery. Meter freshness
+uses monotonic receipt time, while public observation timestamps remain UTC.
+
+RadioModel reads Flex transport telemetry from the backend cache. UDP delivery
+counters are separate from VITA sequence loss and do not confirm a TCP ping.
+Native spectrum/synthesized-waterfall routing and Flex audio/DAX/IQ remain on
+their existing paths. Details and limits: [Flex receive data](../aetherd-flex-receive-data.md).
 
 ### Engine boundary ratchet — EB3 (vendor includes)
 
@@ -285,6 +441,62 @@ model/UI consumers are converted subsystem-by-subsystem. Converting a
 touchpoint follows the claim protocol + a before/after
 `tools/verify_slice0_rx.py` run; a converted file drops its vendor include and
 lowers its EB3 baseline.
+
+### The Flex status ingress
+
+Every Flex wire line (status and message) enters the model through
+`FlexStatusIngress` (`src/core/backends/flex/`), one per transport: the LAN
+`RadioConnection`, a SmartLink `WanConnection`, and the Demo's synthetic
+connection.
+
+- **One entry.** A transport emits `lineReceived(line, epoch)` once per line,
+  and only the ingress subscribes. No model, dialog or tool reads raw status:
+  `RadioModel` has no raw relay, and a GUI that needs radio state gets a typed
+  signal.
+- **One fence.** The ingress takes each line over one queued hop on the
+  owner's thread and accepts it only from its current route and epoch.
+  The backend's `FlexLanSession` opens a fresh epoch before queueing a dial and
+  stamps it on the transport immediately before connecting, so a line from an abandoned
+  attempt or a retired session never reaches the model. SmartLink binds with
+  `bindLive()`; its lifecycle signals and its command replies take the same
+  queued hop, fenced per bind, so a reply never overtakes status read ahead
+  of it (as on the LAN, where replies queue as `commandResponse`).
+- **Decoders live in the ingress** (`FlexStatusDecoders.cpp`, plus header-only
+  `Flex*Status.h` parses that lightweight tests share) and run before the line
+  is handed on. A decoder's state moves with it (DAX TX streams, TUNE output
+  bands, amp/tuner encode handles); `FlexBackend` reads it through accessors.
+- **Typed results travel an existing seam signal where one fits** (transmit,
+  audio streams, amplifier/tuner, notches). Flex-only features (TX band tables,
+  spots, CWX, graphic EQ, waveforms, stream facts, interlock, firmware updates)
+  go out as `FlexBackend`-only signals that `RadioModel` relays, so the seam
+  does not grow.
+- **The relays need the concrete backend.** `RadioModel::wireStatusIngress()`
+  casts to `FlexBackend` and `SimBackend` to connect the Flex-only relays.
+  This is a deliberate exception to "no new `dynamic_cast` to a concrete
+  backend": the alternative is growing `IRadioBackend` with Flex-only signals.
+  It is a separate site from `setupBackend()` because `setBackendForTest()`
+  skips that and must still wire the ingress.
+- **Demo** turns value decoding off (`setDecodeValues(false)`): its native
+  producer owns the values. Identity and lifecycle are still decoded: a TGXL's
+  handle, display pan/waterfall reports, whose values `SimBackend` drops
+  except their dimensions, slice reports, of which it keeps identity,
+  ownership and presence, and setup reports, which it relays whole (its
+  native producer has no setup inventory), and client, oscillator and
+  static-network reports (radio-global values are the native producer's).
+  Its synthetic wire carries radio, display and slice
+  status only, so the Flex-only relays above are not wired for it.
+- **Tests feed lines through `RadioModel::handleLineForTest()` or
+  `handleStatusForTest()`**, never `onStatusReceived` directly: that skips the
+  decoders. A Flex fixture installs its backend with `setBackendForTest()`,
+  which wires the ingress; a Flex alias without one aborts the test rather
+  than pass with every decoder skipped. `tests/flex_ingress_characterization_test` (run with
+  `-vs -maxwarnings 0` and `tools/flex_ingress_trace.py`) traces a wire
+  corpus for before/after comparison of an ingress change.
+- **No Flex status is decoded in `RadioModel`.** Every domain is a decoder
+  in the ingress, the voice keyer and NAVTEX (`FlexTransmitServiceStatus.cpp`)
+  last; a new one joins them, with no transport decoder or lifetime token of
+  its own. One raw relay remains: `slice N waveform_status` reports reach
+  FlexWaveformModel as their fields from `RadioModel::onStatusReceived`.
 
 Do not pre-emptively restructure code toward the RFC — no new engine/UI
 seams, backend interfaces, or speculative library targets ahead of a landed

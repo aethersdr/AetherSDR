@@ -23,4 +23,27 @@ void keepAppActive()
     }
 }
 
+void* beginLatencyCriticalActivity()
+{
+    // LatencyCritical only: the App Nap and sleep bits stay with
+    // keepAppActive() and SleepInhibitor.
+    id<NSObject> activity = [[NSProcessInfo processInfo]
+        beginActivityWithOptions:NSActivityLatencyCritical
+                          reason:@"AetherSDR connected to a radio"];
+    if (!activity) {
+        qCWarning(lcAudio) << "AppActivity: LatencyCritical beginActivityWithOptions returned nil";
+        return nullptr;
+    }
+    qCInfo(lcAudio) << "AppActivity: LatencyCritical held while connected";
+    return (void*)[activity retain];
+}
+
+void endLatencyCriticalActivity(void* token)
+{
+    id<NSObject> activity = (id<NSObject>)token;
+    [[NSProcessInfo processInfo] endActivity:activity];
+    [activity release];
+    qCInfo(lcAudio) << "AppActivity: LatencyCritical released";
+}
+
 } // namespace AetherSDR

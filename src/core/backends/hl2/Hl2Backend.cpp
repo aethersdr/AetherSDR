@@ -19,23 +19,30 @@
 #include "core/backends/hl2/Hl2OverloadPolicy.h"
 #include "core/backends/hl2/Hl2DspSetupPolicy.h"
 #include "core/backends/hl2/Hl2GainSplit.h"
+#include "core/backends/hl2/Hl2RxGainDuringTx.h"
 #include "core/backends/hl2/Hl2TxLevelPolicy.h"
 #include "core/backends/hl2/MetisClient.h"
 #include "core/backends/hl2/MetisProtocol.h"
 
 #include "core/AutomationBridgeSettings.h"
+#include "core/HostTransmitPolicy.h"
 #include "core/LogManager.h"
+#include "core/AppSettings.h"
 #include "core/RadioSettingsScope.h"
 #include "core/backends/hl2/Hl2FreqCal.h"
 #include "core/backends/hl2/Hl2Settings.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
+#include <QEvent>
 #include <QHostAddress>
 #include <QLoggingCategory>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -48,7 +55,7 @@
 // Hl2Backend.h seeds m_alcTargetPeak with a literal (it can only
 // forward-declare Hl2TxDsp); this keeps the seed equal to the modulator's
 // default so a pre-connect snapshot is honest.
-static_assert(AetherSDR::hl2::Hl2TxDsp::Config{}.alcTargetPeak == 0.85,
+static_assert(AetherSDR::hl2::Hl2TxDsp::Config{}.alcTargetPeak == 0.95,
               "Hl2Backend.h seeds m_alcTargetPeak with this value — keep them equal");
 
 // lcHl2Tx moved to LogManager.h/.cpp beside every other category: this string
@@ -56,15 +63,6 @@ static_assert(AetherSDR::hl2::Hl2TxDsp::Config{}.alcTargetPeak == 0.85,
 // shared object is better than two with separate enabled flags.
 
 namespace AetherSDR::hl2 {
-
-namespace {
-std::atomic<bool> g_hostOffersTransmit{true};
-}
-
-void Hl2Backend::setHostOffersTransmit(bool offers)
-{
-    g_hostOffersTransmit.store(offers);
-}
 
 // Declared incomplete in the header so it keeps its forward declarations of
 // MetisClient/Hl2RxDsp/Hl2TxDsp; the async connect is the only thing that needs
@@ -97,6 +95,7 @@ struct Hl2Backend::DspSetupResult {
     std::vector<std::string> rxErr;
     bool txOk = false;
     std::string txErr;
+    bool txSkipped = false;   // receive-only backend: no transmit chain was built
 };
 
 namespace {
@@ -285,12 +284,10 @@ double cwBfoOffsetHz(const QString& mode, int pitchHz) noexcept
     return 0.0;
 }
 
-// Default TX passband per mode, in Hz, positive for every mode. RX
-// (RXANBPSetFreqs) selects the sideband by the passband's sign; Hl2TxDsp
-// selects it by mode (isLowerSideband() negates Q) and treats the passband as
-// an audio magnitude, so a negative pair flips LSB/DIGL onto USB
-// (hl2_txdsp_test). WDSP TXA is signed like RXA, so read docs/HERMES.md
-// section 5 before moving TX onto a TXA channel. QString adapter over
+// Default TX passband per mode, in Hz, positive for every mode: an audio
+// magnitude, shared with the readback and the stored eSSB pair. WDSP TXA is
+// signed like RXA; Hl2TxDsp::txaPassband() derives the sign from the mode in one
+// place (docs/HERMES.md section 5). QString adapter over
 // hl2::defaultTxPassbandForModeName, which holds the mapping.
 std::pair<int, int> defaultTxPassbandForMode(const QString& mode) noexcept
 {
@@ -305,6 +302,13 @@ QByteArray floatBytes(const std::vector<float>& v)
 {
     return {reinterpret_cast<const char*>(v.data()),
             static_cast<qsizetype>(v.size() * sizeof(float))};
+}
+
+// The TX entry gatherDspChains() writes for an unconfigured modulator.
+QVariantMap notConfiguredTxChain()
+{
+    return {{QStringLiteral("chain"), QStringLiteral("hl2-tx")},
+            {QStringLiteral("level"), QStringLiteral("not-configured")}};
 }
 
 }  // namespace
@@ -332,36 +336,50 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
     m_rx.assign(1, Receiver{});
 
     // Transmit availability, decided once so it cannot change under a key.
-    // Interactive runs can transmit; automation runs defer to the bridge's TX
-    // gate (AETHER_AUTOMATION_ALLOW_TX) rather than an HL2-specific variable.
+    // Interactive runs can transmit; automation runs take the bridge's own
+    // launch answer (ALLOW_TX, the persisted toggle, NO_TX), so the two gates agree.
     const bool automation = qEnvironmentVariableIsSet("AETHER_AUTOMATION");
-    // The bridge's TX gate has TWO sources and both must be honoured, or this
-    // backend disagrees with the layer the operator actually configured:
-    // AutomationServer::start() reads the env var, and MainWindow applies the
-    // persisted GUI toggle through setTxAllowed(). Checking only the env var
-    // meant the bridge would accept a key, log "key ptt ON" and return ok:true
-    // while nothing keyed — a silent disagreement, which is worse than either
-    // answer on its own.
-    const bool automationAllowsTx =
-        qEnvironmentVariableIsSet("AETHER_AUTOMATION_ALLOW_TX")
-        || AutomationBridgeSettings::txAllowed();
-    m_txAllowed = g_hostOffersTransmit.load() && (!automation || automationAllowsTx);
+    const bool automationAllowsTx = AutomationBridgeSettings::launchTxAllowed();
+    m_txAllowed = hostOffersTransmit() && (!automation || automationAllowsTx);
     if (m_txAllowed) {
         m_metis->enableTransmit(true);
         qInfo() << "Hl2Backend: transmit available"
                 << (automation ? "(automation, ALLOW_TX)" : "(interactive)");
-    } else if (!g_hostOffersTransmit.load()) {
+    } else if (!hostOffersTransmit()) {
         qInfo() << "Hl2Backend: receive only — this host has no HL2 transmit path";
     } else {
         qInfo() << "Hl2Backend: transmit BLOCKED — automation bridge active "
-                   "without AETHER_AUTOMATION_ALLOW_TX";
+                   "without AETHER_AUTOMATION_ALLOW_TX, or with AETHER_AUTOMATION_NO_TX";
     }
 
     m_ioThread = new QThread(this);
     m_ioThread->setObjectName(QStringLiteral("hl2-io"));
     m_metis->moveToThread(m_ioThread);
     m_txDsp->moveToThread(m_ioThread);
+    // PureSignal lives with the TXA channel it drives and the wire it sets the
+    // keyed feedback gain on, so neither needs a lock.
+    qRegisterMetaType<Hl2PureSignalStatus>("AetherSDR::hl2::Hl2PureSignalStatus");
+    m_pureSignal = new Hl2PureSignal(m_txDsp);
+    m_pureSignal->setTxGainSink([metis = m_metis](int db) { metis->setPureSignalTxGainDb(db); });
+    m_pureSignal->moveToThread(m_ioThread);
+    connect(m_pureSignal, &Hl2PureSignal::statusChanged, this,
+            [this](const Hl2PureSignalStatus& s) {
+        if (s.generation != m_psGeneration) {
+            return;
+        }
+        m_psStatus = s;
+        // Worker updates queued before linkDown must not publish after the
+        // seam's final disconnected notification (IRadioBackend rule 6).
+        if (m_connected) {
+            emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("puresignal"),
+                                 pureSignalFields());
+        }
+    }, Qt::QueuedConnection);
     AetherSDR::startStreamThread(m_ioThread);   // High QoS; see AppActivity.h
+    // The operator's CW edge lead (#7245), a setting of this computer. Queued:
+    // the lead is the I/O thread's; re-read at every connect below.
+    QMetaObject::invokeMethod(m_metis, "setCwEdgeLeadMs", Qt::QueuedConnection,
+                              Q_ARG(int, Hl2Settings::cwEdgeLeadMs()));
 
     // The rate-change build thread — see the member declarations. Started here
     // and never restarted: it is idle except during a pan-bandwidth crossing,
@@ -402,6 +420,19 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         if (!m_cwAutoKeyed) {
             return;
         }
+        // A key-up the I/O thread shifted (#5065) reaches the wire later than
+        // its instant plus the lead; the hang counts from the wire. An atomic
+        // read, the only state of m_metis touched here.
+        if (m_metis) {
+            const auto onAir = m_metis->cwScheduledUpOnAir();
+            const auto due = onAir + std::chrono::milliseconds(m_cwHangDelayMs);
+            const auto now = std::chrono::steady_clock::now();
+            if (onAir != std::chrono::steady_clock::time_point{} && due > now) {
+                m_cwHangTimer->start(static_cast<int>(
+                    std::chrono::ceil<std::chrono::milliseconds>(due - now).count()));
+                return;
+            }
+        }
         m_cwAutoKeyed = false;
         const TxCoordinator::Completion completion = std::exchange(m_cwHangCompletion, {});
         // applyKeying() directly with cwBreakIn true (setKeying() hard-codes
@@ -426,6 +457,11 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
             if (m_ioDsps[i])
                 m_ioDsps[i]->processIqBlock(blocks[i]);
         }
+        // PureSignal: DDC 3 carries the TX DAC samples and DDC 2 the coupler
+        // feedback while keyed (MetisClient::setPureSignal). feed() drops them
+        // unless PureSignal is on and keyed, and it is on this thread too.
+        if (blocks.size() >= 4 && m_pureSignal)
+            m_pureSignal->feed(blocks[3], blocks[2]);
     }, Qt::DirectConnection);
 
     // EP6 interleaves every active DDC. Invalidate each partial FFT before
@@ -474,11 +510,17 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         // emitPanState() reads nothing pushInitialState() changes.
         emitAllPanState();
         pushInitialState();
-        emitAllSliceState();
+        emitAllSliceState(/*announceBlankers=*/true);
         defineMeters();
+        // This radio's identity is known now: the TX proc applet reads its row.
+        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                             txProcessingFields());
         // Once per connect, after receiver A is published: the remembered
         // notches and receivers B.. come back through the operator's own paths.
         replayRestoredSession();
+        refreshPureSignalAvailability();
+        // After the restored receivers: they decide whether PureSignal fits.
+        restorePureSignalEnabled();
         // Tell the IO board where we came up. applyBandFilter() is NOT called on
         // this path — the connect-time filter byte is primed straight into
         // MetisClient::Params instead — so without this the board would hold
@@ -506,7 +548,14 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         }
     });
     connect(m_metis, &MetisClient::radioPttChanged, this, &Hl2Backend::onRadioPttChanged);
+    connect(m_metis, &MetisClient::txRouteRefused, this, &Hl2Backend::onMetisTxRouteRefused);
+    // Once per over (#5065); queued from the I/O thread to this one. The over
+    // itself still ends with the break-in hang.
+    connect(m_metis, &MetisClient::cwOverRefused, this, [this] {
+        emit transmitFailed(tr("CW keying fell too far behind"));
+    });
     connect(m_metis, &MetisClient::linkDown, this, [this] {
+        ++m_swrPublicationEpoch;
         // No link, no observation: a PTT the radio last reported ends here, so the
         // model never stays in transmit on a radio it can no longer hear.
         onRadioPttChanged(false);
@@ -518,12 +567,25 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         // the filter instead of blending with history.
         m_havePaTemp = false;
         m_paTempC = 0.0;
+        // A reading belongs to its connection: back to Unobserved, and the next
+        // session's first window publishes even if it equals this one's last.
+        if (m_lastFrontEndOverload != AetherSDR::FrontEndOverload {}) {
+            m_lastFrontEndOverload = {};
+            emit frontEndOverloadChanged(m_lastFrontEndOverload);
+        }
         if (m_connected) {
             m_connected = false;
             m_ceilingAnnouncer.reset();   // #5594 (M1): re-seeded on the next connect
             m_linkStatsTimer->stop();
             resetIoBoardSchedule();
             resetBandscopeMirrors();
+            refreshPureSignalAvailability();
+            emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("puresignal"),
+                                 pureSignalFields());
+            // IQ taps belong to the session too. A consumer that held one
+            // re-arms it on the next session; one that left during the outage
+            // must not have its copy resumed by the next DSP build.
+            m_iqTapUis.clear();
             emit disconnected();
         }
     });
@@ -543,6 +605,7 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         m_linkStatsTimer->stop();
         resetIoBoardSchedule();
         resetBandscopeMirrors();
+        refreshPureSignalAvailability();
         emit connectionError(QStringLiteral("Hermes-Lite 2: %1").arg(reason));
     });
 
@@ -572,7 +635,7 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
     // MeterModel's TX:ALC is a LEVEL in dBFS, not a gain, which is why this is
     // fed from alcPeak() and not from the alcGain() signal sitting next to it.
     // alcGain answers "how hard is the ALC working"; the gauge asks "how close
-    // to full modulation am I", and on a chain whose ALC targets 0.85 those two
+    // to full modulation am I", and on a chain whose ALC targets 0.95 those two
     // move in opposite directions.
     connect(m_txDsp, &Hl2TxDsp::alcPeak, this, [this](float dbfs) {
         m_alcPeakDbfs = dbfs;
@@ -587,9 +650,28 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         // The gain the ALC applies, a separate meter from TX:ALC (a level):
         // they move in opposite directions. Mirrored into m_alcGainDb for
         // healthSnapshot() and published as TX:ALCGAIN for MeterModel.
+    // What the modulator holds to the end of the over, for the strip to skip.
+    connect(m_txDsp, &Hl2TxDsp::radioHeldFunctionsChanged, this,
+            &IRadioBackend::txRadioHeldFunctionsChanged);
     connect(m_txDsp, &Hl2TxDsp::alcGain, this, [this](float db) {
         m_alcGainDb = db;
         emit meterUpdate(QStringLiteral("TX:ALCGAIN"), db);
+    });
+    // The radio's own voice stages (#7524 condition 3), published only while
+    // the stage runs. The compressor reuses TX:COMPPEAK, the meter the Phone
+    // applet's compression gauge already reads; while the radio's compressor
+    // runs, MainWindow's ClientComp poll leaves that meter to it.
+    connect(m_txDsp, &Hl2TxDsp::eqPeak, this, [this](float dbfs) {
+        emit meterUpdate(QStringLiteral("TX:EQPEAK"), dbfs);
+    });
+    connect(m_txDsp, &Hl2TxDsp::levelerGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:LEVELERGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::cfcGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:CFCGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::compression, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:COMPPEAK"), db);
     });
     // The modulator's own copy of the mic gain, for healthSnapshot(). Reported
     // ALONGSIDE m_micLevel rather than instead of it: the operator's request and
@@ -750,6 +832,21 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
     m_linkStatsTimer = new QTimer(this);
     m_linkStatsTimer->setInterval(kLinkStatsIntervalMs);
     connect(m_linkStatsTimer, &QTimer::timeout, this, &Hl2Backend::publishLinkStats);
+
+    // A fresh modulator is unconfigured and m_ioDsps is empty, so this is what
+    // the first gather would return.
+    m_dspChains = {notConfiguredTxChain()};
+    m_dspChainsPublishTimer = new QTimer(this);
+    m_dspChainsPublishTimer->setSingleShot(true);
+    m_dspChainsPublishTimer->setInterval(0);
+    connect(m_dspChainsPublishTimer, &QTimer::timeout, this,
+            &Hl2Backend::postDspChainsGather);
+    // Never stopped, like the poll-state timer: the cache has no connected state.
+    m_dspChainsRefreshTimer = new QTimer(this);
+    m_dspChainsRefreshTimer->setInterval(kDspChainsRefreshIntervalMs);
+    connect(m_dspChainsRefreshTimer, &QTimer::timeout, this,
+            &Hl2Backend::postDspChainsGather);
+    m_dspChainsRefreshTimer->start();
 }
 
 void Hl2Backend::publishLinkStats()
@@ -799,16 +896,20 @@ void Hl2Backend::updateTelemetryPollState()
     const Hl2LinkState state = telemetryLinkState();
     m_telemetryService->setLinkState(state);
 
-    // Publish RAD:PATEMP from the poller when in-band telemetry is not live,
-    // so the needle does not freeze. Raw, not fed into m_paTempC, whose filter
-    // belongs to the in-band session. With no reading at all the needle still
-    // holds (the meter seam has no "unknown"); the health row shows the gap.
+    // Publish RAD:PATEMP and RAD:PACURRENT from the poller when in-band
+    // telemetry is not live, so the needles do not freeze. Raw, not fed into
+    // m_paTempC, whose filter belongs to the in-band session. With no reading at
+    // all a needle still holds (the meter seam has no "unknown"); the health row
+    // shows the gap.
     if (state == Hl2LinkState::Streaming)
-        return;   // in-band owns the meter whenever it is live
+        return;   // in-band owns the meters whenever it is live
     const std::optional<DiscoveryReply> reply = m_telemetryService->lastReply();
     if (reply && reply->temperatureRaw)
         emit meterUpdate(QStringLiteral("RAD:PATEMP"),
                          hl2TemperatureCelsius(*reply->temperatureRaw));
+    if (reply && reply->biasCurrentRaw)
+        emit meterUpdate(QStringLiteral("RAD:PACURRENT"),
+                         hl2PaCurrentAmps(*reply->biasCurrentRaw));
 }
 
 void Hl2Backend::setTelemetryPollTarget(const QHostAddress& addr, bool heldByOther)
@@ -953,10 +1054,10 @@ bool Hl2Backend::openReceiverDsp(int ddc, std::string* error)
             return;
         }
         // dBFS -> dBm through the shared reference (one AD9866 behind every
-        // DDC): derived full scale (+3 dB) minus LNA gain, so the trace holds
-        // still across gain changes. off == 0.0 fires only when the LNA gain
-        // equals the full-scale figure.
-        const double off = m_dbRef.offsetDb();
+        // DDC): derived full scale (+3 dB) minus the gain in force. The key
+        // state is the host's, so a frame or two in flight at each T/R edge get
+        // the other side's offset. off == 0.0: that gain equals full scale.
+        const double off = displayOffsetDb();
         if (off == 0.0) {
             emit spectrumFrameReady(ui, floatBytes(bins));
             return;
@@ -989,6 +1090,22 @@ bool Hl2Backend::openReceiverDsp(int ddc, std::string* error)
         mixReceiverAudio(ids->ddcIndex, pcm);
     });
 
+    connect(dsp, &Hl2RxDsp::iqReady, this,
+            [this, ui, producer = QPointer<Hl2RxDsp>(dsp)](const std::vector<float>& iq) {
+        const auto* ids = m_ids.byUi(ui);
+        const Receiver* receiver = ids ? rx(ids->ddcIndex) : nullptr;
+        if (!producer || !receiver || receiver->dsp != producer.data()
+            || !m_iqTapUis.contains(ui)) {
+            return;
+        }
+        // The rate this chain was built for: during a rebuild m_sampleRateHz
+        // is already the rate being attempted.
+        const int rate = receiver->configuredRateHz > 0 ? receiver->configuredRateHz
+                                                        : m_sampleRateHz;
+        emit sliceIqFrameReady(ui, floatBytes(iq), rate);
+    });
+    dsp->setIqTap(m_iqTapUis.contains(ui));
+
     connect(dsp, &Hl2RxDsp::meterUpdate, this,
             [this, ui, producer = QPointer<Hl2RxDsp>(dsp)](float dbfs) {
         const auto* ids = m_ids.byUi(ui);
@@ -998,13 +1115,25 @@ bool Hl2Backend::openReceiverDsp(int ddc, std::string* error)
         }
         // Same reference as the spectrum -- a meter that moved on a gain
         // change while the trace stayed put would be its own kind of lie.
-        const double dbm = m_dbRef.toDbm(dbfs);
+        const double dbm = dbfs + displayOffsetDb();
 
         // Smooth EVERY sample, publish only on the tick -- SMeterSmoother,
         // per receiver so a strong signal on one does not drive another's
         // needle.
         if (const auto out = r->sMeter.feed(dbm))
             emit meterUpdate(sliceMeterName(ui), *out);
+    });
+
+    connect(dsp, &Hl2RxDsp::squelchGateChanged, this,
+            [this, ui, producer = QPointer<Hl2RxDsp>(dsp)](SquelchGateState gate) {
+        const auto* ids = m_ids.byUi(ui);
+        const Receiver* receiver = ids ? rx(ids->ddcIndex) : nullptr;
+        if (!producer || !receiver || receiver->dsp != producer.data()) {
+            return;
+        }
+        SliceDelta d;
+        d.squelchGate = gate;
+        emit sliceChanged(ui, d);
     });
 
     // The name the lambda above publishes under has to EXIST as a definition or
@@ -1030,11 +1159,16 @@ int Hl2Backend::receiverCeiling() const
     p.numRx = kMaxReceivers;
     p.boardMaxRx = m_boardMaxRx;
     const int board = MetisClient::effectiveNumRx(p);
-    return std::min(board, maxReceiversAtRate(m_sampleRateHz, board));
+    const int ceiling = std::min(board, maxReceiversAtRate(m_sampleRateHz, board));
+    // PureSignal holds DDC 2 and 3 for feedback and TX reference.
+    return m_psEnabled ? std::min(ceiling, 2) : ceiling;
 }
 
 void Hl2Backend::announceReceiverCeilingRevision()
 {
+    // A committed span change is also PureSignal's: the feedback rate follows
+    // the RX rate, and a span four receivers do not fit takes it away.
+    refreshPureSignalAvailability();
     // Disconnected, the ceiling reported by capabilities() is not receiverCeiling()
     // at all (it falls back to the receiver count), and the connect/disconnect
     // edges already republish capabilities on their own. Nothing to announce.
@@ -1086,6 +1220,11 @@ bool Hl2Backend::addReceiver(const Receiver& requested)
     const int ddc = m_ids.append();
 
     Receiver seed = requested;
+    seed.publishedTxAntenna.clear();
+    seed.antennasPublished = false;
+    // A new slice's blanker is announced once, like its antennas.
+    seed.nbEchoPending = true;
+    seed.dspEchoPending = true;
     // AGC is flat: every receiver runs the first one's (seedReceiverAgc).
     if (!m_rx.empty()) {
         const Receiver& first = m_rx.front();
@@ -1294,7 +1433,22 @@ void Hl2Backend::finishReceiverDspBuild(int uiNumber, quint64 generation, bool o
         }
         publishIoDsps();
         if (txWasHere) {
-            retuneReceiver(m_txDdc);
+            // Keyed, the hand-off is a mode change mid-over, which splatters
+            // (#7553), and the receiver cannot be kept: the over ends here,
+            // through the unkey every other path uses. Its MOX-off, modulator
+            // reset and IQ flush are queued to the I/O thread before the
+            // hand-off's setMode, so they run first. A PTT the radio still
+            // holds defers the hand-off to its release (settleTxHandover()).
+            if (transmitKeyed()) {
+                qCWarning(lcHl2) << "HL2: the TX receiver's DSP failed while keyed"
+                                    " — ending the over";
+                emit transmitFailed(tr("TX receiver failed; transmission stopped."));
+                if (m_keyed || m_tuning) {
+                    setKeying(false, m_lastTxOperation);
+                }
+            }
+            m_txHandoverOwed = true;
+            settleTxHandover();
         }
         emit sliceLifecycleFailed(QStringLiteral("create"), removedUi,
                                   QString::fromStdString(error));
@@ -1338,6 +1492,7 @@ void Hl2Backend::finishReceiverDspBuild(int uiNumber, quint64 generation, bool o
     pushPanAveraging(*r);
     pushSquelch(*r);
     pushApf(*r);
+    pushChannelNoiseFilters(*r);
     pushAgcOffLevel(*r);
 
     // AND ONLY NOW does the sample path learn about it. Last, after the chain is
@@ -1372,6 +1527,15 @@ bool Hl2Backend::removePanadapter(const QString& panId)
         // there would be nothing to hear, nothing to display, and no pane left
         // to reopen one from. Closing the last pan is refused, not obeyed.
         qCWarning(lcHl2) << "HL2: refusing to close the last receiver";
+        return false;
+    }
+    // Closing the TX-owning receiver hands transmit to another one, which is a
+    // TX-slice change; while keyed that is refused like setTxSlice() (D1). The
+    // pan stays: RadioModel only drops it on panRemoved. Disconnect does not
+    // come through here (releaseReceiverDsps()).
+    if (ddc == m_txDdc
+        && refuseTransmitChangeWhileKeyed(ids->uiNumber,
+                                          tr("TX panadapter can't close while transmitting."))) {
         return false;
     }
     m_replayUnreopened.clear();   // see createPanadapter()
@@ -1462,15 +1626,38 @@ bool Hl2Backend::removePanadapter(const QString& panId)
     // Closing one can take the set back onto a single band.
     applyBandFilter("close receiver");
     publishWideState();
-    // Transmit moved: re-run the new owner's tune, as setTxSlice() does, so the
-    // TX register (with the new owner's XIT) leaves the closed receiver.
     if (txMoved) {
-        retuneReceiver(m_txDdc);
+        handTransmitToOwner();
     }
     // The TX slice may have moved; republish so the indicator follows.
     emitAllSliceState();
     notifyOperatingStateChanged();
     return true;
+}
+
+// Pays a hand-off owed since a keyed TX receiver failed, once nothing keys the
+// radio: called at the host unkey and at the radio-PTT release.
+void Hl2Backend::settleTxHandover()
+{
+    if (!m_txHandoverOwed || transmitKeyed()) {
+        return;
+    }
+    m_txHandoverOwed = false;
+    handTransmitToOwner();
+}
+
+// Transmit moved to m_txDdc without setTxSlice() (its receiver closed or its
+// DSP build failed): re-run the new owner's tune, so the TX register (with its
+// XIT) leaves the old receiver, and push its mode and passband, or the new TX
+// slice shows one mode while the modulator sends the old receiver's (#7586).
+void Hl2Backend::handTransmitToOwner()
+{
+    retuneReceiver(m_txDdc);
+    if (const Receiver* owner = rx(m_txDdc); owner && m_txDsp) {
+        QMetaObject::invokeMethod(m_txDsp, "setMode", Qt::QueuedConnection,
+            Q_ARG(WdspChannel::Mode, modeFromString(owner->mode)));
+        pushTxPassband(owner->mode);
+    }
 }
 
 void Hl2Backend::publishWideState()
@@ -1535,29 +1722,54 @@ void Hl2Backend::applyRxAudioMute(bool muted)
     }
 }
 
-void Hl2Backend::publishTransmitState()
+void Hl2Backend::publishTransmitState(std::optional<bool> radioPtt)
 {
     const bool transmitting = m_keyed || m_radioPtt;
-    if (transmitting == m_publishedTransmit) {
+    if (transmitting == m_publishedTransmit && !radioPtt) {
         return;
     }
-    m_publishedTransmit = transmitting;
     TransmitDelta delta;
-    delta.mox = transmitting;
+    if (transmitting != m_publishedTransmit) {
+        m_publishedTransmit = transmitting;
+        delta.mox = transmitting;
+        // The pan's DC removal keeps a separate estimate while keyed, and goes
+        // back to receive after the same T/R hold as the audio.
+        for (Receiver& r : m_rx) {
+            if (r.dsp) {
+                QMetaObject::invokeMethod(r.dsp, "setSpectrumTransmitting", Qt::QueuedConnection,
+                    Q_ARG(bool, transmitting), Q_ARG(int, m_unkeyUnmuteHoldMs));
+            }
+        }
+        // The AD9866 gain changes under the averaged pan at T/R when the
+        // receive gain is above the cap (Hl2RxGainDuringTx.h).
+        if (hl2::rxGainDuringTxShortfallDb(lnaEffectiveDb(), m_psEnabled) != 0) {
+            for (const auto& r : m_rx) {
+                dropPanAverage(r);
+            }
+        }
+    }
+    delta.radioPtt = radioPtt;
     emit transmitChanged(delta);
 }
 
-void Hl2Backend::onRadioPttChanged(bool keyed)
+void Hl2Backend::onRadioPttChanged(bool keyed, bool keyRequest)
 {
     hl2RequireBackendThread(this, "onRadioPttChanged");
     if (m_radioPtt == keyed) {
         return;
     }
     m_radioPtt = keyed;
-    publishTransmitState();
+    // A release is always offered: RadioModel only ever drops the key it took.
+    // A press is offered only when MetisClient saw a release before it, so a
+    // PTT held across a connect or a recovery shows transmit and keys nothing.
+    publishTransmitState(keyed && !keyRequest ? std::nullopt : std::optional<bool>(keyed));
     // While the host is keyed its own key owns the mute and, at its unkey, the
-    // release. Nothing here reaches MetisClient: the radio keyed itself, and the
-    // host follows it for display and receive audio only (#5998).
+    // release. Nothing here reaches MetisClient: the radio keyed itself. The
+    // edge rides transmitChanged as radioPtt, and RadioModel decides whether
+    // the host keys its modulator through the normal gated path (#5998).
+    if (!keyed) {
+        settleTxHandover();
+    }
     if (m_keyed) {
         return;
     }
@@ -1636,6 +1848,11 @@ void Hl2Backend::mixReceiverAudio(int ddc, const std::vector<float>& pcm)
             ++contributors;
     if (contributors <= 1 && r->audioGain == 1.0f
         && r->audioPanPercent == kAudioPanCentre) {
+        // The limiter belongs to a mix, and this is not one. Deliberately a
+        // step, not the 0.1 s release: when a slice is muted or closed while
+        // the mix is being limited, the one left returns to its own level at
+        // once (by up to the attenuation in force, a few dB).
+        m_mixLimiterAtten = 0.0f;
         // The queue was empty before the insert above, so it holds exactly the
         // block we were handed: emit that directly. This is the steady state and
         // the reason the fast path exists — no remix or clamp. The PCM
@@ -1721,10 +1938,32 @@ void Hl2Backend::mixReceiverAudio(int ddc, const std::vector<float>& pcm)
         src.erase(src.begin(), src.begin() + static_cast<std::ptrdiff_t>(take));
     }
 
-    // Clamp rather than scale by 1/N. Dividing would make every slice quieter
-    // the moment a second one is opened, which an operator reads as the radio
-    // going deaf; clamping leaves a single slice at exactly the level it had
-    // and only costs headroom when several loud slices genuinely coincide.
+    // Limit rather than scale by 1/N (a second slice must not make the first
+    // quieter) or clamp (two AGC-levelled slices sum past full scale). A frame
+    // that would pass kMixCeiling is put at kMixLimit (stereo-linked); a sum
+    // that never passes it is bit-identical. kMixLimit is the attack target
+    // only: while the gain releases, a frame that lands between kMixLimit and
+    // kMixCeiling is not pulled back to kMixLimit, so the published peak can
+    // sit just under 0 dBFS; the clamp below stays the hard ceiling. State is
+    // 1 - gain, because a float gain released towards 1 stalls a few ulps
+    // short of it.
+    float atten = m_mixLimiterAtten;
+    for (std::size_t k = 0; k + 1 < m_mixAccum.size(); k += 2) {
+        const float peak = std::max(std::fabs(m_mixAccum[k]), std::fabs(m_mixAccum[k + 1]));
+        if (peak * (1.0f - atten) > kMixCeiling) {
+            atten = 1.0f - kMixLimit / peak;
+        }
+        if (atten != 0.0f) {
+            const float g = 1.0f - atten;
+            m_mixAccum[k] *= g;
+            m_mixAccum[k + 1] *= g;
+            atten *= kMixReleasePerFrame;
+            if (atten < kMixAttenSnap) {
+                atten = 0.0f;
+            }
+        }
+    }
+    m_mixLimiterAtten = atten;
     for (float& s : m_mixAccum)
         s = std::clamp(s, -kMixCeiling, kMixCeiling);
 
@@ -1775,6 +2014,7 @@ void Hl2Backend::releaseReceiverDsps()
     // The mix buffers describe the set that just went away.
     m_mixAccum.clear();
     m_mixPending.clear();
+    m_mixLimiterAtten = 0.0f;
     // The DSP-dependent half of the index map is no longer true. The DDC and UI
     // numbers stay, because those are ours and outlive any DSP.
     for (const auto& ids : m_ids.all()) {
@@ -1806,6 +2046,440 @@ void Hl2Backend::publishIoDsps()
     for (const Receiver& r : m_rx)
         next.push_back(r.dsp);
     publishIoDspList(std::move(next));
+    // The receiver count is one of PureSignal's conditions.
+    refreshPureSignalAvailability();
+}
+
+QString Hl2Backend::pureSignalBlocker() const
+{
+    if (!m_txAllowed)
+        return tr("Transmit is not available on this host");
+    if (!m_connected)
+        return tr("Connect to the radio");
+    if (m_boardMaxRx > 0 && m_boardMaxRx < 4)
+        return tr("The gateware offers %1 receivers; PureSignal needs 4").arg(m_boardMaxRx);
+    if (maxReceiversAtRate(m_sampleRateHz, 4) < 4)
+        return tr("Span too wide: zoom in so four receivers fit the link");
+    if (!m_psEnabled && m_rx.size() > 2)
+        return tr("Close receivers down to two: PureSignal uses DDC 2 and 3");
+    return {};
+}
+
+void Hl2Backend::applyPureSignalWire(bool on)
+{
+    if (on == m_psEnabled)
+        return;
+    m_psEnabled = on;
+    const quint64 generation = ++m_psGeneration;
+    m_psAdcOverload = false;
+    m_psStatus.feedbackLimit = 0;
+    // Claim DDCs before the controller starts, and stop it before releasing them.
+    QMetaObject::invokeMethod(m_metis,
+        [metis = m_metis, controller = m_pureSignal, on, generation] {
+            if (on) {
+                metis->setPureSignal(true, generation);
+                controller->setEnabled(true, generation);
+            } else {
+                controller->setEnabled(false, generation);
+                metis->setPureSignal(false, generation);
+            }
+        }, Qt::QueuedConnection);
+    qCInfo(lcHl2) << "HL2: PureSignal" << (on ? "on — DDC 2/3 claimed, receiver ceiling 2"
+                                              : "off");
+    announceReceiverCeilingRevision();
+}
+
+void Hl2Backend::refreshPureSignalAvailability()
+{
+    if (!m_pureSignal || !m_metis)
+        return;
+    const QString blocker = pureSignalBlocker();
+    const bool available = blocker.isEmpty();
+    if (!available && m_psEnabled)
+        applyPureSignalWire(false);
+    if (m_sampleRateHz > 0 && m_sampleRateHz != m_psFeedbackRateHz) {
+        m_psFeedbackRateHz = m_sampleRateHz;
+        QMetaObject::invokeMethod(m_pureSignal, "setFeedbackRateHz", Qt::QueuedConnection,
+                                  Q_ARG(int, m_sampleRateHz));
+    }
+    if (available == m_psAvailable && blocker == m_psUnavailableReason)
+        return;
+    m_psAvailable = available;
+    m_psUnavailableReason = blocker;
+    QMetaObject::invokeMethod(m_pureSignal, "setAvailability", Qt::QueuedConnection,
+                              Q_ARG(bool, available), Q_ARG(QString, blocker));
+}
+
+bool Hl2Backend::setPureSignalEnabled(bool on)
+{
+    if (on) {
+        refreshPureSignalAvailability();
+        if (!m_psAvailable) {
+            qCWarning(lcHl2) << "HL2: PureSignal refused —" << m_psUnavailableReason;
+            return false;
+        }
+    }
+    applyPureSignalWire(on);
+    return true;
+}
+
+void Hl2Backend::restorePureSignalEnabled()
+{
+    // Link-up, unkeyed: the operator left PureSignal on last time, so turn it
+    // on again. A radio that cannot run it now (rate, receivers) keeps the
+    // preference and says why; the operator's next on/off replaces it.
+    if (!m_psWanted || m_psEnabled || m_keyed || !m_pureSignal || !m_metis)
+        return;
+    if (setPureSignalEnabled(true))
+        qCInfo(lcHl2) << "HL2: PureSignal on again, as the operator left it";
+    else
+        qCInfo(lcHl2) << "HL2: PureSignal was left on but cannot run now —"
+                      << m_psUnavailableReason;
+}
+
+QVariantMap Hl2Backend::pureSignalFields() const
+{
+    // The controller's last report, with the three facts the GUI thread owns
+    // laid over it: the controller hears about them a queued hop later.
+    Hl2PureSignalStatus s = m_psStatus;
+    s.enabled = m_psEnabled;
+    s.available = m_psAvailable;
+    s.unavailableReason = m_psUnavailableReason;
+    s.autoCalibrate = m_psAutoCalibrate;
+    s.autoAttenuate = m_psAutoAttenuate;
+    // Auto-attenuate moves the attenuation on the I/O thread; only a manual
+    // setting is this thread's to report.
+    if (!m_psAutoAttenuate && s.attenuationDb != m_psAttenuationDb) {
+        s.attenuationDb = m_psAttenuationDb;
+        s.feedbackLimit = 0;
+    }
+    if (!m_psEnabled) {
+        s.feedbackLimit = 0;
+    } else if (m_psAdcOverload) {
+        s.feedbackLimit = 2;
+    }
+    return pureSignalStatusFields(s);
+}
+
+namespace {
+constexpr auto kPureSignalFeature = "PureSignal";
+constexpr int kPureSignalSchemaVersion = 1;
+// PSSaveCorr / PSRestoreCorr ignore a name of this many bytes or more
+// (calcc.c), without telling the caller.
+constexpr int kPureSignalMaxPathBytes = 256;
+}  // namespace
+
+void Hl2Backend::loadPureSignalPreferences()
+{
+    // Consumer read: this radio's row, else the family-wide default, else the
+    // built-in defaults. An empty serial reads the family-wide row only.
+    const RadioSettingsScope scope(QStringLiteral("hl2"), m_radioSerial);
+    int version = 0;
+    const QJsonObject doc = scope.feature(QLatin1String(kPureSignalFeature), &version);
+    m_psWanted = false;
+    m_psAutoCalibrate = true;
+    m_psAutoAttenuate = true;
+    // Only a manual attenuation is stored. What auto-attenuate reaches depends
+    // on the band, the drive and the coupler of the moment, so it is not
+    // persisted: each session starts at kAttMax and auto-attenuate finds its
+    // level again on the first calibration.
+    m_psAttenuationDb = Hl2PsGain::kAttMax;
+    if (!doc.isEmpty() && version <= kPureSignalSchemaVersion) {
+        // "enabled" came later in schema 1; a row without it reads as off.
+        m_psWanted = doc.value(QStringLiteral("enabled")).toBool(false);
+        m_psAutoCalibrate = doc.value(QStringLiteral("autoCalibrate")).toBool(m_psAutoCalibrate);
+        m_psAutoAttenuate = doc.value(QStringLiteral("autoAttenuate")).toBool(m_psAutoAttenuate);
+        const QJsonValue att = doc.value(QStringLiteral("attenuationDb"));
+        if (!m_psAutoAttenuate && att.isDouble())
+            m_psAttenuationDb = Hl2PsGain::clampAtt(att.toInt(m_psAttenuationDb));
+    } else if (version > kPureSignalSchemaVersion) {
+        qCWarning(lcHl2) << "HL2: PureSignal preferences are schema" << version
+                         << "— newer than this build; using defaults";
+    }
+    setPureSignalAutoCalibrate(m_psAutoCalibrate);
+    setPureSignalAutoAttenuate(m_psAutoAttenuate);
+    setPureSignalAttenuationDb(m_psAttenuationDb);
+    // The controller publishes only on a change of its own; this radio's
+    // preferences may differ from the last one's without changing that.
+    emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("puresignal"), pureSignalFields());
+}
+
+void Hl2Backend::savePureSignalPreferences()
+{
+    // Never write an empty radio_id row: it would hand this station's coupler
+    // attenuation to every HL2 (same guard as applyHardwareOptions()).
+    if (m_radioSerial.isEmpty()) {
+        qCWarning(lcHl2) << "HL2: not persisting PureSignal preferences —"
+                         << "no radio identity yet; applying for this session only";
+        return;
+    }
+    const RadioSettingsScope scope(QStringLiteral("hl2"), m_radioSerial);
+    int version = 0;
+    QJsonObject doc = scope.featureExact(QLatin1String(kPureSignalFeature), &version);
+    if (version > kPureSignalSchemaVersion) {
+        qCWarning(lcHl2) << "HL2: not overwriting PureSignal preferences of schema" << version;
+        return;
+    }
+    doc.insert(QStringLiteral("enabled"), m_psWanted);
+    doc.insert(QStringLiteral("autoCalibrate"), m_psAutoCalibrate);
+    doc.insert(QStringLiteral("autoAttenuate"), m_psAutoAttenuate);
+    doc.insert(QStringLiteral("attenuationDb"), m_psAttenuationDb);
+    if (!scope.setFeature(QLatin1String(kPureSignalFeature), kPureSignalSchemaVersion, doc))
+        qCWarning(lcHl2) << "HL2: PureSignal preferences did not persist";
+    AppSettings::instance().save();
+}
+
+void Hl2Backend::invokePureSignal(const QString& verb, quint64 requestId, const QVariant& arg)
+{
+    const auto refuse = [this, requestId](const QString& reason) {
+        if (requestId != 0)
+            emit extensionError(requestId, reason);
+    };
+    const auto boolArg = [&arg](bool& out) {
+        if (!arg.canConvert<bool>())
+            return false;
+        out = arg.toBool();
+        return true;
+    };
+    bool on = false;
+    if (verb == QLatin1String("puresignal.get")) {
+        refreshPureSignalAvailability();
+    } else if (verb == QLatin1String("puresignal.enable")) {
+        if (!boolArg(on))
+            return refuse(QStringLiteral("puresignal.enable: expects a bool"));
+        // Claiming or releasing DDC 2/3 can change the receiver count on the
+        // wire, which restarts EP6: not in the middle of an over. A loss of
+        // availability still turns it off while keyed (refreshPureSignalAvailability).
+        if (on != m_psEnabled && m_keyed)
+            return refuse(tr("Unkey to change PureSignal"));
+        if (!setPureSignalEnabled(on))
+            return refuse(m_psUnavailableReason);
+        if (on != m_psWanted) {
+            m_psWanted = on;
+            savePureSignalPreferences();
+        }
+    } else if (verb == QLatin1String("puresignal.auto")) {
+        if (!boolArg(on))
+            return refuse(QStringLiteral("puresignal.auto: expects a bool"));
+        setPureSignalAutoCalibrate(on);
+        if (on != m_psAutoCalibrate) {
+            m_psAutoCalibrate = on;
+            savePureSignalPreferences();
+        }
+    } else if (verb == QLatin1String("puresignal.autoatt")) {
+        if (!boolArg(on))
+            return refuse(QStringLiteral("puresignal.autoatt: expects a bool"));
+        setPureSignalAutoAttenuate(on);
+        if (on != m_psAutoAttenuate) {
+            // Turning it off keeps the attenuation it had reached, which then
+            // becomes the manual setting.
+            if (!on)
+                m_psAttenuationDb = Hl2PsGain::clampAtt(m_psStatus.attenuationDb);
+            m_psAutoAttenuate = on;
+            savePureSignalPreferences();
+        }
+    } else if (verb == QLatin1String("puresignal.att")) {
+        bool ok = false;
+        const int att = arg.toInt(&ok);
+        if (!ok)
+            return refuse(QStringLiteral("puresignal.att: expects an integer in dB"));
+        const int clamped = Hl2PsGain::clampAtt(att);
+        setPureSignalAttenuationDb(clamped);
+        if (clamped != m_psAttenuationDb) {
+            m_psAttenuationDb = clamped;
+            savePureSignalPreferences();
+        }
+    } else if (verb == QLatin1String("puresignal.single")
+               || verb == QLatin1String("puresignal.reset")) {
+        if (!m_psEnabled)
+            return refuse(QStringLiteral("PureSignal is off"));
+        clearPureSignalAutoCalibrate();
+        if (verb == QLatin1String("puresignal.single"))
+            pureSignalCalibrateOnce();
+        else
+            pureSignalResetCorrection();
+    } else if (verb == QLatin1String("puresignal.save")
+               || verb == QLatin1String("puresignal.restore")) {
+        const QString path = arg.toString();
+        if (path.isEmpty())
+            return refuse(QStringLiteral("%1: expects a file path").arg(verb));
+        if (path.toLocal8Bit().size() >= kPureSignalMaxPathBytes)
+            return refuse(QStringLiteral("%1: the file path is too long for WDSP (at most %2 bytes)").arg(verb)
+                              .arg(kPureSignalMaxPathBytes - 1));
+        if (!m_psEnabled)
+            return refuse(QStringLiteral("PureSignal is off"));
+        if (verb == QLatin1String("puresignal.save")) {
+            savePureSignalCorrection(path);
+        } else {
+            clearPureSignalAutoCalibrate();
+            restorePureSignalCorrection(path);
+        }
+    } else {
+        return refuse(QStringLiteral("hl2: unknown verb %1").arg(verb));
+    }
+    // Completes locally, like freqcal.*: the reply is the state as this thread
+    // knows it now. What the controller does with the request follows as
+    // extensionStatus once it has acted.
+    if (requestId != 0)
+        emit extensionResult(requestId, pureSignalFields());
+}
+
+QVariantMap Hl2Backend::txProcessingFields() const
+{
+    TxProcessingSettings::LoadStatus status = TxProcessingSettings::LoadStatus::Missing;
+    const TxProcessingSettings s =
+        TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), &status);
+    QJsonObject doc;
+    TxProcessingSettings::mergeInto(doc, s);
+    const char* stored = "missing";
+    switch (status) {
+    case TxProcessingSettings::LoadStatus::Loaded:      stored = "loaded"; break;
+    case TxProcessingSettings::LoadStatus::Missing:     stored = "missing"; break;
+    case TxProcessingSettings::LoadStatus::NoSerial:    stored = "noSerial"; break;
+    case TxProcessingSettings::LoadStatus::NewerSchema: stored = "newerSchema"; break;
+    case TxProcessingSettings::LoadStatus::Unreadable:  stored = "unreadable"; break;
+    }
+    return QVariantMap{
+        {QStringLiteral("settings"), doc.toVariantMap()},
+        {QStringLiteral("radioId"), m_radioSerial},
+        {QStringLiteral("stored"), QString::fromLatin1(stored)},
+        {QStringLiteral("keyed"), transmitPathBusy()},
+    };
+}
+
+void Hl2Backend::applyTxProcessingWanted(const TxProcessingSettings& s)
+{
+    WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(s);
+    std::string why;
+    // EP2's rate is fixed (Hl2TxDsp::Config); m_txDsp's own copy lives on the
+    // I/O thread.
+    if (!WdspChannel::txVoiceStagesValid(wanted, Hl2TxDsp::Config{}.outputSampleRateHz, &why)) {
+        // As at connect: a document the channel would refuse costs nothing.
+        qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
+                              " no voice stages requested:" << QString::fromStdString(why);
+        wanted = {};
+    }
+    m_txStagesWanted = wanted;
+    // Hl2TxDsp starts nothing and changes no parameter mid-over; the set is
+    // refused while keyed above it, so this is the next over's set.
+    QMetaObject::invokeMethod(m_txDsp, [dsp = m_txDsp, wanted] {
+        if (!dsp->setTxVoiceStages(wanted)) {
+            qCWarning(lcHl2Tx) << "HL2: the modulator refused the TxProcessing stages";
+        }
+    }, Qt::QueuedConnection);
+    if (m_connected) {
+        defineTxStageMeters(/*withdrawUnwanted=*/true);
+    }
+}
+
+void Hl2Backend::invokeTxProcessing(const QString& verb, quint64 requestId, const QVariant& arg)
+{
+    const auto refuse = [this, requestId](const QString& reason) {
+        if (requestId != 0)
+            emit extensionError(requestId, reason);
+    };
+    if (verb == QLatin1String("txprocessing.get")) {
+        // Nothing to do: the reply below is the state.
+    } else if (verb == QLatin1String("txprocessing.set")) {
+        if (arg.typeId() != QMetaType::QVariantMap)
+            return refuse(QStringLiteral("txprocessing.set: expects the TxProcessing document as a map"));
+        // The stages change only between overs: a change made now could not
+        // be heard until the next one, and must not look applied.
+        if (transmitPathBusy())
+            return refuse(tr("On the air. Unkey to change."));
+        if (m_radioSerial.isEmpty())
+            return refuse(tr("No radio identity yet: nothing can be stored for this radio."));
+        QStringList issues;
+        const TxProcessingSettings next =
+            TxProcessingSettings::fromJson(QJsonObject::fromVariantMap(arg.toMap()), &issues);
+        if (!issues.isEmpty())
+            return refuse(issues.constFirst());
+        if (const QString invalid = next.validate(); !invalid.isEmpty())
+            return refuse(invalid);
+        const RadioSettingsScope scope(QStringLiteral("hl2"), m_radioSerial);
+        switch (TxProcessingSettings::save(scope, next)) {
+        case TxProcessingSettings::SaveResult::Saved:
+            AppSettings::instance().save();
+            applyTxProcessingWanted(next);
+            break;
+        case TxProcessingSettings::SaveResult::Unchanged:
+            break;
+        case TxProcessingSettings::SaveResult::NewerSchema:
+            return refuse(tr("This radio's TX processing settings come from a newer version; not overwritten."));
+        case TxProcessingSettings::SaveResult::Unreadable:
+            return refuse(tr("This radio's TX processing settings cannot be read; not overwritten."));
+        case TxProcessingSettings::SaveResult::NoSerial:
+            return refuse(tr("No radio identity yet: nothing can be stored for this radio."));
+        case TxProcessingSettings::SaveResult::Invalid:
+            return refuse(tr("Refused: a value is out of range."));
+        case TxProcessingSettings::SaveResult::WriteFailed:
+            return refuse(tr("The settings could not be written."));
+        }
+        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                             txProcessingFields());
+    } else {
+        return refuse(QStringLiteral("hl2: unknown verb %1").arg(verb));
+    }
+    if (requestId != 0)
+        emit extensionResult(requestId, txProcessingFields());
+}
+
+void Hl2Backend::clearPureSignalAutoCalibrate()
+{
+    // Single, Reset and Restore switch Auto off; Hl2PureSignal does the same
+    // on the I/O thread. Persisted, so the next session starts with the switch
+    // the operator last saw.
+    if (!m_psAutoCalibrate)
+        return;
+    m_psAutoCalibrate = false;
+    savePureSignalPreferences();
+}
+
+void Hl2Backend::setPureSignalAutoCalibrate(bool on)
+{
+    if (m_pureSignal)
+        QMetaObject::invokeMethod(m_pureSignal, "setAutoCalibrate", Qt::QueuedConnection,
+                                  Q_ARG(bool, on));
+}
+
+void Hl2Backend::pureSignalCalibrateOnce()
+{
+    if (m_pureSignal)
+        QMetaObject::invokeMethod(m_pureSignal, "calibrateOnce", Qt::QueuedConnection);
+}
+
+void Hl2Backend::pureSignalResetCorrection()
+{
+    if (m_pureSignal)
+        QMetaObject::invokeMethod(m_pureSignal, "resetCorrection", Qt::QueuedConnection);
+}
+
+void Hl2Backend::setPureSignalAutoAttenuate(bool on)
+{
+    if (m_pureSignal)
+        QMetaObject::invokeMethod(m_pureSignal, "setAutoAttenuate", Qt::QueuedConnection,
+                                  Q_ARG(bool, on));
+}
+
+void Hl2Backend::setPureSignalAttenuationDb(int att)
+{
+    if (m_pureSignal)
+        QMetaObject::invokeMethod(m_pureSignal, "setAttenuationDb", Qt::QueuedConnection,
+                                  Q_ARG(int, att));
+}
+
+void Hl2Backend::savePureSignalCorrection(const QString& path)
+{
+    if (m_pureSignal)
+        QMetaObject::invokeMethod(m_pureSignal, "saveCorrection", Qt::QueuedConnection,
+                                  Q_ARG(QString, path));
+}
+
+void Hl2Backend::restorePureSignalCorrection(const QString& path)
+{
+    if (m_pureSignal)
+        QMetaObject::invokeMethod(m_pureSignal, "restoreCorrection", Qt::QueuedConnection,
+                                  Q_ARG(QString, path));
 }
 
 void Hl2Backend::publishIoDspList(std::vector<Hl2RxDsp*> next)
@@ -1815,8 +2489,11 @@ void Hl2Backend::publishIoDspList(std::vector<Hl2RxDsp*> next)
     // the thread that CREATED it, which is this one).
     if (m_metis && m_ioThread && m_ioThread->isRunning()
         && QThread::currentThread() != m_ioThread) {
+        // A gather already queued runs first and sees the old list: retire it.
+        ++m_dspChainsEpoch;
         QMetaObject::invokeMethod(m_metis, [this, next] { m_ioDsps = next; },
                                   Qt::BlockingQueuedConnection);
+        requestDspChainsPublish();
         return;
     }
     // No I/O thread to hand it to: before it starts, after it is joined, or when
@@ -1838,6 +2515,12 @@ Hl2Backend::~Hl2Backend()
         // Stop the wire on its own thread and wait: a queued stop() would never
         // run after quit(). Blocks on the GUI thread for an in-flight DSP build
         // (docs/HERMES.md §22.4); beginDspSetup()'s QPointer relies on this.
+        // PureSignal goes off first, on its own thread: that stops its tick
+        // timer there (a QTimer cannot be stopped from another thread) and
+        // takes the correction off the TXA channel before the wire stops.
+        if (m_pureSignal)
+            QMetaObject::invokeMethod(m_pureSignal, "setEnabled", Qt::BlockingQueuedConnection,
+                                      Q_ARG(bool, false));
         if (m_metis)
             QMetaObject::invokeMethod(m_metis, "stop", Qt::BlockingQueuedConnection);
         m_ioThread->quit();
@@ -1854,6 +2537,7 @@ Hl2Backend::~Hl2Backend()
     m_rx.clear();
     m_ioDsps.clear();   // the thread that read this is joined; plain clear is safe
     m_ids.clear();
+    delete m_pureSignal;   // reads m_txDsp's channel; goes first
     delete m_txDsp;
     delete m_metis;
     // After both joins, so nothing can be posting to it.
@@ -1876,6 +2560,13 @@ AetherSDR::WidebandConverterView widebandConverterViewRecord() noexcept
     wide.frameVerb = QStringLiteral("bandscope.frame");
     return wide;
 }
+
+namespace {
+// The TX antenna tokens the slice's txAntenna carries; capabilities() names RF1
+// as unmetered with the same token.
+QString txRouteAntToken() { return QStringLiteral("ANT"); }
+QString txRouteRf1Token() { return QStringLiteral("RF1"); }
+} // namespace
 
 RadioCapabilities Hl2Backend::capabilities() const
 {
@@ -1900,15 +2591,33 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.panDisplayControl = PanDisplayControl{{PanDisplayField::Geometry, PanDisplayField::RfGain,
         PanDisplayField::FrameRate, PanDisplayField::Average, PanDisplayField::WeightedAverage},
         {PanGeometryComponent::Center, PanGeometryComponent::Bandwidth}};
+    c.sessionControl = std::nullopt;  // no SmartSDR client session to bootstrap
     c.panLifecycleControl = PanLifecycleControl{PanLifecycleControl::Creation::Native,
         {PanLifecycleAction::Create, PanLifecycleAction::Remove}};
+    // removePanadapter() refuses closing the TX pan while keyed (D1, #7553).
+    c.panLifecycleControl->txPanCloseWhileKeyed = PanLifecycleControl::TxPanCloseWhileKeyed::Refused;
+    // SPLIT opens a second receiver for transmit (#7669).
+    c.panLifecycleControl->splitOnNewReceiver = PanLifecycleControl::SplitOnNewReceiver::Supported;
+    // No Flex stream plane: receive audio is native and graphic EQ is host-side.
+    c.audioStreamControl = std::nullopt;
+    c.radioGraphicEqControl = std::nullopt;
     // setTune() is the built-in test tone at ZERO offset — a single carrier
     // exactly on the TX NCO. Nothing here can produce a second tone.
     c.twoToneGenerator = std::nullopt;
     c.firmwareUpdateSource = std::nullopt;  // gateware number; no published list covers it.
     c.manufacturer = QStringLiteral("Hermes-Lite");
     c.model = QStringLiteral("Hermes-Lite 2");
-    // No repeater duplex and no tone encode, although the TXA build keys FM:
+    // The board this connect's gateware names (#7311). Only while connected:
+    // m_gatewareBoard and m_gatewareMajor are what the last connectRadio() loaded.
+    if (m_connected) {
+        RadioCapabilities::BoardIdentity identity;
+        identity.board = QString::fromLatin1(hl2::boardIdFor(m_gatewareBoard));
+        identity.gatewareMajor = m_gatewareMajor;
+        c.boardIdentity = identity;
+    } else {
+        c.boardIdentity = std::nullopt;
+    }
+    // No repeater duplex and no tone encode, although TXA keys FM:
     // hasFmRepeaterOffset defaults true and this backend overrides no
     // repeater-offset setter, and no tone control reaches TXA's CTCSS encoder,
     // which WdspChannel::open() forces off. Simplex FM without a tone.
@@ -2001,7 +2710,46 @@ RadioCapabilities Hl2Backend::capabilities() const
         {QStringLiteral("CW"), -6000, -10, 10, 6000, 20, 12000},
         {QStringLiteral("CWL"), -6000, -10, 10, 6000, 20, 12000}}};
     c.receiveAudioControl = ReceiveAudioControl{SliceFrequencyControl::Authority::Engine};
+    // The host DSP this backend runs and echoes in emitSliceState(): AGC, the
+    // impulse blankers and RIT (a DDC retune, clamped by clampRitXit()) in every
+    // mode setSliceMode() accepts, and the APF, the channel's NR (WDSP ANR) and
+    // its automatic notch (ANF) only where Hl2RxDsp puts each in circuit. No
+    // manual notch runs here, so none is declared.
+    {
+        using Feature = ReceiveDspControl::Feature;
+        ReceiveDspControl dsp;
+        for (const QString& mode : hl2::knownModeStrings()) {
+            const QString canonical = canonicalOfferedMode(mode);
+            if (!dsp.modes.contains(canonical)) {
+                dsp.modes.append(canonical);
+            }
+        }
+        dsp.features = {Feature::Agc, Feature::Nb, Feature::Apf, Feature::Rit,
+                        Feature::Nr, Feature::Anf};
+        dsp.featureModes.insert(Feature::Apf, {QStringLiteral("CW"), QStringLiteral("CWL")});
+        QStringList nrModes;
+        QStringList anfModes;
+        for (const QString& mode : dsp.modes) {
+            const WdspChannel::Mode wdsp = modeFromString(mode);
+            if (Hl2RxDsp::noiseReductionRunsIn(wdsp)) { nrModes.append(mode); }
+            if (Hl2RxDsp::autoNotchRunsIn(wdsp)) { anfModes.append(mode); }
+        }
+        dsp.featureModes.insert(Feature::Nr, nrModes);
+        dsp.featureModes.insert(Feature::Anf, anfModes);
+        dsp.authority = SliceFrequencyControl::Authority::Engine;
+        dsp.maximumRitOffsetHz = kRitXitMaxHz;
+        c.receiveDspControl = dsp;
+    }
+    // setPanRfGain() drives the AD9866 LNA, and panRfGainChanged reports the
+    // gain it applied (the operator's, less any automatic offset).
+    c.receivePanRfGainControl = ReceivePanRfGainControl{SliceFrequencyControl::Authority::Engine,
+                                                        kLnaGainMinDb, kLnaGainMaxDb, kLnaGainStepDb};
+    // The BFO pitch is host DSP: setCwPitch adopts it and reports it back as
+    // TransmitDelta::cwPitch. Same range and step as cwPitchMinHz..cwPitchMaxHz.
+    c.receiveCwPitchControl = ReceiveCwPitchControl{SliceFrequencyControl::Authority::Engine,
+        c.cwPitchMinHz, c.cwPitchMaxHz, c.cwPitchStepHz};
     c.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
+    c.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     c.dspParameterReset = std::nullopt;
     c.dspParameters = std::nullopt;
     c.receivePanCenterControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
@@ -2010,27 +2758,18 @@ RadioCapabilities Hl2Backend::capabilities() const
     // Power class for every forward-power gauge, via the band-table seam
     // (RadioModel::refreshTxPowerLimit; TxApplet scales from a non-empty
     // table). One band: the HL2 is rated 5 W on all HF bands (HL2 wiki FAQ).
-    // The +17 dBm RF1 instrumentation output is hardware-selected with no
-    // readback, so it is not described.
+    // RF1 (TX route, #4954) has no rated power, so it is not described here.
     c.txPowerBands = {TxPowerBand{c.tuningMinHz, c.tuningMaxHz,
                                   static_cast<double>(kHl2RatedOutputWatts)}};
+    // ANT or RF1 is the operator's own choice; a CAT antenna select must not move it.
+    // RF1 has no forward-power detector, so its gauges read "not measured".
+    c.independentTxAntenna = IndependentTxAntenna{{txRouteRf1Token()}};
     // Reported from the gate, not hardcoded: the engine's TX guard keys off this,
     // so a build with transmit disabled must look RX-only from above the seam.
     c.canTransmit = m_txAllowed;
-    // Modes this radio demodulates but does not modulate. SAM is a receive
-    // detector (TXA would send plain AM), WDSP TX has no WBFM mode, and there
-    // is no DRM encoder. Both spellings of an alias are listed because
-    // refuseKeyInReceiveOnlyMode() compares the slice's string. The list also
-    // refuses TUNE in these modes: it has no per-activity granularity.
-    c.receiveOnlyModes = {QStringLiteral("SAM"),  QStringLiteral("WBFM"),
-                          QStringLiteral("WFM"),  QStringLiteral("DRM")};
-    // AM, DSB and FM (NFM is the same TXA mode) are modulated by the TXA build
-    // only. The phasing modulator only distinguishes sidebands and would send
-    // them as USB, so that build keeps refusing them.
-    if (!AETHER_HL2_TX_TXA) {
-        c.receiveOnlyModes << QStringLiteral("AM")  << QStringLiteral("DSB")
-                           << QStringLiteral("FM")  << QStringLiteral("NFM");
-    }
+    // Shared with the voice-stage gate. This list also refuses TUNE in these
+    // modes because it has no per-activity granularity.
+    c.receiveOnlyModes = txReceiveOnlyModeStrings();
     c.hostModulates = true;
     // Same tap, same seam — see RadioCapabilities::takesTxAudioOverSeam.
     c.takesTxAudioOverSeam = true;             // PC runs the modulator; no on-radio mic jacks
@@ -2039,7 +2778,15 @@ RadioCapabilities Hl2Backend::capabilities() const
     // declared as an observation of the radio's own inputs only.
     c.hasRadioPttReadback = false;
     c.radioPttObservation = RadioCapabilities::RadioPttObservation{};
-    c.txPowerMaxWatts = 0.0;            // uncalibrated; see the oracle on power counts
+    // requestTxSlice() refuses a TX move while keyed (#7553).
+    c.txSliceControl = RadioCapabilities::TxSliceControl{
+        RadioCapabilities::TxSliceControl::ChangeWhileKeyed::Refused};
+    // The pre-DDC clip bit (address 0, bit 24) feeds publishFrontEndOverload().
+    c.frontEndOverloadObservation = RadioCapabilities::FrontEndOverloadObservation{};
+    // The nominal rating, not a calibration: forward-power metering stays
+    // uncalibrated (docs/HERMES.md §17.5). Follows the gate, as canTransmit does,
+    // so a receive-only host (aetherd) reports 0 as the field documents.
+    c.txPowerMaxWatts = m_txAllowed ? static_cast<double>(kHl2RatedOutputWatts) : 0.0;
     // HL2 publishes an instantaneous directional estimate; preserve the
     // established client-side PEP response above the backend seam.
     c.forwardPowerRequiresSmoothing = true;
@@ -2057,7 +2804,9 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.hasExtendedDsp = false;
     // Both moot while hasRadioSideDsp is false — the host runs every filter
     // this radio has — but stated rather than defaulted, per the struct's
-    // "a backend that omits one silently declares it absent" rule.
+    // "a backend that omits one silently declares it absent" rule. The
+    // channel's own NR and ANF are the NR/ANF pair in receiveDspControl above,
+    // not these Flex NRL/ANFL/ANFT buttons.
     c.hasLmsNoiseFilters = false;
     // THE EXCEPTION, like the blanker below: WDSP's CW peaking filter runs on
     // this host (setSliceApf), so the APF row is a working control here even
@@ -2081,11 +2830,15 @@ RadioCapabilities Hl2Backend::capabilities() const
     // `display pan set ... band_zoom=` is dropped inside RadioModel::sendCmd.
     // Declaring absence is what makes the control refuse rather than lie.
     c.panZoomModes = std::nullopt;
+    // setSliceFrequency() recenters the NCO (the pan center) once the slice is
+    // more than kUsablePassbandFraction of the half-span away from it, so only
+    // that central part of the span holds still under a tuned slice.
+    c.panViewHold = RadioCapabilities::PanViewHold{kUsablePassbandFraction};
     // The one member of the noise family that is NOT moot here. WDSP's ANB runs
     // on this host, on the raw IQ, ahead of the demodulator — the same
     // arrangement as the manual notch and for the same reason (oracle addendum
-    // 3 §B4: the HL2 carries no DSP). NR and ANF are left off because they are
-    // not implemented, not because they could not be.
+    // 3 §B4: the HL2 carries no DSP). NR and ANF run here too, inside the
+    // receive channel; they are declared per mode in receiveDspControl.
     c.hasHostNoiseBlanker = true;
     // Squelch is host-side too, per mode family: FM on WDSP's fmsq, AM/SAM/DSB/
     // LSB/USB on the level squelch amsq (WdspChannel::setSquelch()). CW and the
@@ -2110,6 +2863,12 @@ RadioCapabilities Hl2Backend::capabilities() const
         sql.autoSquelch = false;
         c.squelchLevelScale = sql;
     }
+    // fmsq's gate is read back per block (Hl2RxDsp::squelchGateChanged).
+    for (const QString& mode : publishedModeStrings()) {
+        if (WdspChannel::squelchStageFor(modeFromString(mode)) == WdspChannel::SquelchStage::Fm) {
+            c.squelchGateModes << mode;
+        }
+    }
     // The 76.8 MHz NCO scale is a localparam in the bitstream and nothing in the
     // HPSDR map can be told the crystal's real error — so the correction is ours
     // or it does not happen. See Hl2FreqCal for the derivation.
@@ -2124,6 +2883,17 @@ RadioCapabilities Hl2Backend::capabilities() const
     // an extension call, so leaving it empty while the verbs work would report
     // the opposite of the truth.
     c.extensionNamespaces << QStringLiteral("hl2");
+    // The puresignal.* verbs and the "puresignal" status kind, version 1.
+    // Declared on every HL2: whether it can run right now (transmit, board,
+    // span, receivers open) is in the status map's available/unavailableReason.
+    {
+        QVariantMap hl2Ext = c.extensions.value(QStringLiteral("hl2")).toMap();
+        hl2Ext.insert(QStringLiteral("puresignal"), 1);
+        // The txprocessing.* verbs and the "txprocessing" status kind,
+        // version 1: this radio's TxProcessing document (TX proc applet).
+        hl2Ext.insert(QStringLiteral("txprocessing"), 1);
+        c.extensions.insert(QStringLiteral("hl2"), hl2Ext);
+    }
     // Wideband converter view (docs/HERMES.md §13 item 18), declared rather than
     // inferred from the family string. Only while connected: the verb raises
     // wide_spectrum on a streaming radio and MetisClient refuses otherwise.
@@ -2163,6 +2933,15 @@ RadioCapabilities Hl2Backend::capabilities() const
     // deliberately NOT gated — see the note in RadioCapabilities.h.
     c.hasRadioSideCwKeyer = false;
     c.cwTextControl = std::nullopt;
+    // requestCwControl(Kind::Carrier) shapes host-timed elements into IQ.
+    c.hostCwKeyingControl = RadioCapabilities::HostCwKeyingControl{};
+    // The host engine's shape (HostCwTextEngine): per-segment WPM, a 511-character
+    // message, and no progress index, stored macros or live typing of its own.
+    c.cwTextMaxMessageChars = 511;
+    c.cwTextHasProgress = false;
+    c.cwTextHasStoredMacros = false;
+    c.cwTextSupportsLive = false;
+    c.cwTextSupportsSpeedModifiers = true;
     c.hasVoiceKeyer = false;
     c.hasFullDuplex = false;
     c.hasWaveforms = false;             // no installable plugin surface
@@ -2205,6 +2984,8 @@ RadioCapabilities Hl2Backend::capabilities() const
     // readout goes away — the temperature above it keeps working.
     c.hasSupplyVoltageTelemetry = false;
     c.hasPaTemperatureTelemetry = true;
+    // hl2PaCurrentAmps() uses schematic values; not declared calibrated until
+    // a keyed ammeter run confirms it. RAD:PACURRENT is published either way.
     c.hasPaCurrentTelemetry = false;
     // PROC runs in this host's ClientComp (hostModulates), not in the radio.
     c.speechProcessorControl = std::nullopt;
@@ -2257,6 +3038,63 @@ RadioCapabilities Hl2Backend::capabilities() const
 
 void Hl2Backend::connectRadio(const RadioConnectRequest& request)
 {
+    if (!m_busyProbe)
+        m_busyProbe = new ReconnectBusyProbe(this);
+    m_busyProbe->cancel();
+    const QHostAddress probeHost(request.host);
+    if (request.automaticReconnect && !probeHost.isNull()) {
+        // A session still running (its silence recovery declared link loss but
+        // keeps sending EP2) is abandoned first, without a metis-stop: another
+        // host may be running the radio, and the gateware obeys RUNSTOP from any
+        // host. The probe below finds out which; a busy answer starts nothing.
+        if (m_metis && m_metis->isRunning())
+            QMetaObject::invokeMethod(m_metis, "abandon", Qt::BlockingQueuedConnection);
+        m_busyProbeRequest = request;
+        const auto discovery = discoveryRequest();
+        m_busyProbe->start(probeHost, kMetisPort,
+            QByteArray(reinterpret_cast<const char*>(discovery.data()),
+                       static_cast<qsizetype>(discovery.size())),
+            [](std::span<const std::uint8_t> datagram) -> std::optional<bool> {
+                const auto reply = parseDiscoveryReply(datagram);
+                return reply ? std::optional<bool>(reply->streaming) : std::nullopt;
+            },
+            [this](std::optional<bool> streaming) { finishBusyProbe(streaming); });
+        return;
+    }
+    m_busyWarned = false;
+    startConnect(request);
+}
+
+void Hl2Backend::armBusyProbeForTest(const RadioConnectRequest& request)
+{
+    if (!m_busyProbe)
+        m_busyProbe = new ReconnectBusyProbe(this);
+    m_busyProbeRequest = request;
+    m_busyProbe->armForTest([this](std::optional<bool> streaming) { finishBusyProbe(streaming); });
+}
+
+void Hl2Backend::finishBusyProbe(std::optional<bool> streaming)
+{
+    // An HL2 streaming to another host does not answer our discovery, so only
+    // an explicit idle reply lets the reconnect go ahead.
+    if (!ReconnectBusyProbe::mayProceed(streaming, ReconnectBusyProbe::Silence::Wait)) {
+        qCInfo(lcHl2) << "HL2: not reconnecting to" << m_busyProbeRequest.host
+                      << (streaming ? "- another client has the radio" : "- no idle answer");
+        if (!m_busyWarned) {
+            m_busyWarned = true;
+            emit configurationWarning(QStringLiteral(
+                "HL2: the radio at %1 is not answering, or is in use by another client. "
+                "AetherSDR will reconnect once it answers free, without taking it over.")
+                .arg(m_busyProbeRequest.host));
+        }
+        return;   // RadioModel's reconnect timer asks again
+    }
+    m_busyWarned = false;
+    startConnect(m_busyProbeRequest);
+}
+
+void Hl2Backend::startConnect(const RadioConnectRequest& request)
+{
     const QHostAddress host(request.host);
     if (host.isNull()) {
         emit connectionError(QStringLiteral("HL2: invalid host '%1'").arg(request.host));
@@ -2306,8 +3144,7 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
     // fields are start() parameters — the dither bit rides the config register
     // the very first frame carries, and the codec decides whether that frame's
     // audio slot may hold anything at all.
-    m_hw = Hl2HardwareOptions::load(
-        RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial));
+    loadBoardIdentity(request.version);
     // AND RECONCILE THE TWO DOCUMENTS BEFORE ANYTHING IS COMPUTED FROM THEM.
     // The calibration and the hardware options are separate rows, loaded by the
     // two independent calls above and written by two independent operations, so
@@ -2401,24 +3238,7 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
                           << m_lnaDbByBand.value(m_currentBandKey) << "dB";
         }
     }
-    // Seed the DRIVE from the start band's memory and echo it upward NOW —
-    // before linkUp — so TransmitModel carries the restored value when its
-    // connect-time push fires (PR #4619 bench, nigelfenton: the push arrived
-    // as apparent operator intent at the model default of 100 and overwrote
-    // the stored per-band drive on every reconnect; Ozy311 traced the same
-    // seam). With the model seeded, that push becomes a value-identical echo
-    // — which setTxPower() now recognizes and declines to record.
-    if (m_haveRestoredState) {
-        const int drive =
-            m_driveByBand.value(m_currentBandKey, m_driveDefaultPercent);
-        if (drive >= 0) {
-            m_rfPowerPercent = drive;
-            TransmitDelta delta;
-            delta.rfPower = drive;
-            emit transmitChanged(delta);
-        }
-        applyTuneMemoryFor(m_currentBandKey);
-    }
+    seedConnectDrive();
 
     // Receiver count: the smallest of what the operator asked for, what the
     // board has (discovery byte 0x13: hl2b5up_main reports 4, skimmer variants
@@ -2505,6 +3325,14 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
         qCInfo(lcHl2) << "HL2: board reports" << m_boardMaxRx << "receiver(s)";
     }
     mp.boardMaxRx = m_boardMaxRx;
+    // PureSignal starts each session off on the wire: it claims receivers,
+    // which only fits once the restored session's receivers are known. Its
+    // preferences are this radio's, so they follow the radio, and one of them
+    // is whether the operator left it on: restorePureSignalEnabled() turns it
+    // back on at link-up.
+    applyPureSignalWire(false);
+    mp.pureSignal = false;
+    loadPureSignalPreferences();
     // The filter board must be right from the first config frame: the radio
     // reports no state. All receivers start on one frequency, so this is that
     // frequency's filter (see applyBandFilter()). The receive byte, since some
@@ -2520,9 +3348,17 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
     mp.ditherBit   = m_hw.ditherBitOnWire();
     mp.randomBit   = m_hw.randomBit;
     mp.hasCodec    = m_hw.hasLocalCodec();
+    mp.gatewareSidetone = m_hw.hasGatewareSidetone();
+    mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
+    mp.sidetonePitchHz  = m_cwPitchHz;
+    mp.gatewareKeyer    = m_hw.hasGatewareKeyer();
+    mp.keyer            = m_cwKeyer;
     mp.cl1RefClock = m_hw.cl1RefClock;
     // Identity for the CL1 latch, which is per-radio while MetisClient is not.
     mp.radioSerial = m_radioSerial;
+    // The TX route is this radio's own, restored by applyRestoredState() (#4954):
+    // a transverter on RF1 must not come back to up to 5 W out of ANT.
+    mp.txRoute     = m_txRoute;
     qCInfo(lcHl2).nospace()
         << "HL2 band filter: " << QString::asprintf("0x%02X", m_ocFilterByte)
         << " (" << ocFilterName(mp.ocFilterByte) << ") for "
@@ -2540,10 +3376,20 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
     const int actualNumRx = MetisClient::effectiveNumRx(mp);
     mp.numRx = actualNumRx;
 
+    // Every connect starts with transmit on receiver A, which the restored flat
+    // fields and pushInitialState() assume; the replay's setTxSlice() moves it
+    // back, with mode, passband and TX NCO, to the receiver that held it.
+    m_txDdc = 0;
     buildReceivers(actualNumRx);
+    // A same-radio reconnect keeps each receiver's carried pan centre where the
+    // fresh-start rule would keep a remembered one; seeding sets it otherwise.
+    const bool seedFromMemory =
+        request.serial != m_agcSeededSerial || !m_rxCarriedState;
     for (Receiver& r : m_rx) {
+        const double carriedNcoHz = r.ncoHz;
         r.sliceFreqHz = startFreqHz;
-        r.ncoHz = startFreqHz;
+        r.ncoHz = seedFromMemory ? startFreqHz
+                                 : panCentreKeptOrRecentred(r, carriedNcoHz);
     }
 
     // Seed the remembered AGC (#4909); the only place receivers are seeded
@@ -2552,13 +3398,13 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
     // radio (keyed on serial), or when receivers have no carried state (after
     // tearDownReceivers()). Not on a same-radio reconnect whose receivers kept
     // their live per-receiver AGC.
-    if (request.serial != m_agcSeededSerial || !m_rxCarriedState) {
+    if (seedFromMemory) {
         m_agcSeededSerial = request.serial;
         seedReceiverAgc();
         seedOpenReceiversFromMemory();
-        if (!m_rx.empty()) {
-            mp.rxFrequencyHz = ncoCommandHz(m_rx.front().ncoHz);
-        }
+    }
+    if (!m_rx.empty()) {
+        mp.rxFrequencyHz = ncoCommandHz(m_rx.front().ncoHz);
     }
 
     Hl2RxDsp::Config dc;
@@ -2582,12 +3428,31 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
         const auto [txLo, txHi] = effectiveTxPassband(txMode);
         tc.filterLowHz  = txLo;
         tc.filterHighHz = txHi;
+        m_txPassbandSentLowHz = txLo;
+        m_txPassbandSentHighHz = txHi;
     }
     // Remember the target the modulator is being handed, so the health snapshot
     // and the unkey diagnostic both report what it is RUNNING rather than what
     // a default-constructed Config would have said. Assigned from `tc` and not
     // from the default so it stays correct the day this Config sets the field.
     m_alcTargetPeak = tc.alcTargetPeak;
+    // The voice stages the operator wants from the radio: this radio's own
+    // TxProcessing row, all off without one. The owner policy decides per
+    // block which of them run (Hl2TxVoiceOwners.h). A document the channel
+    // would refuse must not cost the transmitter: then nothing is requested.
+    m_txStagesWanted = {};
+    {
+        const WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(
+            TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial)));
+        std::string why;
+        if (WdspChannel::txVoiceStagesValid(wanted, tc.outputSampleRateHz, &why)) {
+            tc.txStages = wanted;
+            m_txStagesWanted = wanted;
+        } else {
+            qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
+                                  " no voice stages requested:" << QString::fromStdString(why);
+        }
+    }
 
     // Echo the passband the modulator is configured with, so the Phone applet
     // shows a restored value. Emitted now rather than after the async open:
@@ -2616,10 +3481,12 @@ void Hl2Backend::beginDspSetup()
         return;
 
     const int actualNumRx = m_pendingConnect->actualNumRx;
-    // The TX chain counts as a setup step only in the TXA build, which opens a
-    // WDSP transmit channel (the costliest cold-cache step). The phasing build
-    // only designs two FIR kernels.
-    const int total = actualNumRx + (AETHER_HL2_TX_TXA ? 1 : 0);
+    // No transmit chain on a receive-only backend: m_txAllowed is decided once,
+    // in the constructor, so a chain built now could never be keyed.
+    Hl2TxDsp* const txDsp = m_txAllowed ? m_txDsp : nullptr;
+    // The TX chain counts as a setup step: it opens a WDSP transmit channel,
+    // the costliest cold-cache step.
+    const int total = actualNumRx + (txDsp ? 1 : 0);
 
     // The chains to open, snapshotted on THIS thread. m_rx is GUI-thread-only
     // (see its declaration), so the I/O thread gets a plain vector of the
@@ -2657,14 +3524,13 @@ void Hl2Backend::beginDspSetup()
     armDspSetupWatchdog();
 
     const Hl2TxDsp::Config tc = m_pendingConnect->tc;
-    Hl2TxDsp* txDsp = m_txDsp;
     // QPointer guards a backend destroyed mid-build. The cross-thread reads
     // are sound because ~Hl2Backend() blocks on the I/O thread, so this lambda
     // always finishes first; QPointer is not thread-safe, so non-blocking
     // teardown would need another mechanism (docs/HERMES.md §22.4).
     QPointer<Hl2Backend> self(this);
 
-    QMetaObject::invokeMethod(chains.empty() ? static_cast<QObject*>(txDsp)
+    QMetaObject::invokeMethod(chains.empty() ? static_cast<QObject*>(m_txDsp)
                                              : static_cast<QObject*>(chains.front()),
         [self, chains, configs, tc, txDsp, total] {
         // ---- I/O THREAD ----
@@ -2697,11 +3563,8 @@ void Hl2Backend::beginDspSetup()
             else
                 break;   // the GUI thread trims from here; opening past it is waste
         }
-        // Announced only in the build where it is a real step -- see `total`
-        // above. In the phasing build this stays silent, because announcing a
-        // step that is over before the label repaints is worse than saying
-        // nothing.
-        if (AETHER_HL2_TX_TXA && self) {
+        // A real step, counted in `total` above.
+        if (txDsp && self) {
             const QString stage = tr("Preparing the transmit chain…");
             const int done = static_cast<int>(chains.size());
             QMetaObject::invokeMethod(self, [self, stage, done, total] {
@@ -2709,8 +3572,11 @@ void Hl2Backend::beginDspSetup()
                     emit self->dspSetupProgress(stage, done, total);
             }, Qt::QueuedConnection);
         }
-        if (txDsp)
+        if (txDsp) {
             result.txOk = txDsp->configure(tc, &result.txErr);
+        } else {
+            result.txSkipped = true;
+        }
 
         // ---- back to the GUI thread ----
         QMetaObject::invokeMethod(self, [self, result] {
@@ -2815,7 +3681,7 @@ void Hl2Backend::finishDspSetup(const DspSetupResult& result)
         if (m_queuedConnect) {
             const RadioConnectRequest queued = *m_queuedConnect;
             m_queuedConnect.reset();
-            connectRadio(queued);
+            startConnect(queued);   // already past any busy probe
         }
         return;
     }
@@ -2905,9 +3771,12 @@ void Hl2Backend::finishDspSetup(const DspSetupResult& result)
             ids->analyzerId = i;   // Hl2Spectrum is per-receiver and owned by it
         }
     }
-    if (!result.txOk)
+    if (result.txSkipped) {
+        qCInfo(lcHl2) << "HL2 DSP setup: no transmit chain (receive only)";
+    } else if (!result.txOk) {
         qWarning() << "Hl2Backend: TX DSP unavailable —"
                    << QString::fromStdString(result.txErr) << "(receive is unaffected)";
+    }
 
     // ---- and only now, the wire ----
     //
@@ -2919,7 +3788,9 @@ void Hl2Backend::finishDspSetup(const DspSetupResult& result)
     // Blocking: start() constructs the QUdpSocket, which must take the I/O
     // thread's affinity, and we need to know whether the bind succeeded.
     bool started = false;
-    QMetaObject::invokeMethod(m_metis, [this, &mp, &started] {
+    const int cwEdgeLeadMs = Hl2Settings::cwEdgeLeadMs();
+    QMetaObject::invokeMethod(m_metis, [this, &mp, &started, cwEdgeLeadMs] {
+        m_metis->setCwEdgeLeadMs(cwEdgeLeadMs);
         started = m_metis->start(mp);
     }, Qt::BlockingQueuedConnection);
     if (!started) {
@@ -2928,12 +3799,19 @@ void Hl2Backend::finishDspSetup(const DspSetupResult& result)
         emit dspSetupFinished();
         return;
     }
+    // start() puts every DDC on receiver A's NCO; the others carry their own.
+    for (std::size_t i = 1; i < m_rx.size(); ++i) {
+        QMetaObject::invokeMethod(m_metis, "setRxFrequencyHz", Qt::QueuedConnection,
+            Q_ARG(int, static_cast<int>(i)),
+            Q_ARG(std::uint32_t, ncoCommandHz(m_rx[i].ncoHz)));
+    }
 
     // Assert a known TX drive rather than inheriting whatever the board held.
     // ZERO is deliberate: this backend has no drive-level control wired to the
     // UI yet, so anything higher would be an un-commanded power level chosen by
     // a default. An operator raising it explicitly is the only way it should go up.
     setTxDriveLevel(0);
+    requestDspChainsPublish();
     emit dspSetupFinished();
 
     // Initial slice/pan state is published from the linkUp handler above, once
@@ -2945,6 +3823,7 @@ void Hl2Backend::invalidateTxDspConfiguration()
     if (!m_txDsp) {
         return;
     }
+    withdrawCachedTxChain();
     if (!m_ioThread || !m_ioThread->isRunning()
         || QThread::currentThread() == m_txDsp->thread()) {
         m_txDsp->invalidateConfiguration();
@@ -2959,6 +3838,8 @@ void Hl2Backend::invalidateTxDspConfiguration()
 
 void Hl2Backend::disconnectRadio()
 {
+    if (m_busyProbe)
+        m_busyProbe->cancel();
     retirePcmStreams();
     invalidateTxDspConfiguration();
     // Invalidate any DSP build still in flight. Without this, a disconnect
@@ -3098,6 +3979,7 @@ void Hl2Backend::setSliceFrequency(int sliceId, double hz)
         pushNotchTune(*r);
         // The averaged panadapter is on the old axis too.
         dropPanAverage(*r);
+        restartPanDc(*r);
     }
 
     // shift = slice - NCO: the wire places frequency F at -(F - NCO), so this
@@ -3174,6 +4056,16 @@ void Hl2Backend::setSliceMode(int sliceId, const QString& requested)
         return;
     }
     const QString mode = canonicalOfferedMode(requested);
+    if (ddc == m_txDdc && transmitKeyed()) {
+        // The TX slice's mode is the transmitter's. A repeat of the current
+        // mode changes nothing, so only a change is announced; either way the
+        // republish puts SliceModel's optimistic mode back.
+        if (r->mode.compare(mode, Qt::CaseInsensitive) != 0) {
+            refuseTransmitChangeWhileKeyed(sliceId, tr("Mode can't change while transmitting."));
+        }
+        emitSliceState(ddc);
+        return;
+    }
 
     const QString previous = r->mode;
     r->mode = mode;
@@ -3227,6 +4119,7 @@ void Hl2Backend::setSliceMode(int sliceId, const QString& requested)
             Q_ARG(WdspChannel::Mode, wdsp));
         pushTxPassband(mode);
     }
+    requestDspChainsPublish();
     emitSliceState(ddc);
     notifyOperatingStateChanged();
 }
@@ -3247,6 +4140,7 @@ void Hl2Backend::setSliceFilter(int sliceId, int lowHz, int highHz)
         const auto [dspLo, dspHi] = dspFilterHz(*r);
         QMetaObject::invokeMethod(r->dsp, "setFilter", Qt::QueuedConnection,
             Q_ARG(double, dspLo), Q_ARG(double, dspHi));
+        requestDspChainsPublish();
     }
     emitSliceState(ddc);
     notifyOperatingStateChanged();
@@ -3260,9 +4154,10 @@ void Hl2Backend::setSliceAgc(int sliceId, const QString& mode, int thresholdDb)
         return;
     const QString m = mode.trimmed().toLower();
 
-    // AGC threshold: the slice's 0..100 maps to 0..60 dB of WDSP max gain, so
-    // the default 65 lands at 39 dB. Measured on WWV 10 MHz USB: clean through
-    // 40 dB, clipping hard by 50 dB.
+    // AGC threshold: the slice's 0..100 maps to 0..90 dB of WDSP max gain
+    // (Hl2DbReference::agcCeilingDbAtReference), the default 65 at 39 dB. One
+    // slice stays under full scale up to 90 dB; several are limited in
+    // mixReceiverAudio().
     // Validated on the way in so capture only stores what restore accepts; an
     // unknown mode string leaves the mode unchanged.
     if (!m.isEmpty() && isKnownAgcModeString(m)) {
@@ -3297,9 +4192,11 @@ void Hl2Backend::setSliceAgc(int sliceId, const QString& mode, int thresholdDb)
     // threshold-only change), which used to send medium over whatever mode the
     // receiver was actually running.
     const double ceilingDb = m_dbRef.agcCeilingDb(r->agcThresholdDb);
-    if (r->dsp)
+    if (r->dsp) {
         QMetaObject::invokeMethod(r->dsp, "setAgc", Qt::QueuedConnection,
             Q_ARG(int, wdspAgcMode(r->agcMode)), Q_ARG(double, ceilingDb));
+        requestDspChainsPublish();
+    }
     emitSliceState(ddc);
     // The capture half. setSliceMode/setSliceFilter next door have always said
     // this and AGC never did, so the operator's AGC was the one control on this
@@ -3320,10 +4217,17 @@ void Hl2Backend::setSliceNoiseBlanker(int sliceId, AetherSDR::NoiseBlankerKind k
     // bands can legitimately disagree. The slice model already holds it
     // per-slice, so honouring that is also what stops the second receiver's
     // toggle from moving the first one's.
+    const bool kindChanged = r->nbKind != kind;
     r->nbKind = kind;
     r->nbLevel = qBound(0, level, 100);
     r->nbFill = fill;
     pushNoiseBlanker(*r);
+    // On/off and kind only: the receive observation reads d.nb, and a level or
+    // fill echo would make SliceModel re-emit all three NB signals per tick.
+    if (kindChanged) {
+        r->nbEchoPending = true;
+        emitSliceState(ddc);
+    }
     notifyOperatingStateChanged();
 }
 
@@ -3370,7 +4274,15 @@ ReceiveDispatch Hl2Backend::requestSliceControl(int sliceId, const SliceControlR
     case Field::TxSlice:
         if (std::get<bool>(request.value)) { setTxSlice(sliceId); }
         break;
-    case Field::TxAntenna: case Field::DaxChannel: case Field::RttyMark:
+    case Field::TxAntenna: {
+        const ReceiveDispatch result = requestTxRoute(std::get<QString>(request.value));
+        // SliceModel publishes the requested label after synchronous dispatch.
+        // Reconcile on the next turn, using the route then in force rather
+        // than capturing a value that another request could supersede.
+        QMetaObject::invokeMethod(this, [this] { emitAllSliceState(); }, Qt::QueuedConnection);
+        return result;
+    }
+    case Field::DaxChannel: case Field::RttyMark:
     case Field::RttyShift: case Field::DiglOffset: case Field::DiguOffset:
     case Field::Record: case Field::Play: case Field::FmToneMode:
     case Field::FmToneValue: case Field::FmRxToneValue: case Field::FmDtcs:
@@ -3406,11 +4318,35 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         const TxPassband filter = std::get<TxPassband>(request.value);
         setTxFilter(filter.lowHz, filter.highHz); break;
     }
+    // The host sidetone stays LocalOnly; the AK4951 gateware sidetone mirrors it.
+    case Field::CwSidetone:
+        m_cwSidetoneOn = std::get<bool>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwMonitorGain:
+        m_cwMonitorGainPct = std::get<int>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
+    // The host keyer stays LocalOnly; the AK4951 gateware keyer mirrors it.
+    case Field::CwSpeed:
+        m_cwKeyer.speedWpm = std::get<int>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwIambic:
+        m_cwKeyer.iambic = std::get<bool>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwIambicMode:
+        m_cwKeyer.iambicMode = std::get<int>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwSwap:
+        m_cwKeyer.swapPaddles = std::get<bool>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
     // ClientComp and the host keyer consume the model's local notifications.
     case Field::ProcessorEnabled: case Field::ProcessorLevel:
-    case Field::CwSpeed: case Field::CwBreakIn: case Field::CwDelay:
-    case Field::CwSidetone: case Field::CwIambic: case Field::CwIambicMode:
-    case Field::CwSwap: case Field::CwMonitorGain: case Field::CwMonitorPan:
+    case Field::CwBreakIn: case Field::CwDelay: case Field::CwMonitorPan:
         return ReceiveDispatch::LocalOnly;
     case Field::MicInput:
         return std::get<QString>(request.value) == QLatin1String("PC")
@@ -3440,10 +4376,43 @@ ReceiveDispatch Hl2Backend::requestSliceDsp(int sliceId, const SliceDspRequest& 
     case SliceDspRequest::Feature::Apf:
         setSliceApf(sliceId, request.enabled, request.level);
         break;
+    case SliceDspRequest::Feature::Nr:
+    case SliceDspRequest::Feature::Anf:
+        setSliceChannelNoiseFilter(sliceId, request);
+        break;
     default:
         return ReceiveDispatch::Unsupported;
     }
     return ReceiveDispatch::Dispatched;
+}
+
+void Hl2Backend::setSliceChannelNoiseFilter(int sliceId, const SliceDspRequest& request)
+{
+    const int ddc = ddcForSlice(sliceId);
+    Receiver* r = rx(ddc);
+    if (!r) {
+        return;
+    }
+    // Per receiver, like the APF. Only the named stage moves, and only it is
+    // re-sent and echoed: SetRXAANRVals and SetRXAANFVals flush the LMS taps,
+    // so re-sending the other one would make it re-converge, and an echo of the
+    // other one moves the VFO's level slider onto it.
+    const bool nr = request.feature == SliceDspRequest::Feature::Nr;
+    bool& on = nr ? r->nrOn : r->anfOn;
+    int& level = nr ? r->nrLevel : r->anfLevel;
+    if (request.field == SliceDspRequest::Field::Enabled) {
+        on = request.enabled;
+    } else {
+        level = qBound(0, request.level, 100);
+    }
+    if (r->dsp) {
+        QMetaObject::invokeMethod(r->dsp, nr ? "setNoiseReduction" : "setAutoNotch",
+            Qt::QueuedConnection, Q_ARG(bool, on), Q_ARG(int, level));
+        requestDspChainsPublish();
+    }
+    (nr ? r->nrEchoPending : r->anfEchoPending) = true;
+    emitSliceState(ddc);
+    notifyOperatingStateChanged();
 }
 
 ReceiveDispatch Hl2Backend::requestSliceSquelch(int sliceId, const SliceSquelchRequest& request)
@@ -3456,6 +4425,38 @@ ReceiveDispatch Hl2Backend::requestSliceSquelch(int sliceId, const SliceSquelchR
     }
     setSliceSquelch(sliceId, request.enabled, request.level);
     return ReceiveDispatch::Dispatched;
+}
+
+ReceiveDispatch Hl2Backend::requestSliceRxAntenna(int sliceId, const QString& antenna)
+{
+    // The HL2 receives on ANT only. RF1 is a transmit output and 0x00[13] (the
+    // Alex RX-antenna bit) is left alone: no filter board known to us wires it.
+    const int ddc = ddcForSlice(sliceId);
+    if (!rx(ddc)) {
+        return ReceiveDispatch::Unsupported;
+    }
+    emitSliceState(ddc, true);
+    return antenna == QLatin1String("ANT") ? ReceiveDispatch::LocalOnly
+                                           : ReceiveDispatch::Unsupported;
+}
+
+bool Hl2Backend::setSliceIqTap(int sliceId, bool on)
+{
+    const auto* ids = m_ids.byUi(sliceId);
+    Receiver* r = ids ? rx(ids->ddcIndex) : nullptr;
+    if (on && !r) {
+        return false;
+    }
+    if (on) {
+        m_iqTapUis.insert(sliceId);
+    } else {
+        m_iqTapUis.remove(sliceId);
+    }
+    // An atomic on the DSP, so no hop to the I/O thread is needed.
+    if (r && r->dsp) {
+        r->dsp->setIqTap(on);
+    }
+    return true;
 }
 
 ReceiveDispatch Hl2Backend::requestSliceAudio(int sliceId, const SliceAudioRequest& request)
@@ -3623,6 +4624,34 @@ void Hl2Backend::setActiveSlice(int sliceId)
     emitSliceState(ddc);
 }
 
+bool Hl2Backend::refuseTransmitChangeWhileKeyed(int sliceId, const QString& message)
+{
+    if (!transmitKeyed()) {
+        return false;
+    }
+    qCWarning(lcHl2).noquote() << "HL2: refused while transmitting (slice" << sliceId << "):"
+                               << message;
+    emit transmitChangeRefused(sliceId, message);
+    return true;
+}
+
+ReceiveDispatch Hl2Backend::requestTxSlice(int sliceId, bool enabled,
+                                           const RadioControlCompletion& completion,
+                                           const RadioControlFence& current)
+{
+    const int ddc = ddcForSlice(sliceId);
+    if (enabled && transmitKeyed() && ddc >= 0 && ddc != m_txDdc) {
+        if (current && !current()) { return ReceiveDispatch::Unsupported; }
+        setTxSlice(sliceId);   // refuses, tells the operator and republishes
+        if (completion) {
+            completion({RadioControlReply::Kind::Refused, RadioControlReply::kRefusedWhileKeyed,
+                        QStringLiteral("TX slice can't change while transmitting.")});
+        }
+        return ReceiveDispatch::LocalOnly;
+    }
+    return IRadioBackend::requestTxSlice(sliceId, enabled, completion, current);
+}
+
 void Hl2Backend::setTxSlice(int sliceId)
 {
     const int ddc = ddcForSlice(sliceId);
@@ -3630,6 +4659,12 @@ void Hl2Backend::setTxSlice(int sliceId)
     if (!r) {
         qCWarning(lcHl2) << "HL2: cannot move transmit to slice" << sliceId
                          << "— no such receiver";
+        return;
+    }
+    if (ddc != m_txDdc
+        && refuseTransmitChangeWhileKeyed(sliceId, tr("TX slice can't change while transmitting."))) {
+        emitSliceState(ddc);
+        emitSliceState(m_txDdc);
         return;
     }
     if (ddc == m_txDdc) {
@@ -3712,6 +4747,7 @@ void Hl2Backend::pushNoiseBlanker(const Receiver& r)
         Q_ARG(WdspChannel::NoiseBlanker, AetherSDR::toWdsp(r.nbKind)),
         Q_ARG(int, r.nbLevel),
         Q_ARG(WdspChannel::NoiseBlankerFill, AetherSDR::toWdsp(r.nbFill)));
+    requestDspChainsPublish();
 }
 
 void Hl2Backend::pushApf(const Receiver& r)
@@ -3725,6 +4761,21 @@ void Hl2Backend::pushApf(const Receiver& r)
     QMetaObject::invokeMethod(r.dsp, "setApf", Qt::QueuedConnection,
         Q_ARG(bool, r.apfOn), Q_ARG(int, r.apfLevel),
         Q_ARG(double, static_cast<double>(m_cwPitchHz)));
+    requestDspChainsPublish();
+}
+
+void Hl2Backend::pushChannelNoiseFilters(const Receiver& r)
+{
+    if (!r.dsp) {
+        return;
+    }
+    // Unconditional, like the blanker and the APF: Hl2RxDsp decides from its
+    // own mode whether each stage is in circuit.
+    QMetaObject::invokeMethod(r.dsp, "setNoiseReduction", Qt::QueuedConnection,
+        Q_ARG(bool, r.nrOn), Q_ARG(int, r.nrLevel));
+    QMetaObject::invokeMethod(r.dsp, "setAutoNotch", Qt::QueuedConnection,
+        Q_ARG(bool, r.anfOn), Q_ARG(int, r.anfLevel));
+    requestDspChainsPublish();
 }
 
 void Hl2Backend::pushAgcOffLevel(const Receiver& r)
@@ -3733,6 +4784,7 @@ void Hl2Backend::pushAgcOffLevel(const Receiver& r)
         return;
     QMetaObject::invokeMethod(r.dsp, "setAgcOffLevel", Qt::QueuedConnection,
         Q_ARG(int, r.agcOffLevel));
+    requestDspChainsPublish();
 }
 
 void Hl2Backend::pushSquelch(const Receiver& r)
@@ -3765,6 +4817,7 @@ void Hl2Backend::seedNotches(const Receiver& r)
     }
     QMetaObject::invokeMethod(r.dsp, "setNotchesEnabled", Qt::QueuedConnection,
         Q_ARG(bool, m_notchesEnabled));
+    requestDspChainsPublish();
 }
 
 void Hl2Backend::createNotch(double centerHz, double widthHz)
@@ -3804,6 +4857,7 @@ void Hl2Backend::createNotch(double centerHz, double widthHz)
     // The id is minted HERE, so nothing above knows about this notch until it
     // is told. Same contract as a Flex, where the radio assigns the id and
     // reports it back as status.
+    requestDspChainsPublish();
     AetherSDR::NotchDelta delta;
     delta.centerHz = notch.centerHz;
     delta.widthHz = notch.widthHz;
@@ -3847,6 +4901,7 @@ void Hl2Backend::setNotch(int notchId, const AetherSDR::NotchDelta& delta)
     // Echo the APPLIED values, which may differ from what was asked (width
     // clamping). Reporting the request instead would let the overlay drift away
     // from the audio a little more with every drag.
+    requestDspChainsPublish();
     AetherSDR::NotchDelta applied;
     applied.centerHz = notch.centerHz;
     applied.widthHz = notch.widthHz;
@@ -3869,6 +4924,7 @@ void Hl2Backend::removeNotch(int notchId)
             QMetaObject::invokeMethod(r.dsp, "removeNotch", Qt::QueuedConnection,
                 Q_ARG(int, index));
     }
+    requestDspChainsPublish();
     emit notchRemoved(notchId);
     notifyOperatingStateChanged();
 }
@@ -3881,6 +4937,7 @@ void Hl2Backend::setNotchesEnabled(bool on)
             QMetaObject::invokeMethod(r.dsp, "setNotchesEnabled", Qt::QueuedConnection,
                 Q_ARG(bool, on));
     }
+    requestDspChainsPublish();
 }
 
 // Intent ignored — the HL2's DDC window is independent of any slice.
@@ -3920,6 +4977,7 @@ void Hl2Backend::setPanCenter(const QString& panId, double hz, PanCenterIntent)
     // second, so while the operator drags, the display is effectively
     // unaveraged — which is right: an average of a moving axis is smear.
     dropPanAverage(*r);
+    restartPanDc(*r);
     // Panning one receiver can move it onto another band, which changes what the
     // SHARED filter board should be doing. Re-evaluate across every receiver.
     applyBandFilter("pan");
@@ -4054,6 +5112,15 @@ void Hl2Backend::applyPanBandwidth(double hz)
             << " Mbit/s on a 100BASE-T link (max " << allowed
             << " receivers at this span). Close a receiver to zoom out further.";
         emitAllPanState();   // snap the widget back to the span that is real
+        return;
+    }
+    // PureSignal keeps four DDCs on the wire whatever is open.
+    if (m_psEnabled && maxReceiversAtRate(rate, 4) < 4) {
+        qCWarning(lcHl2).nospace()
+            << "HL2: refusing " << rate / 1000 << " kHz span — PureSignal streams"
+               " four receivers and they do not fit the link at this span."
+               " Turn PureSignal off to zoom out further.";
+        emitAllPanState();
         return;
     }
 
@@ -4296,6 +5363,7 @@ void Hl2Backend::finishRateChange(bool ok, quint64 generation, int targetRate,
     // installed nothing — this one only stops the REPORT.
     if (!m_rateLedger.isCurrent(generation))
         return;
+    requestDspChainsPublish();
 
     if (!ok) {
         // NOTHING TO UNDO ON THE RADIO. The register is written only on the
@@ -4453,7 +5521,18 @@ void Hl2Backend::dropPanAverage(const Receiver& r)
 {
     if (!r.dsp || r.panAverage <= 0)
         return;
+    ++m_panAverageDrops;
     QMetaObject::invokeMethod(r.dsp, "dropSpectrumAverage", Qt::QueuedConnection);
+}
+
+void Hl2Backend::restartPanDc(const Receiver& r)
+{
+    // The NCO moved: the pan's DC estimates restart (old-axis signal and the
+    // transmit DC of the old frequency). Not part of dropPanAverage(), which a
+    // T/R edge may also call and which must leave the DC estimates alone.
+    if (r.dsp) {
+        QMetaObject::invokeMethod(r.dsp, "restartSpectrumDc", Qt::QueuedConnection);
+    }
 }
 
 void Hl2Backend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)
@@ -4476,7 +5555,8 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
     if (!m_txAllowed) {
         if (key)
             qWarning() << "Hl2Backend: key refused — automation bridge is active "
-                          "without AETHER_AUTOMATION_ALLOW_TX";
+                          "without AETHER_AUTOMATION_ALLOW_TX"
+                          ", or with AETHER_AUTOMATION_NO_TX";
         return;
     }
     // A key with no running session is refused here too, so this backend never
@@ -4501,57 +5581,47 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
         m_cwHangCompletion = {};
     }
     // Quiet-microphone advice at unkey. With a reduction-only ALC (#5646) the
-    // pre-ALC mic peak is the on-air level. Gated off for EngineGenerated
-    // audio (the WSPR beacon has no slider in its path); AX.25 is tagged
-    // Microphone and gets the advice, since the slider is its only level
-    // control. Once per transmission on the main thread, never per block.
+    // pre-ALC peak is the on-air level. Not for EngineGenerated audio (WSPR).
+    // The MIC slider is an attenuator (100 % is unity), so it can only give
+    // back what it took; the rest is the OS input level or the mic itself.
+    // Once per transmission on the main thread, never per block.
     if (m_keyed && !key) {
         // Margin below alcTargetPeak that counts as quiet. Measured
         // (d81b-speech-pauses-alc, hpsdrsim loopback, not on air): speech
-        // crest 18.87 dB (sd 0.80), burst spread <= 0.91 dB, and unity slider
-        // peaks 19.56-19.67 dB below target (-21.08/-20.97 dBFS vs
-        // 20*log10(0.85) = -1.4116 dBFS). So the margin must stay below
-        // 19.56 dB or unity operators are never told. 12.0 is chosen: fires on
-        // unity with 7.6 dB to spare, well clear of the measured noise. Only
-        // bounded from one side; a leg at slider ~74 would bracket it.
+        // crest 18.87 dB (sd 0.80), burst spread <= 0.91 dB, and unity
+        // peaks 20.52-20.63 dB below target (-21.08/-20.97 dBFS vs
+        // 20*log10(0.95) = -0.4455 dBFS). So the margin must stay below
+        // 20.52 dB or unity operators are never told. 12.0 is chosen: fires on
+        // unity with 8.5 dB to spare, well clear of the measured noise.
         constexpr double kQuietMarginBelowTargetDb = 12.0;
         const double targetDbfs =
             20.0 * std::log10(std::max(1e-9, m_alcTargetPeak));
         const double quietBelowDbfs = targetDbfs - kQuietMarginBelowTargetDb;
-        // Not for client-leveled transmissions. The reason is no longer that the
-        // ALC is bypassed there — the mic and client paths are identical now
-        // that the ceiling is unity on both. It is that the ADVICE is wrong: a
-        // TCI/DAX client's transmit level is set in the client (WSJT-X's Pwr
-        // slider and the rest), and "raise mic gain" would send an operator to a
-        // control that is not the one holding their level down.
+        // Not for client-leveled transmissions: a TCI/DAX client's transmit
+        // level is set in the client (WSJT-X's Pwr slider and the rest), and
+        // "raise mic gain" would send an operator to the wrong control.
         if (!m_txAudioClientLeveled && !m_txAudioEngineGenerated
             && m_txMicPeakMaxDbfs > -139.0f
             && m_txMicPeakMaxDbfs < static_cast<float>(quietBelowDbfs)) {
-            // Only advise raising mic gain if the remaining slider travel
-            // covers the shortfall; derived from the mapping so it stays true
-            // if either changes.
             const double shortfallDb = targetDbfs - m_txMicPeakMaxDbfs;
-            const double travelLeftDb =
-                micSliderToGainDb(100) - micSliderToGainDb(m_micLevel);
+            const double travelLeftDb = -micPercentToGainDb(m_micLevel);
             if (travelLeftDb >= shortfallDb) {
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
                               << "dBFS — the ALC only reduces, so that audio went"
-                                 " out quiet. Raise mic gain (currently"
-                              << m_micLevel << "of 100).";
+                                 " out quiet. Raise the MIC slider (currently"
+                              << m_micLevel << "%).";
             } else {
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
-                              << "dBFS, and mic gain is at" << m_micLevel
-                              << "of 100 with only" << travelLeftDb
-                              << "dB of travel left — the slider cannot close"
-                                 " this. Raise the microphone's own level"
-                                 " (AetherVoice input gain, or the mic's own"
-                                 " control) instead.";
+                              << "dBFS, and the MIC slider at" << m_micLevel
+                              << "% can give back only" << travelLeftDb
+                              << "dB. Raise the microphone's input level in the"
+                                 " operating system (or the mic's own control).";
             }
         }
     }
@@ -4567,6 +5637,8 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
         // can arrive before any no-carrier sample does, and the new over would
         // open displaying the old one's peak.
         m_fwdPeakWatts = 0.0;
+        // Likewise the SWR gate's envelope: the new over sets its own.
+        m_swrGate.reset();
     }
 
     const bool keyChanged = m_keyed != key;
@@ -4578,7 +5650,20 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
     if (keyChanged && !key) {
         m_sinceUnkey.start();
     }
+    // Per-over, so a reader of healthSnapshot() is told about THIS transmission
+    // rather than about every one since connect. Zeroed on key-DOWN and left
+    // alone on key-up, because a diagnostic reads the snapshot after unkeying
+    // as often as during (radiocert samples it per keyed stage).
+    if (keyChanged && key) {
+        m_keyedSwrGateClears = 0;
+    }
     m_keyed = key;
+    // PureSignal collects only while keyed (calcc's MOX). Queued to the I/O
+    // thread behind the MOX write, so feedback after the edge is the keyed one.
+    if (keyChanged && m_pureSignal) {
+        QMetaObject::invokeMethod(m_pureSignal, "setKeyed", Qt::QueuedConnection,
+                                  Q_ARG(bool, key));
+    }
     // Manual PTT is already mirrored optimistically by RadioModel, but CW
     // break-in keys inside this backend. Publish that edge so the TX
     // indicator, TCI clients and receive-side TX gates see the real state.
@@ -4644,11 +5729,15 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
         applyAtuTuneRequest(false);
     }
     if (m_metis) {
-        QMetaObject::invokeMethod(m_metis, [metis = m_metis, key, operation, cwBreakIn] {
-            if (cwBreakIn) {
-                metis->setCwMox(key, operation);
-            } else {
-                metis->setMox(key, operation);
+        QMetaObject::invokeMethod(m_metis, [metis = m_metis, dsp = m_txDsp, key, operation, cwBreakIn] {
+            const bool newOver = cwBreakIn ? metis->setCwMox(key, operation)
+                                           : metis->setMox(key, operation);
+            // #7216: the previous over's skipped cleanup (below) is run here
+            // instead. The modulator shares this thread (see m_ioThread), and
+            // resetting it in this same event leaves its exchange timer no
+            // chance to emit that over's residue into the new one.
+            if (newOver && dsp) {
+                dsp->reset();
             }
         }, Qt::QueuedConnection);
     }
@@ -4682,10 +5771,10 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
                 applyRxAudioMute(false);
             }
         } else if (cwBreakIn && m_cwHangTimer
-                   && m_cwHangTimer->interval() < m_unkeyUnmuteHoldMs) {
+                   && m_cwHangDelayMs < m_unkeyUnmuteHoldMs) {
             // CW full break-in with a hang shorter than the hold skips the hold
             // (#5850), or the hold would outlast the inter-element space and
-            // kill QSK. Uses m_cwHangTimer's interval (the configured hang).
+            // kill QSK. Uses the configured hang, not the timer's lead-extended interval.
             // Longer hangs and semi-break-in get the ordinary hold. Cost: the
             // receiver hears PA decay per element; inter-element space
             // (1200/WPM ms) falls below the 70 ms hold at ~17 WPM.
@@ -4739,13 +5828,46 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
                 }
             }, Qt::QueuedConnection);
         }
+        // Behind the cleanup above: a hand-off owed since a keyed TX receiver
+        // failed reaches the modulator only after its reset.
+        settleTxHandover();
     }
     if (m_metis) {
         QMetaObject::invokeMethod(m_metis, [completion] { completion.finish(); }, Qt::QueuedConnection);
     }
 }
 
+ReceiveDispatch Hl2Backend::requestCwControl(const CwControlRequest& request,
+                                           const TxCoordinator::Command& command)
+{
+    if (request.kind == CwControlRequest::Kind::PttEnvelope) {
+        return IRadioBackend::requestCwControl(request, command);
+    }
+    if (request.kind != CwControlRequest::Kind::Carrier
+        || !cwEdgeAdmitted(request, command, capabilities().canTransmit)) {
+        return ReceiveDispatch::Unsupported;
+    }
+    // A key-up a keyer stop cut short keys up at the stop: edges are placed
+    // at their instant here, so the deadline would keep the carrier on for
+    // the rest of the element (#5065). Other backends never read releaseAt.
+    const bool cut = !request.down && request.releaseAt != std::chrono::steady_clock::time_point{}
+        && request.releaseAt < request.scheduledAt;
+    keyCwEdge(request.down, request.breakIn, request.breakInDelayMs, command.operation,
+              command.completion, cut ? request.releaseAt : request.scheduledAt,
+              request.down ? request.releaseAt : std::chrono::steady_clock::time_point{});
+    return ReceiveDispatch::Dispatched;
+}
+
 void Hl2Backend::setCwKeying(bool down, bool breakIn, int breakInDelayMs, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)
+{
+    keyCwEdge(down, breakIn, breakInDelayMs, operation, completion, {}, {});
+}
+
+void Hl2Backend::keyCwEdge(bool down, bool breakIn, int breakInDelayMs,
+                           const TxCoordinator::Operation& operation,
+                           const TxCoordinator::Completion& completion,
+                           std::chrono::steady_clock::time_point scheduledAt,
+                           std::chrono::steady_clock::time_point releaseAt)
 {
     if (!TxCoordinator::Command{operation, down}.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
@@ -4753,7 +5875,8 @@ void Hl2Backend::setCwKeying(bool down, bool breakIn, int breakInDelayMs, const 
     if (!m_txAllowed) {
         if (down) {
             qWarning() << "Hl2Backend: CW key refused — automation bridge is active "
-                          "without AETHER_AUTOMATION_ALLOW_TX";
+                          "without AETHER_AUTOMATION_ALLOW_TX"
+                          ", or with AETHER_AUTOMATION_NO_TX";
         }
         return;
     }
@@ -4773,10 +5896,28 @@ void Hl2Backend::setCwKeying(bool down, bool breakIn, int breakInDelayMs, const 
     if (m_cwHangTimer) {
         m_cwHangTimer->stop();
     }
-    m_cwHangCompletion = {}; // a fresh element supersedes that local hang
-    if (m_metis) {
-        QMetaObject::invokeMethod(m_metis, [metis = m_metis, down, operation, completion] {
-            metis->setCwKeyDown(down, operation);
+    // A fresh element supersedes that local hang. The earlier element's own
+    // completion is still held by its scheduled release in MetisClient.
+    m_cwHangCompletion = {};
+    // A break-in key-down inside the hang. A fence of the run that raised MOX
+    // (a CWX clear, a refusal) drops it at the writer while this backend stays
+    // keyed, and the element would be admitted with nothing on EP2 (#7567).
+    // Its admission and the MOX it may raise again are one I/O-thread action:
+    // a frame built between them would pass the down's sample unkeyed.
+    const bool rekeyInHang = down && breakIn && m_keyed && m_cwAutoKeyed;
+    if (m_metis && rekeyInHang) {
+        QMetaObject::invokeMethod(m_metis, [metis = m_metis, dsp = m_txDsp, operation, completion, scheduledAt,
+                                            releaseAt] {
+            if (metis->setCwKeyDownRaisingMox(operation, scheduledAt, releaseAt, completion) && dsp) {
+                dsp->reset();   // #7216, as applyKeying() does
+            }
+        }, Qt::QueuedConnection);
+    } else if (m_metis) {
+        // A scheduled key-up's completion goes with it: MetisClient releases it
+        // once the element's release is written to EP2, not when this returns.
+        QMetaObject::invokeMethod(m_metis, [metis = m_metis, down, operation, completion, scheduledAt,
+                                            releaseAt] {
+            metis->setCwKeyDown(down, operation, scheduledAt, releaseAt, completion);
         }, Qt::QueuedConnection);
     }
 
@@ -4800,8 +5941,19 @@ void Hl2Backend::setCwKeying(bool down, bool breakIn, int breakInDelayMs, const 
         constexpr int kCwEnvelopeReleaseMs = 6;
         m_cwHangOperation = operation;
         m_cwHangCompletion = completion;
-        m_cwHangTimer->start(std::max(kCwEnvelopeReleaseMs,
-                                      std::clamp(breakInDelayMs, 0, 2000)));
+        m_cwHangDelayMs = std::max(kCwEnvelopeReleaseMs, std::clamp(breakInDelayMs, 0, 2000));
+        // A scheduled key-up reaches the wire the over's lead after its
+        // instant (the lead in force, an atomic); the hang counts from there.
+        int untilOnAirMs = 0;
+        if (scheduledAt != std::chrono::steady_clock::time_point{} && m_metis) {
+            const auto onAir = scheduledAt + std::chrono::milliseconds(m_metis->cwEdgeLeadMs());
+            const auto ahead = onAir - std::chrono::steady_clock::now();
+            if (ahead > std::chrono::steady_clock::duration::zero()) {
+                untilOnAirMs = static_cast<int>(
+                    std::chrono::ceil<std::chrono::milliseconds>(ahead).count());
+            }
+        }
+        m_cwHangTimer->start(m_cwHangDelayMs + untilOnAirMs);
     } else if (!m_keyed && m_metis) {
         // A break-in-off key press without manual PTT produced no RF. Do not
         // leave CW owning the IQ stream after its release, or a later voice MOX
@@ -4917,15 +6069,57 @@ void Hl2Backend::logRitXit(const char* what, int ddc, bool on, int hz) const
                   << (ddc == m_txDdc ? "(transmit)" : "(receive only)");
 }
 
+void Hl2Backend::pushGatewareSidetone()
+{
+    const bool present = m_hw.hasGatewareSidetone();
+    const int volume = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
+    if (m_pendingConnect) {
+        m_pendingConnect->mp.gatewareSidetone = present;
+        m_pendingConnect->mp.sidetoneVolume = volume;
+        m_pendingConnect->mp.sidetonePitchHz = m_cwPitchHz;
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, "setGatewareSidetone", Qt::QueuedConnection,
+                                  Q_ARG(bool, present), Q_ARG(int, volume),
+                                  Q_ARG(int, m_cwPitchHz));
+    }
+}
+
+void Hl2Backend::pushGatewareKeyer()
+{
+    const bool present = m_hw.hasGatewareKeyer();
+    if (m_pendingConnect) {
+        m_pendingConnect->mp.gatewareKeyer = present;
+        m_pendingConnect->mp.keyer = m_cwKeyer;
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, [metis = m_metis, present, keyer = m_cwKeyer] {
+            metis->setGatewareKeyer(present, keyer);
+        }, Qt::QueuedConnection);
+    }
+}
+
 void Hl2Backend::setCwPitch(int hz)
 {
     // TransmitModel's own range. Clamped again rather than trusted: this is a
     // seam, and a pitch of 0 would silently turn CW back into the
     // marker-on-DC geometry this whole path exists to remove.
     hz = std::clamp(hz, 100, 6000);
-    if (hz == m_cwPitchHz)
+    // The adopted pitch is reported on every call while connected, same value
+    // included, so a connect-time push establishes the observation.
+    const auto reportPitch = [this, hz] {
+        if (m_connected) {
+            TransmitDelta delta;
+            delta.cwPitch = hz;
+            emit transmitChanged(delta);
+        }
+    };
+    if (hz == m_cwPitchHz) {
+        reportPitch();
         return;
+    }
     m_cwPitchHz = hz;
+    pushGatewareSidetone();
 
     // Re-push every CW receiver. The pitch moves the BFO, and the BFO is baked
     // into BOTH the shift and the demodulator's passband, so a pitch change
@@ -4949,6 +6143,8 @@ void Hl2Backend::setCwPitch(int hz)
         QMetaObject::invokeMethod(r.dsp, "setFilter", Qt::QueuedConnection,
             Q_ARG(double, lo), Q_ARG(double, hi));
     }
+    requestDspChainsPublish();
+    reportPitch();
 }
 
 void Hl2Backend::repushAllFrequencies()
@@ -5061,9 +6257,66 @@ void Hl2Backend::applyAtuTuneRequest(bool tuning)
     // (hermeslite_core.v: tx_en(tx_on & ~atu_txinhibit)) and TRY drives
     // `start` low to begin an external tune. Clearing is never gated: `tuning`
     // false always clears the bit.
-    const bool request = tuning && m_hw.atuGateware && m_txAllowed;
+    const bool request = tuning && m_hw.atuGateware && m_txAllowed
+                      && m_txRoute == hl2::TxRoute::Ant;
     QMetaObject::invokeMethod(m_metis, "setAtuTuneRequest", Qt::QueuedConnection,
                               Q_ARG(bool, request));
+}
+
+void Hl2Backend::loadBoardIdentity(const QString& gatewareVersion)
+{
+    // The board and the gateware major both come from the discovery reply's
+    // version ("74.3"), never from its display label (#7311).
+    const std::string text = gatewareVersion.toStdString();
+    m_gatewareMajor = hl2::gatewareMajorFromVersionText(text);
+    loadHardwareOptions(hl2::gatewareMinorFromVersionText(text));
+}
+
+void Hl2Backend::loadHardwareOptions(std::optional<std::uint8_t> gatewareMinor)
+{
+    std::optional<Hl2HardwareOptions::Codec> storedCodec;
+    std::optional<Hl2HardwareOptions::FilterBoard> storedFilterBoard;
+    m_hw = Hl2HardwareOptions::load(
+        RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), &storedCodec,
+        &storedFilterBoard);
+    m_gatewareBoard = hl2::boardForGatewareMinor(gatewareMinor);
+    m_hw.codec = Hl2HardwareOptions::sessionCodec(storedCodec, m_gatewareBoard);
+    m_hw.filterBoard =
+        Hl2HardwareOptions::sessionFilterBoard(storedFilterBoard, m_gatewareBoard);
+    // Suggested = differs from what an unstored field defaults to, so a board
+    // the gateware does not name keeps writing its defaults as it always has.
+    m_hwCodecSuggested = !storedCodec && m_hw.codec != Hl2HardwareOptions::Codec::None;
+    m_hwFilterBoardSuggested = !storedFilterBoard
+        && m_hw.filterBoard != Hl2HardwareOptions::FilterBoard::N2adrRxTx;
+    if (const char* board = hl2::gatewareBoardName(m_gatewareBoard)) {
+        qCInfo(lcHl2) << "HL2: gateware identifies the board as" << board
+                      << "— suggested, not stored: codec" << m_hwCodecSuggested
+                      << "filter board" << m_hwFilterBoardSuggested;
+    }
+}
+
+QVariantMap Hl2Backend::hardwareOptionsReport() const
+{
+    return QVariantMap{
+        {QStringLiteral("codec"), static_cast<int>(m_hw.codec)},
+        {QStringLiteral("ditherBit"), m_hw.ditherBit},
+        // The intent AND the wire value. No variant overrides the operator any
+        // more (Hl2HardwareOptions::ditherBitOnWire), so the two agree today —
+        // reported as a pair anyway so a caller reads the wire from the field
+        // that names it, and a future override cannot change this reply's
+        // meaning without changing its shape.
+        {QStringLiteral("ditherBitOnWire"), m_hw.ditherBitOnWire()},
+        {QStringLiteral("randomBit"), m_hw.randomBit},
+        {QStringLiteral("filterBoard"), static_cast<int>(m_hw.filterBoard)},
+        {QStringLiteral("n2adrHpf"), m_hw.n2adrHpf},
+        {QStringLiteral("cl1RefClock"), m_hw.cl1RefClock},
+        {QStringLiteral("atuGateware"), m_hw.atuGateware},
+        {QStringLiteral("speakerLevelPercent"), m_hw.speakerLevelPercent},
+        {QStringLiteral("codecSuggested"), m_hwCodecSuggested},
+        {QStringLiteral("filterBoardSuggested"), m_hwFilterBoardSuggested},
+        {QStringLiteral("detectedBoard"),
+         QString::fromLatin1(hl2::gatewareBoardName(m_gatewareBoard))},
+    };
 }
 
 void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persist)
@@ -5081,9 +6334,21 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
                              << "no radio identity yet; applying for this session only";
         } else {
             Hl2HardwareOptions::save(
-                RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), m_hw);
+                RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), m_hw,
+                /*writeCodec=*/!m_hwCodecSuggested,
+                /*writeFilterBoard=*/!m_hwFilterBoardSuggested);
         }
     }
+    // Whoever set it (the setup page, the bridge, a TCI client), every listener
+    // learns of a change; the setup page's writes expect no reply. Announced
+    // once the change is fully applied (calibration normalized, band filter
+    // re-evaluated), on every exit path.
+    const auto announce = qScopeGuard([this, changed = m_hw != before] {
+        if (changed) {
+            emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("hw"),
+                                 hardwareOptionsReport());
+        }
+    });
     if (!m_metis)
         return;
 
@@ -5099,6 +6364,12 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
         QMetaObject::invokeMethod(m_metis, "setDitherRandomBits", Qt::QueuedConnection,
                                   Q_ARG(bool, m_hw.ditherBitOnWire()),
                                   Q_ARG(bool, m_hw.randomBit));
+    }
+    if (m_hw.hasGatewareSidetone() != before.hasGatewareSidetone()) {
+        pushGatewareSidetone();
+    }
+    if (m_hw.hasGatewareKeyer() != before.hasGatewareKeyer()) {
+        pushGatewareKeyer();
     }
     if (m_hw.hasLocalCodec() != before.hasLocalCodec()) {
         // The resampler's carry describes a stream that is about to stop or
@@ -5232,6 +6503,15 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudioBlock(int16Stereo, sampleRateHz, source, context,
+                       TxStripFacts::assumedFor(source));
+}
+
+void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                                    TxAudioSource source,
+                                    const TxCoordinator::Context& context,
+                                    const TxStripFacts& strip)
+{
     if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -5279,8 +6559,8 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
         mono[static_cast<std::size_t>(n)] = 0.5f * (l + r);
     }
     QMetaObject::invokeMethod(m_txDsp,
-                              [dsp = m_txDsp, mono = std::move(mono), source, context] {
-        dsp->processAudioBlock(mono, source, context);
+                              [dsp = m_txDsp, mono = std::move(mono), source, context, strip] {
+        dsp->processAudioBlock(mono, source, context, strip);
     }, Qt::QueuedConnection);
 }
 
@@ -5361,11 +6641,12 @@ void Hl2Backend::setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoord
         applyAtuTuneRequest(true);
         // Straight to the drive register rather than through setTxPower(), which
         // would overwrite the saved RF power we have to restore on release.
+        // On RF1 the carrier runs at RF1's drive; recordTunePower() refuses there.
         if (tunePowerPercent >= 0) {
             if (recordTunePower(tunePowerPercent)) {
                 notifyOperatingStateChanged();
             }
-            applyDrive(tunePowerPercent);
+            applyDrive(m_txRoute == hl2::TxRoute::Rf1 ? m_rf1DrivePercent : tunePowerPercent);
             m_rfDriveOwed = true;
         }
         setTxTestTone(0.0, kHl2CarrierAmplitude, operation);
@@ -5388,7 +6669,7 @@ void Hl2Backend::setTunePower(int percent)
     if (recordTunePower(percent)) {
         notifyOperatingStateChanged();
     }
-    if (!m_tuning
+    if (!m_tuning || m_txRoute == hl2::TxRoute::Rf1
         || !TxCoordinator::Command{m_tuneOperation, true}.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -5398,6 +6679,10 @@ void Hl2Backend::setTunePower(int percent)
 
 bool Hl2Backend::recordTunePower(int percent)
 {
+    // The tune slider has no effect on RF1 and is not recorded there.
+    if (m_txRoute == hl2::TxRoute::Rf1) {
+        return false;
+    }
     const int clamped = std::clamp(percent, 0, 100);
     if (clamped == m_tunePowerPercent) {
         return false;
@@ -5459,9 +6744,17 @@ void Hl2Backend::finishTxTail()
     }
     m_txTailPending = false;
     applyBandFilter("unkey");
+    // The average dropped at the host's unkey edge was reseeded from tail
+    // frames still at the keyed 0x0e gain; start it again on the receive gain.
+    if (!m_radioPtt
+        && hl2::rxGainDuringTxShortfallDb(lnaEffectiveDb(), m_psEnabled) != 0) {
+        for (const auto& r : m_rx) {
+            dropPanAverage(r);
+        }
+    }
     if (m_rfDriveOwed && !m_tuning) {
         m_rfDriveOwed = false;
-        applyDrive(m_rfPowerPercent);
+        applyDrive(operatorDrivePercent());
     }
 }
 
@@ -5471,16 +6764,115 @@ void Hl2Backend::finishTxTail()
 void Hl2Backend::applyDrive(int percent)
 {
     // Drive is gated exactly like keying. setTxDriveLevel writes the PA-enable
-    // bit (0x09[19]) every frame, so an ungated call — e.g. the push-current-
+    // bit (0x09[19]) with the drive, so an ungated call — e.g. the push-current-
     // power-on-connect path with a default rfPower of 100 — would bias the PA on
     // uncommanded in a transmit-BLOCKED session, defeating connectRadio()'s
     // deliberate drive=0 safety seed. Assert drive off instead. (#4449 review)
+    setTxDriveLevel(driveLevelFor(percent));
+}
+
+int Hl2Backend::driveLevelFor(int percent) const noexcept
+{
     if (!m_txAllowed) {
-        setTxDriveLevel(0);
-        return;
+        return 0;
     }
     const int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
-    setTxDriveLevel(clamped * kTxDriveMax / 100);
+    return clamped * kTxDriveMax / 100;
+}
+
+int Hl2Backend::operatorDrivePercent() const noexcept
+{
+    return m_txRoute == hl2::TxRoute::Rf1 ? m_rf1DrivePercent : m_rfPowerPercent;
+}
+
+namespace {
+QString txRouteToken(hl2::TxRoute route)
+{
+    return route == hl2::TxRoute::Rf1 ? txRouteRf1Token() : txRouteAntToken();
+}
+} // namespace
+
+ReceiveDispatch Hl2Backend::requestTxRoute(const QString& token)
+{
+    std::optional<hl2::TxRoute> want;
+    if (token == txRouteAntToken()) {
+        want = hl2::TxRoute::Ant;
+    } else if (token == txRouteRf1Token()) {
+        want = hl2::TxRoute::Rf1;
+    }
+    if (!want) {
+        refuseTxRoute(QStringLiteral("HL2: \"%1\" is not a transmit output of this radio "
+                                     "(it has ANT and RF1); the output stays %2")
+                          .arg(token, txRouteToken(m_txRoute)));
+        return ReceiveDispatch::Dispatched;
+    }
+    if (*want == m_txRoute) {
+        for (int ddc = 0; ddc < static_cast<int>(m_rx.size()); ++ddc) {
+            emitSliceState(ddc, true);
+        }
+        return ReceiveDispatch::Dispatched;
+    }
+    // The tail counts: the radio still radiates after MOX-off, and the route bit
+    // also moves the RF switch.
+    if (m_keyed || m_radioPtt || m_tuning || m_txTailPending) {
+        refuseTxRoute(QStringLiteral("HL2: the transmit output cannot change while "
+                                     "transmitting; it stays %1. Unkey first.")
+                          .arg(txRouteToken(m_txRoute)));
+        return ReceiveDispatch::Dispatched;
+    }
+    applyTxRoute(*want);
+    return ReceiveDispatch::Dispatched;
+}
+
+void Hl2Backend::applyTxRoute(hl2::TxRoute next)
+{
+    m_txRoute = next;
+    if (next == hl2::TxRoute::Rf1) {
+        m_rf1DrivePercent = kRf1StartDrivePercent;
+    }
+    const int percent = operatorDrivePercent();
+    const int level = driveLevelFor(percent);
+    if (m_metis) {
+        m_txDriveRegister = level;
+        QMetaObject::invokeMethod(m_metis, "setTxRoute", Qt::QueuedConnection,
+                                  Q_ARG(int, static_cast<int>(next)), Q_ARG(int, level));
+    }
+    qCInfo(lcHl2) << "HL2: TX output" << txRouteToken(next) << "— drive" << percent << '%'
+                  << (next == hl2::TxRoute::Rf1 ? "(PA off; RF1's own drive)" : "(band drive)");
+    // The slider shows the drive in force. TransmitModel's applyChanges() does not
+    // request control, so this echo is not an operator change.
+    TransmitDelta delta;
+    delta.rfPower = percent;
+    emit transmitChanged(delta);
+    for (int ddc = 0; ddc < static_cast<int>(m_rx.size()); ++ddc) {
+        emitSliceState(ddc, true);
+    }
+    notifyOperatingStateChanged();
+}
+
+void Hl2Backend::refuseTxRoute(const QString& why)
+{
+    qCWarning(lcHl2).noquote() << why;
+    emit configurationWarning(why);
+    for (int ddc = 0; ddc < static_cast<int>(m_rx.size()); ++ddc) {
+        emitSliceState(ddc, true);
+    }
+}
+
+void Hl2Backend::onMetisTxRouteRefused(int actual)
+{
+    const hl2::TxRoute route = actual == static_cast<int>(hl2::TxRoute::Rf1)
+        ? hl2::TxRoute::Rf1 : hl2::TxRoute::Ant;
+    if (route != m_txRoute) {
+        m_txRoute = route;
+        applyDrive(operatorDrivePercent());
+        TransmitDelta delta;
+        delta.rfPower = operatorDrivePercent();
+        emit transmitChanged(delta);
+        notifyOperatingStateChanged();
+    }
+    refuseTxRoute(QStringLiteral("HL2: the radio was transmitting; the transmit output "
+                                 "stays %1").arg(txRouteToken(m_txRoute)));
 }
 
 std::pair<int, int> Hl2Backend::effectiveTxPassband(const QString& mode) const
@@ -5504,9 +6896,12 @@ void Hl2Backend::pushTxPassband(const QString& mode)
 {
     const auto [lo, hi] = effectiveTxPassband(mode);
     if (m_txDsp) {
+        m_txPassbandSentLowHz = lo;
+        m_txPassbandSentHighHz = hi;
         QMetaObject::invokeMethod(m_txDsp, "setFilter", Qt::QueuedConnection,
             Q_ARG(double, static_cast<double>(lo)),
             Q_ARG(double, static_cast<double>(hi)));
+        requestDspChainsPublish();
     }
     TransmitDelta delta;
     delta.txFilterLow = lo;
@@ -5528,6 +6923,26 @@ void Hl2Backend::setTxFilter(int lowHz, int highHz)
     lowHz = std::clamp(lowHz, 0, kTxAudioMaxHz - 50);
     highHz = std::clamp(highHz, lowHz + 50, kTxAudioMaxHz);
 
+    if (transmitKeyed()) {
+        // The pair published for the current mode: DIGU's 150..3000 even with
+        // a saved USB cut, which stays saved. A request for exactly that pair
+        // changes nothing, so it is not told as a refusal.
+        const Receiver* txRx = rx(m_txDdc);
+        const auto [shownLo, shownHi] = effectiveTxPassband(txRx ? txRx->mode : QStringLiteral("USB"));
+        if (lowHz != shownLo || highHz != shownHi) {
+            const auto* txIds = m_ids.byDdc(m_txDdc);
+            // -1 with no TX receiver: the Notice then goes to the TX or active slice's pan.
+            refuseTransmitChangeWhileKeyed(txIds ? txIds->uiNumber : -1,
+                                           tr("TX filter can't change while transmitting."));
+        }
+        // Put the Phone applet back on that pair.
+        TransmitDelta delta;
+        delta.txFilterLow = shownLo;
+        delta.txFilterHigh = shownHi;
+        emit transmitChanged(delta);
+        return;
+    }
+
     m_txFilterFromOperator = true;
     m_txFilterLowHz = lowHz;
     m_txFilterHighHz = highHz;
@@ -5542,10 +6957,14 @@ void Hl2Backend::setTxFilter(int lowHz, int highHz)
     const Receiver* txRx = rx(m_txDdc);
     const QString txMode = txRx ? txRx->mode : QStringLiteral("USB");
     const auto [applyLo, applyHi] = effectiveTxPassband(txMode);
-    if (m_txDsp)
+    if (m_txDsp) {
+        m_txPassbandSentLowHz = applyLo;
+        m_txPassbandSentHighHz = applyHi;
         QMetaObject::invokeMethod(m_txDsp, "setFilter", Qt::QueuedConnection,
             Q_ARG(double, static_cast<double>(applyLo)),
             Q_ARG(double, static_cast<double>(applyHi)));
+        requestDspChainsPublish();
+    }
 
     // Client-authoritative state moved, so the capture half has to know — the
     // radio will never report this back, and without the hook the setting only
@@ -5553,22 +6972,21 @@ void Hl2Backend::setTxFilter(int lowHz, int highHz)
     notifyOperatingStateChanged();
 }
 
-// The Phone applet's MIC slider (0..100) onto the modulator's linear pre-ALC
-// gain. 50 is unity. Below 50: -20 dB at 0.4 dB/step; above: +40 dB at
-// 0.8 dB/step (no ALC makeup gain; hl2_tx_level_policy_test pins the join).
-// Applies to mic and TCI/DAX, not EngineGenerated audio (Hl2TxLevelPolicy.h).
-// Level 0 mutes the mic and TCI/DAX path; it does not stop a WSPR beacon.
+// The Phone applet's MIC slider, 0..100 %: the client PC mic gain, applied by
+// TxVoiceProcessor after the strip exactly as on a Flex (gui/PcMicGain.h). This
+// radio only remembers it; the modulator's gain stays unity for every source,
+// so TCI/DAX and AX.25 audio are not scaled by it.
 void Hl2Backend::setMicGain(int level)
 {
     level = std::clamp(level, 0, 100);
     const bool moved = level != m_micLevel;
     m_micLevel = level;
 
-    const double linear = micSliderToLinear(level);
-
-    if (m_txDsp)
+    if (m_txDsp) {
         QMetaObject::invokeMethod(m_txDsp, "setMicGain", Qt::QueuedConnection,
-            Q_ARG(double, linear));
+            Q_ARG(double, 1.0));
+        requestDspChainsPublish();
+    }
 
     // Capture half of TxSetpoints memory; RadioModel debounces the store.
     // Only on change: setupBackend() re-asserts the level on every rebuild,
@@ -5589,6 +7007,20 @@ void Hl2Backend::setTxPower(int percent)
     // tuning: a power change made mid-tune, or while TX is blocked, is still
     // what the operator wants once the carrier drops or the gate opens.
     const int clamped = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+    // RF1 has its own drive and never touches the band maps (#4954): a band-memory
+    // apply is ANT's and is skipped, an operator change is RF1's value only.
+    if (m_txRoute == hl2::TxRoute::Rf1) {
+        if (m_applyingBandMemory) {
+            return;
+        }
+        m_rf1DrivePercent = clamped;
+        if (m_tuning || (m_rfDriveOwed && m_txTailPending)) {
+            return;
+        }
+        m_rfDriveOwed = false;
+        applyDrive(m_rf1DrivePercent);
+        return;
+    }
     // OPERATOR intent only — and only on CHANGE: internal band-memory applies
     // (m_applyingBandMemory) and value-identical echoes (RadioModel's
     // connect-time power push re-asserting what we just seeded) must neither
@@ -5635,15 +7067,16 @@ void Hl2Backend::setTxDriveLevel(int level)
 
 namespace {
 
-// A restored mic level, read against the curve its document was written on.
-// Absent `micLevelCurve` means curve 1 (the key postdates it); writing the
-// level back stamps the curve, so migration happens once. Unknown (future)
-// curves are taken as written rather than guessed.
+// A restored LEGACY `micLevel`, read against the curve its document was
+// written on. Absent `micLevelCurve` means curve 1 (the key postdates it).
+// Curve 3 was already the percent (builds of #7757 before the key moved to
+// `micPercent`). The level is written back as micPercent, so migration happens
+// once. Unknown (future) curves are taken as written rather than guessed.
 [[nodiscard]] int migrateRestoredMicLevel(int level, const QJsonObject& txSetpoints)
 {
     const QJsonValue curve = txSetpoints.value(QStringLiteral("micLevelCurve"));
     const int storedCurve = curve.toInt(0);
-    if (curve.isDouble() && storedCurve > 1)
+    if (curve.isDouble() && storedCurve >= AetherSDR::hl2::kMicLevelCurve)
         return level;
     // Zero and negatives are not curve numbers from the future, they are a
     // damaged or hand-edited document — so they take the malformed branch and
@@ -5656,12 +7089,15 @@ namespace {
                       << curve.toVariant() << "- reading it as written";
         return level;
     }
-    const int migrated = AetherSDR::hl2::micLevelFromCurve1(level);
+    // Curves 1 and 2 agree at and below 50 and both mean gain above it, so one
+    // mapping serves both.
+    const int fromCurve = curve.isDouble() ? storedCurve : 1;
+    const int migrated = AetherSDR::hl2::micPercentFromCurve2(level);
     if (migrated != level)
         qCInfo(lcHl2) << "HL2: restored mic level" << level
-                      << "was stored against mic curve 1; it is"
-                      << migrated << "on curve" << AetherSDR::hl2::kMicLevelCurve
-                      << "- the same gain, a different position";
+                      << "was stored against mic curve" << fromCurve << "; it is"
+                      << migrated << "% on curve" << AetherSDR::hl2::kMicLevelCurve
+                      << "(the client attenuator; gain above unity becomes 100 %)";
     return migrated;
 }
 
@@ -5686,8 +7122,8 @@ QString agcModeName(int wdspMode)
 //
 // The gather is a STATIC member taking the two lists it may read, so it has no
 // `this` and cannot reach m_rx — see the declaration in the header for why that
-// is the enforcement rather than a comment. dspChains() below is the one place
-// that chooses what to hand it.
+// is the enforcement rather than a comment. postDspChainsGather() below is the
+// one place that chooses what to hand it.
 QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
                                          Hl2TxDsp* txDsp)
 {
@@ -5743,6 +7179,15 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
         e[QStringLiteral("apfCenterHz")] = c->apfCenterHz;
         e[QStringLiteral("apfBandwidthHz")] = c->apfBandwidthHz;
         e[QStringLiteral("apfGain")] = c->apfGain;
+        // The channel NR (ANR) and ANF: the request, what the channel last
+        // ACCEPTED (like apfRun, so a refused push reads differently from an
+        // applied one), and the level.
+        e[QStringLiteral("nrRequested")] = dsp->noiseReductionRequested();
+        e[QStringLiteral("nrRun")] = dsp->noiseReductionApplied();
+        e[QStringLiteral("nrLevel")] = dsp->noiseReductionLevel();
+        e[QStringLiteral("anfRequested")] = dsp->autoNotchRequested();
+        e[QStringLiteral("anfRun")] = dsp->autoNotchApplied();
+        e[QStringLiteral("anfLevel")] = dsp->autoNotchLevel();
         // Level 4 where it exists: these two ask WDSP itself rather than
         // reading the config, and are marked so a reader can tell.
         e[QStringLiteral("wdspNotchCount")] = dsp->wdspNotchCount();
@@ -5760,17 +7205,13 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
             return chains;
         }
         const Hl2TxDsp::Config& t = txDsp->config();
-        // WHICH MODULATOR THIS BINARY CARRIES. There is no runtime switch --
-        // AETHER_HL2_TX_TXA decides it at compile time and the other chain is
-        // not in the process -- so an operator cannot be on the wrong one. They
-        // can be on the wrong BUILD, though, and a transmit report that does
-        // not say which modulator produced the signal is not actionable. This
-        // is what makes the build visible without making it switchable.
+        // Which modulator produced the signal, so a transmit report names it.
+        // There is one, WDSP TXA; the field stays for clients that read it.
         e[QStringLiteral("modulator")] =
             QString::fromLatin1(Hl2TxDsp::modulatorName());
-        // TXA reports the configuration accepted by WdspChannel; the phasing
-        // implementation reports its local DSP configuration. Neither is RF
-        // readback from the radio.
+        // The configuration accepted by WdspChannel, not RF readback from the
+        // radio. A configured chain always has a channel; the dsp-config
+        // fallback is defensive.
         const int txChannelId = txDsp->wdspChannelId();
         const WdspChannel::Config* channel = txDsp->channelConfig();
         e[QStringLiteral("level")] = channel ? QStringLiteral("channel-config")
@@ -5779,8 +7220,7 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
             e[QStringLiteral("wdspChannelId")] = txChannelId;
             // Blocks the modulator could not place on the wire. NOT omitted
             // when it is zero: "no faults" and "nobody counted" must not look
-            // the same, which is the whole lesson of the silent TXA failure
-            // this build flag exists for.
+            // the same, which is the lesson of the earlier silent TXA failure.
             e[QStringLiteral("modulatorFaultBlocks")] =
                 static_cast<qulonglong>(txDsp->modulatorFaultBlocks());
             e[QStringLiteral("modulatorBlocks")] =
@@ -5805,37 +7245,83 @@ QVariantList Hl2Backend::gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
     return chains;
 }
 
-// Gathered on the I/O thread, because that is where both chains live and this
-// is called from the GUI thread. Same shape as AutomationServer's
-// dspSnapshotOnObjectThread(): a same-thread fast path, otherwise a blocking
-// queued invocation. A failed invocation returns empty rather than a
-// half-filled list — "we could not ask" and "it answered zero" must not look
-// alike, which is the same rule healthSnapshot() follows.
+// A plain read, per IRadioBackend rule 3: the I/O thread publishes into
+// m_dspChains (postDspChainsGather()), so this never waits on it. The answer is
+// as of the last publish; a withdraw is visible at once (withdrawCachedTxChain()).
 QVariantList Hl2Backend::dspChains() const
 {
-    // THE ONE LINE THAT CHOOSES. m_ioDsps, never m_rx: the I/O side gets its own
-    // DDC-indexed list, rebuilt by publishIoDsps() when the receiver set
-    // changes, and the EP6 fan-out reads it for the same reason. Nothing in the
-    // gather needs Receiver anyway — every field it reports comes from the DSP
-    // object, which was the point of reading the DSP rather than the mirror.
-    if (!m_txDsp || m_txDsp->thread() == QThread::currentThread()) {
-        return gatherDspChains(m_ioDsps, m_txDsp);
-    }
-    if (!m_ioThread || !m_ioThread->isRunning()) {
-        return {};  // no event loop can answer a blocking invocation
-    }
+    return m_dspChains;
+}
 
-    QVariantList out;
-    const bool invoked = QMetaObject::invokeMethod(
-        m_txDsp, [this, &out]() { out = gatherDspChains(m_ioDsps, m_txDsp); },
-        Qt::BlockingQueuedConnection);
-    return invoked ? out : QVariantList{};
+void Hl2Backend::requestDspChainsPublish()
+{
+    if (m_dspChainsPublishTimer && !m_dspChainsPublishTimer->isActive()) {
+        m_dspChainsPublishTimer->start();
+    }
+}
+
+// Posted to the I/O thread, so it runs after every DSP change already queued
+// there. m_ioDsps, never m_rx: see gatherDspChains().
+void Hl2Backend::postDspChainsGather()
+{
+    if (!m_metis || !m_ioThread || !m_ioThread->isRunning()) {
+        return;
+    }
+    const quint64 generation = m_connectGeneration;
+    const quint64 epoch = m_dspChainsEpoch;
+    QMetaObject::invokeMethod(m_metis, [this, generation, epoch] {
+        QVariantList chains = gatherDspChains(m_ioDsps, m_txDsp);
+        QMetaObject::invokeMethod(this, [this, chains = std::move(chains), generation, epoch] {
+            acceptDspChains(chains, generation, epoch);
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
+
+void Hl2Backend::acceptDspChains(const QVariantList& chains, quint64 connectGeneration,
+                                 quint64 epoch)
+{
+    if (connectGeneration != m_connectGeneration || epoch != m_dspChainsEpoch) {
+        return;
+    }
+    m_dspChains = chains;
+}
+
+void Hl2Backend::withdrawCachedTxChain()
+{
+    ++m_dspChainsEpoch;
+    for (QVariant& entry : m_dspChains) {
+        if (entry.toMap().value(QStringLiteral("chain")).toString()
+            == QLatin1String("hl2-tx")) {
+            entry = notConfiguredTxChain();
+        }
+    }
+    // The receivers' half re-converges once the queued invalidation has run.
+    requestDspChainsPublish();
+}
+
+void Hl2Backend::settleDspChainsForTest()
+{
+    if (!m_metis || !m_ioThread || !m_ioThread->isRunning()
+        || QThread::currentThread() == m_ioThread) {
+        return;
+    }
+    postDspChainsGather();
+    QMetaObject::invokeMethod(m_metis, [] {}, Qt::BlockingQueuedConnection);
+    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 }
 
 void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64 requestId,
                                  const QVariant& arg)
 {
     if (ns == QLatin1String("hl2")) {
+        if (verb.startsWith(QLatin1String("puresignal."))) {
+            invokePureSignal(verb, requestId, arg);
+            return;
+        }
+        if (verb.startsWith(QLatin1String("txprocessing."))) {
+            invokeTxProcessing(verb, requestId, arg);
+            return;
+        }
         // Manual frequency calibration. Completes LOCALLY — unlike the Flex
         // tuner/amp verbs this namespace is modelled on, there is no device
         // round trip to await: the correction is a host-side scalar and the
@@ -5889,28 +7375,25 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
         // with them is visible on the air, not in a reply.
         if (verb == QLatin1String("hw.get")) {
             if (requestId != 0) {
-                emit extensionResult(requestId, QVariantMap{
-                    {QStringLiteral("codec"), static_cast<int>(m_hw.codec)},
-                    {QStringLiteral("ditherBit"), m_hw.ditherBit},
-                    // The intent AND the wire value. No variant overrides the
-                    // operator any more (Hl2HardwareOptions::ditherBitOnWire),
-                    // so the two agree today — reported as a pair anyway so a
-                    // caller reads the wire from the field that names it, and
-                    // a future override cannot change this reply's meaning
-                    // without changing its shape.
-                    {QStringLiteral("ditherBitOnWire"), m_hw.ditherBitOnWire()},
-                    {QStringLiteral("randomBit"), m_hw.randomBit},
-                    {QStringLiteral("filterBoard"), static_cast<int>(m_hw.filterBoard)},
-                    {QStringLiteral("n2adrHpf"), m_hw.n2adrHpf},
-                    {QStringLiteral("cl1RefClock"), m_hw.cl1RefClock},
-                    {QStringLiteral("atuGateware"), m_hw.atuGateware},
-                    {QStringLiteral("speakerLevelPercent"), m_hw.speakerLevelPercent},
-                });
+                emit extensionResult(requestId, hardwareOptionsReport());
             }
             return;
         }
         if (verb == QLatin1String("hw.set")) {
             const QVariantMap in = arg.toMap();
+            // Opt-in, for a remote caller (TCI): refused while the radio
+            // radiates, the tail included, as requestTxRoute() refuses. The
+            // filter board moves the J16 relays under the carrier. The setup
+            // page does not send it, so its writes are unchanged.
+            if (in.value(QStringLiteral("refuseWhileTransmitting")).toBool()
+                && (m_keyed || m_radioPtt || m_tuning || m_txTailPending)) {
+                qCWarning(lcHl2) << "HL2: hardware options not changed — transmitting";
+                if (requestId != 0) {
+                    emit extensionError(requestId,
+                        QStringLiteral("hw.set: refused while transmitting"));
+                }
+                return;
+            }
             // PARTIAL BY DESIGN: a caller sets the one field it cares about and
             // every absent key keeps its current value. Defaulting an absent
             // key to false instead would let a bridge command that meant to
@@ -5921,6 +7404,7 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
                 return it == in.constEnd() ? current : it->toBool();
             };
             if (in.contains(QStringLiteral("codec"))) {
+                m_hwCodecSuggested = false;
                 next.codec = Hl2HardwareOptions::clampCodec(
                     in.value(QStringLiteral("codec")).toInt());
                 // A board change re-seeds the dither bit, because 0x00[11] means
@@ -5933,9 +7417,11 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
                         next.codec, m_hw.ditherBit);
                 }
             }
-            if (in.contains(QStringLiteral("filterBoard")))
+            if (in.contains(QStringLiteral("filterBoard"))) {
+                m_hwFilterBoardSuggested = false;
                 next.filterBoard = Hl2HardwareOptions::clampFilterBoard(
                     in.value(QStringLiteral("filterBoard")).toInt());
+            }
             next.ditherBit   = boolOr("ditherBit", next.ditherBit);
             next.randomBit   = boolOr("randomBit", next.randomBit);
             next.n2adrHpf    = boolOr("n2adrHpf", next.n2adrHpf);
@@ -5946,16 +7432,37 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
                     in.value(QStringLiteral("speakerLevelPercent")).toInt());
             applyHardwareOptions(next, /*persist=*/true);
             if (requestId != 0) {
+                emit extensionResult(requestId, hardwareOptionsReport());
+            }
+            return;
+        }
+        // The CW edge lead (#7245): a setting of this computer, not of the
+        // radio (Hl2Settings), so it needs no radio identity. Completes
+        // locally. A change made during an over takes effect when it ends.
+        if (verb == QLatin1String("cwlead.get") || verb == QLatin1String("cwlead.set")) {
+            int ms = Hl2Settings::cwEdgeLeadMs();
+            if (verb == QLatin1String("cwlead.set")) {
+                const QVariant v = arg.toMap().value(QStringLiteral("edgeLeadMs"));
+                bool ok = false;
+                const int asked = v.toInt(&ok);
+                if (!v.isValid() || !ok) {
+                    if (requestId != 0)
+                        emit extensionError(requestId, QStringLiteral("cwlead.set needs edgeLeadMs"));
+                    return;
+                }
+                ms = Hl2Settings::setCwEdgeLeadMs(asked);
+                if (m_metis) {
+                    QMetaObject::invokeMethod(m_metis, "setCwEdgeLeadMs", Qt::QueuedConnection,
+                                              Q_ARG(int, ms));
+                }
+                qCInfo(lcHl2) << "HL2 CW: edge lead" << ms << "ms";
+            }
+            if (requestId != 0) {
                 emit extensionResult(requestId, QVariantMap{
-                    {QStringLiteral("codec"), static_cast<int>(m_hw.codec)},
-                    {QStringLiteral("ditherBit"), m_hw.ditherBit},
-                    {QStringLiteral("ditherBitOnWire"), m_hw.ditherBitOnWire()},
-                    {QStringLiteral("randomBit"), m_hw.randomBit},
-                    {QStringLiteral("filterBoard"), static_cast<int>(m_hw.filterBoard)},
-                    {QStringLiteral("n2adrHpf"), m_hw.n2adrHpf},
-                    {QStringLiteral("cl1RefClock"), m_hw.cl1RefClock},
-                    {QStringLiteral("atuGateware"), m_hw.atuGateware},
-                    {QStringLiteral("speakerLevelPercent"), m_hw.speakerLevelPercent},
+                    {QStringLiteral("edgeLeadMs"), ms},
+                    {QStringLiteral("minMs"), Hl2Settings::kCwEdgeLeadMinMs},
+                    {QStringLiteral("maxMs"), Hl2Settings::kCwEdgeLeadMaxMs},
+                    {QStringLiteral("defaultMs"), Hl2Settings::kCwEdgeLeadDefaultMs},
                 });
             }
             return;
@@ -6201,6 +7708,9 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot() const
 IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) const
 {
     HealthSnapshot h;
+    h.swrPublication = HealthSnapshot::SwrPublication{
+        m_connectGeneration, m_swrPublicationEpoch, m_sessionSwrForwardWindows,
+        m_sessionSwrGateClears, m_keyed};
     auto put = [&h](const char* key, const QString& label, const QVariant& v) {
         const QString k = QString::fromLatin1(key);
         h.order.append(k);
@@ -6498,22 +8008,21 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
     // positively denying responsibility for the exact divergence it exists to
     // explain. The gate is a session property, so it is always knowable.
     put("txDriveGated", QStringLiteral("Drive held at 0 by the TX gate"), !m_txAllowed);
+    // On RF1 the PA is off and forward power reads about 0: not a fault (#4954).
+    put("txRoute", QStringLiteral("TX output (RF1: PA off, forward power not measured)"),
+        txRouteToken(m_txRoute));
+    put("rf1DrivePercent", QStringLiteral("Drive requested on RF1 (0-100)"),
+        m_txRoute == hl2::TxRoute::Rf1 ? QVariant(m_rf1DrivePercent) : QVariant());
 
     // The voice chain as the modulator runs it, read from this backend rather
     // than TransmitModel, so request and applied value can be compared.
     section("micLevel", QStringLiteral("Transmit voice chain"));
-    put("micLevel", QStringLiteral("Mic slider (0-100, 50 = unity)"), m_micLevel);
-    // NUMERIC ON EVERY PATH. An earlier revision reported the string "muted"
-    // here at slider 0 and a number everywhere else, which reads fine in the
-    // dialog and breaks the bridge: `health` serialises this row straight to
-    // JSON, so any script comparing it changes type underneath itself at
-    // exactly the value most likely to be under a microscope. The mute is a
-    // separate FACT, not a gain — micSliderToLinear() short-circuits to 0.0
-    // rather than resolving the -20 dB this mapping would otherwise give it —
-    // so it is reported as its own row rather than smuggled into this one's
-    // type.
-    put("micGainDb", QStringLiteral("Mic gain requested (dB, continuous mapping)"),
-        micSliderToGainDb(m_micLevel));
+    put("micLevel", QStringLiteral("Mic slider (0-100 %, client PC mic gain, 100 = unity)"),
+        m_micLevel);
+    // Numeric on every path (`health` serialises it to JSON); the mute is its
+    // own row, and -100 stands in for it here.
+    put("micGainDb", QStringLiteral("Mic gain requested (dB, client attenuator)"),
+        micPercentToGainDb(m_micLevel));
     put("micMuted", QStringLiteral("Mic muted (slider at 0)"), m_micLevel == 0);
     // THE ROW THAT WOULD HAVE CAUGHT THE ORIGINAL BUG. Echoed by the modulator,
     // so it stays absent — "not reported" — if the push never arrived, however
@@ -6534,7 +8043,7 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
             if (m_txAudioEngineGenerated)
                 carried << QStringLiteral("engine-generated (slider bypassed)");
             if (m_txAudioClientLeveled)
-                carried << QStringLiteral("client-leveled (slider applies)");
+                carried << QStringLiteral("client-leveled (slider bypassed)");
             // Neither sticky flag set, but audio did arrive: the mic path is the
             // only remaining producer, so name it rather than reporting nothing.
             if (carried.isEmpty() && m_txMicPeakMaxDbfs > -139.0f)
@@ -6561,17 +8070,13 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
         std::isnan(m_alcGainDb) ? QVariant() : QVariant(m_alcGainDb));
     put("alcPeakDbfs", QStringLiteral("Post-ALC peak (dBFS)"),
         std::isnan(m_alcPeakDbfs) ? QVariant() : QVariant(m_alcPeakDbfs));
-    // The passband the modulator is running RIGHT NOW, which on any mode other
-    // than SSB voice is NOT the operator's stored pair — effectiveTxPassband()
-    // deliberately declines to apply a voice setting to CW or the digital modes.
-    // Reporting the stored pair here would explain nothing on exactly the modes
-    // where the two disagree.
+    // The passband last handed to the modulator, not one recomputed from the
+    // mode: a path that forgets to send it shows here instead of hiding (#7091).
+    // On modes other than SSB voice it is not the operator's stored pair.
     {
-        const Receiver* txRx = rx(m_txDdc);
-        const QString txMode = txRx ? txRx->mode : QStringLiteral("USB");
-        const auto [lo, hi] = effectiveTxPassband(txMode);
         put("txPassbandHz", QStringLiteral("TX passband in use (Hz)"),
-            QStringLiteral("%1 .. %2").arg(lo).arg(hi));
+            QStringLiteral("%1 .. %2").arg(m_txPassbandSentLowHz)
+                .arg(m_txPassbandSentHighHz));
         put("txPassbandFromOperator", QStringLiteral("TX passband is an operator override"),
             m_txFilterFromOperator);
     }
@@ -6589,6 +8094,8 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
         (inBandLive && m_havePaTemp) ? QVariant(m_paTempC) : QVariant());
     put("temperatureRaw", QStringLiteral("Temperature (raw counts)"),
         opt(t.temperatureRaw));
+    put("paCurrentA", QStringLiteral("PA current (A)"),
+        t.biasCurrentRaw ? QVariant(hl2PaCurrentAmps(*t.biasCurrentRaw)) : QVariant());
     put("biasCurrentRaw", QStringLiteral("PA bias current (raw counts)"),
         opt(t.biasCurrentRaw));
 
@@ -6618,6 +8125,41 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
     put("reversePowerW", QStringLiteral("Reverse (W, approx)"),
         t.reversePowerRaw
             ? QVariant(directionalWatts(*t.reversePowerRaw)) : QVariant());
+    // The gate TX:SWR is suppressed below, published alongside the reading it
+    // gates (#7063). A consumer that only sees "no SWR" cannot tell a
+    // deliberately suppressed ratio from a dead meter, and `radiocert` reported
+    // a healthy TX:SWR as DEFINED BUT NEVER FED for exactly that reason. The
+    // VALUE is published, not just the comparison, so a reader can say how far
+    // below the gate a run sat rather than only that it was below it.
+    //
+    // All THREE rows are gated on the SAME optional, so they are genuinely
+    // present or absent together. forwardPowerRaw would be the wrong one:
+    // Hl2Telemetry::apply() takes it from every RADDR-1 response while the peak
+    // window skips the non-measurement ones, so a unit whose temperature word
+    // always reads 0 has forwardPowerRaw and no peak (MetisProtocol.h:515-517).
+    // Gating on that would publish a known threshold beside an absent reading —
+    // a half-state a consumer cannot act on, and on that unit class it would
+    // leave radiocert reporting the very "DEFINED BUT NEVER FED" verdict this
+    // change exists to remove. Pinned by hl2_backend_seam_test's
+    // swrGateHealthRows().
+    put(HealthSnapshot::kSwrGateCounts,
+        QStringLiteral("Forward counts required for SWR"),
+        t.forwardPowerPeakRaw ? QVariant(kMinForwardCountsForSwr) : QVariant());
+    // HOW MANY KEYED WINDOWS PASSED THE SWR GATES — the key a consumer reasons
+    // with, and the reason the peak below is not. A peak above the floor can
+    // still be withheld by m_swrGate (key-on and speech-pause windows), so
+    // "peak above gate" does not mean SWR was due. Counted outside the
+    // reverse-reading and swrFromRaw() conditions so "passed the gates but
+    // published nothing" stays visible. Per-over; see m_keyedSwrGateClears.
+    put(HealthSnapshot::kSwrGateClearsWhileKeyed,
+        QStringLiteral("Keyed windows clearing the SWR gate"),
+        t.forwardPowerPeakRaw ? QVariant(m_keyedSwrGateClears) : QVariant());
+    // THE WINDOW'S PEAK, for a human reading HOW FAR below the floor a run sat.
+    // Not a gate verdict — see the counter above for why. FWDPWR already takes
+    // the peak while keyed for the same display reason (publishTelemetry()).
+    put(HealthSnapshot::kForwardWindowPeakRaw,
+        QStringLiteral("Forward (raw counts, window peak)"),
+        opt(t.forwardPowerPeakRaw));
     // SWR from linearized counts (#4578), absent below kMinForwardCountsForSwr
     // like the TX:SWR meter, where the ratio would be noise.
     {
@@ -6888,6 +8430,11 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     // cannot leak radio A's state into radio B.
     m_restoredState = RestoredRadioState{};
     m_haveRestoredState = false;
+    // The TX route is per radio (#4954): radio B starts on ANT unless its own
+    // document says RF1, and RF1's drive always starts at its start value.
+    const bool wasRf1 = m_txRoute == hl2::TxRoute::Rf1;
+    m_txRoute = hl2::TxRoute::Ant;
+    m_rf1DrivePercent = kRf1StartDrivePercent;
     m_lnaDbByBand.clear();
     m_driveByBand.clear();
     m_lnaGainDb = hl2::kLnaDefaultGainDb;
@@ -6933,6 +8480,26 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     m_fwdTotalSkipped = 0;
     m_lnaSessionPin = false;
     m_driveDefaultPercent = -1;
+    // The CW sidetone is this radio's document too (RadioModel restores the
+    // model without a request), so the gateware sidetone adopts it here.
+    m_cwSidetoneOn = state.cwSidetone < 0 ? true : state.cwSidetone != 0;
+    m_cwMonitorGainPct = state.monGainCw >= 0 && state.monGainCw <= 100 ? state.monGainCw : 50;
+    pushGatewareSidetone();
+    // Same for the keyer, with RadioModel's defaults for what was not stored.
+    m_cwKeyer = hl2::CwKeyerSettings{};
+    if (state.cwSpeed >= 5 && state.cwSpeed <= 100) {
+        m_cwKeyer.speedWpm = state.cwSpeed;
+    }
+    if (state.cwIambic == 0 || state.cwIambic == 1) {
+        m_cwKeyer.iambic = state.cwIambic != 0;
+    }
+    if (state.cwIambicMode == 0 || state.cwIambicMode == 1) {
+        m_cwKeyer.iambicMode = state.cwIambicMode;
+    }
+    if (state.cwSwapPaddles == 0 || state.cwSwapPaddles == 1) {
+        m_cwKeyer.swapPaddles = state.cwSwapPaddles != 0;
+    }
+    pushGatewareKeyer();
     m_rfPowerPercent = 100;       // TransmitModel's session default
     m_sampleRateHz = 48000;       // construction default — radio B must not
                                   // inherit radio A's span (PR #4619 review)
@@ -7032,11 +8599,11 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     }
 
     // Records the wish only; the connect edge arms it once the restored
-    // baseline is applied. Absent means off: default-on for a profile that
-    // never expressed a wish is a separate decision (#5535). A stored
-    // `autoEnabled: true` arms, including one saved while arming was refused.
-    m_autoRfGainWanted =
-        rfGain.value(QStringLiteral("autoEnabled")).toBool(false);
+    // baseline is applied. Absent (or not a boolean) means the default, armed
+    // (#5535); a stored `autoEnabled` wins either way, including a `true`
+    // saved while arming was refused.
+    m_autoRfGainWanted = rfGain.value(QStringLiteral("autoEnabled"))
+                             .toBool(kAutoRfGainArmedByDefault);
     const QJsonObject lnaByBand =
         rfGain.value(QStringLiteral("lnaDbByBand")).toObject();
     for (auto it = lnaByBand.constBegin(); it != lnaByBand.constEnd(); ++it)
@@ -7080,17 +8647,50 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     for (auto it = tuneByBand.constBegin(); it != tuneByBand.constEnd(); ++it)
         m_tuneByBand.insert(it.key(), qBound(0, it.value().toInt(), 100));
 
+    // TX route: exactly "ANT" or "RF1"; absent or anything else reads ANT, the
+    // radio's own default. Reaches the client in Params at start(), before the
+    // first non-zero drive.
+    if (txSetpoints.contains(QStringLiteral("txRoute"))) {
+        const QString route = txSetpoints.value(QStringLiteral("txRoute")).toString();
+        if (route == txRouteRf1Token()) {
+            m_txRoute = hl2::TxRoute::Rf1;
+        } else if (route != txRouteAntToken()) {
+            qCInfo(lcHl2) << "HL2 restore: dropping unknown TX route"
+                          << txSetpoints.value(QStringLiteral("txRoute")).toVariant()
+                          << "- ANT";
+        }
+    }
+    // Leaving RF1 hands ANT's drive back to the model, so the connect-time
+    // power push cannot carry RF1's value onto ANT as an operator change.
+    if (wasRf1 && m_txRoute == hl2::TxRoute::Ant) {
+        TransmitDelta delta;
+        delta.rfPower = m_rfPowerPercent;
+        emit transmitChanged(delta);
+    }
+
     // Mic level is dropped, not clamped, when out of range: the floor is mute,
     // so a clamped bad value would silently take the operator off the air.
-    // Leaving m_restoredMicLevel at -1 lets setupBackend()'s live slider stand.
+    // Dropped leaves m_restoredMicLevel at -1 and the live slider stands. With
+    // nothing stored the radio starts at the Flex PC mic default, not at a
+    // level the model carried over from another family.
+    // `micPercent` is the percent, taken as written. Only a document without it
+    // is read for the legacy `micLevel`, migrated by its curve; an unreadable
+    // micPercent is dropped rather than replaced by an older value.
     // contains() first: toInt() returns 0 (mute) for a missing key.
-    if (txSetpoints.contains(QStringLiteral("micLevel"))) {
-        const QJsonValue raw = txSetpoints.value(QStringLiteral("micLevel"));
+    const bool hasPercent = txSetpoints.contains(QStringLiteral("micPercent"));
+    const QString micKey = hasPercent ? QStringLiteral("micPercent")
+                                      : QStringLiteral("micLevel");
+    if (!txSetpoints.contains(micKey)) {
+        m_restoredMicLevel = kMicLevelDefaultPercent;
+    } else {
+        const QJsonValue raw = txSetpoints.value(micKey);
         const int level = raw.toInt(-1);
         if (raw.isDouble() && level >= 0 && level <= 100) {
-            m_restoredMicLevel = migrateRestoredMicLevel(level, txSetpoints);
+            m_restoredMicLevel = hasPercent
+                ? level
+                : migrateRestoredMicLevel(level, txSetpoints);
         } else {
-            qCInfo(lcHl2) << "HL2: dropping invalid restored mic level"
+            qCInfo(lcHl2) << "HL2: dropping invalid restored" << micKey
                           << raw.toVariant();
         }
     }
@@ -7238,6 +8838,10 @@ QJsonObject Hl2Backend::receiverMemoryJson(const Receiver& r)
         {QStringLiteral("nbFill"), static_cast<int>(r.nbFill)},
         {QStringLiteral("apfOn"), r.apfOn},
         {QStringLiteral("apfLevel"), r.apfLevel},
+        {QStringLiteral("nrOn"), r.nrOn},
+        {QStringLiteral("nrLevel"), r.nrLevel},
+        {QStringLiteral("anfOn"), r.anfOn},
+        {QStringLiteral("anfLevel"), r.anfLevel},
         {QStringLiteral("squelchOn"), r.squelchOn},
         {QStringLiteral("squelchLevel"), r.squelchLevel},
         {QStringLiteral("ritOn"), r.ritOn},
@@ -7298,6 +8902,10 @@ std::optional<Hl2Backend::Receiver> Hl2Backend::receiverFromMemory(const QJsonOb
     r.nbLevel = percent("nbLevel", r.nbLevel);
     r.apfOn = flag("apfOn", r.apfOn);
     r.apfLevel = percent("apfLevel", r.apfLevel);
+    r.nrOn = flag("nrOn", r.nrOn);
+    r.nrLevel = percent("nrLevel", r.nrLevel);
+    r.anfOn = flag("anfOn", r.anfOn);
+    r.anfLevel = percent("anfLevel", r.anfLevel);
     r.squelchOn = flag("squelchOn", r.squelchOn);
     r.squelchLevel = percent("squelchLevel", r.squelchLevel);
     r.ritOn = flag("ritOn", false);
@@ -7307,6 +8915,7 @@ std::optional<Hl2Backend::Receiver> Hl2Backend::receiverFromMemory(const QJsonOb
     r.audioGain = static_cast<float>(percent("audioGain", 100)) / 100.0f;
     r.audioPanPercent = percent("audioPan", r.audioPanPercent);
     r.nbEchoPending = true;
+    r.dspEchoPending = true;
     return r;
 }
 
@@ -7337,6 +8946,10 @@ void Hl2Backend::seedReceiverExtras(Receiver& r, const Receiver& memory) const
     r.nbFill = memory.nbFill;
     r.apfOn = memory.apfOn;
     r.apfLevel = memory.apfLevel;
+    r.nrOn = memory.nrOn;
+    r.nrLevel = memory.nrLevel;
+    r.anfOn = memory.anfOn;
+    r.anfLevel = memory.anfLevel;
     r.squelchOn = memory.squelchOn;
     r.squelchLevel = memory.squelchLevel;
     r.ritOn = memory.ritOn;
@@ -7346,13 +8959,15 @@ void Hl2Backend::seedReceiverExtras(Receiver& r, const Receiver& memory) const
     r.audioGain = memory.audioGain;
     r.audioPanPercent = memory.audioPanPercent;
     r.nbEchoPending = true;
-    // The pan centre only where the receiver still listens inside it.
+    r.dspEchoPending = true;
+    r.ncoHz = panCentreKeptOrRecentred(r, memory.ncoHz);
+}
+
+double Hl2Backend::panCentreKeptOrRecentred(const Receiver& r, double ncoHz) const
+{
     const double usableHz = m_sampleRateHz / 2.0 * kUsablePassbandFraction;
-    if (std::abs(rxTunedHz(r) - memory.ncoHz) <= usableHz) {
-        r.ncoHz = memory.ncoHz;
-    } else {
-        r.ncoHz = rxTunedHz(r);
-    }
+    const double tunedHz = rxTunedHz(r);
+    return std::abs(tunedHz - ncoHz) <= usableHz ? ncoHz : tunedHz;
 }
 
 void Hl2Backend::replayRestoredSession()
@@ -7486,6 +9101,9 @@ RestoredRadioState Hl2Backend::currentOperatingState() const
         txSetpoints.insert(QStringLiteral("tuneByBand"), tuneByBand);
     if (m_tuneDefaultPercent >= 0)
         txSetpoints.insert(QStringLiteral("tuneDefaultPercent"), m_tuneDefaultPercent);
+    // The TX route, per radio (#4954). RF1's drive is not stored: it starts at
+    // its start value on every connect, like every selection of RF1.
+    txSetpoints.insert(QStringLiteral("txRoute"), txRouteToken(m_txRoute));
 
     // The TX passband is flat, not per band or mode: it is one pair of
     // sliders, and per-band memory would move them on their own. Written only
@@ -7501,15 +9119,12 @@ RestoredRadioState Hl2Backend::currentOperatingState() const
     // it themselves don't declare ClientSettingsDomain::TxSetpoints, so this
     // extension field never reaches them. Unconditional: 0 (mute) must
     // round-trip; see the -1 sentinel on m_restoredMicLevel.
-    txSetpoints.insert(QStringLiteral("micLevel"), m_micLevel);
-    // The curve that level is a position ON, so a document written by one build
-    // is not silently re-interpreted by another. Absent means curve 1, the
-    // +20 dB upper leg this radio shipped with before the ALC's makeup gain was
-    // removed; see migrateRestoredMicLevel(). Written unconditionally beside the
-    // level, because a level without its curve is the ambiguity this key exists
-    // to end — and written as a NUMBER rather than a build string, so the next
-    // change to the mapping is a comparison rather than a table of versions.
-    txSetpoints.insert(QStringLiteral("micLevelCurve"), kMicLevelCurve);
+    // Under its own key, and `micLevel` / `micLevelCurve` are NOT written: a
+    // build from before the attenuator reads micLevel as modulator gain
+    // (-20..+40 dB about 50) and takes any curve above 1 as written, so a
+    // percent there would return as up to +40 dB on a downgrade. Without
+    // micLevel such a build stages nothing and keeps its live slider (unity).
+    txSetpoints.insert(QStringLiteral("micPercent"), m_micLevel);
     // Receivers in DDC order, so A is first and a closed one leaves no gap.
     QJsonArray receivers;
     for (std::size_t i = 0; i < m_rx.size(); ++i) {
@@ -7558,6 +9173,16 @@ void Hl2Backend::applyLnaGainDb(int gainDb)
 {
     m_lnaGainDb = gainDb;
     pushEffectiveLnaGain();
+}
+
+double Hl2Backend::displayOffsetDb() const noexcept
+{
+    // While keyed the gateware runs the AD9866 at rxGainDuringTxDb(), not at
+    // the receive gain the reference holds (0x0e, Hl2RxGainDuringTx.h).
+    const bool transmitting = m_keyed || m_radioPtt;
+    const int shortfall = transmitting
+        ? hl2::rxGainDuringTxShortfallDb(lnaEffectiveDb(), m_psEnabled) : 0;
+    return m_dbRef.offsetDb() + static_cast<double>(shortfall);
 }
 
 int Hl2Backend::lnaEffectiveDb() const noexcept
@@ -7905,6 +9530,7 @@ void Hl2Backend::pushEffectiveLnaGain()
         // The squelch gate is referred to the LNA the same way.
         pushSquelch(r);
     }
+    requestDspChainsPublish();
     // Echo what the hardware actually took, to every pan — a slider that
     // asked for something outside the register's range finds out here, and so
     // does an operator whose gain is being held down by an automatic control.
@@ -7963,7 +9589,10 @@ void Hl2Backend::applyPerBandStateFor(double freqHz, const char* reason)
                       << "with no drive baseline — drive set to 0 until the"
                          " operator chooses one";
     }
-    if (drive != m_rfPowerPercent) {
+    if (m_txRoute == hl2::TxRoute::Rf1) {
+        // ANT's drive follows the band without reaching the wire; RF1 keeps its own.
+        m_rfPowerPercent = drive;
+    } else if (drive != m_rfPowerPercent) {
         // A drive SETPOINT — applyDrive() itself stays behind the TX gate, so
         // a transmit-blocked session records the value without touching the PA.
         m_applyingBandMemory = true;
@@ -7979,6 +9608,38 @@ void Hl2Backend::applyPerBandStateFor(double freqHz, const char* reason)
                   << newBand << "lna" << m_lnaGainDb << "dB drive"
                   << m_rfPowerPercent << "% tune" << m_tunePowerPercent << '%';
     notifyOperatingStateChanged();
+}
+
+// The connect-time drive seed, before linkUp. Called from connectRadio() only.
+void Hl2Backend::seedConnectDrive()
+{
+    // Seed the DRIVE from the start band's memory and echo it upward NOW —
+    // before linkUp — so TransmitModel carries the restored value when its
+    // connect-time push fires (PR #4619 bench, nigelfenton: the push arrived
+    // as apparent operator intent at the model default of 100 and overwrote
+    // the stored per-band drive on every reconnect; Ozy311 traced the same
+    // seam). With the model seeded, that push becomes a value-identical echo
+    // — which setTxPower() now recognizes and declines to record.
+    if (m_haveRestoredState) {
+        const int drive =
+            m_driveByBand.value(m_currentBandKey, m_driveDefaultPercent);
+        if (drive >= 0) {
+            m_rfPowerPercent = drive;
+            if (m_txRoute == hl2::TxRoute::Ant) {
+                TransmitDelta delta;
+                delta.rfPower = drive;
+                emit transmitChanged(delta);
+            }
+        }
+        applyTuneMemoryFor(m_currentBandKey);
+    }
+    // On a restored RF1 the model is seeded with RF1's drive instead, so the
+    // connect-time power push is RF1's own value and never ANT's band drive.
+    if (m_txRoute == hl2::TxRoute::Rf1) {
+        TransmitDelta delta;
+        delta.rfPower = m_rf1DrivePercent;
+        emit transmitChanged(delta);
+    }
 }
 
 void Hl2Backend::notifyOperatingStateChanged()
@@ -8032,6 +9693,9 @@ void Hl2Backend::pushInitialState()
                         defaultPassbandForMode(txRx->mode);
                     txRx->filterLowHz = pbLowHz;
                     txRx->filterHighHz = pbHighHz;
+                    // connectRadio() opened the modulator on the pre-restore
+                    // mode's passband, and setMode() below keeps it (#7091).
+                    pushTxPassband(txRx->mode);
                 }
                 if (m_restoredState.filterLowHz != 0.0
                     || m_restoredState.filterHighHz != 0.0) {
@@ -8041,6 +9705,21 @@ void Hl2Backend::pushInitialState()
                         static_cast<int>(m_restoredState.filterHighHz);
                 }
             }
+            // The other receivers a numRx param opened at this connect take
+            // their own remembered pair, on the same rule: only over the mode
+            // it was saved with. The replay's receivers open after this.
+            const std::size_t count = std::min(m_rx.size(), m_restoredReceivers.size());
+            for (std::size_t i = 0; i < count; ++i) {
+                Receiver& r = m_rx[i];
+                const Receiver& memory = m_restoredReceivers[i];
+                // The mode term holds by construction where
+                // seedOpenReceiversFromMemory() ran; it decides on a same-radio
+                // reconnect whose receivers kept their live mode.
+                if (&r == rx(m_txDdc) || r.mode != memory.mode)
+                    continue;
+                r.filterLowHz = memory.filterLowHz;
+                r.filterHighHz = memory.filterHighHz;
+            }
             // The start band's remembered drive, as a SETPOINT (never keys —
             // applyDrive() stays behind the TX gate). Echoed upward as a
             // normalized delta so TransmitModel and the UI agree with the
@@ -8048,7 +9727,7 @@ void Hl2Backend::pushInitialState()
             // the remembered per-band value wins over the session default.
             const int drive =
                 m_driveByBand.value(m_currentBandKey, m_driveDefaultPercent);
-            if (drive >= 0) {
+            if (drive >= 0 && m_txRoute == hl2::TxRoute::Ant) {
                 m_applyingBandMemory = true;
                 setTxPower(drive);
                 m_applyingBandMemory = false;
@@ -8110,6 +9789,7 @@ void Hl2Backend::pushInitialState()
         pushPanAveraging(r);
         pushSquelch(r);
         pushApf(r);
+        pushChannelNoiseFilters(r);
         pushAgcOffLevel(r);
     }
     if (m_txDsp) {
@@ -8119,12 +9799,13 @@ void Hl2Backend::pushInitialState()
                   modeFromString(txRx ? txRx->mode : QStringLiteral("USB"))));
         QMetaObject::invokeMethod(m_txDsp, "reset", Qt::QueuedConnection);
     }
+    requestDspChainsPublish();
 
-    // This radio's remembered mic level, staged by applyRestoredState() for one
-    // connect-time application. Applied here because m_txDsp is built by
-    // connectRadio(), and after RadioModel::setupBackend()'s slider re-assert.
-    // Sentinel -1 = nothing stored; the seam's value stands. transmitChanged
-    // echoes it so the slider matches the modulator.
+    // This radio's mic level (stored, or the default), staged by
+    // applyRestoredState() for one connect-time application, after
+    // RadioModel::setupBackend()'s slider re-assert. -1 = a dropped value; the
+    // live one stands. transmitChanged echoes it to the slider, and from there
+    // to the client attenuator (gui/PcMicGain.h).
     if (m_restoredMicLevel >= 0) {
         // Consume before publishing anything. MetisClient may emit linkUp again
         // after transient EP6 silence without a new connectRadio(); replaying
@@ -8173,7 +9854,17 @@ void Hl2Backend::pushInitialState()
     // keyed because the previous session ended mid-transmission. The radio's own
     // PTT is re-read from the first EP6 frame after this.
     m_keyed = false;
+    m_txHandoverOwed = false;   // the new session pushes every receiver's state
+    if (m_pureSignal) {
+        QMetaObject::invokeMethod(m_pureSignal, "setKeyed", Qt::QueuedConnection,
+                                  Q_ARG(bool, false));
+    }
     m_radioPtt = false;
+    m_swrGate.reset();
+    ++m_swrPublicationEpoch;
+    m_sessionSwrForwardWindows = 0;
+    m_sessionSwrGateClears = 0;
+    m_psAdcOverload = false;
     publishTransmitState();
     m_tuning = false;
     m_tuneOperation = {};
@@ -8268,6 +9959,46 @@ void Hl2Backend::defineMeters()
         -140.0, 0.0,   QStringLiteral("Transmit audio after the ALC, into the modulator"));
     def(11, QStringLiteral("TX"), QStringLiteral("SC_FILT_2"), QStringLiteral("dBFS"),
         -140.0, 0.0,   QStringLiteral("Modulated transmit IQ, the modulator's output"));
+    // Full scale is the converter's top count (about 2.07 A); hl2PaCurrentAmps().
+    def(12, QStringLiteral("RAD"), QStringLiteral("PACURRENT"), QStringLiteral("Amps"),
+        0.0, hl2PaCurrentAmps(4095), QStringLiteral("PA drain current"));
+    defineTxStageMeters(/*withdrawUnwanted=*/false);
+}
+
+void Hl2Backend::defineTxStageMeters(bool withdrawUnwanted)
+{
+    // The radio's voice stages (Hl2TxDsp::txStageMeterReadings), each only
+    // when this radio's TxProcessing row wants it: a stage that is off never
+    // publishes, and a meter that can never move must not be shown. The
+    // compressor needs none of its own: it publishes TX:COMPPEAK (meter 8).
+    // No meter for the phase rotator (an all-pass filter changes no level).
+    auto def = [this, withdrawUnwanted](bool wanted, int index, const QString& name,
+                                        const QString& unit,
+                      double low, double high, const QString& desc) {
+        if (!wanted) {
+            if (withdrawUnwanted) {
+                emit meterRemoved(index);
+            }
+            return;
+        }
+        MeterDef d;
+        d.index = index;
+        d.source = QStringLiteral("TX");
+        d.name = name;
+        d.unit = unit;
+        d.low = low;
+        d.high = high;
+        d.description = desc;
+        emit meterDefined(d);
+    };
+    def(m_txStagesWanted.eq.enabled, 13, QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
+        -100.0, 0.0, QStringLiteral("Transmit EQ output peak (radio's EQ)"));
+    def(m_txStagesWanted.leveler.enabled, 14, QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
+        0.0, WdspChannel::kTxLevelerMaxGainDb, QStringLiteral("Gain the radio's leveler applies"));
+    // WDSP's CFC_GAIN: the loudest bin after the CFC's gain, relative to its
+    // limit. Above 0 dB the CFC compresses that bin by that much.
+    def(m_txStagesWanted.cfc.enabled, 15, QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
+        -20.0, 20.0, QStringLiteral("CFC: loudest bin relative to its limit"));
 }
 
 void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)
@@ -8277,9 +10008,30 @@ void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)
     // detectorVolts(), #4578), and only meaningful with real forward power:
     // below kMinForwardCountsForSwr (MetisProtocol.h, shared with Radio Health)
     // noise drives the ratio to 255.99:1.
-    if (t.forwardPowerRaw && t.reversePowerRaw
-        && *t.forwardPowerRaw >= kMinForwardCountsForSwr) {
-        if (const auto swr = swrFromRaw(*t.forwardPowerRaw, *t.reversePowerRaw))
+    // Keyed, the pair is the window's two maxima: forward (RADDR 1) and reverse
+    // (RADDR 2) come in different responses, so the last two can sit on
+    // different points of the speech envelope. Unkeyed, the last values, as
+    // for FWDPWR below. m_swrGate drops the key-on and speech-pause windows;
+    // the meter then holds its last reading.
+    const bool windowPair = m_keyed && t.forwardPowerPeakRaw && t.reversePowerPeakRaw;
+    const std::optional<int> swrFwd = windowPair ? t.forwardPowerPeakRaw : t.forwardPowerRaw;
+    const std::optional<int> swrRev = windowPair ? t.reversePowerPeakRaw : t.reversePowerRaw;
+    const bool swrModulated = !windowPair || m_swrGate.accept(*swrFwd);
+    // The keyed windows that pass every suppression gate, counted apart from
+    // the ratio: a window counted here that publishes no SWR (no reverse
+    // reading, or swrFromRaw() declining) is a real defect radiocert must call,
+    // so the reverse conditions stay out of the count.
+    const bool swrGatesPassed =
+        swrFwd && *swrFwd >= kMinForwardCountsForSwr && swrModulated;
+    if (m_keyed && swrFwd) {
+        ++m_sessionSwrForwardWindows;
+    }
+    if (m_keyed && swrGatesPassed) {
+        ++m_keyedSwrGateClears;
+        ++m_sessionSwrGateClears;
+    }
+    if (swrGatesPassed && swrRev) {
+        if (const auto swr = swrFromRaw(*swrFwd, *swrRev))
             emit meterUpdate(QStringLiteral("TX:SWR"), *swr);
     }
     // Forward/reverse power through directionalWatts()'s uncalibrated reference
@@ -8316,6 +10068,7 @@ void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)
                          << "-> fwd" << directionalWatts(*t.forwardPowerRaw) << "W"
                          << "(uncalibrated reference curve);"
                          << "window peak" << t.forwardPowerPeakRaw.value_or(-1)
+                         << "rev peak" << t.reversePowerPeakRaw.value_or(-1)
                          << "of" << t.forwardPowerSamples << "RADDR-1 samples ("
                          << t.forwardPowerSkipped << "skipped) in"
                          << t.adcWindowMs << "ms";
@@ -8343,6 +10096,9 @@ void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)
         m_havePaTemp = true;
         emit meterUpdate(QStringLiteral("RAD:PATEMP"), m_paTempC);
     }
+    if (t.biasCurrentRaw)
+        emit meterUpdate(QStringLiteral("RAD:PACURRENT"),
+                         hl2PaCurrentAmps(*t.biasCurrentRaw));
 
     m_telemetry = t;
     // THE RATE, ACCUMULATED RATHER THAN SAMPLED. The edge counter below sees
@@ -8411,6 +10167,24 @@ void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)
             m_adcOverloadClock.start();
         }
         m_adcOverloadAssertions = 0;
+    }
+
+    // Use the keying and enable cycle at acquisition. Delivery may be after unkey.
+    const bool feedbackWindow = t.psAdcGeneration != 0 && t.psAdcGeneration == m_psGeneration;
+    const bool psOverload = AetherSDR::hl2::Hl2PsOverload::next(
+        m_psAdcOverload, m_psEnabled, feedbackWindow, t.adcOverloadSamples > 0);
+    if (psOverload != m_psAdcOverload) {
+        m_psAdcOverload = psOverload;
+        if (psOverload) {
+            qWarning().noquote()
+                << QStringLiteral("HL2 PureSignal: ADC overload while transmitting (%1 of %2 "
+                                  "responses): feedback overdrives the receive input. "
+                                  "Add an attenuator in the feedback path.")
+                       .arg(t.adcOverloadSamples)
+                       .arg(t.adcSamples);
+        }
+        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("puresignal"),
+                             pureSignalFields());
     }
 }
 
@@ -8649,7 +10423,7 @@ void Hl2Backend::applyBandFilter(const char* reason)
         Q_ARG(int, oc));
 }
 
-void Hl2Backend::emitSliceState(int ddc)
+void Hl2Backend::emitSliceState(int ddc, bool forceAntennas)
 {
     Receiver* r = rx(ddc);
     const auto* ids = m_ids.byDdc(ddc);
@@ -8663,6 +10437,13 @@ void Hl2Backend::emitSliceState(int ddc)
     // chosen. publishedModeStrings() is a subset of knownModeStrings(), so the
     // menu never offers a mode the restore boundary rejects.
     d.modeList = publishedModeStrings();
+    // One receive input, on every slice (#4954): the RX menu offers ANT and no
+    // invented ANT1/ANT2. RF1 is transmit-only and is never in this list.
+    d.rxAntennaList = QStringList{QStringLiteral("ANT")};
+    if (!r->antennasPublished || forceAntennas) {
+        d.rxAntenna = QStringLiteral("ANT");
+        r->antennasPublished = true;
+    }
     d.frequency = r->sliceFreqHz / 1.0e6;   // MHz
     d.mode = r->mode;
     d.filterLow = r->filterLowHz;
@@ -8670,9 +10451,12 @@ void Hl2Backend::emitSliceState(int ddc)
     d.audioGain = qRound(r->audioGain * 100.0f);
     d.audioMute = r->audioMuted;
     d.audioPan = r->audioPanPercent;
-    // A restored blanker, once, so the NB control shows it. Not on every echo:
-    // SliceModel re-emits all three NB signals for each one it receives.
+    // The blanker when its kind changed, it was restored, its receiver just
+    // opened or the connect announcement re-sends it, not on every echo:
+    // SliceModel re-emits all three NB signals for each one it receives. d.nb is
+    // what the slice's receive observation reads.
     if (r->nbEchoPending) {
+        d.nb = r->nbKind != AetherSDR::NoiseBlankerKind::Off;
         d.nbKind = r->nbKind;
         d.nbLevel = r->nbLevel;
         d.nbFill = r->nbFill;
@@ -8688,6 +10472,18 @@ void Hl2Backend::emitSliceState(int ddc)
     d.agcOffLevel = r->agcOffLevel;
     d.apf = r->apfOn;
     d.apfLevel = r->apfLevel;
+    // The channel NR/ANF only when changed, restored or re-announced, like the
+    // blanker: applyChanges() emits nrChanged/anfChanged unguarded, and the
+    // VFO's level slider follows each one. A request echoes its own stage only.
+    if (r->dspEchoPending || r->nrEchoPending) {
+        d.nr = r->nrOn;
+        d.nrLevel = r->nrLevel;
+    }
+    if (r->dspEchoPending || r->anfEchoPending) {
+        d.anf = r->anfOn;
+        d.anfLevel = r->anfLevel;
+    }
+    r->dspEchoPending = r->nrEchoPending = r->anfEchoPending = false;
     // The squelch pair the receiver holds and has pushed to its chain, so the
     // SQL control shows the receiver's state. Safe to echo:
     // SliceModel::applyChanges() does not emit squelchCommandIssued.
@@ -8707,6 +10503,13 @@ void Hl2Backend::emitSliceState(int ddc)
     // Exactly one slice is active, so consumers (e.g. the RX Controls applet)
     // resolve the receiver the operator is working on.
     d.active = (ddc == m_activeDdc);
+    // The transmit output is radio-wide, so every slice carries it (#4954).
+    d.txAntennaList = QStringList{txRouteAntToken(), txRouteRf1Token()};
+    const QString txAntenna = txRouteToken(m_txRoute);
+    if (forceAntennas || r->publishedTxAntenna != txAntenna) {
+        d.txAntenna = txAntenna;
+        r->publishedTxAntenna = txAntenna;
+    }
     emit sliceChanged(ids->uiNumber, d);
 }
 
@@ -8726,10 +10529,21 @@ void Hl2Backend::emitPanState(int ddc)
                                    static_cast<double>(m_sampleRateHz) / 1.0e6);
 }
 
-void Hl2Backend::emitAllSliceState()
+void Hl2Backend::emitAllSliceState(bool announceBlankers)
 {
+    // Only the connect announcement re-sends every blanker: RadioModel has just
+    // wiped the slices. The other re-announces (TX slice or antenna moved, a
+    // receiver closed, a DSP build failed) keep every surviving slice, so a
+    // re-send would only make SliceModel re-emit all three NB signals. The
+    // channel NR/ANF follow the same rule: their echo emits unguarded.
+    if (announceBlankers) {
+        for (Receiver& r : m_rx) {
+            r.nbEchoPending = true;
+            r.dspEchoPending = true;
+        }
+    }
     for (const auto& ids : m_ids.all())
-        emitSliceState(ids.ddcIndex);
+        emitSliceState(ids.ddcIndex, true);
 }
 
 void Hl2Backend::emitAllPanState()

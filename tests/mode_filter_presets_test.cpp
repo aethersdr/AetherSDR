@@ -8,6 +8,8 @@
 
 #include <QtTest>
 
+#include <limits>
+
 using namespace AetherSDR::ModeFilters;
 
 class ModeFilterPresetsTest : public QObject {
@@ -15,6 +17,9 @@ class ModeFilterPresetsTest : public QObject {
 
 private slots:
     void ssbPinsItsLowCutAndDerivesTheHigh();
+    void navtexPresetWidth_data();
+    void navtexPresetWidth();
+    void navtexOversizedCustomWidth();
     void cwCentresOnTheCarrier();
     void narrowbandBoundsRespectSignedEdges();
     void amAndFmStraddleIt_data();
@@ -42,6 +47,32 @@ void ModeFilterPresetsTest::ssbPinsItsLowCutAndDerivesTheHigh()
     const Edges lsb = edgesForWidth(QStringLiteral("LSB"), 2400, {});
     QCOMPARE(lsb.hi, -100);
     QCOMPARE(lsb.lo, -2500);
+}
+
+void ModeFilterPresetsTest::navtexPresetWidth_data()
+{
+    QTest::addColumn<int>("width");
+    for (int width : widthsForMode(QStringLiteral("NT"))) {
+        QTest::addRow("%d Hz", width) << width;
+    }
+}
+
+void ModeFilterPresetsTest::navtexPresetWidth()
+{
+    QFETCH(int, width);
+    const QString mode = QStringLiteral("NT");
+    const Edges edges = edgesForWidth(mode, width, {});
+    QCOMPARE(edges.lo, 95);
+    QCOMPARE(edges.hi - edges.lo, width);
+    QCOMPARE(widthForEdges(mode, edges.lo, edges.hi), width);
+}
+
+void ModeFilterPresetsTest::navtexOversizedCustomWidth()
+{
+    const int maxEdge = std::numeric_limits<int>::max();
+    const Edges edges = edgesForWidth(QStringLiteral("NT"), maxEdge, {});
+    QCOMPARE(edges.lo, 95);
+    QCOMPARE(edges.hi, maxEdge);
 }
 
 void ModeFilterPresetsTest::cwCentresOnTheCarrier()

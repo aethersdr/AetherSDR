@@ -1,6 +1,7 @@
 #include "DeviceDiagnostics.h"
 #include "AppSettings.h"
 #include "AudioEngine.h"
+#include "DaxTxChain.h"
 
 #include <QAudioDevice>
 #include <QAudioFormat>
@@ -241,7 +242,7 @@ QJsonObject buildAudioDevicesSnapshot(const AudioEngine* audio, const QJsonObjec
         ? QJsonValue(audio->rxBufferSampleRate())
         : QJsonValue();
     rxRoute["actual_channel_count"] = (audio && audio->isRxStreaming())
-        ? QJsonValue(2)
+        ? QJsonValue(audio->rxDeviceChannelCount())
         : QJsonValue();
     rxRoute["actual_sample_format"] = (audio && audio->isRxStreaming())
         ? QJsonValue(QStringLiteral("Float"))
@@ -319,6 +320,17 @@ QJsonObject buildAudioDevicesSnapshot(const AudioEngine* audio, const QJsonObjec
     txRoute["tx_slice_dax_channel"] = txSliceDaxChannel;
     obj["tx_route"] = txRoute;
 
+    // The DAX TX chain's own verdict: the first stage missing between a
+    // program's transmit audio and the radio (#4640).
+    {
+        QJsonObject daxTxState = snapshot["dax_tx"].toObject();
+        if (audio && !daxTxState.isEmpty()) {
+            daxTxState["radio_dax_route"] = audio->daxTxUseRadioRoute();
+        }
+        obj["tx_chain"] = DaxTxChain::build(
+            daxTxState, audio ? audio->daxTxFeedDiagnostics() : QJsonObject{});
+    }
+
     QJsonObject volumes;
     volumes["pc_audio_enabled"] = pcAudioEnabled;
     volumes["pc_audio_muted"] = isSavedTrue(QStringLiteral("PcAudioMuted"));
@@ -336,6 +348,7 @@ QJsonObject buildAudioDevicesSnapshot(const AudioEngine* audio, const QJsonObjec
         volumes["engine_rx_volume_pct"] = qRound(audio->rxVolume() * 100.0f);
         volumes["engine_rx_muted"] = audio->isMuted();
         volumes["engine_rx_boost"] = audio->rxBoost();
+        volumes["engine_pc_mic_gain_pct"] = audio->pcMicGain();
         obj["rx_streaming"] = audio->isRxStreaming();
         obj["tx_streaming"] = audio->isTxStreaming();
         obj["dax_tx_mode"] = audio->isDaxTxMode();
@@ -345,6 +358,7 @@ QJsonObject buildAudioDevicesSnapshot(const AudioEngine* audio, const QJsonObjec
         volumes["engine_rx_volume_pct"] = QJsonValue();
         volumes["engine_rx_muted"] = QJsonValue();
         volumes["engine_rx_boost"] = QJsonValue();
+        volumes["engine_pc_mic_gain_pct"] = QJsonValue();
         obj["rx_streaming"] = QJsonValue();
         obj["tx_streaming"] = QJsonValue();
         obj["dax_tx_mode"] = QJsonValue();
@@ -422,6 +436,7 @@ QJsonObject buildAudioStartupSnapshot(const AudioEngine* audio, const QJsonObjec
         volumes["engine_rx_volume_pct"] = qRound(audio->rxVolume() * 100.0f);
         volumes["engine_rx_muted"] = audio->isMuted();
         volumes["engine_rx_boost"] = audio->rxBoost();
+        volumes["engine_pc_mic_gain_pct"] = audio->pcMicGain();
         obj["rx_streaming"] = audio->isRxStreaming();
         obj["tx_streaming"] = audio->isTxStreaming();
         obj["dax_tx_mode"] = audio->isDaxTxMode();
@@ -430,6 +445,7 @@ QJsonObject buildAudioStartupSnapshot(const AudioEngine* audio, const QJsonObjec
         volumes["engine_rx_volume_pct"] = QJsonValue();
         volumes["engine_rx_muted"] = QJsonValue();
         volumes["engine_rx_boost"] = QJsonValue();
+        volumes["engine_pc_mic_gain_pct"] = QJsonValue();
         obj["rx_streaming"] = QJsonValue();
         obj["tx_streaming"] = QJsonValue();
         obj["dax_tx_mode"] = QJsonValue();

@@ -7,8 +7,11 @@
 #include <QList>
 #include <QObject>
 
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <complex>
+#include <optional>
 #include <span>
 #include <cstdint>
 #include <deque>
@@ -17,6 +20,8 @@
 
 #include "core/backends/hl2/Hl2ControlRequest.h"
 #include "core/backends/hl2/Hl2BandMemoryPolicy.h"
+#include "core/backends/hl2/Hl2Settings.h"
+#include "core/backends/hl2/Hl2TxDsp.h"
 #include "core/backends/hl2/MetisProtocol.h"
 
 class QUdpSocket;
@@ -58,6 +63,10 @@ public:
         // a board for more receivers than it has is a configuration the
         // gateware cannot honour, and it does not report the refusal.
         int boardMaxRx = 0;
+        // PureSignal (HL2): the wire runs at least four
+        // receivers, DDC2 and DDC3 follow the TX NCO, and the 0x0a bank carries
+        // the PS bit. effectiveNumRx() applies the floor; see setPureSignal().
+        bool pureSignal = false;
         // J16 open-collector filter selection (MetisProtocol kOc* bits). Rides
         // the config register, so it is part of the same Params the config
         // register is rebuilt from — see setSampleRate() for why a field that
@@ -86,6 +95,17 @@ public:
         // "no audio", it is "that slot is EADDR" — see ep2WriteTxAudio().
         bool hasCodec = false;
 
+        // The AK4951 board's gateware sidetone registers, 0x0f and 0x10. Written
+        // (rotation and on change) only when set: a bare HL2 never gets them.
+        bool gatewareSidetone = false;
+        int sidetoneVolume = 0;        // 0..kSidetoneVolumeMax; 0 = silent
+        int sidetonePitchHz = 600;     // clamped to 200..2250 on the wire
+
+        // The AK4951 board's gateware keyer register 0x0b, written (rotation
+        // and on change) only when set, from the operator's CW sidebar.
+        bool gatewareKeyer = false;
+        CwKeyerSettings keyer;
+
         // Whether the VersaClock should be locked to an external 10 MHz
         // reference at CL1. Carried here so start() can re-send the sequence:
         // the radio boots on its crystal, so every connect is a change.
@@ -99,6 +119,10 @@ public:
         // the operator from one radio to the next. Empty when the serial is
         // not known yet, which the latch treats as "do not act".
         QString radioSerial;
+
+        // The transmit output (#4954). Authoritative at start(): the session's
+        // first route bank and whether 0x09 joins the rotation follow from it.
+        TxRoute txRoute = TxRoute::Ant;
     };
 
     // A discovered radio: its Metis reply plus the address to connect to.
@@ -179,12 +203,37 @@ public:
                                const QHostAddress& broadcast = QHostAddress::Broadcast,
                                quint16 port = kMetisPort);
 
+    // A peer on this host (hpsdrsim at 127.0.0.1) replies from the address it was
+    // sent from: from a LAN-bound socket, the LAN address, which onReadyRead()'s
+    // sender filter (m_host:m_port only) drops. So a loopback target is probed
+    // from loopback interfaces only. A session binds 127.0.0.1 for an IPv4 loopback
+    // target, the target itself when it is one of this host's IPv4 addresses
+    // (hostAddresses; the two-argument form reads them), else the reported route,
+    // or the IPv4 wildcard when none was reported. An IPv4-mapped target
+    // (::ffff:a.b.c.d) binds as its IPv4 form. ::1 is not treated as loopback
+    // here: it gets the route or the wildcard.
+    [[nodiscard]] static bool discoveryWalksInterface(bool upAndRunning, bool isLoopbackInterface,
+                                                      const QHostAddress& target);
+    [[nodiscard]] static QHostAddress sessionBindAddress(const QHostAddress& host,
+                                                         const QHostAddress& requested);
+    [[nodiscard]] static QHostAddress sessionBindAddress(const QHostAddress& host,
+                                                         const QHostAddress& requested,
+                                                         const QList<QHostAddress>& hostAddresses);
+
     // start()/stop() and every live-control setter below MUST execute on this
     // object's own thread: start() constructs the QUdpSocket, and a socket takes
     // the affinity of the thread that creates it. Hl2Backend owns an I/O thread
     // and marshals these across; they are Q_INVOKABLE so it can.
     Q_INVOKABLE bool start(const Params& params);   // bind, send start + priming C&C, begin ingest
     Q_INVOKABLE void stop();                        // send stop, close socket
+    // As stop(), but sends the radio nothing: another host has it, and a
+    // metis-stop from us would halt that host's stream (the gateware decodes
+    // RUNSTOP from any host). If the stream was ours after all, the gateware's
+    // own watchdog halts it once our EP2 stops.
+    Q_INVOKABLE void abandon();
+    // Tests: the silence-recovery busy probe's answer, without a socket.
+    void answerSilenceProbeForTest(std::optional<bool> streaming) { onSilenceProbeAnswer(streaming); }
+    [[nodiscard]] bool silenceProbeAskingForTest() const noexcept { return m_silenceProbeAsking; }
     // Safe from any thread: Hl2Backend reads it to refuse a key while stopped.
     [[nodiscard]] bool isRunning() const noexcept { return m_running.load(); }
     [[nodiscard]] quint64 droppedPackets() const noexcept { return m_drops; }
@@ -208,6 +257,23 @@ public:
     // keep their frequencies, new ones start on RX1's.
     Q_INVOKABLE void setReceiverCount(int count);
     Q_INVOKABLE void setLnaGainDb(int db);
+    // PureSignal on the wire. On: at least four receivers (a hard-edge restart
+    // like setReceiverCount() if that changes the count), DDC2 and DDC3 on the
+    // TX frequency, and the PS bit in every 0x0a bank. While keyed the 0x0a bank
+    // carries setPureSignalTxGainDb() instead of the receive gain, and each key
+    // edge queues the bank at once so the feedback gain switches with T/R. The
+    // caller owns availability: a board with fewer than four DDCs streams
+    // nothing on the missing ones, so Hl2Backend never asks for it there.
+    void setPureSignal(bool enabled, quint64 generation);
+    // AD9866 gain during a PureSignal transmission, dB (-12..+48). The
+    // controller works in attenuation, att = 19 - dB (Hl2PsGain).
+    Q_INVOKABLE void setPureSignalTxGainDb(int db);
+    [[nodiscard]] bool pureSignal() const noexcept { return m_params.pureSignal; }
+    [[nodiscard]] int pureSignalTxGainDb() const noexcept { return m_psTxGainDb; }
+    // The 0x0a bank as the round robin sends it right now. Public for tests.
+    [[nodiscard]] Cc currentGainBank() const noexcept;
+    // The 0x0e bank as the round robin sends it right now. Public for tests.
+    [[nodiscard]] Cc currentTxLnaGainBank() const noexcept { return m_ccTxLnaGain; }
     // Select the companion filter board's band filter (MetisProtocol kOc* bits).
     // Latched into the config register, which rides bank A of every EP2 frame, so the
     // relays follow within one frame (~2.6 ms at 48 kHz). Not also queued as a
@@ -229,6 +295,14 @@ public:
     // Turning it off also drops whatever speaker audio was queued, because that
     // audio has nowhere to go and must not leak into EADDR on the next frame.
     Q_INVOKABLE void setLocalCodec(bool present);
+
+    // The AK4951 gateware sidetone: whether to write 0x0f/0x10 at all, and
+    // their volume and pitch. A change is queued at once on a running session.
+    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz);
+
+    // The AK4951 gateware keyer: whether to write 0x0b at all, and its settings.
+    // A change is queued at once on a running session.
+    void setGatewareKeyer(bool present, const CwKeyerSettings& keyer);
 
     // Stereo speaker audio for a codec radio: interleaved int16 L,R at 48 kHz,
     // the EP2 rate. Ignored outright when no codec is declared. Bounded — see
@@ -353,32 +427,115 @@ public:
         m_txAllowed = allowed;
         if (!allowed) {
             m_mox = false;
+            flushCwSchedule();
+            resetCwShift();
         }
     }
     [[nodiscard]] bool transmitEnabled() const noexcept { return m_txAllowed; }
 
     // Key / unkey. A key is refused unless enableTransmit(true) was called and the
     // session is streaming (start() until stop()); stop() drops a held key.
-    void setMox(bool keyed, const TxCoordinator::Operation& operation);
+    // Returns true when a key under a new operation ran the previous over's
+    // skipped cleanup (#7216): the caller then resets the modulator too.
+    bool setMox(bool keyed, const TxCoordinator::Operation& operation);
     // Only the backend's explicit CW break-in path uses CW holds to sustain
     // MOX. Ordinary manual PTT must not borrow a still-held bare CW element.
-    void setCwMox(bool keyed, const TxCoordinator::Operation& operation);
+    bool setCwMox(bool keyed, const TxCoordinator::Operation& operation);
+    // A break-in key-down while the backend is still keyed (#7567), in one
+    // call so no frame is built between them: setCwKeyDown(true, ...), and
+    // only if it admitted the down, MOX raised again under `operation` when
+    // the operation that raised it has lapsed (MOX already dropped, or drops
+    // on the next frame). Otherwise MOX is left as it is. Returns what
+    // setCwMox() returns (a new over), false when nothing was raised.
+    bool setCwKeyDownRaisingMox(const TxCoordinator::Operation& operation,
+                                std::chrono::steady_clock::time_point scheduledAt,
+                                std::chrono::steady_clock::time_point releaseAt,
+                                const TxCoordinator::Completion& completion);
     [[nodiscard]] bool isKeyed() const noexcept { return m_mox; }
     Q_INVOKABLE void setTxFrequencyHz(std::uint32_t hz);
     Q_INVOKABLE void setTxDriveLevel(int level);
+    // Route and drive as ONE 0x09 bank, so a key right after the change cannot go
+    // out at the old level on the new route. `route` is a TxRoute as int (queued
+    // invoke). Refused while keyed, under radio PTT or inside the unkey tail; a
+    // refusal is answered by txRouteRefused() and changes nothing.
+    Q_INVOKABLE void setTxRoute(int route, int level);
+    [[nodiscard]] TxRoute txRoute() const noexcept { return m_txRoute; }
 
     // Software CW for a PC/USB/MIDI keyer. The carrier is generated in the EP2
     // packet builder so its envelope is sample-paced by the radio's fixed
     // 48 kHz transmit stream rather than by GUI or producer-thread timing.
     // It still requires MOX; Hl2Backend owns break-in and manual-PTT policy.
-    void setCwKeyDown(bool down, const TxCoordinator::Operation& operation);
+    // An edge with `scheduledAt` takes effect at that instant's EP2 sample plus
+    // the edge lead (cwEdgeLeadMs()) plus the over's shift (#5065). A key-down with `releaseAt`
+    // (its own key-up instant, known to the keyer when the element starts)
+    // schedules both edges at once, so the element's length never depends on
+    // when its key-up crosses the GUI thread; that later key-up is then
+    // bookkeeping, unless it is earlier (a keyer stopped mid-element).
+    // A key-down that arrives after its sample is never dropped: it and every
+    // later edge of the over move later by the lateness (the shift grows,
+    // never shrinks, until the over ends), so element and later space lengths
+    // stay exact; only the space before it is longer. A shift past
+    // kCwMaxEdgeShiftMs is refused, and the over has no carrier until it
+    // ends. A late key-up without a scheduled release is applied at once.
+    // An unscheduled edge flushes pending ones and takes effect now.
+    // A scheduled key-up keeps `completion` until its element's release has
+    // been written to EP2 and its 5 ms fall has ended, so the element's intent
+    // outlives its pending edges; a flush drops it. An unscheduled key-down is a hold of its own,
+    // which a scheduled release does not clear (see m_cwHolds).
+    // Returns true when a key-down was admitted (held, or scheduled).
+    bool setCwKeyDown(bool down, const TxCoordinator::Operation& operation,
+                      std::chrono::steady_clock::time_point scheduledAt = {},
+                      std::chrono::steady_clock::time_point releaseAt = {},
+                      const TxCoordinator::Completion& completion = {});
     Q_INVOKABLE void clearCwKeying();
     [[nodiscard]] bool cwModeActive() const noexcept { return m_cwMode; }
-    [[nodiscard]] bool cwKeyDown() const noexcept { return m_cwKeyDown; }
+    [[nodiscard]] bool cwKeyDown() const noexcept { return m_cwKeyDown || m_cwHoldCount > 0; }
+    // The delay that absorbs GUI and I/O-thread stalls in scheduled CW edges
+    // before the over's shift has to grow; the operator's setting
+    // (Hl2Settings::cwEdgeLeadMs, #7245), default 40 ms, which covers the GUI
+    // hop measured while keyed on a slow host (17-62 ms), so most overs never
+    // shift. Clamped to Hl2Settings' range. Applied at once when no over is
+    // in progress, otherwise when the over ends: a lead changed mid-over would
+    // move the edges after it against the ones before, and change a space.
+    Q_INVOKABLE void setCwEdgeLeadMs(int ms);
+    // The lead in force (the over in progress keys with it). An atomic, so the
+    // GUI thread may read it for the break-in hang.
+    [[nodiscard]] int cwEdgeLeadMs() const noexcept
+    {
+        return m_cwEdgeLeadMsInForce.load(std::memory_order_acquire);
+    }
+    // The lead last asked for; differs from cwEdgeLeadMs() until the over ends.
+    [[nodiscard]] int cwEdgeLeadRequestedMs() const noexcept { return m_cwEdgeLeadRequestedMs; }
+    // The largest shift an over may accumulate; a key-down later than this
+    // (beyond the lead) is refused: no carrier until the over ends.
+    static constexpr int kCwMaxEdgeShiftMs = 250;
+    // Longest scheduled element: a dah at the 5 WPM floor of IambicKeyer and
+    // CwxModel. A scheduled down held past this plus the lead is forced up.
+    static constexpr int kCwMaxScheduledElementMs = 3 * 1200 / 5;
+    // Process totals of the scheduled-edge fail-safes. A shifted element is
+    // sent whole; a refused one (past kCwMaxEdgeShiftMs, or inside a refused
+    // over) is not sent. A late key-up is one without a scheduled release that
+    // arrived after its sample and was applied at once (the element is long).
+    [[nodiscard]] std::uint64_t cwShiftedElements() const noexcept { return m_cwShiftedElements; }
+    [[nodiscard]] std::uint64_t cwRefusedDowns() const noexcept { return m_cwRefusedDowns; }
+    [[nodiscard]] std::uint64_t cwLateKeyUps() const noexcept { return m_cwLateKeyUps; }
+    // The current over's shift, in EP2 samples (I/O thread).
+    [[nodiscard]] std::int64_t cwShiftSamples() const noexcept { return m_cwShiftSamples; }
+    // The on-air instant of the last key-up placed on EP2 (scheduled, or the
+    // frame a late one is applied in), or epoch zero. An atomic, so the GUI
+    // thread may read it: Hl2Backend's break-in hang counts from it.
+    [[nodiscard]] std::chrono::steady_clock::time_point cwScheduledUpOnAir() const noexcept
+    {
+        return std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(
+            m_cwUpOnAirTicks.load(std::memory_order_acquire)));
+    }
+    [[nodiscard]] std::uint64_t cwScheduleOverflows() const noexcept { return m_cwScheduleOverflows; }
+    [[nodiscard]] std::uint64_t cwForcedKeyUps() const noexcept { return m_cwForcedKeyUps; }
 
     // Build the EP2 packet this client would send next, without sending it.
     // Exists so the gate can be tested on the exact bytes that would go out.
-    // `nowMs` is controlNowMs()'s clock; it only spaces I2C bus 2 traffic.
+    // `nowMs` is controlNowMs()'s clock; it spaces I2C bus 2 traffic and ages the
+    // keyer-idle report the AK4951 timing gate reads.
     std::array<std::uint8_t, kUsbPacketSize> buildNextControlPacket();
     std::array<std::uint8_t, kUsbPacketSize> buildNextControlPacket(qint64 nowMs);
 
@@ -410,6 +567,10 @@ public:
     [[nodiscard]] std::uint64_t txUnderflowPackets() const noexcept { return m_txUnderflowPackets; }
     [[nodiscard]] std::uint64_t txUnderflowSamples() const noexcept { return m_txUnderflowSamples; }
     [[nodiscard]] std::uint64_t txOverflowSamples() const noexcept { return m_txOverflowSamples; }
+    // Backlog dropped once when a mid-over starvation ends with the queue above the
+    // prime target plus kTxTrimMarginSamples: latency returns to the primed depth.
+    [[nodiscard]] std::uint64_t txTrimSamples() const noexcept { return m_txTrimSamples; }
+    [[nodiscard]] std::uint64_t txTrimEvents() const noexcept { return m_txTrimEvents; }
     // Empty-queue keyed silence at the head of the most recent over that
     // carried queued IQ, in EP2 samples: txUnderflowSamples from MOX-on to the
     // first queued sample. Logged at that moment under lcHl2Tx. Same THREAD
@@ -476,7 +637,18 @@ signals:
     // gateware 74), the PTT/key jack or the internal keyer. Host MOX never raises
     // it. An observation, per edge and unthrottled; false is also emitted when the
     // stream ends or goes silent with the bit set.
-    void radioPttChanged(bool keyed);
+    //
+    // keyRequest is true only on a rising edge that follows a released level
+    // seen on the wire since the last stream restart or silence. A PTT that is
+    // already held when the stream starts or resumes is shown (keyed) but is not
+    // an operator action, so it must not key the host.
+    void radioPttChanged(bool keyed, bool keyRequest);
+    // setTxRoute() refused; `actual` is the route still in force (TxRoute as int).
+    void txRouteRefused(int actual);
+    // A scheduled key-down came later than kCwMaxEdgeShiftMs and the over has
+    // no carrier until it ends (#5065). Once per over: the over's later
+    // refused downs only count, and the over's end re-arms it.
+    void cwOverRefused();
     // One accepted bandscope block: 2048 contiguous converter samples merged from the
     // four in-phase EP4 packets the gate kept (never per packet). Uncalibrated and
     // pre-DDC, on the AD9866's own scale: nothing downstream may treat these as
@@ -551,6 +723,42 @@ private:
     void onRadioPttEdge(bool keyed);
     // No stream, no observation: drop a PTT the radio last reported, with its edge.
     void clearRadioPtt();
+    // Whether this EP6 packet's ptt_resp may move the PTT: true only for a packet
+    // ahead of every one already believed (modulo 2^32). Advances the fence.
+    bool acceptPttSequence(std::uint32_t seq);
+    // ---- the AK4951 keyer timing gate (#7706 and #7743 reviews) ----
+    //
+    // 0x0f carries the gateware keyer's PTT delay, 0x10 its hang time and 0x0b
+    // its speed, from which it recomputes the dot and dash lengths
+    // (cw_openhpsdr.v:53-72). Gateware 74.2 ends those countdowns and elements
+    // on `delay ==` the target (iambic.v:187, :248, :258, :230, :284, :305),
+    // taking a write on receipt (cw_openhpsdr.v:27-43). A
+    // target that moves below a running count waits for the 18-bit counter to
+    // wrap, ~5.46 s at 48 kHz. So a CHANGED bank -- the session's first write
+    // included, the board may hold another program's values -- goes out only
+    // after an EP6 frame received since the change reports ptt_resp clear: on
+    // the AK4951 build that includes the keyer's own PTT, which is high in every
+    // countdown state (iambic.v:162; control.v:456, :800-805). Until then the
+    // rotation repeats the bank last applied; an unchanged bank repeats freely.
+    // The residual: a key-down after the radio built that frame and before the
+    // write lands (milliseconds) is not seen.
+    struct GatedBank {
+        std::optional<Cc> applied;          // last bank of this register on the wire
+        std::uint64_t changedAtReport = 0;  // m_pttReports when the value last changed
+    };
+    // Index into m_gated for a C0 byte, or -1 when the register is not gated.
+    [[nodiscard]] static int gatedIndex(std::uint8_t c0) noexcept;
+    // Whether the radio has reported its keyer idle, recently, since `since`.
+    [[nodiscard]] bool keyerIdleSince(std::uint64_t since, qint64 nowMs) const noexcept;
+    // Whether `bank` (a gated register's) may go on the wire now.
+    [[nodiscard]] bool gatedMayGo(const Cc& bank, qint64 nowMs) const noexcept;
+    // The bank a rotation slot of a gated register sends: `wanted` when it may go
+    // (and it becomes the applied one), else the applied bank, else nothing.
+    std::optional<Cc> gatedRotationBank(const Cc& wanted, qint64 nowMs);
+    // A gated register's value changed (or a session or the codec began): its next
+    // write waits for a report received after this one.
+    void markGatedChanged(std::uint8_t c0) noexcept;
+    void resetGatedBanks() noexcept;
     void bandscopeOnPacket(std::uint32_t seq, std::uint32_t drops,
                            std::span<const std::uint8_t> bytes);
     // Begin one arming cycle: raise wide_spectrum, clear the accumulator, arm
@@ -726,6 +934,18 @@ private:
     // and by setReceiverCount(), which restarts the stream by its own route and
     // must not have its EP6 credited to this one.
     bool m_silenceRecoveryArmed = false;
+    // Silence recovery asks the radio first, from THIS session's socket: a
+    // re-sent run to an HL2 another host is running would take it back. While
+    // running, the gateware sends replies to its stream host, so an answer here
+    // means the radio is idle or still ours (re-sending run is safe), and no
+    // answer means another host has it or the link is gone (abandon).
+    void stopSession(bool sendStopPacket);
+    void beginSilenceProbe();
+    void onSilenceProbeAnswer(std::optional<bool> streaming);
+    QTimer* m_silenceProbeTimer = nullptr;
+    bool m_silenceProbeAsking = false;
+    bool m_silenceProbeCleared = false;   // the radio answered this socket
+    static constexpr int kSilenceProbeMs = 500;
     // Stage 1's only observable is a datagram on m_socket; with no injectable sink
     // beside feedDatagram(), its test uses a fake Metis radio (socket exception, #5254).
     // Free-running and never restarted: the RQST/ACK floor differences it, so it must
@@ -744,11 +964,24 @@ private:
     // object's thread (event-driven), so no synchronization is needed today.
     Cc m_ccConfig{};
     Cc m_ccGain{};
+    // 0x0e: ccTxLnaGain() of the current receive gain and PureSignal state.
+    Cc m_ccTxLnaGain{};
     // One NCO bank per receiver, indexed by DDC. Sized to effectiveNumRx() at
     // start(); every entry is a distinct register (0x02..0x08), so this is an
     // array of banks rather than one bank with a varying payload.
     std::vector<Cc> m_ccRxFreq;
     Cc m_ccTxFreq{};
+    // PureSignal feedback gain while keyed (see setPureSignalTxGainDb()). The
+    // lowest gain by default: auto-attenuate raises it from the safe side.
+    int m_psTxGainDb = -12;
+    // DDC2 and DDC3 onto the TX NCO when PureSignal is on. Idempotent.
+    void applyPureSignalNcos();
+    // Rebuild m_ccTxLnaGain; queue it once when it changed, with 0x0a ahead of
+    // it when [15] is released and behind it (alsoGainBank) when it engages.
+    // alsoGainBank queues 0x0a even when 0x0e is unchanged. Idempotent.
+    void applyTxLnaGain(bool alsoGainBank = false);
+    // setReceiverCount()'s body once the new count is in m_params.
+    void relayoutReceivers(int before);
     // Queue (or re-queue) the twenty-four VersaClock banks, and remove any
     // still waiting. Private because the ORDER and the replace-don't-append
     // rule are part of the contract and a caller outside this class cannot
@@ -793,6 +1026,22 @@ private:
     bool    m_cl1BankOnBuiltPacket = false;
 
     Cc m_ccTxDrive{};
+    // 0x09 from its parts; the one builder every site uses (gate applied inside).
+    [[nodiscard]] Cc txDriveBank() const noexcept;
+    [[nodiscard]] bool txRouteChangeBlocked() const noexcept;
+    // start()'s share of the above: route from m_params, drive 0, rotation flag.
+    void resetTxDriveForSession();
+    // The drive as last commanded, already gated at that time and clamped.
+    int m_txDriveLevel = 0;
+    TxRoute m_txRoute = TxRoute::Ant;
+    // 0x09 has no readback and is otherwise a one-shot, so once a session's route
+    // has left ANT the bank rides the round robin until the session ends: a lost
+    // bank, or the change back, is re-sent within one rotation.
+    bool m_txRouteInRotation = false;
+    // The radio radiates 40-54 ms past the MOX-off frame (measured, one unit) and
+    // the route bit moves the RF switch. Below Hl2Backend::kTxTailHoldMs (70), so
+    // a change the backend accepts after its own hold is not refused here.
+    static constexpr int kTxRouteUnkeyHoldMs = 60;
     // The ATU tune request's standing state, held because it shares 0x09 with
     // the drive level: setTxDriveLevel() has to re-assert it or a drive change
     // mid-tune would drop the request.
@@ -814,17 +1063,27 @@ private:
     // empty when each block is due and any lateness is keyed zeros mid-over.
     // Armed on the keyed edge and on every abandon; the keyed queued-IQ arm then
     // sends silence until the target is queued. Margin = target - one block:
-    // two blocks (42.67 ms) cover every over measured; that is also the latency.
-    static constexpr std::size_t kTxPrimeBlockSamples = 1024;   // Hl2TxDsp block at 48 kHz; hl2_tx_gate_test pins it
-    static constexpr std::size_t kTxPrimeMarginBlocks = 2;
+    // 42.67 ms covers every over measured, whatever the block; that is also the latency.
+    // Hl2TxDsp's default block, at the EP2 rate: derived, so it follows the block.
+    static constexpr std::size_t kTxPrimeBlockSamples =
+        static_cast<std::size_t>(Hl2TxDsp::Config{}.dspBlockSize)
+        * static_cast<std::size_t>(Hl2TxDsp::Config{}.outputSampleRateHz
+                                   / Hl2TxDsp::Config{}.inputSampleRateHz);
+    static constexpr std::size_t kTxPrimeMarginSamples = 2048;  // 42.67 ms at 48 kHz
     static constexpr std::size_t kTxPrimeTargetSamples =
-        (kTxPrimeMarginBlocks + 1) * kTxPrimeBlockSamples;
+        kTxPrimeMarginSamples + kTxPrimeBlockSamples;
     // Deadline in packets: twice the margin's arrival time. A stopped producer is let go.
     static constexpr std::uint64_t kTxPrimeMaxHoldPackets =
-        (2 * kTxPrimeMarginBlocks * kTxPrimeBlockSamples)
-            / static_cast<std::size_t>(kTxSamplesPerPacket);
+        (2 * kTxPrimeMarginSamples) / static_cast<std::size_t>(kTxSamplesPerPacket);
     static_assert(kTxPrimeTargetSamples < kTxQueueMax,
                   "the prime target must fit below the overflow bound");
+    // Depth above the target that is still steady state: a producer delivers up
+    // to 2048 samples (42.67 ms) at once, whatever the DSP block: a TCI client's
+    // 2048-sample mono TX_AUDIO frame. More than that after a mid-over starvation
+    // is a backlog, trimmed once to the target (trimTxIqAfterUnderflow()).
+    static constexpr std::size_t kTxTrimMarginSamples = 2048;
+    static_assert(kTxPrimeTargetSamples + kTxTrimMarginSamples < kTxQueueMax,
+                  "the trim threshold must sit below the overflow bound");
     std::size_t m_txIqPrimeTarget = 0;          // 0 = not armed, drain normally
     std::uint64_t m_txIqPrimeHeldPackets = 0;   // this hold, for the deadline
     std::uint64_t m_txPrimeHoldPackets = 0;     // process total
@@ -840,6 +1099,8 @@ private:
     std::uint64_t m_txUnderflowPackets = 0;
     std::uint64_t m_txUnderflowSamples = 0;
     std::uint64_t m_txOverflowSamples = 0;
+    std::uint64_t m_txTrimSamples = 0;
+    std::uint64_t m_txTrimEvents = 0;
     // Length of the starvation currently in progress, in packets and in
     // substituted silent samples, so ONE log line describes the whole EPISODE
     // instead of one line per EP2 frame at 380 frames/second. Reported and
@@ -857,7 +1118,12 @@ private:
         (static_cast<std::uint64_t>(kEp2AudioRateHz) / 10u)
             / static_cast<std::uint64_t>(kTxSamplesPerPacket);
     std::uint64_t m_txUnderflowRunQuietPackets = 0;
-    void reportTxUnderflowRun();
+    void reportTxUnderflowRun();   // also disarms the trim
+    // Set by a short packet once the prime has let go, so neither the key-down
+    // underflow nor a re-primed context arms it; abandonTxIq() disarms it. Acted
+    // on once, when the episode ends quietly.
+    bool m_txIqTrimArmed = false;
+    void trimTxIqAfterUnderflow();
     // Key-down report (#6052): armed on MOX's rising edge with the underflow and
     // prime-hold totals, reported once on the first keyed packet carrying queued
     // IQ. The differences are the silence this queue put at the head of the over
@@ -875,10 +1141,87 @@ private:
     bool m_cwKeyDown = false;
     double m_cwEnvelope = 0.0;  // 0..1 raised-cosine ramp position
     bool m_mox = false;         // requested key state, only honoured if m_txAllowed
+    // Empty once the first OFF frame after an unkey is written (sendControlPacket).
     TxCoordinator::Operation m_moxOperation;
     TxCoordinator::Operation m_cwOperation;
+    // The last written key-up's completion, held until its fall reaches zero:
+    // its intent bounds m_cwOperation, so ending it earlier cuts the fall.
+    TxCoordinator::Completion m_cwFallCompletion;
+    // Scheduled CW edges (#5065), sorted by EP2 sample index. Sample 0 is
+    // m_cwAnchor, taken with m_ep2Clock; the pacer re-syncs m_cwFrameSample to
+    // its own frame count, and every other build advances it by one frame.
+    struct CwScheduledEdge {
+        std::int64_t sample = 0;
+        bool down = false;
+        TxCoordinator::Operation operation;
+        bool release = false;   // a key-up scheduled with its own key-down
+        TxCoordinator::Completion completion;   // a key-up's; dropped once written
+    };
+    // Edges pending at once: those whose instant lies within the lead plus
+    // the shift before now, plus a key-down's own release. Host text runs to
+    // TransmitModel's 100 WPM ceiling: an edge every 12 ms (dit, space, dit ...).
+    static constexpr std::size_t kCwScheduleCapacity = 32;
+    static constexpr int kCwFastestEdgeSpacingMs = 1200 / 100;
+    static_assert((Hl2Settings::kCwEdgeLeadMaxMs + kCwMaxEdgeShiftMs) / kCwFastestEdgeSpacingMs + 2
+                      <= static_cast<int>(kCwScheduleCapacity),
+                  "the largest lead plus the largest shift must fit in the edge schedule at 100 WPM");
+    // The cap's slack is the default lead, not the one in force: it only has
+    // to sit past the release, which moves with the down.
+    static constexpr std::int64_t kCwMaxScheduledElementSamples =
+        static_cast<std::int64_t>(kCwMaxScheduledElementMs + Hl2Settings::kCwEdgeLeadDefaultMs)
+        * kEp2AudioRateHz / 1000;
+    static constexpr std::int64_t cwLeadSamplesOfMs(int ms) noexcept
+    {
+        return static_cast<std::int64_t>(ms) * kEp2AudioRateHz / 1000;
+    }
+    std::int64_t m_cwEdgeLeadSamples = cwLeadSamplesOfMs(Hl2Settings::kCwEdgeLeadDefaultMs);
+    int m_cwEdgeLeadRequestedMs = Hl2Settings::kCwEdgeLeadDefaultMs;
+    std::atomic<int> m_cwEdgeLeadMsInForce{Hl2Settings::kCwEdgeLeadDefaultMs};
+    static constexpr std::int64_t kCwMaxEdgeShiftSamples =
+        static_cast<std::int64_t>(kCwMaxEdgeShiftMs) * kEp2AudioRateHz / 1000;
+    std::array<CwScheduledEdge, kCwScheduleCapacity> m_cwSchedule{};
+    std::size_t m_cwScheduleCount = 0;
+    std::chrono::steady_clock::time_point m_cwAnchor{};
+    std::int64_t m_cwFrameSample = 0;        // EP2 sample index of the next frame built
+    std::int64_t m_cwForceUpSample = -1;     // cap on the scheduled down in force; -1 none
+    std::int64_t m_cwShiftSamples = 0;       // the over's shift, >= 0, grows only
+    bool m_cwOverRefused = false;            // a key-down past the bound: no carrier until the over ends
+    bool m_cwReleaseOwed = false;            // the last down scheduled its own key-up
+    std::atomic<std::chrono::steady_clock::rep> m_cwUpOnAirTicks{0};
+    std::uint64_t m_cwShiftedElements = 0;
+    std::uint64_t m_cwRefusedDowns = 0;
+    std::uint64_t m_cwLateKeyUps = 0;
+    std::uint64_t m_cwScheduleOverflows = 0;
+    std::uint64_t m_cwForcedKeyUps = 0;
+    QElapsedTimer m_cwFailSafeLogClock;   // rate-limits the fail-safe warning
+    [[nodiscard]] std::int64_t cwSampleAt(std::chrono::steady_clock::time_point t) const noexcept;
+    void enterCwMode(const TxCoordinator::Operation& operation);
+    void applyDueCwEdges(std::int64_t sample, qint64 nowMs);
+    void flushCwSchedule() noexcept;   // drops pending edges and keys up
+    void resetCwShift() noexcept;      // the over ended: shift and refusal cleared
+    bool insertCwEdge(const CwScheduledEdge& edge);
+    void scheduleCwKeyUp(std::int64_t target, const TxCoordinator::Operation& operation, bool release,
+                         const TxCoordinator::Completion& completion);
+    // The wire instant of EP2 sample `sample`, published for the break-in hang.
+    void publishCwUpOnAir(std::int64_t sample) noexcept;
+    // Unscheduled key-downs still held (a straight key, a TCI keyer hold),
+    // each by its original operation and so its producer's intent. The
+    // carrier is m_cwKeyDown (the scheduled elements') or any hold. The model
+    // suppresses a hold's up while another contributor is live, and ends that
+    // intent: the hold then lapses at the next scheduled release, or at once
+    // when no scheduled element is pending or keyed. An unscheduled up ends
+    // them all.
+    static constexpr std::size_t kCwHoldCapacity = 8;
+    std::array<TxCoordinator::Operation, kCwHoldCapacity> m_cwHolds{};
+    std::size_t m_cwHoldCount = 0;
+    void addCwHold(const TxCoordinator::Operation& operation);
+    void pruneCwHolds(qint64 nowMs);   // drops lapsed holds
+    void releaseCwHolds() noexcept;
+    void logCwFailSafe(const char* what);
     TxCoordinator::Operation m_toneOperation;
-    void setMoxImpl(bool keyed, const TxCoordinator::Operation& operation, bool cwBreakIn);
+    bool setMoxImpl(bool keyed, const TxCoordinator::Operation& operation, bool cwBreakIn);
+    // Set by an accepted key, cleared by flushTxIq(): the over's cleanup is owed.
+    bool m_overFlushOwed = false;
 
     std::uint32_t m_txSeq = 0;           // outgoing EP2 sequence
     unsigned m_roundRobin = 0;
@@ -889,6 +1232,8 @@ private:
     friend struct MetisClientTestAccess; // socket-free transport-state injection
     std::function<qint64(const std::array<std::uint8_t, kUsbPacketSize>&)> m_packetSinkForTest;
     std::function<qint64(const std::array<std::uint8_t, 64>&)> m_commandSinkForTest;
+    // Replaces the socket in start(), which then returns this (hl2_persist_*_test).
+    std::function<bool(const Params&)> m_startTransportForTest;
     std::deque<Cc> m_oneShot;           // which register pair to send next
     // The single RQST slot. Drained AFTER m_oneShot, never before: a one-shot is
     // a write the operator asked for, and letting a read-back overtake it would
@@ -1008,6 +1353,33 @@ private:
     // 384 kHz this path runs ~10 000 times a second.
     std::vector<std::vector<std::complex<float>>> m_blocks;
     Hl2Telemetry m_telemetry;                   // accumulated across RADDR cycles
+    // A frame with ptt_resp clear has been seen since start(), stop() or
+    // silence. Cleared in clearRadioPtt(), set only by a real frame: a synthetic
+    // release at link loss must not arm the next press (see radioPttChanged).
+    bool m_radioPttArmed = false;
+    // The newest EP6 sequence number whose ptt_resp was believed. A rewound or
+    // duplicate packet behind it keeps its IQ and telemetry but not its PTT level.
+    // Reset with the stream (clearRadioPtt(), a receiver-count restart).
+    std::uint32_t m_pttFenceSeq = 0;
+    bool m_havePttFence = false;
+    // Consecutive packets behind the fence. Reordering on a LAN is a few packets;
+    // this many in a row is a stream that restarted without a reset, ~0.17 s at
+    // the slowest EP6 rate (381 packets/s at 48 kHz, one receiver).
+    int m_pttStaleRun = 0;
+    // Fenced EP6 ptt_resp reports seen (non-ACK frames only), whether the newest
+    // said idle, and when it arrived (controlNowMs()). clearRadioPtt() clears the
+    // idle flag: a synthetic release is not a report.
+    std::uint64_t m_pttReports = 0;
+    bool m_pttLastReportIdle = false;
+    qint64 m_pttLastReportMs = 0;
+    // How old an idle report may be when a changed bank is built. An element
+    // or the hang countdown can only be past a new target once it has run for
+    // longer than the shortest dot: 960 ticks, 20 ms, at kKeyerMaxWpm (60), and
+    // 914 ticks at the 6-bit field's 63 WPM another program may have left. This
+    // leaves room for the trip to the radio. The PTT delay has no such margin.
+    static constexpr qint64 kKeyerIdleReportMaxAgeMs = 10;
+    std::array<GatedBank, 3> m_gated{};   // 0x0f, 0x10, 0x0b
+    static constexpr int kPttStaleRunRestart = 64;
     // Telemetry rides the C&C bytes of every EP6 frame, so it parses ~3000x/s at
     // 384 kHz. The meters only need ~10 Hz; rate-limit the cross-thread emit so
     // publishTelemetry() does not flood the GUI thread. (#4449 review)
@@ -1019,6 +1391,8 @@ private:
     // rate exists: downstream sees a ~10 Hz emit of a bit cycling up to ~190 times/s.
     int m_adcWindowSamples = 0;
     int m_adcWindowOverload = 0;
+    quint64 m_psGeneration = 0;
+    quint64 m_psAdcWindowGeneration = 0;
     // Forward-power maximum for the same window; see
     // Hl2Telemetry::forwardPowerPeakRaw for why the last value is not enough.
     ForwardPowerWindow m_fwdWindow;

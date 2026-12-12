@@ -33,10 +33,16 @@ public:
     std::optional<TxCoordinator::Request> ingressRequest;
     QHostAddress address;
     quint16 endpointPort{0};
+    // An in-process client (TciServer::attachLocalClient): no socket and no
+    // I/O-worker entry, so everything it gets goes through the sinks.
+    bool inProcess{false};
+    // What the operator sees in place of its address.
+    QString localLabel;
     QString lastError;
     QWebSocketProtocol::CloseCode lastClose{QWebSocketProtocol::CloseCodeNormal};
     std::function<qint64(const QString&)> textSink;
     std::function<qint64(const QByteArray&)> binarySink;
+    std::function<qint64(const QByteArray&)> streamSink;
     std::function<void(QWebSocketProtocol::CloseCode, const QString&)> closeSink;
 
     quint64 id() const { return lifetime->id; }
@@ -51,6 +57,9 @@ public:
     { return live() && textSink ? textSink(message) : -1; }
     qint64 sendBinaryMessage(const QByteArray& message)
     { return live() && binarySink ? binarySink(message) : -1; }
+    // Host-backend IQ frames: dropped, not fatal, while the transport is behind.
+    qint64 sendStreamMessage(const QByteArray& message)
+    { return live() && streamSink ? streamSink(message) : -1; }
     void close(QWebSocketProtocol::CloseCode code = QWebSocketProtocol::CloseCodeNormal,
                const QString& reason = {})
     {

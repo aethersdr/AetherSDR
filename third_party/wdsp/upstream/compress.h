@@ -34,6 +34,10 @@ typedef struct _compressor
 	double *inbuff;
 	double *outbuff;
 	double gain;
+	// AetherSDR patch 25: act as at unity gain without the clip (no gain, no
+	// clip) while run stays 1, so bp1 stays in the chain. create_compressor's
+	// malloc0 starts it at 0.
+	int bypass;
 } compressor, *COMPRESSOR;
 
 extern void xcompressor (COMPRESSOR a);
@@ -60,5 +64,8 @@ extern void setSize_compressor (COMPRESSOR a, int size);
 extern __declspec (dllexport) void SetTXACompressorRun (int channel, int run);
 
 extern __declspec (dllexport) void SetTXACompressorGain (int channel, double gain);
+
+// AetherSDR patch 25
+extern __declspec (dllexport) void SetTXACompressorBypass (int channel, int bypass);
 
 #endif

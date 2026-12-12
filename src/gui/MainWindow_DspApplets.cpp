@@ -11,7 +11,6 @@
 #include "AetherialAudioStrip.h"
 #include "ClientCompApplet.h"
 #include "ClientCompEditor.h"
-#include "ClientDeEssApplet.h"
 #include "ClientEqApplet.h"
 #include "ClientEqEditor.h"
 #include "ClientGateApplet.h"
@@ -24,7 +23,10 @@
 #include "ClientTubeEditor.h"
 #include "EqApplet.h"
 #include "PhoneApplet.h"
+#include "PanadapterStack.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
+#include "SpectrumWidget.h"
 #include "TitleBar.h"
 #include "ClientChainApplet.h"
 #include "MainWindowHelpers.h"
@@ -34,13 +36,18 @@
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/HostVoiceChainPolicy.h"
+#include "core/TxProcessingOwnerView.h"
 #include "core/LogManager.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 
-#include <QTimer>
+#include <QAccessible>
+#include <QAccessibleEvent>
 #include <QMessageBox>
+#include <QStatusBar>
+#include <QTimer>
 
+#include <array>
 #include <memory>
 
 #include <algorithm>
@@ -53,7 +60,8 @@ MainWindow::TxAudioPathBlock MainWindow::txAudioPathBlock() const
         .value("PcAudioEnabled", "True").toString() == "True";
     return classifyTxAudioPath(m_radioModel.isConnected(),
                               m_radioModel.backendCapabilities(), pcAudioOn,
-                              m_radioModel.transmitModel().micSelection());
+                              m_radioModel.transmitModel().micSelection(),
+                              m_audio && m_audio->txInputDeviceMissing());
 }
 
 QString MainWindow::txAudioPathBlockMessage(TxAudioPathBlock block) const
@@ -68,6 +76,18 @@ QString MainWindow::txAudioPathBlockMessage(TxAudioPathBlock block) const
         return tr("AetherTX uses a microphone connected to this computer. "
                   "A mic plugged into the radio bypasses its effects. "
                   "In Phone/CW, set Microphone source to PC.");
+    case TxAudioPathBlock::NoInputDevice:
+        if (noInputDeviceWording(m_radioModel.backendCapabilities())
+            == NoInputDeviceWording::NoVoiceRf) {
+            return tr("No microphone: this radio is modulated by the computer, "
+                      "and no audio input device was found. Voice transmits no "
+                      "RF until one is connected. CW, TUNE and DAX/TCI are not "
+                      "affected.");
+        }
+        return tr("No microphone: no audio input device was found on this "
+                  "computer, so no voice audio from the computer reaches the "
+                  "radio. AetherTX needs a microphone connected to this "
+                  "computer.");
     case TxAudioPathBlock::None:
         return {};
     }
@@ -105,6 +125,7 @@ void MainWindow::updateTxAudioPathNotice()
     bool warning = false;
 
     if (!m_radioModel.isConnected()) {
+        m_noInputVoiceKeyNotice.observe(TxAudioPathBlock::None);
         if (!pcAudioOn) {
             detail = tr("PC Audio is off. AetherTX processes a microphone "
                         "connected to this computer; a mic plugged into the "
@@ -115,6 +136,7 @@ void MainWindow::updateTxAudioPathNotice()
         }
     } else {
         const TxAudioPathBlock block = txAudioPathBlock();
+        m_noInputVoiceKeyNotice.observe(block);
         detail = txAudioPathBlockMessage(block);
         warning = block != TxAudioPathBlock::None;
         if (block == TxAudioPathBlock::PcAudio) {
@@ -123,6 +145,13 @@ void MainWindow::updateTxAudioPathNotice()
         } else if (block == TxAudioPathBlock::MicInput) {
             compact = tr("A radio mic bypasses AetherTX. In Phone/CW, "
                          "set Microphone source to PC.");
+        } else if (block == TxAudioPathBlock::NoInputDevice) {
+            compact = noInputDeviceWording(m_radioModel.backendCapabilities())
+                    == NoInputDeviceWording::NoVoiceRf
+                ? tr("No audio input device was found. Connect a "
+                     "microphone to this computer.")
+                : tr("No audio input device was found. AetherTX needs a "
+                     "microphone connected to this computer.");
         }
     }
 
@@ -144,11 +173,76 @@ void MainWindow::updateTxAudioPathNotice()
     }
     if (warning) {
         if (m_clientEqEditor && m_clientEqEditor->isShowingTx()) m_clientEqEditor->hide();
-        if (m_clientGateEditor && m_clientGateEditor->isShowingTx()) m_clientGateEditor->hide();
         if (m_clientCompEditor && m_clientCompEditor->isShowingTx()) m_clientCompEditor->hide();
         if (m_clientTubeEditor && m_clientTubeEditor->isShowingTx()) m_clientTubeEditor->hide();
         if (m_clientPuduEditor && m_clientPuduEditor->isShowingTx()) m_clientPuduEditor->hide();
     }
+}
+
+bool MainWindow::txMicChainReady() const
+{
+    const TransmitModel& tx = m_radioModel.transmitModel();
+    return pcMicChainReady(m_radioModel.backendCapabilities(), tx.micSelection(),
+                           tx.daxOn(), m_audio && m_audio->txInputDeviceMissing());
+}
+
+void MainWindow::refreshTxMicReadyIndicators()
+{
+    const bool ready = txMicChainReady();
+    const bool txActive = ready && m_radioModel.transmitModel().isTransmitting();
+    if (m_appletPanel && m_appletPanel->clientChainApplet()) {
+        m_appletPanel->clientChainApplet()->setMicInputReady(ready);
+        m_appletPanel->clientChainApplet()->setTxActive(txActive);
+    }
+    if (m_aetherialStrip) {
+        m_aetherialStrip->setMicInputReady(ready);
+        m_aetherialStrip->setTxActive(txActive);
+    }
+}
+
+// Advisory only: the key has already been accepted and is left alone.
+void MainWindow::noticeVoiceKeyWithoutInput()
+{
+    const SliceModel* txSlice = m_radioModel.txSlice();
+    const QString txMode = txSlice ? txSlice->mode()
+                                   : m_radioModel.transmitModel().txSliceMode();
+    const bool voiceKey = isMicVoiceKey(
+        m_radioModel.isOperatorTransmitting(),
+        m_radioModel.transmitModel().activePttSource()
+            == TransmitModel::PttSource::Wspr,
+        txMode, m_audio && m_audio->isRadeMode());
+    if (!voiceKey) {
+        return;
+    }
+    const TxAudioPathBlock block = txAudioPathBlock();
+    if (!m_noInputVoiceKeyNotice.takeVoiceKey(m_radioModel.backendCapabilities(),
+                                              block)) {
+        return;
+    }
+    const QString message = txAudioPathBlockMessage(block);
+    qCWarning(lcAudio) << "MainWindow: voice key started with no audio input device";
+    // The card is painted on the panadapter, which a screen reader cannot
+    // read (#3957), so the notice is announced as well.
+    if (QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent announcement(this, message);
+        announcement.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
+        QAccessible::updateAccessibility(&announcement);
+    }
+    SpectrumWidget* where = nullptr;
+    if (m_panStack) {
+        if (txSlice && !txSlice->panId().isEmpty()) {
+            where = m_panStack->spectrum(txSlice->panId());
+        }
+        if (!where) {
+            where = m_panStack->activeSpectrum();
+        }
+    }
+    if (where) {
+        where->showNoticeCard(message, QStringLiteral("txaudio.no-input-device"),
+                              10000);
+        return;
+    }
+    statusBar()->showMessage(message, 10000);
 }
 
 QString MainWindow::activeAetherDspMethod() const
@@ -234,7 +328,7 @@ void MainWindow::updateAetherDspModePolicy()
     if (action.kind == AetherDspModePolicy::ActionKind::Disable) {
         qCInfo(lcAudio).noquote()
             << "AetherDSP: disabling" << action.method
-            << "because an audible slice uses CW or a digital mode";
+            << "because an audible slice uses a mode outside the compatible NR list";
         setAetherDspMethodEnabled(action.method, false);
     } else if (action.kind == AetherDspModePolicy::ActionKind::Enable) {
         qCInfo(lcAudio).noquote()
@@ -258,6 +352,22 @@ void MainWindow::wirePooDooTiles()
                 [this, chain](bool on) {
             chain->setRxPcAudioEnabled(on);
             updateTxAudioPathNotice();
+        });
+        // Capture starts on the audio thread; re-read the route when it
+        // finds, or stops finding, an input device.
+        connect(m_audio, &AudioEngine::txInputDeviceMissingChanged, this,
+                [this](bool) {
+            updateTxAudioPathNotice();
+            // Only a host-modulated radio's MIC tile reads the device state.
+            if (hostModulatesTxAudio()) {
+                refreshTxMicReadyIndicators();
+            }
+        });
+        connect(&m_radioModel, &RadioModel::operatorTransmitChanged, this,
+                [this](bool keyed) {
+            if (keyed) {
+                noticeVoiceKeyWithoutInput();
+            }
         });
 
         // DSP — aggregate of every client-side NR module.  These are
@@ -398,6 +508,74 @@ void MainWindow::wireDspApplets()
             m_appletPanel->phoneCwApplet()->resetAlcGain();
         }
     });
+    // The radio's own voice-stage gauges (#7524), the same two halves as the
+    // ALC Gain row: presence on the definition signals, readings only while
+    // transmitting with a sample. MeterModel::TxStageMeter order = the
+    // applet's stage index.
+    static_assert(TxProcApplet::kTxStageGaugeCount == MeterModel::kTxStageMeterCount,
+                  "one TX proc gauge per radio stage meter");
+    {
+        auto syncTxStageRows = [this] {
+            for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
+                m_appletPanel->txProcApplet()->setHasTxStageMeter(
+                    i, m_radioModel.meterModel().hasTxStageMeter(
+                           static_cast<MeterModel::TxStageMeter>(i)));
+            }
+        };
+        connect(&m_radioModel.meterModel(), &MeterModel::meterDefinitionChanged,
+                this, [syncTxStageRows](int) { syncTxStageRows(); });
+        connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved,
+                this, [syncTxStageRows](int) { syncTxStageRows(); });
+        connect(&m_radioModel.meterModel(), &MeterModel::metersCleared,
+                this, syncTxStageRows);
+    }
+    connect(&m_radioModel.meterModel(), &MeterModel::txStageMeterChanged,
+            this, [this](int which, float value) {
+        const bool live = m_radioModel.isRadioTransmitting()
+            && m_radioModel.meterModel().hasTxStageMeterValue(
+                   static_cast<MeterModel::TxStageMeter>(which));
+        if (live) {
+            m_appletPanel->txProcApplet()->updateTxStageMeter(which, value);
+        } else {
+            m_appletPanel->txProcApplet()->resetTxStageMeter(which);
+        }
+    });
+    // TX proc (HL2): who runs each voice function follows what is switched on
+    // in the strip and in the radio's document; the EQ applet's TX bands are
+    // the radio's EQ bands (one EQ surface). Binding and any EQ state change
+    // only show the bands to the applet; a radio's row is written only when
+    // the operator moves a TX band (controlRequested), never by a bind, a
+    // restore or a reconnect.
+    if (TxProcApplet* txp = m_appletPanel->txProcApplet()) {
+        const auto txBands = [this] {
+            std::array<int, 8> bands{};
+            for (int i = 0; i < EqualizerModel::BandCount; ++i) {
+                bands[i] = m_radioModel.equalizerModel().txBand(static_cast<EqualizerModel::Band>(i));
+            }
+            return bands;
+        };
+        connect(txp, &TxProcApplet::ownersChanged, this, &MainWindow::syncTxProcOwners);
+        connect(txp, &TxProcApplet::availabilityChanged, this, [this, txp, txBands](bool available) {
+            if (available) {
+                txp->showEqBands(txBands());
+            }
+            syncTxProcOwners();
+        });
+        connect(&m_radioModel.equalizerModel(), &EqualizerModel::txStateChanged, txp,
+                [txp, txBands] { txp->showEqBands(txBands()); });
+        connect(&m_radioModel.equalizerModel(), &EqualizerModel::controlRequested, txp,
+                [txp, txBands](const GraphicEqRequest& request) {
+            if (request.path == GraphicEqRequest::Path::Transmit
+                && request.field == GraphicEqRequest::Field::BandGain) {
+                // Emitted before the model's txStateChanged: the band moved.
+                std::array<int, 8> bands = txBands();
+                txp->setEqBands(bands);
+            }
+        });
+        connect(txp, &TxProcApplet::openEqAppletRequested, this, [this] {
+            m_appletPanel->setAppletVisible(QStringLiteral("EQ"), true);
+        });
+    }
     // Client-side PC mic metering — radio CODEC meters only see hardware mics.
     // Apply VU-style ballistics: fast attack, slow decay (~20 dB/sec).
     {
@@ -499,18 +677,10 @@ void MainWindow::wireDspApplets()
     connect(m_appletPanel->clientCompRxApplet(), &ClientCompApplet::editRequested,
             this, [this]() { ensureClientCompEditor()->showForRx(); });
 
-    // ── Client Gate applets: TX (#1661 Phase 2) + RX (Phase 7.2) ───────────
-    m_appletPanel->clientGateTxApplet()->setAudioEngine(m_audio);
+    // ── Client Gate applet: RX only (Phase 7.2); AetherTX's gate is retired.
     m_appletPanel->clientGateRxApplet()->setAudioEngine(m_audio);
-    connect(m_appletPanel->clientGateTxApplet(), &ClientGateApplet::editRequested,
-            this, [this]() {
-        if (!showTxAudioPathErrorIfBlocked()) ensureClientGateEditor()->showForTx();
-    });
     connect(m_appletPanel->clientGateRxApplet(), &ClientGateApplet::editRequested,
             this, [this]() { ensureClientGateEditor()->showForRx(); });
-
-    // ── Client De-esser applet: TX sidechain-filtered dynamics (#1661 Phase 3) ─
-    m_appletPanel->clientDeEssApplet()->setAudioEngine(m_audio);
 
     // ── Client Tube applets: TX (#1661) + RX (Phase 7.4) ───────────────────
     m_appletPanel->clientTubeTxApplet()->setAudioEngine(m_audio);
@@ -577,7 +747,7 @@ void MainWindow::wireDspApplets()
     // signal connections above (micStateChanged + moxChanged).
     {
         const auto& tx = m_radioModel.transmitModel();
-        const bool ready = (tx.micSelection() == "PC") && !tx.daxOn();
+        const bool ready = txMicChainReady();
         m_appletPanel->clientChainApplet()->setMicInputReady(ready);
         m_appletPanel->clientChainApplet()->setTxActive(
             ready && tx.isTransmitting());
@@ -592,8 +762,7 @@ void MainWindow::wireDspApplets()
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
             this, [this](bool txActive) {
         if (!m_appletPanel || !m_appletPanel->clientChainApplet()) return;
-        const auto& tx = m_radioModel.transmitModel();
-        const bool ready = (tx.micSelection() == "PC") && !tx.daxOn();
+        const bool ready = txMicChainReady();
         m_appletPanel->clientChainApplet()->setTxActive(ready && txActive);
         if (m_aetherialStrip)
             m_aetherialStrip->setTxActive(ready && txActive);
@@ -726,6 +895,18 @@ void MainWindow::wireDspApplets()
             this, &MainWindow::onTxChainStageEnabledChanged);
 
     // ── RX chain edit + bypass ──────────────────────────────────────────────
+    // The chain exists here, after buildUI(); menu construction precedes it.
+    connect(m_appletPanel->clientChainApplet(),
+            &ClientChainApplet::rxDspEditRequested,
+            this, [this]() { ensureAetherRxDialog(); });
+    connect(m_appletPanel->clientChainApplet(),
+            &ClientChainApplet::rxDspMethodUserToggled,
+            this, [this]() { m_aetherDspModePolicy.noteUserOverride(); });
+    // NR2 re-enable must prepare wisdom before constructing the filter.
+    connect(m_appletPanel->clientChainApplet(),
+            &ClientChainApplet::rxNr2EnableWithWisdomRequested,
+            this, &MainWindow::enableNr2WithWisdom);
+
     // Phase 1 routes RX EQ double-clicks to the existing ClientEqEditor in
     // RX path mode.  Click-bypass lands on the engine via the chain widget
     // itself; we just refresh the CEQ applet's Enable toggle here so it
@@ -791,8 +972,9 @@ void MainWindow::wireDspApplets()
 // `transmit set speech_processor_*`, which reach nothing without a Flex command
 // plane, so they drive the ClientComp already in AudioEngine's TX chain — the
 // same instance the Aetherial strip edits, so two compressors never run in
-// series. Level presets overwrite the strip's settings, so they apply only on
-// a level change or off→on.
+// series. Level presets overwrite the strip's settings, so they apply only
+// when the operator's level differs from the one last applied
+// (procCompressorStep).
 
 bool MainWindow::hostModulatesTxAudio() const
 {
@@ -804,50 +986,36 @@ bool MainWindow::hostModulatesTxAudio() const
 
 void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
 {
-    if (!m_audio || !hostModulatesTxAudio())
+    ClientComp* comp = (m_audio && hostModulatesTxAudio()) ? m_audio->clientCompTx()
+                                                           : nullptr;
+    if (!comp) {
+        // Owed to the compressor once a host-modulating backend connects
+        // (procOnConnect), but only when no radio took it: a Flex or Icom
+        // applies PROC itself.
+        if (operatorIntent && !m_radioModel.isConnected()) {
+            m_procMovedWhileAway = true;
+        }
         return;
-    ClientComp* comp = m_audio->clientCompTx();
-    if (!comp)
-        return;
+    }
 
     const auto& tx = m_radioModel.transmitModel();
-    const bool on = tx.speechProcessorEnable();
-    const int level = qBound(0, tx.speechProcessorLevel(), 2);
-
-    // The preset is written only for operator intent. The compressor is shared
-    // with the Aetherial strip, and the 20 Hz mirror reports a strip-originated
-    // enable back as an off→on transition, which must not overwrite the
-    // operator's strip settings.
-    const bool levelChanged = level != m_lastAppliedProcLevel;
-    const bool switchedOn = on && !m_lastAppliedProcEnable;
-    if (operatorIntent && on && (levelChanged || switchedOn)) {
-        // NOR / DX / DX+. Progressively lower thresholds and higher ratios, with
-        // makeup chosen to keep the average level rising with the setting rather
-        // than merely squashing peaks — "more processing" has to sound louder or
-        // the control reads as broken.
-        //
-        // The makeup comes from this stage alone: the modulator's ALC
-        // (Hl2TxAlc), downstream, only reduces level.
-        struct Preset { float thresholdDb; float ratio; float makeupDb; };
-        static constexpr Preset kPresets[3] = {
-            { -18.0f, 2.5f,  4.0f },   // NOR
-            { -24.0f, 4.0f,  8.0f },   // DX
-            { -30.0f, 6.0f, 12.0f },   // DX+
-        };
-        const Preset& p = kPresets[level];
+    const int level = tx.speechProcessorLevel();
+    const ProcCompressorStep step = procCompressorStep(
+        operatorIntent, tx.speechProcessorEnable(), level, comp->isEnabled(),
+        m_procAppliedLevel);
+    if (step.writePreset) {
+        const ProcCompressorPreset p = procCompressorPreset(level);
         comp->setThresholdDb(p.thresholdDb);
         comp->setRatio(p.ratio);
         comp->setMakeupDb(p.makeupDb);
-        // Fast enough to catch a syllable, slow enough not to pump on speech.
-        comp->setAttackMs(5.0f);
-        comp->setReleaseMs(120.0f);
-        comp->setKneeDb(6.0f);
+        comp->setAttackMs(p.attackMs);
+        comp->setReleaseMs(p.releaseMs);
+        comp->setKneeDb(p.kneeDb);
     }
-    if (comp->isEnabled() != on)
-        comp->setEnabled(on);
-
-    m_lastAppliedProcEnable = on;
-    m_lastAppliedProcLevel = level;
+    if (comp->isEnabled() != step.enable) {
+        comp->setEnabled(step.enable);
+    }
+    m_procAppliedLevel = step.appliedLevel;
 
     // OPERATOR INTENT ONLY claims the shared compressor.
     //
@@ -972,9 +1140,10 @@ void MainWindow::wireHostModulatedVoiceChain()
     //
     // TWO signals, and the split is load-bearing. speechProcessorCommandIssued
     // is the operator actually moving PROC, and only that is allowed to write
-    // the NOR/DX/DX+ preset over the shared compressor's settings.
+    // the compressor's enable or the NOR/DX/DX+ preset over its settings.
     // micStateChanged is any state movement at all — including the mirror below
-    // reporting a strip-originated enable — and may only sync the enable flag.
+    // reporting a strip-originated enable — and writes neither
+    // (procCompressorStep).
     connect(&m_radioModel.transmitModel(),
             &TransmitModel::speechProcessorCommandIssued, this,
             [this] { applySpeechProcessorToClientComp(true); });
@@ -1007,11 +1176,12 @@ void MainWindow::wireHostModulatedVoiceChain()
             m_restoredGraphicEqPending = false;
             // PROC does not persist: a restored graphic EQ alone must leave the
             // strip's compressor as the operator saved it.
-            if (hostVoiceChainRepushAllowed(connected, hostModulates,
-                                            m_hostVoiceChainOwned)) {
-                // The cache is reset so the preset re-applies.
-                m_lastAppliedProcLevel = -1;
-                m_lastAppliedProcEnable = false;
+            const ProcConnectStep procStep = procOnConnect(
+                connected, hostModulates, m_hostVoiceChainOwned, m_procMovedWhileAway,
+                m_radioModel.transmitModel().speechProcessorLevel(), m_procAppliedLevel);
+            m_procMovedWhileAway = false;
+            m_procAppliedLevel = procStep.appliedLevel;
+            if (procStep.repush) {
                 applySpeechProcessorToClientComp(true);
             }
             if (hostVoiceChainRepushAllowed(connected, hostModulates,
@@ -1027,6 +1197,11 @@ void MainWindow::wireHostModulatedVoiceChain()
         }
 
         m_hostVoiceChainTimer.stop();
+        m_procAppliedLevel = procAppliedLevelOnOtherConnect(connected, hostModulates,
+                                                            m_procAppliedLevel);
+        if (connected) {
+            m_procMovedWhileAway = false;   // that radio takes the move
+        }
 
         // A Flex writes its own EQ into the model, so the layout restored from
         // settings is no longer what the model holds: it must not be re-pushed.
@@ -1070,18 +1245,59 @@ void MainWindow::wireHostModulatedVoiceChain()
     connect(&m_hostVoiceChainTimer, &QTimer::timeout, this, [this] {
         if (!m_audio || !hostModulatesTxAudio())
             return;
+
+        // Mirror the shared ClientEq enables back onto the graphic EQ, so an
+        // EQ toggled in the Aetherial strip, the chain tiles or the CEQ applet
+        // does not leave the EQ applet's ON button lying. Only while the
+        // graphic EQ may own the ClientEq bands; the reload guard keeps the
+        // silent restore from writing the bands back into ClientEq.
+        if (graphicEqMirrorAllowed(hostModulatesTxAudio(), m_hostVoiceChainOwned)) {
+            EqualizerModel& eqModel = m_radioModel.equalizerModel();
+            EqualizerModel::State mirrored = eqModel.state();
+            if (const ClientEq* eqTx = m_audio->clientEqTx())
+                mirrored.txEnabled = eqTx->isEnabled();
+            if (const ClientEq* eqRx = m_audio->clientEqRx())
+                mirrored.rxEnabled = eqRx->isEnabled();
+            if (mirrored != eqModel.state()) {
+                m_graphicEqReloading = true;
+                eqModel.restoreState(mirrored);
+                m_graphicEqReloading = false;
+                if (graphicEqPersistAllowed(m_radioModel.isConnected(),
+                                            hostModulatesTxAudio(),
+                                            m_graphicEqFromRadio)) {
+                    EqualizerModel::savePersistedState(mirrored);
+                }
+            }
+        }
+
         ClientComp* comp = m_audio->clientCompTx();
         if (!comp)
             return;
+
+        // What the strip runs on microphone audio, for TX proc's owner chips
+        // (TxProcessingOwnerView.h). ClientComp has no change signal either.
+        if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
+            const ClientEq* eqTx = m_audio->clientEqTx();
+            txp->setAetherTxRunning(aetherTxRunningMask(
+                eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
+                comp->driveDb(), comp->limiterEnabled()));
+        }
 
         // TX:COMPPEAK wants a POSITIVE amount of compression in dB;
         // ClientComp reports gain reduction as a value <= 0. Negate, do not
         // abs(): a positive gainReductionDb would be a bug upstream and
         // abs() would render it as heavy compression.
-        const float reduction = comp->isEnabled() ? -comp->gainReductionDb() : 0.0f;
-        m_radioModel.meterModel().updateValueByName(
-            QStringLiteral("TX"), QStringLiteral("COMPPEAK"),
-            qBound(0.0f, reduction, 25.0f));
+        // One writer: while the radio holds compression for the over (its hold
+        // bit), the radio publishes TX:COMPPEAK itself (Hl2TxDsp, 0 once its
+        // compressor is released and bypassed), and a 0 from the skipped
+        // ClientComp here would overwrite it 20 times a second. Once the strip
+        // runs compression the radio's hold is cleared and only this writes.
+        if (!m_audio->txRadioHoldsCompression()) {
+            const float reduction = comp->isEnabled() ? -comp->gainReductionDb() : 0.0f;
+            m_radioModel.meterModel().updateValueByName(
+                QStringLiteral("TX"), QStringLiteral("COMPPEAK"),
+                qBound(0.0f, reduction, 25.0f));
+        }
 
         // Mirror the strip back onto PROC, so toggling the compressor there
         // does not leave the button lying. applySpeechProcessorState() emits
@@ -1090,6 +1306,53 @@ void MainWindow::wireHostModulatedVoiceChain()
         m_radioModel.transmitModel().applySpeechProcessorState(
             comp->isEnabled(), m_radioModel.transmitModel().speechProcessorLevel());
     });
+}
+
+void MainWindow::syncTxProcOwners()
+{
+    if (!m_appletPanel) {
+        return;
+    }
+    TxProcApplet* txp = m_appletPanel->txProcApplet();
+    const bool hl2 = txp && txp->isAvailable();
+    const TxProcessingOwnerView owners = txp ? txp->owners() : TxProcessingOwnerView{};
+
+    // P/CW: which compressor the microphone gets, as a Source line under PROC;
+    // PROC itself stays live.
+    m_appletPanel->phoneCwApplet()->setCompressorSource(
+        owners.mic(TxVoiceFunction::Compressor), hl2);
+
+    // EQ applet: one EQ surface, its owner as a status line.
+    if (EqApplet* eq = m_appletPanel->eqApplet()) {
+        QString text;
+        if (hl2) {
+            const TxFunctionOwner mic = owners.mic(TxVoiceFunction::Eq);
+            const TxFunctionOwner tci = owners.tciVoice(TxVoiceFunction::Eq);
+            text = mic == tci
+                ? tr("Transmit EQ: %1").arg(txFunctionOwnerWord(mic))
+                : tr("Transmit EQ: %1 (TCI voice: %2)")
+                      .arg(txFunctionOwnerWord(mic), txFunctionOwnerWord(tci));
+        }
+        eq->setTxOwnerStatus(text);
+    }
+
+    // AetherTX: a stage the radio runs for the microphone stays in the
+    // column, dimmed, with the reason.
+    if (m_aetherialStrip) {
+        const bool eqRadio = hl2 && owners.mic(TxVoiceFunction::Eq) == TxFunctionOwner::Radio;
+        const bool compRadio =
+            hl2 && owners.mic(TxVoiceFunction::Compressor) == TxFunctionOwner::Radio;
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Eq, eqRadio
+            ? tr("The Hermes-Lite 2 runs the transmit EQ itself (EQ on in TX proc), so this "
+                 "stage is off. Switch it on here to hand the function to AetherTX from the "
+                 "next over.")
+            : QString());
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Comp, compRadio
+            ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
+                 "so this stage is off. Switch it on here to hand the function to AetherTX "
+                 "from the next over.")
+            : QString());
+    }
 }
 
 } // namespace AetherSDR

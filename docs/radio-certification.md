@@ -40,9 +40,12 @@ Hermes-Lite 2 can physically produce it.
 | `TX:FWDPWR` | dBm | yes | rises with drive | raise the drive **one nibble** → rises | see the note below on halving |
 | `TX:REFPWR` | dBm | yes | ≪ forward into a load | key into a dummy load | ≥15 dB below forward |
 | `TX:ALC` | dBFS | **host-side** | post-ALC transmit peak | sweep the input 20 dB **below** the ALC target → reading **tracks the input 1:1** | **within ±0.25 dB of `TX:MICPEAK` at every level** |
-| `TX:ALC` at the limit | dBFS | **host-side** | the ALC's target | raise the input **above** the target → reading stops at `20·log10(alcTargetPeak)` | **−1.41 dBFS ±0.25 dB** |
+| `TX:ALC` at the limit | dBFS | **host-side** | the ALC's target | raise the input **above** the target → reading stops at `20·log10(alcTargetPeak)` | **−0.45 dBFS ±0.25 dB** (`alcTargetPeak` 0.95; −1.41 before #7599) |
 | `TX:ALCGAIN` | dB | **host-side** | gain the ALC is applying | sweep the input from below the ALC target to above it → reading sits at **0 dB** until the target is crossed, then goes negative as the input rises | **0.00 dB ±0.25 below the target; strictly decreasing above it**, and never positive on any path. `TxAudioSource::EngineGenerated` audio additionally bypasses the mic multiplier, so a mic-slider sweep moves this reading 0 dB for the WSPR beacon by construction — that is the only source tagged so, and it is the only row here that cannot be certified with the mic slider |
 | `TX:COMPPEAK` | dB | host-side | compression applied | PROC on → rises above 0 | reads 0 with PROC off |
+| `TX:EQPEAK` | dBFS | only with the radio's EQ on | the radio's EQ output peak | voice in a voice mode → tracks the input with the EQ's shape | not defined while the EQ is off |
+| `TX:LEVELERGAIN` | dB | only with the radio's leveler on | gain the leveler applies | a quiet input → rises towards the leveler's top | not defined while the leveler is off |
+| `TX:CFCGAIN` | dB | only with the radio's CFC on | loudest bin relative to the CFC's limit | a loud input → above 0 dB | not defined while the CFC is off |
 | `TX:MIC` | dBFS | host-side | pre-gain mic level | — | not yet wired |
 | `TX:HWALC` | dBFS | **no** | — | Flex RCA jack; no HL2 equivalent | — |
 

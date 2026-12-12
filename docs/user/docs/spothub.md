@@ -3,16 +3,16 @@ title: "SpotHub"
 slug: "/spothub"
 description: "SpotHub is AetherSDR's spot manager."
 status: "Supported"
-applies_to: ["FlexRadio", "Hermes-Lite 2 (experimental)", "Networked Icom (early; IC-7300MK2 supported)"]
+applies_to: ["FlexRadio", "Hermes-Lite 2", "Networked Icom (IC-705 and IC-7300MK2 supported; other models experimental)"]
 ---
 
 :::info[Status]
 
-**Status:** Supported · **Applies to:** FlexRadio, Hermes-Lite 2 (experimental), Networked Icom (early; IC-7300MK2 supported)
+**Status:** Supported · **Applies to:** FlexRadio, Hermes-Lite 2, Networked Icom (IC-705 and IC-7300MK2 supported; other models experimental)
 
 :::
 
-SpotHub is AetherSDR's spot manager. It gathers spots from DX clusters, the Reverse Beacon Network, WSJT-X, POTA, N1MM+/DXLog, the EiBi shortwave schedule and FreeDV Reporter, and draws them on the panadapter as color-coded callsign labels. It also has a sortable spot list with band filters, and a Display tab that controls how spots look. The **Kiwi DX** overlay and the panadapter-driven **Signal History** markers are switched on from the same Display tab.
+SpotHub is AetherSDR's spot manager. It gathers spots from DX clusters, the Reverse Beacon Network, WSJT-X, POTA, N1MM+/DXLog, the EiBi shortwave schedule, FreeDV Reporter and the WSPR and FT8 receivers on your radio, and draws them on the panadapter as color-coded callsign labels. It also has a sortable spot list with band filters, and a Display tab that controls how spots look. The **Kiwi DX** overlay and the panadapter-driven **Signal History** markers are switched on from the same Display tab.
 
 All spot sources run on a worker thread, and spots are forwarded to the radio in batches once a second.
 
@@ -26,7 +26,7 @@ Open SpotHub from **Settings → SpotHub...**
 
 The window has no title bar. Drag any empty part of it to move it, and drag an edge or corner to resize it; it reopens at the size and place you left it. Close it with the round **✕** in the top-right corner, **Esc** or **Ctrl+W** (**⌘W** on macOS). It's a window of its own, with its own taskbar entry, so you can minimize it from the taskbar or park it on another monitor. **View → Frameless Window** does not apply to it.
 
-SpotHub has ten tabs: **Cluster**, **RBN**, **WSJT-X**, **SpotCollector**, **POTA**, **EiBi**, **N1MM**, **FreeDV**, **Spot List** and **Display**. The FreeDV tab is only present in builds with Qt WebSockets.
+SpotHub has twelve tabs: **Cluster**, **RBN**, **WSJT-X**, **SpotCollector**, **POTA**, **EiBi**, **N1MM**, **WSPR**, **FT8**, **FreeDV**, **Spot List** and **Display**. The FreeDV tab is only present in builds with Qt WebSockets.
 
 Every source tab except **SpotCollector** has an **Auto-Start** (or **Auto-Connect**) toggle that starts it when the radio connects, a **Start / Stop** (or **Connect**) button, a status line and a console. Each console has a **Clear** button, which clears the console and deletes its stored log.
 
@@ -127,6 +127,28 @@ Receives bandmap spots broadcast by **N1MM Logger+** or **DXLog**.
 
 The Source column shows **N1MM**.
 
+### WSPR
+
+Spots from the [WSPR receiver](./wspr-receiver.md) running on your radio, read over the radio's local network or Remote Access. Install the receiver first, from **Tools → Waveforms... → Install → WSPR Receiver**.
+
+- **Lifetime** — how long a WSPR spot stays on the panadapter (default 30 minutes)
+- **Auto-Start** — start reading when a radio that runs waveforms connects
+- **Configure...** — the receiver's own settings: band, band hopping, decode depth and upload
+- **Start / Stop** — start or stop reading. The receiver keeps decoding on the radio either way
+- **WSPR Decodes** — each decode with its time, band, call, grid, SNR, power and distance. A hashed callsign the decoder couldn't resolve yet is listed as `<hashed>`, and gets no panadapter label
+- **Spot Color** — default violet
+
+### FT8
+
+Spots from the [FT8 receiver](./ft8-receiver.md) running on the radio, read over the radio's local network. Install the receiver first, from **Tools → Waveforms... → Install → FT8 Receiver**.
+
+- **Lifetime** — how long an FT8 spot stays on the panadapter (default 30 minutes)
+- **Auto-Start** — start reading when a radio that has the receiver connects
+- **Configure...** — the receiver's own settings: callsign, grid, band, antenna and DAX channel
+- **Start / Stop** — start or stop reading. The receiver keeps decoding on the radio either way
+- **FT8 Decodes** — each decode with its time, band, frequency, score and message. The score is the decoder's own measure of signal strength, not an SNR in dB
+- **Spot Color** — default teal
+
 ### FreeDV (FreeDV Reporter)
 
 Connects to the FreeDV QSO Reporter (`qso.freedv.org`) and spots active FreeDV stations in real time. When it connects, the server replays every active station, so spots appear at once. Spots show the mode and grid square in the Comment column.
@@ -154,7 +176,7 @@ A sortable table of every spot from every source.
 | Band | Band |
 | Source | Cluster, RBN, WSJT-X, POTA, N1MM or FreeDV |
 
-- **Bands:** checkboxes filter the list by band; they are saved.
+- **Bands:** checkboxes filter the list by band, one for every amateur band from 2200m to 3cm (70 cm is labelled `440`); they are saved. A spot outside every band, for example at 6.0 MHz, has no band and is always shown.
 - **Sorting:** click any column header. Click **Time** to go back to time order.
 - **Column visibility:** right-click the header to show or hide Mode, Comment, Spotter, Band and Source. Time, Freq and DX Call are always shown. Your choice is saved.
 - **Auto-scroll:** newest spots are at the **top** when sorted by Time (newest first). The list follows whichever end the newest spot is on; sorting by any other column stops auto-scroll so the view stays put.

@@ -1,3 +1,5 @@
+#include "FlexSliceStatusTestSupport.h"
+#include "FlexSetupStatusTestSupport.h"
 // Production widgets, bridge dispatcher and Flex command sink; no firmware peer.
 #include "TestSettingsProfile.h"
 #include "core/AutomationServer.h"
@@ -46,7 +48,7 @@ public:
     }
     static void license(RadioModel& radio, const QString& enabled)
     {
-        radio.onStatusReceived(QStringLiteral("license feature"), {{"name", "noise_reduction"},
+        FlexSetupStatusTestPeer::deliver(radio, QStringLiteral("license feature"), {{"name", "noise_reduction"},
             {"enabled", enabled}, {"reason", "LICENSE_FILE"}});
     }
     static void retire(RadioModel& radio)
@@ -54,11 +56,12 @@ public:
     static void reclaim(RadioModel& radio)
     {
         radio.stageSessionModelsForReconnect();
+        radio.beginStatusSession();
         identity(radio, "FLEX-8600", "4.3.16.42034");
         own(radio, true);
         FlexBackend* previous = radio.m_flexBackend;
         radio.m_flexBackend = qobject_cast<FlexBackend*>(radio.backend());
-        radio.handleSliceStatus(0, {{"in_use", "1"}, {"RF_frequency", "14.2"}, {"mode", "USB"}}, false);
+        applyFlexSliceStatus(radio, 0, {{"in_use", "1"}, {"RF_frequency", "14.2"}, {"mode", "USB"}}, false);
         radio.m_flexBackend = previous;
     }
 };
@@ -98,20 +101,20 @@ struct Fixture {
             const LicenseFeatureState feature = radio.licenseFeature("noise_reduction");
             return feature.seen ? std::optional(feature.enabled) : std::nullopt;
         });
-        backend->setSliceCommandSink([this](const QString& command) { commands.append(command); traffic.append(command); });
+        backend->setSliceCommandSinkForTest([this](const QString& command) { commands.append(command); traffic.append(command); });
         installAnsweredWriter();
         RadioModelSliceLifecycleTestAccess::identity(radio, "FLEX-8600", "4.3.16.42034");
-        backend->decodeSliceStatus(0, {{"pan", "0x40000000"}, {"mode", "USB"}, {"in_use", "1"}});
+        publishFlexSliceStatus(*backend, 0, {{"pan", "0x40000000"}, {"mode", "USB"}, {"in_use", "1"}});
         RadioModelSliceLifecycleTestAccess::own(radio, true);
         RadioModelSliceLifecycleTestAccess::license(radio, "1");
-        backend->decodeSliceStatus(0, kStatus);
+        publishFlexSliceStatus(*backend, 0, kStatus);
         vfo.setRadioModel(&radio); vfo.setSlice(slice());
         bridge.setRadioModel(&radio);
         commands.clear(); readbacks.clear(); traffic.clear();
     }
     void installAnsweredWriter(const std::function<void()>& changed = {})
     {
-        backend->setCommandSink(std::function<bool(const QString&, FlexBackend::CommandReply)>(
+        backend->setCommandSinkForTest(std::function<bool(const QString&, FlexBackend::CommandReply)>(
             [this, changed](const QString& command, FlexBackend::CommandReply reply) {
                 traffic.append(command);
                 if (command == QStringLiteral("sub slice all")) { readbacks.append(command); }
@@ -177,7 +180,7 @@ void deliberateOneFieldAndReadback()
     check(f.readbacks == QStringList{"sub slice all"} && f.commands.size() == 1
         && f.slice()->dspParameter(DspParameter::NrDelay) == 25,
         "successful reply requests one readback without claiming a confirmed value");
-    f.backend->decodeSliceStatus(0, {{"nr_delay", "26"}});
+    publishFlexSliceStatus(*f.backend, 0, {{"nr_delay", "26"}});
     check(f.slice()->dspParameter(DspParameter::NrDelay) == 26
         && qobject_cast<QSpinBox*>(f.editor(DspParameter::NrDelay))->value() == 26
         && f.commands.size() == 1, "separate status converges model and editor without feedback");
@@ -202,7 +205,7 @@ void profileResetAndStaleEdits()
     using P = DspParameter;
     f.edit(P::NrDelay, 26);
     QMetaObject::invokeMethod(f.apply(P::NrDelay), "pressed", Qt::DirectConnection);
-    f.backend->decodeSliceStatus(0, {{"nr_delay", "25"}});
+    publishFlexSliceStatus(*f.backend, 0, {{"nr_delay", "25"}});
     QMetaObject::invokeMethod(f.apply(P::NrDelay), "clicked", Qt::DirectConnection, Q_ARG(bool, false));
     check(f.commands.isEmpty() && !f.apply(P::NrDelay)->isEnabled(), "same-value profile/reset echo retires an in-flight edit");
     f.edit(P::NrDelay, 26);
@@ -229,13 +232,13 @@ void profileResetAndStaleEdits()
     RadioModelSliceLifecycleTestAccess::retire(f.radio);
     RadioModelSliceLifecycleTestAccess::reclaim(f.radio);
     RadioModelSliceLifecycleTestAccess::license(f.radio, "1");
-    f.backend->decodeSliceStatus(0, kStatus);
+    publishFlexSliceStatus(*f.backend, 0, kStatus);
     QMetaObject::invokeMethod(f.apply(P::NrDelay), "clicked", Qt::DirectConnection, Q_ARG(bool, false));
     check(f.commands.isEmpty(), "session reclaim cannot revive an old press");
     f.edit(P::NrDelay, 27); f.apply(P::NrDelay)->click();
     check(f.commands == QStringList{"slice set 0 nr_delay=27"}, "fresh deliberate edit works after session reclaim");
     f.commands.clear();
-    f.backend->decodeSliceStatus(0, {{"nr_delay", "41"}, {"anft_min_db", "-120"}, {"anft_tone_db_diff", "14"}});
+    publishFlexSliceStatus(*f.backend, 0, {{"nr_delay", "41"}, {"anft_min_db", "-120"}, {"anft_tone_db_diff", "14"}});
     check(f.slice()->dspParameter(P::NrDelay) == 41 && f.slice()->dspParameter(P::AnftMinDb) == -120
         && f.commands.isEmpty(), "profile/reset reported values update independently without commands");
 }
@@ -334,14 +337,14 @@ void reentrantPresentationObservers()
     spin = controls->findChild<QSpinBox*>("nrDelayEditor");
     button = controls->findChild<QPushButton*>("nrDelayApply");
     spin->setValue(29);
-    f.backend->setCommandSink(std::function<bool(const QString&, FlexBackend::CommandReply)>(
+    f.backend->setCommandSinkForTest(std::function<bool(const QString&, FlexBackend::CommandReply)>(
         [&](const QString& command, FlexBackend::CommandReply) {
             f.commands.append(command); delete controls.data(); return true;
         }));
     button->click();
     check(!controls, "dispatch-side destruction cannot reach presentation updates afterward");
     delete controls.data();
-    f.backend->setCommandSink(std::function<bool(const QString&, FlexBackend::CommandReply)>{});
+    f.backend->setCommandSinkForTest(std::function<bool(const QString&, FlexBackend::CommandReply)>{});
 }
 int bridgeFixture(QApplication& app)
 {
@@ -354,7 +357,7 @@ int bridgeFixture(QApplication& app)
     title->setWordWrap(true); layout->addWidget(title); layout->addWidget(&f.vfo);
     auto* log = new QLabel("[]"); log->setObjectName("fixtureCommandLog"); log->setWordWrap(true); layout->addWidget(log);
     f.installAnsweredWriter([&] { log->setText(f.traffic.join("\n")); });
-    f.backend->setSliceCommandSink([&](const QString& command) {
+    f.backend->setSliceCommandSinkForTest([&](const QString& command) {
         f.commands.append(command); f.traffic.append(command); log->setText(f.traffic.join("\n"));
     });
     auto add = [&](const QString& id, const QString& text, const std::function<void()>& action) {
@@ -362,11 +365,11 @@ int bridgeFixture(QApplication& app)
         QObject::connect(button, &QPushButton::clicked, &window, action);
     };
     add("fixtureAcknowledge", "Fixture: acknowledge parameter request", [&] { f.acknowledge(); });
-    add("fixtureConfirm", "Fixture: report NR delay 26", [&] { f.backend->decodeSliceStatus(0, {{"nr_delay", "26"}}); });
+    add("fixtureConfirm", "Fixture: report NR delay 26", [&] { publishFlexSliceStatus(*f.backend, 0, {{"nr_delay", "26"}}); });
     add("fixtureProfile", "Fixture: recall DSP profile", [&] {
-        f.backend->decodeSliceStatus(0, {{"nr_delay", "41"}, {"nr_wlen", "128"}, {"nr_adapt_mode", "slow"}});
+        publishFlexSliceStatus(*f.backend, 0, {{"nr_delay", "41"}, {"nr_wlen", "128"}, {"nr_adapt_mode", "slow"}});
     });
-    add("fixtureResetEcho", "Fixture: report reset values", [&] { f.backend->decodeSliceStatus(0, kStatus); });
+    add("fixtureResetEcho", "Fixture: report reset values", [&] { publishFlexSliceStatus(*f.backend, 0, kStatus); });
     add("fixtureDenyLicense", "Fixture: deny entitlement", [&] { RadioModelSliceLifecycleTestAccess::license(f.radio, "0"); });
     add("fixtureAllowLicense", "Fixture: confirm entitlement", [&] { RadioModelSliceLifecycleTestAccess::license(f.radio, "1"); });
     add("fixture6700", "Fixture: FLEX-6700", [&] { RadioModelSliceLifecycleTestAccess::identity(f.radio, "FLEX-6700", "4.3.16.42034"); });

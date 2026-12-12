@@ -1,10 +1,13 @@
 #pragma once
 
+#include "core/ReceiveData.h"
+
 #include <QObject>
 #include <QMap>
 #include <QJsonArray>
 #include <QString>
 
+#include <array>
 #include <optional>
 
 // MeterDef moved to the core backend layer (aetherd RFC 2.3 / #4070) so the
@@ -50,6 +53,7 @@ public:
     // Process a batch of raw meter values from a VITA-49 packet.
     // ids[i] is the meter index, vals[i] is the raw int16 value.
     void updateValues(const QVector<quint16>& ids, const QVector<qint16>& vals);
+    void updateReceivedValues(const ReceiveMeterBatch& batch);
 
     // Set one meter from an ALREADY-CONVERTED value, addressed by source+name.
     //
@@ -177,7 +181,7 @@ public:
     // that has never published FWDPWR (the HL2 — uncalibrated counts, its
     // SWR stream is already power-gated at the source) is judged on the SWR
     // sample alone, by construction rather than by exception.
-    bool swrSampleLive(qint64 nowMs, qint64 swrMaxAgeMs) const;
+    bool swrSampleLive(qint64 swrMaxAgeMs) const;
     float tgxlSwr() const { return m_tgxlSwr; }
 
     // Timestamp of the last TX meter sample (milliseconds since epoch).
@@ -192,11 +196,11 @@ public:
 
     // Test seam: age the TX-meter timestamp so staleness behaviour can be
     // exercised without sleeping through the real window.
-    void setLastTxMeterUpdateMsForTest(qint64 ms) { m_lastTxMeterUpdateMs = ms; }
+    void setLastTxMeterUpdateMsForTest(qint64 ms);
     // SWR is gated on ITS OWN timestamp (#4536), so staleness tests must age
     // this one; ageing only the aggregate stamp exercises nothing the SWR
     // gate reads.
-    void setLastSwrUpdateMsForTest(qint64 ms) { m_lastSwrUpdateMs = ms; }
+    void setLastSwrUpdateMsForTest(qint64 ms);
 
     // Convenience: mic peak level (dBFS) and radio-provided compression (dB).
     float micPeak()  const { return m_micPeak; }
@@ -257,6 +261,24 @@ public:
     bool hasAlcGainMeter() const
     {
         return !m_alcGainIdxByTxSource.isEmpty() || !m_alcGainIdxBySlice.isEmpty();
+    }
+
+    // A radio's own transmit voice stages, published by the HL2 when its
+    // TxProcessing settings switch the stage on (#7524): TX:EQPEAK (dBFS),
+    // TX:LEVELERGAIN and TX:CFCGAIN (dB). Routed like ALCGAIN (TX waveform,
+    // single implicit allowed), not unit-converted. Same three questions as
+    // the ALC gain: is the meter defined, has a sample landed, what is it.
+    enum class TxStageMeter { EqPeak = 0, LevelerGain = 1, CfcGain = 2 };
+    static constexpr int kTxStageMeterCount = 3;
+    static const char* txStageMeterName(TxStageMeter which);
+    bool hasTxStageMeter(TxStageMeter which) const;
+    bool hasTxStageMeterValue(TxStageMeter which) const
+    {
+        return m_txStageHasValue[static_cast<std::size_t>(which)];
+    }
+    float txStageMeterValue(TxStageMeter which) const
+    {
+        return m_txStageValue[static_cast<std::size_t>(which)];
     }
 
     // Canonical ALC retains the meter's declared units and accepted sample.
@@ -372,6 +394,10 @@ signals:
     // is cleared because the reading no longer describes the active
     // transmitter. See alcGainDb().
     void alcGainChanged(float db);
+    // A stage meter's reading changed, or was cleared (hasTxStageMeterValue()
+    // false) because it no longer describes the active transmitter. `which`
+    // is a TxStageMeter value.
+    void txStageMeterChanged(int which, float value);
     void alcValueChanged(float value, const QString& unit);
 
     // Emitted when either side of the TX-filter pair changes (dBFS in, dBFS out).
@@ -406,7 +432,9 @@ signals:
 private:
     float convertRaw(const MeterDef& def, qint16 raw) const;
     template<typename Value>
-    void applyValues(const QVector<quint16>& ids, const QVector<Value>& vals);
+    void applyValues(const QVector<quint16>& ids, const QVector<Value>& vals,
+                     ReceiveReceipt receipt = ReceiveReceipt::now(), ReceiveDataLease session = {},
+                     const QVector<ReceiveDataLease>& definitions = {});
     void clearCompressionState();
     void recomputeSourceIndexMins();
     // Re-route existing AMP meter definitions after a handle changes.
@@ -437,11 +465,18 @@ private:
     // Returns whether anything actually changed, so a no-op re-selection does
     // not emit a clear.
     bool clearAlcGainState();
+    int txStageIndexForActiveTxSlice(TxStageMeter which) const;
+    // Clears every stage reading; returns which were set (bit per meter).
+    unsigned clearTxStageState();
+    void emitTxStageCleared(unsigned which);
     void logCompressionMeterMap(const MeterDef& def) const;
     void logCompressionSummary(const char* reason, bool force = false);
 
+    quint64 m_definitionRevision = 0; // reentrant definition changes end the current batch
     QMap<int, MeterDef> m_defs;        // meter index → definition
     QMap<int, float>    m_values;      // meter index → last converted value
+    QMap<int, qint64>   m_valueReceivedNs; // monotonic receipt time, never delivery time
+    qint64 m_lastTxMeterReceivedNs = 0;
     QMap<int, qint64>   m_valueUpdatedMs; // meter index → epoch ms of last value
                                           // update. Lets consumers reject stale
                                           // reads (e.g. PACURRENT, which the
@@ -533,6 +568,10 @@ private:
     // separate has-a-sample flag — see hasAlcGainValue().
     float m_alcGainDb{0.0f};
     bool m_hasAlcGainValue{false};
+    std::array<QMap<int, int>, 3> m_txStageIdxByTxSource;
+    std::array<QMap<int, int>, 3> m_txStageIdxBySlice;
+    std::array<float, 3> m_txStageValue{};
+    std::array<bool, 3> m_txStageHasValue{};
     float m_scMic{0.0f};
     float m_scFilt1{0.0f};
     float m_scFilt2{0.0f};

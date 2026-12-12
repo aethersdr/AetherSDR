@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/client/local"
@@ -52,6 +53,11 @@ type provisionConfig struct {
 	// ShareDiscovered shares every 4O3A device the container hears on the LAN
 	// (nil means the default: on).
 	ShareDiscovered *bool `json:"share_discovered,omitempty"`
+	// Announce says which tailnet devices are sent the radio's announcement
+	// (announce.go): "" (every device), "only" (those in AnnounceTo, by
+	// stable node ID) or "off".
+	Announce   string   `json:"announce,omitempty"`
+	AnnounceTo []string `json:"announce_to,omitempty"`
 	// PendingSignIn: provisioned for a sign-in by URL that hasn't completed.
 	// The node belongs to no tailnet yet, so, like first use, a LAN caller
 	// may start it over without the token (whoever began it may have lost
@@ -61,6 +67,13 @@ type provisionConfig struct {
 
 func (c provisionConfig) shareDiscovered() bool {
 	return c.ShareDiscovered == nil || *c.ShareDiscovered
+}
+
+func (c provisionConfig) announceMode() string {
+	if c.Announce == "" {
+		return announceAll
+	}
+	return c.Announce
 }
 
 // Node owns the tailnet membership and the relay that runs on it. Keys are
@@ -76,6 +89,7 @@ type Node struct {
 	RadioAddr string
 	MaxMTU    int
 	Discovery *Discovery
+	Announcer *Announcer
 
 	opMu sync.Mutex // serializes provision / sign-out / start
 	// The background boot loop, while one runs (under mu). Operator requests
@@ -122,6 +136,8 @@ type Node struct {
 	joinGen uint64
 
 	telemetry linkTelemetry // per-peer path, RTT and throughput (telemetry.go)
+	// telemetryReadAt is when /v1/session was last read (UnixNano, 0 = never).
+	telemetryReadAt atomic.Int64
 
 	// authorize is the allowlist check for station-device flows, set while
 	// the node runs. Nil refuses every flow. check is the same verdict with
@@ -136,6 +152,7 @@ type Node struct {
 
 	fwd     *Forwarder  // side channels, while the node runs
 	splices liveSplices // station-device splices in progress, for revocation
+	exposed exposer     // ports apps on the radio published (expose.go)
 }
 
 func (n *Node) cfgPath() string  { return filepath.Join(n.StateDir, "provision.json") }
@@ -455,18 +472,29 @@ func (n *Node) start(parent context.Context, authKey string, timeout time.Durati
 			return net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0)))
 		},
 		ClientTX: tx, ClientPrime: prime, ClientOut: out,
+		// Same source as ClientOut (the node's address, port 4993), so the
+		// client sees no difference between the two paths.
+		Inject:    srv.Sys().Tun.Get().InjectOutbound,
+		InjectSrc: netip.AddrPortFrom(ip4, 4993),
 		Authorize: n.authorizer(lc),
 		MaxMTU:    n.MaxMTU,
 	}
+	// Side channels and published ports share this, so a port has one owner:
+	// tsnet refuses a second listener on the same address. With no IP it
+	// matches only flows to the node's own addresses, IPv4 and IPv6, never
+	// ones to a shared station device.
+	listenPort := func(port int) (net.Listener, error) {
+		return srv.Listen("tcp", fmt.Sprintf(":%d", port))
+	}
 	fwd := &Forwarder{
-		Listen: func(port int) (net.Listener, error) {
-			return srv.Listen("tcp", fmt.Sprintf(":%d", port))
-		},
+		Listen: listenPort,
 		DialRadio: func(port int) (net.Conn, error) {
 			return net.DialTimeout("tcp", net.JoinHostPort(n.RadioAddr, fmt.Sprint(port)), 5*time.Second)
 		},
 		Authorize: n.authorizer(lc),
 	}
+	n.exposed.attach(listenPort, n.authorizer(lc), &n.splices)
+	closers = append(closers, func() error { n.exposed.detach(); return nil })
 	relay.OpenForward = fwd.Open
 	relay.ForgetForward = fwd.Forget
 	n.mu.Lock()
@@ -529,6 +557,33 @@ func (n *Node) start(parent context.Context, authKey string, timeout time.Durati
 	gen := n.joinGen
 	n.mu.Unlock()
 	go n.keepSignedIn(kctx, gen, read, lc.StartLoginInteractive)
+	if a := n.Announcer; a != nil {
+		a.Attach(ip4, func(b []byte, to netip.AddrPort) error {
+			_, err := prime.WriteTo(b, net.UDPAddrFromAddrPort(to))
+			return err
+		}, func(ctx context.Context) ([]tailPeer, error) {
+			st, err := lc.Status(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return peersFromStatus(st), nil
+		}, func() (string, []string) {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			return n.cfg.announceMode(), append([]string(nil), n.cfg.AnnounceTo...)
+		})
+		n.mu.Lock()
+		n.closers = append(n.closers, a.Detach)
+		n.mu.Unlock()
+		if hl, err := srv.Listen("tcp", fmt.Sprintf(":%d", AnnounceFeedPort)); err != nil {
+			log.Printf("announce: no discovery helper port: %v", err)
+		} else {
+			n.mu.Lock()
+			n.closers = append(n.closers, hl.Close)
+			n.mu.Unlock()
+			go a.ServeHelpers(hl, n.authorizer(lc))
+		}
+	}
 	return nil
 }
 
@@ -631,6 +686,34 @@ func (n *Node) SetSharing(presented string, routes []string, shareDiscovered *bo
 	n.mu.Unlock()
 	end()
 	n.RefreshRoutes()
+	return nil
+}
+
+// SetAnnounce changes which tailnet devices are sent the radio's
+// announcement, without leaving the tailnet.
+func (n *Node) SetAnnounce(presented, mode string, only []string) error {
+	end, err := n.beginOp(presented, false)
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	cfg := n.cfg
+	n.mu.Unlock()
+	cfg.Announce, cfg.AnnounceTo = mode, only
+	if mode == announceAll {
+		cfg.Announce = ""
+	}
+	if err := n.save(cfg); err != nil {
+		end()
+		return err
+	}
+	n.mu.Lock()
+	n.cfg = cfg
+	n.mu.Unlock()
+	end()
+	if n.Announcer != nil {
+		n.Announcer.Refresh()
+	}
 	return nil
 }
 
@@ -961,11 +1044,38 @@ type Status struct {
 	// Command verbs relayed so far (never arguments), for diagnosing what a
 	// client such as a Maestro asks the radio for.
 	RecentCommands []string `json:"recent_commands"`
+	// Exposed: TCP ports apps on the radio published to the tailnet.
+	Exposed []ExposedPort `json:"exposed_ports"`
+	// Which tailnet devices are sent the radio's announcement: the setting
+	// ("all", "only", "off"), the devices chosen for "only", and what is
+	// being done (announce.go).
+	Announce     string         `json:"announce"`
+	AnnounceTo   []string       `json:"announce_to"`
+	Announcement AnnounceStatus `json:"announcement"`
+}
+
+// hideDevices leaves out what names the tailnet's devices, for a status
+// read without the admin token: anyone on the station LAN can read it
+// (#6984, condition 3). The setting itself stays, so the card can still
+// show which mode is on.
+func (st *Status) hideDevices() {
+	st.AnnounceTo = []string{}
+	st.Announcement.Devices = []AnnouncePeer{}
+	st.Announcement.DevicesHidden = true
+	if st.Announcement.HelperRefused != nil {
+		r := *st.Announcement.HelperRefused
+		r.From = ""
+		st.Announcement.HelperRefused = &r
+	}
 }
 
 func (n *Node) Status() Status {
 	st := n.statusLocked()
 	st.Approved = n.approvedRoutes()
+	st.Announcement = AnnounceStatus{Devices: []AnnouncePeer{}}
+	if n.Announcer != nil {
+		st.Announcement = n.Announcer.Status()
+	}
 	return st
 }
 
@@ -1047,8 +1157,11 @@ func (n *Node) statusLocked() Status {
 	}
 	st.RecentCommands = []string{}
 	st.SessionDetail = []SessionInfo{}
+	st.Exposed = n.exposed.list()
 	st.Routes = append([]string{}, n.cfg.Routes...)
 	st.ShareDiscovered = n.cfg.shareDiscovered()
+	st.Announce = n.cfg.announceMode()
+	st.AnnounceTo = append([]string{}, n.cfg.AnnounceTo...)
 	st.Discovered = []Device{}
 	if n.Discovery != nil {
 		st.Discovered = n.Discovery.Devices()

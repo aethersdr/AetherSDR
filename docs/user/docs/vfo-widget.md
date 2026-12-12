@@ -19,6 +19,32 @@ Every slice has a VFO widget (the "flag") floating on the spectrum next to its f
 - On XVTR bands: `1446` = 144.6 MHz (the decimal goes after the third digit).
 - Click the slice letter badge to **collapse** the flag to a compact label; click the collapsed label to expand it again. Right-click → Add Spot works in both forms.
 
+### Tuning indicator (CW and RTTY)
+
+In CW, CWL and RTTY, a row of small segments to the left of the frequency shows how far the signal you are listening to is from where the slice expects it: your CW pitch, or in RTTY the two tones. It appears on the active slice's flag only.
+
+- The pointer above the middle segment marks the pitch. One block lights up: **green** in the middle when you are within 20 Hz, **amber** to the side when you are off.
+- Each side segment covers 40 Hz. The filter sets how many there are: 7 at 150 Hz and wider, 5 at 100 Hz, 3 at 50 Hz.
+- **Block on the right:** you are tuned above the signal. Tune down. **Block on the left:** you are tuned below it. Tune up.
+- Hover over the bar to read the offset: **centered**, **no signal**, or the offset in hertz, for example **tuned 40 Hz high**. Screen readers announce the same text.
+- No block means **no signal**: nothing steady enough to read, or two signals too close together to tell apart.
+- In a 50 Hz filter, noise alone can, rarely, light the block for a moment. At 100 Hz and wider this was not seen in testing.
+- It searches the receive filter plus half its width on either side, up to 150 Hz from the pitch. As you turn the dial, the block follows the last trusted signal while it is still in the search range and new audio arrives. A jump away clears the block until there is a steady reading at the new frequency. Between characters and words, the last reading can stay for about 2.5 seconds.
+
+In RTTY the same bar shows the two tones side by side: the lower tone on the left and the upper tone on the right, as on the panadapter. The left pointer stands for the panadapter's lower (red) tone line, the right pointer for the upper (green) one. Each tone has three segments and its own block: **green** in the middle one when that tone is within 20 Hz, **amber** to the side when it is off. The tones are named lower and upper, never mark and space, because the bar cannot tell a normal station from a reversed one; REV does not change the bar.
+
+- **Both blocks green:** both tones are within 20 Hz. Only then does the bar read **centered**.
+- **Both blocks on the right:** you are tuned above the station. Tune down. **Both on the left:** tune up. Hover reads, for example, **tuned 30 Hz high**.
+- **Blocks on different sides, one block green and one amber, or only one block:** the station's shift is not your Shift, or only one tone is on the air (a station idling on one tone). Hover names each tone, for example **lower tone tuned 30 Hz high, upper tone centered**.
+- Set your Shift to the station's before you tune. If your Shift is about half the station's, for example 85 Hz on a 170 Hz station, the bar can show **centered** for a few seconds on the middle of the station's two tones.
+- A second station within about 29 Hz of either tone can go undetected because the indicator ignores nearby keying sidebands.
+- Each tone is searched up to 60 Hz either side of its line (less at shifts under 144 Hz). Further off, the bar may read one tone or none. At a shift under 100 Hz, such as 85 Hz, it reads a station only when the station is close to the tone lines. Under about 70 Hz it may show no signal even when you are on the station.
+
+In both modes:
+
+- While you transmit, and for half a second after, the bar shows no signal.
+- It works with any CW or RTTY decoder and with the decoder panel closed. On Flex, without a DAX RX channel assigned to the active slice, the tooltip and screen reader say **RX: shared audio**. This audio mixes all audible slices and follows speaker gain and mute. To listen to the active slice on its own, assign it a DAX RX channel (1–8). If that channel's transport is unavailable, the bar reports **RX: unavailable**.
+
 ### Meter
 
 Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). The choice applies to every flag. Full details are on [Meters](./meters.md).
@@ -111,6 +137,8 @@ Labeled with the current mode (for example **USB**):
 - mode selector and quick mode buttons;
 - per-mode filter preset grid;
 - **Marker:** button that cycles this slice's frequency marker Off → 1 px → 3 px, and a filter-edge toggle. These override the defaults set in **View → VFO Marker Size** (Off / 1 px / 3 px, default 3 px) and **View → VFO Filter Edge** (Show / Hide, default Show). Changing a View default updates every flag without overwriting a per-slice choice.
+
+In NT (NAVTEX) mode, the factory presets keep the low cut at 95 Hz. The **100** preset spans 95–195 Hz, and **1.5K** spans 95–1595 Hz.
 
 ##### Adaptive RX filter (USB and LSB)
 

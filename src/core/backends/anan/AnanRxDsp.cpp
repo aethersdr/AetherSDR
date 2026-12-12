@@ -106,6 +106,14 @@ AnanRxDsp::RebuildResult AnanRxDsp::buildChannel(const Config& config)
     wc.noiseBlanker = config.noiseBlanker;
     wc.noiseBlankerLevel = config.noiseBlankerLevel;
     wc.noiseBlankerFill = config.noiseBlankerFill;
+    // FM bypasses the AGC; set in every build because setMode() enters FM
+    // live, and WdspChannel moves the panel gain with the mode (#7252).
+    wc.fmLimiter = true;
+    wc.fmRxPanelGain = kFmRxPanelGain;
+    // Mono, as Thetis and piHPSDR run it (binaural off): a consumer that
+    // averages L and R gets L's full level, and the Q that ANR zeroes in
+    // AM/SAM is replaced by I.
+    wc.rxPanelMono = true;
     // filterTaps left at WdspChannel::Config's own default (2048): this
     // phase has no manual notch filter, so there is no narrow-notch floor to
     // widen it for (contrast Hl2RxDsp::kRxFilterTaps, which exists solely
@@ -219,6 +227,10 @@ void AnanRxDsp::installChannel(RebuildResult result)
                                          m_config.noiseBlankerLevel,
                                          m_config.noiseBlankerFill)) {
         qCWarning(lcAnanRxDsp) << "noise blanker refused by the rebuilt channel";
+    }
+    if (!result.channel->setNoiseReduction(m_config.noiseReduction,
+                                           m_config.noiseReductionLevel)) {
+        qCWarning(lcAnanRxDsp) << "noise reduction refused by the rebuilt channel";
     }
     // The hold flag belongs to the channel, so a rebuild loses it. A rate
     // change swaps the channel while audio is muted for its settle window.
@@ -414,6 +426,20 @@ const DroopCorrectionTable& AnanRxDsp::droopTableForRate(int rateKsps) const noe
         return kDroopCorrectionZero;
     const auto it = m_droopTables.constFind(rateKsps);
     return it != m_droopTables.constEnd() ? it.value() : kDroopCorrectionZero;
+}
+
+void AnanRxDsp::setNoiseReduction(bool enabled, int level)
+{
+    m_config.noiseReduction = enabled;
+    m_config.noiseReductionLevel = std::clamp(level, 0, 100);
+    if (!m_channel || m_rebuildInFlight)
+        return;
+    // Refused rather than blocked on a racing control call; m_config keeps the
+    // request and the next rebuild applies it.
+    if (!m_channel->setNoiseReduction(m_config.noiseReduction, m_config.noiseReductionLevel)) {
+        qCWarning(lcAnanRxDsp) << "noise reduction" << enabled << "level"
+                               << m_config.noiseReductionLevel << "refused by the channel";
+    }
 }
 
 void AnanRxDsp::setShift(double shiftHz)

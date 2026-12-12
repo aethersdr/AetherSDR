@@ -91,6 +91,8 @@ void SetRXAFMDeviation(int channel, double deviationHz);
 void SetRXAFMLimGain(int channel, double maximumGainDb);
 void SetRXAFMLimRun(int channel, int run);
 void SetRXAPanelGain1(int channel, double gain);
+// bin 0 copies I into Q at the output panel (L == R); 1 is create_rxa()'s copy 0.
+void SetRXAPanelBinaural(int channel, int bin);
 void SetRXABandpassFreqs(int channel, double lowHz, double highHz);
 // Canonical passband setter. RXASetPassband() is what both reference clients
 // (Thetis, pihpsdr) call: it sets the bandpass AND the SNBA output bandwidth
@@ -358,6 +360,10 @@ void SetRXAFMDeviation(int channel, double deviationHz);
 //          against 10^(thresholdDb/20) of wire full scale. Any mode.
 void SetRXAFMSQRun(int channel, int run);
 void SetRXAFMSQThreshold(int channel, double threshold);
+// Patch 24: 1 while fmsq passes audio (any state but MUTED, so ramps and the
+// tail count as open), 0 while muted or flushed, as of the last processed
+// block. Lock-free; meaningful only while the stage runs.
+int GetRXAFMSQGateOpen(int channel);
 void SetRXAAMSQRun(int channel, int run);
 void SetRXAAMSQThreshold(int channel, double thresholdDb);
 void SetTXAMode(int channel, int mode);
@@ -374,6 +380,34 @@ void SetTXACTCSSRun(int channel, int run);
 // power of two >= the DSP size. TXASetMP does not stop it.
 void TXASetNC(int channel, int nc);
 void TXASetMP(int channel, int mp);
+// TXA voice stages (phrot.c, eq.c, wcpAGC.c, cfcomp.c, compress.c, osctrl.c);
+// wdsp.h is the authority. All are off in create_txa() with non-flat defaults
+// (EQ, CFC, compressor 3.0 linear), so parameters go before run. EQ profile:
+// n+1 entries, F[0] ignored, G[0] the preamp, n >= 4. CFC profile: n entries.
+// CompressorRun and osctrlRun redesign bp1/bp2 under csDSP (FFTW plans).
+void SetTXAPHROTRun(int channel, int run);
+void SetTXAPHROTCorner(int channel, double frequency);
+void SetTXAPHROTNstages(int channel, int nstages);
+void GetTXAPHROTAsymmetry(int channel, double* in_pos, double* in_neg, double* in_ratio,
+                          double* out_pos, double* out_neg, double* out_ratio,
+                          double* current_fc, double* auto_step);
+void SetTXAEQRun(int channel, int run);
+void SetTXAEQProfile(int channel, int nfreqs, double* F, double* G);
+void SetTXALevelerSt(int channel, int state);
+void SetTXALevelerTop(int channel, double maxgain);
+void SetTXALevelerAttack(int channel, int attack);
+void SetTXALevelerDecay(int channel, int decay);
+void SetTXACFCOMPRun(int channel, int run);
+void SetTXACFCOMPprofile(int channel, int nfreqs, double* F, double* G, double* E);
+void SetTXACFCOMPPrecomp(int channel, double precomp);
+void SetTXACFCOMPPeqRun(int channel, int run);
+void SetTXACFCOMPPrePeq(int channel, double prepeq);
+void SetTXACompressorRun(int channel, int run);
+void SetTXACompressorGain(int channel, double gain);
+// Patch 25: 1 = the compressor acts as at unity gain below its clip (no gain,
+// no clip) while its run flag, and so bp1, stay on. csDSP only; no redesign.
+void SetTXACompressorBypass(int channel, int bypass);
+void SetTXAosctrlRun(int channel, int run);
 // RXA meter readouts. RXA_S_PK / RXA_S_AV are the real signal-strength
 // meters. RXA_ADC_PK / RXA_ADC_AV measure the POST-DDC slice, which is a
 // different question from the HL2's own pre-DDC full-spectrum clip
@@ -387,6 +421,31 @@ enum AetherWdspRxMeter
     AETHER_WDSP_RXA_AGC_GAIN = 4
 };
 double GetRXAMeter(int channel, int meterType);
+// TXA meter readouts (TXA.h txaMeterType), written once per DSP block by the
+// channel worker and -400 before the first block and after a flush. ALC_GAIN is
+// the ALC's gain at the block's END: positive dB = reduction. PK/AV are dB re
+// unity. TXA_OUT_AV is left out: create_meter(enum_gain = -1) stores a pointer
+// over it (pmtupdate[-1]) at open.
+enum AetherWdspTxMeter
+{
+    AETHER_WDSP_TXA_MIC_PK = 0,
+    AETHER_WDSP_TXA_MIC_AV = 1,
+    AETHER_WDSP_TXA_EQ_PK = 2,
+    AETHER_WDSP_TXA_EQ_AV = 3,
+    AETHER_WDSP_TXA_LVLR_PK = 4,
+    AETHER_WDSP_TXA_LVLR_AV = 5,
+    AETHER_WDSP_TXA_LVLR_GAIN = 6,
+    AETHER_WDSP_TXA_CFC_PK = 7,
+    AETHER_WDSP_TXA_CFC_AV = 8,
+    AETHER_WDSP_TXA_CFC_GAIN = 9,
+    AETHER_WDSP_TXA_COMP_PK = 10,
+    AETHER_WDSP_TXA_COMP_AV = 11,
+    AETHER_WDSP_TXA_ALC_PK = 12,
+    AETHER_WDSP_TXA_ALC_AV = 13,
+    AETHER_WDSP_TXA_ALC_GAIN = 14,
+    AETHER_WDSP_TXA_OUT_PK = 15
+};
+double GetTXAMeter(int channel, int meterType);
 
 // ── Neural Noise Reduction (NNR, nnr.c — new in WDSP 2.10) ────────────────
 //
@@ -549,6 +608,21 @@ void SynchronizeChannelWorkerForTest(int channel);
 // Queues a correction-file restore on a TX channel's PureSignal correction
 // thread. AetherSDR calls it only from wdsp_calcc_teardown_test (patch 22).
 void PSRestoreCorr(int channel, char* filename);
+
+// PureSignal (calcc.c), driven by core/dsp/WdspChannel's pureSignal*() wrappers
+// for the Hermes-Lite 2 (Hl2PureSignal). TX channels only.
+void pscc(int channel, int size, double* tx, double* rx);
+void PSSaveCorr(int channel, char* filename);
+void SetPSRunCal(int channel, int run);
+void SetPSMox(int channel, int mox);
+void GetPSInfo(int channel, int* info);
+void SetPSControl(int channel, int reset, int mancal, int automode, int turnon);
+void SetPSLoopDelay(int channel, double delay);
+void SetPSMoxDelay(int channel, double delay);
+double SetPSTXDelay(int channel, double delay);
+void SetPSHWPeak(int channel, double peak);
+void GetPSMaxTX(int channel, double* maxtx);
+void SetPSFeedbackRate(int channel, int rate);
 
 #ifdef __cplusplus
 }

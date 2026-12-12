@@ -842,7 +842,7 @@ could read the slot the worker is still copying. With the copy first, "ready"
 means "in the ring". The reorder moves no value and changes no count; it only
 moves when the count becomes visible.
 
-**Who it reaches.** `Hl2TxDsp` (TXA build) calls `GetChannelOutputReady()`
+**Who it reaches.** `Hl2TxDsp` calls `GetChannelOutputReady()`
 through `WdspChannel::outputReady()` before every exchange; nothing else calls
 it. The reorder applies to every channel, blocking and non-blocking; in
 blocking mode the host is released by `Sem_OutReady`, which is signalled after
@@ -1300,3 +1300,69 @@ stop-and-flush wait". With the patch, all of `wdsp_channel_test` passes.
 
 Drop this if upstream narrows the condition itself, or if `WdspChannel` ever
 clocks a stopping channel's ramp out before handing control to WDSP.
+
+## Patch 24 — the FM squelch publishes whether its gate is open (#6552)
+
+`fmsq` keeps its gate in `a->state` and exposes no getter, so a host that
+wants to show the operator whether the FM squelch is open has nothing to
+read. Reading `state` from another thread would be a data race.
+
+The patch adds `long gatePublished` to `struct _fmsq` (`upstream/fmsq.h`).
+`xfmsq()` stores `state != MUTED` into it with `InterlockedExchange` once per
+processed block, after the per-sample loop; `flush_fmsq()` stores 0. The new
+`GetRXAFMSQGateOpen(channel)` (`upstream/fmsq.c`, declared in `upstream/wdsp.h`,
+`upstream/fmsq.h` and `include/aether_wdsp.h`) reads it with the port's
+`InterlockedAnd(&x, ~0L)` atomic-load idiom, the same as
+`GetRXAWBFMStereoIndicator`, and takes no lock. INCREASE, UNMUTED, TAIL and
+DECREASE all pass audio and count as open. A stage that is not running does
+not update the value, so the caller reads it only while it has the stage
+running. `create_fmsq()` allocates with `malloc0`, so a new stage reads 0.
+
+Marked `// AetherSDR patch 24` in `upstream/fmsq.c` and `upstream/fmsq.h`.
+
+**Covered by** `wdsp_channel_test` (the FM squelch gate checks): noise alone
+closes the gate at level 100 and opens it at level 1, read through this
+getter.
+
+**Upstream status.** Not reported.
+
+Drop this if upstream adds an equivalent getter.
+
+## Patch 25 — the TX compressor can be bypassed without stopping it (#7747)
+
+`SetTXACompressorRun(ch, 0)` is the only way upstream to take the compressor out
+of the audio, and it calls `TXASetupBPFilters()`, which takes `bp1` out of the
+chain as well (`TXA.c`, `bp1.p->run = 0` unless the compressor runs) and
+redesigns `bp0` under `csDSP`. Mid-stream that removes `bp1`'s delay from the
+signal: offline it splattered +86 dB above the reference (hl2-lab
+`runs/maxi-release-steps-2026-11`, "before (flip)" rows). At 0 dB gain the
+compressor is not out of the audio either: `xcompressor()` still clips every
+sample whose magnitude exceeds 1.0 (`compress.c`), and `bp0` overshoots.
+
+The patch adds `int bypass` to `struct _compressor` (`upstream/compress.h`). With
+`bypass` set, `xcompressor()` does what it does at unity gain below its clip
+level: it keeps the real part and zeroes Q, which `bp1` then restores to the
+analytic signal (a plain copy would leave Q in and `bp1`'s gain of 2 would raise
+the level 6 dB). So there is no gain and no clip, while `run` stays 1 and `bp1`
+keeps running: the chain's delay, passband and level do not change.
+The new `SetTXACompressorBypass(channel, bypass)` (`upstream/compress.c`,
+declared in `upstream/wdsp.h`, `upstream/compress.h` and
+`include/aether_wdsp.h`) assigns it under `csDSP` and redesigns nothing.
+`create_compressor()` allocates with `malloc0`, so a new compressor is not
+bypassed.
+
+`Hl2TxDsp` uses it when the owner policy takes compression from the radio while
+an over runs: the compressor is bypassed before the block that released it is
+processed, and its run flag drops at the next over.
+
+Marked `// AetherSDR patch 25` in `upstream/compress.c` and `upstream/compress.h`.
+
+**Covered by** `wdsp_tx_stages_test` T-COMP-5: bypassed at 12 dB is sample for
+sample the compressor at 0 dB below its clip; it keeps `bp1`'s delay; a hot input
+passes it unclipped (`COMP_PK`); switched on mid-stream at 0 dB it changes not a
+sample. `hl2_tx_voice_owners_test` T-OWN-9 checks the HL2's hand-off with it.
+
+**Upstream status.** Not reported.
+
+Drop this if upstream adds an equivalent, or if the HL2 stops releasing a
+compressor mid-over.

@@ -7,7 +7,7 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-project(AetherSDR VERSION 26.11.1 LANGUAGES C CXX)
+project(AetherSDR VERSION 26.12.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,7 @@ option(REQUIRE_ASR_GPU "Fail if no ASR GPU backend (Vulkan/Metal) is enabled (us
 option(REQUIRE_ASR_SHERPA "Fail if sherpa-onnx is not found (non-whisper ASR backend; use for release builds)" OFF)
 option(ENABLE_RADE "Build with RADE digital voice support (uses vendored Opus snapshot)" ON)
 option(ENABLE_DSTAR "Build the local D-STAR waveform helper (vendored smartsdr-dsp/ThumbDV)" ON)
+option(ENABLE_DATA2G "Build the Data2G HF data modem core (vendored, receive-only monitor; RFC #7159)" ON)
 option(AETHER_GPU_SPECTRUM "Enable QRhi GPU spectrum rendering" ON)
 option(ENABLE_SPECBLEACH "Enable NR4 spectral bleach noise reduction" ON)
 option(ENABLE_DFNR "Enable DFNR DeepFilterNet3 noise reduction" ON)
@@ -167,77 +168,6 @@ else()
 endif()
 option(ENABLE_RTL "Enable the experimental receive-only RTL-SDR backend" ON)
 option(REQUIRE_RTL "Fail configuration unless the RTL backend and float FFTW are available" OFF)
-# Which SSB modulator the Hermes-Lite 2 transmit path is BUILT with. There is
-# no runtime switch and there must not be one: two silent transmit paths are
-# worse than one, and Hl2TxDsp.cpp records that the prior TXA attempt failed
-# SILENTLY. A compile flag gives a way back without giving an operator a way to
-# be on the wrong one (#5678).
-#
-# ON  — WDSP's TXA chain. The migration's payoff is the LOW EDGE: measured
-#       opposite-sideband suppression on the {150, 3000} DIGU/DIGL passband
-#       goes from 22 dB at 150 Hz to past this instrument's numerical floor.
-#       At 1 kHz the incumbent already reads 87 dB against EP2's ~96 dB
-#       signed-16-bit wire (MetisProtocol.cpp, ep2WriteTxIq), so TXA's
-#       advantage THERE is below the wire and unusable.
-# OFF — the in-tree phasing modulator, unchanged. The fallback for a machine or
-#       a report where TXA misbehaves. SSB and digital only: AM, DSB and FM
-#       stay receive-only in this build.
-#
-#       THIS LINE USED TO SAY "kept building and kept tested" AND THE FLIP
-#       BELOW MAKES THAT FALSE. `grep AETHER_HL2_TX_TXA .github/workflows/*.yml`
-#       returns nothing: no job sets the flag either way, so the DEFAULT is the
-#       only thing CI compiles. While the default was OFF that sentence was
-#       true for free. Flipping it means nothing in the tree builds OFF —
-#       hl2_txdsp_test's `#if !AETHER_HL2_TX_TXA` block stops compiling, its
-#       `#else` crest-factor assertion with it, and the phasing translation
-#       unit stops being syntax-checked at all.
-#
-#       THE WAY BACK EXISTS ONLY WHILE IT STILL COMPILES, AND NOTHING WOULD
-#       NOTICE WHEN IT STOPPED. That is this project's third instance of one
-#       failure class in a week: #5706 was aethercore not compiling with
-#       ENABLE_DFNR=OFF, #5767 is main not compiling without hidapi, and both
-#       are the same shape — an optional path that no job exercises. Naming it
-#       here rather than repeating it. Raised by aethersdr-agent on #5779.
-#
-# DEFAULT OFF, DELIBERATELY, AND NOT BECAUSE TXA IS DOUBTED. The approval on
-# #5678 was conditional: keep the phasing modulator behind a switch "until the
-# TXA path passes the extended suite AND HAS HAD HARDWARE TIME. The
-# silent-failure argument doesn't expire on merge." The extended suite passes.
-# The hardware time does not exist yet -- docs/hl2-txa-configuration-diff.md §7
-# opens "No hardware. No radio was keyed. No antenna port was observed," and
-# every figure in this branch is a unit test reading emitted IQ above the
-# 16-bit EP2 wire.
-#
-# Defaulting ON would have made the first person to key TXA on the air someone
-# who did not choose to. OFF cost the identical way back -- one cmake flag --
-# and made that person a volunteer.
-#
-# THE VOLUNTEER WAS ON8ST, AND THE CONDITION THIS COMMENT SET IS MET.
-# The line above used to end "flip the default when an operator has keyed it
-# into a dummy load and then onto an antenna, and say in the commit who did."
-# Stan Claes (ON8ST) did both on his Hermes-Lite 2, board id 6, gateware 74,
-# on 2026-09-17, against this exact code:
-#
-#   DUMMY LOAD  two overs of 5 s, 1 kHz tone, 40 % drive. Power up within
-#               ~270 ms, steady 0.47-0.50 W, SWR 1.00-1.13, ALC at 0 dB gain
-#               and -19.99 dBFS, clean unkey both times.
-#   ANTENNA     two overs of 5 s on 3.695 MHz USB through a fan dipole, after a
-#               spoken identification. Steady 0.49-0.52 W, SWR 1.57-1.69, clean
-#               unkey both times.
-#
-# THE SWR IS THE CORROBORATION, not the power. 1.6 on the antenna against 1.07
-# into the load is a real mismatch where a real mismatch belongs; the power
-# figures alone could not tell the two apart. In both runs the SECOND over was
-# indistinguishable from the first, which is the property the reset fix in this
-# same PR series is about.
-#
-# The hardware time that #5678's approval asked for -- and that
-# docs/hl2-txa-configuration-diff.md §7 recorded as absent, "No hardware. No
-# radio was keyed. No antenna port was observed." -- now exists, and it is named
-# rather than asserted.
-option(AETHER_HL2_TX_TXA
-       "Hermes-Lite 2 transmit modulator: ON (default) uses WDSP's TXA chain, OFF the in-tree phasing modulator (SSB only)"
-       ON)
 # Lets AETHER_FIRMWARE_CATALOG and AETHER_FIRMWARE_TRUST_KEYS replace the
 # firmware catalog and add firmware-signing keys, for testing a publisher's own
 # builds. Off by default and never for release: a release build installs only
@@ -882,10 +812,14 @@ set(AETHER_SETTINGS_SOURCES
 )
 
 set(CORE_SOURCES
+    src/models/ConnectionWorkspace.cpp
     src/core/control/ControlProtocolCodec.cpp # aetherd v1 bounded JSON envelopes
     src/core/control/ControlResourceStore.cpp # typed snapshots and revisions
     src/core/control/ControlSession.cpp       # subscriptions and bounded event queues
     src/core/control/ControlCredentials.cpp   # explicit credential identity, not TX grants
+    src/core/control/ControlPairing.cpp  # aetherd remote clients: pairing (aetherd-remote-clients.md)
+    src/core/control/VaultPairingIssuer.cpp  # aetherd remote clients: paired credentials into the vault
+    src/core/control/DiscoveryResponder.cpp  # aetherd remote clients: LAN advertisement (aetherd-remote-backend.md §1)
     src/core/control/ControlCredentialVault.cpp # OS-vault-only, explicit provisioning composition
     src/core/control/ControlCredentialProvisioner.cpp
     src/core/control/ControlInputPump.cpp     # bounded input turns and terminal authority lifetime
@@ -897,6 +831,7 @@ set(CORE_SOURCES
     src/core/control/RadioConnectionTarget.h  # socket-free connection intent seam
     src/core/backends/ModelRadioConnectionTarget.cpp # native translation and lifecycle
     src/core/control/RadioResourceAdapter.cpp # normalized model resources
+    src/core/control/AppControlHost.cpp # the app serving the local endpoint (--control-socket)
     src/core/control/RadioTelemetryAdapter.cpp # bounded read-only telemetry
     src/core/control/ModelSliceFrequencyTarget.cpp # validated non-keying intents
     src/core/control/ModelReceiveControlTarget.cpp # typed receive operations
@@ -905,16 +840,33 @@ set(CORE_SOURCES
     src/core/discovery/RadioDiscoverySource.h  # socket-free discovery interface (AUTOMOC)
     src/core/backends/LocalRadioDiscoverySource.cpp  # native discovery below the vendor seam
     src/core/backends/MemoryWireCodec.cpp    # memory kv-set decode, shared by Flex + local bank
+    src/core/backends/flex/FlexReceiveData.cpp
+    src/core/backends/flex/FlexBackend_ReceiveData.cpp
+    src/core/backends/flex/FlexDisplayStatus.cpp
+    src/core/backends/flex/FlexLanSession.cpp
+    src/core/backends/flex/FlexCommandSession.cpp
+    src/core/backends/flex/FlexBackend_Commands.cpp
     src/core/backends/flex/FlexBackend.cpp   # aetherd RFC step 2.2 (§5.5)
+    src/core/backends/flex/FlexRadioStatus.cpp
+    src/core/backends/flex/FlexCwControls.cpp
     src/core/backends/flex/FlexModelControls.cpp
     src/core/backends/flex/FlexSetupControls.cpp
+    src/core/backends/flex/FlexTransmitServices.cpp
+    src/core/backends/flex/FlexSetupStatus.cpp
+    src/core/backends/flex/FlexTransmitServiceStatus.cpp
+    src/core/backends/flex/FlexSessionControls.cpp
     src/core/backends/flex/FlexUtilityControls.cpp
     src/core/backends/flex/FlexStoredControls.cpp
+    src/core/backends/flex/FlexSliceStatus.cpp
+    src/core/backends/flex/FlexTransferControls.cpp
     src/core/backends/flex/FlexCwxControls.cpp
     src/core/backends/flex/FlexWaveformEnvControls.cpp
     src/core/backends/flex/FlexNtpSourceControls.cpp
     src/core/backends/flex/FlexSliceLifecycleControls.cpp
     src/core/backends/flex/FlexPanControls.cpp
+    src/core/backends/flex/FlexAudioControls.cpp
+    src/core/backends/flex/FlexStatusIngress.cpp
+    src/core/backends/flex/FlexStatusDecoders.cpp
     src/core/backends/flex/FlexPttStopTracker.cpp # operation-bound LAN PTT evidence
     src/core/backends/flex/FlexPttWireSession.cpp
     src/core/backends/flex/RadioConnection.cpp  # SmartSDR TCP command/reply/status wire
@@ -936,6 +888,7 @@ set(CORE_SOURCES
     src/core/backends/hl2/Hl2Spectrum.cpp    # aetherd HL2 Phase 1a (FFT panadapter, FFTW)
     src/core/backends/hl2/Hl2RxDsp.cpp       # aetherd HL2 Phase 1a (IQ -> WdspChannel demod + spectrum)
     src/core/backends/hl2/Hl2TxDsp.cpp       # SSB transmit chain (TX audio -> baseband IQ)
+    src/core/backends/hl2/Hl2PureSignal.cpp  # PureSignal controller around WDSP calcc (HL2)
     src/core/backends/hl2/Hl2Backend.cpp     # aetherd HL2 Phase 1b (IRadioBackend impl)
     src/core/backends/hl2/Hl2Discovery.cpp   # aetherd HL2 Phase 1c (HPSDR discovery -> picker)
     src/core/backends/hl2/Hl2TelemetryPoller.cpp # stream-free telemetry on port 1025 (#15)
@@ -952,6 +905,7 @@ set(CORE_SOURCES
     src/core/backends/anan/AnanDroopCalibrator.cpp # live, in-app DDC0 droop calibration sweep
     src/core/backends/anan/AnanDroopDefaults.cpp   # derived per-gateware droop defaults (generated data)
     src/core/backends/anan/AnanBackend.cpp   # aetherd ANAN P2 Phase 1b (IRadioBackend impl)
+    src/core/backends/ReconnectBusyProbe.cpp # automatic reconnect never takes a busy HPSDR radio
     src/core/backends/anan/AnanSettings.cpp  # owned config object, "Anan" root key (Principle V)
     src/core/backends/icom/IcomProtocol.cpp  # IcomCIV Phase 0 (RS-BA1 UDP transport)
     src/core/backends/icom/CivCodec.cpp      # IcomCIV Phase 1 (CI-V command plane, transport-free)
@@ -965,8 +919,16 @@ set(CORE_SOURCES
     src/core/backends/icom/IcomModels.cpp    # IcomCIV Phase 5 (per-model capability table)
     src/core/backends/icom/IcomControls.cpp  # the CI-V control registry (controls.map / controls.scrub)
     src/core/backends/icom/IcomCivBackend.cpp # IcomCIV (IRadioBackend impl)
+    src/core/backends/icom/IcomCivBackend_DualReceiver.cpp
     src/core/backends/icom/IcomSettings.cpp  # owned config, "Icom" root key (Principle V)
     src/core/backends/icom/IcomCredentials.cpp # password -> keychain, NEVER settings
+    # Remote aetherd engines (family "aetherd", docs/aetherd-remote-backend.md):
+    # the socket-free pieces build everywhere; the backend needs Qt WebSockets.
+    src/core/backends/aetherd/RemoteEngineCredentials.cpp
+    src/core/backends/aetherd/RemoteEngineMapping.cpp
+    src/core/backends/aetherd/RemoteEngineScheduler.cpp
+    src/core/backends/aetherd/RemoteEngineStore.cpp      # paired engines: settings + keychain token
+    src/core/backends/aetherd/RemoteEngineDiscovery.cpp  # AETHERD-DISCOVER 1 on UDP 4996
     src/core/dsp/FftwPlannerLock.cpp # the one process-global FFTW planner lock (#5895)
     src/core/dsp/SpectralEnvelope.cpp # FFT De-comb (cepstral true envelope)
     src/core/dsp/WdspChannel.cpp
@@ -980,6 +942,8 @@ set(CORE_SOURCES
     src/core/RtlSliceSettings.cpp   # RFC #5468 persistence foundation
     src/core/RtlDeviceSettings.cpp  # accepted per-device calibration and IQ controls
     src/core/GpuSelector.cpp
+    src/core/FatalSignalRelease.cpp   # termination signals release the radio, any family
+    src/core/HostTransmitPolicy.cpp   # whether this process offers host-keyed transmit
     src/core/QtAudioBackendGuard.cpp  # pre-QApplication: keeps Qt 6.12 off a crashing PipeWire backend
     src/core/AgcTCalibrator.cpp
     src/core/AdaptiveFilterEngine.cpp
@@ -1008,7 +972,6 @@ set(CORE_SOURCES
     src/core/ClientEq.cpp
     src/core/ClientComp.cpp
     src/core/ClientGate.cpp
-    src/core/ClientDeEss.cpp
     src/core/ClientTube.cpp
     src/core/ClientPudu.cpp
     src/core/ClientPuduMonitor.cpp
@@ -1024,6 +987,7 @@ set(CORE_SOURCES
     src/core/CwxLocalKeyer.cpp
     src/core/IambicKeyer.cpp
     src/core/TxCoordinator.cpp
+    src/core/TxProcessingSettings.cpp   # per-radio TxProcessing document (HL2 voice stages)
     src/core/TxGrantManager.cpp
     src/core/SpectralNR.cpp
     src/core/TimeFrameVoter.cpp
@@ -1033,8 +997,13 @@ set(CORE_SOURCES
     src/core/DecoderPcmAdapter.cpp
     src/core/AetherClockSettings.cpp
     src/core/MiniPanSettings.cpp
+    src/core/TxOffDelaySettings.cpp
     src/core/Ctr2RelaySettings.cpp
     src/core/GreenHeronProtocol.cpp
+    src/core/MicrohamTrioProtocol.cpp
+    src/core/MicrohamTrioWebSocket.cpp
+    src/core/MicrohamTrioSession.cpp
+    src/core/MicrohamTrioTcpTransport.cpp
     src/core/PacketLossConcealment.cpp
     src/core/PerfTelemetry.cpp
     src/core/MemoryTelemetry.cpp
@@ -1057,6 +1026,7 @@ set(CORE_SOURCES
     src/core/Ctr2HidPort.cpp
     src/core/Ctr2HidThreadPort.cpp
     src/core/Ctr2UsbRelay.cpp
+    src/core/TciLocalClient.h
     src/core/SmartCatProtocol.cpp
     src/core/SmartCatSession.cpp
     src/core/OtrspProtocol.cpp
@@ -1091,9 +1061,18 @@ set(CORE_SOURCES
     src/core/TciServer.cpp
     src/models/DaxReceiveModel.cpp
     src/core/TciRxConverter.cpp
+    src/core/TciIqDecimator.cpp
     src/core/TciPeerProcess.cpp
     src/core/TciProtocol.cpp
     src/core/TciRoutingState.cpp
+    src/core/TciExtensionSet.cpp
+    src/core/TciHl2Extension.cpp
+    src/core/TciExtensionNotice.cpp
+    src/core/TciTxPassbandExtension.cpp
+    src/core/TciRxGainExtension.cpp
+    src/core/TciAntennaExtension.cpp
+    src/core/TciSpanExtension.cpp
+    src/core/TciTxPowerExtension.cpp
     src/core/RadioCertification.cpp
     src/core/TciTrxMap.cpp
     src/core/MqttClient.cpp
@@ -1122,6 +1101,7 @@ set(CORE_SOURCES
     src/core/VkampConnection.cpp
     src/core/Kpa1500Protocol.cpp
     src/core/Kpa1500Connection.cpp
+    src/core/Kpa1500Discovery.cpp
     src/core/RfkitProtocol.cpp
     src/core/RfkitConnection.cpp
     src/core/LpMeterProtocol.cpp
@@ -1132,6 +1112,13 @@ set(CORE_SOURCES
     src/core/TailnetShimTokenStore.cpp
     src/core/TailnetShimDownloader.cpp  # pinned, SHA-256-verified image download (RFC #6271 D2)
     src/core/RadioHealthClient.cpp    # radio health agent readout (tools/radio-health)
+    src/core/GpsdSkyClient.cpp        # AetherGPS sky view: gpsd on the radio (tools/aether-gps)
+    src/core/AetherGpsPackage.cpp     # the bundled AetherGPS packages and their pins
+    src/core/RadioAgentClient.cpp     # shared client + spot feed for the receivers below
+    src/core/WsprAgent.cpp            # WSPR receiver on the radio (tools/wspr-agent)
+    src/core/WsprAgentClient.cpp
+    src/core/Ft8Agent.cpp             # FT8 receiver on the radio (tools/ft8-agent), RFC #7114
+    src/core/Ft8AgentClient.cpp
     src/core/TailnetLinkTelemetry.cpp   # link telemetry from the shim, for Network Diagnostics
     src/core/WaveformUploadState.cpp
     src/core/LegacyWaveformPackage.cpp
@@ -1171,6 +1158,7 @@ set(CORE_SOURCES
     src/core/OpusTxPacer.cpp
     src/core/SpecbleachFilter.cpp
     src/core/CwDecoder.cpp
+    src/core/TuningEstimator.cpp # CW tuning indicator: tone offset + confidence (#1494)
     src/core/CwCallsignSpotter.cpp
     src/core/CallsignInfo.cpp
     src/core/QrzClient.cpp
@@ -1180,6 +1168,7 @@ set(CORE_SOURCES
     src/core/SpectrogramBuffer.cpp
     src/core/SignalClassifier.cpp
     src/core/Resampler.cpp
+    src/core/ReceiverAudioMixer.cpp
     src/core/NvidiaAfxFilter.cpp
     src/core/NvidiaAfxPack.cpp
     src/core/DeepFilterFilter.cpp
@@ -1196,6 +1185,7 @@ set(CORE_SOURCES
     src/core/SystemInventory.cpp
     src/core/DeviceDiagnostics.cpp
     src/core/SerialPortController.cpp
+    src/core/SerialOpenError.cpp
     src/core/FlexControlManager.cpp
     src/core/OpusCodec.cpp
     src/core/CtyDatParser.cpp
@@ -1224,6 +1214,12 @@ set(CORE_SOURCES
     src/core/tnc/KissFraming.cpp
     src/core/tnc/KissTncServer.cpp
     src/core/tnc/TncTerminal.cpp
+    src/core/hfgateway/ModemHostProtocol.cpp
+    src/core/hfgateway/ModemHostSession.cpp
+    src/core/hfgateway/ModemHostClient.cpp
+    src/core/hfgateway/HfGatewayConfig.cpp
+    src/core/hfgateway/HfGatewaySettings.cpp
+    src/models/HfGatewayModemModel.cpp
     src/core/pms/PmsMailbox.cpp
     src/core/aprs/AprsPacket.cpp
     src/core/aprs/AprsStationList.cpp
@@ -1256,21 +1252,39 @@ if(WIN32)
 endif()
 
 set(MODEL_SOURCES
+    src/models/RadioSwrValidityFilter.cpp
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
+    src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
+    src/models/Data2gReceiveModel.cpp
+    src/models/Data2gSessionModel.cpp
     src/models/AprsDigipeaterModel.cpp
     src/models/Nr2SettingsModel.cpp
     src/models/Rn2SettingsModel.cpp
+    src/models/RadioModel_ReceiveData.cpp
     src/models/RadioModel.cpp
+    src/models/RadioModel_DaxTx.cpp
     src/models/RadioModel_Setup.cpp
+    src/models/RadioModel_TransmitServices.cpp
+    src/models/RadioModel_SetupObservations.cpp
+    src/models/RadioModel_SessionControls.cpp
     src/models/RadioModel_Administration.cpp
     src/models/RadioModel_Utilities.cpp
     src/models/RadioModel_StoredControls.cpp
+    src/models/RadioModel_RadioObservations.cpp
+    src/models/RadioModel_TransferControls.cpp
     src/models/RadioModel_WaveformEnv.cpp
     src/models/RadioModel_NtpSources.cpp
     src/models/RadioModel_SliceLifecycle.cpp
+    src/models/RadioModel_SliceObservations.cpp
+    src/models/RadioModel_DisplayObservations.cpp
     src/models/RadioModel_PanControls.cpp
+    src/models/RadioModel_AudioControls.cpp
     src/models/RadioModel_TxCoordinator.cpp
+    src/models/RadioModel_TxTimeout.cpp
+    src/models/TxTimeoutGuard.cpp
+    src/models/HostCwTextKeyer.cpp
+    src/models/HostCwTextEngine.cpp
     src/models/TxController.cpp
     src/models/DeclaredBands.cpp
     src/models/RadioSession.cpp
@@ -1299,9 +1313,12 @@ set(MODEL_SOURCES
     src/models/DigitalVoiceWaveformHistory.cpp
     src/models/BandSettings.cpp
     src/models/BandPlanManager.cpp
+    src/models/ClientTransverter.cpp
     src/models/XvtrPolicy.cpp
     src/models/AntennaGeniusModel.cpp
     src/models/GreenHeronModel.cpp
+    src/models/MicrohamTrioModel.cpp
+    src/models/MicrohamTrioRadioLink.cpp
     src/models/AetherClockModel.cpp
     src/models/Ctr2ProxyModel.cpp
     src/models/FirmwareInstallModel.cpp
@@ -1323,6 +1340,9 @@ set(GUI_SOURCES
     src/gui/MainWindow_Menus.cpp
     src/gui/MainWindow_Session.cpp
     src/gui/MainWindow_Shortcuts.cpp
+    src/gui/MainWindow_ControlActions.cpp
+    src/gui/ControlActionRegistry.cpp
+    src/gui/ShortcutTooltips.cpp
     src/gui/MainWindow_DigitalModes.cpp
     src/gui/MainWindow_Spots.cpp
     src/gui/MainWindow_SwrSweep.cpp
@@ -1353,6 +1373,8 @@ set(GUI_SOURCES
     src/gui/map/WeatherRadarTileLayer.cpp
     src/gui/PskReporterMapDialog.cpp
     src/gui/GpsLocationDialog.cpp
+    src/gui/GpsSkyPlot.cpp
+    src/gui/AetherGpsTools.cpp
     src/gui/AgcCalibrationDialog.cpp
     src/gui/AudioDeviceChangeDialog.cpp
     src/gui/WfmDeviceDialog.cpp
@@ -1361,7 +1383,10 @@ set(GUI_SOURCES
     src/gui/ConnectedStationsDialog.cpp
     src/gui/PanadapterMessageOverlay.cpp
     src/gui/PanadapterMessageOverlay.h
+    src/gui/AgentControlBadge.h
+    src/gui/StatusBarMessageOverlay.h
     src/gui/PanadapterRenderScheduler.cpp
+    src/gui/WindowRepaintScheduler.cpp
     src/gui/SpectrumWidget.cpp
     src/gui/SpectrumWidget_TimeMarkers.cpp
     src/gui/WaterfallHistoryBuffer.cpp
@@ -1374,6 +1399,7 @@ set(GUI_SOURCES
     src/gui/SliceLabel.cpp
     src/gui/VfoWidget.cpp
     src/gui/DspAdvancedControls.cpp
+    src/gui/TuningIndicatorBar.cpp # CW tuning indicator bar in the VFO flag (#1494)
     src/gui/VfoDisplayDefaults.cpp
     src/gui/SplitAudioProfile.cpp
     src/gui/SmartMtrWidget.cpp
@@ -1391,6 +1417,8 @@ set(GUI_SOURCES
     src/gui/AprsRateGraph.cpp
     src/gui/DStarAccessibility.cpp
     src/gui/DStarModemPage.cpp
+    src/gui/Data2gMonitorPage.cpp
+    src/gui/HfGatewayPage.cpp
     src/gui/AprsMessagesDialog.cpp
     src/gui/AprsSymbolIcons.cpp
     src/gui/FlexControlDialog.cpp
@@ -1416,6 +1444,8 @@ set(GUI_SOURCES
     src/gui/WaveformsDialog.cpp
     src/gui/WaveformEnvironmentDialog.cpp
     src/gui/TailnetShimDialog.cpp
+    src/gui/WsprConfigureWindow.cpp
+    src/gui/Ft8ConfigureWindow.cpp
     src/gui/QrCodeImage.cpp
     src/gui/ClientRxDspApplet.cpp
     src/gui/DragValuePopup.cpp
@@ -1473,14 +1503,15 @@ set(GUI_SOURCES
     src/gui/KiwiPublicReceiverPicker.cpp
     src/gui/FavoritesPickerDialog.cpp
     src/gui/RxApplet.cpp
+    src/gui/BandApplet.cpp
     src/gui/AdaptiveFilterControls.cpp
     src/gui/FilterPassbandWidget.cpp
     src/gui/AnalogMeterFaceTheme.cpp
-    src/gui/RadioSwrValidityFilter.cpp
     src/gui/SMeterGeometry.cpp
     src/gui/SMeterWidget.cpp
     src/gui/CrossNeedleMeterGeometry.cpp
     src/gui/CrossNeedleMeterWidget.cpp
+    src/gui/CrossNeedleRangeSelector.cpp
     src/gui/CrossNeedleMeterApplet.cpp
     src/gui/CrossNeedleMeterSettings.cpp
     src/gui/VuMeterSettings.cpp
@@ -1497,6 +1528,8 @@ set(GUI_SOURCES
     src/gui/WaveformWidget.cpp
     src/gui/AetherClockApplet.cpp
     src/gui/WfmApplet.cpp
+    src/gui/PureSignalApplet.cpp
+    src/gui/TxProcApplet.cpp
     src/gui/WfmLockScope.cpp
     src/gui/ClockAlignmentWidget.cpp
     src/gui/ClientEqApplet.cpp
@@ -1540,9 +1573,6 @@ set(GUI_SOURCES
     src/gui/ClientGateEditor.cpp
     src/gui/StripGatePanel.cpp
     src/gui/ClientGateLevelView.cpp
-    src/gui/ClientDeEssApplet.cpp
-    src/gui/ClientDeEssCurveWidget.cpp
-    src/gui/StripDeEssPanel.cpp
     src/gui/ClientTubeApplet.cpp
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/ClientTubeEditor.cpp
@@ -1814,6 +1844,80 @@ target_include_directories(aether_afskdemod PUBLIC
 target_compile_features(aether_afskdemod PUBLIC cxx_std_20)
 message(STATUS "AetherAFSKDemod: Direwolf profile-A (VHF 1200 baud), GPL-2.0-or-later")
 
+# Data2G HF data modem core (RFC #7159). The data2g_core target's sources from
+# upstream release v0.5.0, verbatim: see third_party/data2g/README.aethersdr.md.
+# Artistic-2.0 with upstream's interface exception (LICENSE_exception), with
+# pocketfft (BSD-3-Clause) vendored by upstream.
+#
+# The flags below are upstream's and are load-bearing: the on-air format is
+# checked bit for bit against a Python reference, so no fast-math and no FMA
+# contraction. GCC's -O2 cost model leaves three hot loops scalar, hence -O3
+# on those files only (optimization never reassociates without fast-math).
+#
+# One definition is ours: POCKETFFT_NO_MULTITHREADING. pocketfft otherwise
+# starts a pool of one thread per CPU core on the first batched transform and
+# keeps it for the life of the process. Measured, the monitor decodes no
+# faster with it. PUBLIC, because pocketfft is header-only and every
+# translation unit that sees it must agree.
+#
+# aether_hfdata is the only consumer. It keeps the core's include root to
+# itself: that root has audio/, tnc/, host/ and util/ directories that would
+# shadow AetherSDR's own.
+if(ENABLE_DATA2G)
+    file(GLOB_RECURSE AETHER_DATA2G_CORE_SOURCES CONFIGURE_DEPENDS
+        ${CMAKE_SOURCE_DIR}/third_party/data2g/core/*.cpp)
+    # The core's rig bridge is a TCP socket client that only upstream's Android
+    # app uses, and upstream already leaves it out on Windows. AetherSDR
+    # leaves it out everywhere: nothing here calls it, and the vendored core
+    # stays free of network code.
+    list(FILTER AETHER_DATA2G_CORE_SOURCES EXCLUDE REGEX "/core/rig/bridged?\\.cpp$")
+    add_library(aether_data2g_core STATIC ${AETHER_DATA2G_CORE_SOURCES})
+    target_include_directories(aether_data2g_core PUBLIC
+        ${CMAKE_SOURCE_DIR}/third_party/data2g/core)
+    target_include_directories(aether_data2g_core SYSTEM PUBLIC
+        ${CMAKE_SOURCE_DIR}/third_party/data2g/third_party/pocketfft)
+    target_compile_features(aether_data2g_core PUBLIC cxx_std_20)
+    target_compile_definitions(aether_data2g_core PUBLIC
+        DATA2G_VERSION="0.5.0"
+        POCKETFFT_NO_MULTITHREADING)
+    set_target_properties(aether_data2g_core PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+        CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(aether_data2g_core PRIVATE /fp:precise /w)
+    else()
+        target_compile_options(aether_data2g_core PRIVATE
+            -fno-fast-math -ffp-contract=off -w)
+    endif()
+    set_source_files_properties(
+        ${CMAKE_SOURCE_DIR}/third_party/data2g/core/polar/polar.cpp
+        ${CMAKE_SOURCE_DIR}/third_party/data2g/core/arq/predictor.cpp
+        ${CMAKE_SOURCE_DIR}/third_party/data2g/core/gfldpc/gfldpc.cpp
+        PROPERTIES COMPILE_OPTIONS
+        "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<NOT:$<CONFIG:Debug>>>:-O3>")
+    find_package(Threads REQUIRED)
+    target_link_libraries(aether_data2g_core PUBLIC Threads::Threads)
+    if(USE_SYSTEM_ZLIB)
+        target_link_libraries(aether_data2g_core PUBLIC PkgConfig::zlib)
+    else()
+        target_link_libraries(aether_data2g_core PUBLIC zlibstatic)
+    endif()
+
+    # The AetherSDR side of the seam, Qt-free. Neither class has a radio: the
+    # session adapter only asks to key, and nothing is wired to that request yet.
+    add_library(aether_hfdata STATIC
+        src/core/hfdata/Data2gMonitor.cpp
+        src/core/hfdata/Data2gSession.cpp
+    )
+    target_include_directories(aether_hfdata PUBLIC ${CMAKE_SOURCE_DIR}/src)
+    target_compile_features(aether_hfdata PUBLIC cxx_std_20)
+    set_target_properties(aether_hfdata PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(aether_hfdata PRIVATE aether_data2g_core)
+    message(STATUS "Data2G: vendored core 0.5.0 (receive-only monitor), Artistic-2.0")
+else()
+    message(STATUS "Data2G: disabled (-DENABLE_DATA2G=OFF)")
+endif()
+
 # Vendored SQLite amalgamation (public domain) — the client settings store
 # (RFC #4603). Deliberately NOT Qt6::Sql: the amalgamation needs no runtime
 # driver plugin in any deployment artifact and is usable before QApplication
@@ -1902,6 +2006,12 @@ target_compile_definitions(aethercore PRIVATE
     AETHER_FIRMWARE_DEV_OVERRIDES=$<BOOL:${AETHER_FIRMWARE_DEV_OVERRIDES}>
     AETHER_UPDATE_DEV_OVERRIDES=$<BOOL:${AETHER_UPDATE_DEV_OVERRIDES}>)
 target_link_libraries(aethercore PRIVATE aether_ctr2max_reg)  # core: Ctr2MaxRegistration
+if(ENABLE_DATA2G)
+    # models: Data2gReceiveModel, Data2gSessionModel. Without it the models
+    # still build and report themselves unavailable.
+    target_link_libraries(aethercore PRIVATE aether_hfdata)
+    target_compile_definitions(aethercore PRIVATE HAVE_DATA2G)
+endif()
 
 # Desktop-only implementations kept out of libaethercore. Their public headers
 # remain temporarily in src/core while call sites migrate. A library keeps the
@@ -1936,6 +2046,7 @@ target_link_libraries(AetherSDR PRIVATE
 add_executable(aetherd
     src/aetherd/main.cpp
     src/aetherd/CredentialStartup.cpp
+    src/aetherd/GracefulStop.cpp
     src/aetherd/GrantAdminClient.cpp
 )
 target_link_libraries(aetherd PRIVATE
@@ -2300,6 +2411,8 @@ if (ENABLE_ASR)
         src/asr/WhisperAsrBackend.cpp
         src/asr/RemoteAsrBackend.cpp
         src/asr/SherpaOnnxBackend.cpp # sherpa-onnx offline models (stub unless HAVE_SHERPA)
+        src/asr/LivePreviewAssembler.cpp # live-preview results -> per-segment text
+        src/asr/SherpaLivePreview.cpp # sherpa-onnx streaming preview (stub unless HAVE_SHERPA)
         src/core/Resampler.cpp   # standalone r8brain wrapper (24k->16k on the ASR worker)
     )
     target_include_directories(aetherasr PUBLIC src PRIVATE ${CMAKE_SOURCE_DIR}/third_party/r8brain)
@@ -2730,19 +2843,6 @@ target_link_libraries(AetherSDR PRIVATE
     ${CMAKE_DL_LIBS}   # dlopen/dlsym for tolerant X11 error handler (#1839)
 )
 
-# PUBLIC, not PRIVATE: tests/hl2_txdsp_test.cpp asserts a different
-# opposite-sideband floor for each modulator and has to know which one it
-# linked, and tests link aethercore. Defined in BOTH directions rather than
-# only when ON, so a source that reads it can be compiled with -Wundef and so
-# that "the flag was never plumbed" cannot look like "the flag is off".
-if(AETHER_HL2_TX_TXA)
-    target_compile_definitions(aethercore PUBLIC AETHER_HL2_TX_TXA=1)
-    message(STATUS "HL2 transmit modulator ... WDSP TXA (AETHER_HL2_TX_TXA=ON)")
-else()
-    target_compile_definitions(aethercore PUBLIC AETHER_HL2_TX_TXA=0)
-    message(STATUS "HL2 transmit modulator ... in-tree phasing modulator (AETHER_HL2_TX_TXA=OFF)")
-endif()
-
 if(Qt6SerialPort_FOUND)
     # PUBLIC: gui (MainWindow.cpp, RadioSetupDialog.cpp) uses QSerialPort and
     # #ifdef HAVE_SERIALPORT directly.
@@ -2757,6 +2857,9 @@ if(Qt6WebSockets_FOUND)
     target_compile_definitions(aethercore PUBLIC HAVE_WEBSOCKETS)
     target_sources(aethercore PRIVATE
         src/core/FreeDvClient.cpp
+        src/core/control/RemoteControlServer.cpp  # aetherd network listener (aetherd-remote-clients.md)
+        src/core/backends/aetherd/RemoteEngineBackend.cpp  # family "aetherd" (aetherd-remote-backend.md)
+        src/core/backends/aetherd/RemoteEnginePairing.cpp  # pairing.complete over wss://, code-pinned
     )
     target_sources(AetherSDR PRIVATE
         src/gui/FreeDvReporterDialog.cpp
@@ -3729,7 +3832,7 @@ include(GNUInstallDirs)
 
 if(LINUX AND NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
     # Keep pinned or non-system Qt loadable after install; explicit builder overrides win.
-    set_property(TARGET AetherSDR PROPERTY INSTALL_RPATH_USE_LINK_PATH TRUE)
+    set_property(TARGET AetherSDR aetherd PROPERTY INSTALL_RPATH_USE_LINK_PATH TRUE)
 endif()
 
 if(APPLE)
@@ -3771,6 +3874,17 @@ else()
                 DESTINATION lib/udev/rules.d
             )
         endif()
+    endif()
+    # The headless engine ships beside the app on Linux, so the AppImage (and
+    # an install made from it) can run it: `AetherSDR --aetherd [options]`.
+    # aetherd is always a target, but a build of the app alone (the x86_64
+    # AppImage builds only named targets) leaves no binary: OPTIONAL then
+    # installs without it.
+    if(LINUX)
+        install(TARGETS aetherd
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            OPTIONAL
+        )
     endif()
     if(LINUX AND HIDAPI_FOUND)
         install(FILES packaging/linux/70-aethersdr-ctr2.rules

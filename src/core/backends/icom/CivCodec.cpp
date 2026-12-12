@@ -57,6 +57,11 @@ std::vector<std::uint8_t> cmdPowerOn(std::uint8_t to, std::size_t extraPreambleB
     return frame;
 }
 
+std::vector<std::uint8_t> cmdPowerOff(std::uint8_t to)
+{
+    return buildFrameSub(to, cmd::kPower, 0x00);
+}
+
 // Which commands carry a subcommand is a per-command fact, not a positional
 // one. Treating every second byte as a subcommand would turn command 0x05's
 // first frequency digit into a "subcommand"; treating none of them as one
@@ -86,7 +91,10 @@ bool commandHasSubcommand(std::uint8_t command)
     // 0x26 is sub-addressed by VFO: 26 00 is the selected VFO, 26 01 the
     // unselected one. Without this the selector stays in the payload and every
     // mode/DATA/filter field is decoded one byte off.
+    case 0x25: // Absolute MAIN/SUB frequency on high-end receivers.
+    case 0x29: // Receiver-addressed command wrapper.
     case cmd::kVfoMode:
+    case cmd::kVfoControl:
         return true;
     default:
         return false;
@@ -812,6 +820,33 @@ std::vector<std::uint8_t> cmdSetRxAntenna(std::uint8_t to, bool rxAntenna)
     return buildFrameSub(to, cmd::kRxAntenna, 0x00, body);
 }
 
+std::vector<std::uint8_t> cmdReadReceiverAntenna(std::uint8_t to, std::uint8_t receiver)
+{
+    return buildFrameSub(to, 0x29, receiver, std::array{cmd::kRxAntenna});
+}
+
+std::vector<std::uint8_t> cmdSetReceiverAntenna(std::uint8_t to, std::uint8_t receiver,
+                                                AntennaSelection selection)
+{
+    return buildFrameSub(to, 0x29, receiver, std::array{
+        cmd::kRxAntenna, selection.port, static_cast<std::uint8_t>(selection.rxAntenna)});
+}
+
+bool isReceiverAntennaCommand(const CivFrame& frame)
+{
+    return frame.cmd == 0x29 && frame.hasSub && !frame.data.empty()
+        && frame.data.front() == cmd::kRxAntenna;
+}
+
+std::optional<AntennaSelection> decodeReceiverAntenna(const CivFrame& frame)
+{
+    if (!isReceiverAntennaCommand(frame) || frame.sub > 1 || frame.data.size() != 3
+        || frame.data[1] > 3 || frame.data[2] > 1) {
+        return std::nullopt;
+    }
+    return AntennaSelection{frame.data[1], frame.data[2] == 1};
+}
+
 std::vector<std::uint8_t> cmdReadRepeaterOffsetDirection(std::uint8_t to)
 {
     return buildFrame(to, cmd::kDuplex);
@@ -1522,7 +1557,7 @@ std::vector<std::uint8_t> cmdXitEnable(std::uint8_t to, bool on)
     return buildFrameSub(to, cmd::kTuneOffset, tuneOffset::kXitOnOff, body);
 }
 
-std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db)
+std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db, std::uint8_t selector)
 {
     // -20.0 .. +20.0 dB in 0.5 dB steps. Magnitude is two BCD bytes holding
     // four digits (10 / 1 / 0.1 / 0.01, the last fixed at 0), and the SIGN is a
@@ -1533,10 +1568,9 @@ std::vector<std::uint8_t> cmdScopeReference(std::uint8_t to, double db)
     // Round to the nearest half-dB the radio can actually represent.
     const int halfSteps = static_cast<int>(std::lround(std::abs(clamped) * 2.0));
     const int tenths    = halfSteps * 5;            // e.g. 20.5 dB -> 205
-    // FOUR bytes, and the first is the 0x27 family's leading fixed 0x00 — the
-    // same one 27 15 needs. See cmdScopeSpan for what omitting it costs.
+    // The leading byte is the scope selector, fixed at zero on single-receiver radios.
     const std::array<std::uint8_t, 4> body{
-        0x00,
+        selector,
         static_cast<std::uint8_t>((((tenths / 100) % 10) << 4) | ((tenths / 10) % 10)),
         static_cast<std::uint8_t>(((tenths % 10) << 4) | 0),
         static_cast<std::uint8_t>(negative ? 0x01 : 0x00),

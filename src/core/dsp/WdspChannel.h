@@ -123,6 +123,118 @@ public:
         bool operator==(const AnalogReceiveDsp&) const = default;
     };
 
+    // create_rxa()'s panel gain1 (RXA.c), used when rxPanelGain is unset.
+    static constexpr double kWdspDefaultRxPanelGain = 4.0;
+
+    // TXA voice stages, transmit only, in xtxa's order: phase rotator, EQ,
+    // leveler, CFC, compressor (+ CESSB). All off by default, and a disabled
+    // stage gets NO WDSP call, at open() or ever, so the default channel is
+    // create_txa()'s. Ranges are ours (txVoiceStagesValid()); WDSP clamps less.
+    // WDSP runs every stage in every mode: gating by mode and source is the caller's.
+    struct TxPhaseRotator
+    {
+        bool enabled = false;
+        double cornerHz = 338.0;   // 50..2000
+        int stages = 8;            // 1..16
+        bool operator==(const TxPhaseRotator&) const = default;
+    };
+    struct TxEqBand
+    {
+        double hz = 0.0;       // 0..dspRate/2, strictly ascending
+        double gainDb = 0.0;   // -24..+24
+        bool operator==(const TxEqBand&) const = default;
+    };
+    // Linear in dB between bands; at least 4, or WDSP silently keeps the old
+    // design (eq.c checkSplineInputs). Minimum phase, 16384 taps.
+    struct TxEq
+    {
+        bool enabled = false;
+        double preampDb = 0.0;          // -24..+24
+        std::vector<TxEqBand> bands;    // 4..64 when enabled
+        bool operator==(const TxEq&) const = default;
+    };
+    // wcpAGC mode 5. Delays by 6 x attack (288 samples at 1 ms and 48 kHz).
+    struct TxLeveler
+    {
+        bool enabled = false;
+        double maxGainDb = 5.0;   // 0..20
+        int attackMs = 1;         // 1..10
+        int decayMs = 500;        // 1..5000
+        bool operator==(const TxLeveler&) const = default;
+    };
+    struct TxCfcPoint
+    {
+        double hz = 0.0;           // > 0 and < dspRate/2 (fs/2 makes NaN), ascending
+        double compressDb = 0.0;   // 0..16
+        double postEqDb = 0.0;     // -24..+24, used only with postEqEnabled
+        bool operator==(const TxCfcPoint&) const = default;
+    };
+    // Per-bin limiter on a 16384-point FFT: delays by 16384 - dspBlockSize
+    // samples (15872 = 330.7 ms at 48 kHz, block 512).
+    struct TxCfc
+    {
+        bool enabled = false;
+        double precompDb = 0.0;     // 0..16
+        bool postEqEnabled = false;
+        double postEqPreDb = 0.0;   // -24..+24
+        std::vector<TxCfcPoint> points;   // 1..64 when enabled
+        bool operator==(const TxCfc&) const = default;
+    };
+    // Envelope clipper; switching it redesigns bp1 (bp2 too with CESSB) under
+    // the planner lock. cessb has no effect while enabled is false.
+    struct TxCompressor
+    {
+        bool enabled = false;
+        double gainDb = 0.0;   // 0..20
+        bool cessb = false;
+        // Enabled but acting as at unity gain below its clip: no gain, no
+        // clip (WDSP patch 25). The run flag, and so bp1, stay on, so the
+        // chain's delay and level do not change. Only meaningful with `enabled`.
+        bool bypassed = false;
+        bool operator==(const TxCompressor&) const = default;
+    };
+    struct TxVoiceStages
+    {
+        TxPhaseRotator phaseRotator;
+        TxEq eq;
+        TxLeveler leveler;
+        TxCfc cfc;
+        TxCompressor compressor;
+        [[nodiscard]] bool anyEnabled() const noexcept
+        {
+            return phaseRotator.enabled || eq.enabled || leveler.enabled || cfc.enabled
+                || compressor.enabled;
+        }
+        bool operator==(const TxVoiceStages&) const = default;
+    };
+    // GetTXAPHROTAsymmetry: envelope peaks and their ratio before and after the
+    // rotator, and the corner in use. autoStep is 0 while auto mode is off.
+    struct TxPhaseRotatorState
+    {
+        double inPositive = 0.0;
+        double inNegative = 0.0;
+        double inRatio = 0.0;
+        double outPositive = 0.0;
+        double outNegative = 0.0;
+        double outRatio = 0.0;
+        double cornerHz = 0.0;
+        double autoStep = 0.0;
+    };
+    static constexpr double kTxPhaseRotatorMinCornerHz = 50.0;
+    static constexpr double kTxPhaseRotatorMaxCornerHz = 2000.0;
+    static constexpr int kTxPhaseRotatorMaxStages = 16;
+    static constexpr std::size_t kTxEqMinBands = 4;
+    static constexpr std::size_t kTxEqMaxBands = 64;
+    static constexpr double kTxEqMaxGainDb = 24.0;
+    static constexpr double kTxLevelerMaxGainDb = 20.0;
+    static constexpr int kTxLevelerMaxAttackMs = 10;
+    static constexpr int kTxLevelerMaxDecayMs = 5000;
+    static constexpr std::size_t kTxCfcMaxPoints = 64;
+    static constexpr double kTxCfcMaxCompressDb = 16.0;
+    static constexpr double kTxCfcMaxPrecompDb = 16.0;
+    static constexpr double kTxCfcMaxPostEqDb = 24.0;
+    static constexpr double kTxCompressorMaxGainDb = 20.0;
+
     struct Config
     {
         Direction direction = Direction::Receive;
@@ -136,9 +248,24 @@ public:
         std::optional<AmReceive> amReceive;
         std::optional<AnalogReceiveDsp> analogReceiveDsp;
         std::optional<WbfmReceive> wbfmReceive;
+        // WDSP's FM detector limiter (fmd.c plim) without the FmReceive recipe's
+        // mode lock: it runs only inside the FM detector, so it bounds FM audio
+        // and leaves every other mode untouched across live mode changes (#7222).
+        bool fmLimiter = false;
         // RXA output panel gain, linear, applied after the AGC. Unset keeps
-        // WDSP's create_rxa() default of 4.0 (+12.04 dB, #5942).
+        // WDSP's create_rxa() default of 4.0 (+12.04 dB, #5942). In FM,
+        // fmRxPanelGain overrides this when set.
         std::optional<double> rxPanelGain;
+        // RXA panel gain while the mode is FM, applied at open() and on every
+        // live mode change; other modes then get rxPanelGain or WDSP's 4.0. The
+        // panel runs after the FM limiter, so 4.0 would lift its ~0.9 bound
+        // past full scale (#7252).
+        std::optional<double> fmRxPanelGain;
+        // RXA output panel copies I into Q (SetRXAPanelBinaural off), so L == R.
+        // Off keeps create_rxa()'s copy 0: L = I, R = Q, a 90 degree pair in
+        // SSB/CW/data and a silent R in AM/SAM under ANR or ANF. Receive-only;
+        // open() pushes it, and nothing else in WDSP rebuilds the panel.
+        bool rxPanelMono = false;
         double filterLowHz = 150.0;
         double filterHighHz = 3000.0;
         int agcMode = 3;
@@ -189,6 +316,9 @@ public:
         // The defaults are create_txa()'s own.
         double txAmCarrierLevel = 0.5;
         double txFmDeviationHz = 5000.0;
+        // Transmit only; all off on a receive channel. open() applies the
+        // enabled stages after TXASetMP, before the channel starts.
+        TxVoiceStages txStages;
         // true: fexchange waits for each output block. The r1/r2 buffer phase is
         // still set per channel open (flush_iobuffs() drains with a 1 ms timed
         // wait), so two opens fed the same burst can differ (#5629).
@@ -247,6 +377,11 @@ public:
         // How many times the run flags have been written. Lets a caller tell
         // "re-applied, same answer" from "never applied".
         unsigned applications = 0;
+        // Fm only: the filter half-width the threshold was compensated for and
+        // the level it was mapped from (slider level + width offset); 0 otherwise.
+        // Recorded whether or not fmRun: level 0 still writes the threshold.
+        double fmHalfWidthHz = 0.0;
+        double fmEffectiveLevel = 0.0;
     };
 
     enum class ProcessResult
@@ -400,7 +535,7 @@ public:
     // Receive squelch: the mode picks one WDSP stage, the other is forced off;
     // level 100 is tightest, and setMode() re-applies it.
     //   level 0                  nothing runs, in every mode ("0 = open")
-    //   FM                       fmsq, threshold 10^(-2 * level / 100)
+    //   FM                       fmsq, threshold fmSquelchThresholdFor(level, half-width)
     //   AM, SAM, DSB, LSB, USB   amsq, threshold -140 + 0.7 * level + offset dBFS
     //   CW, DIG, WBFM, other     none
     // amsq gates raw dBFS, so a front-end gain change moves its antenna-referred
@@ -413,7 +548,28 @@ public:
     static constexpr double kLevelSquelchBaseDbfs = -140.0;
     static constexpr double kLevelSquelchDbPerStep = 0.7;
     // The two maps above, each clamping level to 0..100, so tests can pin them.
+    // fmSquelchThresholdForLevel() is the FM map at the reference width, where
+    // the width offset is zero.
     [[nodiscard]] static double fmSquelchThresholdForLevel(int level) noexcept;
+
+    // FM squelch width compensation (#6552). fmsq gates on detector noise, and
+    // noise alone reads higher the narrower the filter, so the level is moved
+    // by the offset that puts noise-alone's 50 % point at the same slider
+    // position at every width. The fit, its range and what happens outside it:
+    // docs/architecture/fm-squelch-width-compensation.md.
+    static constexpr double kFmSquelchFitMinHalfWidthHz = 1500.0;
+    static constexpr double kFmSquelchFitMaxHalfWidthHz = 6000.0;
+    // Noise-alone 50 % level of the uncompensated map at a half-width, the
+    // half-width held to the fitted range.
+    [[nodiscard]] static double fmSquelchNoiseLevelForHalfWidth(double halfWidthHz) noexcept;
+    // Levels added at a half-width: >= 0, and 0 at and above the fit's top.
+    [[nodiscard]] static double fmSquelchWidthOffsetLevels(double halfWidthHz) noexcept;
+    // The threshold fmsq gets: level clamped to 0..100, plus the width offset.
+    [[nodiscard]] static double fmSquelchThresholdFor(int level, double halfWidthHz) noexcept;
+    // Whether fmsq's gate passed audio at the end of the last processed block;
+    // nullopt unless fmsq is running (FM mode, squelch on, level > 0). Lock-free;
+    // call it from the thread that calls processIq(), like meter().
+    [[nodiscard]] std::optional<bool> fmSquelchGateOpen() const noexcept;
     [[nodiscard]] static double levelSquelchThresholdDbfsForLevel(int level,
                                                                   double offsetDb) noexcept;
     // A snapshot by value, safe from any thread: guarded by its own mutex, not
@@ -465,6 +621,14 @@ public:
     // the operator tunes. 0 disables the stage. Receive channels only.
     bool setShift(double shiftHz) noexcept;
 
+    // WDSP's ANR (LMS noise reduction) on a running receive channel, level
+    // 0..100 in the slice model's units. Re-applied on reopen unless the
+    // Config's analogReceiveDsp recipe owns NR instead. Receive channels only.
+    bool setNoiseReduction(bool enabled, int level) noexcept;
+    // WDSP's ANF (LMS automatic notch) on a running receive channel; same level
+    // units, same reopen rule and the same refusal under a recipe as ANR above.
+    bool setAutoNotch(bool enabled, int level) noexcept;
+
     // Manual notches: the host-side Flex TNF equivalent, and the only notch on a
     // direct-sampling radio (HL2 has no radio-side DSP; oracle addendum 3 §B4).
     // Centres and the notch tune frequency are ABSOLUTE RF Hz; WDSP subtracts the
@@ -509,6 +673,56 @@ public:
                        AdcPeak = 2, AdcAverage = 3, AgcGain = 4 };
     [[nodiscard]] double meter(Meter which) const noexcept;
 
+    // WDSP TXA meter readout for the last block the worker completed, which can
+    // be later than processIq()'s return. AlcGain is the WDSP ALC's reduction at
+    // that block's end in POSITIVE dB (TX:ALCGAIN is negative). The rest are dB
+    // re full scale; AlcPeak/AlcAverage follow the ALC and the modulator.
+    // The stage meters read -400 (PK/AV) and 0 (gain) while their stage is
+    // off; a running CFC reads CfcGain -800 before its first frame. LevelerGain
+    // is NEGATIVE for gain; CfcGain > 0 means bins over the limit, not reduction.
+    enum class TxMeter { MicPeak, AlcPeak, AlcAverage, AlcGain, OutputPeak,
+                         MicAverage, EqPeak, EqAverage, LevelerPeak, LevelerAverage,
+                         LevelerGain, CfcPeak, CfcAverage, CfcGain, CompPeak, CompAverage };
+    // What every TxMeter reads before the first block and after
+    // discardTransmitData(), which is what an unkey does.
+    static constexpr double kTxMeterFlushedDb = -400.0;
+    // -infinity on a receive channel, which has no TXA meters. Cheap; like
+    // meter(), not to be called concurrently with reconfigure().
+    [[nodiscard]] double txMeter(TxMeter which) const noexcept;
+
+    // The TXA voice stages (see TxVoiceStages). One entry: diffs against
+    // config().txStages and returns true at once when equal, before the fence
+    // and the planner lock. Parameters first, run flags last; CESSB only after
+    // the compressor runs, and off before it. Never rebuilds the channel, so a
+    // PureSignal correction survives. Refuses a receive channel, an invalid set
+    // (txVoiceStagesValid()) and a racing control operation; config() is then
+    // unchanged. Control path. Unkeyed only, except the changes listed next: a
+    // compressor or CESSB run-flag toggle redesigns bp1/bp2 under csDSP (the
+    // worker waits) and steps the sound, the CFC's toggle moves the delay
+    // 331 ms, an EQ profile change redesigns its filter on the calling thread
+    // (7..16 ms measured), and a phase-rotator corner reallocates its state.
+    // Allowed keyed (each a csDSP assignment or a per-bin recompute, no FFTW,
+    // no allocation): EQ, leveler and phase-rotator run flags; compressor
+    // gain and `bypassed`; leveler maximum gain; CFC precompression, profile
+    // gains and post-EQ preamp with the same frequencies. Hl2TxDsp's mid-over
+    // release uses only these.
+    // A stage once enabled and then disabled keeps state a fresh channel lacks
+    // (leveler volts, CESSB max_env, phase-rotator corner) until a discard or rebuild.
+    // flush_phrot runs under csDSP only: an async flush after setRunning(false)
+    // racing a phase-rotator corner change would touch freed memory (not the HL2's path).
+    bool setTxVoiceStages(const TxVoiceStages& stages) noexcept;
+    bool setTxPhaseRotator(const TxPhaseRotator& stage) noexcept;
+    bool setTxEq(const TxEq& stage) noexcept;
+    bool setTxLeveler(const TxLeveler& stage) noexcept;
+    bool setTxCfc(const TxCfc& stage) noexcept;
+    bool setTxCompressor(const TxCompressor& stage) noexcept;
+    // The ranges in TxVoiceStages' comments; scalars are checked whether or not
+    // a stage is enabled, band and point counts only when it is.
+    [[nodiscard]] static bool txVoiceStagesValid(const TxVoiceStages& stages, int dspRate,
+                                                 std::string* error = nullptr) noexcept;
+    // nullopt on a receive channel. Takes phrot's own lock; any thread.
+    [[nodiscard]] std::optional<TxPhaseRotatorState> txPhaseRotatorState() const noexcept;
+
     [[nodiscard]] const Config& config() const noexcept { return m_config; }
     [[nodiscard]] std::size_t outputBlockSize() const noexcept;
     // The WDSP channel number this object owns.
@@ -539,6 +753,9 @@ public:
     // reaching WDSP. Otherwise returns WDSP's result, 0 for its refusal.
     static constexpr int kOpenProbeWouldOpen = -1;
     [[nodiscard]] static int openWithExchangeDepthForTest(int channelId, int exchangeDepth) noexcept;
+    // Test only: SetRXAPanelBinaural on an open receive channel (1 = copy 0, L = I, R = Q).
+    // An id outside 0..kWdspChannelCount-1 is ignored.
+    static void setRxPanelBinauralForTest(int channelId, int binaural) noexcept;
     // Process-global, test only (#5734, AetherSDR WDSP patch 13): the DSP
     // worker sleeps this long right after it has released a blocked
     // processIq(). That is the window in which, before patch 13, the host
@@ -560,6 +777,38 @@ public:
     // After output-count readiness, wait for the last hook and DSP body before
     // arming another hold. Test/control only; NEVER call while a hold is armed.
     void synchronizeWorkerForTest() const noexcept;
+    // TXA's own ALC reduction in dB at the last block's end (0 = not acting);
+    // NaN on a receive channel.
+    [[nodiscard]] double txAlcReductionDbForTest() const noexcept;
+    // ---- PureSignal (TX channels; calcc.c) ---------------------------------
+    // Thin wrappers over WDSP's PS API for the Hermes-Lite 2 controller
+    // (Hl2PureSignal). None takes the control fence: calcc guards its own state
+    // with cs_update, and its API is meant to be called from a GUI thread against a
+    // running channel. The caller keeps every call on one thread with the
+    // channel's lifetime (the HL2 I/O thread) so none can outlive the channel.
+    // All return false on a receive channel.
+    struct PureSignalInfo {
+        int feedbackLevel = 0;    // info[4]: feedback peak, 256 = hardware peak
+        bool feedbackFresh = false; // info[0] bit 0 clear: info[4] measured last attempt
+        int calibrationCount = 0; // info[5]: successful calculations
+        int attempts = 0;         // info[7]: finished calculations, good or not
+        int fileError = 0;        // info[12]: save (bit 0) or restore (bit 1) failed
+        bool correcting = false;  // info[14]
+        int state = 0;            // info[15]: LRESET .. LTURNON
+        double maxTx = 0.0;       // GetPSMaxTX
+    };
+    // One block of time-aligned pairs: `tx` the TX DAC reference, `rx` the
+    // feedback, both interleaved I/Q doubles of `size` complex samples.
+    bool pureSignalFeed(int size, double* tx, double* rx) noexcept;
+    bool pureSignalControl(bool reset, bool mancal, bool automode, bool turnon) noexcept;
+    bool pureSignalMox(bool mox) noexcept;
+    bool pureSignalRunCal(bool run) noexcept;
+    bool pureSignalConfigure(double hwPeak, int feedbackRateHz, double moxDelaySec,
+                             double loopDelaySec, double txDelaySec) noexcept;
+    bool pureSignalInfo(PureSignalInfo* out) const noexcept;
+    bool pureSignalSave(const char* path) noexcept;
+    bool pureSignalRestore(const char* path) noexcept;
+
     // Test only (#6179, WDSP patch 22): queue PSRestoreCorr(path) on this TX
     // channel's PureSignal correction thread, on the WDSP the core drives.
     void restorePureSignalCorrectionForTest(const char* path) const noexcept;
@@ -583,6 +832,14 @@ private:
 
     static bool validateConfig(const Config& config, std::string* error) noexcept;
     static int wdspMode(Mode mode) noexcept;
+    // The panel gain fmRxPanelGain asks for in `mode`.
+    static double rxPanelGainFor(const Config& config, Mode mode) noexcept;
+    // Pushes the difference between two valid stage sets. Caller holds
+    // g_setupMutex and the control fence; transmit channels only.
+    void applyTxVoiceStagesLocked(const TxVoiceStages& from, const TxVoiceStages& to) noexcept;
+    // CFC's overlap-add needs a power-of-two block well inside its FFT.
+    [[nodiscard]] static bool txVoiceStagesFitBlock(const TxVoiceStages& stages,
+                                                    std::size_t dspBlockSize) noexcept;
     // Pushes the NBP stage's copy of the shift. WDSP keeps the shift stage and
     // the notch database's idea of the shift as two unrelated values, so a
     // caller that sets one without the other gets notches that sit exactly one
@@ -622,6 +879,14 @@ private:
     // processIq() buffer-size check does not repeat a divide every block.
     std::size_t m_outputBlockSize = 0;
     double m_shiftHz = 0.0;
+    // setNoiseReduction()'s request; set = a live caller owns NR.
+    bool m_liveNrSet = false;
+    bool m_liveNrEnabled = false;
+    int m_liveNrLevel = 50;
+    // setAutoNotch()'s request, held the same way.
+    bool m_liveAnfSet = false;
+    bool m_liveAnfEnabled = false;
+    int m_liveAnfLevel = 50;
     // These two coordinate the real-time processIq() against control-thread
     // operations. The handshake is Dekker-style — each side stores its own flag
     // then reads the other's — which is only correct under sequential
@@ -640,6 +905,8 @@ private:
     // always in that order); read under it alone — see appliedSquelch().
     mutable std::mutex m_appliedSquelchMutex;
     AppliedSquelch m_appliedSquelch;
+    // m_appliedSquelch.fmRun, readable without the mutex; see fmSquelchGateOpen().
+    std::atomic<bool> m_fmSquelchRunning {false};
     std::atomic<unsigned> m_refuseControlForTest {0};
 
     // ── Noise blanker state ───────────────────────────────────────────────

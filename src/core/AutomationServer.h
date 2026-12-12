@@ -86,7 +86,7 @@ class TxPointerAction;
 //   shortcut <id>                   invoke a ShortcutManager action by id.
 //   get <model> [selector] [prop]   live JSON of audio | dsp | radio | transmit |
 //                                   slice <id|active|tx> | slices | pan <id|active>
-//                                   | pans | flags [sliceId|all] | waveforms | kiwi;
+//                                   | pans | flags [sliceId|all] | waveforms | kiwi | daxtx;
 //                                   a trailing property returns just that field.
 //                                   `dsp` is the client-side NR modules (NR2/NR4/
 //                                   MNR/DFNR/RN2/BNR), the counterpart to the
@@ -97,6 +97,8 @@ class TxPointerAction;
 //   connect list | show | hide | local first | local serial <s> | ip <host> |
 //           wait <timeout_ms>       discovery and connection through the normal
 //                                   ConnectionPanel/MainWindow/RadioModel path.
+//   daxTx take|release|status       request this client's DAX TX stream selection;
+//                                   admission is asynchronous and never keys TX.
 //   disconnect                      the normal user disconnect path.
 //   slice tx <id>                   make <id> the TX slice. Set-only, radio-auth.
 //   key ptt on|off | key mox        PTT/MOX via the model; keying is gated by
@@ -198,13 +200,15 @@ public:
     {
         m_modemAutomationHandler = std::move(handler);
     }
+    // Arguments are (id, allowTx, txCeilingArmed, controller).
     void setShortcutAutomationHandler(
-        std::function<int(const QString&, bool, const std::shared_ptr<TxController>&)> handler)
+        std::function<int(const QString&, bool, bool, const std::shared_ptr<TxController>&)> handler)
     {
         m_shortcutAutomationHandler = std::move(handler);
     }
+    // Arguments are (spec, press, allowTx, txCeilingArmed, controller).
     void setKeyEventAutomationHandler(
-        std::function<int(const QString&, bool, bool, const std::shared_ptr<TxController>&)> handler)
+        std::function<int(const QString&, bool, bool, bool, const std::shared_ptr<TxController>&)> handler)
     {
         m_keyEventAutomationHandler = std::move(handler);
     }
@@ -249,6 +253,12 @@ public:
     void setTxTimerSnapshotHandler(std::function<QJsonObject()> handler)
     {
         m_txTimerSnapshotHandler = std::move(handler);
+    }
+    // Serial PTT/CW port state provider (the `serial` model, #6972): the
+    // observed open state and the last open failure. Supplied by MainWindow.
+    void setSerialSnapshotHandler(std::function<QJsonObject()> handler)
+    {
+        m_serialSnapshotHandler = std::move(handler);
     }
     // Unified-title-bar state provider (the `titlebar` model): bar height,
     // brand, radio tabs, audio cluster, and which window-chrome variant is in
@@ -332,6 +342,9 @@ public:
     // `whoami` report the current state.
     void setReadOnly(bool readOnly);
     bool readOnly() const { return m_readOnly; }
+
+signals:
+    void agentActivityChanged(const QString& text, const QString& agent);
 
 private slots:
     void onNewConnection();
@@ -564,6 +577,8 @@ private:
                                const QString& path) const;
     QJsonObject doGet(const QString& model, const QString& selector,
                       const QString& property) const;
+    // Client-scoped stream ownership only; no source flag, keying or stream-id input.
+    QJsonObject doDaxTx(const QString& action);
     QJsonObject doMeterWindow(const QString& action, const QString& value);
     void sampleMeterWindow();
     MeterObservationWindow m_meterWindow;
@@ -739,6 +754,12 @@ private:
     QString       m_discoveryEntry;   // this instance's <pid>.json in m_discoveryDir
     QString       m_label;            // AETHER_AUTOMATION_LABEL (human instance tag)
     QHash<QLocalSocket*, QByteArray> m_buffers;  // per-client read buffer
+    QPointer<QLocalSocket> m_activityOwner;
+    QString m_activityText;
+    QTimer* m_activityTimer{};
+    QJsonObject setAgentActivity(QLocalSocket* socket, const QString& text);
+    void clearAgentActivity();
+
     struct PointerGesture {
         std::shared_ptr<TxPointerAction> txAction;
         QPointer<QLocalSocket> owner;
@@ -786,6 +807,7 @@ private:
     std::function<QJsonObject()> m_receiveSyncSnapshotHandler;
     std::function<QJsonObject()> m_kiwiSdrSnapshotHandler;
     std::function<QJsonObject()> m_txTimerSnapshotHandler;
+    std::function<QJsonObject()> m_serialSnapshotHandler;
     std::function<QJsonObject()> m_titleBarSnapshotHandler;
     std::function<bool(const QString&, const QString&, QString*, DeferredUiAction*)>
         m_titleBarActionHandler;
@@ -834,9 +856,9 @@ private:
     QElapsedTimer m_txKeyClock;   // monotonic, never restarted by repeated key-on
     TxCoordinator::Operation m_txBridgeOperation;
     std::shared_ptr<TxController> m_txController;
-    std::function<int(const QString&, bool, const std::shared_ptr<TxController>&)>
-        m_shortcutAutomationHandler;
     std::function<int(const QString&, bool, bool, const std::shared_ptr<TxController>&)>
+        m_shortcutAutomationHandler;
+    std::function<int(const QString&, bool, bool, bool, const std::shared_ptr<TxController>&)>
         m_keyEventAutomationHandler;
     bool m_txAuthorizationChanging{false};
     quint64 m_txPermissionEpoch{0}; // revocation fences already queued widget actions

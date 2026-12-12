@@ -36,6 +36,10 @@ private:
     CrossNeedleMeterWidget* m_meter{nullptr};
     QString m_faceTheme;
     bool m_rangeLegendVisible{true};
+    // The meter source's real power scale; the automation proofs override the
+    // meter's and "Clear test" puts this back.
+    int m_powerScaleMaxWatts{100};
+    bool m_powerScaleAmplifier{false};
     bool m_floating{false};
 };
 

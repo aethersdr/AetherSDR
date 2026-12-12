@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/backends/RadioCapabilities.h"
+
 #include <QString>
 
 #include <optional>
@@ -39,18 +41,29 @@ inline ExperimentalRadioIdentityHold experimentalRadioIdentityHold(
                            : ExperimentalRadioIdentityHold::UntilTimeout;
 }
 
+// The supported Hermes-Lite 2 (#7257): gateware major 74 on a board that does
+// not name itself. A family of "hl2" already means board id 6 over Ethernet /
+// Protocol 1: both places that build an HL2 RadioInfo drop any other board.
+// Reads the backend's typed board identity (#7311), never the display label: a
+// reworded or translated "Gateware" cannot change the tier. Absent identity
+// stays experimental.
+inline bool isSupportedHl2Identity(
+    const std::optional<RadioCapabilities::BoardIdentity>& identity)
+{
+    return identity && identity->board == QLatin1String("hl2")
+        && identity->gatewareMajor == 74;
+}
+
 inline std::optional<ExperimentalRadioDescriptor> experimentalRadioDescriptor(
-    const QString& family, const QString& model = {})
+    const QString& family, const QString& model = {},
+    const std::optional<RadioCapabilities::BoardIdentity>& boardIdentity = std::nullopt)
 {
     const QString normalized = family.trimmed().toLower();
     if (normalized == QLatin1String("icom")) {
-        // The backend derives this canonical model name from the radio's
-        // verified CI-V 19 00 model ID (0xB6). Keep the CI-V byte and its
-        // mapping below the radio seam; the GUI consumes only the normalized
-        // capability identity. Other and unknown Icom models remain
-        // experimental.
-        if (model.trimmed().compare(
-                QLatin1String("IC-7300MK2"), Qt::CaseInsensitive) == 0) {
+        // On connection the backend supplies the model verified by CI-V 19 00.
+        // The chooser uses the same canonical names from the Icom model table.
+        const QString name = model.trimmed().toUpper();
+        if (name == QLatin1String("IC-705") || name == QLatin1String("IC-7300MK2")) {
             return std::nullopt;
         }
         return ExperimentalRadioDescriptor{
@@ -58,6 +71,10 @@ inline std::optional<ExperimentalRadioDescriptor> experimentalRadioDescriptor(
             QStringLiteral("ShowExperimentalRadioNoticeIcomV1")};
     }
     if (normalized == QLatin1String("hl2")) {
+        // Other gateware and other boards remain experimental.
+        if (isSupportedHl2Identity(boardIdentity)) {
+            return std::nullopt;
+        }
         return ExperimentalRadioDescriptor{
             QStringLiteral("Hermes-Lite 2"),
             QStringLiteral("ShowExperimentalRadioNoticeHl2V1")};

@@ -1,3 +1,5 @@
+#include "FlexSliceStatusTestSupport.h"
+#include "FlexSetupStatusTestSupport.h"
 // Real typed model/decoder/encoder paths, with an injected sink and no radio peer.
 #include "TestSettingsProfile.h"
 #include "core/backends/DspParameter.h"
@@ -42,11 +44,11 @@ public:
     }
     static void removeSlice(RadioModel& radio)
     {
-        radio.handleSliceStatus(0, {}, true);
+        applyFlexSliceStatus(radio, 0, {}, true);
     }
     static void license(RadioModel& radio, const QString& enabled)
     {
-        radio.onStatusReceived(QStringLiteral("license feature"), {
+        FlexSetupStatusTestPeer::deliver(radio, QStringLiteral("license feature"), {
             {QStringLiteral("name"), QStringLiteral("noise_reduction")},
             {QStringLiteral("enabled"), enabled},
             {QStringLiteral("reason"), QStringLiteral("LICENSE_FILE")}});
@@ -63,11 +65,12 @@ public:
     static void reclaim(RadioModel& radio)
     {
         radio.stageSessionModelsForReconnect();
+        radio.beginStatusSession();
         identity(radio, QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
         own(radio, true);
         FlexBackend* previous = radio.m_flexBackend;
         radio.m_flexBackend = qobject_cast<FlexBackend*>(radio.backend());
-        radio.handleSliceStatus(0, {{QStringLiteral("in_use"), QStringLiteral("1")},
+        applyFlexSliceStatus(radio, 0, {{QStringLiteral("in_use"), QStringLiteral("1")},
             {QStringLiteral("RF_frequency"), QStringLiteral("14.2")},
             {QStringLiteral("mode"), QStringLiteral("USB")}}, false);
         radio.m_flexBackend = previous;
@@ -146,8 +149,8 @@ struct Fixture {
             const LicenseFeatureState feature = radio.licenseFeature(QStringLiteral("NOISE_REDUCTION"));
             return feature.seen ? std::optional<bool>(feature.enabled) : std::nullopt;
         });
-        backend->setSliceCommandSink([this](const QString& command) { commands.append(command); });
-        backend->setCommandSink([this](const QString& command, FlexBackend::CommandReply reply) {
+        backend->setSliceCommandSinkForTest([this](const QString& command) { commands.append(command); });
+        backend->setCommandSinkForTest([this](const QString& command, FlexBackend::CommandReply reply) {
             if (command == QStringLiteral("sub slice all")) {
                 readbacks.append(command);
             } else {
@@ -176,7 +179,7 @@ struct Fixture {
     { RadioModelSliceLifecycleTestAccess::identity(radio, model, version); }
     void license(bool enabled = true)
     { RadioModelSliceLifecycleTestAccess::license(radio, enabled ? QStringLiteral("1") : QStringLiteral("0")); }
-    void report() { backend->decodeSliceStatus(0, statusValues()); }
+    void report() { publishFlexSliceStatus(*backend, 0, statusValues()); }
     bool request(DspParameter parameter, int value)
     { return radio.requestDspParameter(slice(), radio.receiveControlSession(), {parameter, value}); }
 };
@@ -212,12 +215,12 @@ void exactEncodingAndReadback()
               && f.slice()->dspParametersRevision() == beforeRequest,
           "dispatch remains a request until radio status confirms it");
     f.commands.clear();
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("nr_delay"), QStringLiteral("151")}});
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("nr_delay"), QStringLiteral("151")}});
     check(f.slice()->dspParameter(DspParameter::NrDelay) == 151
               && f.slice()->dspParameter(DspParameter::NrlTaps) == 97 && f.commands.isEmpty(),
           "sparse profile status updates only reported fields without replaying a command");
     const quint64 beforeEcho = f.slice()->dspParametersRevision();
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("nr_delay"), QStringLiteral("151")}});
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("nr_delay"), QStringLiteral("151")}});
     check(f.slice()->dspParametersRevision() == beforeEcho + 1,
           "same-value profile/reset echo advances the draft-invalidating observation revision");
     check(f.radio.requestDspParameterReset(f.slice(), f.radio.receiveControlSession(), DspParameterResetTarget::Nr),
@@ -225,7 +228,7 @@ void exactEncodingAndReadback()
     check(f.slice()->dspParameter(DspParameter::NrDelay) == 151,
           "reset dispatch never substitutes guessed local parameter defaults");
     f.commands.clear();
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("nr_delay"), QStringLiteral("64")},
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("nr_delay"), QStringLiteral("64")},
         {QStringLiteral("nr_wlen"), QStringLiteral("256")}});
     check(f.slice()->dspParameter(DspParameter::NrDelay) == 64
               && f.slice()->dspParameter(DspParameter::NrWindow) == 256
@@ -294,12 +297,12 @@ void boundsAndMalformedInput()
                 QStringLiteral("AUTO"), QStringLiteral("HALF"), QStringLiteral(" half ")});
         }
         for (const QString& value : malformed) {
-            f.backend->decodeSliceStatus(0, {{QString::fromLatin1(item.status), value}});
+            publishFlexSliceStatus(*f.backend, 0, {{QString::fromLatin1(item.status), value}});
             check(f.slice()->dspParameters() == before && f.slice()->dspParametersRevision() == revision
                       && f.commands.isEmpty(), "malformed/out-of-domain status is ignored without clamping or feedback");
         }
         if (QString::fromLatin1(item.command) != QString::fromLatin1(item.status)) {
-            f.backend->decodeSliceStatus(0, {{QString::fromLatin1(item.command), QStringLiteral("1")}});
+            publishFlexSliceStatus(*f.backend, 0, {{QString::fromLatin1(item.command), QStringLiteral("1")}});
             check(f.slice()->dspParameters() == before && f.slice()->dspParametersRevision() == revision,
                   "LMS command spelling is not mistaken for a published status key");
         }
@@ -378,14 +381,14 @@ void firmwareModelAndLicense()
 
     SliceModel legacy(0);
     FlexBackend decoder;
-    QObject::connect(&decoder, &IRadioBackend::sliceChanged, &legacy,
-        [&legacy](int, const SliceDelta& delta) { legacy.applyChanges(delta); });
-    decoder.decodeSliceStatus(0, {{QStringLiteral("nr_adapt_mode"), QStringLiteral("2")},
+    QObject::connect(&decoder, &IRadioBackend::sliceObserved, &legacy,
+        [&legacy](const SliceObservation& report) { legacy.applyChanges(report.values); });
+    publishFlexSliceStatus(decoder, 0, {{QStringLiteral("nr_adapt_mode"), QStringLiteral("2")},
         {QStringLiteral("nr_isdft_mode"), QStringLiteral("1")},
         {QStringLiteral("anf_adapt_mode"), QStringLiteral("0")},
         {QStringLiteral("anf_isdft_mode"), QStringLiteral("2")}});
     check(legacy.dspParameters().isEmpty(), "unproved 4.2 numeric enum mappings remain unknown");
-    decoder.decodeSliceStatus(0, {{QStringLiteral("nr_adapt_mode"), QStringLiteral("auto")},
+    publishFlexSliceStatus(decoder, 0, {{QStringLiteral("nr_adapt_mode"), QStringLiteral("auto")},
         {QStringLiteral("nr_isdft_mode"), QStringLiteral("half")}});
     check(legacy.dspParameter(DspParameter::NrAdapt) == 0 && legacy.dspParameter(DspParameter::NrIsdft) == 1,
           "published 4.3 strings normalize to canonical indices without inferring legacy codes");
@@ -420,21 +423,21 @@ void identitySessionAndMode()
     f.slice()->setExternalReceiveAudioReplacementMute(false, false);
     for (const QString& mode : {QStringLiteral("CW"), QStringLiteral("RTTY"), QStringLiteral("DIGU"),
             QStringLiteral("DIGL"), QStringLiteral("FDVU"), QStringLiteral("FDVL")}) {
-        f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), mode}});
+        publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), mode}});
         check(f.request(DspParameter::NrDelay, 1) && !f.request(DspParameter::AnfDelay, 1)
                   && !f.request(DspParameter::AnflDelay, 1) && !f.request(DspParameter::AnftMinDb, -100),
               "confirmed mode permits reduction and refuses inapplicable notch parameters");
     }
     for (const QString& mode : {QStringLiteral("FM"), QStringLiteral("NFM"), QStringLiteral("DFM"),
             QStringLiteral("DSTR"), QStringLiteral("UNKNOWN"), QString()}) {
-        f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), mode}});
+        publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), mode}});
         check(!f.request(DspParameter::NrDelay, 1), "unsupported receive mode cannot edit advanced parameters");
     }
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
     f.slice()->setMode(QStringLiteral("CW"));
     f.commands.clear();
     check(!f.request(DspParameter::NrDelay, 1), "optimistic mode change waits for radio confirmation");
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
     f.commands.clear();
     bool modelDispatched = true;
     ReceiveDispatch backendDispatched = ReceiveDispatch::Dispatched;
@@ -455,7 +458,7 @@ void identitySessionAndMode()
     check(source->dspParameters().isEmpty() && source->dspParametersRevision() == beforeInvalidate + 1
               && observations.size() == 1 && !f.request(DspParameter::NrDelay, 1),
           "session observation invalidation clears every advanced value and invalidates drafts");
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
     check(!f.request(DspParameter::NrDelay, 1), "fresh mode alone cannot revive stale parameter readback");
     f.report();
     check(f.request(DspParameter::NrDelay, 1), "fresh session observations permit a new deliberate edit");
@@ -519,7 +522,7 @@ void acknowledgedReadback()
           "advanced setter dispatch waits for acceptance and retains authoritative observations");
     const FlexBackend::CommandReply reply = f.replies.takeFirst();
     const quint64 revision = f.slice()->dspParametersRevision();
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("nr_delay"), QStringLiteral("141")}});
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("nr_delay"), QStringLiteral("141")}});
     check(f.slice()->dspParametersRevision() == revision + 1 && f.readbacks.isEmpty(),
           "independent value status before the reply neither triggers nor cancels the accepted refresh");
     reply(0, {});
@@ -529,7 +532,7 @@ void acknowledgedReadback()
     check(f.readbacks == QStringList{QStringLiteral("sub slice all")}
               && f.slice()->dspParameter(DspParameter::NrDelay) == 141,
           "duplicate successful replies cause exactly one read-only refresh and no guessed value");
-    f.backend->decodeSliceStatus(0, {{QStringLiteral("nr_delay"), QStringLiteral("151")}});
+    publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("nr_delay"), QStringLiteral("151")}});
     check(f.slice()->dspParameter(DspParameter::NrDelay) == 151
               && f.commands == QStringList{QStringLiteral("slice set 0 nr_delay=151")}
               && f.readbacks.size() == 1,
@@ -553,7 +556,7 @@ void synchronousReplyDispatch()
         int setters = 0;
         int refreshes = 0;
         bool refreshedInsideWriter = false;
-        f.backend->setCommandSink([&](const QString& command, FlexBackend::CommandReply reply) {
+        f.backend->setCommandSinkForTest([&](const QString& command, FlexBackend::CommandReply reply) {
             if (command == QStringLiteral("sub slice all")) {
                 ++refreshes;
                 return true;
@@ -577,10 +580,10 @@ void synchronousReplyDispatch()
     f.license();
     f.report();
     int writes = 0;
-    f.backend->setCommandSink(std::function<void(const QString&)>([&](const QString&) { ++writes; }));
+    f.backend->setCommandSinkForTest(std::function<void(const QString&)>([&](const QString&) { ++writes; }));
     check(!f.request(DspParameter::NrDelay, 151) && writes == 0 && f.commands.isEmpty(),
           "encoding-only observers cannot masquerade as an answered advanced command sink");
-    f.backend->setCommandSink(std::function<bool(const QString&, FlexBackend::CommandReply)>{});
+    f.backend->setCommandSinkForTest(std::function<bool(const QString&, FlexBackend::CommandReply)>{});
     check(!f.request(DspParameter::NrDelay, 151) && f.commands.isEmpty(),
           "missing answered writer refuses advanced dispatch despite an ordinary slice sink");
 }
@@ -601,10 +604,10 @@ void staleReadbackFences()
         } else if (boundary == 2) {
             f.backend->connected = false;
         } else if (boundary == 3) {
-            f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), QStringLiteral("FM")}});
+            publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), QStringLiteral("FM")}});
         } else if (boundary == 4) {
             original->invalidateFrequencyObservation();
-            f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
+            publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
             f.report();
         } else if (boundary == 5) {
             RadioModelSliceLifecycleTestAccess::retire(f.radio);
@@ -617,7 +620,8 @@ void staleReadbackFences()
         } else {
             RadioModelSliceLifecycleTestAccess::removeSlice(f.radio);
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-            f.backend->decodeSliceStatus(0, {{QStringLiteral("mode"), QStringLiteral("USB")},
+            publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("in_use"), QStringLiteral("1")},
+                {QStringLiteral("mode"), QStringLiteral("USB")},
                 {QStringLiteral("nr_delay"), QStringLiteral("123")}});
             RadioModelSliceLifecycleTestAccess::own(f.radio, true);
             check(!original && f.slice(), "a deleted source id can be reused by a different slice object");
@@ -636,7 +640,7 @@ void staleReadbackFences()
         check(f.request(DspParameter::NrDelay, 151), "writer-rebind test dispatches one original setter");
         const FlexBackend::CommandReply reply = f.replies.takeFirst();
         if (!rebindBeforeReply) { reply(0, {}); }
-        f.backend->setCommandSink([&](const QString&, FlexBackend::CommandReply) {
+        f.backend->setCommandSinkForTest([&](const QString&, FlexBackend::CommandReply) {
             ++replacementWrites;
             return true;
         });
@@ -651,7 +655,7 @@ void staleReadbackFences()
     check(f.request(DspParameter::NrDelay, 151), "void-writer rebind test dispatches original setter");
     const FlexBackend::CommandReply reply = f.replies.takeFirst();
     int replacementWrites = 0;
-    f.backend->setCommandSink(std::function<void(const QString&)>([&](const QString&) { ++replacementWrites; }));
+    f.backend->setCommandSinkForTest(std::function<void(const QString&)>([&](const QString&) { ++replacementWrites; }));
     reply(0, {});
     flushReadbacks();
     check(f.readbacks.isEmpty() && replacementWrites == 0,
@@ -665,7 +669,7 @@ void reentrantReadbackLifetime()
     auto fixture = std::make_unique<Fixture>();
     fixture->license();
     fixture->report();
-    fixture->backend->setCommandSink([&](const QString& command, FlexBackend::CommandReply reply) {
+    fixture->backend->setCommandSinkForTest([&](const QString& command, FlexBackend::CommandReply reply) {
         if (reply) { late = std::move(reply); }
         if (command == QStringLiteral("sub slice all")) { ++refreshes; }
         return true;
@@ -684,7 +688,7 @@ void reentrantReadbackLifetime()
     {
         auto backend = std::make_unique<FlexBackend>();
         configure(*backend);
-        backend->setCommandSink([&](const QString&, FlexBackend::CommandReply reply) {
+        backend->setCommandSinkForTest([&](const QString&, FlexBackend::CommandReply reply) {
             late = std::move(reply);
             return true;
         });
@@ -703,7 +707,7 @@ void reentrantReadbackLifetime()
     {
         auto backend = std::make_unique<FlexBackend>();
         configure(*backend);
-        backend->setCommandSink([&](const QString&, FlexBackend::CommandReply) { ++refreshes; return true; });
+        backend->setCommandSinkForTest([&](const QString&, FlexBackend::CommandReply) { ++refreshes; return true; });
         FlexBackend* target = backend.get();
         const ReceiveDispatch result = target->requestDspParameter(0, {DspParameter::NrDelay, 151}, [&] {
             backend.reset();
@@ -716,14 +720,14 @@ void reentrantReadbackLifetime()
         auto backend = std::make_unique<FlexBackend>();
         configure(*backend);
         int replacementWrites = 0;
-        backend->setCommandSink([&](const QString&, FlexBackend::CommandReply reply) {
+        backend->setCommandSinkForTest([&](const QString&, FlexBackend::CommandReply reply) {
             late = std::move(reply);
             return true;
         });
         bool rebindInFence = false;
         const RadioControlFence current = [&] {
             if (rebindInFence) {
-                backend->setCommandSink([&](const QString&, FlexBackend::CommandReply) {
+                backend->setCommandSinkForTest([&](const QString&, FlexBackend::CommandReply) {
                     ++replacementWrites;
                     return true;
                 });
@@ -742,7 +746,7 @@ void reentrantReadbackLifetime()
         f.license();
         f.report();
         int queries = 0;
-        f.backend->setCommandSink([&](const QString& command, FlexBackend::CommandReply reply) {
+        f.backend->setCommandSinkForTest([&](const QString& command, FlexBackend::CommandReply reply) {
             if (command == QStringLiteral("sub slice all")) { ++queries; return true; }
             reply(0, {});
             f.radio.setBackendForTest(std::make_unique<ConnectedFlex>(), QStringLiteral("flex"));
@@ -800,8 +804,8 @@ void productionProviders()
     auto* backend = qobject_cast<FlexBackend*>(radio.backend());
     if (!backend) { check(false, "production setup selected Flex"); return; }
     QStringList commands;
-    backend->setSliceCommandSink([&](const QString& command) { commands.append(command); });
-    backend->setCommandSink([&](const QString& command, FlexBackend::CommandReply) {
+    backend->setSliceCommandSinkForTest([&](const QString& command) { commands.append(command); });
+    backend->setCommandSinkForTest([&](const QString& command, FlexBackend::CommandReply) {
         commands.append(command);
         return true;
     });

@@ -191,6 +191,27 @@ The button appears after a valid amplifier reply, not just an open connection.
 Once detected, it stays available while that connection remains open, including during
 power-off or lost replies, so you can wake the amp or inspect **Debug**. Closing
 the connection hides the button; reconnecting requires a fresh reply.
+
+The main-window status bar also shows a **KPA** indicator beside the
+PGXL indicator. It appears after amplifier detection and stays visible when
+the radio disconnects. Closing the amplifier connection hides it.
+
+| State | Meaning | Color |
+|---|---|---|
+| **FAULT** | The amplifier reports a fault; takes priority over other states | Red |
+| **TX** | Fresh power-on and Operate readbacks, with forward power at least 5 W | Red |
+| **OPERATE** | Confirmed power on and Operate | Green |
+| **STANDBY** | Confirmed power on and Standby | Amber |
+| **OFF** | Confirmed power off | Muted |
+| **–** | The amplifier is not responding or the required readback is unknown or stale | Muted |
+
+Left-click **OPERATE** to switch to Standby, **STANDBY** to switch to Operate,
+or **FAULT** to clear the fault. With keyboard focus on the indicator, press Enter
+to perform the same action. These controls wait for the amplifier to report 0 W
+and for maintenance to finish. A transmission by any radio client blocks them,
+even while the amplifier still shows 0 W. If the power reading expires, the
+controls become available again after a fresh 0 W reading and a return to RX.
+
 The applet shows power with a peak marker, SWR, temperature,
 voltage, current, confirmed band and amplifier state. **Standby**, **Operate**,
 **Fan min**, **Speaker alarm**, **Clear fault**, and the **ON**/**OFF** button
@@ -337,22 +358,110 @@ backup and is never overwritten by Restore.
 > physical amplifier ([#4097](https://github.com/aethersdr/AetherSDR/issues/4097)).
 > Reports from owners are welcome.
 
+Add it with **Peripherals → Add → Elecraft KPA1500**, enter the amplifier's IP
+address (or host name) and port (default 1500), choose a **Transport**, and
+press **Connect**. If you don't know the address, press **Find**: AetherSDR
+asks every address on this computer's local networks for a KPA1500 serial
+number on that port, over UDP, and fills in the address of the amplifier that
+answers (a menu lets you pick when there are several). **Find** sends queries
+only and changes nothing on the amplifier.
+
+The amplifier serves the same commands over TCP and UDP on that one port:
+
+- **TCP** (default): a stream connection; meters refresh every 500 ms. The
+  connection reads as connected once the amplifier answers, and as lost
+  after 3 seconds without a reply, even if the network never closes it. The
+  amplifier accepts only one TCP client at a time, so Elecraft's KPA1500
+  Remote and AetherSDR cannot both use TCP.
+- **UDP**: one command per datagram, so a lost packet never stalls the
+  meters, which refresh about every 250 ms. AetherSDR waits for each answer
+  (or a short timeout) before asking the next question, so a slow link
+  refreshes more slowly rather than flooding the amplifier. The link reads as
+  connected once the amplifier answers, and as disconnected after 3 seconds
+  without a reply. While disconnected AetherSDR keeps asking, and the link
+  comes back by itself on the first answer, whether or not **Reconnect
+  automatically** is on. Every control is confirmed by reading the
+  amplifier's state back and is retried until it takes; if the amplifier
+  never reports the requested state, the applet shows, for example,
+  `Operate not confirmed by the amplifier`. While the radio transmits,
+  antenna, ATU in-line/bypass and OPERATE retries pause, so AetherSDR never
+  repeats one of those relay changes under RF; they resume at least 0.6 s
+  after transmit ends. **STANDBY**, cancelling a tune and **CLR FAULT** keep
+  retrying while the radio transmits, because they take the amplifier out of
+  line or stop it, and you are told if they are not confirmed. How the
+  KPA1500 sequences its own bypass relay when STANDBY arrives mid-transmission
+  has not been checked on hardware. **TUNE** is
+  sent once and never repeated. The amplifier accepts any number
+  of UDP clients, so AetherSDR can run alongside Elecraft's KPA1500 Remote.
+
+The transport can be changed only while disconnected.
+
 The **Elecraft KPA1500** applet (button **KPA1500**):
 
-- A status pill, **PWR**, **REF** and **SWR** gauges.
-- An info grid with PA temperature, band and the ATU state.
+- A status pill, **PWR**, **REF** and **SWR** gauges. Hover over the pill for
+  the amplifier's firmware version and serial number.
+- An info grid with PA temperature, band and the ATU state; **DRIVE** (input
+  power from the radio, 0 in standby and while tuning); **PA** supply voltage
+  and current; **FAN** speed; and **FREQ**, the frequency the amplifier is set
+  to.
+- The amplifier's own tuner summary under the grid: antenna, side, inductance,
+  capacitance and stored SWR.
+- An `Attenuator in` warning naming the reason when the amplifier's overdrive
+  attenuator is engaged, for example `PA CURRENT` or `INPUT POWER`.
 - A fault banner showing the code in hex (for example `Fault B0`) and a
   **CLR FAULT** button.
 - **OPERATE / STANDBY**. The label changes only when the amplifier confirms.
 - The internal ATU: **ATU IN / ATU BYP**, and **TUNE**, which reads
   `TUNING` while a tune runs; press it again to cancel. A full-search tune
   needs RF, so key the radio's own TUNE: nothing in this applet keys the
-  radio.
+  radio. **ATU IN / ATU BYP** switches a relay, so it is refused while the
+  radio transmits and for 0.6 s after, and the applet shows, for example, `ATU bypass refused
+  while transmitting`. **TUNE** is not refused.
 - **ANT** **1** / **2**, the amplifier's two antenna connectors. An `ANT n`
   label appears when an external antenna switch reports an antenna number
-  from 3 to 32.
+  from 3 to 32. An antenna change is refused while the radio transmits and
+  for 0.6 s after, and the applet shows, for example, `Antenna 2 refused while transmitting`.
+- **POWER**, which puts the amplifier to sleep; it reads `ASLEEP` while the
+  amplifier sleeps, and pressing it then wakes the amplifier. Waking sends the
+  amplifier's power-on command and a Wake-on-LAN packet, which the amplifier
+  answers only when its **NET WAKE on LAN** menu item is on. AetherSDR reads
+  that setting and the amplifier's MAC address while it is awake, and keeps the
+  MAC address so it can wake the amplifier after AetherSDR restarts. Putting it
+  to sleep asks for confirmation first, and the question says whether NET WAKE
+  is on. If it is off or not reported, the amplifier may not wake again over
+  the network. Sleep is refused while the radio transmits: the applet then
+  shows `Sleep refused while transmitting`. Waking is never refused. While
+  asleep, every other control is dimmed, and hovering over one says whether
+  POWER can wake the amplifier. If the connection drops while the amplifier is asleep, or
+  just after you put it to sleep (its network may sleep with it), the applet
+  stays open and shows `ASLEEP`. The same happens when AetherSDR gets no answer
+  from the amplifier at startup and has its MAC address from an earlier
+  session, since it may have been left asleep. A refused connection (for
+  example while Elecraft's KPA1500 Remote holds the one TCP slot) does not
+  count.
+  **POWER** then sends the Wake-on-LAN packet and AetherSDR keeps trying to
+  reach the amplifier until it answers. **POWER** is dimmed in that state if
+  AetherSDR has never read the amplifier's MAC address, or if the amplifier is
+  entered by host name and AetherSDR has not reached it during this session. Pressing **Disconnect**
+  on the amplifier's Peripherals row, or
+  removing the amplifier or changing its address, closes the applet.
+- **FAN MIN**, the lowest speed the fans run at, 0 (off) to 5 (full). The
+  amplifier raises the speed further as it heats up; **FAN** shows the speed
+  it is actually running.
+- **TRACK**, which sends the transmit slice's frequency to the amplifier so it
+  changes band and recalls its tuner setting without a transmission. It follows
+  whichever slice has the TX flag, including split, XIT and the FM repeater
+  offset, and coalesces fast tuning into a few updates a second. Band changes
+  wait until the radio stops transmitting, including transmissions owned by
+  another client. Losing the transmit slice or disconnecting the radio cancels
+  pending frequency updates. Slices outside 160–6 m are not tracked, and no
+  frequency is sent until the amplifier has reported that it is awake; until
+  then **FREQ** shows `Waiting for the amplifier's power state`. **TRACK**
+  is off by default and is remembered; turn it off if the amplifier already gets
+  frequency from a radio cable.
 
-There is no network PTT and no lost-link TX inhibit.
+The amplifier is keyed by its KEY IN line from the radio (for a Flex, an RCA
+TX output). There is no network PTT and no lost-link TX inhibit.
 
 ## Using the RF-KIT
 
@@ -366,27 +475,80 @@ AetherSDR talks to the amplifier's REST API over plain HTTP; there is no login.
 
 The **RF-KIT Amplifier** applet:
 
-- A status pill, the amplifier's name, and **PWR**, **REF** and **SWR** gauges.
-  The scales are fixed, like the amplifier's own display: forward power
+- A header with the amplifier's name and the connection pill. The name is
+  whatever you set as the amplifier's Personalization Text; if it is too long
+  for the space it is shortened with "…", and the full name shows when you hover
+  over it.
+- **PWR**, **REF** and **SWR** gauges. The scales are fixed, like the
+  amplifier's own display: forward power
   0–1600 W, reflected power 0–200 W, and SWR on the amplifier's 1 / 1.5 / 2 / 3 /
   5 / ∞ scale. The reflected-power and SWR bars turn orange from 1.5:1 and red
   from 2:1 (on the reflected-power bar these points follow the forward power).
 - An info grid with temperature, supply voltage, current, band, frequency and
   the operational interface (`UNIV`, `CAT`, `UDP` or `TCI`).
-- A **TUNER** line showing the tuner's mode, setup and L/C values, and a
-  **TUNER ON** (green) / **TUNER OFF** (red) indicator beside OPERATE. The tuner
-  is read-only: the amplifier's API has no tuner control, so the indicator
-  cannot be pressed.
-- The amplifier's own status text and, when it reports one, an error banner.
-- **OPERATE / STANDBY**. The label changes only when the amplifier confirms.
+- An **ATU** line that starts with a tuner indicator showing what the amplifier
+  reports, worded like the KPA1500's ATU: **ATU IN** (AUTO) and **ATU MAN** in
+  green. **ATU NO TUNE** is the only red state. **ATU MAN BYP** (manual, network
+  bypassed), **ATU BYP** and **ATU OFF** are settings you chose and stay
+  neutral. ATU NO TUNE means the tuner is in line but the
+  amplifier reports no valid stored tuning for the present frequency; the RF2K-S
+  manual says transmission is blocked until one is stored, so press TUNE (with a
+  carrier) or tune manually. The indicator is a status and cannot be clicked.
+  The rest of the line shows the tuner's mode, setup and L/C values.
+- A **TUNE** button, off by default. The vendor's API has no tune command, so a
+  stock amplifier cannot use it. It works only on an amplifier whose
+  `restServer.py` has been modified to add a tune start (a community
+  modification, installed at your own risk, and overwritten by the amplifier's
+  updater, after which TUNE stops working). If you installed it, tick
+  **Amplifier runs the modified server (TUNE)** in Radio Setup → Peripherals →
+  RF-KIT Amplifier. AetherSDR never asks the amplifier whether it has the
+  modification: with the box unticked it sends the amplifier nothing new, and
+  never touches its sleep timer. A failed tune is not reported by the amplifier,
+  so AetherSDR cannot show a result. If the amplifier is asleep, TUNE wakes it,
+  which can take several seconds while the button stays grey. The button is
+  available while the tuner is in Auto or Manual (the amplifier refuses a tune
+  when the tuner is bypassed or off). It is disabled while the amplifier
+  reports a tune in progress, when it reads **TUNING**, while the tuner state is
+  unknown, and while the amplifier is disconnected. **The amplifier only tunes while a tune carrier is
+  being transmitted, and AetherSDR does not transmit one:** start the radio's
+  own TUNE first, then press TUNE here. The button turns amber while the
+  amplifier reports a tune in progress.
+
+  If RF is removed in the middle of a tune, the amplifier keeps reporting that it is tuning, so the button stays amber and TUNE is unavailable until RF is applied again (or the tuner is reset from the amplifier's front panel). AetherSDR sends no cancel and has no tuner-mode control, so it cannot clear this itself; pressing TUNE again while it is tuning does nothing.
+
+  The RF2K-S manual (section 7.2) says tuning needs **4 to 39 W** of drive, and
+  recommends at least 10 W for a precise tune; outside that range the amplifier's
+  own Tune button stays inactive. When the forward power the amplifier reports is
+  in that range, the TUNE button gets a blue outline as a hint, and its tooltip
+  says so (and notes when the drive is under 10 W). It lights for any
+  transmission in that range, including MOX, because the amplifier cannot tell a
+  tune from other transmit; the amplifier's own Tune button behaves the same
+  way. The hint never blocks
+  anything: it does not change whether TUNE is available, and the amplifier makes
+  the final decision. The manual's procedure is to put the amplifier in standby first. The
+  tuner can be switched off per band on the amplifier (Menu → Settings → Tuner →
+  Tuner On/Off), which is when you will see **ATU OFF**.
+- A red error banner when the amplifier reports an error: the status text from
+  `/data`, and the operational-interface error on its own line.
+- **OPERATE / STANDBY**, **TUNE** and **RESET** share one row at one width. The
+  OPERATE label changes only when the amplifier confirms.
 - **ANT** buttons for the internal antennas (1–4). Antennas the amplifier
   reports as disabled, or does not list, are dimmed (hover for the reason), and the amplifier may refuse a change at
   times (it answers 409). **EXT** is dimmed unless the amplifier lists an external
   antenna, and lights, with the switch port ("EXT 16") when the amplifier gives
   one, while the external antenna is in use. It is an indicator only: the
   external antenna cannot be selected from AetherSDR.
-- **RESET ERR**, which asks for confirmation and then clears the amplifier's
-  error state. Make sure the cause has been dealt with first.
+- **RESET** asks the amplifier to clear its error state. It is available only
+  while the amplifier reports an error (a non-empty status text, or an error
+  from its operational interface), when it is red, and it asks you to confirm
+  first. Make sure the cause has been dealt with first.
+
+  The RF2K-S manual lists the messages the amplifier raises when one of its
+  safety circuits trips, all cleared by this reset: High Antenna Reflection,
+  High Input Power, Severe Error LPF, Wrong Frequency, No internal high
+  voltage, High Current, Overheating and High SWR. They appear in the red
+  **Error** line, in the amplifier's own words. Work out and fix the cause first; the manual's table gives the likely
+  one for each.
 
 The operational interface is shown but cannot be changed from AetherSDR:
 switching it could cut the amplifier off from the radio driving it. There is no
@@ -395,8 +557,28 @@ network PTT.
 ## Using the LP-100A wattmeter
 
 The TelePost LP-100A is a wattmeter, not an amplifier, but it is set up the
-same way: **Peripherals → Add → LP-100A Meter**, over a local serial port
-(115200 8N1) or a ser2net proxy in raw mode (default TCP 2000).
+same way: **Peripherals → Add → LP-100A Meter**. It connects in one of three
+ways:
+
+- **Serial:** a local serial port at 115200 8N1.
+- **Network:** a ser2net proxy in raw mode (default TCP 2000).
+- **Radio USB:** the meter is plugged into a FlexRadio's USB port. Pick its
+  cable from the list. The radio names the cable after the meter's USB serial
+  number, and at first labels it as a CAT cable. Only CAT and passthrough
+  cables are listed. When you press **Connect**, AetherSDR asks before it
+  changes any of the cable's settings on the radio to passthrough at 115200
+  8N1, because that replaces them there. The cable stays in passthrough
+  afterwards. If another program changes the cable's settings, AetherSDR stops
+  using it and does not change them back. To use it again, press **Connect**,
+  or, with **Reconnect automatically** on, unplug the meter and plug it back
+  in. At startup, or after a replug, AetherSDR never changes a cable that is
+  no longer a CAT or passthrough cable: it reports it and waits for you to
+  press **Connect**. Radio USB is dimmed, with the reason, when the radio
+  reports no CAT or passthrough cable.
+
+**Poll Interval** (100–1000 ms, default 100) sets how often AetherSDR asks the
+meter for a reading. In Radio USB mode the radio sends each reading to every
+program connected to it, so a longer interval means less traffic for them.
 
 The **LP-100A Meter** applet is in the **Metering** category and is
 **read-only**: it does not change the meter's range, mode or alarm.
@@ -418,8 +600,8 @@ The **LP-100A Meter** applet is in the **Metering** category and is
 | SPE Expert Amplifier | Serial, or network through ser2net (raw or telnet) | 115200 8N1 (original 1K-FA: 9600 8N1); TCP 7000 |
 | VK3AMP Amplifier | Network only: TCP control, UDP telemetry | TCP 5005; UDP 5010 |
 | Elecraft KPA500 | Serial, or network through a raw TCP ser2net proxy | 4800 8N1; selectable locally, configured on the server for TCP; TCP 2000 |
-| Elecraft KPA1500 | Network only: TCP | TCP 1500 |
-| LP-100A Meter | Serial, or network through a ser2net proxy in raw mode | 115200 8N1; TCP 2000 |
+| Elecraft KPA1500 | Network only: TCP or UDP | TCP or UDP 1500 |
+| LP-100A Meter | Serial, network through a ser2net proxy in raw mode, or a FlexRadio's USB port | 115200 8N1; TCP 2000; poll 100 ms |
 
 ## Known issues
 
@@ -428,6 +610,50 @@ The **LP-100A Meter** applet is in the **Metering** category and is
 - An SPE amplifier set to connect at startup shows connected but no data until you disconnect and reconnect it ([#4893](https://github.com/aethersdr/AetherSDR/issues/4893)).
 
 ## Troubleshooting
+
+### The KPA1500 says "No reply from the amplifier on UDP port 1500"
+
+AetherSDR sent queries but nothing came back within 8 seconds.
+
+1. Check the address and port: the UDP server uses the same port as TCP,
+   which the KPA1500 Utility's **Network** tab shows.
+2. Make sure no firewall between the two blocks UDP on that port in either
+   direction; replies come back to the port AetherSDR sent from.
+3. If UDP still fails, set **Transport** to **TCP**.
+
+### Find does not locate the KPA1500
+
+1. Make sure the computer and the amplifier are on the same network. **Find**
+   searches the computer's own networks only (at most 1,022 addresses each),
+   skipping VPN tunnels and other point-to-point links, so it cannot reach an
+   amplifier behind a router or at the far end of a VPN. Virtual adapters
+   that are not point-to-point, such as container bridges, are searched.
+   If it reports `Find could not open a UDP socket`, the computer refused
+   AetherSDR a UDP socket, and the text after the colon says why.
+2. Check the **Port**: it must match the amplifier's, which the KPA1500
+   Utility's **Network** tab shows.
+3. Allow AetherSDR through the computer's firewall for UDP, or enter the
+   address by hand.
+
+### The KPA1500 does not wake when I press POWER
+
+1. On the amplifier, turn on the **NET WAKE on LAN** menu item. Without it the
+   amplifier ignores the Wake-on-LAN packet.
+2. Connect once while the amplifier is awake, so AetherSDR can read its MAC
+   address. The packet is not sent until the MAC address is known.
+3. The packet goes to the amplifier's address and to the broadcast address of
+   the local network it is on. A router does not forward it, so an amplifier
+   on another network may not wake. Use the front panel **ON** switch instead.
+
+### KPA1500 controls show "not confirmed by the amplifier" over UDP
+
+The amplifier did not report the requested state after five tries, about
+three seconds.
+
+1. Look at the amplifier's front panel: some changes are refused in certain
+   states, such as during a fault or a tune.
+2. For **ATU tune**, key the radio's TUNE so the amplifier has RF.
+3. If it happens often on a lossy link, set **Transport** to **TCP**.
 
 ### The SPE amplifier will not power on over the network
 

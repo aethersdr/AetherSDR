@@ -381,6 +381,51 @@ Read the diff against each of these; cite the specific rule when flagging:
   when applicable, cross-platform unless solving a platform-specific problem.
 - **GOVERNANCE.md** — should this change have had an RFC/issue first? Is it
   within the scope a maintainer already ruled on?
+- **GOVERNANCE.md § "What requires an RFC" and AGENTS.md § "TCI extensions
+  beyond TCI 2.1"** — see the next subsection.
+
+### TCI extensions: check items (a)–(f)
+
+First decide whether the PR **adds a TCI extension**: anything a client sees
+that the shipping TCI 2.1 spec does not define — a new command, a new
+argument, field or value on an existing command, or a new extension set. Look
+at the diff to `src/core/Tci*`, especially `TciProtocol*`, `TciExtensionSet*`
+and the `Tci*Extension` classes, and at
+`docs/user/docs/generated/tci-commands.md`, not only at the title. The spec is
+`docs/specs/tci/TCI Protocol 2.1.pdf` (cite the command's section), and
+`docs/specs/tci/README.md` lists the names AetherSDR already accepts or sends
+outside 2.1. A bug fix to an existing command (TCI 2.1, the `aethersdr_` set
+or a legacy extension) that adds no command, argument, field, value or
+extension set is **not** an extension, and neither is a behaviour change to a
+TCI 2.1 command; the rule does not apply, so say so in one line and move on.
+Do not stretch the rule to cover a fix. A fix that changes what a TCI 2.1
+command means is still held to #7312's spec-compliance limit.
+
+When the PR does add an extension, the review body carries a table with one
+row per item: the item, whether the PR body supplies it, and where (or what
+is missing). An item given only in the thread counts once the author copies it
+into the body, which becomes the squash commit. Each missing item is a
+**blocker**, cited to GOVERNANCE.md § "What requires an RFC" and the AGENTS.md
+section:
+
+- **(a)** names a client that is **released**. A client still in development,
+  or the author's own unpublished client, does not satisfy it.
+- **(b)** shows a search for prior art (TCI-X, other servers), not just an
+  assertion that none exists, and adopts an existing name under our prefix
+  where one exists.
+- **(c)** says what base TCI 2.1 cannot express.
+- **(d)** is an explicit two-release regression commitment from the author.
+- **(e)** includes actual WSJT-X base runs against the PR head, plus evidence
+  that a plain TCI 2.1 client sees no change. A socket-free unit test alone
+  does not meet (e).
+- **(f)** follows the #7312 policy: the extension is in the `aethersdr_` set,
+  not a bare command or a new meaning for a TCI 2.1 command; an approved RFC
+  is linked; and no frozen legacy extension (`rx_record`, `rx_play`,
+  `tx_gain`, `active_slice`, `rx_ctun_ex`, `dsb`) is extended.
+
+The items gate whether the PR is considered at all, so check them before
+spending a build on the code. The maintainer can waive an item; the reviewer
+cannot.
 
 ### `CHANGELOG.md`: never ask for an entry
 
@@ -572,18 +617,28 @@ real radio — so a bridge instance launched with the default config **will
 connect itself to the live FLEX** before you have issued a single verb. Two
 things prevent it, and you do both:
 
-1. **Isolate the settings store**, so there is no saved radio to autoconnect
-   to. `AETHER_SETTINGS_DIR` is honoured at runtime (`SettingsPaths.cpp`);
-   point it at a fresh scratch dir. A per-session scratch `HOME` /
-   `XDG_CONFIG_HOME` does the same job. A clean store also means
-   `ShowDemoRadio` is at its default (on), so the demo entry is in the list.
+1. **Isolate every store, not just settings**, so there is no saved radio
+   to autoconnect to and nothing writes into the operator's files.
+   `AETHER_SETTINGS_DIR` (`SettingsPaths.cpp`) moves the settings store and
+   the logs, and skips the startup config migration (`main.cpp`). MIDI
+   bindings, firmware staging, ASR models, user themes, the spot-feed configs
+   and the other `QStandardPaths` users still land in the operator's real
+   config and data directories. So also point them at scratch: `HOME` and
+   the `XDG_*` directories on Linux; `HOME` and `CFFIXED_USER_HOME` on macOS,
+   where Qt resolves those locations through CoreFoundation, which ignores
+   `HOME`. A clean store also means `ShowDemoRadio` is at its default (on),
+   so the demo entry is in the list.
 2. **Connect explicitly to the demo, and to nothing else.** Its discovery
    serial is `DEMO-0001` (`SimBackend::demoSerial()`), family `sim`, shown as
    "Simulator (not on the air)".
 
 ```sh
 export SCRATCH=<your scratch dir>
+mkdir -p "$SCRATCH"/{home,config,data,cache,settings}
 AETHER_AUTOMATION=1 QT_QPA_PLATFORM=offscreen \
+HOME="$SCRATCH/home" CFFIXED_USER_HOME="$SCRATCH/home" \
+XDG_CONFIG_HOME="$SCRATCH/config" \
+XDG_DATA_HOME="$SCRATCH/data" XDG_CACHE_HOME="$SCRATCH/cache" \
 AETHER_SETTINGS_DIR="$SCRATCH/settings" \
 AETHER_AUTOMATION_IDENTITY=pr-<PR>-review \
 AETHER_AUTOMATION_SOCKET=aethersdr-pr<PR> \
