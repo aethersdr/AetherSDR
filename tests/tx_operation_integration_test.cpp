@@ -1,4 +1,5 @@
 #include "FlexCommandTestSupport.h"
+#include "FlexWanSessionTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "FlexRadioStatusTestSupport.h"
 // Socket-free production-path tests. Only an injected transport recorder is
@@ -884,6 +885,14 @@ void flexSharedProtocolEligibility()
     TxOperationIntegrationTestAccess::flexPrologue(backend, QStringLiteral("1.4.0.0"));
     backend.setIndependentTxSequenceProviderForTest({});
     check(backend.independentTxControl().activities == 0, "shared command sequence provider is still required");
+
+    RadioModel radio;
+    FlexWanSessionTestAccess::connect(radio);
+    auto& wanBackend = *static_cast<FlexBackend*>(radio.backend());
+    wanBackend.setIndependentTxSequenceProviderForTest([&sequence] { return ++sequence; });
+    TxOperationIntegrationTestAccess::flexPrologue(wanBackend, QStringLiteral("1.4.0.0"));
+    check(wanBackend.connection()->independentPttSupported(), "fixture retains an eligible LAN protocol snapshot");
+    check(wanBackend.independentTxControl().activities == 0, "the active SmartLink transport has no independent TX activity");
 }
 
 void grantedModelWireStopIdentity()
