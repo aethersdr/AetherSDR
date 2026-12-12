@@ -3225,6 +3225,10 @@ private:
     quint8      m_transmitDaxHolders{0};
     bool        m_transmitDaxBaseline{false};
     bool        m_transmitDaxRestorePending{false};
+    // TransmitModel::daxWrites() just after the hold's own last setDax(). Any
+    // other value at release means someone wrote the flag after the hold did,
+    // and that newer choice is not the hold's to undo (#7822).
+    quint64     m_transmitDaxOwnWriteMark{0};
     void        resetTransmitDaxSessionState();
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;

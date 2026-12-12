@@ -13175,6 +13175,7 @@ void RadioModel::resetTransmitDaxSessionState()
     m_transmitDaxHolders = 0;
     m_transmitDaxBaseline = false;
     m_transmitDaxRestorePending = false;
+    m_transmitDaxOwnWriteMark = 0;
     m_interlockState.clear();
     m_radioTransmitting = false;
     m_transmitModel.resetDaxSessionState();
@@ -13191,6 +13192,7 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     m_transmitDaxHolders |= transmitDaxHolderBit(who);
     if (!transmitDaxEffective()) {
         m_transmitModel.setDax(true);
+        m_transmitDaxOwnWriteMark = m_transmitModel.daxWrites();
     }
 }
 
@@ -13246,6 +13248,15 @@ void RadioModel::finishTransmitDaxRelease()
     // operator or another client already chose; on before means nothing
     // changed. Either way no command goes out (#2315).
     if (!m_transmitDaxBaseline && transmitDaxEffective()) {
+        // On now is not proof the 1 is ours: a TX-slice change into a digital
+        // mode during the over writes dax=1 too, and handing back the USB-era
+        // 0 would leave a DIGU slice transmitting the mic (#7822). Only a hold
+        // whose own write was the last one has something to hand back.
+        if (m_transmitModel.daxWrites() != m_transmitDaxOwnWriteMark) {
+            qCInfo(lcDax) << "RadioModel: transmit dax left on at release:"
+                          << "written after the hold took it";
+            return;
+        }
         m_transmitModel.setDax(false);
     }
 }
