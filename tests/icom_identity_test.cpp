@@ -67,9 +67,20 @@ struct IcomCivBackendTestAccess {
     { b.m_wakeOnConnect = true; b.m_wakeModelId = modelId; }
     static void awaitWake(IcomCivBackend& b) { b.m_waitingForWake = true; }
     static void timeout(IcomCivBackend& b) { b.requestCivIdentity(b.m_sessionGeneration); }
+    static void expireAndTimeout(IcomCivBackend& b, qint64& virtualNowMs)
+    {
+        virtualNowMs += IcomCivBackend::kCivDetectIntervalMs;
+        b.pumpCiv(virtualNowMs);
+        b.requestCivIdentity(b.m_sessionGeneration);
+        b.pumpCiv(virtualNowMs);
+    }
+    static qint64 now(const IcomCivBackend& b) { return b.nowMs(); }
     static void staleRetry(IcomCivBackend& b, std::uint64_t generation)
     { b.requestCivIdentity(generation); }
     static int attempts(const IcomCivBackend& b) { return b.m_civDetectAttempts; }
+    static constexpr int detectMaxAttempts() { return IcomCivBackend::kCivDetectMaxAttempts; }
+    static constexpr int wakeDetectMaxAttempts() { return IcomCivBackend::kCivDetectWakeMaxAttempts; }
+    static constexpr int detectIntervalMs() { return IcomCivBackend::kCivDetectIntervalMs; }
     static bool retrying(const IcomCivBackend& b)
     { return b.m_civDetectTimer && b.m_civDetectTimer->isActive(); }
     static QStringList outbound(const IcomCivBackend& b)
@@ -246,6 +257,19 @@ int main(int argc, char** argv)
               && preferredRxChannelsForModelHint(0xBA) == 1,
           "IC-7110 identifies its two physical receivers and Wi-Fi waveform; audio requests mono");
 
+    IcomCivBackendTestAccess::connect(backend, "IC-7851 Remote", 0x8E);
+    IcomCivBackendTestAccess::inject(backend, "fefee08e19008efd");
+    check(backend.capabilities().model == QStringLiteral("IC-7851")
+              && backend.capabilities().canTransmit
+              && backend.healthSnapshot().values.value(QStringLiteral("verified"))
+                     == QStringLiteral("capabilities unverified")
+              && backend.capabilities().hasSupplyVoltageTelemetry
+              && backend.capabilities().hasPaCurrentTelemetry
+              && backend.capabilities().hasRadioDialLock
+              && preamps == QStringList({QStringLiteral("OFF"), QStringLiteral("P.AMP1"),
+                                         QStringLiteral("P.AMP2")}),
+          "IC-7851 19 00 identity publishes experimental profile, Vd/Id telemetry, dial lock, and preamp labels");
+
     IcomCivBackendTestAccess::connect(backend, "Desktop");
     IcomCivBackendTestAccess::timeout(backend);
     IcomCivBackendTestAccess::inject(backend, "fefee0501900b6fd");
@@ -352,6 +376,11 @@ int main(int argc, char** argv)
               == QStringList{QStringLiteral("fe fe 50 e0 19 00 fd"),
                              QStringLiteral("fe fe 50 e0 19 00 fd")},
           "a pinned selection retries only its selected destination");
+    constexpr int detectMaxAttempts = IcomCivBackendTestAccess::detectMaxAttempts();
+    constexpr int wakeDetectMaxAttempts = IcomCivBackendTestAccess::wakeDetectMaxAttempts();
+    check(detectMaxAttempts * IcomCivBackendTestAccess::detectIntervalMs() >= 12000
+              && detectMaxAttempts < wakeDetectMaxAttempts,
+          "normal CI-V discovery budget covers at least 12 s while remaining shorter than wake");
     const auto previousGeneration = IcomCivBackendTestAccess::generation(backend);
     IcomCivBackendTestAccess::connect(backend, "New session");
     IcomCivBackendTestAccess::staleRetry(backend, previousGeneration);
@@ -360,16 +389,39 @@ int main(int argc, char** argv)
     int warnings = 0;
     QObject::connect(&backend, &IRadioBackend::configurationWarning,
                      [&](const QString&) { ++warnings; });
-    waitMs(6500);
+    waitMs(1250);
+    check(IcomCivBackendTestAccess::attempts(backend) == 2 && warnings == 0
+              && IcomCivBackendTestAccess::retrying(backend),
+          "real discovery timer advances retries while silent");
+    qint64 virtualNowMs = IcomCivBackendTestAccess::now(backend);
+    for (int i = IcomCivBackendTestAccess::attempts(backend); i < detectMaxAttempts; ++i) {
+        IcomCivBackendTestAccess::expireAndTimeout(backend, virtualNowMs);
+    }
+    check(warnings == 0 && IcomCivBackendTestAccess::retrying(backend)
+              && IcomCivBackendTestAccess::attempts(backend) == detectMaxAttempts,
+          "discovery stays active through the full readiness probe budget");
+    IcomCivBackendTestAccess::expireAndTimeout(backend, virtualNowMs);
     check(IcomCivBackendTestAccess::outbound(backend)
-              == QStringList{broadcast, broadcast, broadcast, broadcast, broadcast},
-          "silent startup sends exactly five identity queries and no seed-address reads");
+              == QStringList(detectMaxAttempts, broadcast),
+          "silent startup sends exactly the bounded identity queries and no seed-address reads");
     check(warnings == 1 && !IcomCivBackendTestAccess::retrying(backend)
               && !backend.capabilities().canTransmit,
           "retry exhaustion reports one actionable error and stays conservative");
     backend.disconnectRadio();
     check(!IcomCivBackendTestAccess::retrying(backend),
           "disconnect cancels pending discovery");
+    IcomCivBackendTestAccess::connect(backend, "IC-7851 Remote", 0x8E);
+    for (int i = 0; i < 7; ++i) { IcomCivBackendTestAccess::timeout(backend); }
+    check(IcomCivBackendTestAccess::retrying(backend)
+              && IcomCivBackendTestAccess::attempts(backend) == 8,
+          "normal discovery continues past 5 s for fast WAN reconnect CI-V readiness");
+    IcomCivBackendTestAccess::inject(backend, "fefee08e19008efd");
+    check(backend.capabilities().model == QStringLiteral("IC-7851")
+              && backend.capabilities().canTransmit
+              && backend.healthSnapshot().values.value(QStringLiteral("verified"))
+                     == QStringLiteral("capabilities unverified")
+              && !IcomCivBackendTestAccess::retrying(backend),
+          "late IC-7851 identity at attempt 8 completes startup and stops retries");
     backend.disconnectRadio();
     int wakeRequests = 0;
     QObject::connect(&backend, &IRadioBackend::extensionStatus,
@@ -377,22 +429,22 @@ int main(int argc, char** argv)
             if (ns == "icom" && kind == "power.wakeNeeded") { ++wakeRequests; }
         });
     IcomCivBackendTestAccess::connect(backend, "IC-9700");
-    for (int i = 0; i < 5; ++i) { IcomCivBackendTestAccess::timeout(backend); }
+    for (int i = 0; i < detectMaxAttempts; ++i) { IcomCivBackendTestAccess::timeout(backend); }
     check(wakeRequests == 0, "ordinary connect never requests power despite its nickname");
     IcomCivBackendTestAccess::connect(backend, "Renamed radio", 0xA2);
     IcomCivBackendTestAccess::advertise(backend, 0xA2);
     IcomCivBackendTestAccess::enableWake(backend, 0xA2);
-    for (int i = 0; i < 5; ++i) { IcomCivBackendTestAccess::timeout(backend); }
+    for (int i = 0; i < detectMaxAttempts; ++i) { IcomCivBackendTestAccess::timeout(backend); }
     check(wakeRequests == 1, "opt-in plus explicit model requests wake after bounded discovery");
     IcomCivBackendTestAccess::timeout(backend);
     check(wakeRequests == 1, "the same failed discovery cannot request a second wake");
     backend.disconnectRadio();
     IcomCivBackendTestAccess::connect(backend, "Booting MK2", 0xB6, true);
     IcomCivBackendTestAccess::awaitWake(backend);
-    for (int i = 0; i < 7; ++i) { IcomCivBackendTestAccess::timeout(backend); }
+    for (int i = 0; i < detectMaxAttempts + 2; ++i) { IcomCivBackendTestAccess::timeout(backend); }
     check(IcomCivBackendTestAccess::retrying(backend)
-              && IcomCivBackendTestAccess::attempts(backend) == 8,
-          "post-wake identity probes continue beyond the initial five-second discovery window");
+              && IcomCivBackendTestAccess::attempts(backend) == detectMaxAttempts + 3,
+          "post-wake identity probes continue beyond the normal discovery window");
     IcomCivBackendTestAccess::inject(backend, "fefee0b61900b6fd");
     check(!IcomCivBackendTestAccess::retrying(backend),
           "post-wake probing stops immediately when the radio answers identity");
@@ -436,7 +488,7 @@ int main(int argc, char** argv)
         // the advertised MK2 destination, not the IC-705 seed from settings.
         IcomCivBackendTestAccess::advertise(wakeBackend, 0xB6);
         IcomCivBackendTestAccess::enableWake(wakeBackend, 0);
-        for (int i = 0; i < 5; ++i) { IcomCivBackendTestAccess::timeout(wakeBackend); }
+        for (int i = 0; i < detectMaxAttempts; ++i) { IcomCivBackendTestAccess::timeout(wakeBackend); }
         waitMs(20); // deliver the real backend -> RadioModel automatic wake path
         check(radio.radioWakeActive()
                   && IcomCivBackendTestAccess::outbound(wakeBackend).contains(

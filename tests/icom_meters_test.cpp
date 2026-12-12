@@ -152,6 +152,41 @@ static void testPowerAndOthers()
     // OVF is a flag, not a scaled reading.
     check(near(meterValue(MeterId::Overflow, 1, 0), 1.0), "OVF set");
     check(near(meterValue(MeterId::Overflow, 0, 0), 0.0), "OVF clear");
+
+    // IC-7851 official manual curves (200 W PA, 48 V rail, 15 A Id, 30 dB COMP, 200% ALC).
+    check(hasVoltageCalibration(MeterCalibration::Ic7851)
+              && hasCurrentCalibration(MeterCalibration::Ic7851),
+          "IC-7851 has both Vd and Id calibration");
+    check(near(meterValue(MeterId::Power, 0, kS9DbmHf, MeterCalibration::Ic7851), 0.0)
+              && near(meterValue(MeterId::Power, 143, kS9DbmHf, MeterCalibration::Ic7851), 100.0)
+              && near(meterValue(MeterId::Power, 213, kS9DbmHf, MeterCalibration::Ic7851), 200.0),
+          "IC-7851 Po follows the official 200 W manual curve (0/100/200 W)");
+    check(near(meterValue(MeterId::Swr, 0, 0, MeterCalibration::Ic7851), 1.0)
+              && near(meterValue(MeterId::Swr, 48, 0, MeterCalibration::Ic7851), 1.5)
+              && near(meterValue(MeterId::Swr, 80, 0, MeterCalibration::Ic7851), 2.0)
+              && near(meterValue(MeterId::Swr, 120, 0, MeterCalibration::Ic7851), 3.0),
+          "IC-7851 SWR follows the official manual curve");
+    check(near(meterValue(MeterId::Alc, 0, 0, MeterCalibration::Ic7851), 0.0)
+              && near(meterValue(MeterId::Alc, 120, 0, MeterCalibration::Ic7851), 100.0)
+              && near(meterValue(MeterId::Alc, 255, 0, MeterCalibration::Ic7851), 200.0),
+          "IC-7851 ALC maps raw 0/120/255 to 0/100/200 percent (0.0/1.0/2.0)");
+    check(near(meterValue(MeterId::Comp, 0, 0, MeterCalibration::Ic7851), 0.0)
+              && near(meterValue(MeterId::Comp, 130, 0, MeterCalibration::Ic7851), 15.0)
+              && near(meterValue(MeterId::Comp, 241, 0, MeterCalibration::Ic7851), 30.0),
+          "IC-7851 COMP maps raw 0/130/241 to 0/15/30 dB");
+    check(near(meterValue(MeterId::Vd, 151, 0, MeterCalibration::Ic7851), 44.0)
+              && near(meterValue(MeterId::Vd, 180, 0, MeterCalibration::Ic7851), 48.0)
+              && near(meterValue(MeterId::Vd, 211, 0, MeterCalibration::Ic7851), 52.0),
+          "IC-7851 Vd follows the official 48 V PA rail curve (44/48/52 V)");
+    check(near(meterValue(MeterId::Id, 0, 0, MeterCalibration::Ic7851), 0.0)
+              && near(meterValue(MeterId::Id, 165, 0, MeterCalibration::Ic7851), 10.0)
+              && near(meterValue(MeterId::Id, 241, 0, MeterCalibration::Ic7851), 15.0),
+          "IC-7851 Id follows the official 15 A manual curve");
+
+    // Composite squelch (15 05 open/closed).
+    check(near(meterValue(MeterId::CompositeSquelch, 1, 0), 1.0)
+              && near(meterValue(MeterId::CompositeSquelch, 0, 0), 0.0),
+          "composite squelch decodes open/closed state");
 }
 
 static void testSpecs()
@@ -161,6 +196,21 @@ static void testSpecs()
     check(s && s->unit == "dBm", "and reports dBm");
     const MeterSpec* swr = meterSpecFor(MeterId::Swr);
     check(swr && swr->when == MeterWhen::TxOnly, "SWR is transmit-only");
+    const MeterSpec* vd = meterSpecFor(MeterId::Vd);
+    check(vd && vd->when == MeterWhen::Always && vd->intervalMs == 2000,
+          "Vd polls every 2 s across RX and TX");
+    const MeterSpec* po = meterSpecFor(MeterId::Power);
+    const MeterSpec* alc = meterSpecFor(MeterId::Alc);
+    check(po && swr && alc && po->intervalMs == 80 && swr->intervalMs == 80 && alc->intervalMs == 80,
+          "Po, SWR, and ALC default to 80 ms LAN TX cadence");
+    const MeterSpec* id = meterSpecFor(MeterId::Id);
+    check(id && id->when == MeterWhen::TxOnly && id->intervalMs == 250,
+          "Id polls at 250 ms TX cadence");
+    const MeterSpec* compSql = meterSpecFor(MeterId::CompositeSquelch);
+    check(compSql && compSql->cmd == cmd::kMeter && compSql->sub == kCompositeSquelchSub
+              && compSql->when == MeterWhen::RxOnly
+              && meterSpecForSub(kCompositeSquelchSub) == compSql,
+          "CompositeSquelch resolves via 15 05 as an RX-only meter");
     check(meterSpecForSub(0x99) == nullptr, "an unknown subcommand resolves to nothing");
 }
 
@@ -189,6 +239,39 @@ static void testPollerVisibilityAndTxSplit()
     auto tx = p.due(3000);
     check(contains(tx, MeterId::Swr), "and IS polled while transmitting");
     check(!contains(tx, MeterId::SMeter), "while the RX-only S-meter stops");
+
+    // Verify TX safety prioritization (Po, SWR, ALC, Id ahead of Comp/Vd)
+    // and RX-only suppression (SMeter, Overflow, CompositeSquelch).
+    MeterPoller txPrio;
+    for (const MeterSpec& spec : allMeterSpecs()) {
+        txPrio.setVisible(spec.id, true);
+    }
+    const auto rxDue = txPrio.due(1000);
+    check(contains(rxDue, MeterId::SMeter) && contains(rxDue, MeterId::Overflow)
+              && contains(rxDue, MeterId::CompositeSquelch)
+              && contains(rxDue, MeterId::Vd)
+              && !contains(rxDue, MeterId::Power) && !contains(rxDue, MeterId::Swr)
+              && !contains(rxDue, MeterId::Alc) && !contains(rxDue, MeterId::Id),
+          "RX polling includes S-meter, OVF, composite squelch, Vd and excludes TX meters");
+    for (const MeterId id : rxDue) {
+        txPrio.markAnswered(id, 1000);
+    }
+    txPrio.setTransmitting(true);
+    const auto txDue = txPrio.due(1200);
+    check(txDue.size() == 5 && txDue[0] == MeterId::Power && txDue[1] == MeterId::Swr
+              && txDue[2] == MeterId::Alc && txDue[3] == MeterId::Id && txDue[4] == MeterId::Comp,
+          "TX polling dispatches Po, SWR, ALC, Id safety meters first while Vd waits out 2 s");
+    check(!contains(txDue, MeterId::SMeter) && !contains(txDue, MeterId::Overflow)
+              && !contains(txDue, MeterId::CompositeSquelch),
+          "TX polling suppresses all RX-only meters");
+    for (const MeterId id : txDue) {
+        txPrio.markAnswered(id, 1200);
+    }
+    const auto txTwoSec = txPrio.due(3000);
+    check(txTwoSec.size() == 6 && txTwoSec[0] == MeterId::Power && txTwoSec[1] == MeterId::Swr
+              && txTwoSec[2] == MeterId::Alc && txTwoSec[3] == MeterId::Id
+              && contains(txTwoSec, MeterId::Vd),
+          "Vd rejoins TX polling every 2 s behind the TX safety meters");
 }
 
 static void testPollerInFlight()
@@ -263,40 +346,162 @@ static void testPolledTxMeterMinimumHold()
     check(p.shouldPublish(MeterId::Alc, 0, 1000, true),
           "the first keyed ALC minimum is published when there is nothing to hold");
 
-    check(p.shouldPublish(MeterId::Swr, 80, 1200, true),
+    // When forward power is unobserved (e.g. only SWR visible), an isolated SWR
+    // zero is still held; once forward power is explicitly observed at 0 (SSB
+    // silence), SWR zero drops immediately.
+    check(p.shouldPublish(MeterId::Swr, 80, 1100, true),
           "a real SWR sample is published immediately");
+    check(!p.shouldPublish(MeterId::Swr, 0, 1120, true),
+          "isolated SWR minimum is held when forward power has not been sampled");
+    check(p.shouldPublish(MeterId::Power, 0, 1140, true),
+          "zero forward power publishes immediately");
+    check(p.shouldPublish(MeterId::Swr, 0, 1150, true),
+          "SWR minimum publishes immediately once forward power is observed at zero");
+
+    // With active RF carrier (Po > 0), an isolated SWR zero glitch is held for
+    // kMinimumConfirmationMs so steady-carrier SWR does not flicker.
+    check(p.shouldPublish(MeterId::Power, 143, 1180, true),
+          "active RF power reading publishes immediately");
+    check(p.shouldPublish(MeterId::Swr, 80, 1200, true),
+          "a real SWR sample during active carrier is published immediately");
     check(!p.shouldPublish(MeterId::Swr, 0, 1300, true),
-          "an isolated SWR minimum between samples is held");
+          "an isolated SWR minimum during active carrier is held");
+    check(!p.shouldPublish(MeterId::Swr, 0,
+                           1300 + MeterPoller::kMinimumConfirmationMs - 1, true),
+          "SWR minimum remains held for the full confirmation window while Po > 0");
     check(p.shouldPublish(MeterId::Swr, 82, 1350, true),
           "the next real SWR sample replaces the held placeholder immediately");
+    check(!p.shouldPublish(MeterId::Swr, 0, 1400, true),
+          "another isolated SWR minimum starts a fresh hold while Po > 0");
+    check(p.shouldPublish(MeterId::Swr, 0,
+                          1400 + MeterPoller::kMinimumConfirmationMs, true),
+          "a sustained SWR minimum becomes authoritative after kMinimumConfirmationMs");
 
-    check(p.shouldPublish(MeterId::Alc, 60, 1400, true),
+    // On an SSB pause (Po drops to 0), SWR drops immediately in lockstep with Po
+    // instead of remaining frozen for 200 ms.
+    check(p.shouldPublish(MeterId::Swr, 80, 1700, true),
+          "SWR rises again during active speech");
+    check(!p.shouldPublish(MeterId::Swr, 0, 1750, true),
+          "SWR zero is held while Po is still nonzero");
+    check(p.shouldPublish(MeterId::Power, 0, 1780, true),
+          "Po zero on SSB pause publishes immediately");
+    check(p.shouldPublish(MeterId::Swr, 0, 1800, true),
+          "SWR zero drops immediately once Po is zero, breaking any prior hold");
+
+    // ALC is never held on zero — even while Po > 0 — so ALC tracks real radio
+    // ALC immediately on SSB pauses without a 200-400 ms freeze.
+    check(p.shouldPublish(MeterId::Power, 143, 1850, true),
+          "active RF power resumes");
+    check(p.shouldPublish(MeterId::Alc, 60, 1900, true),
           "a real ALC sample is published immediately");
-    check(!p.shouldPublish(MeterId::Alc, 0, 1500, true),
-          "an isolated ALC minimum between samples is held");
-    check(!p.shouldPublish(MeterId::Alc, 0,
-                           1500 + MeterPoller::kMinimumConfirmationMs - 1, true),
-          "a minimum remains held for the complete confirmation interval");
-    check(p.shouldPublish(MeterId::Alc, 0,
-                          1500 + MeterPoller::kMinimumConfirmationMs, true),
-          "a sustained ALC minimum becomes authoritative");
+    check(p.shouldPublish(MeterId::Alc, 0, 1950, true),
+          "ALC minimum publishes immediately and is never held by holdIsolatedTxMinimums");
 
     // The policy is deliberately not a family-wide meter smoother. Other
     // readings, including forward power, keep their existing publication.
     check(p.shouldPublish(MeterId::Power, 0, 2000, true),
           "the minimum hold does not alter other Icom meters");
 
-    check(p.shouldPublish(MeterId::Swr, 80, 2050, false)
+    check(p.shouldPublish(MeterId::Power, 143, 2020, false)
+              && p.shouldPublish(MeterId::Swr, 80, 2050, false)
               && p.shouldPublish(MeterId::Swr, 0, 2100, false),
           "a model without the meter-profile facet keeps every SWR sample");
 
+    (void)p.shouldPublish(MeterId::Power, 143, 2180, true);
     (void)p.shouldPublish(MeterId::Swr, 48, 2200, true);
     check(!p.shouldPublish(MeterId::Swr, 0, 2250, true),
           "a keyed SWR minimum can be held before an edge");
     p.setTransmitting(false);
     p.setTransmitting(true);
-    check(p.shouldPublish(MeterId::Swr, 0, 2300, true),
-          "a new keyed interval never inherits the previous transmission's hold");
+    check(p.shouldPublish(MeterId::Swr, 0, 2270, true)
+              && p.shouldPublish(MeterId::Power, 0, 2275, true)
+              && p.shouldPublish(MeterId::Swr, 80, 2280, true)
+              && p.shouldPublish(MeterId::Swr, 0, 2300, true),
+          "setTransmitting(false) resets lastPowerRaw and SWR hold across transmissions");
+
+    (void)p.shouldPublish(MeterId::Power, 143, 2320, true);
+    (void)p.shouldPublish(MeterId::Swr, 80, 2340, true);
+    p.reset();
+    p.setTransmitting(true);
+    check(p.shouldPublish(MeterId::Swr, 0, 2350, true)
+              && p.shouldPublish(MeterId::Power, 0, 2355, true)
+              && p.shouldPublish(MeterId::Swr, 80, 2360, true)
+              && p.shouldPublish(MeterId::Swr, 0, 2380, true),
+          "reset() clears lastPowerRaw and SWR hold state");
+}
+
+static void testPollerTxImmediateAndAdaptiveCadence()
+{
+    // Entering TX clears the user-command guard so the first Po/SWR/ALC poll
+    // dispatches immediately on PTT confirmation with 0 ms delay.
+    MeterPoller p;
+    p.setVisible(MeterId::SMeter, true);
+    p.setVisible(MeterId::Power, true);
+    p.setVisible(MeterId::Swr, true);
+    p.setVisible(MeterId::Alc, true);
+    p.setVisible(MeterId::Id, true);
+    p.setVisible(MeterId::Vd, true);
+
+    p.noteUserCommand(1000);
+    check(p.due(1000).empty(), "RX metering yields during user guard before TX confirm");
+    p.setTransmitting(true);
+    const auto immediateTx = p.due(1000);
+    check(immediateTx.size() == 5 && immediateTx[0] == MeterId::Power
+              && immediateTx[1] == MeterId::Swr && immediateTx[2] == MeterId::Alc
+              && immediateTx[3] == MeterId::Id && immediateTx[4] == MeterId::Vd,
+          "setTransmitting(true) clears user guard and polls TX meters immediately at 0 ms");
+    for (const MeterId id : immediateTx) {
+        p.markAnswered(id, 1000);
+    }
+
+    // Default/LAN RTT (unset or 10 ms): Po/SWR/ALC poll every 80 ms, Id every 250 ms, Vd every 2000 ms.
+    check(p.pollIntervalMs(MeterId::Power) == 80 && p.pollIntervalMs(MeterId::Swr) == 80
+              && p.pollIntervalMs(MeterId::Alc) == 80,
+          "unset RTT defaults Po/SWR/ALC to 80 ms");
+    check(p.due(1079).empty(), "LAN TX fast meters wait full 80 ms interval");
+    const auto lanDue = p.due(1080);
+    check(lanDue.size() == 3 && lanDue[0] == MeterId::Power
+              && lanDue[1] == MeterId::Swr && lanDue[2] == MeterId::Alc,
+          "LAN Po/SWR/ALC become due at +80 ms while Id waits out 250 ms");
+    for (const MeterId id : lanDue) {
+        p.markAnswered(id, 1080);
+    }
+    const auto preIdDue = p.due(1249);
+    check(!contains(preIdDue, MeterId::Id), "Id waits full 250 ms");
+    for (const MeterId id : preIdDue) {
+        p.markAnswered(id, 1249);
+    }
+    const auto idDue = p.due(1250);
+    check(contains(idDue, MeterId::Id) && !contains(idDue, MeterId::Vd),
+          "Id becomes due at +250 ms while Vd stays at 2000 ms");
+    for (const MeterId id : idDue) {
+        p.markAnswered(id, 1250);
+    }
+
+    // RTT-adaptive TX cadence: 11 ms LAN -> 82 ms, 30 ms Wi-Fi -> 120 ms, 95 ms WAN -> 200 ms.
+    p.setLinkRttMs(11);
+    check(p.pollIntervalMs(MeterId::Power) == 82 && p.pollIntervalMs(MeterId::Swr) == 82
+              && p.pollIntervalMs(MeterId::Alc) == 82 && p.pollIntervalMs(MeterId::Id) == 250,
+          "11 ms LAN scales Po/SWR/ALC to 82 ms and keeps Id at 250 ms");
+    p.setLinkRttMs(30);
+    check(p.pollIntervalMs(MeterId::Power) == 120, "30 ms Wi-Fi scales Po/SWR/ALC to 120 ms");
+    p.setLinkRttMs(95);
+    check(p.pollIntervalMs(MeterId::Power) == 200 && p.pollIntervalMs(MeterId::Swr) == 200
+              && p.pollIntervalMs(MeterId::Alc) == 200 && p.pollIntervalMs(MeterId::Vd) == 2000,
+          "95 ms WAN clamps Po/SWR/ALC to 200 ms while Vd remains 2000 ms");
+
+    const auto wanStart = p.due(2000);
+    for (const MeterId id : wanStart) {
+        p.markAnswered(id, 2000);
+    }
+    check(p.due(2199).empty(), "WAN TX fast meters wait full 200 ms interval");
+    const auto wanDue = p.due(2200);
+    check(wanDue.size() == 3 && wanDue[0] == MeterId::Power
+              && wanDue[1] == MeterId::Swr && wanDue[2] == MeterId::Alc,
+          "WAN Po/SWR/ALC become due at +200 ms");
+
+    p.reset();
+    check(p.pollIntervalMs(MeterId::Power) == 80, "reset restores default unset-RTT interval");
 }
 
 // ---------------------------------------------------------------------------
@@ -634,6 +839,92 @@ static void testCapabilityProfiles()
               && !controlSupported(model9700, p9700, *gpsPosition)
               && !controlSupported(modelMk2, pMk2, *gpsNtpServer),
           "effective registry maps GPS/NTP only onto the attested IC-705 profile");
+
+    // IC-7851 complete profile, IC-7300MK2 & IC-705 additions, and new control metadata.
+    const IcomModel* ic7851 = modelForId(0x8E);
+    check(ic7851 != nullptr && !ic7851->verified,
+          "IC-7851 resolves from the model table and retains its conservative verified flag");
+    if (ic7851) {
+        const IcomModelProfile& p7851 = profileFor(*ic7851);
+        const auto preamps = preampLabelsFor(*ic7851);
+        check(preamps.size() == 3 && preamps[0] == "OFF" && preamps[1] == "P.AMP1"
+                  && preamps[2] == "P.AMP2",
+              "IC-7851 declares OFF / P.AMP1 / P.AMP2 preamp labels");
+        const auto attSteps = attenStepsFor(*ic7851);
+        static constexpr std::array<int, 8> kExpectedDb{0, 3, 6, 9, 12, 15, 18, 21};
+        static constexpr std::array<std::uint8_t, 8> kExpectedBcd{
+            0x00, 0x03, 0x06, 0x09, 0x12, 0x15, 0x18, 0x21};
+        bool attOk = attSteps.size() == 8;
+        for (std::size_t i = 0; i < attSteps.size() && attOk; ++i) {
+            const auto wire = cmdSetAttenuator(0x8E, attSteps[i].db);
+            attOk = attSteps[i].db == kExpectedDb[i] && wire.size() == 7
+                && wire[5] == kExpectedBcd[i];
+        }
+        check(attOk, "IC-7851 declares 8 attenuator steps 0..21 dB encoding to BCD 0x00..0x21");
+        check(p7851.meters.calibration == MeterCalibration::Ic7851
+                  && p7851.meters.hasPaCurrentTelemetry
+                  && near(p7851.meters.currentFullScaleAmps, 15.0)
+                  && near(p7851.meters.voltageFullScaleVolts, 52.0),
+              "IC-7851 profile configures 48 V / 15 A / 200 W meter calibration");
+        check(p7851.supports(IcomFeature::DialLock)
+                  && p7851.supports(IcomFeature::FmRepeaterBasic)
+                  && p7851.supports(IcomFeature::FmRepeaterCtcssRx)
+                  && p7851.supports(IcomFeature::TxFrequencyCheck)
+                  && p7851.supports(IcomFeature::MemoryChannels)
+                  && p7851.supports(IcomFeature::TxBandwidth),
+              "IC-7851 attests DialLock, Basic/TSQL FM repeater, XFC, MemoryChannels, and TBW");
+        check(p7851.hasCompositeSquelch && p7851.memory
+                  && p7851.memory->dialect == MemoryDialect::Ic7851
+                  && p7851.memory->firstChannel == 1 && p7851.memory->lastChannel == 99
+                  && p7851.setMenu.voxDelayItem == 309 && p7851.setMenu.civTransceiveItem == 155,
+              "IC-7851 profile sets composite squelch, Ic7851 memory dialect, and SET 0309/0155");
+        check(powerCurveFor(*ic7851).data() == powerCurveIc7851().data()
+                  && near(interpolateCurve(powerCurveFor(*ic7851), 143), 100.0)
+                  && near(interpolateCurve(powerCurveFor(*ic7851), 213), 200.0),
+              "IC-7851 powerCurveFor resolves its official 200 W manual curve");
+
+        const ControlSpec* tsql = spec("repeater.tsql");
+        const ControlSpec* accessCtcss = spec("repeater.access.ctcss");
+        const ControlSpec* compSql = spec("squelch.composite");
+        check(tsql && tsql->cmd == 0x16 && tsql->sub == 0x43
+                  && controlSupported(modelMk2, pMk2, *tsql)
+                  && controlSupported(*ic7851, p7851, *tsql)
+                  && !controlSupported(model705, p705, *tsql)
+                  && !controlSupported(model9700, p9700, *tsql),
+              "16 43 TSQL is supported on Basic-dialect MK2/IC-7851 and not Extended 705/9700");
+        check(accessCtcss && controlSupported(model705, p705, *accessCtcss)
+                  && controlSupported(model9700, p9700, *accessCtcss)
+                  && !controlSupported(modelMk2, pMk2, *accessCtcss)
+                  && !controlSupported(*ic7851, p7851, *accessCtcss),
+              "16 5D extended tone access is gated to Extended-dialect models");
+        check(compSql && compSql->cmd == 0x15 && compSql->sub == 0x05
+                  && controlSupported(model705, p705, *compSql)
+                  && controlSupported(modelMk2, pMk2, *compSql)
+                  && controlSupported(*ic7851, p7851, *compSql),
+              "15 05 composite squelch is enabled on IC-705, IC-7300MK2, and IC-7851");
+    }
+
+    check(pMk2.supports(IcomFeature::FmRepeaterCtcssRx)
+              && !pMk2.meters.hasPaTemperatureTelemetry
+              && pMk2.hasCompositeSquelch && pMk2.useMk2CwSpeedTable,
+          "IC-7300MK2 enables TSQL, composite squelch, and MK2 CW speed table without PA temperature telemetry");
+    check(p705.hasCompositeSquelch && p705.needsDelayedRepeaterReadback
+              && p705.delayedRepeaterReadbackMs == 250 && !p705.useMk2CwSpeedTable,
+          "IC-705 enables composite squelch and 250 ms delayed repeater readback");
+
+    // Stepped NR (14 06, 0..15) midpoint encoding/decoding round-trip.
+    bool nrStepsOk = true;
+    for (int step = 0; step <= kNoiseReductionMaxStep; ++step) {
+        const int raw = noiseReductionRawFromStep(step);
+        const int decoded = noiseReductionStepFromRaw(raw);
+        const int pct = noiseReductionPercentFromRaw(raw);
+        const int pctRaw = noiseReductionRawFromPercent(pct);
+        if (decoded != step || pctRaw != raw) {
+            nrStepsOk = false;
+        }
+    }
+    check(nrStepsOk && noiseReductionRawFromStep(0) == 8 && noiseReductionRawFromStep(15) == 248,
+          "14 06 NR 16-step bucket midpoints (8..248) round-trip cleanly across step and percent");
 }
 
 static void testModelDiscovery()
@@ -735,10 +1026,41 @@ static void testModeList()
         check(std::count(modes.begin(), modes.end(), m) == 1, "listed exactly once");
     }
 
-    // The same provenance rule powerCurveFor states: a row nobody has read that
-    // model's own guide for gets NOTHING, not the IC-705's list.
+    // IC-7300MK2 and dual-receiver models publish their explicit round-trip
+    // mode lists (with CWL, never the non-round-tripping CWR token).
     const IcomModel* mk2 = modelForId(0xB6);
-    check(mk2 && modeListFor(*mk2).empty(), "including the verified IC-7300MK2");
+    check(mk2 != nullptr, "the IC-7300MK2 is in the table");
+    if (mk2) {
+        const auto mk2Modes = modeListFor(*mk2);
+        static constexpr std::string_view kExpectedMk2[] = {
+            "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
+        check(std::equal(mk2Modes.begin(), mk2Modes.end(),
+                         std::begin(kExpectedMk2), std::end(kExpectedMk2)),
+              "IC-7300MK2 publishes its nine explicit HF+6m round-trip modes");
+        for (const std::string_view m : mk2Modes) {
+            bool data = false;
+            const auto civ = modeFromNeutral(std::string(m), data);
+            check(civ.has_value() && modeToNeutral(*civ, data) == std::string(m),
+                  "every IC-7300MK2 mode round-trips through CivCodec");
+        }
+    }
+    for (const std::uint8_t addr : {std::uint8_t(0x98), std::uint8_t(0xB2), std::uint8_t(0x8E)}) {
+        const IcomModel* dual = modelForId(addr);
+        check(dual != nullptr, "dual-receiver model is in the table");
+        if (!dual) {
+            continue;
+        }
+        const auto dualModes = modeListFor(*dual);
+        check(std::find(dualModes.begin(), dualModes.end(), std::string_view{"CWL"}) != dualModes.end()
+                  && std::find(dualModes.begin(), dualModes.end(), std::string_view{"CWR"}) == dualModes.end(),
+              "dual-receiver mode list publishes CWL instead of non-round-tripping CWR");
+        for (const std::string_view m : dualModes) {
+            bool data = false;
+            const auto civ = modeFromNeutral(std::string(m), data);
+            check(civ.has_value() && modeToNeutral(*civ, data) == std::string(m),
+                  "every dual-receiver mode round-trips through CivCodec");
+        }
+    }
     check(modeListFor(unknownModel()).empty(), "and nor does an unknown radio");
 
     // The IC-9700's list comes from its own guide, so it differs from the
@@ -804,6 +1126,89 @@ static void testWfmIsReceiveOnly()
           "an unknown radio is not second-guessed");
 }
 
+static void testPollerPhaseLockedTxTriplet()
+{
+    MeterPoller p;
+    p.setVisible(MeterId::Power, true);
+    p.setVisible(MeterId::Swr, true);
+    p.setVisible(MeterId::Alc, true);
+    p.setVisible(MeterId::Id, true);
+    p.setVisible(MeterId::Comp, true);
+    p.setVisible(MeterId::Vd, true);
+    p.setLinkRttMs(10);  // 80 ms TX triplet cadence
+    p.setTransmitting(true);
+
+    // Cycle 1: all visible TX meters become due immediately at t=1000.
+    const auto c1 = p.due(1000);
+    check(c1.size() == 6 && c1[0] == MeterId::Power && c1[1] == MeterId::Swr
+              && c1[2] == MeterId::Alc,
+          "phase-locked triplet starts together on key-on");
+    p.markAnswered(MeterId::Id, 1050);
+    p.markAnswered(MeterId::Comp, 1060);
+    p.markAnswered(MeterId::Vd, 1070);
+
+    // Staggered replies across 5 cycles must never desynchronize Po/SWR/ALC.
+    std::int64_t cycleStart = 1000;
+    for (int cycle = 0; cycle < 5; ++cycle) {
+        if (cycle > 0) {
+            const auto d = p.due(cycleStart);
+            check(contains(d, MeterId::Power) && contains(d, MeterId::Swr)
+                      && contains(d, MeterId::Alc),
+                  "phase-locked triplet dispatches Po, SWR, and ALC together every cycle");
+        }
+        // Staggered / out-of-order replies: Po at +12, ALC at +26, SWR at +38.
+        p.markAnswered(MeterId::Power, cycleStart + 12);
+        check(!contains(p.due(cycleStart + 20), MeterId::Power),
+              "Po waits for sibling triplet members instead of drifting ahead");
+        p.markAnswered(MeterId::Alc, cycleStart + 26);
+        check(!contains(p.due(cycleStart + 30), MeterId::Power)
+                  && !contains(p.due(cycleStart + 30), MeterId::Alc),
+              "Po and ALC stay phase-locked until SWR completes");
+        p.markAnswered(MeterId::Swr, cycleStart + 38);
+        const std::int64_t nextDue = cycleStart + 38 + 80;
+        check(!contains(p.due(nextDue - 1), MeterId::Power)
+                  && !contains(p.due(nextDue - 1), MeterId::Swr)
+                  && !contains(p.due(nextDue - 1), MeterId::Alc),
+              "entire triplet holds until shared nextDueMs");
+        cycleStart = nextDue;
+    }
+
+    // Dropped reply recovery via markExpired: Po and ALC answer, SWR drops.
+    const auto dropCycle = p.due(cycleStart);
+    check(contains(dropCycle, MeterId::Power) && contains(dropCycle, MeterId::Swr)
+              && contains(dropCycle, MeterId::Alc),
+          "pre-drop cycle dispatches full triplet");
+    p.markAnswered(MeterId::Power, cycleStart + 12);
+    p.markAnswered(MeterId::Alc, cycleStart + 24);
+    check(!contains(p.due(cycleStart + 100), MeterId::Power),
+          "triplet stays locked while missing SWR is still in flight");
+    p.markExpired(MeterId::Swr, cycleStart + 350);
+    const auto recovered = p.due(cycleStart + 350);
+    check(contains(recovered, MeterId::Power) && contains(recovered, MeterId::Swr)
+              && contains(recovered, MeterId::Alc),
+          "markExpired on dropped SWR recovers and fires full triplet immediately");
+
+    // Pure kInFlightTimeoutMs timeout recovery inside due() without markExpired.
+    p.markAnswered(MeterId::Power, cycleStart + 362);
+    p.markAnswered(MeterId::Swr, cycleStart + 374);
+    const std::int64_t timeoutAt = cycleStart + 350 + MeterPoller::kInFlightTimeoutMs;
+    const auto timeoutRecovered = p.due(timeoutAt);
+    check(contains(timeoutRecovered, MeterId::Power)
+              && contains(timeoutRecovered, MeterId::Swr)
+              && contains(timeoutRecovered, MeterId::Alc),
+          "kInFlightTimeoutMs expires lost ALC and resumes synchronized triplet");
+
+    // resetInFlight also recovers cleanly without stalling the triplet.
+    p.markAnswered(MeterId::Power, timeoutAt + 12);
+    p.markAnswered(MeterId::Swr, timeoutAt + 24);
+    p.resetInFlight(MeterId::Alc);
+    const auto resetRecovered = p.due(timeoutAt + 30);
+    check(contains(resetRecovered, MeterId::Power)
+              && contains(resetRecovered, MeterId::Swr)
+              && contains(resetRecovered, MeterId::Alc),
+          "resetInFlight unblocks the synchronized triplet cleanly");
+}
+
 int main()
 {
     testInterpolation();
@@ -816,6 +1221,8 @@ int main()
     testPollerUserGuard();
     testPollerVisibilityIsImmediate();
     testPolledTxMeterMinimumHold();
+    testPollerTxImmediateAndAdaptiveCadence();
+    testPollerPhaseLockedTxTriplet();
     testModelTable();
     testUnknownModelIsConservative();
     testCapabilityProfiles();

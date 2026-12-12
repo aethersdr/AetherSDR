@@ -3518,6 +3518,30 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         const quint16 basePort = selectedIcomBasePort();
         IcomSettings::setBasePort(basePort);
 
+        const QString normalizedHost = IcomSettings::normalizeHost(trimmedIp);
+        if (normalizedHost.isEmpty()) {
+            resetManualConnectButton();
+            setManualMessage(
+                QStringLiteral("“%1” is not a valid host name or IPv4 address.").arg(trimmedIp),
+                true);
+            reportStartupProbeFailure(
+                QStringLiteral("Invalid host “%1”.").arg(trimmedIp));
+            return;
+        }
+        const QHostAddress literalAddr(normalizedHost);
+        if (!literalAddr.isNull() && literalAddr.protocol() != QAbstractSocket::IPv4Protocol) {
+            resetManualConnectButton();
+            setManualMessage(
+                QStringLiteral("“%1” is not an IPv4 address, and an Icom RS-BA1 radio "
+                               "is reachable over IPv4 only.").arg(normalizedHost),
+                true);
+            reportStartupProbeFailure(
+                QStringLiteral("“%1” is not an IPv4 address; RS-BA1 requires IPv4.")
+                    .arg(normalizedHost));
+            return;
+        }
+        const bool isHostname = literalAddr.isNull();
+
         // Do not setLastHost or save the credential until the radio accepts us,
         // so a mistyped password never replaces a working keychain entry. The
         // port choice is kept now so retries and reconnects use the same
@@ -3525,7 +3549,7 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         // synchronously; onIcomConnectSucceeded() writes the durable copy (see
         // setConnected()).
         IcomCredentials::setSessionPassword(pass);
-        m_pendingIcomHost = trimmedIp;
+        m_pendingIcomHost = normalizedHost;
         m_pendingIcomUsername = user;
         m_pendingIcomPassword = pass;
         m_pendingIcomBasePort = basePort;
@@ -3535,73 +3559,116 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
                 ? bindSettings.bindAddress
                 : QHostAddress();
 
-        // RESOLVE FIRST. QHostAddress parses NUMERIC addresses only — given a
-        // host name it yields a null address SILENTLY, and the connect then
-        // goes to "" and times out with a message about the radio's network
-        // settings. That bites hardest on exactly the documented case: the
-        // IC-705's default name is ic-705.local, which is what this field's own
-        // placeholder suggests.
-        QHostAddress resolved(trimmedIp);
-        if (resolved.isNull()) {
-            const QHostInfo hostInfo = QHostInfo::fromName(trimmedIp);
-            if (hostInfo.addresses().isEmpty()) {
-                resetManualConnectButton();
-                setManualMessage(
-                    QStringLiteral("Could not resolve \"%1\". Check the name, or enter the "
-                                   "radio's IP address instead.").arg(trimmedIp),
-                    true);
-                reportStartupProbeFailure(
-                    QStringLiteral("Could not resolve \"%1\".").arg(trimmedIp));
-                return;
-            }
-            resolved = hostInfo.addresses().first();
-        }
-        m_pendingIcomResolvedHost = resolved.toString();
         // Custom reuses an endpoint's saved region. Auto-detect and an explicit
         // IC-7110 selection show the region row, so they write what it holds.
         const bool editRegion = ic7110RegionApplies();
         const QString market = editRegion ? m_ic7110Market->currentData().toString()
-                                          : IcomSettings::ic7110Market(trimmedIp, basePort);
-        if (editRegion) {
-            IcomSettings::setIc7110Market(trimmedIp, basePort, market);
-        }
-        if (m_pendingIcomResolvedHost != trimmedIp && (editRegion || !market.isEmpty())) {
-            IcomSettings::setIc7110Market(m_pendingIcomResolvedHost, basePort, market);
+                                          : IcomSettings::ic7110Market(normalizedHost, basePort);
+        const quint64 generation = m_connectionGeneration;
+        const QPointer<ConnectionPanel> panel(this);
+        const auto completeIcomConnect =
+            [panel, generation, normalizedHost, isHostname, basePort, bindSettings,
+             editRegion, market](const QHostAddress& resolved) {
+                if (!panel || panel->m_connectionGeneration != generation
+                    || panel->currentManualFamily() != QLatin1String(kFamilyIcom)) {
+                    return;
+                }
+                panel->m_pendingIcomResolvedHost = resolved.toString();
+                if (editRegion) {
+                    IcomSettings::setIc7110Market(normalizedHost, basePort, market);
+                }
+                if (panel->m_pendingIcomResolvedHost != normalizedHost
+                    && (editRegion || !market.isEmpty())) {
+                    IcomSettings::setIc7110Market(panel->m_pendingIcomResolvedHost, basePort, market);
+                }
+
+                RadioInfo info;
+                info.family   = QString::fromLatin1(kFamilyIcom);
+                info.address  = resolved;
+                info.hostname = isHostname ? normalizedHost : QString();
+                info.port     = basePort;
+                info.model    = QStringLiteral("Icom");
+                info.name     = info.model;
+                // No discovery means no MAC and no reported serial, so the host is the
+                // only stable identity this radio has for us. Using the normalized
+                // hostname (when entered by name) keeps settings stable across IP changes.
+                const QString identityHost = isHostname ? normalizedHost : resolved.toString();
+                info.serial   = basePort == IcomSettings::defaultBasePort()
+                    ? QStringLiteral("icom:%1").arg(identityHost)
+                    : QStringLiteral("icom:%1:%2").arg(identityHost).arg(basePort);
+                info.nickname = info.model;
+                // Manual Icom sessions use the same retention path as routed Flex and
+                // HL2 sessions. Without this marker MainWindow removes
+                // LastRoutedRadioIp immediately, so the startup checkbox has no host to
+                // reconnect to even though LastConnectedRadioSerial was retained.
+                info.isRouted           = true;
+                info.bindSettings       = bindSettings;
+                info.sessionBindAddress = panel->m_pendingIcomSessionBindAddress;
+                // Successful-target bookkeeping can clear the chooser selection before
+                // authentication commits this route. Keep the path and its location
+                // with the credentials for this specific attempt.
+                if (!panel->m_workspace.isEmpty()) {
+                    panel->m_pendingIcomStation = panel->m_pendingWorkspaceStation.isEmpty()
+                        ? panel->m_workspace.value("selectedStation").toString()
+                        : panel->m_pendingWorkspaceStation;
+                    panel->m_pendingIcomConnection = panel->manualWorkspaceConnection(normalizedHost);
+                    panel->m_pendingIcomConnection["username"] = panel->m_pendingIcomUsername;
+                    panel->m_pendingIcomConnection["serial"] = info.serial;
+                }
+                panel->rememberManualIp(normalizedHost);
+                panel->resetManualConnectButton();
+                panel->finishManualProbe(info, false, generation);
+            };
+
+        if (!isHostname) {
+            completeIcomConnect(literalAddr);
+            return;
         }
 
-        RadioInfo info;
-        info.family   = QString::fromLatin1(kFamilyIcom);
-        info.address  = resolved;
-        info.port     = basePort;
-        info.model    = QStringLiteral("Icom");
-        info.name     = info.model;
-        // No discovery means no MAC and no reported serial, so the host is the
-        // only stable identity this radio has for us. It has to be SOMETHING:
-        // the restore/persist scope keys off it.
-        info.serial   = basePort == IcomSettings::defaultBasePort()
-            ? QStringLiteral("icom:%1").arg(resolved.toString())
-            : QStringLiteral("icom:%1:%2").arg(resolved.toString()).arg(basePort);
-        info.nickname = info.model;
-        // Manual Icom sessions use the same retention path as routed Flex and
-        // HL2 sessions. Without this marker MainWindow removes
-        // LastRoutedRadioIp immediately, so the startup checkbox has no host to
-        // reconnect to even though LastConnectedRadioSerial was retained.
-        info.isRouted           = true;
-        info.bindSettings       = bindSettings;
-        info.sessionBindAddress = m_pendingIcomSessionBindAddress;
-        // Successful-target bookkeeping can clear the chooser selection before
-        // authentication commits this route. Keep the path and its location
-        // with the credentials for this specific attempt.
-        if (!m_workspace.isEmpty()) {
-            m_pendingIcomStation = m_pendingWorkspaceStation.isEmpty()
-                ? m_workspace.value("selectedStation").toString() : m_pendingWorkspaceStation;
-            m_pendingIcomConnection = manualWorkspaceConnection(trimmedIp);
-            m_pendingIcomConnection["username"] = m_pendingIcomUsername;
-            m_pendingIcomConnection["serial"] = info.serial;
-        }
-        rememberManualIp(trimmedIp);
-        resetManualConnectButton();
-        finishManualProbe(info);
+        // Resolve asynchronously on the DNS thread pool and select IPv4 first:
+        // RS-BA1 UDP sockets bind IPv4, whereas dual-stack/mDNS lookup often
+        // orders AAAA ahead of A.
+        setManualMessage(QStringLiteral("Resolving “%1”…").arg(normalizedHost));
+        QHostInfo::lookupHost(
+            normalizedHost,
+            this,
+            [panel, generation, normalizedHost, completeIcomConnect](const QHostInfo& hostInfo) {
+                if (!panel || panel->m_connectionGeneration != generation
+                    || panel->currentManualFamily() != QLatin1String(kFamilyIcom)) {
+                    return;
+                }
+                QHostAddress ipv4;
+                for (const QHostAddress& candidate : hostInfo.addresses()) {
+                    if (candidate.protocol() == QAbstractSocket::IPv4Protocol) {
+                        ipv4 = candidate;
+                        break;
+                    }
+                }
+                if (ipv4.isNull()) {
+                    panel->resetManualConnectButton();
+                    panel->clearPendingIcomCredentials();
+                    const bool hadAddresses = !hostInfo.addresses().isEmpty();
+                    panel->setManualMessage(
+                        hadAddresses
+                            ? QStringLiteral("“%1” has no IPv4 address, and an Icom RS-BA1 "
+                                             "radio is reachable over IPv4 only.")
+                                  .arg(normalizedHost)
+                            : (hostInfo.error() != QHostInfo::NoError
+                                   ? QStringLiteral("Could not resolve “%1”: %2")
+                                         .arg(normalizedHost, hostInfo.errorString())
+                                   : QStringLiteral("Could not resolve “%1”. Check the name, "
+                                                    "or enter the radio's IPv4 address instead.")
+                                         .arg(normalizedHost)),
+                        true);
+                    panel->reportStartupProbeFailure(
+                        hadAddresses
+                            ? QStringLiteral("“%1” has no IPv4 address; RS-BA1 requires IPv4.")
+                                  .arg(normalizedHost)
+                            : QStringLiteral("Could not resolve “%1”.").arg(normalizedHost));
+                    return;
+                }
+                completeIcomConnect(ipv4);
+            });
         return;
     }
 

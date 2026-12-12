@@ -29,6 +29,7 @@ struct MemoryEntry {
     bool    dtcsTxReverse{false};
     bool    dtcsRxReverse{false};
     bool    recallable{true};
+    bool    hasSquelch{false}; // true when a backend delta explicitly reported squelch
     bool    squelch{false};
     int     squelchLevel{0};
     int     rxFilterLow{0};

@@ -147,11 +147,18 @@ struct IcomCivBackendTestAccess {
         return b.confirmationFor(write) == read && b.semanticKey(write) == b.semanticKey(read);
     }
 
+    static void clearQueue(IcomCivBackend& backend)
+    {
+        (void)backend.m_civScheduler.reset();
+    }
+
     static bool queuedFrame(const IcomCivBackend& backend, const std::vector<std::uint8_t>& frame)
     {
+        const auto match = [&](const auto& request) { return request.request.frame == frame; };
         return std::any_of(backend.m_civScheduler.m_queue.begin(),
-                           backend.m_civScheduler.m_queue.end(),
-                           [&](const auto& request) { return request.request.frame == frame; });
+                           backend.m_civScheduler.m_queue.end(), match)
+            || std::any_of(backend.m_civScheduler.m_inFlight.begin(),
+                           backend.m_civScheduler.m_inFlight.end(), match);
     }
 
     // Longest holdoff for a matching read. A range transition can already have queued an immediate read.
@@ -303,13 +310,13 @@ int main(int argc, char** argv)
                   "unknown IC-705 frequency declines an ATT write");
             for (const auto hz : {74'799'999ULL, 74'800'000ULL, 145'500'000ULL, 14'200'000ULL}) {
                 IcomCivBackendTestAccess::frequencyReply(att, hz);
-                const int before = writes;
-                const auto queued = IcomCivBackendTestAccess::queuedRequestCount(att);
+                IcomCivBackendTestAccess::clearQueue(att);
                 att.setPanAttenuator({}, 1);
                 const bool available = hz < 74'800'000;
-                check(writes == before + int(available)
-                          && (available || IcomCivBackendTestAccess::queuedRequestCount(att) == queued),
-                      "ATT writes and optimistic state follow confirmed IC-705 receive range");
+                const bool attQueued = IcomCivBackendTestAccess::queuedFrame(
+                    att, cmdSetAttenuator(ic705->civAddress, 20));
+                check(writes == 0 && attQueued == available,
+                      "ATT writes follow confirmed IC-705 receive range without optimistic emission");
             }
             check(labelCounts == QList<int>{2, 1, 2},
                   "ATT availability changes once per confirmed range crossing");
@@ -352,8 +359,15 @@ int main(int argc, char** argv)
                       && caps.txPowerMaxWattsAt(14'200'000.0) == 100.0,
                   "IC-7300MK2 retains its unbanded 100 W capability path");
             check(!caps.hasAgcThreshold && !caps.hasAmCarrierLevel && caps.voxControl
-                      && !caps.voxControl->hasDelay,
-                  "IC-7300MK2 declares unimplemented controls unavailable");
+                      && caps.voxControl->hasDelay,
+                  "IC-7300MK2 declares unimplemented controls unavailable and VOX delay available");
+            if (const IcomModel* ic9700 = modelForName("IC-9700")) {
+                IcomCivBackend b9700;
+                IcomCivBackendTestAccess::selectModel(b9700, *ic9700);
+                const RadioCapabilities c9700 = b9700.capabilities();
+                check(c9700.voxControl && !c9700.voxControl->hasDelay,
+                      "IC-9700 keeps VOX delay disabled when voxDelayItem is unset");
+            }
             check(caps.txMonitorControl && caps.speechProcessorControl
                       && caps.speechProcessorControl->levelMaximum == 10
                       && caps.speechProcessorControl->label == QStringLiteral("COMP"),
@@ -367,6 +381,13 @@ int main(int argc, char** argv)
                   "unsupported Icom AGC Off never writes Fast to the radio");
             check(caps.hasModeIndependentSquelch,
                   "IC-7300MK2 allows its native squelch in data and CW modes");
+            check(!caps.hasPaTemperatureTelemetry,
+                  "IC-7300MK2 does not declare PA temperature telemetry");
+            check(caps.fmToneModes == QStringList({QStringLiteral("off"),
+                                                   QStringLiteral("ctcss_tx"),
+                                                   QStringLiteral("ctcss_rx"),
+                                                   QStringLiteral("ctcss_txrx")}),
+                  "IC-7300MK2 publishes its non-empty CTCSS/TSQL FM tone modes");
             check(!caps.hasFmRepeaterOffset, "MK2 does not advertise absent duplex commands");
             check(!caps.hasCwTune, "MK2 does not advertise an unimplemented CW tune carrier");
             check(!caps.twoToneGenerator,
@@ -410,6 +431,28 @@ int main(int argc, char** argv)
             check(pitch == 300, "IC-7300MK2 pitch minimum is 300 Hz");
             IcomCivBackendTestAccess::deliverCwPitch(backend, 255);
             check(pitch == 900, "IC-7300MK2 pitch maximum is 900 Hz");
+        }
+
+        const IcomModel* ic7851 = modelForName("IC-7851");
+        check(ic7851 != nullptr, "the IC-7851 resolves from the Icom model table");
+        if (ic7851) {
+            IcomCivBackend backend;
+            IcomCivBackendTestAccess::selectModel(backend, *ic7851);
+            const RadioCapabilities caps = backend.capabilities();
+            check(caps.hasSupplyVoltageTelemetry && caps.hasPaCurrentTelemetry
+                      && caps.hasRadioDialLock && caps.txPowerMaxWatts == 200.0,
+                  "IC-7851 publishes calibrated Vd/Id telemetry, dial lock, and 200 W max power");
+            check(caps.cwPitchStepHz == 5 && caps.speechProcessorControl
+                      && caps.speechProcessorControl->levelMaximum == 10
+                      && caps.speechProcessorControl->label == QStringLiteral("COMP"),
+                  "IC-7851 publishes 5 Hz CW pitch steps and 0..10 COMP");
+            check(caps.fmToneModes == QStringList({QStringLiteral("off"),
+                                                   QStringLiteral("ctcss_tx"),
+                                                   QStringLiteral("ctcss_rx"),
+                                                   QStringLiteral("ctcss_txrx")}),
+                  "IC-7851 publishes its Basic/TSQL FM tone modes");
+            check(preampLabelsFor(*ic7851).size() == 3 && attenStepsFor(*ic7851).size() == 8,
+                  "IC-7851 exposes 3 preamp labels and 8 attenuator steps");
         }
 
         // Official diagrams: the upper nibble is HIGH, the lower is LOW.

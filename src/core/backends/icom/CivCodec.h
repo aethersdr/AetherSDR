@@ -145,6 +145,27 @@ inline constexpr std::size_t kFreqBytes = 5;
 [[nodiscard]] int percentToLevelRaw(int percent);
 [[nodiscard]] int levelRawToPercent(int raw);
 
+inline constexpr int kNrStepMax = 15;
+inline constexpr int kCompStepMax = 10;
+[[nodiscard]] int steppedLevelToRaw(int step, int maxStep) noexcept;
+[[nodiscard]] int rawToSteppedLevel(int raw, int maxStep) noexcept;
+[[nodiscard]] int nrStepToRaw(int step) noexcept;
+[[nodiscard]] int rawToNrStep(int raw) noexcept;
+[[nodiscard]] int nrPercentToRaw(int percent) noexcept;
+[[nodiscard]] int nrRawToPercent(int raw) noexcept;
+[[nodiscard]] int compStepToRaw(int step) noexcept;
+[[nodiscard]] int rawToCompStep(int raw) noexcept;
+
+inline constexpr int kCwSpeedMinWpm = 6;
+inline constexpr int kCwSpeedMaxWpm = 48;
+inline constexpr std::array<int, 43> kMk2CwSpeedRawStarts{{
+    0, 7, 12, 19, 25, 31, 37, 43, 49, 55, 61, 67, 73, 79, 84,
+    91, 97, 103, 108, 114, 121, 128, 134, 140, 144, 151, 156, 164,
+    169, 175, 182, 188, 192, 199, 203, 211, 215, 224, 229, 234, 239, 244, 250,
+}};
+[[nodiscard]] int cwSpeedWpmToRaw(int wpm, bool useMk2Table = false) noexcept;
+[[nodiscard]] int cwSpeedRawToWpm(int raw, bool useMk2Table = false) noexcept;
+
 // A single BCD byte, 00..99.
 [[nodiscard]] std::uint8_t encodeBcdByte(int value);
 [[nodiscard]] int decodeBcdByte(std::uint8_t b);
@@ -213,6 +234,7 @@ namespace level {
 inline constexpr std::uint8_t kAf        = 0x01;
 inline constexpr std::uint8_t kRf        = 0x02;
 inline constexpr std::uint8_t kSquelch   = 0x03;
+inline constexpr std::uint8_t kApfCenter = 0x05;
 inline constexpr std::uint8_t kNrLevel   = 0x06;
 inline constexpr std::uint8_t kCwPitch   = 0x09;
 inline constexpr std::uint8_t kRfPower   = 0x0A;
@@ -244,43 +266,48 @@ inline constexpr std::uint8_t kMonitor   = 0x15;
 }  // namespace level
 
 namespace meter {
-inline constexpr std::uint8_t kSquelchStatus = 0x01;
-inline constexpr std::uint8_t kSMeter        = 0x02;
-inline constexpr std::uint8_t kOverflow      = 0x07;   // ADC OVF indicator
-inline constexpr std::uint8_t kPower         = 0x11;
-inline constexpr std::uint8_t kSwr           = 0x12;
-inline constexpr std::uint8_t kAlc           = 0x13;
-inline constexpr std::uint8_t kComp          = 0x14;
-inline constexpr std::uint8_t kVd            = 0x15;   // PA supply rail
-inline constexpr std::uint8_t kId            = 0x16;   // PA current
+inline constexpr std::uint8_t kSquelchStatus    = 0x01;
+inline constexpr std::uint8_t kSMeter           = 0x02;
+inline constexpr std::uint8_t kCompositeSquelch = 0x05;
+inline constexpr std::uint8_t kOverflow         = 0x07;   // ADC OVF indicator
+inline constexpr std::uint8_t kPower            = 0x11;
+inline constexpr std::uint8_t kSwr              = 0x12;
+inline constexpr std::uint8_t kAlc              = 0x13;
+inline constexpr std::uint8_t kComp             = 0x14;
+inline constexpr std::uint8_t kVd               = 0x15;   // PA supply rail
+inline constexpr std::uint8_t kId               = 0x16;   // PA current
 }  // namespace meter
 
 namespace func {
-inline constexpr std::uint8_t kPreamp        = 0x02;   // 00 off, 01 P.AMP1, 02 P.AMP2
-inline constexpr std::uint8_t kAgc           = 0x12;   // 01 fast, 02 mid, 03 slow
-inline constexpr std::uint8_t kNoiseBlanker  = 0x22;
-inline constexpr std::uint8_t kNoiseReduce   = 0x40;
-inline constexpr std::uint8_t kAutoNotch     = 0x41;
-inline constexpr std::uint8_t kRepeaterTone  = 0x42;
-inline constexpr std::uint8_t kRepeaterAccess = 0x5D;
-inline constexpr std::uint8_t kCompressor    = 0x44;
-inline constexpr std::uint8_t kMonitorFn     = 0x45;
-inline constexpr std::uint8_t kVox           = 0x46;
-inline constexpr std::uint8_t kManualNotch   = 0x48;
+inline constexpr std::uint8_t kPreamp           = 0x02;   // 00 off, 01 P.AMP1, 02 P.AMP2
+inline constexpr std::uint8_t kAgc              = 0x12;   // 01 fast, 02 mid, 03 slow
+inline constexpr std::uint8_t kNoiseBlanker     = 0x22;
+inline constexpr std::uint8_t kApf              = 0x32;
+inline constexpr std::uint8_t kNoiseReduce      = 0x40;
+inline constexpr std::uint8_t kAutoNotch        = 0x41;
+inline constexpr std::uint8_t kRepeaterTone     = 0x42;
+inline constexpr std::uint8_t kToneSquelch      = 0x43;
+inline constexpr std::uint8_t kRepeaterAccess   = 0x5D;
+inline constexpr std::uint8_t kCompressor       = 0x44;
+inline constexpr std::uint8_t kMonitorFn        = 0x45;
+inline constexpr std::uint8_t kVox              = 0x46;
+inline constexpr std::uint8_t kManualNotch      = 0x48;
 // 00 wide, 01 mid, 02 narrow. Read at connect and left alone otherwise —
 // no seam verb carries a notch width, and overwriting the operator's own
 // choice would be worse than not offering it.
 inline constexpr std::uint8_t kManualNotchWidth = 0x57;
 // 00 SHARP, 01 SOFT — the DSP filter skirt for the operating band.
-inline constexpr std::uint8_t kIfFilterShape = 0x56;
+inline constexpr std::uint8_t kIfFilterShape    = 0x56;
 // WHICH SSB TRANSMIT BANDWIDTH IS IN CIRCUIT: 00 WIDE, 01 MID, 02 NAR. It
 // selects one of three SET-menu slots; the EDGES themselves live in those slots
 // (see ModelTxBandwidth), and which slot the radio uses also depends on whether
 // the speech compressor is on. So this alone never tells you the passband —
 // it tells you which stored passband to read.
-inline constexpr std::uint8_t kTxBandwidth   = 0x58;
-inline constexpr std::uint8_t kBreakIn       = 0x47;   // 00 off, 01 semi, 02 full
-inline constexpr std::uint8_t kDialLock      = 0x50;
+inline constexpr std::uint8_t kTxBandwidth      = 0x58;
+inline constexpr std::uint8_t kBreakIn          = 0x47;   // 00 off, 01 semi, 02 full
+inline constexpr std::uint8_t kDialLock         = 0x50;
+inline constexpr std::uint8_t kIpPlus           = 0x65;
+inline constexpr std::uint8_t kTxInhibit        = 0x66;
 }  // namespace func
 
 // SET-menu items reached through 1A 05 <two BCD bytes>.
@@ -301,10 +328,11 @@ inline constexpr int kGpsTimeCorrect  = 169;   // 00 off, 01 auto
 // The SUBCOMMANDS of 0x1A. 0x05 is the SET menu everything above reaches
 // through; 0x03 is a command in its own right and NOT a menu item.
 namespace settingSub {
-inline constexpr std::uint8_t kFilterWidth = 0x03;   // the IF width, in circuit now
-inline constexpr std::uint8_t kMenu        = 0x05;   // 1A 05 <item> — the SET menu
-inline constexpr std::uint8_t kNtpAccess   = 0x07;   // terminate/initiate NTP access
-inline constexpr std::uint8_t kNtpResult   = 0x08;   // accessing / succeeded / failed
+inline constexpr std::uint8_t kFilterWidth     = 0x03;   // the IF width, in circuit now
+inline constexpr std::uint8_t kAgcTimeConstant = 0x04;   // AGC time constant (00..13 BCD)
+inline constexpr std::uint8_t kMenu            = 0x05;   // 1A 05 <item> — the SET menu
+inline constexpr std::uint8_t kNtpAccess       = 0x07;   // terminate/initiate NTP access
+inline constexpr std::uint8_t kNtpResult       = 0x08;   // accessing / succeeded / failed
 }  // namespace settingSub
 
 // Read or write a 1A 05 SET-menu item. `item` is the DECIMAL menu number as
@@ -668,6 +696,47 @@ repeaterToneConfirmationForWrite(std::uint8_t to, const CivFrame& write);
 [[nodiscard]] std::optional<RepeaterToneRegister> decodeRepeaterToneRegister(
     std::span<const std::uint8_t> payload);
 [[nodiscard]] std::vector<std::uint8_t> cmdReadTransmitFrequency(std::uint8_t to);
+[[nodiscard]] std::optional<std::uint64_t> decodeTransmitFrequency(
+    std::span<const std::uint8_t> payload);
+
+[[nodiscard]] std::vector<std::uint8_t> cmdReadToneSquelch(std::uint8_t to);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetToneSquelch(std::uint8_t to, bool on);
+[[nodiscard]] std::optional<bool> decodeBoolFunction(std::span<const std::uint8_t> payload);
+
+[[nodiscard]] std::vector<std::uint8_t> cmdReadCompositeSquelch(std::uint8_t to);
+[[nodiscard]] std::optional<bool> decodeSquelchOpen(std::span<const std::uint8_t> payload);
+
+enum class IfFilterShape : std::uint8_t {
+    Sharp = 0x00,
+    Soft  = 0x01,
+};
+[[nodiscard]] std::vector<std::uint8_t> cmdReadIfFilterShape(std::uint8_t to);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetIfFilterShape(std::uint8_t to, IfFilterShape shape);
+[[nodiscard]] std::optional<IfFilterShape> decodeIfFilterShape(
+    std::span<const std::uint8_t> payload);
+
+inline constexpr int kAgcTimeConstantMax = 13;
+[[nodiscard]] std::vector<std::uint8_t> cmdReadAgcTimeConstant(std::uint8_t to);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetAgcTimeConstant(std::uint8_t to, int code);
+[[nodiscard]] std::optional<int> decodeAgcTimeConstant(std::span<const std::uint8_t> payload);
+[[nodiscard]] std::optional<double> agcTimeConstantSeconds(int code, bool amMode = false) noexcept;
+
+enum class ApfWidth : std::uint8_t {
+    Off    = 0x00,
+    Wide   = 0x01,
+    Mid    = 0x02,
+    Narrow = 0x03,
+};
+inline constexpr int kApfCenterDefaultRaw = 128;
+inline constexpr int kApfCenterMaxOffsetHz = 550;
+inline constexpr int kApfCenterStepHz = 10;
+[[nodiscard]] std::vector<std::uint8_t> cmdReadApfWidth(std::uint8_t to);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetApfWidth(std::uint8_t to, ApfWidth width);
+[[nodiscard]] std::optional<ApfWidth> decodeApfWidth(std::span<const std::uint8_t> payload);
+[[nodiscard]] std::vector<std::uint8_t> cmdReadApfCenter(std::uint8_t to);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetApfCenter(std::uint8_t to, int raw);
+[[nodiscard]] int apfCenterRawToOffsetHz(int raw) noexcept;
+[[nodiscard]] int apfCenterOffsetHzToRaw(int offsetHz) noexcept;
 [[nodiscard]] std::vector<std::uint8_t> cmdSetCtcssTone(std::uint8_t to,
                                                         std::uint8_t which,
                                                         double toneHz);

@@ -28,6 +28,9 @@ public:
     static bool standbyOnDisconnect();
     static void setStandbyOnDisconnect(bool enabled);
 
+    // Normalize a user-entered IP literal or hostname, or return empty if invalid.
+    static QString normalizeHost(const QString& host);
+
     // The last host connected to, so the connect dialog can offer it back.
     static QString lastHost();
     static void setLastHost(const QString& host);

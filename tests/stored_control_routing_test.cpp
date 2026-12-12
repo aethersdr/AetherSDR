@@ -525,6 +525,198 @@ void unreadableBank()
     }
     seed();
 }
+
+class HostAndSquelchTestBackend final : public SimBackend {
+public:
+    bool live{true};
+    QStringList connectHosts;
+    QList<bool> reconnectFlags;
+    int squelchCalls{0};
+    bool lastSquelchOn{false};
+    int lastSquelchLevel{-1};
+
+    bool isConnected() const override { return live; }
+    void connectRadio(const RadioConnectRequest& req) override
+    {
+        connectHosts.append(req.host);
+        reconnectFlags.append(req.automaticReconnect);
+    }
+    void disconnectRadio() override { live = false; }
+    void setSliceSquelch(int, bool on, int level) override
+    {
+        ++squelchCalls;
+        lastSquelchOn = on;
+        lastSquelchLevel = level;
+    }
+    bool applyMemoryRecallDetails(const MemoryRecallDetails&) override { return true; }
+};
+
+void memoryRecallSquelchPolicy()
+{
+    seed();
+    RadioModel model;
+    auto owned = std::make_unique<HostAndSquelchTestBackend>();
+    HostAndSquelchTestBackend* backend = owned.get();
+    model.setBackendForTest(std::move(owned), QStringLiteral("sim"));
+    SliceModel* slice = RadioSetupControlTestAccess::addSlice(model, 0);
+    slice->setActive(true);
+    slice->setSquelch(true, 42);
+    backend->squelchCalls = 0;
+
+    // 1. Imported radio memory without squelch fields (e.g. Icom 1A 00 channel)
+    // must NOT slam live FM squelch open on recall.
+    MemoryDelta importedNoSql;
+    importedNoSql.index = 1;
+    importedNoSql.importSource = QStringLiteral("icom:ic7300.example.local");
+    importedNoSql.importKey = QStringLiteral("-1:1");
+    importedNoSql.name = QStringLiteral("Local 2m Repeater");
+    importedNoSql.mode = QStringLiteral("FM");
+    importedNoSql.freq = 146.94;
+    importedNoSql.offsetDir = QStringLiteral("down");
+    importedNoSql.repeaterOffset = 0.6;
+    importedNoSql.toneMode = QStringLiteral("ctcss_tx");
+    importedNoSql.toneValue = 103.5;
+    importedNoSql.nativeFilter = 1;
+    StoredControlTestAccess::memory(model, importedNoSql);
+    const int importedSlot = model.memories().lastKey();
+    check(!model.memories().value(importedSlot).hasSquelch,
+          "imported memory without squelch delta leaves hasSquelch false");
+    check(model.recallCachedMemory(importedSlot),
+          "imported memory without squelch recalls cleanly");
+    check(slice->squelchOn() && slice->squelchLevel() == 42 && backend->squelchCalls == 0,
+          "recalling imported memory without squelch preserves live slice squelch");
+
+    // 2. After durable LocalMemoryStore round-trip (next session reload),
+    // recalling the same imported memory still preserves live squelch.
+    check(StoredControlTestAccess::flush(model), "imported memory flushes durably");
+    {
+        RadioModel reloaded;
+        auto reloadedOwned = std::make_unique<HostAndSquelchTestBackend>();
+        HostAndSquelchTestBackend* reloadedBackend = reloadedOwned.get();
+        reloaded.setBackendForTest(std::move(reloadedOwned), QStringLiteral("sim"));
+        reloaded.publishLocalMemories();
+        SliceModel* reloadedSlice = RadioSetupControlTestAccess::addSlice(reloaded, 0);
+        reloadedSlice->setActive(true);
+        reloadedSlice->setSquelch(true, 37);
+        reloadedBackend->squelchCalls = 0;
+        check(reloaded.recallCachedMemory(importedSlot),
+              "reloaded imported memory recalls cleanly");
+        check(reloadedSlice->squelchOn() && reloadedSlice->squelchLevel() == 37
+                  && reloadedBackend->squelchCalls == 0,
+              "reloaded imported memory without squelch still preserves live slice squelch");
+    }
+
+    // 3. Imported memory that DOES carry squelch in MemoryDelta sets hasSquelch
+    // and applies squelch on recall.
+    MemoryDelta importedWithSql;
+    importedWithSql.index = 2;
+    importedWithSql.importSource = QStringLiteral("other:radio");
+    importedWithSql.importKey = QStringLiteral("2");
+    importedWithSql.mode = QStringLiteral("USB");
+    importedWithSql.freq = 14.25;
+    importedWithSql.squelch = false;
+    importedWithSql.squelchLevel = 0;
+    StoredControlTestAccess::memory(model, importedWithSql);
+    const int withSqlSlot = model.memories().lastKey();
+    check(model.memories().value(withSqlSlot).hasSquelch,
+          "memory delta with squelch marks hasSquelch true");
+    check(model.recallCachedMemory(withSqlSlot),
+          "imported memory with explicit squelch recalls cleanly");
+    check(!slice->squelchOn() && slice->squelchLevel() == 0,
+          "imported memory with explicit squelch applies stored squelch state");
+
+    // 4. Ordinary local/manual memories (no importSource) retain full squelch
+    // recall for both OFF/0 and ON/level.
+    slice->setSquelch(true, 55);
+    MemoryEntry localOff = channel();
+    localOff.squelch = false;
+    localOff.squelchLevel = 0;
+    int localOffSlot = -1;
+    model.createMemory(localOff, &model, [&](const RadioControlReply&, int slot) { localOffSlot = slot; });
+    QCoreApplication::processEvents();
+    check(localOffSlot >= 0 && model.recallCachedMemory(localOffSlot),
+          "local memory with squelch off recalls cleanly");
+    check(!slice->squelchOn() && slice->squelchLevel() == 0,
+          "local memory with squelch off applies squelch off");
+
+    MemoryEntry localOn = channel();
+    localOn.squelch = true;
+    localOn.squelchLevel = 28;
+    int localOnSlot = -1;
+    model.createMemory(localOn, &model, [&](const RadioControlReply&, int slot) { localOnSlot = slot; });
+    QCoreApplication::processEvents();
+    check(localOnSlot >= 0 && model.recallCachedMemory(localOnSlot),
+          "local memory with squelch on recalls cleanly");
+    check(slice->squelchOn() && slice->squelchLevel() == 28,
+          "local memory with squelch on applies stored squelch level");
+    seed();
+}
+
+void hostnameConnectAndReconnect()
+{
+    RadioInfo probeInfo;
+    check(!probeInfo.hasConnectTarget() && probeInfo.connectHost().isEmpty(),
+          "empty RadioInfo reports no connect target");
+    probeInfo.address = QHostAddress(QStringLiteral("192.0.2.50"));
+    check(probeInfo.hasConnectTarget() && probeInfo.connectHost() == QStringLiteral("192.0.2.50"),
+          "IP-only RadioInfo connects using address string");
+    probeInfo.hostname = QStringLiteral("ic7300.example.local");
+    check(probeInfo.hasConnectTarget() && probeInfo.connectHost() == QStringLiteral("ic7300.example.local"),
+          "hostname takes precedence over cached IP address");
+    probeInfo.address = QHostAddress();
+    check(probeInfo.hasConnectTarget() && probeInfo.connectHost() == QStringLiteral("ic7300.example.local"),
+          "hostname-only RadioInfo remains a valid connect target");
+
+    RadioModel model;
+    auto owned = std::make_unique<HostAndSquelchTestBackend>();
+    HostAndSquelchTestBackend* backend = owned.get();
+    backend->live = false;
+    model.setBackendForTest(std::move(owned), QStringLiteral("sim"));
+
+    // Hostname-bearing RadioInfo passes hostname (not cached IP) on both initial
+    // connect and automatic reconnect, even if address is null.
+    RadioInfo byName;
+    byName.family = QStringLiteral("sim");
+    byName.hostname = QStringLiteral("ic7300.example.local");
+    byName.address = QHostAddress(QStringLiteral("192.0.2.50"));
+    byName.port = 50001;
+    byName.serial = QStringLiteral("icom:ic7300.example.local");
+    model.connectToRadio(byName);
+    model.triggerAutoReconnectForTest();
+    check(backend->connectHosts == QStringList({QStringLiteral("ic7300.example.local"),
+                                                QStringLiteral("ic7300.example.local")})
+              && backend->reconnectFlags == QList<bool>({false, true}),
+          "connectToRadio and auto-reconnect preserve hostname over cached IP");
+
+    // Empty hostname preserves exact IP-only behavior for Flex and other radios.
+    backend->connectHosts.clear();
+    backend->reconnectFlags.clear();
+    RadioInfo byIp;
+    byIp.family = QStringLiteral("sim");
+    byIp.address = QHostAddress(QStringLiteral("198.51.100.42"));
+    byIp.port = 4992;
+    byIp.serial = QStringLiteral("1234-5678");
+    model.connectToRadio(byIp);
+    model.triggerAutoReconnectForTest();
+    check(backend->connectHosts == QStringList({QStringLiteral("198.51.100.42"),
+                                                QStringLiteral("198.51.100.42")})
+              && backend->reconnectFlags == QList<bool>({false, true}),
+          "empty hostname falls back identically to IP address on connect and reconnect");
+
+    // Hostname-only RadioInfo (null address) still arms and fires auto-reconnect.
+    backend->connectHosts.clear();
+    backend->reconnectFlags.clear();
+    RadioInfo hostOnly;
+    hostOnly.family = QStringLiteral("sim");
+    hostOnly.hostname = QStringLiteral("radio.example.local");
+    hostOnly.port = 50001;
+    hostOnly.serial = QStringLiteral("icom:radio.example.local");
+    model.connectToRadio(hostOnly);
+    model.triggerAutoReconnectForTest();
+    check(backend->connectHosts == QStringList({QStringLiteral("radio.example.local"),
+                                                QStringLiteral("radio.example.local")}),
+          "hostname-only RadioInfo connects and auto-reconnects without a pre-resolved IP");
+}
 }
 
 int main(int argc, char** argv)
@@ -534,6 +726,8 @@ int main(int argc, char** argv)
     if (!profile.isValid()) { return 2; }
     AppSettings::instance().load();
     profilePolicyUsesBackendDispatch();
+    memoryRecallSquelchPolicy();
+    hostnameConnectAndReconnect();
     encoders(); cwProfileState(); cwProfileRawStatus(); cwProfileLateCapability(); localBank(); unreadableBank(); earlySlotReuse(); reentrantPublication(); asynchronous();
     return failures == 0 ? 0 : 1;
 }

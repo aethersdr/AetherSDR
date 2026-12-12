@@ -400,6 +400,63 @@ static void testScopeWindowPlacement()
           "a window narrower than twice the margin centres on the VFO");
 }
 
+static void testIc7851Scope689BinsAndScaling()
+{
+    std::vector<std::uint8_t> wave689(kScopePointsIc7851, 100);
+    wave689[0] = 0;
+    wave689[344] = 200;
+    wave689[688] = 50;
+
+    // Explicit IC-7851 geometry decodes 689 bins cleanly with zero rejection.
+    ScopeDecoder explicit7851(ScopeGeometry::ic7851());
+    const auto f = explicit7851.feed(
+        makeFirst(1, 1, ScopeMode::Fixed, 14'000'000, 14'350'000, false, wave689));
+    check(f.has_value() && !explicit7851.rejection(),
+          "explicit IC-7851 decoder accepts 689-bin sweep without warning");
+    check(f && f->raw.size() == static_cast<std::size_t>(kScopePointsIc7851)
+              && f->raw[344] == 200 && f->raw[688] == 50,
+          "all 689 IC-7851 bins survive intact");
+
+    // Unlocked default decoder (pre-19 00 connect window) auto-adopts 689-bin
+    // IC-7851 sweeps instead of logging 'expected 475, received 689'.
+    ScopeDecoder unlocked;
+    const auto adopted = unlocked.feed(
+        makeFirst(1, 1, ScopeMode::Fixed, 14'000'000, 14'350'000, false, wave689));
+    check(adopted.has_value() && !unlocked.rejection(),
+          "unlocked decoder accepts 689-bin IC-7851 sweep with zero bin-count rejection");
+    check(unlocked.geometry().points == kScopePointsIc7851
+              && unlocked.geometry().maxAmplitude == kScopeMaxAmplitudeIc7851,
+          "unlocked decoder adopts 689-bin / 0..200 IC-7851 geometry");
+
+    // Malformed sizes (neither 475 nor 689) are still rejected on unlocked decoders.
+    ScopeDecoder unlockedBad;
+    const auto bad = unlockedBad.feed(makeFirst(
+        1, 1, ScopeMode::Fixed, 14'000'000, 14'350'000, false, std::vector<std::uint8_t>(688, 10)));
+    check(!bad.has_value() && unlockedBad.rejection()
+              && unlockedBad.rejection()->kind == ScopeDecoder::Rejection::Kind::Size
+              && unlockedBad.rejection()->received == 688,
+          "unlocked decoder still rejects malformed 688-bin sweeps");
+
+    // 0.72 dB/unit amplitude scaling (0..200 -> 144 dB span) on IC-7851 vs 0.50 dB/unit on IC-705.
+    const ScopeGeometry g7851 = ScopeGeometry::ic7851();
+    const ScopeCalibration c7851 = ScopeCalibration::forGeometry(g7851);
+    check(std::abs(c7851.spanDb - 144.0) < 0.001,
+          "IC-7851 calibration spans 144.0 dB (200 * 0.72 dB/unit)");
+    ScopeFrame f7851;
+    f7851.raw = {0, 100, 200, 255};
+    const auto dbm7851 = toDbm(f7851, g7851, c7851);
+    check(std::abs(dbm7851[0] - -140.0f) < 0.05f
+              && std::abs(dbm7851[1] - -68.0f) < 0.05f
+              && std::abs(dbm7851[2] - 4.0f) < 0.05f
+              && std::abs(dbm7851[3] - 4.0f) < 0.05f,
+          "IC-7851 toDbm applies 0.72 dB/unit and clamps above 200");
+
+    const ScopeGeometry g705 = ScopeGeometry::ic705();
+    const ScopeCalibration c705 = ScopeCalibration::forGeometry(g705);
+    check(std::abs(c705.spanDb - 80.0) < 0.001,
+          "IC-705/MK2 calibration retains 80.0 dB (160 * 0.50 dB/unit)");
+}
+
 int main()
 {
     testWlanSinglePacket();
@@ -414,6 +471,7 @@ int main()
     testDbmMapping();
     testRemapToWindow();
     testScopeWindowPlacement();
+    testIc7851Scope689BinsAndScaling();
 
     if (g_failures == 0)
         std::printf("icom_scope_test: all checks passed\n");
