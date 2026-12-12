@@ -14,6 +14,7 @@
 #include <QStyleHints>
 #include <QTest>
 #include <QVariantAnimation>
+#include <QWindow>
 #include <QtMath>
 
 #include <cstdio>
@@ -239,6 +240,27 @@ int main(int argc, char** argv)
     check(window.minimumWidth() == 1024,
           "an accessory disappearing during a message lowers the production window floor");
     bar->clearMessage();
+
+    // #7746: a row wider than the window must not raise the floor past it.
+    accessory->setFixedWidth(1600);
+    accessory->show();
+    remeasure();
+    QApplication::processEvents();
+    check(window.width() == 1400 && window.minimumWidth() == 1024,
+          "a row wider than the window neither grows the window nor raises its floor");
+    window.resize(1900, 500);
+    remeasure();
+    const int fittedFloor = window.minimumWidth();
+    check(fittedFloor > 1600 && fittedFloor <= 1900,
+          "a row that fits still stops the window shrinking past it");
+    window.windowHandle()->resize(1300, 500);  // native restore below the floor
+    QApplication::processEvents();
+    remeasure();
+    check(window.width() == 1300 && window.minimumWidth() == 1024,
+          "a window left narrower than its floor gets the base floor back");
+    accessory->hide();
+    window.resize(1400, 500);
+    remeasure();
 
     bar->showMessage(QStringLiteral("Keyboard shortcuts are off"), 10000);
     QApplication::processEvents();

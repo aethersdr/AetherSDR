@@ -36,6 +36,7 @@
 #include "PanCloseCenterLock.h"
 #include "PanRecenterPolicy.h"
 #include "PanViewLockPolicy.h"
+#include "SplitEntryPolicy.h"
 #include "ViewLockSettings.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
@@ -48,6 +49,7 @@
 #include "DisplaySquelchRouting.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
 #include "AcomApplet.h"
@@ -2990,6 +2992,18 @@ void MainWindow::onSliceRemoved(int id)
         if (auto* sw = spectrum()) sw->setSplitPair(-1, -1);
         if (SliceModel* rx = m_radioModel.slice(rxId); txRemoved && rx && rx == originalRx) {
             if (!m_radioModel.txSlice()) { rx->setTxSlice(true); }
+        }
+        // The pan split opened for TX (#7669). When the TX side closed, that pan
+        // is the one going now: only forget it. When the RX side closed, close
+        // it, but a turn later: the backend emits sliceRemoved before
+        // panRemoved, so the closing pan still counts here, and the model's
+        // last-pan refusal would not see that this one is the last.
+        const QPointer<PanadapterModel> createdPan = std::exchange(m_splitCreatedPan, {});
+        if (!txRemoved && createdPan) {
+            // A split begun in between leaves the pan to the operator.
+            QTimer::singleShot(0, this, [this, createdPan] {
+                if (!m_splitActive) { closeSplitPan(createdPan); }
+            });
         }
         updateSplitState();
     }
@@ -8712,31 +8726,69 @@ void MainWindow::onSpectrumReadyForAdaptiveFilter(quint32 streamId,
 
 // ─── Split entry, audio memory and offsets (#2242, #311) ────────────────────
 
+namespace {
+
+// The facts SplitEntryPolicy decides on, read from the model in one place so
+// enterSplit() and splitEntryBlocker() cannot drift apart (#7669).
+AetherSDR::SplitEntryPolicy::Decision splitEntryDecision(const RadioModel& model,
+                                                         bool splitActive, int rxSliceId)
+{
+    const RadioCapabilities caps = model.backendCapabilities();
+    AetherSDR::SplitEntryPolicy::Inputs in;
+    in.splitActive = splitActive;
+    in.connected = model.isConnected();
+    in.canTransmit = caps.canTransmit;
+    in.canCreateSlices = caps.canCreateSlices;
+    in.canCreatePan = caps.panLifecycleControl
+        && caps.panLifecycleControl->supports(PanLifecycleAction::Create);
+    in.canSplitOnNewReceiver = caps.panLifecycleControl
+        && caps.panLifecycleControl->splitOnNewReceiver
+            == PanLifecycleControl::SplitOnNewReceiver::Supported;
+    in.txMoveRefusedWhileKeyed = model.isRadioTransmitting() && caps.txSliceControl
+        && caps.txSliceControl->changeWhileKeyed
+            == RadioCapabilities::TxSliceControl::ChangeWhileKeyed::Refused;
+    in.slices = static_cast<int>(model.slices().size());
+    in.maxSlices = model.maxSlices();
+    in.rxSliceExists = model.slice(rxSliceId) != nullptr;
+    return AetherSDR::SplitEntryPolicy::decide(in);
+}
+
+} // namespace
+
 void MainWindow::enterSplit(int rxSliceId, std::optional<double> offsetMhz)
 {
-    if (m_splitActive) return;
-    const RadioCapabilities caps = m_radioModel.backendCapabilities();
-    if (!m_radioModel.isConnected() || !caps.canCreateSlices || !caps.canTransmit) {
-        qCWarning(lcDevices) << "Split entry ignored: independent TX-slice creation is unavailable";
+    using AetherSDR::SplitEntryPolicy::Refusal;
+    using AetherSDR::SplitEntryPolicy::Route;
+    const auto decision = splitEntryDecision(m_radioModel, m_splitActive, rxSliceId);
+    if (decision.refusal == Refusal::Unsupported) {
+        qCWarning(lcDevices) << "Split entry ignored: no transmit slice can be created for split";
         showUnsupportedControlNotice();
         return;
     }
-    // Entering split: this slice becomes RX, create a new TX slice
-    if (m_radioModel.slices().size() >= m_radioModel.maxSlices())
+    if (decision.refusal == Refusal::TransmitKeyed) {
+        showPanadapterInterlockNotification(tr("TX slice can't change while transmitting."),
+                                            QStringLiteral("split-keyed"));
         return;
+    }
+    if (decision.route == Route::Refused) { return; }
     auto* rxSlice = m_radioModel.slice(rxSliceId);
     if (!rxSlice) return;
-
-    // Create TX slice on the SAME pan as the RX slice
-    QString panId = rxSlice->panId();
-    if (panId.isEmpty())
-        panId = m_panStack ? m_panStack->activePanId() : m_radioModel.panId();
 
     // CW split: offset 1 kHz up (convention). Other modes: 5 kHz up. A Split
     // Up N control passes its own offset instead (#311).
     const double offset =
         offsetMhz.value_or(isCwMode(rxSlice->mode()) ? 0.001 : 0.005);
     const double txFreq = rxSlice->frequency() + offset;
+
+    if (decision.route == Route::ReceiverOnNewPan) {
+        enterSplitOnNewReceiver(rxSlice, txFreq);
+        return;
+    }
+
+    // Create TX slice on the SAME pan as the RX slice
+    QString panId = rxSlice->panId();
+    if (panId.isEmpty())
+        panId = m_panStack ? m_panStack->activePanId() : m_radioModel.panId();
 
     m_splitActive = true;
     m_splitRxSliceId = rxSliceId;
@@ -8786,16 +8838,66 @@ QString MainWindow::splitEntryBlocker(int rxSliceId) const
 {
     // The same refusals enterSplit() makes, in words, so a control that cannot
     // act says why instead of just being grey.
-    if (m_splitActive)
-        return tr("A split is already running or being set up.");
-    if (!m_radioModel.isConnected() || !m_radioModel.backendCapabilities().canCreateSlices
-        || !m_radioModel.backendCapabilities().canTransmit)
-        return tr("This radio cannot create a split slice.");
-    if (m_radioModel.slices().size() >= m_radioModel.maxSlices())
-        return tr("No free slice for the transmit side of a split.");
-    if (!m_radioModel.slice(rxSliceId))
-        return tr("No slice to split.");
+    using AetherSDR::SplitEntryPolicy::Refusal;
+    switch (splitEntryDecision(m_radioModel, m_splitActive, rxSliceId).refusal) {
+    case Refusal::None:          return {};
+    case Refusal::AlreadyActive: return tr("A split is already running or being set up.");
+    case Refusal::Unsupported:   return tr("This radio cannot create a split slice.");
+    case Refusal::NoFreeSlice:   return tr("No free slice for the transmit side of a split.");
+    case Refusal::NoSlice:       return tr("No slice to split.");
+    case Refusal::TransmitKeyed: return tr("TX slice can't change while transmitting.");
+    }
     return {};
+}
+
+void MainWindow::enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz)
+{
+    // One receiver per pan (HL2, #7669): the TX side is a second receiver with
+    // its own pan, opened the way TCI split opens one. Native creation answers
+    // before createPanadapter() returns, so the new slice is found by diffing
+    // the slice list, never by predicting an id.
+    QSet<int> before;
+    for (SliceModel* s : m_radioModel.slices())
+        if (s) before.insert(s->sliceId());
+
+    m_splitActive = true;
+    m_splitRxSliceId = rxSlice->sliceId();
+    m_splitRxIdentity = rxSlice;
+    m_splitRxFrequencyMhz = rxSlice->reportedFrequency();
+    ++m_splitCreateRevision;
+    const QPointer<SliceModel> originalRx(rxSlice);
+
+    const bool requested = m_radioModel.createPanadapter();
+    SliceModel* target = nullptr;
+    for (SliceModel* s : m_radioModel.slices()) {
+        if (s && !before.contains(s->sliceId())) {
+            target = s;
+            break;
+        }
+    }
+    if (!requested || !target || !originalRx || !m_splitActive) {
+        m_splitActive = false;
+        m_splitRxIdentity.clear();
+        m_splitRxSliceId = -1;
+        m_splitTxSliceId = -1;
+        m_splitRxFrequencyMhz = 0.0;
+        updateSplitState();
+        showPanadapterInterlockNotification(
+            tr("Split setup failed: %1").arg(tr("no receiver could be opened for the transmit side.")),
+            QStringLiteral("split-create-failed"));
+        return;
+    }
+
+    m_splitCreatedPan = m_radioModel.panadapter(target->panId());
+    m_splitTxSliceId = target->sliceId();
+    // A new receiver starts as a copy of the first one; split transmits in the
+    // mode the operator is listening in.
+    if (target->mode() != originalRx->mode()) { target->setMode(originalRx->mode()); }
+    applyTuneRequest(target, txFreqMhz, TuneIntent::AbsoluteJump, "split-enter");
+    target->setTxSlice(true);
+    applyAndArmSplitAudio(originalRx, target);
+    updateSplitState();
+    setActiveSlice(target->sliceId());
 }
 
 bool MainWindow::activeSplitPair(SliceModel*& rx, SliceModel*& tx) const
@@ -8822,6 +8924,8 @@ bool MainWindow::activeSplitPair(SliceModel*& rx, SliceModel*& tx) const
     SliceModel* soleRx = nullptr;
     int pairs = 0;
     for (auto it = txByPan.cbegin(); it != txByPan.cend(); ++it) {
+        // A cross-pan split is indexed on both pans. Count it on its TX pan.
+        if (it.key() != it.value()->panId()) { continue; }
         if (auto* partner = rxByPan.value(it.key(), nullptr)) {
             soleTx = it.value();
             soleRx = partner;
@@ -9018,6 +9122,10 @@ void MainWindow::wirePureSignalApplet(IRadioBackend* backend)
     // The applet binds only to an advertised extension and otherwise unbinds.
     if (m_appletPanel && m_appletPanel->pureSignalApplet()) {
         m_appletPanel->pureSignalApplet()->setBackend(backend);
+    }
+    // The HL2 TX proc applet binds on the same rule (hl2.txprocessing).
+    if (m_appletPanel && m_appletPanel->txProcApplet()) {
+        m_appletPanel->txProcApplet()->setBackend(backend);
     }
 }
 

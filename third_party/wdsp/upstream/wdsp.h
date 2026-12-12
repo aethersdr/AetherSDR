@@ -361,6 +361,7 @@ WDSP_API void SetType (int channel, int type);
 
 WDSP_API void SetTXACompressorGain (int channel, double gain);
 WDSP_API void SetTXACompressorRun (int channel, int run);
+WDSP_API void SetTXACompressorBypass (int channel, int bypass);   /* AetherSDR patch 25 */
 
 /*  ---- dexp.c ------------------------------------------------------------ */
 

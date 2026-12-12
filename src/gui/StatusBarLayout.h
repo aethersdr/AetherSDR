@@ -19,7 +19,13 @@ inline bool updateStationLabelMinimumWidth(QLabel* label)
     return true;
 }
 
+// The window floor below which the status row is never protected.
+constexpr int kStatusBarBaseWindowMinimumWidth = 1024;
+
 // Messages do not hide the permanent row, so its width is valid during a notice.
+// The row may stop the window shrinking past where it fits, but never sets a
+// floor above the window's current width: a row that already does not fit
+// leaves the base floor, so the window neither grows nor stops shrinking (#7746).
 inline void updateStatusBarWindowMinimum(QMainWindow* window, QWidget* row,
                                          QWidget* sizeGrip, bool minimalMode, int screenWidthCap)
 {
@@ -38,8 +44,12 @@ inline void updateStatusBarWindowMinimum(QMainWindow* window, QWidget* row,
     const QMargins margins = window->contentsMargins();
     const int statusMinWidth = row->minimumSizeHint().width() + sizeGripAllowance
         + margins.left() + margins.right();
-    window->setMinimumSize(qBound(1024, statusMinWidth, qMax(1024, screenWidthCap)),
-                           qMax(400, window->minimumHeight()));
+    int minimumWidth = qBound(kStatusBarBaseWindowMinimumWidth, statusMinWidth,
+                              qMax(kStatusBarBaseWindowMinimumWidth, screenWidthCap));
+    if (minimumWidth > window->width()) {
+        minimumWidth = kStatusBarBaseWindowMinimumWidth;
+    }
+    window->setMinimumSize(minimumWidth, qMax(400, window->minimumHeight()));
 }
 
 } // namespace AetherSDR

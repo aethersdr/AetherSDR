@@ -785,6 +785,7 @@ private:
     [[nodiscard]] std::optional<ScopeEdgeRange> scopeEdgeRangeAt(std::uint64_t hz) const;
     [[nodiscard]] std::optional<ScopeEdgeWindow> scopeShownWindow() const;
     [[nodiscard]] std::optional<ScopeEdgeRange> scopeShownRange() const;
+    [[nodiscard]] bool subScopeOutsideRange(const ScopeEdgeRange& range) const;
     [[nodiscard]] std::uint64_t scopeVfoHz() const;
     [[nodiscard]] double scopeDragCentre(double requestedHz, double widthHz) const;
     // Our own mode write is still inside its grace window (its sweeps lag it).

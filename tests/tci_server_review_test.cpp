@@ -2178,6 +2178,209 @@ public:
         return ok;
     }
 
+    // #7809: an owner's key-up that arrives while its own release is still
+    // unkeying the radio. The fixture is a confirmed over owned by `client`,
+    // with the radio keyed; replies to the client are collected.
+    struct ReleaseFixture
+    {
+        RadioModel model;
+        TciServer server{&model};
+        TciClient client;
+        QStringList replies;
+
+        ReleaseFixture()
+        {
+            client.textSink = [this](const QString& message) -> qint64 {
+                replies.append(message.trimmed());
+                return message.size();
+            };
+            server.m_tciPttClient = &client;
+            server.m_tciPttConfirmedOn = true;
+            model.m_radioTransmitting = true;
+            server.onRadioTransmittingChanged(true);
+        }
+
+        void send(bool transmitting)
+        {
+            server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, transmitting, QString()});
+        }
+
+        // The radio reports receive. Returns whether a held key-up was
+        // replayed: with no slices it reaches receiver resolution and is
+        // declined there.
+        bool unkeyReplays()
+        {
+            const QStringList log = captureCatLog([this] {
+                model.m_radioTransmitting = false;
+                server.onRadioTransmittingChanged(false);
+            });
+            return log.filter(QStringLiteral("cannot be resolved")).size() == 1;
+        }
+    };
+
+    static bool keyUpDuringOwnUnkeyIsHeld()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        if (!f.replies.isEmpty() || !f.server.m_pendingTrxRequest
+            || !f.server.m_pendingTrxRequest->heldForRelease) {
+            std::printf("      key-up during the unkey was answered or not held: %s\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        if (!f.unkeyReplays() || f.server.m_pendingTrxRequest) {
+            std::printf("      held key-up was not replayed once after the unkey\n");
+            return false;
+        }
+        return !f.replies.contains(QStringLiteral("trx:0,true;"));
+    }
+
+    static bool releaseDuringHeldKeyUpDropsIt()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        f.send(false);
+        if (f.server.m_pendingTrxRequest) {
+            return false;
+        }
+        return !f.unkeyReplays() && f.replies.isEmpty();
+    }
+
+    static bool repeatedKeyUpInSteadyOverIsAnswered()
+    {
+        ReleaseFixture f;
+        f.send(true);
+        return f.replies == QStringList{QStringLiteral("trx:0,true;")}
+            && !f.server.m_pendingTrxRequest;
+    }
+
+    static bool heldKeyUpIsRefusedAfterTimeLimit()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        // The radio stays keyed (operator MOX, say) past the hold limit.
+        spin(1500);
+        if (f.replies != QStringList{QStringLiteral("trx:0,false;")}
+            || f.server.m_pendingTrxRequest) {
+            std::printf("      held key-up not refused at the limit: %s\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        return !f.unkeyReplays();
+    }
+
+    static bool repeatedKeyUpKeepsTheFirstDeadline()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        spin(800);
+        // A repeat under operator MOX must not restart the hold limit.
+        f.send(true);
+        if (!f.replies.isEmpty() || !f.server.m_pendingTrxRequest) {
+            std::printf("      repeat during the hold was answered or dropped: %s\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        spin(800);
+        if (f.replies != QStringList{QStringLiteral("trx:0,false;")}
+            || f.server.m_pendingTrxRequest) {
+            std::printf("      held key-up not refused 1.25 s after the first: %s, held=%d\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+            return false;
+        }
+        return !f.unkeyReplays();
+    }
+
+    static bool releaseStateEndsWithTheOver()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        (void)f.unkeyReplays();
+        // A fresh, confirmed over by the same client: its repeated key-up is a
+        // steady-over repeat, not a key-up during an unkey.
+        f.server.m_tciPttClient = &f.client;
+        f.server.m_tciPttConfirmedOn = true;
+        f.model.m_radioTransmitting = true;
+        f.server.onRadioTransmittingChanged(true);
+        f.replies.clear();
+        f.send(true);
+        if (f.replies != QStringList{QStringLiteral("trx:0,true;")}
+            || f.server.m_pendingTrxRequest) {
+            std::printf("      next over's repeated key-up was held: %s\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        return true;
+    }
+
+    static bool heldKeyUpRefusesAnotherClientsQueuedKeyUp()
+    {
+        ReleaseFixture f;
+        TciClient other;
+        QStringList otherReplies;
+        other.textSink = [&otherReplies](const QString& message) -> qint64 {
+            otherReplies.append(message.trimmed());
+            return message.size();
+        };
+        f.server.m_pendingTrxRequest = TciServer::PendingTrxRequest {
+            &other, TciProtocol::TrxRequest{1, true, QString()}, {}, false,
+            DaxTxAudioPermit::blocked() };
+        f.send(false);
+        f.send(true);
+        if (otherReplies != QStringList{QStringLiteral("trx:1,false;")}) {
+            std::printf("      displaced client got: %s\n",
+                        qPrintable(otherReplies.join(QLatin1Char(' '))));
+            return false;
+        }
+        return f.replies.isEmpty() && f.server.m_pendingTrxRequest
+            && f.server.m_pendingTrxRequest->heldForRelease
+            && f.server.m_pendingTrxRequest->client == &f.client;
+    }
+
+    // The held request's timer must leave alone a different client's
+    // deferred key-up that displaced it.
+    static bool heldTimerLeavesADisplacingRequest()
+    {
+        ReleaseFixture f;
+        TciClient other;
+        QStringList otherReplies;
+        other.textSink = [&otherReplies](const QString& message) -> qint64 {
+            otherReplies.append(message.trimmed());
+            return message.size();
+        };
+        f.send(false);
+        f.send(true);
+        f.server.queuePendingTrxRequest(TciServer::PendingTrxRequest {
+            &other, TciProtocol::TrxRequest{1, true, QString()}, {}, false,
+            DaxTxAudioPermit::blocked() });
+        spin(1500);
+        const bool ok = f.replies == QStringList{QStringLiteral("trx:0,false;")}
+            && otherReplies.isEmpty() && f.server.m_pendingTrxRequest
+            && f.server.m_pendingTrxRequest->client == &other
+            && !f.server.m_pendingTrxRequest->heldForRelease;
+        if (!ok) {
+            std::printf("      owner=[%s] other=[%s]\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        qPrintable(otherReplies.join(QLatin1Char(' '))));
+        }
+        f.server.m_pendingTrxRequest.reset();
+        return ok;
+    }
+
+    static bool heldKeyUpOfAGoneClientIsNotReplayed()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        f.client.lifetime->live.store(false, std::memory_order_release);
+        return !f.unkeyReplays() && !f.server.m_pendingTrxRequest && f.replies.isEmpty();
+    }
+
     static bool lateKeyIsAbortedOnModelThread()
     {
         RadioModel model;
@@ -3072,6 +3275,88 @@ public:
         }
         return true;
     }
+    // #7737: TCI also turns the ENGINE's DAX TX mode on for its over, and must
+    // hand that back as found too. Written off at the end of every over, a
+    // digital-mode TX slice lost it, and the DAX bridge's transmit audio was
+    // refused until the slice's mode changed (Linux and macOS).
+    static bool txAudioRestoresEngineDaxTxModeAsFound()
+    {
+        for (const bool before : {false, true}) {
+            RadioConnection plane;
+            RadioModel model;
+            model.m_connection = &plane;
+            const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
+            AudioEngine audio;
+            TciServer server(&model);
+            server.setAudioEngine(&audio);
+            audio.setDaxTxMode(before);
+
+            server.prepareTxAudio();
+            if (!audio.isDaxTxMode()) {
+                std::printf("      before=%d: TCI TX did not turn the DAX TX mode on\n", before);
+                return false;
+            }
+            // A second prepare inside the same over must not take the mode
+            // TCI set itself for the one to hand back.
+            server.prepareTxAudio();
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != before) {
+                std::printf("      before=%d: DAX TX mode left at %d after TCI TX\n",
+                            before, audio.isDaxTxMode());
+                return false;
+            }
+            // A second stop must not write the mode again.
+            audio.setDaxTxMode(!before);
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != !before) {
+                std::printf("      before=%d: a repeated stop rewrote the DAX TX mode\n", before);
+                return false;
+            }
+            // The next over starts from what it finds then, not from the
+            // first over's saved value.
+            server.prepareTxAudio();
+            server.stopTxChrono();
+            if (audio.isDaxTxMode() != !before) {
+                std::printf("      before=%d: a later over handed back the first over's mode\n",
+                            before);
+                return false;
+            }
+        }
+        return true;
+    }
+    // #7737: the TX slice can change mode during a TCI over (a modulation:
+    // command or the GUI), and on macOS / PipeWire updateDaxTxMode() then
+    // writes the engine's DAX TX mode. That write is newer than the value saved
+    // at prepare, so the over's cleanup must leave it: DIGU -> USB would
+    // otherwise mute the mic on the next voice over, USB -> DIGU would refuse
+    // DAX transmit audio.
+    static bool txSliceModeChangeDuringOverIsKept()
+    {
+        RadioConnection plane;
+        RadioModel model;
+        model.m_connection = &plane;
+        const auto detach = qScopeGuard([&] { model.m_connection = nullptr; });
+        AudioEngine audio;
+        TciServer server(&model);
+        server.setAudioEngine(&audio);
+        audio.setDaxTxMode(true);          // DIGU TX slice before the over
+        server.prepareTxAudio();
+        audio.setDaxTxMode(false);         // slice -> USB mid-over (updateDaxTxMode)
+        server.stopTxChrono();
+        if (audio.isDaxTxMode()) {
+            std::printf("      DIGU -> USB during the over: DAX TX mode put back on\n");
+            return false;
+        }
+        // And the reverse: USB before the over, DIGU during it.
+        server.prepareTxAudio();
+        audio.setDaxTxMode(true);          // slice -> DIGU mid-over
+        server.stopTxChrono();
+        if (!audio.isDaxTxMode()) {
+            std::printf("      USB -> DIGU during the over: DAX TX mode put back off\n");
+            return false;
+        }
+        return true;
+    }
     // DSB is a mode on every backend that has one (Flex, ANAN, HL2), but TCI
     // knew no name for it: a radio-side DSB went out as usb, and a client's
     // modulation:0,dsb was refused. It is advertised, and it round-trips.
@@ -3547,6 +3832,10 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::initBurstAnnouncesTci21();
     const bool daxRestored
         = AetherSDR::TciServerReviewTest::txAudioRestoresTransmitDaxAsFound();
+    const bool engineDaxRestored
+        = AetherSDR::TciServerReviewTest::txAudioRestoresEngineDaxTxModeAsFound();
+    const bool engineDaxNewerKept
+        = AetherSDR::TciServerReviewTest::txSliceModeChangeDuringOverIsKept();
     const bool dsbMode
         = AetherSDR::TciServerReviewTest::dsbRoundTripsAndIsAdvertised();
     const bool rxCtunEx
@@ -3656,6 +3945,10 @@ int main(int argc, char** argv)
                 chronoCatchUp ? "PASS" : "FAIL");
     std::printf("%s  TCI TX hands transmit dax back as found (#6538)\n",
                 daxRestored ? "PASS" : "FAIL");
+    std::printf("%s  TCI TX hands the engine's DAX TX mode back as found (#7737)\n",
+                engineDaxRestored ? "PASS" : "FAIL");
+    std::printf("%s  a TX slice mode change during a TCI over keeps its DAX TX mode (#7737)\n",
+                engineDaxNewerKept ? "PASS" : "FAIL");
     std::printf("%s  init burst announces TCI protocol 2.1\n",
                 initProtocol ? "PASS" : "FAIL");
     std::printf("%s  DSB maps to dsb both ways and is in modulations_list\n",
@@ -3691,12 +3984,33 @@ int main(int argc, char** argv)
     const bool workerStall = AetherSDR::TciServerReviewTest::workerKeepsStreamingDuringOwnerStall();
     const bool lateKeyAbort = AetherSDR::TciServerReviewTest::lateKeyIsAbortedOnModelThread();
     const bool inputFence = AetherSDR::TciServerReviewTest::ingressReleaseFencesEarlierCommands();
+    const bool keyUpHeld = AetherSDR::TciServerReviewTest::keyUpDuringOwnUnkeyIsHeld();
+    const bool heldDropped = AetherSDR::TciServerReviewTest::releaseDuringHeldKeyUpDropsIt();
+    const bool steadyRepeat = AetherSDR::TciServerReviewTest::repeatedKeyUpInSteadyOverIsAnswered();
+    const bool heldRefused = AetherSDR::TciServerReviewTest::heldKeyUpIsRefusedAfterTimeLimit();
+    const bool heldDeadline = AetherSDR::TciServerReviewTest::repeatedKeyUpKeepsTheFirstDeadline();
+    const bool releaseEnds = AetherSDR::TciServerReviewTest::releaseStateEndsWithTheOver();
+    const bool heldDisplaces = AetherSDR::TciServerReviewTest::heldKeyUpRefusesAnotherClientsQueuedKeyUp();
+    const bool heldGone = AetherSDR::TciServerReviewTest::heldKeyUpOfAGoneClientIsNotReplayed();
+    const bool heldTimerScoped = AetherSDR::TciServerReviewTest::heldTimerLeavesADisplacingRequest();
     std::printf("%s  release fences queued key input without renewing it\n", inputFence ? "PASS" : "FAIL");
     std::printf("%s  worker streams and revokes TX while owner is stalled\n", workerStall ? "PASS" : "FAIL");
     std::printf("%s  late key abort runs on model owner\n", lateKeyAbort ? "PASS" : "FAIL");
+    std::printf("%s  owner key-up during its own unkey is held, then replayed\n", keyUpHeld ? "PASS" : "FAIL");
+    std::printf("%s  release before the unkey drops a held key-up\n", heldDropped ? "PASS" : "FAIL");
+    std::printf("%s  repeated key-up in a steady over is answered keyed\n", steadyRepeat ? "PASS" : "FAIL");
+    std::printf("%s  held key-up is refused when the unkey never comes\n", heldRefused ? "PASS" : "FAIL");
+    std::printf("%s  a repeated key-up keeps the first hold deadline\n", heldDeadline ? "PASS" : "FAIL");
+    std::printf("%s  the release state ends with the over\n", releaseEnds ? "PASS" : "FAIL");
+    std::printf("%s  a held key-up refuses another client's queued key-up\n", heldDisplaces ? "PASS" : "FAIL");
+    std::printf("%s  a gone client's held key-up is not replayed\n", heldGone ? "PASS" : "FAIL");
+    std::printf("%s  the hold timer leaves a displacing request alone\n", heldTimerScoped ? "PASS" : "FAIL");
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
-        && workerStall && lateKeyAbort && inputFence && validProfile && freeDvModeAliases
+        && workerStall && lateKeyAbort && inputFence && validProfile
+        && keyUpHeld && heldDropped && steadyRepeat && heldRefused
+        && heldDeadline && releaseEnds && heldDisplaces && heldGone
+        && heldTimerScoped && freeDvModeAliases
         && deferredAbort && unownedAudioRefused && observableFailure
         && payloadFreeDisconnect && outboundTextAccounting && pttBindsReceiver
         && pttUsesStableMap && ownershipJoin
@@ -3710,7 +4024,7 @@ int main(int argc, char** argv)
         && routeLogStaleCache && routeLogSampleOrder && routeLogSanitizes
         && native24kPayload && fourIqStreams && sharedPanChannel
         && borrowRefused && iqRearms && iqClientScoped && txPermission && modePermission
-        && chronoIdle && chronoCatchUp && daxRestored && initProtocol
+        && chronoIdle && chronoCatchUp && daxRestored && engineDaxRestored && engineDaxNewerKept && initProtocol
         && dsbMode && rxCtunEx && guiSplit && valueSeed && txSensorsNow && txSensorsOwn && tciSwrGated
         ? 0 : 1;
 }

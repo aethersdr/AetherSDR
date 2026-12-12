@@ -79,8 +79,11 @@ approval over the Tier 2 paths: build configuration, the routine CI
 workflows, markdown matched by the Tier 2 rules at any depth, and the
 AI-instruction files. These
 changes need deeper repository context than routine source review, so the
-team is deliberately smaller. Infrastructure owners join by invitation from
-the Project Maintainer.
+team is deliberately smaller. Infrastructure owners also approve runs of the
+existing release workflows at their GitHub environment gates
+(`windows-signing`, `release` and `store-flight`), including a release they
+tagged themselves. Infrastructure owners join by invitation from the Project
+Maintainer.
 
 ### Project Maintainer (Tier 1)
 
@@ -174,9 +177,11 @@ three tiers, broadest → most restrictive:
   plus `GOVERNANCE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `LICENSE`),
   the security/compliance paths (`SECURITY*`, `.github/CODEOWNERS` itself, the
   CodeQL config, the release signing key and the `docs/VERIFYING-RELEASES.md`
-  that publishes its fingerprint), and the workflows that hold release
+  that publishes its fingerprint), the workflows that hold release
   secrets or feed bytes into a signed artifact — which includes the CI-image
-  build, since the CodeQL scan runs inside that image.
+  build, since the CodeQL scan runs inside that image — and the files that
+  define a release signature (the Authenticode helper, the installer's
+  signing directives and the macOS entitlements).
 
 The lists above are a summary. `.github/CODEOWNERS` is the enforced artifact
 and wins on any disagreement; the path-level breakdown for contributors is the
@@ -205,6 +210,11 @@ policy — sits at Tier 2. Where an instruction file appears to conflict with
 this document or the Constitution, those win; the conflict is a defect in the
 instruction file, not a governance change, so gating it at Tier 1 bought
 friction rather than control.
+
+Release signing follows the same split. Changing how a release is signed is a
+Tier 1 change: a signing workflow, key, script or entitlements file. Approving
+a run of an existing release workflow at its environment gate is a Tier 2
+decision, so it doesn't wait on the maintainer.
 
 This reallocation does not touch **project direction**, which §Project
 Direction reserves to the Project Maintainer regardless of who can approve an

@@ -55,7 +55,18 @@ Mode-dependent filter width buttons (FlexRadio):
 - **FM/NFM**: fixed by the radio
 
 Radios that publish their own filter widths (such as networked Icom) show
-those instead.
+those instead. On the IC-7610, IC-7760 and IC-7851, FIL1 through FIL3 select
+the radio’s saved slots for MAIN or SUB. Switching slots recalls the width
+stored on the radio. Dragging the passband edges edits the selected slot.
+The Adaptive RX filter, width changes sent through CAT or TCI, and memory
+recalls that set a passband also overwrite the width saved in that slot.
+FM has fixed widths. Each VFO shows its own receiver’s filter, and the RX
+applet follows the active receiver.
+
+On the IC-7851, when both receivers use USB with DATA off and the same FIL
+slot, editing its width changes what both receive. Selecting different FIL
+slots lets you use different widths. The addressed filter controls follow
+Icom’s CI-V guides and are not yet hardware-confirmed on the IC-7610 or IC-7760.
 
 #### Adaptive RX filter (USB/LSB)
 

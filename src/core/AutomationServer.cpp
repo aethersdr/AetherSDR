@@ -5364,7 +5364,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         data[QStringLiteral("tuning")] = tuning;
         // The BACKEND's DSP configuration, as opposed to the client-side chain in `data`,
         // to catch controls that never reach the DSP. Each entry names its `chain` (a
-        // backend may run several, e.g. HL2: WDSP RX, phasing modulator TX) and its
+        // backend may run several, e.g. HL2: WDSP RX, WDSP TXA TX) and its
         // `level`: `channel-config`, `dsp-config`, or `not-configured`. Must be merged
         // BEFORE the property branch below, or `property=backend` (the only form
         // assert_state/wait_for use) can't see it. (#5401)

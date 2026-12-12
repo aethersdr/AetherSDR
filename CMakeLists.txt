@@ -7,7 +7,7 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-project(AetherSDR VERSION 26.12.1 LANGUAGES C CXX)
+project(AetherSDR VERSION 26.12.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -168,77 +168,6 @@ else()
 endif()
 option(ENABLE_RTL "Enable the experimental receive-only RTL-SDR backend" ON)
 option(REQUIRE_RTL "Fail configuration unless the RTL backend and float FFTW are available" OFF)
-# Which SSB modulator the Hermes-Lite 2 transmit path is BUILT with. There is
-# no runtime switch and there must not be one: two silent transmit paths are
-# worse than one, and Hl2TxDsp.cpp records that the prior TXA attempt failed
-# SILENTLY. A compile flag gives a way back without giving an operator a way to
-# be on the wrong one (#5678).
-#
-# ON  — WDSP's TXA chain. The migration's payoff is the LOW EDGE: measured
-#       opposite-sideband suppression on the {150, 3000} DIGU/DIGL passband
-#       goes from 22 dB at 150 Hz to past this instrument's numerical floor.
-#       At 1 kHz the incumbent already reads 87 dB against EP2's ~96 dB
-#       signed-16-bit wire (MetisProtocol.cpp, ep2WriteTxIq), so TXA's
-#       advantage THERE is below the wire and unusable.
-# OFF — the in-tree phasing modulator, unchanged. The fallback for a machine or
-#       a report where TXA misbehaves. SSB and digital only: AM, DSB and FM
-#       stay receive-only in this build.
-#
-#       THIS LINE USED TO SAY "kept building and kept tested" AND THE FLIP
-#       BELOW MAKES THAT FALSE. `grep AETHER_HL2_TX_TXA .github/workflows/*.yml`
-#       returns nothing: no job sets the flag either way, so the DEFAULT is the
-#       only thing CI compiles. While the default was OFF that sentence was
-#       true for free. Flipping it means nothing in the tree builds OFF —
-#       hl2_txdsp_test's `#if !AETHER_HL2_TX_TXA` block stops compiling, its
-#       `#else` crest-factor assertion with it, and the phasing translation
-#       unit stops being syntax-checked at all.
-#
-#       THE WAY BACK EXISTS ONLY WHILE IT STILL COMPILES, AND NOTHING WOULD
-#       NOTICE WHEN IT STOPPED. That is this project's third instance of one
-#       failure class in a week: #5706 was aethercore not compiling with
-#       ENABLE_DFNR=OFF, #5767 is main not compiling without hidapi, and both
-#       are the same shape — an optional path that no job exercises. Naming it
-#       here rather than repeating it. Raised by aethersdr-agent on #5779.
-#
-# DEFAULT OFF, DELIBERATELY, AND NOT BECAUSE TXA IS DOUBTED. The approval on
-# #5678 was conditional: keep the phasing modulator behind a switch "until the
-# TXA path passes the extended suite AND HAS HAD HARDWARE TIME. The
-# silent-failure argument doesn't expire on merge." The extended suite passes.
-# The hardware time does not exist yet -- docs/hl2-txa-configuration-diff.md §7
-# opens "No hardware. No radio was keyed. No antenna port was observed," and
-# every figure in this branch is a unit test reading emitted IQ above the
-# 16-bit EP2 wire.
-#
-# Defaulting ON would have made the first person to key TXA on the air someone
-# who did not choose to. OFF cost the identical way back -- one cmake flag --
-# and made that person a volunteer.
-#
-# THE VOLUNTEER WAS ON8ST, AND THE CONDITION THIS COMMENT SET IS MET.
-# The line above used to end "flip the default when an operator has keyed it
-# into a dummy load and then onto an antenna, and say in the commit who did."
-# Stan Claes (ON8ST) did both on his Hermes-Lite 2, board id 6, gateware 74,
-# on 2026-09-17, against this exact code:
-#
-#   DUMMY LOAD  two overs of 5 s, 1 kHz tone, 40 % drive. Power up within
-#               ~270 ms, steady 0.47-0.50 W, SWR 1.00-1.13, ALC at 0 dB gain
-#               and -19.99 dBFS, clean unkey both times.
-#   ANTENNA     two overs of 5 s on 3.695 MHz USB through a fan dipole, after a
-#               spoken identification. Steady 0.49-0.52 W, SWR 1.57-1.69, clean
-#               unkey both times.
-#
-# THE SWR IS THE CORROBORATION, not the power. 1.6 on the antenna against 1.07
-# into the load is a real mismatch where a real mismatch belongs; the power
-# figures alone could not tell the two apart. In both runs the SECOND over was
-# indistinguishable from the first, which is the property the reset fix in this
-# same PR series is about.
-#
-# The hardware time that #5678's approval asked for -- and that
-# docs/hl2-txa-configuration-diff.md §7 recorded as absent, "No hardware. No
-# radio was keyed. No antenna port was observed." -- now exists, and it is named
-# rather than asserted.
-option(AETHER_HL2_TX_TXA
-       "Hermes-Lite 2 transmit modulator: ON (default) uses WDSP's TXA chain, OFF the in-tree phasing modulator (SSB only)"
-       ON)
 # Lets AETHER_FIRMWARE_CATALOG and AETHER_FIRMWARE_TRUST_KEYS replace the
 # firmware catalog and add firmware-signing keys, for testing a publisher's own
 # builds. Off by default and never for release: a release build installs only
@@ -1062,6 +991,7 @@ set(CORE_SOURCES
     src/core/CwxLocalKeyer.cpp
     src/core/IambicKeyer.cpp
     src/core/TxCoordinator.cpp
+    src/core/TxProcessingSettings.cpp   # per-radio TxProcessing document (HL2 voice stages)
     src/core/TxGrantManager.cpp
     src/core/SpectralNR.cpp
     src/core/TimeFrameVoter.cpp
@@ -1100,6 +1030,7 @@ set(CORE_SOURCES
     src/core/Ctr2HidPort.cpp
     src/core/Ctr2HidThreadPort.cpp
     src/core/Ctr2UsbRelay.cpp
+    src/core/TciLocalClient.h
     src/core/SmartCatProtocol.cpp
     src/core/SmartCatSession.cpp
     src/core/OtrspProtocol.cpp
@@ -1601,6 +1532,7 @@ set(GUI_SOURCES
     src/gui/AetherClockApplet.cpp
     src/gui/WfmApplet.cpp
     src/gui/PureSignalApplet.cpp
+    src/gui/TxProcApplet.cpp
     src/gui/WfmLockScope.cpp
     src/gui/ClockAlignmentWidget.cpp
     src/gui/ClientEqApplet.cpp
@@ -2483,7 +2415,6 @@ if (ENABLE_ASR)
         src/asr/RemoteAsrBackend.cpp
         src/asr/SherpaOnnxBackend.cpp # sherpa-onnx offline models (stub unless HAVE_SHERPA)
         src/asr/LivePreviewAssembler.cpp # live-preview results -> per-segment text
-        src/asr/AppleLivePreview.cpp # Apple SpeechTranscriber preview (stub off macOS)
         src/asr/SherpaLivePreview.cpp # sherpa-onnx streaming preview (stub unless HAVE_SHERPA)
         src/core/Resampler.cpp   # standalone r8brain wrapper (24k->16k on the ASR worker)
     )
@@ -2497,92 +2428,6 @@ if (ENABLE_ASR)
         target_compile_definitions(aetherasr PRIVATE AETHER_ASR_METAL_PRECOMPILED=1)
     endif()
     set_target_properties(aetherasr PROPERTIES AUTOMOC ON)
-
-    # Copy Assist live preview: Apple's SpeechTranscriber is a Swift-only API,
-    # so a small Swift file is compiled with swiftc directly. A custom command
-    # rather than enable_language(Swift) because CMake supports Swift only
-    # under the Ninja and Xcode generators. Everything in the Swift file is
-    # gated on macOS 26 at runtime; older systems get the stub behaviour.
-    if (APPLE)
-        option(ENABLE_ASR_APPLE_LIVE_PREVIEW
-            "Copy Assist live preview via Apple SpeechTranscriber (runs on macOS 26+)" ON)
-    endif()
-    if (APPLE AND ENABLE_ASR_APPLE_LIVE_PREVIEW)
-        execute_process(COMMAND xcrun --find swiftc OUTPUT_VARIABLE _lp_swiftc
-                        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        if (CMAKE_OSX_SYSROOT AND IS_DIRECTORY "${CMAKE_OSX_SYSROOT}")
-            set(_lp_sdk "${CMAKE_OSX_SYSROOT}")
-        else()
-            execute_process(COMMAND xcrun --show-sdk-path OUTPUT_VARIABLE _lp_sdk
-                            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        endif()
-        # SpeechAnalyzer/SpeechTranscriber first appear in the macOS 26 SDK. An
-        # older Xcode (the default on GitHub's macos-15 image) cannot compile the
-        # bridge, so the build falls back to the stub instead of failing.
-        set(_lp_sdk_version "")
-        if (_lp_sdk AND EXISTS "${_lp_sdk}/SDKSettings.json")
-            file(READ "${_lp_sdk}/SDKSettings.json" _lp_sdk_settings)
-            string(JSON _lp_sdk_version ERROR_VARIABLE _lp_json_error
-                   GET "${_lp_sdk_settings}" Version)
-        endif()
-        if (_lp_swiftc AND _lp_sdk AND _lp_sdk_version VERSION_LESS 26.0)
-            message(STATUS "ASR: Copy Assist live preview disabled — needs the macOS 26 SDK "
-                           "(Xcode 26 or later); found SDK '${_lp_sdk_version}' at ${_lp_sdk}")
-        elseif (_lp_swiftc AND _lp_sdk)
-            if (CMAKE_OSX_ARCHITECTURES)
-                set(_lp_archs ${CMAKE_OSX_ARCHITECTURES})
-            else()
-                set(_lp_archs ${CMAKE_HOST_SYSTEM_PROCESSOR})
-            endif()
-            # The release floor (macos-dmg.yml deploy_target) when unset, so the
-            # Swift objects never require a newer macOS than the C++ ones.
-            set(_lp_min "${CMAKE_OSX_DEPLOYMENT_TARGET}")
-            if (NOT _lp_min)
-                set(_lp_min "14.4")
-            endif()
-            set(_lp_src ${CMAKE_SOURCE_DIR}/src/asr/apple/AppleLivePreview.swift)
-            set(_lp_dir ${CMAKE_BINARY_DIR}/asr_apple)
-            set(_lp_lib ${_lp_dir}/libaether_apple_live_preview.a)
-            set(_lp_slices)
-            foreach(_lp_arch IN LISTS _lp_archs)
-                set(_lp_slice ${_lp_dir}/${_lp_arch}/libaether_apple_live_preview.a)
-                add_custom_command(
-                    OUTPUT ${_lp_slice}
-                    COMMAND ${CMAKE_COMMAND} -E make_directory ${_lp_dir}/${_lp_arch}
-                    COMMAND ${_lp_swiftc} -parse-as-library -emit-library -static -O
-                            -module-name AetherAppleLivePreview
-                            -target ${_lp_arch}-apple-macos${_lp_min} -sdk ${_lp_sdk}
-                            -module-cache-path ${_lp_dir}/module-cache
-                            -o ${_lp_slice} ${_lp_src}
-                    DEPENDS ${_lp_src}
-                    COMMENT "Swift: Copy Assist live preview (${_lp_arch})"
-                    VERBATIM)
-                list(APPEND _lp_slices ${_lp_slice})
-            endforeach()
-            add_custom_command(
-                OUTPUT ${_lp_lib}
-                COMMAND lipo -create ${_lp_slices} -output ${_lp_lib}
-                DEPENDS ${_lp_slices}
-                COMMENT "Swift: merging live-preview slices"
-                VERBATIM)
-            add_custom_target(aether_apple_live_preview_swift DEPENDS ${_lp_lib})
-            add_dependencies(aetherasr aether_apple_live_preview_swift)
-            # The Swift objects autolink the Swift runtime and Speech/AVFoundation;
-            # these are the search paths that resolution needs. The runtime itself
-            # ships in the OS at /usr/lib/swift.
-            get_filename_component(_lp_toolchain_bin ${_lp_swiftc} DIRECTORY)
-            target_link_libraries(aetherasr PRIVATE ${_lp_lib})
-            target_link_options(aetherasr INTERFACE
-                "-L${_lp_sdk}/usr/lib/swift"
-                "-L${_lp_toolchain_bin}/../lib/swift/macosx"
-                "-Wl,-rpath,/usr/lib/swift")
-            target_compile_definitions(aetherasr PRIVATE AETHER_APPLE_LIVE_PREVIEW=1)
-            message(STATUS "ASR: Copy Assist live preview (Apple SpeechTranscriber) enabled "
-                           "for ${_lp_archs}, deployment floor ${_lp_min}")
-        else()
-            message(STATUS "ASR: Copy Assist live preview disabled — swiftc or the SDK not found")
-        endif()
-    endif()
 
     # The desktop app links ASR today; the compile define propagates PUBLICly so
     # the GUI can conditionally compile the audio tap + Copy Assist wiring.
@@ -3000,19 +2845,6 @@ target_link_libraries(AetherSDR PRIVATE
     Qt6::OpenGLWidgets
     ${CMAKE_DL_LIBS}   # dlopen/dlsym for tolerant X11 error handler (#1839)
 )
-
-# PUBLIC, not PRIVATE: tests/hl2_txdsp_test.cpp asserts a different
-# opposite-sideband floor for each modulator and has to know which one it
-# linked, and tests link aethercore. Defined in BOTH directions rather than
-# only when ON, so a source that reads it can be compiled with -Wundef and so
-# that "the flag was never plumbed" cannot look like "the flag is off".
-if(AETHER_HL2_TX_TXA)
-    target_compile_definitions(aethercore PUBLIC AETHER_HL2_TX_TXA=1)
-    message(STATUS "HL2 transmit modulator ... WDSP TXA (AETHER_HL2_TX_TXA=ON)")
-else()
-    target_compile_definitions(aethercore PUBLIC AETHER_HL2_TX_TXA=0)
-    message(STATUS "HL2 transmit modulator ... in-tree phasing modulator (AETHER_HL2_TX_TXA=OFF)")
-endif()
 
 if(Qt6SerialPort_FOUND)
     # PUBLIC: gui (MainWindow.cpp, RadioSetupDialog.cpp) uses QSerialPort and

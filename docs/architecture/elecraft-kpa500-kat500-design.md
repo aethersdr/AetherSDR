@@ -124,9 +124,11 @@ subsequent GET replies; sending a SET does not establish the new state.
 **Fast poll:** one command every 200 ms, rotating through `^WS;`, `^OS;`,
 `^BN;`, `^FL;`; each field is requested every 800 ms.
 **Slow poll:** one command every 500 ms, rotating through `^TM;`, `^VI;`,
-`^ON;`, `^FC;`, `^SP;`; each field is requested every 2.5 s.
-The speaker query is suppressed while power is unknown/off or after an OFF
-request, since the bootloader interprets uppercase `P` as wake.
+`^ON;`, `^FC;`, `^sp;`; each field is requested every 2.5 s. The speaker
+query runs while power is confirmed on. Speaker GET and SET commands use
+lowercase on the wire. The running firmware accepts either case and replies
+in uppercase. The bootloader recognizes only uppercase commands, including
+the standalone `P` that powers up the amplifier.
 **Quiet mode:** connect first checks `^ON;`. An OFF request, `^ON0;` reply,
 or silence suspends both normal poll schedules. Only `^ON;` is sent every
 five seconds. A valid `^ON1;` after a power probe resumes normal polling;

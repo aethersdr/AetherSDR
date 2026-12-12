@@ -2248,6 +2248,16 @@ std::optional<ScopeEdgeRange> IcomCivBackend::scopeEdgeRangeAt(std::uint64_t hz)
     return scopeEdgeRangeFor(scopeEdgeRanges(), hz);
 }
 
+// The IC-9700 can report the operating VFO on one band while streaming SUB
+// on another. Only the received sweep identifies the band of that view.
+bool IcomCivBackend::subScopeOutsideRange(const ScopeEdgeRange& range) const
+{
+    return m_scopeSelector == 1
+        && (m_scopeUpperHz <= m_scopeLowerHz
+            || m_scopeUpperHz < static_cast<std::int64_t>(range.lowerHz)
+            || m_scopeLowerHz > static_cast<std::int64_t>(range.upperHz));
+}
+
 // The window on screen: the one in flight if any, else the last sweep's.
 std::optional<ScopeEdgeWindow> IcomCivBackend::scopeShownWindow() const
 {
@@ -2334,6 +2344,9 @@ void IcomCivBackend::onScopeVfoMoved(std::uint64_t previousHz, std::uint64_t hz)
     }
     const auto after = scopeEdgeRangeAt(hz);
     const auto before = scopeEdgeRangeAt(previousHz);
+    if (after && subScopeOutsideRange(*after)) {
+        return;
+    }
     if (after && (!before || before->number != after->number)) {
         if (m_scopeEdgeNumber != scopeEdgeSlot()) {
             return;
@@ -2589,7 +2602,7 @@ void IcomCivBackend::setPanScopeMode(const QString& id, int index)
     // the seeded window rather than a flash of the slot's old one.
     bool seeded = false;
     if (usesSlot && seedWindow) {
-        if (const auto range = scopeEdgeRangeAt(scopeVfoHz())) {
+        if (const auto range = scopeEdgeRangeAt(scopeVfoHz()); range && !subScopeOutsideRange(*range)) {
             const double width = static_cast<double>(seedWindow->upperHz - seedWindow->lowerHz);
             double centre = (static_cast<double>(seedWindow->lowerHz) + seedWindow->upperHz) / 2.0;
             // A Fixed window the VFO was dragged off would make the radio page
@@ -2735,6 +2748,10 @@ void IcomCivBackend::requestScopeEdgeWindow(double centreHz, double widthHz, con
         qCDebug(lcIcomPan) << "scope edge request (" << why << ") outside every edge range";
         return;
     }
+    if (subScopeOutsideRange(*range)) {
+        putBackScopeView();
+        return;
+    }
     const auto before = scopeShownWindow();
     double heldCentre = centreHz;
     if (const auto vfoRange = scopeEdgeRangeAt(scopeVfoHz());
@@ -2826,14 +2843,18 @@ void IcomCivBackend::writeScopeEdgeWindow(int rangeNumber, const ScopeEdgeWindow
     m_scopeLastEdgeWriteMs = now;
 }
 
-// The radio now streams the other scope (IC-9700 MAIN/SUB). That scope has
-// its own persisted mode, so this re-enters the startup path: read it and
-// let initialiseScopeMode keep or initialise it. Never assert our mirror.
+// Each source has its own mode and edges. Discard work for the old view
+// before accepting the new receiver's sweeps.
 void IcomCivBackend::onScopeSelectorChanged(std::uint8_t selector)
 {
     qCInfo(lcIcomPan) << "radio now streams scope" << (selector == 0 ? "MAIN" : "SUB");
+    m_civScheduler.cancelQueued("scope.edgewin");
+    m_civScheduler.cancelQueued("scope.edge");
     resetScopeEdgeState();
     m_scopeSelector = selector;
+    if (!hasSelectedBandDualwatch() && selector == 1) {
+        emit configurationWarning(tr("Showing the SUB scope. Select MAIN on the radio's spectrum scope to view MAIN."));
+    }
     m_scopeReportedMode.reset();
     m_scopeModeRequestedAtMs = 0;
     // The other scope's slot is unknown until its 27 16 reply: not ours.
@@ -2842,9 +2863,9 @@ void IcomCivBackend::onScopeSelectorChanged(std::uint8_t selector)
     if (!m_session || !scopeModesOffered()) {
         return;
     }
-    // On the selected-band radio, observing a panel source change must
-    // preserve the new source's stored display mode and edge slot.
-    m_scopeInitPending = !hasSelectedBandDualwatch();
+    // SUB can be on a different band from the operating VFO. Preserve the
+    // mode and edge slot that the operator selected for its display.
+    m_scopeInitPending = !hasSelectedBandDualwatch() && selector == 0;
     queueScopeStartupReads();
 }
 

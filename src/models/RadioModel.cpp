@@ -1175,6 +1175,11 @@ void RadioModel::setupBackend(const QString& family)
         m_transmitFrequencyCheck = on;
         emit transmitFrequencyCheckChanged(on);
     });
+    connect(m_backend.get(), &IRadioBackend::txRadioHeldFunctionsChanged, this,
+            &RadioModel::txRadioHeldFunctionsChanged);
+    // A lost link ends the over: the strip must not stay suppressed.
+    connect(m_backend.get(), &IRadioBackend::disconnected, this,
+            [this] { emit txRadioHeldFunctionsChanged(0); });
     connect(m_backend.get(), &IRadioBackend::radioDialLockChanged, this,
             [this](bool locked) {
         m_radioDialLocked = locked;
@@ -1418,9 +1423,9 @@ void RadioModel::setupBackend(const QString& family)
         m_meterModel.updateValues(std::forward<decltype(values)>(values)...);
     });
 
-    // Seed a fresh backend with the mic gain the model holds: a new host modulator
-    // starts at 1.0 while TransmitModel::m_micLevel keeps the operator's position
-    // (not persisted). Gated on hostModulates because Icom
+    // Seed a fresh backend with the mic level the model holds, so its memory
+    // matches the slider until its own stored level is applied at connect
+    // (Hl2Backend::pushInitialState). Gated on hostModulates because Icom
     // owns the value on the radio (CI-V 14 0B; SET 0114 LAN MOD on an IC-9700) and
     // reports it on connect, so pushing would be an unrequested radio write. Slider
     // moves still reach Icom via the typed controlRequested route.
@@ -1888,6 +1893,8 @@ void RadioModel::resetFrontEndOverload()
 
 void RadioModel::teardownBackend()
 {
+    // Replacing a backend can end its session without onDisconnected().
+    m_latencyCritical.set(false);
     resetRadioObservations();
     if (m_backend) { m_backend->retireReceiveData(); }
     retireObservationSession();
@@ -7753,6 +7760,7 @@ void RadioModel::onConnected()
     // turned it off (#6192). The only idle-sleep block AetherSDR takes.
     if (sleepInhibitWhileConnected())
         m_sleepInhibitor.acquire(QStringLiteral("AetherSDR connected to radio"));
+    m_latencyCritical.set(true);   // macOS: asks for timer precision while connected
 
     // A fresh command session is the one thing that makes a firmware retry
     // unambiguous again: any `file update` status arriving now belongs to this
@@ -9075,6 +9083,7 @@ void RadioModel::onDisconnected()
 
     // Release sleep inhibition on disconnect (#1420)
     m_sleepInhibitor.release();
+    m_latencyCritical.set(false);
 
 
     m_txRequested = false;
@@ -10439,9 +10448,18 @@ void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudio(int16Stereo, sampleRateHz, source, context,
+                  TxStripFacts::assumedFor(source));
+}
+
+void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                               TxAudioSource source,
+                               const TxCoordinator::Context& context,
+                               const TxStripFacts& strip)
+{
     const TxCoordinator::Dispatch dispatch = context.beginDispatch(txMonotonicMs());
     if (dispatch && m_backend) {
-        m_backend->submitTxAudio(int16Stereo, sampleRateHz, source, context);
+        m_backend->submitTxAudioBlock(int16Stereo, sampleRateHz, source, context, strip);
     }
 }
 

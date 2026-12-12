@@ -66,7 +66,8 @@ A classic cross-needle wattmeter: separate **forward** and **reflected** needles
 
 *The Power & SWR cross-needle meter.*
 
-- **Range** is automatic: ×1 (20 W forward / 4 W reflected full scale) up to 20 W, ×10 up to 200 W, and ×100 above 200 W or whenever an amplifier is active. The face shows "RANGE 20 W ×1 / 200 W ×10 / 2 kW ×100".
+- **Range** follows the power you transmit, like the range switch on a hardware meter. The ranges run 20, 40, 100, 200, 400, 600 W, 1 kW and 2 kW forward (one fifth of that reflected), and the scales and the **RANGE** legend in the top-right corner always print the watts for the range in use. The meter moves up a range as soon as either needle nears full scale, and back down after about 1.5 seconds of steady lower power, so the needles cross high enough on the face to read the SWR. Forward power takes the meter no higher than the range that fits your radio's maximum power (200 W for a 100 W radio, 600 W for a 500 W radio). When an amplifier's own output feeds the meter, that range fits the amplifier instead: 600 W for a KPA500, 2 kW for a PGXL in OPERATE. Into a poor match the reflected needle can take the meter above that range, up to 2 kW, so it never rests on its end stop and the needles cross on the SWR the antenna presents. Before the first transmission after AetherSDR starts, the meter shows the range that fits your radio's maximum power. Between transmissions it keeps the range it last used.
+- Below about 7 W the forward needle sits low even on the 20 W range, so a very low SWR (around 1.35 and below) can cross under the dark band at the bottom of the face. Use the **SWR** gauge in TX Controls for low-power SWR readings.
 - Pop it out from its title bar to get a floating meter window; the window can be shrunk down to a compact size.
 
 Right-click the meter:

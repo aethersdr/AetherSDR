@@ -86,6 +86,11 @@ constexpr int kSpanAnswerTimeoutMs = 2000;
 // PTT contract if an accepted CI-V PTT-off readback never arrives.
 constexpr int kIcomTciUnkeySettleMs = 500;
 
+// How long a key-up held during its owner's unkey waits for the radio to
+// report receive before it is refused, so that a transmitter kept keyed by
+// something else (operator MOX) cannot pick it up much later.
+constexpr int kTciPttReleaseHoldMs = 1250;
+
 // A Flex band change drops TX for up to ~340 ms (observed, not specified), so
 // the GUI split state is published once this has passed. If a slow machine
 // exceeds it, a spurious split_enable:false can go out; the next TX edge
@@ -1077,6 +1082,18 @@ void TciServer::onClientOpened(std::shared_ptr<TciClientLifetime> lifetime,
     ws->closeSink = [io, id](QWebSocketProtocol::CloseCode code, const QString& reason) {
         io->post([io, id, code, reason] { io->closeClient(id, code, reason); });
     };
+    qCInfo(lcCat) << "TciServer: client connected from"
+              << ws->peerAddress().toString();
+    resolvePeerProcess(ws);
+    addClient(ws);
+    ClientState* added = clientStateFor(ws);
+    if (!added) { return; }
+    const TxCoordinator::Producer producer = added->txProducer;
+    io->post([io, id, producer] { io->activate(id, producer); });
+}
+
+void TciServer::addClient(TciClient* ws)
+{
     auto* protocol = new TciProtocol(m_model, &m_routingState, &m_trxMap);
     // Seed GUI focus so this client's init burst and any `active_slice`
     // GET report the current slice, not a stale scan (#4160). Stays -1
@@ -1114,17 +1131,147 @@ void TciServer::onClientOpened(std::shared_ptr<TciClientLifetime> lifetime,
             noteClientSocketError(ws, static_cast<int>(error));
         });
 
-    qCInfo(lcCat) << "TciServer: client connected from"
-              << ws->peerAddress().toString();
-    resolvePeerProcess(ws);
     m_clientCount.store(m_clients.size(), std::memory_order_release);
     emit clientCountChanged(m_clients.size());
     emit clientsChanged();
 
     sendInitBurst(ws);
     syncClient(m_clients.last());
-    const TxCoordinator::Producer producer = m_clients.last().txProducer;
-    io->post([io, id, producer] { io->activate(id, producer); });
+}
+
+
+// An in-process client (RFC #7720): the sinks feed this object instead of a
+// WebSocket, and its text enters exactly where a network client's does.
+class TciServer::LocalClient final : public TciLocalClient {
+public:
+    LocalClient(TciServer* server, TciClient* client)
+        : m_server(server), m_client(client)
+    {
+        // stop() deletes its clients without a disconnect signal.
+        connect(client, &QObject::destroyed, this,
+                [this] { end(TciServer::tr("The TCI server stopped")); });
+    }
+
+    ~LocalClient() override
+    {
+        // The normal disconnect path: it releases any key this client holds
+        // and drops its subscriptions, as for a network client that drops.
+        if (!m_detached && m_server && m_client) {
+            m_detached = true;
+            emit m_client->disconnected();
+        }
+    }
+
+    void start() override
+    {
+        if (m_started) {
+            return;
+        }
+        m_started = true;
+        const QPointer<LocalClient> self(this);
+        const QStringList held = std::exchange(m_held, {});
+        for (const QString& text : held) {
+            emit textReceived(text);
+            if (!self || m_detached) {
+                return;
+            }
+        }
+    }
+
+    // From the server's text sink.
+    void fromServer(const QString& text)
+    {
+        if (m_started) {
+            emit textReceived(text);
+        } else {
+            m_held.append(text);
+        }
+    }
+
+    bool sendText(const QString& text) override
+    {
+        if (m_detached || !m_server || !m_client || !m_client->live()) {
+            return false;
+        }
+        m_server->deliverLocalText(m_client, text);
+        return true;
+    }
+
+    // The server closed this client; a network client's transport would now
+    // report the disconnect, so this one does too.
+    void serverClosed(const QString& reason)
+    {
+        if (!m_detached && m_server && m_client) {
+            m_detached = true;
+            emit m_client->disconnected();
+        }
+        end(reason.isEmpty() ? TciServer::tr("The TCI server closed the session") : reason);
+    }
+
+private:
+    void end(const QString& reason)
+    {
+        m_detached = true;
+        if (!m_closedSignaled) {
+            m_closedSignaled = true;
+            emit closed(reason);
+        }
+    }
+
+    QPointer<TciServer> m_server;
+    QPointer<TciClient> m_client;
+    QStringList m_held;  // until start()
+    bool m_started{false};
+    bool m_detached{false};
+    bool m_closedSignaled{false};
+};
+
+TciLocalClient* TciServer::attachLocalClient(const QString& label, QString* whyNot)
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (!isRunning()) {
+        if (whyNot) {
+            *whyNot = tr("Turn on the TCI server (the Enabled button in the TCI Server applet)");
+        }
+        return nullptr;
+    }
+    auto* ws = new TciClient(this);
+    ws->inProcess = true;
+    ws->localLabel = label;
+    auto* local = new LocalClient(this, ws);
+    const QPointer<LocalClient> target(local);
+    ws->textSink = [target](const QString& text) -> qint64 {
+        if (!target) { return -1; }
+        target->fromServer(text);
+        return text.size();
+    };
+    // No binary route: audio, IQ and line-out frames are dropped and counted.
+    ws->binarySink = [target](const QByteArray& data) -> qint64 {
+        if (target) { emit target->binaryDropped(data.size()); }
+        return data.size();
+    };
+    ws->streamSink = [target](const QByteArray& data) -> qint64 {
+        if (target) { emit target->binaryDropped(data.size()); }
+        return 0;
+    };
+    ws->closeSink = [target](QWebSocketProtocol::CloseCode, const QString& reason) {
+        // Never re-enter the server from inside its own close().
+        QTimer::singleShot(0, target, [target, reason] {
+            if (target) { target->serverClosed(reason); }
+        });
+    };
+    qCInfo(lcCat).noquote() << "TciServer: in-process client attached:" << logFieldValue(label);
+    addClient(ws);
+    return local;
+}
+
+void TciServer::deliverLocalText(TciClient* ws, const QString& text)
+{
+    const QPointer<TciServer> self(this);
+    const QPointer<TciClient> client(ws);
+    emit ws->textMessageReceived(text);
+    if (!self || !client) { return; }
+    if (ClientState* state = clientStateFor(client)) { syncClient(*state); }
 }
 
 void TciServer::resolvePeerProcess(TciClient* ws)
@@ -1243,8 +1390,14 @@ void TciServer::onClientDisconnected()
     // error in do_stop()) is the trigger for the DAX RX teardown above. Always
     // log it so the cause of mid-session RX loss is visible.
     m_clientCount.store(m_clients.size(), std::memory_order_release);
-    qCWarning(lcCat) << "TciServer: client disconnected (TCP drop),"
-                     << m_clients.size() << "remaining";
+    if (ws->inProcess) {
+        qCWarning(lcCat).noquote().nospace() << "TciServer: in-process client detached: "
+                                             << logFieldValue(ws->localLabel) << ", "
+                                             << m_clients.size() << " remaining";
+    } else {
+        qCWarning(lcCat) << "TciServer: client disconnected (TCP drop),"
+                         << m_clients.size() << "remaining";
+    }
     if (!m_lastDisconnect.isEmpty()) {
         qCWarning(lcCat).noquote()
             << "TCI disconnect incident"
@@ -1288,6 +1441,7 @@ QVector<TciClientInfo> TciServer::connectedClients() const
         info.rxSensors    = cs.rxSensorsEnabled;
         info.txSensors    = cs.txSensorsEnabled;
         info.hwSensors    = cs.hwSensorsEnabled;
+        info.localLabel   = cs.socket->localLabel;
         out.append(info);
     }
     return out;
@@ -2855,6 +3009,58 @@ void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request
     }
 }
 
+void TciServer::queuePendingTrxRequest(PendingTrxRequest next)
+{
+    // One slot: a different client's queued key-up is refused, not dropped
+    // without a reply, before the new request takes its place.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->client
+        && m_pendingTrxRequest->client != next.client) {
+        const PendingTrxRequest displaced = *m_pendingTrxRequest;
+        m_pendingTrxRequest.reset();
+        qCInfo(lcCat) << "TCI PTT: trx" << displaced.request.trx
+                      << "declined - another client's key-up took its place in the queue";
+        retireTrxRequest(displaced.client, displaced.txRequest);
+        if (displaced.client && displaced.client->live()) {
+            replyText(displaced.client,
+                      QStringLiteral("trx:%1,false;").arg(displaced.request.trx));
+        }
+    }
+    m_pendingTrxRequest = std::move(next);
+}
+
+void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxRequest& request,
+                                    const TxCoordinator::Request& txRequest, bool wantsAudio,
+                                    const DaxTxAudioPermit& daxPermit)
+{
+    // A repeat keeps the first deadline; a trx:false clears the held request.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease
+        && m_pendingTrxRequest->client == client) {
+        return;
+    }
+    // Replayed by drainDeferredRoutingAndPtt() once the unkey has cleared the
+    // owner; until then the radio is still keyed from the released over, and
+    // answering trx:true from that state would report a key-up never made.
+    queuePendingTrxRequest(PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
+                                               false, true });
+    const quint64 generation = ++m_heldKeyUpGeneration;
+    const QPointer<TciServer> self(this);
+    const QPointer<TciClient> requester(client);
+    QTimer::singleShot(kTciPttReleaseHoldMs, this,
+                       [self, requester, txRequest, generation, trx = request.trx]() {
+        if (!self || generation != self->m_heldKeyUpGeneration || !self->m_pendingTrxRequest
+            || !self->m_pendingTrxRequest->heldForRelease) {
+            return;
+        }
+        self->m_pendingTrxRequest.reset();
+        qCWarning(lcCat) << "TCI PTT: trx" << trx
+                         << "declined - the radio did not finish the previous unkey in time";
+        if (requester) {
+            self->retireTrxRequest(requester, txRequest);
+            self->replyText(requester, QStringLiteral("trx:%1,false;").arg(trx));
+        }
+    });
+}
+
 void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxRequest& request)
 {
     ClientState* state = clientStateFor(client);
@@ -2968,7 +3174,12 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
     if (request.transmitting
         && (m_routeTransitionInFlight || m_tciPttCancelPending
             || m_icomUnkeySettle.isSettling())) {
-        m_pendingTrxRequest = PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit };
+        queuePendingTrxRequest(
+            PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit });
+        return;
+    }
+    if (request.transmitting && m_tciPttReleasing && m_tciPttClient == client) {
+        holdKeyUpForRelease(client, request, txRequest, wantsAudio, daxPermit);
         return;
     }
     if (!request.transmitting) {
@@ -3011,6 +3222,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         }
         ++m_tciPttGeneration;
         m_tciPttRequestedOn = false;
+        m_tciPttReleasing = true;
         requestTciPttOff();
         if (m_icomUnkeySettle.isSettling()) {
             // RadioModel and IcomCivBackend publish an optimistic local false
@@ -3437,6 +3649,19 @@ TciRxBinding TciServer::sliceRxBinding(int sliceId) const
     const QPointer<SliceModel> owner = m_rxBindingOwners.value(key);
     if (!m_model || !owner || m_model->slice(sliceId) != owner || !binding.current()) { return {}; }
     return binding;
+}
+
+int TciServer::daxAudioReceiverForSlice(const SliceModel* slice) const
+{
+    if (!slice || slice->daxChannel() < 1) {
+        return -1;
+    }
+    const quint64 key = TciIoWorker::rxRouteKey(true, slice->daxChannel());
+    const TciRxBinding binding = m_rxBindings.value(key);
+    if (m_rxBindingOwners.value(key) != slice || !binding.current()) {
+        return -1;
+    }
+    return binding.trx;
 }
 
 void TciServer::refreshRxBindings()
@@ -4025,6 +4250,14 @@ void TciServer::sendInitBurst(TciClient* client)
         noteClientTextTx(client, message);
         messages.append(message);
         bytes += message.size() * sizeof(QChar);
+    }
+    if (client->inProcess) {
+        // No worker entry to post to: its text sink, one message at a time.
+        for (const QString& message : std::as_const(messages)) {
+            client->sendTextMessage(message);
+        }
+        qCDebug(lcCat) << "TCI: sent init burst," << commands.size() << "commands";
+        return;
     }
     TciIoWorker* io = m_io.get();
     const quint64 id = client->id();
@@ -5043,6 +5276,7 @@ void TciServer::rearmKeyedRefusals()
 void TciServer::clearTciPttClient()
 {
     m_tciPttClient.clear();
+    m_tciPttReleasing = false;
     // A TCI key can end after the last TransmitModel/radio edge has fired.
     rearmKeyedRefusals();
 }
@@ -5648,7 +5882,11 @@ void TciServer::prepareTxAudio()
     // PCC 0x0123) — matches the dax=1 command sent below.
     if (m_audio) {
         m_audio->setDaxTxUseRadioRoute(m_txUseRadioRoute);
+        // The mode is the engine's, shared with the TX slice's digital mode
+        // and the DAX bridge: note what it was, to hand it back (#7737).
+        m_daxTxModeBeforeTxAudio = m_audio->isDaxTxMode();
         m_audio->setDaxTxMode(true);
+        m_daxTxModeWritesAtPrepare = m_audio->daxTxModeWrites();
     }
 
     // Create the TX resampler with the 48 kHz default (WSJT-X). onBinaryMessage
@@ -5758,7 +5996,14 @@ void TciServer::stopTxChrono()
 {
     m_io->post([io = m_io.get()] { io->stopChrono(); });
     m_txChronoClient = nullptr;
-    if (m_audio && m_txAudioPrepared) { m_audio->setDaxTxMode(false); }
+    // Hand the engine's DAX TX mode back as prepareTxAudio() found it: a
+    // digital-mode TX slice and the DAX bridge rely on it after the over (#7737).
+    // A write during the over (the TX slice changed mode) is newer than the
+    // saved value and stays.
+    if (m_audio && m_txAudioPrepared
+        && m_audio->daxTxModeWrites() == m_daxTxModeWritesAtPrepare) {
+        m_audio->setDaxTxMode(m_daxTxModeBeforeTxAudio);
+    }
     m_txAudioPrepared = false;
     if (m_model) {
         m_model->releaseTransmitDax(RadioModel::DaxTxFlagHolder::Tci);

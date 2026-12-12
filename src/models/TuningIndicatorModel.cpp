@@ -39,10 +39,9 @@ TuningIndicatorModel::TuningIndicatorModel(RadioModel& radio, QObject* parent)
     });
     connect(m_audio.get(), &DecoderAudioModel::pcmReady, this, &TuningIndicatorModel::onPcm);
     m_retuneHold.setSingleShot(true);
-    m_retuneHold.setInterval(kGapHoldMs + m_steadiness.params().holdFrames * 50);
+    m_retuneHold.setInterval(kGapHoldMs + m_tracks[0].steadiness.params().holdFrames * 50);
     connect(&m_retuneHold, &QTimer::timeout, this, [this] {
-        m_shown = {};
-        m_shownSource = {};
+        clearShown();
         publish();
     });
     connect(m_audio.get(), &DecoderAudioModel::sourceReset, this, [this] {
@@ -96,6 +95,8 @@ void TuningIndicatorModel::setSlice(SliceModel* slice)
     if (slice) {
         m_sliceConnections.append(connect(slice, &SliceModel::modeChanged, this, &TuningIndicatorModel::refresh));
         m_sliceConnections.append(connect(slice, &SliceModel::filterChanged, this, &TuningIndicatorModel::refresh));
+        m_sliceConnections.append(connect(slice, &SliceModel::rttyMarkChanged, this, &TuningIndicatorModel::refresh));
+        m_sliceConnections.append(connect(slice, &SliceModel::rttyShiftChanged, this, &TuningIndicatorModel::refresh));
     }
     // A new slice rebinds the route, whose sourceReset clears the hold.
     m_audio->setSlice(slice);
@@ -109,23 +110,61 @@ int TuningIndicatorModel::sliceId() const
 
 void TuningIndicatorModel::refresh()
 {
-    const bool active = m_slice && isCwMode(m_slice->mode());
-    const int pitch = m_radio.transmitModel().cwPitch();
-    const int sign = active ? cwReceiveSidebandSign(m_slice->mode(), m_radio.hasCommandPlane(),
-                                                    m_radio.transmitModel().cwlEnabled())
-                            : 1;
+    // RTTY only, as the decoder and the mark/space lines: DIGL carries other modes.
+    const bool rtty = m_slice && m_slice->mode() == QLatin1String("RTTY");
+    const bool active = rtty || (m_slice && isCwMode(m_slice->mode()));
+    const int pitch = active && !rtty ? m_radio.transmitModel().cwPitch() : 0;
+    const int sign = rtty ? kRttySign
+        : active ? cwReceiveSidebandSign(m_slice->mode(), m_radio.hasCommandPlane(),
+                                         m_radio.transmitModel().cwlEnabled())
+                 : 1;
     const int filterLow = active ? m_slice->filterLow() : 0;
     const int filterHigh = active ? m_slice->filterHigh() : 0;
-    if (active != m_active || pitch != m_pitchHz || sign != m_sign
-        || filterLow != m_filterLow || filterHigh != m_filterHigh) {
+    const int mark = rtty ? m_slice->rttyMark() : 0;
+    const int shift = rtty ? m_slice->rttyShift() : 0;
+    if (active != m_active || rtty != m_rtty || pitch != m_pitchHz || sign != m_sign
+        || filterLow != m_filterLow || filterHigh != m_filterHigh || mark != m_markHz || shift != m_shiftHz) {
         m_active = active;
+        m_rtty = rtty;
         m_pitchHz = pitch;
         m_sign = sign;
         m_filterLow = filterLow;
         m_filterHigh = filterHigh;
-        m_window = active ? TuningEstimator::cwSearchWindow(filterLow, filterHigh, pitch, kRateHz)
-                          : TuningEstimator::Window{0, 0};
-        m_noiseBand = TuningEstimator::cwNoiseBand(filterLow, filterHigh, pitch);
+        m_markHz = mark;
+        m_shiftHz = shift;
+        if (rtty) {
+            // The lower RF tone sounds Shift above the mark, and the filter
+            // sits at the mark less its edges. The noise reference is the part
+            // of each window inside the filter: a narrow preset leaves part of
+            // a window outside it. A tone's keying sidebands are not a
+            // competing station.
+            m_tracks[0].window = TuningEstimator::rttySearchWindow(mark + shift, shift);
+            m_tracks[1].window = TuningEstimator::rttySearchWindow(mark, shift);
+            TuningSteadiness::Params params;
+            params.thinNoiseDb = 0.0;
+            for (Track& track : m_tracks) {
+                track.noiseBand = {mark - filterHigh, mark - filterLow};
+                track.competingSkipBins = TuningEstimator::kRttyCompetingSkipBins;
+                track.steadiness.setParams(params);
+            }
+        } else {
+            Track& track = m_tracks[0];
+            track.window = active ? TuningEstimator::cwSearchWindow(filterLow, filterHigh, pitch, kRateHz)
+                                  : TuningEstimator::Window{0, 0};
+            track.noiseBand = TuningEstimator::cwNoiseBand(filterLow, filterHigh, pitch);
+            track.competingSkipBins = TuningEstimator::kCompetingSkipBins;
+            // Narrow CW filters need closer agreement and a stronger
+            // signal while the noise reference fills after a reset.
+            const TuningEstimator::Window noise = track.noiseBand.highHz > track.noiseBand.lowHz
+                ? track.noiseBand : track.window;
+            const double noiseWidthHz = noise.highHz - noise.lowHz;
+            TuningSteadiness::Params params;
+            params.toleranceHz = std::clamp(noiseWidthHz / 6.0, 4.0, 20.0);
+            if (noiseWidthHz >= 120.0) {
+                params.thinNoiseDb = 0.0;
+            }
+            track.steadiness.setParams(params);
+        }
         clearHold();
         m_skipSamples = std::max(m_skipSamples, kRetuneSkipSamples);
     }
@@ -133,18 +172,27 @@ void TuningIndicatorModel::refresh()
     publish();
 }
 
+void TuningIndicatorModel::clearShown()
+{
+    for (Track& track : m_tracks) {
+        track.shown = {};
+        track.shownSource = {};
+        track.untrustedFrames = 0;
+    }
+}
+
 void TuningIndicatorModel::clearHold()
 {
-    m_shown = {};
-    m_shownSource = {};
-    m_untrustedFrames = 0;
+    clearShown();
     m_retuneHold.stop();
     clearAnalysis();
 }
 
 void TuningIndicatorModel::clearAnalysis()
 {
-    m_steadiness.reset();
+    for (Track& track : m_tracks) {
+        track.steadiness.reset();
+    }
     m_buffer.clear();
     m_sinceFrame = 0;
 }
@@ -154,12 +202,23 @@ void TuningIndicatorModel::onRetuned(double mhz)
     const double deltaHz = (mhz - std::exchange(m_frequencyMhz, mhz)) * 1.0e6;
     // A combined status report can also have changed the mode or passband.
     refresh();
-    const double toneHz = m_shown.toneHz - m_sign * deltaHz;
-    if (m_shown.confident && m_shownSource.current()
-        && toneHz >= m_window.lowHz && toneHz <= m_window.highHz) {
-        // The trusted RF tone stays put as the dial moves. Its old PCM and FFT
-        // history represent a different dial value. Never renew the hold from them.
-        m_shown.toneHz = toneHz;
+    // The trusted RF tones stay put as the dial moves. Their old PCM and FFT
+    // history represent a different dial value. Never renew the hold from them.
+    bool held = false;
+    for (int i = 0; i < trackCount(); ++i) {
+        Track& track = m_tracks[static_cast<std::size_t>(i)];
+        const double toneHz = track.shown.toneHz - m_sign * deltaHz;
+        if (track.shown.confident && track.shownSource.current()
+            && toneHz >= track.window.lowHz && toneHz <= track.window.highHz) {
+            track.shown.toneHz = toneHz;
+            held = true;
+        } else {
+            track.shown = {};
+            track.shownSource = {};
+            track.untrustedFrames = 0;
+        }
+    }
+    if (held) {
         if (!m_retuneHold.isActive()) {
             m_retuneHold.start();
         }
@@ -175,7 +234,8 @@ void TuningIndicatorModel::publish()
 {
     Reading next;
     if (m_active) {
-        next = mapReading(m_shown, m_pitchHz, m_window, m_sign);
+        next = m_rtty ? mapRttyReading(m_tracks[0].shown, m_tracks[1].shown, m_markHz, m_shiftHz)
+                      : mapReading(m_tracks[0].shown, m_pitchHz, m_tracks[0].window, m_sign);
         next.routeStatus = m_audio->routeStatus();
     }
     if (next == m_reading) {
@@ -201,7 +261,10 @@ void TuningIndicatorModel::onPcm(const DecoderPcmBlock& block)
     if (!m_active || m_transmitting) {
         return;
     }
-    if (m_shown.confident && !m_shownSource.current()) {
+    const bool staleShown = std::any_of(m_tracks.begin(), m_tracks.end(), [](const Track& track) {
+        return track.shown.confident && !track.shownSource.current();
+    });
+    if (staleShown) {
         clearHold();
         publish();
     }
@@ -223,17 +286,21 @@ void TuningIndicatorModel::onPcm(const DecoderPcmBlock& block)
         }
         if (m_sinceFrame == kHopSamples) {
             m_sinceFrame = 0;
-            const TuningSteadiness::Reading steady =
-                m_steadiness.push(m_estimator.analyze(m_buffer, m_window, m_noiseBand));
-            if (steady.confident) {
-                m_shown = steady;
-                m_shownSource = block.source;
-                m_untrustedFrames = 0;
-                m_retuneHold.stop();
-            } else if (m_shown.confident && !m_retuneHold.isActive()
-                       && ++m_untrustedFrames > kGapHoldFrames) {
-                m_shown = {};
-                m_shownSource = {};
+            for (int i = 0; i < trackCount(); ++i) {
+                Track& track = m_tracks[static_cast<std::size_t>(i)];
+                const TuningSteadiness::Reading steady =
+                    track.steadiness.push(m_estimator.analyze(m_buffer, track.window, track.noiseBand,
+                                                              track.competingSkipBins));
+                if (steady.confident) {
+                    track.shown = steady;
+                    track.shownSource = block.source;
+                    track.untrustedFrames = 0;
+                    m_retuneHold.stop();
+                } else if (track.shown.confident && !m_retuneHold.isActive()
+                           && ++track.untrustedFrames > kGapHoldFrames) {
+                    track.shown = {};
+                    track.shownSource = {};
+                }
             }
             changed = true;
         }
@@ -263,6 +330,28 @@ TuningIndicatorModel::Reading TuningIndicatorModel::mapReading(const TuningStead
     r.state = State::Off;
     const int step = std::min(r.segmentsPerSide, 1 + (magnitude - kCenteredHz - 1) / kSegmentHz);
     r.segment = r.offsetHz > 0 ? step : -step;
+    return r;
+}
+
+TuningIndicatorModel::Reading TuningIndicatorModel::mapRttyReading(const TuningSteadiness::Reading& lower,
+                                                                   const TuningSteadiness::Reading& upper,
+                                                                   int markHz, int shiftHz)
+{
+    const int lowerHz = markHz + shiftHz;
+    const Reading lo = mapReading(lower, lowerHz, TuningEstimator::rttySearchWindow(lowerHz, shiftHz), kRttySign);
+    const Reading up = mapReading(upper, markHz, TuningEstimator::rttySearchWindow(markHz, shiftHz), kRttySign);
+    Reading r;
+    r.rtty = true;
+    r.segmentsPerSide = up.segmentsPerSide;
+    r.lower = {lo.state, lo.offsetHz, lo.segment};
+    r.upper = {up.state, up.offsetHz, up.segment};
+    if (lower.confident && upper.confident) {
+        // Centered only when both tones are (#1494, the RTTY ruling).
+        r.state = lo.state == State::Centered && up.state == State::Centered ? State::Centered : State::Off;
+        r.offsetHz = static_cast<int>(std::lround((lo.offsetHz + up.offsetHz) / 2.0));
+    } else {
+        r.state = lower.confident || upper.confident ? State::Off : State::NoSignal;
+    }
     return r;
 }
 
