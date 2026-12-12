@@ -9727,7 +9727,7 @@ bool AudioEngine::txRadioHoldsCompression() const
 void AudioEngine::onTxAudioReady()
 {
     // If a TCI client is actively feeding TX audio (binary frames via
-    // TciServer → feedDaxTxAudio), step the local mic capture aside.
+    // TciServer → feedTciTxAudio), step the local mic capture aside.
     // Both producers emit txPacketReady; the higher-rate mic stream would
     // otherwise drown out the TCI tone — particularly visible on macOS,
     // where the default CoreAudio input is a real webcam mic that
@@ -10629,7 +10629,31 @@ void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters
     m_tciTxAudioCounters = std::move(counters);
 }
 
+void AudioEngine::feedTciTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    if (!inPcm.isEmpty() && !(m_wsprBeacon && m_wsprBeacon->isActive())) {
+        m_tciTxSourceTimer.start();
+    }
+    feedExternalTxAudio(inPcm, context);
+}
+
 void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    // A TCI client feeding this over owns the TX stream. Audio from the DAX
+    // bridge meanwhile (on Linux, AetherSDR's own receive audio when its RX
+    // output is the aethersdr-tx device) would otherwise be packetised in
+    // between the TCI frames, and the radio plays both in turn (#7827).
+    if (m_tciTxSourceTimer.isValid() && m_tciTxSourceTimer.elapsed() < kTciAudioActiveWindowMs) {
+        if (!inPcm.isEmpty()) {
+            m_daxTxFeed.noteBlock();
+            noteDaxTxFeedDrop(DaxTxFeedDrop::TciActive);
+        }
+        return;
+    }
+    feedExternalTxAudio(inPcm, context);
+}
+
+void AudioEngine::feedExternalTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
     // The built-in WSPR source owns the DAX TX stream for its one-shot frame.
     // Ignore concurrent external DAX/TCI samples instead of interleaving two
