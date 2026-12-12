@@ -1398,6 +1398,7 @@ set(GUI_SOURCES
     src/gui/SliceColorManager.cpp
     src/gui/SliceLabel.cpp
     src/gui/VfoWidget.cpp
+    src/gui/DspAdvancedControls.cpp
     src/gui/TuningIndicatorBar.cpp # CW tuning indicator bar in the VFO flag (#1494)
     src/gui/VfoDisplayDefaults.cpp
     src/gui/SplitAudioProfile.cpp

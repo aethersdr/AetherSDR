@@ -1,4 +1,5 @@
 #include "FlexSliceStatus.h"
+#include "FlexDspParameterWire.h"
 #include "FlexKvCarry.h"
 
 #include <QRegularExpression>
@@ -146,6 +147,28 @@ SliceDelta FlexSliceStatus::decodeValues(const QMap<QString, QString>& kvs)
     carry(kvs, "anfl_level", d.anflLevel);
     if (!kvs.contains(QStringLiteral("anfl_level"))) {
         carry(kvs, "lms_anf_level", d.anflLevel);
+    }
+
+    // Advanced readback is sparse and radio-owned. Legacy numeric enum codes
+    // have no published mapping; only the 4.3 string vocabulary is decoded.
+    for (const DspParameterWire& wire : kDspParameterWire) {
+        const auto found = kvs.constFind(QString::fromLatin1(wire.status));
+        if (found == kvs.cend()) {
+            continue;
+        }
+        const DspParameterSpec* spec = dspParameterSpec(wire.parameter);
+        bool parsed = false;
+        int value = 0;
+        if (spec->choices.isEmpty()) {
+            value = found.value().toInt(&parsed);
+        } else {
+            const qsizetype choice = spec->choices.indexOf(found.value());
+            parsed = choice >= 0;
+            value = static_cast<int>(choice);
+        }
+        if (parsed && validDspParameterValue(wire.parameter, value)) {
+            d.dspParameters.insert(wire.parameter, value);
+        }
     }
 
     // AGC / squelch / RIT / XIT

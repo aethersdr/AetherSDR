@@ -397,6 +397,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.receiveAudioPlayout = m_session && m_session->rxChannels() > 0
         ? std::optional{ReceiveAudioPlayout{200, 400}} : std::nullopt;
     c.dspParameterReset = std::nullopt;
+    c.dspParameters = std::nullopt;
     c.receivePanCenterControl = std::nullopt;
     c.receivePanBandwidthControl = std::nullopt;
     // One active transverter is model-wide state, so only a model that shows

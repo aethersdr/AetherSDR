@@ -98,6 +98,15 @@ bool FlexBackend::dispatchCommand(const QString& command, const FlexCommandSessi
 
 void FlexBackend::initializeCommands()
 {
+    ++m_commandSinkGeneration;
+    m_dspCommandSink = [this](const QString& command, const RadioControlFence& current, CommandReply reply) {
+        // Retain the owner-thread observations through the queued readback too.
+        // Only the guard in Options crosses to the transport.
+        if (!reply) {
+            reply = [current](int, const QString&) {};
+        }
+        return dispatchWire(command, std::move(reply), guardedOptions(current));
+    };
     m_sink = [this](const QString& command, CommandReply reply) {
         return dispatchWire(command, std::move(reply));
     };

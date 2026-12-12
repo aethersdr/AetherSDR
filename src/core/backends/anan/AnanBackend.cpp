@@ -700,6 +700,7 @@ RadioCapabilities AnanBackend::capabilities() const
     c.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     c.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     c.dspParameterReset = std::nullopt;
+    c.dspParameters = std::nullopt;
     c.receivePanCenterControl = std::nullopt; // center also retunes the slice
     c.receivePanBandwidthControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
                                                          48'000, 1'536'000};
