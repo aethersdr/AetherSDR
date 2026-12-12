@@ -166,6 +166,39 @@ int main(int argc, char** argv)
                state(tx, writes));
     }
 
+    // #7822: the TX slice goes USB -> DIGU during a TCI over. The mode change
+    // writes dax=1 over the hold's own 1, so the flag reads the same, but the
+    // newer choice is the mode's. The release must leave it on, or the DIGU
+    // slice's next DAX over goes out on the microphone.
+    {
+        RadioModel radio;
+        TransmitModel& tx = radio.transmitModel();
+        tx.setDax(false);                        // USB
+        radio.acquireTransmitDax(Holder::Tci);
+        tx.setDax(true);                         // DIGU, mid-over
+        DaxWrites writes(tx);
+        radio.releaseTransmitDax(Holder::Tci);
+        report("outside_turn_on_mid_hold_is_left_alone", tx.daxOn() && writes.count == 0,
+               state(tx, writes));
+    }
+
+    // The hold's own write being the last one is what earns the hand-back:
+    // the operator turns DAX off mid-hold, a second holder puts it back on,
+    // and the last release still restores the operator's original 0.
+    {
+        RadioModel radio;
+        TransmitModel& tx = radio.transmitModel();
+        tx.setDax(false);
+        radio.acquireTransmitDax(Holder::Tci);
+        tx.setDax(false);
+        radio.acquireTransmitDax(Holder::Rade);  // writes dax=1 again
+        radio.releaseTransmitDax(Holder::Tci);
+        DaxWrites writes(tx);
+        radio.releaseTransmitDax(Holder::Rade);
+        report("holder_rewrite_after_outside_write_still_restores",
+               !tx.daxOn() && writes.count == 1, state(tx, writes));
+    }
+
     // Releasing a holder that holds nothing writes nothing and frees nothing.
     {
         RadioModel radio;
