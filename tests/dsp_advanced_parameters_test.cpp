@@ -3,7 +3,9 @@
 // Real typed model/decoder/encoder paths, with an injected sink and no radio peer.
 #include "TestSettingsProfile.h"
 #include "core/backends/DspParameter.h"
+#include "core/backends/SessionCommandGuard.h"
 #include "core/backends/flex/FlexBackend.h"
+#include "core/backends/flex/FlexCommandSession.h"
 #include "core/backends/sim/SimBackend.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -25,6 +27,10 @@
 namespace AetherSDR {
 class RadioModelSliceLifecycleTestAccess {
 public:
+    static void startCommands(RadioModel& radio)
+    {
+        radio.m_sessionCommands = SessionCommandGuard::create();
+    }
     static void identity(RadioModel& radio, const QString& model, const QString& version)
     {
         radio.m_model = model;
@@ -66,6 +72,7 @@ public:
     {
         radio.stageSessionModelsForReconnect();
         radio.beginStatusSession();
+        startCommands(radio);
         identity(radio, QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
         own(radio, true);
         FlexBackend* previous = radio.m_flexBackend;
@@ -143,6 +150,7 @@ struct Fixture {
         auto owned = std::make_unique<ConnectedFlex>();
         backend = owned.get();
         radio.setBackendForTest(std::move(owned), QStringLiteral("flex"));
+        RadioModelSliceLifecycleTestAccess::startCommands(radio);
         backend->setModelProvider([this] { return radio.model(); });
         backend->setFirmwareVersionProvider([this] { return radio.softwareVersion(); });
         backend->setDspResetLicenseProvider([this]() -> std::optional<bool> {
@@ -588,6 +596,72 @@ void synchronousReplyDispatch()
           "missing answered writer refuses advanced dispatch despite an ordinary slice sink");
 }
 
+void queuedDspWrites()
+{
+    using Access = RadioModelSliceLifecycleTestAccess;
+    using Session = FlexCommandSession;
+    enum class Change { None, License, Ownership, Mode, Reuse, Disconnect, BeforeReadback };
+    for (const Change change : {Change::None, Change::License, Change::Ownership, Change::Mode,
+                                 Change::Reuse, Change::Disconnect, Change::BeforeReadback}) {
+        Session session;
+        session.begin(1);
+        QList<Session::Write> pending;
+        Fixture f;
+        f.license();
+        f.report();
+        f.backend->setCommandSessionForTest(&session);
+        session.setWriter([&pending](const Session::Write& write) {
+            pending.append(write);
+            return true;
+        });
+        const bool queued = f.request(DspParameter::NrDelay, 37);
+        check(queued && pending.size() == 1, "a current DSP edit queues exactly one setter");
+        if (pending.size() != 1) {
+            continue;
+        }
+        const Session::Write setter = pending.takeFirst();
+        if (change == Change::License) {
+            f.license(false);
+            f.license();
+        } else if (change == Change::Ownership) {
+            Access::own(f.radio, false);
+            Access::own(f.radio, true);
+        } else if (change == Change::Mode) {
+            publishFlexSliceStatus(*f.backend, 0, {{"mode", "FM"}});
+            publishFlexSliceStatus(*f.backend, 0, {{"mode", "USB"}});
+        } else if (change == Change::Reuse) {
+            Access::removeSlice(f.radio);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            publishFlexSliceStatus(*f.backend, 0, {{"in_use", "1"}, {"mode", "USB"}, {"nr_delay", "12"}});
+            Access::own(f.radio, true);
+        } else if (change == Change::Disconnect) {
+            Access::retire(f.radio);
+        }
+        const auto run = [](const Session::Write& write) {
+            return write.run([] { return Session::WriteResult::Written; });
+        };
+        const bool authorized = change == Change::None || change == Change::BeforeReadback;
+        const Session::WriteResult result = run(setter);
+        check(setter.command == QStringLiteral("slice set 0 nr_delay=37")
+                  && result == (authorized ? Session::WriteResult::Written : Session::WriteResult::NotWritten),
+              "retired DSP edits never reach the writer, even after access returns");
+        session.writeFinished(setter.epoch, setter.sequence, result);
+        session.answer(setter.epoch, setter.sequence, 0, {});
+        flushReadbacks();
+        check(pending.size() == (authorized ? 1 : 0), "only a written and accepted edit queues readback");
+        if (pending.size() == 1) {
+            const Session::Write readback = pending.takeFirst();
+            if (change == Change::BeforeReadback) {
+                Access::own(f.radio, false);
+            }
+            check(readback.command == QStringLiteral("sub slice all")
+                      && run(readback) == (change == Change::None ? Session::WriteResult::Written
+                                                                : Session::WriteResult::NotWritten),
+                  "ownership is checked through the transport write of the queued readback");
+        }
+    }
+}
+
 void staleReadbackFences()
 {
     for (int boundary = 0; boundary < 8; ++boundary) {
@@ -835,6 +909,7 @@ int main(int argc, char** argv)
     observationInvalidationLifetime();
     acknowledgedReadback();
     synchronousReplyDispatch();
+    queuedDspWrites();
     staleReadbackFences();
     reentrantReadbackLifetime();
     return failures ? 1 : 0;

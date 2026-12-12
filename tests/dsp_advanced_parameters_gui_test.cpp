@@ -3,6 +3,7 @@
 // Production widgets, bridge dispatcher and Flex command sink; no firmware peer.
 #include "TestSettingsProfile.h"
 #include "core/AutomationServer.h"
+#include "core/backends/SessionCommandGuard.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "gui/VfoWidget.h"
 #include "gui/DspAdvancedControls.h"
@@ -39,6 +40,10 @@ public:
 };
 class RadioModelSliceLifecycleTestAccess {
 public:
+    static void startCommands(RadioModel& radio)
+    {
+        radio.m_sessionCommands = SessionCommandGuard::create();
+    }
     static void identity(RadioModel& radio, const QString& model, const QString& version)
     { radio.m_model = model; radio.m_version = version; emit radio.infoChanged(); }
     static void own(RadioModel& radio, bool owned)
@@ -57,6 +62,7 @@ public:
     {
         radio.stageSessionModelsForReconnect();
         radio.beginStatusSession();
+        startCommands(radio);
         identity(radio, "FLEX-8600", "4.3.16.42034");
         own(radio, true);
         FlexBackend* previous = radio.m_flexBackend;
@@ -95,6 +101,7 @@ struct Fixture {
     {
         auto owned = std::make_unique<ConnectedFlex>(); backend = owned.get();
         radio.setBackendForTest(std::move(owned), "flex");
+        RadioModelSliceLifecycleTestAccess::startCommands(radio);
         backend->setModelProvider([this] { return radio.model(); });
         backend->setFirmwareVersionProvider([this] { return radio.softwareVersion(); });
         backend->setDspResetLicenseProvider([this]() -> std::optional<bool> {

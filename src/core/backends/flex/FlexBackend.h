@@ -319,6 +319,7 @@ private:
     PanadapterStream* m_panStream{nullptr};     // owned; lives on m_networkThread
     QThread*          m_networkThread{nullptr}; // owned (this-parented)
     std::function<bool(const QString&, CommandReply)> m_sink;
+    ServiceCommandSink m_dspCommandSink;
     quint64 m_commandSinkGeneration{0};
     TransferCommandSink m_transferSink;
     AudioCommandSink m_audioSink;

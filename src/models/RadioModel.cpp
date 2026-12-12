@@ -5,6 +5,7 @@
 #include "TxController.h"
 #include "models/AprsDigipeaterModel.h"
 #include "models/ModeVocabulary.h"
+#include <QObject>
 #include <QPointer>
 #include <QScopeGuard>
 #include "core/AudioCompressionPolicy.h"
@@ -11306,7 +11307,30 @@ bool RadioModel::requestDspParameter(SliceModel* source, quint64 session,
             && sliceGeneration == original->receiveSessionGeneration()
             && owner->dspParameterUnavailableReason(original.data(), session, parameter).isEmpty();
     };
-    return backend->requestDspParameter(source->sliceId(), request, current) == ReceiveDispatch::Dispatched;
+    // The transport can dequeue this edit after a slice ID has been reused.
+    // Observe authority on the model thread until completion. The writer sees
+    // only the atomic guard, which stays cancelled even if access returns.
+    const SessionCommandGuard guard = m_sessionCommands.request();
+    const auto watch = std::make_shared<QObject>();
+    const auto recheck = [current, guard] {
+        if (!current()) {
+            guard.cancel();
+        }
+    };
+    connect(this, &RadioModel::slotOccupancyChanged, watch.get(), recheck);
+    connect(this, &RadioModel::licenseFeaturesChanged, watch.get(), recheck);
+    connect(this, &RadioModel::capabilitiesChanged, watch.get(), recheck);
+    connect(this, &RadioModel::infoChanged, watch.get(), recheck);
+    connect(source, &SliceModel::modeChanged, watch.get(), recheck);
+    connect(source, &SliceModel::externalReceiveReplacementChanged, watch.get(), recheck);
+    connect(source, &SliceModel::receiveObservationChanged, watch.get(), recheck);
+    connect(source, &SliceModel::dspParametersChanged, watch.get(), recheck);
+    connect(source, &QObject::destroyed, watch.get(), [guard] { guard.cancel(); });
+    const RadioControlFence pending = [current, guard, watch] {
+        return guard.current() && current();
+    };
+    return backend->requestDspParameter(source->sliceId(), request, pending.withWriteGuard(guard))
+        == ReceiveDispatch::Dispatched;
 }
 
 void RadioModel::dispatchSliceDsp(const SliceDspRequest& request)

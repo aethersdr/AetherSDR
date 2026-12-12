@@ -208,6 +208,7 @@ ReceiveDispatch FlexBackend::requestLocalPtt(const RadioControlCompletion& compl
 void FlexBackend::setCommandSinkForTest(std::function<void(const QString&)> sink)
 {
     ++m_commandSinkGeneration;
+    m_dspCommandSink = {};
     if (!sink) {
         m_sink = {};
         return;
@@ -224,6 +225,7 @@ void FlexBackend::setCommandSinkForTest(std::function<void(const QString&)> sink
 void FlexBackend::setCommandSinkForTest(std::function<bool(const QString&, CommandReply)> sink)
 {
     ++m_commandSinkGeneration;
+    m_dspCommandSink = {};
     m_sink = std::move(sink);
 }
 
@@ -1197,8 +1199,13 @@ ReceiveDispatch FlexBackend::requestDspParameter(int sliceId, const DspParameter
     }
     const QPointer<FlexBackend> self(this);
     const quint64 sinkGeneration = m_commandSinkGeneration;
-    const auto writer = m_sink;
     const RadioControlFence fence = current;
+    auto writer = m_sink;
+    if (m_dspCommandSink) {
+        writer = [sink = m_dspCommandSink, fence](const QString& command, CommandReply reply) {
+            return sink(command, fence, std::move(reply));
+        };
+    }
     const auto permitted = [self, sinkGeneration, fence] {
         if (!self || QThread::currentThread() != self->thread()
             || sinkGeneration != self->m_commandSinkGeneration) {
