@@ -1,5 +1,6 @@
 #include "WanConnection.h"
 #include <QPointer>
+#include <QSignalBlocker>
 #include "core/AppSettings.h"
 #include "core/LogManager.h"
 #include <QCryptographicHash>
@@ -10,6 +11,7 @@
 #include <QJsonValue>
 #include <QSslCertificate>
 #include <QSslConfiguration>
+#include <QVariant>
 #include <utility>
 
 namespace AetherSDR {
@@ -66,17 +68,26 @@ QString loadStoredFingerprint(const QString& host)
     return pinEntryFromValue(loadCertCache().value(host)).fingerprintHex;
 }
 
-void storeFingerprint(const QString& host, const QString& fingerprintHex)
+bool storeFingerprint(const QString& host, const QString& fingerprintHex)
 {
+    AppSettings& settings = AppSettings::instance();
+    if (!settings.storeWritable()) { return false; }
+    const QVariant previous = settings.value(kCertCacheKey);
     QJsonObject obj = loadCertCache();
     QJsonObject entry;
     entry[QStringLiteral("fp")] = fingerprintHex;
     entry[QStringLiteral("pinnedAt")] =
         QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     obj[host] = entry;
-    AppSettings::instance().setValue(
-        kCertCacheKey,
-        QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    const QString encoded = QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    settings.setValue(kCertCacheKey, encoded);
+    settings.save();
+    QString persisted;
+    if (settings.readAppRowFromDisk(kCertCacheKey, persisted) && persisted == encoded) { return true; }
+    // A failed save retains dirty values in memory. Never trust that pin on a retry.
+    if (previous.isValid()) { settings.setValue(kCertCacheKey, previous); }
+    else { settings.remove(kCertCacheKey); }
+    return false;
 }
 
 } // namespace
@@ -135,7 +146,7 @@ WanConnection::WanConnection(QObject* parent)
         m_commands.writeFinished(write.epoch, write.sequence, result);
         return true;
     });
-    connect(&m_socket, &QSslSocket::connected,    this, &WanConnection::onTlsConnected);
+    connect(&m_socket, &QSslSocket::encrypted,    this, &WanConnection::onTlsConnected);
     connect(&m_socket, &QSslSocket::disconnected, this, &WanConnection::onTlsDisconnected);
     connect(&m_socket, &QSslSocket::readyRead,    this, &WanConnection::onReadyRead);
     connect(&m_socket, &QSslSocket::sslErrors,    this, &WanConnection::onSslErrors);
@@ -159,7 +170,7 @@ WanConnection::~WanConnection()
 void WanConnection::resetSessionState()
 {
     ++m_sessionGeneration;
-    // This object outlives every TLS session (a by-value MainWindow member), so
+    // This object outlives every TLS session (owned by FlexWanSession), so
     // reset per session: otherwise a partial line from the dead link prefixes the
     // next session's first line and stale handle/sequence/callbacks answer into the
     // live one. Mirrors RadioConnection::resetSessionState() and FlexLib's
@@ -222,6 +233,23 @@ void WanConnection::disconnectFromRadio()
     if (alive && m_sessionGeneration == generation) { resetSessionState(); }
 }
 
+void WanConnection::abortConnection()
+{
+    {
+        const QSignalBlocker blocker(&m_socket);
+        m_heartbeat.stop();
+        m_socket.abort();
+    }
+    m_awaitingCertDecision = false;
+    m_presentedFingerprintHex.clear();
+    const QPointer<WanConnection> alive(this);
+    const quint64 generation = m_sessionGeneration + 1;
+    resetSessionState();
+    if (alive && m_sessionGeneration == generation) {
+        m_commands.retire(QStringLiteral("Connection closed."));
+    }
+}
+
 // ─── Command dispatch ────────────────────────────────────────────────────────
 
 namespace {
@@ -266,16 +294,20 @@ void WanConnection::onTlsConnected()
     // TOFU cert-pin check (GHSA-wfx7-w6p8-4jr2 phase 2, enforced).
     const QSslCertificate cert = m_socket.peerCertificate();
     if (cert.isNull()) {
-        qCWarning(lcSmartLink) << "WanConnection: peer presented no certificate; skipping TOFU check";
-        sendWanValidate();
+        refuseCertificate(tr("SmartLink peer presented no certificate."));
         return;
     }
 
-    const QString fpHex = QString::fromLatin1(
-        cert.digest(QCryptographicHash::Sha256).toHex());
+    checkPeerFingerprint(QString::fromLatin1(cert.digest(QCryptographicHash::Sha256).toHex()));
+}
+
+void WanConnection::checkPeerFingerprint(const QString& fpHex)
+{
     if (m_expectedFingerprintHex.isEmpty()) {
-        // First-use TOFU pin — silent, matches Phase 1 behaviour.
-        storeFingerprint(m_host, fpHex);
+        if (!storeFingerprint(m_host, fpHex)) {
+            refuseCertificate(tr("Cannot save the SmartLink certificate pin."));
+            return;
+        }
         m_expectedFingerprintHex = fpHex;
         qCInfo(lcSmartLink) << "WanConnection: pinned cert fingerprint for"
                             << m_host << "(first-use TOFU; sha256=" << fpHex << ")";
@@ -336,7 +368,10 @@ void WanConnection::acceptPresentedCert()
         m_awaitingCertDecision = false;
         return;
     }
-    storeFingerprint(m_host, m_presentedFingerprintHex);
+    if (!storeFingerprint(m_host, m_presentedFingerprintHex)) {
+        refuseCertificate(tr("Cannot save the SmartLink certificate pin."));
+        return;
+    }
     m_expectedFingerprintHex = m_presentedFingerprintHex;
     qCInfo(lcSmartLink) << "WanConnection: operator accepted new cert pin for" << m_host
                         << "sha256=" << m_presentedFingerprintHex;
@@ -353,10 +388,16 @@ void WanConnection::rejectPresentedCert()
                            << "expected=" << m_expectedFingerprintHex
                            << "presented=" << m_presentedFingerprintHex
                            << "— tearing down WAN session.";
-    m_awaitingCertDecision = false;
-    m_presentedFingerprintHex.clear();
-    emit errorOccurred(QStringLiteral("Certificate rejected by user"));
-    disconnectFromRadio();
+    refuseCertificate(tr("Certificate rejected by user"));
+}
+
+void WanConnection::refuseCertificate(const QString& reason)
+{
+    qCWarning(lcSmartLink).noquote() << reason;
+    const QPointer<WanConnection> alive(this);
+    const quint64 generation = m_sessionGeneration + 1;
+    abortConnection();
+    if (alive && m_sessionGeneration == generation) { emit errorOccurred(reason); }
 }
 
 void WanConnection::onTlsDisconnected()
