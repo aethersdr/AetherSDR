@@ -115,6 +115,18 @@ bool RadioModel::producerRequestHasWork(const TxCoordinator::Request& request) c
         || m_transmitModel.isMox() || m_transmitModel.isTuning();
 }
 
+bool RadioModel::cwxTextFrom(const TxCoordinator::Request& request) const
+{
+    // A radio-side macro has no character count, so its text may still be in
+    // the radio's buffer ahead of this request's after its intent has ended.
+    // Interlock transitions can drop cwxActive() before the batch drains.
+    if (!m_cwxDrainArmed || m_cwxUntrackedMacroQueued) {
+        return false;
+    }
+    const TxCoordinator::Intent intent = m_txCoordinator.requestIntent(request);
+    return intent.isActivity(TxActivity::Cwx) && intent.sameIntent(m_cwxCommandIntent);
+}
+
 bool RadioModel::txProducerHasWork(const TxCoordinator::Producer& producer) const
 {
     const auto requests = m_txCoordinator.producerRequests(producer);
@@ -913,7 +925,7 @@ bool RadioModel::requestProducerCwx(const TxCoordinator::Request& request, const
                 return false;
             }
             return self->hostCwTextRoute() ? self->dispatchHostCwText(request, value, wpm)
-                : self->dispatchCwxText(value, self->m_txCoordinator.requestOperation(request));
+                : self->dispatchCwxText(value, self->m_txCoordinator.requestOperation(request), wpm);
         },
         [self, request](const CwTextRequest& command, int epoch, int nChars, CwxModel::TransmissionPermit current) {
             if (!self) {
@@ -1184,6 +1196,9 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     CwTextCompletion reply;
     if (request.keys()) {
         m_cwxActive = true;
+        if (request.field == CwTextRequest::Field::SendMacro) {
+            m_cwxUntrackedMacroQueued = true;
+        }
         if (nChars >= 0
             && caps.cwTextControl->completion == CwTextControl::Completion::RadioCharacterIndex) {
             m_cwxDrainArmed = true;
@@ -1197,6 +1212,7 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     } else if (request.field == CwTextRequest::Field::Clear) {
         m_cwxActive = false;
         m_cwxDrainArmed = false;
+        m_cwxUntrackedMacroQueued = false;
     }
     const bool counted = request.keys() || batchSpeed || request.field == CwTextRequest::Field::Clear
         || request.field == CwTextRequest::Field::Erase;
@@ -1208,7 +1224,12 @@ ReceiveDispatch RadioModel::dispatchCwxRequest(const CwTextRequest& request,
     return result;
 }
 
-bool RadioModel::dispatchCwxText(const QString& text, TxCoordinator::Operation original)
+bool RadioModel::cwxMayStillBePlaying() const
+{
+    return m_cwxMayPlayUntilMs != 0 && txMonotonicMs() < m_cwxMayPlayUntilMs;
+}
+
+bool RadioModel::dispatchCwxText(const QString& text, TxCoordinator::Operation original, int wpm)
 {
     if (backendCapabilities().cwTextControl) {
         return true;
@@ -1221,6 +1242,22 @@ bool RadioModel::dispatchCwxText(const QString& text, TxCoordinator::Operation o
     const QString rejection = m_backend->sendCwText(text, operation, trackCwxQueue(operation));
     if (!rejection.isEmpty()) {
         emit radioMessageReceived(tr("CW text not sent: %1").arg(rejection), MessageSeverity::Warning);
+    } else {
+        // Upper bound for how long the radio may key this message: 22 dot
+        // units a character (the longest, a figure of five dashes, with its
+        // letter gap), plus a second for break-in hang and the CI-V round
+        // trip. Messages queue on the radio, so the bound extends the last.
+        // A CI-V keyer sends at the radio's own KEY SPEED, which can be below
+        // the CWX speed (the knob turned since the last report), so the slower
+        // of the two keeps this an upper bound.
+        const int radioWpm = m_transmitModel.cwSpeed();
+        int speed = wpm > 0 ? wpm : radioWpm;
+        if (radioWpm > 0) {
+            speed = std::min(speed, radioWpm);
+        }
+        speed = std::max(5, speed);
+        const qint64 playMs = qint64(text.size()) * 22 * 1200 / speed + 1000;
+        m_cwxMayPlayUntilMs = std::max(m_cwxMayPlayUntilMs, txMonotonicMs()) + playMs;
     }
     return rejection.isEmpty();
 }
@@ -1266,6 +1303,7 @@ void RadioModel::stopTxOperation(const TxCoordinator::Operation& operation,
                                TxCoordinator::StopReason reason)
 {
     Q_UNUSED(reason);
+    ++*m_transmitStopCount;
     // TxCoordinator has already invalidated the keying fence and entered
     // recovery. All cleanup below is key-up/bypass/abort; never re-admit it.
     if (operation.independent() && !m_txOperation.sameOperation(operation)) {
@@ -1338,6 +1376,7 @@ void RadioModel::cancelLocalTransmit()
     if (QThread::currentThread() != thread()) {
         return;
     }
+    ++*m_transmitStopCount;
     // This is explicit operator Stop, unlike automatic operation retirement.
     // DVK stop is global; automatic cleanup cannot prove another client's
     // replacement has not acquired that radio operation.
@@ -1454,6 +1493,7 @@ bool RadioModel::transmitStartBlockedByKeyObjection(const QString& gate)
 
 void RadioModel::resetTxOperations()
 {
+    ++*m_transmitStopCount;
     // Host CW text keys up first, while the coordinator can still deliver it.
     if (const std::unique_ptr<HostCwTextEngine> host = std::move(m_hostCwText)) {
         host->close();

@@ -157,9 +157,62 @@ jobs:
           read -r -a targets <<< "$CODEQL_BUILD_TARGETS"
           cmake --build build --target "${targets[@]}" -j"$(nproc)"
 
+      # paths-ignore cannot keep a manual C++ build's vendored files out of the
+      # database, so their results are dropped from the SARIF before upload.
       - name: Perform CodeQL Analysis
         id: codeql-analyze
         uses: github/codeql-action/analyze@38112626f97ac1fd7acf3df7ebca51f4677c1b38
+        with:
+          category: ".github/workflows/codeql.yml:analyze/language:${{ matrix.language }}"
+          upload: false
+          output: sarif-results
+
+      - name: Drop results under the config's paths-ignore
+        run: |
+          python3 - <<'PY'
+          import fnmatch
+          import json
+          import re
+          from pathlib import Path
+
+          # The config's paths-ignore list, one quoted glob per "- " line.
+          patterns, inside = [], False
+          for line in Path('.github/codeql/codeql-config.yml').read_text().splitlines():
+              if re.match(r'^paths-ignore:\s*$', line):
+                  inside = True
+              elif inside and re.match(r'^\S', line):
+                  inside = False
+              elif inside:
+                  item = re.match(r"^\s*-\s*['\"]?([^'\"#\s]+)['\"]?", line)
+                  if item:
+                      patterns.append(item.group(1))
+          if 'third_party/**' not in patterns:
+              raise SystemExit(f'paths-ignore parse found {patterns}, expected third_party/**')
+
+          def ignored(result):
+              for location in result.get('locations', [])[:1]:
+                  uri = location.get('physicalLocation', {}).get('artifactLocation', {}).get('uri', '')
+                  return any(fnmatch.fnmatchcase(uri, pattern) for pattern in patterns)
+              return False
+
+          sarifs = sorted(Path('sarif-results').glob('*.sarif'))
+          if not sarifs:
+              raise SystemExit('CodeQL wrote no SARIF file')
+          for path in sarifs:
+              sarif = json.loads(path.read_text(encoding='utf-8'))
+              for run in sarif.get('runs', []):
+                  results = run.get('results', [])
+                  kept = [result for result in results if not ignored(result)]
+                  run['results'] = kept
+                  print(f'{path.name}: kept {len(kept)} of {len(results)} results')
+              path.write_text(json.dumps(sarif), encoding='utf-8')
+          PY
+
+      - name: Upload CodeQL results
+        uses: github/codeql-action/upload-sarif@38112626f97ac1fd7acf3df7ebca51f4677c1b38
+        with:
+          sarif_file: sarif-results
+          category: ".github/workflows/codeql.yml:analyze/language:${{ matrix.language }}"
 
       # The compiler-input guard is not an extraction check. Preserve the
       # database's actual source archive inventory for branch/main comparison.

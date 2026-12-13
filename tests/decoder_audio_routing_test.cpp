@@ -14,6 +14,7 @@
 #include <barrier>
 #include <memory>
 #include <thread>
+#include <utility>
 
 using namespace AetherSDR;
 
@@ -227,6 +228,11 @@ void daxHoldsAndAbsentRoute(QCoreApplication& app)
           && snapshot.front().holders.contains(QStringLiteral("rtty-decoder"))
           && !snapshot.front().holders.contains(QStringLiteral("cw-decoder")),
           "DAX diagnostic snapshot reports actual independent decoder holders");
+    stream.acquireDaxChannel(8, Consumer::TuningIndicator);
+    check(stream.daxChannelHeldBy(8, Consumer::TuningIndicator)
+          && stream.daxChannelSnapshot().front().holders.contains(QStringLiteral("tuning-indicator")),
+          "the tuning indicator holds bit 7 and is named in the snapshot");
+    stream.releaseDaxChannel(8, Consumer::TuningIndicator);
     stream.acquireDaxChannel(5, Consumer::Tci);
     stream.acquireDaxChannel(8, Consumer::Tci);
     stream.releaseAllDaxChannels(Consumer::Tci);
@@ -262,13 +268,13 @@ void daxHoldsAndAbsentRoute(QCoreApplication& app)
 void daxAvailabilityStatus(QCoreApplication& app)
 {
     using Status = DecoderAudioModel::RouteStatus;
-    for (const DecoderAudioModel::Consumer consumer :
-         {DecoderAudioModel::Consumer::Cw, DecoderAudioModel::Consumer::Rtty}) {
+    using Holder = PanadapterStream::DaxConsumer;
+    for (const auto& [consumer, holder] :
+         {std::pair{DecoderAudioModel::Consumer::Cw, Holder::CwDecoder},
+          std::pair{DecoderAudioModel::Consumer::Rtty, Holder::RttyDecoder},
+          std::pair{DecoderAudioModel::Consumer::TuningIndicator, Holder::TuningIndicator}}) {
         Fixture fixture(true);
         PanadapterStream* stream = fixture.source->stream.get();
-        const auto holder = consumer == DecoderAudioModel::Consumer::Cw
-            ? PanadapterStream::DaxConsumer::CwDecoder
-            : PanadapterStream::DaxConsumer::RttyDecoder;
         DecoderAudioModel route(fixture.radio, consumer);
         QVector<Status> statuses;
         QObject::connect(&route, &DecoderAudioModel::routeStatusChanged, &app,

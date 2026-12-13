@@ -32,6 +32,13 @@ const QStringList& slowPollPaths()
 
 }  // namespace
 
+// The tune start itself: a PUT /tuner.
+bool RfkitConnection::isTuneStart(const Request& request)
+{
+    return request.method == Request::Method::Put
+        && request.path == QLatin1String(Rfkit::kPathTuner);
+}
+
 RfkitConnection::RfkitConnection(QObject* parent)
     : QObject(parent)
 {
@@ -146,10 +153,12 @@ void RfkitConnection::resetSession()
         reply->abort();  // its finished() sees the old epoch and discards it
     }
     m_status = {};
+    m_status.tuneEnabled = m_tuneEnabled;
     m_lastBody.clear();
     m_warnedPaths.clear();
     m_consecutiveFailures = 0;
     m_slowPollIndex = 0;
+    m_tuneStartPending = false;
 }
 
 void RfkitConnection::enqueue(const Request& request, bool front)
@@ -230,6 +239,9 @@ void RfkitConnection::onReplyFinished(QNetworkReply* reply, const Request& reque
     }
     m_inFlight = false;
     m_reply = nullptr;
+    if (isTuneStart(request)) {
+        m_tuneStartPending = false;
+    }
     m_deadlineTimer.stop();
 
     const int http = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -275,6 +287,7 @@ void RfkitConnection::onReplyFinished(QNetworkReply* reply, const Request& reque
             if (!m_deliberateDisconnect && m_autoReconnect) { armReconnect(); }
             return;
         }
+        dropStaleData(request);
         pump();
         return;
     }
@@ -318,6 +331,13 @@ bool RfkitConnection::applyReply(const Request& request, const QByteArray& body)
         enqueue(Request{Request::Method::Get, path(Rfkit::kPathInterface), {}, false, false});
         return false;
     }
+    if (request.method == Request::Method::Put && p == QLatin1String(Rfkit::kPathTuner)) {
+        // PUT /tuner {"tuner_mode":"START"}. The reply is not trusted as the
+        // new state (Principle II): read the tuner and the status text back.
+        enqueue(Request{Request::Method::Get, path(Rfkit::kPathTuner), {}, false, false});
+        enqueue(Request{Request::Method::Get, path(Rfkit::kPathData), {}, false, false});
+        return false;
+    }
     if (request.method == Request::Method::Put && p == QLatin1String(Rfkit::kPathAntennaActive)) {
         // The reply names only the new active antenna; the per-antenna states
         // come from the list. Re-read it whatever the reply looks like: a 2xx
@@ -335,7 +355,13 @@ bool RfkitConnection::applyReply(const Request& request, const QByteArray& body)
         m_status.power = *v;
     } else if (p == QLatin1String(Rfkit::kPathData)) {
         const auto v = Rfkit::parseData(body);
-        if (!v) { return malformed(); }
+        if (!v) {
+            malformed();
+            // An unreadable status is an unknown status, not the last good one.
+            m_status.data.reset();
+            m_lastBody.remove(p);  // the same text next time must publish again
+            return true;
+        }
         m_status.data = *v;
     } else if (p == QLatin1String(Rfkit::kPathTuner)) {
         const auto v = Rfkit::parseTuner(body);
@@ -391,17 +417,34 @@ void RfkitConnection::enqueueFullRefresh()
 void RfkitConnection::onTransportFailure(const QString& errorString, const Request& request)
 {
     qCWarning(lcTuner) << "RfkitConnection: transport error on" << request.path << errorString;
+    if (isTuneStart(request)) {
+        m_tuneStartPending = false;
+    }
     if (request.probe || !m_connected) {
         resetSession();
         emit connectionFailed(errorString);
         if (!m_deliberateDisconnect && m_autoReconnect) { armReconnect(); }
         return;
     }
+    dropStaleData(request);
     if (++m_consecutiveFailures >= kMaxConsecutiveFailures) {
         onTransportDown(errorString);
         return;
     }
     pump();  // drop the failed request and carry on with the rest
+}
+
+void RfkitConnection::dropStaleData(const Request& request)
+{
+    // The status text drives the Error banner and the RESET button. When its
+    // read fails the last value is stale: forget it, so a fault that may have
+    // cleared cannot leave RESET enabled (RFC #6712).
+    if (request.method == Request::Method::Get
+        && request.path == path(Rfkit::kPathData) && m_status.data) {
+        m_status.data.reset();
+        m_lastBody.remove(request.path);  // the same text next time must publish again
+        emit statusUpdated(m_status);
+    }
 }
 
 void RfkitConnection::onTransportDown(const QString& errorString)
@@ -482,6 +525,44 @@ void RfkitConnection::resetError()
     Request request;
     request.method = Request::Method::Post;
     request.path = path(Rfkit::kPathErrorReset);
+    enqueue(request, true);
+}
+
+void RfkitConnection::setTuneEnabled(bool enabled)
+{
+    if (enabled == m_tuneEnabled) {
+        return;
+    }
+    m_tuneEnabled = enabled;
+    m_status.tuneEnabled = enabled;
+    emit statusUpdated(m_status);
+}
+
+void RfkitConnection::startTune()
+{
+    if (!m_connected) {
+        qCDebug(lcTuner) << "RfkitConnection: dropping tune command, not connected";
+        return;
+    }
+    if (!m_tuneEnabled) {
+        qCWarning(lcTuner) << "RfkitConnection: tune refused, the device setting for an "
+                              "amplifier with the modified REST server is off";
+        return;
+    }
+    if (!m_status.tuner || !Rfkit::tuneAllowed(*m_status.tuner)) {
+        qCWarning(lcTuner) << "RfkitConnection: tune refused, the tuner is not idle in "
+                              "automatic or manual mode";
+        return;
+    }
+    if (m_tuneStartPending) {
+        qCDebug(lcTuner) << "RfkitConnection: tune already requested, ignoring";
+        return;
+    }
+    m_tuneStartPending = true;
+    Request request;
+    request.method = Request::Method::Put;
+    request.path = path(Rfkit::kPathTuner);
+    request.body = Rfkit::buildTunerStartBody();
     enqueue(request, true);
 }
 

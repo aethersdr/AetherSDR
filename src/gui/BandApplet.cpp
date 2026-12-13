@@ -250,8 +250,9 @@ void BandApplet::rebuildGrid()
     } else {
         // Radio declared bands. No stack-key hint: an empty hint lets
         // MainWindow::selectBand() run XvtrPolicy::resolveBandStackKey()
-        // first, so native slots and same-named user XVTRs win (#4191), and
-        // the declared name is passed through only when neither matches.
+        // first, so native slots and user XVTRs (same-named, or with their RF
+        // in the band) win (#4191), and the declared name is passed through
+        // only when none matches.
         for (const auto& def : kBands) {
             const QString bandName = QString::fromLatin1(def.name);
             if (!m_declaredBands.contains(bandName))
@@ -263,8 +264,11 @@ void BandApplet::rebuildGrid()
         }
 
         // A declared set belongs to a backend that owns its band surface, so
-        // no configured XVTR rows (DeclaredBandMenuPolicy, as the overlay).
-        const int xvtrCount = configuredXvtrBandCount(hasDeclared, m_xvtrBands.size());
+        // no radio-held XVTR rows; a client-side transverter keeps its button
+        // (DeclaredBandMenuPolicy, as the overlay).
+        const int xvtrCount = configuredXvtrBandCount(
+            hasDeclared, m_xvtrBands.size(),
+            !m_xvtrBands.isEmpty() && m_xvtrBands.first().clientOwned);
         for (int i = 0; i < xvtrCount; ++i) {
             const auto& xvtr = m_xvtrBands[i];
             addButton(xvtr.name, xvtr.name, xvtr.rfFreqMhz, QStringLiteral("USB"), xvtr.stackKey);

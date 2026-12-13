@@ -2,8 +2,8 @@
 // (AudioDeviceNegotiator). The pure policy is exhaustively covered by
 // audio_format_negotiation_test; this one verifies the wrapper builds a sane
 // DeviceCaps from a real QAudioDevice and round-trips to an openable
-// QAudioFormat. It is tolerant of headless CI runners with no audio hardware
-// (it reports a skip rather than failing).
+// QAudioFormat. On a runner with no audio device it still runs the pure enum
+// checks, then exits 77 so ctest reports a skip rather than a pass.
 //
 // Run: ./build/audio_device_negotiator_test
 
@@ -31,12 +31,15 @@ void report(const std::string& name, bool ok, const std::string& detail = {})
     if (!ok) ++g_failed;
 }
 
+int g_probed = 0;
+
 void checkDirection(const char* label, const QAudioDevice& dev, AFN::Direction dir)
 {
     if (dev.isNull()) {
         std::printf("[SKIP] %-58s (no device on this runner)\n", label);
         return;
     }
+    ++g_probed;
 
     // Probe must produce a non-empty, self-consistent capability snapshot.
     const AFN::DeviceCaps caps = AudioDeviceNegotiator::probe(dev, dir);
@@ -78,5 +81,6 @@ int main(int argc, char** argv)
                == AFN::SampleFmt::Float32);
 
     std::printf("\n%d/%d checks passed\n", g_total - g_failed, g_total);
-    return g_failed == 0 ? 0 : 1;
+    if (g_failed != 0) return 1;
+    return g_probed == 0 ? 77 : 0;
 }

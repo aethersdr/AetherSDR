@@ -198,6 +198,97 @@ geometry change.
 formula (code), any parameters (JSON), the fit tool, this document, and the
 tests all agree in the same change.
 
+### D4 — The range follows measured power on both needles (#6433)
+**Status: ADOPTED.** Implemented by `CrossNeedleRangeSelector`; the ladder is
+`range.multipliers` in the JSON.
+
+**The problem D1 creates.** Every range multiplies both movements by the same
+factor, so the contours are exact on all of them (§1). But D1 hides the
+contours' convergence under the mask, so the crossing is only readable when
+the forward needle is well up its scale. Below about half scale, low-SWR
+crossings sit under the mask (crossing height above the mask, design px):
+
+| Forward, % of range | SWR 1.1 | 1.2 | 1.35 | 1.5 |
+|---|---|---|---|---|
+| 30 % | −29 | −23 | −8 | +9 |
+| 36 % | −23 | −15 | +3 | +26 |
+| 50 % | −14 | −1 | +29 | +65 |
+
+The old selection fixed one range per radio from its maximum power (×1 / ×10 /
+×100). A 500 W radio got the 2 kW face, where 150 W is 16 % of the scale and a
+SWR 1.35 crossing lies 68 px under the mask: the reflected needle looked dead
+and there was no SWR to read. A 100 W radio below about half power had the
+same problem on its 200 W face.
+
+**The problem at the top of the face.** Reflected full scale is a fixed fifth
+of forward full scale, so the reflected needle reaches its end stop once
+ρ² > 0.2 / f, where f is the forward needle's fraction of its scale. A switch
+that ranged on forward power alone would settle f at 36–95 %, which pins the
+reflected needle from SWR ≈ 2.6 upward (at f = 0.9, SWR 2.78). The needles then
+cross on a LOWER SWR than the load presents. A 100 W radio at 90 W showed 2.78
+for a true SWR of 3, 4 or 8, and a 500 W radio at 500 W showed 2.92 at SWR 5.
+That is the symptom #6433 is titled after, on the face meant to fix it.
+
+**The decision.** Do what a hardware cross-needle meter's range switch does,
+from the measured power on both needles. The selector is given the reflected
+power in forward units (reflected × forward full scale / reflected full scale,
+×5 on this face) and ranges on whichever needle needs more room:
+
+- **Ladder 1-2-5 plus a 600 W step**, 20 W to 2 kW forward. No step is wider
+  than 2.5×, so a settled forward needle sits at or above 0.90 / 2.5 = 36 % of
+  full scale, where SWR 1.35 still clears the mask. A 1-3-10 ladder settles as
+  low as 27 %, where it does not. The 600 W step gives a 500 W radio a top range
+  it fills to 83 % at full power, where even SWR 1.2 reads; on a 1 kW top range
+  (50 %) it would not.
+- **Ceiling**: the smallest range that holds the meter source's maximum below
+  95 % of full scale (100 W radio → 200 W; 500 W radio or KPA500 → 600 W), or
+  2 kW while a PGXL in OPERATE feeds the meter. The ceiling bounds the
+  **forward** demand only. Reflected demand may take the range up to the top
+  of the ladder, because a radio's own power can need more than its ceiling at
+  high SWR (500 W at SWR 5 reflects 222 W, 1111 W of demand: the 2 kW range).
+  A reflected reading above the forward one counts as full reflection, no
+  more.
+- **Up-range at once** when either needle passes 95 % of its full scale (a
+  needle on its end stop reads nothing); **down-range** after both have stayed
+  at or below 90 % of a lower range for 1.5 s. Below SWR ≈ 2.6 the forward
+  needle always decides, so the low-SWR behaviour above is unchanged. The gap
+  between the thresholds prevents hunting on a steady carrier. The hold only
+  delays a down-range by 1.5 s: on speech the meter still changes range during
+  an over. A FLEX-8400 capture measured 16–32 range changes a minute on SSB
+  (28 unprocessed at 100 W, 32 at 50 W, 16 with the speech processor on) and
+  none on CW. The 1.5 s hold is accepted with that cadence. Samples under 0.5 W
+  carry no information and neither start nor end a hold, so a transmission
+  that stays under 0.5 W keeps the range it found. Unkey keeps the range; unkey
+  and a change of meter source cancel a pending down-range.
+- **The face prints the active range's watts** on both scales and in the RANGE
+  legend, so nothing has to be multiplied in the head. The JSON `labels` stay
+  the ×1 face; wider numbers shrink, then the lowest-priority ones drop, so no
+  neighbour pair overlaps more than it does at ×1.
+
+Very low SWR (below about 1.2) stays under the mask unless the forward needle
+is near full scale. That is the hardware meter's dead zone near the pivot too,
+and D1 deliberately accepts it.
+
+**Known limits.**
+- **Below about 7 W.** The ladder bottoms out at 20 W, so a forward needle
+  under 0.36 × 20 W = 7.2 W settles below 36 % of the 20 W scale. A 5 W radio
+  sits at 25 %, past the 30 % row of the table, where SWR 1.35 is under the
+  mask. The fixed-range face behaved the same. A smaller range would need a new
+  bottom step on the ladder and a re-check of the scale numbers.
+- **Above the 2 kW range.** Once reflected power exceeds the 400 W reflected
+  full scale, the needle pins as it did on the fixed 2 kW face (500 W from
+  about SWR 18 up). No range left to switch to.
+
+The tests pin the policy and its purpose:
+- a forward sweep from 18 W to 1.9 kW, approached from above and below, must
+  settle at or above 36 % of full scale with the SWR 1.5 and 1.35 crossings
+  above the mask;
+- for 5, 20, 100 and 500 W radios at SWR 2 to 20, the settled range must never
+  pin the reflected needle while a range on the ladder holds it, and from
+  about 7 W up the crossing must stay above the mask;
+- the real widget, keyed for 3 s at a 10 Hz meter cadence, must draw the load's
+  SWR within 0.1 (100 W radio at 90 W, SWR 3, 4 and 8; 500 W at 500 W, SWR 5).
+
 ---
 
 ## 7. Changing the model safely — checklist
@@ -216,6 +307,13 @@ tests all agree in the same change.
 
 ## 8. Changelog
 
+- **design_version 20 — range follows the measured power (D4, #6433).**
+  `range.multipliers` became the ladder the range switch walks (1-2-5 plus a
+  600 W step), and the
+  authored `range.label` was removed: the RANGE legend and both scales' numbers
+  are now printed for the active range. No movement, contour or mask geometry
+  changed, and `format_version` stays 6 (a format-6 file with the old
+  three-step ladder still loads and ranges on it).
 - **design_version 19 — consistent fan: all contours terminate on a common
   boundary.** Every contour now sweeps until its crossing reaches one shared
   envelope a fixed `graph_clearance` short of whichever power arc is nearer, so

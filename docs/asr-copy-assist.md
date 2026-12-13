@@ -83,16 +83,11 @@ launch** button appear under **Compute** (see *GPU acceleration*).
   the transcript. Dimmed, with the reason, where no recognizer is available. See *Live preview* under
   Architecture.
   - **Preview recognizer** — which streaming recognizer draws the gray text:
-    - **Kroko streaming, English (sherpa-onnx)**, the default. The first Enable
-      with the preview on downloads its model (~71 MB, four files,
-      SHA-256-pinned) into the models folder; after that it is verified and
-      reused. English only. Needs a build with sherpa-onnx (the release builds
-      have it; Intel Macs do not).
-    - **Apple speech recognition**, macOS 26+ only (Apple's on-device
-      `SpeechTranscriber`). Listed on every Mac and nowhere else: hidden, not
-      dimmed, on Windows and Linux, where no user could ever pick it. On a Mac
-      that cannot run it, dimmed, with its reason in the item's accessible
-      description. Follows the transcription language.
+    - **Kroko streaming, English (sherpa-onnx)**. The first Enable with the
+      preview on downloads its model (~71 MB, four files, SHA-256-pinned) into
+      the models folder; after that it is verified and reused. English only.
+      Needs a build with sherpa-onnx (the release builds have it; Intel Macs do
+      not).
 - **Transcribe from unprocessed audio (bypasses NR and RX effects)** — **off by
   default**, and a fresh profile transcribes after noise reduction exactly as
   every earlier build did. Ticked, the recogniser is fed the receive audio from
@@ -281,10 +276,10 @@ AetherSDR's own CI
 ([`build-sherpa-onnx-aarch64.yml`](../.github/workflows/build-sherpa-onnx-aarch64.yml))
 and hosted on the `sherpa-onnx-libs` release.
 
-A source build without sherpa-onnx still succeeds, but has no default live
-preview recognizer: the Kroko entry is dimmed, and off macOS so is the preview
-setting. The app downloads only the Kroko *model* on first use; the library is
-a build-time dependency, so anyone building to test the preview must stage it.
+A source build without sherpa-onnx still succeeds, but has no live preview
+recognizer: the Kroko entry and the preview setting are dimmed. The app
+downloads only the Kroko *model* on first use; the library is a build-time
+dependency, so anyone building to test the preview must stage it.
 
 ## Remote backend (bring your own server)
 
@@ -408,8 +403,7 @@ AsrEngine (main thread)
 
 | Recognizer | Stream WER | First text (median / p90) | Cost | Where |
 |---|---|---|---|---|
-| Kroko streaming zipformer (sherpa-onnx), default | 41.9% | 0.85 s / 1.33 s | ~2% of one core | every build with sherpa-onnx |
-| Apple `SpeechTranscriber` | 39.9–42.5% | 0.57 s / 0.91 s | Neural Engine | macOS 26+ |
+| Kroko streaming zipformer (sherpa-onnx) | 41.9% | 0.85 s / 1.33 s | ~2% of one core | every build with sherpa-onnx |
 
 Measured on the same off-air 40 m SSB ragchew, raw feed, forced finals every
 10 s, simulated real time; for comparison the finals from whisper
@@ -431,13 +425,9 @@ text stays gray. Only an edge's own acknowledgement commits: one from the
 10 s forcing could arrive before a late edge has split its last final. The
 confidence is the recognizer's: sherpa's is the mean token probability from
 Kroko's `ys_probs`, the same measure whisper uses (Kroko's reads lower: 0.75
-on the clean demo clip, 0.52–0.74 on off-air recordings); Apple's is its
-transcription confidence averaged over the text (0.97 on the demo clip). A
-final without one commits at the neutral 0.9 the sherpa backend uses. Apple
-acknowledges 150 ms after `finalize(through:)` returns, because its final
-results travel on another task; in testing they always arrived first even
-without the wait. Speaker labels need a backend's segments and are not
-produced.
+on the clean demo clip, 0.52–0.74 on off-air recordings). A final without one
+commits at the neutral 0.9 the sherpa backend uses. Speaker labels need a
+backend's segments and are not produced.
 
 **sherpa-onnx (`SherpaLivePreview.cpp`).** An online transducer with its own
 endpointing off: the segmenter's edges and the 10 s forcing decide where text
@@ -476,36 +466,6 @@ entry 39 and the user guide), fetched by
 `AsrModelCatalog::sherpaLivePreviewModel()`: each file pinned by size and
 SHA-256 and verified like the whisper tiers.
 
-**Apple (`AppleLivePreview.cpp`).** The recogniser takes the Copy Assist
-language setting, so the preview has no language control of its own. That
-setting is always a whisper language code: the list has no auto-detect entry.
-The regional variant comes from the Mac's own region (System Settings →
-General → Language & Region) when Apple has that pairing: Spanish on a US Mac
-is es-US, German on a Mac set to Germany is de-DE (`regionalLocale()` in the
-Swift bridge). Otherwise `SpeechTranscriber.supportedLocale(equivalentTo:)`
-picks one, and its pick for a bare code is arbitrary (es-CL, fr-CA, de-CH on
-macOS 26). An empty code means `Locale.current`. Ready reports the locale in
-use as its message. On macOS 26 Apple covers English, Spanish, French, German,
-Italian, Portuguese, Mandarin, Cantonese, Japanese and Korean (31 locales,
-`SpeechTranscriber.supportedLocales`); anything else reports Failed with the
-reason and shows no preview. A locale not yet installed is downloaded first,
-reported as Preparing. Apple's API is Swift-only.
-`src/asr/apple/AppleLivePreview.swift` exports a C interface
-(`AppleLivePreviewC.h`) that `AppleLivePreview.cpp` wraps as an
-`ILivePreview`. CMake compiles the Swift file with `swiftc` through a custom
-command (CMake's own Swift support needs the Ninja or Xcode generator), once
-per architecture, then `lipo`s the slices. Everything Swift-side is gated on
-macOS 26 at runtime, so the app's deployment floor is unchanged. The bridge
-needs the macOS 26 SDK (Xcode 26) to compile; with an older SDK CMake builds
-the stub instead and says so. `appleLivePreviewSupported()` is false on a Mac
-before macOS 26, which dims the entry with the reason; off macOS the entry is
-not listed at all. Finalize requests reach `SpeechAnalyzer.finalize(through:)`
-in the order they were made, through one task draining a stream of positions
-(a task per request ran in no set order). Apple's results carry no word times,
-so unlike sherpa it cannot re-split a final at a segment edge that arrives
-late: the words after that edge stay under the earlier block until its final
-replaces them, then reappear under the next block when that one's final lands.
-
 ### Build flags
 
 | Flag | Default | Effect |
@@ -515,8 +475,7 @@ replaces them, then reappear under the next block when that one's final lands.
 | `ENABLE_ASR_METAL` | ON (Apple) | Metal GPU backend (macOS). |
 | `REQUIRE_ASR_ONNX` | OFF | **Release guard** — fail configure if ONNX Runtime is missing (else VAD/speaker/classifier silently compile out). |
 | `REQUIRE_ASR_GPU` | OFF | **Release guard** — fail configure if no GPU backend (Vulkan/Metal) is enabled. |
-| `REQUIRE_ASR_SHERPA` | OFF | **Release guard** — fail configure if sherpa-onnx is missing (else the offline sherpa backend and the default live preview recognizer compile out). See *sherpa-onnx models* for staging it. |
-| `ENABLE_ASR_APPLE_LIVE_PREVIEW` | ON (Apple) | Build the Swift bridge for Apple's live-preview recognizer (needs the macOS 26 SDK; an older SDK builds the stub). It runs on macOS 26+; older macOS gets its entry dimmed. The default recognizer, sherpa-onnx, needs no flag beyond sherpa-onnx itself. |
+| `REQUIRE_ASR_SHERPA` | OFF | **Release guard** — fail configure if sherpa-onnx is missing (else the offline sherpa backend and the live preview recognizer compile out). See *sherpa-onnx models* for staging it. |
 | `USE_SYSTEM_LIBWHISPER` | OFF | Link a distro libwhisper (**≥ 1.8.0**) via pkg-config instead of the vendored snapshot. |
 
 The ONNX features (Silero VAD, speaker labeling) and the signal classifier need
@@ -561,17 +520,14 @@ the document, no accessibility text events, scroll range, generations);
 `asr_model_manager_test` (bundles: fetch, cached, partly cached, failure
 stops the bundle, mixed folders, corrupt file); `asr_live_preview_assembler_test`
 also covers a segment edge reported after the recogniser ran past it, a
-re-split final, and committing blocks for the no-model mode. The real recognizers are
-exercised by hand: `apple_live_preview_smoke <file.16k.wav> [seconds]
-[language]` (macOS 26+; prints each result with its confidence and fails
-unless every finalize request is acknowledged and no final arrives after its
-acknowledgement) and `sherpa_live_preview_smoke <model-dir>
+re-split final, and committing blocks for the no-model mode. The real recognizer is
+exercised by hand: `sherpa_live_preview_smoke <model-dir>
 <file.16k.wav> [seconds]` (checks the finals tile the timeline, that
 splitting behind the feed loses no words, that split text matches an unsplit
 decode within 5% word error, so no word is cut in two, that a late segment
 edge re-splits the last final without losing words, that every finalize
 request is acknowledged once and after its finals, that finals carry a
-confidence, and that a second session reuses the loaded model), each on a 16 kHz mono float32 WAV. The
+confidence, and that a second session reuses the loaded model), on a 16 kHz mono float32 WAV. The
 word checks hold on clean speech such as `resources/demo_voice.wav` (looped
 to a minute or more); off-air recordings differ more, because a split
 changes what a noisy decode hears.

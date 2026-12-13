@@ -74,13 +74,20 @@ public:
     void setPower(bool on);
     void setSpeaker(bool on);
     void setFollowTx(bool on);
-    void setTxContext(int band, const QString& source, bool transmitting);
+    void setTxContext(int band, const QString& source, bool localTransmitting, bool radioTransmitting);
     void setTransmitting(bool transmitting);
     void requestBand(int band);
     QString bandTrackingText() const;
 
 
     bool maintenanceBusy() const { return m_maintenanceOperation != MaintenanceOperation::None; }
+    // True when setOperate() and clearFault() will act on the command — the
+    // single source of truth for the indicator click gate. (#7549)
+    bool controlAvailable() const;
+    // True while the radio is transmitting or the amp reports forward power.
+    // Named accessor for the UI's "Unavailable while transmitting" reason string;
+    // keeps busy() private while making the dependency explicit. (#7549)
+    bool transmitActive() const { return busy(); }
     QString maintenanceUnavailableReason(bool writing) const;
     void readConfiguration();
     void readFaultHistory();
@@ -108,6 +115,9 @@ signals:
     void bandTrackingChanged(const QString& text);
     void maintenanceBusyChanged(bool busy);
     void maintenanceAvailabilityChanged();
+    // Emitted whenever controlAvailable() may have changed: transmit state,
+    // maintenance busy/done, and power-check mode transitions. (#7549)
+    void controlAvailabilityChanged();
     void maintenanceProgress(int done, int total);
     void configurationRead(const QByteArray& data);
     void faultHistoryRead(const QByteArray& data);
@@ -139,8 +149,8 @@ private:
     void updateBand();
     void report(const QString& line);
     void expireTelemetry();
-    void enterPowerCheckMode();
     bool busy() const;
+    void enterPowerCheckMode();
 
     enum class MaintenanceOperation { None, ConfigurationRead, FaultHistoryRead, BannerRead,
                                       BannerWrite, ConfigurationRestore };

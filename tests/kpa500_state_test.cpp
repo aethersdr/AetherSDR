@@ -184,6 +184,43 @@ int main(int argc, char** argv)
               && tx_r.colorToken  == "color.accent.danger");
     }
 
+    // ── kpa500ClickAction / kpa500IsActionable — click-action table (#7549) ──────
+    // The gate must reflect controlAvailable(), not just busy() or the display-TX
+    // threshold: at 3 W forward the label stays OPERATE but the click is suppressed,
+    // and the same applies during maintenance and while m_powerOffRequested.
+    {
+        // kpa500ClickAction: label → action mapping, unblocked.
+        check("OPERATE + !controlBlocked → Standby action",
+              kpa500ClickAction("OPERATE", false) == Kpa500ClickAction::Standby);
+        check("STANDBY + !controlBlocked → Operate action",
+              kpa500ClickAction("STANDBY", false) == Kpa500ClickAction::Operate);
+        check("FAULT   + !controlBlocked → ClearFault action",
+              kpa500ClickAction("FAULT",   false) == Kpa500ClickAction::ClearFault);
+
+        // controlBlocked → None for all states.
+        check("OPERATE + controlBlocked → None",
+              kpa500ClickAction("OPERATE", true) == Kpa500ClickAction::None);
+        check("STANDBY + controlBlocked → None",
+              kpa500ClickAction("STANDBY", true) == Kpa500ClickAction::None);
+        check("FAULT   + controlBlocked → None",
+              kpa500ClickAction("FAULT",   true) == Kpa500ClickAction::None);
+
+        // States outside the click cycle are always None.
+        check("TX  → None",
+              kpa500ClickAction("TX",  false) == Kpa500ClickAction::None);
+        check("OFF → None",
+              kpa500ClickAction("OFF", false) == Kpa500ClickAction::None);
+        check("–   → None",
+              kpa500ClickAction("–",   false) == Kpa500ClickAction::None);
+
+        // kpa500IsActionable: delegates to kpa500ClickAction.
+        check("OPERATE + !controlBlocked → actionable",    kpa500IsActionable("OPERATE",  false));
+        check("STANDBY + !controlBlocked → actionable",    kpa500IsActionable("STANDBY",  false));
+        check("FAULT   + !controlBlocked → actionable",    kpa500IsActionable("FAULT",    false));
+        check("OPERATE + controlBlocked  → not actionable", !kpa500IsActionable("OPERATE", true));
+        check("TX      → never actionable",                !kpa500IsActionable("TX",       false));
+    }
+
     std::printf("\n%s\n", g_failed == 0 ? "All tests passed." : "SOME TESTS FAILED.");
     return g_failed;
 }

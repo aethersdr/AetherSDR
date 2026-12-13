@@ -161,6 +161,9 @@ struct BroadcastFmReceive {
     bool forceMonoControl = false;
     bool receptionDiagnostics = false;
 };
+// Engaged when the radio keeps no transverter list and the backend is qualified
+// for client-held ones. It has no fields: the support is all-or-nothing.
+struct ClientTransverterSupport {};
 struct ReceivePanRangeControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     qint64 minimumHz{0};
@@ -331,9 +334,8 @@ struct FirmwareUpdateSource {
     // FILLED IN BY THE BACKEND, not by whoever displays it. Finding out is
     // family work: it means knowing which page lists this vendor's releases and
     // how to read it, which is exactly the knowledge that must not climb above
-    // the radio seam (docs/HERMES.md §"For coding agents"; the engine-boundary
-    // gate enforces it). A consumer above the seam reads this record and asks
-    // no further questions.
+    // the radio seam (enforced by the engine-boundary gate). A consumer above
+    // the seam reads this record and asks no further questions.
     QMap<int, QString> publishedReleases;
 };
 
@@ -391,7 +393,7 @@ enum class FmTonePresentation {
 // ADDING A FIELD: feature-presence fields default to false/0/empty, so omitting
 // one declares the feature absent; shape fields of an established control default
 // to the legacy shape (e.g. PROC's 0..2). Set every field explicitly in every
-// backend and record it in docs/architecture/radio-capabilities-map.md.
+// backend.
 struct RadioCapabilities {
     // Identity
     QString family;   // backend id: "flex", "kiwi", … (stable, lowercase)
@@ -498,7 +500,7 @@ struct RadioCapabilities {
     // How much of the published pan span stays still while a slice tunes
     // inside it: what Lock view (gui/PanViewLockPolicy.h) can promise. Absent
     // refuses, so the lock button is dimmed with the reason instead of
-    // pretending. Per-family rationale: docs/architecture/radio-capabilities-map.md.
+    // pretending.
     struct PanViewHold {
         // Fraction (0, 1] of the published pan bandwidth, centered on the pan
         // center, inside which a tuned slice never moves the view. 1.0 = the
@@ -538,6 +540,11 @@ struct RadioCapabilities {
     // radios and bands still need honest presentation even when no PA rating
     // exists.
     QVector<DeclaredBandRange> declaredBandRanges;
+
+    // The radio keeps no transverter list and this backend is qualified for
+    // client-held ones: RadioModel translates RF<->IF at the seam, so the
+    // backend only ever sees its native IF.
+    std::optional<ClientTransverterSupport> clientTransverters;
 
     // Manual notch filters (Flex TNF) the radio can hold. 0 = cannot notch, and the
     // UI omits +TNF and the panadapter's notch menu entries.
@@ -781,8 +788,8 @@ struct RadioCapabilities {
 
     // WDSP LMS/FFT filter family: NRL, ANFL, ANFT. Narrower than hasRadioSideDsp and
     // orthogonal to hasExtendedDsp: an Icom has radio-side NR/NB/notch but no LMS
-    // filters, so these buttons would reach no register (HERMES §17). Flex only
-    // today; named for the concept.
+    // filters, so these buttons would reach no register. Flex only today; named
+    // for the concept.
     bool hasLmsNoiseFilters = false;
 
     // CW audio peaking filter in radio firmware (Flex `slice set <n> apf=` /
@@ -822,8 +829,7 @@ struct RadioCapabilities {
 
     // The radio reports the PA supply-voltage rail (the status-bar readout under PA
     // temperature); false removes the readout. Named for the telemetry: an HL2 has a
-    // PA but reports no rail. Not hasAmplifier, which nothing reads
-    // (radio-capabilities-map.md).
+    // PA but reports no rail. Not hasAmplifier, which nothing reads.
     bool hasSupplyVoltageTelemetry = false;
 
     // The radio reports PA temperature as live telemetry. False means the
@@ -1000,6 +1006,12 @@ struct RadioCapabilities {
     // preset selects a mutable hardware slot. Empty preserves the legacy
     // width-only button contract above (Flex/HL2/ANAN/Sim).
     RxFilterControl rxFilterControl;
+    QMap<int, RxFilterControl> sliceFilterControls;
+
+    RxFilterControl filterControlForSlice(int sliceId) const
+    {
+        return sliceFilterControls.value(sliceId, rxFilterControl);
+    }
 
     // Whether the radio implements the independent TX low/high cutoff controls
     // presented by PhoneApplet. False hides the complete control row rather

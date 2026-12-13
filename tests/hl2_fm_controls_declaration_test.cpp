@@ -14,11 +14,9 @@
 //     from legacyFmToneModes(), i.e. it offers CTCSS ENCODE, on a backend with
 //     no tone-encode verb.
 //
-// Both withdrawals hold in both builds because there is no verb behind either
-// control. The modulator is selected at BUILD time by AETHER_HL2_TX_TXA: ON
-// (default) is a WDSP TXA channel that keys FM, with TXA's CTCSS encoder forced
-// off by WdspChannel::open(); OFF is the phasing SSB modulator, where FM and
-// NFM stay receive-only. Nothing here says the HL2 cannot RECEIVE FM.
+// Both withdrawals hold because there is no verb behind either control. The
+// modulator is a WDSP TXA channel that keys FM, with TXA's CTCSS encoder forced
+// off by WdspChannel::open(). Nothing here says the HL2 cannot RECEIVE FM.
 //
 // SOCKET-FREE. Constructs a backend and reads capabilities(); binds nothing,
 // connects nothing, pumps no event loop, and reaches no radio. It does read one
@@ -87,23 +85,20 @@ int main(int argc, char** argv)
     const RadioCapabilities caps = backend.capabilities();
 
     // NO `caps.family` ASSERTION HERE, DELIBERATELY.
-    // docs/architecture/radio-capabilities-map.md states the rule for these
-    // targets -- "Every assertion reads a capability -- never `caps.family`,
-    // never a backend type" -- on the ground that a family assertion would pass
-    // just as happily against the anti-pattern the struct exists to prevent. A
-    // family line here was a sanity check and not the subject, so dropping it
-    // costs this target nothing; softening the rule to admit it would have cost
-    // the rule. The constructed hl2::Hl2Backend above is what makes this the
-    // HL2 descriptor; every line below reads a capability.
+    // Every assertion reads a capability -- never `caps.family`, never a
+    // backend type -- because a family assertion would pass against the
+    // anti-pattern RadioCapabilities exists to prevent. The constructed
+    // hl2::Hl2Backend above is what makes this the HL2 descriptor; every line
+    // below reads a capability.
 
     // ---- whether FM keys, read from production ----
     //
     // receiveOnlyModes is the list the key-on guard reads
-    // (RadioModel::refuseKeyInReceiveOnlyMode). FM and NFM key exactly when the
-    // TXA modulator is built; the withdrawals below hold either way.
-    check(modeIsReceiveOnly(caps, QStringLiteral("FM")) == !AETHER_HL2_TX_TXA
-              && modeIsReceiveOnly(caps, QStringLiteral("NFM")) == !AETHER_HL2_TX_TXA,
-          "FM and NFM transmit exactly when the TXA modulator is built");
+    // (RadioModel::refuseKeyInReceiveOnlyMode). FM and NFM key through TXA;
+    // the withdrawals below hold regardless.
+    check(!modeIsReceiveOnly(caps, QStringLiteral("FM"))
+              && !modeIsReceiveOnly(caps, QStringLiteral("NFM")),
+          "FM and NFM transmit through the TXA modulator");
     // receiveModeControl is a different list, read only on the receive side.
     check(caps.receiveModeControl
               && caps.receiveModeControl->modes.contains(QStringLiteral("FM")),

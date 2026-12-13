@@ -121,7 +121,8 @@ static QString autoRfGainHelpToolTip()
     return QStringLiteral(
         "Automatic RF Gain — reduces gain when the radio's converter clips.\n"
         "The slider becomes the CEILING: this can only take gain away, never add.\n"
-        "Off by default. Does nothing while transmitting.");
+        "On by default; switching it off is remembered per radio.\n"
+        "Does nothing while transmitting.");
 }
 
 static constexpr int kKiwiSdrWaterfallRateMax = 4;
@@ -3788,7 +3789,8 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     m_xvtrBandBtns.clear();
     const bool radioDeclaredBandSet = !m_declaredBands.isEmpty();
     const int xvtrBandCount = configuredXvtrBandCount(
-        radioDeclaredBandSet, bands.size());
+        radioDeclaredBandSet, bands.size(),
+        !bands.isEmpty() && bands.first().clientOwned);
     for (int i = 0; i < xvtrBandCount; ++i) {
         auto* btn = new QPushButton(bands[i].name, m_bandPanel);
         btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);

@@ -123,6 +123,7 @@ int autoOffsetDb(const hl2::Hl2Backend& backend)
 
 // A profile as currentOperatingState() writes it: the operator's switch and
 // one band's gain. Those are the only automatic-gain facts that are persisted.
+// The switch is always written, so `false` here is a STORED off.
 RestoredRadioState savedProfile(bool autoWanted)
 {
     RestoredRadioState state;
@@ -132,13 +133,29 @@ RestoredRadioState savedProfile(bool autoWanted)
     QJsonObject rfGain{
         {QStringLiteral("defaultDb"), 20},
         {QStringLiteral("lnaDbByBand"),
-         QJsonObject{{QStringLiteral("20m"), kTrustedBaselineDb}}}};
-    if (autoWanted) {
-        rfGain.insert(QStringLiteral("autoEnabled"), true);
-    }
+         QJsonObject{{QStringLiteral("20m"), kTrustedBaselineDb}}},
+        {QStringLiteral("autoEnabled"), autoWanted}};
     state.extension = QJsonObject{{QStringLiteral("rfGain"), rfGain}};
     return state;
 }
+
+// Counts autoRfGainArmSettled and samples the refusal reason inside the handler.
+struct Settled {
+    int count = 0;
+    bool lastArmed = false;
+    QString reasonAtEmit;
+    QMetaObject::Connection conn;
+    explicit Settled(hl2::Hl2Backend& backend)
+    {
+        conn = QObject::connect(&backend, &IRadioBackend::autoRfGainArmSettled,
+                                &backend, [this, &backend](bool armed) {
+            ++count;
+            lastArmed = armed;
+            reasonAtEmit = backend.lastArmRefusalReason();
+        });
+    }
+    ~Settled() { QObject::disconnect(conn); }
+};
 
 QJsonObject storedRfGain(const hl2::Hl2Backend& backend)
 {
@@ -168,10 +185,11 @@ hl2::Ep4Stats quietBlock()
 }
 
 // applyRestoredState, the hand-seeded connect baseline, then the link edge.
-void connectWith(hl2::Hl2Backend& backend, const RestoredRadioState& state)
+void connectWith(hl2::Hl2Backend& backend, const RestoredRadioState& state,
+                 int baselineDb = kTrustedBaselineDb)
 {
     backend.applyRestoredState(state);
-    Access::seedConnectBaseline(backend, kTrustedBaselineDb);
+    Access::seedConnectBaseline(backend, baselineDb);
     Access::linkUp(backend);
 }
 }  // namespace
@@ -332,14 +350,14 @@ int main(int argc, char** argv)
         backend.disconnectRadio();
     }
 
-    // ---- 6. OFF BY DEFAULT STILL MEANS NO STREAM ---------------------------
+    // ---- 6. A STORED OFF STILL MEANS NO STREAM ----------------------------
     // Installing the bandscope law on connect must not start the gate for an
-    // operator who never switched the loop on.
+    // operator who switched the loop off.
     {
         hl2::Hl2Backend backend;
         connectWith(backend, savedProfile(false));
         check(backend.isConnected(), "positive control: the link edge was delivered");
-        check(!backend.isArmed(), "a profile with no switch does not arm");
+        check(!backend.isArmed(), "a profile with a stored off does not arm");
         check(backend.law() == kApprovedLaw, "the law is installed all the same");
         check(!Access::gateAskedFor(backend),
               "and no bandscope gate is asked for while the loop is off");
@@ -398,6 +416,100 @@ int main(int argc, char** argv)
         check(!Access::gateAskedFor(backend),
               "a resumed link asks for no gate while the loop is off");
         backend.disconnectRadio();
+    }
+
+    // ---- 8. ARMED BY DEFAULT: A FRESH PROFILE ARMS AT THE CONNECT EDGE -----
+    // RFC #5535 approved the loop armed. "Nothing stored" is applyRestoredState({}),
+    // what RadioModel hands over for a radio this installation has not seen, and
+    // the baseline is the shipped first-visit LNA default.
+    {
+        hl2::Hl2Backend constructed;
+        check(storedRfGain(constructed).value(QStringLiteral("autoEnabled")).toBool(false),
+              "a constructed backend's wish is armed");
+        hl2::Hl2Backend restored;
+        restored.applyRestoredState(RestoredRadioState{});
+        check(storedRfGain(restored).value(QStringLiteral("autoEnabled"))
+                  == storedRfGain(constructed).value(QStringLiteral("autoEnabled")),
+              "the constructed and the restored-from-nothing defaults agree");
+
+        hl2::Hl2Backend backend;
+        Settled settled(backend);
+        connectWith(backend, RestoredRadioState{}, hl2::kLnaDefaultGainDb);
+        check(backend.isConnected(), "positive control: the link edge was delivered");
+        check(backend.isArmed(),
+              "a fresh profile arms at the connect edge from the shipped +20 dB");
+        check(settled.count == 1 && settled.lastArmed,
+              "and the arm settles once, as armed");
+        check(backend.lastArmRefusalReason().isEmpty(),
+              "with no refusal sentence");
+        check(backend.law() == kApprovedLaw && backend.floorDb() == kApprovedFloorDb,
+              "on the approved law and floor");
+        check(Access::gateAskedFor(backend),
+              "and the bandscope gate that law reads is asked for");
+        check(storedRfGain(backend).value(QStringLiteral("autoEnabled")).toBool(false),
+              "the next capture stores the armed switch");
+        backend.disconnectRadio();
+    }
+    {
+        // A stored document that predates the key: per-band memory, no switch.
+        RestoredRadioState state = savedProfile(true);
+        QJsonObject rfGain = state.extension.value(QStringLiteral("rfGain")).toObject();
+        rfGain.remove(QStringLiteral("autoEnabled"));
+        state.extension.insert(QStringLiteral("rfGain"), rfGain);
+        hl2::Hl2Backend backend;
+        connectWith(backend, state);
+        check(backend.isArmed(), "a stored profile without the key arms by default");
+        backend.disconnectRadio();
+    }
+
+    // ---- 9. THE OPERATOR'S STORED OFF ALWAYS WINS -------------------------
+    {
+        hl2::Hl2Backend backend;
+        Settled settled(backend);
+        connectWith(backend, savedProfile(false), hl2::kLnaDefaultGainDb);
+        check(backend.isConnected() && !backend.isArmed(),
+              "a stored off is not armed at the shipped +20 dB");
+        check(settled.count == 0, "and no arm was attempted, so nothing settled");
+        for (int i = 0; i < 3; ++i) {
+            Access::telemetry(backend, window(50, 100));
+        }
+        check(autoOffsetDb(backend) == 0,
+              "clip evidence takes no gain from a loop the operator switched off");
+        Access::linkDown(backend);
+        Access::linkUp(backend);
+        check(!backend.isArmed() && !Access::gateAskedFor(backend),
+              "a resumed link does not arm it either");
+        check(!storedRfGain(backend).value(QStringLiteral("autoEnabled")).toBool(true),
+              "and the next capture still stores off");
+        backend.disconnectRadio();
+    }
+
+    // ---- 10. THE ARM STILL REFUSES WHERE IT REFUSED BEFORE ----------------
+    // No baseline above kAutoRfGainMaxBaselineDb exists in production (every
+    // writer clamps), so the seam seeds one. The default goes through the same
+    // refusal as a stored on: declined aloud, wish kept, operator's gain untouched.
+    {
+        constexpr int kAboveCeiling = hl2::Hl2Backend::kAutoRfGainMaxBaselineDb + 1;
+        for (const bool fresh : {true, false}) {
+            hl2::Hl2Backend backend;
+            Settled settled(backend);
+            connectWith(backend, fresh ? RestoredRadioState{} : savedProfile(true),
+                        kAboveCeiling);
+            const char* const what = fresh ? "fresh profile" : "stored on";
+            std::printf("  (%s)\n", what);
+            check(backend.isConnected() && !backend.isArmed(),
+                  "a baseline above the ceiling is refused at the connect edge");
+            check(settled.count == 1 && !settled.lastArmed
+                      && !settled.reasonAtEmit.isEmpty(),
+                  "the refusal settles as not armed, with its reason");
+            check(!backend.lastArmRefusalReason().isEmpty(),
+                  "and the reason stays readable");
+            check(storedRfGain(backend).value(QStringLiteral("autoEnabled")).toBool(false),
+                  "the wish survives the refusal");
+            check(row(backend, "lnaBaselineDb").toInt() == kAboveCeiling,
+                  "the operator's baseline is not moved to make it arm");
+            backend.disconnectRadio();
+        }
     }
 
     return failures ? 1 : 0;

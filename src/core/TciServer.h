@@ -6,6 +6,7 @@
 #include "TciExtensionSet.h"
 #include "TciProtocol.h"
 #include "TciClient.h"
+#include "TciLocalClient.h"
 #include "TciAudioHeader.h"
 #include "TciIoWorker.h"
 #include <QThread>
@@ -71,6 +72,8 @@ struct TciClientInfo {
     bool    rxSensors{false};
     bool    txSensors{false};
     bool    hwSensors{false};
+    // An in-process client (a CTR2 USB link) has no address; this names it.
+    QString localLabel;
 };
 
 // TCI WebSocket server — exposes radio state and audio over the TCI protocol.
@@ -120,6 +123,9 @@ public:
     // its revocation token is current, independently of listener state.
     TciRxBinding sliceRxBinding(int sliceId) const;
 
+    // TCI receiver that receives this slice's DAX audio, or -1 without a route.
+    int daxAudioReceiverForSlice(const SliceModel* slice) const;
+
     // (ownsDaxChannel() and the cross-consumer peeking it existed for were
     // replaced by per-consumer holds in PanadapterStream's centralized DAX
     // channel manager — see acquireDaxChannel/releaseDaxChannel. #3305)
@@ -128,6 +134,11 @@ public:
     // Cheap to call; intended for the Radio Setup → TCI tab on demand and
     // whenever clientsChanged() fires.
     QVector<TciClientInfo> connectedClients() const;
+
+    // An in-process client with no socket (RFC #7720): see TciLocalClient.
+    // Only while the server is running; otherwise nullptr, with the reason in
+    // *whyNot. The caller owns the result; deleting it disconnects the client.
+    TciLocalClient* attachLocalClient(const QString& label, QString* whyNot = nullptr);
 
     void setAudioEngine(AudioEngine* audio);
     void setLineOutIncludeTx(bool enabled);
@@ -237,6 +248,15 @@ signals:
     // the one in use: emitted before the set, as the RX antenna menus emit
     // flexRxAntennaSelected, so MainWindow releases a KiwiSDR virtual antenna.
     void rxAntennaSetByTci(int sliceId);
+
+private:
+    // Shared by network and in-process clients: per-client state, the init
+    // burst and the first sync. The caller has set the client's sinks.
+    void addClient(TciClient* ws);
+    // An in-process client's text, handled as a network client's text frame.
+    void deliverLocalText(TciClient* ws, const QString& text);
+    class LocalClient;
+    friend class LocalClient;
 
 private slots:
     void onClientOpened(std::shared_ptr<TciClientLifetime> lifetime, QHostAddress address, quint16 endpointPort);
@@ -424,6 +444,9 @@ private:
                           const TxCoordinator::Request& txRequest, bool wantsAudio,
                           const DaxTxAudioPermit& daxPermit);
     void retireTrxRequest(TciClient* client, const TxCoordinator::Request& request);
+    void holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxRequest& request,
+                             const TxCoordinator::Request& txRequest, bool wantsAudio,
+                             const DaxTxAudioPermit& daxPermit);
     bool trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const;
     void tuneSliceAndConfirm(
         TciClient* client, int trx, int channel, int sliceId, long long frequencyHz);
@@ -463,8 +486,26 @@ private:
     void handleTuneRequest(TciClient* client, const TciProtocol::TuneRequest& request);
     // cw_msg / cw_macros text goes out under the client's own TX request.
     void handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& request);
+    // Records this client's cw_macros_stop as its own closure, once its
+    // queued clear has run, when nothing else stopped or cleared before it.
+    void noteCwMacrosStop(TciClient* client);
+    // Records the stop and clear counts as this client's CW text is admitted.
+    void noteCwTextAdmitted(TciClient* client, TciCwCounts before);
+    // True while the CW text keying was sent by this client.
+    bool cwxTextFromClient(TciClient* client);
     // Stops the CW text this client sent and no one else's (#6187).
     void abortTciCwText(ClientState& client);
+    // Reuse the active batch or bind the input captured before queueing.
+    std::optional<TxCoordinator::Request> cwTextRequestFor(TciClient* client,
+                                                           const TxCoordinator::Request& input);
+    struct PendingCwMsg {
+        QString text;
+        TxCoordinator::Request input;
+        TciCwCounts counts;
+        quint64 generation;
+        qint64 deadlineMs;
+    };
+    void sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg message, bool firstAttempt);
     void handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request);
     void scheduleTuneBroadcast();
     void broadcastTuneState();
@@ -490,8 +531,28 @@ private:
         TxCoordinator::Request pttRequest;
         // CW text this client sent. The last one takes new text; an older one
         // stays only while its text is still going out (a trx:false in between
-        // retires the request without stopping the text).
+        // retires the request without stopping the text). Ended entries are
+        // pruned only when the client next sends text; until then they are
+        // harmless, because RadioModel::cwxTextFrom() matches a request only
+        // while its intent is still the current CWX intent.
         QList<TxCoordinator::Request> cwTextRequests;
+        // A later cw_msg or cw_macros_stop from this client supersedes
+        // its queued message, even before the queued clear runs.
+        quint64 cwMsgGeneration{0};
+        // Stop and clear counts when this client's own CW text was last
+        // admitted, or after its last own closure. A cw_macros_stop or a
+        // replacing clear is this client's own only when the counts still
+        // match as it starts: a stop or clear made before it by anyone else
+        // moved them.
+        std::optional<TciCwCounts> cwTextCounts;
+        // Stop and clear counts right after this client's own closure, and
+        // when. A cw_msg waits for admission only while nothing else has
+        // stopped or cleared since.
+        struct CwClosure {
+            TciCwCounts counts;
+            qint64 atMs{0};
+        };
+        std::optional<CwClosure> ownCwClosure;
         // The key-down's request, held until its key-up: keyer: (#5873).
         // keyerHeld, not keyerRequest.valid(): a revoked request still owes its key-up.
         TxCoordinator::Request keyerRequest;
@@ -542,6 +603,7 @@ private:
         int          lastSocketError{-1};
         QString      lastSocketErrorString;
     };
+    static TciCwCounts cwCountsOf(RadioModel& model);
 
     // TCI IQ subscription plumbing. A receiver's IQ comes from the DAX IQ
     // channel bound to that receiver's *pan*, not from trx+1 directly: on a
@@ -720,8 +782,11 @@ private:
         bool wantsAudio{false};
         DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
         bool waitingForDax{false};
+        bool heldForRelease{false};
     };
+    void queuePendingTrxRequest(PendingTrxRequest next);
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
+    quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand
     {
         enum class Kind {
@@ -794,6 +859,10 @@ private:
     bool m_tciPttRequestedOn { false };
     bool m_tciPttConfirmedOn { false };
     bool m_tciPttCancelPending { false };
+    // The owner has released a confirmed over and the radio has not reported
+    // the unkey yet. A key-up from the owner in this window is held, not
+    // answered from the still-keyed state.
+    bool m_tciPttReleasing { false };
     quint64 m_tciPttGeneration { 0 };
     // Icom publishes an optimistic local unkey edge before CI-V readback. Hold
     // the TCI presentation in a short bounded settle window, but complete it
@@ -824,6 +893,12 @@ private:
     QJsonObject m_lastDisconnect;
     qint64 m_lastDisconnectAtMs { -1 };
     bool m_txAudioPrepared { false };
+    // The engine's DAX TX mode as prepareTxAudio() found it, handed back by
+    // stopTxChrono() (#7737).
+    bool m_daxTxModeBeforeTxAudio { false };
+    // daxTxModeWrites() just after TCI set the mode: a different count at the
+    // end of the over means a newer writer (a TX slice mode change) owns it.
+    quint64 m_daxTxModeWritesAtPrepare { 0 };
     bool              m_txUseRadioRoute{true};
     float             m_txGain{1.0f};
     OverflowMode      m_overflowMode{OverflowMode::Clip};

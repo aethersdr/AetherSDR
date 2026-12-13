@@ -87,6 +87,7 @@
 #include "VkampApplet.h"
 #include "Kpa1500Applet.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "PhoneApplet.h"
 #include "EqApplet.h"
 #include "WaveApplet.h"
@@ -1651,10 +1652,15 @@ MainWindow::MainWindow(QWidget* parent)
     // hop. Recorder/monitor consumers stay on the unguarded tap.
     connect(m_audio, &AudioEngine::txTransportPcmReady,
             this, [this](const QByteArray& pcm, TxAudioSource source,
-                         const TxCoordinator::Context& context) {
+                         const TxCoordinator::Context& context,
+                         const TxStripFacts& strip) {
         m_radioModel.submitTxAudio(pcm, AudioEngine::DEFAULT_SAMPLE_RATE,
-                                   source, context);
+                                   source, context, strip);
     });
+    // The strip skips what the radio's modulator holds to the end of the over
+    // (TxVoiceProcessor::setRadioHeldFunctions; atomic, so a direct call).
+    connect(&m_radioModel, &RadioModel::txRadioHeldFunctionsChanged, m_audio,
+            [this](quint8 mask) { m_audio->setTxRadioHeldFunctions(mask); });
     wireModemAudioCompletion();
     wireTxAudioAuthority();
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
@@ -4222,6 +4228,11 @@ void MainWindow::reapplyStartupGeometryAfterShow()
 void MainWindow::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
+    // A native geometry restore (Windows sets the client rect directly) can
+    // leave the window narrower than its floor; re-measuring lets it give way.
+    if (minimumWidth() > width()) {
+        updateStatusBarMinimumWidth();
+    }
 #ifdef Q_OS_WIN
     // A maximize can deliver the widget size after the window-state event.
     if (isMaximized() && event->oldSize() != event->size()) {
@@ -6665,14 +6676,21 @@ void MainWindow::buildUI()
     hbox->addWidget(m_pgxlContainer);
 
     // KPA500 main-window indicator — RFC #7092.
-    // Passive widget (no click / no aetherStateCycle): show/hide on detectedChanged only.
+    // Clickable: left click cycles OPERATE↔STANDBY and clears FAULT (#7549).
+    // Show/hide on detectedChanged only (not on radio-disconnect teardown).
     m_kpa500Separator = addSep();
     m_kpa500Separator->setVisible(false);
 
     m_kpa500Container = new QWidget;
     m_kpa500Container->setObjectName(QStringLiteral("kpa500Indicator"));
+    // Cursor and tooltip are set dynamically by updateKpa500Style(). (#7549)
     m_kpa500Container->setToolTip("Elecraft KPA500");
     m_kpa500Container->setAccessibleName("KPA500: Unknown");
+    // aetherStateCycle not set: the action wording is per-state (switch to
+    // Standby / Operate / clear fault), so updateKpa500Style() sets the
+    // accessible description directly rather than using the generic pattern. (#7549)
+    m_kpa500Container->installEventFilter(this);
+    keyboardOperable(m_kpa500Container);
     m_kpa500Container->setVisible(false);
     {
         auto* vbox = new QVBoxLayout(m_kpa500Container);
@@ -7090,6 +7108,16 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 if (x.isValid)
                     xvtrBands.append({x.name, x.rfFreq, QString("X%1").arg(x.index)});
             }
+            if (m_radioModel.usesClientTransverters()) {
+                // Client-side transverters (non-Flex): the button tunes the
+                // bottom of the RF window, which activates the transverter.
+                for (const ClientTransverter& t
+                     : m_radioModel.clientTransverters().transverters()) {
+                    if (t.isUsable()) {
+                        xvtrBands.append({t.name, t.rfLowMhz(), QString(), true});
+                    }
+                }
+            }
             const ModelCapabilities caps = m_radioModel.capabilities();
             const QVector<DeclaredBandRange> declaredBandRanges =
                 m_radioModel.backendCapabilities().declaredBandRanges;
@@ -7109,7 +7137,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 bandApplet->setDeclaredBands(declaredBands, declaredBandRanges);
                 QVector<BandApplet::XvtrBand> appletXvtrBands;
                 for (const auto& x : xvtrBands) {
-                    appletXvtrBands.append({x.name, x.rfFreqMhz, x.stackKey});
+                    appletXvtrBands.append({x.name, x.rfFreqMhz, x.stackKey, x.clientOwned});
                 }
                 bandApplet->setXvtrBands(appletXvtrBands);
                 applyTuningRangeToBandApplet();
@@ -8338,7 +8366,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
                 // The VFO's filter grid and the RX applet's are two views of one
                 // radio; only the applet was being told what the hardware has.
                 vfo->setRadioFilterControl(
-                    connected ? caps.rxFilterControl : RxFilterControl{});
+                    connected ? caps.filterControlForSlice(vfo->boundSliceId()) : RxFilterControl{});
                 vfo->setRadioFilterWidths(connected ? caps.rxFilterWidthsHz
                                                     : QList<int>{});
             }
@@ -8387,6 +8415,12 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         // connect does not inherit it.
         m_appletPanel->phoneCwApplet()->setHasAlcGainMeter(
             connected && m_radioModel.meterModel().hasAlcGainMeter());
+        // The radio's voice-stage gauges (#7524, in TX proc), on the same rule.
+        for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
+            m_appletPanel->txProcApplet()->setHasTxStageMeter(
+                i, connected && m_radioModel.meterModel().hasTxStageMeter(
+                                    static_cast<MeterModel::TxStageMeter>(i)));
+        }
     }
 
     // The 8-band graphic EQ is shown on every family: ClientEq implements it
@@ -8637,8 +8671,8 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
         //
         // AVAILABILITY AND ARMED STATE TOGETHER, on this one existing fanout.
         // The switch is persisted by the BACKEND in its own operating state
-        // (docs/HERMES.md: never a flat AppSettings key), so it can already be
-        // armed by the time this runs on a reconnect -- and a checkbox that
+        // (never a flat AppSettings key), so it can already be armed by the
+        // time this runs on a reconnect -- and a checkbox that
         // did not reflect that would report a control as off while it was
         // holding the operator's gain down.
         auto* autoGain = m_radioModel.autoRfGain();
@@ -9625,6 +9659,14 @@ void MainWindow::syncTxWaterfallSliceToSpectrums()
 void MainWindow::disableSplit()
 {
     if (!m_splitActive) return;
+    // A split on its own TX receiver (#7669) does not end while keyed: the
+    // radio refuses moving TX back and closing that pan (#7553), so ending it
+    // here would leave transmit on a receiver the split no longer tracks.
+    if (m_splitCreatedPan && m_radioModel.keyedTxSliceChangeRefused(m_splitRxSliceId)) {
+        showPanadapterInterlockNotification(tr("Split can't end while transmitting."),
+                                            QStringLiteral("split-keyed"));
+        return;
+    }
 
     m_pendingSliceFrequencyEchoes.clear();
     m_splitActive = false;
@@ -9644,8 +9686,9 @@ void MainWindow::disableSplit()
         if (!currentTx || currentTx->sliceId() == m_splitTxSliceId) { rxSlice->setTxSlice(true); }
     }
 
-    // Destroy the split TX slice
+    // Destroy the split TX slice, or close the pan split opened for it (#7669)
     m_radioModel.removeCreatedSlice(std::exchange(m_splitCreatedSlice, {}));
+    closeSplitCreatedPan();
     m_splitRxIdentity.clear();
 
     m_splitRxSliceId = -1;
@@ -9654,6 +9697,25 @@ void MainWindow::disableSplit()
     if (auto* sw = spectrum()) sw->setSplitPair(-1, -1);
 
     updateSplitState();
+}
+
+void MainWindow::closeSplitCreatedPan()
+{
+    closeSplitPan(std::exchange(m_splitCreatedPan, {}));
+}
+
+void MainWindow::closeSplitPan(const QPointer<PanadapterModel>& pan)
+{
+    // The pan SPLIT opened for its TX receiver (#7669). Closed only while it is
+    // still that pan; a keyed TX-pan close is refused by the radio (#7553), so
+    // it is not asked for, and the pan stays open for the operator to close.
+    if (!pan || m_radioModel.panadapter(pan->panId()) != pan) { return; }
+    if (m_radioModel.keyedTxPanCloseRefused(pan->panId())) {
+        qCWarning(lcDevices) << "Split ended while keyed: its TX pan" << pan->panId()
+                             << "stays open";
+        return;
+    }
+    m_radioModel.removePanadapter(pan->panId());
 }
 
 void MainWindow::resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
@@ -9681,6 +9743,20 @@ void MainWindow::resolveSplitPairs(QHash<QString, SliceModel*>& txByPan,
         else if (chosen->sliceId() == m_splitRxSliceId) continue;  // already best
         else if (s->sliceId() == m_splitRxSliceId) chosen = s;
         else if (s->sliceId() == m_activeSliceId)  chosen = s;
+    }
+
+    // A split SPLIT opened on a second receiver (#7669) has its TX slice on a
+    // pan of its own. Pair it on both pans, so the badges, SWAP and Split Up
+    // act on it as on a same-pan split.
+    if (m_splitActive && m_splitCreatedPan) {
+        SliceModel* rx = m_radioModel.slice(m_splitRxSliceId);
+        SliceModel* tx = m_radioModel.slice(m_splitTxSliceId);
+        if (rx && tx && rx == m_splitRxIdentity && tx->isTxSlice() && !rx->isTxSlice()
+            && rx->panId() != tx->panId() && !txByPan.contains(rx->panId())) {
+            txByPan.insert(rx->panId(), tx);
+            rxByPan.insert(rx->panId(), rx);
+            rxByPan.insert(tx->panId(), rx);
+        }
     }
 }
 
@@ -9809,6 +9885,8 @@ void MainWindow::setActivePanApplet(PanadapterApplet* applet)
 void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
     PanadapterApplet* target = nullptr;
@@ -9976,6 +10054,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setSlice(s);
         m_cwAudio->setEnabled(shouldRunRx);
     }
+    if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
@@ -10513,6 +10592,8 @@ void MainWindow::toggleAetherialStrip()
         // writes the same TX filter command to the radio.
         connect(m_aetherialStrip, &AetherialAudioStrip::cutoffsDragRequested,
                 this, &MainWindow::onEqCutoffsDragRequested);
+        // A stage the HL2's own modulator runs shows as "In use by the radio".
+        syncTxProcOwners();
         // Stage bypass via the strip's chain tiles → same handler the
         // docked Chain applet's signal connects to, so both chain
         // widgets repaint and the matching applet refreshes.
@@ -10714,7 +10795,6 @@ void MainWindow::toggleMinimalMode(bool on)
         // Restore title bar and status bar
         m_titleBar->setMinimalMode(false);
         statusBar()->show();
-        updateStatusBarMinimumWidth();
 
         // Restore full geometry
         QByteArray geom = QByteArray::fromBase64(
@@ -10730,6 +10810,8 @@ void MainWindow::toggleMinimalMode(bool on)
         if (!geom.isEmpty())
             restoreNativeClientRect(QStringLiteral("fullMode"));
 #endif
+        // Measured against the restored width: the floor never exceeds it.
+        updateStatusBarMinimumWidth();
 
         // Now show the spectrum, one turn later (see the note above the
         // splitter restore).  Queued BEFORE the canvas re-entry below, which

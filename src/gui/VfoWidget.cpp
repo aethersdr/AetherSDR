@@ -18,6 +18,7 @@
 #include "FmTonePresentation.h"
 #include "gui/CtcssToneLabel.h"
 #include "PhaseKnob.h"
+#include "TuningIndicatorBar.h"
 #include "ModeFilterPresets.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "SmartMtrWidget.h"
@@ -1128,7 +1129,7 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [stretch] [frequency] ───────────────
+    // ── Frequency row: [RADE badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
@@ -1143,6 +1144,9 @@ void VfoWidget::buildUI()
         freqRow->addWidget(m_radeStatusLabel);
 #endif
         freqRow->addStretch(1);
+        // Tuning indicator (#1494), left of the readout; blank until fed.
+        m_tuningBar = new TuningIndicatorBar(this);
+        freqRow->addWidget(m_tuningBar, 0, Qt::AlignVCenter);
         freqRow->addWidget(m_freqStack);
         root->addLayout(freqRow);
     }
@@ -2015,8 +2019,8 @@ void VfoWidget::buildTabContent()
             // automation bridge addresses controls by objectName first, and a
             // name written as prose ("Auto notch filter") is not a contract:
             // rewording it for clarity would silently break every script that
-            // drove it. A control that cannot be addressed cannot be certified
-            // (CERTIFICATION.md 1.29), and these are exactly the toggles that
+            // drove it. A control that cannot be addressed cannot be automated
+            // reliably, and these are exactly the toggles that
             // sent `slice dsp` around the problem instead of closing it.
             b->setObjectName(QStringLiteral("dsp%1Btn").arg(text));
             return b;
@@ -5004,6 +5008,11 @@ void VfoWidget::animateSignalMeter()
 }
 
 // ── Slice connection ──────────────────────────────────────────────────────────
+
+int VfoWidget::boundSliceId() const
+{
+    return m_slice ? m_slice->sliceId() : -1;
+}
 
 void VfoWidget::setSlice(SliceModel* slice)
 {

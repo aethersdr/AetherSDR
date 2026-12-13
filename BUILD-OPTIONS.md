@@ -59,7 +59,6 @@ alone. MSVC flags and `Release` builds are unaffected.
 | Option | Default | Purpose and prerequisites |
 |---|---|---|
 | `ENABLE_RTL` | ON | Build the experimental receive-only RTL-SDR USB backend when both `librtlsdr` and single-precision FFTW (`fftw3f`) are found. Missing either disables the backend unless `REQUIRE_RTL=ON`. |
-| `AETHER_HL2_TX_TXA` | ON | Select WDSP's TXA chain as the Hermes-Lite 2 transmit modulator: SSB, AM, DSB and FM. OFF builds the in-tree phasing modulator, which is SSB only; AM, DSB and FM then stay receive-only. This choice has no runtime toggle. |
 
 **Neural CW decoders:** DeepFist and DeepCW build whenever ONNX Runtime is
 found at configure time (Apple Silicon macOS, Linux and Windows; the pinned
@@ -92,7 +91,6 @@ receive/transmit limits. Compiling a backend does not establish hardware support
 | `ENABLE_ASR_METAL` | ON | ASR Metal acceleration on macOS. Declared only on macOS with ASR enabled; elsewhere the switch does not exist and `-D` produces only an unused-variable warning. |
 | `ENABLE_ASR_VULKAN` | ON | ASR Vulkan acceleration when the GPU build dependencies are found. Declared only on non-macOS platforms with ASR enabled; on macOS the switch does not exist. |
 | `ENABLE_ASR_METAL_PRECOMPILE` | ON | Precompile Metal kernels on macOS. Declared only for vendored whisper builds (`USE_SYSTEM_LIBWHISPER=OFF`) with ASR enabled. Needs the offline Metal toolchain; a missing compiler warns and falls back to shader source unless `REQUIRE_ASR_GPU` is ON. |
-| `ENABLE_ASR_APPLE_LIVE_PREVIEW` | ON | Apple's on-device SpeechTranscriber as the second Copy Assist live preview recognizer (sherpa-onnx is the default), compiled with `swiftc`. Declared only on macOS with ASR enabled; it runs on macOS 26 and later, and its entry is dimmed with its reason on older systems. Needs the macOS 26 SDK (Xcode 26) to compile; configure builds the stub and reports it disabled when the SDK is older or `swiftc` cannot be found. |
 | `AETHER_GPU_SPECTRUM` | ON | QRhi spectrum/waterfall rendering. Needs Qt ShaderTools (configuration fails without it) and private QtGui headers; missing private headers select the CPU build. See [GPU spectrum rendering](docs/BUILDING.md#gpu-spectrum-rendering). |
 | `ENABLE_MQTT` | ON | MQTT client support using bundled libmosquitto or the selected system library. |
 | `MQTT_TLS` | ON | MQTT TLS support. The bundled library uses OpenSSL when found; OFF omits TLS. |

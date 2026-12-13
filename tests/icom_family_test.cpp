@@ -292,6 +292,27 @@ int main(int argc, char** argv)
                       && ic705Caps.fmDtcsCodes.size() == 104,
                   "IC-705 advertises its documented complete DTCS UI vocabulary");
 
+            // Disconnected Icom declares no playout prefill; an active mono
+            // RS-BA1 LAN session (e.g. IC-7300MK2 / IC-705) declares the same
+            // 200/400 ms jitter playout policy as stereo LAN sessions.
+            const auto* ic7300Mk2 = icom::modelForId(0xB6);
+            check(ic7300Mk2 != nullptr, "the IC-7300MK2 model profile exists");
+            if (ic7300Mk2) {
+                icom::IcomCivBackend playoutBackend;
+                icom::IcomCivBackendTestAccess::selectModel(playoutBackend, *ic7300Mk2);
+                check(!playoutBackend.capabilities().receiveAudioPlayout.has_value(),
+                      "disconnected Icom leaves receiveAudioPlayout absent");
+                icom::IcomCivBackendTestAccess::setConnected(playoutBackend, true);
+                const auto playout = playoutBackend.capabilities().receiveAudioPlayout;
+                check(playout.has_value()
+                          && playout->prefillMs == 200
+                          && playout->bufferCapMs == 400,
+                      "active mono Icom LAN session declares 200/400 ms receiveAudioPlayout");
+                icom::IcomCivBackendTestAccess::setConnected(playoutBackend, false);
+                check(!playoutBackend.capabilities().receiveAudioPlayout.has_value(),
+                      "disconnecting Icom clears receiveAudioPlayout");
+            }
+
             icom::IcomCivBackendTestAccess::selectModel(*selectedBackend, *ic9700);
             const RadioCapabilities ic9700Caps = selectedBackend->capabilities();
             check(ic9700Caps.fmToneModes.contains(QStringLiteral("dtcs_txrx"))
@@ -689,6 +710,19 @@ int main(int argc, char** argv)
         check(readbackLevel(0xA2, 100, {0x01, 0x28}) == 50,
               "IC-9700 percent COMP readback reaches TransmitModel unchanged");
     }
+    std::vector<std::uint8_t> cwModels;
+    for (const icom::IcomModel& model : icom::knownModels()) {
+        const icom::IcomModelProfile& profile = icom::profileFor(model);
+        const auto* evidence = profile.evidenceFor(icom::IcomFeature::CwTextKeyer);
+        check(profile.cwTextKeyer.has_value() == (evidence && !evidence->source.empty()
+                  && profile.supports(icom::IcomFeature::CwTextKeyer)),
+              (std::string(model.name) + " CW text capability matches its evidence").c_str());
+        if (profile.cwTextKeyer) {
+            cwModels.push_back(model.civAddress);
+        }
+    }
+    check(cwModels == std::vector<std::uint8_t>{0xA4, 0xBA, 0xA2, 0x98, 0xB2, 0x8E, 0x94, 0xB6, 0xAC},
+          "the CI-V 17 profile set includes the documented receive-only IC-7110");
     std::vector<std::uint8_t> tunerModels;
     for (const icom::IcomModel& model : icom::knownModels()) {
         if (icom::profileFor(model).supports(icom::IcomFeature::AntennaTuner)) {

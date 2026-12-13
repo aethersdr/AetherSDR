@@ -178,7 +178,25 @@ void CatPort::onNewConnection()
     QTcpSocket* socket = m_tcpServer->nextPendingConnection();
     if (!socket) return;
 
+    if (clientCount() >= kCatMaxClients) {
+        ++m_refusedClients;
+        if (!m_refusalLogClock.isValid() || m_refusalLogClock.hasExpired(10000)) {
+            qCWarning(lcCat) << "CatPort: port" << port() << "already has" << kCatMaxClients
+                             << "clients; refused" << m_refusedClients
+                             << "connection(s), latest from" << socket->peerAddress().toString();
+            m_refusedClients = 0;
+            m_refusalLogClock.start();
+        }
+        socket->abort();
+        socket->deleteLater();
+        return;
+    }
+    // A peer that vanished without closing (a laptop leaving the network)
+    // would otherwise hold its slot until the port is restarted.
+    socket->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
+
     if (m_dialect == CatDialect::Rigctld) {
+        socket->setReadBufferSize(kCatMaxPendingBytes);
         RigctlClient c;
         c.socket   = socket;
         c.protocol = new RigctlProtocol(m_model);
@@ -196,7 +214,7 @@ void CatPort::onNewConnection()
         const auto protocol = std::make_shared<OtrspProtocol>(m_model, m_vfoA, m_vfoB);
         m_otrspClients.append({socket, protocol});
         connect(protocol.get(), &OtrspProtocol::responseReady, socket,
-                [socket](const QByteArray& response) { writeOtrspResponse(socket, response); });
+                [socket](const QByteArray& response) { writeCatReply(socket, response); });
         connect(protocol.get(), &OtrspProtocol::transportClosed,
                 socket, &QTcpSocket::abort, Qt::QueuedConnection);
         connect(socket, &QTcpSocket::readyRead, this, &CatPort::onOtrspData);
@@ -225,24 +243,39 @@ void CatPort::onRigctlData()
     auto* socket = qobject_cast<QTcpSocket*>(sender());
     if (!socket) return;
 
-    for (auto& c : m_rigctlClients) {
-        if (c.socket != socket) continue;
-        c.buffer.append(socket->readAll());
-
-        while (true) {
-            int nlPos = c.buffer.indexOf('\n');
-            if (nlPos < 0) nlPos = c.buffer.indexOf('\r');
-            if (nlPos < 0) break;
-
-            QString line = QString::fromUtf8(c.buffer.left(nlPos)).trimmed();
-            c.buffer.remove(0, nlPos + 1);
-            if (line.isEmpty()) continue;
-
-            QString resp = c.protocol->handleLine(line);
-            if (!resp.isEmpty())
-                socket->write(resp.toUtf8());
+    // handleLine() or a reply write can stop the port or drop this client
+    // synchronously, so the client is looked up again after each of them.
+    const QPointer<QTcpSocket> alive(socket);
+    const auto client = [this, &alive]() -> RigctlClient* {
+        if (!alive) return nullptr;
+        for (auto& c : m_rigctlClients) {
+            if (c.socket == alive) return &c;
         }
-        break;
+        return nullptr;
+    };
+    RigctlClient* c = client();
+    if (!c) return;
+    c->buffer.append(socket->readAll());
+
+    while (true) {
+        int nlPos = c->buffer.indexOf('\n');
+        if (nlPos < 0) nlPos = c->buffer.indexOf('\r');
+        if (nlPos < 0) break;
+
+        QString line = QString::fromUtf8(c->buffer.left(nlPos)).trimmed();
+        c->buffer.remove(0, nlPos + 1);
+        if (line.isEmpty()) continue;
+
+        const QString resp = c->protocol->handleLine(line);
+        if (!client()) return;
+        if (!resp.isEmpty() && !writeCatReply(socket, resp.toUtf8()))
+            return; // being dropped: run none of its remaining commands
+        if (!(c = client())) return;
+    }
+    if (c->buffer.size() > kCatMaxPendingBytes) {
+        qCWarning(lcCat) << "CatPort: rigctld client sent" << c->buffer.size()
+                         << "bytes without a line end; disconnecting";
+        socket->abort(); // its disconnected handler drops *c
     }
 }
 
@@ -288,21 +321,31 @@ void CatPort::onOtrspData()
         const QPointer<QTcpSocket> alive(socket);
         const QByteArray response = protocol->processData(socket->readAll());
         if (alive) {
-            writeOtrspResponse(alive, response);
+            writeCatReply(alive, response);
         }
         return;
     }
 }
 
-void CatPort::writeOtrspResponse(QTcpSocket* socket, const QByteArray& response)
+bool writeCatReply(QTcpSocket* socket, const QByteArray& reply)
 {
-    if (socket->state() != QAbstractSocket::ConnectedState || response.isEmpty()) { return; }
-    if (socket->bytesToWrite() + response.size() > 65536) {
-        qCWarning(lcCat) << "CatPort: disconnecting OTRSP client with excessive queued output";
-        QMetaObject::invokeMethod(socket, &QTcpSocket::abort, Qt::QueuedConnection);
-        return;
+    if (!socket || socket->state() != QAbstractSocket::ConnectedState) { return false; }
+    if (reply.isEmpty()) { return true; }
+    if (socket->bytesToWrite() + reply.size() > kCatMaxPendingBytes) {
+        // Qt sends only from the event loop, so every reply to one batch of
+        // commands is still queued here. Hand the kernel what it will take
+        // before judging, or a reading client's burst looks like a stall.
+        socket->flush();
+        if (socket->state() != QAbstractSocket::ConnectedState) { return false; }
+        if (socket->bytesToWrite() + reply.size() > kCatMaxPendingBytes) {
+            qCWarning(lcCat) << "CatPort: disconnecting a CAT client that leaves"
+                             << socket->bytesToWrite() << "bytes of replies unread";
+            QMetaObject::invokeMethod(socket, &QTcpSocket::abort, Qt::QueuedConnection);
+            return false;
+        }
     }
-    socket->write(response);
+    socket->write(reply);
+    return true;
 }
 
 void CatPort::onOtrspDisconnected()

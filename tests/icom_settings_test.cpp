@@ -7,7 +7,7 @@
 //
 // That matters more for this radio than for most. The Icom protocol does not
 // encrypt the password — it passes it through a fixed, trivially reversible
-// substitution table (icom-oracle §2.5) — so anyone with a LAN packet capture
+// substitution table — so anyone with a LAN packet capture
 // already has it. We cannot fix the radio; what we can avoid is writing the
 // same secret into a settings file that gets attached to bug reports.
 //
@@ -48,6 +48,20 @@ int main(int argc, char** argv)
 
     // ---- the non-secret document round-trips ------------------------------
     IcomSettings::reset();
+    check(!IcomSettings::standbyOnDisconnect(), "standby defaults off");
+    AppSettings::instance().setValue(QStringLiteral("Icom"),
+                                     QStringLiteral(R"({"wakeOnConnect":true})"));
+    check(IcomSettings::wakeOnConnect() && !IcomSettings::standbyOnDisconnect(),
+          "a saved wake-only preference does not authorize standby");
+    IcomSettings::setStandbyOnDisconnect(true);
+    check(IcomSettings::wakeOnConnect() && IcomSettings::standbyOnDisconnect(),
+          "enabling standby preserves the wake preference");
+    IcomSettings::setWakeOnConnect(false);
+    check(!IcomSettings::wakeOnConnect() && IcomSettings::standbyOnDisconnect(),
+          "disabling wake preserves an explicit standby preference");
+    IcomSettings::setStandbyOnDisconnect(false);
+    check(!IcomSettings::standbyOnDisconnect(), "standby can be turned off independently");
+
     // Every Icom connect saves the region combo. The default (Japan / other)
     // is the absence of an entry, so an IC-705 connect stores nothing.
     IcomSettings::setIc7110Market("ic-705.local", 50001, "");
