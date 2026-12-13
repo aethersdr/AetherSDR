@@ -511,6 +511,7 @@ RadioCapabilities AnanBackend::capabilities() const
     c.receiveAudioExport = std::nullopt;
     c.receiveAudioPlayout = std::nullopt;
     c.dspParameterReset = std::nullopt;
+    c.dspParameters = std::nullopt;
     c.receivePanCenterControl = std::nullopt;
     c.receivePanBandwidthControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
                                                          48'000, 1'536'000};

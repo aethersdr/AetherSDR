@@ -5,6 +5,7 @@
 #include "TxController.h"
 #include "models/AprsDigipeaterModel.h"
 #include "models/ModeVocabulary.h"
+#include <QObject>
 #include <QPointer>
 #include <QScopeGuard>
 #include "core/AudioCompressionPolicy.h"
@@ -2292,6 +2293,9 @@ RadioModel::RadioModel(QObject* parent)
             this, &RadioModel::panNoiseFloorRangeAvailabilityChanged);
     qRegisterMetaType<SliceDspRequest>();
     qRegisterMetaType<DspParameterResetTarget>();
+    qRegisterMetaType<DspParameter>();
+    qRegisterMetaType<DspParameterRequest>();
+    qRegisterMetaType<DspParameterValues>();
     qRegisterMetaType<SliceAudioRequest>();
     qRegisterMetaType<SliceSquelchRequest>();
     qRegisterMetaType<SliceWfmRequest>();
@@ -11200,7 +11204,8 @@ void RadioModel::reportReceiveDispatch(ReceiveDispatch result, const QString& op
 }
 
 QString RadioModel::dspParameterResetUnavailableReason(const SliceModel* source, quint64 session,
-                                                        DspParameterResetTarget target) const
+                                                        DspParameterResetTarget target,
+                                                        const RadioCapabilities* snapshot) const
 {
     if (QThread::currentThread() != thread() || !validDspParameterResetTarget(target)) {
         return tr("Invalid DSP parameter reset request");
@@ -11213,7 +11218,8 @@ QString RadioModel::dspParameterResetUnavailableReason(const SliceModel* source,
         || isSlotForeign(source->sliceId())) {
         return tr("DSP parameter reset requires a current, owned slice in this session");
     }
-    const std::optional<DspParameterResetControl> control = backendCapabilities().dspParameterReset;
+    const std::optional<DspParameterResetControl> control = snapshot
+        ? snapshot->dspParameterReset : backendCapabilities().dspParameterReset;
     if (!control) {
         return tr("Requires radio DSP parameter reset support (Flex SmartSDR 4.3.16 or later)");
     }
@@ -11237,12 +11243,127 @@ QString RadioModel::dspParameterResetUnavailableReason(const SliceModel* source,
 }
 
 bool RadioModel::requestDspParameterReset(SliceModel* source, quint64 session,
-                                         DspParameterResetTarget target)
+                                         DspParameterResetTarget target,
+                                         const RadioControlCompletion& completion)
 {
     if (!dspParameterResetUnavailableReason(source, session, target).isEmpty()) {
         return false;
     }
-    return m_backend->requestDspParameterReset(source->sliceId(), target) == ReceiveDispatch::Dispatched;
+    const RadioControlFence fence = dspCommandFence(source, session, target, std::nullopt);
+    return m_backend->requestDspParameterReset(source->sliceId(), target, fence, completion)
+        == ReceiveDispatch::Dispatched;
+}
+
+QString RadioModel::dspParameterUnavailableReason(const SliceModel* source, quint64 session,
+                                                  std::optional<DspParameter> parameter,
+                                                  const RadioCapabilities* snapshot) const
+{
+    const DspParameterSpec* spec = parameter ? dspParameterSpec(*parameter) : nullptr;
+    if (QThread::currentThread() != thread() || (parameter && !spec)) {
+        return tr("Invalid advanced DSP parameter request");
+    }
+    if (!isConnected() || !m_backend) {
+        return tr("Connect to a radio to edit advanced DSP parameters");
+    }
+    if (!source || m_stagingReceiveModels || session != m_receiveControlGeneration
+        || slice(source->sliceId()) != source || !m_ownedSliceIds.contains(source->sliceId())
+        || isSlotForeign(source->sliceId())) {
+        return tr("Advanced DSP parameters require a current, owned slice in this session");
+    }
+    const std::optional<DspParameterControl> control = snapshot
+        ? snapshot->dspParameters : backendCapabilities().dspParameters;
+    if (!control) {
+        return tr("Advanced DSP parameters require supported radio firmware (Flex SmartSDR 4.3.16 or later)");
+    }
+    if (parameter && !control->supports(*parameter)) {
+        return tr("This radio model does not support this advanced DSP parameter");
+    }
+    const bool notch = spec && (spec->algorithm == DspParameterResetTarget::Anf
+        || spec->algorithm == DspParameterResetTarget::Anfl
+        || spec->algorithm == DspParameterResetTarget::Anft);
+    const std::optional<QString> reportedMode = source->receiveObservation().mode;
+    if (source->externalReceiveReplacementActive() || !reportedMode
+        || *reportedMode != source->mode() || !control->modes.contains(*reportedMode)
+        || (notch && !control->notchModes.contains(*reportedMode))) {
+        return tr("Advanced DSP parameters are unavailable for this receive mode");
+    }
+    if (control->advancedAccess != DspParameterResetControl::AdvancedAccess::Granted) {
+        return control->advancedAccess == DspParameterResetControl::AdvancedAccess::Unknown
+            ? tr("Waiting for Advanced Noise Mitigation entitlement from the radio")
+            : tr("Advanced DSP parameters require Advanced Noise Mitigation entitlement");
+    }
+    if (parameter && !source->dspParameter(*parameter)) {
+        return tr("Waiting for the radio to report this DSP parameter");
+    }
+    return {};
+}
+
+bool RadioModel::requestDspParameter(SliceModel* source, quint64 session,
+                                    const DspParameterRequest& request,
+                                    const RadioControlCompletion& completion)
+{
+    if (!request.valid() || !dspParameterUnavailableReason(source, session, request.parameter).isEmpty()) {
+        return false;
+    }
+    const SessionCommandGuard editGuard = m_sessionCommands.request();
+    const RadioControlFence fence = dspCommandFence(source, session,
+        dspParameterSpec(request.parameter)->algorithm, request.parameter, editGuard);
+    return m_backend->requestDspParameter(source->sliceId(), request, fence, completion, editGuard)
+        == ReceiveDispatch::Dispatched;
+}
+
+RadioControlFence RadioModel::dspCommandFence(SliceModel* source, quint64 session,
+                                             DspParameterResetTarget target,
+                                             std::optional<DspParameter> parameter,
+                                             const SessionCommandGuard& editGuard)
+{
+    const QPointer<RadioModel> owner(this);
+    const QPointer<SliceModel> original(source);
+    const QPointer<IRadioBackend> backend(m_backend.get());
+    const quint64 receiverGeneration = m_backendReceiverGeneration;
+    const quint64 sliceGeneration = source->receiveSessionGeneration();
+    const RadioControlFence current = [owner, original, backend, receiverGeneration,
+                                      sliceGeneration, session, parameter, target] {
+        return owner && original && backend && QThread::currentThread() == owner->thread()
+            && receiverGeneration == owner->m_backendReceiverGeneration
+            && session == owner->m_receiveControlGeneration
+            && owner->m_backend.get() == backend.data()
+            && sliceGeneration == original->receiveSessionGeneration()
+            && (parameter ? owner->dspParameterUnavailableReason(original.data(), session, parameter)
+                          : owner->dspParameterResetUnavailableReason(original.data(), session, target)).isEmpty();
+    };
+    // A changed base cancels the queued setter permanently. Once written, its
+    // own echo must not cancel the accepted reply's readback. Losing authority
+    // retires both operations, even if the same slice ID becomes available again.
+    const SessionCommandGuard guard = m_sessionCommands.request();
+    const auto watch = std::make_shared<QObject>();
+    const auto recheck = [current, guard] {
+        if (!current()) {
+            guard.cancel();
+        }
+    };
+    if (parameter) {
+        const std::optional<int> base = source->dspParameter(*parameter);
+        connect(source, &SliceModel::dspParametersChanged, watch.get(),
+                [original, field = *parameter, base, editGuard] {
+            if (!original || original->dspParameter(field) != base) {
+                editGuard.cancel();
+            }
+        });
+    }
+    connect(this, &RadioModel::slotOccupancyChanged, watch.get(), recheck);
+    connect(this, &RadioModel::licenseFeaturesChanged, watch.get(), recheck);
+    connect(this, &RadioModel::capabilitiesChanged, watch.get(), recheck);
+    connect(this, &RadioModel::infoChanged, watch.get(), recheck);
+    connect(source, &SliceModel::modeChanged, watch.get(), recheck);
+    connect(source, &SliceModel::externalReceiveReplacementChanged, watch.get(), recheck);
+    connect(source, &SliceModel::receiveObservationChanged, watch.get(), recheck);
+    connect(source, &SliceModel::dspParametersChanged, watch.get(), recheck);
+    connect(source, &QObject::destroyed, watch.get(), [guard] { guard.cancel(); });
+    const RadioControlFence pending = [current, guard, watch] {
+        return guard.current() && current();
+    };
+    return pending.withWriteGuard(guard);
 }
 
 void RadioModel::dispatchSliceDsp(const SliceDspRequest& request)

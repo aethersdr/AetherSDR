@@ -1995,6 +1995,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.receiveAudioExport = std::nullopt;
     c.receiveAudioPlayout = std::nullopt;
     c.dspParameterReset = std::nullopt;
+    c.dspParameters = std::nullopt;
     c.receivePanCenterControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
         static_cast<qint64>(kTuningMinHz), static_cast<qint64>(kTuningMaxHz)};
     c.receivePanBandwidthControl = std::nullopt;
