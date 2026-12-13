@@ -741,7 +741,8 @@ private:
         QDeadlineTimer releaseDeadline{QDeadlineTimer::Forever};
     };
     void queuePendingTrxRequest(PendingTrxRequest next);
-    void declineHeldKeyUp();
+    // Refuses the held key-up with trx:<n>,false; and retires its request.
+    void declineHeldKeyUp(const char* reason);
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
     quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand

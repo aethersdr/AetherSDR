@@ -91,6 +91,7 @@ constexpr int kIcomTciUnkeySettleMs = 500;
 // report receive before it is refused, so that a transmitter kept keyed by
 // something else (operator MOX) cannot pick it up much later.
 constexpr int kTciPttReleaseHoldMs = 1250;
+constexpr const char* kHeldKeyUpTimedOut = "the radio did not finish the previous unkey in time";
 
 // A Flex band change drops TX for up to ~340 ms (observed, not specified), so
 // the GUI split state is published once this has passed. If a slow machine
@@ -2950,7 +2951,7 @@ void TciServer::drainDeferredRoutingAndPtt()
     if (m_pendingTrxRequest->waitingForDax) { return; }
     // A delayed event loop can deliver a readback before an overdue timer.
     if (m_pendingTrxRequest->heldForRelease && m_pendingTrxRequest->releaseDeadline.hasExpired()) {
-        declineHeldKeyUp();
+        declineHeldKeyUp(kHeldKeyUpTimedOut);
         return;
     }
 
@@ -3052,17 +3053,16 @@ void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxReq
     QTimer::singleShot(kTciPttReleaseHoldMs, Qt::PreciseTimer, this, [this, generation] {
         if (generation == m_heldKeyUpGeneration && m_pendingTrxRequest
             && m_pendingTrxRequest->heldForRelease) {
-            declineHeldKeyUp();
+            declineHeldKeyUp(kHeldKeyUpTimedOut);
         }
     });
 }
 
-void TciServer::declineHeldKeyUp()
+void TciServer::declineHeldKeyUp(const char* reason)
 {
     const PendingTrxRequest pending = *m_pendingTrxRequest;
     m_pendingTrxRequest.reset();
-    qCWarning(lcCat) << "TCI PTT: trx" << pending.request.trx
-                     << "declined - the radio did not finish the previous unkey in time";
+    qCWarning(lcCat) << "TCI PTT: trx" << pending.request.trx << "declined -" << reason;
     if (pending.client) {
         const QPointer<TciServer> self(this);
         retireTrxRequest(pending.client, pending.txRequest);
@@ -5953,6 +5953,13 @@ void TciServer::requestTciPttOff()
 
 void TciServer::abortTciPtt()
 {
+    // Teardown cancels the Icom unkey barrier below. A key-up held behind it
+    // would otherwise replay on the next drain before CI-V confirms receive.
+    // Checked first: isAwaitingConfirmation() is false once cancel() has run.
+    if (m_icomUnkeySettle.isAwaitingConfirmation() && m_pendingTrxRequest
+        && m_pendingTrxRequest->heldForRelease) {
+        declineHeldKeyUp("the transmit session ended before the radio confirmed receive");
+    }
     const bool hadSession = m_tciPttClient || m_tciPttRequestedOn || m_tciPttConfirmedOn;
     const bool pendingKeyUp = m_tciPttRequestedOn && !m_tciPttConfirmedOn;
     ++m_tciPttGeneration;
