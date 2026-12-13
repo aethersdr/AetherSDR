@@ -244,7 +244,20 @@ void profileResetAndStaleEdits()
     QTest::mousePress(f.apply(P::NrDelay), Qt::LeftButton);
     publishFlexSliceStatus(*f.backend, 0, {{"nr_delay", "25"}});
     QTest::mouseRelease(f.apply(P::NrDelay), Qt::LeftButton);
-    check(f.commands.isEmpty() && !f.apply(P::NrDelay)->isEnabled(), "same-value profile/reset echo retires an in-flight edit");
+    check(f.commands.isEmpty() && f.apply(P::NrDelay)->isEnabled()
+        && qobject_cast<QSpinBox*>(f.editor(P::NrDelay))->value() == 26,
+        "a same-value report during a held Apply cancels the click and keeps the draft");
+    {
+        Fixture held;
+        held.edit(P::NrWindow, 128);
+        QTest::mousePress(held.apply(P::NrWindow), Qt::LeftButton);
+        publishFlexSliceStatus(*held.backend, 0, kStatus);
+        QTest::mouseRelease(held.apply(P::NrWindow), Qt::LeftButton);
+        check(held.commands.isEmpty(), "the held click a full replay lands on sends nothing");
+        held.apply(P::NrWindow)->click();
+        check(held.commands == QStringList{"slice set 0 nr_wlen=128"}, "a second press sends the kept draft");
+    }
+    f.edit(P::NrDelay, 25);
     f.edit(P::NrDelay, 26);
     QMetaObject::invokeMethod(f.apply(P::NrDelay), "pressed", Qt::DirectConnection);
     RadioModelSliceLifecycleTestAccess::license(f.radio, "0");

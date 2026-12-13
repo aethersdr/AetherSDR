@@ -535,8 +535,9 @@ void DspAdvancedControls::syncRow(Row& row, bool selected, const RadioCapabiliti
         row.clear();
     } else if (row.edit && !current(row, *row.edit)) {
         // A full subscription replay repeats the other fields. Preserve their
-        // drafts only while the base value and slice session still match.
-        if ((row.pressed && row.apply->isDown()) || row.edit->original != *observed
+        // drafts only while the base value and slice session still match. A
+        // report during a held Apply cancels that click, not the draft.
+        if (row.edit->original != *observed
             || row.edit->session != m_radio->receiveControlSession()
             || row.edit->sliceGeneration != m_slice->receiveSessionGeneration()) {
             row.clear();
