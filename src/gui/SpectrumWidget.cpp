@@ -10315,8 +10315,10 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
     const int y = static_cast<int>(ev->position().y());
 
     // Save press position for single-click-to-tune drag threshold
-    if (ev->button() == Qt::LeftButton)
+    if (ev->button() == Qt::LeftButton) {
+        m_spotClickConsumed = false;
         m_clickPressPos = ev->position().toPoint();
+    }
 
     // Click on prop forecast overlay → open dashboard
     if (ev->button() == Qt::LeftButton && !m_propClickRect.isNull()) {
@@ -10466,7 +10468,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
                 return;
             }
 
-            beginPanDrag(static_cast<int>(ev->position().x()));
+            beginPanDrag(*ev);
             setSpectrumCursor(Qt::ClosedHandCursor);
             ev->accept();
             return;
@@ -11166,7 +11168,7 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
     }
 
     // Click in FFT area → start pan drag (tune on double-click only)
-    beginPanDrag(static_cast<int>(ev->position().x()));
+    beginPanDrag(*ev);
     setSpectrumCursor(Qt::ClosedHandCursor);
     ev->accept();
 }
@@ -11371,10 +11373,12 @@ void SpectrumWidget::endBandwidthDrag()
     finishFrequencyRangeSettleUpdate();
 }
 
-void SpectrumWidget::beginPanDrag(int startX)
+void SpectrumWidget::beginPanDrag(const QMouseEvent& press)
 {
     m_draggingPan = true;
-    m_panDragStartX = startX;
+    m_panDragFromTouch = press.source() == Qt::MouseEventSynthesizedByQt
+        || press.source() == Qt::MouseEventSynthesizedBySystem;
+    m_panDragStartX = static_cast<int>(press.position().x());
     m_panDragStartCenter = m_centerMhz;
     m_panDragWaterfallFrameCenterMhz = m_centerMhz;
     m_panDragLastCommandCenterMhz = m_centerMhz;
@@ -11386,6 +11390,25 @@ void SpectrumWidget::beginPanDrag(int startX)
     if (m_panDragSettleTimer) {
         m_panDragSettleTimer->stop();
     }
+}
+
+void SpectrumWidget::endPanDrag()
+{
+    m_draggingPan = false;
+    if (m_panDragSettleTimer) {
+        m_panDragSettleTimer->stop();
+    }
+    applyPanDragCenter(panGeometryConfirmationRequired()
+                           ? m_panDragPendingCenterMhz : m_centerMhz, true);
+    commitFrequencyPreview();
+    m_panDragWaterfallFrameCenterMhz = m_centerMhz;
+    emit panDragSettled(m_centerMhz, m_bandwidthMhz);
+    m_panDragPendingCenterValid = false;
+    m_panDragDeferredUpdateScheduled = false;
+    m_panDragWaterfallClock.invalidate();
+    m_panDragCommandClock.invalidate();
+    setSpectrumCursor(Qt::CrossCursor);
+    if (s_starstruckSound) { s_starstruckSound->stop(); }
 }
 
 void SpectrumWidget::applyPanDragCenter(double newCenterMhz, bool force)
@@ -12119,21 +12142,7 @@ void SpectrumWidget::mouseReleaseEvent(QMouseEvent* ev)
         return;
     }
     if (m_draggingPan) {
-        m_draggingPan = false;
-        if (m_panDragSettleTimer) {
-            m_panDragSettleTimer->stop();
-        }
-        applyPanDragCenter(panGeometryConfirmationRequired()
-                               ? m_panDragPendingCenterMhz : m_centerMhz, true);
-        commitFrequencyPreview();
-        m_panDragWaterfallFrameCenterMhz = m_centerMhz;
-        emit panDragSettled(m_centerMhz, m_bandwidthMhz);
-        m_panDragPendingCenterValid = false;
-        m_panDragDeferredUpdateScheduled = false;
-        m_panDragWaterfallClock.invalidate();
-        m_panDragCommandClock.invalidate();
-        setSpectrumCursor(Qt::CrossCursor);
-        if (s_starstruckSound) s_starstruckSound->stop();
+        endPanDrag();
 
         // Single-click-to-tune: if the mouse didn't move during the
         // "pan drag", treat it as a click-to-tune instead
@@ -12437,21 +12446,29 @@ bool SpectrumWidget::event(QEvent* ev)
         auto* gestureEvent = static_cast<QGestureEvent*>(ev);
         if (auto* pinch = static_cast<QPinchGesture*>(
                 gestureEvent->gesture(Qt::PinchGesture))) {
-            // scaleFactor() is the incremental scale since the previous update:
-            // > 1 = fingers apart = zoom in = narrower BW, so the bandwidth
-            // multiplier is its reciprocal. centerPoint() is in global/screen
-            // coordinates, matching frequencyCanvasFractionAtGlobal().
-            // Only act on Started/Updated with a real scale change: Qt's
-            // recognizer re-delivers the last incremental scaleFactor() on the
-            // terminal GestureFinished/Canceled event, which would otherwise
-            // apply the final pinch step a second time on finger-lift.
+            // Qt can keep sending mouse moves for the first finger after
+            // the second finger lands. End that drag before the first zoom
+            // so neither its next move nor its release can pan or tune.
+            if (pinch->state() == Qt::GestureStarted && m_draggingPan && m_panDragFromTouch) {
+                m_spotClickConsumed = true;
+                endPanDrag();
+            }
+            // Qt repeats the last incremental scale on finish/cancel.
             const qreal scale = pinch->scaleFactor();
             if ((pinch->state() == Qt::GestureStarted
                  || pinch->state() == Qt::GestureUpdated)
                 && pinch->changeFlags().testFlag(QPinchGesture::ScaleFactorChanged)
                 && scale > 0.0 && !qFuzzyCompare(scale, qreal(1.0))) {
-                applyAnchoredZoom(1.0 / static_cast<double>(scale),
-                                  pinch->centerPoint());
+#ifdef Q_OS_MACOS
+                // Qt's Mac recognizer stores the center in widget coordinates
+                // and the current cursor position in the global hot spot.
+                const QPointF anchor = pinch->hasHotSpot() ? pinch->hotSpot()
+                                                           : mapToGlobal(pinch->centerPoint());
+#else
+                // Touchscreens report the global midpoint. The hot spot is one finger.
+                const QPointF anchor = pinch->centerPoint();
+#endif
+                applyAnchoredZoom(1.0 / static_cast<double>(scale), anchor);
             }
             gestureEvent->accept(pinch);
             return true;

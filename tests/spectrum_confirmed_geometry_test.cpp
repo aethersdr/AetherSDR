@@ -20,6 +20,11 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QPointingDevice>
+#ifndef Q_OS_MACOS
+#include <QtTest/qtesttouch.h>
+#endif
 #include <QWheelEvent>
 #include <QThread>
 #include <QTimer>
@@ -27,6 +32,7 @@
 #include <QPushButton>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 
 using namespace AetherSDR;
 
@@ -157,6 +163,75 @@ void wait(int ms)
     }
 }
 bool near(double a, double b) { return std::abs(a - b) < 1e-10; }
+
+// Dispatch through Qt so the platform pinch recognizer sees the native events.
+// A nonzero window origin exposes a second conversion from screen coordinates.
+int checkWaterfallPinch()
+{
+    int failures = 0;
+    // A SpectrumWidget takes most of the default Windows thread stack.
+    auto pan = std::make_unique<SpectrumWidget>();
+    pan->setWindowFlags(Qt::FramelessWindowHint);
+    pan->setGeometry(96, 32, 276, 240);
+    pan->show();
+    QApplication::processEvents();
+    pan->setBandwidthLimits(0.01, 2.16);
+    const int y = pan->height() - pan->waterfallPixelHeight() / 2;
+    for (const double fraction : {0.25, 0.5, 0.75}) {
+        pan->setViewLocked(false);
+        pan->setFrequencyRangeImmediate(14.2, 0.4);
+        const QPointF local(fraction * pan->contentWidth(), y);
+        const QPointF global = pan->mapToGlobal(local);
+        const auto send = [&](Qt::NativeGestureType type, double delta) {
+            QNativeGestureEvent event(type, QPointingDevice::primaryPointingDevice(),
+                                      2, local, local, global, delta, QPointF());
+            QApplication::sendEvent(pan.get(), &event);
+        };
+        const auto frequencyAtCursor = [&] {
+            return pan->centerMhz() + (fraction - 0.5) * pan->bandwidthMhz();
+        };
+        const auto pinch = [&](double delta, double expectedSpan) {
+            const double anchor = frequencyAtCursor();
+            send(Qt::BeginNativeGesture, 0.0);
+            send(Qt::ZoomNativeGesture, delta);
+            send(Qt::EndNativeGesture, 0.0);
+            const bool ok = global.x() > local.x() && near(pan->bandwidthMhz(), expectedSpan)
+                && near(frequencyAtCursor(), anchor);
+            std::printf("[%s] waterfall pinch at %.2f, delta %g, locked %d, %.9f -> %.9f MHz\n",
+                        ok ? "OK" : "FAIL", fraction, delta, pan->viewLocked(),
+                        anchor, frequencyAtCursor());
+            failures += !ok;
+        };
+        pinch(0.25, 0.32);
+        pinch(-0.20, 0.4);
+        pan->setViewLocked(true);
+        pinch(0.25, 0.4);
+    }
+#ifndef Q_OS_MACOS
+    // The standard Qt recognizer sees the first contact as a mouse press
+    // before the second contact turns that one-finger drag into a pinch.
+    pan->setViewLocked(false);
+    pan->setFrequencyRangeImmediate(14.2, 0.4);
+    pan->setSingleClickTune(true);
+    bool tuned = false;
+    QObject::connect(pan.get(), &SpectrumWidget::frequencyClicked, pan.get(),
+                     [&](double) { tuned = true; });
+    const int x = pan->contentWidth() * 3 / 4;
+    auto stroke = QTest::touchEvent(pan.get(), QTest::createTouchDevice(), false);
+    stroke.press(0, QPoint(x - 28, y), pan.get()).commit();
+    stroke.stationary(0).press(1, QPoint(x + 28, y), pan.get()).commit();
+    stroke.move(0, QPoint(x - 32, y), pan.get()).move(1, QPoint(x + 32, y), pan.get()).commit();
+    const double span = pan->bandwidthMhz();
+    const double midpoint = pan->centerMhz() + 0.25 * span;
+    stroke.release(0, QPoint(x - 32, y), pan.get()).release(1, QPoint(x + 32, y), pan.get()).commit();
+    const bool ok = span < 0.4 && near(midpoint, 14.3) && !pan->panDragActive() && !tuned
+        && near(pan->bandwidthMhz(), span) && near(pan->centerMhz() + 0.25 * span, 14.3);
+    std::printf("[%s] waterfall pinch after one finger, midpoint %.9f MHz, tuned %d\n",
+                ok ? "OK" : "FAIL", midpoint, tuned);
+    failures += !ok;
+#endif
+    return failures;
+}
 
 // Registered with QT_SCALE_FACTOR=2 (a Retina screen). A FLEX-8600 on 4.3.16
 // stops FFT and waterfall data for every client at xpixels 4093 or more.
@@ -457,12 +532,12 @@ int main(int argc, char** argv)
         return runFlexSquelchBridgeFixture(app);
     }
     if (app.arguments().contains(QStringLiteral("--pan-pixels-retina"))) {
-        return runPanPixelsAtRetinaScale();
+        return runPanPixelsAtRetinaScale() + checkWaterfallPinch();
     }
     if (app.arguments().contains(QStringLiteral("--trace-bins"))) {
         return runTraceBins();
     }
-    int failures = 0;
+    int failures = checkWaterfallPinch();
     const auto check = [&](bool ok, const char* name) {
         std::printf("[%s] %s\n", ok ? "OK" : "FAIL", name);
         failures += !ok;
