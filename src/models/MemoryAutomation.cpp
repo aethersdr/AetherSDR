@@ -133,8 +133,7 @@ QJsonObject outcome(const QString& name, const QJsonObject& store, const QString
 {
     QJsonObject r{{"ok", name == "confirmed"}, {"outcome", name}, {"store", store}};
     if (!reason.isEmpty()) {
-        r["reason"] = reason.startsWith("invalid_field:") || reason.startsWith("unsupported_field:")
-            ? reason.section(':', 0, 0) : reason;
+        r["reason"] = reason;
         r["error"] = reason;
     }
     return r;
@@ -223,7 +222,11 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
         m_unverifiedRadioSlots.clear();
         m_currentStore = storeId;
     }
-    const auto refuse = [&](const QString& reason) { reply(outcome("refused", original, reason)); };
+    const auto refuse = [&](const QString& reason, const QString& detail = {}) {
+        auto response = outcome("refused", original, reason);
+        if (!detail.isEmpty()) { response["error"] = detail; }
+        reply(response);
+    };
     const bool create = action == "create", edit = action == "update", remove = action == "delete";
     QSet<QString> keys;
     if (action == "list") {
@@ -242,12 +245,12 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
     }
     for (const auto& key : params.keys()) {
         if (!keys.contains(key)) {
-            refuse("invalid_field:" + key);
+            refuse("invalid_field", key);
             return;
         }
     }
     if ((create || params.contains("store")) && params["store"].toString().isEmpty()) {
-        refuse("invalid_field:store");
+        refuse("invalid_field", "store");
         return;
     }
     if ((create || params.contains("store")) && params["store"] != storeId) {
@@ -259,7 +262,7 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
         for (const QString& key : {"minHz", "maxHz"}) {
             const auto val = params.value(key);
             if (!val.isUndefined() && (!val.isDouble() || val.toInteger(-1) < 0)) {
-                refuse("invalid_field:" + key);
+                refuse("invalid_field", key);
                 return;
             }
         }
@@ -289,7 +292,7 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
     if (!create) {
         const QString id = params["id"].toString();
         if (id.isEmpty()) {
-            refuse("invalid_field:id");
+            refuse("invalid_field", "id");
             return;
         }
         if (!id.startsWith(storeId + ":")) {
@@ -309,7 +312,7 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
             return;
         }
         if (params["revision"].toString().isEmpty()) {
-            refuse("invalid_field:revision");
+            refuse("invalid_field", "revision");
             return;
         }
         if (m_unverifiedRadioSlots.contains(index)
@@ -328,12 +331,12 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
         QJsonObject remaining = supplied;
         for (const auto& f : fields()) {
             if (remaining.contains(f.key) && !f.patch(remaining.take(f.key), patch)) {
-                refuse("invalid_field:" + f.key);
+                refuse("invalid_field", f.key);
                 return;
             }
         }
         if (!remaining.isEmpty()) {
-            refuse("unsupported_field:" + remaining.keys().first());
+            refuse("unsupported_field", remaining.keys().first());
             return;
         }
         if (!patch.valid() || (create && (!patch.name || patch.name->trimmed().isEmpty() || !patch.group ||
@@ -343,13 +346,13 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
         }
     }
     if (patch.toneValue && std::round(*patch.toneValue * 10.0) / 10.0 != *patch.toneValue) {
-        refuse("invalid_field:toneValue");
+        refuse("invalid_field", "toneValue");
         return;
     }
     if (patch.toneMode && !m_model.usesLocalMemoryBank()) {
         const QString tone = MemoryFields::toneModeToWire(*patch.toneMode);
         if (tone != "off" && tone != "ctcss_tx") {
-            refuse("unsupported_field:toneMode");
+            refuse("unsupported_field", "toneMode");
             return;
         }
     }

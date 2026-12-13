@@ -638,7 +638,12 @@ void bridgeBankProof()
         auto data = fields;
         for (auto it = bad.begin(); it != bad.end(); ++it) { data.insert(it.key(), it.value()); }
         invalid["fields"] = data;
-        check(call("create", invalid)["outcome"] == "refused" && model.memories().isEmpty(),
+        const auto refused = call("create", invalid);
+        if (bad.contains("toneValue")) {
+            check(refused["reason"] == "invalid_field" && refused["error"] == "toneValue",
+                  "field refusals use the same error envelope as net reminders");
+        }
+        check(refused["outcome"] == "refused" && model.memories().isEmpty(),
               "invalid edges and sub-tenth tones cannot create rows or reserve the request ID");
     }
     const auto created = call("create",params);
