@@ -4,6 +4,7 @@
 #include "TestSettingsProfile.h"
 #include "SeamThreadAffinityProbe.h"
 #include "core/AutomationServer.h"
+#include "core/backends/SessionCommandGuard.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "core/backends/sim/SimBackend.h"
 #include "gui/VfoWidget.h"
@@ -42,6 +43,10 @@ public:
 };
 class RadioModelSliceLifecycleTestAccess {
 public:
+    static void startCommands(RadioModel& radio)
+    {
+        radio.m_sessionCommands = SessionCommandGuard::create();
+    }
     static void identity(RadioModel& radio, const QString& model, const QString& version)
     {
         radio.m_model = model;
@@ -84,6 +89,7 @@ public:
     static void reclaim(RadioModel& radio)
     {
         radio.stageSessionModelsForReconnect();
+        startCommands(radio);
         radio.beginStatusSession();   // as the reconnect's connect does
         identity(radio, QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
         own(radio, true);
@@ -119,6 +125,7 @@ struct Fixture {
         auto owned = std::make_unique<ConnectedFlex>();
         backend = owned.get();
         radio.setBackendForTest(std::move(owned), QStringLiteral("flex"));
+        RadioModelSliceLifecycleTestAccess::startCommands(radio);
         backend->setModelProvider([this] { return radio.model(); });
         backend->setFirmwareVersionProvider([this] { return radio.softwareVersion(); });
         backend->setDspResetLicenseProvider([this]() -> std::optional<bool> {

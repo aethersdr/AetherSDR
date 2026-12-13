@@ -467,7 +467,16 @@ public:
     // receiveAudioControl record: its authorization/readback contract is
     // narrower than the existing desktop controls. Unsupported is explicit,
     // never acceptance through an inherited empty implementation hook.
-    virtual ReceiveDispatch requestDspParameterReset(int, DspParameterResetTarget)
+    virtual ReceiveDispatch requestDspParameterReset(int, DspParameterResetTarget,
+                                                     const RadioControlFence& = {},
+                                                     const RadioControlCompletion& = {})
+    { return ReceiveDispatch::Unsupported; }
+    // A radio reply that arrives once the fence no longer holds reaches the
+    // completion as Cancelled, carrying the radio's code.
+    virtual ReceiveDispatch requestDspParameter(int, const DspParameterRequest&,
+                                                const RadioControlFence& = {},
+                                                const RadioControlCompletion& = {},
+                                                const std::optional<SessionCommandGuard>& = std::nullopt)
     { return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestSliceDsp(int, const SliceDspRequest&)
     { return ReceiveDispatch::Unsupported; }

@@ -5762,6 +5762,20 @@ does not establish whether their setters echo on every firmware version.
 The aetherd panadapter resource exposes the same Average/FPS request provenance
 and last radio publications as the bridge, including same-value confirmations.
 
+### Advanced radio DSP observations
+
+`get slice <id>` includes `advancedDsp`, with 17 neutral parameter names
+(`nrDelay`, `nrWindow`, `nrIsdft`, `nrAdapt`, corresponding `anf*`,
+`nrlDelay`/`nrlTaps`/`nrlLeakage`, corresponding `anfl*`, `anftMinDb`,
+`anftToneDiff`, `nrfWindow`). Unobserved values are JSON null. Mode choices are
+canonical strings; numbers are validated radio reports. Requests do not update
+these observations. Open the DSP tab and click `advancedDspButton` to show
+`advancedDspControls`. Select an algorithm by its tab label on `advancedDspAlgorithm`.
+For each parameter, `nrDelayConfirmed`, `nrDelayEditor`, `nrDelayApply` and
+`nrDelayError` illustrate the naming pattern. Editing alone sends no command.
+Apply requests one field on the current owned slice. The radio, mode, session
+and entitlement checks still apply.
+
 ### VOX shortcut admission probe
 
 With an isolated demo app launched using `AETHER_AUTOMATION_NO_TX=1` and

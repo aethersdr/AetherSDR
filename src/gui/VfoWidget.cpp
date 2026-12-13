@@ -1,4 +1,5 @@
 #include "VfoWidget.h"
+#include "DspAdvancedControls.h"
 #include "AudioButtonIcon.h"
 
 #include <QList>
@@ -2171,8 +2172,6 @@ void VfoWidget::buildTabContent()
             }
             updateDspParameterResetControls();
         });
-        updateDspParameterResetControls();
-
         // Shared DSP-level row — one slider that re-targets based on which
         // leveled DSP is most recently turned on.  Hidden when the active
         // target is None (no leveled DSP on, or only RNN / ANFT / APF on).
@@ -2803,6 +2802,34 @@ void VfoWidget::buildTabContent()
             m_fmContainer->hide();
             dspVb->addWidget(m_fmContainer);
         }
+
+        m_advancedDspButton = new QPushButton(tr("Advanced DSP…"));
+        m_advancedDspButton->setObjectName(QStringLiteral("advancedDspButton"));
+        m_advancedDspButton->setAccessibleName(tr("Advanced DSP"));
+        m_advancedDspButton->setFixedHeight(22);
+        ThemeManager::instance().applyStyleSheet(m_advancedDspButton, resetStyle + QStringLiteral(
+            "QPushButton { font: bold 11px 'Inter'; }"));
+        dspVb->addWidget(m_advancedDspButton);
+        connect(m_advancedDspButton, &QPushButton::clicked, this, [this] {
+            if (!m_radioModel || !m_dspResetSlice
+                || !m_radioModel->dspParameterUnavailableReason(m_dspResetSlice,
+                        m_radioModel->receiveControlSession()).isEmpty()) {
+                return;
+            }
+            if (!m_advancedDsp) {
+                auto* panel = new DspAdvancedControls(this);
+                m_advancedDsp = panel;
+                panel->setAttribute(Qt::WA_DeleteOnClose);
+                panel->setContext(m_radioModel, m_dspResetSlice);
+                connect(panel, &QDialog::finished, this, [this, panel] {
+                    if (m_advancedDsp == panel) {
+                        m_advancedDsp.clear();
+                    }
+                });
+            }
+            m_advancedDsp->showAndActivate();
+        });
+        updateDspParameterResetControls();
 
         // Leveled DSP buttons retarget the shared slider on each toggle.
         // ON pushes onto the activation stack (most recent at top); OFF
@@ -5023,6 +5050,9 @@ void VfoWidget::setSlice(SliceModel* slice)
     m_slice = slice;
     syncAutoAgcThreshold();
     m_dspResetSlice = slice;
+    if (m_advancedDsp) {
+        m_advancedDsp->setContext(m_radioModel, slice);
+    }
     m_dspResetIntentArmed = false;
     updateDspParameterResetControls();
     setProperty("sliceId", m_slice ? m_slice->sliceId() : -1);
@@ -7086,9 +7116,22 @@ void VfoWidget::updateDspParameterResetControls()
     if (!m_dspResetButton || !m_dspResetTarget) {
         return;
     }
-    const auto unavailableReason = [this](DspParameterResetTarget target) {
+    const RadioCapabilities caps = m_radioModel ? m_radioModel->backendCapabilities() : RadioCapabilities{};
+    if (m_advancedDspButton) {
+        const QString unavailable = m_radioModel
+            ? m_radioModel->dspParameterUnavailableReason(m_dspResetSlice, m_radioModel->receiveControlSession(),
+                                                         std::nullopt, &caps)
+            : tr("Connect to a radio to edit advanced DSP parameters");
+        const QString hint = unavailable.isEmpty()
+            ? tr("Open advanced DSP parameters for this slice") : unavailable;
+        m_advancedDspButton->setEnabled(unavailable.isEmpty());
+        m_advancedDspButton->setToolTip(hint);
+        m_advancedDspButton->setAccessibleDescription(hint);
+    }
+    const auto unavailableReason = [this, &caps](DspParameterResetTarget target) {
         return m_radioModel
-            ? m_radioModel->dspParameterResetUnavailableReason(m_dspResetSlice.data(), m_radioModel->receiveControlSession(), target)
+            ? m_radioModel->dspParameterResetUnavailableReason(m_dspResetSlice.data(),
+                                                              m_radioModel->receiveControlSession(), target, &caps)
             : tr("Connect to a radio to reset DSP parameters");
     };
     auto* targets = qobject_cast<QStandardItemModel*>(m_dspResetTarget->model());
@@ -7150,6 +7193,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
     delete m_filterAvailability;
     m_filterAvailability = nullptr;
     m_radioModel = radioModel;
+    if (m_advancedDsp) {
+        m_advancedDsp->setContext(m_radioModel, m_dspResetSlice);
+    }
     m_registeredCwOnce.clear();
     m_registeredCwLoop.clear();
     m_dspResetIntentArmed = false;
@@ -7208,8 +7254,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_apfSlider, Feature::Apf);
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
-            tr("This DSP parameter is unavailable in the current receive mode"),
+            tr("This DSP level is unavailable for the current radio or receive mode"),
             [this, signalAvailable](bool connected, const RadioCapabilities& caps) {
+                if (connected && caps.dspParameters && m_dspLevelTarget == LvlNrf) { return false; }
                 if (!connected || !caps.receiveDspControl) { return true; }
                 switch (m_dspLevelTarget) {
                 case LvlNB: return signalAvailable(connected, caps, Feature::Nb);
@@ -7218,6 +7265,18 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 case LvlMn: return signalAvailable(connected, caps, Feature::ManualNotch);
                 default: return true; // Client-chain targets have their own availability rules.
                 }
+            }, [this](const RadioCapabilities& caps) {
+                if (!caps.dspParameters || m_dspLevelTarget != LvlNrf) {
+                    return QString();
+                }
+                // Point to the editor only while its launcher is enabled;
+                // otherwise give the launcher's reason.
+                const QString unavailable = m_radioModel
+                    ? m_radioModel->dspParameterUnavailableReason(m_dspResetSlice,
+                          m_radioModel->receiveControlSession(), std::nullopt, &caps)
+                    : QString();
+                return unavailable.isEmpty()
+                    ? tr("Use Advanced DSP → NRF → Window to adjust this filter") : unavailable;
             });
         for (QWidget* widget : m_ritControls) { registerSignalControl(widget, Feature::Rit); }
 
