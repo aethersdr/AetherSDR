@@ -490,18 +490,19 @@ def prune_tree(node, needle):
 # --------------------------------------------------------------------------
 
 NET_FIELDS = {
-    "name": {"type": "string"}, "rrule": {"type": "string", "description": "Empty for one-time, or a supported DAILY, WEEKLY or MONTHLY RRULE."},
-    "startDate": {"type": "string", "description": "Local YYYY-MM-DD date. Required for one-time and interval schedules."},
+    "name": {"type": "string"}, "rrule": {"type": "string", "description": "Empty for one-time, or a DAILY, WEEKLY or MONTHLY RRULE with INTERVAL from 1 to 52."},
+    "startDate": {"type": "string", "description": "Local YYYY-MM-DD date. Required for one-time nets, INTERVAL above 1 and WEEKLY without BYDAY."},
     "timeOfDay": {"type": "string", "description": "Local HH:MM"},
     "timezone": {"type": "string", "description": "IANA time zone such as America/Los_Angeles"},
-    "reminderLeadMinutes": {"type": "integer", "minimum": 0},
-    "durationMinutes": {"type": "integer", "minimum": 0},
+    "reminderLeadMinutes": {"type": "integer", "minimum": 0, "maximum": 525600},
+    "durationMinutes": {"type": "integer", "minimum": 0, "maximum": 525600},
     "enabled": {"type": "boolean"}, "notes": {"type": "string"},
     "sourceUrl": {"type": "string", "description": "Club or repeater operator's http(s) schedule URL"},
     "preset": {"type": "object", "additionalProperties": False, "properties": {
         "freq": {"type": "number", "description": "Receiver dial frequency in MHz"},
         "mode": {"type": "string"}, "step": {"type": "integer"},
-        "rxFilterLow": {"type": "integer"}, "rxFilterHigh": {"type": "integer"},
+        "rxFilterLow": {"type": "integer", "minimum": -12000, "maximum": 12000},
+        "rxFilterHigh": {"type": "integer", "minimum": -12000, "maximum": 12000},
         "offsetDir": {"type": "string"}, "repeaterOffset": {"type": "number"},
         "toneMode": {"type": "string"}, "toneValue": {"type": "number"},
         "squelch": {"type": "boolean"}, "squelchLevel": {"type": "integer"},

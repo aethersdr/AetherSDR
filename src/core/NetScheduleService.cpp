@@ -9,6 +9,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QSet>
 #include <QTimeZone>
@@ -61,7 +62,8 @@ bool supportedRule(const QString& ruleText, const NetRecurrence::ParsedRule& rul
         }
         if (pair[0] == "INTERVAL") {
             bool ok = false;
-            if (pair[1].toInt(&ok) <= 0 || !ok) {
+            const int interval = pair[1].toInt(&ok);
+            if (!ok || interval < 1 || interval > NetScheduleService::kMaxInterval) {
                 return false;
             }
             continue;
@@ -147,7 +149,8 @@ QString validateFields(const QJsonObject& fields, const QJsonObject& merged)
             }
         } else if (key == "step" && integer(*it, 0, 10000000)) {
             continue;
-        } else if ((key == "rxFilterLow" || key == "rxFilterHigh") && integer(*it, -100000, 100000)) {
+        } else if ((key == "rxFilterLow" || key == "rxFilterHigh")
+                   && integer(*it, -NetScheduleService::kFilterLimitHz, NetScheduleService::kFilterLimitHz)) {
             continue;
         } else if ((key == "toneValue" || key == "repeaterOffset") && it->isDouble() && it->toDouble() >= 0) {
             continue;
@@ -166,32 +169,79 @@ NetScheduleService::NetScheduleService(const QString& path, QObject* parent)
     : QObject(parent)
     , m_path(path)
 {
-    QFile file(path);
-    if (!file.exists()) {
-        return;
+    reload();
+}
+
+QString NetScheduleService::reload()
+{
+    QFile file(m_path);
+    if (!file.exists() && m_fileHash.isEmpty()) {
+        return {};
     }
     if (!file.open(QIODevice::ReadOnly)) {
-        m_loadError = file.errorString();
-        return;
+        return file.errorString();
     }
-    const auto parsed = NetScheduleStore::parse(file.readAll());
-    // Preserve valid siblings from older schedules while protecting an unreadable
-    // file from being overwritten by a partial list.
-    if (!parsed.ok()) {
-        m_loadError = parsed.errors.join('\n');
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return file.errorString();
     }
-    m_entries = parsed.nets;
+
+    // Legacy rows without IDs get one on parse. Keep it until the file changes.
+    const QByteArray hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    if (hash == m_fileHash) {
+        return {};
+    }
+    auto parsed = NetScheduleStore::parse(bytes);
     QSet<QString> ids;
-    for (NetEntry& e : m_entries) {
-        if (ids.contains(e.id))
-            m_loadError = QStringLiteral("The saved schedule contains duplicate reminder IDs.");
+    for (NetEntry& e : parsed.nets) {
+        if (ids.contains(e.id)) {
+            return QStringLiteral("The saved schedule contains duplicate reminder IDs.");
+        }
         ids.insert(e.id);
         if (e.revision.isEmpty()) {
-            // Assign a stable revision to legacy rows without rewriting on read.
             const QByteArray fields = QJsonDocument(NetScheduleStore::entryToJson(e)).toJson(QJsonDocument::Compact);
             e.revision = QString::fromLatin1(QCryptographicHash::hash(fields, QCryptographicHash::Sha256).toHex());
         }
     }
+    if (!parsed.ok()) {
+        // Keep valid siblings at startup and the last good snapshot on a failed refresh.
+        if (m_fileHash.isEmpty() && m_entries.isEmpty()) {
+            m_entries = parsed.nets;
+        }
+        return parsed.errors.join('\n');
+    }
+    m_entries = parsed.nets;
+    m_fileHash = hash;
+    return {};
+}
+
+QJsonObject NetScheduleService::withSchedule(bool writing, const std::function<QJsonObject()>& operation)
+{
+    const QByteArray previous = m_fileHash;
+    QJsonObject result;
+    {
+        // QSaveFile makes reads atomic. Writers must also serialize the entire
+        // read, revision check and replacement across windows sharing a profile.
+        QLockFile lock(m_path + QStringLiteral(".lock"));
+        lock.setStaleLockTime(0);
+        if (writing && !lock.tryLock(0)) {
+            const QString detail = lock.error() == QLockFile::LockFailedError
+                ? QStringLiteral("Another writer is saving %1. Try again when it finishes.")
+                : QStringLiteral("Cannot lock %1. Check the folder and its write permissions.");
+            return refused("persist_failed", detail.arg(m_path));
+        }
+        const QString error = reload();
+        if (!error.isEmpty()) {
+            return refused("persist_failed", QStringLiteral("Cannot read %1. %2 Check access or restore "
+                                                          "a valid schedule and try again.").arg(m_path, error));
+        }
+        result = operation();
+    }
+    // Refresh subscribers even when an external change made this edit stale.
+    if (m_fileHash != previous) {
+        Q_EMIT changed();
+    }
+    return result;
 }
 
 int NetScheduleService::indexOf(const QString& id) const
@@ -204,11 +254,13 @@ int NetScheduleService::indexOf(const QString& id) const
     return -1;
 }
 
-QJsonObject NetScheduleService::write(const QString& action, NetEntry entry, const QString& expectedRevision)
+QJsonObject NetScheduleService::write(const QString& action, NetEntry entry, QString expectedRevision)
 {
-    if (!m_loadError.isEmpty()) {
-        return refused("persist_failed", m_loadError);
-    }
+    return withSchedule(true, [&] { return writeLocked(action, entry, expectedRevision); });
+}
+
+QJsonObject NetScheduleService::writeLocked(const QString& action, NetEntry entry, const QString& expectedRevision)
+{
     if (action != "delete" && !NetScheduleStore::safeSourceUrl(entry.sourceUrl)) {
         return refused("invalid_field", "sourceUrl");
     }
@@ -254,11 +306,13 @@ QJsonObject NetScheduleService::write(const QString& action, NetEntry entry, con
     return result;
 }
 
-QJsonObject NetScheduleService::importEntries(const QList<NetEntry>& original, const QList<NetEntry>& merged)
+QJsonObject NetScheduleService::importEntries(QList<NetEntry> original, QList<NetEntry> merged)
 {
-    if (!m_loadError.isEmpty())
-        return refused("persist_failed", m_loadError);
+    return withSchedule(true, [&] { return importLocked(original, merged); });
+}
 
+QJsonObject NetScheduleService::importLocked(const QList<NetEntry>& original, const QList<NetEntry>& merged)
+{
     QHash<QString, NetEntry> reviewed;
     for (const auto& entry : original)
         reviewed.insert(entry.id, entry);
@@ -296,18 +350,22 @@ QJsonObject NetScheduleService::commit(const QList<NetEntry>& proposed)
     QSaveFile file(m_path);
     const QByteArray bytes
         = NetScheduleStore::serialize(proposed, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-        return refused("persist_failed", file.errorString());
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        return refused("persist_failed", QStringLiteral("Cannot save %1. %2 Check write access and free space.")
+                                             .arg(m_path, file.errorString()));
+    }
     m_entries = proposed;
-    Q_EMIT changed();
+    m_fileHash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     return { { "ok", true }, { "outcome", "confirmed" } };
 }
 
 QJsonObject NetScheduleService::execute(const QString& action, const QJsonObject& params)
 {
-    if (!m_loadError.isEmpty()) {
-        return refused("persist_failed", m_loadError);
-    }
+    return withSchedule(action != "list" && action != "get", [&] { return executeCurrent(action, params); });
+}
+
+QJsonObject NetScheduleService::executeCurrent(const QString& action, const QJsonObject& params)
+{
     const QDateTime now = QDateTime::currentDateTimeUtc();
     if (action == "list") {
         if (!params.isEmpty()) {
@@ -352,7 +410,7 @@ QJsonObject NetScheduleService::execute(const QString& action, const QJsonObject
             { "entry", describe(m_entries.at(index), now) } };
     }
     if (action == "delete") {
-        return write(action, m_entries.at(index), params["revision"].toString());
+        return writeLocked(action, m_entries.at(index), params["revision"].toString());
     }
     if (action != "add" && action != "edit") {
         return refused("invalid_action");
@@ -385,10 +443,10 @@ QJsonObject NetScheduleService::execute(const QString& action, const QJsonObject
     NetEntry e = NetScheduleStore::entryFromJson(merged);
     e.id = id;
     // A retry of an already saved one-time net still identifies the entry
-    // after its occurrence has passed. write() compares its normalized fields.
+    // after its occurrence has passed. writeLocked() compares its normalized fields.
     if (!(action == "add" && index >= 0) && !NetRecurrence::nextOccurrence(e, now).isValid()) {
         return refused("invalid_field", "schedule has no upcoming occurrence");
     }
-    return write(action, e, params["revision"].toString());
+    return writeLocked(action, e, params["revision"].toString());
 }
 } // namespace AetherSDR

@@ -2095,8 +2095,17 @@ The corresponding MCP tools are `net_reminder_list|get|add|edit|delete|open`. An
 `name`, `timeOfDay` (HH:MM), IANA `timezone`, `rrule`, `reminderLeadMinutes`, and a
 `preset` containing receiver dial frequency `freq` in **MHz** and `mode`. Use an empty
 rule with `startDate` for a one-time net. Supply an anchor date for intervals greater
-than one. Optional `sourceUrl` records an HTTP(S) club schedule and `notes` records
+than one or a weekly rule without `BYDAY`. In the latter case the anchor sets the weekday.
+The editor supports intervals of 1–52 and receive filter edges from −12,000 to 12,000 Hz.
+Lead and duration each accept 0–525,600 minutes. Values outside these ranges return
+`invalid_field`. Optional `sourceUrl` records an HTTP(S) club schedule and `notes` records
 operator details. A patch merges supplied preset fields and preserves the rest.
+
+Each operation reads the saved schedule. Writers lock the file before checking revisions,
+including edits and imports from the GUI. On `stale_revision`, fetch the entry again and
+review the changes before retrying. A busy writer returns `persist_failed`. If the saved
+schedule is damaged or contains duplicate IDs, the same error identifies the file to
+repair. Reads and writes resume on the next request after repair.
 
 For example, after the operator selects a weekly net, an agent can call
 `net_reminder_add` with the following arguments (illustrative club and schedule).

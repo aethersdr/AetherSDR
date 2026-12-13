@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QTemporaryDir>
 
 #include <iostream>
@@ -51,6 +52,79 @@ NetEntry sampleNet()
     return e;
 }
 
+bool sharedSchedule()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath("shared.json");
+    NetScheduleService first(path);
+    bool ok = expect(first.write("add", sampleNet())["ok"].toBool(), "seed shared schedule");
+    NetScheduleService second(path);
+    const QList<NetEntry> reviewed = second.entries();
+    if (reviewed.isEmpty()) {
+        return false;
+    }
+    const NetEntry original = reviewed.first();
+    const QJsonObject stale{{"id", original.id}, {"revision", original.revision}};
+    NetEntry edited = original;
+    edited.name = "Changed in the first window";
+    ok &= expect(first.write("edit", edited, original.revision)["ok"].toBool(), "first edit succeeds");
+    NetEntry extra = sampleNet();
+    extra.id = NetScheduleStore::newId();
+    ok &= expect(first.write("add", extra)["ok"].toBool(), "first window adds another net");
+
+    ok &= expect(second.execute("delete", stale)["reason"] == "stale_revision",
+                 "a second instance cannot delete with a cached revision");
+    const NetScheduleService afterDelete(path);
+    ok &= expect(afterDelete.entries().size() == 2 && afterDelete.entries().first().name == edited.name,
+                 "stale delete preserves both saved rows");
+    ok &= expect(second.execute("get", {{"id", original.id}})["entry"].toObject()["name"] == edited.name,
+                 "get returns the current saved version after a conflict");
+
+    NetScheduleService importer(path);
+    const QList<NetEntry> beforeImport = importer.entries();
+    NetEntry replacement = beforeImport.value(0);
+    replacement.name = "Imported name";
+    NetEntry other = sampleNet();
+    other.id = NetScheduleStore::newId();
+    ok &= expect(first.write("add", other)["ok"].toBool(), "concurrent addition succeeds");
+    ok &= expect(importer.importEntries(beforeImport, {replacement})["ok"].toBool()
+                     && NetScheduleService(path).entries().size() == 3,
+                 "import preserves unrelated additions from another process");
+    ok &= expect(first.write("edit", edited, beforeImport.value(0).revision)["reason"] == "stale_revision",
+                 "GUI write validates against the imported revision");
+    ok &= expect(second.importEntries(beforeImport, {edited})["reason"] == "stale_revision",
+                 "stale import is refused across instances");
+
+    QLockFile busy(path + ".lock");
+    ok &= expect(busy.tryLock(0), "no lock remains between writes");
+    ok &= expect(first.write("add", sampleNet())["reason"] == "persist_failed",
+                 "a busy writer refuses the operation before inspecting cached rows");
+    busy.unlock();
+
+    const QByteArray valid = NetScheduleStore::serialize({sampleNet()});
+    const QByteArray duplicate = NetScheduleStore::serialize({sampleNet(), sampleNet()});
+    QFile file(path);
+    const auto replaceFile = [&file](const QByteArray& data) {
+        const bool saved = file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        file.close();
+        return saved;
+    };
+    for (const QByteArray& damaged : {duplicate, QByteArray("{"), QByteArray(R"({"nets":{}})"),
+                                      QByteArray(R"({"nets":[false]})")}) {
+        ok &= expect(replaceFile(damaged), "replace saved file with a damaged schedule");
+        const QJsonObject result = first.execute("list", {});
+        ok &= expect(result["reason"] == "persist_failed" && result["error"].toString().contains(path),
+                     "damaged schedule reports the file to repair");
+        ok &= expect(first.write("add", other)["reason"] == "persist_failed"
+                         && file.open(QIODevice::ReadOnly) && file.readAll() == damaged,
+                     "refuse to overwrite a damaged schedule");
+        file.close();
+    }
+    ok &= expect(replaceFile(valid) && first.execute("list", {})["entries"].toArray().size() == 1,
+                 "a repaired schedule is readable without restarting");
+    return ok;
+}
+
 bool serviceRoundTrip()
 {
     QTemporaryDir dir;
@@ -78,6 +152,10 @@ bool serviceRoundTrip()
                      "missing schedule field refused");
     }
     for (const auto& patch : QList<QJsonObject>{
+             {{"sourceUrl", "ftp://example.org/schedule"}},
+             {{"rrule", "FREQ=WEEKLY;INTERVAL=53;BYDAY=TU"}, {"startDate", "2026-01-06"}},
+             {{"preset", QJsonObject{{"freq", 146.52}, {"mode", "FM"}, {"rxFilterLow", -12001}}}},
+             {{"preset", QJsonObject{{"freq", 146.52}, {"mode", "FM"}, {"rxFilterHigh", 12001}}}},
              {{"rrule", "FREQ=WEEKLY;BYDAY=TU,XX"}},
              {{"rrule", "FREQ=DAILY;COUNT=3"}},
              {{"rrule", "FREQ=DAILY;INTERVAL=2"}},
@@ -295,6 +373,7 @@ int main()
         ok &= expect(added.size() == 2, "new id is inserted regardless of policy");
     }
 
+    ok &= sharedSchedule();
     ok &= serviceRoundTrip();
     return ok ? 0 : 1;
 }

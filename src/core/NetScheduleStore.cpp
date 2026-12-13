@@ -173,11 +173,17 @@ NetScheduleStore::ParseResult NetScheduleStore::parse(const QByteArray& bytes)
                              .arg(kFormatVersion);
     }
 
+    if (!root.value("nets").isArray()) {
+        result.errors << QStringLiteral("Expected an array of nets.");
+        return result;
+    }
     const QJsonArray arr = root.value("nets").toArray();
     for (qsizetype index = 0; index < arr.size(); ++index) {
         const QJsonValue v = arr.at(index);
-        if (!v.isObject())
+        if (!v.isObject()) {
+            result.errors << QStringLiteral("Net %1 must be an object.").arg(index + 1);
             continue;
+        }
         NetEntry e = entryFromJson(v.toObject());
         bool valid = safeSourceUrl(e.sourceUrl);
         if (!valid)

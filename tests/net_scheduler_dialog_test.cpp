@@ -9,6 +9,7 @@
 #include "gui/NetSchedulerDialog.h"
 #include "gui/ScopedChildWidget.h"
 
+#include <QAccessible>
 #include <QLabel>
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -124,6 +125,60 @@ private slots:
         auto* label = dlg.findChild<QLabel*>("netReminderSource");
         QVERIFY(label);
         QCOMPARE(label->text(), extra.sourceUrl);
+        QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(label);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->text(QAccessible::Description), extra.sourceUrl);
+    }
+
+    void selectedOccurrenceBelongsToOneNet()
+    {
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, {});
+        QLabel* label = dlg.findChild<QLabel*>("netReminderSource");
+        QVERIFY(label);
+        const NetEntry first = store.service.entries().first();
+        const QDateTime start = QDateTime::fromString("2026-12-15T20:00:00Z", Qt::ISODate);
+        dlg.selectReminder(first.id, start);
+        NetEntry other = store.service.entries().last();
+        other.name = "Renamed elsewhere";
+        QVERIFY(store.service.write("edit", other, other.revision)["ok"].toBool());
+        QCOMPARE(label->text(), start.toString(Qt::ISODate));
+        QCOMPARE(label->accessibleDescription(), label->text());
+        NetEntry rescheduled = first;
+        rescheduled.timeOfDay = "21:00";
+        QVERIFY(store.service.write("edit", rescheduled, first.revision)["ok"].toBool());
+        QVERIFY(label->text().isEmpty());
+        dlg.selectReminder(first.id, start.addSecs(3600));
+        QVERIFY(!label->text().isEmpty());
+        const NetEntry current = store.service.entries().first();
+        QVERIFY(store.service.write("delete", current, current.revision)["ok"].toBool());
+        QVERIFY(label->text().isEmpty());
+        QVERIFY(label->accessibleDescription().isEmpty());
+    }
+
+    void editorPreservesAnchorWeekdayAndLead()
+    {
+        TestSchedule store;
+        NetEntry net = store.service.entries().first();
+        net.rrule = "FREQ=WEEKLY";
+        net.startDate = "2026-12-01";
+        net.reminderLeadMinutes = 17;
+        QVERIFY(store.service.write("edit", net, net.revision)["ok"].toBool());
+        NetSchedulerDialog dlg(store.service, {});
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        dlg.selectReminder(net.id);
+        QPushButton* edit = buttonByText(dlg, QStringLiteral("Edit…"));
+        QVERIFY(edit);
+        onNextModal([](QWidget* modal) {
+            QPushButton* accept = buttonByText(*modal, QStringLiteral("OK"));
+            QVERIFY(accept);
+            accept->click();
+        });
+        edit->click();
+        const NetEntry saved = store.service.entries().first();
+        QCOMPARE(saved.rrule, QStringLiteral("FREQ=WEEKLY;BYDAY=TU"));
+        QCOMPARE(saved.reminderLeadMinutes, 17);
     }
 
     void isACanonWorkspaceInTheCanonScope()

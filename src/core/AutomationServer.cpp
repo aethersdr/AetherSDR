@@ -4130,7 +4130,7 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
                 return err(QStringLiteral("daxTx accepts either action or positional args, not both"));
             }
         }
-        if (obj.contains("params")) {
+        if (cmd == QLatin1String("net") && obj.contains("params")) {
             if (!obj.value("params").isObject()) {
                 return err(QStringLiteral("params must be an object"));
             }

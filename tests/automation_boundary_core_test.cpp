@@ -645,6 +645,8 @@ void netReminderBridge()
     const auto added = request("add", addParams);
     check(ok(added) && added["params"].toObject() == addParams, "net add preserves nested fields", added);
     check(!ok(request("add", QJsonArray{})), "net rejects a non-object params envelope");
+    check(ok(Access::request(server, QJsonObject{{"cmd", "ping"}, {"params", QJsonArray{}}})),
+          "net envelope validation leaves other commands unchanged");
     server.setReadOnly(true);
     for (const QString& action : {"list", "get", "open"}) {
         check(ok(request(action, params)), "observe-only permits net " + action);

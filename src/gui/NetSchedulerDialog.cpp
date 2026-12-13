@@ -25,6 +25,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
@@ -125,6 +126,24 @@ void showNotice(QWidget* parent, const QString& title, const QString& text)
     box.get()->exec();
 }
 
+QString scheduleError(const QJsonObject& reply)
+{
+    const QString reason = reply["reason"].toString();
+    if (reason == QLatin1String("stale_revision")) {
+        return QStringLiteral("This reminder changed. Review its latest version and try again.");
+    }
+    if (reason == QLatin1String("not_found")) {
+        return QStringLiteral("This reminder was removed. Check the schedule and try again.");
+    }
+    if (reason == QLatin1String("id_conflict")) {
+        return QStringLiteral("A reminder with this ID already exists. Review the schedule and try again.");
+    }
+    if (reason == QLatin1String("invalid_field")) {
+        return QStringLiteral("Check the reminder’s %1 and try again.").arg(reply["error"].toString());
+    }
+    return reply["error"].toString();
+}
+
 // --- editor -------------------------------------------------------------
 //
 // Modal add/edit sheet with the friendly recurrence pattern from the UX
@@ -188,9 +207,9 @@ QString buildRrule(const EditorControls& c)
         .arg(kWeekdayCodes[wdIdx]);
 }
 
-void loadRuleIntoControls(EditorControls& c, const QString& rrule)
+void loadRuleIntoControls(EditorControls& c, const NetEntry& entry)
 {
-    const auto rule = NetRecurrence::parseRule(rrule);
+    NetRecurrence::ParsedRule rule = NetRecurrence::parseRule(entry.rrule);
     c.interval->setValue(rule.interval > 0 ? rule.interval : 1);
 
     switch (rule.freq) {
@@ -199,8 +218,15 @@ void loadRuleIntoControls(EditorControls& c, const QString& rrule)
         break;
     case NetRecurrence::ParsedRule::Freq::Weekly:
         c.freqUnit->setCurrentIndex(2);
-        for (int i = 0; i < 7; ++i)
+        if (rule.weekdays.isEmpty()) {
+            const QDate anchor = QDate::fromString(entry.startDate, Qt::ISODate);
+            if (anchor.isValid()) {
+                rule.weekdays.append(anchor.dayOfWeek());
+            }
+        }
+        for (int i = 0; i < 7; ++i) {
             c.weekdayChips[i]->setChecked(rule.weekdays.contains(i + 1));
+        }
         break;
     case NetRecurrence::ParsedRule::Freq::Monthly: {
         c.freqUnit->setCurrentIndex(3);
@@ -259,7 +285,7 @@ bool editNetEntry(QWidget* parent, NetEntry& entry,
     auto* everyLabel = new QLabel(QStringLiteral("every"), &dlg);
     repeatRow->addWidget(everyLabel);
     c.interval = new QSpinBox(&dlg);
-    c.interval->setRange(1, 52);
+    c.interval->setRange(1, NetScheduleService::kMaxInterval);
     c.interval->setValue(1);
     repeatRow->addWidget(c.interval);
     c.intervalUnit = new QLabel(QStringLiteral("week(s)"), &dlg);
@@ -370,10 +396,10 @@ bool editNetEntry(QWidget* parent, NetEntry& entry,
 
     auto* filterRow = new QHBoxLayout();
     c.filterLow = new QSpinBox(&dlg);
-    c.filterLow->setRange(-12000, 12000);
+    c.filterLow->setRange(-NetScheduleService::kFilterLimitHz, NetScheduleService::kFilterLimitHz);
     c.filterLow->setSuffix(QStringLiteral(" Hz"));
     c.filterHigh = new QSpinBox(&dlg);
-    c.filterHigh->setRange(-12000, 12000);
+    c.filterHigh->setRange(-NetScheduleService::kFilterLimitHz, NetScheduleService::kFilterLimitHz);
     c.filterHigh->setSuffix(QStringLiteral(" Hz"));
     filterRow->addWidget(c.filterLow);
     filterRow->addWidget(new QLabel(QStringLiteral("to"), &dlg));
@@ -483,7 +509,7 @@ bool editNetEntry(QWidget* parent, NetEntry& entry,
             c.freqUnit->setCurrentIndex(0);  // saved one-time net
         }
     } else {
-        loadRuleIntoControls(c, entry.rrule);
+        loadRuleIntoControls(c, entry);
     }
     {
         const QDate seedDate = QDate::fromString(entry.startDate, "yyyy-MM-dd");
@@ -601,8 +627,10 @@ NetSchedulerDialog::NetSchedulerDialog(NetScheduleService& service, CaptureFn ca
     connect(&m_service, &NetScheduleService::changed, this, [this] {
         const auto* item = m_table->item(selectedRow(), 0);
         const QString selected = item ? item->data(Qt::UserRole).toString() : QString{};
+        const QDateTime occurrence = m_selectedOccurrence;
+        m_selectedOccurrence = {};
         populateTable();
-        selectReminder(selected);
+        selectReminder(selected, occurrence);
         updateButtons();
     });
 
@@ -710,6 +738,7 @@ void NetSchedulerDialog::updateButtons()
         detail.append(m_selectedOccurrence.toString(Qt::ISODate));
     }
     m_source->setText(detail.join(QStringLiteral(" · ")));
+    m_source->setAccessibleDescription(m_source->text());
     m_source->setVisible(!detail.isEmpty());
     m_editBtn->setEnabled(has);
     m_removeBtn->setEnabled(has);
@@ -728,9 +757,13 @@ QList<NetEntry> NetSchedulerDialog::entries() const
 void NetSchedulerDialog::selectReminder(const QString& id, const QDateTime& occurrence)
 {
     for (int row = 0; row < m_service.entries().size(); ++row) {
-        if (m_service.entries().at(row).id == id) {
+        const NetEntry& entry = m_service.entries().at(row);
+        if (entry.id == id) {
             m_table->setCurrentCell(row, 1);
-            m_selectedOccurrence = occurrence;
+            m_selectedOccurrence = {};
+            if (occurrence.isValid() && NetRecurrence::nextOccurrence(entry, occurrence.addSecs(-1)) == occurrence) {
+                m_selectedOccurrence = occurrence;
+            }
             updateButtons();
             return;
         }
@@ -741,11 +774,7 @@ bool NetSchedulerDialog::writeEntry(const QString& action, const NetEntry& entry
 {
     const auto reply = m_service.write(action, entry, entry.revision);
     if (!reply.value("ok").toBool()) {
-        const bool stale = reply["reason"] == QLatin1String("stale_revision");
-        const QString message = stale ? QStringLiteral("This reminder changed while you were editing. "
-                                                       "Open its latest version and try again.")
-                                      : reply.value("error").toString();
-        showNotice(this, QStringLiteral("Net Scheduler"), message);
+        showNotice(this, QStringLiteral("Net Scheduler"), scheduleError(reply));
         return false;
     }
     return true;
@@ -771,13 +800,16 @@ void NetSchedulerDialog::onEdit()
         return;
     NetEntry e = m_service.entries().at(row);
     const QString entryId = e.id;
+    const QDateTime occurrence = m_selectedOccurrence;
     const QPointer<NetSchedulerDialog> self(this);
     const CaptureFn capture = m_capture;
     const bool accepted = editNetEntry(this, e, capture, /*isNew=*/false);
     if (!self || !accepted) {
         return;
     }
-    if (self->writeEntry("edit", e) && self) { self->selectReminder(entryId); }
+    if (self->writeEntry("edit", e) && self) {
+        self->selectReminder(entryId, occurrence);
+    }
 }
 
 void NetSchedulerDialog::onRemove()
@@ -880,8 +912,9 @@ void NetSchedulerDialog::onImport()
 
     const auto imported = NetScheduleStore::merge(original, result.nets, policy);
     const auto reply = m_service.importEntries(original, imported);
-    if (self && !reply["ok"].toBool())
-        showNotice(self.data(), QStringLiteral("Import Net Schedule"), reply["error"].toString());
+    if (self && !reply["ok"].toBool()) {
+        showNotice(self.data(), QStringLiteral("Import Net Schedule"), scheduleError(reply));
+    }
 }
 
 void NetSchedulerDialog::onExport()
