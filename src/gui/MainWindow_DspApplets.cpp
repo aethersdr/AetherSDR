@@ -25,6 +25,7 @@
 #include "PhoneApplet.h"
 #include "PanadapterStack.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "SpectrumWidget.h"
 #include "TitleBar.h"
 #include "ClientChainApplet.h"
@@ -35,6 +36,7 @@
 #include "core/ClientComp.h"
 #include "core/ClientEq.h"
 #include "core/HostVoiceChainPolicy.h"
+#include "core/TxProcessingOwnerView.h"
 #include "core/LogManager.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -45,6 +47,7 @@
 #include <QStatusBar>
 #include <QTimer>
 
+#include <array>
 #include <memory>
 
 #include <algorithm>
@@ -505,6 +508,74 @@ void MainWindow::wireDspApplets()
             m_appletPanel->phoneCwApplet()->resetAlcGain();
         }
     });
+    // The radio's own voice-stage gauges (#7524), the same two halves as the
+    // ALC Gain row: presence on the definition signals, readings only while
+    // transmitting with a sample. MeterModel::TxStageMeter order = the
+    // applet's stage index.
+    static_assert(TxProcApplet::kTxStageGaugeCount == MeterModel::kTxStageMeterCount,
+                  "one TX proc gauge per radio stage meter");
+    {
+        auto syncTxStageRows = [this] {
+            for (int i = 0; i < MeterModel::kTxStageMeterCount; ++i) {
+                m_appletPanel->txProcApplet()->setHasTxStageMeter(
+                    i, m_radioModel.meterModel().hasTxStageMeter(
+                           static_cast<MeterModel::TxStageMeter>(i)));
+            }
+        };
+        connect(&m_radioModel.meterModel(), &MeterModel::meterDefinitionChanged,
+                this, [syncTxStageRows](int) { syncTxStageRows(); });
+        connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved,
+                this, [syncTxStageRows](int) { syncTxStageRows(); });
+        connect(&m_radioModel.meterModel(), &MeterModel::metersCleared,
+                this, syncTxStageRows);
+    }
+    connect(&m_radioModel.meterModel(), &MeterModel::txStageMeterChanged,
+            this, [this](int which, float value) {
+        const bool live = m_radioModel.isRadioTransmitting()
+            && m_radioModel.meterModel().hasTxStageMeterValue(
+                   static_cast<MeterModel::TxStageMeter>(which));
+        if (live) {
+            m_appletPanel->txProcApplet()->updateTxStageMeter(which, value);
+        } else {
+            m_appletPanel->txProcApplet()->resetTxStageMeter(which);
+        }
+    });
+    // TX proc (HL2): who runs each voice function follows what is switched on
+    // in the strip and in the radio's document; the EQ applet's TX bands are
+    // the radio's EQ bands (one EQ surface). Binding and any EQ state change
+    // only show the bands to the applet; a radio's row is written only when
+    // the operator moves a TX band (controlRequested), never by a bind, a
+    // restore or a reconnect.
+    if (TxProcApplet* txp = m_appletPanel->txProcApplet()) {
+        const auto txBands = [this] {
+            std::array<int, 8> bands{};
+            for (int i = 0; i < EqualizerModel::BandCount; ++i) {
+                bands[i] = m_radioModel.equalizerModel().txBand(static_cast<EqualizerModel::Band>(i));
+            }
+            return bands;
+        };
+        connect(txp, &TxProcApplet::ownersChanged, this, &MainWindow::syncTxProcOwners);
+        connect(txp, &TxProcApplet::availabilityChanged, this, [this, txp, txBands](bool available) {
+            if (available) {
+                txp->showEqBands(txBands());
+            }
+            syncTxProcOwners();
+        });
+        connect(&m_radioModel.equalizerModel(), &EqualizerModel::txStateChanged, txp,
+                [txp, txBands] { txp->showEqBands(txBands()); });
+        connect(&m_radioModel.equalizerModel(), &EqualizerModel::controlRequested, txp,
+                [txp, txBands](const GraphicEqRequest& request) {
+            if (request.path == GraphicEqRequest::Path::Transmit
+                && request.field == GraphicEqRequest::Field::BandGain) {
+                // Emitted before the model's txStateChanged: the band moved.
+                std::array<int, 8> bands = txBands();
+                txp->setEqBands(bands);
+            }
+        });
+        connect(txp, &TxProcApplet::openEqAppletRequested, this, [this] {
+            m_appletPanel->setAppletVisible(QStringLiteral("EQ"), true);
+        });
+    }
     // Client-side PC mic metering — radio CODEC meters only see hardware mics.
     // Apply VU-style ballistics: fast attack, slow decay (~20 dB/sec).
     {
@@ -901,8 +972,9 @@ void MainWindow::wireDspApplets()
 // `transmit set speech_processor_*`, which reach nothing without a Flex command
 // plane, so they drive the ClientComp already in AudioEngine's TX chain — the
 // same instance the Aetherial strip edits, so two compressors never run in
-// series. Level presets overwrite the strip's settings, so they apply only on
-// a level change or off→on.
+// series. Level presets overwrite the strip's settings, so they apply only
+// when the operator's level differs from the one last applied
+// (procCompressorStep).
 
 bool MainWindow::hostModulatesTxAudio() const
 {
@@ -914,53 +986,36 @@ bool MainWindow::hostModulatesTxAudio() const
 
 void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
 {
-    if (!m_audio || !hostModulatesTxAudio())
+    ClientComp* comp = (m_audio && hostModulatesTxAudio()) ? m_audio->clientCompTx()
+                                                           : nullptr;
+    if (!comp) {
+        // Owed to the compressor once a host-modulating backend connects
+        // (procOnConnect), but only when no radio took it: a Flex or Icom
+        // applies PROC itself.
+        if (operatorIntent && !m_radioModel.isConnected()) {
+            m_procMovedWhileAway = true;
+        }
         return;
-    ClientComp* comp = m_audio->clientCompTx();
-    if (!comp)
-        return;
+    }
 
     const auto& tx = m_radioModel.transmitModel();
-    const bool on = tx.speechProcessorEnable();
-    const int level = qBound(0, tx.speechProcessorLevel(), 2);
-
-    // The preset is written only for operator intent. The compressor is shared
-    // with the Aetherial strip, and the 20 Hz mirror reports a strip-originated
-    // enable back as an off→on transition, which must not overwrite the
-    // operator's strip settings.
-    const bool levelChanged = level != m_lastAppliedProcLevel;
-    const bool switchedOn = on && !m_lastAppliedProcEnable;
-    if (operatorIntent && on && (levelChanged || switchedOn)) {
-        // NOR / DX / DX+. Progressively lower thresholds and higher ratios, with
-        // makeup chosen to keep the average level rising with the setting rather
-        // than merely squashing peaks — "more processing" has to sound louder or
-        // the control reads as broken.
-        //
-        // The makeup comes from this stage alone: the modulator's ALC
-        // (Hl2TxAlc), downstream, only reduces level.
-        struct Preset { float thresholdDb; float ratio; float makeupDb; };
-        static constexpr Preset kPresets[3] = {
-            { -18.0f, 2.5f,  4.0f },   // NOR
-            { -24.0f, 4.0f,  8.0f },   // DX
-            { -30.0f, 6.0f, 12.0f },   // DX+
-        };
-        const Preset& p = kPresets[level];
+    const int level = tx.speechProcessorLevel();
+    const ProcCompressorStep step = procCompressorStep(
+        operatorIntent, tx.speechProcessorEnable(), level, comp->isEnabled(),
+        m_procAppliedLevel);
+    if (step.writePreset) {
+        const ProcCompressorPreset p = procCompressorPreset(level);
         comp->setThresholdDb(p.thresholdDb);
         comp->setRatio(p.ratio);
         comp->setMakeupDb(p.makeupDb);
-        // Fast enough to catch a syllable, slow enough not to pump on speech.
-        comp->setAttackMs(5.0f);
-        comp->setReleaseMs(120.0f);
-        comp->setKneeDb(6.0f);
+        comp->setAttackMs(p.attackMs);
+        comp->setReleaseMs(p.releaseMs);
+        comp->setKneeDb(p.kneeDb);
     }
-    const bool enable = procCompressorEnable(operatorIntent, on, comp->isEnabled());
-    if (comp->isEnabled() != enable) {
-        comp->setEnabled(enable);
+    if (comp->isEnabled() != step.enable) {
+        comp->setEnabled(step.enable);
     }
-
-    // Caches PROC, not the compressor, so when a preset is written is unchanged.
-    m_lastAppliedProcEnable = on;
-    m_lastAppliedProcLevel = level;
+    m_procAppliedLevel = step.appliedLevel;
 
     // OPERATOR INTENT ONLY claims the shared compressor.
     //
@@ -1088,7 +1143,7 @@ void MainWindow::wireHostModulatedVoiceChain()
     // the compressor's enable or the NOR/DX/DX+ preset over its settings.
     // micStateChanged is any state movement at all — including the mirror below
     // reporting a strip-originated enable — and writes neither
-    // (procCompressorEnable).
+    // (procCompressorStep).
     connect(&m_radioModel.transmitModel(),
             &TransmitModel::speechProcessorCommandIssued, this,
             [this] { applySpeechProcessorToClientComp(true); });
@@ -1121,11 +1176,12 @@ void MainWindow::wireHostModulatedVoiceChain()
             m_restoredGraphicEqPending = false;
             // PROC does not persist: a restored graphic EQ alone must leave the
             // strip's compressor as the operator saved it.
-            if (hostVoiceChainRepushAllowed(connected, hostModulates,
-                                            m_hostVoiceChainOwned)) {
-                // The cache is reset so the preset re-applies.
-                m_lastAppliedProcLevel = -1;
-                m_lastAppliedProcEnable = false;
+            const ProcConnectStep procStep = procOnConnect(
+                connected, hostModulates, m_hostVoiceChainOwned, m_procMovedWhileAway,
+                m_radioModel.transmitModel().speechProcessorLevel(), m_procAppliedLevel);
+            m_procMovedWhileAway = false;
+            m_procAppliedLevel = procStep.appliedLevel;
+            if (procStep.repush) {
                 applySpeechProcessorToClientComp(true);
             }
             if (hostVoiceChainRepushAllowed(connected, hostModulates,
@@ -1141,6 +1197,11 @@ void MainWindow::wireHostModulatedVoiceChain()
         }
 
         m_hostVoiceChainTimer.stop();
+        m_procAppliedLevel = procAppliedLevelOnOtherConnect(connected, hostModulates,
+                                                            m_procAppliedLevel);
+        if (connected) {
+            m_procMovedWhileAway = false;   // that radio takes the move
+        }
 
         // A Flex writes its own EQ into the model, so the layout restored from
         // settings is no longer what the model holds: it must not be re-pushed.
@@ -1213,14 +1274,30 @@ void MainWindow::wireHostModulatedVoiceChain()
         if (!comp)
             return;
 
+        // What the strip runs on microphone audio, for TX proc's owner chips
+        // (TxProcessingOwnerView.h). ClientComp has no change signal either.
+        if (TxProcApplet* txp = m_appletPanel ? m_appletPanel->txProcApplet() : nullptr) {
+            const ClientEq* eqTx = m_audio->clientEqTx();
+            txp->setAetherTxRunning(aetherTxRunningMask(
+                eqTx && eqTx->isEnabled(), comp->phaseRotatorStages(), comp->isEnabled(),
+                comp->driveDb(), comp->limiterEnabled()));
+        }
+
         // TX:COMPPEAK wants a POSITIVE amount of compression in dB;
         // ClientComp reports gain reduction as a value <= 0. Negate, do not
         // abs(): a positive gainReductionDb would be a bug upstream and
         // abs() would render it as heavy compression.
-        const float reduction = comp->isEnabled() ? -comp->gainReductionDb() : 0.0f;
-        m_radioModel.meterModel().updateValueByName(
-            QStringLiteral("TX"), QStringLiteral("COMPPEAK"),
-            qBound(0.0f, reduction, 25.0f));
+        // One writer: while the radio holds compression for the over (its hold
+        // bit), the radio publishes TX:COMPPEAK itself (Hl2TxDsp, 0 once its
+        // compressor is released and bypassed), and a 0 from the skipped
+        // ClientComp here would overwrite it 20 times a second. Once the strip
+        // runs compression the radio's hold is cleared and only this writes.
+        if (!m_audio->txRadioHoldsCompression()) {
+            const float reduction = comp->isEnabled() ? -comp->gainReductionDb() : 0.0f;
+            m_radioModel.meterModel().updateValueByName(
+                QStringLiteral("TX"), QStringLiteral("COMPPEAK"),
+                qBound(0.0f, reduction, 25.0f));
+        }
 
         // Mirror the strip back onto PROC, so toggling the compressor there
         // does not leave the button lying. applySpeechProcessorState() emits
@@ -1229,6 +1306,53 @@ void MainWindow::wireHostModulatedVoiceChain()
         m_radioModel.transmitModel().applySpeechProcessorState(
             comp->isEnabled(), m_radioModel.transmitModel().speechProcessorLevel());
     });
+}
+
+void MainWindow::syncTxProcOwners()
+{
+    if (!m_appletPanel) {
+        return;
+    }
+    TxProcApplet* txp = m_appletPanel->txProcApplet();
+    const bool hl2 = txp && txp->isAvailable();
+    const TxProcessingOwnerView owners = txp ? txp->owners() : TxProcessingOwnerView{};
+
+    // P/CW: which compressor the microphone gets, as a Source line under PROC;
+    // PROC itself stays live.
+    m_appletPanel->phoneCwApplet()->setCompressorSource(
+        owners.mic(TxVoiceFunction::Compressor), hl2);
+
+    // EQ applet: one EQ surface, its owner as a status line.
+    if (EqApplet* eq = m_appletPanel->eqApplet()) {
+        QString text;
+        if (hl2) {
+            const TxFunctionOwner mic = owners.mic(TxVoiceFunction::Eq);
+            const TxFunctionOwner tci = owners.tciVoice(TxVoiceFunction::Eq);
+            text = mic == tci
+                ? tr("Transmit EQ: %1").arg(txFunctionOwnerWord(mic))
+                : tr("Transmit EQ: %1 (TCI voice: %2)")
+                      .arg(txFunctionOwnerWord(mic), txFunctionOwnerWord(tci));
+        }
+        eq->setTxOwnerStatus(text);
+    }
+
+    // AetherTX: a stage the radio runs for the microphone stays in the
+    // column, dimmed, with the reason.
+    if (m_aetherialStrip) {
+        const bool eqRadio = hl2 && owners.mic(TxVoiceFunction::Eq) == TxFunctionOwner::Radio;
+        const bool compRadio =
+            hl2 && owners.mic(TxVoiceFunction::Compressor) == TxFunctionOwner::Radio;
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Eq, eqRadio
+            ? tr("The Hermes-Lite 2 runs the transmit EQ itself (EQ on in TX proc), so this "
+                 "stage is off. Switch it on here to hand the function to AetherTX from the "
+                 "next over.")
+            : QString());
+        m_aetherialStrip->setStageInUseByRadio(AetherialAudioStrip::Comp, compRadio
+            ? tr("The Hermes-Lite 2 compresses the transmit audio itself (COMP on in TX proc), "
+                 "so this stage is off. Switch it on here to hand the function to AetherTX "
+                 "from the next over.")
+            : QString());
+    }
 }
 
 } // namespace AetherSDR

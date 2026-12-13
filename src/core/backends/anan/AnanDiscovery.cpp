@@ -1,7 +1,7 @@
 #include "core/backends/anan/AnanDiscovery.h"
 
 #include "core/AppSettings.h"
-#include "core/LogManager.h"   // lcDiscovery
+#include "core/LogManager.h"
 #include "core/backends/anan/P2Protocol.h"
 
 #include <QJsonObject>
@@ -13,8 +13,6 @@
 #include <utility>
 
 #ifdef Q_OS_WIN
-// winsock2.h pulls in windows.h, whose min/max function-like macros otherwise
-// clobber std::min/std::max at their use sites (MSVC error C2589).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -27,11 +25,6 @@ namespace AetherSDR::anan {
 
 namespace {
 
-// QUdpSocket does not enable SO_BROADCAST itself; set it on the native handle
-// so the discovery datagram reaches the subnet broadcast address. Duplicated
-// from Hl2Discovery.cpp's helper of the same name rather than factored into a
-// shared header -- matches this codebase's existing per-file convention
-// (MetisClient.cpp carries its own copy too).
 void enableBroadcast(QUdpSocket& s) noexcept
 {
     const qintptr fd = s.socketDescriptor();
@@ -46,12 +39,6 @@ void enableBroadcast(QUdpSocket& s) noexcept
 #endif
 }
 
-// Every address entry on an interface that is actually carrying traffic.
-// NOT testable, which is why it is the only part of the sweep that lives here:
-// QNetworkInterface has no public constructor to synthesise one with. The flag
-// test is the same one NetworkPathResolver::enumerateIpv4Candidates() applies,
-// minus its IsLoopBack check -- broadcastTargets() drops loopback by address,
-// which also catches a loopback address on an interface not flagged as one.
 QList<QNetworkAddressEntry> liveAddressEntries()
 {
     QList<QNetworkAddressEntry> entries;
@@ -67,9 +54,6 @@ QList<QNetworkAddressEntry> liveAddressEntries()
 constexpr char kIdentityFeature[] = "Identity";
 constexpr char kNicknameField[] = "nickname";
 
-// How a probe target reads in the log. The global broadcast is named, not
-// printed: the log file keeps only an address's last octet, and
-// 255.255.255.255 would read like any /24's directed broadcast.
 QString targetName(const QHostAddress& target)
 {
     return target == QHostAddress(QHostAddress::Broadcast)
@@ -77,12 +61,12 @@ QString targetName(const QHostAddress& target)
                : target.toString();
 }
 
-}  // namespace
+}
 
 void AnanDiscoveryLog::bindFailed(const QString& error)
 {
     if (m_bindFailureReported) {
-        return;   // already reported, and no bind has succeeded since
+        return;
     }
     m_bindFailureReported = true;
     qCWarning(lcDiscovery).noquote()
@@ -96,8 +80,6 @@ void AnanDiscoveryLog::bindSucceeded()
 
 void AnanDiscoveryLog::targetsListed(const QList<QHostAddress>& targets)
 {
-    // broadcastTargets() puts the global broadcast first; anything after it
-    // is a subnet's directed broadcast.
     if (targets.size() > 1) {
         m_noSubnetReported = false;
     } else if (!m_noSubnetReported) {
@@ -111,7 +93,7 @@ void AnanDiscoveryLog::sendFailed(const QHostAddress& target, const QString& err
 {
     const QString key = target.toString();
     if (m_sendFailures.contains(key)) {
-        return;   // already reported, and no probe has left for it since
+        return;
     }
     m_sendFailures.insert(key);
     qCWarning(lcDiscovery).noquote()
@@ -133,19 +115,17 @@ void AnanDiscoveryLog::replyListed()
 
 void AnanDiscoveryLog::sweepClosed()
 {
-    // Both marks belong to the sweep being closed, answered or not.
     const int sentTo = static_cast<int>(std::exchange(m_sentTargets, {}).size());
     if (std::exchange(m_answered, false)) {
         m_silentSweeps = 0;
         return;
     }
     if (sentTo == 0) {
-        return;   // nothing was asked, so nothing went unanswered
+        return;
     }
     if (++m_silentSweeps != kSilentSweepsBeforeNotice) {
         return;
     }
-    // Info, not a warning: every install looks for an ANAN-G2, and most have none.
     qCInfo(lcDiscovery).noquote()
         << QStringLiteral("ANAN discovery: no ANAN-G2 answered %1 sweeps to %2 %3")
                .arg(kSilentSweepsBeforeNotice)
@@ -162,23 +142,15 @@ void AnanDiscoveryLog::reset()
 QList<QHostAddress> AnanDiscovery::broadcastTargets(
     const QList<QNetworkAddressEntry>& entries)
 {
-    // The global broadcast goes first and unconditionally -- see this function's
-    // declaration comment for why it is kept rather than replaced.
     QList<QHostAddress> targets{QHostAddress(QHostAddress::Broadcast)};
     for (const QNetworkAddressEntry& entry : entries) {
         const QHostAddress broadcast = entry.broadcast();
-        // Protocol 2 discovery is IPv4-only; absent broadcast addresses are
-        // not valid datagram destinations.
         if (broadcast.isNull() || broadcast.protocol() != QAbstractSocket::IPv4Protocol) {
             continue;
         }
-        // /31 and /32 links have no broadcast domain. Qt can still synthesize
-        // ip | ~netmask for them, including this host's own address for a /32.
         if (entry.prefixLength() >= 31) {
             continue;
         }
-        // The loopback subnet broadcasts to this host only; the radio is not
-        // there, and p2app on the same machine would be a different setup.
         if (entry.ip().isLoopback())
             continue;
         if (!targets.contains(broadcast))
@@ -239,10 +211,8 @@ bool AnanDiscovery::isRunning() const noexcept
 
 void AnanDiscovery::start(int intervalMs)
 {
-    // The timer starts even if sweepNow()'s bind fails: every sweep retries
-    // it, so discovery recovers without a restart.
     m_timer->start(intervalMs);
-    sweepNow();   // don't make the operator wait a full interval for the first sweep
+    sweepNow();
 }
 
 void AnanDiscovery::stop()
@@ -274,21 +244,13 @@ bool AnanDiscovery::openSocket()
 
 void AnanDiscovery::sweepNow()
 {
-    // start() starts the timer before its first sweep, and stop() stops it,
-    // so this is also the stopped case.
     if (!isRunning()) {
         return;
     }
-    // One socket for the session: a wildcard bind does not depend on which
-    // interfaces are up, so it is made once, when there is none.
     if (!m_socket && !openSocket()) {
         return;
     }
     const auto pkt = buildDiscovery();
-    // The kernel routes each directed broadcast from this wildcard socket.
-    // This reaches a second NIC on a distinct subnet; two NICs on the same
-    // subnet still follow the preferred route rather than each being swept.
-    // Replies return to this socket and are de-duplicated by MAC in onReadyRead().
     const QList<QHostAddress> targets = broadcastTargets(liveAddressEntries());
     m_log.targetsListed(targets);
     for (const QHostAddress& target : targets) {
@@ -304,11 +266,8 @@ void AnanDiscovery::sweepNow()
 
 void AnanDiscovery::onSweepTimer()
 {
-    // The previous sweep's reply window ends here.
     m_log.sweepClosed();
 
-    // Age out anything that missed too many consecutive sweeps before
-    // probing again, so a radio that is unplugged disappears from the picker.
     for (auto it = m_seen.begin(); it != m_seen.end();) {
         if (++it.value().missedSweeps > kMissedSweepsBeforeLost) {
             const QString serial = it.key();
@@ -330,7 +289,7 @@ void AnanDiscovery::onReadyRead()
             {reinterpret_cast<const std::uint8_t*>(data.constData()),
              static_cast<std::size_t>(data.size())});
         if (!reply || !reply->isSaturn())
-            continue;   // not an ANAN-G2 (or not a discovery reply at all)
+            continue;
         m_log.replyListed();
 
         RadioInfo info;
@@ -342,12 +301,7 @@ void AnanDiscovery::onReadyRead()
         info.serial   = macToSerial(reply->mac);
         info.nickname = effectiveNickname(QStringLiteral("anan"), info.serial, info.model);
         info.version  = QString::number(reply->firmwareVer);
-        // A bare integer is not self-describing in a status bar -- and this
-        // one especially: it is a gateware bitstream number, not a software
-        // version (discrepancy #1, see P2Protocol.h's DiscoveryReply).
         info.versionLabel = QStringLiteral("Gateware");
-        // A radio already streaming to another client answers with 0x03.
-        // Show it as present-but-taken rather than hiding it.
         info.inUse    = reply->streaming;
         info.status   = reply->streaming ? QStringLiteral("In_Use")
                                          : QStringLiteral("Available");
@@ -358,7 +312,6 @@ void AnanDiscovery::onReadyRead()
             emit radioDiscovered(info);
         } else {
             it.value().missedSweeps = 0;
-            // Only re-emit when something the picker displays actually changed.
             const RadioInfo& prev = it.value().info;
             const bool changed = prev.address != info.address
                               || prev.status  != info.status
@@ -370,4 +323,4 @@ void AnanDiscovery::onReadyRead()
     }
 }
 
-}  // namespace AetherSDR::anan
+}

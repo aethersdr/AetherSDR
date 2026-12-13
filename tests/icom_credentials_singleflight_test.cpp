@@ -190,6 +190,27 @@ int main(int argc, char** argv)
     drainCallbacks();
     check(relinkRequired, "an imported credential reference left the connection waiting forever");
 
+    {
+        struct EnvGuard {
+            ~EnvGuard() { qunsetenv("AETHER_ICOM_PASSWORD"); }
+        } envGuard;
+        IcomCredentials::setSessionPassword(QStringLiteral("cached-secret"));
+        qputenv("AETHER_ICOM_PASSWORD", "env-test-secret");
+        check(IcomCredentials::environmentPassword() == QStringLiteral("env-test-secret"),
+              "environmentPassword reads AETHER_ICOM_PASSWORD directly");
+        check(IcomCredentials::cachedSessionPassword() == QStringLiteral("cached-secret"),
+              "cachedSessionPassword returns the cached password directly");
+        check(IcomCredentials::sessionPassword() == QStringLiteral("cached-secret"),
+              "sessionPassword prefers an active cached password over environment fallback");
+        IcomCredentials::clearSession();
+        check(IcomCredentials::cachedSessionPassword().isEmpty(),
+              "cachedSessionPassword stays empty after clearSession even with env set");
+        check(IcomCredentials::sessionPassword() == QStringLiteral("env-test-secret"),
+              "sessionPassword falls back to environmentPassword when cache is empty");
+    }
+    check(IcomCredentials::environmentPassword().isEmpty(),
+          "environmentPassword clears once AETHER_ICOM_PASSWORD is unset");
+
     if (g_failures == 0) {
         std::printf("icom_credentials_singleflight_test: all checks passed\n");
     }

@@ -498,6 +498,7 @@ private:
     bool legacyIcomCredentialUsable() const;
 
     QString      m_pendingIcomPassword;
+    bool         m_pendingIcomPasswordFromEnv{false};
     QString      m_activeIcomCredentialId;
     // The host|user the latched credential belongs to. A latch is honored only
     // while the manual fields still name that radio, however they changed.

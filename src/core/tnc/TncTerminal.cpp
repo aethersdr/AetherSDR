@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QStringList>
 
 #include <algorithm>
@@ -237,7 +238,10 @@ TncTerminal::TncTerminal(QObject* parent)
 
 TncTerminal::~TncTerminal()
 {
-    blockSignals(true);
+    // Parent dialog slots and child views may already be gone when
+    // QWidget::~QWidget() deletes this child. Flush and close the log file
+    // without emitting output().
+    const QSignalBlocker blocker(this);
     setLogging(false);
 }
 

@@ -334,6 +334,22 @@ Levels the signal: brings quiet syllables up and holds loud ones back.
 On a Hermes-Lite 2, your saved **Compressor** on/off setting stays in effect
 when the radio reconnects after you restart AetherSDR.
 
+On a Hermes-Lite 2, **PROC** in the Phone/CW applet switches this compressor,
+and its **NOR** / **DX** / **DX+** setting writes the compressor's settings:
+
+| Level | Threshold | Ratio | Makeup |
+|---|---|---|---|
+| **NOR** | −18 dB | 2.5:1 | +4 dB |
+| **DX** | −24 dB | 4:1 | +8 dB |
+| **DX+** | −30 dB | 6:1 | +12 dB |
+
+All three set Attack 5 ms, Release 120 ms and Knee 6 dB. A level you choose
+while **PROC** is on takes effect at once; one you choose while it is off takes
+effect when you turn **PROC** on, also after the radio reconnects. Turning
+**PROC** off and on again, or switching the compressor here, keeps your own
+settings. A compressor you switch off here while the radio is disconnected stays
+off when it reconnects.
+
 <img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the center, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
 
 *AetherTX with the Compressor stage selected.*

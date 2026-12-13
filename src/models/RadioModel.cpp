@@ -401,11 +401,8 @@ QJsonObject clientInfoToJson(quint32 handle,
 
 } // namespace
 
-// aetherd Gap A (HL2 Phase 1c): the minimal backend-selection seam. Maps a radio
-// family string to its IRadioBackend. "flex" (the default, and any unrecognized
-// value) preserves the historical hard-wired FlexBackend; "hl2" selects the
-// Hermes-Lite 2 backend and "icom" the Icom networked-radio backend. A fuller
-// step-3 registry supersedes this later.
+// Maps a radio family string ("flex", "hl2", "anan", "icom", "rtl", "sim") to
+// its IRadioBackend implementation.
 
 // Debounced store write of the operating state, for a backend whose declared
 // ClientSettingsDomains make the client its memory (#4603). Gated by the same
@@ -569,8 +566,7 @@ void RadioModel::setPcAudioEnabled(bool on)
     // The question this asks is "will this backend answer the icom namespace?",
     // and extensionNamespaces is the handshake that states it — a backend
     // pre-checks it before issuing invokeExtension(). Keying off family instead
-    // is the trap docs/architecture/radio-capabilities-map.md names: a gate that
-    // "looks identical to one that works" while asking a different question.
+    // looks identical to a working gate while asking the wrong question.
     // It also silently excludes anything that speaks the icom verbs without
     // being family "icom" — a gateway, or an Icom variant backend.
     if (!backendDeclaresExtension(QStringLiteral("icom"))) {
@@ -762,10 +758,8 @@ std::unique_ptr<IRadioBackend> RadioModel::makeBackend(const QString& family,
 {
     if (family.compare(QLatin1String("hl2"), Qt::CaseInsensitive) == 0)
         return std::make_unique<hl2::Hl2Backend>();
-    // ANAN-G2 (openHPSDR Protocol 2). Like HL2 this is a pure seam backend —
-    // it owns no RadioConnection and no PanadapterStream, so the
-    // dynamic_cast chain in setupBackend() correctly skips it too. RX-only
-    // in this phase (aetherd ANAN P2 Phase 1b); canTransmit is false.
+    // ANAN-G2 (openHPSDR Protocol 2). Pure seam backend — owns no
+    // RadioConnection or PanadapterStream; RX-only (canTransmit is false).
     if (family.compare(QLatin1String("anan"), Qt::CaseInsensitive) == 0)
         return std::make_unique<anan::AnanBackend>();
     // Icom networked radios (IC-705, IC-7300MK2, …). Like HL2 this is a pure
@@ -825,8 +819,8 @@ void RadioModel::setupBackend(const QString& family)
     m_radioDialLocked.reset();
     m_family = family.isEmpty() ? QStringLiteral("flex") : family.toLower();
     // A family that declares no offline health source releases the old one; the
-    // registry answers, no family is named (docs/HERMES.md). A switch between two
-    // declaring families is handled by ensureOfflineHealth(). Released only on a
+    // registry answers and no family is named. A switch between two declaring
+    // families is handled by ensureOfflineHealth(). Released only on a
     // family switch, never on disconnect: answering a disconnected radio is what the
     // offline source is for.
     if (!OfflineHealthRegistry::declaredFor(m_family))
@@ -1175,6 +1169,11 @@ void RadioModel::setupBackend(const QString& family)
         m_transmitFrequencyCheck = on;
         emit transmitFrequencyCheckChanged(on);
     });
+    connect(m_backend.get(), &IRadioBackend::txRadioHeldFunctionsChanged, this,
+            &RadioModel::txRadioHeldFunctionsChanged);
+    // A lost link ends the over: the strip must not stay suppressed.
+    connect(m_backend.get(), &IRadioBackend::disconnected, this,
+            [this] { emit txRadioHeldFunctionsChanged(0); });
     connect(m_backend.get(), &IRadioBackend::radioDialLockChanged, this,
             [this](bool locked) {
         m_radioDialLocked = locked;
@@ -1278,32 +1277,7 @@ void RadioModel::setupBackend(const QString& family)
 
     // aetherd RFC 2.3 (RadioModel residual): memory-slot / profile status
     // decoded in the backend drive RadioModel's own state via the apply* methods.
-    connect(m_backend.get(), &IRadioBackend::memoryChanged, this,
-            [this](const MemoryDelta& delta) { applyMemoryChanges(delta); });
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshStarted, this,
-            [this](int total) {
-        m_memoryRefreshActive = true;
-        m_memoryImportFailures = 0;
-        emit memoryRefreshStarted(total);
-    });
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshProgress, this,
-            &RadioModel::memoryRefreshProgress);
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshFinished, this,
-            [this](bool success, int completed, int total) {
-        // The backend finishes only after publishing its final delta. Commit
-        // the bank before announcing success, including empty-channel removals.
-        const bool saved = !m_memoryRefreshActive || !usesLocalMemoryBank()
-            || m_localMemories.flush();
-        if (!saved) {
-            emit configurationWarning(QStringLiteral("Memory Sync could not save the bank: %1")
-                                          .arg(m_localMemories.lastError()));
-        }
-        const int stored = saved ? std::max(0, completed - m_memoryImportFailures) : 0;
-        success = success && saved && m_memoryImportFailures == 0;
-        m_memoryRefreshActive = false;
-        m_memoryImportFailures = 0;
-        emit memoryRefreshFinished(success, stored, total);
-    });
+    wireBackendMemories();
     connect(m_backend.get(), &IRadioBackend::profileChanged, this,
             [this](const ProfileDelta& delta) { applyProfileChanges(delta); });
     connect(m_backend.get(), &IRadioBackend::ntpSourceChanged, this,
@@ -1403,9 +1377,9 @@ void RadioModel::setupBackend(const QString& family)
         m_meterModel.updateValues(std::forward<decltype(values)>(values)...);
     });
 
-    // Seed a fresh backend with the mic gain the model holds: a new host modulator
-    // starts at 1.0 while TransmitModel::m_micLevel keeps the operator's position
-    // (not persisted). Gated on hostModulates because Icom
+    // Seed a fresh backend with the mic level the model holds, so its memory
+    // matches the slider until its own stored level is applied at connect
+    // (Hl2Backend::pushInitialState). Gated on hostModulates because Icom
     // owns the value on the radio (CI-V 14 0B; SET 0114 LAN MOD on an IC-9700) and
     // reports it on connect, so pushing would be an unrequested radio write. Slider
     // moves still reach Icom via the typed controlRequested route.
@@ -1874,6 +1848,8 @@ void RadioModel::resetFrontEndOverload()
 
 void RadioModel::teardownBackend()
 {
+    // Replacing a backend can end its session without onDisconnected().
+    m_latencyCritical.set(false);
     resetRadioObservations();
     if (m_backend) { m_backend->retireReceiveData(); }
     retireObservationSession();
@@ -2786,6 +2762,7 @@ RadioModel::RadioModel(QObject* parent)
         (void)m_txCoordinator.requestIntentEnd(intent);
         m_cwxActive = false;
         m_cwxDrainArmed = false;
+        m_cwxUntrackedMacroQueued = false;
         if (m_backend && !backendCapabilities().cwTextControl
             && backendCapabilities().hasRadioSideCwKeyer) {
             m_backend->abortCwText(operation.permitsCleanup() ? operation : m_txCoordinator.cleanupFence(),
@@ -2807,6 +2784,7 @@ RadioModel::RadioModel(QObject* parent)
         if (!m_cwxDrainArmed) return;
         m_cwxDrainArmed = false;
         m_cwxActive = false;
+        m_cwxUntrackedMacroQueued = false;   // the radio played all it held
         endLocalTxActivity(m_cwxCommandIntent);
         if (!m_txCoordinator.hasIntents(m_txOperation)) {
             m_transmitModel.setMox(false);
@@ -7818,6 +7796,7 @@ void RadioModel::onConnected()
     // turned it off (#6192). The only idle-sleep block AetherSDR takes.
     if (sleepInhibitWhileConnected())
         m_sleepInhibitor.acquire(QStringLiteral("AetherSDR connected to radio"));
+    m_latencyCritical.set(true);   // macOS: asks for timer precision while connected
 
     // A fresh command session is the one thing that makes a firmware retry
     // unambiguous again: any `file update` status arriving now belongs to this
@@ -9164,6 +9143,7 @@ void RadioModel::onDisconnected()
 
     // Release sleep inhibition on disconnect (#1420)
     m_sleepInhibitor.release();
+    m_latencyCritical.set(false);
 
 
     m_txRequested = false;
@@ -9174,6 +9154,7 @@ void RadioModel::onDisconnected()
     m_producerCwPaddleInputs.clear();
     m_cwxActive = false;
     m_cwxDrainArmed = false;
+    m_cwxUntrackedMacroQueued = false;
     m_cwxMayPlayUntilMs = 0;
     // Reset the CWX drain watch and bump its epoch so a watch armed mid-macro
     // at disconnect can't wedge the monotonic guard after reconnect. (#3949)
@@ -10139,6 +10120,36 @@ void RadioModel::resetAudioStreamDiagnostics()
     }
 }
 
+void RadioModel::wireBackendMemories()
+{
+    connect(m_backend.get(), &IRadioBackend::memoryChanged, this,
+            [this](const MemoryDelta& delta) { applyMemoryChanges(delta, true); });
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshStarted, this,
+            [this](int total) {
+        m_memoryRefreshActive = true;
+        m_memoryImportFailures = 0;
+        emit memoryRefreshStarted(total);
+    });
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshProgress, this,
+            &RadioModel::memoryRefreshProgress);
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshFinished, this,
+            [this](bool success, int completed, int total) {
+        // The backend finishes only after publishing its final delta. Commit
+        // the bank before announcing success, including empty-channel removals.
+        const bool saved = !m_memoryRefreshActive || !usesLocalMemoryBank()
+            || m_localMemories.flush();
+        if (!saved) {
+            emit configurationWarning(QStringLiteral("Memory Sync could not save the bank: %1")
+                                          .arg(m_localMemories.lastError()));
+        }
+        const int stored = saved ? std::max(0, completed - m_memoryImportFailures) : 0;
+        success = success && saved && m_memoryImportFailures == 0;
+        m_memoryRefreshActive = false;
+        m_memoryImportFailures = 0;
+        emit memoryRefreshFinished(success, stored, total);
+    });
+}
+
 void RadioModel::handleMemoryStatus(int index, const QMap<QString, QString>& kvs)
 {
     // Folds values this client just wrote into the cache (the memory dialog
@@ -10345,7 +10356,7 @@ void RadioModel::reportMemoryImportFailure(const QString& reason)
     }
 }
 
-void RadioModel::applyMemoryChanges(const MemoryDelta& d)
+void RadioModel::applyMemoryChanges(const MemoryDelta& d, bool fromBackend)
 {
     // A backend-provided import identity means this is a radio snapshot to fold
     // into the one client database. Its native slot number is not a client slot:
@@ -10399,6 +10410,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d)
     }
 
     if (d.removed) {
+        if (fromBackend && !usesLocalMemoryBank()) { emit radioMemoryObserved(d); }
         ++m_memorySlotRevisions[targetIndex];
         ++m_memorySlotRetirements[targetIndex];
         if (m_memories.remove(targetIndex) > 0) {
@@ -10471,6 +10483,7 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d)
     if (isImport) {
         m_localMemories.record(targetIndex, m);
     }
+    if (fromBackend && !usesLocalMemoryBank()) { emit radioMemoryObserved(d); }
     emit memoryChanged(targetIndex);
 }
 
@@ -10548,9 +10561,18 @@ void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudio(int16Stereo, sampleRateHz, source, context,
+                  TxStripFacts::assumedFor(source));
+}
+
+void RadioModel::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                               TxAudioSource source,
+                               const TxCoordinator::Context& context,
+                               const TxStripFacts& strip)
+{
     const TxCoordinator::Dispatch dispatch = context.beginDispatch(txMonotonicMs());
     if (dispatch && m_backend) {
-        m_backend->submitTxAudio(int16Stereo, sampleRateHz, source, context);
+        m_backend->submitTxAudioBlock(int16Stereo, sampleRateHz, source, context, strip);
     }
 }
 
@@ -11435,6 +11457,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     wireBackendPcm();
     wireRxDemodAudioBus();
     wireBackendReceiverState();
+    wireBackendMemories();
     // Injected backends bypass onConnected(), but replacement must still drain
     // the old session before test callers can exercise the new one.
     m_txSessionClosing = false;

@@ -137,11 +137,10 @@ public:
             || transfer.m_overallTimeoutGeneration != 0;
     }
 
-    // Read the production constants rather than restating them: a raised
-    // settle time would otherwise make every wait below expire early and the
+    // Read the production constant rather than restating it: a raised settle
+    // time would otherwise make the wait below expire early and the
     // assertions pass vacuously.
     static constexpr int importSettleMs() { return ProfileTransfer::kImportSettleMs; }
-    static constexpr int metaSubsetSettleMs() { return ProfileTransfer::kMetaSubsetSettleMs; }
 };
 
 } // namespace AetherSDR
@@ -280,36 +279,62 @@ int main(int argc, char* argv[])
                      "stale download-port reply cannot terminate the current export");
     }
 
-    for (const bool replaceWithExport : {false, true}) {
-        // Preserve the real five-second completion callback while canceling
-        // and beginning a replacement import in the same phase.
-        AetherSDR::ProfileTransfer transfer(nullptr);
-        int finished = 0;
-        QObject::connect(&transfer, &AetherSDR::ProfileTransfer::finished,
-                         [&finished](AetherSDR::ProfileTransfer::Operation, const QString&) {
-                             ++finished;
-                         });
+    {
+        // Three independent transfers on the real five-second import settle,
+        // which share no state, so one wait serves them all.
+        struct SettleFixture {
+            AetherSDR::ProfileTransfer transfer{nullptr};
+            int finished = 0;
+            AetherSDR::ProfileTransferTestAccess::Phase replacementPhase{};
+        };
+        SettleFixture replaced[2];
+        SettleFixture current;
+        for (SettleFixture* fixture : {&replaced[0], &replaced[1], &current}) {
+            QObject::connect(&fixture->transfer, &AetherSDR::ProfileTransfer::finished,
+                             [fixture](AetherSDR::ProfileTransfer::Operation, const QString&) {
+                                 ++fixture->finished;
+                             });
+        }
+
+        for (const bool replaceWithExport : {false, true}) {
+            // Preserve the real five-second completion callback while canceling
+            // and beginning a replacement import in the same phase.
+            SettleFixture& fixture = replaced[replaceWithExport ? 1 : 0];
+            AetherSDR::ProfileTransfer& transfer = fixture.transfer;
+            AetherSDR::ProfileTransferTestAccess::begin(
+                transfer, AetherSDR::ProfileTransfer::Operation::ImportDatabase,
+                AetherSDR::ProfileTransferTestAccess::Phase::WaitingForImport);
+            AetherSDR::ProfileTransferTestAccess::scheduleImportCompletion(transfer);
+            transfer.cancel();
+            fixture.replacementPhase = replaceWithExport
+                ? AetherSDR::ProfileTransferTestAccess::Phase::UploadMetaSubset
+                : AetherSDR::ProfileTransferTestAccess::Phase::WaitingForImport;
+            AetherSDR::ProfileTransferTestAccess::begin(
+                transfer, replaceWithExport ? AetherSDR::ProfileTransfer::Operation::ExportDatabase
+                                            : AetherSDR::ProfileTransfer::Operation::ImportDatabase,
+                fixture.replacementPhase);
+        }
+
+        // A current scheduled completion remains a positive import outcome.
         AetherSDR::ProfileTransferTestAccess::begin(
-            transfer, AetherSDR::ProfileTransfer::Operation::ImportDatabase,
+            current.transfer, AetherSDR::ProfileTransfer::Operation::ImportDatabase,
             AetherSDR::ProfileTransferTestAccess::Phase::WaitingForImport);
-        AetherSDR::ProfileTransferTestAccess::scheduleImportCompletion(transfer);
-        transfer.cancel();
-        const auto replacementPhase = replaceWithExport
-            ? AetherSDR::ProfileTransferTestAccess::Phase::UploadMetaSubset
-            : AetherSDR::ProfileTransferTestAccess::Phase::WaitingForImport;
-        AetherSDR::ProfileTransferTestAccess::begin(
-            transfer, replaceWithExport ? AetherSDR::ProfileTransfer::Operation::ExportDatabase
-                                        : AetherSDR::ProfileTransfer::Operation::ImportDatabase,
-            replacementPhase);
+        AetherSDR::ProfileTransferTestAccess::scheduleImportCompletion(current.transfer);
 
         waitForMilliseconds(pastSettle(AetherSDR::ProfileTransferTestAccess::importSettleMs()));
 
-        ok &= expect(finished == 0,
-                     "the canceled import completion callback cannot finish a replacement");
-        ok &= expect(transfer.isBusy(), "replacement remains active after stale import callback");
-        ok &= expect(AetherSDR::ProfileTransferTestAccess::isInPhase(
-                         transfer, replacementPhase),
-                     "stale import completion callback cannot change the replacement phase");
+        for (const SettleFixture& fixture : replaced) {
+            ok &= expect(fixture.finished == 0,
+                         "the canceled import completion callback cannot finish a replacement");
+            ok &= expect(fixture.transfer.isBusy(),
+                         "replacement remains active after stale import callback");
+            ok &= expect(AetherSDR::ProfileTransferTestAccess::isInPhase(
+                             fixture.transfer, fixture.replacementPhase),
+                         "stale import completion callback cannot change the replacement phase");
+        }
+        ok &= expect(current.finished == 1, "current import completion emits finished once");
+        ok &= expect(!current.transfer.isBusy(),
+                     "current import completion returns the transfer to idle");
     }
 
     {
@@ -331,15 +356,13 @@ int main(int argc, char* argv[])
         staleMetadata();
         ok &= expect(metadataCompletions == 0,
                      "metadata completion is refused after a same-operation phase transition");
-        QTimer::singleShot(AetherSDR::ProfileTransferTestAccess::metaSubsetSettleMs(),
-                           &transfer, staleMetadata);
+        // The callback fires after the cancel and the replacement begin, as
+        // the production settle timer's would.
         transfer.cancel();
         AetherSDR::ProfileTransferTestAccess::begin(
             transfer, AetherSDR::ProfileTransfer::Operation::ImportDatabase,
             AetherSDR::ProfileTransferTestAccess::Phase::UploadImport);
-
-        waitForMilliseconds(
-            pastSettle(AetherSDR::ProfileTransferTestAccess::metaSubsetSettleMs()));
+        staleMetadata();
 
         ok &= expect(metadataCompletions == 0,
                      "stale metadata settle cannot invoke its completion action");
@@ -348,6 +371,24 @@ int main(int argc, char* argv[])
         ok &= expect(AetherSDR::ProfileTransferTestAccess::isInPhase(
                          transfer, AetherSDR::ProfileTransferTestAccess::Phase::UploadImport),
                      "stale metadata settle cannot change the replacement phase");
+
+        // Generation alone: a replacement export reaches the very phase the
+        // cancelled export's settle expects, so only the generation differs.
+        AetherSDR::ProfileTransfer exportAgain(nullptr);
+        AetherSDR::ProfileTransferTestAccess::begin(
+            exportAgain, AetherSDR::ProfileTransfer::Operation::ExportDatabase,
+            AetherSDR::ProfileTransferTestAccess::Phase::UploadMetaSubset);
+        int cancelledCompletions = 0;
+        std::function<void()> cancelledSettle =
+            AetherSDR::ProfileTransferTestAccess::makeMetadataSettleCallback(
+                exportAgain, cancelledCompletions);
+        exportAgain.cancel();
+        AetherSDR::ProfileTransferTestAccess::begin(
+            exportAgain, AetherSDR::ProfileTransfer::Operation::ExportDatabase,
+            AetherSDR::ProfileTransferTestAccess::Phase::UploadMetaSubset);
+        cancelledSettle();
+        ok &= expect(cancelledCompletions == 0,
+                     "a cancelled export's metadata settle cannot run in its same-phase replacement");
 
         AetherSDR::ProfileTransfer currentTransfer(nullptr);
         AetherSDR::ProfileTransferTestAccess::begin(
@@ -358,25 +399,6 @@ int main(int argc, char* argv[])
             currentTransfer, currentMetadataCompletions)();
         ok &= expect(currentMetadataCompletions == 1,
                      "current metadata settle invokes its completion action");
-    }
-
-    {
-        // A current scheduled completion remains a positive import outcome.
-        AetherSDR::ProfileTransfer transfer(nullptr);
-        int finished = 0;
-        QObject::connect(&transfer, &AetherSDR::ProfileTransfer::finished,
-                         [&finished](AetherSDR::ProfileTransfer::Operation, const QString&) {
-                             ++finished;
-                         });
-        AetherSDR::ProfileTransferTestAccess::begin(
-            transfer, AetherSDR::ProfileTransfer::Operation::ImportDatabase,
-            AetherSDR::ProfileTransferTestAccess::Phase::WaitingForImport);
-        AetherSDR::ProfileTransferTestAccess::scheduleImportCompletion(transfer);
-
-        waitForMilliseconds(pastSettle(AetherSDR::ProfileTransferTestAccess::importSettleMs()));
-
-        ok &= expect(finished == 1, "current import completion emits finished once");
-        ok &= expect(!transfer.isBusy(), "current import completion returns the transfer to idle");
     }
 
     {

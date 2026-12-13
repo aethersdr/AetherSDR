@@ -147,12 +147,10 @@ int main(int argc, char** argv)
               && panReply.value("bins").toArray().size() == 2,
           "an accepted frame passes through with its age");
 
-    // The bridge reaches the widget by method NAME; a misspelling would only
-    // ever show as "no pan matches". Pin the name on both sides.
-    const QByteArray server_src = readSource("/src/core/AutomationServer.cpp");
+    // The bridge reaches the widget by method NAME. The fake pan above proves
+    // the bridge's side; the real widget's declaration is pinned here.
     const QByteArray widget_h = readSource("/src/gui/SpectrumWidget.h");
-    check(!server_src.isEmpty() && !widget_h.isEmpty(), "the test can read both sources");
-    check(server_src.contains("\"traceBinsSnapshot\""), "the bridge invokes traceBinsSnapshot");
+    check(!widget_h.isEmpty(), "the test can read SpectrumWidget.h");
     check(widget_h.contains("Q_INVOKABLE QVariantMap traceBinsSnapshot() const;"),
           "SpectrumWidget declares traceBinsSnapshot as Q_INVOKABLE");
 

@@ -150,9 +150,8 @@ QString modeName(RtlCaptureTransaction::Mode mode)
         QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("CW"), QStringLiteral("CWR")};
     return names.at(static_cast<int>(mode));
 }
-} // namespace
+}
 
-// Static convenience — returns the family string used by RadioModel::makeBackend().
 QString RtlSdrBackend::familyName() { return QStringLiteral("rtl"); }
 
 uint32_t RtlSdrBackend::clampSampleRate(uint32_t requestedHz)
@@ -176,15 +175,9 @@ uint32_t RtlSdrBackend::clampSampleRate(uint32_t requestedHz)
     return bestRate;
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Lifecycle
-// ──────────────────────────────────────────────────────────────────────────────
-
 RtlSdrBackend::RtlSdrBackend(QObject* parent)
     : IRadioBackend(parent)
 {
-    // Process-only, opt-in qualification profile. This does not raise the
-    // shipped capacity or persist an unqualified limit in a radio profile.
 #if (defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)) \
     || (defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)) \
     || (defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64))
@@ -206,40 +199,19 @@ RtlSdrBackend::~RtlSdrBackend()
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// IRadioBackend::capabilities
-// ──────────────────────────────────────────────────────────────────────────────
-
 RadioCapabilities RtlSdrBackend::capabilities() const
 {
-    // Receiver admission is an explicitly qualified profile. Settings-domain
-    // ownership changes only after a successful accepted-state migration.
     RadioCapabilities c;
     c.cwTextControl = std::nullopt;
-    c.hostCwKeyingControl = std::nullopt;   // receive-only
-    // THE dBm AXIS IS UNCALIBRATED, and on this backend that is not a nuance:
-    // RtlSdrDdc's FFT path computes `20 * log10(mag / kFftSize)` on raw ADC
-    // magnitudes and emits that straight out as the spectrum frame. There is no
-    // reference object, no offset and no per-unit figure anywhere in this
-    // family -- the axis is dBFS relative to the converter's own full scale.
-    //
-    // A relative reading is still useful; an absolute one is not available, so
-    // a level from this radio may not be published as a spot, held against
-    // another station's report, or used as an absolute threshold.
+    c.hostCwKeyingControl = std::nullopt;
     PanAmplitudeModel amplitude;
     amplitude.calibratedDbm = false;
-    // Bins are computed on this host with no reference level (RtlSdrDdc::
-    // processSpectrum emits 20*log10(max(sqrt(re²+im²)/kFftSize, 1e-6))), so they
-    // cannot move with the display reference and the noise-floor auto-adjust
-    // terminates (PanAmplitudeModel::binsAbsolute). radioOwnsDbmScale is left at its
-    // default; this radio has no range command, but that is a separate declaration.
     amplitude.binsAbsolute = true;
-    amplitude.clientPersistsDbmRange = false;  // no client owner is declared
+    amplitude.clientPersistsDbmRange = false;
     c.panAmplitude = amplitude;
-    c.panFrameRateShaping = std::nullopt;  // no client owner is declared for FFT FPS
-    // A dongle stores no display state: the client keeps the waterfall rate.
+    c.panFrameRateShaping = std::nullopt;
     c.panWaterfallRateShaping =
-        PanWaterfallRateShaping{/*clientPersistsWaterfallRate*/ true};
+        PanWaterfallRateShaping{ true};
     c.backendPanAveraging = BackendPanAveraging{SpectrumTemporalAverage::kMsPerStep, true,
         tr("Spectrum averaging time: 10 ms per step; 0 is off and 100 is one second. Higher values smooth changes but blur short signals. The decay time stays the same when FPS changes."),
         tr("Off averages signal power. On averages dB levels for a smoother trace, but varying signals and noise read lower. Both modes use the FFT AVG time setting.")};
@@ -248,38 +220,32 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.panDisplayControl = PanDisplayControl{{PanDisplayField::Geometry, PanDisplayField::RfGain,
         PanDisplayField::FrameRate, PanDisplayField::Average, PanDisplayField::WeightedAverage},
         {PanGeometryComponent::Center, PanGeometryComponent::Bandwidth}};
-    c.sessionControl = std::nullopt;  // no SmartSDR client session to bootstrap
-    c.panLifecycleControl = std::nullopt;  // fixed receiver topology: no pan create/remove
-    // No Flex stream plane: receive audio is native and graphic EQ is host-side.
+    c.sessionControl = std::nullopt;
+    c.panLifecycleControl = std::nullopt;
     c.audioStreamControl = std::nullopt;
     c.radioGraphicEqControl = std::nullopt;
     c.model  = m_modelName;
     c.manufacturer = m_vendor.isEmpty() ? QStringLiteral("Realtek") : m_vendor;
 
-    // TX — receive-only (Principle VI)
     c.canTransmit = false;
     c.txPowerMaxWatts = 0.0;
-    c.hostModulates = false;  // CRITICAL: must not open mic on connect (#4449)
-    // transmitDriveControl absent: no transmitter, so no drive to own (#5518).
-    c.hasRadioPttReadback = false;  // receive-only: nothing to key, nothing to read back
+    c.hostModulates = false;
+    c.hasRadioPttReadback = false;
     c.radioPttObservation = std::nullopt;
     c.txSliceControl = std::nullopt;
     c.hasFmRepeaterOffset = false;
     c.hasCwTune = false;
-    c.twoToneGenerator = std::nullopt;  // receive only; there is no transmitter.
-    c.boardIdentity = std::nullopt;     // a USB dongle reports no gateware.
-    c.firmwareUpdateSource = std::nullopt;  // no published firmware list is read.
-    c.panZoomModes = std::nullopt;      // no command plane, no per-pan zoom flags.
-    // No static fraction describes what holds: the default full-width view has
-    // one legal center, so a slice tuned past it drags the capture, and in
-    // AM/CW the capture jumps off DC even for an on-screen tune.
+    c.twoToneGenerator = std::nullopt;
+    c.boardIdentity = std::nullopt;
+    c.firmwareUpdateSource = std::nullopt;
+    c.panZoomModes = std::nullopt;
     c.panViewHold = std::nullopt;
     c.hasAmCarrierLevel = false;
-    c.voxControl = std::nullopt;  // receive only
+    c.voxControl = std::nullopt;
     c.speechProcessorControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = std::nullopt;
-    c.txWaterfallClientFlag = std::nullopt;  // receive only; no owner declared
+    c.txWaterfallClientFlag = std::nullopt;
     c.hasAgcThreshold = true;
     c.hasHostNoiseBlanker = true;
     c.receiveCwPitchControl = ReceiveCwPitchControl{SliceFrequencyControl::Authority::Engine, 100, 6000, 10};
@@ -296,16 +262,11 @@ RadioCapabilities RtlSdrBackend::capabilities() const
         c.notchHasDepth = false;
     }
     c.hasModeIndependentSquelch = false;
-    // RtlSquelchGate is the receiver's own squelch, FM/FMN only. Its
-    // detector now uses its own 2048-bin FFT; the display has a different
-    // bandwidth, so Auto runs in the engine and no display SQL line is drawn.
     c.squelchLevelScale = SquelchLevelScale{RtlSquelchGate::kReferenceDb,
         RtlSquelchGate::kStepDb, {QStringLiteral("FM"), QStringLiteral("FMN")}, false,
         QStringLiteral("dBFS/2048-bin"), true, true, false};
     c.agcModes = {QStringLiteral("off"), QStringLiteral("slow"),
                   QStringLiteral("med"), QStringLiteral("fast")};
-    // Unused TX presentation retains the shared legacy shape; canTransmit
-    // above keeps these controls unavailable on the receive-only backend.
     c.alcMeterUnit = QStringLiteral("dBFS");
     c.compressionMaximumDb = 25.0f;
     c.cwSpeedMinWpm = 5;
@@ -314,12 +275,10 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.cwPitchMaxHz = 6000;
     c.cwPitchStepHz = 10;
 
-    // Receiver limits
     c.canCreateSlices = m_receiverCapacity > 1;
     c.maxSlices = m_receiverCapacity;
     c.maxPanadapters = 1;
 
-    // Tuning range — R820T: 24 MHz – 1.766 GHz (HF via direct sampling)
     c.tuningMinHz = 24'000;
     c.tuningMaxHz = 1'766'000'000;
     c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Engine,
@@ -345,7 +304,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     }
     c.receiveAudioControl = ReceiveAudioControl{SliceFrequencyControl::Authority::Engine};
     c.receiveAudioExport = ReceiveAudioExport{{24000, 48000}, m_receiverCapacity};
-    c.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
+    c.receiveAudioPlayout = std::nullopt;
     c.dspParameterReset = std::nullopt;
     c.panSpanModel = PanSpanModel{false, false};
     if (m_lastPublished && hasReceivingDcSensitive(*m_lastPublished)) {
@@ -358,19 +317,16 @@ RadioCapabilities RtlSdrBackend::capabilities() const
         m_viewport ? qFloor(m_viewport->minimumSpanHz) : 1757,
         m_viewport ? qCeil(m_viewport->maximumSpanHz) : 2'700'000};
 
-    // Sample rates — non-contiguous legal windows for R820T
     c.sampleRatesHz = {
         225'001, 250'000, 300'000, 1'000'000,
         1'536'000, 1'843'200, 2'000'000, 2'400'000, 3'000'000
     };
 
-    // Persistence — RTL-SDR has no radio-side memory
     c.persistsMemories = false;
     c.hasSupplyVoltageTelemetry = false;
     c.hasMultiClientSessions = false;
     c.hasAudioPeakingFilter = true;
 
-    // Client owns all state (RTL-SDR persists nothing)
     c.clientSettingsDomains = RadioCapabilities::ClientSettingsDomain::Tuning
                             | RadioCapabilities::ClientSettingsDomain::Passband
                             | RadioCapabilities::ClientSettingsDomain::SpanRate
@@ -381,16 +337,11 @@ RadioCapabilities RtlSdrBackend::capabilities() const
         c.clientSettingsDomains = RadioCapabilities::ClientSettingsDomain::RtlSlices
             | RadioCapabilities::ClientSettingsDomain::RfGain | RadioCapabilities::ClientSettingsDomain::Memories;
     }
-    // Vendor extensions
     c.extensions["rtl"] = QVariantMap{{"serial", m_serial}, {"settingsVersion", 1}, {"receiveMetersControl", true}};
     c.extensionNamespaces = {"rtl"};
 
     return c;
 }
-
-// ──────────────────────────────────────────────────────────────────────────────
-// IRadioBackend::connectRadio / disconnectRadio
-// ──────────────────────────────────────────────────────────────────────────────
 
 void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
 {
@@ -405,7 +356,6 @@ void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
         targetSerial = serialFromParams(params);
     }
 
-    // ── Discover the target device ──────────────────────────────────────────
     int count = rtlsdr_get_device_count();
     if (count == 0) {
         emit connectionError(tr("No RTL-SDR devices found"));
@@ -450,14 +400,9 @@ void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
         return;
     }
 
-    // ── Open device ─────────────────────────────────────────────────────────
     rtlsdr_dev_t* devHandle = nullptr;
     int rc = rtlsdr_open(&devHandle, idx);
     if (rc < 0 || !devHandle) {
-        // The two failures that actually happen in the field, named so the
-        // operator can fix them without searching.  LIBUSB_ERROR_ACCESS is a
-        // missing udev rule; LIBUSB_ERROR_BUSY is another process (or the
-        // DVB-T kernel driver) still holding the device.
         QString hint;
         if (rc == -3) {
             hint = tr(" — no permission to open the USB device. Install the "
@@ -483,13 +428,11 @@ void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
     } else {
         m_vendor  = tr("Realtek");
         m_product = tr("RTL2832U");
-        m_serial.clear(); // Enumeration indices are connection locators, never serials.
+        m_serial.clear();
     }
 
     verifyDeviceSettingsIdentity(m_serial);
 
-    // All capture controls are requested together; only the worker touches
-    // them, and only its confirmed result is exposed as connected state.
     m_requested = {};
     m_nextNotchId = 0;
     m_requested.hardware.centerHz = static_cast<std::uint32_t>(m_panCenterHz);
@@ -528,15 +471,9 @@ RtlCaptureTransaction::Receiver RtlSdrBackend::initialReceiver() const
         RtlReceivePipeline::kQualifiedWfmEnabled) ? 3000.0 : 0.0;
     RtlCaptureTransaction::Receiver receiver{{0, double(m_requested.hardware.centerHz),
         double(m_sliceFilterLow), double(m_sliceFilterHigh), 0, guard, guard}, captureMode(m_sliceMode)};
-    // Saved receiver restoration prepares asynchronously after this provisional
-    // receiver connects. Keep its speaker muted until the actual saved monitor
-    // state adopts; a saved muted session must not briefly play bootstrap audio.
     receiver.audioMute = m_savedSettings.status == RtlSliceSettings::ReadStatus::Ready
         && !m_savedSettings.document.slices.isEmpty();
     if (receiver.audioMute) {
-        // Reserve the first restorable saved ID from the start. A provisional
-        // ID 0 otherwise consumes singleton capacity while a sparse saved ID
-        // waits for a reservation; the muted bootstrap is native too.
         const auto& slices = m_savedSettings.document.slices;
         for (const auto& slice : slices) {
             if (restorable(savedReceiver(slice, slices.first().cwPitchHz))) {
@@ -546,9 +483,6 @@ RtlCaptureTransaction::Receiver RtlSdrBackend::initialReceiver() const
         }
     }
     if (RtlReceiveRecipe::analogDsp(receiver.mode) && !RtlReceiveRecipe::valid(receiver)) {
-        // Legacy stored cuts were never constrained by the native DSP.
-        // A muted bootstrap lets the existing migration preserve that record
-        // and report its refusal, without treating it as accepted DSP state.
         receiver.mode = RtlCaptureTransaction::Mode::Usb;
         receiver.passband.filterLowHz = 100; receiver.passband.filterHighHz = 2900;
         receiver.passband.guardLowHz = 3000; receiver.passband.guardHighHz = 3000;
@@ -559,9 +493,6 @@ RtlCaptureTransaction::Receiver RtlSdrBackend::initialReceiver() const
 
 void RtlSdrBackend::startCapture(std::unique_ptr<RtlSdrWorker> worker)
 {
-    // The global bank is valid independently of receiver admission. Carry it
-    // through the muted bootstrap so a refused saved receiver cannot erase
-    // otherwise valid tracking notches during the next settings flush.
     if (m_savedSettings.status == RtlSliceSettings::ReadStatus::Ready) {
         m_requested.trackingNotches = m_savedSettings.document.trackingNotches;
     }
@@ -676,13 +607,7 @@ void RtlSdrBackend::disconnectRadio()
     m_serial.clear();
     m_tunerGainsTenths.clear();
 
-    // Detach before notifying observers. A reentrant reconnect must never have
-    // its new worker stopped by this old session's teardown.
     if (worker) {
-        // Install retirement before waiting: the reader can finish immediately
-        // after the bounded wait expires. Connecting afterwards can miss that
-        // final signal and strand the device forever. Normal joined teardown
-        // deletes the QObject below, also removing any deferred-delete event.
         connect(worker.get(), &QThread::finished, worker.get(), &QObject::deleteLater);
         if (!worker->stopReading()) {
             worker.release();
@@ -720,8 +645,6 @@ IRadioBackend::HealthSnapshot RtlSdrBackend::healthSnapshot() const
         {snapshot.order[2], tr("Mixer rejected audio blocks")},
         {snapshot.order[3], tr("Mixer configuration failures")},
         {snapshot.order[4], tr("Receive diagnostic records dropped")}};
-    // Legacy-only sessions have not observed this pipeline. Missing values
-    // report "not reported", never a fabricated successful zero measurement.
     if (m_diagnostics.observed) {
         const std::array<std::uint64_t, 5> counters{m_diagnostics.droppedPackets,
             m_diagnostics.mixerLateFrames, m_diagnostics.mixerRejectedBlocks,
@@ -851,18 +774,12 @@ IRadioBackend::HealthSnapshot RtlSdrBackend::healthSnapshot() const
             ? QVariant(RtlCaptureTransaction::dcClear(*m_lastPublished))
             : QVariant(tr("No receiving FM or FM-N slice")));
         snapshot.values.insert(keys[5], m_captureStatus);
-        // Read existing owner-thread tokens so steady-state validation can see
-        // repair requests/publications even when detailed logging is disabled.
         snapshot.values.insert(keys[6], QVariant::fromValue<qulonglong>(m_published.session));
         snapshot.values.insert(keys[7], QVariant::fromValue<qulonglong>(m_published.revision));
         snapshot.values.insert(keys[8], QVariant::fromValue<qulonglong>(m_capture.requested().revision));
     }
     return snapshot;
 }
-
-// ──────────────────────────────────────────────────────────────────────────────
-// IRadioBackend — slice control
-// ──────────────────────────────────────────────────────────────────────────────
 
 bool RtlSdrBackend::createSlice(const QString& panId, double frequencyHz)
 {
@@ -878,8 +795,6 @@ bool RtlSdrBackend::createSlice(const QString& panId, double frequencyHz)
         if (std::ranges::any_of(desired.receivers, [id](const auto& value) { return value.passband.stableId == id; })) { continue; }
         desired.receivers.push_back({{id, frequencyHz, -8000, 8000, 0, 3000, 3000}, RtlCaptureTransaction::Mode::Fm});
         desired.receivers.back().cwPitchHz = desired.receivers.front().cwPitchHz;
-        // Creation must fit the accepted capture; adding a receiver cannot
-        // recenter the tuner or displace an existing sibling.
         const auto& actual = m_capture.confirmed()->capture;
         const auto& passband = desired.receivers.back().passband;
         const SharedCapturePolicy::CenterDomain fixed{actual.centerHz, actual.centerHz, actual.centerHz, 1};
@@ -923,8 +838,6 @@ void RtlSdrBackend::setActiveSlice(int sliceId)
     m_activeSliceId = sliceId;
     const auto token = m_published;
     const auto receivers = m_lastPublished->receivers;
-    // Copy membership before signalling: a receiver may be removed or a new
-    // selection made reentrantly by a model/UI observer.
     for (const auto& receiver : receivers) {
         if (!acceptsFrame(token.session, token.revision) || m_activeSliceId != sliceId) { return; }
         if (receiver.passband.stableId == sliceId) { continue; }
@@ -967,8 +880,6 @@ bool RtlSdrBackend::requestReceiveTune(int sliceId, double hz, ReceiveTuneView v
     if (centerView) {
         m_viewCenterRequestHz = hz;
     } else if (m_viewport) {
-        // A later tune supersedes an unadopted centering request together with
-        // its receiver frequency. Preserve refers to the accepted view.
         m_viewCenterRequestHz = m_viewport->centerHz;
     }
     requestViewport();
@@ -1083,7 +994,7 @@ void RtlSdrBackend::setSliceWfmForceMono(int sliceId, bool forceMono)
     if (receiver == desired.receivers.end() || receiver->mode != RtlCaptureTransaction::Mode::Wfm
         || receiver->wfmForceMono == forceMono) { return; }
     receiver->wfmForceMono = forceMono;
-    requestCapture(desired); // Same prepare/adopt/rollback contract as the filter.
+    requestCapture(desired);
 }
 
 void RtlSdrBackend::setSliceWfmDeemphasis(int sliceId, int microseconds)
@@ -1096,7 +1007,7 @@ void RtlSdrBackend::setSliceWfmDeemphasis(int sliceId, int microseconds)
     if (receiver == desired.receivers.end() || receiver->mode != RtlCaptureTransaction::Mode::Wfm
         || receiver->wfmDeemphasisUs == microseconds) { return; }
     receiver->wfmDeemphasisUs = microseconds;
-    requestCapture(desired); // Only adopted state is published and persisted.
+    requestCapture(desired);
 }
 
 void RtlSdrBackend::setSliceAgc(int sliceId, const QString& mode, int thresholdDb)
@@ -1215,8 +1126,6 @@ void RtlSdrBackend::setCwPitch(int hz)
 {
     if (!m_connected || hz < 100 || hz > 6000 || m_requested.receivers.empty()) { return; }
     auto desired = m_requested;
-    // The current pitch control is session-wide. One accepted bank applies
-    // it atomically to every CW receiver, including parked configurations.
     for (auto& receiver : desired.receivers) { receiver.cwPitchHz = hz; }
     requestCapture(desired);
 }
@@ -1277,16 +1186,10 @@ void RtlSdrBackend::setSliceAutoSquelch(int sliceId, bool enabled, int marginDb)
     requestCapture(desired);
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// IRadioBackend — pan control
-// ──────────────────────────────────────────────────────────────────────────────
-
 void RtlSdrBackend::setPanCenter(const QString& panId, double hz, PanCenterIntent intent)
 {
     if (!m_connected || !std::isfinite(hz)
         || (!panId.isEmpty() && panId != QLatin1String("0xe1000000"))) { return; }
-    // A zoom pair comes from the still-accepted axis. Keep an unadopted
-    // deliberate Center reveal at its requested RF while its span coalesces.
     m_viewCenterRequestHz = intent == PanCenterIntent::Range && m_capture.busy()
         && m_requested.centeredView ? m_requested.centeredView->centerHz : hz;
     qCDebug(lcPerf).nospace() << "RtlCapture phase=view ms=" << QDateTime::currentMSecsSinceEpoch()
@@ -1301,9 +1204,6 @@ void RtlSdrBackend::setPanBandwidth(const QString& panId, double hz)
     const double previousSpanHz = m_viewSpanRequestHz;
     m_viewSpanRequestHz = hz;
     if (m_capture.busy() && m_requested.centeredView) {
-        // The latest zoom supersedes the width used to place a pending typed
-        // Center tune. Replan capture before publication so a full-width view
-        // cannot clamp the accepted center away from the requested RF.
         auto desired = m_requested;
         desired.centeredView->spanHz = hz;
         if (!requestCapture(desired)) {
@@ -1328,9 +1228,6 @@ void RtlSdrBackend::requestViewport(bool followDrag)
                 || m_requested.followReceiverId.has_value()) {
                 if ((m_capture.busy() && m_dragCapture == m_capture.requested())
                     || (!m_capture.busy() && m_waitingCaptureFrame)) {
-                    // Coalesce only successive display drags, not a newer
-                    // drag superseding a tune/reveal or device operation.
-                    // In-capture view changes need no such acquisition gap.
                     m_pendingDrag = true;
                     m_pendingViewport = m_capture.requested();
                     return;
@@ -1350,8 +1247,6 @@ void RtlSdrBackend::requestViewport(bool followDrag)
         }
     }
     if (m_capture.busy()) {
-        // Typed tuning sends its slice intent first. Its display intent must
-        // wait for that capture's adoption, including coalescing and rollback.
         m_pendingViewport = m_capture.requested();
         return;
     }
@@ -1442,7 +1337,7 @@ ReceiveDispatch RtlSdrBackend::requestSliceSquelch(int sliceId, const SliceSquel
 
 void RtlSdrBackend::setPanAverage(const QString& panId, int average)
 {
-    Q_UNUSED(panId); // one pan in the current RTL runtime
+    Q_UNUSED(panId);
     if (RtlSdrDdc* engine = ddc()) { engine->setSpectrumAverage(average); }
 }
 
@@ -1502,13 +1397,7 @@ void RtlSdrBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Operatio
     Q_UNUSED(operation);
     Q_UNUSED(completion);
     Q_UNUSED(key);
-    // RTL-SDR is receive-only. This is a no-op.
-    // The bridge TX gate (AETHER_AUTOMATION_ALLOW_TX) is the real guard.
 }
-
-// ──────────────────────────────────────────────────────────────────────────────
-// IRadioBackend — vendor extensions
-// ──────────────────────────────────────────────────────────────────────────────
 
 void RtlSdrBackend::invokeExtension(const QString& ns, const QString& verb,
                                     quint64 requestId, const QVariant& arg)
@@ -1624,9 +1513,6 @@ QVector<RtlSliceSettings::Slice> RtlSdrBackend::acceptedSettings() const
 std::optional<bool> RtlSdrBackend::storeOperatingState(const RadioSettingsScope& scope,
     const RestoredRadioState& state)
 {
-    // A failed/canceled initial capture has no accepted state to save. Keep
-    // even the forced disconnect flush handled: generic fallback would replace
-    // the operator's saved document with speculative defaults/restored intent.
     if (!m_lastPublished && m_settingsScope.isValid()) { return false; }
     if (!m_settingsActive) { return std::nullopt; }
     if (scope.family() != m_settingsScope.family() || scope.radioId() != m_settingsScope.radioId()
@@ -1699,9 +1585,6 @@ void RtlSdrBackend::restoreAcceptedSlices()
         if (RtlReceiveRecipe::valid(receiver)) { desired.receivers.push_back(receiver); }
         else if (analog) { unsupportedAnalogFilter = true; }
     }
-    // Preserve a valid configured receiver even when it is parked. The
-    // transaction derives DSP membership from the confirmed capture; a
-    // reconnect never silently retunes or loses an out-of-capture station.
     const QString analogWarning = tr("Saved AM/SAM/SSB/CW receiver settings are outside the supported DSP range. "
         "The saved receiver is preserved and has not been activated.");
     if (desired.receivers.empty()) {
@@ -1718,14 +1601,6 @@ void RtlSdrBackend::restoreAcceptedSlices()
 
 void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
 {
-    // Restore is applied during connectRadio for RTL-SDR because the device
-    // has no persistent state — frequency, gain, PPM are applied as setpoints
-    // after rtlsdr_open(). The RadioModel calls applyRestoredState before
-    // connectRadio, so we stash the values and use them in connectRadio.
-    //
-    // NOTE: restore never keys transmit (Principle VI).
-    // Reset first: RadioModel can reuse this backend object for another dongle,
-    // and an empty snapshot must not inherit the previous radio's settings.
     m_panCenterHz = 95'200'000.0;
     m_sliceFreqHz = m_panCenterHz;
     m_sliceMode = QStringLiteral("WFM");
@@ -1763,9 +1638,6 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
     }    if (m_savedSettings.status == RtlSliceSettings::ReadStatus::Ready) {
         const auto& saved = m_savedSettings.document;
         m_panCenterHz = 95'200'000; m_sampleRateHz = 2'400'000;
-        // Schema bounds deliberately exceed today's hardware. Reject before
-        // narrowing a floating-point field to an integer; never silently pick
-        // a nearby rate for a saved capture or overflow a future-format value.
         if (saved.captureCenterHz >= kMinTuneHz && saved.captureCenterHz <= kMaxTuneHz
             && saved.captureCenterHz == std::floor(saved.captureCenterHz)
             && saved.sampleRateHz >= 225001 && saved.sampleRateHz <= 3000000
@@ -1775,9 +1647,6 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
             m_sampleRateHz = static_cast<std::uint32_t>(saved.sampleRateHz);
         }
         m_sliceFreqHz = m_panCenterHz;
-        // Start with a muted narrow recipe while the saved bank prepares.
-        // initialReceiver() shares its reservation with the first saved ID;
-        // the normal restore transaction adopts the original RF and controls.
         const bool nativeRestore = RtlReceivePipeline::kQualifiedWfmEnabled
             && !saved.slices.isEmpty();
         const double initialHalfWidth = RtlReceivePipeline::kQualifiedWfmEnabled ? 103000 : 100000;
@@ -1789,9 +1658,6 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
         m_sliceFilterLow = narrowInitial ? -8000 : -100000;
         m_sliceFilterHigh = narrowInitial ? 8000 : 100000;
         if (nativeRestore) {
-            // A muted USB bootstrap has no carrier at converter DC and does
-            // not invoke AM/FM/CW startup placement. Preserve the saved capture
-            // center until the original receiver bank is restored.
             m_sliceMode = QStringLiteral("USB");
             m_sliceFilterLow = 100; m_sliceFilterHigh = 2900;
         }
@@ -1815,10 +1681,6 @@ RestoredRadioState RtlSdrBackend::currentOperatingState() const
     return state;
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Private helpers
-// ──────────────────────────────────────────────────────────────────────────────
-
 bool RtlSdrBackend::requestCapture(const RtlCaptureTransaction::Desired& desired,
                                   const QString& extension, quint64 requestId, bool fromDrag)
 {
@@ -1831,8 +1693,6 @@ bool RtlSdrBackend::requestCapture(const RtlCaptureTransaction::Desired& desired
         if (m_connected) { emit configurationWarning(m_captureStatus); }
         return false;
     }
-    // A new explicit receive/device operation supersedes an older deferred
-    // drag. Drag-only coalescing never weakens transaction revision fencing.
     m_pendingDrag = false;
     m_dragCapture = fromDrag ? submitted.token : RtlCaptureTransaction::Token{};
     qCDebug(lcPerf).nospace() << "RtlCapture phase=request ms=" << QDateTime::currentMSecsSinceEpoch()
@@ -1868,8 +1728,6 @@ bool RtlSdrBackend::requestCapture(const RtlCaptureTransaction::Desired& desired
     m_requested = desired;
     m_requested.avoidDc = false;
     if (m_pendingViewport.revision) { m_pendingViewport = submitted.token; }
-    // Dispatch only; completion is serviced by the timer to avoid reentering
-    // publication while an extension promise is still being attached.
     if (const auto work = m_capture.takeWork()) {
         if (!m_worker->submit(*work)) {
             qFatal("RTL-SDR transaction mailbox ownership violated");
@@ -2107,9 +1965,6 @@ void RtlSdrBackend::drainAudio()
         }
     }
 }
-// Decoder observations travel with accepted PCM. A requested mode or a stale
-// packet can never light the stereo indicator. Silence or a stopped producer
-// expires the observation; there is no indefinitely retained pilot claim.
 void RtlSdrBackend::observeWfm(const RtlReceivePipeline::Packet& packet)
 {
     if (!RtlReceivePipeline::kQualifiedWfmEnabled || !packet.wfmReception
@@ -2205,8 +2060,6 @@ void RtlSdrBackend::emitSliceState(const RtlCaptureTransaction::Receiver& receiv
     const QPointer<RtlSdrWorker> traceWorker(m_worker.get());
     markStartup(RtlStartupTrace::SliceBegin, id);
     emit sliceChanged(id, delta);
-    // A synchronous observer may replace the session. Its trace cannot own
-    // an end marker from this retired publication.
     if (traceWorker && traceWorker.data() == m_worker.get()) {
         markStartup(RtlStartupTrace::SliceEnd, id);
     }
@@ -2220,8 +2073,6 @@ void RtlSdrBackend::publishCapture()
             || m_lastPublished->dcSuppression != state.dcSuppression) {
             retireNativeAudio();
         } else if (m_lastPublished->receivingIds != state.receivingIds) {
-            // The mixed stream changes epoch, but an unchanged FM sibling's
-            // per-slice producer and decoder tap remain valid.
             m_speakerAudio = {};
             for (const auto& previous : m_lastPublished->receivers) {
                 const int id = previous.passband.stableId;
@@ -2313,21 +2164,11 @@ void RtlSdrBackend::publishCapture()
         const bool active = RtlReceivePipeline::kQualifiedWfmEnabled
             && receiver != state.receivers.end() && receiver->mode == RtlCaptureTransaction::Mode::Wfm
             && std::ranges::find(state.receivingIds, id) != state.receivingIds.end();
-        // A newly accepted revision may repair an unchanged receiver recipe.
-        // Its first current-token PCM packet is the proof of decoder state;
-        // never carry a pilot claim across that publication boundary.
         m_wfmStatus[id] = active ? WfmStereoStatus::Acquiring : WfmStereoStatus::Unavailable;
         m_wfmReception[id] = {};
-        // Retain the last observed decoder identity across control-only
-        // revisions: cached credits must not refresh a stalled decoder.
-        // A new prepared graph differs by instance/epoch even if its local
-        // publication sequence restarts at the same value.
         m_wfmPublicationAge[id].invalidate();
         m_wfmObservationAge[id].invalidate();
     }
-    // Retire samples a revision invalidates, including parking, removal, retune
-    // and ID reuse. A definition alone is never a live sample. A monitor-only
-    // revision keeps the sample, so an AF gain drag does not blank the meter.
     if (prior) {
         for (const int id : staleRfMeterIds(*prior, state)) {
             emit meterRemoved(700 + id);
@@ -2466,8 +2307,6 @@ void RtlSdrBackend::finishExtensions(bool success, RtlCaptureTransaction::Token 
             it = m_pendingExtensionRequests.erase(it);
         } else { ++it; }
     }
-    // Snapshot before any signal can reenter the backend. Newly submitted
-    // promises remain in the bounded map and cannot consume this completion.
     const auto confirmed = m_capture.confirmed();
     const auto session = m_capture.requested().session;
     if (m_connected && m_worker && confirmed
@@ -2495,8 +2334,6 @@ void RtlSdrBackend::finishExtensions(bool success, RtlCaptureTransaction::Token 
 
 void RtlSdrBackend::verifyDeviceSettingsIdentity(const QString& serial)
 {
-    // Discovery identity is the sole scope owner. If enumeration changed,
-    // refuse calibration inheritance rather than opening another writer here.
     if (serial.isEmpty() || serial != m_settingsScope.radioId()) {
         m_deviceSettingsAllowed = false;
         m_deviceSettingsSaved = false;
@@ -2558,8 +2395,6 @@ void RtlSdrBackend::publishRfMeterDefinitions(bool retireValues)
         def.low = -120; def.high = 0;
         def.description = tr("Peak windowed FFT bin in the receive passband, relative to ADC full scale; uncalibrated, not dBm or channel power");
         if (!enabled) { def.unavailableReason = tr("Receive meters disabled"); }
-        // Retire cached values before either enabling or disabling. A definition
-        // never stands in for a fresh observation after re-enabling.
         if (retireValues) {
             emit meterRemoved(def.index);
             if (!current()) { return; }
@@ -2588,8 +2423,6 @@ void RtlSdrBackend::emitInitialState()
     const auto token = m_published;
     const auto current = [this, token] { return acceptsFrame(token.session, token.revision); };
     if (!current()) { return; }
-    // Emit the signals the UI expects from a freshly-connected radio.
-    // Mirrors what the Flex backend does with initial status echoes.
     RadioDelta rDelta;
     rDelta.model = m_modelName;
     rDelta.nickname = m_product;
@@ -2598,7 +2431,6 @@ void RtlSdrBackend::emitInitialState()
 
     const QString kPanId = QStringLiteral("0xe1000000");
 
-    // Pan 0 FIRST — center frequency and bandwidth limits so PanadapterModel materialises
     publishViewport();
     if (!current()) { return; }
     if (m_viewport) {
@@ -2607,7 +2439,6 @@ void RtlSdrBackend::emitInitialState()
     }
     if (!current()) { return; }
 
-    // Tuner RF gain info
     if (!m_tunerGainsTenths.isEmpty()) {
         const auto [minIt, maxIt] = std::minmax_element(m_tunerGainsTenths.cbegin(),
                                                         m_tunerGainsTenths.cend());
@@ -2615,7 +2446,6 @@ void RtlSdrBackend::emitInitialState()
     }
 
     if (!current()) { return; }
-    // RF gain
     emit panRfGainChanged(kPanId, m_panRfGainDb);
     if (!current()) { return; }
 
@@ -2640,4 +2470,4 @@ QString RtlSdrBackend::serialFromParams(const QVariantMap& params) const
     return params.value("rtl.serialNumber").toString();
 }
 
-}  // namespace AetherSDR::rtl
+}

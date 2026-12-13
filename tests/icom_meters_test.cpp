@@ -300,7 +300,7 @@ static void testPolledTxMeterMinimumHold()
 }
 
 // ---------------------------------------------------------------------------
-// Phase 5 — the model table
+// The model table
 // ---------------------------------------------------------------------------
 
 static void testModelTable()
@@ -616,11 +616,13 @@ static void testCapabilityProfiles()
               && controlSupported(model705, p705, *dtcs)
               && !controlSupported(modelMk2, pMk2, *dtcs),
           "DTCS write/read wiring is effective only for documented model profiles");
-    const IcomModel& identityOnly = *modelForId(0xAC); // IC-905 remains unprofiled
+    // Keep the IC-905 scope geometry but exercise the fallback for an unlisted identity.
+    IcomModel identityOnly = *modelForId(0xAC);
+    identityOnly.civAddress = 0x01;
     const IcomModelProfile& identityOnlyProfile = profileFor(identityOnly);
     const ControlSpec* frequency = spec("freq");
     const ControlSpec* scopeMode = spec("scope.onoff");
-    check(identityOnlyProfile.supports(IcomFeature::Core)
+    check(identityOnlyProfile.features.empty() && identityOnlyProfile.supports(IcomFeature::Core)
               && identityOnlyProfile.evidenceFor(IcomFeature::Core) == nullptr
               && frequency
               && controlSupported(identityOnly, identityOnlyProfile, *frequency),

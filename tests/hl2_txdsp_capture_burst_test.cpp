@@ -404,12 +404,6 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     qInstallMessageHandler(countPendingWarnings);
-    // Skip only an explicit phasing build: an undefined macro reads as 0 in #if,
-    // so a bare `#if !AETHER_HL2_TX_TXA` would skip silently if the option went.
-#if defined(AETHER_HL2_TX_TXA) && !AETHER_HL2_TX_TXA
-    std::fprintf(stderr, "phasing modulator: synchronous, cadence cannot starve it -- skipped\n");
-    return 0;
-#else
     stallIsTimedFromDueAndDrops();
     newOverStartsAFreshDeadline();
     stallWindowIsTimeNotBlocks();
@@ -441,5 +435,4 @@ int main(int argc, char** argv)
     }
     std::fprintf(stderr, "all passed\n");
     return 0;
-#endif
 }
