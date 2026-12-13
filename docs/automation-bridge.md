@@ -463,7 +463,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`disconnect`](#connect--disconnect) | Normal user disconnect. |
 | **Tuning & slices** | [`tune <mhz>`](#tune) | Set the active slice frequency (VFO; not keying). |
 | | [`targettune <mhz>`](#targettune) | Absolute tune through the commanded-target and band-stack path. |
-| | [`memory activate <index> [panId]`](#memory) | Recall a radio memory through the normal UI policy. |
+| | [`memory`](#memory) | Use `list`, `get`, `create`, `update` or `delete` for saved channels. Only `activate <index> [panId]` recalls one. |
 | | [`slice <action>`](#slice) | Per-slice actions — mode, filter, AGC, DSP, FM tone/offset, antennas, links, fixtures. The authoritative set is the [`slice` action table](#slice); it is pinned to the code by `tools/gen_bridge_docs.py --check`. |
 | **GPS fixtures** | [`gps fixture <6000\|8000>`](#gps) | Disconnected-only GPS status fixture using each production wire format. |
 | **Display / pans** | [`pan <action>`](#pan) | create / center / close a panadapter. |
@@ -2204,10 +2204,92 @@ connected). On the local bank there is no radio-side `memory apply`, so
 through SliceModel's operator-issue setters — the same path the panel controls
 use, so the write reaches the radio through the backend seam.
 
-`activate` is currently the only action. Saving, listing, and removing memories
-still require driving the GUI (the Memory dialog's Import/Export use NATIVE file
-dialogs, which the bridge cannot reach at all) — see the verb suggestions at the
-end of this document.
+Use the structured MCP tools or send `{"cmd":"memory","action":"list","params":{}}`
+to work with saved channels without recalling them. Each result includes the
+destination store. A Flex store belongs to that radio. The shared local bank
+belongs to AetherSDR, including entries imported from an Icom radio. Editing a
+local copy writes only the local bank.
+
+| MCP tool / bridge action | Parameters |
+|---|---|
+| `memory_list` / `list` | Optional exact `group`, integer `minHz` and `maxHz`, and original `store` ID |
+| `memory_get` / `get` | Opaque entry `id` |
+| `memory_create` / `create` | `store` from the list, a unique `requestId`, and `fields` with `name`, `group`, `frequencyHz` and `mode` |
+| `memory_update` / `update` | Entry `id`, observed `revision`, and the `fields` to patch |
+| `memory_delete` / `delete` | Entry `id` and observed `revision` |
+
+The CLI uses the same actions and parameters. Pass one quoted JSON object so
+channel and group names retain their spaces. For example:
+
+```sh
+python3 tools/automation_probe.py memory list '{"group":"Portland Metro"}'
+python3 tools/automation_probe.py memory update '{"id":"<entry-id>","revision":"<revision>","fields":{"group":"Beaverton Repeaters"}}'
+```
+
+Frequency and repeater offset are integer Hz. Give a nonnegative offset
+magnitude and choose its direction with `offsetDir`. A tone must be a multiple
+of 0.1 Hz. Use `off` or `ctcss_tx` for `toneMode` on Flex. Each store reports
+its `writableFields`. List and get work in Observe only.
+
+A create starts with the following defaults. An update changes only the supplied
+fields. If you give just one filter edge, it must leave the low edge strictly
+below the high edge after applying the default or retaining the existing edge.
+
+| Omitted field on create | Value |
+|---|---|
+| `owner` | Empty string |
+| `step` | 100 Hz |
+| `offsetDir`, `offsetHz` | `simplex`, 0 Hz |
+| `toneMode`, `toneValue` | `off`, 0 Hz |
+| `squelch`, `squelchLevel` | `false`, 0 |
+| `rttyMark`, `rttyShift` | 2125 Hz, 170 Hz |
+| `diglOffset`, `diguOffset` | 2210 Hz, 1500 Hz |
+| `rxFilterLow`, `rxFilterHigh` | Mode passband below |
+
+| Mode | Low / high (Hz) |
+|---|---|
+| FM, NFM, FMN, DFM | −8000 / 8000 |
+| WFM, WBFM | −40000 / 40000 |
+| USB, FDVU, FDV, DV, DSTR, DSTAR | 100 / 2900 |
+| LSB, FDVL | −2900 / −100 |
+| DIGU, NT | 150 / 3000 |
+| DIGL | −3000 / −150 |
+| RTTY | −285 / 115 |
+| CW, CWU, CWL, CWR | −250 / 250 |
+| AM, SAM, AME | −4000 / 4000 |
+| DSB | −3000 / 3000 |
+| DRM | −5000 / 5000 |
+
+The Flex subscription has no end-of-list marker. Its snapshot reports
+`complete: false` and a lost link also sets `stale`. A local bank reports
+`complete: false` during a radio import. Wait for sync to finish before
+deciding which channels are missing.
+
+A write holds the reply for up to five seconds. A confirmed radio write has
+matching status for the requested fields or a removal observation. A local
+write commits before it appears in the list. A `persist_failed` edit leaves
+the previous entry and revision intact. Stale revisions and changed
+destinations stop the edit. Data operations leave tuning and PTT alone.
+
+A timeout or permission change after dispatch can return `unverified` with
+`reconcile_original_store`. List the **original destination** and check any
+`candidateIndex` against the name, group, frequency and other requested fields.
+The bridge never deletes an uncertain slot. Within one store session, reuse
+the same create request ID and identical fields to retrieve the recorded
+outcome. A different payload returns `id_conflict`.
+
+Some radios, including a FLEX-6700 on 4.3.16.42034, acknowledge a write
+without sending the changed fields to the writer. The bridge marks that
+snapshot `stale`. Even a new list or get can show the initial allocation or
+the previous name. Updates and deletes of that slot return `stale_revision`
+until a new session. Reconnect to the same radio when it is safe to do so
+and check the fields in its fresh memory list.
+
+A reconnect changes the store and entry IDs and clears request history.
+Verify the original radio serial or the original local settings bank, list it
+again and reconcile any partial entry before deciding whether a new create is
+needed. Use fresh IDs and revisions for subsequent edits. Replaying the old
+request ID against a new store ID can create a duplicate.
 
 ### `slice`
 Slice lifecycle, mode, diversity, Center Lock, Slice Link, TX assignment,
@@ -5592,7 +5674,7 @@ audio devices require separate hardware validation.
 | `bandscope` | — | bandscope [status\|on\|off] — Hermes-Lite 2 wideband bandscope gate (endpoint 0x04); uncalibrated pre-DDC ADC headroom, reported in `health` |
 | `droopcal` | — | droopcal [status\|start\|stop\|apply\|discard] — ANAN-G2 DDC droop calibration sweep (radios with a measured DDC edge droop) |
 | `targettune` | — | targettune <mhz> — absolute tune through band-stack preselection |
-| `memory` | — | memory activate <index> [panId] — recall a radio memory |
+| `memory` | — | memory activate <index> [panId] \| list\|get\|create\|update\|delete — manage saved channels |
 | `cwx` | — | cwx <send\|speed\|stop> [args] — CWX keyer (send is TX-gated) |
 | `sim` | — | sim <swr\|dropslice\|stallscope\|disconnect\|malformed\|clear> [arg] — demo fault injection (RFC #4288; only valid when the demo is connected) |
 | `record` | — | record <start\|stop\|status\|path\|dir> [args] |
@@ -5644,27 +5726,11 @@ audio devices require separate hardware validation.
 Gaps found while proving a feature against real hardware, kept here so the next
 person hits a note instead of the wall.
 
-### `memory save|list|remove`
+### Memory file transfers
 
-`memory` can only `activate`. Everything else about a memory channel has to be
-driven through the GUI: quick-save is a modal dialog whose QLineEdit has no
-`objectName` (it is reachable only via the scoped `QDialog/QLineEdit` form), and
-the Memory dialog's **Import…/Export… open NATIVE file dialogs, which the bridge
-cannot drive at all**. So the CSV round trip — the thing most likely to regress,
-because it is a chained `create`→`set` per record — has no automated proof at
-the GUI level today.
-
-Proposed:
-
-| Verb | Purpose |
-|---|---|
-| `memory save <name>` | Save the active slice as a memory; returns the new index. Covers `createMemoryFromSlice()` without the modal. |
-| `memory list` | Dump the memory cache as JSON — lets a test assert on channels without screenshotting a table. |
-| `memory remove <index>` | Delete a slot; makes tests self-cleaning instead of leaving channels in the operator's bank. |
-| `memory import <path>` / `memory export <path>` | Take a path directly, bypassing the native file dialog. The only way to get the CSV flows under automation. |
-
-All four are RX/config, no TX gate. `memory list` in particular would have
-replaced several screenshots in this feature's verification.
+The structured memory tools manage individual channels. The GUI currently
+owns CSV import and export through native file dialogs. CHIRP export and a
+bulk file preview/apply workflow are tracked separately from these actions.
 
 ### Persist observation and FFT provenance limits
 

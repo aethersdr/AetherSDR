@@ -20,7 +20,8 @@
 #include "CallsignLookupService.h" // qrz() verb — QRZ lookup cache/service
 #include "CallsignUtils.h"
 #include "models/Nr2SettingsModel.h"
-#include "models/RadioModel.h"   // RadioModel, SliceModel, PanadapterModel (get())
+#include "models/RadioModel.h"
+#include "models/MemoryAutomation.h"
 #include "core/backends/IRadioBackend.h"   // backend()->invokeExtension (sim faults)
 #include "core/backends/HealthSnapshotMerge.h"   // mergeHealthSnapshots — family-neutral
 #include <QHostAddress>                          // telemetry target <ip>
@@ -2456,6 +2457,7 @@ QJsonObject AutomationServer::setAgentActivity(QLocalSocket* socket, const QStri
 AutomationServer::~AutomationServer()
 {
     stop();
+    delete m_memoryAutomation.data();
 #ifdef HAVE_WEBSOCKETS
     // The QWebSockets are parented to this and Qt reaps them, but the
     // TciSimClient structs that own their bookkeeping are raw and are otherwise
@@ -2611,6 +2613,7 @@ bool AutomationServer::start(const QString& serverName)
 
 void AutomationServer::stop()
 {
+    if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
     clearAgentActivity();
     ++m_stationScheduleRevision;
     disconnect(m_stationConnection);
@@ -2704,6 +2707,7 @@ void AutomationServer::setAuthToken(const QString& token)
 {
     if (m_authToken != token) {
         m_authToken = token;
+        if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
         forceUnkey("automation authorization rotated");
         if (self)
@@ -2715,6 +2719,7 @@ void AutomationServer::setReadOnly(bool readOnly)
 {
     if (m_readOnly != readOnly) {
         m_readOnly = readOnly;
+        if (readOnly && m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
         forceUnkey("automation observe-only permission changed");
         if (self)
@@ -2929,6 +2934,9 @@ bool isReadOnlyRequest(const QString& name, const QString& action,
         return true;
     }
 
+    if (name == QLatin1String("memory")) {
+        return action == QLatin1String("list") || action == QLatin1String("get");
+    }
     const QString normalizedAction = action.trimmed().toLower();
     if (name == QLatin1String("lab")) {
         // Stop remains available in observe-only mode to cancel analyzer RF.
@@ -3624,13 +3632,27 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 return s.doTargetTune(a.value);
             });
 
-        add("memory", {}, "memory activate <index> [panId] — recall a radio memory",
+        add("memory", {}, "memory activate <index> [panId] | list|get|create|update|delete — manage saved channels",
             parseActionRest,
-            [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
-                if (a.action.isEmpty()) {
-                    return err(QStringLiteral("memory requires an action (activate)"));
+            [](AutomationServer& s, A& a, QLocalSocket* socket) -> QJsonObject {
+                if (a.action.trimmed().compare(QStringLiteral("activate"), Qt::CaseInsensitive) == 0) {
+                    return s.doMemory(a.action, a.value);
                 }
-                return s.doMemory(a.action, a.value);
+                if (!s.m_memoryAutomation) { return err(QStringLiteral("Memory store unavailable.")); }
+                if (!a.value.isEmpty()) { return err(QStringLiteral("Supply structured memory arguments in params.")); }
+                if (a.action == "list" || a.action == "get") {
+                    QJsonObject response;
+                    s.m_memoryAutomation->execute(a.action, a.params, [&response](const QJsonObject& result) {
+                        response = result;
+                    });
+                    return response;
+                }
+                if (!socket) { return err(QStringLiteral("Memory writes require a reply socket.")); }
+                const QPointer<QLocalSocket> target(socket);
+                s.m_memoryAutomation->execute(a.action, a.params, [target](const QJsonObject& result) {
+                    if (target) { writeJsonResponse(target.data(), result); }
+                });
+                return deferredResponse();
             });
 
         add("cwx", {}, "cwx <send|speed|stop> [args] — CWX keyer (send is TX-gated)",
@@ -4130,7 +4152,7 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
                 return err(QStringLiteral("daxTx accepts either action or positional args, not both"));
             }
         }
-        if (cmd == QLatin1String("net") && obj.contains("params")) {
+        if ((cmd == QLatin1String("net") || cmd == QLatin1String("memory")) && obj.contains("params")) {
             if (!obj.value("params").isObject()) {
                 return err(QStringLiteral("params must be an object"));
             }
@@ -5180,6 +5202,10 @@ void AutomationServer::setRadioModel(RadioModel* model)
         m_meterWindowActive = false;
         m_meterWindowTimer->stop();
         disconnect(m_meterWindowSamples);
+    }
+    if (m_radioModel != target || !m_memoryAutomation) {
+        delete m_memoryAutomation.data();
+        if (target) { m_memoryAutomation = new MemoryAutomation(*target, target); }
     }
     m_radioModel = target;
     if (changed && m_server && target) {

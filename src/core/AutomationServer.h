@@ -37,6 +37,7 @@ class QTimer;
 namespace AetherSDR {
 
 class RadioModel;
+class MemoryAutomation;
 class SliceModel;
 class AudioEngine;
 class QsoRecorder;
@@ -781,6 +782,7 @@ private:
     // still bounding an abandoned synthetic press.
     static constexpr int kPointerGestureLeaseMs = 60000;
     QPointer<RadioModel> m_radioModel;           // for get(); may be null
+    QPointer<MemoryAutomation> m_memoryAutomation;
     QPointer<AudioEngine> m_audioEngine;          // for get audio; may be null
     QPointer<QsoRecorder> m_qsoRecorder;          // for record(); may be null
     QPointer<AetherClockModel> m_clockModel;      // for get clock; may be null

@@ -1352,10 +1352,14 @@ public:
                                    QObject* replyContext = nullptr,
                                    const RadioControlCompletion& completion = {},
                                    std::optional<RadioControlSession> expectedSession = {});
+    // External writers reconcile against radio status. A GUI edit may publish
+    // on acknowledgement and clean up a definitely refused, untouched allocation.
+    enum class MemoryWritePolicy { Gui, AwaitRadioStatus };
     ReceiveDispatch requestMemory(const MemoryRequest& request,
                                   QObject* replyContext = nullptr,
                                   const RadioControlCompletion& completion = {},
-                                  std::optional<RadioControlSession> expectedSession = {});
+                                  std::optional<RadioControlSession> expectedSession = {},
+                                  MemoryWritePolicy policy = MemoryWritePolicy::Gui);
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        QObject* replyContext = nullptr,
                                        const RadioControlCompletion& completion = {});
@@ -1423,8 +1427,11 @@ public:
     }
     void createMemory(const MemoryEntry& entry, QObject* replyContext,
                       const MemoryCreateCompletion& completion,
-                      std::optional<RadioControlSession> expectedSession = {});
+                      std::optional<RadioControlSession> expectedSession = {},
+                      MemoryWritePolicy policy = MemoryWritePolicy::Gui,
+                      const std::function<void(int)>& slotAllocated = {});
     ReceiveDispatch recallMemory(int index, int sliceId);
+    bool memoryRefreshActive() const { return m_memoryRefreshActive; }
     quint64 memorySlotRevision(int index) const { return m_memorySlotRevisions.value(index); }
     // Operator FFT FPS / waterfall rate intent: wire text on Flex; applied to
     // the pan model on self-shaping backends. Returns true if applied or sent.
@@ -1653,6 +1660,7 @@ signals:
     void stationAntennasChanged();
     // (Amplifier presence/state/telemetry signals moved to AmpModel — bind
     //  m_radioModel.amplifier() directly. #4094.)
+    void radioMemoryObserved(const AetherSDR::MemoryDelta& delta);
     void memoryChanged(int index);
     void memoryRemoved(int index);
     void memoriesCleared();
@@ -2016,7 +2024,7 @@ private:
     // capability is (or later becomes) engaged.
     void refreshCwProfilesIfSupported();
     void refreshCwProfilesOnCapabilityChange();
-    void applyMemoryChanges(const MemoryDelta& delta);
+    void applyMemoryChanges(const MemoryDelta& delta, bool fromBackend = false);
     void reportMemoryImportFailure(const QString& reason);
     void applyProfileChanges(const ProfileDelta& delta);
     // fenced: only from the observation session being run (an automation
@@ -2462,6 +2470,7 @@ private:
     std::array<quint64, 5> m_outputIntentRevisions{};
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
+    void wireBackendMemories();
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
