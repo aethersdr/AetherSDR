@@ -112,22 +112,29 @@ void MqttApplet::buildUI()
             saveMqttConnectionEnabled(false);
             m_restoreConnectPending = false;
             emit disconnectRequested();
-            m_enableBtn->setText("Off");
-            m_enableBtn->setStyleSheet(kBtnOff);
+            showEnabled(false);
             return;
         }
 
         saveMqttConnectionEnabled(true);
         if (!m_passwordLoaded) {
             m_restoreConnectPending = true;
-            m_enableBtn->setText("On");
-            m_enableBtn->setStyleSheet(kBtnOn);
+            showEnabled(true);
             updateStatus("Waiting for keychain", false);
             loadPasswordFromKeychain();
             return;
         }
         requestConnectFromSettings();
     });
+}
+
+void MqttApplet::showEnabled(bool on)
+{
+    if (!m_enableBtn) {
+        return;
+    }
+    m_enableBtn->setText(on ? QStringLiteral("On") : QStringLiteral("Off"));
+    m_enableBtn->setStyleSheet(on ? kBtnOn : kBtnOff);
 }
 
 void MqttApplet::setMqttClient(MqttClient* client)
@@ -140,8 +147,7 @@ void MqttApplet::setMqttClient(MqttClient* client)
     });
     connect(client, &MqttClient::disconnected, this, [this] {
         updateStatus("Disconnected", false);
-        m_enableBtn->setText("Off");
-        m_enableBtn->setStyleSheet(kBtnOff);
+        showEnabled(false);
         emit displayCleared();
     });
     connect(client, &MqttClient::connectionError, this, [this](const QString& err) {
@@ -191,10 +197,7 @@ void MqttApplet::restoreConnectionState()
 
     if (!m_passwordLoaded) {
         m_restoreConnectPending = true;
-        if (m_enableBtn) {
-            m_enableBtn->setText("On");
-            m_enableBtn->setStyleSheet(kBtnOn);
-        }
+        showEnabled(true);
         updateStatus("Waiting for keychain", false);
         loadPasswordFromKeychain();
         return;
@@ -272,10 +275,7 @@ void MqttApplet::requestConnectFromSettings()
                           config.useTls,
                           config.caFile);
 
-    if (m_enableBtn) {
-        m_enableBtn->setText("On");
-        m_enableBtn->setStyleSheet(kBtnOn);
-    }
+    showEnabled(true);
     updateStatus("Connecting", false);
 }
 
@@ -371,10 +371,7 @@ void MqttApplet::loadPasswordFromKeychain()
             // password stays unloaded, so Enable reads again.
             m_passwordLoadInFlight = false;
             m_restoreConnectPending = false;
-            if (m_enableBtn) {
-                m_enableBtn->setText("Off");
-                m_enableBtn->setStyleSheet(kBtnOff);
-            }
+            showEnabled(false);
             updateStatus("Keychain unavailable: password not loaded", false);
             return;
         }
