@@ -2,7 +2,7 @@
 
   rade_rx.c
 
-  RADAE receiver - demodulates IQ samples to features.
+  RADE receiver - demodulates IQ samples to features.
 
 \*---------------------------------------------------------------------------*/
 
@@ -243,8 +243,10 @@ int rade_rx_process(rade_rx_state *rx, float *features_out, float *eoo_out, cons
         rade_ofdm_demod_frame(&rx->ofdm, z_hat, rx_corrected,
                               rx->time_offset, endofover, rx->coarse_mag, &snr_est);
 
-        /* Update SNR estimate with moving average */
-        rx->snrdB_3k_est = 0.9f * rx->snrdB_3k_est + 0.1f * snr_est;
+        /* Update SNR estimate with moving average.  The EOO frame has no
+           SNR estimate (snr_est stays 0), so skip it, as Python does. */
+        if (!endofover)
+            rx->snrdB_3k_est = 0.9f * rx->snrdB_3k_est + 0.1f * snr_est;
 
         valid_output = !endofover;
 

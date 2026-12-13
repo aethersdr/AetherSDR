@@ -2,7 +2,7 @@
 
   rade_ofdm.c
 
-  OFDM modulation and demodulation for RADAE.
+  OFDM modulation and demodulation for RADE.
 
 \*---------------------------------------------------------------------------*/
 
@@ -426,7 +426,7 @@ float rade_ofdm_pilot_eq(const rade_ofdm *ofdm, RADE_COMP *rx_sym,
     /* Linearly interpolate channel estimate between pilots and equalize */
     for (int s = 0; s < Ns; s++) {
         /* Interpolation factor: pilot at 0, data at 1..Ns, pilot at Ns+1 */
-        float t = (float)(s) / (float)(Ns + 1);
+        float t = (float)(s + 1) / (float)(Ns + 1);
 
         for (int c = 0; c < Nc; c++) {
             /* Interpolated channel estimate */
@@ -544,7 +544,10 @@ int rade_ofdm_demod_eoo(const rade_ofdm *ofdm, float *z_hat, const RADE_COMP *rx
         RADE_COMP sum = rade_czero();
         sum = rade_cadd(sum, rade_cdiv(rx_sym[0][c], ofdm->P[c]));
         sum = rade_cadd(sum, rade_cdiv(rx_sym[1][c], ofdm->Pend[c]));
-        sum = rade_cadd(sum, rade_cdiv(rx_sym[Ns][c], ofdm->Pend[c]));
+        /* Second Pend is the last symbol, index Ns+1 (matches Python
+           receiver_one(), where its local Ns is self.Ns+1). Index Ns is a
+           data symbol and must not be used as a phase reference. */
+        sum = rade_cadd(sum, rade_cdiv(rx_sym[Ns + 1][c], ofdm->Pend[c]));
         float phase_offset = rade_cangle(sum);
 
         /* Correct all symbols */
@@ -553,9 +556,11 @@ int rade_ofdm_demod_eoo(const rade_ofdm *ofdm, float *z_hat, const RADE_COMP *rx
         }
     }
 
-    /* Extract data symbols (symbols 2 to Ns, i.e., Ns-1 symbols) */
+    /* Extract data symbols 2..Ns inclusive, i.e. Ns-1 symbols (Python:
+       rx_sym_pilots[:,:,2:Ns+1,:] in this module's Ns), filling all
+       (Ns-1)*Nc*2 = n_eoo_bits outputs */
     int out_idx = 0;
-    for (int s = 2; s < Ns; s++) {
+    for (int s = 2; s <= Ns; s++) {
         for (int c = 0; c < Nc; c++) {
             z_hat[out_idx++] = rx_sym[s][c].real;
             z_hat[out_idx++] = rx_sym[s][c].imag;

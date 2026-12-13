@@ -206,12 +206,15 @@ Processes `rade_nin(r)` input IQ samples from `rx_in[]`.
 
 - `features_out[]`: receives decoded feature floats; size it with
   `rade_n_features_in_out(r)`.
-- `has_eoo_out`: V1 only (aux text channel) — set by the function when `eoo_out[]`
-  contains valid End-of-Over soft-decision bits. Pass `NULL` for V2.
+- `has_eoo_out`: set to 1 when an End-of-Over was detected in this call, otherwise 0.
+  V1: `eoo_out[]` then contains valid EOO soft-decision bits (aux text channel).
+  V2: end of over only (V2 has no EOO data). May be `NULL` if not needed.
 - `eoo_out[]`: V1 only (aux text channel) — receives EOO soft-decision bits from
   the QPSK symbols in `...IQIQI...` order; size it with `rade_n_eoo_bits(r)`.
   Pass `NULL` for V2.
-- `rx_in[]`: input IQ samples (`rade_nin(r)` of them).
+- `rx_in[]`: input IQ samples (`rade_nin(r)` of them). V2: a block containing NaN,
+  Inf or absurdly large samples is discarded (treated as silence, a short dropout),
+  so the receiver keeps working.
 
 Returns non-zero if `features_out[]` contains valid output; the returned value
 is the number of feature samples written to `features_out[]`.
@@ -229,6 +232,45 @@ Returns the current frequency offset of the received signal. Valid only when
 
 Returns the current SNR estimate in dB (3 kHz noise bandwidth) of the received
 signal as a float. Valid only when `rade_sync(r) != 0`.
+
+### `float rade_clock_offset_ppm(struct rade *r)`
+
+V2 only: returns the Tx/Rx sample clock offset in ppm estimated by the
+receiver's timing loop, positive when the Rx sample clock is faster than the
+Tx. Updated while `rade_sync(r) != 0` and takes about 30 seconds to settle
+after acquisition (accuracy of a few ppm at high SNR, about +/-10 ppm at low
+SNR on fading channels). The value is held after sync is lost (e.g. at the end
+of an over) so it can be read afterwards, and is reset on the next acquisition.
+
+V2 is specified for no significant loss at +/-125 ppm, and will sync and
+decode (with some loss) up to +/-250 ppm, where the estimate saturates. An
+offset beyond +/-125 ppm usually indicates out of spec sound card or radio
+hardware, and is a useful thing to display to users. Note the estimate is the
+combined offset of both stations. Returns 0 for V1.
+
+### `int rade_mistune(struct rade *r)`
+
+V2 only: tuning indicator, intended for a "tune up/down" style display.
+
+The V2 receiver can only correct frequency offsets within +/-31.25 Hz (half the
+62.5 Hz carrier spacing). A larger offset would make the receiver sync with
+every carrier shifted by one and play garbled speech, so offsets from
++/-31.25 Hz up to about +/-94 Hz are detected and the receiver does not sync.
+While this is happening `rade_mistune()` returns:
+
+| Value | Meaning |
+| --- | --- |
+| `+1` | received signal is too high in (audio) frequency |
+| `-1` | received signal is too low in (audio) frequency |
+| `0`  | no indication: no signal, in sync, or not enough evidence yet |
+
+An indication typically appears about 1.5 s after the signal starts (longer on
+slow fades), and is held for about 2 s after the last failed sync attempt.
+Once the operator has tuned the signal back within range the receiver syncs
+normally and the indication clears. For an SSB radio on USB, an audio
+frequency that is too high is corrected by tuning the receiver up; on LSB by
+tuning down. Offsets of two or more carriers (beyond about +/-94 Hz) are not
+detected. Returns 0 for V1. Added in API minor version 4.
 
 ### `void rade_set_disable_unsync(struct rade *r, float seconds)`
 
@@ -380,6 +422,7 @@ for (;;) {
         process_data_bit(sym > 0.0f ? 1 : 0);    /* user-supplied BPSK bit stream decoder */
     }
     if (has_eoo) { /* end of over */ }
+    show_tuning_arrow(rade_mistune(r));          /* +1 too high, -1 too low, 0 none */
 }
 
 rade_close(r);
@@ -413,5 +456,7 @@ rade_finalize();
 | `rade_sync` | is the Rx in sync? |
 | `rade_freq_offset` | current Rx frequency offset |
 | `rade_snrdB_3k_est` | current Rx SNR estimate (dB, float) |
+| `rade_clock_offset_ppm` | V2: Tx/Rx sample clock offset estimate (ppm) |
+| `rade_mistune` | V2: tuning indicator, signal too high (+1) or low (-1) in frequency |
 | `rade_set_disable_unsync` | test mode: disable unsync |
 | `rade_rx_set_agc` | V2: enable/disable Rx input AGC (on by default) |

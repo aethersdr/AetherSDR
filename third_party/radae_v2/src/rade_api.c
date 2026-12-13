@@ -34,7 +34,7 @@
 */
 
 #define VERSION       2  /* Bump on breaking API changes */
-#define VERSION_MINOR 2  /* Bump on non-breaking additions (e.g. new flags, new functions) */
+#define VERSION_MINOR 4  /* Bump on non-breaking additions (e.g. new flags, new functions) */
 
 #include <assert.h>
 #include <stdlib.h>
@@ -220,12 +220,12 @@ int rade_rx(struct rade *r, float features_out[], int *has_eoo_out, float eoo_ou
 
     if (r->flags & RADE_MODE_V2) {
         int ret = rade_rx_v2_process(&r->rx_v2, features_out, rx_in);
-        *has_eoo_out = (ret & 0x2) ? 1 : 0;
+        if (has_eoo_out) *has_eoo_out = (ret & 0x2) ? 1 : 0;
         return (ret & 0x1) ? rade_rx_v2_n_features_out() : 0;
     }
 
     int ret = rade_rx_process(&r->rx, features_out, eoo_out, rx_in);
-    *has_eoo_out = (ret & 0x2) ? 1 : 0;
+    if (has_eoo_out) *has_eoo_out = (ret & 0x2) ? 1 : 0;
     return (ret & 0x1) ? rade_rx_n_features_out(&r->rx) : 0;
 }
 
@@ -245,6 +245,18 @@ float rade_snrdB_3k_est(struct rade *r) {
     assert(r != NULL);
     if (r->flags & RADE_MODE_V2) return r->rx_v2.snr_est_dB;
     return (float)rade_rx_snrdB_3k_est(&r->rx);
+}
+
+float rade_clock_offset_ppm(struct rade *r) {
+    assert(r != NULL);
+    if (r->flags & RADE_MODE_V2) return rade_rx_v2_clock_offset_ppm(&r->rx_v2);
+    return 0.0f;
+}
+
+int rade_mistune(struct rade *r) {
+    assert(r != NULL);
+    if (r->flags & RADE_MODE_V2) return rade_rx_v2_mistune(&r->rx_v2);
+    return 0;
 }
 
 void rade_get_stats(struct rade *r, struct rade_stats *stats) {
