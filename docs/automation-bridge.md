@@ -3259,6 +3259,14 @@ Flex probe and vice versa — so an address is only reached with the right type.
 A directed HL2 probe is the only way to reach a Hermes-Lite 2 that discovery
 broadcasts cannot see (VPN, routed subnet), and it is bounded at ~600 ms.
 
+For headless or fresh-profile Icom runs (`AETHER_SETTINGS_DIR`), pass the radio's
+RS-BA1 credentials through the process environment rather than bridge arguments:
+`AETHER_ICOM_USERNAME` supplies the user name when none is stored in settings,
+and `AETHER_ICOM_PASSWORD` supplies the password when the target radio has no
+bound per-connection keychain credential. Saved per-radio keychain credentials
+always take precedence over `AETHER_ICOM_PASSWORD`, and an environment-supplied
+password stays ephemeral for the session (never persisted to the OS keychain).
+
 **Omit the type and discovery decides.** If the address appears in `connect
 list`, that entry's `family` is used, so `connect ip <addr>` reaches an HL2
 without the caller having to know it is one. Only an address nothing has

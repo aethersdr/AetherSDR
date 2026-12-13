@@ -3,6 +3,7 @@
 #include "models/ConnectionWorkspace.h"
 #include "core/backends/flex/SmartLinkClient.h"
 #include "core/backends/icom/IcomCredentials.h"
+#include "core/backends/icom/IcomSettings.h"
 #ifdef HAVE_WEBSOCKETS
 #include "core/backends/aetherd/RemoteEngineStore.h"
 #endif
@@ -14,6 +15,7 @@
 #include <QAbstractItemModel>
 #include <QJsonDocument>
 #include <QListWidget>
+#include <QSignalBlocker>
 #include <QSignalSpy>
 #include <QComboBox>
 #include <QLineEdit>
@@ -948,6 +950,81 @@ int main(int argc, char** argv)
             QTest::keyClicks(pass, "typed");
             QTest::keyClicks(user, "x");
             check("a typed password survives editing the user name", pass->text() == "typed");
+        }
+    }
+    {
+        // AETHER_ICOM_PASSWORD fills an unbound Icom probe, never pre-empts a
+        // bound radio's saved keychain credential, and stays ephemeral across connect.
+        struct EnvGuard {
+            ~EnvGuard()
+            {
+                qunsetenv("AETHER_ICOM_PASSWORD");
+                IcomCredentials::clearSession();
+            }
+        } envGuard;
+        IcomCredentials::clearSession();
+        IcomSettings::reset();
+        qputenv("AETHER_ICOM_PASSWORD", "env-fixture-password");
+        ConnectionPanel panel;
+        auto* type = panel.findChild<QComboBox*>("connectionManualRadioType");
+        const int icom = type ? type->findData(QString::fromLatin1(ConnectionPanel::kFamilyIcom)) : -1;
+        check("Icom is a Connect by IP family", icom >= 0);
+        if (icom >= 0) {
+            {
+                const QSignalBlocker blocker(type);  // no keychain prefill on the family switch
+                type->setCurrentIndex(icom);
+            }
+            auto* userEdit = panel.findChild<QLineEdit*>("connectionManualIcomUser");
+            auto* passEdit = panel.findChild<QLineEdit*>("connectionManualIcomPassword");
+            if (userEdit) {
+                userEdit->setText("op");
+            }
+            if (passEdit) {
+                passEdit->clear();
+            }
+            QSignalSpy connects(&panel, &ConnectionPanel::connectRequested);
+            panel.probeRadio(QStringLiteral("192.0.2.70"));
+            check("an unbound Icom probe falls back to AETHER_ICOM_PASSWORD",
+                  connects.count() == 1
+                  && IcomCredentials::sessionPassword() == QStringLiteral("env-fixture-password"));
+            panel.setConnected(true, QStringLiteral("icom:192.0.2.70"));
+            check("an environment-password connect does not bind a keychain credential or legacy host",
+                  ConnectionPanelWorkspaceTestAccess::boundIcomId(panel).isEmpty()
+                  && IcomSettings::lastHost().isEmpty());
+            panel.setConnected(false);
+
+            // Reconnecting in the same session still uses AETHER_ICOM_PASSWORD without reading keychain.
+            connects.clear();
+            panel.probeRadio(QStringLiteral("192.0.2.70"));
+            check("reconnecting after an ephemeral env login still uses AETHER_ICOM_PASSWORD",
+                  connects.count() == 1);
+            panel.setConnected(false);
+
+            // With the env var unset, the host has no saved keychain binding and asks for a password.
+            qunsetenv("AETHER_ICOM_PASSWORD");
+            IcomCredentials::clearSession();
+            connects.clear();
+            panel.probeRadio(QStringLiteral("192.0.2.70"));
+            bool refusedAfterUnset = false;
+            for (QLabel* label : panel.findChildren<QLabel*>()) {
+                refusedAfterUnset = refusedAfterUnset
+                    || label->text().contains("Enter this radio's password");
+            }
+            check("unsetting AETHER_ICOM_PASSWORD after an ephemeral connect does not read keychain",
+                  connects.isEmpty() && refusedAfterUnset);
+
+            // A bound radio reads its own saved keychain credential instead of AETHER_ICOM_PASSWORD.
+            qputenv("AETHER_ICOM_PASSWORD", "env-fixture-password");
+            ConnectionPanelWorkspaceTestAccess::latchIcom(
+                panel, QString(64, QLatin1Char('e')), "192.0.2.71", "op");
+            connects.clear();
+            panel.probeRadio(QStringLiteral("192.0.2.71"));
+            bool readingSaved = false;
+            for (QLabel* label : panel.findChildren<QLabel*>()) {
+                readingSaved = readingSaved || label->text().contains("saved Icom password");
+            }
+            check("a bound Icom radio reads its own saved password before AETHER_ICOM_PASSWORD",
+                  connects.isEmpty() && readingSaved);
         }
     }
 #ifdef HAVE_WEBSOCKETS

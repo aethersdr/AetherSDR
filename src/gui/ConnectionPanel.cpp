@@ -1806,6 +1806,7 @@ QPoint ConnectionPanel::constrainedFrameTopLeft(
 void ConnectionPanel::clearPendingIcomCredentials()
 {
     m_pendingIcomPassword.clear();
+    m_pendingIcomPasswordFromEnv = false;
     m_pendingIcomUsername.clear();
     m_pendingIcomHost.clear();
     m_pendingIcomStation.clear();
@@ -1876,12 +1877,22 @@ QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial
         && (radioSerial.isEmpty() || m_pendingIcomConnection.isEmpty()
             || m_pendingIcomConnection.value("serial") == radioSerial)
         && currentManualFamily() == QLatin1String(kFamilyIcom)) {
-        const QString credentialId = ConnectionWorkspace::connectionCredentialId(
-            m_pendingIcomHost + QLatin1Char(':') + QString::number(m_pendingIcomBasePort), m_pendingIcomUsername);
-        IcomCredentials::saveForConnection(credentialId, m_pendingIcomPassword);
-        latchIcomCredential(credentialId, false, m_pendingIcomHost, m_pendingIcomUsername);
+        QString credentialId;
+        if (!m_pendingIcomPasswordFromEnv) {
+            credentialId = ConnectionWorkspace::connectionCredentialId(
+                m_pendingIcomHost + QLatin1Char(':') + QString::number(m_pendingIcomBasePort), m_pendingIcomUsername);
+            IcomCredentials::saveForConnection(credentialId, m_pendingIcomPassword);
+            latchIcomCredential(credentialId, false, m_pendingIcomHost, m_pendingIcomUsername);
+        } else {
+            // An environment-supplied password stays ephemeral so an isolated
+            // AETHER_SETTINGS_DIR run never writes into the operator's OS keychain
+            // or marks the host as owning a legacy keychain credential.
+            latchIcomCredential(QString(), false, m_pendingIcomHost, m_pendingIcomUsername);
+        }
         if (!m_pendingIcomHost.isEmpty()) {
-            IcomSettings::setLastHost(m_pendingIcomHost);
+            if (!m_pendingIcomPasswordFromEnv) {
+                IcomSettings::setLastHost(m_pendingIcomHost);
+            }
             // The routed profile restores the family and source path for this
             // address at the next launch. Icom cannot be probed anonymously,
             // so commit it only after the authenticated session proves the
@@ -1890,7 +1901,11 @@ QString ConnectionPanel::setConnected(bool connected, const QString& radioSerial
                 m_pendingIcomSessionBindAddress, m_pendingIcomBasePort, false);
             if (!m_pendingIcomConnection.isEmpty()) {
                 m_pendingIcomConnection["route"] = route;
-                m_pendingIcomConnection["credentialId"] = credentialId;
+                if (!credentialId.isEmpty()) {
+                    m_pendingIcomConnection["credentialId"] = credentialId;
+                } else {
+                    m_pendingIcomConnection.remove("credentialId");
+                }
                 savedPathId = storeWorkspaceConnection(m_pendingIcomConnection, m_pendingIcomStation,
                                                        WorkspaceSave::IcomLogin);
             }
@@ -3381,8 +3396,14 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         if (user.isEmpty())
             user = IcomSettings::username();
         const QString boundCredentialId = boundIcomCredentialId();
-        if (pass.isEmpty() && boundCredentialId.isEmpty() && legacyIcomCredentialUsable())
-            pass = IcomCredentials::sessionPassword();
+        bool passwordFromEnv = false;
+        if (pass.isEmpty() && boundCredentialId.isEmpty() && legacyIcomCredentialUsable()) {
+            pass = IcomCredentials::cachedSessionPassword();
+        }
+        if (pass.isEmpty() && boundCredentialId.isEmpty()) {
+            pass = IcomCredentials::environmentPassword();
+            passwordFromEnv = !pass.isEmpty();
+        }
         if (user.isEmpty()) {
             resetManualConnectButton();
             setManualMessage(
@@ -3528,6 +3549,7 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         m_pendingIcomHost = trimmedIp;
         m_pendingIcomUsername = user;
         m_pendingIcomPassword = pass;
+        m_pendingIcomPasswordFromEnv = passwordFromEnv;
         m_pendingIcomBasePort = basePort;
         m_pendingIcomBindSettings = bindSettings;
         m_pendingIcomSessionBindAddress =
