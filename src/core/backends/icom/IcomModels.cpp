@@ -245,18 +245,20 @@ constexpr std::array<std::string_view, 8> kExtendedFmAccessModes{
 constexpr std::array<std::string_view, 4> kToneSquelchFmAccessModes{
     "off", "ctcss_tx", "ctcss_rx", "ctcss_txrx"};
 
-constexpr std::array<FeatureEvidence, 4> kIc7110Evidence{{
+constexpr std::array<FeatureEvidence, 5> kIc7110Evidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J, CI-V identity 19 00 and MAIN/SUB operating band 07 D2"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J pp.16-17,29-31: one selectable 475-point Wi-Fi scope, 0-160"},
     {IcomFeature::VfoMode, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J pp.16,29: 25/26 select MAIN-band VFOs, DATA 00/01"},
+    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
+     "IC-7110 A7894-4J pp.6-7,18, commands 14 0C and 17"},
     {IcomFeature::SelectedBandDualwatch, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J: 16 59 reads or sets Dualwatch"},
 }};
 
-constexpr std::array<FeatureEvidence, 6> kDualReceiverEvidence{{
+constexpr std::array<FeatureEvidence, 7> kDualReceiverEvidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4; IC-7760 A7788-8EX-2, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -265,6 +267,8 @@ constexpr std::array<FeatureEvidence, 6> kDualReceiverEvidence{{
      "Model CI-V guides: 26 MAIN/SUB, DATA OFF/D1/D2/D3, FIL1/FIL2/FIL3"},
     {IcomFeature::ModulationInput, EvidenceKind::OfficialGuide,
      "IC-7610 SET 0090-0094; IC-7760 SET 0128-0132"},
+    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
+     "IC-7610 A7380-7EX-4 pp.3-4,10 and IC-7760 A7788-8EX-2 pp.4-5,17, commands 14 0C and 17"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7610 and IC-7760 model CI-V guides, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
@@ -272,7 +276,7 @@ constexpr std::array<FeatureEvidence, 6> kDualReceiverEvidence{{
 }};
 constexpr std::array<std::string_view, 9> kDualReceiverModes{
     "LSB", "USB", "CW", "CWR", "AM", "FM", "DIGL", "DIGU", "DFM"};
-constexpr std::array<FeatureEvidence, 6> kIc785xEvidence{{
+constexpr std::array<FeatureEvidence, 7> kIc785xEvidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual edition 3, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -281,6 +285,8 @@ constexpr std::array<FeatureEvidence, 6> kIc785xEvidence{{
      "IC-7850/7851 edition 3, 26 MAIN/SUB DATA OFF/D1/D2/D3 and FIL1/FIL2/FIL3"},
     {IcomFeature::ModulationInput, EvidenceKind::OfficialGuide,
      "IC-7850/7851 SET 0062-0066; LAN output 0056"},
+    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 A7205H-1EX-3 pp.18-3,18-4,18-13, commands 14 0C and 17"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
@@ -379,7 +385,7 @@ constexpr std::array<FeatureEvidence, 15> kIc7300Mk2Evidence{{
      "IC-7300MK2 CI-V Reference Guide, command 1C 01"},
 }};
 
-constexpr std::array<FeatureEvidence, 14> kIc9700Evidence{{
+constexpr std::array<FeatureEvidence, 15> kIc9700Evidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-9700 CI-V Reference Guide 2019; live IC-9700 trace"},
     {IcomFeature::Scope, EvidenceKind::LiveHardware,
@@ -389,6 +395,8 @@ constexpr std::array<FeatureEvidence, 14> kIc9700Evidence{{
     {IcomFeature::ModulationInput, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-9700 CI-V Reference Guide 2019, SET 0112-0116 (printed p.7); "
      "live IC-9700 LAN MOD read/write proof"},
+    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
+     "IC-9700 CI-V A7508-3EX-4 pp.4-5,13, commands 14 0C and 17"},
     {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-9700 CI-V Reference Guide 2019; PR #5149 live trace"},
     {IcomFeature::FmRepeaterExtended, EvidenceKind::OfficialGuideAndLiveHardware,
@@ -411,9 +419,16 @@ constexpr std::array<FeatureEvidence, 14> kIc9700Evidence{{
      "IC-9700 CI-V Reference Guide does not declare an antenna tuner"},
 }};
 
-constexpr std::array<FeatureEvidence, 1> kTunerOnlyEvidence{{
+constexpr std::array<FeatureEvidence, 2> kIc7300Evidence{{
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
-     "IC-7300, IC-7610, and IC-7850/IC-7851 CI-V Reference Guides, command 1C 01"},
+     "IC-7300 Full Manual A7292-4EX-12 p.19-7, command 1C 01"},
+    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
+     "IC-7300 Full Manual A7292-4EX-12 pp.19-3,19-4,19-13, commands 14 0C and 17"},
+}};
+
+constexpr std::array<FeatureEvidence, 1> kIc905Evidence{{
+    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
+     "IC-905 CI-V A7711-9EX-2 pp.4-5,17, commands 14 0C and 17"},
 }};
 
 }  // namespace
@@ -736,6 +751,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .guideRevision = "IC-7110 CI-V A7894-4J (November 2026), receive bring-up",
         .features = kIc7110Evidence,
         .bands = kIc7110Bands,
+        .cwTextKeyer = CwTextKeyerProfile{},
         // A7894-4J p.31 specifies the same 17 fixed-edge ranges as the IC-705.
         .scope = ScopeCommandProfile{true, true, true, true, true, 4, ScopeEdgeTable::Ic705, true},
         .modes = kIc705Modes,
@@ -757,6 +773,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .fmRepeater = FmRepeaterProfile{FmRepeaterDialect::Extended,
                                        kExtendedFmAccessModes,
                                        true, true, true, true, true, true},
+        .cwTextKeyer = CwTextKeyerProfile{},
         .scope = ScopeCommandProfile{true, true, true, true, false, 4, ScopeEdgeTable::Ic9700, true},
         .meters = MeterCalibrationProfile{
             .calibration = MeterCalibration::Ic9700,
@@ -835,6 +852,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .features = kDualReceiverEvidence,
         .modulation = ModulationProfile{-1, -1, 90, 91, 92, 0x05, 0, kIc7610LanChoice},
         .dualReceiver = DualReceiverProfile{86, {92, 93, 94}},
+        .cwTextKeyer = CwTextKeyerProfile{},
         .antennaRouting = AntennaRoutingProfile{2, {-1, -1, -1}, 275},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
         .modes = kDualReceiverModes,
@@ -845,6 +863,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .features = kDualReceiverEvidence,
         .modulation = ModulationProfile{-1, -1, 128, 129, 130, 0x09, 0, kIc7760LanChoice},
         .dualReceiver = DualReceiverProfile{123, {130, 131, 132}},
+        .cwTextKeyer = CwTextKeyerProfile{},
         .antennaRouting = AntennaRoutingProfile{4, {344, 345, 346}, 347},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
         .modes = kDualReceiverModes,
@@ -857,14 +876,21 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         // Relative slope measured on the lab IC-7851: 0.72 dB/display unit.
         // The absolute dBm floor remains estimated; no RF calibration claim.
         .dualReceiver = DualReceiverProfile{56, {64, 65, 66}, 144.0, -20.0, 20.0, false},
+        .cwTextKeyer = CwTextKeyerProfile{},
         .antennaRouting = AntennaRoutingProfile{4, {306, 307, 308}, -1, true},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
         .modes = kDualReceiverModes,
     };
     static const IcomModelProfile kUnprofiled{};
-    static const IcomModelProfile kTunerOnlyProfile{
-        .guideRevision = "model-specific CI-V Reference Guide",
-        .features = kTunerOnlyEvidence,
+    static const IcomModelProfile kIc7300Profile{
+        .guideRevision = "IC-7300 Full Manual A7292-4EX-12",
+        .features = kIc7300Evidence,
+        .cwTextKeyer = CwTextKeyerProfile{},
+    };
+    static const IcomModelProfile kIc905Profile{
+        .guideRevision = "IC-905 CI-V A7711-9EX-2",
+        .features = kIc905Evidence,
+        .cwTextKeyer = CwTextKeyerProfile{},
     };
 
     switch (model.civAddress) {
@@ -889,7 +915,9 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
     case 0x8E: // IC-7850 / IC-7851
         return kIc785xProfile;
     case 0x94: // IC-7300
-        return kTunerOnlyProfile;
+        return kIc7300Profile;
+    case 0xAC: // IC-905
+        return kIc905Profile;
     default:
         return kUnprofiled;
     }
