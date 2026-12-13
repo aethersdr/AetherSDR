@@ -376,6 +376,13 @@ void TciIoWorker::abortClient(quint64 id, const QString& reason)
     socketDisconnected(id);
 }
 
+void TciIoWorker::setCwCounters(std::shared_ptr<const std::atomic<quint64>> clears,
+                                 std::shared_ptr<const std::atomic<quint64>> stops)
+{
+    m_cwClears = std::move(clears);
+    m_txStops = std::move(stops);
+}
+
 void TciIoWorker::receiveText(quint64 id, const QString& text)
 {
     auto it = m_clients.find(id);
@@ -391,8 +398,11 @@ void TciIoWorker::receiveText(quint64 id, const QString& text)
         closeClient(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("TCI command backlog"));
         return;
     }
+    // One snapshot per frame, before any wait for activation or acknowledgment.
+    const TciCwIngress cwIngress{{m_cwClears ? m_cwClears->load() : 0,
+                                  m_txStops ? m_txStops->load() : 0}, TxCoordinator::monotonicMs()};
     for (const QString& command : commands) {
-        it->texts.push_back({command + QLatin1Char(';'), {}, false, m_daxTxAudioPermit});
+        it->texts.push_back({command + QLatin1Char(';'), {}, false, m_daxTxAudioPermit, cwIngress});
     }
     if (it->activated) { captureTextInputs(*it); }
     it->textBytes += bytes;
@@ -416,7 +426,8 @@ void TciIoWorker::captureTextInputs(Client& client)
         text.captured = true;
         const QString command = text.message.trimmed();
         const int colon = command.indexOf(QLatin1Char(':'));
-        if (command.left(colon).trimmed().compare(QLatin1String("trx"), Qt::CaseInsensitive) == 0) {
+        const QString verb = command.left(colon).trimmed();
+        if (verb.compare(QLatin1String("trx"), Qt::CaseInsensitive) == 0) {
             QString arguments = command.mid(colon + 1);
             if (arguments.endsWith(QLatin1Char(';'))) { arguments.chop(1); }
             const auto request = TciProtocol::parseTrxRequest(arguments.split(QLatin1Char(',')));
@@ -428,7 +439,11 @@ void TciIoWorker::captureTextInputs(Client& client)
             } else if (request && request->transmitting) {
                 text.input = client.producer.request();
             }
-        } else if (command.left(colon).trimmed().compare(QLatin1String("keyer"), Qt::CaseInsensitive) == 0) {
+        } else if (verb.compare(QLatin1String("cw_msg"), Qt::CaseInsensitive) == 0
+                   && command.contains(QLatin1Char(','))) {
+            // Only the long form can start CW. A later release revokes it.
+            text.input = client.producer.request();
+        } else if (verb.compare(QLatin1String("keyer"), Qt::CaseInsensitive) == 0) {
             // A key-down is captured here too, so a later release revokes it.
             QString arguments = command.mid(colon + 1);
             if (arguments.endsWith(QLatin1Char(';'))) { arguments.chop(1); }
@@ -449,7 +464,7 @@ void TciIoWorker::dispatchText(quint64 id)
     it->textInFlight = true;
     // Includes the in-flight message until acknowledgement; controller backlog
     // remains bounded while its event loop is busy.
-    emit textReceived(id, text.message, text.input, text.daxPermit);
+    emit textReceived(id, text.message, text.input, text.daxPermit, text.cwIngress);
 }
 
 void TciIoWorker::setDaxTxAudioPermit(const DaxTxAudioPermit& permit)
