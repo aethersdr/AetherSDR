@@ -501,9 +501,10 @@ at the negotiated device rate. Rate conversion then depends on the route:
 
 ### TX rate diagnostics
 
-Support snapshots retain `resampling_active` as the route-level statement that
-the selected TX path currently performs any SRC. The explicit fields identify
-which conversion is responsible:
+The TX endpoint no longer emits the generic `resampling_active` field. Its
+meaning changed after the 48 kHz voice refactor, so the same key would have
+reported different behaviour across support bundles. The explicit fields
+identify which conversion is responsible:
 
 - `voice_input_normalizing_to_48k`: the normal voice path converts the
   negotiated capture rate to the fixed 48 kHz DSP rate.
@@ -514,8 +515,9 @@ which conversion is responsible:
 
 Route priority mirrors `onTxAudioReady()`: RADE reports only its own SRC, DAX
 mic bypass reports no PC-mic SRC, and normal voice reports its unconditional
-egress SRC plus ingress normalization when needed. This prevents the historical
-generic field from changing meaning when the capture rate changes.
+egress SRC plus ingress normalization when needed. RX, sidetone and Quindar
+keep their existing `resampling_active` field because that field's meaning did
+not change.
 
 ### Voice TX ordering after capture/resampling
 
