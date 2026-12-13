@@ -4944,7 +4944,9 @@ void tciCwMsgWaitsOnlyBehindItsOwnClosure()
         A::wireTciDisconnect(server, *client);
         return client;
     };
-    enum class Earlier { EmergencyStop, OperatorStop, OtherClientStop, OperatorEsc, OtherClientStopOnly };
+    enum class Earlier {
+        EmergencyStop, OperatorStop, OtherClientStop, OperatorEsc, OtherClientStopOnly, OtherStopsOwnText
+    };
     // Sends of the sender's cw_msg after `earlier` closes admission.
     const auto sendsAfter = [&](Earlier earlier) {
         QStringList tcp;
@@ -4960,6 +4962,7 @@ void tciCwMsgWaitsOnlyBehindItsOwnClosure()
             A::nativeTciText(server, *other, QStringLiteral("trx:0,true;"));
             break;
         case Earlier::OtherClientStop:
+        case Earlier::OtherStopsOwnText:
             A::nativeTciText(server, *other, QStringLiteral("cw_macros:0,OTHER CQ;"));
             break;
         case Earlier::OperatorEsc:
@@ -4983,6 +4986,7 @@ void tciCwMsgWaitsOnlyBehindItsOwnClosure()
                 break;
             case Earlier::OtherClientStop:
             case Earlier::OtherClientStopOnly:
+            case Earlier::OtherStopsOwnText:
                 A::nativeTciText(server, *other, QStringLiteral("cw_macros_stop;"));
                 flushCwCommands();
                 break;
@@ -4990,7 +4994,11 @@ void tciCwMsgWaitsOnlyBehindItsOwnClosure()
                 f.radio.cwxModel().clearBuffer();
                 break;
             }
-            if (earlier != Earlier::OtherClientStopOnly) {
+            if (earlier == Earlier::OtherStopsOwnText) {
+                check(bool(writing) && tcp.filter(QStringLiteral("OTHER")).size() == 1
+                          && tcp.count(QStringLiteral("cwx clear")) == 1,
+                      "the other client stopped its own text with a write in flight");
+            } else if (earlier != Earlier::OtherClientStopOnly) {
                 A::nativeTciText(server, *sender, QStringLiteral("cw_macros_stop;"));
                 flushCwCommands();
             }
@@ -5014,6 +5022,9 @@ void tciCwMsgWaitsOnlyBehindItsOwnClosure()
           "the operator's Esc in flight, then the client's own cw_macros_stop: the cw_msg is not held through it");
     check(sendsAfter(Earlier::OtherClientStopOnly) == 0,
           "another client's cw_macros_stop in flight: this client's cw_msg is refused, not held");
+
+    check(sendsAfter(Earlier::OtherStopsOwnText) == 0,
+          "a verified stop grants a wait only to the client that stopped its own text");
 
     // This client's own text ran first, so its request is bound to a CWX
     // intent. The operator's Esc ends it and the operator's CWX text keys:
