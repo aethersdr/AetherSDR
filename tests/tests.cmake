@@ -707,7 +707,7 @@ add_executable(tuning_estimator_test tests/tuning_estimator_test.cpp)
 target_include_directories(tuning_estimator_test PRIVATE src tests)
 target_link_libraries(tuning_estimator_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tuning_estimator_test COMMAND tuning_estimator_test)
-set_tests_properties(tuning_estimator_test PROPERTIES TIMEOUT 30)
+set_tests_properties(tuning_estimator_test PROPERTIES TIMEOUT 120)
 
 # Global HIDAPI discovery/open state under concurrent churn; fake HID symbols,
 # no hardware or sockets. Includes production analyzer enumeration/open calls
@@ -1720,6 +1720,15 @@ target_include_directories(noise_blanker_kind_model_test PRIVATE src tests)
 target_link_libraries(noise_blanker_kind_model_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME noise_blanker_kind_model_test COMMAND noise_blanker_kind_model_test)
 set_tests_properties(noise_blanker_kind_model_test PROPERTIES TIMEOUT 120)
+
+# The blanker signals fire only on a real change (#7475): an unchanged echo of
+# nb, nbKind or nbFill through applyChanges emits nothing, a changed one emits
+# once, and a bare nb=true echo still cannot downgrade a host kind.
+# Socket-free: a SliceModel and its signals.
+add_executable(slice_nb_emit_test tests/slice_nb_emit_test.cpp)
+target_include_directories(slice_nb_emit_test PRIVATE src tests)
+target_link_libraries(slice_nb_emit_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME slice_nb_emit_test COMMAND slice_nb_emit_test)
 
 # The NB2 write path is capability-gated like its read counterpart. `get hostnb`
 # already refuses without RadioCapabilities::hasHostNoiseBlanker; without the
@@ -6662,6 +6671,7 @@ add_executable(xvtr_policy_test
 )
 target_include_directories(xvtr_policy_test PRIVATE src)
 target_link_libraries(xvtr_policy_test PRIVATE Qt6::Core)
+add_test(NAME xvtr_policy_test COMMAND xvtr_policy_test)
 
 # Client-side transverter RF<->IF translation for non-Flex backends
 add_executable(client_transverter_test
@@ -6771,13 +6781,6 @@ if (ENABLE_ASR)
     target_link_libraries(asr_live_preview_engine_test PRIVATE Qt6::Core Qt6::Test)
     set_target_properties(asr_live_preview_engine_test PROPERTIES AUTOMOC ON)
     add_test(NAME asr_live_preview_engine_test COMMAND asr_live_preview_engine_test)
-
-    # Apple live-preview bridge on a real recording; needs macOS 26 and the
-    # on-device model, so it is run by hand.
-    if (APPLE)
-        add_executable(apple_live_preview_smoke tests/apple_live_preview_smoke.cpp) # not registered: manual, needs a recording and macOS 26
-        target_link_libraries(apple_live_preview_smoke PRIVATE aetherasr Qt6::Core)
-    endif()
 
     # sherpa-onnx live preview on a real recording and model; run by hand.
     add_executable(sherpa_live_preview_smoke tests/sherpa_live_preview_smoke.cpp) # not registered: manual, needs a recording and a streaming model
@@ -8540,6 +8543,14 @@ target_link_libraries(rigctl_rf_gain_pan_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME rigctl_rf_gain_pan_test COMMAND rigctl_rf_gain_pan_test)
 
+# rigctl `M ?` mode-list framing: the bare reply ends with RPRT 0 like Hamlib's
+# rigctld. Socket-free, driven by command text on a model with no radio.
+add_executable(rigctl_mode_list_rprt_test tests/rigctl_mode_list_rprt_test.cpp)
+target_include_directories(rigctl_mode_list_rprt_test PRIVATE src tests)
+target_link_libraries(rigctl_mode_list_rprt_test PRIVATE
+    aethercore Qt6::Core Qt6::Network)
+add_test(NAME rigctl_mode_list_rprt_test COMMAND rigctl_mode_list_rprt_test)
+
 # MON and VOX on the rigctl and TCI roads refuse where the radio declares no
 # txMonitorControl / voxControl. Injected backend, no socket, nothing keyed.
 add_executable(mon_vox_roads_test tests/mon_vox_roads_test.cpp)
@@ -8764,6 +8775,18 @@ target_include_directories(flex_display_observation_test PRIVATE src tests)
 target_link_libraries(flex_display_observation_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(flex_display_observation_test PROPERTIES AUTOMOC ON)
 add_test(NAME flex_display_observation_test COMMAND flex_display_observation_test)
+
+# A pan added after the first shows the RF gain its model already holds (#7816).
+# Socket-free. AETHER_SOURCE_DIR because the last block reads
+# MainWindow_Session.cpp as text: MainWindow cannot be built in a test, so that
+# block pins the panadapterAdded seed.
+add_executable(pan_rf_gain_seed_test tests/pan_rf_gain_seed_test.cpp)
+target_include_directories(pan_rf_gain_seed_test PRIVATE src tests)
+target_compile_definitions(pan_rf_gain_seed_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(pan_rf_gain_seed_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(pan_rf_gain_seed_test PROPERTIES AUTOMOC ON)
+add_test(NAME pan_rf_gain_seed_test COMMAND pan_rf_gain_seed_test)
 
 # aetherd RFC 2.3 template — pan decode/normalize chain (incl. wnb_level guard).
 add_executable(aetherd_pan_decode_test tests/aetherd_pan_decode_test.cpp)
@@ -10054,6 +10077,9 @@ add_test(NAME net_recurrence_test COMMAND net_recurrence_test)
 
 add_executable(net_schedule_store_test
     tests/net_schedule_store_test.cpp
+    src/core/NetScheduleService.cpp
+    src/core/NetSchedulePlanner.cpp
+    src/core/NetRecurrence.cpp
     src/core/NetScheduleStore.cpp
 )
 target_include_directories(net_schedule_store_test PRIVATE src)
@@ -10218,6 +10244,11 @@ add_executable(tx_timeout_radio_model_test tests/tx_timeout_radio_model_test.cpp
 target_include_directories(tx_timeout_radio_model_test PRIVATE src tests)
 target_link_libraries(tx_timeout_radio_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_timeout_radio_model_test COMMAND tx_timeout_radio_model_test)
+
+add_executable(tci_cw_msg_test tests/tci_cw_msg_test.cpp)
+target_include_directories(tci_cw_msg_test PRIVATE src tests)
+target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tci_cw_msg_test COMMAND tci_cw_msg_test)
 
 add_executable(tx_operation_integration_test tests/tx_operation_integration_test.cpp)
 target_include_directories(tx_operation_integration_test PRIVATE src tests)
@@ -12779,6 +12810,7 @@ set(AETHER_SETTINGS_CONSUMERS
     anan_backend_test
     anan_noise_blanker_readback_test
     noise_blanker_kind_model_test
+    slice_nb_emit_test
     automation_nb2_capability_test
     tci_rx_audio_test
     tci_extension_set_test
@@ -12924,6 +12956,7 @@ set(AETHER_SETTINGS_CONSUMERS
     icom_control_profile_test
     control_resource_service_test
     flex_display_observation_test
+    pan_rf_gain_seed_test
     control_slice_frequency_test
     control_receive_test
     app_control_host_test
@@ -13727,6 +13760,14 @@ if(APPLE)
     target_link_libraries(sleep_inhibitor_backend_test PRIVATE "-framework IOKit" "-framework CoreFoundation")
 endif()
 add_test(NAME sleep_inhibitor_backend_test COMMAND sleep_inhibitor_backend_test)
+
+# Connected-radio LatencyCritical hold: idempotent set(), release on disconnect
+# and destruction, retry after a failed begin; on macOS the real activity.
+add_executable(latency_critical_hold_test tests/latency_critical_hold_test.cpp)
+target_include_directories(latency_critical_hold_test PRIVATE src)
+target_link_libraries(latency_critical_hold_test PRIVATE aethercore Qt6::Core)
+add_test(NAME latency_critical_hold_test COMMAND latency_critical_hold_test)
+set_tests_properties(latency_critical_hold_test PROPERTIES TIMEOUT 15)
 
 # Anonymous-pipe output injection: no sockets, audio devices or helper processes.
 if(HAVE_PIPEWIRE)

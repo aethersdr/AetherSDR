@@ -489,7 +489,52 @@ def prune_tree(node, needle):
 # MCP tools
 # --------------------------------------------------------------------------
 
+NET_FIELDS = {
+    "name": {"type": "string"}, "rrule": {"type": "string", "description": "Empty for one-time, or a DAILY, WEEKLY or MONTHLY RRULE with INTERVAL from 1 to 52."},
+    "startDate": {"type": "string", "description": "Local YYYY-MM-DD date. Required for one-time nets, INTERVAL above 1 and WEEKLY without BYDAY."},
+    "timeOfDay": {"type": "string", "description": "Local HH:MM"},
+    "timezone": {"type": "string", "description": "IANA time zone such as America/Los_Angeles"},
+    "reminderLeadMinutes": {"type": "integer", "minimum": 0, "maximum": 525600},
+    "durationMinutes": {"type": "integer", "minimum": 0, "maximum": 525600},
+    "enabled": {"type": "boolean"}, "notes": {"type": "string"},
+    "sourceUrl": {"type": "string", "description": "Club or repeater operator's http(s) schedule URL"},
+    "preset": {"type": "object", "additionalProperties": False, "properties": {
+        "freq": {"type": "number", "description": "Receiver dial frequency in MHz"},
+        "mode": {"type": "string"}, "step": {"type": "integer"},
+        "rxFilterLow": {"type": "integer", "minimum": -12000, "maximum": 12000},
+        "rxFilterHigh": {"type": "integer", "minimum": -12000, "maximum": 12000},
+        "offsetDir": {"type": "string"}, "repeaterOffset": {"type": "number"},
+        "toneMode": {"type": "string"}, "toneValue": {"type": "number"},
+        "squelch": {"type": "boolean"}, "squelchLevel": {"type": "integer"},
+    }},
+}
+
+def net_reminder_tool(action, description, required, optional=()):
+    props = {"id": {"type": "string", "description": "Stable reminder ID. For add, choose a lowercase UUID and reuse it on retry."},
+             "revision": {"type": "string", "description": "Opaque revision returned by list or get"},
+             "occurrenceUtc": {"type": "string", "description": "Optional ISO 8601 scheduled start with UTC offset"},
+             "fields": {"type": "object", "properties": NET_FIELDS, "additionalProperties": False}}
+    if action == "add":
+        add_fields = dict(NET_FIELDS, preset=dict(NET_FIELDS["preset"], required=["freq", "mode"]))
+        props["fields"] = dict(props["fields"], properties=add_fields, required=[
+            "name", "rrule", "timeOfDay", "timezone", "reminderLeadMinutes", "preset"])
+    return {"name": "net_reminder_" + action, "description": description, "inputSchema": {
+        "type": "object", "additionalProperties": False, "required": list(required),
+        "properties": {key: props[key] for key in (*required, *optional)}}}
+
+NET_TOOLS = [
+    net_reminder_tool("list", "List saved nets, revisions, upcoming starts and reminder times. Works offline.", ()),
+    net_reminder_tool("get", "Read a saved net by ID.", ("id",)),
+    net_reminder_tool("add", "Save a selected net. Confirm the current club schedule, time zone and source before adding. Different nets may share a frequency.", ("id", "fields")),
+    net_reminder_tool("edit", "Patch the supplied fields of one reminder at the expected revision.", ("id", "revision", "fields")),
+    net_reminder_tool("delete", "Remove one reminder by ID and expected revision.", ("id", "revision")),
+    net_reminder_tool("open", "Show and select a reminder in Net Scheduler, without tuning.", ("id",), ("occurrenceUtc",)),
+]
+
+NET_TOOL_ACTIONS = {tool["name"]: tool["name"][len("net_reminder_"):] for tool in NET_TOOLS}
+
 TOOLS = [
+    *NET_TOOLS,
     {
         "name": "set_agent_activity",
         "description": (
@@ -557,13 +602,16 @@ TOOLS = [
             "GPU panadapter content is captured correctly via "
             "framebuffer readback. Special targets: 'pan', "
             "'pan-visible', 'pan-composite' with `selector` = pan "
-            "index. Returns the image inline (and the saved file path)."),
+            "index. Returns capture metadata and an optional inline preview."),
         "inputSchema": {"type": "object", "properties": {
             "target": {"type": "string"},
             "selector": {"type": "string",
                          "description": "pan index, only for pan/pan-visible/pan-composite"},
+            "inline": {"type": "boolean", "default": True,
+                       "description": "Include a preview for small images. Set false for file-only evidence."},
             "path": {"type": "string",
-                     "description": ("output PNG path; defaults to a temp file. The "
+                     "description": ("Output PNG path relative to the MCP server or absolute. "
+                                     "Defaults to a unique temporary file. The "
                                      "returned JSON's `path` is authoritative — the app "
                                      "may normalize it")},
         }, "required": ["target"]},
@@ -1158,15 +1206,30 @@ def handle_tool(name, args):
         return text_result(resp)
 
     if name == "grab_widget":
+        inline = args.get("inline", True)
+        if not isinstance(inline, bool):
+            return error_result("inline must be a boolean")
         target = args["target"]
-        out = (args.get("path")
-               or os.path.join(tempfile.gettempdir(),
-                               f"aether-mcp-grab-{int(time.time())}.png"))
+        if "path" in args:
+            path = args["path"]
+            if not isinstance(path, str) or not path.strip() or "\x00" in path:
+                return error_result("path must be a nonempty string")
+            out = os.path.abspath(path)
+        else:
+            out = os.path.join(tempfile.gettempdir(), f"aether-mcp-grab-{secrets.token_hex(16)}.png")
         req = {"cmd": "grab", "target": target, "path": out}
         if args.get("selector"):
             req["selector"] = str(args["selector"])
         resp = bridge_request(req)
-        path = resp.get("path", out) if isinstance(resp, dict) else out
+        if not isinstance(resp, dict):
+            return error_result("invalid grab reply")
+        if resp.get("ok") is not True:
+            return text_result(resp)
+        path = resp.get("path")
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return error_result("grab did not return an absolute path")
+        if not inline:
+            return text_result(resp)
         content = [{"type": "text", "text": json.dumps(resp)}]
         try:
             size = os.path.getsize(path)
@@ -1208,6 +1271,9 @@ def handle_tool(name, args):
         # The registry's shortcut verb reads `id` (or `target`), not `value` —
         # a JSON request bypasses the bare-line positional parser.
         return text_result(bridge_request({"cmd": "shortcut", "id": args["id"]}))
+
+    if name in NET_TOOL_ACTIONS:
+        return text_result(bridge_request({"cmd": "net", "action": NET_TOOL_ACTIONS[name], "params": args}))
 
     if name == "get_log":
         # log verb: action="tail", value="<n> [since=<seq>]".

@@ -593,6 +593,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/NetScheduleService.h": {
+  "tag": "ui-support",
+  "note": "Validates and persists the operator's local net reminders for the scheduler dialog and automation clients",
+  "split": "",
+  "confidence": "high"
+ },
  "core/NetScheduleStore.h": {
   "tag": "ui-support",
   "note": "Local JSON persistence of NetEntry, which its header calls operator-scoped client state \u2014 not radio state",
@@ -1729,7 +1735,7 @@
  },
  "models/TuningIndicatorModel.h": {
   "tag": "universal",
-  "note": "CW tuning indicator reading for the active slice (#1494): tone offset from the pitch over its own decoder audio route, steadiness gate, 40 Hz segments; visual only, but its route may open the slice's DAX receive stream.",
+  "note": "CW and RTTY tuning indicator reading for the active slice (#1494): tone offset from the CW pitch, or each RTTY tone's from the slice's Mark and Shift, over its own decoder audio route, steadiness gate, 40 Hz segments; visual only, but its route may open the slice's DAX receive stream.",
   "split": "",
   "confidence": "high"
  },

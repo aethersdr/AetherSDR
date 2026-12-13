@@ -129,13 +129,66 @@ QT_QPA_PLATFORM=offscreen AETHER_AUTOMATION=1 ./build/AetherSDR.app/Contents/Mac
 
 ---
 
+## Repeatable CLI proofs
+
+Run `python3 tools/automation_probe.py --socket SOCKET batch proof.json`.
+Use `batch -` or just `batch` to read the same JSON array from stdin.
+For example, on a proof instance launched with TX disabled:
+
+```json
+[
+  {"request": {"cmd": "whoami"}, "expect": {"txAllowed": false}},
+  {"request": {"cmd": "grab", "target": "connectionPanel"}}
+]
+```
+
+The probe checks the plan's structure before connecting, reads the build SHA
+with `ping`, then runs the steps in order on the same authenticated connection.
+For a build-specific proof, add a first `ping` step with `expect` set to
+`{"build.sha": "YOUR_BUILD_SHA"}`. Use the exact value reported by `ping`,
+including its abbreviation. A request uses the bridge's JSON fields.
+`expect` maps dotted object paths to exact JSON scalar values. A missing field
+fails even when the expected value is `null`. All numbers must be finite.
+
+Review a plan before running it. Its commands can change controls and write
+files. Each `grab` without a path saves a separate temporary PNG, even when
+you capture the same widget twice. Use distinct output paths within a plan.
+The CLI resolves relative paths for `grab` and `audioCapture read` against
+its working directory. An explicit destination can replace an existing file.
+For positional captures, use `args` alone with `cmd`. Use named fields for
+widget names that contain spaces. A pan capture takes a string index such
+as `"selector": "1"`.
+
+For asynchronous model updates, put a separate read after the action:
+
+```json
+{"request": {"cmd": "get", "model": "slice", "selector": "active", "property": "mode"}, "expect": {"value": "USB"}, "wait_ms": 3000}
+```
+
+`wait_ms` accepts 1–120000 milliseconds and polls a successful `get`, `ping`,
+or `whoami` reply until its fields match. The deadline includes the first
+read and all reply time. A bridge error stops the batch.
+Other requests run once with a 120-second response timeout. Earlier actions
+may have taken effect when a later step fails. Use a specialized runner for
+operations that need conditional restoration, log subscriptions, or TX cleanup.
+
+Once execution starts, stdout contains one JSON verdict with the count of
+passed steps, the build SHA when available, and paths reported by successful
+`grab` and `audioCapture read` commands. A failed step adds its one-based
+index, command and error, plus the expected and observed field when available.
+Step zero identifies the initial connection and build check. The CLI exits
+0 on success or 1 on execution failure. Invalid plans, unreadable input and
+missing socket selection exit 2 with a diagnostic on stderr only. Ctrl-C
+during execution exits 130. A request already sent may still complete.
+Use `--verbose` to write individual replies to stderr.
+
 ## MCP server — drive the bridge from any AI assistant
 
 `tools/aether_mcp.py` wraps this bridge in the Model Context Protocol, so
 an MCP-capable coding assistant (Claude Code, Cursor, Copilot, Codex CLI,
 Gemini CLI, …) can validate your PR against the running app natively —
-no socket scripting required. This is the recommended way for
-contributors to self-verify UI changes before requesting review.
+no socket scripting required. Use MCP to explore a UI change interactively.
+Use a [CLI batch](#repeatable-cli-proofs) to rerun a known proof.
 
 **Setup** (zero dependencies — plain Python 3):
 
@@ -154,7 +207,7 @@ contributors to self-verify UI changes before requesting review.
 
 **Typed tools.** Activity reporting — `set_agent_activity`; process handoff — `app_instance`;
 introspection — `bridge_status`,
-`dump_tree` (with a `filter` arg), `grab_widget` (PNG inline; optional
+`dump_tree` (with a `filter` arg), `grab_widget` (set `inline: false` for metadata and file path only; optional
 `path` for where the PNG is written, else a temp file),
 `get_state`, `get_log`, `floors`, `streams`; driving — `invoke`, `gesture`
 (on a target-not-found failure it appends `did_you_mean` candidates),
@@ -619,8 +672,9 @@ PNG capture of a single widget.
    "path":"/tmp/pan.png","width":2896,"height":1502,"bytes":2248854}
 ```
 
-- `path` is optional. If omitted, the PNG is written to
-  `${TMPDIR}/aether-grab-<target>.png` and the path is returned.
+- A raw `grab` without `path` writes to `${TMPDIR}/aether-grab-<target>.png`.
+  CLI batches and MCP `grab_widget` supply a unique temporary path by default.
+  Relative MCP paths start in the MCP server's working directory.
 - The panadapter is a GPU (`QRhiWidget`) surface; the bridge does the correct
   framebuffer readback for it, so the capture is the *real* rendered spectrum,
   not a blank.
@@ -1402,14 +1456,13 @@ does not change polling or authorize TX.
 
 `trackedStateReady` is the conjunction of the fields whose per-field
 `gatesReadiness` is true — frequency, mode/DATA/filter, AGC, RF power and PTT,
-each of which `onLinkTick` reconciles on its own cadence. **Squelch is reported
-but does not gate it.** `level::kSquelch` is re-polled only under the model
-profile's `pollCwSquelchAndTxBandwidth`, which today only the IC-7300MK2 sets;
-on every other Icom it is read once at connect, so requiring it made the
-aggregate go false about five seconds into an IC-705 or IC-9700 session and stay
-there. `squelchPercent` still ages to `stale`, and that is accurate — nothing
-reconciles it on those models. Read `gatesReadiness` rather than assuming the
-membership of this list. Fields outside this list, including
+each reconciled on its own cadence. **Squelch is reported but does not gate
+readiness.** The IC-705 and IC-7300MK2 profiles enable
+`pollCwSquelchAndTxBandwidth`, which queues a squelch read every three link
+ticks. A profile without periodic squelch reads, such as the IC-9700, can
+report `squelchPercent` as `stale` five seconds after the initial snapshot
+even on a healthy link. Read `gatesReadiness` for each field.
+Fields outside this list, including
 filter width and AGC threshold/off level, carry no freshness claim. CI-V has no
 transaction identifiers, so delayed unsolicited data cannot prove physical
 intent correlation or an unobserved front-panel VFO change with identical mode
@@ -2072,6 +2125,66 @@ unchanged — same thresholds, same shared helper, `targettune` in the message:
 `ok:true` carries the same caveat as `tune`: it is an acknowledgement that the
 request was accepted and dispatched, not a confirmation that the radio landed
 there. Read the frequency back with [`get slices`](#get) if you need to know.
+
+### `net`
+
+Manage the operator's local reminder schedule through the same service and atomic save as
+the Net Scheduler window. No radio connection is required. JSON requests carry `cmd: "net"`,
+an `action` and a `params` object. Read operations and navigation work in observe-only mode.
+
+| Action | Parameters | Result |
+|---|---|---|
+| `list` | none | Entries with IDs, opaque revisions, local and UTC next start, and next enabled alert |
+| `get` | `id` | One entry |
+| `add` | client-generated UUID `id`, `fields` | Saved entry or the existing identical entry on retry |
+| `edit`, `delete` | `id`, `revision`; edit also takes `fields` | Confirmed write, or `stale_revision`, `not_found`, or `persist_failed` |
+| `open` | `id`, optional ISO instant `occurrenceUtc` | Raise the scheduler and select the net and occurrence |
+
+The CLI uses the same action with a single quoted JSON object, for example
+`python3 tools/automation_probe.py net list` or
+`python3 tools/automation_probe.py net get '{"id":"<id from list>"}'`.
+
+The corresponding MCP tools are `net_reminder_list|get|add|edit|delete|open`. An add requires
+`name`, `timeOfDay` (HH:MM), IANA `timezone`, `rrule`, `reminderLeadMinutes`, and a
+`preset` containing receiver dial frequency `freq` in **MHz** and `mode`. Use an empty
+rule with `startDate` for a one-time net. Supply an anchor date for intervals greater
+than one or a weekly rule without `BYDAY`. In the latter case the anchor sets the weekday.
+The editor supports intervals of 1–52 and receive filter edges from −12,000 to 12,000 Hz.
+Lead and duration each accept 0–525,600 minutes. Values outside these ranges return
+`invalid_field`. Optional `sourceUrl` records an HTTP(S) club schedule and `notes` records
+operator details. A patch merges supplied preset fields and preserves the rest.
+
+Each operation reads the saved schedule. Writers lock the file before checking revisions,
+including edits and imports from the GUI. On `stale_revision`, fetch the entry again and
+review the changes before retrying. A busy writer returns `persist_failed`. If the saved
+schedule is damaged or contains duplicate IDs, the same error identifies the file to
+repair. Reads and writes resume on the next request after repair.
+
+For example, after the operator selects a weekly net, an agent can call
+`net_reminder_add` with the following arguments (illustrative club and schedule).
+
+```json
+{
+  "id": "5245e49b-3362-43a0-afce-41f23ff3287d",
+  "fields": {
+    "name": "Tuesday club net",
+    "rrule": "FREQ=WEEKLY;BYDAY=TU",
+    "timeOfDay": "19:30",
+    "timezone": "America/Los_Angeles",
+    "reminderLeadMinutes": 15,
+    "preset": {"freq": 146.94, "mode": "FM"},
+    "sourceUrl": "https://example.org/club/nets"
+  }
+}
+```
+
+Retain the UUID across retries. A changed payload on the same UUID returns
+`id_conflict`. On a stale edit, get the latest entry and review the changed
+fields before retrying. Read `entry.nextOccurrenceLocal` for the next net
+start, and `entry.nextReminderUtc` for the next enabled alert. Either may be
+null when no future event is scheduled. `open` selects the reminder and
+returns `no_gui` when navigation is unavailable. The operator can use **Tune
+Now** in the scheduler.
 
 ### `memory`
 Recall a radio memory through `MainWindow::activateMemorySpot()`, including its
@@ -5432,7 +5545,7 @@ socket-free production-router tests; live firmware, visible GUI meters and
 audio devices require separate hardware validation.
 
 <!-- BEGIN GENERATED VERB TABLE (tools/gen_bridge_docs.py) -->
-<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 84 verbs. -->
+<!-- Do not edit by hand — run tools/gen_bridge_docs.py. 85 verbs. -->
 
 | Verb | Aliases | Description |
 |---|---|---|
@@ -5519,6 +5632,7 @@ audio devices require separate hardware validation.
 | `telemetry` | — | telemetry target <ip\|off> — aim a discovered radio's offline health source WITHOUT connecting (read-only) |
 | `log` | — | log <categories\|get\|set\|reset\|tail\|subscribe\|unsubscribe> [args] |
 | `mark` | — | mark <text> — timestamped annotation in the log ring |
+| `net` | — | net list\|get\|add\|edit\|delete\|open — manage local net reminders |
 | `qrz` | — | qrz <status\|cached\|lookup\|spottext> [args] |
 
 <!-- END GENERATED VERB TABLE -->

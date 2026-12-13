@@ -86,6 +86,11 @@ constexpr int kSpanAnswerTimeoutMs = 2000;
 // PTT contract if an accepted CI-V PTT-off readback never arrives.
 constexpr int kIcomTciUnkeySettleMs = 500;
 
+// How long a key-up held during its owner's unkey waits for the radio to
+// report receive before it is refused, so that a transmitter kept keyed by
+// something else (operator MOX) cannot pick it up much later.
+constexpr int kTciPttReleaseHoldMs = 1250;
+
 // A Flex band change drops TX for up to ~340 ms (observed, not specified), so
 // the GUI split state is published once this has passed. If a slow machine
 // exceeds it, a spurious split_enable:false can go out; the next TX edge
@@ -219,6 +224,9 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
         = extensionSettings().value(QLatin1String(kAllowHl2HardwareChanges)).toBool(false);
     if (m_model) { m_model->setLineOutPcAudioOffConsent(m_lineOutPcAudioOffConsent); }
     m_io = std::make_unique<TciIoWorker>();
+    if (m_model) {
+        m_io->setCwCounters(m_model->cwxModel().clearCounter(), m_model->transmitStopCounter());
+    }
     m_io->setLineOutIncludeTx(m_lineOutIncludeTx);
     m_pcmIngress->worker = m_io.get();
     connect(m_io.get(), &TciIoWorker::rxLevel, this, [this](int channel, float rms) {
@@ -247,16 +255,18 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
     });
     connect(m_io.get(), &TciIoWorker::textReceived, this,
             [this](quint64 id, const QString& text, const TxCoordinator::Request& input,
-                   const DaxTxAudioPermit& daxPermit) {
+                   const DaxTxAudioPermit& daxPermit, TciCwIngress cwIngress) {
         QPointer<TciServer> self(this);
         QPointer<TciClient> client = clientById(id);
         if (client && client->live()) {
             client->ingressRequest = input;
+            client->cwIngress = cwIngress;
             if (ClientState* state = clientStateFor(client)) { state->ingressDaxPermit = daxPermit; }
             emit client->textMessageReceived(text);
             if (!self) { return; }
             if (client) {
                 client->ingressRequest.reset();
+                client->cwIngress = {};
                 if (ClientState* state = clientStateFor(client)) {
                     state->ingressDaxPermit.reset();
                     syncClient(*state);
@@ -2037,6 +2047,9 @@ void TciServer::onTextMessage(const QString& msg)
         if (const auto request = client.protocol->takeTuneRequest()) {
             handleTuneRequest(ws, *request);
         }
+        if (client.protocol->takeCwMacrosStop()) {
+            noteCwMacrosStop(ws);
+        }
         if (const auto request = client.protocol->takeCwTextSend()) {
             handleCwTextSend(ws, *request);
         }
@@ -3004,6 +3017,58 @@ void TciServer::retireTrxRequest(TciClient* client, const TxCoordinator::Request
     }
 }
 
+void TciServer::queuePendingTrxRequest(PendingTrxRequest next)
+{
+    // One slot: a different client's queued key-up is refused, not dropped
+    // without a reply, before the new request takes its place.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->client
+        && m_pendingTrxRequest->client != next.client) {
+        const PendingTrxRequest displaced = *m_pendingTrxRequest;
+        m_pendingTrxRequest.reset();
+        qCInfo(lcCat) << "TCI PTT: trx" << displaced.request.trx
+                      << "declined - another client's key-up took its place in the queue";
+        retireTrxRequest(displaced.client, displaced.txRequest);
+        if (displaced.client && displaced.client->live()) {
+            replyText(displaced.client,
+                      QStringLiteral("trx:%1,false;").arg(displaced.request.trx));
+        }
+    }
+    m_pendingTrxRequest = std::move(next);
+}
+
+void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxRequest& request,
+                                    const TxCoordinator::Request& txRequest, bool wantsAudio,
+                                    const DaxTxAudioPermit& daxPermit)
+{
+    // A repeat keeps the first deadline; a trx:false clears the held request.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease
+        && m_pendingTrxRequest->client == client) {
+        return;
+    }
+    // Replayed by drainDeferredRoutingAndPtt() once the unkey has cleared the
+    // owner; until then the radio is still keyed from the released over, and
+    // answering trx:true from that state would report a key-up never made.
+    queuePendingTrxRequest(PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
+                                               false, true });
+    const quint64 generation = ++m_heldKeyUpGeneration;
+    const QPointer<TciServer> self(this);
+    const QPointer<TciClient> requester(client);
+    QTimer::singleShot(kTciPttReleaseHoldMs, this,
+                       [self, requester, txRequest, generation, trx = request.trx]() {
+        if (!self || generation != self->m_heldKeyUpGeneration || !self->m_pendingTrxRequest
+            || !self->m_pendingTrxRequest->heldForRelease) {
+            return;
+        }
+        self->m_pendingTrxRequest.reset();
+        qCWarning(lcCat) << "TCI PTT: trx" << trx
+                         << "declined - the radio did not finish the previous unkey in time";
+        if (requester) {
+            self->retireTrxRequest(requester, txRequest);
+            self->replyText(requester, QStringLiteral("trx:%1,false;").arg(trx));
+        }
+    });
+}
+
 void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxRequest& request)
 {
     ClientState* state = clientStateFor(client);
@@ -3117,7 +3182,12 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
     if (request.transmitting
         && (m_routeTransitionInFlight || m_tciPttCancelPending
             || m_icomUnkeySettle.isSettling())) {
-        m_pendingTrxRequest = PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit };
+        queuePendingTrxRequest(
+            PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit });
+        return;
+    }
+    if (request.transmitting && m_tciPttReleasing && m_tciPttClient == client) {
+        holdKeyUpForRelease(client, request, txRequest, wantsAudio, daxPermit);
         return;
     }
     if (!request.transmitting) {
@@ -3160,6 +3230,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         }
         ++m_tciPttGeneration;
         m_tciPttRequestedOn = false;
+        m_tciPttReleasing = true;
         requestTciPttOff();
         if (m_icomUnkeySettle.isSettling()) {
             // RadioModel and IcomCivBackend publish an optimistic local false
@@ -3586,6 +3657,19 @@ TciRxBinding TciServer::sliceRxBinding(int sliceId) const
     const QPointer<SliceModel> owner = m_rxBindingOwners.value(key);
     if (!m_model || !owner || m_model->slice(sliceId) != owner || !binding.current()) { return {}; }
     return binding;
+}
+
+int TciServer::daxAudioReceiverForSlice(const SliceModel* slice) const
+{
+    if (!slice || slice->daxChannel() < 1) {
+        return -1;
+    }
+    const quint64 key = TciIoWorker::rxRouteKey(true, slice->daxChannel());
+    const TciRxBinding binding = m_rxBindings.value(key);
+    if (m_rxBindingOwners.value(key) != slice || !binding.current()) {
+        return -1;
+    }
+    return binding.trx;
 }
 
 void TciServer::refreshRxBindings()
@@ -5200,6 +5284,7 @@ void TciServer::rearmKeyedRefusals()
 void TciServer::clearTciPttClient()
 {
     m_tciPttClient.clear();
+    m_tciPttReleasing = false;
     // A TCI key can end after the last TransmitModel/radio edge has fired.
     rearmKeyedRefusals();
 }
@@ -5805,7 +5890,11 @@ void TciServer::prepareTxAudio()
     // PCC 0x0123) — matches the dax=1 command sent below.
     if (m_audio) {
         m_audio->setDaxTxUseRadioRoute(m_txUseRadioRoute);
+        // The mode is the engine's, shared with the TX slice's digital mode
+        // and the DAX bridge: note what it was, to hand it back (#7737).
+        m_daxTxModeBeforeTxAudio = m_audio->isDaxTxMode();
         m_audio->setDaxTxMode(true);
+        m_daxTxModeWritesAtPrepare = m_audio->daxTxModeWrites();
     }
 
     // Create the TX resampler with the 48 kHz default (WSJT-X). onBinaryMessage
@@ -5915,7 +6004,14 @@ void TciServer::stopTxChrono()
 {
     m_io->post([io = m_io.get()] { io->stopChrono(); });
     m_txChronoClient = nullptr;
-    if (m_audio && m_txAudioPrepared) { m_audio->setDaxTxMode(false); }
+    // Hand the engine's DAX TX mode back as prepareTxAudio() found it: a
+    // digital-mode TX slice and the DAX bridge rely on it after the over (#7737).
+    // A write during the over (the TX slice changed mode) is newer than the
+    // saved value and stays.
+    if (m_audio && m_txAudioPrepared
+        && m_audio->daxTxModeWrites() == m_daxTxModeWritesAtPrepare) {
+        m_audio->setDaxTxMode(m_daxTxModeBeforeTxAudio);
+    }
     m_txAudioPrepared = false;
     if (m_model) {
         m_model->releaseTransmitDax(RadioModel::DaxTxFlagHolder::Tci);
@@ -5949,23 +6045,193 @@ void TciServer::broadcastActualTxState(bool transmitting)
     }
 }
 
-void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
+namespace {
+constexpr int kCwMsgAdmissionRetryMs = 10;
+constexpr qint64 kCwMsgAdmissionWindowMs = 2000;
+} // namespace
+
+TciCwCounts TciServer::cwCountsOf(RadioModel& model)
 {
-    ClientState* state = clientStateFor(client);
-    if (!state || !m_model) {
-        return;
+    return {model.cwxModel().clearCount(), model.transmitStopCount()};
+}
+
+std::optional<TxCoordinator::Request> TciServer::cwTextRequestFor(TciClient* client,
+                                                                 const TxCoordinator::Request& input)
+{
+    ClientState* state = client && client->live() ? clientStateFor(client) : nullptr;
+    if (!state || !m_model || !input.valid() || !state->txProducer.ownsRequest(input)) {
+        return std::nullopt;
     }
     QList<TxCoordinator::Request>& requests = state->cwTextRequests;
     requests.removeIf([this](const TxCoordinator::Request& request) {
         return !request.valid() && !m_model->producerRequestHasWork(request);
     });
     if (requests.isEmpty() || !requests.constLast().valid()) {
-        requests.append(state->txProducer.request());
+        requests.append(input);
+    } else if (!requests.constLast().sameInputEpoch(input)) {
+        return std::nullopt;
+    }
+    return requests.constLast();
+}
+
+bool TciServer::cwxTextFromClient(TciClient* client)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (!state || !m_model) {
+        return false;
+    }
+    return std::any_of(state->cwTextRequests.cbegin(), state->cwTextRequests.cend(),
+                       [this](const TxCoordinator::Request& request) {
+        return m_model->cwxTextFrom(request);
+    });
+}
+
+void TciServer::noteCwTextAdmitted(TciClient* client, TciCwCounts before)
+{
+    ClientState* state = client ? clientStateFor(client) : nullptr;
+    if (state && m_model && cwCountsOf(*m_model) == before) {
+        state->cwTextCounts = before;
+        state->ownCwClosure.reset();
+    }
+}
+
+void TciServer::noteCwMacrosStop(TciClient* client)
+{
+    ClientState* state = clientStateFor(client);
+    if (!state || !m_model) {
+        return;
+    }
+    ++state->cwMsgGeneration;
+    // The protocol has queued its clear. Credit exactly that clear, and only
+    // if this client's admitted text was uninterrupted when the stop arrived.
+    const TciCwCounts before = cwCountsOf(*m_model);
+    const bool own = state->cwTextCounts == before;
+    const qint64 started = TxCoordinator::monotonicMs();
+    QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), before, own, started] {
+        ClientState* state = client ? clientStateFor(client.data()) : nullptr;
+        if (!state || !m_model) {
+            return;
+        }
+        const TciCwCounts now = cwCountsOf(*m_model);
+        if (!own || !now.singleClearAfter(before)) {
+            state->cwTextCounts.reset();
+            state->ownCwClosure.reset();
+            return;
+        }
+        state->cwTextCounts = now;
+        state->ownCwClosure = ClientState::CwClosure{now, started};
+    }, Qt::QueuedConnection);
+}
+
+void TciServer::sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg message, bool firstAttempt)
+{
+    const QPointer<RadioModel> model = m_model;
+    ClientState* state = client && client->live() ? clientStateFor(client.data()) : nullptr;
+    if (!model || !state || !message.input.valid() || !state->txProducer.ownsRequest(message.input)) {
+        qCInfo(lcCat) << "TCI: cw_msg cancelled — client or input expired";
+        return;
+    }
+    if (message.generation != state->cwMsgGeneration) {
+        qCInfo(lcCat) << "TCI: cw_msg cancelled — superseded or stopped by sender";
+        return;
+    }
+    const TciCwCounts now = cwCountsOf(*model);
+    if (now != message.counts) {
+        // A preceding cw_macros_stop in the same frame can finish during
+        // handoff. A later one changes the generation and cancels this input.
+        const auto& own = state->ownCwClosure;
+        if (!firstAttempt || !own || own->counts != now || !now.singleClearAfter(message.counts)) {
+            qCInfo(lcCat) << "TCI: cw_msg cancelled — stopped or cleared";
+            return;
+        }
+        message.counts = now;
+    }
+    if (TxCoordinator::monotonicMs() >= message.deadlineMs) {
+        qCWarning(lcCat) << "TCI: cw_msg dropped — admission deadline expired";
+        return;
+    }
+    if (!model->hasRadioSideCwKeyer()) {
+        qCWarning(lcCat) << "TCI: cw_msg dropped — radio has no radio-side CW keyer";
+        return;
+    }
+    const QString rejection = model->cwTextValidationError(message.text);
+    if (!rejection.isEmpty()) {
+        qCWarning(lcCat) << "TCI: cw_msg dropped:" << rejection;
+        return;
+    }
+
+    // Only the first attempt may replace text. A retry cannot clear a batch
+    // that started while it waited. The clear may synchronously re-enter us.
+    const QPointer<TciServer> self(this);
+    if (firstAttempt && cwxTextFromClient(client.data())) {
+        const qint64 started = TxCoordinator::monotonicMs();
+        model->cwxModel().clearBuffer();
+        if (!self || !model || !client || !client->live()) {
+            return;
+        }
+        state = clientStateFor(client.data());
+        if (!state || message.generation != state->cwMsgGeneration) {
+            return;
+        }
+        const TciCwCounts cleared = cwCountsOf(*model);
+        if (!cleared.singleClearAfter(message.counts)) {
+            qCInfo(lcCat) << "TCI: cw_msg cancelled — another stop during replacement";
+            return;
+        }
+        state->cwTextCounts = cleared;
+        state->ownCwClosure = ClientState::CwClosure{cleared, started};
+        message.counts = cleared;
+        // Recheck input, capability and time after all cancellation handlers.
+        sendCwMsgWhenAdmitted(client, message, false);
+        return;
+    }
+
+    const std::optional<ClientState::CwClosure>& own = state->ownCwClosure;
+    const bool recentOwnClear = own && own->counts == message.counts
+        && TxCoordinator::monotonicMs() - own->atMs < kCwMsgAdmissionWindowMs;
+    if ((!firstAttempt || recentOwnClear) && (model->transmitRecovering() || model->transmitWritesInFlight())) {
+        QTimer::singleShot(kCwMsgAdmissionRetryMs, this, [this, client, message] {
+            sendCwMsgWhenAdmitted(client, message, false);
+        });
+        return;
+    }
+
+    const std::optional<TxCoordinator::Request> request = cwTextRequestFor(client.data(), message.input);
+    if (request && model->requestProducerCwx(*request, message.text) && self && client) {
+        noteCwTextAdmitted(client.data(), message.counts);
+    }
+}
+
+void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSend& send)
+{
+    ClientState* state = client && client->live() ? clientStateFor(client) : nullptr;
+    if (!state || !m_model) {
+        return;
+    }
+    if (send.replaces) {
+        // Only in-process clients bypass the I/O worker. Never renew an
+        // invalid worker request or restart its clock on the model thread.
+        const TxCoordinator::Request input = client->ingressRequest
+            ? *client->ingressRequest : state->txProducer.request();
+        const TciCwIngress ingress = client->ingressRequest
+            ? client->cwIngress : TciCwIngress{cwCountsOf(*m_model), TxCoordinator::monotonicMs()};
+        const PendingCwMsg message{send.text, input, ingress.counts, ++state->cwMsgGeneration,
+                                   ingress.receivedMs + kCwMsgAdmissionWindowMs};
+        QMetaObject::invokeMethod(this, [this, client = QPointer<TciClient>(client), message] {
+            sendCwMsgWhenAdmitted(client, message, true);
+        }, Qt::QueuedConnection);
+        return;
+    }
+    const std::optional<TxCoordinator::Request> current = cwTextRequestFor(client, state->txProducer.request());
+    if (!current) {
+        return;
     }
     // Queued, as the speed and stop verbs are, so one client's commands reach
     // the model in the order it sent them. A request whose client has gone by
     // then is refused by the model: its producer is no longer valid.
-    QMetaObject::invokeMethod(m_model.data(), [model = m_model.data(), send, request = requests.constLast()]() {
+    QMetaObject::invokeMethod(m_model.data(), [model = m_model.data(), send, request = *current,
+                                               server = QPointer<TciServer>(this),
+                                               client = QPointer<TciClient>(client)]() {
         // Capability check runs HERE, on the model's thread, with the model's
         // state as it is when the text is sent.
         if (!model->hasRadioSideCwKeyer()) {
@@ -5978,7 +6244,10 @@ void TciServer::handleCwTextSend(TciClient* client, const TciProtocol::CwTextSen
             qCWarning(lcCat).noquote() << "TCI:" << send.verb << "ignored:" << rejection;
             return;
         }
-        (void)model->requestProducerCwx(request, send.text);
+        const TciCwCounts before = cwCountsOf(*model);
+        if (model->requestProducerCwx(request, send.text) && server && client) {
+            server->noteCwTextAdmitted(client.data(), before);
+        }
     }, Qt::QueuedConnection);
 }
 

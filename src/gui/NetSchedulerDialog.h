@@ -5,22 +5,24 @@
 
 #include <QList>
 
+#include <QDateTime>
 #include <functional>
 
 class QPushButton;
+class QLabel;
 class QTableWidget;
 
 namespace AetherSDR {
+
+class NetScheduleService;
 
 // Personal net-schedule manager. Mirrors MemoryDialog's table + button-row
 // layout and its import/export affordances, but the rows are recurring nets
 // (recurrence rule + reminder + tuning preset) persisted client-side as JSON,
 // not radio memory slots.
 //
-// The dialog owns a working copy of the entry list and emits entriesChanged()
-// whenever it is mutated so the owner (MainWindow) can persist it and refeed the
-// scheduler. "Tune Now" emits tuneRequested() for typed slice corrections,
-// without recalling a radio memory slot.
+// Edits carry the revision captured when the editor opened.
+// Tune Now remains a separate, explicit operator action.
 //
 // A CanonWindow workspace (style guide, RFC #6226), like AetherRX and AetherTX:
 // always frameless, so MainWindow creates it directly rather than through
@@ -34,13 +36,13 @@ public:
     // Returns a freq<=0 MemoryEntry when no slice is available.
     using CaptureFn = std::function<MemoryEntry()>;
 
-    explicit NetSchedulerDialog(QList<NetEntry> entries, CaptureFn capture,
+    explicit NetSchedulerDialog(NetScheduleService& service, CaptureFn capture,
                                 QWidget* parent = nullptr);
 
-    QList<NetEntry> entries() const { return m_entries; }
+    QList<NetEntry> entries() const;
+    void selectReminder(const QString& id, const QDateTime& occurrence = {});
 
 Q_SIGNALS:
-    void entriesChanged(const QList<AetherSDR::NetEntry>& entries);
     void tuneRequested(const AetherSDR::NetEntry& entry);
 
 private:
@@ -48,7 +50,7 @@ private:
     void updateMinimumSize();
     void updateButtons();
     int selectedRow() const;
-    void commit();
+    bool writeEntry(const QString& action, const NetEntry& entry);
 
     void onAdd();
     void onEdit();
@@ -58,7 +60,9 @@ private:
     void onImport();
     void onExport();
 
-    QList<NetEntry> m_entries;
+    NetScheduleService& m_service;
+    QLabel* m_source{nullptr};
+    QDateTime m_selectedOccurrence;
     CaptureFn m_capture;
     QTableWidget* m_table{nullptr};
     QPushButton* m_editBtn{nullptr};

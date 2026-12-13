@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 312 touchpoint headers (251 core, 61 models) — 312/312 tagged, 0/312 converted.
+**Totals:** 313 touchpoint headers (252 core, 61 models) — 313/313 tagged, 0/313 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -114,7 +114,8 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/MqttSettings.h` | 6 | ui-support — Settings store for the MQTT broker bridge (conn config, topics, buttons, keychain); external integration plumbing | unconverted |
 | `core/N1MMSpotClient.h` | 3 | universal — UDP listener for N1MMSpot XML bandmap spots from contest loggers (N1MM+, DXLog), emitting explicit add/delete events (#2906). Radio-agnostic spot ingestion — 'SmartSDR-CAT compatible' names the third-party protocol it mimics, not a dependency on the radio wire. | unconverted |
 | `core/N1MMSpotParser.h` | 2 | universal — Parser and value type for N1MM/DXLog spot documents, including the (dxcall, band) spot key. Radio-agnostic spot data. | unconverted |
-| `core/NetRecurrence.h` | 1 | ui-support — Pure RRULE math for net reminders; NetEntry is operator-scoped client state, so aligns with NetScheduler/NetEntry | unconverted |
+| `core/NetRecurrence.h` | 2 | ui-support — Pure RRULE math for net reminders; NetEntry is operator-scoped client state, so aligns with NetScheduler/NetEntry | unconverted |
+| `core/NetScheduleService.h` | 2 | ui-support — Validates and persists the operator's local net reminders for the scheduler dialog and automation clients | unconverted |
 | `core/NetScheduleStore.h` | 2 | ui-support — Local JSON persistence of NetEntry, which its header calls operator-scoped client state — not radio state | unconverted |
 | `core/NetScheduler.h` | 1 | ui-support — Timer engine firing net-reminder alerts from NetEntry list; pure client calendar plumbing, no radio state. | unconverted |
 | `core/NetworkDiagnostics.h` | 3 | ui-support — Logs failed external-service requests (update check, QRZ, map/radar, propagation) to aether.network with their TLS errors and the TLS backend. Diagnostic plumbing, not radio state; the map/radar manager, title-bar update check and propagation dashboard watch their replies with it. | unconverted |
@@ -314,7 +315,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/TnfModel.h` | 1 | universal — Tracking notch filter state (freq/width/depth/permanent, global enable) — generic DSP notch surface; kv parse is transport detail | unconverted |
 | `models/TransmitModel.h` | 18 | mixed(flex) — TX state model: power/MOX/VOX/CW/filter are core-profile; ATU, DAX, APD, profiles, interlock are Flex. | unconverted |
 | `models/TunerModel.h` | 4 | mixed(flex) — External-tuner state model, intended to become vendor-neutral (usable by any 3rd-party tuner). Fuses universal tuner state with Flex-specific TGXL wiring, so it's mixed — NOT peripheral (that's the transport TgxlConnection) and NOT pure vendor. Distinct from the radio's own built-in ATU (TransmitModel). | unconverted |
-| `models/TuningIndicatorModel.h` | 2 | universal — CW tuning indicator reading for the active slice (#1494): tone offset from the pitch over its own decoder audio route, steadiness gate, 40 Hz segments; visual only, but its route may open the slice's DAX receive stream. | unconverted |
+| `models/TuningIndicatorModel.h` | 2 | universal — CW and RTTY tuning indicator reading for the active slice (#1494): tone offset from the CW pitch, or each RTTY tone's from the slice's Mark and Shift, over its own decoder audio route, steadiness gate, 40 Hz segments; visual only, but its route may open the slice's DAX receive stream. | unconverted |
 | `models/TxController.h` | 8 | universal — Engine-owned producer input controller: captures original intent and routes typed TX operations through RadioModel and TxCoordinator, with no widget or vendor dependency. | unconverted |
 | `models/VoiceKeyer.h` | 2 | universal — Voice-keyer contract the DVK panel drives (RFC #4214): numbered slots, status, and record/preview/on-air-playback intent, with 1-based slot ids matching the radio DVK and F1-F12. This IS the core-profile half that models/DvkModel.h's split already names; two implementations sit behind it (the radio-hosted DVK and the client-side keyer). Vendor-neutral by construction - no protocol verbs, no vendor status parsing - same precedent as models/CwxModel.h being universal despite the Flex 'CWX' name. | unconverted |
 | `models/VoiceKeyerController.h` | 4 | universal — Owns the client-side voice keyer and everything it needs to run (RFC #4214): the keyer, its transmit route, the on-air transmitter, the preview player and the persisted source choice. Resolves which keyer the panel drives - radio DVK or local - so the UI needs only the VoiceKeyer interface. This is where the radio enters; LocalVoiceKeyer itself stays free of RadioModel/AudioEngine so it unit-tests on its own. Engine feature state, no vendor wire. | unconverted |

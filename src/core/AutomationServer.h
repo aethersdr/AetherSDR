@@ -240,6 +240,10 @@ public:
     {
         m_memoryActivateHandler = std::move(handler);
     }
+    void setNetReminderHandler(std::function<QJsonObject(const QString&, const QJsonObject&)> handler)
+    {
+        m_netReminderHandler = std::move(handler);
+    }
     void setReceiveSyncSnapshotHandler(std::function<QJsonObject()> handler)
     {
         m_receiveSyncSnapshotHandler = std::move(handler);
@@ -651,6 +655,7 @@ private:
     QJsonObject doBandscope(const QString& action);
     QJsonObject doDroopCal(const QString& action, const QString& value);
     QJsonObject doTargetTune(const QString& value);
+    std::function<QJsonObject(const QString&, const QJsonObject&)> m_netReminderHandler;
     QJsonObject doMemory(const QString& action, const QString& arg);
     // Demo fault injection (RFC #4288 #4): route a fault to backend->
     // invokeExtension("sim", …). No-op error on non-Sim backends.

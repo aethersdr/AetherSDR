@@ -613,6 +613,10 @@ private:
     // readback of OFF (or completed teardown). Capability may change while a
     // command is in flight, but the obligation to release the radio may not.
     bool m_xfcReleaseRequired = false;
+    // A pending ATU cycle needs a terminal status to release its owner.
+    // Only idle status reads may back off after a refusal.
+    bool m_tunerStatusPending = false;
+    int m_tunerPollsToSkip = 0;
     std::optional<bool> m_pendingPttIntent;
     qint64 m_pendingPttUntilMs = 0;
     bool m_pttIncidentReported = false;
@@ -785,6 +789,7 @@ private:
     [[nodiscard]] std::optional<ScopeEdgeRange> scopeEdgeRangeAt(std::uint64_t hz) const;
     [[nodiscard]] std::optional<ScopeEdgeWindow> scopeShownWindow() const;
     [[nodiscard]] std::optional<ScopeEdgeRange> scopeShownRange() const;
+    [[nodiscard]] bool subScopeOutsideRange(const ScopeEdgeRange& range) const;
     [[nodiscard]] std::uint64_t scopeVfoHz() const;
     [[nodiscard]] double scopeDragCentre(double requestedHz, double widthHz) const;
     // Our own mode write is still inside its grace window (its sweeps lag it).

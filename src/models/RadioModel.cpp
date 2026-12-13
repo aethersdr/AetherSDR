@@ -1879,6 +1879,8 @@ void RadioModel::resetFrontEndOverload()
 
 void RadioModel::teardownBackend()
 {
+    // Replacing a backend can end its session without onDisconnected().
+    m_latencyCritical.set(false);
     resetRadioObservations();
     if (m_backend) { m_backend->retireReceiveData(); }
     retireObservationSession();
@@ -2791,6 +2793,7 @@ RadioModel::RadioModel(QObject* parent)
         (void)m_txCoordinator.requestIntentEnd(intent);
         m_cwxActive = false;
         m_cwxDrainArmed = false;
+        m_cwxUntrackedMacroQueued = false;
         if (m_backend && !backendCapabilities().cwTextControl
             && backendCapabilities().hasRadioSideCwKeyer) {
             m_backend->abortCwText(operation.permitsCleanup() ? operation : m_txCoordinator.cleanupFence(),
@@ -2812,6 +2815,7 @@ RadioModel::RadioModel(QObject* parent)
         if (!m_cwxDrainArmed) return;
         m_cwxDrainArmed = false;
         m_cwxActive = false;
+        m_cwxUntrackedMacroQueued = false;   // the radio played all it held
         endLocalTxActivity(m_cwxCommandIntent);
         if (!m_txCoordinator.hasIntents(m_txOperation)) {
             m_transmitModel.setMox(false);
@@ -7823,6 +7827,7 @@ void RadioModel::onConnected()
     // turned it off (#6192). The only idle-sleep block AetherSDR takes.
     if (sleepInhibitWhileConnected())
         m_sleepInhibitor.acquire(QStringLiteral("AetherSDR connected to radio"));
+    m_latencyCritical.set(true);   // macOS: asks for timer precision while connected
 
     // A fresh command session is the one thing that makes a firmware retry
     // unambiguous again: any `file update` status arriving now belongs to this
@@ -9169,6 +9174,7 @@ void RadioModel::onDisconnected()
 
     // Release sleep inhibition on disconnect (#1420)
     m_sleepInhibitor.release();
+    m_latencyCritical.set(false);
 
 
     m_txRequested = false;
@@ -9179,6 +9185,7 @@ void RadioModel::onDisconnected()
     m_producerCwPaddleInputs.clear();
     m_cwxActive = false;
     m_cwxDrainArmed = false;
+    m_cwxUntrackedMacroQueued = false;
     m_cwxMayPlayUntilMs = 0;
     // Reset the CWX drain watch and bump its epoch so a watch armed mid-macro
     // at disconnect can't wedge the monotonic guard after reconnect. (#3949)

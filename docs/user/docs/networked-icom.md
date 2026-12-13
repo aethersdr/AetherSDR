@@ -109,7 +109,7 @@ The panadapter is the radio's own scope, and the radio owns the scope mode. On t
 
 [Lock view](./panadapter-controls.md#lock-view) is available in Scroll-F and Fixed, and dimmed in Center.
 
-Tuning works the same way as on other radios: click, drag the tuned-frequency marker, scroll the wheel, type a frequency, or recall a memory. A tune that leaves the window brings the window with it. The original IC-7300 has Center only, and the Scope row is dimmed with that reason. On the IC-9700 the panadapter follows one scope, MAIN or SUB, and that is the one read and initialized; in Dual scope the other scope is not drawn.
+Tuning works the same way as on other radios: click, drag the tuned-frequency marker, scroll the wheel, type a frequency, or recall a memory. A tune that leaves the window brings the window with it. The original IC-7300 has Center only, and the Scope row is dimmed with that reason. On the IC-9700 the panadapter follows the scope selected on the radio. With **SUB** selected, it shows SUB's spectrum and waterfall and preserves SUB's scope mode. If the operating VFO is on another band, bringing that VFO into view leaves SUB's window in place. Tap the **MAIN/SUB** badge on the radio's spectrum scope to change the displayed receiver. In Dual scope the panadapter follows one receiver.
 
 ### PC Audio and data modes
 
@@ -131,6 +131,18 @@ On an Icom the status-bar CWX toggle reads **CWK**: CWX text is sent through the
 
 The FM controls set tone, duplex and offset where the model supports them. On an Icom, the FM **REV** button becomes **XFC**, a momentary transmit-frequency check; it always releases when hidden or on disconnect. The IC-705 and IC-9700 support the extended tone registers (including DTCS); the IC-7300MK2 supports tone and tone squelch, and its offset controls are disabled.
 
+Outside FM, AetherSDR checks for a held **XFC** button about once a second.
+A brief press between checks can go unseen. On the IC-705 and IC-9700, a
+front-panel change to duplex direction or offset can take about 12 seconds
+to appear outside FM.
+
+### Antenna tuner
+
+On the IC-705 and IC-7300MK2, AetherSDR checks tuner status about every
+three seconds during a tune. If the radio refuses a status check while idle,
+AetherSDR checks again in about a minute. You can still use **ATU** during
+that wait. AetherSDR never starts a tune automatically to retry a status check.
+
 ### Controllers
 
 The Icom RC-28 remote encoder is supported (**Settings → Controllers → Icom RC-28 Remote Encoder...**); see [USB Control Surfaces](./usb-control-surfaces.md).
@@ -147,6 +159,7 @@ The Icom RC-28 remote encoder is supported (**Settings → Controllers → Icom 
 
 ### IC-705
 
+- AetherSDR checks the radio's squelch, CW pitch, key speed and active transmit bandwidth about every three seconds. Allow a few seconds for front-panel changes to appear.
 - On the IC-705, the preamp cycles through **OFF**, **P.AMP1** and **P.AMP2** below 74.800 MHz. At 74.800 MHz and above it toggles **OFF** / **P.AMP1**. The choices follow the radio's reported frequency; until that frequency is known, only OFF and P.AMP1 are offered. Changing ranges does not change the radio's preamp setting; its readback takes priority over routine meter polling. After reconnecting, S-meter readings wait for the radio's frequency so they use the correct HF or VHF reference.
 - 2 m and 70 cm are available alongside HF.
 - The speech processor button reads **COMP**, with a 0–10 slider and a numeric readout, as on the MK2.

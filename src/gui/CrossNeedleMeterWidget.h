@@ -46,6 +46,12 @@ class CrossNeedleMeterWidget : public QWidget {
     double rangeCeilingMultiplier() const { return m_rangeSelector.ceilingMultiplier(); }
     bool rangeHoldPending() const { return m_rangeSelector.holdPending(); }
     bool rangeHoldTimerActive() const { return m_rangeHoldTimer.isActive(); }
+    // Down-range hold length, CrossNeedleRangeSelector::kDownRangeHoldMs by
+    // default. Nothing in the app changes it; the widget tests shorten it so
+    // the real hold timer runs in a fraction of the time (#7749). Setting it
+    // cancels any pending hold and stops its timer.
+    int downRangeHoldMs() const { return static_cast<int>(m_rangeSelector.holdMs()); }
+    void setDownRangeHoldMs(int holdMs);
     bool isTransmitting() const { return m_transmitting; }
     bool reflectedPowerMeasured() const { return m_reflectedPowerMeasured; }
     bool rangeLegendVisible() const { return m_rangeLegendVisible; }

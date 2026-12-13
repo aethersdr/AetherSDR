@@ -2859,6 +2859,10 @@ void MainWindow::wirePanLifecycle()
                                     ? pan->rfGainHigh() : 0;
         applet->spectrumWidget()->setRfGainPresentation(
             pan->rfGainUnitSuffix(), rfGainNeutral);
+        // rfGainChanged only fires on a change, and a Flex pan's first status
+        // (rfgain= included) lands before this wiring exists (#7816).
+        applet->spectrumWidget()->setRfGain(pan->rfGain());
+        applet->spectrumWidget()->overlayMenu()->setRfGain(pan->rfGain());
         applet->spectrumWidget()->overlayMenu()->setPreampLabels(pan->preampLabels());
         applet->spectrumWidget()->overlayMenu()->setPreampStep(pan->preampStep());
         syncPreampIndicator();
@@ -3607,6 +3611,9 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         });
     m_automation->setReceiveSyncSnapshotHandler(
         [this]() { return automationReceiveSyncSnapshot(); });
+    m_automation->setNetReminderHandler([this](const QString& action, const QJsonObject& params) {
+        return handleNetReminder(action, params);
+    });
     m_automation->setKiwiSdrSnapshotHandler(
         [this]() { return automationKiwiSdrSnapshot(); });
     m_automation->setTxTimerSnapshotHandler(

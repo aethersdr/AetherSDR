@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 
 namespace AetherSDR::ModeFilters {
 
@@ -209,6 +210,9 @@ Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx)
     } else if (mode == "AM" || mode == "SAM" || mode == "DSB"
                || isFmMode(mode) || mode == "DFM") {
         lo = -(widthHz / 2); hi = (widthHz / 2);
+    } else if (mode == "NT") {
+        lo = 95;
+        hi = lo + std::min(widthHz, std::numeric_limits<int>::max() - lo);
     } else if (mode == "FDVL") {
         lo = -widthHz; hi = -95;
     } else if (mode == "USB") {

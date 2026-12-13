@@ -42,7 +42,7 @@ GUI code knows a CI-V byte. The mapping is:
 | Repeater tone frequency | `1B 00` + three BCD bytes | Read at connect and adopted as one-decimal-hertz radio state. This is the TONE frequency; `16 43` TSQL remains separate and unmapped. |
 | Duplex simplex/down/up | `0F 10/11/12` | Read at connect and reflected as simplex, `-`, or `+`. |
 | Repeater offset magnitude | read `0C`, write `0D`, 100 Hz units | Kept unsigned on the wire; the duplex direction determines the signed TX offset shown by the slice model. |
-| Transmit-frequency check | `1C 02 00/01` | Gated by the active model's `TxFrequencyCheck` evidence and FM repeater facet. XFC is momentary: press sends ON; release, window deactivation, control hide, and disconnect send OFF. A 250 ms readback poll catches front-panel changes without requiring CI-V Transceive. |
+| Transmit-frequency check | `1C 02 00/01` | Gated by the active model's `TxFrequencyCheck` evidence and FM repeater facet. XFC is momentary: press sends ON; release, window deactivation, control hide, and disconnect send OFF. Poll every 250 ms in FM, while XFC is on or while release is pending. Otherwise sample once per second to detect a held front-panel press. |
 
 The IC-705 and IC-9700 additionally activate the extended snapshot (`16 5D`,
 `1B 01`, `1B 02`, and `1C 03`) through their model-specific
@@ -59,7 +59,9 @@ sanitized IC-9700 source trace and exact field provenance live in
 
 The radio remains authoritative. Connect performs a snapshot of all four FM
 repeater fields plus XFC where supported; replies update the models without
-being reflected back as commands. Local-memory recall is an explicit operator
+being reflected back as commands. Periodic tone and access reads run in FM.
+Supported duplex direction and offset refresh every two seconds in FM and
+every twelve seconds in other modes. Local-memory recall is an explicit operator
 intent, so it writes tone enable/frequency, duplex direction and offset, then
 the normal CI-V readback path converges the UX. The full recall sequence was
 confirmed on a live IC-705, including TONE off/on and duplex `+`, `-`, and
@@ -332,6 +334,14 @@ unavailable state when this capability is false. Icom does not publish
 `hasTunerMemories`: MEM, its indicator, and memory-only menu actions remain
 visible but unavailable rather than inheriting Flex's separate memory API.
 
+A CI-V `FA` that completes an idle `1C 01` status read defers the next
+probe to the twentieth tuner slot (about one minute). A refusal does not
+establish whether a tuner is attached. Valid status, an explicit ATU command
+or a new session clears the delay. A refused write cannot start it. While
+waiting for a tune result, including after a missing or refused confirmation,
+keep the three-second status checks until the radio reports bypass (`00`) or
+matched (`01`). Only reads repeat. Never replay a start command on a timer.
+
 **`canReboot = false` despite `18 00` / `18 01` existing.** Those turn the
 transceiver off and on — but over WiFi, powering off drops the WLAN interface,
 so the `18 01` that would bring it back has no path to reach the radio. The pair
@@ -517,7 +527,8 @@ pins all of this without a socket.
 | NR, NB, auto/manual notch state | 1000 ms | connected |
 | frequency, mode/DATA, monitor and VOX state | 2000 ms | connected |
 | levels, RF power, preamp, AGC, attenuator, RIT/XIT | 3000 ms | connected |
-| tuner | 3000 ms | connected and exact profile declares tuner control |
+| squelch, CW pitch, key speed, active TX bandwidth | 3000 ms | IC-705 and IC-7300MK2 |
+| tuner | 3000 ms | supported profiles, about 60 s after a refused idle read |
 
 #### State convergence is snapshot + transceive + polling
 
@@ -529,6 +540,11 @@ Reliable remote state therefore has three layers:
 1. read every supported state at connect;
 2. accept unsolicited Transceive frames when they arrive; and
 3. rotate explicit reads on the link timer for states the model guide permits.
+
+The initial snapshot queues identity, frequency, mode (including VFO mode
+where supported), RF power and AGC at Control priority ahead of Maintenance
+work. The link timer staggers three-second reads across successive ticks to
+avoid queuing them all at once.
 
 Poll slowly enough to leave command latency and meter traffic headroom. The
 current intervals are in the table above; priority, coalescing and aging bound

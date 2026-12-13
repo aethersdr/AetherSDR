@@ -13,7 +13,7 @@ platforms: ["Linux", "Windows", "macOS (Apple Silicon)"]
 
 :::
 
-Copy Assist is on-device speech-to-text for received voice. It transcribes what you are hearing on SSB, AM or FM into a live, scrolling text panel docked under the waterfall — an aid for weak or noisy copy, for accessibility, and for following nets and contests. It runs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your own computer (and, for the [live preview](#live-preview), sherpa-onnx or Apple's on-device recognizer), is **receive-only**, and never keys the transmitter.
+Copy Assist is on-device speech-to-text for received voice. It transcribes what you are hearing on SSB, AM or FM into a live, scrolling text panel docked under the waterfall — an aid for weak or noisy copy, for accessibility, and for following nets and contests. It runs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your own computer (and, for the [live preview](#live-preview), sherpa-onnx), is **receive-only**, and never keys the transmitter.
 
 Copy Assist is host-side, so it works with every supported radio family, including receive-only setups and sessions with TX disabled.
 
@@ -132,12 +132,11 @@ Copy Assist can show a quick first look at what is being said while the selected
 
 **Preview recognizer** picks what draws the gray text:
 
-- **Kroko streaming, English (sherpa-onnx)** is the default, on Windows, Linux and Apple-silicon Macs. It is English only: with any other **Language** set, the status line adds "Live preview understands English only". The first time you press **Enable** with the preview on, Copy Assist downloads its model (about 71 MB, checked against a pinned SHA-256) into the models folder; the status line shows the progress. The Kroko model is Banafo's [Kroko ASR](https://huggingface.co/Banafo/Kroko-ASR) English community model, in the [sherpa-onnx conversion](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06) by the k2-fsa project, used unchanged under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It is provided as-is, without warranties; see `THIRD_PARTY_LICENSES` for the full notice.
-- **Apple speech recognition** is available on macOS 26 and later. It follows the **Language** setting, so there is no separate preview language to set. The accent it expects comes from the Mac's region (System Settings → General → Language & Region) where Apple supports that pairing: Spanish on a Mac set to the United States uses US Spanish. It understands English, Spanish, French, German, Italian, Portuguese, Chinese (Mandarin and Cantonese), Japanese and Korean, in their main regional variants. The first use of a language may download Apple's speech model for it; the status line says so while it does. For any other language the status line says it is not supported and no gray text appears; the colored transcript is unaffected.
+- **Kroko streaming, English (sherpa-onnx)** runs on Windows, Linux and Apple-silicon Macs. It is English only: with any other **Language** set, the status line adds "Live preview understands English only". The first time you press **Enable** with the preview on, Copy Assist downloads its model (about 71 MB, checked against a pinned SHA-256) into the models folder; the status line shows the progress. The Kroko model is Banafo's [Kroko ASR](https://huggingface.co/Banafo/Kroko-ASR) English community model, in the [sherpa-onnx conversion](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06) by the k2-fsa project, used unchanged under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). It is provided as-is, without warranties; see `THIRD_PARTY_LICENSES` for the full notice.
 
-Apple speech recognition is listed on Macs only. A listed recognizer your computer cannot run is shown dimmed, with the reason.
+A listed recognizer your computer cannot run is shown dimmed, with the reason.
 
-With **None (live preview only)** as the model, the preview is the transcript. Gray italic text still shows words that may change. When the speaker pauses, or the **Buffer** fills, that stretch becomes ordinary transcript text. It is colored by the recognizer's own confidence, saved to the transcript file, and read by a screen reader, like any model's text. Kroko's confidence reads lower than whisper's for the same copy, so expect more yellow; Apple's reads about the same. Speaker labels need a model, so **Label speakers** is grayed out with None. Its setting is kept and comes back when you choose a model.
+With **None (live preview only)** as the model, the preview is the transcript. Gray italic text still shows words that may change. When the speaker pauses, or the **Buffer** fills, that stretch becomes ordinary transcript text. It is colored by the recognizer's own confidence, saved to the transcript file, and read by a screen reader, like any model's text. Kroko's confidence reads lower than whisper's for the same copy, so expect more yellow. Speaker labels need a model, so **Label speakers** is grayed out with None. Its setting is kept and comes back when you choose a model.
 
 ### The Queue readout
 
@@ -174,7 +173,7 @@ The ⚙ button opens a small modeless settings window that can stay open while y
 | **Language** | The spoken language to transcribe (multilingual models only). |
 | **Save transcript to a file** | Appends each finished utterance as a timestamped line. A date is inserted before the extension, so `net.txt` writes to `net-2026-07-21.txt` and rolls over daily. A frequency marker line is written when ASR starts, on every retune, and at the top of each day's file. |
 | **Show a live preview while the model decodes** | Off by default. Shows gray provisional text while the model decodes, then replaces it with the model's text (see [Live preview](#live-preview)). Applies immediately. |
-| **Preview recognizer** | What draws the preview: **Kroko streaming, English (sherpa-onnx)** (the default; downloads about 71 MB on first use) or, on macOS 26 and later, **Apple speech recognition**. Applies immediately. |
+| **Preview recognizer** | What draws the preview: **Kroko streaming, English (sherpa-onnx)** (downloads about 71 MB on first use). Applies immediately. |
 | **Transcribe from unprocessed audio (bypasses NR and RX effects)** | Off by default. Transcribes the receive audio before AetherSDR's noise reduction and RX effects instead of after them. What you hear is unchanged, and processing done by the radio itself still applies. On a noisy band the unprocessed audio has little level difference between speech and noise, so leave **Sens** high; Silero VAD rejects most real speech on a noisy HF signal. Switching starts the transcription over. |
 | **Use Silero VAD (ONNX)** | Replaces the built-in energy detector with the small Silero neural voice-activity model, which segments real speech far better in HF noise. Downloads on demand; **Browse…** lets you use your own `.onnx`. |
 | **Label speakers (A/B/C…)** | Tags each utterance with a speaker label (`[A] …`, `[B] …`) using a downloaded speaker-embedding model. **Match threshold** (0.00–1.00) sets how strict the matching is: higher splits voices more finely, lower merges them. Labels reset on retune or re-enable. |
@@ -239,19 +238,18 @@ The computer has no internet access, for example in an air-gapped shack.
 
 ### The live preview setting is dimmed
 
-No recognizer can run on this computer: this build has no sherpa-onnx (Intel Macs, for example) and, on a Mac, macOS is older than 26. Hover the setting, or read its description with a screen reader, for the reason. A single dimmed entry in **Preview recognizer** works the same way. Copy Assist works normally without the preview.
+No recognizer can run on this computer: this build has no sherpa-onnx (Intel Macs, for example). Hover the setting, or read its description with a screen reader, for the reason. A dimmed entry in **Preview recognizer** works the same way. Copy Assist works normally without the preview.
 
 If you built AetherSDR yourself and the reason says the build has no sherpa-onnx, it was not staged before CMake ran; Copy Assist downloads the preview model but cannot add the library. Run `scripts/setup/setup-sherpa-onnx.sh` (Windows: `scripts\setup\setup-sherpa-onnx.ps1`; on a Mac, run `scripts/setup/setup-onnxruntime.sh` first), then configure and build again. The configure output should say `sherpa-onnx found`.
 
 ### The live preview shows nothing
 
 - On first use with Kroko, the status line shows the model downloading. If the download fails, it says why and turns the preview off; turn it on again to retry. With **None (live preview only)**, a failed download turns Copy Assist off instead; press **Enable** to retry.
-- With Apple's recognizer, the status line reports a language it does not support (see [Live preview](#live-preview) for the list). Pick a supported **Language** instead. Its first use of a language may also download Apple's speech model.
 - The preview only appears while Copy Assist is **Enabled** and audio is arriving.
 
 ### The live preview shows nonsense
 
-Kroko understands English only, and the status line says so when **Language** is set to anything else. For another language, pick **Apple speech recognition** (macOS 26 and later), or turn the preview off.
+Kroko understands English only, and the status line says so when **Language** is set to anything else. For another language, select a multilingual transcription model and set **Language** to the language you want. You can then turn off **Show a live preview while the model decodes**. With **None (live preview only)** selected, the preview stays on and supplies the entire transcript.
 
 ## See also
 
