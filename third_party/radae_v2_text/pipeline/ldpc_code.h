@@ -141,6 +141,23 @@ public:
         float llr_ch[N];
         linearLogMap(syms, amplitudes, noise_var, llr_ch);
 
+        // A window with no information at all (every LLR 0: all-zero
+        // amplitudes, say) would decide every bit as 0 -- the all-zero
+        // codeword, which passes every parity check. Report it as not
+        // converged instead of as a decode of nothing.
+        bool anyInformation = false;
+        for (int k = 0; k < N && !anyInformation; k++)
+        {
+            anyInformation = llr_ch[k] != 0.0f;
+        }
+        if (!anyInformation)
+        {
+            Result none{};
+            none.converged = false;
+            none.iterations = 0;
+            return none;
+        }
+
         // mVC_[e]: variable-to-check message on edge e
         // mCV_[e]: check-to-variable message on edge e
         const int E = (int)edges_.size();
@@ -254,10 +271,21 @@ public:
         }
         mean_amp /= N;
 
+        // No signal (every amplitude 0) or no usable noise estimate: no
+        // information, rather than the NaN that dividing by them would give.
+        // (The negated comparisons also catch NaN.)
+        if (!(mean_amp > 0.0f) || !(noise_var > 0.0f))
+        {
+            for (int k = 0; k < N; k++) llr_out[k] = 0.0f;
+            return;
+        }
+
         for (int k = 0; k < N; k++) {
             const float rel_amp = amplitudes[k] / mean_amp;
             const float llr = 2.0f * rel_amp * rel_amp * syms[k] / noise_var;
-            llr_out[k] = std::clamp(llr, -LLR_MAX, LLR_MAX);
+            // A NaN symbol or amplitude carries no information either;
+            // std::clamp would pass the NaN through.
+            llr_out[k] = std::isnan(llr) ? 0.0f : std::clamp(llr, -LLR_MAX, LLR_MAX);
         }
     }
 
@@ -273,14 +301,16 @@ private:
     std::vector<int>  varEdges_[N];     // edge indices per variable node
     std::vector<float> mVC_, mCV_;
 
+    // phi(x) = log((e^x + 1) / (e^x - 1)), written in terms of e^-x: e^x
+    // overflows a double above x ~ 709, and the LLRs here reach LLR_MAX, which
+    // made the old form inf/inf = NaN on every confident decode. e^-x is in
+    // (0, 1) for any x > 0 (and underflows harmlessly to 0, giving phi = 0).
     static float phi_(float x)
     {
         if (x < 1e-10f) return LLR_MAX;
 
-        auto expx = std::exp((double)x);
-        if (expx < 1e-10f) return LLR_MAX;
-
-        return std::log((expx + 1.0f) / (expx - 1.0f));
+        const double e = std::exp(-(double)x);
+        return (float)std::min(std::log((1.0 + e) / (1.0 - e)), (double)LLR_MAX);
     }
 };
 

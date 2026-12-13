@@ -36,17 +36,24 @@
 #include "ldpc_code.h"
 #include "HRA_56_56.h"
 
-// Shared by all callers of the free functions below (not thread-safe, as
-// before). Code that needs its own decoder state should instantiate
-// LDPCCode directly.
-static LDPCCode<56, 56> code_(HRA_56_56);
+// One decoder per calling thread: LDPCCode keeps its belief-propagation
+// messages in the instance, and two threads decoding through one shared
+// instance silently corrupt both decodes (see Test 10 in test/ldpc_decode.cpp).
+// Each thread's instance is built -- and its buffers allocated -- on that
+// thread's first decode, so this isn't for a real-time thread; rade_text
+// decodes through its own LDPCCode member, allocated when it's created.
+static LDPCCode<56, 56>& code_()
+{
+    thread_local LDPCCode<56, 56> code(HRA_56_56);
+    return code;
+}
 
 LDPCDecodeResult ldpc_decode(const float* syms,
                               const float* amplitudes,
                               float        noise_var,
                               int          max_iter)
 {
-    auto r = code_.decode(syms, amplitudes, noise_var, max_iter);
+    auto r = code_().decode(syms, amplitudes, noise_var, max_iter);
 
     LDPCDecodeResult result{};
     result.message = r.message;

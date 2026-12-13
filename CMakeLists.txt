@@ -717,8 +717,25 @@ if(ENABLE_RADE_V2 AND EXISTS "${RADE_V2_DIR}/src/rade_api.h")
     else()
         set(RADE_WARN_FLAG "-w")
     endif()
+    # Upstream sets CMAKE_C_STANDARD 11 in its own CMakeLists.txt (line 4 of
+    # CMakeLists.upstream.txt), which we deliberately do NOT use: RADE_SOURCES is
+    # compiled into aethercore with our flags instead (AETHER_VENDORING.md local
+    # delta 2). So upstream's C11 requirement never reaches the compiler unless it
+    # is restated here.
+    #
+    # Nothing in the vendored source needed it until 79e3374f. Its non-finite
+    # input guard opens with a bare _Static_assert, which MSVC in its default C
+    # mode parses as a declaration:
+    #   rade_rx_v2.c(51): error C2143: syntax error: missing ')' before 'sizeof'
+    # Upstream's own Windows CI is green because their CMakeLists supplies the
+    # standard; ours has to. GCC and Clang default to gnu11/gnu17 and need no flag.
+    if(MSVC)
+        set(RADE_C_STD_FLAG " /std:c11")
+    else()
+        set(RADE_C_STD_FLAG "")
+    endif()
     set_source_files_properties(${RADE_SOURCES} PROPERTIES
-        COMPILE_FLAGS "${RADE_WARN_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1"
+        COMPILE_FLAGS "${RADE_WARN_FLAG}${RADE_C_STD_FLAG} -DIS_BUILDING_RADE_API=1 -DRADE_PYTHON_FREE=1"
         INCLUDE_DIRECTORIES "${RADE_V2_DIR}/src"
     )
     # The V2 callsign/text channel. A SEPARATE vendored tree because it comes

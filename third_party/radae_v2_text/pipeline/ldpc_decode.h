@@ -51,8 +51,9 @@ struct LDPCDecodeResult {
 //   s = +a  ->  bit 0
 //   s = -a  ->  bit 1
 //
-// LLR model (AWGN with known fading):
-//   LLR = 2 * amplitude * received_symbol / noise_var
+// LLR model (AWGN with known fading; see ldpc_linear_log_map() below):
+//   LLR = 2 * rel_amp^2 * received_symbol / noise_var,
+//   rel_amp = amplitude / (mean of all 112 amplitudes)
 //   positive LLR => bit is more likely 0
 //   negative LLR => bit is more likely 1
 //
@@ -72,7 +73,16 @@ LDPCDecodeResult ldpc_decode(const float* syms,
 // higher-order constellations, no log-sum-exp approximation is needed since
 // each bit value corresponds to exactly one constellation point):
 //
-//   LLR = 2 * a · r / σ²
+//   LLR = 2 · a · r / σ²
+//
+// for a symbol r received at amplitude a. The caller passes symbols already
+// normalized to unit amplitude (r = s / |s|) along with each one's amplitude,
+// and the amplitudes are taken relative to their mean, so what's computed is
+//
+//   LLR = 2 · rel_amp² · r / σ²,   rel_amp = amplitudes[k] / mean(amplitudes)
+//
+// (one factor of rel_amp restores the symbol's scale, the other weights it by
+// its fading confidence).
 //
 // BPSK constellation and bit mapping:
 //   s = +a  ->  bit 0

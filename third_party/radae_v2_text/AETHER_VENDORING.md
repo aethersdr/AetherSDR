@@ -2,7 +2,8 @@
 
 - **Upstream:** https://github.com/tmiw/freedv-backend
 - **Branch:** `radev2-dev`
-- **Commit:** `6053eaab16e5e376280db209eb4c1001a83689bf` (2026-10-10)
+- **Commit:** `e78628c533793530e76e2ab2cb67aacbd03d14c2` (2026-12-09)
+  (was `6053eaab` 2026-10-10; re-vendored 2026-12-13, 87 upstream commits)
 - **Licence:** BSD-2-Clause, Copyright (c) 2026 Mooneer Salem (see `LICENSE`)
 - **Spec:** `docs/reporting-protocol.md` §1 in that repo — 529 lines covering the
   alphabet, packing, payload layout, LDPC, CRC, interleaving and both paths.
@@ -66,10 +67,28 @@ interleaver `(37·i) mod 112`. One block is 112 symbols at one per ~40 ms step =
 
 ## Local deltas from upstream
 
-**The eight files under `pipeline/` are BYTE-IDENTICAL to upstream** — verified
-by hash at vendor time. There is exactly one addition:
+**The eight files under `pipeline/` and the two under `util/` are
+BYTE-IDENTICAL to upstream** — verify with:
+
+```
+python -I scripts/setup/rade-v2-vendor-delta.py \
+    third_party/radae_v2_text <extracted freedv-backend src/> pipeline util
+```
+
+Expected: `pipeline/` 0 deleted, 0 added, 0 modified; `util/` 0 deleted,
+**1 added**, 0 modified. There is exactly one addition:
 
 1. **`util/logging/ulog.h` is OURS** — a ~50-line shim, not upstream code.
+
+`util/audio_spin_mutex.h` and `util/freedv_sanitizers.h` are upstream files,
+added at the 2026-12-13 re-vendor: `rade_text.cpp` now does
+`#include "../util/audio_spin_mutex.h"` for the spin locks guarding its TX
+state and RX callback, and that header includes `freedv_sanitizers.h`. Both
+compile as-is under MSVC — the `<sanitizer/rtsan_interface.h>` include sits
+inside `#if defined(RTSAN_IS_ENABLED)`, which needs clang with
+`__has_feature(realtime_sanitizer)`; elsewhere `FREEDV_NONBLOCKING` degrades
+to `noexcept`. That was checked, not assumed: an unguarded include would break
+the Windows build.
 
 `rade_text.cpp` does `#include "../util/logging/ulog.h"`. Rather than edit that
 line, **this tree mirrors upstream's directory shape** (`pipeline/` beside
