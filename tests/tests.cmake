@@ -3019,6 +3019,30 @@ add_test(NAME mqtt_settings_dialog_test COMMAND mqtt_settings_dialog_test)
 set_tests_properties(mqtt_settings_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# MqttApplet lazy keychain reads with an in-memory QtKeychain double; no OS
+# vault or broker socket. Pins zero keychain reads on disabled/fresh startup.
+add_executable(mqtt_applet_lazy_keychain_test
+    tests/mqtt_applet_lazy_keychain_test.cpp
+    tests/fakes/qt6keychain/keychain.h
+    src/gui/MqttApplet.cpp
+    src/core/MqttSettings.cpp
+    src/core/MqttAntennaAlias.cpp
+    src/core/MqttClient.cpp
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+)
+target_include_directories(mqtt_applet_lazy_keychain_test BEFORE PRIVATE tests/fakes src tests)
+target_compile_definitions(mqtt_applet_lazy_keychain_test PRIVATE HAVE_KEYCHAIN)
+target_link_libraries(mqtt_applet_lazy_keychain_test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(mqtt_applet_lazy_keychain_test PROPERTIES AUTOMOC ON)
+add_test(NAME mqtt_applet_lazy_keychain_test COMMAND mqtt_applet_lazy_keychain_test)
+set_tests_properties(mqtt_applet_lazy_keychain_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # CanonMessageBox (RFC #6226): the canon question box reports the button
 # clicked, and none when it is closed instead.
 add_executable(canon_message_box_test
@@ -13050,6 +13074,7 @@ set(AETHER_SETTINGS_CONSUMERS
     peripheral_auth_dialog_test
     peripheral_auth_handshake_test
     automation_sensitive_grab_command_test
+    mqtt_applet_lazy_keychain_test
 )
 foreach(_settings_consumer IN LISTS AETHER_SETTINGS_CONSUMERS)
     if(TARGET ${_settings_consumer})

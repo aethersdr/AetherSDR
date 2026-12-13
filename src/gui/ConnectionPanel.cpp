@@ -2738,10 +2738,22 @@ void ConnectionPanel::setSmartLinkClient(SmartLinkClient* client)
         resumeWorkspaceSmartLink();
     });
 
-    client->setAccountId(m_workspace.value("selectedAccount").toString("legacy"));
-    const QJsonObject account = ConnectionWorkspace::find(m_workspace.value("accounts").toArray(), client->accountId());
-    if (!account.value("email").toString().isEmpty()) { m_emailEdit->setText(account.value("email").toString()); }
-    client->tryAutoLogin();
+    const QString selectedAccount = m_workspace.value("selectedAccount").toString();
+    const QJsonObject account = ConnectionWorkspace::find(m_workspace.value("accounts").toArray(), selectedAccount);
+    const bool hasSavedAccount = !account.isEmpty()
+        || (m_workspace.isEmpty() && AppSettings::instance().contains("SmartLinkEmail"));
+    if (hasSavedAccount) {
+        client->setAccountId(selectedAccount.isEmpty() ? QStringLiteral("legacy") : selectedAccount);
+    }
+    if (!account.value("email").toString().isEmpty()) {
+        m_emailEdit->setText(account.value("email").toString());
+    }
+    // Only probe SmartLink's OS keychain refresh token when this profile has a
+    // configured account (or an already-authenticated client is attached), so a
+    // fresh AETHER_SETTINGS_DIR profile never reads the host keychain at startup.
+    if (hasSavedAccount || client->isAuthenticated()) {
+        client->tryAutoLogin();
+    }
     updateSmartLinkUi();
 }
 
