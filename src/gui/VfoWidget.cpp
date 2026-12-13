@@ -7266,8 +7266,17 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 default: return true; // Client-chain targets have their own availability rules.
                 }
             }, [this](const RadioCapabilities& caps) {
-                return caps.dspParameters && m_dspLevelTarget == LvlNrf
-                    ? tr("Use Advanced DSP → NRF → Window to adjust this filter") : QString();
+                if (!caps.dspParameters || m_dspLevelTarget != LvlNrf) {
+                    return QString();
+                }
+                // Point to the editor only while its launcher is enabled;
+                // otherwise give the launcher's reason.
+                const QString unavailable = m_radioModel
+                    ? m_radioModel->dspParameterUnavailableReason(m_dspResetSlice,
+                          m_radioModel->receiveControlSession(), std::nullopt, &caps)
+                    : QString();
+                return unavailable.isEmpty()
+                    ? tr("Use Advanced DSP → NRF → Window to adjust this filter") : unavailable;
             });
         for (QWidget* widget : m_ritControls) { registerSignalControl(widget, Feature::Rit); }
 

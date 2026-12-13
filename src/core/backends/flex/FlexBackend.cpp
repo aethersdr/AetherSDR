@@ -715,6 +715,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.receiveAudioExport = std::nullopt; // native DAX export not qualified for this backend
     caps.receiveAudioPlayout = std::nullopt; // host primary-queue timing defaults apply
     caps.dspParameterReset = std::nullopt;
+    caps.dspParameters = std::nullopt;
     caps.receivePanCenterControl = std::nullopt; // unknown coverage including transverters
     caps.receivePanBandwidthControl = std::nullopt; // legacy coupled geometry path
     caps.txPowerBands = {};

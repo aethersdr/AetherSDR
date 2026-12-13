@@ -17,6 +17,7 @@
 #include <QList>
 #include <QMap>
 #include <QPointer>
+#include <QSignalBlocker>
 #include <QSignalSpy>
 #include <QStringList>
 #include <array>
@@ -357,6 +358,10 @@ void firmwareModelAndLicense()
         check(!f.radio.backendCapabilities().dspParameters && !f.request(DspParameter::NrDelay, 1)
                   && f.backend->requestDspParameter(0, {DspParameter::NrDelay, 1}) == ReceiveDispatch::Unsupported
                   && f.commands.isEmpty(), "older/malformed/unknown firmware cannot use the unproved advanced contract");
+        check(f.radio.dspParameterUnavailableReason(f.slice(), f.radio.receiveControlSession(), std::nullopt)
+                  == QStringLiteral("This radio does not report advanced DSP parameters "
+                                    "(FlexRadio SmartSDR 4.3.16 or later provides them)"),
+              "a radio without the record gets a reason that holds for every family");
     }
     for (const QString& version : {QStringLiteral("4.3.16"), QStringLiteral("4.3.16.42034"), QStringLiteral("5.0.0")}) {
         f.identity(QStringLiteral("FLEX-8600"), version);
@@ -721,7 +726,7 @@ void transportFailureIsNotRadioRefusal()
 
 void staleReadbackFences()
 {
-    for (int boundary = 0; boundary < 8; ++boundary) {
+    for (int boundary = 0; boundary < 9; ++boundary) {
         Fixture f;
         f.license();
         f.report();
@@ -748,6 +753,14 @@ void staleReadbackFences()
             check(f.slice() == original.data(), "reconnect can reclaim the exact source object before the old reply");
         } else if (boundary == 6) {
             f.radio.setBackendForTest(std::make_unique<ConnectedFlex>(), QStringLiteral("flex"));
+        } else if (boundary == 8) {
+            // With the slice's signals held, only its generation tells the old reply apart.
+            const QSignalBlocker hold(original.data());
+            original->invalidateFrequencyObservation();
+            publishFlexSliceStatus(*f.backend, 0, {{QStringLiteral("mode"), QStringLiteral("USB")}});
+            f.report();
+            check(original->dspParameter(DspParameter::NrDelay) == 123 && original->mode() == QStringLiteral("USB"),
+                  "the reclaimed slice reports the same mode and values under a new generation");
         } else {
             RadioModelSliceLifecycleTestAccess::removeSlice(f.radio);
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

@@ -84,10 +84,16 @@ void check(bool ok, const char* message)
 class ConnectedFlex final : public FlexBackend {
 public:
     mutable int capabilityQueries{0};
+    // Flex declares no receive DSP record; a test adds one to restrict a level.
+    std::optional<ReceiveDspControl> receiveDsp;
     RadioCapabilities capabilities() const override
     {
         ++capabilityQueries;
-        return FlexBackend::capabilities();
+        RadioCapabilities caps = FlexBackend::capabilities();
+        if (receiveDsp) {
+            caps.receiveDspControl = receiveDsp;
+        }
+        return caps;
     }
     bool connected{true};
     bool isConnected() const override { return connected; }
@@ -511,8 +517,35 @@ void refreshCostAndFilterHelp()
     publishFlexSliceStatus(*f.backend, 0, {{"mode", "LSB"}});
     check(!slider->isEnabled() && slider->accessibleDescription().contains("NRF → Window")
         && slider->toolTip() == slider->accessibleDescription(), "an availability refresh retains NRF window guidance");
+    RadioModelSliceLifecycleTestAccess::license(f.radio, "0");
+    check(!slider->isEnabled() && !f.launcher()->isEnabled()
+        && slider->accessibleDescription() == f.launcher()->accessibleDescription()
+        && slider->toolTip() == slider->accessibleDescription(),
+        "without entitlement the NRF level gives the editor's reason, not a pointer to a disabled button");
+    RadioModelSliceLifecycleTestAccess::license(f.radio, "1");
+    check(slider->accessibleDescription().contains("NRF → Window"), "restored entitlement restores the NRF window hint");
+    RadioModelSliceLifecycleTestAccess::own(f.radio, false);
+    check(!f.launcher()->isEnabled() && slider->accessibleDescription() == f.launcher()->accessibleDescription(),
+        "losing the slice updates the NRF level's reason with the launcher's");
+    RadioModelSliceLifecycleTestAccess::own(f.radio, true);
+    check(f.launcher()->isEnabled() && slider->accessibleDescription().contains("NRF → Window"),
+        "regaining the slice restores the NRF window hint");
+    f.slice()->setExternalReceiveAudioReplacementMute(true, false);
+    check(!f.launcher()->isEnabled() && slider->accessibleDescription() == f.launcher()->accessibleDescription(),
+        "an external receiver on the slice updates the NRF level's reason with the launcher's");
+    f.slice()->setExternalReceiveAudioReplacementMute(false, false);
+    check(f.launcher()->isEnabled() && slider->accessibleDescription().contains("NRF → Window"),
+        "ending the external receiver restores the NRF window hint");
     publishFlexSliceStatus(*f.backend, 0, {{"nr", "1"}});
     check(slider->isEnabled() && !slider->accessibleDescription().contains("NRF"), "NRF help stays on NRF");
+    using Feature = ReceiveDspControl::Feature;
+    f.backend->receiveDsp = ReceiveDspControl{{"USB", "LSB", "FM"}, {Feature::Nb}, {{Feature::Nb, {"USB", "LSB"}}}};
+    publishFlexSliceStatus(*f.backend, 0, {{"nb", "1"}, {"mode", "FM"}});
+    check(!slider->isEnabled()
+        && slider->accessibleDescription() == "This DSP level is unavailable for the current radio or receive mode",
+        "a restricted non-NRF level keeps its own reason while advanced parameters exist");
+    f.backend->receiveDsp.reset();
+    publishFlexSliceStatus(*f.backend, 0, {{"nb", "0"}, {"nr", "0"}, {"nrf", "0"}, {"mode", "USB"}});
     RadioModelSliceLifecycleTestAccess::identity(f.radio, "FLEX-6300", "4.3.16.42034");
     for (const DspParameter field : {DspParameter::NrWindow, DspParameter::AnfWindow}) {
         f.edit(field, 512);
@@ -558,6 +591,25 @@ void rejectionAndTimeout()
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     f.acknowledge();
     check(!f.panel(), "a late response cannot reopen a closed panel");
+}
+
+void acceptedWithoutChange()
+{
+    using P = DspParameter;
+    Fixture f;
+    auto* apply = f.apply(P::NrDelay);
+    auto* error = f.panel()->findChild<QLabel*>("nrDelayError");
+    auto* timer = f.panel()->findChild<QTimer*>("nrDelayTimeout");
+    f.edit(P::NrDelay, 26);
+    apply->click();
+    f.acknowledge();
+    check(timer->isActive() && f.readbacks == QStringList{"sub slice all"}, "an accepted edit waits for its readback");
+    publishFlexSliceStatus(*f.backend, 0, kStatus);
+    check(error->isVisible() && error->text() == "The radio still reports the original value."
+        && !timer->isActive() && apply->text() == "Apply" && apply->isEnabled()
+        && qobject_cast<QSpinBox*>(f.editor(P::NrDelay))->value() == 26
+        && f.slice()->dspParameter(P::NrDelay) == 25 && f.commands.size() == 1,
+        "a readback that still shows the original value ends waiting, says so and keeps the draft");
 }
 
 void reentrantPresentationObservers()
@@ -653,6 +705,7 @@ int main(int argc, char** argv)
     resetOutcomes();
     refreshCostAndFilterHelp();
     rejectionAndTimeout();
+    acceptedWithoutChange();
     reentrantPresentationObservers();
     return failures ? 1 : 0;
 }

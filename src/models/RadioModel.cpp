@@ -11273,7 +11273,7 @@ QString RadioModel::dspParameterUnavailableReason(const SliceModel* source, quin
     const std::optional<DspParameterControl> control = snapshot
         ? snapshot->dspParameters : backendCapabilities().dspParameters;
     if (!control) {
-        return tr("Advanced DSP parameters require supported radio firmware (Flex SmartSDR 4.3.16 or later)");
+        return tr("This radio does not report advanced DSP parameters (FlexRadio SmartSDR 4.3.16 or later provides them)");
     }
     if (parameter && !control->supports(*parameter)) {
         return tr("This radio model does not support this advanced DSP parameter");
