@@ -161,6 +161,10 @@ struct Fixture {
             return feature.seen ? std::optional<bool>(feature.enabled) : std::nullopt;
         });
         backend->setSliceCommandSinkForTest([this](const QString& command) { commands.append(command); });
+        backend->setSetupCommandSinkForTest([this](const QString& command, const RadioSetupCompletion&) {
+            (command == QStringLiteral("sub slice all") ? readbacks : commands).append(command);
+            return true;
+        });
         backend->setCommandSinkForTest([this](const QString& command, FlexBackend::CommandReply reply) {
             if (command == QStringLiteral("sub slice all")) {
                 readbacks.append(command);
@@ -726,15 +730,22 @@ void transportFailureIsNotRadioRefusal()
 
 void staleReadbackFences()
 {
-    for (int boundary = 0; boundary < 9; ++boundary) {
+    for (int boundary = 0; boundary < 10; ++boundary) {
         Fixture f;
         f.license();
         f.report();
-        check(f.request(DspParameter::NrDelay, 151), "current context admits the original advanced request");
+        QList<RadioControlReply> outcomes;
+        check(f.radio.requestDspParameter(f.slice(), f.radio.receiveControlSession(), {DspParameter::NrDelay, 151},
+                  [&outcomes](const RadioControlReply& result) { outcomes.append(result); }),
+              "current context admits the original advanced request");
         const FlexBackend::CommandReply reply = f.replies.takeFirst();
         const QPointer<SliceModel> original(f.slice());
         if (boundary == 0) {
             f.license(false);
+        } else if (boundary == 9) {
+            // Admission returns before the reply; the lapse still retired the edit.
+            f.license(false);
+            f.license();
         } else if (boundary == 1) {
             RadioModelSliceLifecycleTestAccess::own(f.radio, false);
         } else if (boundary == 2) {
@@ -772,8 +783,13 @@ void staleReadbackFences()
         }
         reply(0, {});
         flushReadbacks();
-        check(f.readbacks.isEmpty(),
-              "late accepted reply cannot refresh after entitlement, ownership, mode, source or session retirement");
+        if (boundary == 0 || boundary == 1 || boundary == 3 || boundary == 9) {
+            check(f.readbacks == QStringList{QStringLiteral("sub slice all")} && outcomes.size() == 1
+                      && outcomes.first().kind == RadioControlReply::Kind::Cancelled && outcomes.first().code == 0,
+                  "an accepted reply after lost entitlement, ownership or mode is reported and still reads back");
+        } else {
+            check(f.readbacks.isEmpty(), "late accepted reply cannot refresh after a source or session retirement");
+        }
     }
 
     for (const bool rebindBeforeReply : {false, true}) {

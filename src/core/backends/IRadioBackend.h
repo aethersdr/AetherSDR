@@ -471,6 +471,8 @@ public:
                                                      const RadioControlFence& = {},
                                                      const RadioControlCompletion& = {})
     { return ReceiveDispatch::Unsupported; }
+    // A radio reply that arrives once the fence no longer holds reaches the
+    // completion as Cancelled, carrying the radio's code.
     virtual ReceiveDispatch requestDspParameter(int, const DspParameterRequest&,
                                                 const RadioControlFence& = {},
                                                 const RadioControlCompletion& = {},

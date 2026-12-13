@@ -125,6 +125,11 @@ struct Fixture {
             return feature.seen ? std::optional(feature.enabled) : std::nullopt;
         });
         backend->setSliceCommandSinkForTest([this](const QString& command) { commands.append(command); traffic.append(command); });
+        backend->setSetupCommandSinkForTest([this](const QString& command, const RadioSetupCompletion&) {
+            traffic.append(command);
+            (command == QStringLiteral("sub slice all") ? readbacks : commands).append(command);
+            return true;
+        });
         installAnsweredWriter();
         RadioModelSliceLifecycleTestAccess::identity(radio, "FLEX-8600", "4.3.16.42034");
         publishFlexSliceStatus(*backend, 0, {{"pan", "0x40000000"}, {"mode", "USB"}, {"in_use", "1"}});
@@ -625,6 +630,23 @@ void acceptedWithoutChange()
         "a readback that still shows the original value ends waiting, says so and keeps the draft");
 }
 
+void acceptedAfterAdmissionLapse()
+{
+    using P = DspParameter;
+    Fixture f;
+    f.edit(P::NrDelay, 26);
+    f.apply(P::NrDelay)->click();
+    RadioModelSliceLifecycleTestAccess::license(f.radio, "0");
+    RadioModelSliceLifecycleTestAccess::license(f.radio, "1");
+    f.acknowledge();
+    check(f.commands == QStringList{"slice set 0 nr_delay=26"} && f.readbacks == QStringList{"sub slice all"}
+        && f.panel()->findChild<QLabel*>("nrDelayError")->text().isEmpty(),
+        "an edit accepted after a brief loss of entitlement still asks for the radio's value, with no error");
+    publishFlexSliceStatus(*f.backend, 0, {{"nr_delay", "26"}});
+    check(f.panel()->findChild<QLabel*>("nrDelayConfirmed")->text() == "26" && !f.apply(P::NrDelay)->isEnabled()
+        && f.commands.size() == 1, "the readback shows the accepted value under On radio without a retry");
+}
+
 void reentrantPresentationObservers()
 {
     Fixture f;
@@ -719,6 +741,7 @@ int main(int argc, char** argv)
     refreshCostAndFilterHelp();
     rejectionAndTimeout();
     acceptedWithoutChange();
+    acceptedAfterAdmissionLapse();
     reentrantPresentationObservers();
     return failures ? 1 : 0;
 }

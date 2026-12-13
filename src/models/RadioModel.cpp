@@ -11308,7 +11308,24 @@ bool RadioModel::requestDspParameter(SliceModel* source, quint64 session,
     const SessionCommandGuard editGuard = m_sessionCommands.request();
     const RadioControlFence fence = dspCommandFence(source, session,
         dspParameterSpec(request.parameter)->algorithm, request.parameter, editGuard);
-    return m_backend->requestDspParameter(source->sliceId(), request, fence, completion, editGuard)
+    const QPointer<RadioModel> alive(this);
+    const QPointer<SliceModel> original(source);
+    const RadioControlSession control = controlSession();
+    const quint64 sliceGeneration = source->receiveSessionGeneration();
+    const RadioControlCompletion reply = [alive, original, control, sliceGeneration,
+                                          completion](const RadioControlReply& result) {
+        // An accepted setter changed the radio even when the edit lost its
+        // authority before the reply. Reading the value back needs only the
+        // same session and slice, not edit admission.
+        if (result.kind == RadioControlReply::Kind::Cancelled && result.code == 0 && alive && original
+            && original->receiveSessionGeneration() == sliceGeneration) {
+            alive->requestSliceInventoryRefresh(control);
+        }
+        if (completion) {
+            completion(result);
+        }
+    };
+    return m_backend->requestDspParameter(source->sliceId(), request, fence, reply, editGuard)
         == ReceiveDispatch::Dispatched;
 }
 
@@ -11334,7 +11351,8 @@ RadioControlFence RadioModel::dspCommandFence(SliceModel* source, quint64 sessio
     };
     // A changed base cancels the queued setter permanently. Once written, its
     // own echo must not cancel the accepted reply's readback. Losing authority
-    // retires both operations, even if the same slice ID becomes available again.
+    // retires the setter, even if the same slice ID becomes available again;
+    // requestDspParameter still reads back an accepted reply in this session.
     const SessionCommandGuard guard = m_sessionCommands.request();
     const auto watch = std::make_shared<QObject>();
     const auto recheck = [current, guard] {

@@ -1276,12 +1276,18 @@ ReceiveDispatch FlexBackend::requestDspParameter(int sliceId, const DspParameter
             if (!self || sinkGeneration != self->m_commandSinkGeneration) {
                 return;
             }
-            QMetaObject::invokeMethod(self.data(), [writer, permitted, completion, code = state->code] {
+            QMetaObject::invokeMethod(self.data(), [self, sinkGeneration, writer, permitted, completion,
+                                                    code = state->code] {
+                using Kind = RadioControlReply::Kind;
                 if (!permitted()) {
+                    // The radio answered after this edit lost its authority. Say
+                    // so, with the radio's code, while this writer is current.
+                    if (completion && self && sinkGeneration == self->m_commandSinkGeneration) {
+                        completion({Kind::Cancelled, code, {}});
+                    }
                     return;
                 }
                 if (completion) {
-                    using Kind = RadioControlReply::Kind;
                     completion({code == 0 ? Kind::Accepted : code == -1 ? Kind::Failed : Kind::Refused,
                                 code, {}});
                 }

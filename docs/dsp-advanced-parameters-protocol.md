@@ -73,6 +73,11 @@ failed dispatch does not refresh or retry. Duplicate replies refresh at most
 once. The queued refresh retains the original writer and requires unchanged
 writer binding, backend, radio session, exact slice and slice-session generation;
 it accepts intervening value reports. A stale callback has no effect.
+If the edit loses its entitlement, ownership or mode after the write, the
+reply reaches the editor as cancelled, and an accepted one still schedules
+that read-only refresh while the connection, the backend and the
+slice-session generation are unchanged. The client then shows what the radio holds rather than the
+value from before the edit.
 There is no AppSettings or host state recall for these values.
 
 ## Legacy behavior
