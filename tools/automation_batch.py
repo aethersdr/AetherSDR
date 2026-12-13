@@ -1,11 +1,59 @@
 """Run an ordered JSON proof plan over a single automation bridge connection."""
 
 import json
+import os
+import secrets
 import sys
+import tempfile
 import time
 from contextlib import closing, contextmanager
 from queue import Empty, SimpleQueue
 from threading import Thread
+
+PAN_TARGETS = ("pan", "pan-visible", "pan-composite")
+
+
+def capture_request(req):
+    """Expand positional captures before sending absolute paths, which may contain spaces."""
+    req = req.copy()
+    if "args" in req:
+        if not isinstance(req["args"], str):
+            raise ValueError("capture args must be a string")
+        if set(req) != {"cmd", "args"}:
+            raise ValueError("use either positional capture args or named fields")
+        args = req.pop("args").strip()
+        first, _, rest = args.partition(" ")
+        if req["cmd"] == "grab":
+            req["target"] = first
+            if first in PAN_TARGETS:
+                req["selector"], _, rest = rest.strip().partition(" ")
+            if rest:
+                req["path"] = rest.strip()
+        else:
+            req["action"] = first
+            if rest:
+                req["value"] = rest.strip()
+
+    if req["cmd"] == "grab":
+        if not isinstance(req.get("target"), str) or not req["target"].strip():
+            raise ValueError("grab needs a target")
+        if req["target"] in PAN_TARGETS:
+            selector = req.get("selector")
+            if not isinstance(selector, str) or not selector.isdecimal():
+                raise ValueError("pan grab needs a non-negative index as a string")
+    elif str(req.get("action", "")).strip().lower() == "read" and "value" in req:
+        if "path" in req:
+            raise ValueError("audioCapture read takes a single output path")
+        req["path"] = req.pop("value")
+
+    if "path" in req:
+        path = req["path"]
+        if not isinstance(path, str) or not path.strip() or "\x00" in path:
+            raise ValueError("capture path must be a nonempty string")
+        if req["cmd"] == "audioCapture":
+            path = path.strip()
+        req["path"] = os.path.abspath(path)
+    return req
 
 
 def validate_step(step):
@@ -17,6 +65,8 @@ def validate_step(step):
         raise ValueError("request needs a bridge cmd")
     if "token" in req:
         raise ValueError("provide the access token through AETHER_MCP_TOKEN")
+    # json.load accepts NaN and infinities, including overflow from a finite literal.
+    json.dumps(step, allow_nan=False)
     if cmd.lower() == "log":
         action = str(req.get("action", "")).strip().lower()
         words = str(req.get("args", "")).lower().split()
@@ -36,17 +86,29 @@ def validate_step(step):
         resets_counters = "reset" in (req.get("selector"), req.get("property"))
         if cmd not in ("get", "ping", "whoami") or set(req) - allowed_fields or resets_counters:
             raise ValueError("only state reads can be polled")
+    if cmd in ("grab", "audioCapture"):
+        return dict(step, request=capture_request(req))
+    return step
 
 
 def validate_plan(steps):
     if not isinstance(steps, list) or not steps:
         raise ValueError("expected a nonempty JSON array of steps")
+    plan = []
+    destinations = set()
     for index, step in enumerate(steps, 1):
         try:
-            validate_step(step)
+            step = validate_step(step)
+            req = step["request"]
+            if req["cmd"] in ("grab", "audioCapture") and "path" in req:
+                destination = os.path.normcase(req["path"])
+                if destination in destinations:
+                    raise ValueError("each capture needs a distinct path")
+                destinations.add(destination)
+            plan.append(step)
         except ValueError as exc:
             raise ValueError(f"step {index}: {exc}") from exc
-    return steps
+    return plan
 
 
 @contextmanager
@@ -66,16 +128,17 @@ def batch_connection(connect):
 
     thread = Thread(target=worker, daemon=True)
     thread.start()
-    timed_out = False
+    waiting = False
 
     def request(obj, timeout):
-        nonlocal timed_out
+        nonlocal waiting
+        waiting = True
         requests.put((obj, timeout))
         try:
             reply = replies.get(timeout=timeout)
         except Empty:
-            timed_out = True
             raise TimeoutError("bridge request timed out") from None
+        waiting = False
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -84,8 +147,9 @@ def batch_connection(connect):
         yield request
     finally:
         requests.put(None)
-        if not timed_out:
-            thread.join()
+        # A timeout or Ctrl-C can leave the daemon blocked inside a pipe read.
+        if not waiting:
+            thread.join(timeout=0.25)
 
 
 def mismatch(reply, expected):
@@ -112,13 +176,21 @@ def run_batch(steps, request, verbose=False):
             raise ValueError("invalid build identity reply")
         if identity.get("ok") is not True:
             raise ValueError(identity.get("error", "build identity check failed"))
-        result["buildSha"] = identity.get("build", {}).get("sha")
+        build = identity.get("build")
+        sha = build.get("sha") if isinstance(build, dict) else None
+        if not isinstance(sha, str) or not sha.strip():
+            raise ValueError("missing or invalid build.sha")
+        result["buildSha"] = sha
         for index, step in enumerate(steps, 1):
             req = step["request"]
             cmd = req["cmd"]
+            difference = None
+            if cmd == "grab" and "path" not in req:
+                # The bridge otherwise reuses one filename per widget.
+                path = os.path.join(tempfile.gettempdir(), f"aether-grab-{secrets.token_hex(16)}.png")
+                req = dict(req, path=path)
             wait_ms = step.get("wait_ms")
             deadline = time.monotonic() + (wait_ms / 1000 if wait_ms else 120)
-            difference = None
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -130,7 +202,7 @@ def run_batch(steps, request, verbose=False):
                     raise ValueError("expected a bridge reply object")
                 if reply.get("ok") is not True:
                     raise ValueError(reply.get("error", "bridge refused request"))
-                if cmd == "grab" and reply.get("path"):
+                if cmd in ("grab", "audioCapture") and reply.get("path"):
                     result["artifacts"].append(reply["path"])
                 difference = mismatch(reply, step.get("expect", {}))
                 if not difference:

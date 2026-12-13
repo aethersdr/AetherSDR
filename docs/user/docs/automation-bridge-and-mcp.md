@@ -88,11 +88,17 @@ It offers typed tools (`bridge_status`, `dump_tree`, `grab_widget`, `get_state`,
 
 Use MCP for interactive checks. For a PR screenshot, set `inline` to `false` on
 `grab_widget` to return capture details and the saved PNG path. Omit it to
-preview a small image inline.
+preview a small image inline. Each screenshot gets a unique temporary file
+unless you specify a path. Relative paths start in the MCP server's working
+directory.
 
-For a proof you will repeat, run `python3 tools/automation_probe.py batch proof.json`
-or pipe the plan into `batch -`. One invocation runs the actions, checks
-expected values and reports a verdict and artifact paths.
+For a repeatable check, run `python3 tools/automation_probe.py --socket SOCKET batch proof.json`
+or pipe the plan into `batch -`. Replace `SOCKET` with the intended instance's
+socket. Review the commands and file destinations before running the plan.
+The CLI checks the expected values and reports a verdict with screenshot
+and audio capture paths. It resolves relative capture paths from the
+directory where you run the command. Omit the screenshot path to keep a
+separate PNG for each step.
 [CLI batch format and examples](https://github.com/aethersdr/AetherSDR/blob/main/docs/automation-bridge.md#repeatable-cli-proofs)
 
 The `app_instance` tool can launch the build in a specified AetherSDR worktree.

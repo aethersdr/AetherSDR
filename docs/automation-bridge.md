@@ -145,9 +145,19 @@ For example, on a proof instance launched with TX disabled:
 The probe checks the plan's structure before connecting, reads the build SHA
 with `ping`, then runs the steps in order on the same authenticated connection.
 For a build-specific proof, add a first `ping` step with `expect` set to
-`{"build.sha": "YOUR_BUILD_SHA"}`. A request uses the bridge's JSON fields.
+`{"build.sha": "YOUR_BUILD_SHA"}`. Use the exact value reported by `ping`,
+including its abbreviation. A request uses the bridge's JSON fields.
 `expect` maps dotted object paths to exact JSON scalar values. A missing field
-fails even when the expected value is `null`.
+fails even when the expected value is `null`. All numbers must be finite.
+
+Review a plan before running it. Its commands can change controls and write
+files. Each `grab` without a path saves a separate temporary PNG, even when
+you capture the same widget twice. Use distinct output paths within a plan.
+The CLI resolves relative paths for `grab` and `audioCapture read` against
+its working directory. An explicit destination can replace an existing file.
+For positional captures, use `args` alone with `cmd`. Use named fields for
+widget names that contain spaces. A pan capture takes a string index such
+as `"selector": "1"`.
 
 For asynchronous model updates, put a separate read after the action:
 
@@ -156,16 +166,21 @@ For asynchronous model updates, put a separate read after the action:
 ```
 
 `wait_ms` accepts 1–120000 milliseconds and polls a successful `get`, `ping`,
-or `whoami` reply until its fields match. A bridge error stops the batch.
+or `whoami` reply until its fields match. The deadline includes the first
+read and all reply time. A bridge error stops the batch.
 Other requests run once with a 120-second response timeout. Earlier actions
 may have taken effect when a later step fails. Use a specialized runner for
 operations that need conditional restoration, log subscriptions, or TX cleanup.
 
-Stdout contains one JSON verdict with `buildSha`, the count of passed steps,
-and paths reported by successful captures. A failed step adds its one-based
+Once execution starts, stdout contains one JSON verdict with the count of
+passed steps, the build SHA when available, and paths reported by successful
+`grab` and `audioCapture read` commands. A failed step adds its one-based
 index, command and error, plus the expected and observed field when available.
 Step zero identifies the initial connection and build check. The CLI exits
-nonzero on failure. Use `--verbose` to write individual replies to stderr.
+0 on success or 1 on execution failure. Invalid plans, unreadable input and
+missing socket selection exit 2 with a diagnostic on stderr only. Ctrl-C
+during execution exits 130. A request already sent may still complete.
+Use `--verbose` to write individual replies to stderr.
 
 ## MCP server — drive the bridge from any AI assistant
 
@@ -657,8 +672,9 @@ PNG capture of a single widget.
    "path":"/tmp/pan.png","width":2896,"height":1502,"bytes":2248854}
 ```
 
-- `path` is optional. If omitted, the PNG is written to
-  `${TMPDIR}/aether-grab-<target>.png` and the path is returned.
+- A raw `grab` without `path` writes to `${TMPDIR}/aether-grab-<target>.png`.
+  CLI batches and MCP `grab_widget` supply a unique temporary path by default.
+  Relative MCP paths start in the MCP server's working directory.
 - The panadapter is a GPU (`QRhiWidget`) surface; the bridge does the correct
   framebuffer readback for it, so the capture is the *real* rendered spectrum,
   not a blank.

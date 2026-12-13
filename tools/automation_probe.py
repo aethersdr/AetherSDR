@@ -469,6 +469,10 @@ def main():
     args = ap.parse_args()
 
     if args.command == "batch":
+        # Isolated Python omits the script's directory from the import path.
+        tools_dir = os.path.dirname(os.path.realpath(__file__))
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
         from automation_batch import batch_connection, run_batch, validate_plan
 
         if len(args.rest) > 1:
@@ -484,9 +488,13 @@ def main():
         endpoint = args.socket or discover_socket()
         if not endpoint:
             ap.error("no bridge socket found; launch the app or pass --socket")
-        with batch_connection(lambda: Bridge(endpoint)) as request:
-            result = run_batch(steps, request, args.verbose)
-        print(json.dumps(result, ensure_ascii=True))
+        try:
+            with batch_connection(lambda: Bridge(endpoint)) as request:
+                result = run_batch(steps, request, args.verbose)
+        except KeyboardInterrupt:
+            print("batch interrupted", file=sys.stderr)
+            sys.exit(130)
+        print(json.dumps(result, allow_nan=False))
         sys.exit(0 if result["ok"] else 1)
 
     if args.verbose:

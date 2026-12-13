@@ -141,8 +141,10 @@ Choose the client that fits the proof:
 | Repeat a bug reproduction, verify a rebuild, or collect PR evidence | Run one [CLI batch](../automation-bridge.md#repeatable-cli-proofs). Put the actions and expected readbacks in a saved plan. Use the reported verdict and artifact paths. In MCP, `grab_widget` with `inline: false` also saves file-only evidence. |
 | Exercise restoration, reconnects, or a TX sweep | Use the existing specialized runner that owns setup, checks and cleanup. |
 
-Before a live-radio proof, check radio use and the test lock. Target the
-intended socket and verify the expected build SHA before changing controls.
+Before a live-radio proof, confirm permission, check whether the radio
+is in use and follow the station's test lock procedure if it has one.
+Target the intended socket and verify the expected build SHA before
+changing controls.
 
 Before driving AetherSDR through MCP or Computer Use, call `set_agent_activity`
 with a short phrase such as “Testing meters” or “Testing tuning” (up to 64
