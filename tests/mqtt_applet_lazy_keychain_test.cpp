@@ -2,14 +2,18 @@
 #include "core/AppSettings.h"
 #include "core/MqttSettings.h"
 #include "gui/MqttApplet.h"
+#include "gui/MqttSettingsDialog.h"
 
 #include <qt6keychain/keychain.h>
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDialogButtonBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTest>
 
 #include <cstdio>
 
@@ -35,6 +39,30 @@ QPushButton* findEnableButton(MqttApplet& applet)
         }
     }
     return nullptr;
+}
+
+bool clickApply(MqttSettingsDialog& dialog)
+{
+    auto* buttons = dialog.findChild<QDialogButtonBox*>();
+    QPushButton* apply = buttons ? buttons->button(QDialogButtonBox::Apply) : nullptr;
+    if (apply == nullptr) {
+        return false;
+    }
+    apply->click();
+    return true;
+}
+
+bool storedPasswordUntouched()
+{
+    return QKeychain::TestControl::writeStartCount == 0
+        && QKeychain::TestControl::pendingDelete == nullptr;
+}
+
+bool wroteStoredPassword(const QString& password)
+{
+    return QKeychain::TestControl::writeStartCount == 1
+        && QKeychain::TestControl::pendingWrite != nullptr
+        && QKeychain::TestControl::pendingWrite->textData() == password;
 }
 
 bool showsStatus(MqttApplet& applet, const QString& text)
@@ -244,6 +272,106 @@ int main(int argc, char** argv)
                   "a failed superseded read did not connect with the saved password");
             check(enableBtn->text() == QLatin1String("On"),
                   "a failed superseded read turned the MQTT button Off");
+        }
+    }
+
+    // 9. MQTT Settings saved before its own keychain read lands leaves the
+    //    stored password alone and hands the applet no password; once the
+    //    read lands, Save writes the loaded password as before.
+    QKeychain::TestControl::reset();
+    {
+        MqttSettingsDialog dialog;
+        QSignalSpy passwordSpy(&dialog, &MqttSettingsDialog::passwordSaved);
+        QSignalSpy savedSpy(&dialog, &MqttSettingsDialog::settingsSaved);
+        auto* passEdit = dialog.findChild<QLineEdit*>(QStringLiteral("mqttPassword"));
+        check(passEdit != nullptr, "MQTT Settings password field missing");
+        check(QKeychain::TestControl::pendingRead != nullptr,
+              "MQTT Settings did not read the stored password");
+        check(clickApply(dialog), "MQTT Settings Apply button missing");
+        check(storedPasswordUntouched(),
+              "saving MQTT Settings before its keychain read landed changed the stored password");
+        check(passwordSpy.isEmpty() && savedSpy.count() == 1,
+              "saving MQTT Settings before its keychain read landed handed on a password");
+        if (passEdit != nullptr && QKeychain::TestControl::pendingRead != nullptr) {
+            QKeychain::TestControl::completeRead(QStringLiteral("stored"));
+            QCoreApplication::processEvents();
+            check(passEdit->text() == QStringLiteral("stored"),
+                  "the keychain read did not fill the MQTT Settings password field");
+            clickApply(dialog);
+            check(wroteStoredPassword(QStringLiteral("stored")) && passwordSpy.count() == 1
+                      && passwordSpy.first().at(0).toString() == QStringLiteral("stored"),
+                  "MQTT Settings did not save the password its keychain read loaded");
+        }
+    }
+
+    // 10. A late keychain read never replaces a password the operator typed.
+    QKeychain::TestControl::reset();
+    {
+        MqttSettingsDialog dialog;
+        QSignalSpy passwordSpy(&dialog, &MqttSettingsDialog::passwordSaved);
+        auto* passEdit = dialog.findChild<QLineEdit*>(QStringLiteral("mqttPassword"));
+        check(passEdit != nullptr, "MQTT Settings password field missing in typed-password test");
+        if (passEdit != nullptr && QKeychain::TestControl::pendingRead != nullptr) {
+            QTest::keyClicks(passEdit, QStringLiteral("typed"));
+            QKeychain::TestControl::completeRead(QStringLiteral("stored"));
+            QCoreApplication::processEvents();
+            check(passEdit->text() == QStringLiteral("typed"),
+                  "a late keychain read replaced the MQTT password the operator typed");
+            clickApply(dialog);
+            check(wroteStoredPassword(QStringLiteral("typed")) && passwordSpy.count() == 1
+                      && passwordSpy.first().at(0).toString() == QStringLiteral("typed"),
+                  "MQTT Settings did not save the password the operator typed");
+        }
+    }
+
+    // 11. After a failed keychain read the field says nothing about the
+    //     stored password, so an untouched Save leaves it alone.
+    QKeychain::TestControl::reset();
+    {
+        MqttSettingsDialog dialog;
+        QSignalSpy passwordSpy(&dialog, &MqttSettingsDialog::passwordSaved);
+        if (QKeychain::TestControl::pendingRead != nullptr) {
+            QKeychain::TestControl::failRead(QKeychain::AccessDenied, QStringLiteral("denied"));
+            QCoreApplication::processEvents();
+        }
+        check(clickApply(dialog), "MQTT Settings Apply button missing in failed-read test");
+        check(storedPasswordUntouched() && passwordSpy.isEmpty(),
+              "saving MQTT Settings after a failed keychain read changed the stored password");
+    }
+
+    // 12. The applet's read is in flight when MQTT Settings saves an untouched
+    //     field (wired the way MainWindow wires it): MQTT connects with the
+    //     stored password, and the keychain entry stays.
+    QKeychain::TestControl::reset();
+    saveMqttConnectionEnabled(false);
+    {
+        MqttApplet applet;
+        QPushButton* enableBtn = findEnableButton(applet);
+        check(enableBtn != nullptr, "MQTT Enable button missing in Settings-during-read test");
+        if (enableBtn != nullptr) {
+            QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
+            enableBtn->click();
+            QKeychain::ReadPasswordJob* appletRead = QKeychain::TestControl::pendingRead;
+            MqttSettingsDialog dialog;
+            QObject::connect(&dialog, &MqttSettingsDialog::passwordSaved,
+                             &applet, &MqttApplet::setCachedPassword);
+            QKeychain::ReadPasswordJob* dialogRead = QKeychain::TestControl::pendingRead;
+            check(appletRead != nullptr && dialogRead != nullptr && appletRead != dialogRead,
+                  "the applet and MQTT Settings did not each read the keychain");
+            check(clickApply(dialog), "MQTT Settings Apply button missing in Settings-during-read test");
+            if (appletRead != nullptr) {
+                appletRead->completeRead(QStringLiteral("real"));
+                QCoreApplication::processEvents();
+            }
+            check(connectSpy.count() == 1
+                      && connectSpy.first().at(3).toString() == QStringLiteral("real"),
+                  "an untouched MQTT Settings save during the applet's read lost the stored password");
+            check(storedPasswordUntouched(),
+                  "an untouched MQTT Settings save during the applet's read changed the stored password");
+            if (dialogRead != nullptr && dialogRead != appletRead) {
+                dialogRead->completeRead(QStringLiteral("real"));
+                QCoreApplication::processEvents();
+            }
         }
     }
 

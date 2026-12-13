@@ -3129,12 +3129,15 @@ add_test(NAME mqtt_settings_dialog_test COMMAND mqtt_settings_dialog_test)
 set_tests_properties(mqtt_settings_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# MqttApplet lazy keychain reads with an in-memory QtKeychain double; no OS
-# vault or broker socket. Pins zero keychain reads on disabled/fresh startup.
+# MqttApplet lazy keychain reads, and MqttSettingsDialog's password save, with
+# an in-memory QtKeychain double; no OS vault or broker socket. Pins zero
+# keychain reads on disabled/fresh startup, and a Save that never deletes or
+# rewrites a stored password the dialog has not loaded.
 add_executable(mqtt_applet_lazy_keychain_test
     tests/mqtt_applet_lazy_keychain_test.cpp
     tests/fakes/qt6keychain/keychain.h
     src/gui/MqttApplet.cpp
+    src/gui/MqttSettingsDialog.cpp
     src/core/MqttSettings.cpp
     src/core/MqttAntennaAlias.cpp
     src/core/MqttClient.cpp
@@ -3143,6 +3146,11 @@ add_executable(mqtt_applet_lazy_keychain_test
     $<TARGET_OBJECTS:aether_test_async_log_writer>
     $<TARGET_OBJECTS:aether_test_theme_manager>
     $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(mqtt_applet_lazy_keychain_test BEFORE PRIVATE tests/fakes src tests)
 target_compile_definitions(mqtt_applet_lazy_keychain_test PRIVATE HAVE_KEYCHAIN)
