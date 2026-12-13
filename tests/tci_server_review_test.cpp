@@ -2721,10 +2721,11 @@ public:
     }
 
     // A key-up queued behind a route change, not held for an unkey, is
-    // answered too when the radio disconnects.
+    // answered too when the radio disconnects, and its request is retired.
+    // Registered, with a real producer, so the retire is seen.
     static bool radioDisconnectRefusesQueuedKeyUp()
     {
-        // Declared before the fixture: the client outlives the server.
+        // Declared before the fixture: the registered socket outlives the server.
         QStringList replies;
         TciClient other;
         other.textSink = [&replies](const QString& message) -> qint64 {
@@ -2732,19 +2733,30 @@ public:
             return message.size();
         };
         ReleaseFixture f;
+        TciServer::ClientState registration;
+        registration.socket = &other;
+        registration.txProducer = f.model.registerTxProducer(&other);
+        f.server.m_clients.append(registration);
         f.server.m_routeTransitionInFlight = true;
         f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
-        if (!f.server.m_pendingTrxRequest || f.server.m_pendingTrxRequest->heldForRelease) {
-            std::printf("      key-up was not queued behind the route change\n");
+        const TciServer::ClientState* state = f.server.clientStateFor(&other);
+        if (!f.server.m_pendingTrxRequest || f.server.m_pendingTrxRequest->heldForRelease
+            || !state || !state->pttRequest.valid()) {
+            std::printf("      key-up was not queued behind the route change on its own request\n");
             return false;
         }
         f.model.m_radioTransmitting = false;
         f.server.onRadioTransmittingChanged(false);
         emit f.model.connectionStateChanged(false);
-        if (f.server.m_pendingTrxRequest || replies != QStringList{QStringLiteral("trx:1,false;")}) {
-            std::printf("      radio disconnect: other=[%s] queued=%d\n",
-                        qPrintable(replies.join(QLatin1Char(' '))),
-                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+        state = f.server.clientStateFor(&other);
+        // The owner's trx 0 broadcasts reach this client too; keep its own answers.
+        const QStringList answers = replies.filter(QStringLiteral("trx:1,"));
+        if (f.server.m_pendingTrxRequest || answers != QStringList{QStringLiteral("trx:1,false;")}
+            || !state || state->pttRequest.valid()) {
+            std::printf("      radio disconnect: answers=[%s] queued=%d requestLive=%d\n",
+                        qPrintable(answers.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
+                        state && state->pttRequest.valid() ? 1 : 0);
             return false;
         }
         return true;
