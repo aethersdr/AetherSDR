@@ -14,7 +14,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
+#include <memory>
 #include <optional>
+#include <string_view>
+#include <vector>
 
 using namespace AetherSDR;
 
@@ -120,20 +124,134 @@ struct IcomCivBackendTestAccess {
         (void)backend.m_civScheduler.reset();
     }
 
-    static bool tunerReadRejectedByNg(IcomCivBackend& backend)
+    static void controlReply(IcomCivBackend& backend, std::uint8_t sub, std::uint8_t value)
+    {
+        CivFrame frame;
+        frame.from = backend.m_session->civAddress();
+        frame.to = kControllerAddress;
+        frame.cmd = cmd::kControl;
+        frame.hasSub = true;
+        frame.sub = sub;
+        frame.data = {value};
+        backend.onCivFrame(frame, backend.m_sessionGeneration);
+    }
+
+    static void acknowledge(IcomCivBackend& backend, std::uint8_t code)
+    {
+        CivFrame frame;
+        frame.from = backend.m_session->civAddress();
+        frame.to = kControllerAddress;
+        frame.cmd = code;
+        backend.onCivFrame(frame, backend.m_sessionGeneration);
+    }
+
+    static bool rejectTunerRead(IcomCivBackend& backend)
+    {
+        clearQueue(backend);
+        const std::uint8_t addr = backend.m_session->civAddress();
+        backend.queueTunerReadIfSupported(addr, IcomCivScheduler::Priority::Control);
+        const auto request = backend.m_civScheduler.takeNext(backend.nowMs());
+        if (!request || request->frame != cmdReadTuner(addr)) {
+            return false;
+        }
+        acknowledge(backend, kCivNg);
+        return backend.m_civScheduler.idle();
+    }
+
+    static bool pollsTuner(IcomCivBackend& backend)
+    {
+        clearQueue(backend);
+        triggerLinkTick(backend, 1);
+        return queuedFrame(backend, cmdReadTuner(backend.m_session->civAddress()));
+    }
+
+    enum class TunerCase { RefusedBypass, Timeout, RefusedRead, Confirmed, InProgress };
+
+    static bool tunerRecovers(const IcomModel& model, TunerCase scenario)
+    {
+        TxTestAuthority authority;
+        IcomCivBackend backend;
+        prepareSession(backend, model);
+        backend.setTransmitContext(authority.context);
+        const bool start = scenario != TunerCase::RefusedBypass;
+        if (!start) {
+            if (!rejectTunerRead(backend)) {
+                return false;
+            }
+            // Retain the backend's backoff but reset the 25 ms dispatch slot.
+            clearQueue(backend);
+        }
+        const std::uint8_t addr = model.civAddress;
+        backend.setAtu(start, authority.operation);
+        dispatchReady(backend);
+        IcomCivScheduler& scheduler = backend.m_civScheduler;
+        if (!scheduler.m_inFlight
+            || scheduler.m_inFlight->request.frame != cmdSetTuner(addr, start ? 2 : 0)) {
+            return false;
+        }
+        acknowledge(backend, scenario == TunerCase::InProgress ? kCivOk : kCivNg);
+        const qint64 now = backend.nowMs() + 100;
+        const auto confirmation = scheduler.takeNext(now);
+        if (!confirmation || confirmation->frame != cmdReadTuner(addr)) {
+            return false;
+        }
+        if (scenario == TunerCase::Timeout || scenario == TunerCase::RefusedBypass) {
+            (void)scheduler.takeNext(now + IcomCivScheduler::kReadTimeoutMs + 1);
+            if (scheduler.stats().lastTimeoutKey != "tuner") {
+                return false;
+            }
+        } else if (scenario == TunerCase::RefusedRead) {
+            acknowledge(backend, kCivNg);
+        } else if (scenario == TunerCase::InProgress) {
+            controlReply(backend, control::kTuner, 2);
+            if (!rejectTunerRead(backend)) {
+                return false;
+            }
+        } else {
+            controlReply(backend, control::kTuner, 0);
+        }
+        if (!pollsTuner(backend)) {
+            return false;
+        }
+        controlReply(backend, control::kTuner, 1);
+        return rejectTunerRead(backend) && !pollsTuner(backend);
+    }
+
+    static bool pollsByPhase(IcomCivBackend& backend)
     {
         const std::uint8_t addr = backend.m_session->civAddress();
-        const auto read = cmdReadTuner(addr);
-        backend.queueRead(read, backend.semanticKey(read), IcomCivScheduler::Priority::Control);
-        const auto now = backend.m_civScheduler.m_queue.front().enqueuedAtMs;
-        if (!backend.m_civScheduler.takeNext(now)) { return false; }
-        CivFrame ng;
-        ng.from = addr;
-        ng.to = kControllerAddress;
-        ng.cmd = kCivNg;
-        backend.m_sessionGeneration = 1;
-        backend.onCivFrame(ng, 1);
-        return backend.m_tunerReadRejected;
+        for (int phase = 1; phase <= 6; ++phase) {
+            clearQueue(backend);
+            backend.onLinkTick();
+            const auto due = [&](const std::vector<std::uint8_t>& frame, int group) {
+                return queuedFrame(backend, frame) == (phase % 3 == group);
+            };
+            if (!due(cmdReadLevel(addr, level::kSquelch), 0)
+                || !due(cmdReadFunction(addr, func::kTxBandwidth), 0)
+                || !due(cmdReadFunction(addr, func::kPreamp), 2)
+                || !due(cmdReadFunction(addr, func::kAgc), 2)
+                || !due(cmdReadAttenuator(addr), 2) || !due(cmdReadTuner(addr), 2)) {
+                return false;
+            }
+            for (std::uint8_t levelId : {level::kRf, level::kMicGain, level::kMonitor,
+                                        level::kVoxGain, level::kNotchPos, level::kNrLevel,
+                                        level::kNbLevel, level::kRfPower}) {
+                if (!due(cmdReadLevel(addr, levelId), 1)) {
+                    return false;
+                }
+            }
+            for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff,
+                                     tuneOffset::kXitOnOff}) {
+                if (!due(cmdReadTuneOffset(addr, sub), 2)) {
+                    return false;
+                }
+            }
+        }
+        clearQueue(backend);
+        backend.m_tuning = true;
+        backend.onLinkTick();
+        backend.m_tuning = false;
+        return !queuedFrame(backend, cmdReadLevel(addr, level::kRfPower));
     }
 
     static void selectCwMode(IcomCivBackend& backend, bool reverse)
@@ -794,14 +912,20 @@ int main(int argc, char** argv)
         check(on == false, "after an operator disconnect, a connect-time 0 reads as off");
     }
 
-    // ---- IC-705 startup readiness priority, squelch polling, FM-only repeater/XFC
-    // polling, and tuner NG backoff ----
     if (const IcomModel* ic705 = modelForName("IC-705")) {
         {
             IcomCivBackend startup;
             IcomCivBackendTestAccess::prepareSession(startup, *ic705);
             IcomCivBackendTestAccess::triggerConnectBurst(startup);
             const std::uint8_t addr = ic705->civAddress;
+            check(IcomCivBackendTestAccess::queuedPriority(startup, cmdReadId(addr))
+                      == IcomCivScheduler::Priority::Control
+                      && IcomCivBackendTestAccess::queuedPriority(startup, cmdReadMode(addr))
+                      == IcomCivScheduler::Priority::Control,
+                  "directed identity and basic mode reads have Control priority");
+            check(IcomCivBackendTestAccess::queuedFrame(startup, cmdReadRepeaterAccess(addr))
+                      && IcomCivBackendTestAccess::queuedFrame(startup, cmdReadTransmitFrequencyCheck(addr)),
+                  "the initial snapshot includes repeater and XFC state in USB");
             check(IcomCivBackendTestAccess::queuedPriority(startup, cmdReadFrequency(addr))
                       == IcomCivScheduler::Priority::Control,
                   "IC-705 startup frequency read is queued at Control priority");
@@ -824,51 +948,94 @@ int main(int argc, char** argv)
             check(IcomCivBackendTestAccess::queuesNativeControlPolls(polled, 22),
                   "IC-705 periodic polling includes squelch, CW, and active DATA TBW (SET 0022)");
         }
-        {
-            IcomCivBackend modePolls;
-            IcomCivBackendTestAccess::prepareSession(modePolls, *ic705);
-            const std::uint8_t addr = ic705->civAddress;
-            IcomCivBackendTestAccess::setMode(modePolls, CivMode::Usb);
-            IcomCivBackendTestAccess::triggerMeterTick(modePolls);
-            check(!IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadTransmitFrequencyCheck(addr)),
-                  "USB mode suppresses 4 Hz XFC polling");
-            IcomCivBackendTestAccess::triggerLinkTick(modePolls, 1); // phase 2
-            check(!IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterAccess(addr))
-                      && !IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)),
-                  "USB mode suppresses periodic FM repeater polls");
+    }
 
-            IcomCivBackendTestAccess::clearQueue(modePolls);
-            IcomCivBackendTestAccess::setXfcReleaseRequired(modePolls, true);
-            IcomCivBackendTestAccess::triggerMeterTick(modePolls);
-            check(IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadTransmitFrequencyCheck(addr)),
-                  "active XFC release obligation keeps XFC polling even outside FM");
+    using Access = IcomCivBackendTestAccess;
+    for (const char* name : {"IC-705", "IC-9700", "IC-7300MK2"}) {
+        const IcomModel* model = modelForName(name);
+        check(model != nullptr, "polling fixture model resolves");
+        if (!model) {
+            continue;
+        }
+        const std::uint8_t addr = model->civAddress;
+        const auto xfc = cmdReadTransmitFrequencyCheck(addr);
+        IcomCivBackend modePolls;
+        Access::prepareSession(modePolls, *model);
+        Access::setMode(modePolls, CivMode::Usb);
+        Access::triggerMeterTick(modePolls);
+        check(!Access::queuedFrame(modePolls, xfc), "idle USB suppresses fast XFC polling");
+        Access::triggerLinkTick(modePolls, 1);
+        check(Access::queuedFrame(modePolls, xfc), "USB still samples front-panel XFC on link ticks");
+        check(!Access::queuedFrame(modePolls, cmdReadRepeaterAccess(addr))
+                  && !Access::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)),
+              "USB suppresses fast repeater polls");
+        Access::clearQueue(modePolls);
+        Access::setXfcReleaseRequired(modePolls, true);
+        Access::triggerMeterTick(modePolls);
+        check(Access::queuedFrame(modePolls, xfc), "pending XFC release keeps fast polling in USB");
+        Access::clearQueue(modePolls);
+        Access::setXfcReleaseRequired(modePolls, false);
+        Access::controlReply(modePolls, control::kXfc, 1);
+        Access::triggerMeterTick(modePolls);
+        check(Access::queuedFrame(modePolls, xfc), "radio-reported XFC alone keeps fast polling");
+        Access::clearQueue(modePolls);
+        Access::controlReply(modePolls, control::kXfc, 0);
+        Access::triggerMeterTick(modePolls);
+        check(!Access::queuedFrame(modePolls, xfc), "radio-reported release restores idle polling");
+        Access::clearQueue(modePolls);
+        Access::triggerLinkTick(modePolls, 8);
+        const bool duplex = std::string_view(name) != "IC-7300MK2";
+        check(Access::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)) == duplex
+                  && Access::queuedFrame(modePolls, cmdReadRepeaterOffset(addr)) == duplex,
+              "slow duplex refresh outside FM follows the model profile");
+        Access::clearQueue(modePolls);
+        Access::setMode(modePolls, CivMode::Fm);
+        Access::triggerMeterTick(modePolls);
+        check(Access::queuedFrame(modePolls, xfc), "FM polls XFC at the fast rate");
+        Access::triggerLinkTick(modePolls, 1);
+        const auto access = duplex ? cmdReadRepeaterAccess(addr)
+                                   : cmdReadFunction(addr, func::kRepeaterTone);
+        check(Access::queuedFrame(modePolls, access)
+                  && Access::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)) == duplex,
+              "FM polls repeater access and supported duplex state");
 
-            IcomCivBackendTestAccess::clearQueue(modePolls);
-            IcomCivBackendTestAccess::setXfcReleaseRequired(modePolls, false);
-            IcomCivBackendTestAccess::setMode(modePolls, CivMode::Fm);
-            IcomCivBackendTestAccess::triggerMeterTick(modePolls);
-            check(IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadTransmitFrequencyCheck(addr)),
-                  "FM mode polls XFC");
-            IcomCivBackendTestAccess::triggerLinkTick(modePolls, 1); // phase 2
-            check(IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterAccess(addr))
-                      && IcomCivBackendTestAccess::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)),
-                  "FM mode polls repeater access and offset direction");
+        if (std::string_view(name) == "IC-9700") {
+            check(!Access::pollsTuner(modePolls), "a tunerless profile never polls the tuner");
+            continue;
         }
-        {
-            IcomCivBackend tunerBackoff;
-            IcomCivBackendTestAccess::prepareSession(tunerBackoff, *ic705);
-            const std::uint8_t addr = ic705->civAddress;
-            IcomCivBackendTestAccess::triggerLinkTick(tunerBackoff, 1); // phase 2 (tuner bucket)
-            check(IcomCivBackendTestAccess::queuedFrame(tunerBackoff, cmdReadTuner(addr)),
-                  "IC-705 polls tuner before any FA rejection");
-            IcomCivBackendTestAccess::clearQueue(tunerBackoff);
-            check(IcomCivBackendTestAccess::tunerReadRejectedByNg(tunerBackoff),
-                  "accepted FA on 1C 01 marks tuner read rejected");
-            IcomCivBackendTestAccess::clearQueue(tunerBackoff);
-            IcomCivBackendTestAccess::triggerLinkTick(tunerBackoff, 1); // phase 2 (tuner bucket)
-            check(!IcomCivBackendTestAccess::queuedFrame(tunerBackoff, cmdReadTuner(addr)),
-                  "periodic tuner polling stops after accepted 1C 01 FA rejection");
+        IcomCivBackend groups;
+        Access::prepareSession(groups, *model);
+        check(Access::pollsByPhase(groups), "two full poll cycles keep all three groups and the tuning guard");
+        using Case = Access::TunerCase;
+        check(Access::tunerRecovers(*model, Case::RefusedBypass), "a refused bypass write cannot suppress reads");
+        check(Access::tunerRecovers(*model, Case::Timeout), "refused start and lost confirmation retain polling");
+        check(Access::tunerRecovers(*model, Case::RefusedRead), "a rejected confirmation retains polling");
+        check(Access::tunerRecovers(*model, Case::Confirmed), "terminal readback restores idle polling policy");
+        check(Access::tunerRecovers(*model, Case::InProgress), "a rejected mid-cycle read retains polling");
+
+        IcomCivBackend idle;
+        Access::prepareSession(idle, *model);
+        Access::acknowledge(idle, kCivNg);
+        check(Access::pollsTuner(idle), "unmatched FA leaves tuner polling enabled");
+        check(Access::rejectTunerRead(idle), "idle tuner query receives FA");
+        for (int i = 1; i < 20; ++i) {
+            check(!Access::pollsTuner(idle), "idle rejection skips the next 19 tuner slots");
         }
+        check(Access::pollsTuner(idle), "idle tuner read retries on the twentieth slot");
+        check(Access::rejectTunerRead(idle), "repeated rejection renews backoff");
+        Access::controlReply(idle, control::kTuner, 3);
+        check(!Access::pollsTuner(idle), "invalid status cannot clear tuner backoff");
+        Access::controlReply(idle, control::kTuner, 0);
+        check(Access::pollsTuner(idle), "valid tuner status immediately restores polling");
+        Access::controlReply(idle, control::kTuner, 2);
+        Access::controlReply(idle, control::kTuner, 3);
+        check(Access::rejectTunerRead(idle) && Access::pollsTuner(idle),
+              "a front-panel tune retains polling across malformed and refused replies");
+        Access::controlReply(idle, control::kTuner, 0);
+        check(Access::rejectTunerRead(idle), "another rejection starts backoff");
+        idle.disconnectRadio();
+        Access::prepareSession(idle, *model);
+        check(Access::pollsTuner(idle), "disconnect clears the previous session's backoff");
     }
     return g_failures ? 1 : 0;
 }

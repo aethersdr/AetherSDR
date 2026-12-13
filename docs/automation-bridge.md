@@ -1402,14 +1402,13 @@ does not change polling or authorize TX.
 
 `trackedStateReady` is the conjunction of the fields whose per-field
 `gatesReadiness` is true — frequency, mode/DATA/filter, AGC, RF power and PTT,
-each of which `onLinkTick` reconciles on its own cadence. **Squelch is reported
-but does not gate it.** `level::kSquelch` is re-polled only under the model
-profile's `pollCwSquelchAndTxBandwidth`, which today only the IC-7300MK2 sets;
-on every other Icom it is read once at connect, so requiring it made the
-aggregate go false about five seconds into an IC-705 or IC-9700 session and stay
-there. `squelchPercent` still ages to `stale`, and that is accurate — nothing
-reconciles it on those models. Read `gatesReadiness` rather than assuming the
-membership of this list. Fields outside this list, including
+each reconciled on its own cadence. **Squelch is reported but does not gate
+readiness.** The IC-705 and IC-7300MK2 profiles enable
+`pollCwSquelchAndTxBandwidth`, which queues a squelch read every three link
+ticks. A profile without periodic squelch reads, such as the IC-9700, can
+report `squelchPercent` as `stale` five seconds after the initial snapshot
+even on a healthy link. Read `gatesReadiness` for each field.
+Fields outside this list, including
 filter width and AGC threshold/off level, carry no freshness claim. CI-V has no
 transaction identifiers, so delayed unsolicited data cannot prove physical
 intent correlation or an unobserved front-panel VFO change with identical mode
