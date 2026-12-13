@@ -48,6 +48,7 @@ class TncTerminalWidgetTest : public QObject {
 private slots:
     void commandModePasteDoesNotSubmitWithoutEnter();
     void converseModePasteRequiresEnterAndConfirmsLargeSend();
+    void converseModePasteStopsLoopOnEscapeLine();
     void ctrlCEscapesConverseWithoutSubmittingStagedPaste();
     void accessibilityTextInterfaceAndAnnouncements();
     void ctrlWDeletesWordAcrossPlatforms();
@@ -145,6 +146,43 @@ void TncTerminalWidgetTest::converseModePasteRequiresEnterAndConfirmsLargeSend()
     QCOMPARE(submitted.at(0).at(0).toString(), tenLines.first());
     QCOMPARE(submitted.at(9).at(0).toString(), tenLines.last());
     QVERIFY(widget.inputText().isEmpty());
+}
+
+void TncTerminalWidgetTest::converseModePasteStopsLoopOnEscapeLine()
+{
+    TncTerminalWidget widget;
+    widget.resize(800, 480);
+    widget.setMode(TncTerminal::Mode::Converse);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+    // Mirror TncTerminal::submitLine -> enterCommandMode -> refreshTerminalStatus
+    // synchronously switching the widget out of Converse on a lone '~' line.
+    QStringList seen;
+    QObject::connect(&widget, &TncTerminalWidget::lineSubmitted, [&](const QString& line) {
+        seen.append(line);
+        if (line == QLatin1String("~")) {
+            widget.setMode(TncTerminal::Mode::Command);
+        }
+    });
+
+    QApplication::clipboard()->setText(QStringLiteral("a\n~\nCONOK ON"));
+    widget.pasteClipboard();
+    QCOMPARE(seen.count(), 0);
+
+    QTest::keyClick(&widget, Qt::Key_Return);
+    QCOMPARE(seen, QStringList({QStringLiteral("a"), QStringLiteral("~")}));
+    QCOMPARE(widget.mode(), TncTerminal::Mode::Command);
+
+    // Same guard for a confirmed 4-line paste with a trailing CONNECT/BYE.
+    seen.clear();
+    widget.setMode(TncTerminal::Mode::Converse);
+    widget.setLargeSendConfirmer([](const TncTerminal::AirtimeEstimate&) { return true; });
+    QApplication::clipboard()->setText(QStringLiteral("hello\n~\nC N0CALL\nBYE"));
+    widget.pasteClipboard();
+    QTest::keyClick(&widget, Qt::Key_Return);
+    QCOMPARE(seen, QStringList({QStringLiteral("hello"), QStringLiteral("~")}));
+    QCOMPARE(widget.mode(), TncTerminal::Mode::Command);
 }
 
 void TncTerminalWidgetTest::ctrlCEscapesConverseWithoutSubmittingStagedPaste()

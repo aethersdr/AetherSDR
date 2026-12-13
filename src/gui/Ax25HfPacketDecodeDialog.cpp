@@ -1334,6 +1334,22 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
             this, &Ax25HfPacketDecodeDialog::updateHeartbeat);
 
     if (m_radio) {
+        m_lastRadioSerial = m_radio->serial();
+        connect(m_radio, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+            m_lastRadioSerial = connected ? m_radio->serial() : QString();
+            disarmTerminalOnRadioChange(connected
+                ? QStringLiteral("radio changed")
+                : QStringLiteral("radio disconnected"));
+        });
+        connect(m_radio, &RadioModel::infoChanged, this, [this] {
+            const QString serial = m_radio->serial();
+            if (!serial.isEmpty() && !m_lastRadioSerial.isEmpty() && serial != m_lastRadioSerial) {
+                m_lastRadioSerial = serial;
+                disarmTerminalOnRadioChange(QStringLiteral("radio changed"));
+            } else if (m_lastRadioSerial.isEmpty() && !serial.isEmpty()) {
+                m_lastRadioSerial = serial;
+            }
+        });
         connect(m_radio, &RadioModel::daxTxOwnershipChanged, this, [this] {
             if (m_txActive && !m_txRequest.valid()) {
                 finishTransmit(true, QStringLiteral("original TX request is no longer valid"));
@@ -1631,6 +1647,11 @@ void Ax25HfPacketDecodeDialog::setAttachedSlice(SliceModel* slice)
     m_sliceModeConnection = {};
 
     if (m_digi) { m_digi->setEnabled(false); }
+    if (!slice && m_terminal
+        && (m_terminal->isConokEnabled()
+            || m_txPrograms[static_cast<std::size_t>(TxProgram::Terminal)].root.valid())) {
+        disarmTerminalOnRadioChange(QStringLiteral("no slice attached"));
+    }
     m_attachedSlice = slice;
     m_attachedSliceId = slice ? slice->sliceId() : -1;
 
@@ -4178,6 +4199,40 @@ void Ax25HfPacketDecodeDialog::disarmTerminalTxProgramIfIdle()
     m_terminal->setTransmitProgram({});
 }
 
+void Ax25HfPacketDecodeDialog::disarmTerminalOnRadioChange(const QString& reason)
+{
+    const bool wasConok = m_terminal && m_terminal->isConokEnabled();
+    const bool hadLink = m_terminal
+        && (m_terminal->isConnected() || m_terminal->isConnecting()
+            || (m_terminal->link()
+                && m_terminal->link()->state() != Ax25Connection::State::Disconnected));
+    if (m_terminal) {
+        m_terminal->setConokEnabled(false);
+        if (hadLink) {
+            m_terminal->reset();
+        }
+        if (wasConok) {
+            m_terminal->reportLocalNotice(
+                QStringLiteral("*** CONOK disabled: %1").arg(reason));
+        }
+    }
+    (void)setTxProgram(TxProgram::Terminal, false);
+    refreshTerminalStatus();
+}
+
+void Ax25HfPacketDecodeDialog::recheckTerminalConokAgainstPms(const QString& reason)
+{
+    if (!m_pms || !m_pms->isEnabled() || !m_terminal || !m_terminal->isConokEnabled()) {
+        return;
+    }
+    if (validateTerminalConok().isEmpty()) {
+        return;
+    }
+    m_terminal->setConokEnabled(false);
+    m_terminal->reportLocalNotice(QStringLiteral("*** CONOK disabled: %1").arg(reason));
+    disarmTerminalTxProgramIfIdle();
+}
+
 QString Ax25HfPacketDecodeDialog::validateTerminalConok() const
 {
     if (!m_terminal || !m_pms || !m_pms->isEnabled()) {
@@ -5808,6 +5863,10 @@ void Ax25HfPacketDecodeDialog::applyPmsConfigFromUi(bool persist)
                                                       : QStringLiteral("False"));
         s.save();
     }
+    if (m_terminal) {
+        recheckTerminalConokAgainstPms(
+            QStringLiteral("Mailbox (PMS) now listens on %1").arg(m_terminal->myCall()));
+    }
 }
 
 void Ax25HfPacketDecodeDialog::setPmsEnabled(bool enabled, bool persist,
@@ -5831,12 +5890,6 @@ void Ax25HfPacketDecodeDialog::setPmsEnabled(bool enabled, bool persist,
             enableDecodeForProgram(TxProgram::Pms);
         }
         applyPmsConfigFromUi(false);
-        if (m_terminal && m_terminal->isConokEnabled() && !validateTerminalConok().isEmpty()) {
-            m_terminal->setConokEnabled(false);
-            m_terminal->reportLocalNotice(
-                QStringLiteral("*** CONOK disabled: Mailbox (PMS) enabled on %1")
-                    .arg(m_terminal->myCall()));
-        }
         if (!m_pms->hasValidAddress()) {
             appendSystemLine(QStringLiteral(
                 "Mailbox: enter a valid listen callsign (e.g. KI6BCJ-10) before enabling the PMS."));
@@ -5848,6 +5901,10 @@ void Ax25HfPacketDecodeDialog::setPmsEnabled(bool enabled, bool persist,
             return;
         }
         m_pms->setEnabled(true);
+        if (m_terminal) {
+            recheckTerminalConokAgainstPms(
+                QStringLiteral("Mailbox (PMS) enabled on %1").arg(m_terminal->myCall()));
+        }
         appendSystemLine(QStringLiteral("Mailbox (PMS) listening as %1.")
             .arg(m_pms->localAddress().toString()));
     } else {

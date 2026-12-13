@@ -1668,6 +1668,9 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
             m_completionIndex = -1;
             const QStringList lines = staged.split(QLatin1Char('\n'));
             for (const QString& line : lines) {
+                if (m_mode != TncTerminal::Mode::Converse) {
+                    break;
+                }
                 emit lineSubmitted(line);
             }
             updateScrollBar(true);

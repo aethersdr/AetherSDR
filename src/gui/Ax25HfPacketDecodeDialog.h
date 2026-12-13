@@ -142,6 +142,7 @@ struct TerminalSettings {
 // it owns the KISS TCP server and the APRS modem; closing it only hides it.
 class Ax25HfPacketDecodeDialog : public CanonWindow {
     Q_OBJECT
+    friend struct Ax25DialogTestAccess;
 
 public:
     explicit Ax25HfPacketDecodeDialog(AudioEngine* audio,
@@ -262,6 +263,8 @@ private:
     QWidget* buildTerminalPage();
     void submitTerminalLine(const QString& line);
     void disarmTerminalTxProgramIfIdle();
+    void disarmTerminalOnRadioChange(const QString& reason);
+    void recheckTerminalConokAgainstPms(const QString& reason);
     QString validateTerminalConok() const;
     void refreshTerminalStatus();
     void applyTerminalConfigFromTerminal(bool persist);
@@ -482,6 +485,7 @@ private:
     QPushButton* m_terminalHelpPill{nullptr};
     TncTerminalWidget* m_terminalWidget{nullptr};
     QLabel* m_terminalFocusHint{nullptr};
+    QString m_lastRadioSerial;
     // PTT tail (ms) after TX audio, before unkey. Operator-tunable via TXTAIL
     // to shrink the half-duplex turnaround so we hear the peer's next frame sooner.
     int m_txTailMs{150};

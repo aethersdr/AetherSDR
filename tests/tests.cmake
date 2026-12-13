@@ -8324,6 +8324,35 @@ add_test(NAME tnc_terminal_widget_test COMMAND tnc_terminal_widget_test)
 set_tests_properties(tnc_terminal_widget_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(ax25_conok_dialog_test
+    tests/ax25_conok_dialog_test.cpp
+    src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/gui/AprsRateGraph.cpp
+    src/gui/DStarAccessibility.cpp
+    src/gui/DStarModemPage.cpp
+    src/gui/Data2gMonitorPage.cpp
+    src/gui/HfGatewayPage.cpp
+    src/gui/AprsMessagesDialog.cpp
+    src/gui/AprsSymbolIcons.cpp
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ax25_conok_dialog_test PRIVATE src tests)
+target_link_libraries(ax25_conok_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ax25_conok_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ax25_conok_dialog_test COMMAND ax25_conok_dialog_test)
+set_tests_properties(ax25_conok_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
     src/models/CwxModel.cpp
@@ -13114,6 +13143,7 @@ set(AETHER_SETTINGS_CONSUMERS
     aprs_messenger_test
     tnc_terminal_test
     tnc_terminal_widget_test
+    ax25_conok_dialog_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test
