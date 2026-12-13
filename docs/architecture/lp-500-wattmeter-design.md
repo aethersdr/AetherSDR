@@ -57,13 +57,20 @@ power and SWR offsets, and a 290-report raw capture off that LP-700 posted to
 #5488: idle on Auto, a carrier at about 8 W peak, then channels 2, 3 and 4.
 **Where the flow and the capture disagree, the capture wins.**
 
+The flow (`LP-500-HID_KD4Z_v1.2.json`, by Warren KD4Z) is posted in the Files
+section of the nodered-hamradio group on Groups.io. It states no licence; its
+only terms are a request to buy the author a beer. Only protocol facts were
+taken from it (report offsets, scaling, the range table and the command
+bytes), no code, so nothing is added to `THIRD_PARTY_LICENSES`.
+
 **Device.** VID `0x04D8` (Microchip), PID `0x0001`, manufacturer
 "TelePost Inc.", product "LP-500", one HID collection. The LP-700 enumerates
 identically, product string included (checked on Windows 11 with the
 reporter's LP-700; its USB serial number reads `0x00000001`, so serial numbers
 cannot be relied on to tell two meters apart).
 `04D8:0001` is Microchip's shared demo PID, so enumeration also requires the
-manufacturer to contain "TelePost" or the product to start with "LP-".
+manufacturer to contain "TelePost" or the product to start with "LP-"
+(`Lp500::isTelePostMeter()`, pinned by `lp500_connection_test`).
 
 **Host to meter.** One unnumbered 64-byte output report: report ID 0, then
 the command byte, then zeros. hidapi wants the report ID in front, so

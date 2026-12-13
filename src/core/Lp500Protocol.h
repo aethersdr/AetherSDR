@@ -94,6 +94,11 @@ QString rangeName(int range);
 QString channelName(int channel);
 // "Average", "Tune", "Peak Hold", or "?".
 QString modeName(int mode);
+
+// 04D8:0001 is Microchip's shared demo VID/PID, so the USB strings decide
+// whether a device is a TelePost meter: the manufacturer names TelePost, or
+// (when the manufacturer string can't be read) the product starts "LP-".
+bool isTelePostMeter(const QString& manufacturer, const QString& product);
 // "5 W" .. "10 kW" for a full scale in watts.
 QString wattsLabel(int watts);
 

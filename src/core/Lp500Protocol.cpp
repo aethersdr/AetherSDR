@@ -108,4 +108,10 @@ QString modeName(int mode)
     return QStringLiteral("?");
 }
 
+bool isTelePostMeter(const QString& manufacturer, const QString& product)
+{
+    return manufacturer.contains(QStringLiteral("TelePost"), Qt::CaseInsensitive)
+        || product.startsWith(QStringLiteral("LP-"), Qt::CaseInsensitive);
+}
+
 }  // namespace AetherSDR::Lp500

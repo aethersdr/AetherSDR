@@ -220,9 +220,7 @@ QList<Lp500UsbDevice> Lp500Connection::enumerateUsb()
         const QString manufacturer = d->manufacturer_string
             ? QString::fromWCharArray(d->manufacturer_string) : QString();
         const QString product = d->product_string ? QString::fromWCharArray(d->product_string) : QString();
-        // 04D8:0001 is Microchip's shared demo PID, so the strings decide.
-        if (!manufacturer.contains(QStringLiteral("TelePost"), Qt::CaseInsensitive)
-            && !product.startsWith(QStringLiteral("LP-"), Qt::CaseInsensitive)) {
+        if (!Lp500::isTelePostMeter(manufacturer, product)) {
             continue;
         }
         devices.append({QString::fromUtf8(d->path),

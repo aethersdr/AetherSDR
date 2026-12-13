@@ -1,4 +1,5 @@
 #include "core/Lp500Connection.h"
+#include "core/Lp500Protocol.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -198,6 +199,24 @@ void testUnplugAndDisconnect()
           live.disconnected == 1 && port->closes == 1 && live.connection.description().isEmpty());
 }
 
+// Enumeration keeps only devices whose USB strings name a TelePost meter;
+// anything else on Microchip's shared 04D8:0001 is never opened.
+void testDeviceMatching()
+{
+    check("TelePost LP-500 / LP-700 matches",
+          Lp500::isTelePostMeter(QStringLiteral("TelePost Inc."), QStringLiteral("LP-500")));
+    check("manufacturer alone matches",
+          Lp500::isTelePostMeter(QStringLiteral("TELEPOST INC."), QString()));
+    check("unreadable manufacturer, LP- product matches",
+          Lp500::isTelePostMeter(QString(), QStringLiteral("LP-700")));
+    check("Microchip demo device on 04D8:0001 rejected",
+          !Lp500::isTelePostMeter(QStringLiteral("Microchip Technology Inc."),
+                                  QStringLiteral("Simple HID Device Demo")));
+    check("other vendor's product on the shared PID rejected",
+          !Lp500::isTelePostMeter(QStringLiteral("Example Corp"), QStringLiteral("USB Relay")));
+    check("no strings at all rejected", !Lp500::isTelePostMeter(QString(), QString()));
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -208,6 +227,7 @@ int main(int argc, char** argv)
     testSteps();
     testSerialPreference();
     testUnplugAndDisconnect();
+    testDeviceMatching();
     std::printf("%d failed\n", g_failed);
     return g_failed == 0 ? 0 : 1;
 }
