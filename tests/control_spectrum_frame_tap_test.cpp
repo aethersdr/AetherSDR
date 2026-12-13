@@ -1,5 +1,7 @@
 #include "core/control/SpectrumFrameTap.h"
 
+#include <QtEndian>
+
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -201,6 +203,14 @@ bool testCodecRejectsMalformed()
     QByteArray badReserved = good; badReserved[6] = 1;
     QByteArray zeroBins = good;  std::memset(zeroBins.data() + SpectrumFrameCodec::kOffsetBinCount, 0, 4);
     QByteArray huge = good;      std::memset(huge.data() + SpectrumFrameCodec::kOffsetBinCount, 0xff, 4);
+    // One bin past the cap with a payload that matches it: only the cap refuses these.
+    DataPlaneSpectrumFrame atCap;
+    atCap.binsDbm = QVector<float>(static_cast<int>(SpectrumFrameCodec::kMaxBins));
+    QByteArray overCap = SpectrumFrameCodec::encode(atCap) + QByteArray(4, '\0');
+    qToLittleEndian<quint32>(static_cast<quint32>(SpectrumFrameCodec::kMaxBins) + 1,
+                             overCap.data() + SpectrumFrameCodec::kOffsetBinCount);
+    DataPlaneSpectrumFrame overCapFrame;
+    overCapFrame.binsDbm = QVector<float>(static_cast<int>(SpectrumFrameCodec::kMaxBins) + 1);
     return check(SpectrumFrameCodec::decode(good).has_value(), "the control frame decodes")
         && check(!SpectrumFrameCodec::decode(good.left(SpectrumFrameCodec::kHeaderBytes - 1)), "short header refused")
         && check(!SpectrumFrameCodec::decode(good.left(good.size() - 1)), "truncated bins refused")
@@ -212,6 +222,8 @@ bool testCodecRejectsMalformed()
         && check(!SpectrumFrameCodec::decode(zeroBins), "zero bins refused")
         && check(!SpectrumFrameCodec::decode(huge), "bin count above the cap refused")
         && check(SpectrumFrameCodec::encode(DataPlaneSpectrumFrame{}).isEmpty(), "an empty frame does not encode")
+        && check(!SpectrumFrameCodec::decode(overCap), "a consistent frame one bin over the cap is refused")
+        && check(SpectrumFrameCodec::encode(overCapFrame).isEmpty(), "a frame one bin over the cap does not encode")
         && check(SpectrumFrameCodec::kHeaderBytes + SpectrumFrameCodec::kMaxBins * 4
                      <= AetherSDR::control::ProtocolLimits::kMaxMessageBytes,
                  "the largest frame fits the control message cap");
