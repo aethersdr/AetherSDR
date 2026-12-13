@@ -456,7 +456,9 @@ void bridgeRevoked()
               "pending retry reports exactly the known allocation");
         if (allocated) { server.setReadOnly(true); }
         else { server.setAuthToken("rotated"); }
-        check(replies == 1 && result == pending && result["reason"] == "reconcile_original_store",
+        check(replies == 1 && result["outcome"] == "unverified"
+              && result.value("candidateIndex") == pending.value("candidateIndex")
+              && result["store"].toObject()["stale"].toBool() && result["reason"] == "reconcile_original_store",
               "same-store permission loss does not claim cancellation", result);
         backend->replyLast({RadioControlReply::Kind::Accepted, 0, "43"});
         QJsonObject replay;

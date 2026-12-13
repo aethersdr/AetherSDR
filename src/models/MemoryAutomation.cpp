@@ -175,6 +175,8 @@ QJsonObject MemoryAutomation::store() const
     const QString id = QString::fromLatin1(
         QCryptographicHash::hash(QJsonDocument(parts).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256)
             .toHex());
+    const bool stale = local ? !bank.lastError().isEmpty()
+                             : !m_model.isConnected() || (id == m_currentStore && !m_unverifiedRadioSlots.isEmpty());
     const bool writable =
         local ? bank.isWritable() && bank.isLoaded() && AppSettings::instance().storeWritable()
               : m_model.isConnected() && !identity.isEmpty() && m_model.backendCapabilities().canWriteMemories;
@@ -190,7 +192,7 @@ QJsonObject MemoryAutomation::store() const
                        {"writableFields", keys},
                        {"complete", local && !m_model.memoryRefreshActive() && bank.isLoaded()
                                         && bank.isWritable() && bank.lastError().isEmpty()},
-                       {"stale", local ? !bank.lastError().isEmpty() : !m_model.isConnected()}};
+                       {"stale", stale}};
     if (!local) {
         result["serial"] = identity;
     }
@@ -218,6 +220,7 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
     const QString storeId = original["id"].toString();
     if (storeId != m_currentStore) {
         m_creates.clear();
+        m_unverifiedRadioSlots.clear();
         m_currentStore = storeId;
     }
     const auto refuse = [&](const QString& reason) { reply(outcome("refused", original, reason)); };
@@ -309,7 +312,8 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
             refuse("invalid_field:revision");
             return;
         }
-        if (params["revision"] != QString::number(m_model.memorySlotRevision(index))) {
+        if (m_unverifiedRadioSlots.contains(index)
+            || params["revision"] != QString::number(m_model.memorySlotRevision(index))) {
             refuse("stale_revision");
             return;
         }
@@ -408,6 +412,7 @@ void MemoryAutomation::dispatchWrite(const QString& action, const QJsonObject& p
     // timer or signal dispatch. The timer itself is deleted after dispatch.
     auto* replyOwner = new QObject(operation);
     state->index = index;
+    const bool local = m_model.usesLocalMemoryBank();
     const auto finish = [=, this](QJsonObject r) {
         if (state->done) {
             return;
@@ -420,12 +425,20 @@ void MemoryAutomation::dispatchWrite(const QString& action, const QJsonObject& p
         if (create && state->index >= 0 && r["outcome"] != "confirmed") {
             r["candidateIndex"] = state->index;
         }
+        // A FLEX-6700 on 4.3.16 may acknowledge a set without echoing it
+        // to the writer. Its cached slot and revision can predate the edit
+        // until a new session receives the radio's memory dump.
+        if (!local && m_currentStore == storeId && r["outcome"] == "unverified") {
+            m_unverifiedRadioSlots.insert(state->index);
+            auto snapshot = original;
+            snapshot["stale"] = true;
+            r["store"] = snapshot;
+        }
         if (create && m_currentStore == storeId) {
             m_creates[key].second = r;
         }
         reply(r);
     };
-    const bool local = m_model.usesLocalMemoryBank();
     const auto expected = values(patch.appliedTo(m_model.memories().value(index)));
     const auto verify = [=, this] {
         if (state->done) {

@@ -572,6 +572,46 @@ void bridgeRadioReadback()
           "radio removal status verifies the exact deleted slot");
 }
 
+void bridgeMissingEcho()
+{
+    RadioModel model;
+    RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+    RadioSetupControlTestAccess::serial(model, "TEST-A");
+    MemoryDelta delta;
+    delta.index = 3;
+    delta.name = "Before";
+    backend->memoryChanged(delta);
+    MemoryAutomation service(model, nullptr, 10);
+    QJsonObject list;
+    const auto listed = [&](const QJsonObject& r) { list = r; };
+    service.execute("list", {}, listed);
+    const auto row = list["entries"].toArray().first().toObject();
+    const QJsonObject target{{"id", row["id"]}, {"revision", row["revision"]}};
+    auto edit = target;
+    edit["fields"] = QJsonObject{{"name", "After"}};
+    QEventLoop loop;
+    QJsonObject result;
+    service.execute("update", edit, [&](const QJsonObject& r) { result = r; loop.quit(); });
+    backend->replyLast({RadioControlReply::Kind::Accepted, 0, {}});
+    QTimer::singleShot(1000, &loop, &QEventLoop::quit);
+    if (result.isEmpty()) { loop.exec(); }
+    check(result["outcome"] == "unverified" && result["store"].toObject()["stale"].toBool(),
+          "ACK without a status marks the snapshot stale");
+    service.execute("list", {}, listed);
+    check(list["store"].toObject()["stale"].toBool() && list["entries"].toArray().first() == row,
+          "listing cannot turn cached fields into fresh readback");
+    service.execute("delete", target, [&](const QJsonObject& r) { result = r; });
+    check(result["reason"] == "stale_revision" && backend->commands.size() == 1,
+          "an unverified slot cannot be deleted with the pre-write revision");
+    RadioSetupControlTestAccess::replaceConnectionGeneration(model);
+    delta.name = "After";
+    backend->memoryChanged(delta);
+    service.execute("list", {}, listed);
+    check(!list["store"].toObject()["stale"].toBool()
+          && list["entries"].toArray().first().toObject()["fields"].toObject()["name"] == "After",
+          "a new session accepts the authoritative dump");
+}
+
 void bridgeBankProof()
 {
     seed();
@@ -819,6 +859,7 @@ int main(int argc, char** argv)
     bridgeMemorySessionSwitch();
     bridgeLostCreate();
     bridgeRadioReadback();
+    bridgeMissingEcho();
     bridgeBankProof();
     profilePolicyUsesBackendDispatch();
     encoders(); cwProfileState(); cwProfileRawStatus(); cwProfileLateCapability(); localBank(); unreadableBank(); earlySlotReuse(); reentrantPublication(); asynchronous();

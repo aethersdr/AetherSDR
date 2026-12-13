@@ -103,7 +103,10 @@ of a hertz. Editing one field leaves the other settings alone.
 
 If the assistant cannot verify a write, check the list on the original radio
 or computer before trying again. Wait for any sync to finish and compare the
-channel name, group and frequency. A reconnect clears the record of earlier
+channel name, group and frequency. A FlexRadio can save an edit without
+sending the new values back. If the assistant reports a stale list, reconnect
+to the same radio when convenient and check the channel again before editing
+or deleting it. A reconnect clears the record of earlier
 requests, so repeating a create can leave two copies.
 
 Flex memories belong to the connected radio. For a local bank, including

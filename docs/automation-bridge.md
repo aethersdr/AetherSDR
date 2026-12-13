@@ -2218,6 +2218,13 @@ The bridge never deletes an uncertain slot. Within one store session, reuse
 the same create request ID and identical fields to retrieve the recorded
 outcome. A different payload returns `id_conflict`.
 
+Some radios, including a FLEX-6700 on 4.3.16.42034, acknowledge a write
+without sending the changed fields to the writer. The bridge marks that
+snapshot `stale`. Even a new list or get can show the initial allocation or
+the previous name. Updates and deletes of that slot return `stale_revision`
+until a new session. Reconnect to the same radio when it is safe to do so
+and check the fields in its fresh memory list.
+
 A reconnect changes the store and entry IDs and clears request history.
 Verify the original radio serial or the original local settings bank, list it
 again and reconcile any partial entry before deciding whether a new create is

@@ -34,6 +34,8 @@ private:
     QString m_instance;
     QString m_currentStore;
     QSet<QString> m_pendingSlots;
+    // -1 means allocation timed out before an index was known.
+    QSet<int> m_unverifiedRadioSlots;
     QHash<QString, QPair<QJsonObject, QJsonObject>> m_creates;
 };
 
