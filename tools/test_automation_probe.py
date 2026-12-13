@@ -220,7 +220,7 @@ def test_capture_destinations():
 
 def test_interrupt_during_request():
     # Interrupt the client wait while the worker is still inside the transport.
-    from queue import SimpleQueue
+    from queue import Empty, SimpleQueue
 
     started, release, closed = Event(), Event(), Event()
     bridge = Mock()
@@ -233,6 +233,9 @@ def test_interrupt_during_request():
 
     def interrupt(timeout):
         check(started.wait(2), "worker never started")
+        check(0 < timeout <= 0.1, "a Windows interrupt can be deferred for the whole queue wait")
+        if replies.get.call_count == 1:
+            raise Empty
         raise KeyboardInterrupt
 
     bridge.request.side_effect = stalled
@@ -245,6 +248,7 @@ def test_interrupt_during_request():
     finally:
         release.set()
     check(closed.wait(2), "released worker did not close its connection")
+    bridge.request.assert_called_once()
 
 
 if __name__ == "__main__":

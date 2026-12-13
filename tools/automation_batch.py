@@ -132,12 +132,20 @@ def batch_connection(connect):
 
     def request(obj, timeout):
         nonlocal waiting
+        deadline = time.monotonic() + timeout
         waiting = True
         requests.put((obj, timeout))
-        try:
-            reply = replies.get(timeout=timeout)
-        except Empty:
-            raise TimeoutError("bridge request timed out") from None
+        # On Windows a pending Ctrl-C may only surface when Queue.get returns.
+        # Wake the client periodically without repeating the bridge request.
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("bridge request timed out")
+            try:
+                reply = replies.get(timeout=min(remaining, 0.05))
+                break
+            except Empty:
+                continue
         waiting = False
         if isinstance(reply, Exception):
             raise reply
