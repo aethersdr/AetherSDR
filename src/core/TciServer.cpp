@@ -437,11 +437,12 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 m_createdVfoBPans.clear();
                 dropOwedRoute();
                 m_pendingVfoBCreate.reset();
-                // A key-up held for the unkey cannot be carried out on a radio
-                // that is gone: refuse it rather than drop it unanswered.
-                if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease) {
+                // A key-up waiting here, held for the unkey or queued behind a
+                // route change, cannot be carried out on a radio that is gone:
+                // refuse it rather than drop it unanswered.
+                if (m_pendingTrxRequest) {
                     const QPointer<TciServer> self(this);
-                    declineHeldKeyUp("the radio disconnected");
+                    declinePendingKeyUp("the radio disconnected");
                     if (!self) { return; }
                 }
                 m_pendingTrxRequest.reset();
@@ -2969,7 +2970,7 @@ void TciServer::drainDeferredRoutingAndPtt()
     if (m_pendingTrxRequest->waitingForDax) { return; }
     // A delayed event loop can deliver a readback before an overdue timer.
     if (m_pendingTrxRequest->heldForRelease && m_pendingTrxRequest->releaseDeadline.hasExpired()) {
-        declineHeldKeyUp(kHeldKeyUpTimedOut);
+        declinePendingKeyUp(kHeldKeyUpTimedOut);
         return;
     }
 
@@ -3066,7 +3067,7 @@ void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxReq
         if (request.trx != m_pendingTrxRequest->request.trx) {
             const QPointer<TciServer> self(this);
             const QPointer<TciClient> requester(client);
-            declineHeldKeyUp("the client asked for another receiver while it was held");
+            declinePendingKeyUp("the client asked for another receiver while it was held");
             if (!self || !requester) { return; }
             retireTrxRequest(requester, txRequest);
             if (self && requester && requester->live()) {
@@ -3084,12 +3085,12 @@ void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxReq
     QTimer::singleShot(kTciPttReleaseHoldMs, Qt::PreciseTimer, this, [this, generation] {
         if (generation == m_heldKeyUpGeneration && m_pendingTrxRequest
             && m_pendingTrxRequest->heldForRelease) {
-            declineHeldKeyUp(kHeldKeyUpTimedOut);
+            declinePendingKeyUp(kHeldKeyUpTimedOut);
         }
     });
 }
 
-void TciServer::declineHeldKeyUp(const char* reason)
+void TciServer::declinePendingKeyUp(const char* reason)
 {
     const PendingTrxRequest pending = *m_pendingTrxRequest;
     m_pendingTrxRequest.reset();
@@ -5988,7 +5989,7 @@ void TciServer::abortTciPtt()
     // the next drain: the session it waited on is gone, and on Icom the unkey
     // barrier is cancelled below before CI-V has confirmed receive.
     if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease) {
-        declineHeldKeyUp("the transmit session ended before the radio confirmed receive");
+        declinePendingKeyUp("the transmit session ended before the radio confirmed receive");
     }
     const bool hadSession = m_tciPttClient || m_tciPttRequestedOn || m_tciPttConfirmedOn;
     const bool pendingKeyUp = m_tciPttRequestedOn && !m_tciPttConfirmedOn;

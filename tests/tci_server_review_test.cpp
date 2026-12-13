@@ -2720,6 +2720,36 @@ public:
         return true;
     }
 
+    // A key-up queued behind a route change, not held for an unkey, is
+    // answered too when the radio disconnects.
+    static bool radioDisconnectRefusesQueuedKeyUp()
+    {
+        // Declared before the fixture: the client outlives the server.
+        QStringList replies;
+        TciClient other;
+        other.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        ReleaseFixture f;
+        f.server.m_routeTransitionInFlight = true;
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
+        if (!f.server.m_pendingTrxRequest || f.server.m_pendingTrxRequest->heldForRelease) {
+            std::printf("      key-up was not queued behind the route change\n");
+            return false;
+        }
+        f.model.m_radioTransmitting = false;
+        f.server.onRadioTransmittingChanged(false);
+        emit f.model.connectionStateChanged(false);
+        if (f.server.m_pendingTrxRequest || replies != QStringList{QStringLiteral("trx:1,false;")}) {
+            std::printf("      radio disconnect: other=[%s] queued=%d\n",
+                        qPrintable(replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+            return false;
+        }
+        return true;
+    }
+
     static bool keyUpDuringOwnUnkeyIsHeld()
     {
         ReleaseFixture f;
@@ -4536,12 +4566,14 @@ int main(int argc, char** argv)
     std::printf("%s  radio disconnect ends the Icom unkey settle\n", radioDropSettle ? "PASS" : "FAIL");
     const bool radioDropUnkey = AetherSDR::TciServerReviewTest::radioDisconnectAfterSettleTimeoutReportsUnkey();
     std::printf("%s  radio disconnect after a settle timeout reports the unkey\n", radioDropUnkey ? "PASS" : "FAIL");
+    const bool radioDropQueued = AetherSDR::TciServerReviewTest::radioDisconnectRefusesQueuedKeyUp();
+    std::printf("%s  radio disconnect refuses a queued key-up\n", radioDropQueued ? "PASS" : "FAIL");
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
         && workerStall && lateKeyAbort && inputFence && validProfile
         && icomTimely && icomExpired && icomOverdue && icomCancel && icomTeardown
         && icomRetire && icomLatePress && icomOtherTrx && heldOtherTrx && heldTeardown
-        && radioDropHeld && radioDropSettle && radioDropUnkey
+        && radioDropHeld && radioDropSettle && radioDropUnkey && radioDropQueued
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
         && heldDeadline && releaseEnds && heldDisplaces && heldGone
         && heldTimerScoped && freeDvModeAliases
