@@ -52,6 +52,7 @@
 #include "core/CwCallsignSpotter.h"
 #include "core/RttyDecoder.h"
 #include "models/DecoderAudioModel.h"
+#include "models/TuningIndicatorModel.h"
 #include "core/QsoRecorder.h"
 #include "RxPlaybackTransmitter.h"
 #include "core/ClientPuduMonitor.h"
@@ -192,6 +193,7 @@ class MemoryDialog;
 class NetSchedulerDialog;
 class NetReminderBanner;
 class NetScheduler;
+class NetScheduleService;
 struct NetEntry;
 struct MemoryEntry;
 class PropDashboardDialog;
@@ -242,6 +244,7 @@ class PipeWireAudioBridge;
 using DaxBridge = PipeWireAudioBridge;
 #endif
 class VfoWidget;
+class TuningIndicatorBar;
 class WfmDemodulator;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
@@ -690,6 +693,13 @@ private:
     void enterSplit(int rxSliceId, std::optional<double> offsetMhz = std::nullopt);
     // Why enterSplit(rxSliceId) would refuse, or empty when it would not.
     QString splitEntryBlocker(int rxSliceId) const;
+    // Split on a radio with one receiver per pan (#7669): a second receiver,
+    // tuned to txFreqMhz, becomes the TX slice.
+    void enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz);
+    // Closes the pan enterSplitOnNewReceiver() opened, when it still exists.
+    void closeSplitCreatedPan();
+    // Closes that pan by pointer, for a close deferred past the pan's removal.
+    void closeSplitPan(const QPointer<PanadapterModel>& pan);
     // Split Up N kHz (#311): retunes the TX slice, never the RX slice; with no
     // split yet, enters one at RX + N on rxSliceId (the active slice if -1).
     void applySplitOffsetKHz(double offsetKHz, int rxSliceId = -1);
@@ -764,6 +774,10 @@ private:
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
     // MainWindow_DspApplets.cpp.
     void wireHostModulatedVoiceChain();
+    // The HL2 TX proc applet's owner view (TxProcessingOwnerView.h) pushed to
+    // the surfaces that show it: P/CW's Source line, the EQ applet's owner
+    // line and the AetherTX window's "In use by the radio" rows.
+    void syncTxProcOwners();
     // True when the connected radio modulates on this host, so the Flex command
     // plane is not where the TX audio chain lives. Same capability pair
     // MainWindow_Session.cpp tests before opening the mic.
@@ -987,6 +1001,9 @@ private:
     void onAutoRfGainArmSettled(bool armed);
     void setActivePanApplet(PanadapterApplet* applet);
     void routeCwDecoderOutput();
+    // Feeds the tuning indicator's reading to the active slice's VFO flag and
+    // blanks the bar it was on before (#1494).
+    void applyTuningIndicator();
     // Show a decoder panel on exactly one applet — the current decoder target —
     // and hide it on every other pan, so a moved target can't leave a stale
     // dock (#4409). `setter` is setCwPanelVisible or setRttyPanelVisible.
@@ -1193,7 +1210,7 @@ private:
     // Net Reminder Scheduler (MainWindow_Nets.cpp).
     void initNetScheduler();
     void showNetSchedulerDialog();
-    void persistNetSchedule(const QList<NetEntry>& nets);
+    QJsonObject handleNetReminder(const QString& action, const QJsonObject& params);
     void tuneToNet(const NetEntry& entry);
     void onNetReminderDue(const NetEntry& entry, const QDateTime& occurrenceUtc);
     MemoryEntry captureCurrentNetPreset() const;
@@ -1498,6 +1515,8 @@ private:
 #endif
     CwRxModel         m_cwDecoder;
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
+    std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
+    QPointer<TuningIndicatorBar> m_tuningBarShown;
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
@@ -1935,6 +1954,7 @@ private:
     QPointer<RadioHealthDialog> m_radioHealthDialog;
     QPointer<NetSchedulerDialog> m_netSchedulerDialog;
     NetScheduler* m_netScheduler{nullptr};
+    NetScheduleService* m_netService{nullptr};
     NetReminderBanner* m_netReminderBanner{nullptr};
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;
@@ -2116,6 +2136,8 @@ private:
     quint64 m_splitCreateTicket{0};
     quint64 m_splitCreateRevision{0};
     CreatedSliceReceipt m_splitCreatedSlice;
+    // The pan split opened for its TX receiver (one receiver per pan, #7669).
+    QPointer<PanadapterModel> m_splitCreatedPan;
     QPointer<SliceModel> m_splitRxIdentity;
     int  m_splitRxSliceId{-1};
     int  m_splitTxSliceId{-1};
@@ -2382,11 +2404,15 @@ private:
     // its enable state back onto PROC, and the shared ClientEq enables back onto
     // the graphic EQ. Neither has a change notification.
     QTimer m_hostVoiceChainTimer;
-    // Last PROC state pushed onto that compressor, so the NOR/DX/DX+ presets are
-    // only written when the operator actually changed the level (they overwrite
-    // the Aetherial strip's compressor settings, which share the object).
-    bool m_lastAppliedProcEnable{false};
-    int  m_lastAppliedProcLevel{-1};
+    // The PROC level that compressor is taken to hold, so a NOR/DX/DX+ preset
+    // is only written over the Aetherial strip's settings when the operator's
+    // level differs from it (procCompressorStep). -1: unset, seeded on the next
+    // host-modulating connect (procOnConnect, procAppliedLevelOnOtherConnect).
+    int  m_procAppliedLevel{-1};
+    // An operator PROC move made with no radio connected; the next
+    // host-modulating connect re-pushes it (procOnConnect). A connect to a
+    // radio that runs PROC itself clears it.
+    bool m_procMovedWhileAway{false};
     // True once a Flex-shaped voice control has written into the shared
     // ClientEq/ClientComp in this process, so they hold OUR layout. Gates the
     // connect-time re-push and the family-swap unwind

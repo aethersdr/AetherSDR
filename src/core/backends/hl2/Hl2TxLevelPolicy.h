@@ -13,12 +13,34 @@ namespace AetherSDR::hl2 {
 
 // ---- Microphone gain -------------------------------------------------------
 
-// The Phone applet's MIC slider (0..100) as dB of gain. 50 is unity (a radio
-// with nothing stored leaves the modulator at 1.0), so it must not move.
-// Below 50: 0.4 dB/step to -20 dB. Above 50: 0.8 dB/step to +40 dB, because
-// the ALC has no makeup gain and speech (~-32 dBFS) is ~31 dB short of its
-// 0.95 target. The join at 50 is continuous in value, not slope;
-// hl2_tx_level_policy_test pins it. Level 0 is a mute (micSliderToLinear).
+// The MIC slider is the client PC mic gain, as on a Flex with a PC microphone:
+// a 0..100 % attenuator in TxVoiceProcessor after the strip (gui/PcMicGain.h).
+// The modulator's mic gain is unity for every source. A radio with nothing
+// stored starts here, the Flex PcMicGain default.
+inline constexpr int kMicLevelDefaultPercent = 100;
+
+// The slider's attenuation in dB (0 at 100 %); -100 stands for the mute at 0,
+// so a health row stays numeric.
+[[nodiscard]] inline double micPercentToGainDb(int percent) noexcept
+{
+    if (percent <= 0)
+        return -100.0;
+    const int clamped = percent > 100 ? 100 : percent;
+    return 20.0 * std::log10(static_cast<double>(clamped) / 100.0);
+}
+
+// ---- Persisted level migration ---------------------------------------------
+
+// What a legacy stored `micLevel` means. Curve 1: +/-20 dB about 50 at
+// 0.4 dB/step. Curve 2: lower leg unchanged, upper leg +40 dB at 0.8 dB/step,
+// applied in the modulator. Curve 3: the client attenuator in percent. The
+// percent is now stored under `micPercent` and micLevel is no longer written
+// (an older build would read it as curve-2 gain); this constant only reads
+// legacy documents. A curve number, not a schema version.
+inline constexpr int kMicLevelCurve = 3;
+
+// A curve-2 position as dB of modulator gain. Kept only to migrate stored
+// levels (micPercentFromCurve2); nothing applies it on the air.
 [[nodiscard]] constexpr double micSliderToGainDb(int level) noexcept
 {
     const int clamped = level < 0 ? 0 : (level > 100 ? 100 : level);
@@ -26,12 +48,7 @@ namespace AetherSDR::hl2 {
     return fromUnity <= 0.0 ? fromUnity * 0.4 : fromUnity * 0.8;
 }
 
-// The slider as the modulator's linear multiplier; level 0 mutes. Applies to
-// Microphone and ClientLeveled audio (voice, AX.25, TCI/DAX), not the WSPR
-// pump (Hl2TxDsp substitutes 1.0), so 0 does not silence a beacon. The ALC
-// only reduces, and reduction has no attack constant (Hl2TxAlc.h), so a
-// full-scale source at the slider top is limited by the ALC, not flat-topped
-// by the modulator clamp; hl2_txdsp_test's slider-top case asserts it.
+// A curve-2 position as a linear multiplier; 0 was a mute.
 [[nodiscard]] inline double micSliderToLinear(int level) noexcept
 {
     if (level <= 0)
@@ -39,24 +56,16 @@ namespace AetherSDR::hl2 {
     return std::pow(10.0, micSliderToGainDb(level) / 20.0);
 }
 
-// ---- Persisted level migration ---------------------------------------------
-
-// The curve micSliderToGainDb implements, stored with persisted levels.
-// Curve 1: +/-20 dB at 0.4 dB/step. Curve 2: lower leg unchanged, upper leg
-// +40 dB at 0.8 dB/step. A curve number (what a stored number means), not a
-// schema version (what keys exist).
-inline constexpr int kMicLevelCurve = 2;
-
-// A curve-1 slider position re-expressed on curve 2 so it puts the same gain on
-// the air (curve-1 80 = +12 dB; raw 80 on curve 2 would be +24 dB). Identity
-// at and below 50. Odd positions round up, at most 0.4 dB above the old level.
-[[nodiscard]] constexpr int micLevelFromCurve1(int level) noexcept
+// A curve-1 or curve-2 position on curve 3 (the two agree at and below 50).
+// Gain (above 50) cannot be expressed by an attenuator and becomes 100 %; at or
+// below 50 the percent with the same attenuation, nearest; 0 stays a mute.
+[[nodiscard]] inline int micPercentFromCurve2(int level) noexcept
 {
-    if (level <= 50)
-        return level;
-    const int clamped = level > 100 ? 100 : level;
-    // +1 before the integer divide is round-half-up on a non-negative value.
-    return 50 + (clamped - 50 + 1) / 2;
+    if (level > 50)
+        return 100;
+    if (level <= 0)
+        return 0;
+    return static_cast<int>(std::lround(100.0 * micSliderToLinear(level)));
 }
 
 // ---- Forward-power peak hold -----------------------------------------------

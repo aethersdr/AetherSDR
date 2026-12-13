@@ -52,4 +52,33 @@ inline Kpa500IndicatorState kpa500IndicatorState(
     return            {QStringLiteral("–"),       QStringLiteral("color.text.secondary")};
 }
 
+// Action a left-click on the indicator performs (#7549).
+// controlBlocked = !Kpa500Connection::controlAvailable()
+enum class Kpa500ClickAction { None, Operate, Standby, ClearFault };
+
+inline Kpa500ClickAction kpa500ClickAction(const QString& label, bool controlBlocked)
+{
+    if (controlBlocked) {
+        return Kpa500ClickAction::None;
+    }
+    if (label == QStringLiteral("OPERATE")) {
+        return Kpa500ClickAction::Standby;
+    }
+    if (label == QStringLiteral("STANDBY")) {
+        return Kpa500ClickAction::Operate;
+    }
+    if (label == QStringLiteral("FAULT")) {
+        return Kpa500ClickAction::ClearFault;
+    }
+    return Kpa500ClickAction::None;
+}
+
+// Returns true when a left-click on the indicator is honored: the label is one
+// of the three actionable states AND control is fully available. (#7549)
+// controlBlocked = !Kpa500Connection::controlAvailable()
+inline bool kpa500IsActionable(const QString& label, bool controlBlocked)
+{
+    return kpa500ClickAction(label, controlBlocked) != Kpa500ClickAction::None;
+}
+
 } // namespace AetherSDR

@@ -176,7 +176,7 @@ A sortable table of every spot from every source.
 | Band | Band |
 | Source | Cluster, RBN, WSJT-X, POTA, N1MM or FreeDV |
 
-- **Bands:** checkboxes filter the list by band; they are saved.
+- **Bands:** checkboxes filter the list by band, one for every amateur band from 2200m to 3cm (70 cm is labelled `440`); they are saved. A spot outside every band, for example at 6.0 MHz, has no band and is always shown.
 - **Sorting:** click any column header. Click **Time** to go back to time order.
 - **Column visibility:** right-click the header to show or hide Mode, Comment, Spotter, Band and Source. Time, Freq and DX Call are always shown. Your choice is saved.
 - **Auto-scroll:** newest spots are at the **top** when sorted by Time (newest first). The list follows whichever end the newest spot is on; sorting by any other column stops auto-scroll so the view stays put.

@@ -978,12 +978,12 @@
       "source": [
         {
           "file": "src/core/backends/icom/IcomSession.cpp",
-          "line": 194,
+          "line": 195,
           "text": "session failed:"
         },
         {
           "file": "src/core/backends/icom/IcomSession.cpp",
-          "line": 274,
+          "line": 275,
           "text": "the radio rejected the username or password"
         }
       ]
@@ -1000,7 +1000,7 @@
       "source": [
         {
           "file": "src/core/backends/icom/IcomSession.cpp",
-          "line": 413,
+          "line": 414,
           "text": "the radio released the serial and audio streams; "
         }
       ]
@@ -1017,7 +1017,7 @@
       "source": [
         {
           "file": "src/core/backends/icom/IcomStream.cpp",
-          "line": 144,
+          "line": 145,
           "text": "radio is not answering RS-BA1 on that port."
         }
       ]

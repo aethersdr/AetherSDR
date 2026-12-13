@@ -8,6 +8,7 @@
 
 #include <QDateTime>
 #include <QMap>
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -53,6 +54,7 @@ public:
     // when no document exists). Defaults to LocalMemoryStore::defaultFilePath().
     // Setting it drops the loaded state so the next load() re-evaluates.
     void setFilePath(const QString& path);
+    quint64 generation() const { return m_generation; }
     QString filePath() const { return m_filePath; }
 
     // Read the bank from disk. Idempotent: a second call without an intervening
@@ -80,9 +82,10 @@ public:
         QString message;
         int index{-1};
     };
-    EditResult createEntry(const MemoryEntry& entry);
-    EditResult updateEntry(int index, const MemoryPatch& patch);
-    EditResult removeEntry(int index);
+    enum class SavePolicy { Debounced, BeforePublish };
+    EditResult createEntry(const MemoryEntry& entry, SavePolicy policy = SavePolicy::Debounced);
+    EditResult updateEntry(int index, const MemoryPatch& patch, SavePolicy policy = SavePolicy::Debounced);
+    EditResult removeEntry(int index, SavePolicy policy = SavePolicy::Debounced);
 
     // RadioModel's post-decode view of a slot, and the authoritative one.
     void record(int index, const MemoryEntry& entry);
@@ -110,12 +113,11 @@ signals:
 private:
     int allocateSlot() const;
     void scheduleSave();
-    // Concurrent-writer detection, database edition: the document's savedAt
-    // stamp is snapshotted at load and after each of our own writes, and
-    // compared before the next write. Best-effort, not a lock — see flush().
-    void rememberDocumentState();
+    EditResult edit(int index, std::optional<MemoryEntry> entry, SavePolicy policy);
+    bool persist(const QMap<int, MemoryEntry>& entries);
     bool foreignWriteDetected() const;
 
+    quint64 m_generation{0};
     QString m_filePath;
     QMap<int, MemoryEntry> m_entries;
     QTimer m_saveTimer;
@@ -127,8 +129,8 @@ private:
     // load(), which explains why these must be two flags and not one.
     bool m_writable{true};
     bool m_dirty{false};
-    // The document's savedAt as of the last read or our own last write.
-    QString m_seenSavedAt;
+    // Compare the exact document, including rows without a savedAt stamp.
+    QJsonObject m_seenDocument;
 };
 
 }  // namespace AetherSDR

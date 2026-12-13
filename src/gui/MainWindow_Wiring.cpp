@@ -36,6 +36,7 @@
 #include "PanCloseCenterLock.h"
 #include "PanRecenterPolicy.h"
 #include "PanViewLockPolicy.h"
+#include "SplitEntryPolicy.h"
 #include "ViewLockSettings.h"
 #include "PanadapterApplet.h"
 #include "ReceiveCaptureAction.h"
@@ -48,6 +49,7 @@
 #include "DisplaySquelchRouting.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxProcApplet.h"
 #include "BandApplet.h"
 #include "AmpApplet.h"
 #include "AcomApplet.h"
@@ -83,6 +85,7 @@
 #include "SpectrumWidget.h"
 #include "core/AdaptiveFilterEngine.h"
 #include "VfoWidget.h"
+#include "TuningIndicatorBar.h"
 #include "core/BandStackSettings.h"
 #include "core/AppSettings.h"
 #include "core/NnrSettings.h"
@@ -1993,7 +1996,7 @@ bool MainWindow::reattachSliceVisualsToPanadapter(SliceModel* s)
             targetVfo->setHasLmsNoiseFilters(m_radioModel.hasLmsNoiseFilters());
             targetVfo->setHasManualNotch(m_radioModel.hasManualNotch());
             targetVfo->setHasHostNoiseBlanker(m_radioModel.hasHostNoiseBlanker());
-            targetVfo->setRadioFilterControl(m_radioModel.radioFilterControl());
+            targetVfo->setRadioFilterControl(m_radioModel.radioFilterControl(s->sliceId()));
             targetVfo->setRadioFilterWidths(m_radioModel.radioFilterWidthsHz());
             wireVfoWidget(targetVfo, s);
             targetVfo->setDiversityAllowed(m_radioModel.isDiversityAllowed());
@@ -2078,10 +2081,11 @@ void MainWindow::refreshTunerPortFrequency()
     }
     // The KPA1500 follows whichever slice holds the TX flag (split, XIT and
     // FM offset included); band changes are held while transmitting.
-    m_kpa1500Conn.setTxFrequency(kpa1500Khz, transmitting, m_radioModel.isRadioTransmitting());
-    m_kpa500Conn.setTxContext(kpaBand, kpaSource, transmitting);
+    const bool radioTransmitting = m_radioModel.isRadioTransmitting();
+    m_kpa1500Conn.setTxFrequency(kpa1500Khz, transmitting, radioTransmitting);
+    m_kpa500Conn.setTxContext(kpaBand, kpaSource, transmitting, radioTransmitting);
     if (m_appletPanel && m_appletPanel->kpa500Applet()) {
-        m_appletPanel->kpa500Applet()->setRadioTransmitting(transmitting);
+        m_appletPanel->kpa500Applet()->setRadioTransmitting(transmitting || radioTransmitting);
     }
 
     if (!m_appletPanel || !m_appletPanel->tunerApplet()) return;
@@ -2712,7 +2716,7 @@ void MainWindow::onSliceAdded(SliceModel* s)
         vfo->setHasLmsNoiseFilters(m_radioModel.hasLmsNoiseFilters());
         vfo->setHasManualNotch(m_radioModel.hasManualNotch());
         vfo->setHasHostNoiseBlanker(m_radioModel.hasHostNoiseBlanker());
-        vfo->setRadioFilterControl(m_radioModel.radioFilterControl());
+        vfo->setRadioFilterControl(m_radioModel.radioFilterControl(s->sliceId()));
         vfo->setRadioFilterWidths(m_radioModel.radioFilterWidthsHz());
 
         wireVfoWidget(vfo, s);
@@ -2988,6 +2992,18 @@ void MainWindow::onSliceRemoved(int id)
         if (auto* sw = spectrum()) sw->setSplitPair(-1, -1);
         if (SliceModel* rx = m_radioModel.slice(rxId); txRemoved && rx && rx == originalRx) {
             if (!m_radioModel.txSlice()) { rx->setTxSlice(true); }
+        }
+        // The pan split opened for TX (#7669). When the TX side closed, that pan
+        // is the one going now: only forget it. When the RX side closed, close
+        // it, but a turn later: the backend emits sliceRemoved before
+        // panRemoved, so the closing pan still counts here, and the model's
+        // last-pan refusal would not see that this one is the last.
+        const QPointer<PanadapterModel> createdPan = std::exchange(m_splitCreatedPan, {});
+        if (!txRemoved && createdPan) {
+            // A split begun in between leaves the pan to the operator.
+            QTimer::singleShot(0, this, [this, createdPan] {
+                if (!m_splitActive) { closeSplitPan(createdPan); }
+            });
         }
         updateSplitState();
     }
@@ -4136,10 +4152,10 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
         && m_radioModel.declaredBands().contains(bandName, Qt::CaseInsensitive)) {
         // Radio-declared band (RadioModel::declaredBands): pass the name
         // through as the band-stack key (e.g. band=440 on an IC-9700 gateway).
-        // resolveBandStackKey() runs first, so native slots and same-named
-        // user XVTRs win (#4191); a declaring bridge must honour both bare Flex
-        // keys and its declared tokens. CaseInsensitive so "23CM" from
-        // CAT/memory recall matches.
+        // resolveBandStackKey() runs first, so native slots, same-named user
+        // XVTRs (#4191) and a valid user XVTR whose RF lies in the band win; a
+        // declaring bridge must honour both bare Flex keys and its declared
+        // tokens. CaseInsensitive so "23CM" from CAT/memory recall matches.
         stackKey = bandName;
     }
 
@@ -4157,7 +4173,7 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
             << " key=" << stackKey
             << " freq_hint_mhz=" << QString::number(freqMhz, 'f', 6)
             << " mode_hint=" << mode
-            << " xvtr=" << xvtrForBandSummary(bandName, xvtrs);
+            << " xvtr=" << xvtrForBandSummary(stackKey, xvtrs);
         // A band stack restore is radio-authoritative and may carry a dBm
         // range different from a just-released scale drag. Abandon that
         // client request before the band command so the restored range
@@ -6868,6 +6884,27 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     w->setSlice(s);
     w->setAntennaList(m_radioModel.antennaList());
     w->setTransmitModel(&m_radioModel.transmitModel());
+    applyTuningIndicator(); // a new or moved flag of the active slice gets the bar
+}
+
+void MainWindow::applyTuningIndicator()
+{
+    TuningIndicatorBar* target = nullptr;
+    if (m_tuningIndicator) {
+        SliceModel* s = m_radioModel.slice(m_tuningIndicator->sliceId());
+        SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
+        if (VfoWidget* vfo = sw ? sw->vfoWidget(s->sliceId()) : nullptr) {
+            target = vfo->tuningIndicatorBar();
+        }
+    }
+    // Only the active slice's flag shows the bar: the model reads that slice's audio.
+    if (m_tuningBarShown && m_tuningBarShown != target) {
+        m_tuningBarShown->setReading({});
+    }
+    m_tuningBarShown = target;
+    if (target) {
+        target->setReading(m_tuningIndicator->reading());
+    }
 }
 
 // wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently
@@ -7929,9 +7966,9 @@ void MainWindow::wireMeters()
     // the first connected().
     //
     // Deliberately absent from this block: any transmit-path wiring (the API
-    // has no keying endpoint), and any control of the operational interface or
-    // the tuner (the former can cut the amp off from its radio; the latter is
-    // read-only in the API).
+    // has no keying endpoint; the tune request below only asks the amplifier to
+    // tune and keys nothing), and any control of the operational interface (it
+    // can cut the amp off from the radio that drives it).
     connect(&m_rfkitConn, &RfkitConnection::connected, this, [this]() {
         m_appletPanel->rfkitApplet()->setConnected(true);
         m_appletPanel->setRfkitVisible(true);
@@ -7955,6 +7992,14 @@ void MainWindow::wireMeters()
     connect(m_appletPanel->rfkitApplet(), &RfkitApplet::errorResetRequested, this, [this]() {
         m_rfkitConn.resetError();
     });
+    connect(m_appletPanel->rfkitApplet(), &RfkitApplet::tuneRequested, this, [this]() {
+        m_rfkitConn.startTune();
+    });
+
+    // The TUNE button is the operator's own statement, never a probe: off unless
+    // they ticked "Amplifier runs the modified server (TUNE)".
+    m_rfkitConn.setTuneEnabled(
+        PeripheralSettings::deviceInt("Rfkit", "ModifiedServer", 0) != 0);
 
     // Startup auto-connect from saved Peripherals settings — same reasoning as
     // the other direct amplifiers: the Flex radio has no idea this amplifier
@@ -8322,6 +8367,7 @@ void MainWindow::wireMeters()
         if (selection.source != m_sharedTxMeterSource) {
             m_sharedTxMeterSource = selection.source;
             m_appletPanel->setMeterTxValues(0.0f, 1.0f);
+            m_appletPanel->meterSourceChanged();
             m_ampRelayTxStamp.invalidate();
 #ifdef HAVE_HIDAPI
             m_tmate2TxWatts = 0.0f;
@@ -8433,17 +8479,60 @@ void MainWindow::wireMeters()
         if (present) updatePgxlStyle();
     });
 
-    // KPA500 main-window indicator — RFC #7092.
+    // KPA500 main-window indicator — RFC #7092, click action RFC #7549.
     // Six states in priority order: FAULT > TX > OPERATE > STANDBY > OFF > "–".
-    // Passive widget; show/hide on detectedChanged only (not on radio-disconnect teardown).
+    // Clickable: OPERATE↔STANDBY and FAULT→clearFault; click ignored when !controlAvailable().
+    // Show/hide on detectedChanged only (not on radio-disconnect teardown).
     auto updateKpa500Style = [this, setIndicatorStyle](bool force) {
         const bool live = m_kpa500Conn.isConnected() && m_kpa500Conn.isResponding();
         const auto [label, token] = kpa500IndicatorState(
             m_kpa500Conn.lastStatus(), live, m_kpa500Conn.hasLiveTxMeters());
-        if (!force && m_kpa500StateLabel->text() == label) {
+        const auto clickAction = kpa500ClickAction(label, !m_kpa500Conn.controlAvailable());
+        const Qt::CursorShape wantedCursor = clickAction != Kpa500ClickAction::None
+            ? Qt::PointingHandCursor : Qt::ArrowCursor;
+        // Compute action text once — shared by the tooltip and accessible description
+        // so the two cannot drift. Blocked states in the click cycle show the reason;
+        // transmitActive() identifies the transmit case so other blocking conditions
+        // (power-off pending, power-check mode, non-responding link) get a neutral
+        // message rather than the misleading "while transmitting". (#7549)
+        QString actionText;
+        if (clickAction == Kpa500ClickAction::Standby) {
+            actionText = tr("Click to switch to Standby");
+        } else if (clickAction == Kpa500ClickAction::Operate) {
+            actionText = tr("Click to switch to Operate");
+        } else if (clickAction == Kpa500ClickAction::ClearFault) {
+            actionText = tr("Click to clear fault");
+        } else if (kpa500ClickAction(label, false) != Kpa500ClickAction::None) {
+            // State is in the click cycle but control is blocked — give the reason.
+            if (m_kpa500Conn.maintenanceBusy()) {
+                actionText = tr("Unavailable during amplifier maintenance");
+            } else if (m_kpa500Conn.transmitActive()) {
+                actionText = tr("Unavailable while transmitting");
+            } else if (!m_kpa500Conn.lastStatus().forwardPowerW.has_value()) {
+                actionText = tr("Waiting for amplifier power readback");
+            } else {
+                actionText = tr("Unavailable");
+            }
+        }
+        // Skip full re-paint when label, cursor, and action text are all unchanged.
+        // actionText catches reason changes (e.g. maintenance→transmit) where the
+        // cursor stays at arrow and the label stays the same. (#7549)
+        if (!force && m_kpa500StateLabel->text() == label
+                && m_kpa500Container->cursor().shape() == wantedCursor
+                && m_kpa500Container->accessibleDescription() == actionText) {
             return;
         }
         setIndicatorStyle(m_kpa500Indicator, m_kpa500StateLabel, label, token);
+        m_kpa500Container->setCursor(wantedCursor);
+        // Tooltip: "Elecraft KPA500" with the action or reason on the second line,
+        // or just the plain name when no action is available.
+        if (!actionText.isEmpty())
+            m_kpa500Container->setToolTip(tr("Elecraft KPA500\n%1").arg(actionText));
+        else
+            m_kpa500Container->setToolTip(tr("Elecraft KPA500"));
+        // Accessible description per-state (docs/a11y.md, #7549).
+        if (m_kpa500Container->accessibleDescription() != actionText)
+            m_kpa500Container->setAccessibleDescription(actionText);
         // Accessibility: state word in the name, not just color (docs/a11y.md).
         m_kpa500Container->setAccessibleName(
             QStringLiteral("KPA500: %1").arg(
@@ -8461,6 +8550,12 @@ void MainWindow::wireMeters()
     connect(&m_kpa500Conn, &Kpa500Connection::statusUpdated, this,
             [updateKpa500Style](const AetherSDR::Kpa500::Status&) { updateKpa500Style(false); });
     connect(&m_kpa500Conn, &Kpa500Connection::respondingChanged, this,
+            [updateKpa500Style]() { updateKpa500Style(false); });
+    // controlAvailabilityChanged fires whenever controlAvailable() may have changed:
+    // on transmit state, maintenance busy/done, and power-check mode transitions.
+    // The cursor, tooltip and description update immediately; the click gate reads
+    // the live value regardless. (#7549)
+    connect(&m_kpa500Conn, &Kpa500Connection::controlAvailabilityChanged, this,
             [updateKpa500Style]() { updateKpa500Style(false); });
 
     // Drain current and PA heatsink temperature, relayed by the radio as the
@@ -8631,31 +8726,69 @@ void MainWindow::onSpectrumReadyForAdaptiveFilter(quint32 streamId,
 
 // ─── Split entry, audio memory and offsets (#2242, #311) ────────────────────
 
+namespace {
+
+// The facts SplitEntryPolicy decides on, read from the model in one place so
+// enterSplit() and splitEntryBlocker() cannot drift apart (#7669).
+AetherSDR::SplitEntryPolicy::Decision splitEntryDecision(const RadioModel& model,
+                                                         bool splitActive, int rxSliceId)
+{
+    const RadioCapabilities caps = model.backendCapabilities();
+    AetherSDR::SplitEntryPolicy::Inputs in;
+    in.splitActive = splitActive;
+    in.connected = model.isConnected();
+    in.canTransmit = caps.canTransmit;
+    in.canCreateSlices = caps.canCreateSlices;
+    in.canCreatePan = caps.panLifecycleControl
+        && caps.panLifecycleControl->supports(PanLifecycleAction::Create);
+    in.canSplitOnNewReceiver = caps.panLifecycleControl
+        && caps.panLifecycleControl->splitOnNewReceiver
+            == PanLifecycleControl::SplitOnNewReceiver::Supported;
+    in.txMoveRefusedWhileKeyed = model.isRadioTransmitting() && caps.txSliceControl
+        && caps.txSliceControl->changeWhileKeyed
+            == RadioCapabilities::TxSliceControl::ChangeWhileKeyed::Refused;
+    in.slices = static_cast<int>(model.slices().size());
+    in.maxSlices = model.maxSlices();
+    in.rxSliceExists = model.slice(rxSliceId) != nullptr;
+    return AetherSDR::SplitEntryPolicy::decide(in);
+}
+
+} // namespace
+
 void MainWindow::enterSplit(int rxSliceId, std::optional<double> offsetMhz)
 {
-    if (m_splitActive) return;
-    const RadioCapabilities caps = m_radioModel.backendCapabilities();
-    if (!m_radioModel.isConnected() || !caps.canCreateSlices || !caps.canTransmit) {
-        qCWarning(lcDevices) << "Split entry ignored: independent TX-slice creation is unavailable";
+    using AetherSDR::SplitEntryPolicy::Refusal;
+    using AetherSDR::SplitEntryPolicy::Route;
+    const auto decision = splitEntryDecision(m_radioModel, m_splitActive, rxSliceId);
+    if (decision.refusal == Refusal::Unsupported) {
+        qCWarning(lcDevices) << "Split entry ignored: no transmit slice can be created for split";
         showUnsupportedControlNotice();
         return;
     }
-    // Entering split: this slice becomes RX, create a new TX slice
-    if (m_radioModel.slices().size() >= m_radioModel.maxSlices())
+    if (decision.refusal == Refusal::TransmitKeyed) {
+        showPanadapterInterlockNotification(tr("TX slice can't change while transmitting."),
+                                            QStringLiteral("split-keyed"));
         return;
+    }
+    if (decision.route == Route::Refused) { return; }
     auto* rxSlice = m_radioModel.slice(rxSliceId);
     if (!rxSlice) return;
-
-    // Create TX slice on the SAME pan as the RX slice
-    QString panId = rxSlice->panId();
-    if (panId.isEmpty())
-        panId = m_panStack ? m_panStack->activePanId() : m_radioModel.panId();
 
     // CW split: offset 1 kHz up (convention). Other modes: 5 kHz up. A Split
     // Up N control passes its own offset instead (#311).
     const double offset =
         offsetMhz.value_or(isCwMode(rxSlice->mode()) ? 0.001 : 0.005);
     const double txFreq = rxSlice->frequency() + offset;
+
+    if (decision.route == Route::ReceiverOnNewPan) {
+        enterSplitOnNewReceiver(rxSlice, txFreq);
+        return;
+    }
+
+    // Create TX slice on the SAME pan as the RX slice
+    QString panId = rxSlice->panId();
+    if (panId.isEmpty())
+        panId = m_panStack ? m_panStack->activePanId() : m_radioModel.panId();
 
     m_splitActive = true;
     m_splitRxSliceId = rxSliceId;
@@ -8705,16 +8838,66 @@ QString MainWindow::splitEntryBlocker(int rxSliceId) const
 {
     // The same refusals enterSplit() makes, in words, so a control that cannot
     // act says why instead of just being grey.
-    if (m_splitActive)
-        return tr("A split is already running or being set up.");
-    if (!m_radioModel.isConnected() || !m_radioModel.backendCapabilities().canCreateSlices
-        || !m_radioModel.backendCapabilities().canTransmit)
-        return tr("This radio cannot create a split slice.");
-    if (m_radioModel.slices().size() >= m_radioModel.maxSlices())
-        return tr("No free slice for the transmit side of a split.");
-    if (!m_radioModel.slice(rxSliceId))
-        return tr("No slice to split.");
+    using AetherSDR::SplitEntryPolicy::Refusal;
+    switch (splitEntryDecision(m_radioModel, m_splitActive, rxSliceId).refusal) {
+    case Refusal::None:          return {};
+    case Refusal::AlreadyActive: return tr("A split is already running or being set up.");
+    case Refusal::Unsupported:   return tr("This radio cannot create a split slice.");
+    case Refusal::NoFreeSlice:   return tr("No free slice for the transmit side of a split.");
+    case Refusal::NoSlice:       return tr("No slice to split.");
+    case Refusal::TransmitKeyed: return tr("TX slice can't change while transmitting.");
+    }
     return {};
+}
+
+void MainWindow::enterSplitOnNewReceiver(SliceModel* rxSlice, double txFreqMhz)
+{
+    // One receiver per pan (HL2, #7669): the TX side is a second receiver with
+    // its own pan, opened the way TCI split opens one. Native creation answers
+    // before createPanadapter() returns, so the new slice is found by diffing
+    // the slice list, never by predicting an id.
+    QSet<int> before;
+    for (SliceModel* s : m_radioModel.slices())
+        if (s) before.insert(s->sliceId());
+
+    m_splitActive = true;
+    m_splitRxSliceId = rxSlice->sliceId();
+    m_splitRxIdentity = rxSlice;
+    m_splitRxFrequencyMhz = rxSlice->reportedFrequency();
+    ++m_splitCreateRevision;
+    const QPointer<SliceModel> originalRx(rxSlice);
+
+    const bool requested = m_radioModel.createPanadapter();
+    SliceModel* target = nullptr;
+    for (SliceModel* s : m_radioModel.slices()) {
+        if (s && !before.contains(s->sliceId())) {
+            target = s;
+            break;
+        }
+    }
+    if (!requested || !target || !originalRx || !m_splitActive) {
+        m_splitActive = false;
+        m_splitRxIdentity.clear();
+        m_splitRxSliceId = -1;
+        m_splitTxSliceId = -1;
+        m_splitRxFrequencyMhz = 0.0;
+        updateSplitState();
+        showPanadapterInterlockNotification(
+            tr("Split setup failed: %1").arg(tr("no receiver could be opened for the transmit side.")),
+            QStringLiteral("split-create-failed"));
+        return;
+    }
+
+    m_splitCreatedPan = m_radioModel.panadapter(target->panId());
+    m_splitTxSliceId = target->sliceId();
+    // A new receiver starts as a copy of the first one; split transmits in the
+    // mode the operator is listening in.
+    if (target->mode() != originalRx->mode()) { target->setMode(originalRx->mode()); }
+    applyTuneRequest(target, txFreqMhz, TuneIntent::AbsoluteJump, "split-enter");
+    target->setTxSlice(true);
+    applyAndArmSplitAudio(originalRx, target);
+    updateSplitState();
+    setActiveSlice(target->sliceId());
 }
 
 bool MainWindow::activeSplitPair(SliceModel*& rx, SliceModel*& tx) const
@@ -8741,6 +8924,8 @@ bool MainWindow::activeSplitPair(SliceModel*& rx, SliceModel*& tx) const
     SliceModel* soleRx = nullptr;
     int pairs = 0;
     for (auto it = txByPan.cbegin(); it != txByPan.cend(); ++it) {
+        // A cross-pan split is indexed on both pans. Count it on its TX pan.
+        if (it.key() != it.value()->panId()) { continue; }
         if (auto* partner = rxByPan.value(it.key(), nullptr)) {
             soleTx = it.value();
             soleRx = partner;
@@ -8937,6 +9122,10 @@ void MainWindow::wirePureSignalApplet(IRadioBackend* backend)
     // The applet binds only to an advertised extension and otherwise unbinds.
     if (m_appletPanel && m_appletPanel->pureSignalApplet()) {
         m_appletPanel->pureSignalApplet()->setBackend(backend);
+    }
+    // The HL2 TX proc applet binds on the same rule (hl2.txprocessing).
+    if (m_appletPanel && m_appletPanel->txProcApplet()) {
+        m_appletPanel->txProcApplet()->setBackend(backend);
     }
 }
 

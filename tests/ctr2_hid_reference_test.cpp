@@ -312,8 +312,8 @@ void testExtensionsAgree()
     check(masked.extensions
               == (CTR2_CAP(CTR2_EXT_AUDIO_SPECTRUM) | CTR2_CAP(CTR2_EXT_RELAY_UDP_PORT)
                   | CTR2_CAP(CTR2_EXT_AUDIO_SPECTRUM_LINEAR) | CTR2_CAP(CTR2_EXT_CW_TEXT)
-                  | CTR2_CAP(CTR2_EXT_FIRMWARE)),
-          "the reference keeps only defined extension types");
+                  | CTR2_CAP(CTR2_EXT_FIRMWARE) | CTR2_CAP_TCI),
+          "the reference keeps only defined extension types, and TCI_READY's bit");
     bool linearAgree = CTR2_EXT_AUDIO_SPECTRUM_LINEAR
             == static_cast<int>(MessageType::AudioSpectrumLinear)
         && ctr2_ext_max_length(CTR2_EXT_AUDIO_SPECTRUM_LINEAR)
@@ -420,6 +420,66 @@ void testExtensionsAgree()
     check(ok && out.size() == 2 && out[1].type == MessageType::AudioSpectrum
               && out[1].payload == payload,
           "the application reassembles the reference's extension unchanged");
+}
+
+// TCI links (RFC #7720): TCI_READY, both directions, with and without bit 6.
+void testTciReadyAgrees()
+{
+    check(CTR2_EXT_TCI_READY == static_cast<int>(MessageType::TciReady)
+              && CTR2_CAP_TCI == kTciBit,
+          "the reference and the application agree on TCI_READY and its bit");
+
+    // C reference -> application (device to host): the documented vector.
+    std::vector<Report> fromC;
+    ctr2_tx tx{};
+    ctr2_tx_reset(&tx);
+    check(ctr2_tx_send(&tx, CTR2_EXT_TCI_READY, nullptr, 0, collect, &fromC) == 1,
+          "the reference sends TCI_READY as one report");
+    const Report vector{0xFF, 0x00, 0x00, 0x46, 0x00, 0x01, 0x00, 0x00};
+    check(fromC.size() == 1 && fromC[0] == vector, "TCI_READY, counter 0x00: FF 00 00 46 00 01 00 00");
+    std::uint8_t byte = 0;
+    check(ctr2_tx_send(&tx, CTR2_EXT_TCI_READY, &byte, 1, collect, &fromC) == 0,
+          "the reference refuses a TCI_READY with a payload");
+    std::vector<Message> out;
+    FrameReassembler host;
+    host.setExtensions(kTciBit);
+    check(host.feed(fromC[0], &out) && out.size() == 1 && out[0].type == MessageType::TciReady,
+          "the application takes the reference's TCI_READY under bit 6");
+    FrameReassembler plain;
+    check(!plain.feed(fromC[0], &out) && plain.error() == FrameReassembler::Error::BadType,
+          "and refuses it without bit 6");
+
+    // Application -> C reference: TCI_READY then DATA, and the counter it sets.
+    std::vector<Report> fromApp;
+    FrameEncoder enc;
+    enc.encodeControl(MessageType::TciReady, &fromApp);
+    enc.encodeData(QByteArrayLiteral("vfo:0,0,14074000;"), &fromApp);
+    ctr2_rx rx;
+    ctr2_rx_init(&rx);
+    ctr2_rx_set_extensions(&rx, CTR2_CAP_TCI);
+    std::uint8_t type = 0;
+    const std::uint8_t* data = nullptr;
+    std::uint16_t len = 0;
+    int tciReady = 0;
+    QByteArray text;
+    bool ok = true;
+    for (const Report& r : fromApp) {
+        const ctr2_rx_result res = ctr2_rx_feed(&rx, r.data(), &type, &data, &len);
+        ok = ok && res != CTR2_RX_ERROR;
+        if (res == CTR2_RX_MESSAGE) {
+            tciReady += type == CTR2_EXT_TCI_READY;
+            if (type == CTR2_TYPE_DATA) {
+                text += QByteArray(reinterpret_cast<const char*>(data), len);
+            }
+        }
+    }
+    check(ok && tciReady == 1 && text == QByteArrayLiteral("vfo:0,0,14074000;"),
+          "the reference takes the application's TCI_READY under bit 6, then its DATA");
+    ctr2_rx none;
+    ctr2_rx_init(&none);
+    check(ctr2_rx_feed(&none, fromApp[0].data(), &type, &data, &len) == CTR2_RX_ERROR
+              && none.error == CTR2_ERR_BAD_TYPE,
+          "and refuses TCI_READY without bit 6");
 }
 
 // Firmware: the update session and the version report, both directions.
@@ -541,6 +601,7 @@ int main()
     testConstantsAgree();
     testExtensionsAgree();
     testFirmwareAgrees();
+    testTciReadyAgrees();
     testVectors();
     testCrossInterop();
     testRejectSameInput();

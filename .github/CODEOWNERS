@@ -29,9 +29,10 @@
 #         the canonical .specify copy and the root mirror — GOVERNANCE,
 #         CONTRIBUTING, CODE_OF_CONDUCT, LICENSE) and security controls
 #         (SECURITY*, signing keys, CODEOWNERS itself, CodeQL config,
-#         and the security-sensitive workflows: those that hold release
+#         the security-sensitive workflows: those that hold release
 #         secrets, feed bytes into a signed artifact, or form part of
-#         the scanner's trust chain).
+#         the scanner's trust chain, and the files that define a
+#         release signature).
 #         Deliberately narrow: a path belongs here only if a wrong
 #         change to it alters who decides things or what gets signed.
 # Tier 2 — @aethersdr/infrastructure (currently: @ten9876, @jensenpat,
@@ -64,8 +65,9 @@
 #         @rfoust, @chibondking, @Ozy311, @K5PTB, @nigelfenton, @w5jwp).
 #         AetherSDR source code and anything else not enumerated
 #         above (src/ — including the whole of MainWindow —
-#         third_party/, hal-plugin/, resources/, packaging/,
-#         scripts/), PLUS three directories claimed in full, markdown
+#         third_party/, hal-plugin/, resources/, scripts/, and
+#         packaging/ except its signing files), PLUS three directories
+#         claimed in full, markdown
 #         included: docs/, resources/, and tests/. Broadest collaborator
 #         roster because routine source review benefits from more eyes —
 #         and so does routine review of the tests and documentation that
@@ -322,6 +324,14 @@ packaging/update-signing.pub             @aethersdr/maintainers
 .github/workflows/release-offload.yml    @aethersdr/maintainers
 tools/offload_release_assets.py          @aethersdr/maintainers
 tools/release_manual_signing.py          @aethersdr/maintainers
+
+# The files that define a release signature. package-windows dot-sources
+# authenticode.ps1 in the job holding the Azure signing identity; it picks the
+# files to sign and pins the issuer. installer.iss signs the setup exe and its
+# uninstaller. codesign seals AetherSDR.entitlements into the notarized app.
+packaging/windows/authenticode.ps1       @aethersdr/maintainers
+packaging/windows/installer.iss          @aethersdr/maintainers
+packaging/macos/AetherSDR.entitlements   @aethersdr/maintainers
 
 # NOTE: the AI-instruction files (AGENTS.md, CLAUDE.md, GEMINI.md,
 # .github/copilot-instructions.md, .claude/commands/) and the two release
