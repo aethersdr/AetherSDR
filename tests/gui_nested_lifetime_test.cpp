@@ -1,11 +1,13 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/NetScheduleService.h"
 #include "gui/NetSchedulerDialog.h"
 #include "gui/RxApplet.h"
 #include "gui/ScopedChildWidget.h"
 #include "gui/VfoWidget.h"
 #include "models/SliceModel.h"
 
+#include <QTemporaryDir>
 #include <QAction>
 #include <QApplication>
 #include <QDialog>
@@ -267,7 +269,10 @@ private slots:
             entries.append(entry);
         }
 
-        ScopedChildWidget<NetSchedulerDialog> ownerHolder(entries, [] {
+        QTemporaryDir dir;
+        NetScheduleService service(dir.filePath("nets.json"));
+        for (const auto& entry : entries) { QVERIFY(service.write("add", entry)["ok"].toBool()); }
+        ScopedChildWidget<NetSchedulerDialog> ownerHolder(service, [] {
             return MemoryEntry{};
         });
         NetSchedulerDialog* owner = ownerHolder.get();

@@ -206,6 +206,21 @@ def _map_action_value(usage=None):
     return mapper
 
 
+def _map_action_params(rest):
+    """Map an action and an optional quoted JSON object without splitting its values."""
+    if len(rest) not in (1, 2):
+        sys.exit("error: expected an action and optionally one JSON params object")
+    params = {}
+    if len(rest) == 2:
+        try:
+            params = json.loads(rest[1])
+        except ValueError as exc:
+            sys.exit(f"error: invalid JSON params: {exc}")
+        if not isinstance(params, dict):
+            sys.exit("error: params must be a JSON object")
+    return {"action": rest[0], "params": params}
+
+
 def _map_grab(rest):
     _need(rest, 1, "grab requires a target widget name")
     req = {"target": rest[0]}
@@ -384,6 +399,7 @@ def _map_no_args(rest):
 
 
 MAPPERS = {
+    "net": _map_action_params,
     "verbs": _map_no_args,
     "whoami": _map_no_args,
     "disconnect": _map_no_args,
