@@ -347,6 +347,8 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         pushInitialState();
         emitAllSliceState(true);
         defineMeters();
+        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                             txProcessingFields());
         replayRestoredSession();
         refreshPureSignalAvailability();
         restorePureSignalEnabled();
@@ -415,9 +417,23 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         emit meterUpdate(QStringLiteral("TX:SC_FILT_1"), in);
         emit meterUpdate(QStringLiteral("TX:SC_FILT_2"), out);
     });
+    connect(m_txDsp, &Hl2TxDsp::radioHeldFunctionsChanged, this,
+            &IRadioBackend::txRadioHeldFunctionsChanged);
     connect(m_txDsp, &Hl2TxDsp::alcGain, this, [this](float db) {
         m_alcGainDb = db;
         emit meterUpdate(QStringLiteral("TX:ALCGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::eqPeak, this, [this](float dbfs) {
+        emit meterUpdate(QStringLiteral("TX:EQPEAK"), dbfs);
+    });
+    connect(m_txDsp, &Hl2TxDsp::levelerGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:LEVELERGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::cfcGain, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:CFCGAIN"), db);
+    });
+    connect(m_txDsp, &Hl2TxDsp::compression, this, [this](float db) {
+        emit meterUpdate(QStringLiteral("TX:COMPPEAK"), db);
     });
     connect(m_txDsp, &Hl2TxDsp::micGainChanged, this,
             [this](double linear) { m_appliedMicGainLinear = linear; });
@@ -1416,8 +1432,6 @@ void Hl2Backend::publishIoDsps()
 
 QString Hl2Backend::pureSignalBlocker() const
 {
-    if (!AETHER_HL2_TX_TXA)
-        return tr("Needs the WDSP TXA transmit build");
     if (!m_txAllowed)
         return tr("Transmit is not available on this host");
     if (!m_connected)
@@ -1661,6 +1675,98 @@ void Hl2Backend::invokePureSignal(const QString& verb, quint64 requestId, const 
         emit extensionResult(requestId, pureSignalFields());
 }
 
+QVariantMap Hl2Backend::txProcessingFields() const
+{
+    TxProcessingSettings::LoadStatus status = TxProcessingSettings::LoadStatus::Missing;
+    const TxProcessingSettings s =
+        TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial), &status);
+    QJsonObject doc;
+    TxProcessingSettings::mergeInto(doc, s);
+    const char* stored = "missing";
+    switch (status) {
+    case TxProcessingSettings::LoadStatus::Loaded:      stored = "loaded"; break;
+    case TxProcessingSettings::LoadStatus::Missing:     stored = "missing"; break;
+    case TxProcessingSettings::LoadStatus::NoSerial:    stored = "noSerial"; break;
+    case TxProcessingSettings::LoadStatus::NewerSchema: stored = "newerSchema"; break;
+    case TxProcessingSettings::LoadStatus::Unreadable:  stored = "unreadable"; break;
+    }
+    return QVariantMap{
+        {QStringLiteral("settings"), doc.toVariantMap()},
+        {QStringLiteral("radioId"), m_radioSerial},
+        {QStringLiteral("stored"), QString::fromLatin1(stored)},
+        {QStringLiteral("keyed"), transmitPathBusy()},
+    };
+}
+
+void Hl2Backend::applyTxProcessingWanted(const TxProcessingSettings& s)
+{
+    WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(s);
+    std::string why;
+    if (!WdspChannel::txVoiceStagesValid(wanted, Hl2TxDsp::Config{}.outputSampleRateHz, &why)) {
+        qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
+                              " no voice stages requested:" << QString::fromStdString(why);
+        wanted = {};
+    }
+    m_txStagesWanted = wanted;
+    QMetaObject::invokeMethod(m_txDsp, [dsp = m_txDsp, wanted] {
+        if (!dsp->setTxVoiceStages(wanted)) {
+            qCWarning(lcHl2Tx) << "HL2: the modulator refused the TxProcessing stages";
+        }
+    }, Qt::QueuedConnection);
+    if (m_connected) {
+        defineTxStageMeters(true);
+    }
+}
+
+void Hl2Backend::invokeTxProcessing(const QString& verb, quint64 requestId, const QVariant& arg)
+{
+    const auto refuse = [this, requestId](const QString& reason) {
+        if (requestId != 0)
+            emit extensionError(requestId, reason);
+    };
+    if (verb == QLatin1String("txprocessing.get")) {
+    } else if (verb == QLatin1String("txprocessing.set")) {
+        if (arg.typeId() != QMetaType::QVariantMap)
+            return refuse(QStringLiteral("txprocessing.set: expects the TxProcessing document as a map"));
+        if (transmitPathBusy())
+            return refuse(tr("On the air. Unkey to change."));
+        if (m_radioSerial.isEmpty())
+            return refuse(tr("No radio identity yet: nothing can be stored for this radio."));
+        QStringList issues;
+        const TxProcessingSettings next =
+            TxProcessingSettings::fromJson(QJsonObject::fromVariantMap(arg.toMap()), &issues);
+        if (!issues.isEmpty())
+            return refuse(issues.constFirst());
+        if (const QString invalid = next.validate(); !invalid.isEmpty())
+            return refuse(invalid);
+        const RadioSettingsScope scope(QStringLiteral("hl2"), m_radioSerial);
+        switch (TxProcessingSettings::save(scope, next)) {
+        case TxProcessingSettings::SaveResult::Saved:
+            AppSettings::instance().save();
+            applyTxProcessingWanted(next);
+            break;
+        case TxProcessingSettings::SaveResult::Unchanged:
+            break;
+        case TxProcessingSettings::SaveResult::NewerSchema:
+            return refuse(tr("This radio's TX processing settings come from a newer version; not overwritten."));
+        case TxProcessingSettings::SaveResult::Unreadable:
+            return refuse(tr("This radio's TX processing settings cannot be read; not overwritten."));
+        case TxProcessingSettings::SaveResult::NoSerial:
+            return refuse(tr("No radio identity yet: nothing can be stored for this radio."));
+        case TxProcessingSettings::SaveResult::Invalid:
+            return refuse(tr("Refused: a value is out of range."));
+        case TxProcessingSettings::SaveResult::WriteFailed:
+            return refuse(tr("The settings could not be written."));
+        }
+        emit extensionStatus(QStringLiteral("hl2"), QStringLiteral("txprocessing"),
+                             txProcessingFields());
+    } else {
+        return refuse(QStringLiteral("hl2: unknown verb %1").arg(verb));
+    }
+    if (requestId != 0)
+        emit extensionResult(requestId, txProcessingFields());
+}
+
 void Hl2Backend::clearPureSignalAutoCalibrate()
 {
     if (!m_psAutoCalibrate)
@@ -1799,6 +1905,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.panLifecycleControl = PanLifecycleControl{PanLifecycleControl::Creation::Native,
         {PanLifecycleAction::Create, PanLifecycleAction::Remove}};
     c.panLifecycleControl->txPanCloseWhileKeyed = PanLifecycleControl::TxPanCloseWhileKeyed::Refused;
+    c.panLifecycleControl->splitOnNewReceiver = PanLifecycleControl::SplitOnNewReceiver::Supported;
     c.audioStreamControl = std::nullopt;
     c.radioGraphicEqControl = std::nullopt;
     c.twoToneGenerator = std::nullopt;
@@ -1895,12 +2002,7 @@ RadioCapabilities Hl2Backend::capabilities() const
                                   static_cast<double>(kHl2RatedOutputWatts)}};
     c.independentTxAntenna = IndependentTxAntenna{{txRouteRf1Token()}};
     c.canTransmit = m_txAllowed;
-    c.receiveOnlyModes = {QStringLiteral("SAM"),  QStringLiteral("WBFM"),
-                          QStringLiteral("WFM"),  QStringLiteral("DRM")};
-    if (!AETHER_HL2_TX_TXA) {
-        c.receiveOnlyModes << QStringLiteral("AM")  << QStringLiteral("DSB")
-                           << QStringLiteral("FM")  << QStringLiteral("NFM");
-    }
+    c.receiveOnlyModes = txReceiveOnlyModeStrings();
     c.hostModulates = true;
     c.takesTxAudioOverSeam = true;
     c.hasRadioPttReadback = false;
@@ -1955,6 +2057,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     {
         QVariantMap hl2Ext = c.extensions.value(QStringLiteral("hl2")).toMap();
         hl2Ext.insert(QStringLiteral("puresignal"), 1);
+        hl2Ext.insert(QStringLiteral("txprocessing"), 1);
         c.extensions.insert(QStringLiteral("hl2"), hl2Ext);
     }
     if (m_connected)
@@ -2207,6 +2310,11 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     mp.ditherBit   = m_hw.ditherBitOnWire();
     mp.randomBit   = m_hw.randomBit;
     mp.hasCodec    = m_hw.hasLocalCodec();
+    mp.gatewareSidetone = m_hw.hasGatewareSidetone();
+    mp.sidetoneVolume   = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
+    mp.sidetonePitchHz  = m_cwPitchHz;
+    mp.gatewareKeyer    = m_hw.hasGatewareKeyer();
+    mp.keyer            = m_cwKeyer;
     mp.cl1RefClock = m_hw.cl1RefClock;
     mp.radioSerial = m_radioSerial;
     mp.txRoute     = m_txRoute;
@@ -2257,6 +2365,19 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
         m_txPassbandSentHighHz = txHi;
     }
     m_alcTargetPeak = tc.alcTargetPeak;
+    m_txStagesWanted = {};
+    {
+        const WdspChannel::TxVoiceStages wanted = hl2TxVoiceStagesFrom(
+            TxProcessingSettings::load(RadioSettingsScope(QStringLiteral("hl2"), m_radioSerial)));
+        std::string why;
+        if (WdspChannel::txVoiceStagesValid(wanted, tc.outputSampleRateHz, &why)) {
+            tc.txStages = wanted;
+            m_txStagesWanted = wanted;
+        } else {
+            qCWarning(lcHl2Tx) << "HL2: TxProcessing settings refused by the modulator,"
+                                  " no voice stages requested:" << QString::fromStdString(why);
+        }
+    }
 
     {
         TransmitDelta delta;
@@ -2281,7 +2402,7 @@ void Hl2Backend::beginDspSetup()
 
     const int actualNumRx = m_pendingConnect->actualNumRx;
     Hl2TxDsp* const txDsp = m_txAllowed ? m_txDsp : nullptr;
-    const int total = actualNumRx + ((AETHER_HL2_TX_TXA && txDsp) ? 1 : 0);
+    const int total = actualNumRx + (txDsp ? 1 : 0);
 
     std::vector<Hl2RxDsp*> chains;
     chains.reserve(static_cast<std::size_t>(actualNumRx));
@@ -2330,7 +2451,7 @@ void Hl2Backend::beginDspSetup()
             else
                 break;
         }
-        if (AETHER_HL2_TX_TXA && txDsp && self) {
+        if (txDsp && self) {
             const QString stage = tr("Preparing the transmit chain…");
             const int done = static_cast<int>(chains.size());
             QMetaObject::invokeMethod(self, [self, stage, done, total] {
@@ -2849,10 +2970,32 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
         const TxPassband filter = std::get<TxPassband>(request.value);
         setTxFilter(filter.lowHz, filter.highHz); break;
     }
+    case Field::CwSidetone:
+        m_cwSidetoneOn = std::get<bool>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwMonitorGain:
+        m_cwMonitorGainPct = std::get<int>(request.value);
+        pushGatewareSidetone();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwSpeed:
+        m_cwKeyer.speedWpm = std::get<int>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwIambic:
+        m_cwKeyer.iambic = std::get<bool>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwIambicMode:
+        m_cwKeyer.iambicMode = std::get<int>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
+    case Field::CwSwap:
+        m_cwKeyer.swapPaddles = std::get<bool>(request.value);
+        pushGatewareKeyer();
+        return ReceiveDispatch::LocalOnly;
     case Field::ProcessorEnabled: case Field::ProcessorLevel:
-    case Field::CwSpeed: case Field::CwBreakIn: case Field::CwDelay:
-    case Field::CwSidetone: case Field::CwIambic: case Field::CwIambicMode:
-    case Field::CwSwap: case Field::CwMonitorGain: case Field::CwMonitorPan:
+    case Field::CwBreakIn: case Field::CwDelay: case Field::CwMonitorPan:
         return ReceiveDispatch::LocalOnly;
     case Field::MicInput:
         return std::get<QString>(request.value) == QLatin1String("PC")
@@ -3749,27 +3892,24 @@ void Hl2Backend::applyKeying(bool key, const TxCoordinator::Operation& operation
             && m_txMicPeakMaxDbfs > -139.0f
             && m_txMicPeakMaxDbfs < static_cast<float>(quietBelowDbfs)) {
             const double shortfallDb = targetDbfs - m_txMicPeakMaxDbfs;
-            const double travelLeftDb =
-                micSliderToGainDb(100) - micSliderToGainDb(m_micLevel);
+            const double travelLeftDb = -micPercentToGainDb(m_micLevel);
             if (travelLeftDb >= shortfallDb) {
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
                               << "dBFS — the ALC only reduces, so that audio went"
-                                 " out quiet. Raise mic gain (currently"
-                              << m_micLevel << "of 100).";
+                                 " out quiet. Raise the MIC slider (currently"
+                              << m_micLevel << "%).";
             } else {
                 qCInfo(lcHl2) << "HL2 TX: microphone peaked at" << m_txMicPeakMaxDbfs
                               << "dBFS for the whole transmission, about"
                               << shortfallDb
                               << "dB under the ALC target of" << targetDbfs
-                              << "dBFS, and mic gain is at" << m_micLevel
-                              << "of 100 with only" << travelLeftDb
-                              << "dB of travel left — the slider cannot close"
-                                 " this. Raise the microphone's own level"
-                                 " (AetherVoice input gain, or the mic's own"
-                                 " control) instead.";
+                              << "dBFS, and the MIC slider at" << m_micLevel
+                              << "% can give back only" << travelLeftDb
+                              << "dB. Raise the microphone's input level in the"
+                                 " operating system (or the mic's own control).";
             }
         }
     }
@@ -4069,6 +4209,36 @@ void Hl2Backend::logRitXit(const char* what, int ddc, bool on, int hz) const
                   << (ddc == m_txDdc ? "(transmit)" : "(receive only)");
 }
 
+void Hl2Backend::pushGatewareSidetone()
+{
+    const bool present = m_hw.hasGatewareSidetone();
+    const int volume = hl2::sidetoneVolumeFor(m_cwSidetoneOn, m_cwMonitorGainPct);
+    if (m_pendingConnect) {
+        m_pendingConnect->mp.gatewareSidetone = present;
+        m_pendingConnect->mp.sidetoneVolume = volume;
+        m_pendingConnect->mp.sidetonePitchHz = m_cwPitchHz;
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, "setGatewareSidetone", Qt::QueuedConnection,
+                                  Q_ARG(bool, present), Q_ARG(int, volume),
+                                  Q_ARG(int, m_cwPitchHz));
+    }
+}
+
+void Hl2Backend::pushGatewareKeyer()
+{
+    const bool present = m_hw.hasGatewareKeyer();
+    if (m_pendingConnect) {
+        m_pendingConnect->mp.gatewareKeyer = present;
+        m_pendingConnect->mp.keyer = m_cwKeyer;
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, [metis = m_metis, present, keyer = m_cwKeyer] {
+            metis->setGatewareKeyer(present, keyer);
+        }, Qt::QueuedConnection);
+    }
+}
+
 void Hl2Backend::setCwPitch(int hz)
 {
     hz = std::clamp(hz, 100, 6000);
@@ -4084,6 +4254,7 @@ void Hl2Backend::setCwPitch(int hz)
         return;
     }
     m_cwPitchHz = hz;
+    pushGatewareSidetone();
 
     for (Receiver& r : m_rx) {
         pushApf(r);
@@ -4255,6 +4426,12 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
                                   Q_ARG(bool, m_hw.ditherBitOnWire()),
                                   Q_ARG(bool, m_hw.randomBit));
     }
+    if (m_hw.hasGatewareSidetone() != before.hasGatewareSidetone()) {
+        pushGatewareSidetone();
+    }
+    if (m_hw.hasGatewareKeyer() != before.hasGatewareKeyer()) {
+        pushGatewareKeyer();
+    }
     if (m_hw.hasLocalCodec() != before.hasLocalCodec()) {
         m_codecHavePrev = false;
         QMetaObject::invokeMethod(m_metis, "setLocalCodec", Qt::QueuedConnection,
@@ -4339,6 +4516,15 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
 {
+    submitTxAudioBlock(int16Stereo, sampleRateHz, source, context,
+                       TxStripFacts::assumedFor(source));
+}
+
+void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                                    TxAudioSource source,
+                                    const TxCoordinator::Context& context,
+                                    const TxStripFacts& strip)
+{
     if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -4367,8 +4553,8 @@ void Hl2Backend::submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
         mono[static_cast<std::size_t>(n)] = 0.5f * (l + r);
     }
     QMetaObject::invokeMethod(m_txDsp,
-                              [dsp = m_txDsp, mono = std::move(mono), source, context] {
-        dsp->processAudioBlock(mono, source, context);
+                              [dsp = m_txDsp, mono = std::move(mono), source, context, strip] {
+        dsp->processAudioBlock(mono, source, context, strip);
     }, Qt::QueuedConnection);
 }
 
@@ -4701,11 +4887,9 @@ void Hl2Backend::setMicGain(int level)
     const bool moved = level != m_micLevel;
     m_micLevel = level;
 
-    const double linear = micSliderToLinear(level);
-
     if (m_txDsp) {
         QMetaObject::invokeMethod(m_txDsp, "setMicGain", Qt::QueuedConnection,
-            Q_ARG(double, linear));
+            Q_ARG(double, 1.0));
         requestDspChainsPublish();
     }
 
@@ -4761,19 +4945,20 @@ namespace {
 {
     const QJsonValue curve = txSetpoints.value(QStringLiteral("micLevelCurve"));
     const int storedCurve = curve.toInt(0);
-    if (curve.isDouble() && storedCurve > 1)
+    if (curve.isDouble() && storedCurve >= AetherSDR::hl2::kMicLevelCurve)
         return level;
     if (!curve.isUndefined() && (!curve.isDouble() || storedCurve < 1)) {
         qCInfo(lcHl2) << "HL2: restored mic level carries a malformed curve"
                       << curve.toVariant() << "- reading it as written";
         return level;
     }
-    const int migrated = AetherSDR::hl2::micLevelFromCurve1(level);
+    const int fromCurve = curve.isDouble() ? storedCurve : 1;
+    const int migrated = AetherSDR::hl2::micPercentFromCurve2(level);
     if (migrated != level)
         qCInfo(lcHl2) << "HL2: restored mic level" << level
-                      << "was stored against mic curve 1; it is"
-                      << migrated << "on curve" << AetherSDR::hl2::kMicLevelCurve
-                      << "- the same gain, a different position";
+                      << "was stored against mic curve" << fromCurve << "; it is"
+                      << migrated << "% on curve" << AetherSDR::hl2::kMicLevelCurve
+                      << "(the client attenuator; gain above unity becomes 100 %)";
     return migrated;
 }
 
@@ -4948,6 +5133,10 @@ void Hl2Backend::invokeExtension(const QString& ns, const QString& verb, quint64
     if (ns == QLatin1String("hl2")) {
         if (verb.startsWith(QLatin1String("puresignal."))) {
             invokePureSignal(verb, requestId, arg);
+            return;
+        }
+        if (verb.startsWith(QLatin1String("txprocessing."))) {
+            invokeTxProcessing(verb, requestId, arg);
             return;
         }
         if (verb == QLatin1String("freqcal.set")) {
@@ -5415,9 +5604,10 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
         m_txRoute == hl2::TxRoute::Rf1 ? QVariant(m_rf1DrivePercent) : QVariant());
 
     section("micLevel", QStringLiteral("Transmit voice chain"));
-    put("micLevel", QStringLiteral("Mic slider (0-100, 50 = unity)"), m_micLevel);
-    put("micGainDb", QStringLiteral("Mic gain requested (dB, continuous mapping)"),
-        micSliderToGainDb(m_micLevel));
+    put("micLevel", QStringLiteral("Mic slider (0-100 %, client PC mic gain, 100 = unity)"),
+        m_micLevel);
+    put("micGainDb", QStringLiteral("Mic gain requested (dB, client attenuator)"),
+        micPercentToGainDb(m_micLevel));
     put("micMuted", QStringLiteral("Mic muted (slider at 0)"), m_micLevel == 0);
     put("micGainAppliedLinear", QStringLiteral("Mic gain at the modulator (linear)"),
         std::isnan(m_appliedMicGainLinear) ? QVariant()
@@ -5428,7 +5618,7 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
             if (m_txAudioEngineGenerated)
                 carried << QStringLiteral("engine-generated (slider bypassed)");
             if (m_txAudioClientLeveled)
-                carried << QStringLiteral("client-leveled (slider applies)");
+                carried << QStringLiteral("client-leveled (slider bypassed)");
             if (carried.isEmpty() && m_txMicPeakMaxDbfs > -139.0f)
                 carried << QStringLiteral("microphone (slider applies)");
             if (carried.isEmpty())
@@ -5683,6 +5873,23 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     m_fwdTotalSkipped = 0;
     m_lnaSessionPin = false;
     m_driveDefaultPercent = -1;
+    m_cwSidetoneOn = state.cwSidetone < 0 ? true : state.cwSidetone != 0;
+    m_cwMonitorGainPct = state.monGainCw >= 0 && state.monGainCw <= 100 ? state.monGainCw : 50;
+    pushGatewareSidetone();
+    m_cwKeyer = hl2::CwKeyerSettings{};
+    if (state.cwSpeed >= 5 && state.cwSpeed <= 100) {
+        m_cwKeyer.speedWpm = state.cwSpeed;
+    }
+    if (state.cwIambic == 0 || state.cwIambic == 1) {
+        m_cwKeyer.iambic = state.cwIambic != 0;
+    }
+    if (state.cwIambicMode == 0 || state.cwIambicMode == 1) {
+        m_cwKeyer.iambicMode = state.cwIambicMode;
+    }
+    if (state.cwSwapPaddles == 0 || state.cwSwapPaddles == 1) {
+        m_cwKeyer.swapPaddles = state.cwSwapPaddles != 0;
+    }
+    pushGatewareKeyer();
     m_rfPowerPercent = 100;
     m_sampleRateHz = 48000;
     m_currentBandKey.clear();
@@ -5735,8 +5942,8 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
                       << hl2::kLnaDefaultGainDb << "dB";
     }
 
-    m_autoRfGainWanted =
-        rfGain.value(QStringLiteral("autoEnabled")).toBool(false);
+    m_autoRfGainWanted = rfGain.value(QStringLiteral("autoEnabled"))
+                             .toBool(kAutoRfGainArmedByDefault);
     const QJsonObject lnaByBand =
         rfGain.value(QStringLiteral("lnaDbByBand")).toObject();
     for (auto it = lnaByBand.constBegin(); it != lnaByBand.constEnd(); ++it)
@@ -5794,13 +6001,20 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
         emit transmitChanged(delta);
     }
 
-    if (txSetpoints.contains(QStringLiteral("micLevel"))) {
-        const QJsonValue raw = txSetpoints.value(QStringLiteral("micLevel"));
+    const bool hasPercent = txSetpoints.contains(QStringLiteral("micPercent"));
+    const QString micKey = hasPercent ? QStringLiteral("micPercent")
+                                      : QStringLiteral("micLevel");
+    if (!txSetpoints.contains(micKey)) {
+        m_restoredMicLevel = kMicLevelDefaultPercent;
+    } else {
+        const QJsonValue raw = txSetpoints.value(micKey);
         const int level = raw.toInt(-1);
         if (raw.isDouble() && level >= 0 && level <= 100) {
-            m_restoredMicLevel = migrateRestoredMicLevel(level, txSetpoints);
+            m_restoredMicLevel = hasPercent
+                ? level
+                : migrateRestoredMicLevel(level, txSetpoints);
         } else {
-            qCInfo(lcHl2) << "HL2: dropping invalid restored mic level"
+            qCInfo(lcHl2) << "HL2: dropping invalid restored" << micKey
                           << raw.toVariant();
         }
     }
@@ -6152,8 +6366,7 @@ RestoredRadioState Hl2Backend::currentOperatingState() const
         txSetpoints.insert(QStringLiteral("filterHighHz"), m_txFilterHighHz);
     }
 
-    txSetpoints.insert(QStringLiteral("micLevel"), m_micLevel);
-    txSetpoints.insert(QStringLiteral("micLevelCurve"), kMicLevelCurve);
+    txSetpoints.insert(QStringLiteral("micPercent"), m_micLevel);
     QJsonArray receivers;
     for (std::size_t i = 0; i < m_rx.size(); ++i) {
         QJsonObject entry = receiverMemoryJson(m_rx[i]);
@@ -6699,6 +6912,36 @@ void Hl2Backend::defineMeters()
         -140.0, 0.0,   QStringLiteral("Modulated transmit IQ, the modulator's output"));
     def(12, QStringLiteral("RAD"), QStringLiteral("PACURRENT"), QStringLiteral("Amps"),
         0.0, hl2PaCurrentAmps(4095), QStringLiteral("PA drain current"));
+    defineTxStageMeters(false);
+}
+
+void Hl2Backend::defineTxStageMeters(bool withdrawUnwanted)
+{
+    auto def = [this, withdrawUnwanted](bool wanted, int index, const QString& name,
+                                        const QString& unit,
+                      double low, double high, const QString& desc) {
+        if (!wanted) {
+            if (withdrawUnwanted) {
+                emit meterRemoved(index);
+            }
+            return;
+        }
+        MeterDef d;
+        d.index = index;
+        d.source = QStringLiteral("TX");
+        d.name = name;
+        d.unit = unit;
+        d.low = low;
+        d.high = high;
+        d.description = desc;
+        emit meterDefined(d);
+    };
+    def(m_txStagesWanted.eq.enabled, 13, QStringLiteral("EQPEAK"), QStringLiteral("dBFS"),
+        -100.0, 0.0, QStringLiteral("Transmit EQ output peak (radio's EQ)"));
+    def(m_txStagesWanted.leveler.enabled, 14, QStringLiteral("LEVELERGAIN"), QStringLiteral("dB"),
+        0.0, WdspChannel::kTxLevelerMaxGainDb, QStringLiteral("Gain the radio's leveler applies"));
+    def(m_txStagesWanted.cfc.enabled, 15, QStringLiteral("CFCGAIN"), QStringLiteral("dB"),
+        -20.0, 20.0, QStringLiteral("CFC: loudest bin relative to its limit"));
 }
 
 void Hl2Backend::publishTelemetry(const Hl2Telemetry& t)

@@ -48,6 +48,7 @@ void LocalMemoryBank::setFilePath(const QString& path)
     // Anything pending belongs to the OLD file — write it there before moving,
     // or switching paths (only tests do today) would silently discard it.
     flush();
+    ++m_generation;
     m_filePath = path;
     m_loaded = false;
     m_entries.clear();
@@ -63,32 +64,26 @@ void LocalMemoryBank::load()
     // left FROZEN afterwards — the document's existence is the migration
     // marker, matching the frozen-XML contract the settings store itself uses.
     int storedRowVersion = 0;
+    using Status = AppSettings::FeatureReadStatus;
+    Status status;
     const QJsonObject doc = AppSettings::instance().radioFeatureExact(
         LocalMemoryStore::documentFamily(), QString(),
-        LocalMemoryStore::documentFeature(), &storedRowVersion);
+        LocalMemoryStore::documentFeature(), &storedRowVersion, &status);
 
     LocalMemoryStore::ParseResult parsed;
     bool importedFromLegacy = false;
-    if (!doc.isEmpty()) {
-        if (storedRowVersion > LocalMemoryStore::kFormatVersion) {
-            // The ROW version guards too, not just the envelope's own body
-            // version (PR #4623 review, nigelfenton's probe): a future build
-            // that bumps the column while keeping the envelope shape must get
-            // the same read-only refusal, or this build overwrites a document
-            // it cannot fully represent. Belt and braces with parse()'s body
-            // check below.
-            parsed.unreadable = true;
-            parsed.errors << QStringLiteral(
-                "memory bank row schema %1 is newer than this build's %2")
-                                 .arg(storedRowVersion)
-                                 .arg(LocalMemoryStore::kFormatVersion);
-        } else {
-            parsed = LocalMemoryStore::parse(
-                QJsonDocument(doc).toJson(QJsonDocument::Compact));
-        }
-    } else {
+    if (storedRowVersion > LocalMemoryStore::kFormatVersion) {
+        parsed.unreadable = true;
+        parsed.errors << QStringLiteral("memory bank row schema %1 is newer than this build's %2")
+                             .arg(storedRowVersion).arg(LocalMemoryStore::kFormatVersion);
+    } else if (status == Status::Missing) {
         parsed = LocalMemoryStore::load(m_filePath);
         importedFromLegacy = parsed.overwritable() && !parsed.memories.isEmpty();
+    } else if (status == Status::Present && !doc.isEmpty()) {
+        parsed = LocalMemoryStore::parse(QJsonDocument(doc).toJson(QJsonDocument::Compact));
+    } else {
+        parsed.unreadable = true;
+        parsed.errors << QStringLiteral("The memory bank document is unavailable or corrupt.");
     }
     m_entries = parsed.memories;
     m_dirty = false;
@@ -101,7 +96,7 @@ void LocalMemoryBank::load()
     m_loaded = true;
     m_writable = parsed.overwritable();
     // Baseline for the concurrent-writer check in flush().
-    rememberDocumentState();
+    m_seenDocument = doc;
 
     if (!parsed.ok()) {
         m_lastError = parsed.errors.join(QStringLiteral("; "));
@@ -121,7 +116,7 @@ void LocalMemoryBank::load()
         // is not contingent on the operator making an edit first. The legacy
         // file stays untouched as a downgrade snapshot.
         m_dirty = true;
-        flush();
+        if (!flush()) { return; }
         qCInfo(lcProtocol).noquote()
             << "LocalMemoryBank: imported" << m_entries.size()
             << "memories from the legacy file" << m_filePath
@@ -157,7 +152,7 @@ int LocalMemoryBank::importedSlot(const QString& source, const QString& key) con
     return -1;
 }
 
-LocalMemoryBank::EditResult LocalMemoryBank::createEntry(const MemoryEntry& entry)
+LocalMemoryBank::EditResult LocalMemoryBank::createEntry(const MemoryEntry& entry, SavePolicy policy)
 {
     load();
     if (!m_writable) { return {kLocalMemoryError, m_lastError, -1}; }
@@ -168,27 +163,50 @@ LocalMemoryBank::EditResult LocalMemoryBank::createEntry(const MemoryEntry& entr
         return {kLocalMemoryError, QStringLiteral("The memory bank is full."), -1};
     }
     const int index = allocateSlot();
-    record(index, entry);
-    return {0, {}, index};
+    return edit(index, entry, policy);
 }
 
-LocalMemoryBank::EditResult LocalMemoryBank::updateEntry(int index, const MemoryPatch& patch)
+LocalMemoryBank::EditResult LocalMemoryBank::updateEntry(int index, const MemoryPatch& patch, SavePolicy policy)
 {
     load();
     if (!m_writable) { return {kLocalMemoryError, m_lastError, index}; }
     if (!patch.valid() || !m_entries.contains(index)) {
         return {kLocalMemoryError, QStringLiteral("Invalid memory update or unknown slot."), index};
     }
-    record(index, patch.appliedTo(m_entries.value(index)));
-    return {0, {}, index};
+    return edit(index, patch.appliedTo(m_entries.value(index)), policy);
 }
 
-LocalMemoryBank::EditResult LocalMemoryBank::removeEntry(int index)
+LocalMemoryBank::EditResult LocalMemoryBank::removeEntry(int index, SavePolicy policy)
 {
     load();
     if (!m_writable) { return {kLocalMemoryError, m_lastError, index}; }
     if (index < 0) { return {kLocalMemoryError, QStringLiteral("Invalid memory slot."), index}; }
-    forget(index);
+    return edit(index, std::nullopt, policy);
+}
+
+LocalMemoryBank::EditResult LocalMemoryBank::edit(int index, std::optional<MemoryEntry> entry,
+                                                  SavePolicy policy)
+{
+    if (policy == SavePolicy::Debounced) {
+        if (entry) { record(index, *entry); }
+        else { forget(index); }
+        return {0, {}, index};
+    }
+
+    // Keep an uncommitted bridge edit out of the live cache and any later
+    // debounce retry. Include, but never discard, pending panel edits.
+    auto staged = m_entries;
+    if (entry) {
+        entry->index = index;
+        staged.insert(index, *entry);
+    } else {
+        staged.remove(index);
+    }
+    if (!persist(staged)) {
+        return {kLocalMemoryError, QStringLiteral("persist_failed"), -1};
+    }
+    m_entries.swap(staged);
+    m_saveTimer.stop();
     return {0, {}, index};
 }
 
@@ -348,6 +366,11 @@ bool LocalMemoryBank::flush()
         return true;
     }
 
+    return persist(m_entries);
+}
+
+bool LocalMemoryBank::persist(const QMap<int, MemoryEntry>& entries)
+{
     // Not writable means load() could not understand the file — a version this
     // build cannot read, a foreign format id, or JSON it could not parse.
     // Writing would destroy it.
@@ -357,15 +380,7 @@ bool LocalMemoryBank::flush()
         return false;
     }
 
-    // Somebody else wrote the document since we read it.
-    //
-    // The bank is replaced WHOLESALE and read once per process, so a second
-    // instance sharing the same settings store (two AetherSDR windows, a test
-    // instance on the same $HOME) would have its channels silently discarded by
-    // whichever process saved last. Refusing is deliberately not a merge: which
-    // side wins per slot is a design decision, not something to infer here. This
-    // turns silent loss into a visible, recoverable error — the entries stay in
-    // memory and dirty, and the operator is told rather than finding out later.
+    // Best-effort conflict detection. A second instance may share this bank.
     if (foreignWriteDetected()) {
         m_lastError = QStringLiteral(
             "The memory bank was changed by another program or window since "
@@ -373,64 +388,45 @@ bool LocalMemoryBank::flush()
             "the memory panel to pick up the other changes.");
         qCWarning(lcProtocol).noquote() << "LocalMemoryBank:" << m_lastError;
         emit saveFailed(m_lastError);
-        return false;   // stays dirty
+        return false;
     }
 
-    // savedAt uses millisecond precision: it doubles as the foreign-write
-    // baseline, and two same-second writes must not read as one.
     const QString savedAt =
         QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     const QJsonObject envelope =
-        QJsonDocument::fromJson(LocalMemoryStore::serialize(m_entries, savedAt))
+        QJsonDocument::fromJson(LocalMemoryStore::serialize(entries, savedAt))
             .object();
     if (!AppSettings::instance().setRadioFeature(
             LocalMemoryStore::documentFamily(), QString(),
             LocalMemoryStore::documentFeature(),
-            LocalMemoryStore::formatVersionFor(m_entries), envelope)) {
+            LocalMemoryStore::formatVersionFor(entries), envelope)) {
         m_lastError = QStringLiteral("the settings store refused the write");
         qCWarning(lcProtocol).noquote()
             << "LocalMemoryBank: save failed —" << m_lastError;
         emit saveFailed(m_lastError);
-        // Stay dirty: the next edit (or flush) retries. A transient failure
-        // must not cost the operator every channel they saved since.
         return false;
     }
 
     m_dirty = false;
     m_lastError.clear();
-    // Our own write moved savedAt; re-baseline or the NEXT flush would
-    // mistake it for someone else's.
-    m_seenSavedAt = savedAt;
+    m_seenDocument = envelope;
     qCDebug(lcProtocol).noquote()
-        << "LocalMemoryBank: saved" << m_entries.size() << "memories";
+        << "LocalMemoryBank: saved" << entries.size() << "memories";
     return true;
-}
-
-void LocalMemoryBank::rememberDocumentState()
-{
-    m_seenSavedAt = AppSettings::instance()
-                        .radioFeatureExact(LocalMemoryStore::documentFamily(),
-                                           QString(),
-                                           LocalMemoryStore::documentFeature())
-                        .value(QStringLiteral("savedAt"))
-                        .toString();
 }
 
 bool LocalMemoryBank::foreignWriteDetected() const
 {
-    const QString current =
-        AppSettings::instance()
-            .radioFeatureExact(LocalMemoryStore::documentFamily(), QString(),
-                               LocalMemoryStore::documentFeature())
-            .value(QStringLiteral("savedAt"))
-            .toString();
-    // A document that APPEARED counts (we read "no document, empty bank", so
-    // one that exists now holds channels somebody else created); a document
-    // that vanished does not — a deleted bank is nothing to preserve, and
-    // refusing there would strand the operator's edits with nowhere to go.
-    if (current.isEmpty())
-        return false;
-    return current != m_seenSavedAt;
+    using Status = AppSettings::FeatureReadStatus;
+    Status status;
+    int version = 0;
+    const QJsonObject current = AppSettings::instance().radioFeatureExact(
+        LocalMemoryStore::documentFamily(), QString(), LocalMemoryStore::documentFeature(),
+        &version, &status);
+    // A deleted row has no remaining content to protect.
+    if (status == Status::Missing) { return false; }
+    return status != Status::Present || version > LocalMemoryStore::kFormatVersion
+        || current.isEmpty() || current != m_seenDocument;
 }
 
 }  // namespace AetherSDR

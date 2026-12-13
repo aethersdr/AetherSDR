@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/backends/hl2/Hl2TxAlc.h"
+#include "core/backends/hl2/Hl2TxVoiceOwners.h"
 #include "core/dsp/WdspChannel.h"
 #include "core/backends/hl2/Hl2TxLevelPolicy.h"
 #include "core/TxCoordinator.h"
@@ -12,11 +13,15 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <array>
+#include <cstdint>
 #include <utility>
 #include <vector>
 #include "core/backends/TxAudioSource.h"
+#include "core/TxStripFacts.h"
 
 class QTimer;
 
@@ -42,6 +47,9 @@ public:
         bool alcEnabled = true;
         double alcTargetPeak = 0.95;
         double alcReleaseSec = 0.500;
+
+        WdspChannel::TxVoiceStages txStages;
+        int txStageReleaseRampBlocks = 4;
     };
 
     Q_INVOKABLE bool configure(const Config& config, std::string* error = nullptr);
@@ -60,12 +68,38 @@ public:
     [[nodiscard]] static std::pair<double, double>
     txaPassband(WdspChannel::Mode mode, double lowHz, double highHz) noexcept;
 
+    bool setTxVoiceStages(const WdspChannel::TxVoiceStages& stages);
+    [[nodiscard]] static WdspChannel::TxVoiceStages effectiveTxVoiceStages(
+        const WdspChannel::TxVoiceStages& requested, WdspChannel::Mode mode,
+        TxAudioSource source);
+    [[nodiscard]] static WdspChannel::TxVoiceStages effectiveTxVoiceStages(
+        const WdspChannel::TxVoiceStages& requested, WdspChannel::Mode mode,
+        TxAudioSource source, const TxStripFacts& strip);
+    [[nodiscard]] const TxProcessingDecision& txVoiceDecision() const noexcept { return m_txVoiceDecision; }
+    [[nodiscard]] bool txVoiceLatched() const noexcept { return m_overLatched; }
+    [[nodiscard]] const WdspChannel::TxVoiceStages* appliedTxVoiceStages() const noexcept;
+    [[nodiscard]] unsigned long long txVoiceStageFailures() const noexcept { return m_txStageFailures; }
+    [[nodiscard]] const WdspChannel::TxVoiceStages* radioOwnedTxVoiceStages() const noexcept;
+
+    struct TxStageMeterReadings
+    {
+        std::optional<float> eqPeakDbfs;
+        std::optional<float> levelerGainDb;
+        std::optional<float> cfcGainDb;
+        std::optional<float> compressionDb;
+    };
+    using TxMeterReader = std::function<double(WdspChannel::TxMeter)>;
+    [[nodiscard]] static TxStageMeterReadings txStageMeterReadings(
+        const WdspChannel::TxVoiceStages& running, const TxMeterReader& read);
+    [[nodiscard]] bool txVoiceCompressorBypassed() const noexcept { return m_compressorBypassed; }
+    [[nodiscard]] std::uint8_t txVoiceReleasingFunctions() const noexcept { return m_releaseMask; }
+    [[nodiscard]] std::uint8_t radioHeldFunctions() const noexcept { return m_radioHeld; }
+
     [[nodiscard]] int wdspChannelId() const noexcept;
     [[nodiscard]] const WdspChannel::Config* channelConfig() const noexcept;
     [[nodiscard]] WdspChannel* pureSignalChannel() noexcept;
     [[nodiscard]] unsigned long long modulatorGeneration() const noexcept { return m_modulatorGeneration; }
 
-#if AETHER_HL2_TX_TXA
     [[nodiscard]] static WdspChannel::Config modulatorChannelConfig(const Config& config);
 
     static constexpr double kTxMuteDelayUpSec = 0.0;
@@ -76,7 +110,6 @@ public:
     {
         return mode == WdspChannel::Mode::Usb || mode == WdspChannel::Mode::Lsb;
     }
-#endif
 
     static constexpr std::size_t kExchangeStallSamples = 512;
 
@@ -90,6 +123,10 @@ public slots:
     void processAudioBlock(const std::vector<float>& mono,
                            TxAudioSource source,
                            const TxCoordinator::Context& context);
+    void processAudioBlock(const std::vector<float>& mono,
+                           TxAudioSource source,
+                           const TxCoordinator::Context& context,
+                           const TxStripFacts& strip);
     void reset();
 
 signals:
@@ -100,12 +137,36 @@ signals:
     void alcPeak(float dbfs);
     void filterLevels(float inDbfs, float outDbfs);
     void micGainChanged(double linear);
+    void radioHeldFunctionsChanged(quint8 mask);
+    void eqPeak(float dbfs);
+    void levelerGain(float db);
+    void cfcGain(float db);
+    void compression(float db);
 
 private:
     bool buildModulator(std::string* error);
     void applyModeAndFilter();
     void modulate(std::span<const float> audio);
     void resetModulatorState();
+    void decideTxVoiceStages();
+    unsigned long long m_txStageFailures = 0;
+    bool m_stagePushRefused = false;
+    TxProcessingState m_txOwners;
+    TxProcessingDecision m_txVoiceDecision{};
+    TxStripFacts m_lastStrip = TxStripFacts::assumedFor(TxAudioSource::Microphone);
+    bool m_deciding = false;
+    bool m_overLatched = false;
+    WdspChannel::TxVoiceStages m_ownedStages;
+    WdspChannel::TxVoiceStages m_releaseBase;
+    std::uint8_t m_releaseMask = 0;
+    bool m_compressorBypassed = false;
+    std::array<int, kTxVoiceFunctionCount> m_releaseStep{};
+    std::uint8_t m_radioHeld = 0;
+    [[nodiscard]] WdspChannel::TxVoiceStages channelTxVoiceStages() const;
+    void pushChannelTxVoiceStages();
+    void advanceReleaseRamp();
+    void publishRadioHeld(std::uint8_t mask);
+    void publishTxStageMeters();
 
     Config m_config;
     TxCoordinator::Context m_txContext;
@@ -126,8 +187,9 @@ private:
     float m_filterOutPeak = 0.0f;
     std::size_t m_filterWindowSamples = 0;
     unsigned long long m_filterWindowFaultMark = 0;
+    bool m_filterWindowStagesRan = false;
+    bool m_filterPrevWindowStagesRan = false;
 
-#if AETHER_HL2_TX_TXA
     std::unique_ptr<WdspChannel> m_channel;
     bool m_modulatorRunning = false;
     std::vector<float> m_zeroQ;
@@ -148,16 +210,6 @@ private:
     static constexpr std::size_t kPendingWarnSamples = 2048;
     bool m_pendingWarned = false;
     std::function<bool(bool)> m_outputReadyProbe;
-#else
-    static constexpr std::size_t kTaps = 255;
-
-    bool isLowerSideband() const;
-
-    std::vector<float> m_bandpass;
-    std::vector<float> m_hilbert;
-    std::vector<float> m_hist;
-    std::size_t m_histPos = 0;
-#endif
 };
 
 }

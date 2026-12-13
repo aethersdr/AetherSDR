@@ -29,6 +29,12 @@ bool IcomCivBackend::hasDualReceivers() const
     return m_model && profileFor(*m_model).dualReceiver.has_value();
 }
 
+bool IcomCivBackend::dualTxReceiverReady() const
+{
+    const ReceiverState& tx = m_receivers[m_dualTxReceiver];
+    return m_dualSplit.has_value() && !m_dualRequestedTxReceiver && tx.modeKnown && tx.frequencyHz != 0;
+}
+
 bool IcomCivBackend::hasSelectedBandDualwatch() const
 {
     return m_model && profileFor(*m_model).selectedBandDualwatch;
@@ -579,6 +585,9 @@ void IcomCivBackend::writeDualMode(int receiver, CivMode mode, std::uint8_t data
     if (!m_connected || !m_session || receiver < 0 || receiver > 1 || data > 3
         || filter < 1 || filter > 3 || !m_receivers[receiver].modeKnown) { return; }
     invalidateDualPassband(receiver);
+    if (receiver == m_dualTxReceiver) {
+        m_dualCwRoute.reset();
+    }
     m_receivers[receiver].modeWritePending = true;
     const std::array<std::uint8_t, 3> value{
         static_cast<std::uint8_t>(mode), data, static_cast<std::uint8_t>(filter)};
@@ -699,6 +708,9 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
             state.windowTarget.reset();
             state.pendingCenterHz.reset();
         }
+        if (frame.sub == m_dualTxReceiver && state.frequencyHz != reported) {
+            m_dualCwRoute.reset();
+        }
         state.frequencyHz = reported;
         state.commandedFrequencyHz.reset();
         flushDualScopeWindow(frame.sub);
@@ -711,6 +723,9 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         const bool modeChanged = !state.modeKnown || state.mode != static_cast<CivMode>(frame.data[0])
             || state.data != frame.data[1];
         const bool contextChanged = modeChanged || state.filter != frame.data[2] || state.modeWritePending;
+        if (frame.sub == m_dualTxReceiver && modeChanged) {
+            m_dualCwRoute.reset();
+        }
         state.modeWritePending = false;
         if (contextChanged) {
             invalidateDualPassband(frame.sub);
@@ -769,6 +784,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         m_dualTxReceiver = receiver;
         if (m_dualRequestedTxReceiver == receiver) { m_dualRequestedTxReceiver.reset(); }
         if (splitChanged) {
+            m_dualCwRoute.reset();
             publishDualAntenna(0);
             publishDualAntenna(1);
         }

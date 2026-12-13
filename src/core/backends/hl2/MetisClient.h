@@ -53,6 +53,13 @@ public:
 
         bool hasCodec = false;
 
+        bool gatewareSidetone = false;
+        int sidetoneVolume = 0;
+        int sidetonePitchHz = 600;
+
+        bool gatewareKeyer = false;
+        CwKeyerSettings keyer;
+
         bool cl1RefClock = false;
 
         QString radioSerial;
@@ -124,6 +131,10 @@ public:
     Q_INVOKABLE void setDitherRandomBits(bool dither, bool random);
 
     Q_INVOKABLE void setLocalCodec(bool present);
+
+    Q_INVOKABLE void setGatewareSidetone(bool present, int volume, int pitchHz);
+
+    void setGatewareKeyer(bool present, const CwKeyerSettings& keyer);
 
     Q_INVOKABLE void submitSpeakerAudio(const QByteArray& interleavedInt16);
 
@@ -278,6 +289,16 @@ private:
     void onRadioPttEdge(bool keyed);
     void clearRadioPtt();
     bool acceptPttSequence(std::uint32_t seq);
+    struct GatedBank {
+        std::optional<Cc> applied;
+        std::uint64_t changedAtReport = 0;
+    };
+    [[nodiscard]] static int gatedIndex(std::uint8_t c0) noexcept;
+    [[nodiscard]] bool keyerIdleSince(std::uint64_t since, qint64 nowMs) const noexcept;
+    [[nodiscard]] bool gatedMayGo(const Cc& bank, qint64 nowMs) const noexcept;
+    std::optional<Cc> gatedRotationBank(const Cc& wanted, qint64 nowMs);
+    void markGatedChanged(std::uint8_t c0) noexcept;
+    void resetGatedBanks() noexcept;
     void bandscopeOnPacket(std::uint32_t seq, std::uint32_t drops,
                            std::span<const std::uint8_t> bytes);
     void bandscopeArm();
@@ -567,6 +588,11 @@ private:
     std::uint32_t m_pttFenceSeq = 0;
     bool m_havePttFence = false;
     int m_pttStaleRun = 0;
+    std::uint64_t m_pttReports = 0;
+    bool m_pttLastReportIdle = false;
+    qint64 m_pttLastReportMs = 0;
+    static constexpr qint64 kKeyerIdleReportMaxAgeMs = 10;
+    std::array<GatedBank, 3> m_gated{};
     static constexpr int kPttStaleRunRestart = 64;
     QElapsedTimer m_telemetryEmitClock;
     static constexpr qint64 kTelemetryMinIntervalMs = 100;

@@ -33,6 +33,13 @@ inline const QStringList& publishedModeStrings() noexcept
     return kPublished;
 }
 
+inline const QStringList& txReceiveOnlyModeStrings()
+{
+    static const QStringList kReceiveOnly = {QStringLiteral("SAM"), QStringLiteral("WBFM"),
+                                             QStringLiteral("WFM"), QStringLiteral("DRM")};
+    return kReceiveOnly;
+}
+
 inline QString canonicalOfferedMode(const QString& mode) noexcept
 {
     const QString u = mode.toUpper();

@@ -13,24 +13,8 @@ static Q_LOGGING_CATEGORY(lcTxMod, "aether.hl2.tx")
 
 namespace AetherSDR::hl2 {
 
-#if !AETHER_HL2_TX_TXA
-namespace {
-
-constexpr double kPi = 3.14159265358979323846;
-
-double blackman(std::size_t n, std::size_t N)
-{
-    const double x = 2.0 * kPi * static_cast<double>(n) / static_cast<double>(N - 1);
-    return 0.42 - 0.5 * std::cos(x) + 0.08 * std::cos(2.0 * x);
-}
-
-}
-#endif
-
 Hl2TxDsp::Hl2TxDsp(QObject* parent) : QObject(parent) {}
 Hl2TxDsp::~Hl2TxDsp() = default;
-
-#if AETHER_HL2_TX_TXA
 
 WdspChannel::Config Hl2TxDsp::modulatorChannelConfig(const Config& config)
 {
@@ -55,6 +39,8 @@ WdspChannel::Config Hl2TxDsp::modulatorChannelConfig(const Config& config)
     c.filterHighHz = signedHigh;
     c.txAmCarrierLevel = config.amCarrierLevel;
     c.txFmDeviationHz = config.fmDeviationHz;
+    c.txStages = effectiveTxVoiceStages(config.txStages, config.mode,
+                                        TxAudioSource::Microphone);
     return c;
 }
 
@@ -86,6 +72,8 @@ bool Hl2TxDsp::buildModulator(std::string* error)
     }
 
     ++m_modulatorGeneration;
+    m_ownedStages = c.txStages;
+    m_releaseMask = 0;
     m_zeroQ.assign(c.inputBlockSize, 0.0f);
     m_outI.assign(m_channel->outputBlockSize(), 0.0f);
     m_outQ.assign(m_channel->outputBlockSize(), 0.0f);
@@ -129,6 +117,8 @@ void Hl2TxDsp::resetModulatorState()
         qCWarning(lcTxMod) << "HL2 TXA modulator: discard refused; transmit disabled until reconfigured";
     }
     m_modulatorRunning = false;
+    decideTxVoiceStages();
+    publishRadioHeld(0);
     m_exchangePending.clear();
     m_headWait.invalidate();
     m_pendingWarned = false;
@@ -149,6 +139,7 @@ void Hl2TxDsp::modulate(std::span<const float> audio)
     }
 
     if (!m_modulatorRunning) {
+        decideTxVoiceStages();
         if (!m_channel->setRunning(true)) {
             qCWarning(lcTxMod) << "HL2 TXA modulator: start refused; this over "
                                   "will not reach the wire";
@@ -229,6 +220,7 @@ void Hl2TxDsp::exchangeDueBlocks()
             continue;
         }
         m_headWait.invalidate();
+        advanceReleaseRamp();
         const WdspChannel::ProcessResult r =
             m_channel->processIq(std::span<const float>(m_exchangePending.data() + off, block), m_zeroQ,
                                  m_outI, m_outQ);
@@ -312,112 +304,6 @@ unsigned long long Hl2TxDsp::modulatorStallDrops() const noexcept
     return m_txStallDrops;
 }
 
-#else
-
-bool Hl2TxDsp::buildModulator(std::string* error)
-{
-    (void)error;
-    const double fs = static_cast<double>(m_config.outputSampleRateHz);
-    const double lo = m_config.filterLowHz / fs;
-    const double hi = m_config.filterHighHz / fs;
-    const std::size_t N = kTaps;
-    const double mid = static_cast<double>(N - 1) / 2.0;
-
-    m_bandpass.assign(N, 0.0f);
-    m_hilbert.assign(N, 0.0f);
-
-    for (std::size_t n = 0; n < N; ++n) {
-        const double k = static_cast<double>(n) - mid;
-        const double w = blackman(n, N);
-
-        double bp;
-        if (k == 0.0) {
-            bp = 2.0 * (hi - lo);
-        } else {
-            bp = (std::sin(2.0 * kPi * hi * k) - std::sin(2.0 * kPi * lo * k))
-                 / (kPi * k);
-        }
-        m_bandpass[n] = static_cast<float>(bp * w);
-
-        double hq;
-        if (k == 0.0) {
-            hq = 0.0;
-        } else {
-            hq = (std::cos(2.0 * kPi * lo * k) - std::cos(2.0 * kPi * hi * k))
-                 / (kPi * k);
-        }
-        m_hilbert[n] = static_cast<float>(hq * w);
-    }
-
-    m_hist.assign(N, 0.0f);
-    m_histPos = 0;
-    return true;
-}
-
-void Hl2TxDsp::applyModeAndFilter()
-{
-}
-
-void Hl2TxDsp::resetModulatorState()
-{
-    std::fill(m_hist.begin(), m_hist.end(), 0.0f);
-    m_histPos = 0;
-}
-
-void Hl2TxDsp::modulate(std::span<const float> audio)
-{
-    const std::size_t N = m_bandpass.size();
-    if (N == 0) {
-        return;
-    }
-    const bool lsb = isLowerSideband();
-
-    for (const float in : audio) {
-        for (int u = 0; u < m_upsample; ++u) {
-            const float x = (u == 0) ? in * static_cast<float>(m_upsample) : 0.0f;
-
-            m_hist[m_histPos] = x;
-
-            float bi = 0.0f, bq = 0.0f;
-            std::size_t idx = m_histPos;
-            for (std::size_t k = 0; k < N; ++k) {
-                const float h = m_hist[idx];
-                bi += h * m_bandpass[k];
-                bq += h * m_hilbert[k];
-                idx = (idx == 0) ? N - 1 : idx - 1;
-            }
-            m_histPos = (m_histPos + 1) % N;
-
-            const float q = lsb ? -bq : bq;
-
-            m_iq.emplace_back(bi, -q);
-        }
-    }
-}
-
-bool Hl2TxDsp::isLowerSideband() const
-{
-    switch (m_config.mode) {
-    case WdspChannel::Mode::Lsb:
-    case WdspChannel::Mode::Cwl:
-    case WdspChannel::Mode::Digl:
-        return true;
-    default:
-        return false;
-    }
-}
-
-const char* Hl2TxDsp::modulatorName() noexcept { return "phasing"; }
-int Hl2TxDsp::wdspChannelId() const noexcept { return -1; }
-WdspChannel* Hl2TxDsp::pureSignalChannel() noexcept { return nullptr; }
-const WdspChannel::Config* Hl2TxDsp::channelConfig() const noexcept { return nullptr; }
-unsigned long long Hl2TxDsp::modulatorFaultBlocks() const noexcept { return 0; }
-unsigned long long Hl2TxDsp::modulatorBlocks() const noexcept { return 0; }
-unsigned long long Hl2TxDsp::modulatorStallDrops() const noexcept { return 0; }
-void Hl2TxDsp::setOutputReadyProbeForTest(std::function<bool(bool)>) {}
-
-#endif
-
 bool Hl2TxDsp::configure(const Config& config, std::string* error)
 {
     m_configured = false;
@@ -436,6 +322,7 @@ bool Hl2TxDsp::configure(const Config& config, std::string* error)
         return false;
     }
     m_configured = true;
+    decideTxVoiceStages();
     return true;
 }
 
@@ -443,17 +330,223 @@ void Hl2TxDsp::setMode(WdspChannel::Mode mode)
 {
     m_config.mode = mode;
     applyModeAndFilter();
+    decideTxVoiceStages();
+}
+
+WdspChannel::TxVoiceStages Hl2TxDsp::effectiveTxVoiceStages(
+    const WdspChannel::TxVoiceStages& requested, WdspChannel::Mode mode,
+    TxAudioSource source)
+{
+    return effectiveTxVoiceStages(requested, mode, source, TxStripFacts::assumedFor(source));
+}
+
+WdspChannel::TxVoiceStages Hl2TxDsp::effectiveTxVoiceStages(
+    const WdspChannel::TxVoiceStages& requested, WdspChannel::Mode mode,
+    TxAudioSource source, const TxStripFacts& strip)
+{
+    TxProcessingState fresh;
+    return hl2TxVoiceOwnerStep(fresh, requested, WdspChannel::TxVoiceStages{}, mode, source,
+                               strip, false)
+        .stages;
+}
+
+bool Hl2TxDsp::setTxVoiceStages(const WdspChannel::TxVoiceStages& stages)
+{
+    if (!WdspChannel::txVoiceStagesValid(stages, m_config.outputSampleRateHz)) {
+        return false;
+    }
+    m_config.txStages = stages;
+    decideTxVoiceStages();
+    return true;
+}
+
+const WdspChannel::TxVoiceStages* Hl2TxDsp::appliedTxVoiceStages() const noexcept
+{
+    return m_channel ? &m_channel->config().txStages : nullptr;
+}
+
+Hl2TxDsp::TxStageMeterReadings Hl2TxDsp::txStageMeterReadings(
+    const WdspChannel::TxVoiceStages& running, const TxMeterReader& read)
+{
+    using M = WdspChannel::TxMeter;
+    TxStageMeterReadings r;
+    if (!read) {
+        return r;
+    }
+    const auto live = [](double v) {
+        return std::isfinite(v) && v > WdspChannel::kTxMeterFlushedDb;
+    };
+    if (running.eq.enabled) {
+        const double v = read(M::EqPeak);
+        if (live(v)) {
+            r.eqPeakDbfs = static_cast<float>(v);
+        }
+    }
+    if (running.leveler.enabled) {
+        const double v = read(M::LevelerGain);
+        if (live(v)) {
+            r.levelerGainDb = static_cast<float>(-v);
+        }
+    }
+    if (running.cfc.enabled) {
+        const double v = read(M::CfcGain);
+        if (live(v)) {
+            r.cfcGainDb = static_cast<float>(v);
+        }
+    }
+    if (running.compressor.enabled && !running.compressor.bypassed) {
+        const M before = running.cfc.enabled     ? M::CfcPeak
+                       : running.leveler.enabled ? M::LevelerPeak
+                       : running.eq.enabled      ? M::EqPeak
+                                                 : M::MicPeak;
+        const double in = read(before);
+        if (live(in)) {
+            const double over = in + running.compressor.gainDb;
+            r.compressionDb = static_cast<float>(std::clamp(over, 0.0, 25.0));
+        }
+    }
+    return r;
+}
+
+void Hl2TxDsp::publishTxStageMeters()
+{
+    const WdspChannel::TxVoiceStages* running = appliedTxVoiceStages();
+    if (!m_channel || running == nullptr || !running->anyEnabled()) {
+        return;
+    }
+    const WdspChannel* channel = m_channel.get();
+    const TxStageMeterReadings r = txStageMeterReadings(
+        *running, [channel](WdspChannel::TxMeter m) { return channel->txMeter(m); });
+    if (r.eqPeakDbfs && m_ownedStages.eq.enabled) {
+        emit eqPeak(*r.eqPeakDbfs);
+    }
+    if (r.levelerGainDb && m_ownedStages.leveler.enabled) {
+        emit levelerGain(*r.levelerGainDb);
+    }
+    if (r.cfcGainDb && m_ownedStages.cfc.enabled) {
+        emit cfcGain(*r.cfcGainDb);
+    }
+    if ((m_radioHeld & txFunctionBit(TxVoiceFunction::Compressor)) != 0) {
+        if (!m_ownedStages.compressor.enabled) {
+            emit compression(0.0f);
+        } else if (r.compressionDb) {
+            emit compression(*r.compressionDb);
+        }
+    }
+}
+
+void Hl2TxDsp::decideTxVoiceStages()
+{
+    if (!m_channel || m_deciding) {
+        return;
+    }
+    m_deciding = true;
+    const WdspChannel::TxVoiceStages before = m_ownedStages;
+    const Hl2TxVoiceOwnerStep step = hl2TxVoiceOwnerStep(
+        m_txOwners, m_config.txStages, before, m_config.mode,
+        m_lastSource, m_lastStrip, m_overLatched);
+    m_txVoiceDecision = step.decision;
+    if (!m_modulatorRunning) {
+        m_releaseMask = 0;
+        m_compressorBypassed = false;
+    } else {
+        if ((step.releasedMidOver & txFunctionBit(TxVoiceFunction::Compressor)) != 0) {
+            m_compressorBypassed = true;
+            m_releaseBase.compressor = before.compressor;
+        }
+        for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+            const auto f = static_cast<TxVoiceFunction>(i);
+            if ((step.releasedMidOver & txFunctionBit(f)) == 0 || !txStageRampsOnRelease(f)) {
+                continue;
+            }
+            m_releaseMask = static_cast<std::uint8_t>(m_releaseMask | txFunctionBit(f));
+            m_releaseStep[i] = 0;
+            switch (f) {
+            case TxVoiceFunction::Leveler:    m_releaseBase.leveler = before.leveler; break;
+            case TxVoiceFunction::Cfc:        m_releaseBase.cfc = before.cfc; break;
+            default: break;
+            }
+        }
+    }
+    m_ownedStages = step.stages;
+    pushChannelTxVoiceStages();
+    m_deciding = false;
+}
+
+WdspChannel::TxVoiceStages Hl2TxDsp::channelTxVoiceStages() const
+{
+    WdspChannel::TxVoiceStages out = m_ownedStages;
+    if (m_compressorBypassed) {
+        out.compressor = m_releaseBase.compressor;
+        out.compressor.cessb = false;
+        out.compressor.bypassed = true;
+    }
+    if (m_releaseMask == 0) {
+        return out;
+    }
+    const int blocks = std::max(0, m_config.txStageReleaseRampBlocks);
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+        const auto f = static_cast<TxVoiceFunction>(i);
+        const std::uint8_t bit = txFunctionBit(f);
+        if ((m_releaseMask & bit) == 0) {
+            continue;
+        }
+        const double fraction = blocks == 0 ? 1.0
+            : static_cast<double>(m_releaseStep[i]) / static_cast<double>(blocks);
+        const WdspChannel::TxVoiceStages ramped = hl2TxNeutralised(m_releaseBase, bit, fraction);
+        switch (f) {
+        case TxVoiceFunction::Leveler:    out.leveler = ramped.leveler; break;
+        case TxVoiceFunction::Cfc:        out.cfc = ramped.cfc; break;
+        default: break;
+        }
+    }
+    return out;
+}
+
+void Hl2TxDsp::pushChannelTxVoiceStages()
+{
+    m_stagePushRefused = false;
+    if (m_channel && !m_channel->setTxVoiceStages(channelTxVoiceStages())) {
+        m_stagePushRefused = true;
+        ++m_txStageFailures;
+        qCWarning(lcTxMod) << "HL2 TXA modulator: voice-stage change refused;"
+                              " the channel keeps its previous stages";
+    }
+}
+
+void Hl2TxDsp::advanceReleaseRamp()
+{
+    const int blocks = std::max(0, m_config.txStageReleaseRampBlocks);
+    bool moved = false;
+    for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+        if ((m_releaseMask >> i & 1u) != 0 && m_releaseStep[i] < blocks) {
+            ++m_releaseStep[i];
+            moved = true;
+        }
+    }
+    if (moved || m_stagePushRefused) {
+        pushChannelTxVoiceStages();
+    }
+}
+
+void Hl2TxDsp::publishRadioHeld(std::uint8_t mask)
+{
+    if (mask != m_radioHeld) {
+        m_radioHeld = mask;
+        emit radioHeldFunctionsChanged(mask);
+    }
+}
+
+const WdspChannel::TxVoiceStages* Hl2TxDsp::radioOwnedTxVoiceStages() const noexcept
+{
+    return m_channel ? &m_ownedStages : nullptr;
 }
 
 void Hl2TxDsp::setFilter(double lowHz, double highHz)
 {
     m_config.filterLowHz = lowHz;
     m_config.filterHighHz = highHz;
-#if AETHER_HL2_TX_TXA
     applyModeAndFilter();
-#else
-    buildModulator(nullptr);
-#endif
 }
 
 void Hl2TxDsp::setMicGain(double linear)
@@ -469,11 +562,14 @@ double Hl2TxDsp::alcGainDb() const noexcept
 
 void Hl2TxDsp::reset()
 {
+    m_overLatched = false;
     m_alc.reset();
     m_inBuffer.clear();
     m_filterInPeak = m_filterOutPeak = 0.0f;
     m_filterWindowSamples = 0;
     m_filterWindowFaultMark = modulatorFaultBlocks();
+    m_filterWindowStagesRan = false;
+    m_filterPrevWindowStagesRan = false;
     m_sourceChangeWarned = false;
     resetModulatorState();
 }
@@ -503,6 +599,14 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
                                  TxAudioSource source,
                                  const TxCoordinator::Context& context)
 {
+    processAudioBlock(mono, source, context, TxStripFacts::assumedFor(source));
+}
+
+void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
+                                 TxAudioSource source,
+                                 const TxCoordinator::Context& context,
+                                 const TxStripFacts& strip)
+{
     if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
@@ -527,6 +631,22 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
         m_inBuffer.clear();
     }
     m_lastSource = source;
+    m_lastStrip = strip;
+    decideTxVoiceStages();
+    if (!m_configured) {
+        return;
+    }
+    m_overLatched = true;
+    {
+        std::uint8_t owned = 0;
+        for (std::size_t i = 0; i < kTxVoiceFunctionCount; ++i) {
+            if (m_txVoiceDecision[i].owner == TxFunctionOwner::Radio) {
+                owned = static_cast<std::uint8_t>(owned | (1u << i));
+            }
+        }
+        const std::uint8_t stripRan = strip.passesStrip ? strip.ranMask : 0;
+        publishRadioHeld(static_cast<std::uint8_t>((m_radioHeld | owned) & ~stripRan));
+    }
 
     m_inBuffer.insert(m_inBuffer.end(), mono.begin(), mono.end());
 
@@ -567,19 +687,26 @@ void Hl2TxDsp::processAudioBlock(const std::vector<float>& mono,
     }
     emit micPeak(peak > 0.0f ? 20.0f * std::log10(peak) : -140.0f);
     emit alcPeak(postAlcPeak > 0.0f ? 20.0f * std::log10(postAlcPeak) : -140.0f);
+    publishTxStageMeters();
 
     m_filterInPeak = std::max(m_filterInPeak, postAlcPeak);
+    if (const WdspChannel::TxVoiceStages* now = appliedTxVoiceStages(); now && now->anyEnabled()) {
+        m_filterWindowStagesRan = true;
+    }
     m_filterWindowSamples += consumed;
     if (m_filterWindowSamples
         >= static_cast<std::size_t>(m_config.inputSampleRateHz / 10)) {
         const unsigned long long faults = modulatorFaultBlocks();
-        if (faults == m_filterWindowFaultMark) {
+        const bool stagesRan = m_filterWindowStagesRan || m_filterPrevWindowStagesRan;
+        m_filterPrevWindowStagesRan = m_filterWindowStagesRan;
+        if (faults == m_filterWindowFaultMark && !stagesRan) {
             const auto db = [](float v) { return v > 0.0f ? 20.0f * std::log10(v) : -140.0f; };
             emit filterLevels(db(m_filterInPeak), db(m_filterOutPeak));
         }
         m_filterInPeak = m_filterOutPeak = 0.0f;
         m_filterWindowSamples = 0;
         m_filterWindowFaultMark = faults;
+        m_filterWindowStagesRan = false;
     }
 }
 

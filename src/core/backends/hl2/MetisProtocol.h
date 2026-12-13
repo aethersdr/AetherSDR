@@ -77,6 +77,9 @@ inline constexpr std::uint8_t kC0Config = 0x00;
 inline constexpr std::uint8_t kC0Rx1Freq = 0x04;
 inline constexpr std::uint8_t kC0TxFreq  = 0x02;
 inline constexpr std::uint8_t kC0TxDrive = 0x12;
+inline constexpr std::uint8_t kC0CwConfig = 0x1E;
+inline constexpr std::uint8_t kC0CwHangPitch = 0x20;
+inline constexpr std::uint8_t kC0CwKeyer = 0x16;
 
 inline constexpr std::uint8_t kC0MoxBit = 0x01;
 
@@ -129,6 +132,27 @@ Cc ccPipelineReset() noexcept;
 
 Cc ccTxFreq(std::uint32_t hz) noexcept;
 Cc ccTxDrive(int level, bool paEnable = false, bool atuTune = false) noexcept;
+
+inline constexpr int kSidetoneVolumeMax = 127;
+Cc ccCwSidetoneVolume(int volume, bool cwxEnable = false, int pttDelayMs = 0) noexcept;
+inline constexpr int kSidetoneMinHz = 200;
+inline constexpr int kSidetoneMaxHz = 2250;
+Cc ccCwSidetonePitch(int hz, int cwHangTimeMs = 0) noexcept;
+int sidetoneVolumeFor(bool sidetoneOn, int monitorGainPercent) noexcept;
+
+inline constexpr int kKeyerMinWpm = 1;
+inline constexpr int kKeyerMaxWpm = 60;
+inline constexpr int kKeyerMinWeight = 33;
+inline constexpr int kKeyerMaxWeight = 66;
+inline constexpr int kKeyerWeightNominal = 50;
+struct CwKeyerSettings {
+    int speedWpm = 20;
+    bool iambic = true;
+    int iambicMode = 0;
+    bool swapPaddles = false;
+    bool operator==(const CwKeyerSettings&) const = default;
+};
+Cc ccCwKeyer(const CwKeyerSettings& keyer, int weight = kKeyerWeightNominal) noexcept;
 
 enum class TxRoute : std::uint8_t { Ant, Rf1 };
 Cc ccTxDriveForRoute(TxRoute route, int level, bool txAllowed, bool atuTune) noexcept;

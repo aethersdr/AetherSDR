@@ -211,6 +211,7 @@ private:
     void pumpCiv(qint64 nowMs);
     void scheduleFrequencyRestore();
     [[nodiscard]] qint64 nowMs() const;
+    [[nodiscard]] bool canScrubFrequency() const;
     [[nodiscard]] std::string semanticKey(std::span<const std::uint8_t> frame) const;
     [[nodiscard]] std::optional<std::vector<std::uint8_t>>
         confirmationFor(std::span<const std::uint8_t> frame) const;
@@ -250,6 +251,7 @@ private:
     [[nodiscard]] QString panId() const { return QStringLiteral("0"); }
 
     bool hasDualReceivers() const;
+    [[nodiscard]] bool dualTxReceiverReady() const;
     bool hasSelectedBandDualwatch() const;
     void pollSelectedBandRadio();
     bool selectedBandCommandAllowed(const CivFrame& frame, bool writing) const;
@@ -345,6 +347,8 @@ private:
     bool m_dualInitialized = false;
     std::optional<bool> m_dualSplit;
     std::optional<int> m_dualRequestedTxReceiver;
+    struct CwRoute {};
+    std::shared_ptr<CwRoute> m_dualCwRoute;
     std::optional<std::uint64_t> m_dualTxFrequencyHz;
     std::array<int, 4> m_dualModInputs{{-1, -1, -1, -1}};
     std::optional<bool> m_dualWatch;
@@ -443,6 +447,8 @@ private:
     TxCoordinator::Operation m_lastTxOperation;
     bool m_transmitFrequencyCheck = false;
     bool m_xfcReleaseRequired = false;
+    bool m_tunerStatusPending = false;
+    int m_tunerPollsToSkip = 0;
     std::optional<bool> m_pendingPttIntent;
     qint64 m_pendingPttUntilMs = 0;
     bool m_pttIncidentReported = false;
@@ -544,6 +550,7 @@ private:
     [[nodiscard]] std::optional<ScopeEdgeRange> scopeEdgeRangeAt(std::uint64_t hz) const;
     [[nodiscard]] std::optional<ScopeEdgeWindow> scopeShownWindow() const;
     [[nodiscard]] std::optional<ScopeEdgeRange> scopeShownRange() const;
+    [[nodiscard]] bool subScopeOutsideRange(const ScopeEdgeRange& range) const;
     [[nodiscard]] std::uint64_t scopeVfoHz() const;
     [[nodiscard]] double scopeDragCentre(double requestedHz, double widthHz) const;
     [[nodiscard]] bool scopeModeChangeInFlight() const;

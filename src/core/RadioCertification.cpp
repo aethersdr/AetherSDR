@@ -112,7 +112,20 @@ constexpr MeterSpec kMeterTable[] = {
                                              "no GUI surface renders it yet (#5636)"},
     {"TX",  "COMPPEAK", true,  true,  false, false, "host speech processor, polled onto the "
                                              "meter at 20 Hz; reads 0 with PROC off, "
-                                             "which is a value and not a silence"},
+                                             "which is a value and not a silence; while "
+                                             "the radio's own compressor runs, the "
+                                             "modulator publishes it instead"},
+    // The radio's voice stages (#7524): defined only while this radio's
+    // TxProcessing row wants the stage, so not expected on every HL2; a stage
+    // that is defined publishes while keyed with voice audio, in a voice mode.
+    {"TX",  "EQPEAK",   false, true,  false, false, "radio's transmit EQ output peak (WDSP "
+                                             "TXA_EQ_PK); defined only when the EQ is on"},
+    {"TX",  "LEVELERGAIN", false, true, false, false, "gain the radio's leveler applies (WDSP "
+                                             "TXA_LVLR_GAIN, sign turned); defined only "
+                                             "when the leveler is on"},
+    {"TX",  "CFCGAIN",  false, true,  false, false, "radio's CFC, loudest bin relative to its "
+                                             "limit (WDSP TXA_CFC_GAIN); defined only "
+                                             "when the CFC is on"},
     {"RAD", "PATEMP",   true,  false, false, false, "rise under key is the check, not the value"},
     {"RAD", "+13.8A",   false, false, false, false, "no supply telemetry on this radio"},
 };
@@ -591,8 +604,8 @@ void RadioCertification::stageControlEffect(const Options& o)
         return s2.value(QStringLiteral("micPeakDbfs")).toDouble(-999.0);
     };
 
-    // What the radio had, not the saved PcMicGain, which a host-modulating
-    // radio does not use.
+    // What the engine had, not the saved PcMicGain: a host-modulating radio
+    // keeps its own level (gui/PcMicGain.h).
     const int restoreMic = m_audio->pcMicGain();
     const double micFull = keyedMicPeak(100);
     const double micHalf = keyedMicPeak(50);

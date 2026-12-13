@@ -450,7 +450,7 @@ int main(int argc, char** argv)
         IcomCivBackendTestAccess::connect(wakeBackend, "IC-9700");
         check(!radio.wakeIcomRadio(0x94, 0x94, &error)
                   && !radio.wakeIcomRadio(0x98, 0x98, &error),
-              "unprofiled IC-7300 and IC-7610 do not inherit network wake");
+              "IC-7300 and IC-7610 profiles do not inherit network wake");
         check(!radio.wakeIcomRadio(0xA2, 0, &error)
                   && !radio.wakeIcomRadio(0xA2, 0xE0, &error)
                   && !radio.wakeIcomRadio(0x1A2, 0xA2, &error),

@@ -11,6 +11,7 @@
 #include "core/RadioSettingsIdentity.h"
 #include "core/RadioSettingsScope.h"
 #include "core/TxCoordinator.h"
+#include "core/TxStripFacts.h"
 #include "core/PcmFrame.h"
 
 #include <map>
@@ -1123,9 +1124,11 @@ public:
     // Processed transmit audio, int16 interleaved stereo at sampleRateHz, for
     // backends that modulate on the host (HL2); a Flex ignores it. Already shaped
     // (test tone, compressor, EQ) so every source reaches the air through one path.
-    // `source` is ORIGIN, not treatment: it decides whose level applies (the mic
-    // slider applies to Microphone and ClientLeveled, not EngineGenerated); see
-    // TxAudioSource.h. No default argument: defaults on virtuals bind statically.
+    // `source` is ORIGIN, not treatment: it decides whose level applies. On the
+    // HL2 the mic slider is the client PC mic gain, applied to the captured
+    // microphone before this call, as on a Flex; ClientLeveled (TCI/DAX) and
+    // EngineGenerated audio are not scaled by it. See TxAudioSource.h. No
+    // default argument: defaults on virtuals bind statically.
     virtual void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                                TxAudioSource source,
                                const TxCoordinator::Context& context)
@@ -1134,6 +1137,17 @@ public:
         Q_UNUSED(sampleRateHz);
         Q_UNUSED(source);
         Q_UNUSED(context);
+    }
+    // The same block with what the AetherTX strip did to it (TxStripFacts.h),
+    // for a backend whose modulator has voice stages of its own (HL2). The
+    // default drops the facts.
+    virtual void submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                                    TxAudioSource source,
+                                    const TxCoordinator::Context& context,
+                                    const TxStripFacts& strip)
+    {
+        Q_UNUSED(strip);
+        submitTxAudio(int16Stereo, sampleRateHz, source, context);
     }
 
     // Finish a finite processed-audio stream before its caller starts the PTT
@@ -1220,7 +1234,8 @@ public:
     // What the DSP is ACTUALLY configured with, as opposed to what the model asked
     // for; the probe for model/DSP divergence, which `get_state` (model-side) cannot
     // see. One entry per chain, each with a `chain` key naming it, because chains
-    // need not share a vocabulary (HL2: WDSP on RX, a phasing modulator on TX).
+    // need not share a vocabulary (HL2: a WDSP RX channel and a TXA channel,
+    // configured by different structs).
     // Empty by default: a backend that cannot answer reports nothing, not zeros.
     virtual QVariantList dspChains() const { return {}; }
 
@@ -1322,6 +1337,11 @@ signals:
     // Radio-authoritative global dial-lock state. RadioModel fans this out to
     // every slice because a radio-global control must not look per-slice.
     void radioDialLockChanged(bool locked);
+    // Voice functions the radio's own modulator holds to the end of the
+    // current over (bit txIndex(TxVoiceFunction), TxProcessingPolicy.h): the
+    // AetherTX strip must skip them until then. 0 between overs. Only a
+    // backend with modulator voice stages (HL2) emits it.
+    void txRadioHeldFunctionsChanged(quint8 mask);
 
     // A fresh transport snapshot. Emitted on a FIXED cadence while connected,
     // not when traffic arrives — the tick has to keep coming after the radio

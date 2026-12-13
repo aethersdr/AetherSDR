@@ -2321,19 +2321,18 @@ bool runTransmitLiveGeometryTest()
 // ── The characterisation sweep, run against a TXA channel ────────────────
 //
 // WHAT THIS IS. tests/hl2_txdsp_test.cpp carries a CHARACTERISATION SWEEP over
-// four modes and fourteen tones that measures the PHASING MODULATOR's
-// opposite-sideband suppression at the passband each mode actually gets. That
-// sweep is the instrument this migration is judged by, and it was pointed at
-// today's code first, deliberately, so that it was known to discriminate before
-// it was asked to judge a replacement.
+// four modes and fourteen tones of opposite-sideband suppression at the
+// passband each mode actually gets. That sweep was the instrument the TXA
+// migration was judged by, and it was pointed at the PHASING MODULATOR first
+// (since removed), deliberately, so that it was known to discriminate before
+// it was asked to judge a replacement. It now runs through TXA.
 //
 // THIS BLOCK IS THE OTHER HALF: the same measurement, the same fourteen tones,
 // the same two passbands, the same rectangular-window correction -- run against
 // a WDSP TXA channel opened at the LIVE HL2 transmit geometry.
 //
 // IT WAS WRITTEN AS A MEASUREMENT OF A CANDIDATE and it is now a measurement of
-// the DEFAULT BUILD's transmit modulator: AETHER_HL2_TX_TXA is on, Hl2TxDsp
-// opens a channel at this geometry, and the phasing modulator is compiled out.
+// the HL2's only transmit modulator: Hl2TxDsp opens a channel at this geometry.
 // What this case still is, and why it stays separate from hl2_txdsp_test, is a
 // measurement of the RAW CHANNEL -- opened here, by this file, with no level
 // chain in front of it. hl2_txdsp_test measures the same quantity through the

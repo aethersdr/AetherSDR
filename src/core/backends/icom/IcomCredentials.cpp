@@ -160,7 +160,7 @@ void IcomCredentials::load(QObject* context, std::function<void(const QString&)>
     job->start();
 #else
     Q_UNUSED(context);
-    callback(sessionPassword());
+    callback(cachedSessionPassword());
 #endif
 }
 
@@ -191,14 +191,23 @@ void IcomCredentials::save(const QString& password)
 #endif
 }
 
+QString IcomCredentials::cachedSessionPassword()
+{
+    QMutexLocker lock(&g_mutex);
+    return g_sessionPassword;
+}
+
+QString IcomCredentials::environmentPassword()
+{
+    return qEnvironmentVariable("AETHER_ICOM_PASSWORD");
+}
+
 QString IcomCredentials::sessionPassword()
 {
-    {
-        QMutexLocker lock(&g_mutex);
-        if (!g_sessionPassword.isEmpty())
-            return g_sessionPassword;
+    if (const QString cached = cachedSessionPassword(); !cached.isEmpty()) {
+        return cached;
     }
-    return qEnvironmentVariable("AETHER_ICOM_PASSWORD");
+    return environmentPassword();
 }
 
 void IcomCredentials::setSessionPassword(const QString& password)

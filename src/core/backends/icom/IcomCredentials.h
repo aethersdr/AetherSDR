@@ -16,7 +16,11 @@ public:
                                   std::function<void(const QString&)> callback);
     static void saveForConnection(const QString& id, const QString& password);
 
+    [[nodiscard]] static QString cachedSessionPassword();
+
     [[nodiscard]] static QString sessionPassword();
+
+    [[nodiscard]] static QString environmentPassword();
 
     static void setSessionPassword(const QString& password);
 

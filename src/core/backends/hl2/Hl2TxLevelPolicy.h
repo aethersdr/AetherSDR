@@ -7,6 +7,18 @@
 
 namespace AetherSDR::hl2 {
 
+inline constexpr int kMicLevelDefaultPercent = 100;
+
+[[nodiscard]] inline double micPercentToGainDb(int percent) noexcept
+{
+    if (percent <= 0)
+        return -100.0;
+    const int clamped = percent > 100 ? 100 : percent;
+    return 20.0 * std::log10(static_cast<double>(clamped) / 100.0);
+}
+
+inline constexpr int kMicLevelCurve = 3;
+
 [[nodiscard]] constexpr double micSliderToGainDb(int level) noexcept
 {
     const int clamped = level < 0 ? 0 : (level > 100 ? 100 : level);
@@ -21,14 +33,13 @@ namespace AetherSDR::hl2 {
     return std::pow(10.0, micSliderToGainDb(level) / 20.0);
 }
 
-inline constexpr int kMicLevelCurve = 2;
-
-[[nodiscard]] constexpr int micLevelFromCurve1(int level) noexcept
+[[nodiscard]] inline int micPercentFromCurve2(int level) noexcept
 {
-    if (level <= 50)
-        return level;
-    const int clamped = level > 100 ? 100 : level;
-    return 50 + (clamped - 50 + 1) / 2;
+    if (level > 50)
+        return 100;
+    if (level <= 0)
+        return 0;
+    return static_cast<int>(std::lround(100.0 * micSliderToLinear(level)));
 }
 
 [[nodiscard]] constexpr double fwdPeakHoldStep(double previousPeakW,

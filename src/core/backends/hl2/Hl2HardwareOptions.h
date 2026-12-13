@@ -63,6 +63,16 @@ struct Hl2HardwareOptions {
         return codec != Codec::None;
     }
 
+    [[nodiscard]] constexpr bool hasGatewareSidetone() const noexcept
+    {
+        return codec == Codec::Ak4951;
+    }
+
+    [[nodiscard]] constexpr bool hasGatewareKeyer() const noexcept
+    {
+        return codec == Codec::Ak4951;
+    }
+
     [[nodiscard]] constexpr float speakerGain() const noexcept
     {
         if (!hasLocalCodec())

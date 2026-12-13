@@ -3,6 +3,7 @@
 #include "core/backends/AutoRfGainControl.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/ReconnectBusyProbe.h"
+#include "core/TxProcessingSettings.h"
 #include "core/dsp/WdspChannel.h"
 #include "core/dsp/WdspSMeter.h"
 
@@ -27,6 +28,7 @@
 #include "core/backends/hl2/Hl2TelemetrySource.h"
 #include "core/backends/hl2/Hl2RateCommit.h"
 #include "core/backends/hl2/Hl2Receivers.h"
+#include "core/backends/hl2/Hl2TxLevelPolicy.h"
 #include "core/backends/hl2/MetisProtocol.h"
 
 #include <atomic>
@@ -132,6 +134,10 @@ public:
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                        TxAudioSource source,
                        const TxCoordinator::Context& context) override;
+    void submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRateHz,
+                            TxAudioSource source,
+                            const TxCoordinator::Context& context,
+                            const TxStripFacts& strip) override;
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     void setTxFilter(int lowHz, int highHz) override;
@@ -185,6 +191,8 @@ public:
 
     static constexpr int kAutoRfGainMaxBaselineDb = hl2::kLnaGainMaxDb;
 
+    static constexpr bool kAutoRfGainArmedByDefault = true;
+
     static QVariantList gatherDspChains(const std::vector<Hl2RxDsp*>& rxDsps,
                                         Hl2TxDsp* txDsp);
     void settleDspChainsForTest();
@@ -220,7 +228,9 @@ private:
     friend struct Hl2MixHeadroomTestAccess;
     friend struct Hl2RxAntennaTestAccess;
     friend struct Hl2TxGateTestAccess;
+    friend struct Hl2TxStageMeterTestAccess;
     friend struct Hl2UnkeyHoldTestAccess;
+    friend struct Hl2TxProcessingVerbTestAccess;
     friend struct Hl2ApfAgcOffTestAccess;
     friend struct Hl2SquelchTestAccess;
     friend struct Hl2HealthBlockTestAccess;
@@ -228,6 +238,7 @@ private:
     friend struct Hl2CwPitchReportTestAccess;
     friend struct Hl2RitXitTestAccess;
     friend struct Hl2Cl1ReferenceTestAccess;
+    friend struct Hl2GatewareSidetoneTestAccess;
     friend struct Hl2RxOnlyTxChainTestAccess;
     friend struct Hl2AutoGainLawTestAccess;
     friend struct Hl2SessionMemoryTestAccess;
@@ -306,6 +317,7 @@ private:
     void pushInitialState();
     void seedReceiverAgc();
     void defineMeters();
+    void defineTxStageMeters(bool withdrawUnwanted);
 
     void defineSliceLevelMeter(int uiNumber);
     void withdrawSliceLevelMeter(int uiNumber);
@@ -350,6 +362,9 @@ private:
     [[nodiscard]] QString pureSignalBlocker() const;
     void invokePureSignal(const QString& verb, quint64 requestId, const QVariant& arg);
     [[nodiscard]] QVariantMap pureSignalFields() const;
+    void invokeTxProcessing(const QString& verb, quint64 requestId, const QVariant& arg);
+    [[nodiscard]] QVariantMap txProcessingFields() const;
+    void applyTxProcessingWanted(const TxProcessingSettings& s);
     void refreshPureSignalAvailability();
     void applyPureSignalWire(bool on);
     bool m_connected = false;
@@ -455,6 +470,11 @@ private:
     static constexpr int kRitXitMaxHz = 9999;
 
     int m_cwPitchHz = 600;
+    bool m_cwSidetoneOn = true;
+    int m_cwMonitorGainPct = 50;
+    void pushGatewareSidetone();
+    hl2::CwKeyerSettings m_cwKeyer;
+    void pushGatewareKeyer();
     std::vector<Receiver> m_rx;
     bool m_rxCarriedState = false;
 
@@ -569,7 +589,7 @@ private:
     int m_lnaGainDb = hl2::kLnaDefaultGainDb;
     int m_lnaAutoOffsetDb = 0;
     bool m_autoRfGainEnabled = false;
-    bool m_autoRfGainWanted = false;
+    bool m_autoRfGainWanted = kAutoRfGainArmedByDefault;
     QString m_autoRfGainRefusal;
     AetherSDR::hl2::AutoGainState m_autoGainState;
     AetherSDR::hl2::AutoGainConfig m_autoGainConfig;
@@ -708,7 +728,7 @@ private:
     quint64 m_sessionSwrForwardWindows = 0;
     quint64 m_sessionSwrGateClears = 0;
 
-    int m_micLevel = 50;
+    int m_micLevel = hl2::kMicLevelDefaultPercent;
 
     int m_restoredMicLevel = -1;
 
@@ -717,6 +737,8 @@ private:
     double m_appliedMicGainLinear = std::numeric_limits<double>::quiet_NaN();
 
     double m_alcTargetPeak = 0.95;
+
+    WdspChannel::TxVoiceStages m_txStagesWanted;
 
     static constexpr double kUsablePassbandFraction = 0.8;
     static constexpr float kMixCeiling = 1.0f;

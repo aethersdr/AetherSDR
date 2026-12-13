@@ -23,6 +23,7 @@ Usage:
     AETHER_AUTOMATION=1 ./AetherSDR &        # launch the app with the bridge on
     python tools/automation_probe.py         # demo: snapshot + panadapter grab
     python tools/automation_probe.py ping
+    python tools/automation_probe.py batch proof.json
     python tools/automation_probe.py verbs
     python tools/automation_probe.py connect list
     python tools/automation_probe.py connect show
@@ -205,6 +206,21 @@ def _map_action_value(usage=None):
     return mapper
 
 
+def _map_action_params(rest):
+    """Map an action and an optional quoted JSON object without splitting its values."""
+    if len(rest) not in (1, 2):
+        sys.exit("error: expected an action and optionally one JSON params object")
+    params = {}
+    if len(rest) == 2:
+        try:
+            params = json.loads(rest[1])
+        except ValueError as exc:
+            sys.exit(f"error: invalid JSON params: {exc}")
+        if not isinstance(params, dict):
+            sys.exit("error: params must be a JSON object")
+    return {"action": rest[0], "params": params}
+
+
 def _map_grab(rest):
     _need(rest, 1, "grab requires a target widget name")
     req = {"target": rest[0]}
@@ -250,6 +266,12 @@ def _map_clickat(rest):
             sys.exit("error: clickAt <target> <x> <y> — x and y must be integers")
         return {"target": rest[0], "value": f"{rest[1]} {rest[2]}"}
     raise SystemExit("error: clickAt needs <x> <y> or <target> <x> <y>")
+
+
+def _map_memory(rest):
+    if rest and rest[0].strip().lower() == "activate":
+        return _map_action_value()(rest)
+    return _map_action_params(rest)
 
 
 def _map_dragat(rest):
@@ -383,6 +405,7 @@ def _map_no_args(rest):
 
 
 MAPPERS = {
+    "net": _map_action_params,
     "verbs": _map_no_args,
     "whoami": _map_no_args,
     "disconnect": _map_no_args,
@@ -400,7 +423,7 @@ MAPPERS = {
     "connect": _map_action_value("connect needs <list|show|hide|local|ip|wait> [args]"),
     "slice": _map_action_value("slice needs an action"),
     "interlock": _map_action_value("interlock needs probe"),
-    "memory": _map_action_value("memory needs <activate> <index> [panId]"),
+    "memory": _map_memory,
     "waveform": _map_action_value(
         "waveform needs <start|stop|unregister|resync> [args]"),
     "pan": _map_action_value("pan needs <create|add|center|close|remove> [value]"),
@@ -424,6 +447,7 @@ def main():
         epilog="Any bridge verb is accepted; run `automation_probe.py verbs` to list\n"
                "what the running app understands. examples:\n"
                "  automation_probe.py demo\n"
+               "  automation_probe.py batch proof.json  # or batch - for stdin\n"
                "  automation_probe.py verbs\n"
                "  automation_probe.py connect list\n"
                "  automation_probe.py connect local first\n"
@@ -458,12 +482,45 @@ def main():
                     help="bridge verb, or: demo (dumpTree + panadapter grab), "
                          "actions [text-filter] (client-side QAction search)")
     ap.add_argument("rest", nargs="*",
-                    help="verb arguments (positional, same shapes as the bare "
+                    help="batch takes a JSON plan file or stdin (-). Other verbs take positional arguments "
+                         "(same shapes as the bare "
                          "socket protocol; see `verbs` and docs/automation-bridge.md)")
+    ap.add_argument("--verbose", action="store_true", help="batch: write each bridge reply to stderr")
     ap.add_argument("--socket", help="override the bridge socket path")
     ap.add_argument("--out", default=".", help="output dir for demo artifacts")
     args = ap.parse_args()
 
+    if args.command == "batch":
+        # Isolated Python omits the script's directory from the import path.
+        tools_dir = os.path.dirname(os.path.realpath(__file__))
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from automation_batch import batch_connection, run_batch, validate_plan
+
+        if len(args.rest) > 1:
+            ap.error("batch takes a JSON plan filename or - for stdin")
+        try:
+            if args.rest and args.rest[0] != "-":
+                with open(args.rest[0], encoding="utf-8") as source:
+                    steps = validate_plan(json.load(source))
+            else:
+                steps = validate_plan(json.load(sys.stdin))
+        except (ValueError, OSError) as exc:
+            ap.error(str(exc))
+        endpoint = args.socket or discover_socket()
+        if not endpoint:
+            ap.error("no bridge socket found; launch the app or pass --socket")
+        try:
+            with batch_connection(lambda: Bridge(endpoint)) as request:
+                result = run_batch(steps, request, args.verbose)
+        except KeyboardInterrupt:
+            print("batch interrupted", file=sys.stderr)
+            sys.exit(130)
+        print(json.dumps(result, allow_nan=False))
+        sys.exit(0 if result["ok"] else 1)
+
+    if args.verbose:
+        ap.error("--verbose applies to batch")
     sock_path = args.socket or discover_socket()
     if not sock_path:
         sys.exit("error: no bridge socket found. Launch the app with "

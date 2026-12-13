@@ -132,6 +132,11 @@ public:
     }
     void clearTransactionHistory() noexcept { m_recentTransactions.clear(); }
     [[nodiscard]] bool idle() const noexcept { return m_queue.empty() && !m_inFlight; }
+    [[nodiscard]] bool awaitingRead(std::string_view key) const noexcept
+    {
+        return m_inFlight && m_inFlight->request.key == key
+            && !m_inFlight->request.acceptsGenericReply;
+    }
     [[nodiscard]] bool hasPendingKeyPrefix(
         std::string_view prefix, std::int64_t nowMs) const noexcept;
     std::size_t cancelQueued(std::string_view key) noexcept;
