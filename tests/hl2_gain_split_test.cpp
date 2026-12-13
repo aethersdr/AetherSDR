@@ -306,7 +306,7 @@ int main(int argc, char** argv)
         check(s.backend.autoRfGainControl() != nullptr,
               "the HL2 declares the automatic RF-gain capability");
         check(!s.backend.autoRfGainEnabled(),
-              "and it is OFF on a fresh session, with no setting to say otherwise");
+              "and the loop is not running before the link is up");
 
         // ---- THE CEILING IS THE TOP OF THE NATIVE RANGE, so every baseline
         // the setter can produce arms (#5943).
@@ -418,18 +418,21 @@ int main(int argc, char** argv)
               "the one thing that must be honoured next launch");
     }
 
-    // ---- ABSENT MEANS OFF. RFC #5535 asked for armed-by-default; the shipped
-    // default is armable, but flipping the default is a separate change, so a
-    // document with no key still reads false.
+    // ---- ABSENT MEANS ARMED (RFC #5535). A document with no key reads as the
+    // default wish; the connect edge arms it (hl2_auto_gain_law_test fires that
+    // edge; this harness does not, so the loop is not running here).
     {
         RestoredRadioState st;
         st.rfFrequencyHz = 14'200'000.0;
         Session s(st);
+        check(s.backend.currentOperatingState().extension
+                  .value(QStringLiteral("rfGain")).toObject()
+                  .value(QStringLiteral("autoEnabled")).toBool(false),
+              "a fresh profile wants the loop armed");
         check(!s.backend.isArmed(),
-              "a fresh profile does not arm the loop");
+              "and the wish alone runs nothing before the link is up");
         check(hl2::kLnaDefaultGainDb <= hl2::Hl2Backend::kAutoRfGainMaxBaselineDb,
-              "and the shipped LNA default is armable: default-on is no longer "
-              "blocked by arithmetic, only by a decision not taken here");
+              "and the shipped LNA default is armable, so the default arm is not refused");
     }
 
     // ---- THE FIRST TICK ON A FRESH INSTALL ARMS (#5817) ----

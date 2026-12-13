@@ -3,6 +3,8 @@
 #include <QWidget>
 #include <QPointer>
 
+#include "core/TxProcessingPolicy.h"
+
 class QPushButton;
 class QLabel;
 class QLineEdit;
@@ -72,6 +74,12 @@ public:
     // since meters are defined after capabilities publish. Not permissive while
     // disconnected.
     void setHasAlcGainMeter(bool has);
+
+    // Which compressor runs the microphone's speech processing on an HL2
+    // (TxProcessingOwnerView.h): the "Source" line under PROC, a status with a
+    // reason line. PROC itself stays live (it drives AetherTX's compressor).
+    // `shown` false hides the line, as on every radio but an HL2.
+    void setCompressorSource(TxFunctionOwner owner, bool shown);
 
 signals:
     void micLevelChanged(int level);  // slider value 0-100
@@ -152,6 +160,14 @@ private:
     // setHasAlcGainMeter(). False by default so the gauge is built hidden and
     // a family that never publishes ALCGAIN gets the panel it had before.
     bool m_hasAlcGainMeter{false};
+    void applyCompressorSource();
+    QWidget* m_procSourceRow{nullptr};
+    QWidget* m_procSource{nullptr};
+    QLabel* m_procSourceRadio{nullptr};
+    QLabel* m_procSourceAetherTx{nullptr};
+    QLabel* m_procSourceReason{nullptr};
+    TxFunctionOwner m_procSourceOwner{TxFunctionOwner::Off};
+    bool m_procSourceShown{false};
 
     QComboBox* m_micProfileCombo{nullptr};
 

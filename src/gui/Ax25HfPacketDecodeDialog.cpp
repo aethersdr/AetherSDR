@@ -1381,15 +1381,17 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
         }
         m_digi->enqueue(raw, false, input);
     });
-    connect(m_terminal, &TncTerminal::output, this, [this](const QString& text) {
-        if (!m_terminalView)
-            return;
-        m_terminalView->moveCursor(QTextCursor::End);
-        m_terminalView->insertPlainText(text);
-        m_terminalView->moveCursor(QTextCursor::End);
-        if (auto* bar = m_terminalView->verticalScrollBar())
-            bar->setValue(bar->maximum());
-    });
+    if (m_terminalView) {
+        connect(m_terminal, &TncTerminal::output, m_terminalView,
+                [view = m_terminalView](const QString& text) {
+            view->moveCursor(QTextCursor::End);
+            view->insertPlainText(text);
+            view->moveCursor(QTextCursor::End);
+            if (auto* bar = view->verticalScrollBar()) {
+                bar->setValue(bar->maximum());
+            }
+        });
+    }
     // Terminal protocol activity stays out of the shared decode log box (and out
     // of the transcript unless verbose), but it is always written to the support
     // log file so connect/RR/REJ/retransmit traces are available for debugging.

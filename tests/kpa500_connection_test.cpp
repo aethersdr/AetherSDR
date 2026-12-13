@@ -54,7 +54,7 @@ public:
         check("Band and speaker command bounds follow public reference",
               Kpa500::buildSetBand(-1).isEmpty() && Kpa500::buildSetBand(11).isEmpty()
               && Kpa500::buildSetBand(0) == "^BN00;" && Kpa500::buildSetBand(10) == "^BN10;"
-              && Kpa500::buildSetSpeaker(true) == "^SP1;" && Kpa500::buildSetSpeaker(false) == "^SP0;");
+              && Kpa500::buildSetSpeaker(true) == "^sp1;" && Kpa500::buildSetSpeaker(false) == "^sp0;");
         Kpa500::Status speaker;
         Kpa500::applyMessage("SP", "1", speaker);
         Kpa500::applyMessage("SP", "2", speaker);
@@ -202,7 +202,7 @@ public:
         });
         follow.onTransportUp();
         check("Follow TX is enabled by default", follow.m_followTx);
-        follow.setTxContext(5, "A", false);
+        follow.setTxContext(5, "A", false, false);
         check("No band change with unknown amplifier state", !writes.contains("^BN05;"));
         follow.m_parser.feed("^ON1;^BN03;^WS000 000;^OS0;");
         check("Confirmed idle amp follows TX source", writes.count("^BN05;") == 1);
@@ -211,17 +211,17 @@ public:
         check("Band reply acknowledges command", follow.m_sentBand == -1 && follow.lastStatus().band == 5);
         writes.clear();
         follow.setTransmitting(true);
-        follow.setTxContext(1, "B", true);
-        follow.setTxContext(3, "B", true);
+        follow.setTxContext(1, "B", true, false);
+        follow.setTxContext(3, "B", true, false);
         check("Retunes during TX are deferred", writes.isEmpty() && follow.bandTrackingText().contains("queued"));
         follow.setTransmitting(false);
         check("RX sends only latest queued band", writes.count("^BN03;") == 1 && !writes.contains("^BN01;"));
         follow.m_parser.feed("^BN03;");
         writes.clear();
-        follow.setTxContext(-1, "No source", false);
+        follow.setTxContext(-1, "No source", false, false);
         check("Missing TX source leaves amplifier unchanged", writes.isEmpty());
         follow.setFollowTx(false);
-        follow.setTxContext(9, "A", false);
+        follow.setTxContext(9, "A", false, false);
         check("Manual mode ignores TX source changes", writes.isEmpty());
         follow.m_parser.feed("^WS100 015;");
         follow.requestBand(1);
@@ -247,10 +247,20 @@ public:
         check("Band and Operate replies cannot restore the expired amplifier meter source",
               !follow.hasLiveTxMeters());
         writes.clear();
+        follow.setOperate(false);
+        follow.clearFault();
+        check("Expired RF blocks Standby and Clear Fault while other replies continue",
+              !follow.controlAvailable() && writes.isEmpty());
+        writes.clear();
         follow.requestBand(5);
         check("Unknown RF measurement blocks a band change", writes.isEmpty());
         follow.m_parser.feed("^WS000 000;");
         check("A fresh measured zero restores amplifier meter selection", follow.hasLiveTxMeters());
+        writes.clear();
+        follow.setOperate(false);
+        follow.clearFault();
+        check("Fresh zero re-enables Standby and Clear Fault after RF expiry",
+              follow.controlAvailable() && writes == QStringList{"^OS0;", "^OS;", "^FLC;", "^FL;"});
         follow.m_parser.feed("^OS0;");
         check("Standby releases amplifier meter selection", !follow.hasLiveTxMeters());
         follow.m_parser.feed("^BN05;");
@@ -264,7 +274,7 @@ public:
         writes.clear();
         follow.m_connectCmdsDone = true;
         for (int i = 0; i < 10; ++i) { follow.slowPollTick(); }
-        check("Power-off polling never sends bootloader P via speaker query", !writes.contains("^SP;"));
+        check("Explicit power-off suppresses speaker polling", !writes.contains("^sp;"));
         writes.clear();
         for (int i = 0; i < 25; ++i) { follow.fastPollTick(); follow.slowPollTick(); }
         check("OFF stops normal polling immediately", writes.isEmpty());
@@ -297,6 +307,113 @@ public:
         check("Wake delay is followed only by a power check", writes == QStringList{"P", "^ON;"});
         follow.m_parser.feed("^ON1;");
         check("Explicit wake resumes only after ON readback", !follow.m_powerCheckOnly && follow.lastStatus().powerOn == true);
+
+        Kpa500TestStream speakerStream;
+        Kpa500Connection speakerConnection;
+        speakerConnection.m_device = &speakerStream;
+        speakerConnection.onTransportUp();
+        speakerConnection.m_parser.feed("^ON1;^WS000 000;");
+        for (int i = 0; i <= Kpa500::connectCommands().size(); ++i) {
+            speakerConnection.fastPollTick();
+        }
+        speakerStream.written.clear();
+        for (int i = 0; i < Kpa500::slowPollCommands().size(); ++i) {
+            speakerConnection.slowPollTick();
+        }
+        check("Normal slow polling includes lowercase speaker readback",
+              speakerStream.written.count("^sp;") == 1
+              && !speakerConnection.lastStatus().speakerOn.has_value());
+        speakerConnection.m_parser.feed("^SP1;");
+        check("Uppercase speaker readback is applied to live status",
+              speakerConnection.lastStatus().speakerOn == true);
+
+        speakerStream.written.clear();
+        speakerConnection.setSpeaker(false);
+        check("Speaker changes send lowercase SET and GET and wait for readback",
+              speakerStream.written == "^sp0;^sp;" && speakerConnection.lastStatus().speakerOn == true);
+        speakerConnection.m_parser.feed("^SP0;");
+        check("Speaker control reflects the amplifier's SET readback",
+              speakerConnection.lastStatus().speakerOn == false);
+
+        speakerStream.written.clear();
+        for (int i = 0; i <= Kpa500Connection::kSilentTickLimit; ++i) {
+            speakerConnection.fastPollTick();
+            speakerConnection.slowPollTick();
+        }
+        check("Faceplate shutdown silence never puts a wake byte on the wire",
+              speakerStream.written.contains("^sp;") && !speakerStream.written.contains('P')
+              && !speakerConnection.isResponding() && !speakerConnection.lastStatus().speakerOn.has_value());
+
+        speakerStream.written.clear();
+        speakerConnection.m_lastPowerCheckAt = speakerConnection.m_clock.elapsed() - Kpa500Connection::kPowerCheckMs;
+        speakerConnection.fastPollTick();
+        check("Quiet recovery starts with only a power query", speakerStream.written == "^ON;");
+        speakerStream.pendingBytes = Kpa500Connection::kMaxPendingWriteBytes;
+        speakerConnection.m_parser.feed("^ON1;");
+        check("A delayed power reply does not write or disconnect a full transport",
+              speakerStream.written == "^ON;" && speakerConnection.isConnected());
+        speakerStream.pendingBytes = 0;
+        for (int i = 0; i <= Kpa500::connectCommands().size(); ++i) {
+            speakerConnection.fastPollTick();
+        }
+        for (int i = 0; i < Kpa500::slowPollCommands().size(); ++i) {
+            speakerConnection.slowPollTick();
+        }
+        check("Polling after a delayed power reply still sends no wake byte",
+              speakerStream.written.contains("^sp;") && !speakerStream.written.contains('P'));
+
+        // ── controlAvailable() TX interlock ──────────────────────────────────
+        // Confirm that each blocking condition suppresses controlAvailable() and
+        // prevents setOperate() from writing. Covers the UI click gate (#7549).
+        // Boot to a fully responding idle state.
+        follow.m_parser.feed("^OS0;^WS000 000;");
+        check("controlAvailable() true in idle responding state", follow.controlAvailable());
+
+        // 1. RF present (3 W, below the 5 W display-TX threshold, so label stays STANDBY).
+        follow.m_parser.feed("^WS003 010;");
+        writes.clear();
+        follow.setOperate(true);
+        check("3 W RF suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_parser.feed("^WS000 000;");
+
+        follow.setTxContext(9, "A", false, true);
+        writes.clear();
+        follow.setOperate(true);
+        follow.clearFault();
+        check("Another client's TX blocks Operate and Clear Fault at measured zero",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.setTxContext(9, "A", false, false);
+        check("Radio-wide RX restores control with a fresh zero", follow.controlAvailable());
+
+        // 2. Radio reports transmitting.
+        follow.setTxContext(9, "A", true, false);
+        writes.clear();
+        follow.setOperate(true);
+        check("Radio TX suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.setTransmitting(false);
+
+        // 3. Amplifier connected but not yet responding (e.g. just reconnected,
+        //    no valid reply received yet). Runs before the power-off case,
+        //    while the amplifier is still idle, so only m_responding blocks.
+        //    Kpa500ConnectionTest is a friend so m_responding is directly
+        //    accessible. (#7549)
+        follow.m_responding = false;
+        writes.clear();
+        follow.setOperate(true);
+        check("Non-responding link suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_responding = true;
+
+        // 4. Power-off requested.
+        follow.setPower(false);
+        writes.clear();
+        follow.setOperate(true);
+        check("Power-off pending suppresses controlAvailable() and setOperate() writes nothing",
+              !follow.controlAvailable() && writes.isEmpty());
+        follow.m_parser.feed("^ON0;");
+
         follow.disconnect();
         writes.clear();
         follow.setPower(true);
@@ -541,7 +658,7 @@ public:
         maintenance.clearFault();
         maintenance.setFanSpeed(2);
         maintenance.setSpeaker(true);
-        maintenance.setTxContext(3, "A", false);
+        maintenance.setTxContext(3, "A", false, false);
         maintenance.setFollowTx(false);
         maintenance.requestBand(1);
         check("Maintenance excludes concurrent operations, normal polls and control setters",
@@ -646,7 +763,8 @@ public:
               maintenance.maintenanceBusy() && maintenanceStream.written.count("^EW") == 4
               && maintenanceStream.written.count("^ON;") == 4
               && maintenanceStream.written.count("^OS;") == 4
-              && maintenanceStream.written.count("^WS;") == 4);
+              && maintenanceStream.written.count("^WS;") == 4
+              && !maintenanceStream.written.toLower().contains("^sp;"));
         for (int address = 0; address < 224; address += 64) {
             maintenance.m_parser.feed(eepromReply(address, backup.mid(address, std::min(64, 224 - address))));
         }
@@ -720,7 +838,7 @@ public:
               && lastMaintenanceError.contains("incomplete"));
         readyForMaintenance();
         maintenance.readFaultHistory();
-        maintenance.setTxContext(5, "A", true);
+        maintenance.setTxContext(5, "A", true, false);
         check("A radio TX transition immediately aborts maintenance",
               !maintenance.maintenanceBusy() && lastMaintenanceError.contains("transmitting"));
         readyForMaintenance();
