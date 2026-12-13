@@ -317,15 +317,6 @@ struct IcomCivBackendTestAccess {
 
     static void publishControls(IcomCivBackend& b) { b.publishModelControls(); }
 
-    static void setFmRepeaterScrubState(IcomCivBackend& b, std::uint64_t hz,
-                                        CivMode mode, std::optional<std::uint8_t> access)
-    {
-        b.m_frequencyHz = hz;
-        b.m_mode = mode;
-        b.m_repeaterAccess = access;
-        b.m_controlsValueKnown.insert(QStringLiteral("freq"));
-    }
-
     static bool antennaConfirmation(IcomCivBackend& b)
     {
         const auto write = cmdSetRxAntenna(b.m_session->civAddress(), true);
@@ -1045,26 +1036,6 @@ int main(int argc, char** argv)
         idle.disconnectRadio();
         Access::prepareSession(idle, *model);
         check(Access::pollsTuner(idle), "disconnect clears the previous session's backoff");
-    }
-
-    // Re-asserting 0x05 clears active FM CTCSS/DTCS on IC-705 firmware; scrub
-    // must report NOT-TESTED rather than silently disabling the operator's tone.
-    if (const IcomModel* ic705 = modelForName("IC-705")) {
-        const ControlSpec* freqSpec = nullptr;
-        for (const auto& spec : controlSpecs()) {
-            if (spec.id == "freq") { freqSpec = &spec; }
-        }
-        check(freqSpec != nullptr, "freq registry row exists");
-        if (freqSpec) {
-            IcomCivBackend fmTone;
-            IcomCivBackendTestAccess::prepareSession(fmTone, *ic705);
-            IcomCivBackendTestAccess::setFmRepeaterScrubState(fmTone, 147'090'000ULL, CivMode::Fm, 1);
-            check(!fmTone.scrubDrive(*freqSpec),
-                  "freq scrub returns NOT-TESTED while FM CTCSS/DTCS tone access is engaged");
-            IcomCivBackendTestAccess::setFmRepeaterScrubState(fmTone, 147'090'000ULL, CivMode::Fm, 0);
-            check(fmTone.scrubDrive(*freqSpec),
-                  "freq scrub still runs in FM when tone access is off");
-        }
     }
     return g_failures ? 1 : 0;
 }

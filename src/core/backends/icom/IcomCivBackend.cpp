@@ -89,6 +89,7 @@ constexpr int kMeterTickMs = 10;
 // arrived this second" is the observation the heartbeat's alarm path waits for,
 // and a backend that emits only on receive can never report its own silence.
 constexpr int kLinkTickMs = 1000;
+constexpr qint64 kStateFreshMs = 5000;
 constexpr int kTunerRetrySlots = 20; // One status slot every three link ticks.
 // How far the operator may drag before it counts as a tune, as a fraction of
 // the scope's HALF-span (m_scopeSpanHz). See setPanCenter for why a dead
@@ -3698,6 +3699,19 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     }
 
     case cmd::kFunction: {
+        if (frame.hasSub && (frame.sub == repeaterAccess::kFunction
+                             || frame.sub == func::kRepeaterTone)) {
+            // A malformed reply must not leave an earlier off value usable by scrub.
+            m_confirmedState.remove(QStringLiteral("fmTone"));
+        }
+        const auto confirmTone = [this, &frame](bool active) {
+            // observe() has retired a matching read. An earlier broadcast
+            // during a write cannot stand in for its eventual confirmation.
+            const auto read = cmdReadFunction(frame.from, frame.sub);
+            if (!m_civScheduler.hasQueuedOrInFlight(semanticKey(read))) {
+                confirmState(QStringLiteral("fmTone"), active);
+            }
+        };
         if (!frame.hasSub || frame.data.empty())
             return;
         const int v = frame.data[0];
@@ -3714,6 +3728,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 return;
             }
             m_repeaterAccess = *access;
+            confirmTone(*access != 0);
             publishExtendedRepeaterState();
             return;
         }
@@ -3761,6 +3776,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 return;
             }
             m_repeaterToneOn = v != 0;
+            if (frame.data.size() == 1 && v <= 1) {
+                confirmTone(*m_repeaterToneOn);
+            }
             SliceDelta d;
             d.fmToneMode = v != 0 ? QStringLiteral("ctcss_tx")
                                   : QStringLiteral("off");
@@ -5120,6 +5138,12 @@ void IcomCivBackend::queueWrite(const std::vector<std::uint8_t>& frame,
     request.priority = priority;
     request.expectsReply = true;
     request.acceptsGenericReply = true;
+    // Tone setters and memory recall can run before the previous readback
+    // changes. Neither an ACK nor a confirmation timeout proves tone is off.
+    if (parsed && parsed->cmd == cmd::kFunction && parsed->hasSub
+        && (parsed->sub == repeaterAccess::kFunction || parsed->sub == func::kRepeaterTone)) {
+        m_confirmedState.remove(QStringLiteral("fmTone"));
+    }
     const QString stateKey = QString::fromStdString(request.key);
     if (stateKey == QLatin1String("mode") || stateKey == QLatin1String("frequency")
         || (parsed && parsed->cmd == 0x07)) { // Official CI-V: VFO select/exchange.
@@ -5246,8 +5270,6 @@ void IcomCivBackend::confirmState(const QString& key, const QVariant& value,
 
 QVariantMap IcomCivBackend::stateFreshness(bool withValues) const
 {
-    // Diagnostic budget, not a change to polling or a transmit permission.
-    constexpr qint64 kFreshMs = 5000;
     QVariantMap fields;
     bool ready = m_connected && m_civReported != 0 && !m_civAmbiguous;
     for (const auto& tracked : kTrackedStateFields) {
@@ -5271,7 +5293,7 @@ QVariantMap IcomCivBackend::stateFreshness(bool withValues) const
         const bool pending = it != m_confirmedState.cend() && it->pending;
         const QString status = !known ? QStringLiteral("never-confirmed")
             : !current ? QStringLiteral("previous-context")
-            : age > kFreshMs ? QStringLiteral("stale") : QStringLiteral("confirmed");
+            : age > kStateFreshMs ? QStringLiteral("stale") : QStringLiteral("confirmed");
         if (tracked.gatesReadiness) {
             // A write in flight still withholds readiness: intent is not
             // evidence. That part of the old ladder was right.
@@ -5299,7 +5321,7 @@ QVariantMap IcomCivBackend::stateFreshness(bool withValues) const
         {QStringLiteral("transportConnected"), m_connected},
         {QStringLiteral("identified"), m_civReported != 0 && !m_civAmbiguous},
         {QStringLiteral("trackedStateReady"), ready},
-        {QStringLiteral("freshnessBudgetMs"), kFreshMs},
+        {QStringLiteral("freshnessBudgetMs"), kStateFreshMs},
         {QStringLiteral("sessionGeneration"), QVariant::fromValue<qulonglong>(m_sessionGeneration)},
         {QStringLiteral("contextGeneration"), QVariant::fromValue<qulonglong>(m_stateContext)},
         {QStringLiteral("fields"), fields},
@@ -7956,6 +7978,43 @@ QVariantMap IcomCivBackend::controlScrub(const QString& filter)
     return out;
 }
 
+bool IcomCivBackend::canScrubFrequency() const
+{
+    if (!m_session || !m_connected || !m_frequencyHz || !m_civReported || m_civAmbiguous) {
+        return false;
+    }
+    const FmRepeaterProfile* fm = basicFmProfileFor(m_model);
+    if (!fm || !fm->hasTxCtcss) {
+        return true;
+    }
+
+    // Even an unchanged 05 can clear FM tone access on the IC-705 (#7697,
+    // firmware revision unreported). Use radio confirmations on every tone
+    // profile, since the live mirrors can also contain optimistic edits.
+    const qint64 now = nowMs();
+    const auto current = [this, now](const QString& key) -> const QVariant* {
+        const auto it = m_confirmedState.constFind(key);
+        if (it == m_confirmedState.cend() || !it->accepted || it->pending
+            || it->session != m_sessionGeneration || it->context != m_stateContext
+            || now - it->atMs > kStateFreshMs) {
+            return nullptr;
+        }
+        return &it->value;
+    };
+    // A partial 01/04 update can change m_mode ahead of the selected VFO's
+    // full mode/data/filter confirmation.
+    const QVariant* mode = current(QStringLiteral("mode"));
+    if (!mode || !mode->toString().startsWith(QStringLiteral("%1/").arg(static_cast<int>(m_mode)))
+        || !current(QStringLiteral("frequency"))) {
+        return false;
+    }
+    if (m_mode != CivMode::Fm) {
+        return m_mode == CivMode::Dv || !currentNeutralMode().isEmpty();
+    }
+    const QVariant* tone = current(QStringLiteral("fmTone"));
+    return tone && !tone->toBool();
+}
+
 // Re-assert one control at its current value. Returns false (NOT-TESTED, a
 // third outcome distinct from sent / sent-nothing) when there is no safe way to
 // drive the row: no tracked value, or a guard needing the operator's setting
@@ -8145,17 +8204,7 @@ bool IcomCivBackend::scrubDrive(const icom::ControlSpec& c)
     }
 
     if (id == QLatin1String("freq")) {
-        // The DECODED frequency, not our last intent: this is read at connect,
-        // so it is populated even in a session where nothing has tuned yet.
-        if (m_frequencyHz <= 0) {
-            return false;
-        }
-        // Writing 0x05 (even to the current frequency) clears active FM tone
-        // access (16 5D / 16 42) in IC-705 firmware, violating scrub's read-only
-        // no-mutation contract.
-        const bool fmToneEngaged = (m_repeaterAccess && *m_repeaterAccess != 0)
-            || (m_repeaterToneOn && *m_repeaterToneOn);
-        if (m_mode == CivMode::Fm && fmToneEngaged) {
+        if (!canScrubFrequency()) {
             return false;
         }
         setSliceFrequency(slice, static_cast<double>(m_frequencyHz));

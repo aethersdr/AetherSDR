@@ -5158,6 +5158,12 @@ Three outcomes, not two. `NOT-TESTED` is a real state — a control the scrub
 could not drive without changing the operator's setting — and collapsing it into
 either pass or fail would misreport it.
 
+On models with FM tone readback, `freq` requires current frequency and mode
+reports. In FM, the radio must also confirm that tone access is off and
+the tone transaction must have settled. Otherwise the row is `NOT-TESTED`.
+An IC-705 can clear tone access even when CI-V `05` repeats the current
+frequency. Acknowledging a tone change does not confirm its resulting value.
+
 `reachedWire` and `reachedScheduler` are deliberately separate. An idle
 scheduler with unchanged timeout count promotes the latter from accepted work
 to completed wire/readback proof without making the synchronous scrub block the
