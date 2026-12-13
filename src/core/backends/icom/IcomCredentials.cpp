@@ -174,7 +174,7 @@ void IcomCredentials::load(QObject* context, std::function<void(const QString&)>
     job->start();
 #else
     Q_UNUSED(context);
-    callback(sessionPassword());
+    callback(cachedSessionPassword());
 #endif
 }
 
@@ -211,12 +211,21 @@ void IcomCredentials::save(const QString& password)
 #endif
 }
 
+QString IcomCredentials::cachedSessionPassword()
+{
+    QMutexLocker lock(&g_mutex);
+    return g_sessionPassword;
+}
+
+QString IcomCredentials::environmentPassword()
+{
+    return qEnvironmentVariable("AETHER_ICOM_PASSWORD");
+}
+
 QString IcomCredentials::sessionPassword()
 {
-    {
-        QMutexLocker lock(&g_mutex);
-        if (!g_sessionPassword.isEmpty())
-            return g_sessionPassword;
+    if (const QString cached = cachedSessionPassword(); !cached.isEmpty()) {
+        return cached;
     }
     // HEADLESS FALLBACK. An automation or CI launch has no dialog to type into
     // and, on a build without QtKeychain, nothing persisted either — so the
@@ -226,7 +235,7 @@ QString IcomCredentials::sessionPassword()
     // An environment variable rather than a bridge argument on purpose: bridge
     // commands are echoed into the app log ring, and a password in the log is
     // exactly the exposure the keychain policy exists to avoid.
-    return qEnvironmentVariable("AETHER_ICOM_PASSWORD");
+    return environmentPassword();
 }
 
 void IcomCredentials::setSessionPassword(const QString& password)

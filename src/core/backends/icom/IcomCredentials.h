@@ -24,8 +24,8 @@ public:
     // receives an empty string when nothing is stored or the keychain is
     // unavailable. Also primes the session cache on success. With QtKeychain,
     // context must be non-null; destroyed contexts receive no callback. Without
-    // QtKeychain, context is unused and the session result is delivered
-    // synchronously on the calling thread.
+    // QtKeychain, context is unused and the cached password is delivered
+    // synchronously. A legacy prefill never includes the environment fallback.
     static void load(QObject* context, std::function<void(const QString&)> callback);
 
     // Persist it, and prime the session cache immediately so a connect issued
@@ -40,9 +40,19 @@ public:
                                   std::function<void(const QString&)> callback);
     static void saveForConnection(const QString& id, const QString& password);
 
-    // The session cache: what the connect path actually reads. Empty when
-    // nothing has been loaded or typed this session.
+    // The in-memory session cache only, without the environment fallback. Empty
+    // when nothing has been loaded or typed this session.
+    [[nodiscard]] static QString cachedSessionPassword();
+
+    // The session cache, falling back to environmentPassword() when empty:
+    // what the synchronous connect path reads.
     [[nodiscard]] static QString sessionPassword();
+
+    // Password explicitly supplied in the process environment
+    // (AETHER_ICOM_PASSWORD). ConnectionPanel consults it only when a radio has
+    // no bound per-connection credential, and keeps it ephemeral (never
+    // persisted to the OS keychain).
+    [[nodiscard]] static QString environmentPassword();
 
     // Set the cache WITHOUT touching the keychain. For a password the operator
     // typed but has not asked to remember.

@@ -3259,6 +3259,18 @@ Flex probe and vice versa — so an address is only reached with the right type.
 A directed HL2 probe is the only way to reach a Hermes-Lite 2 that discovery
 broadcasts cannot see (VPN, routed subnet), and it is bounded at ~600 ms.
 
+For a headless Icom login with a fresh profile (`AETHER_SETTINGS_DIR`), set
+`AETHER_ICOM_USERNAME` and `AETHER_ICOM_PASSWORD` in the app's environment.
+Keep passwords out of bridge commands because the app logs those commands.
+
+An existing user name takes precedence over `AETHER_ICOM_USERNAME`. An entered
+password or a keychain credential bound to the selected connection takes
+precedence over `AETHER_ICOM_PASSWORD`, even while the keychain read is pending.
+For a connection without a bound credential, AetherSDR uses a matching legacy
+password if already loaded, then the environment, then a legacy keychain lookup
+if applicable. AetherSDR never saves the environment password to the keychain
+or reuses it as a cached legacy password.
+
 **Omit the type and discovery decides.** If the address appears in `connect
 list`, that entry's `family` is used, so `connect ip <addr>` reaches an HL2
 without the caller having to know it is one. Only an address nothing has
