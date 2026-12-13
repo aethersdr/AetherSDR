@@ -131,6 +131,18 @@ On an Icom the status-bar CWX toggle reads **CWK**: CWX text is sent through the
 
 The FM controls set tone, duplex and offset where the model supports them. On an Icom, the FM **REV** button becomes **XFC**, a momentary transmit-frequency check; it always releases when hidden or on disconnect. The IC-705 and IC-9700 support the extended tone registers (including DTCS); the IC-7300MK2 supports tone and tone squelch, and its offset controls are disabled.
 
+Outside FM, AetherSDR checks for a held **XFC** button about once a second.
+A brief press between checks can go unseen. On the IC-705 and IC-9700, a
+front-panel change to duplex direction or offset can take about 12 seconds
+to appear outside FM.
+
+### Antenna tuner
+
+On the IC-705 and IC-7300MK2, AetherSDR checks tuner status about every
+three seconds during a tune. If the radio refuses a status check while idle,
+AetherSDR checks again in about a minute. You can still use **ATU** during
+that wait. AetherSDR never starts a tune automatically to retry a status check.
+
 ### Controllers
 
 The Icom RC-28 remote encoder is supported (**Settings → Controllers → Icom RC-28 Remote Encoder...**); see [USB Control Surfaces](./usb-control-surfaces.md).
@@ -147,6 +159,7 @@ The Icom RC-28 remote encoder is supported (**Settings → Controllers → Icom 
 
 ### IC-705
 
+- AetherSDR checks the radio's squelch, CW pitch, key speed and active transmit bandwidth about every three seconds. Allow a few seconds for front-panel changes to appear.
 - On the IC-705, the preamp cycles through **OFF**, **P.AMP1** and **P.AMP2** below 74.800 MHz. At 74.800 MHz and above it toggles **OFF** / **P.AMP1**. The choices follow the radio's reported frequency; until that frequency is known, only OFF and P.AMP1 are offered. Changing ranges does not change the radio's preamp setting; its readback takes priority over routine meter polling. After reconnecting, S-meter readings wait for the radio's frequency so they use the correct HF or VHF reference.
 - 2 m and 70 cm are available alongside HF.
 - The speech processor button reads **COMP**, with a 0–10 slider and a numeric readout, as on the MK2.

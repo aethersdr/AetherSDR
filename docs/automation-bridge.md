@@ -129,13 +129,66 @@ QT_QPA_PLATFORM=offscreen AETHER_AUTOMATION=1 ./build/AetherSDR.app/Contents/Mac
 
 ---
 
+## Repeatable CLI proofs
+
+Run `python3 tools/automation_probe.py --socket SOCKET batch proof.json`.
+Use `batch -` or just `batch` to read the same JSON array from stdin.
+For example, on a proof instance launched with TX disabled:
+
+```json
+[
+  {"request": {"cmd": "whoami"}, "expect": {"txAllowed": false}},
+  {"request": {"cmd": "grab", "target": "connectionPanel"}}
+]
+```
+
+The probe checks the plan's structure before connecting, reads the build SHA
+with `ping`, then runs the steps in order on the same authenticated connection.
+For a build-specific proof, add a first `ping` step with `expect` set to
+`{"build.sha": "YOUR_BUILD_SHA"}`. Use the exact value reported by `ping`,
+including its abbreviation. A request uses the bridge's JSON fields.
+`expect` maps dotted object paths to exact JSON scalar values. A missing field
+fails even when the expected value is `null`. All numbers must be finite.
+
+Review a plan before running it. Its commands can change controls and write
+files. Each `grab` without a path saves a separate temporary PNG, even when
+you capture the same widget twice. Use distinct output paths within a plan.
+The CLI resolves relative paths for `grab` and `audioCapture read` against
+its working directory. An explicit destination can replace an existing file.
+For positional captures, use `args` alone with `cmd`. Use named fields for
+widget names that contain spaces. A pan capture takes a string index such
+as `"selector": "1"`.
+
+For asynchronous model updates, put a separate read after the action:
+
+```json
+{"request": {"cmd": "get", "model": "slice", "selector": "active", "property": "mode"}, "expect": {"value": "USB"}, "wait_ms": 3000}
+```
+
+`wait_ms` accepts 1–120000 milliseconds and polls a successful `get`, `ping`,
+or `whoami` reply until its fields match. The deadline includes the first
+read and all reply time. A bridge error stops the batch.
+Other requests run once with a 120-second response timeout. Earlier actions
+may have taken effect when a later step fails. Use a specialized runner for
+operations that need conditional restoration, log subscriptions, or TX cleanup.
+
+Once execution starts, stdout contains one JSON verdict with the count of
+passed steps, the build SHA when available, and paths reported by successful
+`grab` and `audioCapture read` commands. A failed step adds its one-based
+index, command and error, plus the expected and observed field when available.
+Step zero identifies the initial connection and build check. The CLI exits
+0 on success or 1 on execution failure. Invalid plans, unreadable input and
+missing socket selection exit 2 with a diagnostic on stderr only. Ctrl-C
+during execution exits 130. A request already sent may still complete.
+Use `--verbose` to write individual replies to stderr.
+
 ## MCP server — drive the bridge from any AI assistant
 
 `tools/aether_mcp.py` wraps this bridge in the Model Context Protocol, so
 an MCP-capable coding assistant (Claude Code, Cursor, Copilot, Codex CLI,
 Gemini CLI, …) can validate your PR against the running app natively —
-no socket scripting required. This is the recommended way for
-contributors to self-verify UI changes before requesting review.
+no socket scripting required. Use MCP to explore a UI change interactively.
+Use a [CLI batch](#repeatable-cli-proofs) to rerun a known proof.
 
 **Setup** (zero dependencies — plain Python 3):
 
@@ -154,7 +207,7 @@ contributors to self-verify UI changes before requesting review.
 
 **Typed tools.** Activity reporting — `set_agent_activity`; process handoff — `app_instance`;
 introspection — `bridge_status`,
-`dump_tree` (with a `filter` arg), `grab_widget` (PNG inline; optional
+`dump_tree` (with a `filter` arg), `grab_widget` (set `inline: false` for metadata and file path only; optional
 `path` for where the PNG is written, else a temp file),
 `get_state`, `get_log`, `floors`, `streams`; driving — `invoke`, `gesture`
 (on a target-not-found failure it appends `did_you_mean` candidates),
@@ -619,8 +672,9 @@ PNG capture of a single widget.
    "path":"/tmp/pan.png","width":2896,"height":1502,"bytes":2248854}
 ```
 
-- `path` is optional. If omitted, the PNG is written to
-  `${TMPDIR}/aether-grab-<target>.png` and the path is returned.
+- A raw `grab` without `path` writes to `${TMPDIR}/aether-grab-<target>.png`.
+  CLI batches and MCP `grab_widget` supply a unique temporary path by default.
+  Relative MCP paths start in the MCP server's working directory.
 - The panadapter is a GPU (`QRhiWidget`) surface; the bridge does the correct
   framebuffer readback for it, so the capture is the *real* rendered spectrum,
   not a blank.
@@ -1402,14 +1456,13 @@ does not change polling or authorize TX.
 
 `trackedStateReady` is the conjunction of the fields whose per-field
 `gatesReadiness` is true — frequency, mode/DATA/filter, AGC, RF power and PTT,
-each of which `onLinkTick` reconciles on its own cadence. **Squelch is reported
-but does not gate it.** `level::kSquelch` is re-polled only under the model
-profile's `pollCwSquelchAndTxBandwidth`, which today only the IC-7300MK2 sets;
-on every other Icom it is read once at connect, so requiring it made the
-aggregate go false about five seconds into an IC-705 or IC-9700 session and stay
-there. `squelchPercent` still ages to `stale`, and that is accurate — nothing
-reconciles it on those models. Read `gatesReadiness` rather than assuming the
-membership of this list. Fields outside this list, including
+each reconciled on its own cadence. **Squelch is reported but does not gate
+readiness.** The IC-705 and IC-7300MK2 profiles enable
+`pollCwSquelchAndTxBandwidth`, which queues a squelch read every three link
+ticks. A profile without periodic squelch reads, such as the IC-9700, can
+report `squelchPercent` as `stale` five seconds after the initial snapshot
+even on a healthy link. Read `gatesReadiness` for each field.
+Fields outside this list, including
 filter width and AGC threshold/off level, carry no freshness claim. CI-V has no
 transaction identifiers, so delayed unsolicited data cannot prove physical
 intent correlation or an unobserved front-panel VFO change with identical mode

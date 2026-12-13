@@ -691,6 +691,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
     static const IcomModelProfile kIc705Profile{
         .supportedBringup = true,
         .hasGpsHardware = true,
+        .pollCwSquelchAndTxBandwidth = true,
         // IC-705 guide: 14 0E "0000=0 ~ 0255=10", the same COMP 0..10 as the
         // MK2. The MK2's bin readback is assumed here, pending a live IC-705.
         .speechProcessorLevelMaximum = 10,

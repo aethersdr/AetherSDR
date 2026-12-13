@@ -35,10 +35,9 @@ namespace {
 struct TrackedStateField {
     const char* key;
     const char* label;
-    // Whether a stale value here should drop trackedStateReady. Squelch does
-    // not: it is re-polled only on profiles with pollCwSquelchAndTxBandwidth
-    // (IC-7300MK2), so elsewhere it goes stale after connect on a healthy
-    // radio (#5516). Its field and accurate `stale` are still reported.
+    // Squelch can go stale on a healthy link (#5516). Only the IC-705 and
+    // IC-7300MK2 enable periodic reads via pollCwSquelchAndTxBandwidth.
+    // Report its freshness independently of aggregate readiness.
     bool gatesReadiness;
 };
 
@@ -90,6 +89,7 @@ constexpr int kMeterTickMs = 10;
 // arrived this second" is the observation the heartbeat's alarm path waits for,
 // and a backend that emits only on receive can never report its own silence.
 constexpr int kLinkTickMs = 1000;
+constexpr int kTunerRetrySlots = 20; // One status slot every three link ticks.
 // How far the operator may drag before it counts as a tune, as a fraction of
 // the scope's HALF-span (m_scopeSpanHz). See setPanCenter for why a dead
 // zone is needed at all: a click with a pixel of hand movement arrives as a
@@ -1320,6 +1320,8 @@ void IcomCivBackend::disconnectRadio()
     m_pendingPttUntilMs = 0;
     m_transmitFrequencyCheck = false;
     m_xfcReleaseRequired = false;
+    m_tunerStatusPending = false;
+    m_tunerPollsToSkip = 0;
     m_radioDialLocked.reset();
     // The radio keeps its own DSP state across our sessions and we have not
     // read it back, so "unknown" is the only honest starting point — carrying
@@ -1402,15 +1404,20 @@ void IcomCivBackend::sendConnectReadBurst()
     const auto queueStartupRead = [this](const std::vector<std::uint8_t>& frame) {
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Maintenance);
     };
+    const auto queueCoreRead = [this](const std::vector<std::uint8_t>& frame) {
+        queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
+    };
+    // Queue identity and readiness-gating state above Maintenance so initial
+    // readiness does not wait behind the full startup snapshot or periodic polls.
     queueRead(cmdReadId(m_session->civAddress()), "identity.directed",
-              IcomCivScheduler::Priority::Maintenance);
+              IcomCivScheduler::Priority::Control);
     if (hasSelectedBandDualwatch()) {
         pollSelectedBandRadio();
         queueStartupRead(buildFrameSub(m_session->civAddress(), cmd::kScope, scope::kSingleDual));
         return;
     }
-    queueStartupRead(cmdReadFrequency(m_session->civAddress()));
-    queueStartupRead(cmdReadMode(m_session->civAddress()));
+    queueCoreRead(cmdReadFrequency(m_session->civAddress()));
+    queueCoreRead(cmdReadMode(m_session->civAddress()));
     // ...AND WHETHER THAT MODE IS A DATA MODE. 04 answers USB for both USB and
     // USB-D, so without this a radio the operator left in USB-D was adopted as
     // plain USB at every connect — the mode indicator, the passband and the
@@ -1418,8 +1425,11 @@ void IcomCivBackend::sendConnectReadBurst()
     // first thing AetherSDR wrote pushed the radio the rest of the way out of
     // DATA. 26 00 reports mode, DATA and filter together, so it also corrects
     // the 04 above if the two ever disagree.
-    if (profileFor(*m_model).supports(IcomFeature::VfoMode))
-        queueStartupRead(cmdReadVfoMode(m_session->civAddress()));
+    if (profileFor(*m_model).supports(IcomFeature::VfoMode)) {
+        queueCoreRead(cmdReadVfoMode(m_session->civAddress()));
+    }
+    queueCoreRead(cmdReadLevel(m_session->civAddress(), level::kRfPower));
+    queueCoreRead(cmdReadFunction(m_session->civAddress(), func::kAgc));
 
     // ASK WHERE THE RADIO TAKES ITS MODULATION FROM, using this model's own
     // guide. The SET-menu numbers and enum values differ even between the
@@ -1463,23 +1473,25 @@ void IcomCivBackend::sendConnectReadBurst()
     }
 
     // Read the radio's own levels so controls open at its values, not
-    // construction defaults. Read-only: each answer is decoded in onCivFrame
-    // and published as a delta, like an unsolicited change.
-    for (std::uint8_t which : {level::kRfPower, level::kAf, level::kSquelch,
+    // construction defaults. RF power and AGC are already queued at Control
+    // priority above so initial readiness does not wait behind Maintenance.
+    for (std::uint8_t which : {level::kAf, level::kSquelch,
                                level::kMicGain, level::kCompLevel, level::kMonitor,
                                level::kNrLevel, level::kNbLevel,
                                level::kNotchPos, level::kRf, level::kVoxGain,
-                               level::kCwPitch, level::kKeySpeed})
+                               level::kCwPitch, level::kKeySpeed}) {
         queueStartupRead(cmdReadLevel(m_session->civAddress(), which));
+    }
 
     // ...and the switches, which have the same problem: the applet toggles all
     // read "off" on a radio that may have NR or the compressor running.
-    for (std::uint8_t fn : {func::kPreamp, func::kAgc, func::kNoiseReduce,
+    for (std::uint8_t fn : {func::kPreamp, func::kNoiseReduce,
                             func::kNoiseBlanker, func::kAutoNotch,
                             func::kManualNotch,
                             func::kCompressor, func::kMonitorFn, func::kVox,
-                            func::kBreakIn})
+                            func::kBreakIn}) {
         queueStartupRead(cmdReadFunction(m_session->civAddress(), fn));
+    }
     if (capabilities().hasRadioDialLock) {
         queueStartupRead(cmdReadFunction(m_session->civAddress(), func::kDialLock));
     }
@@ -3088,8 +3100,15 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     if (frame.cmd == cmd::kReadId && frame.from == kControllerAddress)
         return;
 
+    // Both tuner writes and reads use 1C 01 and the same semantic key.
+    // Preserve the request kind before observe() retires the transaction.
+    const bool tunerReadNg = frame.isNg() && m_civScheduler.awaitingRead("tuner");
     const IcomCivScheduler::Observation observation =
         m_civScheduler.observe(frame, frameAtMs);
+    if (tunerReadNg && observation == IcomCivScheduler::Observation::Accepted
+        && !m_tunerStatusPending) {
+        m_tunerPollsToSkip = kTunerRetrySlots - 1;
+    }
     if (recoveryFrequencyCandidate
         && observation != IcomCivScheduler::Observation::Stale) {
         // CI-V has no transaction identifier. The strongest correlation the
@@ -4533,7 +4552,12 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             }
             return;
         }
-        if (frame.hasSub && frame.sub == control::kTuner && !frame.data.empty()) {
+        if (frame.hasSub && frame.sub == control::kTuner) {
+            if (frame.data.size() != 1 || frame.data.front() > 0x02) {
+                return;
+            }
+            m_tunerPollsToSkip = 0;
+            m_tunerStatusPending = frame.data.front() == 0x02;
             // 00 off, 01 on (matched), 02 mid-cycle. Reported as the neutral
             // tokens TunerModel's ATUStatus parse already understands, so the
             // ATU button's three states come from the radio rather than from
@@ -6776,7 +6800,7 @@ void IcomCivBackend::setAtu(bool start, const AetherSDR::TxCoordinator::Operatio
 {
     if (!sendTunerCommandIfSupported(start, operation, completion)) {
         qCWarning(lcIcomTx)
-            << "refusing antenna-tuner command: unsupported by active Icom profile";
+            << "refusing antenna-tuner command: check session, profile and dispatch authority";
     }
 }
 
@@ -6786,10 +6810,12 @@ bool IcomCivBackend::sendTunerCommandIfSupported(bool start, const TxCoordinator
     if (!TxCoordinator::Command{operation, start}.permitsDispatch(TxCoordinator::monotonicMs())) {
         return false;
     }
-    if (!tunerSupported()) {
+    if (!m_session || !m_connected || !tunerSupported()) {
         return false;
     }
-    sendUserCommand(cmdSetTuner(m_session ? m_session->civAddress() : 0xA4,
+    m_tunerPollsToSkip = 0;
+    m_tunerStatusPending = start;
+    sendUserCommand(cmdSetTuner(m_session->civAddress(),
                                 start ? 0x02 : 0x00), TxCoordinator::Command{operation, start, completion,
                                     TxCoordinator::Command::ReplayGroup::Atu});
     // sendUserCommand queues a readback after the radio has applied the write;
@@ -8969,7 +8995,8 @@ void IcomCivBackend::onMeterTick()
         const auto frame = buildFrameSub(m_session->civAddress(), cmd::kControl,
                                          control::kPtt);
         queueRead(frame, "ptt", IcomCivScheduler::Priority::Ptt);
-        if (supportsTransmitFrequencyCheck(m_model)) {
+        if (supportsTransmitFrequencyCheck(m_model)
+            && (m_mode == CivMode::Fm || m_xfcReleaseRequired || m_transmitFrequencyCheck)) {
             const auto xfc = cmdReadTransmitFrequencyCheck(m_session->civAddress());
             queueRead(xfc, "xfc", IcomCivScheduler::Priority::Control);
         }
@@ -9134,22 +9161,30 @@ void IcomCivBackend::onLinkTick()
         if (capabilities().hasRadioDialLock) {
             queueControl(cmdReadFunction(addr, func::kDialLock));
         }
+        const bool fmMode = m_mode == CivMode::Fm;
         const FmRepeaterProfile* fm = basicFmProfileFor(m_model);
-        if (ctcssRxProfileFor(m_model)) {
+        // A front-panel XFC press can begin outside FM without a broadcast.
+        // Once observed, onMeterTick tracks release at the fast rate.
+        if (!fmMode && !m_xfcReleaseRequired && !m_transmitFrequencyCheck
+            && supportsTransmitFrequencyCheck(m_model)) {
+            queueControl(cmdReadTransmitFrequencyCheck(addr));
+        }
+        if (fmMode && ctcssRxProfileFor(m_model)) {
             queueControl(cmdReadRepeaterAccess(addr));
-        } else if (fm && fm->hasTxCtcss) {
+        } else if (fmMode && fm && fm->hasTxCtcss) {
             queueControl(cmdReadFunction(addr, func::kRepeaterTone));
+        }
+        // Duplex applies outside FM too. Keep the slow check off the SET-menu tick.
+        if (fm && fm->hasDuplex && (fmMode ? phase % 2 == 0 : phase % 12 == 9)) {
+            queueControl(cmdReadRepeaterOffsetDirection(addr));
+            queueControl(cmdReadRepeaterOffset(addr));
         }
 
         if (phase % 2 == 0) {
             queueControl(cmdReadFrequency(addr));
             queueControl(profileFor(*m_model).supports(IcomFeature::VfoMode)
                              ? cmdReadVfoMode(addr) : cmdReadMode(addr));
-            if (fm && fm->hasDuplex) {
-                queueControl(cmdReadRepeaterOffsetDirection(addr));
-                queueControl(cmdReadRepeaterOffset(addr));
-            }
-            if (fm && fm->hasTxCtcss) {
+            if (fmMode && fm && fm->hasTxCtcss) {
                 queueControl(cmdReadRepeaterToneRegister(
                     addr, repeaterTone::kTxCtcss));
                 if (ctcssRxProfileFor(m_model)) {
@@ -9164,7 +9199,7 @@ void IcomCivBackend::onLinkTick()
 
         if (phase % 3 == 0) {
             // Write confirmations are not subscriptions. Native front-panel edits
-            // of these MK2 controls need periodic reads even without Transceive.
+            // of these controls need periodic reads even without Transceive.
             if (profile.pollCwSquelchAndTxBandwidth) {
                 for (std::uint8_t which : {level::kSquelch, level::kCwPitch, level::kKeySpeed}) {
                     queueControl(cmdReadLevel(addr, which));
@@ -9175,6 +9210,10 @@ void IcomCivBackend::onLinkTick()
                     queueControl(cmdReadSetting(addr, item));
                 }
             }
+            if (profile.rxAntenna && profile.rxAntenna->readbackAvailable) {
+                queueControl(cmdReadRxAntenna(addr));
+            }
+        } else if (phase % 3 == 1) {
             for (std::uint8_t which : {level::kRf, level::kMicGain, level::kMonitor,
                                        level::kVoxGain, level::kNotchPos,
                                        level::kNrLevel, level::kNbLevel}) {
@@ -9183,19 +9222,21 @@ void IcomCivBackend::onLinkTick()
             if (!m_tuning) {
                 queueControl(cmdReadLevel(addr, level::kRfPower));
             }
+        } else {
             for (std::uint8_t fn : {func::kPreamp, func::kAgc}) {
                 queueControl(cmdReadFunction(addr, fn));
             }
             queueControl(cmdReadAttenuator(addr));
-            if (profile.rxAntenna && profile.rxAntenna->readbackAvailable) {
-                queueControl(cmdReadRxAntenna(addr));
+            if (m_tunerPollsToSkip > 0) {
+                --m_tunerPollsToSkip;
+            } else {
+                queueTunerReadIfSupported(addr, IcomCivScheduler::Priority::Control);
             }
-            queueTunerReadIfSupported(addr, IcomCivScheduler::Priority::Control);
             for (std::uint8_t sub : {tuneOffset::kFrequency, tuneOffset::kRitOnOff,
                                      tuneOffset::kXitOnOff}) {
                 queueControl(cmdReadTuneOffset(addr, sub));
             }
-            if (extendedFmReadbackProfileFor(m_model)) {
+            if (fmMode && extendedFmReadbackProfileFor(m_model)) {
                 queueControl(cmdReadRepeaterToneRegister(
                     addr, repeaterTone::kDtcs));
             }
