@@ -7,8 +7,8 @@
 // in both files: kMeterSurfaces was widened to a unit SET, kMeterTable was left
 // holding the old single-value column, and `radiocert meters` then reported
 // `UNIT MISMATCH ... TX:ALC` on every healthy HL2 run and ranked it above every
-// real finding (CERTIFICATION.md 1.38). A concern that never goes away stops
-// being read, and takes the real ones with it.
+// real finding. A concern that never goes away stops being read, and takes
+// the real ones with it.
 //
 // Nothing in the build could notice that, because the two tables never meet at
 // compile time: kMeterTable lives in an anonymous namespace inside a

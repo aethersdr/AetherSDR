@@ -45,8 +45,8 @@ inline constexpr DocFieldCredential kDocFieldCredentials[] = {
     // Icom network password. IcomSettings deliberately has no password field
     // and IcomCredentials owns the keychain, so nothing should ever write this
     // — the entry is defence in depth, and it is worth having because the Icom
-    // protocol obfuscates rather than encrypts the password (icom-oracle §2.5),
-    // so a copy leaking into an exported settings file is a real exposure.
+    // protocol obfuscates rather than encrypts the password, so a copy leaking
+    // into an exported settings file is a real exposure.
     {"Icom", "Password", "icom_password"},
 };
 

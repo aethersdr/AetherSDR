@@ -1,6 +1,4 @@
-// aetherd ANAN P2 Phase 1b -- P2Protocol unit test. Pins the openHPSDR
-// Protocol 2 wire encoding/decoding ported from the live-validated
-// anan/spike/phase1a.py spike, run against a real ANAN-G2 on the bench:
+// P2Protocol unit test. Pins openHPSDR Protocol 2 wire encoding/decoding:
 // phase-word conversion, Discovery/General/DDC-Specific/High-Priority packet
 // encoding, the strict DDC-frame shape validator, and the 24-bit signed
 // big-endian IQ decode. Pure protocol -- no sockets, no hardware.
@@ -644,9 +642,8 @@ int main()
         const std::array<std::uint8_t, 10> tooShort{};
         check(!parseDdcFrame(tooShort).has_value(), "sub-header-length datagram rejected");
 
-        // Declared/actual length mismatch rejected, NOT clamped -- this is
-        // the exact case that misparsed Mic Data as garbage DDC0 frames
-        // during Phase 1a before this check existed.
+        // Declared/actual length mismatch rejected, not clamped (prevents
+        // misparsing Mic Data as DDC0 frames).
         auto lying = makeDdcFrame(0, 2);
         lying[14] = 0x00; lying[15] = 100;  // declares 100 samples, only 2 present
         check(!parseDdcFrame(lying).has_value(),

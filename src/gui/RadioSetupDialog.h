@@ -388,9 +388,8 @@ private:
     // CL1. Cached from the HL2 Hardware page's hw.get reply because the control
     // it gates — the manual ppb spin box — lives on the CALIBRATION page, which
     // reads its own value straight out of the settings scope and has no reason
-    // to issue an hl2 extension call of its own. §4 of
-    // docs/architecture/hl2-frequency-calibration.md requires that control to
-    // be disabled under a locked reference; the backend refuses the verb too,
+    // to issue an hl2 extension call of its own. The control must be disabled
+    // under a locked reference; the backend refuses the verb too,
     // so a stale cache dims the wrong thing at worst and never writes one.
     bool                      m_hl2ExternalRefLocked = false;
     // Same reason as m_calibrationReseed above, for the Droop Correction page.

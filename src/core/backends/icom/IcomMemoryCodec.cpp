@@ -107,7 +107,7 @@ DecodedMode decodeMode(std::uint8_t value, bool dataMode)
     return {modeToNeutral(*mode, dataMode), mode};
 }
 
-}  // namespace
+}
 
 std::vector<std::uint8_t> cmdReadMemory(
     std::uint8_t to, MemoryDialect dialect, int group, int channel)
@@ -161,9 +161,6 @@ std::optional<IcomMemoryChannel> decodeMemory(
         return std::nullopt;
     }
 
-    // IC-705 and IC-7300MK2 replies can carry both frequency blocks with
-    // Split OFF. Use their explicit split flag below. IC-9700 indicates
-    // split by the presence of the second frequency block.
     memory.split = dialect == MemoryDialect::Ic9700
         && payload.size() == static_cast<std::size_t>(layout.splitBytes);
     const std::optional<std::uint64_t> frequency = decodeFreqExact(
@@ -221,8 +218,6 @@ std::optional<IcomMemoryChannel> decodeMemory(
         }
         memory.split = memory.split || ((selectByte >> 4) != 0);
     }
-    // Neutral recall cannot represent the second frequency block or RPS.
-    // Keep split and RPS records visible but non-recallable.
     memory.recallable = mode.mode.has_value() && !memory.split && duplex != 3;
 
     if (layout.dtcsOffset >= 0) {
@@ -305,4 +300,4 @@ std::optional<std::vector<std::vector<std::uint8_t>>> buildExtendedMemoryRecallF
     };
 }
 
-}  // namespace AetherSDR::icom
+}

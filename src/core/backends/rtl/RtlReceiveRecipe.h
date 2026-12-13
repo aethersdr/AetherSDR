@@ -10,8 +10,6 @@
 
 namespace AetherSDR::rtl {
 
-// The public passband stays relative to the station's carrier. Only the
-// prepared extractor/demodulator recipe translates it to the detector's zero.
 struct RtlReceiveRecipe {
     using Mode = RtlCaptureTransaction::Mode;
     using Receiver = RtlCaptureTransaction::Receiver;
@@ -57,8 +55,6 @@ struct RtlReceiveRecipe {
         if (receiver.mode == Mode::Usb && band.filterLowHz < 0) { return false; }
         if (receiver.mode == Mode::Lsb && band.filterHighHz > 0) { return false; }
         if (amplitude(receiver.mode)) {
-            // Keep a finite carrier region for envelope detection and the SAM
-            // PLL; either sideband may be narrowed independently.
             return band.filterLowHz <= -100 && band.filterHighHz >= 100;
         }
         return !cw(receiver.mode) || (band.filterLowHz < 0 && band.filterHighHz > 0);
@@ -86,18 +82,12 @@ struct RtlReceiveRecipe {
         dsp.filterHighHz = receiver.passband.filterHighHz + bfo(receiver);
         if (amplitude(receiver.mode)) {
             dsp.amReceive = WdspChannel::AmReceive{};
-            // Resolve the 50 Hz audio high-pass transition far enough from DC
-            // that the demodulated carrier cannot consume output headroom.
             dsp.filterTaps = 4096;
         }
         dsp.agcMode = receiver.agcMode;
-        // Same 0..100 host AGC scale as the existing WDSP receiver UI.
         dsp.maximumAgcGainDb = 0.6 * receiver.agcThreshold;
         dsp.agcFixedGainDb = 10.0 + 0.6 * (receiver.agcOffLevel - 10);
         dsp.rxPanelGain = 1.0;
-        // SSB/CW: mono (binaural off), as Thetis and piHPSDR, so L == R and a
-        // consumer that averages them keeps L's level. AM/SAM keep copy 0:
-        // AmReceive already outputs the mean of L and R, calibrated for it.
         dsp.rxPanelMono = !amplitude(receiver.mode);
         dsp.noiseBlanker = toWdsp(receiver.nbKind);
         dsp.noiseBlankerLevel = receiver.nbLevel;
@@ -125,4 +115,4 @@ struct RtlReceiveRecipe {
     }
 };
 
-} // namespace AetherSDR::rtl
+}

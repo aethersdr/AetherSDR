@@ -300,7 +300,7 @@ static void testPolledTxMeterMinimumHold()
 }
 
 // ---------------------------------------------------------------------------
-// Phase 5 — the model table
+// The model table
 // ---------------------------------------------------------------------------
 
 static void testModelTable()
