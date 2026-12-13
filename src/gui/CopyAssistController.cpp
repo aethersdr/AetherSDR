@@ -66,10 +66,8 @@ constexpr const char* kRemoteTierId = "remote";
 constexpr const char* kCustomTierId = "custom";
 constexpr const char* kSherpaTierId = "sherpa";
 constexpr const char* kNoneTierId = "none";
-// Live preview recognizers (setting AsrLivePreviewRecognizer). sherpa-onnx is the
-// default; Apple's is the alternative on macOS 26+.
+// Live preview recognizer (setting AsrLivePreviewRecognizer).
 constexpr const char* kPreviewSherpa = "sherpa";
-constexpr const char* kPreviewApple = "apple";
 constexpr int kGpuDiscoveryTimeoutMs = 30000;
 
 // Map a 1–100 "sensitivity" (higher = more sensitive) to the VAD's RMS energy
@@ -149,7 +147,7 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     m_settings->addTier(QString::fromLatin1(kRemoteTierId), tr("Remote server…"));
     // No model at all: the live preview's text is the transcript. Only where
     // a preview recognizer can run.
-    if (sherpaLivePreviewSupported() || appleLivePreviewSupported()) {
+    if (sherpaLivePreviewSupported()) {
         m_settings->addTier(QString::fromLatin1(kNoneTierId), tr("None (live preview only)"));
     }
 
@@ -479,23 +477,14 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
 
     // Live preview: the settings only switch the engine's factory, so no rebuild.
     const QString sherpaId = QString::fromLatin1(kPreviewSherpa);
-    const QString appleId = QString::fromLatin1(kPreviewApple);
+    const bool sherpaOk = sherpaLivePreviewSupported();
+    const QString sherpaReason = sherpaLivePreviewUnavailableReason();
     m_settings->addLivePreviewRecognizer(sherpaId, tr("Kroko streaming, English (sherpa-onnx)"));
-    m_settings->setLivePreviewRecognizerAvailable(sherpaId, sherpaLivePreviewSupported(),
-                                                  sherpaLivePreviewUnavailableReason());
-#ifdef Q_OS_MACOS
-    // Listed on every Mac, dimmed with its reason before macOS 26; never shown
-    // where it could not exist.
-    m_settings->addLivePreviewRecognizer(appleId, tr("Apple speech recognition"));
-    m_settings->setLivePreviewRecognizerAvailable(appleId, appleLivePreviewSupported(),
-                                                  appleLivePreviewUnavailableReason());
-#endif
-    {
-        const bool any = sherpaLivePreviewSupported() || appleLivePreviewSupported();
-        m_settings->setLivePreviewAvailable(any,
-                                            any ? QString() : sherpaLivePreviewUnavailableReason());
-    }
-    m_settings->setCurrentLivePreviewRecognizer(livePreviewRecognizer());
+    m_settings->setLivePreviewRecognizerAvailable(sherpaId, sherpaOk, sherpaReason);
+    m_settings->setLivePreviewAvailable(sherpaOk, sherpaOk ? QString() : sherpaReason);
+    // An unknown saved ID leaves the first listed recognizer selected.
+    m_settings->setCurrentLivePreviewRecognizer(
+        CopyAssistSettings::value(QStringLiteral("AsrLivePreviewRecognizer"), sherpaId).toString());
     m_settings->setLivePreviewChecked(
         CopyAssistSettings::value(QStringLiteral("AsrLivePreview"), QStringLiteral("False"))
             .toString()
@@ -518,6 +507,7 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     // the others, on the first Enable that wants them (not at engine build, the
     // same rule as the speaker model, #4737).
     m_previewModels = new AsrModelManager(this);
+    m_previewModels->setObjectName(QStringLiteral("CopyAssistPreviewModels"));
     connect(m_previewModels, &AsrModelManager::progress, this, [this](qint64 got, qint64 total) {
         if (!previewModelWanted()) {
             return; // Copy Assist or the sherpa preview went off mid-download
@@ -536,9 +526,9 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     connect(m_previewModels, &AsrModelManager::failed, this, [this](const QString& err) {
         if (!previewModelWanted()) {
             // Nobody is waiting for it any more (Copy Assist or the preview is
-            // off, or Apple was chosen): drop the error rather than switch off
-            // a setting the operator has since changed, and don't strand the
-            // panel on the abandoned download's progress.
+            // off): drop the error rather than switch off a setting the operator
+            // has since changed, and don't strand the panel on the abandoned
+            // download's progress.
             restoreListeningStatus();
             return;
         }
@@ -933,7 +923,7 @@ QString CopyAssistController::listeningStatus() const
     }
     if (previewLanguageMismatch()) {
         // Kroko keeps running (the finals are unaffected), so this is a note on
-        // the status rather than a failure like Apple's unsupported language.
+        // the status rather than a failure.
         status = tr("%1 · Live preview understands English only").arg(status);
     }
     return status;
@@ -1331,13 +1321,8 @@ void CopyAssistController::applyLivePreview()
     LivePreviewFactory factory;
     bool usingSherpa = false;
     if (on) {
-        const QString which = livePreviewRecognizer();
-        if (which == QLatin1String(kPreviewApple) && appleLivePreviewSupported()) {
-            // Always a whisper language code; the list has no auto-detect entry.
-            factory = appleLivePreviewFactory(
-                CopyAssistSettings::value(QStringLiteral("AsrLanguage"), QStringLiteral("en"))
-                    .toString());
-        } else if (which == QLatin1String(kPreviewSherpa) && sherpaLivePreviewSupported()) {
+        const QString which = m_settings->currentLivePreviewRecognizer();
+        if (which == QLatin1String(kPreviewSherpa) && sherpaLivePreviewSupported()) {
             if (!m_previewModelDir.isEmpty()) {
                 if (!m_sherpaPreviewFactory) {
                     m_sherpaPreviewFactory = sherpaLivePreviewFactory(m_previewModelDir);
@@ -1371,24 +1356,10 @@ bool CopyAssistController::livePreviewOn() const
                   == QStringLiteral("True");
 }
 
-QString CopyAssistController::livePreviewRecognizer() const
-{
-    const QString sherpaId = QString::fromLatin1(kPreviewSherpa);
-    const QString appleId = QString::fromLatin1(kPreviewApple);
-    const QString stored =
-        CopyAssistSettings::value(QStringLiteral("AsrLivePreviewRecognizer"), sherpaId).toString();
-    const bool sherpaOk = sherpaLivePreviewSupported();
-    const bool appleOk = appleLivePreviewSupported();
-    if (stored == appleId) {
-        return appleOk || !sherpaOk ? appleId : sherpaId;
-    }
-    return sherpaOk || !appleOk ? sherpaId : appleId;
-}
-
 bool CopyAssistController::previewModelWanted() const
 {
     const bool on = livePreviewOn();
-    return m_enabled && on && livePreviewRecognizer() == QLatin1String(kPreviewSherpa)
+    return m_enabled && on && m_settings->currentLivePreviewRecognizer() == QLatin1String(kPreviewSherpa)
            && sherpaLivePreviewSupported();
 }
 
@@ -1399,7 +1370,7 @@ bool CopyAssistController::previewLanguageMismatch() const
         return false;
     }
     const bool on = livePreviewOn();
-    if (!on || livePreviewRecognizer() != QLatin1String(kPreviewSherpa)
+    if (!on || m_settings->currentLivePreviewRecognizer() != QLatin1String(kPreviewSherpa)
         || !sherpaLivePreviewSupported()) {
         return false;
     }

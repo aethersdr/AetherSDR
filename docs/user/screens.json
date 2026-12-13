@@ -2780,6 +2780,74 @@
       "radio": "demo"
     },
     {
+      "id": "connect-icom-standby",
+      "page": "networked-icom",
+      "anchor_heading": "Wake and standby",
+      "device_pixel_ratio": 2,
+      "settle": 0.5,
+      "steps": [
+        {
+          "cmd": "connect",
+          "action": "show"
+        },
+        {
+          "wait_visible": "connectionPreferencesToggle"
+        },
+        {
+          "cmd": "invoke",
+          "target": "connectionPreferencesToggle",
+          "action": "setChecked",
+          "value": "true"
+        },
+        {
+          "wait_visible": "connectionStandbyOnDisconnect"
+        },
+        {
+          "cmd": "invoke",
+          "target": "connectionWakeOnConnect",
+          "action": "setChecked",
+          "value": "true"
+        },
+        {
+          "cmd": "invoke",
+          "target": "connectionStandbyOnDisconnect",
+          "action": "setChecked",
+          "value": "false"
+        }
+      ],
+      "grab": {
+        "target": "connectionPanel"
+      },
+      "crop": {
+        "union": [
+          "connectionPreferencesToggle",
+          "connectionPreferencesBody"
+        ],
+        "pad": 8
+      },
+      "cleanup": [
+        {
+          "cmd": "invoke",
+          "target": "connectionWakeOnConnect",
+          "action": "setChecked",
+          "value": "false"
+        },
+        {
+          "cmd": "invoke",
+          "target": "connectionPreferencesToggle",
+          "action": "setChecked",
+          "value": "false"
+        },
+        {
+          "cmd": "connect",
+          "action": "hide"
+        }
+      ],
+      "caption": "Wake on connect and standby on Disconnect have separate checkboxes.",
+      "alt": "Startup and connection preferences with Wake Icom on connect checked and Enter standby on Disconnect unchecked.",
+      "radio": "demo"
+    },
+    {
       "id": "runtime-monitor-threads",
       "page": "runtime-monitor",
       "anchor_heading": "Threads",

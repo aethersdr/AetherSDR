@@ -27,6 +27,7 @@
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
+#include "core/AppActivity.h"
 #include "core/SleepInhibitor.h"
 #include "core/DaxTxPolicy.h"
 #include "core/DaxTxAudioPermit.h"
@@ -52,6 +53,7 @@
 #include "SpotModel.h"
 #include "CwxModel.h"
 #include "core/TxCoordinator.h"
+#include "core/TxStripFacts.h"
 #include "TxTimeoutGuard.h"
 #include "DvkModel.h"
 #include "StationAntenna.h"
@@ -759,6 +761,11 @@ public:
                                const DaxTxAudioPermit& captured,
                                std::function<void(const DaxTxAudioPermit&)> completion);
     QJsonObject daxTxOwnershipSnapshot() const;
+    // What the model knows about each stage of the DAX TX chain, for
+    // DaxTxChain::build(): the stream, its radio-reported owner and selection,
+    // another client's selected dax_tx stream if there is one, the radio's
+    // `transmit dax` flag and the interlock's transmit state (#4640).
+    QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
     bool daxTxStreamReady() const;
@@ -1029,7 +1036,7 @@ public:
     void resolveMultiFlexConflict(quint32 handle);
     // Called by MainWindow when the user cancels the conflict dialog.
     void cancelMultiFlexConflict();
-    void disconnectFromRadio();
+    void disconnectFromRadio(bool requestStandby = false);
     void forceDisconnect();  // Close TCP but allow auto-reconnect
     // Send `radio reboot` (FlexLib Radio.cs:2575), surface a notification to
     // the operator, then trigger forceDisconnect so the standard reconnect
@@ -1525,6 +1532,8 @@ signals:
     // ntpSources() or a replace in flight changed.
     void ntpSourcesChanged();
     void transmitFrequencyCheckChanged(bool on);
+    // IRadioBackend::txRadioHeldFunctionsChanged, relayed; 0 on disconnect.
+    void txRadioHeldFunctionsChanged(quint8 mask);
     // Straight-key-shaped local CW edges (serial key line, TCI `keyer:trx`,
     // MIDI/keyboard/HID), all via sendCwKey; drives the local sidetone
     // generator. Not emitted for the iambic keyer's sendCwKeyEdge (#4976) or
@@ -1546,6 +1555,7 @@ signals:
     // Radio CONFIGURATION advice that does not end the session. See
     // IRadioBackend::configurationWarning for why this is a separate channel.
     void configurationWarning(const QString& msg);
+    void disconnectStatus(const QString& message);
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951): forwarded from
     // WanConnection. UI is expected to prompt the operator and call
     // accept/rejectPresentedWanCert() in response.
@@ -1840,9 +1850,15 @@ public:
     // origin decision through unchanged — Microphone, ClientLeveled or
     // EngineGenerated. This seam neither reads it nor branches on it; the
     // backend does (#4796, and the mic-slider bypass for EngineGenerated).
+    // `strip`: what the AetherTX strip did to the block (TxStripFacts.h); the
+    // default is the facts a caller without them implies.
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                        TxAudioSource source,
                        const TxCoordinator::Context& context);
+    void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                       TxAudioSource source,
+                       const TxCoordinator::Context& context,
+                       const TxStripFacts& strip);
     // Ordered completion barrier for a finite modem stream. The token lets the
     // producer reject a stale completion from an aborted transmission.
     void finishTxAudio(quint64 token, const TxCoordinator::Context& context);
@@ -2490,7 +2506,7 @@ private:
     void dispatchSliceWfmDeemphasis(int microseconds);
     void dispatchSliceWfm(const SliceWfmRequest& request);
     void dispatchSliceSquelch(const SliceSquelchRequest& request);
-    void dispatchSliceRxAntenna(const QString& antenna);
+    void dispatchSliceRxAntenna(const QString& antenna, const QString& previous);
     void dispatchSliceLock(bool locked);
     void dispatchSliceControl(const SliceControlRequest& request);
     void dispatchTransmitControl(const TransmitControlRequest& request);
@@ -3232,6 +3248,8 @@ private:
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
     bool        radioReceivingForTransmitDax() const;
+    bool        localTxCompletionDrained() const;
+    void        observePttForSelection(bool keyed);
     QSet<quint32> m_deadDaxRxSeen;
     QSet<quint32> m_externalDaxTxSeen;
     QSet<quint32> m_externalDaxRxSeen;
@@ -3289,6 +3307,7 @@ private:
     void restoreAutomationSliceFixtureBaseline();
 
     SleepInhibitor m_sleepInhibitor;     // prevents OS idle sleep while connected
+    LatencyCriticalHold m_latencyCritical;   // macOS: asks for timer precision while connected
     bool m_radioWakeActive = false;
     quint64 m_radioWakeGeneration = 0;
     QString m_radioWakeModel;

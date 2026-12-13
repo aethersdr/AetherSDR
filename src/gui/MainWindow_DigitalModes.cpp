@@ -22,6 +22,7 @@
 #include "Ax25HfPacketDecodeDialog.h"
 #include "PskReporterMapDialog.h"
 #include "DaxApplet.h"
+#include "DecoderInputHint.h"
 #include "PhoneCwApplet.h"
 #include "RxApplet.h"
 #include "VfoWidget.h"
@@ -67,27 +68,11 @@
 namespace AetherSDR {
 
 namespace {
-struct DecoderInputHint {
-    QString text;
-    QString reason;
-};
-
 DecoderInputHint decoderInputHint(DecoderAudioModel::RouteStatus status)
 {
     using Status = DecoderAudioModel::RouteStatus;
-    if (status == Status::SharedRxAudio) {
-        return {QCoreApplication::translate("MainWindow", "RX: shared audio"),
-                QCoreApplication::translate("MainWindow",
-                    "Decoding the shared receive audio, which mixes every audible slice and "
-                    "follows speaker gain and mute. Assign a DAX RX channel (1-8) to the "
-                    "selected slice to decode it on its own.")};
-    }
-    if (status == Status::DaxTransportUnavailable) {
-        return {QCoreApplication::translate("MainWindow", "RX: unavailable"),
-                QCoreApplication::translate("MainWindow",
-                    "No receive audio: the selected slice's DAX transport is unavailable.")};
-    }
-    return {};
+    return AetherSDR::decoderInputHint(status == Status::SharedRxAudio,
+                                      status == Status::DaxTransportUnavailable);
 }
 } // namespace
 

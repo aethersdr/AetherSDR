@@ -8,6 +8,48 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v26.12.2] — 2026-12-06
+
+### A CW zero-beat indicator in the VFO flag · receive-only Icom transverters · amplifier controls at the operating position
+
+32 merged changes from 10 human contributors, AetherClaude and three Dependabot updates within that total. The CW zero-beat indicator shows which way to tune on the active slice and turns green when the received tone is within 20 Hz of the selected CW pitch. On single-receiver networked Icoms, transverter users can tune in the receive band’s actual frequencies. On supported dual-receiver Icoms, antenna selections and passband edits address the selected receiver.
+
+### CW, tuning and spots
+
+- **CW zero-beat indicator (#7734).** In CW or CWL, look just left of the frequency in the active VFO flag. An amber segment shows whether you’re tuned high or low. A green segment under the pointer indicates zero beat within 20 Hz. It works independently of the CW decoder.
+- TCI releases only the departing client’s held CW key. If that client was the last to send text, its disconnect also clears the shared CWX buffer. If another client has since added text, the buffer plays out in order. Tests cover both orders and the CW decoder’s spacing between received and transmitted text (#6721, #7687, #7689, #7703).
+- Type a frequency on another band and AetherSDR applies it after the radio re-creates the slice (#7666).
+- SpotHub’s band filters now include 2 m and 70 cm (#7750).
+- FT8 and WSPR spot feeds can resume from the receiver’s own decode history when their clocks get ahead (#7668).
+- SpotHub and Waveforms now share one AetherFT8 Configure window (#7661).
+
+### Networked Icom radios
+
+- On the IC-7760, IC-7850/7851 and IC-7610, MAIN and SUB can select their own enabled antenna ports. The FIL buttons recall widths saved on the radio. On the IC-7851, when MAIN and SUB both use USB with DATA off and the same FIL slot, editing its width changes both receivers. Select different FIL slots for separate widths. Single-port models advertise ANT1 and reject unavailable selections (#7630, #7629, #7696).
+- IC-705 and IC-7300MK2 owners can enable **Enter standby on Disconnect** separately from **Wake Icom on connect**. Standby defaults to off. A saved connection that times out offers a retry with the failure reason, and signing in by IP reuses the saved radio tab (#7627, #7683, #7684).
+- Mono LAN receive audio now buffers short network stalls, including pauses on Wi-Fi. RX diagnostics count an underrun when the playback device has also run out of audio. After a short PTT press, a fresh idle report from the Icom lets desktop receive control resume (#7704, #7698, #7635).
+- **Receive-only transverters (#7373).** Set up a transverter on a single-receiver networked Icom, select its band button and tune in RF frequencies on the dial, panadapter or TCI client. AetherSDR inhibits client transmit and ATU operation while the transverter is active.
+
+### Amplifiers, meters and transmit audio
+
+- **Elecraft KPA500.** Click the main-panel indicator to switch between Operate and Standby or clear a fault (#7615).
+- **RF-KIT.** The panel shows tuner state and fault details, enables RESET on a confirmed fault, and offers an opt-in TUNE button for amplifiers running the modified server (#7678).
+- The cross-needle Power & SWR meter selects its range from measured forward and reflected power, making the needle crossing easier to read at low power (#7614).
+- When DAX transmit audio produces no RF, the TX diagnostics identify the first missing stage and count dropped audio blocks by reason. On the Hermes-Lite 2, the operator’s PROC selection controls the shared transmit compressor (#7647, #7741).
+
+### Security and project maintenance
+
+- The CAT server again limits simultaneous clients and incoming command data, and now bounds unread replies. The documentation site updated dependencies to address 24 Dependabot alerts and enabled weekly npm updates (#7718, #7717).
+- CodeQL applies the configured path exclusions before uploading results. Windows offscreen title-bar tests load the bundled Inter font. The release also updates React DOM and two CI actions, and aligns the previous changelog entry with its published notes (#7719, #7674, #7721, #7723, #7735, #7665).
+
+### Contributors
+
+Thanks to **@jensenpat** (9 commits — Icom controls and connections, receive audio and release notes), **@nigelfenton** (7 commits — DAX diagnostics, TCI CW text, tuning and spots), **@on8st** (3 commits — TCI key ownership, Icom receive control and the Hermes-Lite 2 compressor), **@ten9876** (3 commits — maintainer, CAT server limits, documentation dependencies and CodeQL), **@NF0T** (1 commit — cross-needle meter ranging), **@skerker** (1 commit — CW zero-beat indicator), **@ve3nsv** (1 commit — RF-KIT controls), **@vu2cpl** (1 commit — receive-only Icom transverters), **@WA8PAM** (1 commit — KPA500 controls), **@Yasine8710** (1 commit — Windows title-bar font tests) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator, CW decoder spacing tests). Dependabot contributed three dependency updates. Counts cover primary commit authors.
+
+Welcome to first-time contributor **@Yasine8710**!
+
+73, Pat KI6BCJ & Codex (AI dev partner)
+
 ## [v26.12.1] — 2026-11-29
 
 ### AetherFT8 adds receive-only FT8 spotting · full IC-705 support · experimental IC-7110 development · station antenna switching · receive-only remote engines

@@ -24,6 +24,10 @@ using namespace AetherSDR::icom;
 
 namespace AetherSDR::icom {
 struct IcomStreamTestAccess {
+    static void replay(IcomStream& stream, std::uint16_t sequence)
+    {
+        stream.handleRetransmitRequest(buildRetransmitRequest(0, 0, sequence));
+    }
     static void capture(IcomStream& stream, std::vector<std::vector<std::uint8_t>>& packets)
     {
         stream.m_testWriter = [&packets](std::span<const std::uint8_t> packet) {
@@ -33,6 +37,14 @@ struct IcomStreamTestAccess {
     }
 };
 struct IcomCivBackendTestAccess {
+    static IcomStream& captureSerial(IcomCivBackend& backend,
+                                     std::vector<std::vector<std::uint8_t>>& packets)
+    {
+        IcomSession& session = *backend.m_session;
+        session.m_serial = new IcomStream(&session);
+        IcomStreamTestAccess::capture(*session.m_serial, packets);
+        return *session.m_serial;
+    }
     static void captureUplink(IcomCivBackend& backend,
                               std::vector<std::vector<std::uint8_t>>& packets)
     {
@@ -147,6 +159,13 @@ struct IcomCivBackendTestAccess {
     {
         if (b.m_lanOutputReadStartedAt) { b.m_lanOutputReadStartedAt = b.nowMs() - b.kLanOutputReadTimeoutMs; }
     }
+    static bool holdRead(IcomCivBackend& b, const std::vector<std::uint8_t>& frame)
+    {
+        clearCommands(b);
+        b.queueRead(frame, b.semanticKey(frame), IcomCivScheduler::Priority::Control);
+        b.pumpCiv(b.nowMs());
+        return inFlight(b, frame);
+    }
     static void clearSplit(IcomCivBackend& b) { b.m_dualSplit.reset(); }
     // Borrow Dualwatch so restoration has a readback to wait for, then lose the
     // transport while the bounded wait is running.
@@ -246,6 +265,182 @@ std::vector<std::uint8_t> makeScope(int receiver, int mode, std::uint64_t a,
         body[17 + 600] = 100; // would have been truncated at 475
     }
     return body;
+}
+
+void testAntennas(std::uint8_t model)
+{
+    using Access = IcomCivBackendTestAccess;
+    std::vector<std::vector<std::uint8_t>> packets;
+    RadioModel radio;
+    if (!radio.rebuildBackendForTest(QStringLiteral("icom"))) {
+        check(false, "Icom antenna test backend builds");
+        return;
+    }
+    auto& backend = static_cast<IcomCivBackend&>(*radio.backend());
+    Access::prepare(backend, model);
+    check(backend.createPanadapter(), "antenna test opens SUB");
+    Access::inject(backend, {0x07, 0xc2, 1});
+    Access::inject(backend, {0x27, 0x14, 1, 3});
+    Access::inject(backend, {0x0f, 0});
+    Access::inject(backend, {0x1c, 0, 0});
+    const bool twoPorts = model == 0x98;
+    const bool rxOnlyAnt4 = model == 0x8e;
+    const std::uint8_t upper = twoPorts ? 1 : 3;
+    if (twoPorts) {
+        Access::inject(backend, {0x1a, 0x05, 0x02, 0x75, 0});
+    } else if (rxOnlyAnt4) {
+        for (std::uint8_t item : {0x06, 0x07, 0x08}) {
+            Access::inject(backend, {0x1a, 0x05, 0x03, item, 1});
+        }
+    } else {
+        for (std::uint8_t item : {0x44, 0x45, 0x46, 0x47}) {
+            Access::inject(backend, {0x1a, 0x05, 0x03, item, static_cast<std::uint8_t>(item != 0x47)});
+        }
+    }
+    auto* main = radio.slice(0);
+    auto* sub = radio.slice(1);
+    if (!main || !sub) { check(false, "both antenna models exist"); return; }
+
+    Access::inject(backend, {0x29, 0, 0x12, 0, 0});
+    Access::inject(backend, {0x29, 1, 0x12, upper, 0});
+    const QString lastPort = QStringLiteral("ANT%1").arg(upper + 1);
+    check(main->rxAntenna() == "ANT1" && sub->rxAntenna() == lastPort,
+          "MAIN and SUB adopt independent radio antenna replies");
+    check(main->txAntenna() == "ANT1" && main->txAntennaList().size() == upper + 1
+          && sub->txAntennaList().isEmpty(), "TX follows the confirmed split receiver");
+    check(main->rxAntennaList().size() == upper + (rxOnlyAnt4 ? 1 : 2)
+          && main->rxAntennaList().contains(lastPort), "profile publishes its enabled connectors");
+
+    Access::inject(backend, {0x29, 0, 0x12, static_cast<std::uint8_t>(upper + 1), 0});
+    Access::inject(backend, {0x29, 0, 0x12, 0, 2});
+    Access::inject(backend, {0x29, 0, 0x12, 0});
+    Access::inject(backend, {0x29, 0, 0x12, upper, 0}, 6);
+    Access::inject(backend, {0x29, 0, 0x12, upper, 0}, 7, 0x51);
+    check(main->rxAntenna() == "ANT1", "malformed, foreign and stale-session replies preserve antenna state");
+
+    Access::clearCommands(backend);
+    sub->setRxAntenna(QStringLiteral("ANT1"));
+    check(sub->rxAntenna() == lastPort, "operator selection waits for radio readback");
+    check(Access::sent(backend, cmdSetReceiverAntenna(0x50, 1, {0, false})),
+          "SUB picker writes to SUB at the resolved address");
+    Access::inject(backend, {0xfa});
+    check(sub->rxAntenna() == lastPort, "NG keeps the previous antenna");
+    Access::inject(backend, {0x29, 1, 0x12, 0, 0});
+    check(sub->rxAntenna() == "ANT1" && main->rxAntenna() == "ANT1",
+          "SUB readback changes only SUB");
+
+    const auto write = cmdSetReceiverAntenna(0x50, 1, {upper, false});
+    const auto read = cmdReadReceiverAntenna(0x50, 1);
+    check(Access::confirmation(backend, write) == read && Access::key(backend, write) == Access::key(backend, read)
+          && Access::key(backend, read) != Access::key(backend, cmdReadReceiverAntenna(0x50, 0)),
+          "confirmation reads the selected port and has a receiver-specific generation");
+
+    check(Access::holdRead(backend, cmdReadReceiverAntenna(0x50, 0)),
+          "antenna read is in flight before the operator request");
+    check(backend.requestSliceRxAntenna(1, lastPort) == ReceiveDispatch::Dispatched,
+          "valid change queues behind a read");
+    Access::inject(backend, {0x1c, 0, 1});
+    Access::inject(backend, {0x29, 0, 0x12, 0, 0});
+    Access::pump(backend);
+    check(!Access::sent(backend, write)
+          && backend.requestSliceRxAntenna(1, lastPort) == ReceiveDispatch::Unsupported,
+          "PTT readback drops queued changes and refuses new ones");
+
+    Access::inject(backend, {0x1c, 0, 0});
+    const auto pttRead = buildFrameSub(0x50, cmd::kControl, control::kPtt);
+    check(Access::holdRead(backend, pttRead), "PTT read is in flight");
+    check(backend.requestSliceRxAntenna(1, lastPort) == ReceiveDispatch::Dispatched
+          && !Access::sent(backend, write),
+          "a switch queues behind the in-flight PTT read");
+    // Make the next dispatch eligible once the PTT reply retires its read.
+    QThread::msleep(IcomCivScheduler::kSlotMs);
+    Access::inject(backend, {0x1c, 0, 1});
+    check(!Access::inFlight(backend, pttRead) && !Access::sent(backend, write),
+          "the matching keyed PTT reply is adopted before the queued switch can dispatch");
+
+    Access::inject(backend, {0x1c, 0, 0});
+    const auto splitRead = buildFrame(0x50, cmd::kDuplex);
+    const auto mainWrite = cmdSetReceiverAntenna(0x50, 0, {upper, false});
+    check(Access::holdRead(backend, splitRead), "split read holds the MAIN TX antenna switch");
+    main->setTxAntenna(lastPort);
+    Access::inject(backend, {0x0f, 1});
+    Access::pump(backend);
+    check(!Access::sent(backend, mainWrite) && sub->txAntenna() == "ANT1",
+          "split ownership change cancels the queued MAIN TX antenna switch");
+
+    check(Access::holdRead(backend, splitRead), "split read holds the SUB RX antenna switch");
+    sub->setRxAntenna(lastPort);
+    Access::inject(backend, {0x0f, 0});
+    Access::pump(backend);
+    check(Access::sent(backend, write), "an RX picker request remains specific to SUB across split changes");
+
+    Access::inject(backend, {0x0f, 1});
+    Access::clearCommands(backend);
+    IcomStream& serial = Access::captureSerial(backend, packets);
+    sub->setTxAntenna(lastPort);
+    if (packets.empty() || !std::ranges::equal(serialPayload(packets.back()), write)) {
+        check(false, "the initial antenna switch reaches the injected serial writer");
+    } else {
+        const auto original = packets.back();
+        const std::uint16_t sequence = parseHeader(original).seq;
+        const auto beforeReplay = packets.size();
+        IcomStreamTestAccess::replay(serial, sequence);
+        check(packets.size() == beforeReplay + 1 && packets.back() == original,
+              "a current unkeyed antenna transaction can recover its lost packet");
+        Access::inject(backend, {0x1c, 0, 1});
+        const auto count = packets.size();
+        IcomStreamTestAccess::replay(serial, sequence);
+        check(packets.size() == count + 1 && packets.back().size() == kHeaderSize
+              && parseHeader(packets.back()).seq == sequence,
+              "a retry after key-up fills the missing sequence without replaying the relay switch");
+        Access::inject(backend, {0x1c, 0, 0});
+        IcomStreamTestAccess::replay(serial, sequence);
+        check(packets.back().size() == kHeaderSize,
+              "returning to receive does not revive an invalidated antenna switch");
+    }
+    check(Access::sent(backend, write) && sub->txAntenna() == "ANT1",
+          "TX picker changes the confirmed split receiver through the same readback path");
+    Access::inject(backend, {0xfb});
+    Access::inject(backend, {0x29, 1, 0x12, upper, 0});
+    check(sub->txAntenna() == lastPort && main->txAntennaList().isEmpty(),
+          "TX port is projected from the selected receiver's confirmed port");
+
+    Access::clearCommands(backend);
+    check(backend.requestSliceControl(0, {SliceControlRequest::Field::TxAntenna, lastPort})
+              == ReceiveDispatch::Unsupported
+          && !Access::sent(backend, cmdSetReceiverAntenna(0x50, 0, {upper, false})),
+          "the TX picker refuses MAIN while SUB is selected for transmit");
+
+    if (rxOnlyAnt4) {
+        Access::inject(backend, {0x29, 1, 0x12, 3, 1});
+        check(sub->rxAntenna() == "ANT4", "IC-7851 rejects ANT4 with RX-ANT flag");
+        Access::inject(backend, {0x1a, 0x05, 0x03, 0x08, 2});
+        Access::inject(backend, {0x29, 1, 0x12, 2, 1});
+        check(!sub->txAntennaList().contains("ANT4") && sub->rxAntennaList().contains("RX-ANT")
+              && sub->rxAntenna() == "RX-ANT" && sub->txAntenna() == "ANT3",
+              "IC-7851 RX-only ANT4 preserves the underlying TX connector");
+    } else {
+        Access::inject(backend, {0x29, 1, 0x12, upper, 1});
+        check(sub->rxAntenna() == "RX-ANT" && sub->txAntenna() == lastPort,
+              "RX-ANT overlay keeps the underlying port");
+        const std::vector<std::uint8_t> connector = twoPorts
+            ? std::vector<std::uint8_t>{0x1a, 0x05, 0x02, 0x75, 1}
+            : std::vector<std::uint8_t>{0x1a, 0x05, 0x03, 0x47, 1};
+        Access::inject(backend, connector);
+        check(!sub->rxAntennaList().contains("RX-ANT"), "external-device mode suppresses RX-ANT selection");
+    }
+    if (!twoPorts) {
+        const auto item = static_cast<std::uint8_t>(rxOnlyAnt4 ? 0x06 : 0x44);
+        Access::inject(backend, {0x1a, 0x05, 0x03, item, 0});
+        check(!sub->txAntennaList().contains("ANT2") && !sub->rxAntennaList().contains("ANT2"),
+              "disabled connector is withdrawn from both pickers");
+        Access::clearCommands(backend);
+        main->setRxAntenna(QStringLiteral("ANT2"));
+        Access::inject(backend, {0x29, 0, 0x12, 0, 0});
+        check(main->rxAntenna() == "ANT1"
+              && !Access::sent(backend, cmdSetReceiverAntenna(0x50, 0, {1, false})),
+              "a choice withdrawn while its menu was open preserves confirmed RX readback");
+    }
 }
 
 struct LanOutputStartup {
@@ -389,6 +584,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     TestSettingsProfile settings(QStringLiteral("icom-dual-receiver"));
     if (!settings.isValid()) { return 1; }
+    for (std::uint8_t model : {0x98, 0xb2, 0x8e}) { testAntennas(model); }
     checkLanOutputStartup();
     checkLanOutputReconnect();
     for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
