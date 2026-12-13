@@ -557,13 +557,16 @@ TOOLS = [
             "GPU panadapter content is captured correctly via "
             "framebuffer readback. Special targets: 'pan', "
             "'pan-visible', 'pan-composite' with `selector` = pan "
-            "index. Returns the image inline (and the saved file path)."),
+            "index. Returns capture metadata and an optional inline preview."),
         "inputSchema": {"type": "object", "properties": {
             "target": {"type": "string"},
             "selector": {"type": "string",
                          "description": "pan index, only for pan/pan-visible/pan-composite"},
+            "inline": {"type": "boolean", "default": True,
+                       "description": "Include a preview for small images. Set false for file-only evidence."},
             "path": {"type": "string",
-                     "description": ("output PNG path; defaults to a temp file. The "
+                     "description": ("Output PNG path relative to the MCP server or absolute. "
+                                     "Defaults to a unique temporary file. The "
                                      "returned JSON's `path` is authoritative — the app "
                                      "may normalize it")},
         }, "required": ["target"]},
@@ -1158,15 +1161,30 @@ def handle_tool(name, args):
         return text_result(resp)
 
     if name == "grab_widget":
+        inline = args.get("inline", True)
+        if not isinstance(inline, bool):
+            return error_result("inline must be a boolean")
         target = args["target"]
-        out = (args.get("path")
-               or os.path.join(tempfile.gettempdir(),
-                               f"aether-mcp-grab-{int(time.time())}.png"))
+        if "path" in args:
+            path = args["path"]
+            if not isinstance(path, str) or not path.strip() or "\x00" in path:
+                return error_result("path must be a nonempty string")
+            out = os.path.abspath(path)
+        else:
+            out = os.path.join(tempfile.gettempdir(), f"aether-mcp-grab-{secrets.token_hex(16)}.png")
         req = {"cmd": "grab", "target": target, "path": out}
         if args.get("selector"):
             req["selector"] = str(args["selector"])
         resp = bridge_request(req)
-        path = resp.get("path", out) if isinstance(resp, dict) else out
+        if not isinstance(resp, dict):
+            return error_result("invalid grab reply")
+        if resp.get("ok") is not True:
+            return text_result(resp)
+        path = resp.get("path")
+        if not isinstance(path, str) or not os.path.isabs(path):
+            return error_result("grab did not return an absolute path")
+        if not inline:
+            return text_result(resp)
         content = [{"type": "text", "text": json.dumps(resp)}]
         try:
             size = os.path.getsize(path)
