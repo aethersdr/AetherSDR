@@ -18,13 +18,17 @@
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QSignalSpy>
+#include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariant>
+#include <QVariantMap>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -2473,6 +2477,120 @@ void testLeaseKeys()
     }
 }
 
+void testFrequencyScrub()
+{
+    const auto prepare = [](IcomCivBackend& b, const char* model, std::uint64_t hz) {
+        Access::prepare(b, model);
+        Access::deliver(b, frame(cmd::kReadFreq, {}, encodeFreq(hz)));
+    };
+    const auto mode = [](IcomCivBackend& b, CivMode value) {
+        Access::deliver(b, frame(cmd::kVfoMode, vfoMode::kSelected,
+                                 {static_cast<std::uint8_t>(value), 0, 1}));
+    };
+    const auto access = [](IcomCivBackend& b, std::uint8_t value) {
+        Access::deliver(b, frame(cmd::kFunction, repeaterAccess::kFunction, {value}));
+    };
+    const auto scrub = [](IcomCivBackend& b, std::uint64_t expectedHz, const char* message,
+                          bool full = false) {
+        const QVariantMap result = b.controlScrub(full ? QString() : QStringLiteral("freq"));
+        QString status;
+        for (const QVariant& row : result.value(QStringLiteral("rows")).toList()) {
+            const QVariantMap fields = row.toMap();
+            if (fields.value(QStringLiteral("id")) == QStringLiteral("freq")) {
+                status = fields.value(QStringLiteral("status")).toString();
+            }
+        }
+        const auto sent = writes(Access::issued(b), cmd::kSetFreq, {});
+        if (expectedHz == 0) {
+            check(status == QStringLiteral("NOT-TESTED") && sent.empty(), message);
+        } else {
+            check(status == QStringLiteral("LINKED") && sent.size() == 1
+                      && decodeFreq(sent.front().data) == expectedHz, message);
+        }
+    };
+
+    constexpr std::uint64_t kVhf = 147'090'000;
+    constexpr std::uint64_t kHf = 29'620'000;
+    for (const char* model : {"IC-705", "IC-9700"}) {
+        IcomCivBackend b;
+        prepare(b, model, kVhf);
+        access(b, 1);
+        scrub(b, 0, "an unread mode cannot authorize a frequency scrub");
+        Access::forget(b);
+        mode(b, CivMode::Fm);
+        for (std::uint8_t value : {1, 2, 3, 6, 7, 8, 9}) {
+            access(b, value);
+            scrub(b, 0, "active CTCSS, DTCS and mixed modes suppress the frequency write");
+        }
+        scrub(b, 0, "a full scrub also preserves tone access", true);
+
+        IcomCivBackend startup;
+        prepare(startup, model, kVhf);
+        mode(startup, CivMode::Fm);
+        scrub(startup, 0, "an unanswered access read is not evidence of tone off");
+        Access::forget(startup);
+        access(startup, 0);
+        access(startup, 0xff);
+        scrub(startup, 0, "malformed access cannot leave an old off reply usable");
+        Access::forget(startup);
+        access(startup, 0);
+        scrub(startup, kVhf, "confirmed tone off allows the exact current frequency");
+
+        IcomCivBackend pending;
+        prepare(pending, model, kVhf);
+        mode(pending, CivMode::Fm);
+        access(pending, 0);
+        Access::forget(pending);
+        pending.setSliceFmToneMode(0, QStringLiteral("ctcss_tx"));
+        check(writes(Access::issued(pending), cmd::kFunction, repeaterAccess::kFunction).size() == 1,
+              "the tone enable reached the scheduler");
+        scrub(pending, 0, "an outstanding tone enable invalidates the previous off reply");
+        access(pending, 0);
+        Access::deliver(pending, frame(kCivOk, {}, {}));
+        scrub(pending, 0, "an ACK cannot confirm tone off");
+        Access::settle(pending);
+        scrub(pending, 0, "a lost confirmation cannot restore the old off reply");
+        Access::forget(pending);
+        access(pending, 0);
+        scrub(pending, kVhf, "a new off reply restores frequency scrubbing");
+
+        IcomCivBackend changed;
+        prepare(changed, model, kVhf);
+        mode(changed, CivMode::Fm);
+        access(changed, 0);
+        Access::deliver(changed, frame(cmd::kReadFreq, {}, encodeFreq(kVhf + 10'000)));
+        mode(changed, CivMode::Fm);
+        scrub(changed, 0, "a different frequency needs its own tone confirmation");
+        access(changed, 1);
+        Access::deliver(changed, frame(cmd::kSetModeTrx, {}, {1, 1}));
+        scrub(changed, 0, "a partial mode update cannot bypass the confirmed FM mode");
+
+        IcomCivBackend usb;
+        prepare(usb, model, kVhf);
+        mode(usb, CivMode::Usb);
+        access(usb, 1);
+        scrub(usb, kVhf, "confirmed USB keeps the frequency check");
+    }
+
+    IcomCivBackend basic;
+    prepare(basic, "IC-7300MK2", kHf);
+    mode(basic, CivMode::Fm);
+    scrub(basic, 0, "an unread basic tone switch prevents a frequency write");
+    Access::forget(basic);
+    Access::deliver(basic, frame(cmd::kFunction, func::kRepeaterTone, {1}));
+    scrub(basic, 0, "the basic tone switch protects CTCSS");
+    Access::deliver(basic, frame(cmd::kFunction, func::kRepeaterTone, {0}));
+    Access::deliver(basic, frame(cmd::kFunction, func::kRepeaterTone, {0, 1}));
+    scrub(basic, 0, "an oversized tone reply cannot confirm the basic switch is off");
+    Access::deliver(basic, frame(cmd::kFunction, func::kRepeaterTone, {0}));
+    scrub(basic, kHf, "the basic profile needs only its own tone-off reply");
+
+    IcomCivBackend plain;
+    prepare(plain, "IC-7300", kHf);
+    mode(plain, CivMode::Fm);
+    scrub(plain, kHf, "a profile without tone readback keeps the frequency check");
+}
+
 // controls.scrub re-asserts the last known value, never a default, and
 // never drives PTT, the tuner or power.
 void testScrubReasserts()
@@ -2791,6 +2909,7 @@ int main(int argc, char** argv)
     testReceiveAudioRatio();
     testTraceTags();
     testLeaseKeys();
+    testFrequencyScrub();
     testScrubReasserts();
 
     if (g_failures == 0) {

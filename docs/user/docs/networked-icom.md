@@ -135,6 +135,12 @@ On MAIN/SUB radios, wait for the **TX** receiver, frequency and CW mode to be co
 
 The FM controls set tone, duplex and offset where the model supports them. On an Icom, the FM **REV** button becomes **XFC**, a momentary transmit-frequency check; it always releases when hidden or on disconnect. The IC-705 and IC-9700 support the extended tone registers (including DTCS); the IC-7300MK2 supports tone and tone squelch, and its offset controls are disabled.
 
+On the IC-705, IC-9700 and IC-7300MK2, the automation bridge can report
+`freq` as `NOT-TESTED` during `controls scrub`. This protects your repeater
+settings. In FM, the frequency check runs only after the radio confirms
+tone access is off. If a setting is still being confirmed, wait for the
+radio to update before running the check again.
+
 Outside FM, AetherSDR checks for a held **XFC** button about once a second.
 A brief press between checks can go unseen. On the IC-705 and IC-9700, a
 front-panel change to duplex direction or offset can take about 12 seconds

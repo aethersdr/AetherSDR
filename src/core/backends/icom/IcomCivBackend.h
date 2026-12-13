@@ -311,6 +311,7 @@ private:
     // threshold, trace age) is measured against it, and none of them survives
     // a wall-clock step. See the constructor.
     [[nodiscard]] qint64 nowMs() const;
+    [[nodiscard]] bool canScrubFrequency() const;
     [[nodiscard]] std::string semanticKey(std::span<const std::uint8_t> frame) const;
     [[nodiscard]] std::optional<std::vector<std::uint8_t>>
         confirmationFor(std::span<const std::uint8_t> frame) const;
