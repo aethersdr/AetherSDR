@@ -1003,7 +1003,9 @@ void Ctr2ProxyPanel::syncStatus()
     if (!m_model->peerEndpoint().isEmpty()) {
         parts << (usb ? tr("USB %1") : tr("CTR2 %1")).arg(m_model->peerEndpoint());
     }
-    if (!m_model->radioEndpoint().isEmpty()
+    if (usb && m_model->usbCarriesTci(m_model->usbDevicePath())) {
+        parts << tr("To AetherSDR's TCI server");
+    } else if (!m_model->radioEndpoint().isEmpty()
         && (usb ? m_model->isRunning(m_model->usbDevicePath()) : m_model->isRunning())) {
         parts << tr("Radio %1").arg(m_model->radioEndpoint());
     }

@@ -42,6 +42,7 @@ class TransmitModel;
 class RadioModel;
 class ControlAvailabilityRegistry;
 class PhaseKnob;
+class TuningIndicatorBar;
 class RxApplet;
 class KiwiSdrManager;
 class SmartMtrWidget;
@@ -61,6 +62,7 @@ public:
 #endif
 
     void setSlice(SliceModel* slice);
+    int boundSliceId() const;
     void setAntennaList(const QStringList& ants);
     void setTransmitModel(TransmitModel* txModel);
     void setRadioModel(RadioModel* radioModel);
@@ -305,6 +307,8 @@ public:
     void setPlayEnabled(bool enabled);
     void beginDirectEntry(QString source = QStringLiteral("vfo-direct-entry"));
     QLabel* freqLabel() const { return m_freqLabel; }
+    // CW tuning indicator (#1494); MainWindow feeds it, blank on other slices.
+    TuningIndicatorBar* tuningIndicatorBar() const { return m_tuningBar; }
 
     bool isCollapsed() const { return m_collapsed; }
     void setCollapsed(bool collapsed);
@@ -509,6 +513,7 @@ private:
     QPushButton* m_rxAntBtn{nullptr};
     QPushButton* m_txAntBtn{nullptr};
     QLabel*      m_filterWidthLbl{nullptr};
+    TuningIndicatorBar* m_tuningBar{nullptr};
     QPushButton* m_splitBadge{nullptr};
     QPushButton* m_txBadge{nullptr};
     QLabel*      m_sliceBadge{nullptr};

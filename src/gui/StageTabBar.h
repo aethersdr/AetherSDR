@@ -96,6 +96,14 @@ public:
     // would pass whether or not they are actually distinct.
     QString dragMimeType() const { return m_mime; }
 
+    // Mark a stage as run elsewhere (AetherTX: by the radio's own modulator).
+    // The row stays where it is, dimmed, with `note` as its second line and
+    // `reason` on the accessible channel of the tab; `boxHint` describes what
+    // its enable box would do. The box stays usable. Empty `note` restores it.
+    void setStageNote(int id, const QString& note, const QString& reason,
+                      const QString& boxHint);
+    [[nodiscard]] QString stageNote(int id) const;
+
     void setCurrentStage(int id);
     int  currentStage() const;
 
@@ -131,6 +139,8 @@ private:
         QWidget*   row{nullptr};
         QCheckBox* check{nullptr};
         QWidget*   indent{nullptr};   // stands in for an absent grip
+        QString    label;
+        QString    note;
     };
     QVector<Row> m_stages;
     QVector<int> m_laidOut;

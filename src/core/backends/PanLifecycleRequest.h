@@ -23,6 +23,11 @@ struct PanLifecycleControl {
     // Notice, before anything above the seam starts tearing the pan down.
     enum class TxPanCloseWhileKeyed { Allowed, Refused };
     TxPanCloseWhileKeyed txPanCloseWhileKeyed{TxPanCloseWhileKeyed::Allowed};
+    // SPLIT may open a second receiver on its own pan and move transmit to it
+    // (#7669). Declared per backend: radios of the same shape (no slice
+    // creation, native pan creation) are not all proven on that route.
+    enum class SplitOnNewReceiver { Unsupported, Supported };
+    SplitOnNewReceiver splitOnNewReceiver{SplitOnNewReceiver::Unsupported};
     bool supports(PanLifecycleAction action) const { return actions.contains(action); }
 };
 enum class PanCloseIntent { Ordinary, ExplicitTeardown };

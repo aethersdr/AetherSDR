@@ -73,6 +73,15 @@ int main()
         ok &= expect(p.reminderUtc == utc(2026, 6, 2, 11, 0), "long-lead reminder instant correct");
     }
 
+    for (const int days : {63, 64, 90, 365}) {
+        NetEntry daily = weeklyNet("daily", 1, "00:00", days * 1440);
+        daily.rrule = "FREQ=DAILY";
+        const PendingReminder p = nextReminderAcross({daily}, now);
+        ok &= expect(p.isValid() && p.reminderUtc == now.addDays(1)
+                         && p.occurrenceUtc == now.addDays(days + 1),
+                     "daily alerts stay strictly in the future even for a year of lead time");
+    }
+
     // --- disabled entries are skipped ----------------------------------
     {
         QList<NetEntry> nets = {weeklyNet("tue", 2, "20:00", 10),

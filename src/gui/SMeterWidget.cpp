@@ -18,9 +18,9 @@
 namespace AetherSDR {
 
 // Radios at or below this declared output get an arc scaled to their own limit
-// instead of the 120 W one. Deliberately the SAME threshold the cross-needle
-// already uses (CrossNeedleMeterGeometry::rangeMultiplierFor), so a QRP radio
-// cannot end up with one gauge on a QRP scale and the other on a 120 W scale.
+// instead of the 120 W one. The cross-needle's range ceiling for such a radio
+// is at most 40 W (CrossNeedleRangeSelector), so a QRP radio does not get a
+// QRP scale on one gauge and a 100 W-class scale on the other.
 constexpr int kQrpMaxWatts = 20;
 
 SMeterWidgetAccessible::SMeterWidgetAccessible(QWidget* widget)
@@ -1194,9 +1194,8 @@ void SMeterWidget::setPowerScale(int maxWatts, bool hasAmplifier)
         m_powerRedStart = 500.0f;
     } else if (maxWatts > 0 && maxWatts <= kQrpMaxWatts) {
         // QRP arc, scaled to the radio's declared limit (QRP spans 1-20 W, so no
-        // single constant fits). Same threshold as
-        // CrossNeedleMeterGeometry::rangeMultiplierFor so both gauges agree, and the
-        // same 1.2x headroom / red-at-rated relationship as the 100 W case.
+        // single constant fits), with the same 1.2x headroom / red-at-rated
+        // relationship as the 100 W case.
         m_powerScaleMax = static_cast<float>(maxWatts) * 1.2f;
         m_powerRedStart = static_cast<float>(maxWatts);
     } else {

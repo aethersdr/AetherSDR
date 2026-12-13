@@ -405,7 +405,6 @@ void autoUntickKeepsCorrection()
 
 void correctionOff()
 {
-#if AETHER_HL2_TX_TXA
     hl2::Hl2TxDsp tx;
     check(tx.configure(hl2::Hl2TxDsp::Config{}), "offline TXA channel opens");
     WdspChannel* ch = tx.pureSignalChannel();
@@ -444,8 +443,6 @@ void correctionOff()
     ps.setAutoAttenuate(false); // a status change also exposes the latest WDSP report
     check((reportedError & 2) != 0, "restore failure reaches controller status");
     ps.setEnabled(false);
-
-#endif
 }
 
 void receiverCountUnderFloor()

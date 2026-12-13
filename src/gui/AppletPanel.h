@@ -53,6 +53,7 @@ class WaveApplet;
 class AetherClockApplet;
 class WfmApplet;
 class PureSignalApplet;
+class TxProcApplet;
 class MiniPanApplet;
 class ClientEqApplet;
 class ClientCompApplet;
@@ -114,6 +115,8 @@ public:
                                          bool reflectedPowerMeasured);
     void setMeterTransmitting(bool transmitting);
     void setMeterPowerScale(int maxWatts, bool amplifierActive);
+    // The shared TX meter source changed; call before setMeterPowerScale().
+    void meterSourceChanged();
     TunerApplet*  tunerApplet()   { return m_tunerApplet; }
     AmpApplet*    ampApplet()     { return m_ampApplet; }
     DemoApplet*   demoApplet()    { return m_demoApplet; }
@@ -134,6 +137,7 @@ public:
     AetherClockApplet* aetherClockApplet() const { return m_aetherClockApplet; }
     WfmApplet* wfmApplet() const { return m_wfmApplet; }
     PureSignalApplet* pureSignalApplet() const { return m_pureSignalApplet; }
+    TxProcApplet* txProcApplet() const { return m_txProcApplet; }
     MiniPanApplet*  miniPanApplet() const { return m_miniPanApplet; }
     // Phase 7.1: each side has its own CEQ applet — clientEqTxApplet()
     // is the original "ceq" tile bound to TX, clientEqRxApplet() is
@@ -411,6 +415,7 @@ private:
     void markHardwareConditional(const QString& id);
     void setWfmAvailable(bool available);
     void setPureSignalAvailable(bool available);
+    void setTxProcAvailable(bool available);
     // Shared by the two above: presentation follows availability, the
     // workspace's open/closed choice is left alone.
     void setPresentationAvailable(const QString& id, bool available);
@@ -462,6 +467,7 @@ private:
     AetherClockApplet* m_aetherClockApplet{nullptr};
     WfmApplet* m_wfmApplet{nullptr};
     PureSignalApplet* m_pureSignalApplet{nullptr};
+    TxProcApplet* m_txProcApplet{nullptr};
     MiniPanApplet* m_miniPanApplet{nullptr};
     ClientEqApplet* m_clientEqTxApplet{nullptr};
     ClientEqApplet* m_clientEqRxApplet{nullptr};

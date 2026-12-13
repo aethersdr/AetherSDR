@@ -27,6 +27,7 @@
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
+#include "core/AppActivity.h"
 #include "core/SleepInhibitor.h"
 #include "core/DaxTxPolicy.h"
 #include "core/DaxTxAudioPermit.h"
@@ -52,6 +53,7 @@
 #include "SpotModel.h"
 #include "CwxModel.h"
 #include "core/TxCoordinator.h"
+#include "core/TxStripFacts.h"
 #include "TxTimeoutGuard.h"
 #include "DvkModel.h"
 #include "StationAntenna.h"
@@ -74,6 +76,7 @@
 #include <QMap>
 #include <QSet>
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <vector>
 #include "core/backends/SessionCommandGuard.h"
@@ -497,7 +500,7 @@ public:
     // "use the operator's own presets", which is what every radio without a
     // fixed IF ladder wants and what a disconnected app should show.
     QList<int> radioFilterWidthsHz() const;
-    RxFilterControl radioFilterControl() const;
+    RxFilterControl radioFilterControl(int sliceId = -1) const;
     void selectRadioFilterPreset(int sliceId, int presetId);
     // Whether the RADIO computes the waterfall black level per tile
     // (RadioCapabilities::hasRadioSideWaterfallAutoBlack) — the HW position of
@@ -759,6 +762,11 @@ public:
                                const DaxTxAudioPermit& captured,
                                std::function<void(const DaxTxAudioPermit&)> completion);
     QJsonObject daxTxOwnershipSnapshot() const;
+    // What the model knows about each stage of the DAX TX chain, for
+    // DaxTxChain::build(): the stream, its radio-reported owner and selection,
+    // another client's selected dax_tx stream if there is one, the radio's
+    // `transmit dax` flag and the interlock's transmit state (#4640).
+    QJsonObject daxTxChainState() const;
     QString daxTxOwnershipUnavailableReason(bool take) const;
     bool requestDaxTxOwnership(bool take);
     bool daxTxStreamReady() const;
@@ -1029,7 +1037,7 @@ public:
     void resolveMultiFlexConflict(quint32 handle);
     // Called by MainWindow when the user cancels the conflict dialog.
     void cancelMultiFlexConflict();
-    void disconnectFromRadio();
+    void disconnectFromRadio(bool requestStandby = false);
     void forceDisconnect();  // Close TCP but allow auto-reconnect
     // Send `radio reboot` (FlexLib Radio.cs:2575), surface a notification to
     // the operator, then trigger forceDisconnect so the standard reconnect
@@ -1060,6 +1068,14 @@ public:
     TxGrantManager* independentTxGrants();
     bool independentTxReady() const;
     bool transmitRecovering() const { return m_txCoordinator.recovering(); }
+    // A transmit write (for example a CWX clear) is queued or being written.
+    // TxCoordinator::acquire() refuses new TX until it returns.
+    bool transmitWritesInFlight() const { return m_txCoordinator.hasInFlightDispatches(); }
+    // Counts operator and forced transmit stops: Stop / emergency stop, the TX
+    // timeout, a coordinator cancel/revoke/expiry/reset and a session reset.
+    // Work that waits for admission drops itself if this moves.
+    quint64 transmitStopCount() const { return m_transmitStopCount->load(); }
+    std::shared_ptr<const std::atomic<quint64>> transmitStopCounter() const { return m_transmitStopCount; }
     bool transmitOwnershipPending() const { return m_txCoordinator.hasOwnership(); }
     // Idle for a non-keying selection (DAX TX stream, TCI TX antenna): no TX
     // ownership, or only a locally completed over still awaiting qualified
@@ -1110,6 +1126,10 @@ public:
     bool requestProducerCwx(const TxCoordinator::Request& request, const QString& text,
                             std::function<void()> admitted = {}, int macroIndex = 0, bool live = false);
     void abortProducerCwx(const TxCoordinator::Request& request);
+    // True while the CWX text going to the radio was sent under this request,
+    // not the operator's or another producer's, and no radio-side macro may
+    // still be queued ahead of it.
+    bool cwxTextFrom(const TxCoordinator::Request& request) const;
     bool requestProducerCw(const TxCoordinator::Request& request, bool down, bool ptt = false,
                            bool notifySidetone = true,
                            std::chrono::steady_clock::time_point scheduledAt = {},
@@ -1332,10 +1352,14 @@ public:
                                    QObject* replyContext = nullptr,
                                    const RadioControlCompletion& completion = {},
                                    std::optional<RadioControlSession> expectedSession = {});
+    // External writers reconcile against radio status. A GUI edit may publish
+    // on acknowledgement and clean up a definitely refused, untouched allocation.
+    enum class MemoryWritePolicy { Gui, AwaitRadioStatus };
     ReceiveDispatch requestMemory(const MemoryRequest& request,
                                   QObject* replyContext = nullptr,
                                   const RadioControlCompletion& completion = {},
-                                  std::optional<RadioControlSession> expectedSession = {});
+                                  std::optional<RadioControlSession> expectedSession = {},
+                                  MemoryWritePolicy policy = MemoryWritePolicy::Gui);
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        QObject* replyContext = nullptr,
                                        const RadioControlCompletion& completion = {});
@@ -1403,8 +1427,11 @@ public:
     }
     void createMemory(const MemoryEntry& entry, QObject* replyContext,
                       const MemoryCreateCompletion& completion,
-                      std::optional<RadioControlSession> expectedSession = {});
+                      std::optional<RadioControlSession> expectedSession = {},
+                      MemoryWritePolicy policy = MemoryWritePolicy::Gui,
+                      const std::function<void(int)>& slotAllocated = {});
     ReceiveDispatch recallMemory(int index, int sliceId);
+    bool memoryRefreshActive() const { return m_memoryRefreshActive; }
     quint64 memorySlotRevision(int index) const { return m_memorySlotRevisions.value(index); }
     // Operator FFT FPS / waterfall rate intent: wire text on Flex; applied to
     // the pan model on self-shaping backends. Returns true if applied or sent.
@@ -1514,6 +1541,8 @@ signals:
     // ntpSources() or a replace in flight changed.
     void ntpSourcesChanged();
     void transmitFrequencyCheckChanged(bool on);
+    // IRadioBackend::txRadioHeldFunctionsChanged, relayed; 0 on disconnect.
+    void txRadioHeldFunctionsChanged(quint8 mask);
     // Straight-key-shaped local CW edges (serial key line, TCI `keyer:trx`,
     // MIDI/keyboard/HID), all via sendCwKey; drives the local sidetone
     // generator. Not emitted for the iambic keyer's sendCwKeyEdge (#4976) or
@@ -1535,6 +1564,7 @@ signals:
     // Radio CONFIGURATION advice that does not end the session. See
     // IRadioBackend::configurationWarning for why this is a separate channel.
     void configurationWarning(const QString& msg);
+    void disconnectStatus(const QString& message);
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951): forwarded from
     // WanConnection. UI is expected to prompt the operator and call
     // accept/rejectPresentedWanCert() in response.
@@ -1630,6 +1660,7 @@ signals:
     void stationAntennasChanged();
     // (Amplifier presence/state/telemetry signals moved to AmpModel — bind
     //  m_radioModel.amplifier() directly. #4094.)
+    void radioMemoryObserved(const AetherSDR::MemoryDelta& delta);
     void memoryChanged(int index);
     void memoryRemoved(int index);
     void memoriesCleared();
@@ -1829,9 +1860,15 @@ public:
     // origin decision through unchanged — Microphone, ClientLeveled or
     // EngineGenerated. This seam neither reads it nor branches on it; the
     // backend does (#4796, and the mic-slider bypass for EngineGenerated).
+    // `strip`: what the AetherTX strip did to the block (TxStripFacts.h); the
+    // default is the facts a caller without them implies.
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
                        TxAudioSource source,
                        const TxCoordinator::Context& context);
+    void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz,
+                       TxAudioSource source,
+                       const TxCoordinator::Context& context,
+                       const TxStripFacts& strip);
     // Ordered completion barrier for a finite modem stream. The token lets the
     // producer reject a stale completion from an aborted transmission.
     void finishTxAudio(quint64 token, const TxCoordinator::Context& context);
@@ -1987,7 +2024,7 @@ private:
     // capability is (or later becomes) engaged.
     void refreshCwProfilesIfSupported();
     void refreshCwProfilesOnCapabilityChange();
-    void applyMemoryChanges(const MemoryDelta& delta);
+    void applyMemoryChanges(const MemoryDelta& delta, bool fromBackend = false);
     void reportMemoryImportFailure(const QString& reason);
     void applyProfileChanges(const ProfileDelta& delta);
     // fenced: only from the observation session being run (an automation
@@ -2433,6 +2470,7 @@ private:
     std::array<quint64, 5> m_outputIntentRevisions{};
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
+    void wireBackendMemories();
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
@@ -2479,7 +2517,7 @@ private:
     void dispatchSliceWfmDeemphasis(int microseconds);
     void dispatchSliceWfm(const SliceWfmRequest& request);
     void dispatchSliceSquelch(const SliceSquelchRequest& request);
-    void dispatchSliceRxAntenna(const QString& antenna);
+    void dispatchSliceRxAntenna(const QString& antenna, const QString& previous);
     void dispatchSliceLock(bool locked);
     void dispatchSliceControl(const SliceControlRequest& request);
     void dispatchTransmitControl(const TransmitControlRequest& request);
@@ -2556,6 +2594,7 @@ private:
     unsigned m_pendingTxDeliveries{0};
     bool m_txSessionClosing{false};
     bool m_txInputsStopping{false};
+    const std::shared_ptr<std::atomic<quint64>> m_transmitStopCount{std::make_shared<std::atomic<quint64>>(0)};
     quint64 m_txCommandEpoch{0};
     quint64 m_tuneCommandEpoch{0};
     quint64 m_atuCommandEpoch{0};
@@ -2610,6 +2649,13 @@ private:
     // hand-off. Until this time (txMonotonicMs) the message may still be
     // keying the radio between break-in gaps; 0 when nothing is playing.
     qint64 m_cwxMayPlayUntilMs{0};
+    // A radio-side macro (`cwx macro send N`) was queued and has no character
+    // count, so it may still be keying after its intent ended at hand-off.
+    // Cleared by a CWX clear, a drained batch behind it, an operator cancel or
+    // a new session; there is no time bound. Until then cwxTextFrom() is
+    // false for every request, so a TCI cw_msg cannot replace even its own
+    // client's text: it is queued behind it or refused, never keyed over it.
+    bool m_cwxUntrackedMacroQueued{false};
     bool cwxMayStillBePlaying() const;
     void finishCwxDispatch(int epoch, bool untrackedMacro, TxCoordinator::Intent intent);
     TxCoordinator::Completion trackCwxQueue(const TxCoordinator::Operation& operation);
@@ -3213,6 +3259,8 @@ private:
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
     bool        radioReceivingForTransmitDax() const;
+    bool        localTxCompletionDrained() const;
+    void        observePttForSelection(bool keyed);
     QSet<quint32> m_deadDaxRxSeen;
     QSet<quint32> m_externalDaxTxSeen;
     QSet<quint32> m_externalDaxRxSeen;
@@ -3270,6 +3318,7 @@ private:
     void restoreAutomationSliceFixtureBaseline();
 
     SleepInhibitor m_sleepInhibitor;     // prevents OS idle sleep while connected
+    LatencyCriticalHold m_latencyCritical;   // macOS: asks for timer precision while connected
     bool m_radioWakeActive = false;
     quint64 m_radioWakeGeneration = 0;
     QString m_radioWakeModel;

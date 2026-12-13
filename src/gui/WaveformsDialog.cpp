@@ -2787,16 +2787,7 @@ void WaveformsDialog::refreshWaveformList()
             configureBtn = new QPushButton(tr("Configure…"), actionWidget);
             configureBtn->setAccessibleName(tr("Configure the FT8 receiver"));
             connect(configureBtn, &QPushButton::clicked, this, [this]() {
-                static QPointer<Ft8ConfigureWindow> open;
-                if (open) {
-                    open->raise();
-                    open->activateWindow();
-                    return;
-                }
-                auto* window = new Ft8ConfigureWindow(m_radioModel, this);
-                window->setAttribute(Qt::WA_DeleteOnClose);
-                open = window;
-                window->show();
+                Ft8ConfigureWindow::showFor(m_radioModel, this);
             });
         }
 

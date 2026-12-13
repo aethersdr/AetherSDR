@@ -1413,6 +1413,19 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     });
     preferencesLayout->addWidget(wakeOnConnect);
 
+    auto* standbyOnDisconnect = new QCheckBox(tr("Enter standby on Disconnect"), this);
+    standbyOnDisconnect->setObjectName(QStringLiteral("connectionStandbyOnDisconnect"));
+    standbyOnDisconnect->setAccessibleName(standbyOnDisconnect->text());
+    const QString standbyHelp = tr(
+        "Requests standby when you disconnect an idle IC-705 or IC-7300MK2 "
+        "with its Power OFF Setting (for Remote Control) set to Standby/Shutdown.");
+    standbyOnDisconnect->setAccessibleDescription(standbyHelp);
+    standbyOnDisconnect->setToolTip(standbyHelp);
+    standbyOnDisconnect->setChecked(IcomSettings::standbyOnDisconnect());
+    AetherSDR::ThemeManager::instance().applyStyleSheet(standbyOnDisconnect, lowBandwidthCheckStyle);
+    connect(standbyOnDisconnect, &QCheckBox::toggled, this, &IcomSettings::setStandbyOnDisconnect);
+    preferencesLayout->addWidget(standbyOnDisconnect);
+
     // Demo mode (RFC #4288): offer the synthetic "AetherSDR Demo — Simulator"
     // entry in the radio list. Default on for discoverability; the choice
     // persists. Toggling just writes the setting and shows/hides the entry — the

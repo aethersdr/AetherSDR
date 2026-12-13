@@ -258,7 +258,7 @@ constexpr std::array<FeatureEvidence, 5> kIc7110Evidence{{
      "IC-7110 A7894-4J: 16 59 reads or sets Dualwatch"},
 }};
 
-constexpr std::array<FeatureEvidence, 6> kDualReceiverEvidence{{
+constexpr std::array<FeatureEvidence, 7> kDualReceiverEvidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4; IC-7760 A7788-8EX-2, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -271,10 +271,12 @@ constexpr std::array<FeatureEvidence, 6> kDualReceiverEvidence{{
      "IC-7610 A7380-7EX-4 and IC-7760 A7788-8EX-2, commands 14 0C and 17"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7610 and IC-7760 model CI-V guides, 1C 01"},
+    {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
+     "IC-7610 A7380-7EX-4 and IC-7760 A7788-8EX-2, commands 12/29 and antenna TYPE SET"},
 }};
 constexpr std::array<std::string_view, 9> kDualReceiverModes{
     "LSB", "USB", "CW", "CWR", "AM", "FM", "DIGL", "DIGU", "DFM"};
-constexpr std::array<FeatureEvidence, 6> kIc785xEvidence{{
+constexpr std::array<FeatureEvidence, 7> kIc785xEvidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual edition 3, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -287,6 +289,8 @@ constexpr std::array<FeatureEvidence, 6> kIc785xEvidence{{
      "IC-7850/7851 instruction manual edition 3, commands 14 0C and 17"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual, 1C 01"},
+    {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 instruction manual edition 3, commands 12/29 and SET 0306-0308"},
 }};
 constexpr std::array<ModulationInputChoice, 6> kIc7610LanChoice{{
     {0x00, "MIC", ModSourceMic}, {0x01, "ACC", ModSourceAccessory},
@@ -702,6 +706,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
     static const IcomModelProfile kIc705Profile{
         .supportedBringup = true,
         .hasGpsHardware = true,
+        .pollCwSquelchAndTxBandwidth = true,
         // IC-705 guide: 14 0E "0000=0 ~ 0255=10", the same COMP 0..10 as the
         // MK2. The MK2's bin readback is assumed here, pending a live IC-705.
         .speechProcessorLevelMaximum = 10,
@@ -729,6 +734,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         // on from Standby/Shutdown. Native RS-BA1 carries the standard frame;
         // no model-specific serial preamble is prescribed. Network must be up.
         .powerOn = PowerOnProfile{0, kControllerAddress, 1000},
+        .remoteStandbyItem = 73,  // IC-705 CI-V guide rev. 6, p. 6: SET 0073
         .memory = MemoryProfile{MemoryDialect::Ic705, 0, 99, 0, 99, true, "Group"},
         .preampLabels = kHfPreampLabels,
         // IC-705 receiver range transition: stage 2 ends at 74.800 MHz (#6497).
@@ -832,6 +838,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         // Baud-dependent FE fill is explicitly for the REMOTE jack, not LAN.
         // Begin probing after one second; readiness comes from the identity reply.
         .powerOn = PowerOnProfile{0, kControllerAddress, 1000},
+        .remoteStandbyItem = 109,  // IC-7300MK2 CI-V guide rev. 0, p. 10: SET 0109
         .memory = MemoryProfile{MemoryDialect::Ic7300Mk2, -1, -1, 1, 99, false,
                                 "Group"},
         // IC-7300MK2 CI-V Reference Guide, SET > Network, printed p. 10.
@@ -846,6 +853,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .modulation = ModulationProfile{-1, -1, 90, 91, 92, 0x05, 0, kIc7610LanChoice},
         .dualReceiver = DualReceiverProfile{86, {92, 93, 94}},
         .cwTextKeyer = CwTextKeyerProfile{},
+        .antennaRouting = AntennaRoutingProfile{2, {-1, -1, -1}, 275},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
         .modes = kDualReceiverModes,
     };
@@ -856,6 +864,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .modulation = ModulationProfile{-1, -1, 128, 129, 130, 0x09, 0, kIc7760LanChoice},
         .dualReceiver = DualReceiverProfile{123, {130, 131, 132}},
         .cwTextKeyer = CwTextKeyerProfile{},
+        .antennaRouting = AntennaRoutingProfile{4, {344, 345, 346}, 347},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
         .modes = kDualReceiverModes,
     };
@@ -868,6 +877,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         // The absolute dBm floor remains estimated; no RF calibration claim.
         .dualReceiver = DualReceiverProfile{56, {64, 65, 66}, 144.0, -20.0, 20.0, false},
         .cwTextKeyer = CwTextKeyerProfile{},
+        .antennaRouting = AntennaRoutingProfile{4, {306, 307, 308}, -1, true},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
         .modes = kDualReceiverModes,
     };
@@ -929,6 +939,7 @@ std::string_view featureName(IcomFeature feature) noexcept
     case IcomFeature::TxBandwidth:         return "tx-bandwidth";
     case IcomFeature::CwTextKeyer:         return "cw-text-keyer";
     case IcomFeature::RxAntenna:           return "rx-antenna";
+    case IcomFeature::AntennaRouting:      return "antenna-routing";
     case IcomFeature::FmRepeaterBasic:     return "fm-repeater-basic";
     case IcomFeature::FmRepeaterExtended:  return "fm-repeater-extended";
     case IcomFeature::FmRepeaterExtendedReadback:
