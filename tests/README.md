@@ -43,6 +43,14 @@ objects" at the top of `tests.cmake`), and a test that needs the app's
 `resources.qrc` adds `$<TARGET_OBJECTS:aether_test_resources>` rather than
 running `qt_add_resources()` itself.
 
+App sources that many tests compiled, such as `RadioSetupDialog`, `VfoWidget`,
+`ControlAvailabilityRegistry`, `SliceModel` and `TxCoordinator`, are under
+"Shared app-source objects". The desktop objects are for tests that link
+`aethercore`. The light objects are for tests that link neither `aethercore`
+nor `aetherdesktop_support`; configure fails if such a test takes one. A test
+that compiles one of these sources with different defines, or with
+`tests/fakes` shadowing a header, keeps its own copy.
+
 Putting a test target in the root `CMakeLists.txt` instead fails two ways, on
 purpose: `tests.cmake` aborts the CMake configure step with a message pointing
 here, and `tools/check_test_registration.py --strict` fails the PR in CI.

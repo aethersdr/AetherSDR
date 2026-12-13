@@ -8,9 +8,11 @@
 #include "core/backends/icom/IcomSettings.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QTimer>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cstdio>
 #include <optional>
 
@@ -327,6 +329,20 @@ int main(int argc, char** argv)
     // Real timer/scheduler lifecycle with a silent injected transport. The
     // initial broadcast may time out or receive only FB/FA during pipe startup.
     const QString broadcast = QStringLiteral("fe fe 00 e0 19 00 fd");
+    // Silent startup runs its whole real window on a second backend, alongside
+    // the early-reply and pinned windows on `backend`.
+    IcomCivBackend silent;
+    IcomCivBackendTestAccess::connect(silent, "Pinned radio", 0x50, true);
+    const auto previousGeneration = IcomCivBackendTestAccess::generation(silent);
+    IcomCivBackendTestAccess::connect(silent, "New session");
+    QElapsedTimer silentWindow;
+    silentWindow.start();
+    IcomCivBackendTestAccess::staleRetry(silent, previousGeneration);
+    check(IcomCivBackendTestAccess::attempts(silent) == 1,
+          "queued retry from an old session cannot advance new discovery");
+    int warnings = 0;
+    QObject::connect(&silent, &IRadioBackend::configurationWarning,
+                     [&](const QString&) { ++warnings; });
     for (const char* earlyReply : {"", "fefee0b6fbfd", "fefee0b6fafd"}) {
         IcomCivBackendTestAccess::connect(backend, "Renamed radio");
         if (*earlyReply) {
@@ -352,25 +368,18 @@ int main(int argc, char** argv)
               == QStringList{QStringLiteral("fe fe 50 e0 19 00 fd"),
                              QStringLiteral("fe fe 50 e0 19 00 fd")},
           "a pinned selection retries only its selected destination");
-    const auto previousGeneration = IcomCivBackendTestAccess::generation(backend);
-    IcomCivBackendTestAccess::connect(backend, "New session");
-    IcomCivBackendTestAccess::staleRetry(backend, previousGeneration);
-    check(IcomCivBackendTestAccess::attempts(backend) == 1,
-          "queued retry from an old session cannot advance new discovery");
-    int warnings = 0;
-    QObject::connect(&backend, &IRadioBackend::configurationWarning,
-                     [&](const QString&) { ++warnings; });
-    waitMs(6500);
-    check(IcomCivBackendTestAccess::outbound(backend)
-              == QStringList{broadcast, broadcast, broadcast, broadcast, broadcast},
-          "silent startup sends exactly five identity queries and no seed-address reads");
-    check(warnings == 1 && !IcomCivBackendTestAccess::retrying(backend)
-              && !backend.capabilities().canTransmit,
-          "retry exhaustion reports one actionable error and stays conservative");
+    check(IcomCivBackendTestAccess::retrying(backend), "pinned discovery is still retrying");
     backend.disconnectRadio();
     check(!IcomCivBackendTestAccess::retrying(backend),
           "disconnect cancels pending discovery");
-    backend.disconnectRadio();
+    waitMs(static_cast<int>(std::max<qint64>(0, 6500 - silentWindow.elapsed())));
+    check(IcomCivBackendTestAccess::outbound(silent)
+              == QStringList{broadcast, broadcast, broadcast, broadcast, broadcast},
+          "silent startup sends exactly five identity queries and no seed-address reads");
+    check(warnings == 1 && !IcomCivBackendTestAccess::retrying(silent)
+              && !silent.capabilities().canTransmit,
+          "retry exhaustion reports one actionable error and stays conservative");
+    silent.disconnectRadio();
     int wakeRequests = 0;
     QObject::connect(&backend, &IRadioBackend::extensionStatus,
         [&](const QString& ns, const QString& kind, const QVariantMap&) {
