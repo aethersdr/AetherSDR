@@ -440,7 +440,9 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 // A key-up held for the unkey cannot be carried out on a radio
                 // that is gone: refuse it rather than drop it unanswered.
                 if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease) {
+                    const QPointer<TciServer> self(this);
                     declineHeldKeyUp("the radio disconnected");
+                    if (!self) { return; }
                 }
                 m_pendingTrxRequest.reset();
                 m_pendingRouteCommands.clear();
@@ -452,7 +454,13 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 m_tciPttWantsAudio = false;
                 // The Icom unkey barrier ends with the connection. Left running,
                 // it would republish keyed and refuse key-ups after a reconnect
-                // until a later CI-V readback cleared it.
+                // until a later CI-V readback cleared it. If it already timed out
+                // and republished keyed, report the unkey that readback would
+                // have reported: the radio is gone.
+                if (m_icomUnkeySettle.isAwaitingConfirmation()
+                    && !m_icomUnkeySettle.isSettling()) {
+                    broadcastActualTxState(false);
+                }
                 m_icomUnkeySettle.cancel();
                 m_tciPttUnkeyReported = false;
                 clearTciPttClient();

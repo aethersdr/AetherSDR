@@ -2435,12 +2435,11 @@ public:
     // answered at once and leaves the held press, and its deadline, alone.
     static bool icomLatePressDoesNotDisplaceAHeldPress()
     {
-        ReleaseFixture f;
-        f.model.m_family = QStringLiteral("icom");
-        TciClient first;
-        TciClient second;
+        // Declared before the fixture: the clients outlive the server.
         QStringList firstReplies;
         QStringList secondReplies;
+        TciClient first;
+        TciClient second;
         first.textSink = [&firstReplies](const QString& message) -> qint64 {
             firstReplies.append(message.trimmed());
             return message.size();
@@ -2449,6 +2448,8 @@ public:
             secondReplies.append(message.trimmed());
             return message.size();
         };
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
         f.send(false);
         f.server.handleTrxRequest(&first, TciProtocol::TrxRequest{1, true, QString()});
         f.server.finishIcomUnkeySettle(f.server.m_icomUnkeySettle.activeGeneration());
@@ -2590,28 +2591,30 @@ public:
     }
 
     // The radio disconnects during the Icom unkey: the held key-up is answered,
-    // not dropped, and nothing is left to replay.
+    // not dropped, and nothing is left to replay. Signals in the order
+    // RadioModel::onDisconnected() sends them: receive, then disconnected.
     static bool radioDisconnectRefusesHeldKeyUp()
     {
-        ReleaseFixture f;
-        f.model.m_family = QStringLiteral("icom");
-        TciClient other;
+        // Declared before the fixture: the client outlives the server.
         QStringList replies;
+        TciClient other;
         other.textSink = [&replies](const QString& message) -> qint64 {
             replies.append(message.trimmed());
             return message.size();
         };
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
         f.send(false);
         f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
         if (!f.server.m_pendingTrxRequest || !f.server.m_pendingTrxRequest->heldForRelease) {
             std::printf("      second client's press in the settle was not held\n");
             return false;
         }
-        emit f.model.connectionStateChanged(false);
-        f.model.m_radioTransmitting = false;
         const QStringList log = captureCatLog([&] {
-            f.server.onRadioTransmitConfirmed(false);
+            f.model.m_radioTransmitting = false;
             f.server.onRadioTransmittingChanged(false);
+            emit f.model.connectionStateChanged(false);
+            f.server.onRadioTransmitConfirmed(false);
         });
         const qsizetype replays = log.filter(QStringLiteral("cannot be resolved")).size();
         if (f.server.m_pendingTrxRequest || replies != QStringList{QStringLiteral("trx:1,false;")}
@@ -2630,16 +2633,19 @@ public:
     // instead of the settle's immediate answer.
     static bool radioDisconnectEndsTheIcomSettle()
     {
-        ReleaseFixture f;
-        f.model.m_family = QStringLiteral("icom");
-        TciClient other;
+        // Declared before the fixture: the client outlives the server.
         QStringList replies;
+        TciClient other;
         other.textSink = [&replies](const QString& message) -> qint64 {
             replies.append(message.trimmed());
             return message.size();
         };
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
         f.send(false);
         const quint64 generation = f.server.m_icomUnkeySettle.activeGeneration();
+        f.model.m_radioTransmitting = false;
+        f.server.onRadioTransmittingChanged(false);
         emit f.model.connectionStateChanged(false);
         // What the settle timer does when it fires.
         const QStringList expiry = captureCatLog([&] {
@@ -2654,9 +2660,8 @@ public:
                         f.server.m_icomUnkeySettle.isSettling() ? 1 : 0, timedOut ? 1 : 0);
             return false;
         }
-        // Reconnected, and the radio reports receive.
+        // Reconnected; the radio still reports receive.
         emit f.model.connectionStateChanged(true);
-        f.model.m_radioTransmitting = false;
         const QStringList log = captureCatLog([&] {
             f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
         });
@@ -2668,6 +2673,47 @@ public:
                         static_cast<long long>(routed),
                         qPrintable(replies.join(QLatin1Char(' '))),
                         f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
+                        f.server.m_tciPttClient ? 1 : 0);
+            return false;
+        }
+        return true;
+    }
+
+    // The Icom settle timed out and republished keyed, then the radio
+    // disconnects. No CI-V readback will report the unkey, so the disconnect
+    // does: the last trx a client sees is false.
+    static bool radioDisconnectAfterSettleTimeoutReportsUnkey()
+    {
+        // Declared before the fixture: the registered socket outlives the server.
+        QStringList replies;
+        TciClient other;
+        other.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        f.send(false);
+        TciServer::ClientState registration;
+        registration.socket = &other;
+        f.server.m_clients.append(registration);
+        f.server.finishIcomUnkeySettle(f.server.m_icomUnkeySettle.activeGeneration());
+        const auto trxLines = [&replies] {
+            return replies.filter(QStringLiteral("trx:"));
+        };
+        if (trxLines() != QStringList{QStringLiteral("trx:0,true;")}) {
+            std::printf("      settle timeout did not republish keyed: [%s]\n",
+                        qPrintable(trxLines().join(QLatin1Char(' '))));
+            return false;
+        }
+        f.model.m_radioTransmitting = false;
+        f.server.onRadioTransmittingChanged(false);
+        emit f.model.connectionStateChanged(false);
+        if (trxLines() != QStringList{QStringLiteral("trx:0,true;"), QStringLiteral("trx:0,false;")}
+            || f.server.m_icomUnkeySettle.isAwaitingConfirmation() || f.server.m_tciPttClient) {
+            std::printf("      after disconnect: [%s] awaiting=%d owner=%d\n",
+                        qPrintable(trxLines().join(QLatin1Char(' '))),
+                        f.server.m_icomUnkeySettle.isAwaitingConfirmation() ? 1 : 0,
                         f.server.m_tciPttClient ? 1 : 0);
             return false;
         }
@@ -4488,12 +4534,14 @@ int main(int argc, char** argv)
     std::printf("%s  radio disconnect refuses a held key-up\n", radioDropHeld ? "PASS" : "FAIL");
     const bool radioDropSettle = AetherSDR::TciServerReviewTest::radioDisconnectEndsTheIcomSettle();
     std::printf("%s  radio disconnect ends the Icom unkey settle\n", radioDropSettle ? "PASS" : "FAIL");
+    const bool radioDropUnkey = AetherSDR::TciServerReviewTest::radioDisconnectAfterSettleTimeoutReportsUnkey();
+    std::printf("%s  radio disconnect after a settle timeout reports the unkey\n", radioDropUnkey ? "PASS" : "FAIL");
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
         && workerStall && lateKeyAbort && inputFence && validProfile
         && icomTimely && icomExpired && icomOverdue && icomCancel && icomTeardown
         && icomRetire && icomLatePress && icomOtherTrx && heldOtherTrx && heldTeardown
-        && radioDropHeld && radioDropSettle
+        && radioDropHeld && radioDropSettle && radioDropUnkey
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
         && heldDeadline && releaseEnds && heldDisplaces && heldGone
         && heldTimerScoped && freeDvModeAliases
