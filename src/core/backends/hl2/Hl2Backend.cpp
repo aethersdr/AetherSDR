@@ -4601,11 +4601,13 @@ void Hl2Backend::invokeLevelCal(const QString& verb, quint64 requestId, const QV
         readDbm = r->sMeter.value();
         target = Hl2LevelCal::fullScaleFromReading(m_dbRef.fullScaleDbm(), knownDbm, readDbm);
         if (!target) {
-            refuse(QStringLiteral("levelcal: the slice reads %1 dBm for a %2 dBm signal, more "
-                                  "than 20 dB from this radio's expected level — check the "
-                                  "signal and the level entered")
+            refuse(QStringLiteral("levelcal: the slice reads %1 dBm for a %2 dBm signal; that "
+                                  "puts full scale outside %3 to %4 dBm (more than 20 dB from "
+                                  "the datasheet value) — check the signal and the level entered")
                        .arg(readDbm, 0, 'f', 1)
-                       .arg(knownDbm, 0, 'f', 1));
+                       .arg(knownDbm, 0, 'f', 1)
+                       .arg(Hl2LevelCal::kMinFullScaleDbm)
+                       .arg(Hl2LevelCal::kMaxFullScaleDbm));
             return;
         }
     } else if (verb != QLatin1String("levelcal.reset")) {
