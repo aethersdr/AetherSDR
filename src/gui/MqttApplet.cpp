@@ -358,11 +358,17 @@ void MqttApplet::loadPasswordFromKeychain()
             auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
             m_password = read->textData();
         } else if (j->error() != QKeychain::EntryNotFound) {
-            // The keychain could not be read, which is not "no password
-            // stored": never connect with an empty password. MQTT stays
-            // enabled in settings, so the next launch retries, and the
-            // password stays unloaded, so Enable reads again.
             qCWarning(lcMqtt) << "MqttApplet: keychain read failed:" << j->errorString();
+            // Without a User the password is never sent (MqttClient), so an
+            // unauthenticated broker still connects.
+            if (loadMqttConnectionConfig().username.isEmpty()) {
+                finishPasswordLoad();
+                return;
+            }
+            // With a User, the keychain could not be read, which is not "no
+            // password stored": never connect with an empty password. MQTT
+            // stays enabled in settings, so the next launch retries, and the
+            // password stays unloaded, so Enable reads again.
             m_passwordLoadInFlight = false;
             m_restoreConnectPending = false;
             if (m_enableBtn) {

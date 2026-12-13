@@ -236,12 +236,16 @@ int main(int argc, char** argv)
         }
     }
 
-    // 7. A keychain read that fails (not "no password stored") never connects
-    //    with an empty password. MQTT stays enabled in settings for the next
-    //    launch, and Enable reads the keychain again.
+    // 7. With a User configured, a keychain read that fails (not "no password
+    //    stored") never connects with an empty password. MQTT stays enabled in
+    //    settings for the next launch, and Enable reads the keychain again.
     QKeychain::TestControl::reset();
     saveMqttConnectionEnabled(false);
+    const MqttConnectionConfig defaultConfig = loadMqttConnectionConfig();
     {
+        MqttConnectionConfig withUser = defaultConfig;
+        withUser.username = QStringLiteral("operator");
+        saveMqttConnectionConfig(withUser);
         MqttApplet applet;
         QPushButton* enableBtn = findEnableButton(applet);
         check(enableBtn != nullptr, "MQTT Enable button missing in failed-read test");
@@ -268,12 +272,38 @@ int main(int argc, char** argv)
                   "Enable after a failed keychain read did not connect with the second read");
         }
     }
+    saveMqttConnectionConfig(defaultConfig);
 
-    // 8. A read superseded by a saved password still connects with that
-    //    password when the read itself fails.
+    // 7b. Without a User the password is never sent, so a failed keychain read
+    //     still connects an unauthenticated broker, as before.
+    QKeychain::TestControl::reset();
+    saveMqttConnectionEnabled(true);
+    {
+        MqttApplet applet;
+        QPushButton* enableBtn = findEnableButton(applet);
+        QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
+        applet.restoreConnectionState();
+        check(QKeychain::TestControl::readStartCount == 1,
+              "restoring MQTT without a User did not read the keychain");
+        failPendingRead(QKeychain::NoBackendAvailable);
+        QCoreApplication::processEvents();
+        check(connectSpy.count() == 1 && connectSpy.first().at(2).toString().isEmpty(),
+              "a failed keychain read kept MQTT without a User from connecting");
+        check(enableBtn != nullptr && enableBtn->text() == QLatin1String("On"),
+              "a failed keychain read turned MQTT without a User Off");
+        check(!showsStatus(applet, QStringLiteral("Keychain unavailable: password not loaded")),
+              "a failed keychain read said the password was not loaded for MQTT without a User");
+    }
+    saveMqttConnectionEnabled(false);
+
+    // 8. With a User configured, a read superseded by a saved password still
+    //    connects with that password when the read itself fails.
     QKeychain::TestControl::reset();
     saveMqttConnectionEnabled(false);
     {
+        MqttConnectionConfig withUser = defaultConfig;
+        withUser.username = QStringLiteral("operator");
+        saveMqttConnectionConfig(withUser);
         MqttApplet applet;
         QPushButton* enableBtn = findEnableButton(applet);
         check(enableBtn != nullptr, "MQTT Enable button missing in superseded-failure test");
@@ -290,6 +320,7 @@ int main(int argc, char** argv)
                   "a failed superseded read turned the MQTT button Off");
         }
     }
+    saveMqttConnectionConfig(defaultConfig);
 
     // 9. MQTT Settings saved before its own keychain read lands leaves the
     //    stored password alone and hands the applet no password; once the
