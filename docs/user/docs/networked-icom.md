@@ -64,6 +64,8 @@ To add a radio, open **File → Connect to Radio...**, choose **+ Add radio by I
 
 Choose **Connect by IP**. After a successful login, the radio appears in your selected location. Next time, select it in the chooser and click **Connect**. With **Auto-detect (recommended)**, AetherSDR identifies the IC-705 by CI-V. The model list also offers **IC-705 — A4** for its factory address. If the handshake fails, the message names the target and the likely cause.
 
+For an automated login with a fresh profile, set `AETHER_ICOM_USERNAME` and `AETHER_ICOM_PASSWORD` before starting AetherSDR. A saved user name takes precedence. AetherSDR uses the environment password only if the password field is empty, the connection has no saved credential of its own, and no matching legacy password is already loaded. AetherSDR never saves the environment password. Supply it again on the next launch.
+
 ### Wake and standby
 
 Open **Startup and connection preferences** near the bottom of the Connect to Radio window. **Wake Icom on connect** is off by default. When enabled, AetherSDR sends one wake request if an IC-705, IC-7300MK2, or IC-9700 in standby doesn't answer identification. This checkbox never puts the radio to sleep on disconnect. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.

@@ -174,7 +174,7 @@ void IcomCredentials::load(QObject* context, std::function<void(const QString&)>
     job->start();
 #else
     Q_UNUSED(context);
-    callback(sessionPassword());
+    callback(cachedSessionPassword());
 #endif
 }
 

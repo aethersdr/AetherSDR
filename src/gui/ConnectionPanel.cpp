@@ -3539,13 +3539,14 @@ void ConnectionPanel::probeRadio(const QString& ip, bool restoreSavedFamily)
         const quint16 basePort = selectedIcomBasePort();
         IcomSettings::setBasePort(basePort);
 
-        // Do not setLastHost or save the credential until the radio accepts us,
-        // so a mistyped password never replaces a working keychain entry. The
-        // port choice is kept now so retries and reconnects use the same
-        // triplet. The session cache is primed now because connect reads it
-        // synchronously; onIcomConnectSucceeded() writes the durable copy (see
-        // setConnected()).
-        IcomCredentials::setSessionPassword(pass);
+        // RadioModel reads sessionPassword() synchronously. An empty cache
+        // selects the environment fallback without letting a later legacy
+        // login mistake it for a password eligible for keychain storage.
+        if (passwordFromEnv) {
+            IcomCredentials::clearSession();
+        } else {
+            IcomCredentials::setSessionPassword(pass);
+        }
         m_pendingIcomHost = trimmedIp;
         m_pendingIcomUsername = user;
         m_pendingIcomPassword = pass;

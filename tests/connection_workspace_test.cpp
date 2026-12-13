@@ -47,6 +47,10 @@ struct ConnectionPanelWorkspaceTestAccess {
     {
         panel.latchIcomCredential(id, false, host, user);
     }
+    static void latchLegacyIcom(ConnectionPanel& panel, const QString& host, const QString& user)
+    {
+        panel.latchIcomCredential(QString(), true, host, user);
+    }
     static QString boundIcomId(const ConnectionPanel& panel) { return panel.boundIcomCredentialId(); }
     static void markPrefilled(ConnectionPanel& panel) { panel.m_icomPasswordPrefilled = true; }
 };
@@ -966,6 +970,12 @@ int main(int argc, char** argv)
         IcomSettings::reset();
         qputenv("AETHER_ICOM_PASSWORD", "env-fixture-password");
         ConnectionPanel panel;
+        if (!IcomCredentials::persistentStoreAvailable()) {
+            QString prefill = QStringLiteral("callback pending");
+            IcomCredentials::load(&panel, [&prefill](const QString& value) { prefill = value; });
+            check("a session-only build never prefills a legacy password from the environment",
+                  prefill.isEmpty());
+        }
         auto* type = panel.findChild<QComboBox*>("connectionManualRadioType");
         const int icom = type ? type->findData(QString::fromLatin1(ConnectionPanel::kFamilyIcom)) : -1;
         check("Icom is a Connect by IP family", icom >= 0);
@@ -983,10 +993,13 @@ int main(int argc, char** argv)
                 passEdit->clear();
             }
             QSignalSpy connects(&panel, &ConnectionPanel::connectRequested);
+            IcomCredentials::setSessionPassword(QStringLiteral("another-radio"));
             panel.probeRadio(QStringLiteral("192.0.2.70"));
             check("an unbound Icom probe falls back to AETHER_ICOM_PASSWORD",
                   connects.count() == 1
                   && IcomCredentials::sessionPassword() == QStringLiteral("env-fixture-password"));
+            check("an environment probe leaves no password for a legacy radio to reuse",
+                  IcomCredentials::cachedSessionPassword().isEmpty());
             panel.setConnected(true, QStringLiteral("icom:192.0.2.70"));
             check("an environment-password connect does not bind a keychain credential or legacy host",
                   ConnectionPanelWorkspaceTestAccess::boundIcomId(panel).isEmpty()
@@ -1000,9 +1013,21 @@ int main(int argc, char** argv)
                   connects.count() == 1);
             panel.setConnected(false);
 
+            // A legacy path can reuse a cached password. Change the environment
+            // to distinguish a fresh lookup from reuse of the first radio's password.
+            qputenv("AETHER_ICOM_PASSWORD", "second-env-password");
+            ConnectionPanelWorkspaceTestAccess::latchLegacyIcom(panel, "192.0.2.72", "op");
+            connects.clear();
+            panel.probeRadio(QStringLiteral("192.0.2.72"));
+            check("a second legacy radio never reuses the first radio's environment password",
+                  connects.count() == 1
+                  && IcomCredentials::sessionPassword() == QStringLiteral("second-env-password"));
+            panel.setConnected(false);
+
             // With the env var unset, the host has no saved keychain binding and asks for a password.
             qunsetenv("AETHER_ICOM_PASSWORD");
-            IcomCredentials::clearSession();
+            check("an unsuccessful reconnect retains no environment password",
+                  IcomCredentials::sessionPassword().isEmpty());
             connects.clear();
             panel.probeRadio(QStringLiteral("192.0.2.70"));
             bool refusedAfterUnset = false;

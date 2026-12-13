@@ -24,8 +24,8 @@ public:
     // receives an empty string when nothing is stored or the keychain is
     // unavailable. Also primes the session cache on success. With QtKeychain,
     // context must be non-null; destroyed contexts receive no callback. Without
-    // QtKeychain, context is unused and the session result is delivered
-    // synchronously on the calling thread.
+    // QtKeychain, context is unused and the cached password is delivered
+    // synchronously. A legacy prefill never includes the environment fallback.
     static void load(QObject* context, std::function<void(const QString&)> callback);
 
     // Persist it, and prime the session cache immediately so a connect issued
