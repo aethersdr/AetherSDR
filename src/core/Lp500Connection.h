@@ -50,7 +50,11 @@ class Lp500Connection : public QObject {
 public:
     static constexpr int kPollIntervalMs = 100;
     static constexpr int kStallMs = 1500;
+    // Retries while the meter is absent start at 2 s (a replug is found fast)
+    // and double up to 30 s, so a meter left off does not cost a whole-bus HID
+    // enumeration every 2 s for the rest of the session. Reset once it opens.
     static constexpr int kRetryIntervalMs = 2000;
+    static constexpr int kMaxRetryIntervalMs = 30000;
 
     using DeviceSource = std::function<QList<Lp500UsbDevice>()>;
     using PortFactory = std::function<Lp500HidPort*(QObject* parent)>;
@@ -80,6 +84,8 @@ public:
     bool isConnecting() const { return m_wanted && !m_connected; }
     bool isDataFlowing() const { return m_dataFlowing; }
     bool reconnectPending() const { return m_retryTimer.isActive(); }
+    // Delay of the pending (or last) retry while the meter is absent.
+    int retryIntervalMs() const { return m_retryTimer.interval(); }
     // "LP-500 · USB 0x00000001" while connected or connecting, else empty.
     QString description() const;
     const Lp500::Reading& lastReading() const { return m_reading; }
@@ -111,6 +117,7 @@ private:
     QTimer m_pollTimer;
     QTimer m_watchdog;
     QTimer m_retryTimer;
+    int m_nextRetryMs{kRetryIntervalMs};
     QElapsedTimer m_sinceReading;
 
     QString m_wantedSerial;

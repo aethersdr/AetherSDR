@@ -3,8 +3,10 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QEventLoop>
 #include <QList>
 #include <QPointer>
+#include <QTimer>
 
 #include <cstdio>
 
@@ -104,6 +106,48 @@ void testNoMeter()
     manual.connection.connectDevice();
     check("no meter, no auto-reconnect: attempt ends",
           !manual.connection.isConnecting() && !manual.connection.reconnectPending());
+
+    // Unticking auto-reconnect while waiting ends the wait, as a failed
+    // attempt without auto-reconnect does; it does not read as connecting.
+    Rig toggled;
+    toggled.connection.setAutoReconnect(true);
+    toggled.connection.connectDevice();
+    toggled.connection.setAutoReconnect(false);
+    check("auto-reconnect off while waiting: wait ends",
+          !toggled.connection.isConnecting() && !toggled.connection.reconnectPending()
+              && toggled.connection.description().isEmpty());
+}
+
+void runEventsFor(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+// A meter left off backs off from 2 s instead of a whole-bus HID scan every
+// 2 s; an operator connect, or the meter opening, starts again at 2 s.
+void testRetryBackoff()
+{
+    Rig rig;
+    rig.connection.setAutoReconnect(true);
+    rig.connection.connectDevice();
+    check("first retry after 2 s",
+          rig.connection.reconnectPending() && rig.connection.retryIntervalMs() == 2000);
+
+    runEventsFor(Lp500Connection::kRetryIntervalMs + 300);
+    check("next retry backs off to 4 s",
+          rig.connection.reconnectPending() && rig.connection.retryIntervalMs() == 4000);
+    check("a retry that finds nothing reports no new failure", rig.failures.size() == 1);
+
+    rig.plugIn();
+    rig.connection.connectDevice();
+    rig.openNow();
+    check("operator connect finds the meter", rig.connection.isConnected());
+    emit rig.port->failed(QStringLiteral("HID read failed"));
+    rig.present.clear();
+    check("after the meter was open, the first retry is 2 s again",
+          rig.connection.reconnectPending() && rig.connection.retryIntervalMs() == 2000);
 }
 
 void testConnectPollAndRead()
@@ -223,6 +267,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     testNoMeter();
+    testRetryBackoff();
     testConnectPollAndRead();
     testSteps();
     testSerialPreference();

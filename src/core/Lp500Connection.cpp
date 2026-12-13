@@ -6,6 +6,7 @@
 #include <QSignalBlocker>
 #include <QThread>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -284,6 +285,7 @@ void Lp500Connection::connectDevice(const QString& serial)
     m_wanted = true;
     m_wantedSerial = serial;
     m_failureReported = false;
+    m_nextRetryMs = kRetryIntervalMs;
     attempt();
 }
 
@@ -304,6 +306,11 @@ void Lp500Connection::setAutoReconnect(bool on)
     m_autoReconnect = on;
     if (!on) {
         m_retryTimer.stop();
+        // A wait for an absent meter ends here, as scheduleRetry() would end it.
+        if (m_wanted && !m_connected && !m_port) {
+            m_wanted = false;
+            m_device = {};
+        }
     } else if (m_wanted && !m_connected && !m_port) {
         scheduleRetry();
     }
@@ -375,6 +382,7 @@ void Lp500Connection::onOpened()
     }
     m_connected = true;
     m_failureReported = false;
+    m_nextRetryMs = kRetryIntervalMs;
     m_rejectedReports = 0;
     m_sinceReading.invalidate();
     m_pollTimer.start();
@@ -452,7 +460,8 @@ void Lp500Connection::scheduleRetry()
         return;
     }
     if (m_autoReconnect) {
-        m_retryTimer.start();
+        m_retryTimer.start(m_nextRetryMs);
+        m_nextRetryMs = std::min(m_nextRetryMs * 2, kMaxRetryIntervalMs);
     } else {
         m_wanted = false;
         m_device = {};

@@ -198,7 +198,11 @@ Same rule as the LP-100A: show the state and stop, never substitute.
 - Unplugged (`hid_read` fails): `disconnected()`. The tile stays, dimmed and
   `OFFLINE` (`AppletPanel::updateHardwareAvailability()` never hides a tile),
   and with **Reconnect automatically** the connection looks for the meter
-  every 2 s. Verified on Windows 11 with an LP-700.
+  after 2 s, then backs off (4, 8, 16, then every 30 s) so a meter left off
+  does not cost a whole-bus HID enumeration on the GUI thread every 2 s; the
+  interval resets once the meter opens or the operator connects. Unticking
+  **Reconnect automatically** while waiting ends the wait. Verified on
+  Windows 11 with an LP-700 (replug).
 
 The radio's own forward power is never shown in the tile. The meter measures
 at its coupler, downstream of any amplifier; a silent switch to the radio's
