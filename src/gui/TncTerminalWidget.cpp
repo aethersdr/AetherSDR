@@ -2,6 +2,9 @@
 
 #include "core/ThemeManager.h"
 
+#include <QAccessible>
+#include <QAccessibleTextInterface>
+#include <QAccessibleWidget>
 #include <QAction>
 #include <QApplication>
 #include <QBrush>
@@ -16,6 +19,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
@@ -39,6 +43,8 @@ constexpr int kMinMarginX = 16;
 constexpr int kMarginY = 10;
 constexpr int kMaxHistoryEntries = 100;
 constexpr int kCursorBlinkMs = 530;
+constexpr int kA11ySettleMs = 120;
+constexpr int kA11yMaxDelayMs = 450;
 
 // Sentinel color indices in AnsiTerminalBuffer::Cell::fg for local semantic
 // TNC lines (mapped to theme tokens in resolveColor()).
@@ -47,20 +53,56 @@ constexpr uint8_t kSemanticSystem  = 241;
 constexpr uint8_t kSemanticMonitor = 242;
 constexpr uint8_t kSemanticEcho    = 243;
 
-QFont chooseTerminalFont(double pointSize)
+QString stripAnsiForA11y(const QString& text)
 {
-    QFont font;
-#if defined(Q_OS_MACOS)
-    font.setFamily(QStringLiteral("Menlo"));
-#elif defined(Q_OS_WIN)
-    font.setFamily(QStringLiteral("Consolas"));
-#else
-    font.setFamily(QStringLiteral("DejaVu Sans Mono"));
-#endif
+    if (!text.contains(QLatin1Char('\x1B'))) {
+        return text;
+    }
+    QString out;
+    out.reserve(text.size());
+    for (int i = 0; i < text.size(); ++i) {
+        if (text.at(i).unicode() == 0x1B && i + 1 < text.size()
+            && text.at(i + 1).unicode() == u'[') {
+            i += 2;
+            while (i < text.size()) {
+                const char16_t c = text.at(i).unicode();
+                if (c >= 0x40 && c <= 0x7E) {
+                    break;
+                }
+                ++i;
+            }
+            continue;
+        }
+        out.append(text.at(i));
+    }
+    return out;
+}
+
+QString formatAirtimeDuration(int ms)
+{
+    const int totalSec = std::max(1, (ms + 500) / 1000);
+    if (totalSec < 60) {
+        return QStringLiteral("~%1 s").arg(totalSec);
+    }
+    const int mins = totalSec / 60;
+    const int secs = totalSec % 60;
+    if (mins < 60) {
+        return secs > 0
+            ? QStringLiteral("~%1m %2s").arg(mins).arg(secs)
+            : QStringLiteral("~%1m").arg(mins);
+    }
+    const int hrs = mins / 60;
+    const int remMins = mins % 60;
+    return QStringLiteral("~%1h %2m").arg(hrs).arg(remMins);
+}
+
+QFont chooseTerminalFont(const QWidget* widget, double pointSize)
+{
+    QFont font = ThemeManager::instance().font(widget, QStringLiteral("font.family.mono"));
     font.setStyleHint(QFont::Monospace);
     font.setFixedPitch(true);
     font.setPointSizeF(pointSize);
-    if (!QFontInfo(font).fixedPitch()) {
+    if (font.family().isEmpty() || !QFontInfo(font).fixedPitch()) {
         font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         font.setPointSizeF(pointSize);
     }
@@ -79,12 +121,190 @@ bool prefersReducedMotion()
     return false;
 }
 
+class TncTerminalWidgetAccessible final
+    : public QAccessibleWidget
+    , public QAccessibleTextInterface {
+public:
+    explicit TncTerminalWidgetAccessible(TncTerminalWidget* widget)
+        : QAccessibleWidget(widget, QAccessible::EditableText)
+    {
+    }
+
+    void* interface_cast(QAccessible::InterfaceType t) override
+    {
+        if (t == QAccessible::TextInterface) {
+            return static_cast<QAccessibleTextInterface*>(this);
+        }
+        return QAccessibleWidget::interface_cast(t);
+    }
+
+    QAccessible::State state() const override
+    {
+        QAccessible::State s = QAccessibleWidget::state();
+        s.multiLine = true;
+        s.editable = true;
+        return s;
+    }
+
+    QString text(QAccessible::Text t) const override
+    {
+        if (t == QAccessible::Value) {
+            if (const auto* term = terminal()) {
+                return term->plainText();
+            }
+        }
+        return QAccessibleWidget::text(t);
+    }
+
+    // QAccessibleTextInterface
+    void selection(int selectionIndex, int* startOffset, int* endOffset) const override
+    {
+        if (startOffset) {
+            *startOffset = 0;
+        }
+        if (endOffset) {
+            *endOffset = 0;
+        }
+        const auto* term = terminal();
+        if (!term || selectionIndex != 0) {
+            return;
+        }
+        const auto doc = term->accessibleDocument();
+        if (doc.selStart >= 0 && doc.selEnd > doc.selStart) {
+            if (startOffset) {
+                *startOffset = doc.selStart;
+            }
+            if (endOffset) {
+                *endOffset = doc.selEnd;
+            }
+        }
+    }
+
+    int selectionCount() const override
+    {
+        const auto* term = terminal();
+        if (!term) {
+            return 0;
+        }
+        const auto doc = term->accessibleDocument();
+        return (doc.selStart >= 0 && doc.selEnd > doc.selStart) ? 1 : 0;
+    }
+
+    void addSelection(int startOffset, int endOffset) override
+    {
+        if (auto* term = terminal()) {
+            term->setAccessibleSelection(startOffset, endOffset);
+        }
+    }
+
+    void removeSelection(int selectionIndex) override
+    {
+        if (selectionIndex == 0) {
+            if (auto* term = terminal()) {
+                term->setAccessibleSelection(-1, -1);
+            }
+        }
+    }
+
+    void setSelection(int selectionIndex, int startOffset, int endOffset) override
+    {
+        if (selectionIndex == 0) {
+            if (auto* term = terminal()) {
+                term->setAccessibleSelection(startOffset, endOffset);
+            }
+        }
+    }
+
+    int cursorPosition() const override
+    {
+        const auto* term = terminal();
+        return term ? term->accessibleDocument().cursorOffset : 0;
+    }
+
+    void setCursorPosition(int position) override
+    {
+        if (auto* term = terminal()) {
+            term->setAccessibleCursorPosition(position);
+        }
+    }
+
+    QString text(int startOffset, int endOffset) const override
+    {
+        const auto* term = terminal();
+        if (!term) {
+            return {};
+        }
+        const QString full = term->plainText();
+        const int len = full.size();
+        const int s = std::clamp(startOffset, 0, len);
+        const int e = std::clamp(endOffset, 0, len);
+        if (e <= s) {
+            return {};
+        }
+        return full.mid(s, e - s);
+    }
+
+    int characterCount() const override
+    {
+        const auto* term = terminal();
+        return term ? term->plainText().size() : 0;
+    }
+
+    QRect characterRect(int offset) const override
+    {
+        const auto* term = terminal();
+        return term ? term->accessibleCharRect(offset) : QRect();
+    }
+
+    int offsetAtPoint(const QPoint& point) const override
+    {
+        const auto* term = terminal();
+        return term ? term->accessibleOffsetAtPoint(point) : -1;
+    }
+
+    void scrollToSubstring(int, int) override {}
+
+    QString attributes(int offset, int* startOffset, int* endOffset) const override
+    {
+        const int count = characterCount();
+        if (startOffset) {
+            *startOffset = std::clamp(offset, 0, count);
+        }
+        if (endOffset) {
+            *endOffset = count;
+        }
+        return {};
+    }
+
+private:
+    TncTerminalWidget* terminal() const
+    {
+        return qobject_cast<TncTerminalWidget*>(object());
+    }
+};
+
+QAccessibleInterface* tncTerminalAccessibleFactory(const QString& key, QObject* object)
+{
+    if (key == QLatin1String("AetherSDR::TncTerminalWidget")) {
+        if (auto* term = qobject_cast<TncTerminalWidget*>(object)) {
+            return new TncTerminalWidgetAccessible(term);
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 TncTerminalWidget::TncTerminalWidget(QWidget* parent)
     : QAbstractScrollArea(parent)
     , m_buffer(AnsiTerminalBuffer::kDefaultCols, AnsiTerminalBuffer::kDefaultRows)
 {
+    static bool s_accessibilityFactoryInstalled = false;
+    if (!s_accessibilityFactoryInstalled) {
+        s_accessibilityFactoryInstalled = true;
+        QAccessible::installFactory(tncTerminalAccessibleFactory);
+    }
+
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -96,7 +316,7 @@ TncTerminalWidget::TncTerminalWidget(QWidget* parent)
 
     setAccessibleName(QStringLiteral("TNC Terminal"));
     setAccessibleDescription(QStringLiteral(
-        "Direct-input 80-column AX.25 packet radio terminal with CP437 and ANSI-BBS support. "
+        "Direct-input 80-column AX.25 packet radio terminal with CP437, Latin-1, UTF-8 and ANSI-BBS support. "
         "Type TNC commands at the cmd prompt or message text while connected."));
 
     m_blinkTimer = new QTimer(this);
@@ -111,7 +331,13 @@ TncTerminalWidget::TncTerminalWidget(QWidget* parent)
         viewport()->update();
     });
 
+    m_a11yTimer = new QTimer(this);
+    m_a11yTimer->setSingleShot(true);
+    m_a11yTimer->setInterval(kA11ySettleMs);
+    connect(m_a11yTimer, &QTimer::timeout, this, &TncTerminalWidget::flushAccessibilityAnnouncement);
+
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        updateFontAndMetrics();
         viewport()->update();
     });
 
@@ -152,9 +378,17 @@ void TncTerminalWidget::appendPeerBytes(const QByteArray& rawBytes)
         return;
     }
     const bool pinned = isPinnedToBottom();
+    const int beforeOffset = accessibleDocument().editStartOffset;
     m_buffer.feedBytes(rawBytes);
+    syncEvictions(pinned);
     updateScrollBar(pinned);
     viewport()->update();
+
+    QString decoded = AnsiTerminalBuffer::decodeBytes(rawBytes, m_buffer.charset());
+    decoded = stripAnsiForA11y(decoded);
+    decoded.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+    decoded.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    queueAccessibilityText(decoded, beforeOffset);
 }
 
 void TncTerminalWidget::appendLocalText(const QString& text, TncTerminal::OutputKind kind)
@@ -163,6 +397,7 @@ void TncTerminalWidget::appendLocalText(const QString& text, TncTerminal::Output
         return;
     }
     const bool pinned = isPinnedToBottom();
+    const int beforeOffset = accessibleDocument().editStartOffset;
     uint8_t fg = AnsiTerminalBuffer::kDefaultColor;
     uint8_t flags = 0;
 
@@ -183,8 +418,6 @@ void TncTerminalWidget::appendLocalText(const QString& text, TncTerminal::Output
         break;
     }
 
-    // Avoid inserting an extra blank line when TncTerminal::emitLine() already
-    // prefixed a leading newline right after ensureLineStart().
     QString cleaned = text;
     if ((kind == TncTerminal::OutputKind::System || kind == TncTerminal::OutputKind::Monitor)
         && cleaned == QLatin1String("\n")) {
@@ -196,16 +429,244 @@ void TncTerminalWidget::appendLocalText(const QString& text, TncTerminal::Output
     } else {
         m_buffer.writeLocalText(cleaned, fg, AnsiTerminalBuffer::kDefaultColor, flags);
     }
+    syncEvictions(pinned);
     updateScrollBar(pinned);
     viewport()->update();
+
+    queueAccessibilityText(stripAnsiForA11y(cleaned), beforeOffset);
 }
 
 void TncTerminalWidget::clearTerminal()
 {
     clearSelection();
     m_buffer.clearAll();
+    m_a11yPendingText.clear();
+    m_a11yInsertOffset = -1;
+    if (m_a11yTimer) {
+        m_a11yTimer->stop();
+    }
     updateScrollBar(true);
     viewport()->update();
+}
+
+QString TncTerminalWidget::plainText() const
+{
+    return accessibleDocument().text;
+}
+
+TncTerminalWidget::AccessibleDocument TncTerminalWidget::accessibleDocument() const
+{
+    AccessibleDocument doc;
+    const int total = m_buffer.totalLines();
+    int lastRow = m_buffer.cursorVirtualRow();
+    for (int r = total - 1; r > lastRow; --r) {
+        const AnsiTerminalBuffer::Row& row = m_buffer.rowAt(r);
+        for (const AnsiTerminalBuffer::Cell& c : row) {
+            if (c.ch != u' ' && c.ch != u'\0') {
+                lastRow = r;
+                break;
+            }
+        }
+        if (lastRow == r) {
+            break;
+        }
+    }
+
+    CellPos selA = m_selAnchor;
+    CellPos selB = m_selEnd;
+    if (selA.virtualRow > selB.virtualRow
+        || (selA.virtualRow == selB.virtualRow && selA.col > selB.col)) {
+        std::swap(selA, selB);
+    }
+
+    const int liveVRow = liveBaseVirtualRow();
+    const int endCommittedRow = std::min(total - 1, std::max(lastRow, liveVRow - 1));
+    QString out;
+    for (int r = 0; r <= endCommittedRow; ++r) {
+        const AnsiTerminalBuffer::Row& row = m_buffer.rowAt(r);
+        QString line;
+        line.reserve(static_cast<int>(row.size()));
+        for (const AnsiTerminalBuffer::Cell& c : row) {
+            line.append(QChar(c.ch));
+        }
+        while (!line.isEmpty() && line.back() == QLatin1Char(' ')) {
+            line.chop(1);
+        }
+        const int lineStart = out.size();
+        if (m_hasSelection) {
+            if (r == selA.virtualRow) {
+                doc.selStart = lineStart + std::clamp(selA.col, 0, static_cast<int>(line.size()));
+            }
+            if (r == selB.virtualRow) {
+                doc.selEnd = lineStart + std::clamp(selB.col + 1, 0, static_cast<int>(line.size()));
+            }
+        }
+        out.append(line);
+        if (r < endCommittedRow) {
+            out.append(QLatin1Char('\n'));
+        }
+    }
+
+    const QString prompt = (m_mode == TncTerminal::Mode::Command)
+        ? QStringLiteral("cmd: ") : QString();
+    if (!out.isEmpty() && (liveVRow > endCommittedRow || m_mode == TncTerminal::Mode::Command)) {
+        if (m_mode == TncTerminal::Mode::Command && endCommittedRow == liveVRow && m_buffer.cursorCol() == 0) {
+            // Live cmd: sits on this already-blank cursor row.
+        } else if (!out.endsWith(QLatin1Char('\n'))) {
+            out.append(QLatin1Char('\n'));
+        }
+    }
+
+    doc.editStartOffset = out.size() + prompt.size();
+    out.append(prompt);
+    out.append(m_input);
+    doc.cursorOffset = doc.editStartOffset + std::clamp(m_inputCursor, 0, static_cast<int>(m_input.size()));
+    doc.text = out;
+    return doc;
+}
+
+QRect TncTerminalWidget::accessibleCharRect(int offset) const
+{
+    const AccessibleDocument doc = accessibleDocument();
+    const int clamped = std::clamp(offset, 0, static_cast<int>(doc.text.size()));
+    const int firstRow = verticalScrollBar() ? verticalScrollBar()->value() : 0;
+    int screenRow = 0;
+    int col = 0;
+    if (clamped >= doc.editStartOffset) {
+        const QString prompt = (m_mode == TncTerminal::Mode::Command)
+            ? QStringLiteral("cmd: ") : QString();
+        const int idxWithPrompt = prompt.size() + (clamped - doc.editStartOffset);
+        const CellPos cp = liveCellForIndex(idxWithPrompt);
+        screenRow = cp.virtualRow - firstRow;
+        col = cp.col;
+    } else {
+        int lineIdx = 0;
+        int colIdx = 0;
+        for (int i = 0; i < clamped; ++i) {
+            if (doc.text.at(i) == QLatin1Char('\n')) {
+                ++lineIdx;
+                colIdx = 0;
+            } else {
+                ++colIdx;
+            }
+        }
+        screenRow = lineIdx - firstRow;
+        col = std::clamp(colIdx, 0, std::max(0, m_buffer.cols() - 1));
+    }
+    const QPoint topLeft = viewport()->mapToGlobal(
+        QPoint(m_originX + col * m_cellW, m_originY + screenRow * m_cellH));
+    return QRect(topLeft, QSize(m_cellW, m_cellH));
+}
+
+int TncTerminalWidget::accessibleOffsetAtPoint(const QPoint& globalPos) const
+{
+    const QPoint local = viewport()->mapFromGlobal(globalPos);
+    const CellPos cp = pixelToCell(local);
+    const AccessibleDocument doc = accessibleDocument();
+    int curRow = 0;
+    int curCol = 0;
+    for (int i = 0; i < doc.text.size(); ++i) {
+        if (curRow == cp.virtualRow && curCol >= cp.col) {
+            return i;
+        }
+        if (doc.text.at(i) == QLatin1Char('\n')) {
+            if (curRow == cp.virtualRow) {
+                return i;
+            }
+            ++curRow;
+            curCol = 0;
+        } else {
+            ++curCol;
+        }
+    }
+    return doc.text.size();
+}
+
+void TncTerminalWidget::setAccessibleCursorPosition(int offset)
+{
+    const AccessibleDocument doc = accessibleDocument();
+    if (offset < doc.editStartOffset) {
+        return;
+    }
+    const int next = std::clamp(offset - doc.editStartOffset, 0, static_cast<int>(m_input.size()));
+    if (next != m_inputCursor) {
+        m_inputCursor = next;
+        updateGhostCompletion();
+        resetCursorBlink();
+        viewport()->update();
+        notifyAccessibleCursorMoved();
+    }
+}
+
+void TncTerminalWidget::setAccessibleSelection(int startOffset, int endOffset)
+{
+    if (startOffset < 0 || endOffset <= startOffset) {
+        clearSelection();
+        viewport()->update();
+        return;
+    }
+    const AccessibleDocument doc = accessibleDocument();
+    const int len = doc.text.size();
+    const int s = std::clamp(startOffset, 0, len);
+    const int e = std::clamp(endOffset, s, len);
+    auto offsetToCell = [&](int off) -> CellPos {
+        int r = 0;
+        int c = 0;
+        for (int i = 0; i < off; ++i) {
+            if (doc.text.at(i) == QLatin1Char('\n')) {
+                ++r;
+                c = 0;
+            } else {
+                ++c;
+            }
+        }
+        return CellPos{std::clamp(r, 0, std::max(0, m_buffer.totalLines() - 1)),
+                       std::clamp(c, 0, std::max(0, m_buffer.cols() - 1))};
+    };
+    m_selAnchor = offsetToCell(s);
+    m_selEnd = offsetToCell(std::max(s, e - 1));
+    m_hasSelection = true;
+    m_selecting = false;
+    viewport()->update();
+}
+
+void TncTerminalWidget::queueAccessibilityText(const QString& addedText, int insertOffset)
+{
+    if (addedText.isEmpty()) {
+        return;
+    }
+    if (m_a11yPendingText.isEmpty()) {
+        m_a11yInsertOffset = insertOffset;
+        m_a11yFirstPending.restart();
+    }
+    m_a11yPendingText.append(addedText);
+    if (m_a11yFirstPending.isValid() && m_a11yFirstPending.elapsed() >= kA11yMaxDelayMs) {
+        flushAccessibilityAnnouncement();
+    } else if (m_a11yTimer) {
+        m_a11yTimer->start();
+    }
+}
+
+void TncTerminalWidget::flushAccessibilityAnnouncement()
+{
+    if (m_a11yTimer) {
+        m_a11yTimer->stop();
+    }
+    if (m_a11yPendingText.isEmpty()) {
+        return;
+    }
+    const QString text = m_a11yPendingText;
+    const int offset = std::max(0, m_a11yInsertOffset);
+    m_a11yPendingText.clear();
+    m_a11yInsertOffset = -1;
+    QAccessibleTextInsertEvent ev(this, offset, text);
+    QAccessible::updateAccessibility(&ev);
+}
+
+void TncTerminalWidget::notifyAccessibleCursorMoved()
+{
+    QAccessibleTextCursorEvent ev(this, accessibleDocument().cursorOffset);
+    QAccessible::updateAccessibility(&ev);
 }
 
 QString TncTerminalWidget::selectedText() const
@@ -241,55 +702,87 @@ void TncTerminalWidget::pasteClipboard()
     text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
     text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
 
-    const QStringList parts = text.split(QLatin1Char('\n'));
-    if (parts.size() == 1) {
-        m_input.insert(m_inputCursor, parts.first());
-        m_inputCursor += parts.first().size();
-        m_completionMatches.clear();
-        m_completionIndex = -1;
-        updateGhostCompletion();
-        scrollToBottom();
-        resetCursorBlink();
-        viewport()->update();
+    QString sanitized;
+    sanitized.reserve(text.size());
+    for (QChar ch : text) {
+        if (ch == QLatin1Char('\n')) {
+            if (m_mode == TncTerminal::Mode::Command) {
+                sanitized.append(QLatin1Char(' '));
+            } else {
+                sanitized.append(ch);
+            }
+        } else if (ch.unicode() >= 0x20 && ch.unicode() != 0x7F) {
+            sanitized.append(ch);
+        }
+    }
+    if (sanitized.isEmpty()) {
         return;
     }
 
-    for (int i = 0; i < parts.size(); ++i) {
-        if (i < parts.size() - 1) {
-            const QString line = (i == 0)
-                ? (m_input.left(m_inputCursor) + parts.at(i) + m_input.mid(m_inputCursor))
-                : parts.at(i);
-            m_input.clear();
-            m_inputCursor = 0;
-            if (m_mode == TncTerminal::Mode::Command) {
-                m_buffer.writeLocalText(QStringLiteral("cmd: "), kSemanticPrompt);
-                m_buffer.writeLocalText(line + QLatin1Char('\n'), kSemanticEcho);
-            }
-            emit lineSubmitted(line);
-        } else {
-            m_input = parts.at(i);
-            m_inputCursor = m_input.size();
-        }
-    }
+    clearSelection();
+    m_input.insert(m_inputCursor, sanitized);
+    m_inputCursor += sanitized.size();
+    m_completionMatches.clear();
+    m_completionIndex = -1;
     updateGhostCompletion();
     updateScrollBar(true);
+    scrollToBottom();
     resetCursorBlink();
     viewport()->update();
+    notifyAccessibleCursorMoved();
+}
+
+TncTerminal::AirtimeEstimate TncTerminalWidget::estimateConverseSend(const QString& text) const
+{
+    if (m_airtimeEstimator) {
+        return m_airtimeEstimator(text);
+    }
+    TncTerminal::AirtimeEstimate est;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    est.lines = lines.size();
+    constexpr int kFallbackPaclen = 128;
+    constexpr int kFallbackRttMs = 2000;
+    for (const QString& line : lines) {
+        const int lineBytes = line.toUtf8().size() + 1;
+        est.bytes += lineBytes;
+        est.frames += (lineBytes + kFallbackPaclen - 1) / kFallbackPaclen;
+    }
+    est.estimatedMs = est.frames * kFallbackRttMs;
+    return est;
+}
+
+bool TncTerminalWidget::confirmLargeConverseSend(const TncTerminal::AirtimeEstimate& est)
+{
+    if (m_largeSendConfirmer) {
+        return m_largeSendConfirmer(est);
+    }
+    const QString detail = QStringLiteral(
+        "Transmit %1 line(s) (%2 bytes, ~%3 AX.25 frame(s))?\n\n"
+        "Estimated on-air time: %4")
+        .arg(est.lines)
+        .arg(est.bytes)
+        .arg(est.frames)
+        .arg(formatAirtimeDuration(est.estimatedMs));
+    return QMessageBox::question(
+               this,
+               QStringLiteral("Confirm Packet Transmission"),
+               detail,
+               QMessageBox::Yes | QMessageBox::Cancel,
+               QMessageBox::Cancel)
+        == QMessageBox::Yes;
 }
 
 void TncTerminalWidget::updateFontAndMetrics()
 {
     const int availW = std::max(320, viewport()->width() - 2 * kMinMarginX);
     double pt = 13.0;
-    QFont candidate = chooseTerminalFont(pt);
+    QFont candidate = chooseTerminalFont(this, pt);
     QFontMetrics fm(candidate);
     int cw = std::max(6, fm.horizontalAdvance(QLatin1Char('M')));
 
-    // Keep at least 80 columns visible so classic ANSI-BBS art never clips;
-    // scale down only if the window is dragged narrower than 80 columns.
     while (cw * AnsiTerminalBuffer::kDefaultCols > availW && pt > 8.5) {
         pt -= 0.5;
-        candidate = chooseTerminalFont(pt);
+        candidate = chooseTerminalFont(this, pt);
         fm = QFontMetrics(candidate);
         cw = std::max(5, fm.horizontalAdvance(QLatin1Char('M')));
     }
@@ -299,19 +792,94 @@ void TncTerminalWidget::updateFontAndMetrics()
     m_boldFont.setBold(true);
 
     m_cellW = cw;
-    // Exact line height (ascent + descent) with zero extra leading so CP437
-    // box-drawing and shading blocks tile seamlessly row-to-row.
     m_cellH = std::max(12, fm.height());
     m_ascent = fm.ascent();
 
-    // Left-align naturally and expand columns/rows to track the window size.
     m_originX = kMinMarginX;
     m_originY = kMarginY;
 
-    const int targetCols = std::max(AnsiTerminalBuffer::kDefaultCols, availW / m_cellW);
     const int availH = std::max(m_cellH * 6, viewport()->height() - 2 * kMarginY);
     const int targetRows = std::max(6, availH / m_cellH);
-    m_buffer.setSize(targetCols, targetRows);
+    m_buffer.setSize(AnsiTerminalBuffer::kDefaultCols, targetRows);
+}
+
+void TncTerminalWidget::syncEvictions(bool pinned)
+{
+    const int evicted = m_buffer.takeEvictedCount();
+    if (evicted <= 0) {
+        return;
+    }
+    if (m_hasSelection) {
+        m_selAnchor.virtualRow -= evicted;
+        m_selEnd.virtualRow -= evicted;
+        if (m_selAnchor.virtualRow < 0 && m_selEnd.virtualRow < 0) {
+            clearSelection();
+        } else {
+            m_selAnchor.virtualRow = std::max(0, m_selAnchor.virtualRow);
+            m_selEnd.virtualRow = std::max(0, m_selEnd.virtualRow);
+        }
+    }
+    if (!pinned) {
+        if (QScrollBar* sb = verticalScrollBar()) {
+            sb->setValue(std::max(0, sb->value() - evicted));
+        }
+    }
+}
+
+int TncTerminalWidget::liveBaseVirtualRow() const
+{
+    if (m_mode == TncTerminal::Mode::Command && m_buffer.cursorCol() > 0) {
+        return m_buffer.cursorVirtualRow() + 1;
+    }
+    return m_buffer.cursorVirtualRow();
+}
+
+int TncTerminalWidget::liveBaseCol() const
+{
+    return (m_mode == TncTerminal::Mode::Command) ? 0 : m_buffer.cursorCol();
+}
+
+TncTerminalWidget::CellPos TncTerminalWidget::liveCellForIndex(int indexWithPrompt) const
+{
+    const int cols = std::max(1, m_buffer.cols());
+    const QString prompt = (m_mode == TncTerminal::Mode::Command)
+        ? QStringLiteral("cmd: ") : QString();
+    int vRow = liveBaseVirtualRow();
+    int col = liveBaseCol();
+    const int promptLen = prompt.size();
+    const int totalLen = promptLen + m_input.size() + m_ghostSuffix.size();
+    const int target = std::clamp(indexWithPrompt, 0, totalLen);
+
+    for (int i = 0; i < target; ++i) {
+        QChar ch;
+        if (i < promptLen) {
+            ch = prompt.at(i);
+        } else if (i < promptLen + m_input.size()) {
+            ch = m_input.at(i - promptLen);
+        } else {
+            ch = m_ghostSuffix.at(i - promptLen - m_input.size());
+        }
+        if (ch == QLatin1Char('\n')) {
+            ++vRow;
+            col = 0;
+        } else {
+            ++col;
+            if (col >= cols) {
+                ++vRow;
+                col = 0;
+            }
+        }
+    }
+    return CellPos{vRow, col};
+}
+
+int TncTerminalWidget::liveInputExtraRows() const
+{
+    const QString prompt = (m_mode == TncTerminal::Mode::Command)
+        ? QStringLiteral("cmd: ") : QString();
+    const CellPos endPos = liveCellForIndex(prompt.size() + m_input.size() + m_ghostSuffix.size());
+    const int bottomScreenRow = m_buffer.scrollbackSize() + m_buffer.rows() - 1;
+    return std::max(0, endPos.virtualRow - bottomScreenRow);
 }
 
 void TncTerminalWidget::updateScrollBar(bool followBottom)
@@ -320,7 +888,7 @@ void TncTerminalWidget::updateScrollBar(bool followBottom)
     if (!sb) {
         return;
     }
-    const int maxVal = m_buffer.scrollbackSize();
+    const int maxVal = m_buffer.scrollbackSize() + liveInputExtraRows();
     sb->setPageStep(m_buffer.rows());
     sb->setSingleStep(1);
     sb->setRange(0, maxVal);
@@ -683,16 +1251,9 @@ void TncTerminalWidget::drawLiveInputAndCursor(QPainter& painter,
                                                int firstVirtualRow, int visibleRows) const
 {
     const auto& tm = ThemeManager::instance();
-    const int baseVRow = m_buffer.cursorVirtualRow();
-    const int baseCol = (m_mode == TncTerminal::Mode::Command) ? 0 : m_buffer.cursorCol();
     const QString prompt = (m_mode == TncTerminal::Mode::Command)
         ? QStringLiteral("cmd: ") : QString();
-
-    const int cols = m_buffer.cols();
-    auto cellForOffset = [&](int offset) -> CellPos {
-        const int linear = baseCol + offset;
-        return CellPos{baseVRow + (linear / cols), linear % cols};
-    };
+    const int cols = std::max(1, m_buffer.cols());
 
     const QColor promptColor = tm.color(this, QStringLiteral("color.terminal.prompt"));
     const QColor inkColor = tm.color(this, QStringLiteral("color.canon.ink"));
@@ -701,45 +1262,52 @@ void TncTerminalWidget::drawLiveInputAndCursor(QPainter& painter,
     const QColor cursorFg = tm.color(this, QStringLiteral("color.terminal.cursorText"));
     const QColor bg = tm.color(this, QStringLiteral("color.terminal.background"));
 
-    auto drawGlyphAt = [&](int offset, QChar ch, const QColor& color) {
-        const CellPos cp = cellForOffset(offset);
-        const int screenRow = cp.virtualRow - firstVirtualRow;
-        if (screenRow < 0 || screenRow >= visibleRows) {
+    int curVRow = liveBaseVirtualRow();
+    int curCol = liveBaseCol();
+    auto drawNext = [&](QChar ch, const QColor& color) {
+        if (ch == QLatin1Char('\n')) {
+            ++curVRow;
+            curCol = 0;
             return;
         }
-        const int x = m_originX + cp.col * m_cellW;
-        const int y = m_originY + screenRow * m_cellH;
-        painter.fillRect(x, y, m_cellW, m_cellH, bg);
-        painter.setFont(m_font);
-        painter.setPen(color);
-        painter.drawText(x, y + m_ascent, QString(ch));
+        const int screenRow = curVRow - firstVirtualRow;
+        if (screenRow >= 0 && screenRow < visibleRows) {
+            const int x = m_originX + curCol * m_cellW;
+            const int y = m_originY + screenRow * m_cellH;
+            painter.fillRect(x, y, m_cellW, m_cellH, bg);
+            painter.setFont(m_font);
+            painter.setPen(color);
+            painter.drawText(x, y + m_ascent, QString(ch));
+        }
+        ++curCol;
+        if (curCol >= cols) {
+            ++curVRow;
+            curCol = 0;
+        }
     };
 
-    int offset = 0;
     for (QChar ch : prompt) {
-        drawGlyphAt(offset++, ch, promptColor);
+        drawNext(ch, promptColor);
     }
-    const int inputStartOffset = offset;
+    const int inputStartOffset = prompt.size();
     for (QChar ch : m_input) {
-        drawGlyphAt(offset++, ch, inkColor);
+        drawNext(ch, inkColor);
     }
     for (QChar ch : m_ghostSuffix) {
-        drawGlyphAt(offset++, ch, ghostColor);
+        drawNext(ch, ghostColor);
     }
 
-    // Draw block cursor at the live edit caret.
-    const CellPos caret = cellForOffset(inputStartOffset + m_inputCursor);
+    const CellPos caret = liveCellForIndex(inputStartOffset + m_inputCursor);
     const int caretRow = caret.virtualRow - firstVirtualRow;
     if (caretRow >= 0 && caretRow < visibleRows) {
         const int x = m_originX + caret.col * m_cellW;
         const int y = m_originY + caretRow * m_cellH;
-        const QChar under = (m_inputCursor < m_input.size())
+        const QChar under = (m_inputCursor < m_input.size() && m_input.at(m_inputCursor) != QLatin1Char('\n'))
             ? m_input.at(m_inputCursor)
             : (!m_ghostSuffix.isEmpty() ? m_ghostSuffix.at(0) : QLatin1Char(' '));
 
         if (hasFocus()) {
             if (m_cursorVisible) {
-                // Subtle cyan glow around the solid block cursor.
                 QColor halo = cursorBg;
                 halo.setAlphaF(0.22);
                 painter.fillRect(x - 1, y - 1, m_cellW + 2, m_cellH + 2, halo);
@@ -759,8 +1327,6 @@ void TncTerminalWidget::drawLiveInputAndCursor(QPainter& painter,
         }
     }
 
-    // Draw subtle "Tab ⇥" hint pill on the right edge of the prompt row when a
-    // ghost completion is ready (Concept A).
     if (!m_ghostSuffix.isEmpty() && caretRow >= 0 && caretRow < visibleRows) {
         const QString hint = QStringLiteral("Tab \u21E5");
         QFont hintFont = m_font;
@@ -770,7 +1336,7 @@ void TncTerminalWidget::drawLiveInputAndCursor(QPainter& painter,
         const int pillH = std::min(m_cellH + 2, hfm.height() + 4);
         const int pillX = m_originX + cols * m_cellW - pillW;
         const int pillY = m_originY + caretRow * m_cellH + (m_cellH - pillH) / 2;
-        const CellPos endPos = cellForOffset(offset);
+        const CellPos endPos{curVRow, curCol};
         const int endX = m_originX + (endPos.col + 2) * m_cellW;
         if (endPos.virtualRow != caret.virtualRow || endX < pillX) {
             painter.save();
@@ -791,11 +1357,17 @@ bool TncTerminalWidget::event(QEvent* ev)
     if (ev && ev->type() == QEvent::ShortcutOverride) {
         const auto* keyEv = static_cast<QKeyEvent*>(ev);
         const int key = keyEv->key();
-        // Let CanonWindow's Escape / Close (Cmd+W / Ctrl+W on non-macOS) close
-        // shortcuts pass through, while claiming every typing/editing/terminal
-        // key so MainWindow QShortcuts never steal keystrokes from the terminal.
+        const Qt::KeyboardModifiers mods = keyEv->modifiers();
+#ifdef Q_OS_MACOS
+        const bool ctrlKey = (mods & Qt::MetaModifier) != 0;
+#else
+        const bool ctrlKey = (mods & Qt::ControlModifier) != 0;
+#endif
+        // Claim Ctrl+W for delete-word on all platforms while keeping Escape
+        // and macOS Cmd+W closing the window.
+        const bool isCtrlWDeleteWord = ctrlKey && key == Qt::Key_W;
         const bool isWindowClose = (key == Qt::Key_Escape)
-            || keyEv->matches(QKeySequence::Close);
+            || (!isCtrlWDeleteWord && keyEv->matches(QKeySequence::Close));
         if (!isWindowClose) {
             ev->accept();
             return true;
@@ -832,11 +1404,13 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
             m_inputCursor = 0;
             emit escapeRequested();
         } else if (!m_input.isEmpty()) {
+            m_buffer.ensureLineStart();
             m_buffer.writeLocalText(QStringLiteral("cmd: "), kSemanticPrompt);
             m_buffer.writeLocalText(m_input + QStringLiteral("^C\n"), kSemanticMonitor);
             m_input.clear();
             m_inputCursor = 0;
             updateGhostCompletion();
+            syncEvictions(true);
             updateScrollBar(true);
         }
         resetCursorBlink();
@@ -870,11 +1444,13 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
             m_inputCursor = 0;
             emit escapeRequested();
         } else {
+            m_buffer.ensureLineStart();
             m_buffer.writeLocalText(QStringLiteral("cmd: "), kSemanticPrompt);
             m_buffer.writeLocalText(m_input + QStringLiteral("^C\n"), kSemanticMonitor);
             m_input.clear();
             m_inputCursor = 0;
             updateGhostCompletion();
+            syncEvictions(true);
             updateScrollBar(true);
         }
         resetCursorBlink();
@@ -1075,6 +1651,33 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
 
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
         clearSelection();
+        if (m_mode == TncTerminal::Mode::Converse) {
+            const TncTerminal::AirtimeEstimate est = estimateConverseSend(m_input);
+            if (est.lines >= kConverseConfirmLines || est.bytes > kConverseConfirmBytes) {
+                if (!confirmLargeConverseSend(est)) {
+                    resetCursorBlink();
+                    viewport()->update();
+                    return;
+                }
+            }
+            const QString staged = m_input;
+            m_input.clear();
+            m_inputCursor = 0;
+            m_ghostSuffix.clear();
+            m_completionMatches.clear();
+            m_completionIndex = -1;
+            const QStringList lines = staged.split(QLatin1Char('\n'));
+            for (const QString& line : lines) {
+                emit lineSubmitted(line);
+            }
+            updateScrollBar(true);
+            scrollToBottom();
+            resetCursorBlink();
+            viewport()->update();
+            notifyAccessibleCursorMoved();
+            return;
+        }
+
         const QString line = m_input;
         m_input.clear();
         m_inputCursor = 0;
@@ -1092,16 +1695,17 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
         m_historyIndex = m_history.size();
         m_historyDraft.clear();
 
-        if (m_mode == TncTerminal::Mode::Command) {
-            m_buffer.writeLocalText(QStringLiteral("cmd: "), kSemanticPrompt);
-            m_buffer.writeLocalText(line + QLatin1Char('\n'), kSemanticEcho);
-            updateScrollBar(true);
-        }
+        m_buffer.ensureLineStart();
+        m_buffer.writeLocalText(QStringLiteral("cmd: "), kSemanticPrompt);
+        m_buffer.writeLocalText(line + QLatin1Char('\n'), kSemanticEcho);
+        syncEvictions(true);
+        updateScrollBar(true);
 
         emit lineSubmitted(line);
         scrollToBottom();
         resetCursorBlink();
         viewport()->update();
+        notifyAccessibleCursorMoved();
         return;
     }
 
@@ -1121,9 +1725,11 @@ void TncTerminalWidget::keyPressEvent(QKeyEvent* event)
             m_completionMatches.clear();
             m_completionIndex = -1;
             updateGhostCompletion();
+            updateScrollBar(true);
             scrollToBottom();
             resetCursorBlink();
             viewport()->update();
+            notifyAccessibleCursorMoved();
             return;
         }
     }
@@ -1206,6 +1812,7 @@ void TncTerminalWidget::contextMenuEvent(QContextMenuEvent* event)
     connect(copyAct, &QAction::triggered, this, &TncTerminalWidget::copySelection);
 
     QAction* pasteAct = menu.addAction(QStringLiteral("Paste"));
+    pasteAct->setProperty("aetherTxKeying", true);
     const QClipboard* cb = QApplication::clipboard();
     pasteAct->setEnabled(cb && !cb->text().isEmpty());
     connect(pasteAct, &QAction::triggered, this, &TncTerminalWidget::pasteClipboard);

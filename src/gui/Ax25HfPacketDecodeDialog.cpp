@@ -1490,6 +1490,21 @@ Ax25HfPacketDecodeDialog::Ax25HfPacketDecodeDialog(AudioEngine* audio,
     connect(m_terminal, &TncTerminal::configChanged, this, [this] {
         applyTerminalConfigFromTerminal(true);
     });
+    connect(m_terminal, &TncTerminal::linkIdle, this, [this] {
+        QTimer::singleShot(0, this, [this] { disarmTerminalTxProgramIfIdle(); });
+    });
+    connect(m_terminal, &TncTerminal::conokChanged, this, [this](bool enabled) {
+        if (enabled) {
+            if (m_enableDecode && !m_enableDecode->isChecked()) {
+                appendSystemLine(QStringLiteral("Enabling the modem for terminal CONOK."));
+                enableDecodeForProgram(TxProgram::Terminal);
+            }
+        } else {
+            QTimer::singleShot(0, this, [this] { disarmTerminalTxProgramIfIdle(); });
+        }
+        refreshTerminalStatus();
+    });
+    m_terminal->setConokValidator([this]() { return validateTerminalConok(); });
     // Terminal protocol activity stays out of the shared decode log box (and out
     // of the transcript unless verbose), but it is always written to the support
     // log file so connect/RR/REJ/retransmit traces are available for debugging.
@@ -2218,6 +2233,7 @@ void Ax25HfPacketDecodeDialog::applyDecodeEnabled(bool enabled)
         m_aprsMessenger->cancelPendingTransmissions();
     }
     if (!enabled && m_digi) { m_digi->setEnabled(false); }
+    if (!enabled && m_terminal) { m_terminal->setConokEnabled(false); }
     if (enabled) {
         m_lastDiagnostics = {};
         m_enabledUtc = QDateTime::currentDateTimeUtc();
@@ -2307,7 +2323,7 @@ void Ax25HfPacketDecodeDialog::handleDecodedFrame(
     if (!current()) { return; }
     if (m_terminal) {
         if (m_terminal->isMonitorEnabled()) {
-            m_terminal->onMonitorFrame(formatTerminalLine(frame));
+            m_terminal->onMonitorFrame(formatMonitorLine(frame));
         }
         m_terminal->onAirFrame(frame.ax25FrameNoFcs);
     }
@@ -2489,7 +2505,8 @@ bool Ax25HfPacketDecodeDialog::setTxProgram(TxProgram program, bool enabled,
 {
     ProgramInput& stored = m_txPrograms[static_cast<std::size_t>(program)];
     if (enabled && program == TxProgram::Terminal && !m_terminal->isConnected()
-        && !m_terminal->isConnecting() && m_terminal->link()->state() == Ax25Connection::State::Disconnected) {
+        && !m_terminal->isConnecting() && !m_terminal->isConokEnabled()
+        && m_terminal->link()->state() == Ax25Connection::State::Disconnected) {
         // A completed link cannot monopolize the next explicit connect. Any
         // final queued frame retains its previous root; do not re-authorize it
         // with the next program or cancel its normal protocol tail here.
@@ -3705,6 +3722,21 @@ QString Ax25HfPacketDecodeDialog::formatTerminalLine(const Ax25DecodedFrame& fra
                        QStringLiteral("color.canon.cyan"), route, payload);
 }
 
+QString Ax25HfPacketDecodeDialog::formatMonitorLine(const Ax25DecodedFrame& frame) const
+{
+    const QString time = frame.timestampUtc.toUTC().toString(QStringLiteral("HH:mm:ss"));
+    QString route = frame.source + QStringLiteral(" > ") + frame.destination;
+    if (!frame.path.isEmpty()) {
+        route += QStringLiteral(",") + frame.path.join(QStringLiteral(","));
+    }
+
+    const QString payload = frame.payloadText.isEmpty()
+        ? QStringLiteral("[%1]").arg(frame.payloadHex)
+        : frame.payloadText;
+
+    return QStringLiteral("%1  RX  %2  %3").arg(time, route, payload);
+}
+
 QWidget* Ax25HfPacketDecodeDialog::buildKissTncPage()
 {
     auto* page = new QWidget(m_tabStack);
@@ -3983,7 +4015,7 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
     m_terminalLogPill = new QPushButton(QStringLiteral("LOG OFF"), header);
     m_terminalLogPill->setObjectName(QStringLiteral("TerminalPill"));
     m_terminalLogPill->setCheckable(true);
-    m_terminalLogPill->setFocusPolicy(Qt::NoFocus);
+    m_terminalLogPill->setFocusPolicy(Qt::TabFocus);
     m_terminalLogPill->setAccessibleName(QStringLiteral("Session transcript logging"));
     m_terminalLogPill->setAccessibleDescription(
         QStringLiteral("Toggle writing the terminal transcript to a timestamped log file."));
@@ -3993,7 +4025,7 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
     m_terminalMonPill = new QPushButton(QStringLiteral("MON OFF"), header);
     m_terminalMonPill->setObjectName(QStringLiteral("TerminalPill"));
     m_terminalMonPill->setCheckable(true);
-    m_terminalMonPill->setFocusPolicy(Qt::NoFocus);
+    m_terminalMonPill->setFocusPolicy(Qt::TabFocus);
     m_terminalMonPill->setAccessibleName(QStringLiteral("On-air frame monitor"));
     m_terminalMonPill->setAccessibleDescription(
         QStringLiteral("Toggle displaying decoded on-air AX.25 frames while in command mode."));
@@ -4002,7 +4034,7 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
 
     m_terminalHelpPill = new QPushButton(QStringLiteral("?"), header);
     m_terminalHelpPill->setObjectName(QStringLiteral("TerminalHelpPill"));
-    m_terminalHelpPill->setFocusPolicy(Qt::NoFocus);
+    m_terminalHelpPill->setFocusPolicy(Qt::TabFocus);
     m_terminalHelpPill->setAccessibleName(QStringLiteral("TNC command help"));
     m_terminalHelpPill->setAccessibleDescription(
         QStringLiteral("Print available TNC commands in the terminal."));
@@ -4013,8 +4045,12 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
 
     // --- Direct-typing 80-col CP437 / ANSI-BBS terminal viewport --------------
     m_terminalWidget = new TncTerminalWidget(m_terminalCard);
+    markTxKeying(m_terminalWidget);
     m_terminalWidget->setCompletionProvider([this](const QString& input) -> QStringList {
         return m_terminal ? m_terminal->completionCandidates(input) : QStringList{};
+    });
+    m_terminalWidget->setAirtimeEstimator([this](const QString& text) -> TncTerminal::AirtimeEstimate {
+        return m_terminal ? m_terminal->estimateAirtime(text) : TncTerminal::AirtimeEstimate{};
     });
     cardLayout->addWidget(m_terminalWidget, 1);
 
@@ -4100,10 +4136,13 @@ QWidget* Ax25HfPacketDecodeDialog::buildTerminalPage()
         m_terminal->setTxDelayFlags(saved.txPreambleFlags);
         m_terminal->setMonitorEnabled(saved.monitorEnabled);
         m_terminal->setAnsiEnabled(saved.ansiEnabled);
-        m_terminal->setCharset(
-            saved.charset.compare(QLatin1String("UTF8"), Qt::CaseInsensitive) == 0
-                ? AnsiTerminalBuffer::Charset::Utf8
-                : AnsiTerminalBuffer::Charset::Cp437);
+        AnsiTerminalBuffer::Charset savedCharset = AnsiTerminalBuffer::Charset::Cp437;
+        if (saved.charset.compare(QLatin1String("UTF8"), Qt::CaseInsensitive) == 0) {
+            savedCharset = AnsiTerminalBuffer::Charset::Utf8;
+        } else if (saved.charset.compare(QLatin1String("LATIN1"), Qt::CaseInsensitive) == 0) {
+            savedCharset = AnsiTerminalBuffer::Charset::Latin1;
+        }
+        m_terminal->setCharset(savedCharset);
     }
 
     return page;
@@ -4116,10 +4155,47 @@ void Ax25HfPacketDecodeDialog::submitTerminalLine(const QString& line)
     }
     if (m_terminal->requiresTxAuthorization(line)) {
         if (!setTxProgram(TxProgram::Terminal, true)) {
+            m_terminal->reportLocalNotice(
+                QStringLiteral("*** Transmit unavailable (radio not ready or receive-only)"));
             return;
         }
     }
     m_terminal->submitLine(line);
+}
+
+void Ax25HfPacketDecodeDialog::disarmTerminalTxProgramIfIdle()
+{
+    if (!m_terminal || m_terminal->isConnected() || m_terminal->isConnecting()
+        || m_terminal->isConokEnabled()) {
+        return;
+    }
+    if (m_terminal->link() && m_terminal->link()->state() != Ax25Connection::State::Disconnected) {
+        return;
+    }
+    // Clear the stored program without cancelling any final DISC/UA frame
+    // already queued in m_digi (each queued frame carries its derived request).
+    m_txPrograms[static_cast<std::size_t>(TxProgram::Terminal)] = {};
+    m_terminal->setTransmitProgram({});
+}
+
+QString Ax25HfPacketDecodeDialog::validateTerminalConok() const
+{
+    if (!m_terminal || !m_pms || !m_pms->isEnabled()) {
+        return {};
+    }
+    const QString my = m_terminal->myCall();
+    if (my.isEmpty()) {
+        return {};
+    }
+    const QString pmsListen = m_pms->listenCallsign();
+    const QString pmsAlias = m_pms->aliasCallsign();
+    if ((!pmsListen.isEmpty() && my.compare(pmsListen, Qt::CaseInsensitive) == 0)
+        || (!pmsAlias.isEmpty() && my.compare(pmsAlias, Qt::CaseInsensitive) == 0)) {
+        return QStringLiteral(
+            "CONOK refused: MYCALL %1 collides with enabled Mailbox (PMS). "
+            "Use a different SSID or disable Mailbox first.").arg(my);
+    }
+    return {};
 }
 
 void Ax25HfPacketDecodeDialog::applyTerminalConfigFromTerminal(bool persist)
@@ -4147,7 +4223,9 @@ void Ax25HfPacketDecodeDialog::applyTerminalConfigFromTerminal(bool persist)
         s.monitorEnabled = m_terminal->isMonitorEnabled();
         s.ansiEnabled = m_terminal->isAnsiEnabled();
         s.charset = m_terminal->charset() == AnsiTerminalBuffer::Charset::Utf8
-            ? QStringLiteral("UTF8") : QStringLiteral("CP437");
+            ? QStringLiteral("UTF8")
+            : (m_terminal->charset() == AnsiTerminalBuffer::Charset::Latin1
+                   ? QStringLiteral("LATIN1") : QStringLiteral("CP437"));
         s.save();
     }
     refreshTerminalStatus();
@@ -4211,6 +4289,10 @@ void Ax25HfPacketDecodeDialog::refreshTerminalStatus()
             m_terminalConnValue->setText(QStringLiteral("CONNECTING %1...").arg(m_terminal->peerCall()));
             ThemeManager::instance().applyStyleSheet(m_terminalConnValue,
                 QStringLiteral("color: {{color.accent.warning}}; font-size: 12px; font-weight: 600;"));
+        } else if (m_terminal->isConokEnabled()) {
+            m_terminalConnValue->setText(QStringLiteral("LISTENING (CONOK)"));
+            ThemeManager::instance().applyStyleSheet(m_terminalConnValue,
+                QStringLiteral("color: {{color.accent.success}}; font-size: 12px; font-weight: 600;"));
         } else {
             m_terminalConnValue->setText(QStringLiteral("DISCONNECTED"));
             ThemeManager::instance().applyStyleSheet(m_terminalConnValue,
@@ -4241,7 +4323,12 @@ void Ax25HfPacketDecodeDialog::refreshTerminalStatus()
         if (!focused) {
             m_terminalFocusHint->setText(QStringLiteral("Click terminal to focus"));
         } else if (converse) {
-            m_terminalFocusHint->setText(QStringLiteral("Keyboard focused \u00b7 Converse (80-col CP437)"));
+            const QString cs = m_terminal->charset() == AnsiTerminalBuffer::Charset::Utf8
+                ? QStringLiteral("UTF8")
+                : (m_terminal->charset() == AnsiTerminalBuffer::Charset::Latin1
+                       ? QStringLiteral("LATIN1") : QStringLiteral("CP437"));
+            m_terminalFocusHint->setText(
+                QStringLiteral("Keyboard focused \u00b7 Converse (80-col %1)").arg(cs));
         } else {
             m_terminalFocusHint->setText(QStringLiteral("Keyboard focused \u00b7 Direct input"));
         }
@@ -5744,6 +5831,12 @@ void Ax25HfPacketDecodeDialog::setPmsEnabled(bool enabled, bool persist,
             enableDecodeForProgram(TxProgram::Pms);
         }
         applyPmsConfigFromUi(false);
+        if (m_terminal && m_terminal->isConokEnabled() && !validateTerminalConok().isEmpty()) {
+            m_terminal->setConokEnabled(false);
+            m_terminal->reportLocalNotice(
+                QStringLiteral("*** CONOK disabled: Mailbox (PMS) enabled on %1")
+                    .arg(m_terminal->myCall()));
+        }
         if (!m_pms->hasValidAddress()) {
             appendSystemLine(QStringLiteral(
                 "Mailbox: enter a valid listen callsign (e.g. KI6BCJ-10) before enabling the PMS."));

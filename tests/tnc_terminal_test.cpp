@@ -80,6 +80,12 @@ static void testConnectConverseDisconnect()
     CHECK(bbsConnected, "BBS accepted the connect (SABM/UA handshake)");
     CHECK(client.isConnected(), "client reports connected");
     CHECK(client.mode() == TncTerminal::Mode::Converse, "client entered converse mode");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("LIST")),
+          "a converse line requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("HELP")),
+          "in converse mode even a command word goes to the peer and requires TX auth");
+    CHECK(!client.requiresTxAuthorization(QStringLiteral("~")),
+          "the escape character alone does not transmit");
     CHECK(out.join(QString()).contains(QLatin1String("CONNECTED")),
           "transcript shows CONNECTED");
 
@@ -526,12 +532,21 @@ static void testTncParameterCommands()
     QObject::connect(&client, &TncTerminal::clearRequested, [&] { ++clearCalls; });
     QObject::connect(&client, &TncTerminal::output, [&](const QString& t) { out += t; });
 
-    // Local commands do not require TX authorization; CONNECT/BYE do.
+    // Local commands do not require TX authorization; CONNECT/BYE/CONOK ON do.
     CHECK(!client.requiresTxAuthorization(QStringLiteral("DISP")), "DISP needs no TX auth");
     CHECK(!client.requiresTxAuthorization(QStringLiteral("HELP")), "HELP needs no TX auth");
     CHECK(!client.requiresTxAuthorization(QStringLiteral("TXD 60")), "TXD needs no TX auth");
+    CHECK(!client.requiresTxAuthorization(QStringLiteral("CONOK")), "CONOK query needs no TX auth");
+    CHECK(!client.requiresTxAuthorization(QStringLiteral("CONOK OFF")), "CONOK OFF needs no TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("CONOK ON")), "CONOK ON requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("CONOK 1")), "CONOK 1 requires TX auth");
     CHECK(client.requiresTxAuthorization(QStringLiteral("C KX9X-1")), "CONNECT requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("CONNECT KX9X-1")), "CONNECT full verb requires TX auth");
     CHECK(client.requiresTxAuthorization(QStringLiteral("BYE")), "BYE requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("B")), "B requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("D")), "D requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("DISC")), "DISC requires TX auth");
+    CHECK(client.requiresTxAuthorization(QStringLiteral("DISCONNECT")), "DISCONNECT requires TX auth");
 
     client.submitLine(QStringLiteral("FRACK 12"));
     CHECK(client.retryOverrideSecs() == 12, "FRACK set retry override to 12s");
@@ -559,6 +574,8 @@ static void testTncParameterCommands()
     CHECK(client.isAnsiEnabled(), "ANSI ON re-enabled ANSI");
     client.submitLine(QStringLiteral("CHARSET UTF8"));
     CHECK(client.charset() == AnsiTerminalBuffer::Charset::Utf8, "CHARSET switched to UTF8");
+    client.submitLine(QStringLiteral("CHARSET LATIN1"));
+    CHECK(client.charset() == AnsiTerminalBuffer::Charset::Latin1, "CHARSET switched to LATIN1");
     client.submitLine(QStringLiteral("CHARSET CP437"));
     CHECK(client.charset() == AnsiTerminalBuffer::Charset::Cp437, "CHARSET switched back to CP437");
 
@@ -598,6 +615,10 @@ static void testCompletion()
           "CONNECT callsign completion falls back to last dialed call");
     CHECK(client.completeInput(QStringLiteral("charset c")) == QLatin1String("charset cp437"),
           "CHARSET completion suggests cp437");
+    CHECK(client.completeInput(QStringLiteral("charset l")) == QLatin1String("charset latin1"),
+          "CHARSET completion suggests latin1");
+    CHECK(client.completeInput(QStringLiteral("conok o")) == QLatin1String("conok on"),
+          "CONOK completion suggests on");
 }
 
 // IBM Code Page 437 decoding, ANSI-BBS SGR colors, cursor addressing, split
@@ -681,18 +702,179 @@ static void testAnsiCp437Buffer()
     buf.setSize(60, 20);
     CHECK(buf.cols() == 80 && buf.rows() == 20, "setSize clamped cols to 80 minimum");
 
-    // Local SGR formatting renders CP437 box borders with color while leaving
-    // peer SGR attributes intact.
+    // Latin-1 charset preserves ISO-8859-1 bytes 1:1 (matching main's QString::fromLatin1).
     buf.clearAll();
-    buf.feedBytes(QByteArray("\x1B[32m"));
-    buf.writeAnsiLocalText(QStringLiteral("\x1B[1;36m\u2554\u2550\u2557\x1B[0m\n"));
+    buf.setCharset(AnsiTerminalBuffer::Charset::Latin1);
+    buf.feedBytes(QByteArray("Gr\xfc\xdf" "e aus M\xfc" "nchen, caf\xe9"));
+    CHECK(buf.extractText(buf.scrollbackSize(), 0, buf.scrollbackSize(), 40)
+              == QStringLiteral("Gr\u00fc\u00dfe aus M\u00fcnchen, caf\u00e9"),
+          "Latin-1 charset renders ISO-8859-1 accented text accurately");
+
+    // Local SGR formatting renders CP437 box borders with color while leaving
+    // peer SGR attributes and in-flight split peer CSI intact.
+    buf.clearAll();
+    buf.setCharset(AnsiTerminalBuffer::Charset::Cp437);
+    buf.feedBytes(QByteArray("\x1B[1;31"));
+    buf.writeAnsiLocalText(QStringLiteral("\x1B[36m\u2554\u2550\u2557\x1B[0m\n"));
     const auto& localRow = buf.rowAt(buf.scrollbackSize());
-    CHECK(localRow[0].ch == u'\u2554' && localRow[0].fg == 6
-              && (localRow[0].flags & AnsiTerminalBuffer::kFlagBold),
-          "writeAnsiLocalText applied bold cyan SGR to CP437 box glyph");
-    buf.feedBytes(QByteArray("X"));
-    CHECK(buf.rowAt(buf.scrollbackSize() + 1)[0].fg == 2,
-          "writeAnsiLocalText restored peer SGR color afterwards");
+    CHECK(localRow[0].ch == u'\u2554' && localRow[0].fg == 6,
+          "writeAnsiLocalText applied cyan SGR to CP437 box glyph");
+    buf.feedBytes(QByteArray("mX"));
+    const auto& peerCell = buf.rowAt(buf.scrollbackSize() + 1)[0];
+    CHECK(peerCell.ch == u'X' && peerCell.fg == 1
+              && (peerCell.flags & AnsiTerminalBuffer::kFlagBold),
+          "writeAnsiLocalText did not clobber in-flight peer split CSI params");
+}
+
+// #7850 + CONOK: idle terminal must ignore unsolicited inbound frames when
+// CONOK is OFF (default), emit linkIdle() when a session ends, and accept
+// inbound SABMs only when CONOK is explicitly ON with valid TX authority.
+static void testConokAndIdleInboundGuard()
+{
+    TxCoordinator txCoord([](const TxCoordinator::Operation&, TxCoordinator::StopReason) {});
+    const TxCoordinator::Producer producer = txCoord.registerProducer();
+    const TxCoordinator::Request validRequest = producer.request();
+    CHECK(validRequest.valid(), "test TxCoordinator::Request is valid");
+
+    TncTerminal client;
+    client.setMyCall(QStringLiteral("KI6BCJ-7"));
+    client.setTransmitProgram(validRequest);
+    CHECK(!client.isConokEnabled(), "CONOK defaults to OFF");
+
+    Ax25Connection peer;
+    peer.setLocalAddress(call("N0BBB-1"));
+
+    int txFrames = 0;
+    int validTxFrames = 0;
+    int linkIdleCount = 0;
+    bool forwardToPeer = true;
+    QObject::connect(&client, &TncTerminal::transmitFrame,
+                     [&](const QByteArray& raw, const TxCoordinator::Request& req) {
+        ++txFrames;
+        if (req.valid()) {
+            ++validTxFrames;
+        }
+        if (forwardToPeer) {
+            if (auto f = Frame::decode(raw)) {
+                peer.onFrameReceived(*f);
+            }
+        }
+    });
+    QObject::connect(&peer, &Ax25Connection::sendFrame, [&](const QByteArray& raw) {
+        client.onAirFrame(raw);
+    });
+    QObject::connect(&client, &TncTerminal::linkIdle, [&] { ++linkIdleCount; });
+
+    // Outbound connect + disconnect cycle works with CONOK OFF.
+    client.submitLine(QStringLiteral("C N0BBB-1"));
+    CHECK(client.isConnected(), "outbound connect completes with CONOK OFF");
+    client.submitLine(QStringLiteral("~"));
+    client.submitLine(QStringLiteral("BYE"));
+    CHECK(!client.isConnected(), "outbound session disconnected cleanly");
+    CHECK(linkIdleCount >= 1, "linkIdle emitted when session returned to Disconnected");
+
+    // Now idle with CONOK OFF — even if transmit program was not yet cleared,
+    // unsolicited inbound SABM, DISC, and I frames must produce zero TX and
+    // must not enter Connected.
+    forwardToPeer = false;
+    txFrames = 0;
+    validTxFrames = 0;
+    const QByteArray inboundSabm =
+        Frame::makeU(call("KI6BCJ-7"), call("W7CALL-1"), FrameType::SABM, true, true).encode();
+    const QByteArray inboundDisc =
+        Frame::makeU(call("KI6BCJ-7"), call("W7CALL-1"), FrameType::DISC, true, true).encode();
+    const QByteArray inboundI =
+        Frame::makeI(call("KI6BCJ-7"), call("W7CALL-1"), 0, 0, false, QByteArray("hi")).encode();
+    client.onAirFrame(inboundSabm);
+    client.onAirFrame(inboundDisc);
+    client.onAirFrame(inboundI);
+    CHECK(txFrames == 0 && validTxFrames == 0,
+          "idle terminal with CONOK OFF emits zero transmitFrame on inbound SABM/DISC/I");
+    CHECK(!client.isConnected(), "idle terminal with CONOK OFF stays Disconnected");
+
+    // Validator rejection (e.g. PMS collision) blocks CONOK ON.
+    client.setConokValidator([]() { return QStringLiteral("PMS collision"); });
+    client.submitLine(QStringLiteral("CONOK ON"));
+    CHECK(!client.isConokEnabled(), "CONOK validator blocks enabling on collision");
+    client.setConokValidator({});
+
+    // CONOK ON without a valid TX program still fails closed (Principle VI).
+    client.setTransmitProgram({});
+    client.submitLine(QStringLiteral("CONOK ON"));
+    CHECK(client.isConokEnabled(), "CONOK ON accepted with valid MYCALL");
+    client.onAirFrame(inboundSabm);
+    CHECK(txFrames == 0 && !client.isConnected(),
+          "CONOK ON fails closed without a valid TX program");
+
+    // CONOK ON with valid TX program ignores stray DISC/I while idle,
+    // and answers inbound SABM with UA to establish a peer-to-peer link.
+    client.setTransmitProgram(validRequest);
+    client.onAirFrame(inboundDisc);
+    client.onAirFrame(inboundI);
+    CHECK(txFrames == 0 && !client.isConnected(),
+          "CONOK ON ignores stray DISC/I when Disconnected");
+
+    QByteArray callerRx;
+    Ax25Connection caller;
+    caller.setLocalAddress(call("W7CALL-1"));
+    QObject::connect(&caller, &Ax25Connection::sendFrame, [&](const QByteArray& raw) {
+        client.onAirFrame(raw);
+    });
+    QObject::connect(&caller, &Ax25Connection::dataReceived,
+                     [&](const QByteArray& d) { callerRx += d; });
+    QMetaObject::Connection routeToCaller = QObject::connect(
+        &client, &TncTerminal::transmitFrame,
+        [&](const QByteArray& raw, const TxCoordinator::Request&) {
+            if (auto f = Frame::decode(raw)) {
+                caller.onFrameReceived(*f);
+            }
+        });
+
+    caller.connectTo(call("KI6BCJ-7"));
+    CHECK(client.isConnected() && caller.isConnected(),
+          "CONOK ON accepts inbound peer-to-peer AX.25 connect");
+    CHECK(client.mode() == TncTerminal::Mode::Converse,
+          "inbound connect enters Converse mode");
+    CHECK(validTxFrames >= 1, "UA sent with valid TX request");
+
+    // Symmetric charset encoding/decoding over the peer-to-peer link.
+    client.submitLine(QStringLiteral("~"));
+    client.submitLine(QStringLiteral("CHARSET LATIN1"));
+    client.submitLine(QStringLiteral("CONV"));
+    client.submitLine(QStringLiteral("caf\u00e9"));
+    CHECK(callerRx == QByteArray("caf\xe9\r"),
+          "outgoing converse text encoded with active LATIN1 charset");
+
+    QStringList rxOut;
+    QObject::connect(&client, &TncTerminal::output, [&](const QString& t) { rxOut += t; });
+    caller.sendData(QByteArray("M\xfcnchen\r"));
+    CHECK(rxOut.join(QString()).contains(QStringLiteral("M\u00fcnchen")),
+          "inbound output() stream decoded with active LATIN1 charset");
+
+    QObject::disconnect(routeToCaller);
+}
+
+// Plain-text monitor framing must never carry HTML markup or entities, and
+// crafted AX.25 callsigns with control bytes must be rejected at decode.
+static void testMonitorPlainAndControlByteCallsignRejected()
+{
+    TncTerminal client;
+    client.setMonitorEnabled(true);
+    QStringList local;
+    QObject::connect(&client, &TncTerminal::localOutput,
+                     [&](const QString& text, TncTerminal::OutputKind) { local += text; });
+
+    client.onMonitorFrame(QStringLiteral("12:34:56  RX  N0CALL-1 > APRS  hello"));
+    const QString joined = local.join(QString());
+    CHECK(joined.contains(QLatin1String("N0CALL-1 > APRS")), "monitor frame emitted");
+    CHECK(!joined.contains(QLatin1Char('<')) && !joined.contains(QLatin1String("&nbsp;")),
+          "monitor output contains no HTML markup or entities");
+
+    // Craft a frame with ESC (0x1B) in the source callsign.
+    QByteArray raw = Frame::makeUI(call("APRS"), call("N0CALL"), {}, QByteArray("hi")).encode();
+    raw[7] = static_cast<char>(0x1B << 1);
+    CHECK(!Frame::decode(raw).has_value(),
+          "AX.25 address decoder rejects control characters in callsign");
 }
 
 // Verify HELP, DISP, MHEARD, and STATUS produce exact 78-col CP437 tables
@@ -815,6 +997,8 @@ int main(int argc, char** argv)
     testTncParameterCommands();
     testCompletion();
     testAnsiCp437Buffer();
+    testConokAndIdleInboundGuard();
+    testMonitorPlainAndControlByteCallsignRejected();
     testDiagnosticTablesAlignment();
     testDestructorStopsLoggingWithoutEmittingOutput();
 

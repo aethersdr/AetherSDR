@@ -258,9 +258,11 @@ private:
     void applyPmsConfigFromUi(bool persist);
     void refreshPmsStatus();
 
-    // TNC Terminal tab: connected-mode AX.25 client (call out to a packet BBS).
+    // TNC Terminal tab: connected-mode AX.25 terminal.
     QWidget* buildTerminalPage();
     void submitTerminalLine(const QString& line);
+    void disarmTerminalTxProgramIfIdle();
+    QString validateTerminalConok() const;
     void refreshTerminalStatus();
     void applyTerminalConfigFromTerminal(bool persist);
     void printTerminalBanner();
@@ -300,6 +302,7 @@ private:
     void appendDiagnosticsLine(const Ax25DecoderDiagnostics& diagnostics,
                                const Ax25ReceiveContext& context);
     QString formatTerminalLine(const Ax25DecodedFrame& frame) const;
+    QString formatMonitorLine(const Ax25DecodedFrame& frame) const;
     QString defaultTransmitSource() const;
     QString transmitSliceSummary() const;
 #ifdef HAVE_MQTT

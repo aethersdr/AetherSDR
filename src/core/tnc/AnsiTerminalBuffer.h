@@ -29,6 +29,7 @@ public:
     enum class Charset : uint8_t {
         Cp437,
         Utf8,
+        Latin1,
     };
 
     struct Cell {
@@ -40,8 +41,10 @@ public:
 
     using Row = std::vector<Cell>;
 
-    // Convert a single IBM PC Code Page 437 byte (0x00-0xFF) to Unicode.
     static constexpr char16_t cp437ToUnicode(uint8_t byte) noexcept;
+    static uint8_t unicodeToCp437(char16_t ch) noexcept;
+    static QByteArray encodeString(const QString& text, Charset charset);
+    static QString decodeBytes(const QByteArray& data, Charset charset);
 
     explicit AnsiTerminalBuffer(int cols = kDefaultCols, int rows = kDefaultRows);
 
@@ -85,6 +88,12 @@ public:
 
     int scrollbackSize() const { return static_cast<int>(m_scrollback.size()); }
     int totalLines() const { return scrollbackSize() + m_rows; }
+    int takeEvictedCount()
+    {
+        const int count = m_evictedCount;
+        m_evictedCount = 0;
+        return count;
+    }
 
     // Virtual row index in [0, totalLines()):
     //   [0, scrollbackSize())            -> scrollback history
@@ -115,7 +124,8 @@ private:
     void tab();
     void scrollUp();
     void handleCsi(char finalByte);
-    void applySgr();
+    void applySgr(const std::vector<int>& params);
+    void evictExcessScrollback();
     void clampCursor();
     Cell blankCell() const;
     Row makeBlankRow() const;
@@ -147,6 +157,7 @@ private:
     // Pending UTF-8 decoder state when Charset::Utf8 is active.
     uint32_t m_utf8Codepoint{0};
     int m_utf8Expected{0};
+    int m_evictedCount{0};
 
     Row m_emptyRow;
 };

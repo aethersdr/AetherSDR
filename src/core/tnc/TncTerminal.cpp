@@ -217,6 +217,31 @@ QString boxCells(std::initializer_list<std::pair<QString, int>> cells)
     return boxRow(inner);
 }
 
+QString charsetName(AnsiTerminalBuffer::Charset charset)
+{
+    switch (charset) {
+    case AnsiTerminalBuffer::Charset::Cp437:
+        return QStringLiteral("CP437");
+    case AnsiTerminalBuffer::Charset::Utf8:
+        return QStringLiteral("UTF8");
+    case AnsiTerminalBuffer::Charset::Latin1:
+        return QStringLiteral("LATIN1");
+    }
+    return QStringLiteral("CP437");
+}
+
+QString sanitizeCallForCompletion(const QString& raw)
+{
+    QString out;
+    out.reserve(raw.size());
+    for (QChar ch : raw) {
+        if (ch.unicode() >= 0x20 && ch.unicode() < 0x7F) {
+            out.append(ch);
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 TncTerminal::TncTerminal(QObject* parent)
@@ -250,6 +275,17 @@ void TncTerminal::setMyCall(const QString& callWithSsid)
     auto parsed = Address::parse(callWithSsid.trimmed());
     m_myCall = parsed ? *parsed : Address{};
     m_link->setLocalAddress(m_myCall);
+    if (m_conokEnabled) {
+        if (!m_myCall.isValid()) {
+            setConokEnabled(false);
+        } else if (m_conokValidator) {
+            const QString err = m_conokValidator();
+            if (!err.isEmpty()) {
+                setConokEnabled(false);
+                emitLine(QStringLiteral("*** CONOK disabled: %1").arg(err), OutputKind::System);
+            }
+        }
+    }
     emit stateChanged();
 }
 
@@ -346,6 +382,45 @@ void TncTerminal::setCharset(AnsiTerminalBuffer::Charset charset)
     emit stateChanged();
 }
 
+void TncTerminal::setConokEnabled(bool on)
+{
+    if (on && !m_myCall.isValid()) {
+        return;
+    }
+    if (m_conokEnabled == on) {
+        return;
+    }
+    m_conokEnabled = on;
+    emit conokChanged(m_conokEnabled);
+    emit stateChanged();
+}
+
+void TncTerminal::reportLocalNotice(const QString& text)
+{
+    if (!text.isEmpty()) {
+        emitLine(text, OutputKind::System);
+    }
+}
+
+TncTerminal::AirtimeEstimate TncTerminal::estimateAirtime(const QString& text) const
+{
+    AirtimeEstimate est;
+    if (text.isEmpty()) {
+        return est;
+    }
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    const int paclen = std::max(1, m_link ? m_link->paclen() : recommendedPaclen());
+    const int rttMs = std::max(1, expectedRoundTripMs());
+    est.lines = lines.size();
+    for (const QString& line : lines) {
+        const int lineBytes = AnsiTerminalBuffer::encodeString(line, m_charset).size() + 1;
+        est.bytes += lineBytes;
+        est.frames += (lineBytes + paclen - 1) / paclen;
+    }
+    est.estimatedMs = est.frames * rttMs;
+    return est;
+}
+
 void TncTerminal::setLinkProfile(const ax25::LinkTimingProfile& profile)
 {
     m_link->setLinkProfile(profile);
@@ -389,6 +464,9 @@ QString TncTerminal::statusSummary() const
     }
     if (!m_myCall.isValid()) {
         return QStringLiteral("Set MYCALL to begin");
+    }
+    if (m_conokEnabled) {
+        return QStringLiteral("Listening (CONOK) — %1").arg(myCall());
     }
     return QStringLiteral("Disconnected — %1 ready").arg(myCall());
 }
@@ -460,6 +538,11 @@ bool TncTerminal::requiresTxAuthorization(const QString& rawLine) const
     }
     const int sp = line.indexOf(QLatin1Char(' '));
     const QString verb = (sp < 0 ? line : line.left(sp)).toUpper();
+    if (verb == QLatin1String("CONOK")) {
+        const QString args = (sp < 0 ? QString() : line.mid(sp + 1).trimmed());
+        bool wantOn = false;
+        return !args.isEmpty() && parseOnOff(args, wantOn) && wantOn;
+    }
     return verb == QLatin1String("C")
         || verb == QLatin1String("CONNECT")
         || verb == QLatin1String("D")
@@ -477,6 +560,7 @@ QStringList TncTerminal::completionCandidates(const QString& input) const
 
     static const QStringList kCommands = {
         QStringLiteral("CONNECT"),
+        QStringLiteral("CONOK"),
         QStringLiteral("BYE"),
         QStringLiteral("CONV"),
         QStringLiteral("STATUS"),
@@ -532,7 +616,7 @@ QStringList TncTerminal::completionCandidates(const QString& input) const
         if (m_heard) {
             const auto stations = m_heard->stations(25);
             for (const auto& s : stations) {
-                const QString c = s.station.toString();
+                const QString c = sanitizeCallForCompletion(s.station.toString());
                 if (!c.isEmpty() && !calls.contains(c, Qt::CaseInsensitive)) {
                     calls.append(c);
                 }
@@ -571,11 +655,11 @@ QStringList TncTerminal::completionCandidates(const QString& input) const
 
     if (verb == QLatin1String("LOG") || verb == QLatin1String("MONITOR")
         || verb == QLatin1String("MON") || verb == QLatin1String("M")
-        || verb == QLatin1String("ANSI")) {
+        || verb == QLatin1String("ANSI") || verb == QLatin1String("CONOK")) {
         return matchWords({QStringLiteral("ON"), QStringLiteral("OFF")});
     }
     if (verb == QLatin1String("CHARSET")) {
-        return matchWords({QStringLiteral("CP437"), QStringLiteral("UTF8")});
+        return matchWords({QStringLiteral("CP437"), QStringLiteral("LATIN1"), QStringLiteral("UTF8")});
     }
     if (verb == QLatin1String("FRACK") || verb == QLatin1String("T1")
         || verb == QLatin1String("PACLEN") || verb == QLatin1String("TXDELAY")
@@ -603,9 +687,18 @@ void TncTerminal::onMonitorFrame(const QString& formattedLine)
 void TncTerminal::onAirFrame(const QByteArray& rawNoFcs)
 {
     auto frame = Frame::decode(rawNoFcs);
-    if (frame) {
-        m_link->onFrameReceived(*frame);
+    if (!frame) {
+        return;
     }
+    if (m_link->state() == Ax25Connection::State::Disconnected && !m_connecting) {
+        if (!m_conokEnabled || !m_txProgram.valid()) {
+            return;
+        }
+        if (frame->type != ax25::FrameType::SABM && frame->type != ax25::FrameType::SABME) {
+            return;
+        }
+    }
+    m_link->onFrameReceived(*frame);
 }
 
 void TncTerminal::submitLine(const QString& line)
@@ -647,6 +740,7 @@ void TncTerminal::reset()
     m_failureReported = false;
     m_link->reset();
     setMode(Mode::Command);
+    emit linkIdle();
 }
 
 void TncTerminal::printHelp()
@@ -726,6 +820,42 @@ void TncTerminal::handleCommand(const QString& rawLine)
         emit connectRequested(peer->toString());
         emit stateChanged();
         m_link->connectTo(*peer, via);
+        return;
+    }
+
+    if (verb == QLatin1String("CONOK")) {
+        if (args.isEmpty()) {
+            emitLine(QStringLiteral("CONOK %1")
+                .arg(m_conokEnabled ? QStringLiteral("ON") : QStringLiteral("OFF")),
+                OutputKind::CommandResult);
+            return;
+        }
+        bool nextOn = false;
+        if (!parseOnOff(args, nextOn)) {
+            emitLine(QStringLiteral("*** Usage: CONOK [ON|OFF]"), OutputKind::System);
+            return;
+        }
+        if (nextOn) {
+            if (!m_myCall.isValid()) {
+                emitLine(QStringLiteral("*** Set MYCALL first (MYCALL <yourcall>)"),
+                         OutputKind::System);
+                return;
+            }
+            if (m_conokValidator) {
+                const QString err = m_conokValidator();
+                if (!err.isEmpty()) {
+                    emitLine(QStringLiteral("*** %1").arg(err), OutputKind::System);
+                    return;
+                }
+            }
+            setConokEnabled(true);
+            emitLine(QStringLiteral("*** CONOK ON \u2014 accepting inbound AX.25 connects as %1")
+                .arg(myCall()), OutputKind::System);
+        } else {
+            setConokEnabled(false);
+            emitLine(QStringLiteral("*** CONOK OFF \u2014 ignoring inbound AX.25 connects"),
+                     OutputKind::System);
+        }
         return;
     }
 
@@ -950,10 +1080,8 @@ void TncTerminal::handleCommand(const QString& rawLine)
 
     if (verb == QLatin1String("CHARSET")) {
         if (args.isEmpty()) {
-            emitLine(QStringLiteral("CHARSET %1")
-                .arg(m_charset == AnsiTerminalBuffer::Charset::Cp437
-                         ? QStringLiteral("CP437") : QStringLiteral("UTF8")),
-                OutputKind::CommandResult);
+            emitLine(QStringLiteral("CHARSET %1").arg(charsetName(m_charset)),
+                     OutputKind::CommandResult);
             return;
         }
         if (args.compare(QLatin1String("CP437"), Qt::CaseInsensitive) == 0
@@ -964,6 +1092,14 @@ void TncTerminal::handleCommand(const QString& rawLine)
             emitLine(QStringLiteral("*** CHARSET set to CP437"), OutputKind::System);
             return;
         }
+        if (args.compare(QLatin1String("LATIN1"), Qt::CaseInsensitive) == 0
+            || args.compare(QLatin1String("ISO-8859-1"), Qt::CaseInsensitive) == 0
+            || args.compare(QLatin1String("ISO8859-1"), Qt::CaseInsensitive) == 0) {
+            setCharset(AnsiTerminalBuffer::Charset::Latin1);
+            emit configChanged();
+            emitLine(QStringLiteral("*** CHARSET set to LATIN1"), OutputKind::System);
+            return;
+        }
         if (args.compare(QLatin1String("UTF8"), Qt::CaseInsensitive) == 0
             || args.compare(QLatin1String("UTF-8"), Qt::CaseInsensitive) == 0) {
             setCharset(AnsiTerminalBuffer::Charset::Utf8);
@@ -971,7 +1107,7 @@ void TncTerminal::handleCommand(const QString& rawLine)
             emitLine(QStringLiteral("*** CHARSET set to UTF8"), OutputKind::System);
             return;
         }
-        emitLine(QStringLiteral("*** Usage: CHARSET <CP437|UTF8>"), OutputKind::System);
+        emitLine(QStringLiteral("*** Usage: CHARSET <CP437|LATIN1|UTF8>"), OutputKind::System);
         return;
     }
 
@@ -1008,7 +1144,7 @@ void TncTerminal::sendToPeer(const QString& line)
         emitLine(QStringLiteral("*** Not connected"), OutputKind::System);
         return;
     }
-    QByteArray payload = line.toLatin1();
+    QByteArray payload = AnsiTerminalBuffer::encodeString(line, m_charset);
     payload.append('\r');
     m_txBytes += static_cast<quint64>(payload.size());
     m_link->sendData(payload);
@@ -1038,6 +1174,7 @@ void TncTerminal::onLinkDisconnected(const Address& peer, bool byPeer)
     }
     m_failureReported = false;
     setMode(Mode::Command);
+    emit linkIdle();
 }
 
 void TncTerminal::onLinkConnectFailed(const Address& peer, const QString& reason)
@@ -1055,7 +1192,7 @@ void TncTerminal::onLinkData(const QByteArray& data)
     if (!data.isEmpty()) {
         emit peerDataReceived(data);
     }
-    QString text = QString::fromLatin1(data);
+    QString text = AnsiTerminalBuffer::decodeBytes(data, m_charset);
     text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
     text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
     if (!text.isEmpty()) {
@@ -1137,6 +1274,8 @@ void TncTerminal::cmdHelp()
     sectionRow(QStringLiteral("SESSION"));
     helpRow(QStringLiteral("CONNECT <call> [VIA <d>,...]"), QStringLiteral("C"),
             QStringLiteral("Connect to a station or BBS"));
+    helpRow(QStringLiteral("CONOK [ON|OFF]"), QString(),
+            QStringLiteral("Accept inbound AX.25 connects"));
     helpRow(QStringLiteral("BYE / DISC"), QStringLiteral("B, D"),
             QStringLiteral("Disconnect active link"));
     helpRow(QStringLiteral("CONV"), QStringLiteral("K"),
@@ -1171,7 +1310,7 @@ void TncTerminal::cmdHelp()
             QStringLiteral("Log transcript to file"));
     helpRow(QStringLiteral("ANSI [ON|OFF]"), QString(),
             QStringLiteral("ANSI-BBS escape handling"));
-    helpRow(QStringLiteral("CHARSET [CP437|UTF8]"), QString(),
+    helpRow(QStringLiteral("CHARSET [CP437|LATIN1|UTF8]"), QString(),
             QStringLiteral("Peer character decoding"));
     helpRow(QStringLiteral("ESCAPE [char]"), QStringLiteral("ESC"),
             QStringLiteral("Converse escape character"));
@@ -1208,9 +1347,9 @@ void TncTerminal::cmdDisp()
     const QString esc = valText(fitPlain(QStringLiteral("Ctrl-C / %1").arg(m_escape), 13));
     const QString ansi = m_ansiEnabled ? okText(fitPlain(QStringLiteral("ON"), 14))
                                        : mutedText(fitPlain(QStringLiteral("OFF"), 14));
-    const QString charset = valText(fitPlain(
-        m_charset == AnsiTerminalBuffer::Charset::Cp437
-            ? QStringLiteral("CP437") : QStringLiteral("UTF8"), 14));
+    const QString charset = valText(fitPlain(charsetName(m_charset), 14));
+    const QString conok = m_conokEnabled ? okText(fitPlain(QStringLiteral("ON"), 13))
+                                         : mutedText(fitPlain(QStringLiteral("OFF"), 13));
     const QString modeVal = m_mode == Mode::Converse
         ? okText(fitPlain(QStringLiteral("Converse"), 13))
         : headerText(fitPlain(QStringLiteral("Command"), 13));
@@ -1248,7 +1387,12 @@ void TncTerminal::cmdDisp()
     emitLine(boxCells({
         {kv(QStringLiteral("ANSI"), ansi), 25},
         {kv(QStringLiteral("CHARSET"), charset), 25},
-        {kv(QStringLiteral("MODE"), modeVal), 24},
+        {kv(QStringLiteral("CONOK"), conok), 24},
+    }), OutputKind::CommandResult);
+    emitLine(boxCells({
+        {kv(QStringLiteral("MODE"), modeVal), 25},
+        {QString(), 25},
+        {QString(), 24},
     }), OutputKind::CommandResult);
 
     emitLine(boxGridRule(QChar(0x255A), QChar(0x2550), QChar(0x2567), QChar(0x255D), {25, 25, 24}),
@@ -1440,6 +1584,31 @@ void TncTerminal::setLogging(bool on)
     m_logFile = file;
     emitLine(QStringLiteral("*** Session logging to %1").arg(path), OutputKind::System);
     emit stateChanged();
+}
+
+QString charsetName(AnsiTerminalBuffer::Charset charset)
+{
+    switch (charset) {
+    case AnsiTerminalBuffer::Charset::Cp437:
+        return QStringLiteral("CP437");
+    case AnsiTerminalBuffer::Charset::Utf8:
+        return QStringLiteral("UTF8");
+    case AnsiTerminalBuffer::Charset::Latin1:
+        return QStringLiteral("LATIN1");
+    }
+    return QStringLiteral("CP437");
+}
+
+QString sanitizeCallForCompletion(const QString& raw)
+{
+    QString out;
+    out.reserve(raw.size());
+    for (QChar ch : raw) {
+        if (ch.unicode() >= 0x20 && ch.unicode() < 0x7F) {
+            out.append(ch);
+        }
+    }
+    return out;
 }
 
 } // namespace AetherSDR

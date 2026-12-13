@@ -5,6 +5,7 @@
 
 #include <QAbstractScrollArea>
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QFont>
 #include <QString>
 #include <QStringList>
@@ -22,13 +23,17 @@ class QTimer;
 namespace AetherSDR {
 
 // Direct-typing, fixed 80-column ANSI-BBS + IBM CP437 terminal widget.
-// Renders committed output from AnsiTerminalBuffer plus a live inline prompt
-// with block cursor and muted Tab ghost completion.
 class TncTerminalWidget : public QAbstractScrollArea {
     Q_OBJECT
+    Q_PROPERTY(QString plainText READ plainText)
 
 public:
     using CompletionProvider = std::function<QStringList(const QString&)>;
+    using AirtimeEstimator = std::function<TncTerminal::AirtimeEstimate(const QString&)>;
+    using LargeSendConfirmer = std::function<bool(const TncTerminal::AirtimeEstimate&)>;
+
+    static constexpr int kConverseConfirmLines = 4;
+    static constexpr int kConverseConfirmBytes = 256;
 
     explicit TncTerminalWidget(QWidget* parent = nullptr);
 
@@ -39,21 +44,35 @@ public:
     void setCharset(AnsiTerminalBuffer::Charset charset);
 
     void setCompletionProvider(CompletionProvider provider) { m_completionProvider = std::move(provider); }
+    void setAirtimeEstimator(AirtimeEstimator estimator) { m_airtimeEstimator = std::move(estimator); }
+    void setLargeSendConfirmer(LargeSendConfirmer confirmer) { m_largeSendConfirmer = std::move(confirmer); }
 
-    // Append raw peer bytes (decoded through CP437/UTF-8 + ANSI-BBS parser).
     void appendPeerBytes(const QByteArray& rawBytes);
-
-    // Append semantically styled local TNC text (banner, system notice, table,
-    // echo, or on-air monitor frame).
     void appendLocalText(const QString& text, TncTerminal::OutputKind kind);
-
-    // Clear the buffer and scrollback.
     void clearTerminal();
+
+    QString plainText() const;
+    QString inputText() const { return m_input; }
+    int inputCursor() const { return m_inputCursor; }
 
     bool hasSelection() const { return m_hasSelection; }
     QString selectedText() const;
     void copySelection();
     void pasteClipboard();
+
+    // Accessible document snapshot for QAccessibleTextInterface and tests.
+    struct AccessibleDocument {
+        QString text;
+        int editStartOffset{0};
+        int cursorOffset{0};
+        int selStart{-1};
+        int selEnd{-1};
+    };
+    AccessibleDocument accessibleDocument() const;
+    QRect accessibleCharRect(int offset) const;
+    int accessibleOffsetAtPoint(const QPoint& globalPos) const;
+    void setAccessibleCursorPosition(int offset);
+    void setAccessibleSelection(int startOffset, int endOffset);
 
 signals:
     void lineSubmitted(const QString& line);
@@ -82,6 +101,11 @@ private:
     };
 
     void updateFontAndMetrics();
+    void syncEvictions(bool pinned);
+    int liveBaseVirtualRow() const;
+    int liveBaseCol() const;
+    CellPos liveCellForIndex(int indexWithPrompt) const;
+    int liveInputExtraRows() const;
     void updateScrollBar(bool followBottom);
     void scrollToBottom();
     bool isPinnedToBottom() const;
@@ -90,6 +114,12 @@ private:
     void clearSelection();
     CellPos pixelToCell(const QPoint& pos) const;
     bool isCellSelected(int virtualRow, int col) const;
+
+    void queueAccessibilityText(const QString& addedText, int insertOffset);
+    void flushAccessibilityAnnouncement();
+    void notifyAccessibleCursorMoved();
+    TncTerminal::AirtimeEstimate estimateConverseSend(const QString& text) const;
+    bool confirmLargeConverseSend(const TncTerminal::AirtimeEstimate& est);
 
     QColor resolveColor(uint8_t colorIdx, bool isForeground, uint8_t flags) const;
     void drawCell(QPainter& painter, int x, int y, const AnsiTerminalBuffer::Cell& cell,
@@ -100,6 +130,8 @@ private:
     AnsiTerminalBuffer m_buffer;
     TncTerminal::Mode m_mode{TncTerminal::Mode::Command};
     CompletionProvider m_completionProvider;
+    AirtimeEstimator m_airtimeEstimator;
+    LargeSendConfirmer m_largeSendConfirmer;
 
     QFont m_font;
     QFont m_boldFont;
@@ -109,7 +141,6 @@ private:
     int m_originX{16};
     int m_originY{10};
 
-    // Active editable line at the live prompt.
     QString m_input;
     int m_inputCursor{0};
     QString m_ghostSuffix;
@@ -117,16 +148,18 @@ private:
     int m_completionIndex{-1};
     QString m_completionSeed;
 
-    // Command history (Up / Down).
     QStringList m_history;
     int m_historyIndex{0};
     QString m_historyDraft;
 
-    // Cursor blink timer (respects OS reduced-motion preference).
     QTimer* m_blinkTimer{nullptr};
     bool m_cursorVisible{true};
 
-    // Mouse selection state (in virtual row / column coordinates).
+    QTimer* m_a11yTimer{nullptr};
+    QElapsedTimer m_a11yFirstPending;
+    QString m_a11yPendingText;
+    int m_a11yInsertOffset{-1};
+
     bool m_selecting{false};
     bool m_hasSelection{false};
     CellPos m_selAnchor;

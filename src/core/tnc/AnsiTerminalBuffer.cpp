@@ -10,6 +10,68 @@ constexpr int kMaxRows = 200;
 constexpr int kMaxCsiParams = 16;
 } // namespace
 
+uint8_t AnsiTerminalBuffer::unicodeToCp437(char16_t ch) noexcept
+{
+    if (ch >= 0x20 && ch <= 0x7E) {
+        return static_cast<uint8_t>(ch);
+    }
+    for (int b = 0x80; b <= 0xFF; ++b) {
+        if (cp437ToUnicode(static_cast<uint8_t>(b)) == ch) {
+            return static_cast<uint8_t>(b);
+        }
+    }
+    for (int b = 0x01; b < 0x20; ++b) {
+        if (cp437ToUnicode(static_cast<uint8_t>(b)) == ch) {
+            return static_cast<uint8_t>(b);
+        }
+    }
+    return static_cast<uint8_t>('?');
+}
+
+QByteArray AnsiTerminalBuffer::encodeString(const QString& text, Charset charset)
+{
+    if (charset == Charset::Utf8) {
+        return text.toUtf8();
+    }
+    if (charset == Charset::Latin1) {
+        return text.toLatin1();
+    }
+    QByteArray out;
+    out.reserve(text.size());
+    for (QChar ch : text) {
+        const char16_t u = ch.unicode();
+        if (u == u'\r' || u == u'\n' || u == u'\t' || u == u'\b') {
+            out.append(static_cast<char>(u));
+        } else {
+            out.append(static_cast<char>(unicodeToCp437(u)));
+        }
+    }
+    return out;
+}
+
+QString AnsiTerminalBuffer::decodeBytes(const QByteArray& data, Charset charset)
+{
+    if (charset == Charset::Utf8) {
+        return QString::fromUtf8(data);
+    }
+    if (charset == Charset::Latin1) {
+        return QString::fromLatin1(data);
+    }
+    QString out;
+    out.reserve(data.size());
+    for (char raw : data) {
+        const uint8_t b = static_cast<uint8_t>(raw);
+        if (b == '\r' || b == '\n' || b == '\t' || b == '\b' || b == 0x1B) {
+            out.append(QLatin1Char(raw));
+        } else if (b == 0x00 || b == 0x07 || b == 0x0C || b == 0x7F) {
+            continue;
+        } else {
+            out.append(QChar(cp437ToUnicode(b)));
+        }
+    }
+    return out;
+}
+
 AnsiTerminalBuffer::AnsiTerminalBuffer(int cols, int rows)
     : m_cols(std::max(20, cols))
     , m_rows(std::clamp(rows, kMinRows, kMaxRows))
@@ -46,9 +108,7 @@ void AnsiTerminalBuffer::setRows(int rows)
         while (shrink > 0 && m_cursorRow > 0 && !m_screen.empty()) {
             m_scrollback.push_back(std::move(m_screen.front()));
             m_screen.erase(m_screen.begin());
-            while (static_cast<int>(m_scrollback.size()) > kMaxScrollback) {
-                m_scrollback.pop_front();
-            }
+            evictExcessScrollback();
             --m_cursorRow;
             --shrink;
         }
@@ -88,6 +148,7 @@ void AnsiTerminalBuffer::setCharset(Charset charset)
     m_charset = charset;
     m_utf8Codepoint = 0;
     m_utf8Expected = 0;
+    m_evictedCount = 0;
 }
 
 void AnsiTerminalBuffer::feedBytes(const QByteArray& data)
@@ -128,11 +189,14 @@ void AnsiTerminalBuffer::writeAnsiLocalText(const QString& text)
     const uint8_t savedFlags = m_flags;
     resetAttributes();
 
+    std::vector<int> localParams;
+    localParams.reserve(kMaxCsiParams);
+
     for (int i = 0; i < text.size(); ++i) {
         const char16_t ch = text.at(i).unicode();
         if (ch == 0x1B && i + 1 < text.size() && text.at(i + 1).unicode() == u'[') {
             i += 2;
-            m_csiParams.clear();
+            localParams.clear();
             int cur = -1;
             while (i < text.size()) {
                 const char16_t c = text.at(i).unicode();
@@ -144,16 +208,16 @@ void AnsiTerminalBuffer::writeAnsiLocalText(const QString& text)
                         cur = cur * 10 + (c - u'0');
                     }
                 } else if (c == u';') {
-                    if (static_cast<int>(m_csiParams.size()) < kMaxCsiParams) {
-                        m_csiParams.push_back(cur < 0 ? 0 : cur);
+                    if (static_cast<int>(localParams.size()) < kMaxCsiParams) {
+                        localParams.push_back(cur < 0 ? 0 : cur);
                     }
                     cur = -1;
                 } else if (c >= 0x40 && c <= 0x7E) {
-                    if (cur >= 0 && static_cast<int>(m_csiParams.size()) < kMaxCsiParams) {
-                        m_csiParams.push_back(cur);
+                    if (cur >= 0 && static_cast<int>(localParams.size()) < kMaxCsiParams) {
+                        localParams.push_back(cur);
                     }
                     if (c == u'm') {
-                        applySgr();
+                        applySgr(localParams);
                     }
                     break;
                 }
@@ -209,6 +273,7 @@ void AnsiTerminalBuffer::clearAll()
     m_csiPrivate = false;
     m_utf8Codepoint = 0;
     m_utf8Expected = 0;
+    m_evictedCount = 0;
 }
 
 void AnsiTerminalBuffer::clearScreen()
@@ -229,9 +294,7 @@ void AnsiTerminalBuffer::clearScreen()
     }
     for (int r = 0; r <= lastNonEmpty; ++r) {
         m_scrollback.push_back(m_screen[static_cast<std::size_t>(r)]);
-        while (static_cast<int>(m_scrollback.size()) > kMaxScrollback) {
-            m_scrollback.pop_front();
-        }
+        evictExcessScrollback();
     }
     m_screen.assign(static_cast<std::size_t>(m_rows), makeBlankRow());
     m_cursorRow = 0;
@@ -442,6 +505,13 @@ void AnsiTerminalBuffer::processByte(uint8_t byte)
         return;
     }
 
+    if (m_charset == Charset::Latin1) {
+        if (byte >= 0x20) {
+            processControlOrChar(static_cast<char16_t>(byte));
+        }
+        return;
+    }
+
     // Charset::Utf8 incremental decoder
     if (byte < 0x80) {
         m_utf8Expected = 0;
@@ -549,11 +619,17 @@ void AnsiTerminalBuffer::scrollUp()
         return;
     }
     m_scrollback.push_back(std::move(m_screen.front()));
-    while (static_cast<int>(m_scrollback.size()) > kMaxScrollback) {
-        m_scrollback.pop_front();
-    }
+    evictExcessScrollback();
     m_screen.erase(m_screen.begin());
     m_screen.push_back(makeBlankRow());
+}
+
+void AnsiTerminalBuffer::evictExcessScrollback()
+{
+    while (static_cast<int>(m_scrollback.size()) > kMaxScrollback) {
+        m_scrollback.pop_front();
+        ++m_evictedCount;
+    }
 }
 
 void AnsiTerminalBuffer::handleCsi(char finalByte)
@@ -578,7 +654,7 @@ void AnsiTerminalBuffer::handleCsi(char finalByte)
 
     switch (finalByte) {
     case 'm':
-        applySgr();
+        applySgr(m_csiParams);
         break;
     case 'A': // CUU — Cursor Up
         m_pendingWrap = false;
@@ -674,15 +750,15 @@ void AnsiTerminalBuffer::handleCsi(char finalByte)
     }
 }
 
-void AnsiTerminalBuffer::applySgr()
+void AnsiTerminalBuffer::applySgr(const std::vector<int>& params)
 {
-    if (m_csiParams.empty()) {
+    if (params.empty()) {
         resetAttributes();
         return;
     }
 
-    for (std::size_t i = 0; i < m_csiParams.size(); ++i) {
-        const int p = m_csiParams[i];
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        const int p = params[i];
         if (p == 0) {
             resetAttributes();
         } else if (p == 1) {
@@ -711,9 +787,8 @@ void AnsiTerminalBuffer::applySgr()
             m_fg = static_cast<uint8_t>(8 + (p - 90));
         } else if (p >= 100 && p <= 107) {
             m_bg = static_cast<uint8_t>(8 + (p - 100));
-        } else if ((p == 38 || p == 48) && i + 2 < m_csiParams.size() && m_csiParams[i + 1] == 5) {
-            // 256-color SGR: map indices 0-15 directly; skip rest gracefully.
-            const int idx = m_csiParams[i + 2];
+        } else if ((p == 38 || p == 48) && i + 2 < params.size() && params[i + 1] == 5) {
+            const int idx = params[i + 2];
             if (idx >= 0 && idx <= 15) {
                 if (p == 38) {
                     m_fg = static_cast<uint8_t>(idx);
@@ -722,7 +797,7 @@ void AnsiTerminalBuffer::applySgr()
                 }
             }
             i += 2;
-        } else if ((p == 38 || p == 48) && i + 4 < m_csiParams.size() && m_csiParams[i + 1] == 2) {
+        } else if ((p == 38 || p == 48) && i + 4 < params.size() && params[i + 1] == 2) {
             i += 4;
         }
     }

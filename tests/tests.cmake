@@ -8307,6 +8307,23 @@ target_include_directories(tnc_terminal_test PRIVATE src)
 target_link_libraries(tnc_terminal_test PRIVATE Qt6::Core)
 add_test(NAME tnc_terminal_test COMMAND tnc_terminal_test)
 
+add_executable(tnc_terminal_widget_test
+    tests/tnc_terminal_widget_test.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tnc_terminal_widget_test PRIVATE src tests)
+target_link_libraries(tnc_terminal_widget_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+add_test(NAME tnc_terminal_widget_test COMMAND tnc_terminal_widget_test)
+set_tests_properties(tnc_terminal_widget_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
     src/models/CwxModel.cpp
@@ -13096,6 +13113,7 @@ set(AETHER_SETTINGS_CONSUMERS
     pms_mailbox_test
     aprs_messenger_test
     tnc_terminal_test
+    tnc_terminal_widget_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test
