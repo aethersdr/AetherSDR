@@ -13252,6 +13252,9 @@ void RadioModel::finishTransmitDaxRelease()
         // mode during the over writes dax=1 too, and handing back the USB-era
         // 0 would leave a DIGU slice transmitting the mic (#7822). Only a hold
         // whose own write was the last one has something to hand back.
+        // Any setDax() call counts, a same-value one too: a controller
+        // re-sending "on" mid-over leaves the flag on afterwards. That is the
+        // operator's last word, so it stands.
         if (m_transmitModel.daxWrites() != m_transmitDaxOwnWriteMark) {
             qCInfo(lcDax) << "RadioModel: transmit dax left on at release:"
                           << "written after the hold took it";
