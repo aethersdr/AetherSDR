@@ -153,6 +153,34 @@ int main(int argc, char** argv)
         }
     }
 
+    // 6. A password saved in MQTT Settings while the lazy read is in flight
+    //    wins over the older keychain value, now and on the next Off/On.
+    QKeychain::TestControl::reset();
+    saveMqttConnectionEnabled(false);
+    {
+        MqttApplet applet;
+        QPushButton* enableBtn = findEnableButton(applet);
+        check(enableBtn != nullptr, "MQTT Enable button missing in superseded-read test");
+        if (enableBtn != nullptr) {
+            QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
+            enableBtn->click();
+            applet.setCachedPassword(QStringLiteral("typed"));
+            QKeychain::TestControl::completeRead(QStringLiteral("stale"));
+            QCoreApplication::processEvents();
+            check(connectSpy.count() == 1
+                      && connectSpy.first().at(3).toString() == QStringLiteral("typed"),
+                  "a stale keychain read overwrote a password saved during the read");
+
+            enableBtn->click(); // Off
+            enableBtn->click(); // On again: reuses the cached password
+            check(QKeychain::TestControl::readStartCount == 1,
+                  "re-enabling MQTT after a superseded read started another keychain read");
+            check(connectSpy.count() == 2
+                      && connectSpy.last().at(3).toString() == QStringLiteral("typed"),
+                  "re-enabling MQTT after a superseded read lost the saved password");
+        }
+    }
+
     if (g_failures == 0) {
         std::printf("mqtt_applet_lazy_keychain_test: all checks passed\n");
     }

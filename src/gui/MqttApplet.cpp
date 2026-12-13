@@ -348,9 +348,14 @@ void MqttApplet::loadPasswordFromKeychain()
     job->setAutoDelete(true);
     job->setKey(mqttKeychainKey());
     connect(job, &QKeychain::Job::finished, this, [this](QKeychain::Job* j) {
+        // setCachedPassword() clears the in-flight flag: a password the
+        // operator just saved wins over this older read.
+        const bool superseded = !m_passwordLoadInFlight;
         if (j->error() == QKeychain::NoError) {
-            auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
-            m_password = read->textData();
+            if (!superseded) {
+                auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
+                m_password = read->textData();
+            }
         } else if (j->error() != QKeychain::EntryNotFound) {
             qCWarning(lcMqtt) << "MqttApplet: keychain read failed:" << j->errorString();
         }

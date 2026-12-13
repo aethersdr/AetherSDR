@@ -78,6 +78,27 @@ struct SmartLinkClientTestAccess {
     static QString refreshToken(const SmartLinkClient& client) { return client.m_refreshToken; }
     static void cacheSession(SmartLinkClient& client, const QString& id) { client.m_sessionCredentials[id] = "cached-" + id; }
     static bool cached(const SmartLinkClient& client, const QString& id) { return client.m_sessionCredentials.contains(id); }
+    // Auto-login for the current account takes the session-credential branch
+    // and stops at the in-progress refresh: no OS keychain read, no request.
+    static void holdAutoLogin(SmartLinkClient& client)
+    {
+        client.m_sessionCredentials[client.m_accountId] = "held";
+        client.m_authRequestInProgress = true;
+    }
+    // The same hold for the auto-login that follows a switch to `id`. The
+    // switch's resetAuthentication() clears the in-progress flag and then
+    // emits serverDisconnected(), so re-arm the hold there, once.
+    static void holdAutoLoginAfterSwitch(SmartLinkClient& client, const QString& id)
+    {
+        QObject::connect(&client, &SmartLinkClient::serverDisconnected, &client, [&client, id] {
+            client.m_sessionCredentials[id] = "held";
+            client.m_authRequestInProgress = true;
+        }, Qt::SingleShotConnection);
+    }
+    static bool held(const SmartLinkClient& client)
+    {
+        return client.m_authRequestInProgress && !client.m_authReply && client.m_refreshToken.isEmpty();
+    }
 };
 struct ConnectionPanelSmartLinkTestAccess {
     static QString icomCredentialId(const ConnectionPanel& panel) { return panel.m_activeIcomCredentialId; }
@@ -1079,10 +1100,13 @@ int main(int argc, char** argv)
 
         ConnectionPanel savedPanel;
         SmartLinkClient savedClient;
+        SmartLinkClientTestAccess::holdAutoLoginAfterSwitch(savedClient, savedAccountId);
         savedPanel.setSmartLinkClient(&savedClient);
         check("profile with a saved SmartLink account selects it and attempts auto-login",
               savedClient.accountId() == savedAccountId
               && SmartLinkClientTestAccess::autoLoginAttempts(savedClient) == 1);
+        check("the held saved-account auto-login made no keychain read or refresh request",
+              SmartLinkClientTestAccess::held(savedClient));
         savedPanel.setSmartLinkClient(nullptr);
 
         ConnectionWorkspace::save(savedState);
@@ -1119,5 +1143,34 @@ int main(int argc, char** argv)
         settings.setRadioFeature("local", "", "ConnectionWorkspace", 2, document));
     check("newer schema is never loaded as an older document", ConnectionWorkspace::load().isEmpty());
     check("newer schema cannot be overwritten", !ConnectionWorkspace::save(document));
+    {
+        // The workspace is unavailable here (load() returns {}), so only a
+        // pre-workspace SmartLinkEmail keeps legacy auto-login.
+        const bool hadSmartLinkEmail = settings.contains("SmartLinkEmail");
+        const QVariant smartLinkEmail = settings.value("SmartLinkEmail");
+        settings.remove("SmartLinkEmail");
+        ConnectionPanel noEmailPanel;
+        SmartLinkClient noEmailClient;
+        noEmailPanel.setSmartLinkClient(&noEmailClient);
+        check("an unavailable workspace without SmartLinkEmail does not auto-login",
+              SmartLinkClientTestAccess::autoLoginAttempts(noEmailClient) == 0);
+        noEmailPanel.setSmartLinkClient(nullptr);
+        settings.setValue("SmartLinkEmail", QString::fromLatin1(QByteArray("op@example.invalid").toBase64()));
+        ConnectionPanel legacyPanel;
+        SmartLinkClient legacyClient;
+        SmartLinkClientTestAccess::holdAutoLogin(legacyClient);
+        legacyPanel.setSmartLinkClient(&legacyClient);
+        check("an unavailable workspace with SmartLinkEmail keeps legacy auto-login",
+              legacyClient.accountId() == "legacy"
+              && SmartLinkClientTestAccess::autoLoginAttempts(legacyClient) == 1);
+        check("the held legacy auto-login made no keychain read or refresh request",
+              SmartLinkClientTestAccess::held(legacyClient));
+        legacyPanel.setSmartLinkClient(nullptr);
+        if (hadSmartLinkEmail) {
+            settings.setValue("SmartLinkEmail", smartLinkEmail);
+        } else {
+            settings.remove("SmartLinkEmail");
+        }
+    }
     return failures ? 1 : 0;
 }
