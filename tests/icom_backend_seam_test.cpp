@@ -4,6 +4,7 @@
 // replies enter onCivFrame directly. No socket, peer, or event-loop wait.
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
+#include "core/backends/icom/IcomModels.h"
 #include "core/backends/icom/IcomStream.h"
 #include "core/backends/icom/IcomProtocol.h"
 #include "core/backends/icom/IcomSettings.h"
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -2300,6 +2302,39 @@ void testScrollFFollowsTheDial()
           "a dial move into the edge zone pans so the VFO sits 25 % inside");
 }
 
+void testCwProfileQualification()
+{
+    using Field = TransmitControlRequest::Field;
+    for (const IcomModel& model : knownModels()) {
+        IcomCivBackend backend;
+        const std::string name(model.name);
+        Access::prepare(backend, name.c_str());
+        const RadioCapabilities caps = backend.capabilities();
+        const bool enabled = model.civAddress != 0xBA;
+        check(caps.hasRadioSideCwKeyer == enabled && caps.cwTextMaxMessageChars == 30
+                  && caps.cwTextMinWpm == 6 && caps.cwTextMaxWpm == 48,
+              (name + " CWK availability and limits").c_str());
+        const auto expected = enabled ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+        check(backend.requestTransmitControl({Field::CwSpeed, 28}) == expected
+                  && backend.requestTransmitControl({Field::CwPitch, 600}) == expected
+                  && backend.requestTransmitControl({Field::CwBreakIn, true}) == expected,
+              (name + " CW controls follow the TX-qualified profile").c_str());
+        if (!enabled) {
+            TxTestAuthority authority;
+            check(!backend.sendCwText(QStringLiteral("CQ"), authority.operation).isEmpty()
+                      && Access::issued(backend).empty(),
+                  "the receive-only IC-7110 refuses text and emits no CW writes");
+        }
+        Access::forget(backend);
+        Access::deliver(backend, frame(cmd::kReadId, 0, {0x01}));
+        const auto stops = writes(Access::issued(backend), cmd::kCwMessage, std::nullopt);
+        check(!backend.capabilities().hasRadioSideCwKeyer && stops.size() == (enabled ? 1u : 0u)
+                  && (stops.empty() || (stops.front().to == model.civAddress
+                      && stops.front().data == std::vector<std::uint8_t>{0xff})),
+              (name + " identity withdrawal stops only an enabled keyer").c_str());
+    }
+}
+
 // CW text keyer limits: rejected text emits nothing; 30 characters fit.
 void testCwTextLimits()
 {
@@ -2751,6 +2786,7 @@ int main(int argc, char** argv)
     testViewHoldFollowsScopeMode();
     testZeroWidthSweepKeepsTheHold();
     testStaleSlotReadDoesNotOverrideOurSelect();
+    testCwProfileQualification();
     testCwTextLimits();
     testReceiveAudioRatio();
     testTraceTags();

@@ -362,6 +362,7 @@ private:
     [[nodiscard]] QString panId() const { return QStringLiteral("0"); }
 
     bool hasDualReceivers() const;
+    [[nodiscard]] bool dualTxReceiverReady() const;
     bool hasSelectedBandDualwatch() const;
     void pollSelectedBandRadio();
     bool selectedBandCommandAllowed(const CivFrame& frame, bool writing) const;
@@ -460,6 +461,10 @@ private:
     bool m_dualInitialized = false;
     std::optional<bool> m_dualSplit;
     std::optional<int> m_dualRequestedTxReceiver;
+    // Only the backend owns the current route. Queued CW and transport retries
+    // hold weak references so switching away and back cannot revive old text.
+    struct CwRoute {};
+    std::shared_ptr<CwRoute> m_dualCwRoute;
     std::optional<std::uint64_t> m_dualTxFrequencyHz;
     std::array<int, 4> m_dualModInputs{{-1, -1, -1, -1}};
     std::optional<bool> m_dualWatch;

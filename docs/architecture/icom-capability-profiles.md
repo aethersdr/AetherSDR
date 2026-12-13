@@ -39,7 +39,7 @@ bring-up profile.
 | Mode vocabulary | Includes WFM; WFM is RX-only | Not yet published | Not yet published |
 | Front end | OFF/P.AMP1/P.AMP2; OFF/20 dB | Same documented ladders | Not attested |
 | Power/current calibration | IC-705 portable curves, 4 A face | IC-7300MK2 desktop curves, 25 A face | Power remains percent; Vd/Id not claimed |
-| CW text keyer | Command `17` | Command `17` | Not attested |
+| CW text keyer | Command `17` | Command `17` | Command `17` (official guide) |
 | RX antenna | None | Selectable; live firmware returns ACK without readback | Not attested |
 | RF decks | Continuous envelope | Continuous envelope | Three discontinuous decks with 100/75/10 W ceilings |
 | FM repeater | Extended registers official-guide; basic tone/level/offset/XFC live-proved | Tone + TSQL, no DTCS claim | Extended registers official-guide + live-proved |
@@ -59,6 +59,19 @@ facts. `FmRepeaterExtendedReadback` activates `16 5D`, `1B 01`, `1B 02`, and
 defines those registers independently. The IC-9700 also carries preserved live
 trace evidence; the IC-705 extended surface remains guide-proved until an
 operator pass exercises it on hardware.
+
+## CW text
+
+The IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905 profiles
+declare CI-V `17` text and `14 0C` speed from the model guides. Hardware
+confirmation is pending. The IC-7110 records the same command evidence but
+its receive-only profile prevents CWK advertisement and dispatch.
+
+On MAIN/SUB radios, text requires confirmed split, TX frequency and CW mode.
+The scheduler and transport check the same operation permit. A change to the
+transmit receiver, its mode or its frequency invalidates queued text and
+retries, even if the original selection returns. Stop (`17 FF`) remains
+available during a selection change.
 
 ## MAIN/SUB antenna routing
 

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <span>
@@ -5530,6 +5531,7 @@ void IcomCivBackend::terminateScheduler(
     IcomCivScheduler::TerminalOutcome requestOutcome,
     SchedulerWaiterOutcome waiterOutcome)
 {
+    m_dualCwRoute.reset();
     // Snapshot first, reset second, emit last. extensionResult is a direct
     // connection: emitting before reset let a re-entrant observer queue fresh
     // work that the following reset silently erased.
@@ -5609,6 +5611,9 @@ void IcomCivBackend::setSliceFrequency(int receiver, double hz)
     if (hasDualReceivers()) {
         if (!m_session || !m_connected || receiver < 0 || receiver > 1 || !std::isfinite(hz)
             || hz < m_model->tuningMinHz || hz > m_model->tuningMaxHz) { return; }
+        if (receiver == m_dualTxReceiver) {
+            m_dualCwRoute.reset();
+        }
         m_receivers[receiver].commandedFrequencyHz = static_cast<std::uint64_t>(std::llround(hz));
         sendUserCommand(buildFrameSub(m_session->civAddress(), 0x25,
             static_cast<std::uint8_t>(receiver), encodeFreq(*m_receivers[receiver].commandedFrequencyHz)));
@@ -6309,6 +6314,7 @@ ReceiveDispatch IcomCivBackend::requestSliceControl(int sliceId, const SliceCont
             }
             // MAIN transmits with split OFF, SUB with split ON. Editing focus
             // stays independent; a selection never keys the global PTT.
+            m_dualCwRoute.reset();
             m_dualRequestedTxReceiver = receiver;
             sendUserCommand(buildFrame(m_session->civAddress(), cmd::kDuplex,
                 std::array<std::uint8_t, 1>{static_cast<std::uint8_t>(receiver)}));
@@ -7185,9 +7191,7 @@ void IcomCivBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Operati
     // gated on the KEY edge only, so an unkey always reaches the radio whatever
     // mode it is in. A guard that could swallow an unkey would be a stuck
     // transmitter, which is far worse than the emission it prevents.
-    if (key && hasDualReceivers() && (m_dualRequestedTxReceiver || !m_dualSplit.has_value()
-        || !m_receivers[m_dualTxReceiver].modeKnown
-        || m_receivers[m_dualTxReceiver].frequencyHz == 0)) {
+    if (key && hasDualReceivers() && !dualTxReceiverReady()) {
         emit configurationWarning(QStringLiteral("PTT refused: MAIN/SUB TX selection is pending or mode, frequency or split is unknown. Select a TX receiver again if the radio did not accept the request."));
         return;
     }
@@ -7279,9 +7283,7 @@ void IcomCivBackend::setTune(bool on, int tunePowerPercent, const AetherSDR::TxC
         if ((!capabilities().hasCwTune && cwMode)
             || !m_session || !m_connected || !m_model->hasTransmit
             || refuseKeyingInReceiveOnlyMode()
-            || (hasDualReceivers() && (m_dualRequestedTxReceiver || !m_dualSplit.has_value()
-                || !m_receivers[m_dualTxReceiver].modeKnown
-                || m_receivers[m_dualTxReceiver].frequencyHz == 0))) {
+            || (hasDualReceivers() && !dualTxReceiverReady())) {
             return;
         }
         m_tuneOperation = operation;
@@ -7353,8 +7355,8 @@ void IcomCivBackend::writeTxPowerLevel(int percent)
 
 QString IcomCivBackend::sendCwText(const QString& text, const TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion)
 {
-    if (!m_model->hasTransmit) {
-        return QStringLiteral("transmit is unavailable for this radio profile");
+    if (!m_model->hasTransmit || !profileFor(*m_model).cwTextKeyer) {
+        return QStringLiteral("CW text is unavailable for this radio profile");
     }
     if (!operation.permitsDispatch(TxCoordinator::monotonicMs())) {
         return QStringLiteral("transmit operation is no longer admitted");
@@ -7382,13 +7384,30 @@ QString IcomCivBackend::sendCwText(const QString& text, const TxCoordinator::Ope
         ascii.append(byte);
     }
 
+    TxCoordinator::Operation admitted = operation;
+    if (hasDualReceivers()) {
+        const ReceiverState& tx = m_receivers[m_dualTxReceiver];
+        if (!dualTxReceiverReady() || tx.modeWritePending || tx.commandedFrequencyHz
+            || m_dualRestoring || m_standbyPhase != StandbyPhase::Idle) {
+            return QStringLiteral("wait for the radio to confirm the TX receiver, frequency and mode");
+        }
+        if (tx.mode != CivMode::Cw && tx.mode != CivMode::CwR) {
+            return QStringLiteral("select CW or CW-R on the TX receiver");
+        }
+        if (!m_dualCwRoute) {
+            m_dualCwRoute = std::make_shared<CwRoute>();
+        }
+        const std::weak_ptr<CwRoute> route = m_dualCwRoute;
+        admitted = operation.withKeyingPermit([route] { return !route.expired(); });
+    }
+
     const std::uint8_t addr = m_session->civAddress();
     queueWrite(cmdSendCwMessage(
                    addr,
                    std::string_view(ascii.constData(),
                                     static_cast<std::size_t>(ascii.size()))),
                "cw.message", IcomCivScheduler::Priority::Operator,
-               false, false, TxCoordinator::Command{operation, true, completion,
+               false, false, TxCoordinator::Command{admitted, true, completion,
                    TxCoordinator::Command::ReplayGroup::CwText});
     pumpCiv(nowMs());
     return {};

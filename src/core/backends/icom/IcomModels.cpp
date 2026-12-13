@@ -253,7 +253,7 @@ constexpr std::array<FeatureEvidence, 5> kIc7110Evidence{{
     {IcomFeature::VfoMode, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J pp.16,29: 25/26 select MAIN-band VFOs, DATA 00/01"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
-     "IC-7110 A7894-4J, commands 14 0C and 17"},
+     "IC-7110 A7894-4J pp.6-7,18, commands 14 0C and 17"},
     {IcomFeature::SelectedBandDualwatch, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J: 16 59 reads or sets Dualwatch"},
 }};
@@ -268,7 +268,7 @@ constexpr std::array<FeatureEvidence, 7> kDualReceiverEvidence{{
     {IcomFeature::ModulationInput, EvidenceKind::OfficialGuide,
      "IC-7610 SET 0090-0094; IC-7760 SET 0128-0132"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
-     "IC-7610 A7380-7EX-4 and IC-7760 A7788-8EX-2, commands 14 0C and 17"},
+     "IC-7610 A7380-7EX-4 pp.3-4,10 and IC-7760 A7788-8EX-2 pp.4-5,17, commands 14 0C and 17"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7610 and IC-7760 model CI-V guides, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
@@ -286,7 +286,7 @@ constexpr std::array<FeatureEvidence, 7> kIc785xEvidence{{
     {IcomFeature::ModulationInput, EvidenceKind::OfficialGuide,
      "IC-7850/7851 SET 0062-0066; LAN output 0056"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
-     "IC-7850/7851 instruction manual edition 3, commands 14 0C and 17"},
+     "IC-7850/7851 A7205H-1EX-3 pp.18-3,18-4,18-13, commands 14 0C and 17"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
@@ -396,7 +396,7 @@ constexpr std::array<FeatureEvidence, 15> kIc9700Evidence{{
      "IC-9700 CI-V Reference Guide 2019, SET 0112-0116 (printed p.7); "
      "live IC-9700 LAN MOD read/write proof"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
-     "IC-9700 CI-V Reference Guide 2019, commands 14 0C and 17"},
+     "IC-9700 CI-V A7508-3EX-4 pp.4-5,13, commands 14 0C and 17"},
     {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-9700 CI-V Reference Guide 2019; PR #5149 live trace"},
     {IcomFeature::FmRepeaterExtended, EvidenceKind::OfficialGuideAndLiveHardware,
@@ -421,14 +421,14 @@ constexpr std::array<FeatureEvidence, 15> kIc9700Evidence{{
 
 constexpr std::array<FeatureEvidence, 2> kIc7300Evidence{{
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
-     "IC-7300 full manual, command 1C 01"},
+     "IC-7300 Full Manual A7292-4EX-12 p.19-7, command 1C 01"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
-     "IC-7300 full manual, commands 14 0C and 17"},
+     "IC-7300 Full Manual A7292-4EX-12 pp.19-3,19-4,19-13, commands 14 0C and 17"},
 }};
 
 constexpr std::array<FeatureEvidence, 1> kIc905Evidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
-     "IC-905 CI-V Reference Guide, commands 14 0C and 17"},
+     "IC-905 CI-V A7711-9EX-2 pp.4-5,17, commands 14 0C and 17"},
 }};
 
 }  // namespace
@@ -883,12 +883,12 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
     };
     static const IcomModelProfile kUnprofiled{};
     static const IcomModelProfile kIc7300Profile{
-        .guideRevision = "IC-7300 full manual",
+        .guideRevision = "IC-7300 Full Manual A7292-4EX-12",
         .features = kIc7300Evidence,
         .cwTextKeyer = CwTextKeyerProfile{},
     };
     static const IcomModelProfile kIc905Profile{
-        .guideRevision = "IC-905 CI-V Reference Guide",
+        .guideRevision = "IC-905 CI-V A7711-9EX-2",
         .features = kIc905Evidence,
         .cwTextKeyer = CwTextKeyerProfile{},
     };
@@ -914,9 +914,9 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         return kIc7760Profile;
     case 0x8E: // IC-7850 / IC-7851
         return kIc785xProfile;
-    case 0x94:
+    case 0x94: // IC-7300
         return kIc7300Profile;
-    case 0xAC:
+    case 0xAC: // IC-905
         return kIc905Profile;
     default:
         return kUnprofiled;
