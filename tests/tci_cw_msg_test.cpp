@@ -35,6 +35,11 @@ int main()
           "a non-numeric repeat fails closed instead of keying «$X»");
     check(msg(QStringLiteral("0,TU,RA6LH$,599")).isEmpty(), "a bare «$» fails closed");
     check(msg(QStringLiteral("0,TU,$2,599")).isEmpty(), "a repeat of an empty callsign fails closed");
+    check(msg(QStringLiteral("0,TU,K1ABC$X$2,599")).isEmpty(), "a trailing repeat cannot hide a bad repeat");
+    check(msg(QStringLiteral("0,TU,K1ABC$2$3,599")).isEmpty(), "two repeats fail closed");
+    check(msg(QStringLiteral("0,TU,K1ABC$$2,599")).isEmpty(), "a doubled repeat marker fails closed");
+    check(msg(QStringLiteral("0,_,K1ABC$9,")).count(QStringLiteral("K1ABC")) == 9,
+          "a single repeat of nine is valid");
     check(msg(QStringLiteral("0,TU,RA6LH$0,599")).isEmpty(), "a repeat count of 0 fails closed");
     check(msg(QStringLiteral("0,TU ,RA6LH, 599")) == QStringLiteral("TU RA6LH 599"),
           "a space the client already put at a joint is not doubled");

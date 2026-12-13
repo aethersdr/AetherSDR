@@ -53,7 +53,7 @@ public:
     {
         QString verb;   // "cw_msg" or "cw_macros", for the log line
         QString text;
-        // cw_msg: stop what is keying before this text (TCI 2.1 §3.5).
+        // cw_msg replaces only this client's tracked CWX text (TCI 2.1 §3.5).
         bool replaces{false};
     };
 
@@ -312,7 +312,7 @@ public:
     // TCI 2.1 §3.2.2 CW message, long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>`.
     // Returns the text to key: the parts trimmed and joined with one space,
     // «_» as an empty prefix, «CALL$N» as the callsign N times (1-9; any
-    // other «$...», or an empty callsign, fails closed), escapes decoded.
+    // other «$...» or a repeat without a callsign fails closed), escapes decoded.
     // Empty when the receiver index is not a live one, when the
     // command is the one-argument callsign correction `cw_msg:<callsign>`
     // (which must never start a transmission), or when nothing is left to

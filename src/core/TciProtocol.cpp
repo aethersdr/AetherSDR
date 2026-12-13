@@ -1222,9 +1222,8 @@ QString TciProtocol::cmdCwMsg(const QStringList& args)
                             "invalid receiver index or a bad $N repeat";
         return {};
     }
-    // TciServer sends it under this client's TX request (takeCwTextSend).
-    // A new message replaces whatever is keying, macro or message
-    // (TCI 2.1 §3.5), so it stops that first.
+    // TciServer limits replacement (TCI 2.1 §3.5) to the same client's
+    // outstanding, drain-tracked CWX text.
     m_cwTextSend = CwTextSend{QStringLiteral("cw_msg"), text, true};
     return {};
 }
@@ -1252,7 +1251,7 @@ QString TciProtocol::cwMsgTextFromArgs(const QStringList& args, int trxCount)
         prefix.clear();
     }
     QString callsign = args.value(2).trimmed();
-    const qsizetype dollar = callsign.lastIndexOf(QLatin1Char('$'));
+    const qsizetype dollar = callsign.indexOf(QLatin1Char('$'));
     if (dollar >= 0) {
         // `CALL$N` repeats the call N times. Anything else after the `$`
         // (`$10`, `$X`, a bare `$`) fails closed rather than keying a `$`.

@@ -76,6 +76,7 @@
 #include <QMap>
 #include <QSet>
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <vector>
 #include "core/backends/SessionCommandGuard.h"
@@ -1073,7 +1074,8 @@ public:
     // Counts operator and forced transmit stops: Stop / emergency stop, the TX
     // timeout, a coordinator cancel/revoke/expiry/reset and a session reset.
     // Work that waits for admission drops itself if this moves.
-    quint64 transmitStopCount() const { return m_transmitStopCount; }
+    quint64 transmitStopCount() const { return m_transmitStopCount->load(); }
+    std::shared_ptr<const std::atomic<quint64>> transmitStopCounter() const { return m_transmitStopCount; }
     bool transmitOwnershipPending() const { return m_txCoordinator.hasOwnership(); }
     // Idle for a non-keying selection (DAX TX stream, TCI TX antenna): no TX
     // ownership, or only a locally completed over still awaiting qualified
@@ -2583,7 +2585,7 @@ private:
     unsigned m_pendingTxDeliveries{0};
     bool m_txSessionClosing{false};
     bool m_txInputsStopping{false};
-    quint64 m_transmitStopCount{0};
+    const std::shared_ptr<std::atomic<quint64>> m_transmitStopCount{std::make_shared<std::atomic<quint64>>(0)};
     quint64 m_txCommandEpoch{0};
     quint64 m_tuneCommandEpoch{0};
     quint64 m_atuCommandEpoch{0};

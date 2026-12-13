@@ -135,7 +135,9 @@ public:
     // cw_macros_stop, RadioModel's own clears. Work that waits outside the
     // buffer (a TCI cw_msg waiting for TX admission) compares it to know
     // that an operator stop came in meanwhile.
-    quint64 clearCount() const { return m_clearCount; }
+    quint64 clearCount() const { return m_clearCount->load(); }
+    // A worker may snapshot cancellation without retaining or reading the model.
+    std::shared_ptr<const std::atomic<quint64>> clearCounter() const { return m_clearCount; }
     void setSpeed(int wpm);
     // Adopt a radio-authoritative speed without emitting a command back to the
     // radio. Used by non-Flex keyers after their connect-time readback.
@@ -226,7 +228,7 @@ private:
     quint64 m_nextBlock{1};
     int     m_cwxEndIndex{-1};   // radio_index to watch for; -1 = not tracking
     int     m_drainEpoch{0};     // bumped on ESC/clear/disconnect (#3949)
-    quint64 m_clearCount{0};     // every clearBuffer() call, see clearCount()
+    const std::shared_ptr<std::atomic<quint64>> m_clearCount{std::make_shared<std::atomic<quint64>>(0)};
     QString m_macros[12];
     QString m_dxCall;
     MacroTemplateStore m_macroTemplates;

@@ -490,21 +490,22 @@ private:
     // queued clear has run, when nothing else stopped or cleared before it.
     void noteCwMacrosStop(TciClient* client);
     // Records the stop and clear counts as this client's CW text is admitted.
-    void noteCwTextAdmitted(TciClient* client);
+    void noteCwTextAdmitted(TciClient* client, TciCwCounts before);
     // True while the CW text keying was sent by this client.
     bool cwxTextFromClient(TciClient* client);
     // Stops the CW text this client sent and no one else's (#6187).
     void abortTciCwText(ClientState& client);
-    // The client's request for CW text: the last one while it is still valid,
-    // else a fresh one from its producer. None once the client has gone.
-    std::optional<TxCoordinator::Request> cwTextRequestFor(TciClient* client);
-    // A cw_msg sent behind its own client's stop or clear waits for that
-    // stop to finish, then goes out under its client's request. Any other
-    // stop or clear, a newer message from that client, or the client
-    // closing cancels it.
-    void sendCwMsgWhenAdmitted(QPointer<TciClient> client, const QString& text,
-                               quint64 generation, quint64 clears, quint64 stops,
-                               int attemptsLeft);
+    // Reuse the active batch or bind the input captured before queueing.
+    std::optional<TxCoordinator::Request> cwTextRequestFor(TciClient* client,
+                                                           const TxCoordinator::Request& input);
+    struct PendingCwMsg {
+        QString text;
+        TxCoordinator::Request input;
+        TciCwCounts counts;
+        quint64 generation;
+        qint64 deadlineMs;
+    };
+    void sendCwMsgWhenAdmitted(QPointer<TciClient> client, PendingCwMsg message, bool firstAttempt);
     void handleKeyerRequest(TciClient* client, const TciProtocol::KeyerRequest& request);
     void scheduleTuneBroadcast();
     void broadcastTuneState();
@@ -534,25 +535,20 @@ private:
         // harmless, because RadioModel::cwxTextFrom() matches a request only
         // while its intent is still the current CWX intent.
         QList<TxCoordinator::Request> cwTextRequests;
-        // Bumped by each cw_msg from this client: a newer one drops its
-        // waiting one. Another client's message never does.
+        // A later cw_msg or cw_macros_stop from this client supersedes
+        // its queued message, even before the queued clear runs.
         quint64 cwMsgGeneration{0};
-        struct CwCounts {
-            quint64 clears{0};
-            quint64 stops{0};
-            bool operator==(const CwCounts&) const = default;
-        };
         // Stop and clear counts when this client's own CW text was last
         // admitted, or after its last own closure. A cw_macros_stop or a
         // replacing clear is this client's own only when the counts still
         // match as it starts: a stop or clear made before it by anyone else
         // moved them.
-        std::optional<CwCounts> cwTextCounts;
+        std::optional<TciCwCounts> cwTextCounts;
         // Stop and clear counts right after this client's own closure, and
         // when. A cw_msg waits for admission only while nothing else has
         // stopped or cleared since.
         struct CwClosure {
-            CwCounts counts;
+            TciCwCounts counts;
             qint64 atMs{0};
         };
         std::optional<CwClosure> ownCwClosure;
@@ -601,7 +597,7 @@ private:
         int          lastSocketError{-1};
         QString      lastSocketErrorString;
     };
-    static ClientState::CwCounts cwCountsOf(RadioModel& model);
+    static TciCwCounts cwCountsOf(RadioModel& model);
 
     // TCI IQ subscription plumbing. A receiver's IQ comes from the DAX IQ
     // channel bound to that receiver's *pan*, not from trx+1 directly: on a
