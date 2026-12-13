@@ -12452,6 +12452,8 @@ bool SpectrumWidget::event(QEvent* ev)
             if (pinch->state() == Qt::GestureStarted && m_draggingPan && m_panDragFromTouch) {
                 m_spotClickConsumed = true;
                 endPanDrag();
+                // Qt may consume the mouse release once it recognizes the pinch.
+                publishPerfDragState();
             }
             // Qt repeats the last incremental scale on finish/cancel.
             const qreal scale = pinch->scaleFactor();

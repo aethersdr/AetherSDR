@@ -182,19 +182,19 @@ int checkWaterfallPinch()
         pan->setFrequencyRangeImmediate(14.2, 0.4);
         const QPointF local(fraction * pan->contentWidth(), y);
         const QPointF global = pan->mapToGlobal(local);
-        const auto send = [&](Qt::NativeGestureType type, double delta) {
+        const auto send = [&](Qt::NativeGestureType type, double delta, QPointF pos) {
             QNativeGestureEvent event(type, QPointingDevice::primaryPointingDevice(),
-                                      2, local, local, global, delta, QPointF());
+                                      2, pos, pos, pan->mapToGlobal(pos), delta, QPointF());
             QApplication::sendEvent(pan.get(), &event);
         };
         const auto frequencyAtCursor = [&] {
             return pan->centerMhz() + (fraction - 0.5) * pan->bandwidthMhz();
         };
-        const auto pinch = [&](double delta, double expectedSpan) {
+        const auto pinch = [&](QPointF start, double delta, double expectedSpan) {
             const double anchor = frequencyAtCursor();
-            send(Qt::BeginNativeGesture, 0.0);
-            send(Qt::ZoomNativeGesture, delta);
-            send(Qt::EndNativeGesture, 0.0);
+            send(Qt::BeginNativeGesture, 0.0, start);
+            send(Qt::ZoomNativeGesture, delta, local);
+            send(Qt::EndNativeGesture, 0.0, local);
             const bool ok = global.x() > local.x() && near(pan->bandwidthMhz(), expectedSpan)
                 && near(frequencyAtCursor(), anchor);
             std::printf("[%s] waterfall pinch at %.2f, delta %g, locked %d, %.9f -> %.9f MHz\n",
@@ -202,10 +202,11 @@ int checkWaterfallPinch()
                         anchor, frequencyAtCursor());
             failures += !ok;
         };
-        pinch(0.25, 0.32);
-        pinch(-0.20, 0.4);
+        pinch(local, 0.25, 0.32);
+        // Move between begin and zoom to distinguish the current cursor from the initial center.
+        pinch(QPointF(pan->contentWidth() / 2.0, y), -0.20, 0.4);
         pan->setViewLocked(true);
-        pinch(0.25, 0.4);
+        pinch(local, 0.25, 0.4);
     }
 #ifndef Q_OS_MACOS
     // The standard Qt recognizer sees the first contact as a mouse press
@@ -229,6 +230,12 @@ int checkWaterfallPinch()
     std::printf("[%s] waterfall pinch after one finger, midpoint %.9f MHz, tuned %d\n",
                 ok ? "OK" : "FAIL", midpoint, tuned);
     failures += !ok;
+
+    tuned = false;
+    mouse(*pan, QEvent::MouseButtonPress, x, y);
+    mouse(*pan, QEvent::MouseButtonRelease, x, y);
+    std::printf("[%s] single-click tuning resumes after pinch\n", tuned ? "OK" : "FAIL");
+    failures += !tuned;
 #endif
     return failures;
 }
