@@ -1005,20 +1005,20 @@ int main(int argc, char** argv)
         auto micLevelIn = [](const RestoredRadioState& s) {
             const QJsonObject tx =
                 s.extension.value(QStringLiteral("txSetpoints")).toObject();
-            return tx.contains(QStringLiteral("micLevel"))
-                       ? tx.value(QStringLiteral("micLevel")).toInt(-1)
+            return tx.contains(QStringLiteral("micPercent"))
+                       ? tx.value(QStringLiteral("micPercent")).toInt(-1)
                        : -1;
         };
 
-        check(micLevelIn(backend.currentOperatingState()) == 50,
-              "a radio with nothing stored captures the unity 50");
+        check(micLevelIn(backend.currentOperatingState()) == hl2::kMicLevelDefaultPercent,
+              "a radio with nothing stored captures the unity 100 %");
 
         backend.setMicGain(70);
         check(micLevelIn(backend.currentOperatingState()) == 70,
               "the operator's mic level reaches the capture snapshot");
 
         // ZERO IS A REAL POSITION, not "absent". 0 is the MUTE on this control
-        // (hl2::micSliderToLinear), so an operator who parked the slider there
+        // (the client attenuator at 0 %), so an operator who parked the slider there
         // must find it there — a capture that filtered 0 out as a default would
         // silently restore them to unity.
         backend.setMicGain(0);
@@ -1031,21 +1031,23 @@ int main(int argc, char** argv)
         check(micLevelIn(backend.currentOperatingState()) == 100,
               "an out-of-range level is clamped before it can be captured");
 
-        // THE CURVE IS STAMPED BESIDE THE LEVEL, and that is what makes the
-        // curve-1 migration one-shot rather than a ratchet. The arithmetic is
-        // deliberately NOT idempotent — hl2_tx_level_policy_test pins
-        // micLevelFromCurve1(micLevelFromCurve1(100)) == 63 — so a document
-        // that went back to disk without its stamp would be re-migrated on the
-        // next connect and again on the one after: 80 -> 65 -> 58 -> 54 -> 52
-        // -> 51, an operator's +12 dB walking down to +0.8 dB over five
-        // launches with nothing on the panel to say why. Nothing else in the
-        // suite notices if this key stops being written.
-        const QJsonObject stamped = backend.currentOperatingState()
+        // THE PERCENT HAS ITS OWN KEY, AND THE OLD KEY IS NOT WRITTEN. A build
+        // from before the attenuator reads `micLevel` as a curve-2 position
+        // (-20..+40 dB of modulator gain about 50) and takes any curve stamp
+        // above 1 as written, so a percent stored there would come back as up
+        // to +40 dB on a downgrade. With no `micLevel` in the document such a
+        // build stages nothing and keeps its live slider, whose default is
+        // unity. Nothing else notices if `micLevel` creeps back in.
+        backend.setMicGain(100);
+        const QJsonObject written = backend.currentOperatingState()
                                         .extension.value(QStringLiteral("txSetpoints"))
                                         .toObject();
-        check(stamped.value(QStringLiteral("micLevelCurve")).toInt(-1)
-                  == hl2::kMicLevelCurve,
-              "the capture stamps the mic curve beside the level");
+        check(written.value(QStringLiteral("micPercent")).toInt(-1) == 100,
+              "the capture stores the percent under micPercent");
+        check(!written.contains(QStringLiteral("micLevel")),
+              "the capture writes no micLevel, so an older build cannot read a percent as gain");
+        check(!written.contains(QStringLiteral("micLevelCurve")),
+              "and no micLevelCurve, which only ever described micLevel");
     }
 
     // ---- a restore does not fake the modulator's mirror --------------------
@@ -1068,13 +1070,13 @@ int main(int argc, char** argv)
         remembered.extensionSchemaVersion = 1;
         remembered.extension = QJsonObject{
             {QStringLiteral("txSetpoints"),
-             QJsonObject{{QStringLiteral("micLevel"), 70}}}};
+             QJsonObject{{QStringLiteral("micPercent"), 70}}}};
         backend.applyRestoredState(remembered);
 
         const QJsonObject tx = backend.currentOperatingState()
                                    .extension.value(QStringLiteral("txSetpoints"))
                                    .toObject();
-        check(tx.value(QStringLiteral("micLevel")).toInt(-1) == 50,
+        check(tx.value(QStringLiteral("micPercent")).toInt(-1) == 50,
               "a staged restore does not claim a gain the modulator lacks");
     }
 
@@ -1087,22 +1089,24 @@ int main(int argc, char** argv)
     // Verified through the mirror: a dropped restore leaves the staged sentinel
     // at -1, so the level the operator set before the restore survives it.
     {
+        // Both keys: the current micPercent and the legacy micLevel.
         const QJsonArray bogus{-10, 250, QStringLiteral("banana"), QJsonValue()};
-        for (const QJsonValue& value : bogus) {
-            hl2::Hl2Backend backend;
-            backend.setMicGain(70);
-            RestoredRadioState remembered;
-            remembered.extensionSchemaVersion = 1;
-            remembered.extension = QJsonObject{
-                {QStringLiteral("txSetpoints"),
-                 QJsonObject{{QStringLiteral("micLevel"), value}}}};
-            backend.applyRestoredState(remembered);
-            const QJsonObject tx =
-                backend.currentOperatingState()
-                    .extension.value(QStringLiteral("txSetpoints"))
-                    .toObject();
-            check(tx.value(QStringLiteral("micLevel")).toInt(-1) == 70,
-                  "an unreadable stored mic level leaves the live one alone");
+        for (const QString key : {QStringLiteral("micPercent"), QStringLiteral("micLevel")}) {
+            for (const QJsonValue& value : bogus) {
+                hl2::Hl2Backend backend;
+                backend.setMicGain(70);
+                RestoredRadioState remembered;
+                remembered.extensionSchemaVersion = 1;
+                remembered.extension = QJsonObject{
+                    {QStringLiteral("txSetpoints"), QJsonObject{{key, value}}}};
+                backend.applyRestoredState(remembered);
+                const QJsonObject tx =
+                    backend.currentOperatingState()
+                        .extension.value(QStringLiteral("txSetpoints"))
+                        .toObject();
+                check(tx.value(QStringLiteral("micPercent")).toInt(-1) == 70,
+                      "an unreadable stored mic level leaves the live one alone");
+            }
         }
     }
 

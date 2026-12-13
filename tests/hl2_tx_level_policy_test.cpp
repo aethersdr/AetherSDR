@@ -22,7 +22,10 @@
 #include <cstdio>
 
 using AetherSDR::hl2::fwdPeakHoldStep;
-using AetherSDR::hl2::micLevelFromCurve1;
+using AetherSDR::hl2::kMicLevelCurve;
+using AetherSDR::hl2::kMicLevelDefaultPercent;
+using AetherSDR::hl2::micPercentFromCurve2;
+using AetherSDR::hl2::micPercentToGainDb;
 using AetherSDR::hl2::micSliderToGainDb;
 using AetherSDR::hl2::micSliderToLinear;
 
@@ -50,12 +53,20 @@ constexpr double kRelease = 0.05;
 
 int main()
 {
-    // ---- Mic gain ----------------------------------------------------------
+    // ---- Mic gain: the client attenuator (curve 3) -------------------------
 
-    // THE ONE THAT PROTECTS EXISTING INSTALLS. TransmitModel constructs
-    // m_micLevel at 50 and no startup path restores it, so 50 must land exactly
-    // on the modulator's own 1.0 default. Any other unity point would silently
-    // change the transmit level of every HL2 station the first time this shipped.
+    check(kMicLevelCurve == 3, "stored levels are written on curve 3");
+    check(kMicLevelDefaultPercent == 100,
+          "a radio with nothing stored starts at unity, the Flex PcMicGain default");
+    check(near(micPercentToGainDb(100), 0.0), "100 % is unity (0 dB)");
+    check(near(micPercentToGainDb(50), 20.0 * std::log10(0.5)), "50 % is -6.02 dB");
+    check(near(micPercentToGainDb(250), 0.0), "over-range clamps to unity, never gain");
+    check(near(micPercentToGainDb(0), -100.0) && near(micPercentToGainDb(-5), -100.0),
+          "the mute reports a finite -100 dB, so a health row stays numeric");
+
+    // ---- Curve 2 (the migration source) ------------------------------------
+
+    // Curve 2's unity point; the migration relies on it landing on 100 %.
     check(near(micSliderToGainDb(50), 0.0), "slider 50 is unity gain (0 dB)");
     check(near(micSliderToLinear(50), 1.0), "slider 50 is unity linear (1.0)");
 
@@ -99,61 +110,41 @@ int main()
     check(near(micSliderToGainDb(-50), -20.0), "under-range level clamps to -20 dB");
     check(near(micSliderToLinear(-50), 0.0), "negative level mutes");
 
-    // ---- Curve-1 migration -------------------------------------------------
+    // ---- Curve-2 migration to the client attenuator ------------------------
     //
-    // The property that matters is not the arithmetic, it is that the GAIN is
-    // preserved: a position stored against curve 1 must restore to whatever
-    // curve-2 position puts the same dB on the air. Asserting the dB rather
-    // than the number is what makes this a migration test instead of a copy of
-    // the formula — a re-typed formula would agree with itself.
+    // Asserted as attenuation preserved, not as the formula retyped: a curve-2
+    // position at or below unity restores to the percent whose dB is nearest
+    // its own. Gain above unity has no attenuator equivalent and becomes 100 %.
     {
-        const auto curve1Db = [](int level) {
-            const int clamped = level < 0 ? 0 : (level > 100 ? 100 : level);
-            return (static_cast<double>(clamped) - 50.0) * 0.4;
-        };
-        // Even offsets from unity land exactly; curve 2 has half the resolution
-        // above unity, so nothing finer than 2 steps can.
-        for (const int stored : {52, 60, 70, 80, 90, 100})
-            check(near(micSliderToGainDb(micLevelFromCurve1(stored)),
-                       curve1Db(stored)),
-                  "an even curve-1 position migrates to the same gain");
-
-        // Odd offsets round UP, by at most one curve-2 step of 0.8 dB — half a
-        // curve-1 step. The direction is deliberate: rounding down rounds back
-        // toward the unity the operator moved away from.
-        for (const int stored : {51, 61, 75, 99}) {
-            const double moved = micSliderToGainDb(micLevelFromCurve1(stored))
-                               - curve1Db(stored);
-            check(moved >= 0.0 && moved <= 0.401,
-                  "an odd curve-1 position rounds up by at most 0.4 dB");
+        bool preserved = true;
+        for (int stored = 1; stored <= 50; ++stored) {
+            const double moved = micPercentToGainDb(micPercentFromCurve2(stored))
+                               - micSliderToGainDb(stored);
+            if (std::fabs(moved) > 0.45) {
+                std::printf("  curve 2 -> 3: %d moved %.3f dB\n", stored, moved);
+                preserved = false;
+            }
         }
-
-        // The identity half. Below unity both curves are 0.4 dB per step, so
-        // moving a stored position there would be inventing a setpoint.
-        for (const int stored : {0, 1, 25, 49, 50})
-            check(micLevelFromCurve1(stored) == stored,
-                  "a curve-1 position at or below unity is unchanged");
-
-        // Monotone and in range, because a migration that reorders positions or
-        // leaves the travel is worse than one that is merely imprecise.
+        check(preserved, "every curve-2 position 1..50 keeps its attenuation (|dB| <= 0.45)");
+        for (const int stored : {51, 60, 75, 99, 100, 150})
+            check(micPercentFromCurve2(stored) == 100,
+                  "a curve-2 gain above unity becomes 100 %");
+        check(micPercentFromCurve2(0) == 0 && micPercentFromCurve2(-3) == 0,
+              "a curve-2 mute stays a mute");
+        check(micPercentFromCurve2(1) > 0, "the quietest curve-2 position is not muted");
         bool monotone = true;
-        bool inTravel = true;
         int previous = -1;
         for (int stored = 0; stored <= 100; ++stored) {
-            const int migrated = micLevelFromCurve1(stored);
-            monotone = monotone && migrated >= previous;
-            inTravel = inTravel && migrated >= 0 && migrated <= 100;
+            const int migrated = micPercentFromCurve2(stored);
+            monotone = monotone && migrated >= previous && migrated <= 100;
             previous = migrated;
         }
-        check(monotone, "the migration is monotone across the whole travel");
-        check(inTravel, "the migration never leaves the slider's travel");
-
-        // Applying it twice must not move a level twice — the stamp is what
-        // makes it one-shot in Hl2Backend, but the arithmetic should not punish
-        // a document that loses its stamp either.
-        check(micLevelFromCurve1(micLevelFromCurve1(100)) == 63,
-              "a second pass moves it again — the stamp, not the arithmetic, "
-              "is what makes the migration one-shot");
+        check(monotone, "the curve-2 migration is monotone and inside 0..100");
+        // The table the PR states.
+        const int table[][2] = {{0, 0},   {1, 10},  {10, 16},  {25, 32},  {40, 63},
+                                {49, 95}, {50, 100}, {51, 100}, {75, 100}, {100, 100}};
+        for (const auto& row : table)
+            check(micPercentFromCurve2(row[0]) == row[1], "the stated migration table");
     }
 
     // ---- Forward-power peak hold -------------------------------------------

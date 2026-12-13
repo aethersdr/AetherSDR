@@ -47,8 +47,7 @@ static void check(bool ok, const char* what)
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); ++g_failures; }
 }
 
-// ── The caller's cadence, which the TXA build depends on and the phasing ──
-//    build does not.
+// ── The caller's cadence, which the TXA channel depends on ─────────────────
 //
 // Hl2TxDsp's TXA channel is opened with blockForOutput = false, so
 // WdspChannel::processIq RETURNS Underrun rather than waiting when the output
@@ -60,16 +59,13 @@ static void check(bool ok, const char* what)
 //
 // Pace TXA at the configured audio rate. Feeding five times faster can exhaust
 // scheduling headroom under sanitizers and invalidate otherwise correct captures.
-// The synchronous phasing implementation does not need a wall-clock delay.
 // Carry the engine-issued context through every feed: a missing grant is dropped.
 static void feed(Hl2TxDsp& tx, const std::vector<float>& chunk,
                  TxAudioSource source, const AetherSDR::TxCoordinator::Context& context)
 {
     tx.processAudioBlock(chunk, source, context);
-    if (AETHER_HL2_TX_TXA) {
-        std::this_thread::sleep_for(std::chrono::duration<double>(
-            static_cast<double>(chunk.size()) / tx.config().inputSampleRateHz));
-    }
+    std::this_thread::sleep_for(std::chrono::duration<double>(
+        static_cast<double>(chunk.size()) / tx.config().inputSampleRateHz));
 }
 
 // Trim an IQ capture to a WHOLE number of cycles of `hz`, after dropping `skip`
@@ -111,9 +107,9 @@ static std::vector<std::complex<float>> wholeCycles(
 // Output samples dropped from the FRONT of every capture before it is
 // analysed.
 //
-// Both modulators have a priming stretch and neither one's is a filter
-// response. The phasing modulator's is its 255-tap delay line filling, about
-// 5 ms. A TXA channel's is create_slews' mute ramp (ndelup + ntup = 840 input
+// The modulator has a priming stretch that is not a filter response. (The
+// removed phasing modulator's was its 255-tap delay line filling, about 5 ms.)
+// A TXA channel's is create_slews' mute ramp (ndelup + ntup = 840 input
 // samples = 35 ms) plus the rest of the fill, measured as bounded at output
 // sample 2336 -- 48.7 ms -- after which the output never returns to zero. A
 // ramp is amplitude modulation, and amplitude modulation puts energy in the
@@ -126,9 +122,6 @@ static std::vector<std::complex<float>> wholeCycles(
 // the residual amplitude modulation held the image bin at 4.4e-05 -- an 81 dB
 // figure that is the ENVELOPE, not the filter. 12288 clears block 5 by a
 // factor of 2.4.
-//
-// Applied in BOTH builds, because the point of this instrument is that the two
-// chains are read by one of it.
 static constexpr std::size_t kSettleSamples = 12288;
 
 // Longest prefix that is a WHOLE number of cycles of `hz`.
@@ -229,7 +222,7 @@ static double binPower(const std::vector<std::complex<float>>& iq, double hz,
 // what ties the replica to this test instead of leaving it an argument on
 // paper.
 //
-// WHAT THAT MEANS FOR THE TXA BUILD. Every TXA figure in this file bar one
+// WHAT THAT MEANS FOR TXA. Every TXA figure in this file bar one
 // group -- 167 to 332 dB -- sits at or above that floor, and NONE OF THOSE IS
 // A MEASUREMENT OF THE MODULATOR. Each is UNRESOLVED: the true suppression may
 // be higher or lower and this file cannot say which.
@@ -256,12 +249,12 @@ static double binPower(const std::vector<std::complex<float>>& iq, double hz,
 // where a TXA skirt is still resolvable and the sweep does measure it -- 59.37
 // dB at 100 Hz on {0, 4000}. That paragraph is in the sweep's own comment.)
 //
-// The phasing build's figures (7.87 to 115.75 dB) are all well under the floor
-// and are real measurements, which is why the characterisation sweep's
-// baseline table belongs to the phasing build and is not a property of "the
-// modulator".
+// The removed phasing modulator's figures (7.87 to 115.75 dB) were all well
+// under the floor and were real measurements, which is why the
+// characterisation sweep's baseline table belongs to that chain and is not a
+// property of "the modulator".
 //
-// AND THE SWEEP BELOW CONFIRMS IT FROM INSIDE THIS TEST. In the TXA build its
+// AND THE SWEEP BELOW CONFIRMS IT FROM INSIDE THIS TEST. On TXA its
 // in-band rows do not form a curve, they alternate between the two regimes the
 // replica predicts: USB reads 174.04 dB at 500 Hz, 173.67 at 700, then 322.33
 // at 1000, 331.53 at 1500, 318.24 at 2000, then 171.98 again at 2500. A filter
@@ -306,8 +299,8 @@ static const char* floorMark(double suppDb)
 // already 240 dB down and cannot reach the result.
 static constexpr double kSidebandEps = 1e-30;
 
-// ── What the TXA build is entitled to assert about a subject it cannot
-//    measure ─────────────────────────────────────────────────────────────
+// ── What this file is entitled to assert about a subject it cannot
+//    measure ──────────────────────────────────────────────────────────────────
 //
 // This is a regression threshold on the computed ratio, not a measurement
 // of true suppression or an uncertainty bound. It can detect an image that
@@ -332,13 +325,14 @@ static constexpr double kSidebandEps = 1e-30;
 //   than on the modulator.
 static constexpr double kFloorLimitedSuppDb = 140.0;
 
-// ── The opposite-sideband floor this build is held to ────────────────────
+// ── The opposite-sideband floor the modulator is held to ─────────────────
 //
 // THE ONE NUMBER THE MIGRATION WAS MADE ON, so it is stated here once and
 // asserted rather than printed.
 //
-// The phasing modulator measures 22 dB at 150 Hz on the {150, 3000} DIGU/DIGL
-// passband and 87 dB at 1 kHz on {300, 2700}. TXA measures past this
+// The phasing modulator TXA replaced (#5779; removed, #7758) measured 22 dB at
+// 150 Hz on the {150, 3000} DIGU/DIGL passband and 87 dB at 1 kHz on
+// {300, 2700}. TXA measures past this
 // instrument's numerical floor at both. The migration's whole return is the
 // LOW EDGE: at 1 kHz the incumbent is already against EP2's signed-16-bit
 // wire, which quantises at about 96 dB (MetisProtocol.cpp, ep2WriteTxIq), so
@@ -346,31 +340,23 @@ static constexpr double kFloorLimitedSuppDb = 140.0;
 // modes WSJT-X transmits in, there are seventy decibels the wire could carry
 // and 255 taps do not fill.
 //
-// kMinSuppDb is set ABOVE THE PHASING MODULATOR'S BEST MEASURED POINT in the
-// TXA build, on wdsp_channel_test's reasoning: the assertion then reads "TXA's
+// kMinSuppDb is set ABOVE THE PHASING MODULATOR'S BEST MEASURED POINT, on
+// wdsp_channel_test's reasoning: the assertion then reads "TXA's
 // worst asserted point still beats the incumbent's best one". If a future
 // change brings TXA near the chain it replaced, the migration has lost the
 // argument it was made on, and this is the line that says so.
 //
-// kMinLowEdgeSuppDb is the SAME floor in the TXA build and a characterisation
-// bound in the phasing build -- the 22.06 dB #5741 measured, rounded down. It
-// is deliberately not "30 dB like the others": 255 taps cannot do 30 dB at
-// 150 Hz and never could, and a floor the incumbent cannot meet would be a
-// failing test rather than a record of why it was replaced.
+// kMinLowEdgeSuppDb is the SAME floor. (In the removed phasing build it was a
+// characterisation bound, the 22.06 dB #5741 measured, rounded down: 255 taps
+// could not do 30 dB at 150 Hz.)
 //
-// Both TXA assertions use the same computed-ratio regression threshold.
+// Both assertions use the same computed-ratio regression threshold.
 // The reported ratios can exceed the empirical numerical floor; that does
 // not make them bounds on true suppression. See kFloorLimitedSuppDb for the
 // distinction between the 140 dB gate and the 158 dB diagnostic marker.
-#if AETHER_HL2_TX_TXA
 static constexpr double kMinSuppDb = kFloorLimitedSuppDb;
 static constexpr double kMinLowEdgeSuppDb = kFloorLimitedSuppDb;
 static constexpr const char* kModulator = "wdsp-txa";
-#else
-static constexpr double kMinSuppDb = 30.0;
-static constexpr double kMinLowEdgeSuppDb = 20.0;
-static constexpr const char* kModulator = "phasing";
-#endif
 
 // Run `seconds` of a pure audio tone through the modulator and collect the IQ.
 // `faults` reports blocks the modulator could not place on the wire.
@@ -443,8 +429,7 @@ static std::vector<std::complex<float>> modulateOnce(WdspChannel::Mode mode,
 // samples, fexchange2 slips the output stream by a whole DSP buffer
 // permanently, so a correlation across the seam averages two time origins.
 //
-// Zero faults is guaranteed in the phasing build -- arithmetic cannot starve --
-// and is a real risk in the TXA build on a SHARED machine. It is not
+// A fault is a real risk for the TXA channel on a SHARED machine. It is not
 // hypothetical: measured under a load average of 252, this file and
 // wdsp_channel_test both starved, and the sideband assertions then failed
 // saying the chain had regressed when what had happened was that eight other
@@ -453,7 +438,7 @@ static std::vector<std::complex<float>> modulateOnce(WdspChannel::Mode mode,
 // Retrying belongs HERE and would be wrong inside Hl2TxDsp: pacing is the
 // caller's responsibility, and a sleep-and-retry on the audio I/O thread would
 // hide a timing fault behind a spin -- the same class of mistake as the silent
-// failure this whole build flag exists to avoid. The runtime path counts and
+// failure the earlier TXA attempt suffered. The runtime path counts and
 // logs the fault instead. A test is free to try again; a transmitter is not.
 //
 // Three attempts, and the retry is PRINTED, because a run that needs retrying
@@ -538,29 +523,19 @@ int main(int argc, char** argv)
     constexpr double kFsOut = 48000.0;
     constexpr double kTone = 1000.0;
 
-    // ---- the build flag is plumbed, and says so ----
-    //
-    // A flag that is only ever compiled one way is not a flag. This is the
-    // check that the CMake option reached the code rather than defaulting
-    // silently, and it is why AETHER_HL2_TX_TXA is defined in BOTH directions
-    // (0 or 1) instead of only when it is on: "never plumbed" and "off" would
-    // otherwise be the same state.
+    // ---- the modulator names itself and opens a WDSP channel ----
     {
-        std::fprintf(stderr, "modulator: %s (AETHER_HL2_TX_TXA=%d)\n",
-                     Hl2TxDsp::modulatorName(), AETHER_HL2_TX_TXA);
+        std::fprintf(stderr, "modulator: %s\n", Hl2TxDsp::modulatorName());
         check(std::string(Hl2TxDsp::modulatorName()) == kModulator,
-              "the compiled modulator is the one the build asked for");
+              "the modulator reports itself as WDSP TXA");
         Hl2TxDsp probe;
         std::string err;
         check(probe.configure(Hl2TxDsp::Config{}, &err),
               "the modulator configures at the shipped defaults");
-        // -1 in the phasing build and a real WDSP id in the TXA build. The
-        // health snapshot reports this, which is what lets a transmit bug
-        // report say which chain produced the signal.
+        // A real WDSP id once configured. The health snapshot reports this.
         const int id = probe.wdspChannelId();
         std::fprintf(stderr, "modulator wdsp channel id: %d\n", id);
-        check(AETHER_HL2_TX_TXA ? (id >= 0) : (id < 0),
-              "wdspChannelId() reports a channel only where one exists");
+        check(id >= 0, "wdspChannelId() reports the channel WDSP allocated");
     }
 
     // ---- rate conversion ----
@@ -603,9 +578,7 @@ int main(int argc, char** argv)
                 1000000LL * block / cfg.inputSampleRateHz + 667);
             auto clockBlock = [&] {
                 tx.processAudioBlock(audio, TxAudioSource::Microphone, authority.context);
-                if (AETHER_HL2_TX_TXA) {
-                    std::this_thread::sleep_for(period);
-                }
+                std::this_thread::sleep_for(period);
             };
             for (const int gapMs : {0, 500, 0}) {
                 captured.clear();
@@ -656,7 +629,7 @@ int main(int argc, char** argv)
     // setFilter() on an ALREADY OPEN channel, which nothing exercised.
     //
     // That is exactly the path Hl2TxDsp::applyModeAndFilter warns about in its
-    // own comment: in the TXA build SetTXAMode does NOT choose a sideband --
+    // own comment: SetTXAMode does NOT choose a sideband --
     // TXASetupBPFilters gives TXA_LSB and TXA_USB the identical
     // CalcBandpassFilter call, so the sideband rides entirely on the SIGN of
     // the passband. A mode change pushing only the mode leaves the transmitter
@@ -741,13 +714,11 @@ int main(int argc, char** argv)
             // assertion below tests; it used to print as a negative ratio.
             std::fprintf(stderr, "USB: +1kHz %.9e, -1kHz %.9e, suppression %.2f dB%s\n",
                          upper, lower, -ratioDb, floorMark(-ratioDb));
-            // The WIRE-FACING sign, and it is the same assertion in both
-            // builds although the two modulators reach it by opposite routes:
-            // the phasing modulator emits the analytic signal and CONJUGATES
-            // it, a TXA channel is handed a signed passband and must NOT be
-            // conjugated. Either one alone, or both, puts the transmitter on
-            // the wrong sideband -- invisible from inside this application,
-            // because the panadapter reads the same wire order.
+            // The WIRE-FACING sign: a TXA channel is handed a signed passband
+            // and must NOT be conjugated. Conjugating it, or an unsigned
+            // passband, puts the transmitter on the wrong sideband -- invisible
+            // from inside this application, because the panadapter reads the
+            // same wire order.
             check(lower > upper,
                   "USB: wire-facing IQ puts energy on the LOWER side (conjugated)");
             check(-ratioDb > kMinSuppDb, "USB: opposite sideband suppressed");
@@ -776,8 +747,8 @@ int main(int argc, char** argv)
     // to be a diagnostic print with no assertion at all.
     //
     // It measures the {150, 3000} passband Hl2Backend pushes for DIGU and
-    // DIGL, at the frequencies where 255 taps run out of transition room. The
-    // phasing modulator reads 22 dB at 150 Hz there; a TXA channel reads past
+    // DIGL, at the frequencies where 255 taps ran out of transition room. The
+    // removed phasing modulator read 22 dB at 150 Hz there; a TXA channel reads past
     // this instrument's numerical floor. No other row in this file separates
     // the two chains by anything that survives EP2's signed-16-bit wire: at
     // 1 kHz the incumbent already measures 87 dB against a wire that quantises
@@ -788,10 +759,8 @@ int main(int argc, char** argv)
     // in, and the reason the case for this migration is narrower than the
     // study that proposed it claimed.
     //
-    // The floor differs per build on purpose -- see kMinLowEdgeSuppDb. In the
-    // phasing build this is #5741's characterisation bound and records why the
-    // chain was replaced; in the TXA build it is the same computed-ratio
-    // regression threshold as the mid-band rows (kFloorLimitedSuppDb).
+    // The floor is the same computed-ratio regression threshold as the
+    // mid-band rows (kFloorLimitedSuppDb); see kMinLowEdgeSuppDb.
     // Passing does not establish true suppression or an unresolved image.
     //
     // THAT SENTENCE USED TO SAY "the same 100 dB ... which sits above the
@@ -888,74 +857,6 @@ int main(int argc, char** argv)
         }
     }
 
-#if !AETHER_HL2_TX_TXA
-    // Phasing build only. The evidence below is "these modes are BIT-IDENTICAL
-    // to USB", true only of the phasing modulator. TXA implements AM, DSB and
-    // FM as real modes; that build takes them off receiveOnlyModes and
-    // measures them at the end of this file.
-    // ---- THE MODES Hl2Backend DECLARES RECEIVE-ONLY ARE BIT-IDENTICAL TO USB ----
-    //
-    // This is the evidence behind `Hl2Backend::capabilities`'s
-    // `receiveOnlyModes` list, and it is deliberately stronger than asserting
-    // that a list contains some strings. A list can drift from the modulator;
-    // this cannot.
-    //
-    // Hl2TxDsp::setMode() stores the mode and the ONLY reader is
-    // isLowerSideband(), which returns true for Lsb/Cwl/Digl and false for
-    // everything else. So AM, SAM, DSB, FM, WBFM and DRM do not take some
-    // degraded AM or FM path -- they take the USB path exactly, and what goes on
-    // the air is single-sideband suppressed carrier while the mode indicator
-    // says otherwise.
-    //
-    // If someone later teaches this chain a real AM or FM modulator, this block
-    // FAILS, which is the point: the failure is the reminder to take that mode
-    // back off the receive-only list.
-    //
-    // SIX enumerators here cover EIGHT declared strings: Hl2Backend's
-    // modeFromString() maps NFM onto Mode::Fm and WFM onto Mode::Wbfm, so those
-    // two spellings have no enumerator of their own to modulate. That the
-    // DECLARATION still carries both — the guard compares the string the slice
-    // holds, not the enumerator — is asserted in hl2_family_transition_test,
-    // which reads capabilities() off a live backend. This file cannot see it.
-    {
-        const double usbBand[2] = {300.0, 2700.0};
-        const auto reference = modulate(WdspChannel::Mode::Usb, kTone, 0.25,
-                                        1.0, 1.0, nullptr, false, usbBand);
-        check(!reference.empty(), "USB reference modulation produced IQ");
-
-        struct DeclaredReceiveOnly { const char* name; WdspChannel::Mode mode; };
-        const DeclaredReceiveOnly declared[] = {
-            {"AM",   WdspChannel::Mode::Am},
-            {"SAM",  WdspChannel::Mode::Sam},
-            {"DSB",  WdspChannel::Mode::Dsb},
-            {"FM",   WdspChannel::Mode::Fm},
-            {"WBFM", WdspChannel::Mode::Wbfm},
-            {"DRM",  WdspChannel::Mode::Drm},
-        };
-
-        for (const DeclaredReceiveOnly& d : declared) {
-            const auto iq = modulate(d.mode, kTone, 0.25, 1.0, 1.0,
-                                     nullptr, false, usbBand);
-            check(iq.size() == reference.size(),
-                  "declared receive-only mode produced the same sample count as USB");
-            bool identical = (iq.size() == reference.size());
-            std::size_t firstDiff = 0;
-            for (std::size_t k = 0; identical && k < iq.size(); ++k) {
-                if (iq[k] != reference[k]) { identical = false; firstDiff = k; }
-            }
-            std::fprintf(stderr,
-                         "%-4s vs USB: %s\n", d.name,
-                         identical ? "bit-identical (no distinct modulation)"
-                                   : "DIFFERS -- a real modulator now exists");
-            if (!identical) {
-                std::fprintf(stderr, "  first difference at sample %zu\n", firstDiff);
-            }
-            check(identical,
-                  "this mode is indistinguishable from USB, which is why "
-                  "Hl2Backend declares it receive-only");
-        }
-    }
-#endif  // !AETHER_HL2_TX_TXA
 
     // ---- CHARACTERISATION SWEEP: opposite-sideband suppression vs audio frequency ----
     //
@@ -1110,7 +1011,7 @@ int main(int argc, char** argv)
     // modulator's. Those are real measurements: 7.87 to 115.75 dB, all of it
     // far under the instrument's numerical floor (kInstrumentFloorDb).
     //
-    // IN THE TXA BUILD THIS SWEEP CHARACTERISES ALMOST NOTHING, AND THE
+    // ON TXA THIS SWEEP CHARACTERISES ALMOST NOTHING, AND THE
     // EXCEPTION IS THE INTERESTING PART. With the settle corrected, every row
     // of the five passbands whose low edge is 100 Hz or above prints a figure
     // at or above the numerical floor -- flagged as such in the table -- so
@@ -1151,11 +1052,11 @@ int main(int argc, char** argv)
         // block 5, so "a 4096-sample skip lands inside the ramp and the
         // residual amplitude modulation held the image bin at 4.4e-05, an
         // 81 dB figure that is the ENVELOPE, not the filter" -- and then
-        // claimed "Applied in BOTH builds", which this block made false. The
+        // claimed to apply to every capture, which this block made false. The
         // sweep read 5.9e-05 and 78.41 dB -- the same artefact, within 2.6 dB
         // of the census's own figure for it.
         //
-        // WHAT THE SWEEP WAS ACTUALLY MEASURING IN THE TXA BUILD, measured on
+        // WHAT THE SWEEP WAS ACTUALLY MEASURING ON TXA, measured on
         // the tree before this change. Three independent proofs it was WDSP's
         // create_slews T/R mute ramp and not a sideband:
         //
@@ -1203,12 +1104,12 @@ int main(int argc, char** argv)
         // nothing about the modulator has changed. Caught by aethersdr-agent on
         // #5741, who ran the eSSB case and got 11.86 dB -- under the 15.0 a
         // single hoisted floor would have asserted.
-        // These values originate in the phasing characterisation. Both builds
-        // retain sweepFloorDb, including the resolvable low-edge wide rows.
-        // settledFloor() selects the stronger TXA regression threshold.
+        // These values originate in the phasing characterisation, including the
+        // resolvable low-edge wide rows. From kSettledFromHz up the stronger
+        // TXA regression threshold, kMinSuppDb, applies.
         struct Band { const char* name; WdspChannel::Mode mode;
                       double lo; double hi; bool wireUpper;
-                      double sweepFloorDb; double settledFloorDb; };
+                      double sweepFloorDb; };
         // wireUpper follows the assertions above: the wire order is conjugated,
         // so a USB-family mode lands on the LOWER wire bin.
         //
@@ -1230,16 +1131,16 @@ int main(int argc, char** argv)
         const auto voice = AetherSDR::hl2::defaultTxPassbandForModeName("USB");
         const auto digi  = AetherSDR::hl2::defaultTxPassbandForModeName("DIGU");
         const Band bands[] = {
-            {"USB",  WdspChannel::Mode::Usb,  double(voice.first), double(voice.second), false, 15.0, 70.0},
-            {"LSB",  WdspChannel::Mode::Lsb,  double(voice.first), double(voice.second), true,  15.0, 70.0},
-            {"DIGU", WdspChannel::Mode::Digu, double(digi.first),  double(digi.second),  false, 15.0, 70.0},
-            {"DIGL", WdspChannel::Mode::Digl, double(digi.first),  double(digi.second),  true,  15.0, 70.0},
+            {"USB",  WdspChannel::Mode::Usb,  double(voice.first), double(voice.second), false, 15.0},
+            {"LSB",  WdspChannel::Mode::Lsb,  double(voice.first), double(voice.second), true,  15.0},
+            {"DIGU", WdspChannel::Mode::Digu, double(digi.first),  double(digi.second),  false, 15.0},
+            {"DIGL", WdspChannel::Mode::Digl, double(digi.first),  double(digi.second),  true,  15.0},
             // NOT defaults, and deliberately literal: these are the operator's
             // own edges via Hl2Backend::setTxFilter, so there is no production
             // constant to read. 4000 is kTxAudioMaxHz; 0 and 100 are what the
             // clamp in setTxFilter admits at the bottom.
-            {"eSSB", WdspChannel::Mode::Usb,  100.0, 4000.0, false, 10.0, 70.0},
-            {"wide", WdspChannel::Mode::Usb,    0.0, 4000.0, false,  5.0, 60.0},
+            {"eSSB", WdspChannel::Mode::Usb,  100.0, 4000.0, false, 10.0},
+            {"wide", WdspChannel::Mode::Usb,    0.0, 4000.0, false,  5.0},
         };
         // The floors above are stated for the passbands production currently
         // returns. If that changes, the floors are no longer the right ones and
@@ -1248,24 +1149,10 @@ int main(int argc, char** argv)
               "sweep baseline: the USB default passband is still 300..2700");
         check(digi == std::pair<int, int>{150, 3000},
               "sweep baseline: the DIGU default passband is still 150..3000");
-        // ── THE SETTLED FLOOR IS NOT THE SAME KIND OF STATEMENT IN THE
-        //    TWO BUILDS ──────────────────────────────────────────────────
-        //
-        // b.settledFloorDb is a real bound on a real measurement: 70 dB is a
-        // statement about a 255-tap Blackman design's sidelobes, and the
-        // mutation table above is what earns it.
-        //
-        // TXA uses the stronger computed-ratio regression threshold instead
-        // of the phasing bound. It detects regressions that the old threshold
-        // missed, but does not assert that the image is unresolved or provide
-        // a lower bound on true suppression; see kFloorLimitedSuppDb.
-        //
-        // Written as a runtime ternary rather than an #if so both arms keep
-        // compiling in both builds, the same reason AETHER_HL2_TX_TXA is
-        // defined in both directions.
-        const auto settledFloor = [](const Band& b) {
-            return AETHER_HL2_TX_TXA ? kMinSuppDb : b.settledFloorDb;
-        };
+        // TXA is held to the computed-ratio regression threshold from
+        // kSettledFromHz up. It detects regressions but does not assert that
+        // the image is unresolved or bound true suppression; see
+        // kFloorLimitedSuppDb.
 
         // Integer hertz, so wholeCycles() can null the analysis leakage exactly.
         // 100 Hz and 3000 Hz sit outside the voice passband on purpose: the
@@ -1360,7 +1247,7 @@ int main(int argc, char** argv)
                 }
 
                 if (inBand && t >= kSettledFromHz) {
-                    const double floorDb = settledFloor(b);
+                    const double floorDb = kMinSuppDb;
                     std::snprintf(what, sizeof(what),
                                   "sweep %s @ %.0f Hz: %.2f dB is above the %.0f dB settled floor",
                                   b.name, t, suppDb, floorDb);
@@ -1368,7 +1255,7 @@ int main(int argc, char** argv)
                 }
 
                 // ORIENTABLE ROWS ONLY. A row whose wanted bin is in the
-                // noise has no figure to be the worst of: in the TXA build the
+                // noise has no figure to be the worst of: on TXA the
                 // USB 100 Hz row reads -0.86 dB, and reporting that as "the
                 // worst point across the sweep" would put a noise ratio at the
                 // top of the summary the reader looks at first.
@@ -1867,38 +1754,28 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "slider top: whole-run crest %.4f, "
                                  "settled-tail crest %.4f\n",
                          crest(slam), crest(settledTail(slam)));
-            // THE WINDOW DIFFERS BY BUILD, and the reason is not a tolerance.
+            // THE WINDOW IS THE SETTLED TAIL, and the reason is not a tolerance.
             //
             // Crest here is peak over mean |IQ|, so anything that makes the
-            // envelope non-constant raises it. In the phasing build the only
-            // such thing IS the fault this leg guards -- a key-on window of
-            // flat-topped modulator input -- so the window is the whole run,
-            // deliberately, and that is what makes this a guard rather than a
-            // restatement of the settled case.
-            //
-            // A TXA channel has a second, LEGITIMATE source of envelope:
+            // envelope non-constant raises it. Besides the fault this leg
+            // guards -- a key-on window of flat-topped modulator input -- a
+            // TXA channel has a second, LEGITIMATE source of envelope:
             // create_slews' mute ramp, 840 input samples of deliberate T/R
             // shaping at the head of every over. Measured here: whole run
             // 1.0684, settled tail 1.0000 -- with ZERO samples at the clamp
             // over the whole run, which the check above asserts separately.
-            // So a whole-run crest test in the TXA build reports the
+            // So a whole-run crest test reports the
             // transmitter's intended envelope as distortion, and would fail on
-            // a modulator that is in fact cleaner than the one it replaces.
+            // a clean modulator.
             //
-            // The key-on fault cannot occur in the TXA build for the same
+            // The key-on fault cannot occur for the same
             // reason: the ramp starts the modulator's input at zero, so there
             // is no full-scale block before the ALC has converged. The
             // clamp-count assertion above is what pins that, and it runs on the
-            // whole run in BOTH builds.
-#if AETHER_HL2_TX_TXA
+            // whole run.
             check(crest(settledTail(slam)) < 1.05,
                   "and puts no clipping distortion on the wire once the T/R "
                   "mute ramp has run");
-#else
-            check(crest(slam) < 1.05,
-                  "and puts no clipping distortion on the wire at any point in "
-                  "the over");
-#endif
             check(mx > 0.5,
                   "the transmission is still on the air (case is real)");
         }
@@ -1954,12 +1831,11 @@ int main(int argc, char** argv)
                     // PACED, like every other feed in this file. These three
                     // clipping cases arrived on main after this branch forked,
                     // so they were the only sites still calling the modulator
-                    // directly. In the TXA build that starves it -- 64 of 66
+                    // directly. That starves the TXA channel -- 64 of 66
                     // blocks underran and the whole-run IQ peak read 0.0000,
                     // which the case then reported as "the transmission is not
                     // on the air". It was on the air; the test was feeding five
-                    // times faster than the channel drains. feed() is a no-op
-                    // in the phasing build.
+                    // times faster than the channel drains.
                     feed(tx,
                          std::vector<float>(
                              audio.begin() + static_cast<std::ptrdiff_t>(off),
@@ -2031,12 +1907,11 @@ int main(int argc, char** argv)
                     // PACED, like every other feed in this file. These three
                     // clipping cases arrived on main after this branch forked,
                     // so they were the only sites still calling the modulator
-                    // directly. In the TXA build that starves it -- 64 of 66
+                    // directly. That starves the TXA channel -- 64 of 66
                     // blocks underran and the whole-run IQ peak read 0.0000,
                     // which the case then reported as "the transmission is not
                     // on the air". It was on the air; the test was feeding five
-                    // times faster than the channel drains. feed() is a no-op
-                    // in the phasing build.
+                    // times faster than the channel drains.
                     feed(tx,
                          std::vector<float>(
                              audio.begin() + static_cast<std::ptrdiff_t>(off),
@@ -2124,12 +1999,11 @@ int main(int argc, char** argv)
                     // PACED, like every other feed in this file. These three
                     // clipping cases arrived on main after this branch forked,
                     // so they were the only sites still calling the modulator
-                    // directly. In the TXA build that starves it -- 64 of 66
+                    // directly. That starves the TXA channel -- 64 of 66
                     // blocks underran and the whole-run IQ peak read 0.0000,
                     // which the case then reported as "the transmission is not
                     // on the air". It was on the air; the test was feeding five
-                    // times faster than the channel drains. feed() is a no-op
-                    // in the phasing build.
+                    // times faster than the channel drains.
                     feed(tx,
                          std::vector<float>(
                              audio.begin() + static_cast<std::ptrdiff_t>(off),
@@ -2438,13 +2312,12 @@ int main(int argc, char** argv)
     }
 
     // AM, DSB and FM through the TXA chain.
-    // The TXA build takes these modes off receiveOnlyModes, so this reads the
+    // These modes are not on receiveOnlyModes, so this reads the
     // emission off the modulator's IQ: carrier plus equal sidebands (AM), no
     // carrier (DSB), constant envelope with no CTCSS (FM). Magnitudes only:
     // the modes are symmetric, so wire handedness is deliberately not tested.
 
-    // The passband mapping, pinned from the function the modulator runs. Pure,
-    // so it is checked in both builds.
+    // The passband mapping, pinned from the function the modulator runs. Pure.
     {
         using M = WdspChannel::Mode;
         const auto [txLo, txHi] = defaultTxPassbandForModeName("AM");
@@ -2469,7 +2342,6 @@ int main(int argc, char** argv)
               "the FM deviation defaults to create_txa's 5000 Hz");
     }
 
-#if AETHER_HL2_TX_TXA
     // What the open channel holds, per mode: channelConfig() is the WDSP
     // channel's own record of what it accepted.
     for (const WdspChannel::Mode m : {WdspChannel::Mode::Am, WdspChannel::Mode::Dsb,
@@ -2678,7 +2550,6 @@ int main(int argc, char** argv)
         check(a.ctcssHz < 5.0,
               "FM: no 100 Hz CTCSS on the air -- TXA's default-on encoder is off");
     }
-#endif  // AETHER_HL2_TX_TXA
 
     // ── TX filter taps (#6605) ────────────────────────────────────────────
     //
@@ -2756,7 +2627,6 @@ int main(int argc, char** argv)
               "filter taps: the key-down start-up never reads as five lossy windows in a row");
     }
 
-#if AETHER_HL2_TX_TXA
     // A stalled worker drops blocks: audio in, no IQ out. Those windows must
     // not reach the card as a filter loss.
     {
@@ -2890,7 +2760,6 @@ int main(int argc, char** argv)
                      : "USB: TXA's ALC stays at 0 dB when the bandpass lifts the peak");
         }
     }
-#endif  // AETHER_HL2_TX_TXA
 
     if (g_failures == 0)
         std::fprintf(stderr, "hl2_txdsp_test: all checks passed\n");

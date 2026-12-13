@@ -74,7 +74,7 @@ void FrameReassembler::setExtensions(std::uint32_t caps)
             defined |= 1u << (t - kExtensionFirst);
         }
     }
-    m_extensions = caps & defined;
+    m_extensions = caps & (defined | kTciBit);
 }
 
 namespace {
@@ -405,8 +405,7 @@ bool FrameReassembler::feedHeader(const Report& r, std::vector<Message>* out)
     const auto type = static_cast<MessageType>(r[3]);
     const int packets = (r[4] << 8) | r[5];
     const int length = (r[6] << 8) | r[7];
-    const bool control = type == MessageType::Hello || type == MessageType::Ready
-        || type == MessageType::Closed;
+    const bool control = isControl(type);
     const bool lengthOk = control ? length == 0
         : extension ? (length >= 1 && length <= extensionMaxLength(type))
         : type == MessageType::Data ? (length >= 1 && length <= kMaxPayloadBytes)

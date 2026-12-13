@@ -18,10 +18,10 @@ nothing keys a transmitter** — it is buffers and tests only. What was *not* me
 listed in §7 and is listed there in full.
 
 > **Status, added when TXA landed.** This document was written while TXA was a
-> *candidate*. It is now a BUILD OPTION, `AETHER_HL2_TX_TXA`, and it is
-> **ON by default since #5779**: a stock build now opens a TXA channel at the
-> geometry derived here and compiles the phasing modulator out, and
-> `-DAETHER_HL2_TX_TXA=OFF` is the way back to it. The default WAS OFF because
+> *candidate*. It became a BUILD OPTION, `AETHER_HL2_TX_TXA`, **ON by default
+> since #5779**, and since #7758 it is the **only** HL2 transmit modulator: the
+> option and the phasing modulator are removed, and every build opens a TXA
+> channel at the geometry derived here. The default WAS OFF because
 > #5678's approval asked for hardware time and §7 recorded that there had been
 > none; §7 now records the runs that supplied it, **and the limits of what they
 > observed** — read that section rather than this sentence before relying on

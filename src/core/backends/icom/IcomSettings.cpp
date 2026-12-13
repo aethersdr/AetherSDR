@@ -13,7 +13,8 @@ namespace {
 // Single nested-JSON key holding this backend's config (Principle V).
 // Shape: {"username":string, "lastHost":string, "controlPort":int,
 //         "serialPort":int, "audioPort":int, "civAddress":int,
-//         "civSelection":"auto"|"model"|"custom", "wakeOnConnect":bool}
+//         "civSelection":"auto"|"model"|"custom", "wakeOnConnect":bool,
+//         "standbyOnDisconnect":bool}
 //
 // Deliberately NO password field. See the header.
 const QString kRootKey = QStringLiteral("Icom");
@@ -101,6 +102,18 @@ void IcomSettings::setWakeOnConnect(bool enabled)
 {
     QJsonObject object = readObj();
     object.insert(QStringLiteral("wakeOnConnect"), enabled);
+    writeObj(object);
+}
+
+bool IcomSettings::standbyOnDisconnect()
+{
+    return readObj().value(QStringLiteral("standbyOnDisconnect")).toBool(false);
+}
+
+void IcomSettings::setStandbyOnDisconnect(bool enabled)
+{
+    QJsonObject object = readObj();
+    object.insert(QStringLiteral("standbyOnDisconnect"), enabled);
     writeObj(object);
 }
 

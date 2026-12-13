@@ -6,6 +6,7 @@
 #include "TciExtensionSet.h"
 #include "TciProtocol.h"
 #include "TciClient.h"
+#include "TciLocalClient.h"
 #include "TciAudioHeader.h"
 #include "TciIoWorker.h"
 #include <QThread>
@@ -71,6 +72,8 @@ struct TciClientInfo {
     bool    rxSensors{false};
     bool    txSensors{false};
     bool    hwSensors{false};
+    // An in-process client (a CTR2 USB link) has no address; this names it.
+    QString localLabel;
 };
 
 // TCI WebSocket server — exposes radio state and audio over the TCI protocol.
@@ -120,6 +123,9 @@ public:
     // its revocation token is current, independently of listener state.
     TciRxBinding sliceRxBinding(int sliceId) const;
 
+    // TCI receiver that receives this slice's DAX audio, or -1 without a route.
+    int daxAudioReceiverForSlice(const SliceModel* slice) const;
+
     // (ownsDaxChannel() and the cross-consumer peeking it existed for were
     // replaced by per-consumer holds in PanadapterStream's centralized DAX
     // channel manager — see acquireDaxChannel/releaseDaxChannel. #3305)
@@ -128,6 +134,11 @@ public:
     // Cheap to call; intended for the Radio Setup → TCI tab on demand and
     // whenever clientsChanged() fires.
     QVector<TciClientInfo> connectedClients() const;
+
+    // An in-process client with no socket (RFC #7720): see TciLocalClient.
+    // Only while the server is running; otherwise nullptr, with the reason in
+    // *whyNot. The caller owns the result; deleting it disconnects the client.
+    TciLocalClient* attachLocalClient(const QString& label, QString* whyNot = nullptr);
 
     void setAudioEngine(AudioEngine* audio);
     void setLineOutIncludeTx(bool enabled);
@@ -237,6 +248,15 @@ signals:
     // the one in use: emitted before the set, as the RX antenna menus emit
     // flexRxAntennaSelected, so MainWindow releases a KiwiSDR virtual antenna.
     void rxAntennaSetByTci(int sliceId);
+
+private:
+    // Shared by network and in-process clients: per-client state, the init
+    // burst and the first sync. The caller has set the client's sinks.
+    void addClient(TciClient* ws);
+    // An in-process client's text, handled as a network client's text frame.
+    void deliverLocalText(TciClient* ws, const QString& text);
+    class LocalClient;
+    friend class LocalClient;
 
 private slots:
     void onClientOpened(std::shared_ptr<TciClientLifetime> lifetime, QHostAddress address, quint16 endpointPort);
@@ -424,6 +444,9 @@ private:
                           const TxCoordinator::Request& txRequest, bool wantsAudio,
                           const DaxTxAudioPermit& daxPermit);
     void retireTrxRequest(TciClient* client, const TxCoordinator::Request& request);
+    void holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxRequest& request,
+                             const TxCoordinator::Request& txRequest, bool wantsAudio,
+                             const DaxTxAudioPermit& daxPermit);
     bool trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& request) const;
     void tuneSliceAndConfirm(
         TciClient* client, int trx, int channel, int sliceId, long long frequencyHz);
@@ -714,8 +737,11 @@ private:
         bool wantsAudio{false};
         DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
         bool waitingForDax{false};
+        bool heldForRelease{false};
     };
+    void queuePendingTrxRequest(PendingTrxRequest next);
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
+    quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand
     {
         enum class Kind {
@@ -788,6 +814,10 @@ private:
     bool m_tciPttRequestedOn { false };
     bool m_tciPttConfirmedOn { false };
     bool m_tciPttCancelPending { false };
+    // The owner has released a confirmed over and the radio has not reported
+    // the unkey yet. A key-up from the owner in this window is held, not
+    // answered from the still-keyed state.
+    bool m_tciPttReleasing { false };
     quint64 m_tciPttGeneration { 0 };
     // Icom publishes an optimistic local unkey edge before CI-V readback. Hold
     // the TCI presentation in a short bounded settle window, but complete it
@@ -818,6 +848,12 @@ private:
     QJsonObject m_lastDisconnect;
     qint64 m_lastDisconnectAtMs { -1 };
     bool m_txAudioPrepared { false };
+    // The engine's DAX TX mode as prepareTxAudio() found it, handed back by
+    // stopTxChrono() (#7737).
+    bool m_daxTxModeBeforeTxAudio { false };
+    // daxTxModeWrites() just after TCI set the mode: a different count at the
+    // end of the over means a newer writer (a TX slice mode change) owns it.
+    quint64 m_daxTxModeWritesAtPrepare { 0 };
     bool              m_txUseRadioRoute{true};
     float             m_txGain{1.0f};
     OverflowMode      m_overflowMode{OverflowMode::Clip};

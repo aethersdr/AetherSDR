@@ -64,9 +64,15 @@ To add a radio, open **File → Connect to Radio...**, choose **+ Add radio by I
 
 Choose **Connect by IP**. After a successful login, the radio appears in your selected location. Next time, select it in the chooser and click **Connect**. With **Auto-detect (recommended)**, AetherSDR identifies the IC-705 by CI-V. The model list also offers **IC-705 — A4** for its factory address. If the handshake fails, the message names the target and the likely cause.
 
-### Wake Icom on connect
+### Wake and standby
 
-**Wake Icom on connect**, near the bottom of the Connect to Radio window, is off by default. When it is on and the radio does not answer identification, AetherSDR wakes a model with wake support (IC-705, IC-7300MK2 or IC-9700) from standby once. It never puts the radio to sleep on disconnect. The radio's network interface must stay reachable in standby, so a Wi-Fi radio that has dropped off the network cannot be woken. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.
+Open **Startup and connection preferences** near the bottom of the Connect to Radio window. **Wake Icom on connect** is off by default. When enabled, AetherSDR sends one wake request if an IC-705, IC-7300MK2, or IC-9700 in standby doesn't answer identification. This checkbox never puts the radio to sleep on disconnect. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.
+
+**Enter standby on Disconnect** is a separate preference and is off by default, including after an upgrade with wake enabled. It applies to the IC-705 over Wi-Fi and the IC-7300MK2 over its built-in Ethernet. Set the radio's **Power OFF Setting (for Remote Control)** to **Standby/Shutdown**. Disconnect immediately clears buffered CW text. AetherSDR checks the power setting and verifies receive state while it still controls the radio. If another disconnect interrupts the wait for the power acknowledgement, AetherSDR reports standby as unconfirmed. If those checks fail or the radio is transmitting, disconnect completes and the status message explains why standby was skipped. Enable **Wake Icom on connect** to wake the radio on your next connection. The IC-705 must stay on Wi-Fi in standby for that wake request to reach it.
+
+<img src="/img/screens/connect-icom-standby.png" width="760" alt="Startup and connection preferences with Wake Icom on connect checked and Enter standby on Disconnect unchecked." />
+
+*Wake on connect and standby on Disconnect have separate checkboxes.*
 
 ## Using a Networked Icom
 
@@ -229,9 +235,30 @@ the source warning checks that variant, so D1 on USB does not imply D2 is also
 on USB. **IC-7760 transmit is enabled from its CI-V guide using the shared
 IC-7610 transmit path; it is not yet confirmed on hardware.** The IC-7851
 receive and TX-selection checks do not establish RF transmit qualification
-for any of these models. Diversity, all four IC-7851 antenna ports,
-receiver-specific DSP, calibrated meters and other model differences are
-outside this initial support.
+for any of these models.
+
+Use the VFO card's antenna picker to change the selected connector while
+receiving. MAIN and SUB each display the radio's confirmed antenna. The TX
+picker follows the confirmed transmit receiver, and changing its port can
+also change that receiver's antenna. The IC-7610 supports ANT1 and ANT2.
+The IC-7760 and IC-7851 support ANT1 through ANT4 when enabled on the radio.
+RX-ANT appears when the radio's connector configuration allows it. On the
+IC-7851, ANT4 configured for receive only is selected as **RX-ANT** and the
+underlying ANT1, ANT2, or ANT3 remains the transmit connector. The radio's
+front-panel changes and band recalls update the pickers automatically.
+If receive status is unknown, stale, or keyed, the radio keeps its current
+antenna. Once receive status is confirmed, select the port again. A split
+change also cancels a pending TX picker selection for the former TX receiver.
+Antenna routing follows Icom's CI-V guides and is not yet hardware-confirmed
+on the IC-7610 or IC-7760.
+
+Diversity, receiver-specific DSP, calibrated meters and other model
+differences are outside this initial support.
+
+When a local control client tunes a networked Icom after PTT release, AetherSDR
+waits for the key-up command to finish and for the radio to confirm receive.
+A fresh CI-V receive report also allows tuning after a short PTT tap that the
+radio never reported as transmitting.
 
 ### Not available on a networked Icom
 
@@ -266,11 +293,13 @@ An interrupted application shutdown can leave an old network session on the radi
 
 ### Connect by IP fails with a handshake error
 
-The radio is not accepting network control from AetherSDR. The message names the target and the likely cause.
+If the radio does not respond, check its power and network connection. If it connects but the CI-V or audio stream does not start, check the port shown in the message against the radio’s network settings.
 
 1. Check that network (remote) control is enabled on the radio.
 2. Check **Icom user:** and **Icom password:** against the network user configured on the radio.
 3. Behind a NAT router, check that **Icom ports:** matches the three forwarded UDP ports.
+
+If a saved Icom timed out, choose **Retry** in the **Connection failed** dialog once the radio is reachable.
 
 ### The radio is in standby and does not answer
 

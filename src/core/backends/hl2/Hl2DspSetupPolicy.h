@@ -7,7 +7,7 @@
 // failing a connect that would succeed costs more than a late error on a hang.
 // The figures are for one receive chain, which is what an ordinary app connect
 // opens. A connect that passes numRx>1 opens one chain per receiver in this
-// phase (plus the TX chain in the TXA build), and these bounds were not measured
+// phase (plus the TX chain), and these bounds were not measured
 // against that. Receivers added after connect open outside this phase.
 
 #include <cstdint>
