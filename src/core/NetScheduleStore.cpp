@@ -146,7 +146,7 @@ QByteArray NetScheduleStore::serialize(const QList<NetEntry>& nets, const QStrin
     return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
 
-NetScheduleStore::ParseResult NetScheduleStore::parse(const QByteArray& bytes)
+NetScheduleStore::ParseResult NetScheduleStore::parse(const QByteArray& bytes, Source source)
 {
     ParseResult result;
 
@@ -173,7 +173,7 @@ NetScheduleStore::ParseResult NetScheduleStore::parse(const QByteArray& bytes)
                              .arg(kFormatVersion);
     }
 
-    if (!root.value("nets").isArray()) {
+    if (source == Source::SavedSchedule && !root.value("nets").isArray()) {
         result.errors << QStringLiteral("Expected an array of nets.");
         return result;
     }
@@ -181,7 +181,9 @@ NetScheduleStore::ParseResult NetScheduleStore::parse(const QByteArray& bytes)
     for (qsizetype index = 0; index < arr.size(); ++index) {
         const QJsonValue v = arr.at(index);
         if (!v.isObject()) {
-            result.errors << QStringLiteral("Net %1 must be an object.").arg(index + 1);
+            if (source == Source::SavedSchedule) {
+                result.errors << QStringLiteral("Net %1 must be an object.").arg(index + 1);
+            }
             continue;
         }
         NetEntry e = entryFromJson(v.toObject());

@@ -527,8 +527,10 @@ bool editNetEntry(QWidget* parent, NetEntry& entry,
             c.timezone->setCurrentText(entry.timezone);
     }
     if (c.lead->findData(entry.reminderLeadMinutes) < 0) {
-        c.lead->addItem(QStringLiteral("%1 minutes before").arg(entry.reminderLeadMinutes),
-                        entry.reminderLeadMinutes);
+        const QString label = entry.reminderLeadMinutes == 1
+            ? QStringLiteral("1 minute before")
+            : QStringLiteral("%1 minutes before").arg(entry.reminderLeadMinutes);
+        c.lead->addItem(label, entry.reminderLeadMinutes);
     }
     c.lead->setCurrentIndex(c.lead->findData(entry.reminderLeadMinutes));
     c.notes->setText(entry.notes);

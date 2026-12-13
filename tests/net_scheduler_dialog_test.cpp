@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QAbstractSpinBox>
 #include <QApplication>
+#include <QComboBox>
 #include <QImage>
 #include <QLineEdit>
 #include <QMenu>
@@ -179,6 +180,46 @@ private slots:
         const NetEntry saved = store.service.entries().first();
         QCOMPARE(saved.rrule, QStringLiteral("FREQ=WEEKLY;BYDAY=TU"));
         QCOMPARE(saved.reminderLeadMinutes, 17);
+    }
+
+    void modalEditCannotOverwriteANewerRevision()
+    {
+        TestSchedule store;
+        NetEntry net = store.service.entries().first();
+        net.reminderLeadMinutes = 1;
+        QVERIFY(store.service.write("edit", net, net.revision)["ok"].toBool());
+        NetSchedulerDialog dlg(store.service, {});
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        dlg.selectReminder(net.id);
+        QPushButton* edit = buttonByText(dlg, QStringLiteral("Edit…"));
+        QVERIFY(edit);
+        bool sawConflict = false;
+        onNextModal([&](QWidget* editor) {
+            bool singular = false;
+            for (const QComboBox* combo : editor->findChildren<QComboBox*>()) {
+                singular |= combo->currentText() == QStringLiteral("1 minute before");
+            }
+            QVERIFY(singular);
+            NetEntry concurrent = store.service.entries().first();
+            concurrent.name = QStringLiteral("Newer name");
+            QVERIFY(store.service.write("edit", concurrent, concurrent.revision)["ok"].toBool());
+            QPushButton* accept = buttonByText(*editor, QStringLiteral("OK"));
+            QVERIFY(accept);
+            QTimer::singleShot(0, &dlg, [&sawConflict] {
+                auto* notice = qobject_cast<CanonMessageBox*>(QApplication::activeModalWidget());
+                if (notice) {
+                    for (const QLabel* label : notice->findChildren<QLabel*>()) {
+                        sawConflict |= label->text().contains(QStringLiteral("This reminder changed"));
+                    }
+                    notice->reject();
+                }
+            });
+            accept->click();
+        });
+        edit->click();
+        QVERIFY(sawConflict);
+        QCOMPARE(store.service.entries().first().name, QStringLiteral("Newer name"));
     }
 
     void isACanonWorkspaceInTheCanonScope()

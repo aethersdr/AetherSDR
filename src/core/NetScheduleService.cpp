@@ -175,7 +175,7 @@ NetScheduleService::NetScheduleService(const QString& path, QObject* parent)
 QString NetScheduleService::reload()
 {
     QFile file(m_path);
-    if (!file.exists() && m_fileHash.isEmpty()) {
+    if (!file.exists() && m_fileHash.isEmpty() && m_entries.isEmpty()) {
         return {};
     }
     if (!file.open(QIODevice::ReadOnly)) {
@@ -191,7 +191,7 @@ QString NetScheduleService::reload()
     if (hash == m_fileHash) {
         return {};
     }
-    auto parsed = NetScheduleStore::parse(bytes);
+    auto parsed = NetScheduleStore::parse(bytes, NetScheduleStore::Source::SavedSchedule);
     QSet<QString> ids;
     for (NetEntry& e : parsed.nets) {
         if (ids.contains(e.id)) {

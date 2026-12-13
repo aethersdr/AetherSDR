@@ -101,6 +101,10 @@ bool sharedSchedule()
                  "a busy writer refuses the operation before inspecting cached rows");
     busy.unlock();
 
+    const QByteArray mixed = R"({"nets":[false,{"name":"Imported net"}]})";
+    const auto imported = NetScheduleStore::parse(mixed);
+    ok &= expect(imported.ok() && imported.nets.size() == 1 && imported.nets.first().name == "Imported net",
+                 "manual imports still skip non-object rows");
     const QByteArray valid = NetScheduleStore::serialize({sampleNet()});
     const QByteArray duplicate = NetScheduleStore::serialize({sampleNet(), sampleNet()});
     QFile file(path);
@@ -110,7 +114,7 @@ bool sharedSchedule()
         return saved;
     };
     for (const QByteArray& damaged : {duplicate, QByteArray("{"), QByteArray(R"({"nets":{}})"),
-                                      QByteArray(R"({"nets":[false]})")}) {
+                                      mixed}) {
         ok &= expect(replaceFile(damaged), "replace saved file with a damaged schedule");
         const QJsonObject result = first.execute("list", {});
         ok &= expect(result["reason"] == "persist_failed" && result["error"].toString().contains(path),
@@ -141,6 +145,8 @@ bool serviceRoundTrip()
     bool ok = expect(added["ok"].toBool() && !revision.isEmpty(), "confirmed weekly schedule has revision");
     ok &= expect(entry["nextOccurrenceUtc"] != entry["nextReminderUtc"], "start and announcement differ");
     ok &= expect(service.execute("add",params)["entry"] == entry && service.entries().size() == 1, "retry preserves entry");
+    ok &= expect(service.execute("get", {{"id", id}, {"unexpected", 1}})["reason"] == "invalid_field",
+                 "unknown request parameter refused");
     auto invalid = fields;
     invalid["sourceUrl"] = "file:///tmp/test";
     ok &= expect(!service.execute("add",{{"id",NetScheduleStore::newId()},{"fields",invalid}})["ok"].toBool(),
@@ -160,6 +166,7 @@ bool serviceRoundTrip()
              {{"rrule", "FREQ=DAILY;COUNT=3"}},
              {{"rrule", "FREQ=DAILY;INTERVAL=2"}},
              {{"rrule", ""}},
+             {{"rrule", ""}, {"startDate", "2001-01-01"}},
              {{"timezone", "Unknown/City"}},
              {{"timeOfDay", "9:30"}},
              {{"preset", QJsonObject{{"freq", 146.52}, {"mode", "FM bad"}}}},
