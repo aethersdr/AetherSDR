@@ -200,42 +200,101 @@ inline QKeySequence shortcutSequenceFromKeyEvent(const QKeyEvent* ev)
     return QKeySequence(static_cast<int>(modifiers) | ev->key());
 }
 
-// QKeySequence::toString()/fromString() that also name the sided keys. Every
-// persisted or displayed binding goes through these: Qt alone renders a sided
-// key as unparseable text, which would drop it on save/load and CSV import.
-// The defaults mirror Qt's: toString() is PortableText, QKeySequence(QString)
-// parses NativeText.
+// Real Qt keys that Qt cannot name either (#7466): the keyboard map binds the
+// WIN caps to Key_Super_L/R, and QKeySequence::toString() renders them as
+// unparseable text. Kept apart from kShortcutSidedKeys on purpose: these are
+// not sided keys, so the hold-only rule, the generic fallback and the sided
+// bit mask must not see them. nativeName is the NativeText label on Windows;
+// PortableText (saved settings, CSV) is always `name`, so a binding moves
+// between platforms, and either spelling parses back everywhere.
+struct ShortcutNamedKey {
+    Qt::Key key;
+    const char* name;         // saved text, and displayed text off Windows
+    const char* nativeName;   // displayed text on Windows
+};
+
+inline constexpr ShortcutNamedKey kShortcutNamedKeys[] = {
+    {Qt::Key_Super_L, "Left Super", "Left Win"},
+    {Qt::Key_Super_R, "Right Super", "Right Win"},
+};
+
+// The name shortcutKeyText() gives a key, or nullptr when Qt's own text
+// serves.
+inline const char* shortcutKeyName(int key, QKeySequence::SequenceFormat format)
+{
+    for (const auto& s : kShortcutSidedKeys) {
+        if (s.key == key)
+            return s.name;
+    }
+    for (const auto& n : kShortcutNamedKeys) {
+        if (n.key != key)
+            continue;
+#ifdef Q_OS_WIN
+        if (format == QKeySequence::NativeText)
+            return n.nativeName;
+#else
+        Q_UNUSED(format);
+#endif
+        return n.name;
+    }
+    return nullptr;
+}
+
+// QKeySequence::toString()/fromString() that also name the sided keys and the
+// Super keys. Every persisted or displayed binding goes through these: Qt
+// alone renders them as unparseable text, which would drop the binding on
+// save/load and CSV import. The defaults mirror Qt's: toString() is
+// PortableText, QKeySequence(QString) parses NativeText.
 inline QString shortcutKeyText(const QKeySequence& seq,
                                QKeySequence::SequenceFormat format = QKeySequence::PortableText)
 {
-    if (seq.count() == 1 && isShortcutSidedKey(seq[0].key())) {
-        for (const auto& s : kShortcutSidedKeys) {
-            if (s.key != seq[0].key())
-                continue;
+    if (seq.count() == 1) {
+        if (const char* name = shortcutKeyName(seq[0].key(), format)) {
             // Let Qt render any modifier prefix in the requested format.
             QString prefix = QKeySequence(seq[0].keyboardModifiers() | Qt::Key_F35)
                                  .toString(format);
             prefix.chop(3);   // "F35"
-            return prefix + QLatin1String(s.name);
+            return prefix + QLatin1String(name);
         }
     }
     return seq.toString(format);
 }
 
+// Parses "<modifier prefix><name>" for one key name; an empty sequence when
+// the text does not end in the name or the prefix is not modifiers only.
+// Serves both the sided-key and the named-key tables.
+inline QKeySequence shortcutKeyFromTextWithName(const QString& text, Qt::Key key,
+                                                const char* rawName,
+                                                QKeySequence::SequenceFormat format)
+{
+    const QLatin1String name(rawName);
+    if (!text.endsWith(name, Qt::CaseInsensitive))
+        return {};
+    const QString prefix = text.left(text.size() - name.size());
+    if (prefix.isEmpty())
+        return QKeySequence(key);
+    const QKeySequence mods =
+        QKeySequence::fromString(prefix + QLatin1String("F35"), format);
+    if (mods.count() == 1 && mods[0].key() == Qt::Key_F35)
+        return QKeySequence(mods[0].keyboardModifiers() | key);
+    return {};
+}
+
 inline QKeySequence shortcutKeyFromText(const QString& text,
                                         QKeySequence::SequenceFormat format = QKeySequence::NativeText)
 {
+    // No name in either table is a suffix of another, so order is safe.
     for (const auto& s : kShortcutSidedKeys) {
-        const QLatin1String name(s.name);
-        if (!text.endsWith(name, Qt::CaseInsensitive))
-            continue;
-        const QString prefix = text.left(text.size() - name.size());
-        if (prefix.isEmpty())
-            return QKeySequence(s.key);
-        const QKeySequence mods =
-            QKeySequence::fromString(prefix + QLatin1String("F35"), format);
-        if (mods.count() == 1 && mods[0].key() == Qt::Key_F35)
-            return QKeySequence(mods[0].keyboardModifiers() | s.key);
+        const QKeySequence seq = shortcutKeyFromTextWithName(text, s.key, s.name, format);
+        if (!seq.isEmpty())
+            return seq;
+    }
+    for (const auto& n : kShortcutNamedKeys) {
+        for (const char* name : {n.name, n.nativeName}) {
+            const QKeySequence seq = shortcutKeyFromTextWithName(text, n.key, name, format);
+            if (!seq.isEmpty())
+                return seq;
+        }
     }
     return QKeySequence::fromString(text, format);
 }
