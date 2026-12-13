@@ -87,21 +87,71 @@ acceptable on the development branch and disappears when V1 is deleted.
 Kept deliberately minimal. Anything here must be re-applied on the next
 re-vendor.
 
-> **The set below was MEASURED, not recalled, at the 2026-10-10 re-vendor** — our
-> `src/` was diffed against the upstream tarball (CRLF-normalised) before and
-> after. Result both times: **10 deleted tool files, 0 added, exactly 1 modified
-> (`rade_api.h`)**. Re-run that comparison as the control on any future re-vendor;
-> it is the only thing that proves a delta was not silently dropped.
+> **The set below was MEASURED, not recalled.** Reproduce it with:
 >
-> The `rade_api.h` delta also does **not** textually collide with upstream's
-> changes — ours sits at lines ~39–67, upstream's hunks all start at line 76 or
-> later — so re-applying it is mechanical rather than a merge.
+> ```
+> python -I scripts/setup/rade-v2-vendor-delta.py \
+>     third_party/radae_v2 <extracted rade_c tarball>
+> ```
+>
+> Run it twice on a re-vendor: against the OLD pin, which gives your true local
+> deltas, and against the NEW pin, which should equal that set once the
+> re-vendor is complete. It is the only thing that proves a delta was not
+> silently dropped, because a dropped delta is invisible -- the build still
+> succeeds and the tests still pass.
+>
+> **At `c8a3dc15` (measured 2026-10-10, re-derived 2026-12-13 by the script
+> above, identical both times): `src/` 10 deleted, 0 added, exactly 1 modified
+> (`rade_api.h`).**
+>
+> The `rade_api.h` delta does **not** textually collide with upstream's changes
+> -- ours sits at lines ~39-67, and the only hunk between `c8a3dc15` and
+> `79e3374f` is `@@ -171,13 +171,30 @@` -- so re-applying it stays mechanical
+> rather than a merge.
+>
+> ### The 2026-10-10 control was `src/`-only, and that hid two deltas
+>
+> The re-derivation found `cmake/` carries **1 deleted + 1 added** that the
+> recorded control never covered: `toolchain-mingw64.cmake` dropped (MinGW
+> retired 2026-10-17) and `PatchOpusForV2.cmake` added (the second Opus patch,
+> see below). Neither was at risk of being lost, but neither was under control
+> either. The script now checks `src/`, `cmake/` and the three verbatim root
+> files (`LICENSE`, `RadeAPIUse.md`, `CMakeLists.upstream.txt`).
+>
+> ### Expected set at `79e3374f` -- the next re-vendor target
+>
+> `79e3374f` is `main` as of 2026-11-30 and is **what freedv-backend pins**
+> (`cmake/BuildRADE.cmake`, `RADE_C_GIT_TAG`, its CI green 2026-12-03), so
+> moving there preserves the interop property this file opens with.
+>
+> | scope | deleted | added | modified |
+> |---|---|---|---|
+> | `src/` | **12** | 0 | 1 (`rade_api.h`) |
+> | `cmake/` | 1 | 1 | 0 |
+> | root files | 0 | 0 | 0 |
+>
+> `src/` goes from 10 to 12 because PR #37 renamed the two demo programs we
+> vendor but never compile -- `radae_rx.c`/`radae_tx.c` became
+> `rade_rx_iq.c`/`rade_tx_iq.c` -- and they should be dropped with the rest of
+> the tool programs rather than carried under new names. `RADE_SOURCES` in the
+> top-level `CMakeLists.txt` is enumerated by hand and has never included them.
+>
+> Upstream also added a `test/` directory (11 files) at `79e3374f`. It is **not
+> vendored**: the ctests need a `radae` Python checkout pinned at `RADAE_REF`.
+>
+> Note `src/CMakeLists.txt` is vendored but **never used** -- we do not
+> `add_subdirectory()` it, exactly as with `CMakeLists.upstream.txt`. It will
+> show as MODIFIED against any newer upstream and that is expected drift, not a
+> local delta.
 
 1. **Upstream test/tool programs removed** — not built by AetherSDR:
    `rade_ber_test.c`, `rade_bpf_test.c`, `rade_dec_v2_test.c`,
    `rade_enc_v2_test.c`, `rade_v1_text_test.c`, `rade_v2_text_test.c`,
    `rade_tx_wav.c`, `rade_rx_wav.c`, `real2iq.c`, `lpcnet_demo.c`.
    (V1's vendoring does not build `lpcnet_demo.c` either.)
+   At `79e3374f` this list gains `rade_rx_iq.c` and `rade_tx_iq.c` — PR #37's
+   renames of `radae_rx.c`/`radae_tx.c`, which we currently vendor and never
+   compile — for 12 in total.
 2. **Upstream `CMakeLists.txt` kept as `CMakeLists.upstream.txt`** — reference
    only; AetherSDR drives the build from its own top-level `CMakeLists.txt`,
    as it does for V1.
