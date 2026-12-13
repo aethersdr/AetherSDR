@@ -449,6 +449,13 @@ TciServer::TciServer(RadioModel* model, QObject* parent)
                 m_pendingRouteCommands.clear();
                 m_routeTransitionInFlight = false;
                 ++m_routeTransitionGeneration;
+                // A key-up the radio accepted but never confirmed is answered:
+                // its confirmation timer stands down once this state is cleared.
+                if (m_tciPttRequestedOn && !m_tciPttConfirmedOn && m_tciPttClient) {
+                    const QPointer<TciServer> self(this);
+                    replyText(m_tciPttClient, QStringLiteral("trx:%1,false;").arg(m_tciPttTrx));
+                    if (!self) { return; }
+                }
                 m_tciPttRequestedOn = false;
                 m_tciPttConfirmedOn = false;
                 m_tciPttCancelPending = false;
@@ -2968,6 +2975,13 @@ void TciServer::drainDeferredRoutingAndPtt()
         return;
     }
     if (m_pendingTrxRequest->waitingForDax) { return; }
+    // Transmit admission is closed while the radio's session ends, and
+    // RadioModel reports receive before it reports the disconnect. Refuse the
+    // key-up here rather than replay it into a session that cannot key.
+    if (m_model && m_model->isTxSessionClosing()) {
+        declinePendingKeyUp("the radio's session is ending");
+        return;
+    }
     // A delayed event loop can deliver a readback before an overdue timer.
     if (m_pendingTrxRequest->heldForRelease && m_pendingTrxRequest->releaseDeadline.hasExpired()) {
         declinePendingKeyUp(kHeldKeyUpTimedOut);

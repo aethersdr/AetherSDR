@@ -252,6 +252,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // True from a session's teardown until the next connect: transmit
+    // admission is closed for that whole span.
+    bool  isTxSessionClosing() const { return m_txSessionClosing; }
     // True when the interlock's tx_client_handle is this client (or has
     // never been reported) — false only when another client provably owns
     // the transmitter. See the interlock status parse.

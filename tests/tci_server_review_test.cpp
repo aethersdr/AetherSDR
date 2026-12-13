@@ -2611,6 +2611,7 @@ public:
             return false;
         }
         const QStringList log = captureCatLog([&] {
+            f.model.m_txSessionClosing = true;
             f.model.m_radioTransmitting = false;
             f.server.onRadioTransmittingChanged(false);
             emit f.model.connectionStateChanged(false);
@@ -2644,6 +2645,7 @@ public:
         f.model.m_family = QStringLiteral("icom");
         f.send(false);
         const quint64 generation = f.server.m_icomUnkeySettle.activeGeneration();
+        f.model.m_txSessionClosing = true;
         f.model.m_radioTransmitting = false;
         f.server.onRadioTransmittingChanged(false);
         emit f.model.connectionStateChanged(false);
@@ -2660,7 +2662,9 @@ public:
                         f.server.m_icomUnkeySettle.isSettling() ? 1 : 0, timedOut ? 1 : 0);
             return false;
         }
-        // Reconnected; the radio still reports receive.
+        // Reconnected (onConnected() reopens TX admission); the radio still
+        // reports receive.
+        f.model.m_txSessionClosing = false;
         emit f.model.connectionStateChanged(true);
         const QStringList log = captureCatLog([&] {
             f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
@@ -2706,6 +2710,7 @@ public:
                         qPrintable(trxLines().join(QLatin1Char(' '))));
             return false;
         }
+        f.model.m_txSessionClosing = true;
         f.model.m_radioTransmitting = false;
         f.server.onRadioTransmittingChanged(false);
         emit f.model.connectionStateChanged(false);
@@ -2745,6 +2750,7 @@ public:
             std::printf("      key-up was not queued behind the route change on its own request\n");
             return false;
         }
+        f.model.m_txSessionClosing = true;
         f.model.m_radioTransmitting = false;
         f.server.onRadioTransmittingChanged(false);
         emit f.model.connectionStateChanged(false);
@@ -2757,6 +2763,117 @@ public:
                         qPrintable(answers.join(QLatin1Char(' '))),
                         f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
                         state && state->pttRequest.valid() ? 1 : 0);
+            return false;
+        }
+        return true;
+    }
+
+    // Any radio: the owner's key-up held during its own unkey when the radio
+    // disconnects. RadioModel closes TX admission, reports receive, then the
+    // disconnect; the receive edge must refuse the key-up, not replay it.
+    static bool radioDisconnectRefusesOwnersHeldKeyUp()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        if (!f.server.m_pendingTrxRequest || !f.server.m_pendingTrxRequest->heldForRelease) {
+            std::printf("      owner's key-up during its unkey was not held\n");
+            return false;
+        }
+        const QStringList log = captureCatLog([&] {
+            f.model.m_txSessionClosing = true;
+            f.model.m_radioTransmitting = false;
+            f.server.onRadioTransmittingChanged(false);
+            emit f.model.connectionStateChanged(false);
+        });
+        const qsizetype replays = log.filter(QStringLiteral("cannot be resolved")).size();
+        if (f.server.m_pendingTrxRequest || f.replies != QStringList{QStringLiteral("trx:0,false;")}
+            || replays != 0) {
+            std::printf("      radio disconnect: owner=[%s] held=%d replays=%lld\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
+                        static_cast<long long>(replays));
+            return false;
+        }
+        return true;
+    }
+
+    // A key-up queued behind a cancelled late key-up when the radio
+    // disconnects: the receive edge clears the cancel and must refuse the
+    // queued key-up, not replay it. Registered, so the retire is seen.
+    static bool radioDisconnectRefusesKeyUpQueuedBehindCancel()
+    {
+        // Declared before the fixture: the registered socket outlives the server.
+        QStringList replies;
+        TciClient other;
+        other.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        ReleaseFixture f;
+        // The owner's key-up was accepted, then aborted before the radio
+        // confirmed it: a late keyed edge may still come, so key-ups queue.
+        f.server.m_tciPttConfirmedOn = false;
+        f.server.m_tciPttRequestedOn = true;
+        f.server.abortTciPtt();
+        TciServer::ClientState registration;
+        registration.socket = &other;
+        registration.txProducer = f.model.registerTxProducer(&other);
+        f.server.m_clients.append(registration);
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
+        const TciServer::ClientState* state = f.server.clientStateFor(&other);
+        if (!f.server.m_tciPttCancelPending || !f.server.m_pendingTrxRequest
+            || f.server.m_pendingTrxRequest->heldForRelease || !state || !state->pttRequest.valid()) {
+            std::printf("      key-up was not queued behind the cancel: cancel=%d queued=%d\n",
+                        f.server.m_tciPttCancelPending ? 1 : 0,
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+            return false;
+        }
+        const QStringList log = captureCatLog([&] {
+            f.model.m_txSessionClosing = true;
+            f.model.m_radioTransmitting = false;
+            f.server.onRadioTransmittingChanged(false);
+            emit f.model.connectionStateChanged(false);
+        });
+        state = f.server.clientStateFor(&other);
+        const qsizetype replays = log.filter(QStringLiteral("cannot be resolved")).size();
+        const QStringList answers = replies.filter(QStringLiteral("trx:1,"));
+        if (f.server.m_pendingTrxRequest || answers != QStringList{QStringLiteral("trx:1,false;")}
+            || replays != 0 || !state || state->pttRequest.valid()) {
+            std::printf("      radio disconnect: answers=[%s] queued=%d replays=%lld requestLive=%d\n",
+                        qPrintable(answers.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
+                        static_cast<long long>(replays),
+                        state && state->pttRequest.valid() ? 1 : 0);
+            return false;
+        }
+        return true;
+    }
+
+    // A key-up the radio accepted but never confirmed when it disconnects:
+    // the owner is answered, since no confirmation and no time-out reply
+    // will come once the state is cleared.
+    static bool radioDisconnectAnswersUnconfirmedKeyUp()
+    {
+        ReleaseFixture f;
+        f.server.m_tciPttConfirmedOn = false;
+        f.server.m_tciPttRequestedOn = true;
+        f.server.m_tciPttTrx = 0;
+        f.model.m_txSessionClosing = true;
+        f.model.m_radioTransmitting = false;
+        f.server.onRadioTransmittingChanged(false);
+        if (!f.replies.isEmpty() || !f.server.m_tciPttRequestedOn) {
+            std::printf("      receive edge ended the unconfirmed key-up: [%s]\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        emit f.model.connectionStateChanged(false);
+        if (f.replies != QStringList{QStringLiteral("trx:0,false;")}
+            || f.server.m_tciPttRequestedOn || f.server.m_tciPttClient) {
+            std::printf("      radio disconnect: owner=[%s] requested=%d owner=%d\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        f.server.m_tciPttRequestedOn ? 1 : 0,
+                        f.server.m_tciPttClient ? 1 : 0);
             return false;
         }
         return true;
@@ -4580,12 +4697,19 @@ int main(int argc, char** argv)
     std::printf("%s  radio disconnect after a settle timeout reports the unkey\n", radioDropUnkey ? "PASS" : "FAIL");
     const bool radioDropQueued = AetherSDR::TciServerReviewTest::radioDisconnectRefusesQueuedKeyUp();
     std::printf("%s  radio disconnect refuses a queued key-up\n", radioDropQueued ? "PASS" : "FAIL");
+    const bool radioDropOwnHeld = AetherSDR::TciServerReviewTest::radioDisconnectRefusesOwnersHeldKeyUp();
+    std::printf("%s  radio disconnect refuses the owner's held key-up at the receive edge\n", radioDropOwnHeld ? "PASS" : "FAIL");
+    const bool radioDropCancel = AetherSDR::TciServerReviewTest::radioDisconnectRefusesKeyUpQueuedBehindCancel();
+    std::printf("%s  radio disconnect refuses a key-up queued behind a cancel\n", radioDropCancel ? "PASS" : "FAIL");
+    const bool radioDropUnconfirmed = AetherSDR::TciServerReviewTest::radioDisconnectAnswersUnconfirmedKeyUp();
+    std::printf("%s  radio disconnect answers an unconfirmed key-up\n", radioDropUnconfirmed ? "PASS" : "FAIL");
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
         && workerStall && lateKeyAbort && inputFence && validProfile
         && icomTimely && icomExpired && icomOverdue && icomCancel && icomTeardown
         && icomRetire && icomLatePress && icomOtherTrx && heldOtherTrx && heldTeardown
         && radioDropHeld && radioDropSettle && radioDropUnkey && radioDropQueued
+        && radioDropOwnHeld && radioDropCancel && radioDropUnconfirmed
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
         && heldDeadline && releaseEnds && heldDisplaces && heldGone
         && heldTimerScoped && freeDvModeAliases
