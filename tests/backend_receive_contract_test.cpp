@@ -581,6 +581,19 @@ void remainingModelControls()
                   "Icom CW settings queue CI-V writes only on supported models");
         }
     }
+    // No profile declares CWK for this identity, so the keyer stays off even with transmit.
+    icom::IcomModel unprofiled = *icom::modelForId(0xA4);
+    unprofiled.civAddress = 0x01;
+    for (const TransmitControlRequest& request : cwRequests) {
+        icom::IcomCivBackend backend;
+        Access::prepare(backend);
+        Access::selectModel(backend, unprofiled);
+        check(backend.capabilities().canTransmit && !backend.capabilities().hasRadioSideCwKeyer,
+              "a transmit-capable Icom without a CWK profile advertises no keyer");
+        check(backend.requestTransmitControl(request) == ReceiveDispatch::Unsupported
+                  && Access::queuedCount(backend) == 0,
+              "a transmit-capable Icom without a CWK profile refuses CW settings");
+    }
     // IC-705 command list: RF power 14 0A, mic gain 14 0B, CW pitch 14 09.
     for (const auto field : {SF::Rit, SF::Xit}) {
         for (const int hz : {-20'000, 20'000}) {
