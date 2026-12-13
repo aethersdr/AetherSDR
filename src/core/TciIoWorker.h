@@ -7,6 +7,9 @@
 #include "TciKeepAlive.h"
 #include "TciRxConverter.h"
 #include "TxCoordinator.h"
+#include "DaxTxFeedCounters.h"
+#include <atomic>
+#include <memory>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
@@ -96,6 +99,11 @@ public:
     void resetTxChronoStallStats();
     void acknowledgeLevel(int channel);
     QJsonObject cachedChronoSnapshot() const;
+    // TX audio frames received from clients, how many went on to AudioEngine,
+    // and how many stopped here and why. Atomic, so any thread may read it,
+    // and shared so a reader can outlive this worker (#4640).
+    QJsonObject txAudioSnapshot() const { return m_txAudio->toJson(); }
+    std::shared_ptr<const TciTxAudioCounters> txAudioCounters() const { return m_txAudio; }
     static quint64 rxRouteKey(bool dax, int id)
     { return (quint64(dax) << 32) | static_cast<quint32>(id); }
 
@@ -216,6 +224,8 @@ private:
     bool m_accepting{true};
     QTimer m_txChronoTimer;
     quint64 m_txClient{0};
+    void noteTxAudioDrop(TciTxAudioDrop drop);
+    std::shared_ptr<TciTxAudioCounters> m_txAudio{std::make_shared<TciTxAudioCounters>()};
     int m_txChronoTrx{0};
     TxCoordinator::Context m_tciTxContext;
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};

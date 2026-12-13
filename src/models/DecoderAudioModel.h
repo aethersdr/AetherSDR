@@ -18,7 +18,7 @@ class SliceModel;
 class DecoderAudioModel final : public QObject {
     Q_OBJECT
 public:
-    enum class Consumer { Cw, Rtty, Ax25, NativeAsr };
+    enum class Consumer { Cw, Rtty, Ax25, NativeAsr, TuningIndicator };
     // Bound means an input subscription exists, not that PCM has arrived.
     // SharedRxAudio is bound too: a DAX-capable radio with no channel assigned
     // to the selected slice decodes the radio's shared receive stream instead,
@@ -37,6 +37,8 @@ signals:
     void nativePcmReady(const AetherSDR::PcmFrame& frame);
     void pcmReady(const AetherSDR::DecoderPcmBlock& block);
     void sourceReset();
+    // The tuning indicator can project its current reading across a retune.
+    void frequencyRetuned(double mhz);
     void routeStatusChanged();
 
 private:

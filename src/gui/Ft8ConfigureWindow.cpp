@@ -165,7 +165,7 @@ Ft8ConfigureWindow::Ft8ConfigureWindow(RadioModel* model, QWidget* parent)
 
     // An FT8 cycle leaves about two seconds to decode in, and on a 1-core
     // radio that is tight enough to be worth showing: an operator who sees
-    // decodes running over the budget knows why cycles are being missed.
+    // decodes running over the budget knows why captures are being lost.
     m_decodeLabel = roleLabel(QString(), "hint", body);
     m_decodeLabel->setAlignment(Qt::AlignCenter);
     m_decodeLabel->setAccessibleName(tr("Decode time against the cycle budget"));
@@ -226,44 +226,17 @@ Ft8ConfigureWindow::Ft8ConfigureWindow(RadioModel* model, QWidget* parent)
     m_antennaCombo = new QComboBox(body);
     m_antennaCombo->setAccessibleName(tr("Receive antenna"));
     // RadioModel fills its antenna list from a panadapter's status, which can
-    // arrive after this window is built, so the list is filled now and on
-    // every change. A rebuild keeps the selection, including an antenna the
-    // radio doesn't list (ft8::antennaChoices).
-    auto fillAntennas = [this] {
-        if (!m_model) {
-            return;
-        }
-        const QString keep = m_antennaCombo->currentData().toString();
-        const QStringList radio = m_model->antennaList();
-        const QStringList want = ft8::antennaChoices(radio, keep);
-        QStringList shown;
-        for (int i = 1; i < m_antennaCombo->count(); ++i) {
-            shown.append(m_antennaCombo->itemData(i).toString());
-        }
-        if (shown == want) {
-            return;   // nothing new; do not disturb a selection mid-edit
-        }
-        const QSignalBlocker block(m_antennaCombo);
-        m_antennaCombo->clear();
-        m_antennaCombo->addItem(tr("Radio default"), QString());
-        for (const QString& ant : want) {
-            m_antennaCombo->addItem(radio.contains(ant) ? m_model->antennaDisplayName(ant) : ant, ant);
-        }
-        const int idx = m_antennaCombo->findData(keep);
-        m_antennaCombo->setCurrentIndex(idx >= 0 ? idx : 0);
-    };
+    // arrive after this window is built, so the list is filled now, on every
+    // change, and whenever the receiver's settings are read.
     fillAntennas();
     if (m_model) {
-        connect(m_model, &RadioModel::antListChanged, this,
-                [fillAntennas](const QStringList&) { fillAntennas(); });
+        connect(m_model, &RadioModel::antListChanged, this, [this](const QStringList&) { fillAntennas(); });
     }
     m_daxCombo = new QComboBox(body);
     m_daxCombo->setAccessibleName(tr("DAX channel"));
     m_daxCombo->setAccessibleDescription(tr("The DAX audio channel the receiver uses for its own slice. "
                                             "It must differ from any other receiver's: the WSPR receiver starts on 4, this one on 3."));
-    for (const int ch : ft8::daxChoices(0)) {
-        m_daxCombo->addItem(QString::number(ch), ch);
-    }
+    fillDaxChannels();
     addKey(rgrid, 0, 0, tr("BAND"), m_bandCombo);
     addKey(rgrid, 0, 2, tr("ANTENNA"), m_antennaCombo);
     addKey(rgrid, 1, 0, tr("DAX CHANNEL"), m_daxCombo);
@@ -358,6 +331,72 @@ Ft8ConfigureWindow::Ft8ConfigureWindow(RadioModel* model, QWidget* parent)
     load();
 }
 
+Ft8ConfigureWindow* Ft8ConfigureWindow::showFor(RadioModel* model, QWidget* parent)
+{
+    static QPointer<Ft8ConfigureWindow> open;
+    if (open) {
+        open->raise();
+        open->activateWindow();
+        return open;
+    }
+    auto* window = new Ft8ConfigureWindow(model, parent);
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    open = window;
+    window->show();
+    return window;
+}
+
+void Ft8ConfigureWindow::fillAntennas()
+{
+    const QString saved = m_loaded ? m_loaded->rxant : QString();
+    const QString keep = m_antennaCombo->currentData().toString();
+    const QStringList radio = m_model ? m_model->antennaList() : QStringList();
+    const QStringList want = ft8::antennaChoices(radio, saved);
+    QStringList shown;
+    for (int i = 1; i < m_antennaCombo->count(); ++i) {
+        shown.append(m_antennaCombo->itemData(i).toString());
+    }
+    if (m_antennaCombo->count() > 0 && shown == want) {
+        return;   // nothing new; do not disturb a selection mid-edit
+    }
+    const QSignalBlocker block(m_antennaCombo);
+    m_antennaCombo->clear();
+    m_antennaCombo->addItem(tr("Radio default"), QString());
+    for (const QString& ant : want) {
+        m_antennaCombo->addItem(m_model && radio.contains(ant) ? m_model->antennaDisplayName(ant) : ant, ant);
+    }
+    // The selection, else the saved antenna, else the radio's default.
+    int idx = m_antennaCombo->findData(keep);
+    if (idx < 0) {
+        idx = m_antennaCombo->findData(saved);
+    }
+    m_antennaCombo->setCurrentIndex(qMax(0, idx));
+}
+
+void Ft8ConfigureWindow::fillDaxChannels()
+{
+    const int saved = m_loaded ? m_loaded->daxChannel : 0;
+    const QList<int> want = ft8::daxChoices(saved);
+    QList<int> shown;
+    for (int i = 0; i < m_daxCombo->count(); ++i) {
+        shown.append(m_daxCombo->itemData(i).toInt());
+    }
+    if (shown == want) {
+        return;
+    }
+    const int keep = m_daxCombo->currentData().toInt();
+    const QSignalBlocker block(m_daxCombo);
+    m_daxCombo->clear();
+    for (const int ch : want) {
+        m_daxCombo->addItem(QString::number(ch), ch);
+    }
+    int idx = m_daxCombo->findData(keep);
+    if (idx < 0) {
+        idx = m_daxCombo->findData(saved);
+    }
+    m_daxCombo->setCurrentIndex(qMax(0, idx));
+}
+
 void Ft8ConfigureWindow::load()
 {
     if (!m_model || !m_model->isConnected()
@@ -385,21 +424,13 @@ void Ft8ConfigureWindow::showConfig(const Ft8Config& config, bool claimed)
     if (band >= 0) {
         m_bandCombo->setCurrentIndex(band);
     }
-    int ant = m_antennaCombo->findData(config.rxant);
-    if (ant < 0 && !config.rxant.isEmpty()) {
-        // The receiver is on an antenna this radio did not list; keep it
-        // rather than silently moving the receiver somewhere else.
-        m_antennaCombo->addItem(config.rxant, config.rxant);
-        ant = m_antennaCombo->count() - 1;
-    }
-    m_antennaCombo->setCurrentIndex(ant < 0 ? 0 : ant);
-    int dax = m_daxCombo->findData(config.daxChannel);
-    if (dax < 0 && ft8::daxChoices(config.daxChannel).contains(config.daxChannel)) {
-        // A channel the receiver accepts and this list doesn't offer; keep it
-        // so Apply doesn't move the receiver to another channel.
-        m_daxCombo->addItem(QString::number(config.daxChannel), config.daxChannel);
-        dax = m_daxCombo->count() - 1;
-    }
+    // The lists follow the saved settings: an antenna the radio doesn't list
+    // or a DAX channel 5 to 8 is offered while the receiver is on it, so Apply
+    // doesn't move the receiver, and is gone once it is saved elsewhere.
+    fillAntennas();
+    fillDaxChannels();
+    m_antennaCombo->setCurrentIndex(qMax(0, m_antennaCombo->findData(config.rxant)));
+    const int dax = m_daxCombo->findData(config.daxChannel);
     if (dax >= 0) {
         m_daxCombo->setCurrentIndex(dax);
     }
@@ -427,7 +458,9 @@ void Ft8ConfigureWindow::showStatus(const Ft8Status& st)
                                                      : tr("From the radio: %1").arg(st.grid));
 
     // The newest cycle's decode time against the budget, and what running
-    // over has cost: the cycles the receiver counts as never captured.
+    // over has cost. The receiver counts only the captures it lost because an
+    // earlier decode was still running, so the line says that and not
+    // "missed", which would also cover cycles lost for any other reason.
     if (st.cycles.isEmpty()) {
         m_decodeLabel->setText(QString());
         return;
@@ -438,7 +471,7 @@ void Ft8ConfigureWindow::showStatus(const Ft8Status& st)
         : tr("Last decode %1 ms, target %2 ms.").arg(c.decodeMs).arg(kDecodeBudgetMs);
     if (st.skippedCycles > 0) {
         decode += QLatin1Char(' ')
-            + tr("%n cycle(s) missed since the receiver started.", nullptr,
+            + tr("%n capture(s) lost to a long decode since the receiver started.", nullptr,
                  static_cast<int>(qMin<qint64>(st.skippedCycles, 1000000)));
     }
     m_decodeLabel->setText(decode);

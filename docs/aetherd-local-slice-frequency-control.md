@@ -112,7 +112,10 @@ For a TX-capable backend, initial/default false TX state is insufficient. The
 target requires explicit idle readback and refuses while the radio or local
 transmit/MOX/TUNE state is active. Active TX, backend replacement and connection
 transitions invalidate idle knowledge. A falling command edge alone cannot
-restore it. This is conservative receive admission, **not the Stage 4 transmit
+restore it. After local key-up on an Icom, a fresh confirmed RX report can
+restore tuning with local TX ownership retained, including when the radio never
+reported TX or had already returned to RX. Key-up delivery and in-flight writes
+must finish first. This is conservative receive admission, **not the Stage 4 transmit
 arbiter**: asynchronous external PTT can always change after the last report.
 
 The `txSlice` designation is not itself a refusal condition. An explicit receive

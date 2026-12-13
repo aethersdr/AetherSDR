@@ -48,6 +48,20 @@ int main(int argc, char** argv)
 
     // ---- the non-secret document round-trips ------------------------------
     IcomSettings::reset();
+    check(!IcomSettings::standbyOnDisconnect(), "standby defaults off");
+    AppSettings::instance().setValue(QStringLiteral("Icom"),
+                                     QStringLiteral(R"({"wakeOnConnect":true})"));
+    check(IcomSettings::wakeOnConnect() && !IcomSettings::standbyOnDisconnect(),
+          "a saved wake-only preference does not authorize standby");
+    IcomSettings::setStandbyOnDisconnect(true);
+    check(IcomSettings::wakeOnConnect() && IcomSettings::standbyOnDisconnect(),
+          "enabling standby preserves the wake preference");
+    IcomSettings::setWakeOnConnect(false);
+    check(!IcomSettings::wakeOnConnect() && IcomSettings::standbyOnDisconnect(),
+          "disabling wake preserves an explicit standby preference");
+    IcomSettings::setStandbyOnDisconnect(false);
+    check(!IcomSettings::standbyOnDisconnect(), "standby can be turned off independently");
+
     // Every Icom connect saves the region combo. The default (Japan / other)
     // is the absence of an entry, so an IC-705 connect stores nothing.
     IcomSettings::setIc7110Market("ic-705.local", 50001, "");

@@ -11,6 +11,7 @@
 #include "FreeDvReporterDialog.h"
 #include "GuardedSlider.h"
 #include "SpotAutoScroll.h"
+#include "SpotBands.h"
 #include "core/DxClusterClient.h"
 #include "core/DxSpotLineParser.h"
 #include "core/GoClusterSettings.h"
@@ -219,7 +220,7 @@ QVariant SpotTableModel::data(const QModelIndex& index, int role) const
         case ColMode:    return extractMode(spot.comment);
         case ColComment: return spot.comment;
         case ColSpotter: return spot.spotterCall;
-        case ColBand:    return bandForFreq(spot.freqMhz);
+        case ColBand:    return SpotBands::bandForFrequency(spot.freqMhz);
         case ColSource:  return spot.source;
         }
     }
@@ -306,23 +307,6 @@ void SpotTableModel::clear()
     beginResetModel();
     m_spots.clear();
     endResetModel();
-}
-
-QString SpotTableModel::bandForFreq(double mhz)
-{
-    if (mhz >= 1.8   && mhz <= 2.0)    return "160m";
-    if (mhz >= 3.5   && mhz <= 4.0)    return "80m";
-    if (mhz >= 5.0   && mhz <= 5.5)    return "60m";
-    if (mhz >= 7.0   && mhz <= 7.3)    return "40m";
-    if (mhz >= 10.1  && mhz <= 10.15)  return "30m";
-    if (mhz >= 14.0  && mhz <= 14.35)  return "20m";
-    if (mhz >= 18.068 && mhz <= 18.168) return "17m";
-    if (mhz >= 21.0  && mhz <= 21.45)  return "15m";
-    if (mhz >= 24.89 && mhz <= 24.99)  return "12m";
-    if (mhz >= 28.0  && mhz <= 29.7)   return "10m";
-    if (mhz >= 50.0  && mhz <= 54.0)   return "6m";
-    if (mhz >= 144.0 && mhz <= 148.0)  return "2m";
-    return "";
 }
 
 // ── BandFilterProxy ─────────────────────────────────────────────────────────
@@ -2055,16 +2039,7 @@ void DxClusterDialog::buildFt8Tab(QTabWidget* tabs)
     spec.load = [] { return wspr::loadSpotHubSettings(QLatin1String(kFt8SpotHubKey)); };
     spec.save = [](const WsprSpotHubSettings& s) { wspr::saveSpotHubSettings(s, QLatin1String(kFt8SpotHubKey)); };
     spec.configure = [this] {
-        static QPointer<Ft8ConfigureWindow> open;
-        if (open) {
-            open->raise();
-            open->activateWindow();
-            return;
-        }
-        auto* window = new Ft8ConfigureWindow(m_radioModel, this);
-        window->setAttribute(Qt::WA_DeleteOnClose);
-        open = window;
-        window->show();
+        Ft8ConfigureWindow::showFor(m_radioModel, this);
     };
     spec.toggle = [this] {
         if (!m_ft8Feed) {
@@ -2790,18 +2765,16 @@ void DxClusterDialog::buildSpotListTab(QTabWidget* tabs)
     m_proxyModel->setSourceModel(m_spotModel);
     m_proxyModel->setSortRole(Qt::UserRole);
 
-    static constexpr const char* bands[] = {
-        "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m"
-    };
+    // One checkbox for every band the Band column can show (#7742).
     auto& sf = AppSettings::instance();
-    for (const char* band : bands) {
+    for (const QString& band : SpotBands::filterBands()) {
         auto* cb = new QCheckBox(band);
         QString key = QString("SpotBandFilter_%1").arg(band);
         bool on = sf.value(key, "True").toString() == "True";
         cb->setChecked(on);
         if (!on)
-            m_proxyModel->setBandVisible(QString(band), false);
-        connect(cb, &QCheckBox::toggled, this, [this, b = QString(band), key](bool on) {
+            m_proxyModel->setBandVisible(band, false);
+        connect(cb, &QCheckBox::toggled, this, [this, b = band, key](bool on) {
             m_proxyModel->setBandVisible(b, on);
             auto& s = AppSettings::instance();
             s.setValue(key, on ? "True" : "False");

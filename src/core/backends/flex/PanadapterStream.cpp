@@ -2117,6 +2117,7 @@ const char* PanadapterStream::daxConsumerName(DaxConsumer who)
     case DaxConsumer::CwDecoder: return "cw-decoder";
     case DaxConsumer::RttyDecoder: return "rtty-decoder";
     case DaxConsumer::Ax25Decoder: return "ax25-decoder";
+    case DaxConsumer::TuningIndicator: return "tuning-indicator";
     }
     return "?";
 }
@@ -2252,7 +2253,8 @@ QVector<PanadapterStream::DaxChannelSnapshot> PanadapterStream::daxChannelSnapsh
         s.createPending = it->createPending;
         for (DaxConsumer who : {DaxConsumer::Bridge, DaxConsumer::Tci, DaxConsumer::Rade,
                                 DaxConsumer::Clock, DaxConsumer::CwDecoder,
-                                DaxConsumer::RttyDecoder, DaxConsumer::Ax25Decoder}) {
+                                DaxConsumer::RttyDecoder, DaxConsumer::Ax25Decoder,
+                                DaxConsumer::TuningIndicator}) {
             if (it->holders & daxHolderBit(who))
                 s.holders << QString::fromLatin1(daxConsumerName(who));
         }

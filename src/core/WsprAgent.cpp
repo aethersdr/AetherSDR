@@ -2,6 +2,7 @@
 
 #include "DxSpot.h"
 #include "MaidenheadLocator.h"
+#include "RadioAgentAddress.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -392,11 +393,7 @@ bool reachableRadio(bool overWan, const QHostAddress& address)
 
 bool reachableAddress(const QHostAddress& address)
 {
-    if (address.isNull() || address.protocol() != QAbstractSocket::IPv4Protocol) {
-        return false;
-    }
-    static const QPair<QHostAddress, int> tailnet = QHostAddress::parseSubnet(QStringLiteral("100.64.0.0/10"));
-    return address.isPrivateUse() || address.isLinkLocal() || address.isInSubnet(tailnet);
+    return radioAgentReachable(address);
 }
 
 QString writeBundledPackage(const WsprPackage::Pin& pin, const QString& dir, QString* error)

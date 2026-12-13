@@ -39,7 +39,7 @@ private slots:
 
 private:
     void setAI(bool on);
-    void send(const QString& data);
+    bool send(const QString& data);
 
     SliceModel* vfoA() const;
 
