@@ -193,6 +193,7 @@ class MemoryDialog;
 class NetSchedulerDialog;
 class NetReminderBanner;
 class NetScheduler;
+class NetScheduleService;
 struct NetEntry;
 struct MemoryEntry;
 class PropDashboardDialog;
@@ -1209,7 +1210,7 @@ private:
     // Net Reminder Scheduler (MainWindow_Nets.cpp).
     void initNetScheduler();
     void showNetSchedulerDialog();
-    void persistNetSchedule(const QList<NetEntry>& nets);
+    QJsonObject handleNetReminder(const QString& action, const QJsonObject& params);
     void tuneToNet(const NetEntry& entry);
     void onNetReminderDue(const NetEntry& entry, const QDateTime& occurrenceUtc);
     MemoryEntry captureCurrentNetPreset() const;
@@ -1953,6 +1954,7 @@ private:
     QPointer<RadioHealthDialog> m_radioHealthDialog;
     QPointer<NetSchedulerDialog> m_netSchedulerDialog;
     NetScheduler* m_netScheduler{nullptr};
+    NetScheduleService* m_netService{nullptr};
     NetReminderBanner* m_netReminderBanner{nullptr};
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;

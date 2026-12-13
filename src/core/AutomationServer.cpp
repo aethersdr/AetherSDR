@@ -2911,6 +2911,10 @@ namespace {
 bool isReadOnlyRequest(const QString& name, const QString& action,
                        const QString& value = {})
 {
+    if (name == QLatin1String("net")) {
+        return action == QLatin1String("list") || action == QLatin1String("get")
+            || action == QLatin1String("open");
+    }
     static const QSet<QString> kSafe = {
         QStringLiteral("ping"),     QStringLiteral("verbs"),
         QStringLiteral("whoami"),   QStringLiteral("dumpTree"),
@@ -4073,6 +4077,18 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 return s.doMark(a.value);
             });
 
+        add("net", {}, "net list|get|add|edit|delete|open — manage local net reminders",
+            parseActionRest,
+            [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
+                if (!s.m_netReminderHandler) {
+                    return {{"ok", false}, {"outcome", "refused"}, {"reason", "no_gui"}};
+                }
+                if (!a.value.isEmpty()) {
+                    return err(QStringLiteral("net arguments belong in the JSON params object"));
+                }
+                return s.m_netReminderHandler(a.action, a.params);
+            });
+
         add("qrz", {}, "qrz <status|cached|lookup|spottext> [args]",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket*) {
@@ -4136,7 +4152,7 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
                 return err(QStringLiteral("daxTx accepts either action or positional args, not both"));
             }
         }
-        if (cmd == "memory" && obj.contains("params")) {
+        if ((cmd == QLatin1String("net") || cmd == QLatin1String("memory")) && obj.contains("params")) {
             if (!obj.value("params").isObject()) {
                 return err(QStringLiteral("params must be an object"));
             }

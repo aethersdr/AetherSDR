@@ -405,6 +405,7 @@ def _map_no_args(rest):
 
 
 MAPPERS = {
+    "net": _map_action_params,
     "verbs": _map_no_args,
     "whoami": _map_no_args,
     "disconnect": _map_no_args,

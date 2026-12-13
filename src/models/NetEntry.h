@@ -30,6 +30,8 @@ struct NetEntry {
     MemoryEntry preset;
 
     QString     notes;                   // free text: NCS callsign, NetLogger name, etc.
+    QString     revision;                // opaque optimistic-concurrency token
+    QString     sourceUrl;               // optional club or repeater-operator schedule
 };
 
 } // namespace AetherSDR
