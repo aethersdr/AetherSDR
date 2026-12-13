@@ -2477,6 +2477,203 @@ public:
         return true;
     }
 
+    // A client with a held key-up asks for another receiver: both are refused,
+    // inside the 0.5 s window and after it, and nothing replays on receive.
+    // Registered, so the shared request is seen to be retired.
+    static bool icomKeyUpForAnotherReceiverRefusesBoth()
+    {
+        // Declared before the fixture: the registered socket outlives the server.
+        QStringList replies;
+        TciClient other;
+        other.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        f.send(false);
+        const quint64 generation = f.server.m_icomUnkeySettle.activeGeneration();
+        TciServer::ClientState registration;
+        registration.socket = &other;
+        registration.txProducer = f.model.registerTxProducer(&other);
+        f.server.m_clients.append(registration);
+        // The owner's trx 0 broadcasts reach this client too; keep its own answers.
+        const auto answers = [&replies] {
+            QStringList own;
+            for (const QString& reply : replies) {
+                if (!reply.startsWith(QLatin1String("trx:0,"))) { own.append(reply); }
+            }
+            return own;
+        };
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{2, true, QString()});
+        const TciServer::ClientState* state = f.server.clientStateFor(&other);
+        if (f.server.m_pendingTrxRequest || !state || state->pttRequest.valid()
+            || answers() != QStringList{QStringLiteral("trx:1,false;"), QStringLiteral("trx:2,false;")}) {
+            std::printf("      in the window: answers=[%s] held=%d requestLive=%d\n",
+                        qPrintable(answers().join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
+                        state && state->pttRequest.valid() ? 1 : 0);
+            return false;
+        }
+        replies.clear();
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
+        f.server.finishIcomUnkeySettle(generation);
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{3, true, QString()});
+        if (f.server.m_pendingTrxRequest
+            || answers() != QStringList{QStringLiteral("trx:1,false;"), QStringLiteral("trx:3,false;")}) {
+            std::printf("      after the window: answers=[%s] held=%d\n",
+                        qPrintable(answers().join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+            return false;
+        }
+        f.model.m_radioTransmitting = false;
+        const QStringList log = captureCatLog([&] {
+            f.server.onRadioTransmitConfirmed(false);
+        });
+        const qsizetype replays = log.filter(QStringLiteral("cannot be resolved")).size();
+        if (replays != 0) {
+            std::printf("      late RX replayed a refused key-up: replays=%lld\n",
+                        static_cast<long long>(replays));
+            return false;
+        }
+        return true;
+    }
+
+    // The same on any radio: the owner's key-up held during its own unkey,
+    // then a key-up for another receiver.
+    static bool keyUpForAnotherReceiverDuringOwnUnkeyRefusesBoth()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{1, true, QString()});
+        if (f.server.m_pendingTrxRequest
+            || f.replies != QStringList{QStringLiteral("trx:0,false;"), QStringLiteral("trx:1,false;")}) {
+            std::printf("      owner's other receiver: [%s] held=%d\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+            return false;
+        }
+        if (f.unkeyReplays()) {
+            std::printf("      a refused key-up replayed after the unkey\n");
+            return false;
+        }
+        return true;
+    }
+
+    // Any radio: tearing the session down refuses the owner's held key-up, and
+    // the radio's later receive report does not replay it.
+    static bool heldKeyUpIsRefusedAtTeardown()
+    {
+        ReleaseFixture f;
+        f.send(false);
+        f.send(true);
+        if (!f.server.m_pendingTrxRequest || !f.server.m_pendingTrxRequest->heldForRelease) {
+            std::printf("      owner's key-up during its unkey was not held\n");
+            return false;
+        }
+        f.server.abortTciPtt();
+        if (f.server.m_pendingTrxRequest
+            || f.replies != QStringList{QStringLiteral("trx:0,false;")}) {
+            std::printf("      after teardown: [%s] held=%d\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0);
+            return false;
+        }
+        if (f.unkeyReplays() || f.replies.size() != 1) {
+            std::printf("      held key-up replayed after the teardown: [%s]\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
+        return true;
+    }
+
+    // The radio disconnects during the Icom unkey: the held key-up is answered,
+    // not dropped, and nothing is left to replay.
+    static bool radioDisconnectRefusesHeldKeyUp()
+    {
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        TciClient other;
+        QStringList replies;
+        other.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        f.send(false);
+        f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
+        if (!f.server.m_pendingTrxRequest || !f.server.m_pendingTrxRequest->heldForRelease) {
+            std::printf("      second client's press in the settle was not held\n");
+            return false;
+        }
+        emit f.model.connectionStateChanged(false);
+        f.model.m_radioTransmitting = false;
+        const QStringList log = captureCatLog([&] {
+            f.server.onRadioTransmitConfirmed(false);
+            f.server.onRadioTransmittingChanged(false);
+        });
+        const qsizetype replays = log.filter(QStringLiteral("cannot be resolved")).size();
+        if (f.server.m_pendingTrxRequest || replies != QStringList{QStringLiteral("trx:1,false;")}
+            || replays != 0) {
+            std::printf("      radio disconnect: other=[%s] held=%d replays=%lld\n",
+                        qPrintable(replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
+                        static_cast<long long>(replays));
+            return false;
+        }
+        return true;
+    }
+
+    // The Icom unkey settle ends with the connection. Its timer finds nothing
+    // to expire, and after the reconnect a fresh key-up reaches routing
+    // instead of the settle's immediate answer.
+    static bool radioDisconnectEndsTheIcomSettle()
+    {
+        ReleaseFixture f;
+        f.model.m_family = QStringLiteral("icom");
+        TciClient other;
+        QStringList replies;
+        other.textSink = [&replies](const QString& message) -> qint64 {
+            replies.append(message.trimmed());
+            return message.size();
+        };
+        f.send(false);
+        const quint64 generation = f.server.m_icomUnkeySettle.activeGeneration();
+        emit f.model.connectionStateChanged(false);
+        // What the settle timer does when it fires.
+        const QStringList expiry = captureCatLog([&] {
+            f.server.finishIcomUnkeySettle(generation);
+        });
+        const bool timedOut = !expiry.filter(QStringLiteral("expired without authoritative")).isEmpty();
+        if (!generation || f.server.m_icomUnkeySettle.isAwaitingConfirmation()
+            || f.server.m_icomUnkeySettle.isSettling() || timedOut) {
+            std::printf("      settle after disconnect: generation=%llu awaiting=%d settling=%d timedOut=%d\n",
+                        static_cast<unsigned long long>(generation),
+                        f.server.m_icomUnkeySettle.isAwaitingConfirmation() ? 1 : 0,
+                        f.server.m_icomUnkeySettle.isSettling() ? 1 : 0, timedOut ? 1 : 0);
+            return false;
+        }
+        // Reconnected, and the radio reports receive.
+        emit f.model.connectionStateChanged(true);
+        f.model.m_radioTransmitting = false;
+        const QStringList log = captureCatLog([&] {
+            f.server.handleTrxRequest(&other, TciProtocol::TrxRequest{1, true, QString()});
+        });
+        // No slice in the fixture: a key-up that reaches routing is declined
+        // there, so the log, not the reply, shows it got past the settle.
+        const qsizetype routed = log.filter(QStringLiteral("cannot be resolved")).size();
+        if (routed != 1) {
+            std::printf("      fresh key-up after reconnect: routed=%lld other=[%s] held=%d owner=%d\n",
+                        static_cast<long long>(routed),
+                        qPrintable(replies.join(QLatin1Char(' '))),
+                        f.server.m_pendingTrxRequest.has_value() ? 1 : 0,
+                        f.server.m_tciPttClient ? 1 : 0);
+            return false;
+        }
+        return true;
+    }
+
     static bool keyUpDuringOwnUnkeyIsHeld()
     {
         ReleaseFixture f;
@@ -4265,7 +4462,7 @@ int main(int argc, char** argv)
     std::printf("%s  a gone client's held key-up is not replayed\n", heldGone ? "PASS" : "FAIL");
     std::printf("%s  the hold timer leaves a displacing request alone\n", heldTimerScoped ? "PASS" : "FAIL");
 
-    // Each Icom row prints right after it runs, so its diagnostics sit above
+    // Each row below prints right after it runs, so its diagnostics sit above
     // its own PASS/FAIL line.
     const bool icomTimely = AetherSDR::TciServerReviewTest::icomReleaseHoldsUntilConfirmed();
     std::printf("%s  Icom release replays once after confirmed RX\n", icomTimely ? "PASS" : "FAIL");
@@ -4281,11 +4478,22 @@ int main(int argc, char** argv)
     std::printf("%s  Icom expired hold retires the refused request\n", icomRetire ? "PASS" : "FAIL");
     const bool icomLatePress = AetherSDR::TciServerReviewTest::icomLatePressDoesNotDisplaceAHeldPress();
     std::printf("%s  Icom press after the window does not displace a held press\n", icomLatePress ? "PASS" : "FAIL");
+    const bool icomOtherTrx = AetherSDR::TciServerReviewTest::icomKeyUpForAnotherReceiverRefusesBoth();
+    std::printf("%s  Icom key-up for another receiver refuses both\n", icomOtherTrx ? "PASS" : "FAIL");
+    const bool heldOtherTrx = AetherSDR::TciServerReviewTest::keyUpForAnotherReceiverDuringOwnUnkeyRefusesBoth();
+    std::printf("%s  key-up for another receiver during the owner's unkey refuses both\n", heldOtherTrx ? "PASS" : "FAIL");
+    const bool heldTeardown = AetherSDR::TciServerReviewTest::heldKeyUpIsRefusedAtTeardown();
+    std::printf("%s  teardown refuses the owner's held key-up, with no replay\n", heldTeardown ? "PASS" : "FAIL");
+    const bool radioDropHeld = AetherSDR::TciServerReviewTest::radioDisconnectRefusesHeldKeyUp();
+    std::printf("%s  radio disconnect refuses a held key-up\n", radioDropHeld ? "PASS" : "FAIL");
+    const bool radioDropSettle = AetherSDR::TciServerReviewTest::radioDisconnectEndsTheIcomSettle();
+    std::printf("%s  radio disconnect ends the Icom unkey settle\n", radioDropSettle ? "PASS" : "FAIL");
 
     return keepAliveIdle && keepAliveReset && keepAliveLate && keepAliveAbort
         && workerStall && lateKeyAbort && inputFence && validProfile
         && icomTimely && icomExpired && icomOverdue && icomCancel && icomTeardown
-        && icomRetire && icomLatePress
+        && icomRetire && icomLatePress && icomOtherTrx && heldOtherTrx && heldTeardown
+        && radioDropHeld && radioDropSettle
         && keyUpHeld && heldDropped && steadyRepeat && heldRefused
         && heldDeadline && releaseEnds && heldDisplaces && heldGone
         && heldTimerScoped && freeDvModeAliases
