@@ -203,12 +203,15 @@ int main(int argc, char** argv)
     applet.setCwControlLimits(5, 100, 100, 6000, 10);
     check("subsequent Flex session restores CW speed endpoints",
           speed->minimum() == 5 && speed->maximum() == 100);
+    cwCommands.clear();
     pitch->setText(QStringLiteral("1500"));
     QMetaObject::invokeMethod(pitch, "editingFinished", Qt::DirectConnection);
-    check("subsequent Flex session restores pitch range",
-          tx.cwPitch() == 1500 && pitchSlider->value() == 1500
-              && pitchSlider->minimum() == 100 && pitchSlider->maximum() == 6000
-              && pitchSlider->singleStep() == 10);
+    check("Flex pitch: slider spans 200 to 1200, the field commits 1500 with one request, "
+          "the handle stays at 1200",
+          tx.cwPitch() == 1500 && pitch->text() == QStringLiteral("1500")
+              && pitchSlider->value() == 1200
+              && pitchSlider->minimum() == 200 && pitchSlider->maximum() == 1200
+              && pitchSlider->singleStep() == 10 && cwCommands.size() == 1);
     cwCommands.clear();
     AetherSDR::TransmitDelta echo;
     echo.cwPitch = 733;

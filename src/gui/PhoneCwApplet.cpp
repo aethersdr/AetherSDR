@@ -682,6 +682,39 @@ void PhoneCwApplet::setSpeechProcessorPresentation(const QString& label, int max
 
 // ── CW sub-panel ─────────────────────────────────────────────────────────────
 
+// The pitch slider covers the usual CW pitches, so one pixel of drag is about
+// one 10 Hz wheel step; the value field keeps the radio's whole range. A radio
+// range that does not overlap 200–1200 keeps its own range on the slider.
+namespace {
+
+constexpr int kPitchSliderMinHz = 200;
+constexpr int kPitchSliderMaxHz = 1200;
+
+struct PitchSliderSpan {
+    int minHz;
+    int maxHz;
+};
+
+PitchSliderSpan pitchSliderSpan(int radioMinHz, int radioMaxHz)
+{
+    const int lo = std::max(radioMinHz, kPitchSliderMinHz);
+    const int hi = std::min(radioMaxHz, kPitchSliderMaxHz);
+    return lo < hi ? PitchSliderSpan{lo, hi} : PitchSliderSpan{radioMinHz, radioMaxHz};
+}
+
+QString pitchSliderDescription(PitchSliderSpan span, int radioMinHz, int radioMaxHz)
+{
+    if (span.minHz == radioMinHz && span.maxHz == radioMaxHz) {
+        return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2")
+            .arg(radioMinHz).arg(radioMaxHz);
+    }
+    return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2. "
+                             "The CW pitch frequency field takes %3 to %4.")
+        .arg(span.minHz).arg(span.maxHz).arg(radioMinHz).arg(radioMaxHz);
+}
+
+} // namespace
+
 void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
                                       int maxPitchHz, int pitchStepHz)
 {
@@ -704,13 +737,16 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_speedEdit->setAccessibleDescription(
         tr("CW keying speed in words per minute, %1 to %2").arg(minWpm).arg(maxWpm));
+    // The radio's range, not the slider's narrower span, decides whether the
+    // supported range changed.
+    const bool pitchRangeChanged = m_pitchMinHz != minPitchHz
+                                   || m_pitchMaxHz != maxPitchHz;
     m_pitchMinHz = minPitchHz;
     m_pitchMaxHz = maxPitchHz;
     m_pitchStepHz = pitchStepHz;
+    const PitchSliderSpan sliderSpan = pitchSliderSpan(minPitchHz, maxPitchHz);
     const QSignalBlocker pitchBlocker(m_pitchSlider);
-    const bool pitchRangeChanged = m_pitchSlider->minimum() != minPitchHz
-                                   || m_pitchSlider->maximum() != maxPitchHz;
-    m_pitchSlider->setRange(minPitchHz, maxPitchHz);
+    m_pitchSlider->setRange(sliderSpan.minHz, sliderSpan.maxHz);
     if (m_model) {
         m_pitchSlider->setValue(m_model->cwPitch());
     }
@@ -728,7 +764,8 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_pitchEdit->setAccessibleDescription(
         tr("CW sidetone pitch in Hz, %1 to %2").arg(minPitchHz).arg(maxPitchHz));
-    m_pitchSlider->setAccessibleDescription(m_pitchEdit->accessibleDescription());
+    m_pitchSlider->setAccessibleDescription(
+        pitchSliderDescription(sliderSpan, minPitchHz, maxPitchHz));
 }
 
 void PhoneCwApplet::commitCwPitch(int value)
@@ -878,13 +915,15 @@ void PhoneCwApplet::buildCwPanel()
         row->addWidget(lbl);
         row->addSpacing(kGap);
 
+        const PitchSliderSpan sliderSpan = pitchSliderSpan(m_pitchMinHz, m_pitchMaxHz);
         m_pitchSlider = new GuardedSlider(Qt::Horizontal);
-        m_pitchSlider->setRange(m_pitchMinHz, m_pitchMaxHz);
+        m_pitchSlider->setRange(sliderSpan.minHz, sliderSpan.maxHz);
         m_pitchSlider->setSingleStep(m_pitchStepHz);
         m_pitchSlider->setPageStep(m_pitchStepHz * 10);
         m_pitchSlider->setValue(600);
         m_pitchSlider->setAccessibleName(tr("CW pitch"));
-        m_pitchSlider->setAccessibleDescription(tr("CW sidetone pitch in Hz, 100 to 6000"));
+        m_pitchSlider->setAccessibleDescription(
+            pitchSliderDescription(sliderSpan, m_pitchMinHz, m_pitchMaxHz));
         applyPrimarySliderStyle(m_pitchSlider);
         row->addWidget(m_pitchSlider, 1);
 
