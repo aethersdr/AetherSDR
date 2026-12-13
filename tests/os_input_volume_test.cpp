@@ -100,9 +100,9 @@ FakeDevice squareLawMic()
     return device;
 }
 
-std::optional<MicPeakMeasurement> measuredAt(float peakDbfs, float inputDecibels)
+std::optional<MicPeakMeasurement> measuredAt(float peakDbfs)
 {
-    return MicPeakMeasurement{peakDbfs, inputDecibels, kMic};
+    return MicPeakMeasurement{peakDbfs, kMic};
 }
 
 void testRead()
@@ -138,24 +138,24 @@ void testApply()
     FakeDevice device = squareLawMic();
     OsInputVolume volume = volumeFor(device);
     check("a dB step is written in dB",
-          volume.apply(kMic, {InputLevelRaise::Unit::Decibels, 48.0f, false}));
+          volume.apply(kMic, {48.0f, false}));
     check("the dB property holds it and the scalar was not written",
           near(device.elements[0].decibels, 48.0f) && near(device.elements[0].scalar, 0.2785f)
               && device.writes == 1);
-    volume.apply(kMic, {InputLevelRaise::Unit::Decibels, 40.0f, false});
+    volume.apply(kMic, {40.0f, false});
     check("a lower target is never written", device.writes == 1);
 
     FakeDevice channels;
     channels.elements[1] = {0.5f, 30.0f};
     channels.elements[2] = {0.9f, 50.0f};
-    volumeFor(channels).apply(kMic, {InputLevelRaise::Unit::Decibels, 40.0f, false});
+    volumeFor(channels).apply(kMic, {40.0f, false});
     check("each channel only goes up",
           near(channels.elements[1].decibels, 40.0f) && near(channels.elements[2].decibels, 50.0f));
 
     FakeDevice locked = squareLawMic();
     locked.elements[0].decibelsSettable = false;
     check("a locked control is refused",
-          !volumeFor(locked).apply(kMic, {InputLevelRaise::Unit::Decibels, 48.0f, false})
+          !volumeFor(locked).apply(kMic, {48.0f, false})
               && locked.writes == 0);
 }
 
@@ -164,9 +164,9 @@ void testUnsupported()
     OsInputVolume volume(nullptr);
     check("no backend is unsupported", !volume.supported());
     check("and reads nothing", !volume.read(kMic).readable());
-    check("and writes nothing", !volume.apply(kMic, {InputLevelRaise::Unit::Scalar, 0.75f, false}));
+    check("and writes nothing", !volume.apply(kMic, {48.0f, false}));
     check("and proposes nothing",
-          !proposeInputLevelRaise(volume.read(kMic), measuredAt(-38.0f, 37.0f), kMic));
+          !proposeInputLevelRaise(volume.read(kMic), measuredAt(-38.0f), kMic));
 }
 
 void testProposal()
@@ -175,45 +175,63 @@ void testProposal()
     OsInputVolume volume = volumeFor(device);
     const OsInputVolumeReading reading = volume.read(kMic);
 
-    auto raise = proposeInputLevelRaise(reading, measuredAt(-24.0f, 37.0f), kMic);
-    check("a measured peak is raised to -12 dBFS, in dB",
-          raise && raise->unit == InputLevelRaise::Unit::Decibels && near(raise->value, 49.0f)
-              && !raise->toMaximum);
-    raise = proposeInputLevelRaise(reading, measuredAt(-26.0f, 37.0f), kMic);
-    check("one step is at most 12 dB",
-          raise && raise->unit == InputLevelRaise::Unit::Decibels && near(raise->value, 49.0f)
-              && !raise->toMaximum);
-    raise = proposeInputLevelRaise(reading, measuredAt(-45.0f, 37.0f), kMic);
+    auto raise = proposeInputLevelRaise(reading, measuredAt(-26.0f), kMic);
+    check("a quiet over is raised 12 dB, in dB",
+          raise && near(raise->decibels, 49.0f) && !raise->toMaximum);
+    raise = proposeInputLevelRaise(reading, measuredAt(-45.0f), kMic);
     check("a very quiet peak also gets 12 dB, not 33",
-          raise && near(raise->value, 49.0f) && !raise->toMaximum);
+          raise && near(raise->decibels, 49.0f) && !raise->toMaximum);
+    raise = proposeInputLevelRaise(reading, std::nullopt, kMic);
+    check("before any over the step is also 12 dB",
+          raise && near(raise->decibels, 49.0f) && !raise->toMaximum);
 
     device.elements[0] = {0.7f, 49.0f};
-    raise = proposeInputLevelRaise(volume.read(kMic), measuredAt(-33.0f, 49.0f), kMic);
+    raise = proposeInputLevelRaise(volume.read(kMic), measuredAt(-33.0f), kMic);
     check("a later quiet over proposes the rest, capped at the device maximum",
-          raise && near(raise->value, 54.0f) && raise->toMaximum);
+          raise && near(raise->decibels, 54.0f) && raise->toMaximum);
     device.elements[0] = {0.2785f, 37.0f};
 
-    raise = proposeInputLevelRaise(reading, std::nullopt, kMic);
-    check("without a measurement the step is 75 %",
-          raise && raise->unit == InputLevelRaise::Unit::Scalar && near(raise->value, 0.75f));
-    raise = proposeInputLevelRaise(reading, measuredAt(-75.0f, 37.0f), kMic);
-    check("a silent capture is no measurement",
-          raise && raise->unit == InputLevelRaise::Unit::Scalar);
-    raise = proposeInputLevelRaise(reading, measuredAt(-26.0f, 30.0f), kMic);
-    check("a level changed since the measurement voids it",
-          raise && raise->unit == InputLevelRaise::Unit::Scalar);
-    raise = proposeInputLevelRaise(
-        reading, MicPeakMeasurement{-26.0f, 37.0f, "other"}, kMic);
-    check("a measurement of another device is not used",
-          raise && raise->unit == InputLevelRaise::Unit::Scalar);
+    // The "I was not speaking" over: nothing to raise from.
+    check("a silent over proposes nothing",
+          !proposeInputLevelRaise(reading, measuredAt(-75.0f), kMic)
+              && !proposeInputLevelRaise(reading, measuredAt(kNoSpeechPeakDbfs), kMic));
+    check("a silent over of another device does not hold this one back",
+          proposeInputLevelRaise(reading, MicPeakMeasurement{-75.0f, "other"}, kMic).has_value());
+
+    // Every position of the square-law taper, measured or not: never more than 12 dB.
+    bool capped = true;
+    for (int percent = 1; percent < 100; ++percent) {
+        const float scalar = percent / 100.0f;
+        device.elements[0] = {scalar, 18.0f + 36.0f * std::sqrt(scalar)};
+        const OsInputVolumeReading at = volume.read(kMic);
+        for (const auto& measured : {measuredAt(-45.0f), std::optional<MicPeakMeasurement>{}}) {
+            const auto step = proposeInputLevelRaise(at, measured, kMic);
+            // Within 1 dB of the maximum there is no step to take.
+            capped = capped
+                && (step ? step->decibels - *at.decibels <= kLargestRaiseDb + 0.001f
+                               && step->decibels <= 54.0f
+                         : 54.0f - *at.decibels < kSmallestRaiseDb);
+        }
+    }
+    check("no step from any level exceeds 12 dB", capped);
+    device.elements[0] = {0.1f, 18.0f + 36.0f * std::sqrt(0.1f)};
+    raise = proposeInputLevelRaise(volume.read(kMic), std::nullopt, kMic);
+    check("from 10 % the step is 12 dB, not to a fixed 75 %",
+          raise && near(raise->decibels, 18.0f + 36.0f * std::sqrt(0.1f) + 12.0f));
+
+    // Without a settable dB control the taper is unknown, so no scalar step is offered.
+    device.elements[0] = {0.1f, 29.38f};
+    device.elements[0].decibelsSettable = false;
+    check("a scalar-only level gets no step",
+          !proposeInputLevelRaise(volume.read(kMic), std::nullopt, kMic));
+    device.elements[0] = {0.1f, std::nullopt};
+    check("a device without dB gets no step",
+          !proposeInputLevelRaise(volume.read(kMic), std::nullopt, kMic));
 
     device.elements[0] = {1.0f, 54.0f};
     check("at the maximum there is nothing to raise",
-          !proposeInputLevelRaise(volume.read(kMic), measuredAt(-38.0f, 54.0f), kMic)
+          !proposeInputLevelRaise(volume.read(kMic), measuredAt(-38.0f), kMic)
               && !proposeInputLevelRaise(volume.read(kMic), std::nullopt, kMic));
-    device.elements[0] = {0.8f, std::nullopt};
-    check("75 % never lowers a higher level",
-          !proposeInputLevelRaise(volume.read(kMic), std::nullopt, kMic));
 }
 
 } // namespace

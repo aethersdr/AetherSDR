@@ -7,14 +7,11 @@
 
 namespace AetherSDR {
 
-// The peak a raise aims for: 12 dB of headroom for louder speech.
-inline constexpr float kMicPeakTargetDbfs = -12.0f;
-// Below this the capture holds no speech to compute a raise from.
+// At or below this the capture held no speech: the operator was not talking.
 inline constexpr float kNoSpeechPeakDbfs = -60.0f;
-inline constexpr float kUnmeasuredRaiseScalar = 0.75f;
 inline constexpr float kSmallestRaiseDb = 1.0f;
-// The largest single raise. The peak behind it may hold a hesitant start, so a
-// quiet over that is still quiet after the step proposes the rest.
+// Every raise, up to the device maximum. The peak behind it may hold a
+// hesitant start, so a quiet over that is still quiet after the step proposes the rest.
 inline constexpr float kLargestRaiseDb = 12.0f;
 
 // What the operating system reports for one capture device. A device may offer
@@ -31,46 +28,35 @@ struct OsInputVolumeReading {
 };
 
 struct MicPeakMeasurement {
-    float                peakDbfs{0.0f};
-    std::optional<float> inputDecibels;   // at the time of the measurement
-    QByteArray           deviceId;
+    float      peakDbfs{0.0f};
+    QByteArray deviceId;
 };
 
 struct InputLevelRaise {
-    enum class Unit { Decibels, Scalar };
-    Unit  unit{Unit::Scalar};
-    float value{0.0f};
+    float decibels{0.0f};
     bool  toMaximum{false};
 };
 
-// One step of at most kLargestRaiseDb, only upward. The scalar-to-dB taper differs per device, so a step
-// computed in dB is set in dB; a scalar step is a fixed position, never computed.
+// One upward step of kLargestRaiseDb, capped at the device maximum, set in dB.
+// The scalar-to-dB taper differs per device, so a device without a settable dB
+// control gets no step: no scalar position can be held to kLargestRaiseDb.
+// A silent over of this device proposes nothing.
 inline std::optional<InputLevelRaise> proposeInputLevelRaise(
     const OsInputVolumeReading& reading, const std::optional<MicPeakMeasurement>& measured,
     const QByteArray& deviceId)
 {
-    // A level changed since the measurement, or another device, voids it.
-    const bool usable = measured && measured->deviceId == deviceId
-        && measured->peakDbfs > kNoSpeechPeakDbfs && reading.decibels && measured->inputDecibels
-        && *reading.decibels - *measured->inputDecibels < 0.5f
-        && *measured->inputDecibels - *reading.decibels < 0.5f;
-    if (usable && reading.decibelsSettable && reading.maxDecibels) {
-        const float wanted = *reading.decibels
-            + std::min(kMicPeakTargetDbfs - measured->peakDbfs, kLargestRaiseDb);
-        const float target = std::min(wanted, *reading.maxDecibels);
-        if (target - *reading.decibels < kSmallestRaiseDb) {
-            return std::nullopt;
-        }
-        return InputLevelRaise{InputLevelRaise::Unit::Decibels, target,
-                               wanted >= *reading.maxDecibels};
-    }
-    if (!reading.scalar || !reading.scalarSettable) {
+    if (measured && measured->deviceId == deviceId && measured->peakDbfs <= kNoSpeechPeakDbfs) {
         return std::nullopt;
     }
-    if (*reading.scalar < kUnmeasuredRaiseScalar) {
-        return InputLevelRaise{InputLevelRaise::Unit::Scalar, kUnmeasuredRaiseScalar, false};
+    if (!reading.decibels || !reading.decibelsSettable || !reading.maxDecibels) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    const float wanted = *reading.decibels + kLargestRaiseDb;
+    const float target = std::min(wanted, *reading.maxDecibels);
+    if (target - *reading.decibels < kSmallestRaiseDb) {
+        return std::nullopt;
+    }
+    return InputLevelRaise{target, wanted >= *reading.maxDecibels};
 }
 
 } // namespace AetherSDR

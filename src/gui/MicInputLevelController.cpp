@@ -39,7 +39,7 @@ void MicInputLevelController::addCaptureBlock(float peakDbfs, int durationMs,
     }
     const Device device = m_device();
     const OsInputVolumeReading reading = m_volume->read(device.id);
-    m_measured = MicPeakMeasurement{*quietPeak, reading.decibels, device.id};
+    m_measured = MicPeakMeasurement{*quietPeak, device.id};
     const bool canRaise =
         proposeInputLevelRaise(reading, m_measured, device.id).has_value();
     emit microphoneQuiet(quietMessage(*quietPeak, reading, device.name, canRaise), canRaise);
@@ -107,14 +107,9 @@ CanonMessageBox* MicInputLevelController::openRaiseDialog(QWidget* parent)
     if (!raise) {
         return nullptr;
     }
-    QString target;
-    if (raise->unit == InputLevelRaise::Unit::Scalar) {
-        target = tr("%1 %").arg(qRound(raise->value * 100.0f));
-    } else if (raise->toMaximum) {
-        target = tr("%1 (the maximum)").arg(decibelsText(raise->value));
-    } else {
-        target = decibelsText(raise->value);
-    }
+    const QString target = raise->toMaximum
+        ? tr("%1 (the maximum)").arg(decibelsText(raise->decibels))
+        : decibelsText(raise->decibels);
     auto* box = new CanonMessageBox(
         tr("Raise Input Level"),
         tr("The system input level of %1 is %2. Set it to %3?")

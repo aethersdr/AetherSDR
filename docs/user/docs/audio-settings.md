@@ -34,7 +34,7 @@ AetherSDR handles sample-rate conversion itself. The microphone is captured at w
 On macOS, **Input Level** shows the system's own input level of the chosen microphone, for example **28 % / 37 dB**. It is the level on the Sound page of the system settings; AetherSDR reads it and never changes it by itself. The line is not shown on Windows and Linux.
 
 - **Open sound settings** opens the system's sound settings.
-- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. After a transmission with a quiet microphone the new level is the one that brings that peak to about -12 dBFS, by at most 12 dB in one step and up to the device's maximum; if the next transmission is still quiet, the notice offers the rest. Before such a transmission it is 75 %. It is dimmed when there is no higher level to set. The change applies at once, also during a transmission, and to every program that uses the microphone.
+- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone.
 
 ### When a device is plugged in or removed
 
@@ -170,7 +170,7 @@ The computer's microphone peaked below -24 dBFS in the first three seconds of a 
 
 1. Press **Open sound settings** on the notice and raise the microphone's input level. On macOS, **Raise input level...** offers to do it for you when the device allows it.
 2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.
-3. If you were not speaking in those three seconds, ignore the notice.
+3. If you were not speaking in those three seconds, ignore the notice. When the microphone was silent, it offers no raise.
 
 ### The Aetherial Audio applet says the mic source is not PC
 

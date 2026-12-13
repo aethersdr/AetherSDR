@@ -2,8 +2,6 @@
 
 #include <QtGlobal>
 
-#include <algorithm>
-
 #ifdef Q_OS_MACOS
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -195,15 +193,11 @@ bool OsInputVolume::apply(const QByteArray& deviceId, const InputLevelRaise& rai
     if (!m_properties || deviceId.isEmpty()) {
         return false;
     }
-    const Control control = raise.unit == InputLevelRaise::Unit::Decibels ? Control::Decibels
-                                                                          : Control::Scalar;
+    const Control control = Control::Decibels;
     if (!settable(deviceId, control)) {
         return false;
     }
-    float value = raise.value;
-    if (control == Control::Scalar) {
-        value = std::clamp(value, 0.0f, 1.0f);
-    }
+    const float value = raise.decibels;
     const auto [first, last] = elements(deviceId, control);
     bool ok = true;
     for (unsigned element = first; element <= last; ++element) {

@@ -222,6 +222,21 @@ private slots:
         QTRY_VERIFY(!box);
     }
 
+    void silentOverOffersNoRaise()
+    {
+        FakeMic mic;
+        const auto controller = controllerFor(mic);
+        QSignalSpy quiet(controller.get(), &MicInputLevelController::microphoneQuiet);
+        quietOver(*controller, -75.0f);
+        QCOMPARE(quiet.count(), 1);
+        QCOMPARE(quiet.first().at(1).toBool(), false);
+        QVERIFY(quiet.first().at(0).toString().endsWith(
+            QStringLiteral("Raise the input level in the system sound settings.")));
+        QVERIFY(!controller->proposal());
+        QVERIFY(!controller->openRaiseDialog(nullptr));
+        QCOMPARE(mic.writes, 0);
+    }
+
     void refusedWriteIsReported()
     {
         FakeMic mic;

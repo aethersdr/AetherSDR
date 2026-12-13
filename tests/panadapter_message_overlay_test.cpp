@@ -16,6 +16,7 @@
 #include <QElapsedTimer>
 #include <QImage>
 #include <QPushButton>
+#include <QStringList>
 #include <QEventLoop>
 #include <QVariantMap>
 
@@ -359,6 +360,33 @@ void testCardActions()
     overlay.upsertMessage(kiwiCard());
     settledMessage(overlay, QStringLiteral("kiwi.connection"));
     check(overlay.findChildren<QPushButton*>().isEmpty(), "a card without actions has no button");
+
+    // The quiet-mic card keeps its id while its actions change: no stale button survives.
+    PanadapterMessageOverlay changing;
+    changing.resize(900, 500);
+    changing.show();
+    PanadapterOverlayMessage m;
+    m.id = QStringLiteral("quiet.card");
+    m.title = QStringLiteral("Notice");
+    m.detail = QStringLiteral("Your microphone is very quiet.");
+    m.timeoutMs = 20000;
+    m.actions = {{QStringLiteral("Open sound settings"), [] {}},
+                 {QStringLiteral("Raise input level..."), [] {}}};
+    changing.upsertMessage(m);
+    settledMessage(changing, m.id);
+    m.actions = {{QStringLiteral("Open sound settings"), [] {}}};
+    changing.upsertMessage(m);
+    settledMessage(changing, m.id);
+    QStringList visible;
+    for (QPushButton* button : changing.findChildren<QPushButton*>()) {
+        if (button->isVisible()) {
+            visible << button->text();
+        }
+    }
+    check(visible == QStringList{QStringLiteral("Open sound settings")},
+          "re-upsert with one action shows one button");
+    check(!visible.contains(QStringLiteral("Raise input level...")),
+          "no stale Raise button survives the re-upsert");
 }
 
 void testRhiFailureStateAndWarningContract()

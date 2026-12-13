@@ -8,8 +8,8 @@
 
 namespace AetherSDR {
 
-// A microphone whose peak stays under this is told to the operator: 12 dB
-// under kMicPeakTargetDbfs, which leaves room for a soft voice at a good level.
+// A microphone whose peak stays under this is told to the operator. One raise
+// of kLargestRaiseDb then leaves its peak under -12 dBFS, room for a louder voice.
 inline constexpr float kQuietMicPeakDbfs = -24.0f;
 inline constexpr int   kQuietMicWindowMs = 3000;
 
