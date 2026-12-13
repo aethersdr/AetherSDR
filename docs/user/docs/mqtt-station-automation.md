@@ -174,7 +174,7 @@ The build has no keychain support, so the password is kept for the current sessi
 AetherSDR could not read the broker password from the OS keychain. Access was denied, or the keychain is locked or unavailable. MQTT turns off instead of connecting without the password. It stays enabled in your settings, so the next launch tries again.
 
 1. Unlock the keychain, or allow AetherSDR access when your system asks.
-2. Click **On** in the MQTT applet. AetherSDR reads the keychain again and connects.
+2. Click the MQTT applet's button, which reads **Off**, to turn MQTT back on. AetherSDR reads the keychain again and connects.
 
 ## See also
 

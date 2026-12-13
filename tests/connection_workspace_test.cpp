@@ -1151,6 +1151,8 @@ int main(int argc, char** argv)
         settings.remove("SmartLinkEmail");
         ConnectionPanel noEmailPanel;
         SmartLinkClient noEmailClient;
+        // Held so that a regression fails the check below without a keychain read.
+        SmartLinkClientTestAccess::holdAutoLogin(noEmailClient);
         noEmailPanel.setSmartLinkClient(&noEmailClient);
         check("an unavailable workspace without SmartLinkEmail does not auto-login",
               SmartLinkClientTestAccess::autoLoginAttempts(noEmailClient) == 0);

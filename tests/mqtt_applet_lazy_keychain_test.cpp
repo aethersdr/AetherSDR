@@ -41,6 +41,22 @@ QPushButton* findEnableButton(MqttApplet& applet)
     return nullptr;
 }
 
+// The fake's completion helpers dereference the pending job, so a change that
+// starts no read fails its checks here instead of crashing the test.
+void completePendingRead(const QString& value)
+{
+    if (QKeychain::TestControl::pendingRead != nullptr) {
+        QKeychain::TestControl::completeRead(value);
+    }
+}
+
+void failPendingRead(QKeychain::Error error)
+{
+    if (QKeychain::TestControl::pendingRead != nullptr) {
+        QKeychain::TestControl::failRead(error, QStringLiteral("denied"));
+    }
+}
+
 bool clickApply(MqttSettingsDialog& dialog)
 {
     auto* buttons = dialog.findChild<QDialogButtonBox*>();
@@ -124,7 +140,7 @@ int main(int argc, char** argv)
             check(QKeychain::TestControl::readStartCount == 1,
                   "in-flight MQTT keychain read started a second job");
 
-            QKeychain::TestControl::completeRead(QStringLiteral("broker-secret"));
+            completePendingRead(QStringLiteral("broker-secret"));
             QCoreApplication::processEvents();
             check(connectSpy.count() == 1
                       && connectSpy.first().at(3).toString() == QStringLiteral("broker-secret"),
@@ -145,7 +161,7 @@ int main(int argc, char** argv)
         applet.restoreConnectionState();
         check(QKeychain::TestControl::readStartCount == 1,
               "restoreConnectionState with MQTT enabled did not read keychain");
-        QKeychain::TestControl::completeRead(QStringLiteral("restored-secret"));
+        completePendingRead(QStringLiteral("restored-secret"));
         QCoreApplication::processEvents();
         check(connectSpy.count() == 1
                   && connectSpy.first().at(3).toString() == QStringLiteral("restored-secret"),
@@ -166,7 +182,7 @@ int main(int argc, char** argv)
             check(QKeychain::TestControl::readStartCount == 1,
                   "enable click did not start keychain read");
             enableBtn->click(); // turn back Off while read is in flight
-            QKeychain::TestControl::completeRead(QStringLiteral("late-secret"));
+            completePendingRead(QStringLiteral("late-secret"));
             QCoreApplication::processEvents();
             check(connectSpy.isEmpty(),
                   "turning MQTT off during keychain load still emitted connectRequested");
@@ -204,7 +220,7 @@ int main(int argc, char** argv)
             QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
             enableBtn->click();
             applet.setCachedPassword(QStringLiteral("typed"));
-            QKeychain::TestControl::completeRead(QStringLiteral("stale"));
+            completePendingRead(QStringLiteral("stale"));
             QCoreApplication::processEvents();
             check(connectSpy.count() == 1
                       && connectSpy.first().at(3).toString() == QStringLiteral("typed"),
@@ -232,7 +248,7 @@ int main(int argc, char** argv)
         if (enableBtn != nullptr) {
             QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
             enableBtn->click();
-            QKeychain::TestControl::failRead(QKeychain::AccessDenied, QStringLiteral("denied"));
+            failPendingRead(QKeychain::AccessDenied);
             QCoreApplication::processEvents();
             check(connectSpy.isEmpty(), "a failed keychain read still connected MQTT");
             check(enableBtn->text() == QLatin1String("Off"),
@@ -245,7 +261,7 @@ int main(int argc, char** argv)
             enableBtn->click();
             check(QKeychain::TestControl::readStartCount == 2,
                   "Enable after a failed keychain read did not read the keychain again");
-            QKeychain::TestControl::completeRead(QStringLiteral("retry-secret"));
+            completePendingRead(QStringLiteral("retry-secret"));
             QCoreApplication::processEvents();
             check(connectSpy.count() == 1
                       && connectSpy.first().at(3).toString() == QStringLiteral("retry-secret"),
@@ -265,7 +281,7 @@ int main(int argc, char** argv)
             QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
             enableBtn->click();
             applet.setCachedPassword(QStringLiteral("typed"));
-            QKeychain::TestControl::failRead(QKeychain::AccessDenied, QStringLiteral("denied"));
+            failPendingRead(QKeychain::AccessDenied);
             QCoreApplication::processEvents();
             check(connectSpy.count() == 1
                       && connectSpy.first().at(3).toString() == QStringLiteral("typed"),
@@ -293,7 +309,7 @@ int main(int argc, char** argv)
         check(passwordSpy.isEmpty() && savedSpy.count() == 1,
               "saving MQTT Settings before its keychain read landed handed on a password");
         if (passEdit != nullptr && QKeychain::TestControl::pendingRead != nullptr) {
-            QKeychain::TestControl::completeRead(QStringLiteral("stored"));
+            completePendingRead(QStringLiteral("stored"));
             QCoreApplication::processEvents();
             check(passEdit->text() == QStringLiteral("stored"),
                   "the keychain read did not fill the MQTT Settings password field");
@@ -313,7 +329,7 @@ int main(int argc, char** argv)
         check(passEdit != nullptr, "MQTT Settings password field missing in typed-password test");
         if (passEdit != nullptr && QKeychain::TestControl::pendingRead != nullptr) {
             QTest::keyClicks(passEdit, QStringLiteral("typed"));
-            QKeychain::TestControl::completeRead(QStringLiteral("stored"));
+            completePendingRead(QStringLiteral("stored"));
             QCoreApplication::processEvents();
             check(passEdit->text() == QStringLiteral("typed"),
                   "a late keychain read replaced the MQTT password the operator typed");
@@ -331,7 +347,7 @@ int main(int argc, char** argv)
         MqttSettingsDialog dialog;
         QSignalSpy passwordSpy(&dialog, &MqttSettingsDialog::passwordSaved);
         if (QKeychain::TestControl::pendingRead != nullptr) {
-            QKeychain::TestControl::failRead(QKeychain::AccessDenied, QStringLiteral("denied"));
+            failPendingRead(QKeychain::AccessDenied);
             QCoreApplication::processEvents();
         }
         check(clickApply(dialog), "MQTT Settings Apply button missing in failed-read test");
