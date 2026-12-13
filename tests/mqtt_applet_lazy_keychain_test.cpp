@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QCoreApplication>
+#include <QLabel>
 #include <QPushButton>
 #include <QSignalSpy>
 
@@ -34,6 +35,16 @@ QPushButton* findEnableButton(MqttApplet& applet)
         }
     }
     return nullptr;
+}
+
+bool showsStatus(MqttApplet& applet, const QString& text)
+{
+    for (QLabel* label : applet.findChildren<QLabel*>()) {
+        if (label->text() == text) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -178,6 +189,61 @@ int main(int argc, char** argv)
             check(connectSpy.count() == 2
                       && connectSpy.last().at(3).toString() == QStringLiteral("typed"),
                   "re-enabling MQTT after a superseded read lost the saved password");
+        }
+    }
+
+    // 7. A keychain read that fails (not "no password stored") never connects
+    //    with an empty password. MQTT stays enabled in settings for the next
+    //    launch, and Enable reads the keychain again.
+    QKeychain::TestControl::reset();
+    saveMqttConnectionEnabled(false);
+    {
+        MqttApplet applet;
+        QPushButton* enableBtn = findEnableButton(applet);
+        check(enableBtn != nullptr, "MQTT Enable button missing in failed-read test");
+        if (enableBtn != nullptr) {
+            QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
+            enableBtn->click();
+            QKeychain::TestControl::failRead(QKeychain::AccessDenied, QStringLiteral("denied"));
+            QCoreApplication::processEvents();
+            check(connectSpy.isEmpty(), "a failed keychain read still connected MQTT");
+            check(enableBtn->text() == QLatin1String("Off"),
+                  "a failed keychain read left the MQTT button On");
+            check(showsStatus(applet, QStringLiteral("Keychain unavailable: password not loaded")),
+                  "a failed keychain read did not say the password was not loaded");
+            check(mqttConnectionEnabled(),
+                  "a failed keychain read cleared the saved MQTT enabled setting");
+
+            enableBtn->click();
+            check(QKeychain::TestControl::readStartCount == 2,
+                  "Enable after a failed keychain read did not read the keychain again");
+            QKeychain::TestControl::completeRead(QStringLiteral("retry-secret"));
+            QCoreApplication::processEvents();
+            check(connectSpy.count() == 1
+                      && connectSpy.first().at(3).toString() == QStringLiteral("retry-secret"),
+                  "Enable after a failed keychain read did not connect with the second read");
+        }
+    }
+
+    // 8. A read superseded by a saved password still connects with that
+    //    password when the read itself fails.
+    QKeychain::TestControl::reset();
+    saveMqttConnectionEnabled(false);
+    {
+        MqttApplet applet;
+        QPushButton* enableBtn = findEnableButton(applet);
+        check(enableBtn != nullptr, "MQTT Enable button missing in superseded-failure test");
+        if (enableBtn != nullptr) {
+            QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
+            enableBtn->click();
+            applet.setCachedPassword(QStringLiteral("typed"));
+            QKeychain::TestControl::failRead(QKeychain::AccessDenied, QStringLiteral("denied"));
+            QCoreApplication::processEvents();
+            check(connectSpy.count() == 1
+                      && connectSpy.first().at(3).toString() == QStringLiteral("typed"),
+                  "a failed superseded read did not connect with the saved password");
+            check(enableBtn->text() == QLatin1String("On"),
+                  "a failed superseded read turned the MQTT button Off");
         }
     }
 

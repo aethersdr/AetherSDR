@@ -349,15 +349,28 @@ void MqttApplet::loadPasswordFromKeychain()
     job->setKey(mqttKeychainKey());
     connect(job, &QKeychain::Job::finished, this, [this](QKeychain::Job* j) {
         // setCachedPassword() clears the in-flight flag: a password the
-        // operator just saved wins over this older read.
-        const bool superseded = !m_passwordLoadInFlight;
+        // operator just saved wins over this older read, whatever its result.
+        if (!m_passwordLoadInFlight) {
+            finishPasswordLoad();
+            return;
+        }
         if (j->error() == QKeychain::NoError) {
-            if (!superseded) {
-                auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
-                m_password = read->textData();
-            }
+            auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
+            m_password = read->textData();
         } else if (j->error() != QKeychain::EntryNotFound) {
+            // The keychain could not be read, which is not "no password
+            // stored": never connect with an empty password. MQTT stays
+            // enabled in settings, so the next launch retries, and the
+            // password stays unloaded, so Enable reads again.
             qCWarning(lcMqtt) << "MqttApplet: keychain read failed:" << j->errorString();
+            m_passwordLoadInFlight = false;
+            m_restoreConnectPending = false;
+            if (m_enableBtn) {
+                m_enableBtn->setText("Off");
+                m_enableBtn->setStyleSheet(kBtnOff);
+            }
+            updateStatus("Keychain unavailable: password not loaded", false);
+            return;
         }
         finishPasswordLoad();
     });
