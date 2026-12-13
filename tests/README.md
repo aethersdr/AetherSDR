@@ -47,7 +47,7 @@ App sources that many tests compiled, such as `RadioSetupDialog`, `VfoWidget`,
 `ControlAvailabilityRegistry`, `SliceModel` and `TxCoordinator`, are under
 "Shared app-source objects". The desktop objects are for tests that link
 `aethercore`. The light objects are for tests that link neither `aethercore`
-nor `aetherdesktop_support`; configure fails if such a test takes one. A test
+nor `aetherdesktop_support`; configure fails if a test linking either takes one. A test
 that compiles one of these sources with different defines, or with
 `tests/fakes` shadowing a header, keeps its own copy.
 
