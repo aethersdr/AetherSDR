@@ -1594,6 +1594,12 @@ target_include_directories(hl2_cl1_reference_test PRIVATE src tests)
 target_link_libraries(hl2_cl1_reference_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_cl1_reference_test COMMAND hl2_cl1_reference_test)
 
+add_executable(hl2_level_cal_test
+    tests/hl2_level_cal_test.cpp)
+target_include_directories(hl2_level_cal_test PRIVATE src tests)
+target_link_libraries(hl2_level_cal_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_level_cal_test COMMAND hl2_level_cal_test)
+
 # HL2 wideband bandscope (EP4) parser — the 12-bit ADC codes, the 20-bit
 # sequence counter and its forward-gap guard. Same shape as the target above:
 # compiles MetisProtocol.cpp directly, no Qt, no aethercore, no socket. Its

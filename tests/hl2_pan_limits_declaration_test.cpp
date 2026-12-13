@@ -275,8 +275,8 @@ int main(int argc, char** argv)
     // the PR — but `calibratedDbm` is not "a figure exists", it is
     // RadioCapabilities.h's licence to compare this radio's levels with
     // another station's, and only a measurement earns that. Hl2DbReference::
-    // isCalibrated() now reports whether setFullScaleDbm has been called, and
-    // nothing in src/ calls it, so the honest declaration is unchanged.
+    // isCalibrated() reports whether a measured figure is applied, and a fresh
+    // backend has none (hl2_level_cal_test pins the measured case).
     check(!caps.dbmAxisIsCalibrated(),
           "the axis is still dBFS wearing a dBm label — the reference is "
           "DERIVED, and derived is not measured");
@@ -298,9 +298,8 @@ int main(int argc, char** argv)
     // production reads the backend's m_dbRef and this reads a
     // default-constructed one.
     //
-    // Nothing better is reachable without a seam to set fullScaleDbm on a
-    // pre-connect backend, and inventing one for a test is a worse trade than
-    // stating the limit. Raised by aethersdr-agent on #5725.
+    // hl2_level_cal_test covers that day: a stored per-radio full scale, applied
+    // at connect, must flip the declaration to calibrated.
 
     // The permissive defaults these fields carry are load-bearing, and a
     // regression that flipped either would make every silent backend change its
