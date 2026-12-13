@@ -6,9 +6,10 @@
 // strips report what the amplifier actually said rather than a plausible
 // filling-in.
 //
-// Driven through a stub amplifier on loopback, because the per-port block only
-// exists on the direct port-9008 status — the radio-relayed object carries
-// none of it.
+// Driven through PgxlConnection with the transport injected, because the
+// per-port block only exists on the direct port-9008 status — the
+// radio-relayed object carries none of it. No socket or synthetic amplifier
+// peer is involved.
 
 #include "TestSettingsProfile.h"
 
@@ -26,12 +27,9 @@
 #include <cstdlib>
 #include <QLayout>
 #include <QDeadlineTimer>
-#include <QHostAddress>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalSpy>
-#include <QTcpServer>
-#include <QTcpSocket>
 
 #include <cstdio>
 #include <functional>
@@ -40,6 +38,20 @@
 // A fit check at the rail's own 260 px can pass while the real docked width
 // clips: the scrollbar track comes off it.
 static constexpr int kDockedAppletWidth = AetherSDR::AppletRailMetrics::kStackedApplet;
+
+namespace AetherSDR {
+// Stands in for the socket: inbound bytes go to the reader readyRead would
+// call, and command lines (status polls) go nowhere.
+struct PeripheralConnectionTestAccess {
+    static void injectTransport(PgxlConnection& conn, int& opened)
+    {
+        conn.m_connectTransport = [&opened](const QString&, quint16) { ++opened; };
+        conn.m_commandWriter = [](const QByteArray&) {};
+    }
+    static void receive(PgxlConnection& conn, const QByteArray& bytes) { conn.processBytes(bytes); }
+    static void tcpClosed(PgxlConnection& conn) { conn.onDisconnected(); }
+};
+}  // namespace AetherSDR
 
 using namespace AetherSDR;
 
@@ -140,13 +152,12 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    QTcpServer server;
-    if (!server.listen(QHostAddress::LocalHost, 0)) {
-        std::fprintf(stderr, "No loopback bind available — skipping\n");
-        return 77;   // tests.cmake maps 77 to SKIP
-    }
-
     PgxlConnection conn;
+    int opened = 0;
+    PeripheralConnectionTestAccess::injectTransport(conn, opened);
+    auto receive = [&conn](const QByteArray& bytes) {
+        PeripheralConnectionTestAccess::receive(conn, bytes);
+    };
     AmpModel model;
     model.setDirectConnection(&conn);
 
@@ -160,16 +171,12 @@ int main(int argc, char** argv)
     d.telemetry.insert(QStringLiteral("ant"), QStringLiteral("ANT1:PORTA,ANT2:PORTB"));
     model.applyChanges(d);
 
-    conn.connectToPgxl(QStringLiteral("127.0.0.1"), server.serverPort());
-    CHECK(spin([&] { return server.hasPendingConnections(); }));
-    QTcpSocket* peer = server.nextPendingConnection();
-    if (!peer) return 1;
-    peer->write("V3.8.9\n");
-    peer->flush();
-    CHECK(spin([&] { return conn.isConnected(); }));
-    peer->write(statusReply("IDLE"));
-    peer->flush();
-    CHECK(spin([&] { return model.hasPortInfo(); }));
+    conn.connectToPgxl(QStringLiteral("127.0.0.1"));
+    CHECK(opened == 1);
+    receive("V3.8.9\n");
+    CHECK(conn.isConnected());
+    receive(statusReply("IDLE"));
+    CHECK(model.hasPortInfo());
 
     // In a host with a zero-margin layout rather than as a top-level window:
     // an offscreen top-level does not reliably take a resize(), and a panel
@@ -389,18 +396,16 @@ int main(int argc, char** argv)
     // amplifier's own panel has none — and keying is already on the PTT lamp,
     // so neither puts anything in the cell.
     CHECK(!rowShowsVisible(portA, QStringLiteral("OPR")));
-    peer->write(statusReply("TRANSMIT_A"));
-    peer->flush();
-    CHECK(spin([&] { return model.portA().ptt; }));
+    receive(statusReply("TRANSMIT_A"));
+    CHECK(model.portA().ptt);
     QCoreApplication::processEvents();
     CHECK(!rowShowsVisible(portA, QStringLiteral("TX")));
     CHECK(!rowShowsVisible(portB, QStringLiteral("OPR")));
 
     // A fault does: it is the one thing on this strip an operator has to act
     // on, and it is named rather than left to the absence of a word.
-    peer->write(statusReply("FAULT"));
-    peer->flush();
-    CHECK(spin([&] { return model.stateText() == QLatin1String("FAULT"); }));
+    receive(statusReply("FAULT"));
+    CHECK(model.stateText() == QLatin1String("FAULT"));
     QCoreApplication::processEvents();
     CHECK(rowShowsVisible(portA, QStringLiteral("FAULT")));
     // And a fault is NOT standby. Read as one, the banner covers the strips
@@ -447,9 +452,8 @@ int main(int argc, char** argv)
             {"IDLE",      "OPERATE", false},
         };
         for (const Case& c : cases) {
-            peer->write(statusReply(c.word));
-            peer->flush();
-            CHECK(spin([&] { return model.stateText() == QLatin1String(c.word); }));
+            receive(statusReply(c.word));
+            CHECK(model.stateText() == QLatin1String(c.word));
             QCoreApplication::processEvents();
             if (rail) {
                 CHECK(rail->text() == QLatin1String(c.caption));
@@ -465,9 +469,8 @@ int main(int argc, char** argv)
         }
         // And the rail button and the panel key can never disagree — they run
         // through the same decision.
-        peer->write(statusReply("POWERUP"));
-        peer->flush();
-        CHECK(spin([&] { return model.stateText() == QLatin1String("POWERUP"); }));
+        receive(statusReply("POWERUP"));
+        CHECK(model.stateText() == QLatin1String("POWERUP"));
         if (rail) {
             QSignalSpy operate(&applet, &AmpApplet::operateToggled);
             rail->click();
@@ -480,8 +483,7 @@ int main(int argc, char** argv)
     //
     // Out of circuit there is no per-port reading left, so the banner takes
     // the whole area rather than leaving two strips of stale cells up.
-    peer->write(statusReply("STANDBY"));
-    peer->flush();
+    receive(statusReply("STANDBY"));
     CHECK(spin([&] { return !rows.at(0)->isVisible(); }));
     QLabel* banner = standbyBanner(applet);
     CHECK(banner != nullptr);
@@ -644,9 +646,8 @@ int main(int argc, char** argv)
     // does the scale start shrinking the contents. Without that, the readings
     // and the keys begin moving while there is still an inch of empty space
     // under them.
-    peer->write(statusReply("IDLE"));
-    peer->flush();
-    CHECK(spin([&] { return model.stateText() == QLatin1String("IDLE"); }));
+    receive(statusReply("IDLE"));
+    CHECK(model.stateText() == QLatin1String("IDLE"));
     {
         PanelKey* key = nullptr;
         for (PanelKey* k : applet.findChildren<PanelKey*>()) {
@@ -719,9 +720,8 @@ int main(int argc, char** argv)
     CHECK(applet.size().width() == 360 && applet.size().height() == 260);
 
     // ── The alert banner ──────────────────────────────────────────────
-    peer->write("M|PA OVERTEMP\n");
-    peer->flush();
-    CHECK(spin([&] { return !model.alert().isEmpty(); }));
+    receive("M|PA OVERTEMP\n");
+    CHECK(!model.alert().isEmpty());
     QCoreApplication::processEvents();
     {
         QLabel* overlay = nullptr;
@@ -742,9 +742,8 @@ int main(int argc, char** argv)
 
     // The amplifier clears it on its own schedule; there is no local timer to
     // get out of step with the device.
-    peer->write("M|\n");
-    peer->flush();
-    CHECK(spin([&] { return model.alert().isEmpty(); }));
+    receive("M|\n");
+    CHECK(model.alert().isEmpty());
     QCoreApplication::processEvents();
     for (QLabel* label : applet.findChildren<QLabel*>()) {
         if (label->text() == QStringLiteral("PA OVERTEMP")) CHECK(label->isHidden());
@@ -754,8 +753,8 @@ int main(int argc, char** argv)
     //
     // The strips stop being refreshed, so they are emptied rather than left
     // claiming a band the amplifier may have moved off.
-    peer->close();
-    CHECK(spin([&] { return !model.hasPortInfo(); }));
+    PeripheralConnectionTestAccess::tcpClosed(conn);
+    CHECK(!model.hasPortInfo());
     QCoreApplication::processEvents();
     CHECK(!rowShows(portA, QStringLiteral("40")));
     CHECK(!rowShows(portA, QStringLiteral("AAB")));

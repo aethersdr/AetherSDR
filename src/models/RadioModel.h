@@ -1911,8 +1911,15 @@ public:
     // Capture when binding an operator control; never refresh a stale intent at dispatch.
     quint64 receiveControlSession() const { return m_receiveControlGeneration; }
     QString dspParameterResetUnavailableReason(const SliceModel* source, quint64 session,
-                                               DspParameterResetTarget target) const;
-    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target);
+                                               DspParameterResetTarget target,
+                                               const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                  const RadioControlCompletion& completion = {});
+    QString dspParameterUnavailableReason(const SliceModel* source, quint64 session,
+                                          std::optional<DspParameter> parameter = std::nullopt,
+                                          const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameter(SliceModel* source, quint64 session, const DspParameterRequest& request,
+                             const RadioControlCompletion& completion = {});
     // SmartSDR protocol version from the V line (e.g. "1.4.0.0"), empty until connected
     QString protocolVersion() const { return m_protocolVersion; }
 
@@ -1930,6 +1937,10 @@ private slots:
                                 const SpectrumCoverage& coverage);
 
 private:
+    RadioControlFence dspCommandFence(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                       std::optional<DspParameter> parameter,
+                                       const SessionCommandGuard& editGuard = {});
+
     std::optional<bool> m_reportedRadioSpeaker;
     void resetAudioControls();
     void applyAudioStreamDelta(const AudioStreamDelta& delta);

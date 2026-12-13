@@ -61,12 +61,16 @@ void check(bool condition, const char* label)
 // is what makes the per-receiver cases reachable at all: the constructor builds
 // ONE receiver with uiNumber 0, so setSliceAgc(1, ...) on an unconnected backend
 // resolves ddcForSlice(1) to -1 and returns without doing anything.
+//
+// boardMaxRx skips the connect's unicast discovery probe, which would wait out
+// its 400 ms timeout and then assume this same shipping-gateware count.
 RadioConnectRequest hl2Request(const QString& serial, int numRx = 1)
 {
     RadioConnectRequest req;
     req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
     req.port = 1024;
     req.serial = serial;
+    req.params.insert(QStringLiteral("boardMaxRx"), 4);
     if (numRx > 1)
         req.params.insert(QStringLiteral("numRx"), numRx);
     return req;
@@ -276,10 +280,7 @@ int main(int argc, char** argv)
         remembered.agcMode = QStringLiteral("slow");
         remembered.agcThreshold = 40;
         backend.applyRestoredState(remembered);
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         const RestoredRadioState snap = backend.currentOperatingState();
@@ -294,10 +295,7 @@ int main(int argc, char** argv)
         RestoredRadioState thresholdOnly;
         thresholdOnly.agcThreshold = 0;   // the sentinel's whole point
         backend.applyRestoredState(thresholdOnly);
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         const RestoredRadioState snap = backend.currentOperatingState();
@@ -312,10 +310,7 @@ int main(int argc, char** argv)
         // made the document empty in the first place.
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
         backend.setSliceAgc(0, QStringLiteral("fast"), 25);
 
@@ -448,10 +443,7 @@ int main(int argc, char** argv)
 
         // Unroutable target: connectRadio() seeds every pre-link member
         // synchronously before any network I/O succeeds.
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         const RestoredRadioState snapshot = backend.currentOperatingState();
@@ -479,10 +471,7 @@ int main(int argc, char** argv)
     {
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});   // no memory
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         backend.setSliceFrequency(0, 14'074'000.0);   // 20m
@@ -508,10 +497,7 @@ int main(int argc, char** argv)
     {
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
         // No setTxPower yet — no baseline. Hop off the start band.
         backend.setSliceFrequency(0, 7'074'000.0);
@@ -615,10 +601,7 @@ int main(int argc, char** argv)
                           QJsonObject{{QStringLiteral("40m"), 12}}}}}};
         backend.applyRestoredState(remembered);
 
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("00:1C:C0:A2:13:DD");
+        RadioConnectRequest req = hl2Request(QStringLiteral("00:1C:C0:A2:13:DD"));
         backend.connectRadio(req);
 
         // The seed itself: the snapshot's current-band stamp is 12, and the
@@ -668,10 +651,7 @@ int main(int argc, char** argv)
     {
         hl2::Hl2Backend backend;
         backend.applyRestoredState(RestoredRadioState{});
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
         backend.setTxPower(100);   // the model-default connect push, verbatim
         check(!backend.currentOperatingState()
@@ -689,10 +669,7 @@ int main(int argc, char** argv)
         remembered.sampleRateHz = 192'000;
         backend.applyRestoredState(remembered);
 
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         req.params.insert(QStringLiteral("sampleRateHz"), 48'000);
         backend.connectRadio(req);
         check(backend.currentOperatingState().sampleRateHz == 48'000,
@@ -800,10 +777,7 @@ int main(int argc, char** argv)
                          {QStringLiteral("filterHighHz"), 4000}}}};
         backend.applyRestoredState(state);
 
-        RadioConnectRequest req;
-        req.host = QStringLiteral("192.0.2.1");   // TEST-NET-1, never routable
-        req.port = 1024;
-        req.serial = QStringLiteral("AA:BB:CC:DD:EE:FF");
+        RadioConnectRequest req = hl2Request(QStringLiteral("AA:BB:CC:DD:EE:FF"));
         backend.connectRadio(req);
 
         check(echoedLow == 100 && echoedHigh == 4000,

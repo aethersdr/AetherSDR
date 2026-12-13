@@ -1400,6 +1400,7 @@ set(GUI_SOURCES
     src/gui/SliceColorManager.cpp
     src/gui/SliceLabel.cpp
     src/gui/VfoWidget.cpp
+    src/gui/DspAdvancedControls.cpp
     src/gui/TuningIndicatorBar.cpp # CW tuning indicator bar in the VFO flag (#1494)
     src/gui/VfoDisplayDefaults.cpp
     src/gui/SplitAudioProfile.cpp
@@ -2384,8 +2385,8 @@ if (ENABLE_ASR)
     endif()
 
     # One name for "the whisper we link", resolved once above, so aetherasr and the
-    # three whisper-linked tests below can't drift apart on the system/vendored
-    # split. (asr_whisper_smoke_test, asr_whisper_backend_test, asr_gpu_probe_test.)
+    # whisper-linked tests can't drift apart on the system/vendored split
+    # (asr_whisper_backend_test, asr_gpu_probe_test).
     if (USE_SYSTEM_LIBWHISPER)
         set(_asr_whisper_link PkgConfig::whisper ${_asr_ggml_target})
     else()

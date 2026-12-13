@@ -332,6 +332,7 @@ public:
         server.m_tciPttCancelPending = false;
         server.drainDeferredRoutingAndPtt();
     }
+    static bool tciUnkeyBarrierArmed(const TciServer& server) { return server.m_tciPttCancelPending; }
 #endif
     static void stopEvidence(RadioModel& radio, const TxStopEvidence& evidence)
     {
@@ -3035,6 +3036,27 @@ void txTimeoutLatchThroughProducers()
         drain();
     };
 #ifdef HAVE_WEBSOCKETS
+    // A refused re-send has armed the refusal barrier and is not deferred
+    // behind it; end the barrier as its 1250 ms timer would.
+    const auto endBarrier = [&drain](TciServer& server, const char* armed) {
+        check(AetherTest::waitFor([&server] {
+                  return TxOperationIntegrationTestAccess::tciUnkeyBarrierArmed(server)
+                      && !TxOperationIntegrationTestAccess::hasDeferredTciRequest(server);
+              }, 1400), armed);
+        TxOperationIntegrationTestAccess::endTciUnkeyBarrier(server);
+        drain();
+        AetherTest::pumpFor(20);
+    };
+    // Wait for the key state to settle, for at most 1400 ms: long enough to
+    // outlast a refusal barrier or a held key-up if one does arm.
+    const auto settle = [](Fixture& f, const TciServer& server, bool keyed, const char* label) {
+        check(AetherTest::waitFor([&] {
+                  return f.radio.isRadioTransmitting() == keyed
+                      && (!keyed || f.commands.contains("mox:on"))
+                      && !TxOperationIntegrationTestAccess::tciUnkeyBarrierArmed(server)
+                      && !TxOperationIntegrationTestAccess::hasDeferredTciRequest(server);
+              }, 1400), label);
+    };
     {
         Fixture f;
         TciClient socket;
@@ -3074,7 +3096,8 @@ void txTimeoutLatchThroughProducers()
         // d276: through the native IO path, with TciServer's real 1250 ms
         // refusal barrier. Re-sends outpace the barrier, so one is still
         // deferred when the off arrives; the off must release the latch and
-        // the deferred on must never key.
+        // the deferred on must never key. Later barriers end through
+        // endTciUnkeyBarrier(), as their timers would.
         Fixture f;
         TciClient socket;
         TciServer server(&f.radio);
@@ -3103,10 +3126,10 @@ void txTimeoutLatchThroughProducers()
         check(!f.commands.contains("mox:on"),
               "TOT/TCI native: the deferred re-send never keys after the off");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        settle(f, server, true, "TOT/TCI native: a new trx true after the off settles keyed");
         check(f.commands.contains("mox:on"), "TOT/TCI native: a new trx true after the off keys");
         send("trx:0,false;");
-        AetherTest::pumpFor(1400);
+        settle(f, server, false, "TOT/TCI native: its trx false settles unkeyed, no barrier");
 
         // The d276 sequence: the last re-send was refused and retired, and the
         // barrier has ended, before the off arrives. The IO path carries no
@@ -3115,17 +3138,17 @@ void txTimeoutLatchThroughProducers()
         expire(f, now);
         f.commands.clear();
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        endBarrier(server, "TOT/TCI native: the first answered re-send arms the barrier, nothing deferred");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        endBarrier(server, "TOT/TCI native: the second answered re-send arms the barrier, nothing deferred");
         check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
               "TOT/TCI native: each answered re-send is refused");
         send("trx:0,false;");
         check(!f.radio.txTimeoutLatched(),
               "TOT/TCI native: an off after the last re-send was answered releases the latch (d276)");
-        AetherTest::pumpFor(1400);
+        settle(f, server, false, "TOT/TCI native: the released latch settles unkeyed, no barrier");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        settle(f, server, true, "TOT/TCI native: the next trx true settles keyed");
         check(f.commands.contains("mox:on"), "TOT/TCI native: and the next trx true keys");
         send("trx:0,false;");
     }
@@ -3158,11 +3181,12 @@ void txTimeoutLatchThroughProducers()
         f.commands.clear();
         TxOperationIntegrationTestAccess::releaseNativeTciText(server, socket, false);
         drain();
-        AetherTest::pumpFor(1400);   // the refusal barrier ends and drains
+        settle(f, server, false,
+               "TOT/TCI captured: refused before admission, no barrier and nothing deferred");
         check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
               "TOT/TCI captured: the stale repeat is refused and its retirement is not a release");
         send("trx:0,true;");
-        AetherTest::pumpFor(1400);
+        endBarrier(server, "TOT/TCI captured: the next repeat arms the barrier, nothing deferred");
         check(f.radio.txTimeoutLatched() && !f.commands.contains("mox:on"),
               "TOT/TCI captured: the client's next repeated trx true is still refused");
         send("trx:0,false;");
