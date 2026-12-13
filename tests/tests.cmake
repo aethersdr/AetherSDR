@@ -6948,6 +6948,21 @@ target_link_libraries(lp100a_clock_test PRIVATE aethercore Qt6::Core Qt6::Networ
 add_test(NAME lp100a_clock_test COMMAND lp100a_clock_test)
 set_tests_properties(lp100a_clock_test PROPERTIES TIMEOUT 15)
 
+# LP-500 / LP-700 HID codec against reports captured off an LP-700.
+add_executable(lp500_protocol_test
+    tests/lp500_protocol_test.cpp
+    src/core/Lp500Protocol.cpp
+)
+target_include_directories(lp500_protocol_test PRIVATE src)
+target_link_libraries(lp500_protocol_test PRIVATE Qt6::Core)
+add_test(NAME lp500_protocol_test COMMAND lp500_protocol_test)
+# Connection state through an injected HID port; no USB device is opened.
+add_executable(lp500_connection_test tests/lp500_connection_test.cpp)
+target_include_directories(lp500_connection_test PRIVATE src tests)
+target_link_libraries(lp500_connection_test PRIVATE aethercore Qt6::Core)
+add_test(NAME lp500_connection_test COMMAND lp500_connection_test)
+set_tests_properties(lp500_connection_test PROPERTIES TIMEOUT 15)
+
 add_executable(spe_protocol_test
     tests/spe_protocol_test.cpp
     src/core/SpeProtocol.cpp

@@ -30,6 +30,7 @@
 #include "core/Kpa1500Discovery.h"
 #include "core/Kpa500Connection.h"
 #include "core/LpMeterConnection.h"
+#include "core/Lp500Connection.h"
 #include "core/PeripheralRemovalGuard.h"
 #include "core/PeripheralSettings.h"
 #include "core/PgxlConnection.h"
@@ -104,6 +105,7 @@ struct PeripheralDeviceUi {
         Kat500,           // KAT500 serial or TCP tuner
         Kpa500,           // Serial with selectable baud, or raw TCP
         Trio,             // microHAM Trio: host + port, its state and port names
+        UsbHid,           // LP-500 / LP-700: a meter picked from the USB devices present
     };
 
     // Identity
@@ -166,6 +168,8 @@ struct PeripheralDeviceUi {
     int pollIntervalMaxMs{0};
     std::function<QString()> description;
     std::function<void()> refreshExtra;       // optional: device-specific widgets
+    // Optional: the list line's address for a device with no address field.
+    std::function<QString()> addressSummary;
 
     // Serial-or-network presentation
     std::function<QString()> deviceInfo;
@@ -209,6 +213,9 @@ struct PeripheralDeviceUi {
     // The address as the operator sees it, whichever widget holds it.
     QString addressText() const
     {
+        if (addressSummary) {
+            return addressSummary();
+        }
         if (addressEdit) {
             return addressEdit->text().trimmed();
         }
@@ -1832,6 +1839,115 @@ void RadioSetupDialog::buildRfkitDevice(PeripheralDeviceUi& ui, QWidget* stackPa
     finishDetailPage(detail, ui, {});
 }
 
+// A USB HID meter has no address: the page lists the meters present and
+// remembers the chosen one's USB serial number.
+void RadioSetupDialog::buildLp500Device(PeripheralDeviceUi& ui, QWidget* stackParent,
+                                        const std::function<void()>& refresh)
+{
+    PeripheralDeviceUi* const u = &ui;
+    DetailPage detail = beginDetailPage(ui, stackParent);
+
+    auto* meterCombo = new QComboBox;
+    meterCombo->setObjectName(QStringLiteral("peripheralUsbMeter_%1").arg(ui.id));
+    meterCombo->setAccessibleName(tr("LP-500 or LP-700 meter"));
+    meterCombo->setAccessibleDescription(tr("The meter on this computer's USB to connect to"));
+    auto* rescan = new QPushButton(tr("Refresh"));
+    rescan->setObjectName(QStringLiteral("peripheralUsbRescan_%1").arg(ui.id));
+    rescan->setAccessibleName(tr("Look for LP-500 and LP-700 meters on USB again"));
+    auto* meterRow = new QWidget;
+    auto* meterLayout = new QHBoxLayout(meterRow);
+    meterLayout->setContentsMargins(0, 0, 0, 0);
+    meterLayout->addWidget(meterCombo, 1);
+    meterLayout->addWidget(rescan);
+
+    const bool hid = Lp500Connection::hidAvailable();
+    const auto rescanMeters = [this, meterCombo, hid]() {
+        const QString saved = PeripheralSettings::deviceString(QStringLiteral("Lp500"), "UsbSerial");
+        const QString current = meterCombo->currentData().toString();
+        const QSignalBlocker blocked(meterCombo);
+        meterCombo->clear();
+        if (!hid) {
+            meterCombo->addItem(tr("USB HID support is not in this build"));
+            return;
+        }
+        for (const Lp500UsbDevice& d : m_lp500->devices()) {
+            meterCombo->addItem(d.serial.isEmpty()
+                                    ? d.product
+                                    : tr("%1 (USB serial %2)").arg(d.product, d.serial),
+                                d.serial);
+        }
+        if (meterCombo->count() == 0) {
+            meterCombo->addItem(tr("No meter found on USB"));
+            return;
+        }
+        const int keep = meterCombo->findData(current.isEmpty() ? saved : current);
+        meterCombo->setCurrentIndex(keep >= 0 ? keep : 0);
+    };
+    rescanMeters();
+    connect(rescan, &QPushButton::clicked, this, [rescanMeters, refresh]() {
+        rescanMeters();
+        refresh();
+    });
+
+    ui.addressSummary = [this, meterCombo]() {
+        const QString live = m_lp500->description();
+        return live.isEmpty() ? meterCombo->currentText() : live;
+    };
+
+    ui.connectButton = makeConnectButton(ui);
+    ui.connectButton->setAccessibleName(tr("Connect or disconnect the LP-500 or LP-700 meter"));
+    connect(ui.connectButton, &QPushButton::clicked, this, [this, u, meterCombo, rescanMeters, refresh]() {
+        if (u->isConnected() || u->isConnecting()) {
+            // Cancelling a wait for an absent meter emits no disconnected().
+            u->state.connecting = false;
+            u->disconnectNow();
+            refresh();
+            return;
+        }
+        rescanMeters();
+        u->state.attention = Attention::None;
+        u->state.message.clear();
+        const QString serial = meterCombo->currentData().toString();
+        PeripheralSettings::setDeviceString(QStringLiteral("Lp500"), "UsbSerial", serial);
+        PeripheralSettings::setDeviceInt(QStringLiteral("Lp500"), "Enabled", 1);
+        u->state.connecting = true;
+        refresh();
+        m_lp500->connectDevice(serial);
+        refresh();
+    });
+
+    ui.refreshExtra = [u, meterCombo, rescan, hid]() {
+        const bool locked = u->isConnected() || u->isConnecting();
+        const QString why = !hid ? tr("This build has no USB HID support.")
+            : locked ? tr("Disconnect to choose another meter.") : QString();
+        meterCombo->setEnabled(hid && !locked);
+        rescan->setEnabled(hid && !locked);
+        meterCombo->setToolTip(why);
+        rescan->setToolTip(why);
+        u->connectButton->setEnabled(hid);
+        u->connectButton->setToolTip(hid ? QString() : why);
+        u->connectButton->setText(u->isConnected() ? tr("Disconnect")
+                                  : u->isConnecting() ? tr("Cancel") : tr("Connect"));
+    };
+
+    addFormRow(detail, tr("Meter"), meterRow);
+    auto* note = new QLabel(tr(
+        "The meter is read over its USB port; there is nothing to set on it. On Linux, "
+        "your user needs access to the meter's hidraw device (see the user guide)."));
+    note->setWordWrap(true);
+    setTone(note, Tone::Hint);
+    addFormRow(detail, QString(), note);
+
+    const auto previousAfterRemoval = ui.afterRemoval;
+    ui.afterRemoval = [previousAfterRemoval, rescanMeters]() {
+        if (previousAfterRemoval) {
+            previousAfterRemoval();
+        }
+        rescanMeters();
+    };
+    finishDetailPage(detail, ui, {});
+}
+
 // The page shows what the Trio reports and changes nothing on it. The model
 // owns the session. Every string the Trio supplies is shown as plain text.
 void RadioSetupDialog::buildTrioDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
@@ -2968,6 +3084,22 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         ui->afterRemoval = [this]() { m_lpMeter->disconnect(); };
         buildSerialNetworkDevice(*ui, detailStack, refresh, serialReseeds);
     }
+    if (m_lp500) {
+        auto ui = addDevice(QStringLiteral("lp500"), tr("LP-500/700 Meter"),
+                            QStringLiteral("LP-500/700 meter"),
+                            PeripheralDeviceUi::Kind::UsbHid, 0);
+        ui->settingsGroup = QStringLiteral("Lp500");
+        ui->isConnected = [this]() { return m_lp500->isConnected(); };
+        ui->isConnecting = [this]() { return m_lp500->isConnecting(); };
+        ui->disconnectNow = [this]() { m_lp500->disconnect(); };
+        ui->description = [this]() { return m_lp500->description(); };
+        ui->afterRemoval = [this]() {
+            m_lp500->disconnect();
+            PeripheralSettings::clearDeviceField(QStringLiteral("Lp500"), "Enabled");
+            PeripheralSettings::clearDeviceField(QStringLiteral("Lp500"), "UsbSerial");
+        };
+        buildLp500Device(*ui, detailStack, refresh);
+    }
     auto* reconnectCheck = new QCheckBox(tr("Reconnect automatically"));
     reconnectCheck->setObjectName(QStringLiteral("peripheralAutoReconnect"));
     reconnectCheck->setAccessibleDescription(tr("Reconnect peripherals after a connection drops."));
@@ -2993,6 +3125,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         }
         if (m_lpMeter) {
             m_lpMeter->setAutoReconnect(on);
+        }
+        if (m_lp500) {
+            m_lp500->setAutoReconnect(on);
         }
         if (m_kpa1500) {
             m_kpa1500->setAutoReconnect(on);
@@ -3120,6 +3255,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         auto configuredTarget = [&settings](const PeripheralDeviceUi& ui) {
             if (ui.kind == PeripheralDeviceUi::Kind::AuthNetwork) {
                 return !settings.value(ui.ipKey, "").toString().isEmpty();
+            }
+            if (ui.kind == PeripheralDeviceUi::Kind::UsbHid) {
+                return PeripheralSettings::deviceInt(ui.settingsGroup, "Enabled", 0) != 0;
             }
             return !PeripheralSettings::deviceString(ui.settingsGroup, "ManualIp").isEmpty()
                 || !PeripheralSettings::deviceString(ui.settingsGroup, "SerialPort").isEmpty();
@@ -3846,6 +3984,17 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         // tell it apart from "not connected" here as well as in the applet.
         connect(m_lpMeter, &LpMeterConnection::dataFlowingChanged, this, [this, refresh](bool flowing) {
             if (PeripheralDeviceUi* ui = peripheralDevice(QStringLiteral("lp100a"))) {
+                if (ui->isConnected()) {
+                    ui->state.note = flowing ? QString() : tr("meter not answering");
+                }
+            }
+            refresh();
+        });
+    }
+    if (m_lp500) {
+        wireLinkDevice(QStringLiteral("lp500"), m_lp500);
+        connect(m_lp500, &Lp500Connection::dataFlowingChanged, this, [this, refresh](bool flowing) {
+            if (PeripheralDeviceUi* ui = peripheralDevice(QStringLiteral("lp500"))) {
                 if (ui->isConnected()) {
                     ui->state.note = flowing ? QString() : tr("meter not answering");
                 }

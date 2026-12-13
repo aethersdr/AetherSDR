@@ -58,6 +58,7 @@
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
+#include "Lp500MeterApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
 #include "Kxpa100Applet.h"
@@ -7178,6 +7179,7 @@ void MainWindow::wireMeters()
         m_rfkitConn.setAutoReconnect(ar);
         m_trioModel.setAutoReconnect(ar);
         m_lpMeterConn.setAutoReconnect(ar);
+        m_lp500Conn.setAutoReconnect(ar);
         m_kpa500Conn.setAutoReconnect(
             ar && PeripheralSettings::autoConnect(QStringLiteral("kpa500")));
         m_kat500Model.setAutoReconnect(ar && PeripheralSettings::autoConnect(QStringLiteral("kat500")));
@@ -8229,6 +8231,35 @@ void MainWindow::wireMeters()
                 m_lpMeterConn.connectSerial(port);
         }
 #endif
+    }
+
+    // ── LP-500 / LP-700 station monitor — USB HID ─────────────────────────────
+    // See docs/architecture/lp-500-wattmeter-design.md. Signals first, the
+    // saved-connection trigger last, as for the LP-100A above.
+    connect(&m_lp500Conn, &Lp500Connection::connected, this, [this]() {
+        auto* lp = m_appletPanel->lp500MeterApplet();
+        lp->setSource(m_lp500Conn.description());
+        lp->setConnected(true);
+        m_appletPanel->setLp500Visible(true);
+    });
+    connect(&m_lp500Conn, &Lp500Connection::disconnected, this, [this]() {
+        m_appletPanel->lp500MeterApplet()->setConnected(false);
+        m_appletPanel->setLp500Visible(false);
+    });
+    connect(&m_lp500Conn, &Lp500Connection::readingUpdated, this,
+            [this](const AetherSDR::Lp500::Reading& r) {
+        m_appletPanel->lp500MeterApplet()->setReading(r);
+    });
+    // Link up, meter silent: the tile stays and says NO DATA.
+    connect(&m_lp500Conn, &Lp500Connection::dataFlowingChanged, this, [this](bool flowing) {
+        m_appletPanel->lp500MeterApplet()->setDataFlowing(flowing);
+    });
+    connect(m_appletPanel->lp500MeterApplet(), &Lp500MeterApplet::stepChannelRequested,
+            &m_lp500Conn, &Lp500Connection::stepChannel);
+    connect(m_appletPanel->lp500MeterApplet(), &Lp500MeterApplet::stepRangeRequested,
+            &m_lp500Conn, &Lp500Connection::stepRange);
+    if (PeripheralSettings::deviceInt("Lp500", "Enabled", 0) != 0) {
+        m_lp500Conn.connectDevice(PeripheralSettings::deviceString("Lp500", "UsbSerial"));
     }
 
     // ── Elecraft KPA500 amplifier — serial or raw TCP, no FlexRadio relay ──────────

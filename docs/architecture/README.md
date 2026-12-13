@@ -50,6 +50,13 @@ context that would otherwise live in tribal knowledge.
   implementation gaps — phase carries no sign on the wire, and a record is not
   a coherent snapshot — and for the shared-transport poll gate.
 
+- [`lp-500-wattmeter-design.md`](lp-500-wattmeter-design.md) — design note
+  for TelePost LP-500 / LP-700 station monitor support over USB HID: a
+  dedicated `Lp500Connection`/`Lp500MeterApplet` pair, separate from the
+  LP-100A. Read it for the 64-byte report map and its provenance (a Node-RED
+  flow and an LP-700 capture), the structural validation that stands in for a
+  checksum, and what the capture has not yet confirmed.
+
 - [`update-manifest.md`](update-manifest.md) — the signed in-app update
   manifest (RFC #5304): where it lives, the Ed25519 signature, the payload and
   patch-bundle schema, and the apply contract the app-side updater implements.
