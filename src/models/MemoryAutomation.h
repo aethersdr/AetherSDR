@@ -3,7 +3,9 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QPair>
 #include <QSet>
+#include <QString>
 #include <functional>
 
 namespace AetherSDR {
@@ -14,7 +16,7 @@ class MemoryAutomation : public QObject {
     Q_OBJECT
 public:
     using Reply = std::function<void(const QJsonObject&)>;
-    explicit MemoryAutomation(RadioModel& model, QObject* parent = nullptr);
+    explicit MemoryAutomation(RadioModel& model, QObject* parent = nullptr, int timeoutMs = 5000);
     ~MemoryAutomation() override;
     void cancelPending();
     void execute(const QString& action, const QJsonObject& params, const Reply& reply);
@@ -28,6 +30,7 @@ private:
     QJsonObject store() const;
     QJsonObject entry(int index, const QString& storeId) const;
     RadioModel& m_model;
+    const int m_timeoutMs;
     QString m_instance;
     QString m_currentStore;
     QSet<QString> m_pendingSlots;

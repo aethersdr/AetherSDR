@@ -30,6 +30,9 @@ def test_memory_mapping():
         "value": "7 0x40000000",
     }, f"unexpected memory mapping: {request}")
     mapper = automation_probe.MAPPERS["memory"]
+    for action, args in (("Activate", ["0"]), ("ACTIVATE", ["7", "0x40000000"])):
+        check(mapper([action, *args]) == {"action": action, "value": " ".join(args)},
+              "mixed-case positional recall preserves the index and optional pan")
     check(mapper(["list"]) == {"action": "list", "params": {}}, "memory list needs no arguments")
     for action in ("get", "create", "update", "delete"):
         params = {"id": "store:3", "fields": {"group": "Portland Metro"}}

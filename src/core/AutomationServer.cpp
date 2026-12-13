@@ -3631,7 +3631,9 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
         add("memory", {}, "memory activate <index> [panId] | list|get|create|update|delete — manage saved channels",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket* socket) -> QJsonObject {
-                if (a.action == "activate") { return s.doMemory(a.action, a.value); }
+                if (a.action.trimmed().compare(QStringLiteral("activate"), Qt::CaseInsensitive) == 0) {
+                    return s.doMemory(a.action, a.value);
+                }
                 if (!s.m_memoryAutomation) { return err(QStringLiteral("Memory store unavailable.")); }
                 if (!a.value.isEmpty()) { return err(QStringLiteral("Supply structured memory arguments in params.")); }
                 if (a.action == "list" || a.action == "get") {
@@ -3644,7 +3646,7 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 if (!socket) { return err(QStringLiteral("Memory writes require a reply socket.")); }
                 const QPointer<QLocalSocket> target(socket);
                 s.m_memoryAutomation->execute(a.action, a.params, [target](const QJsonObject& result) {
-                    if (target) { writeJsonResponse(target.data(),result); }
+                    if (target) { writeJsonResponse(target.data(), result); }
                 });
                 return deferredResponse();
             });
@@ -4134,7 +4136,7 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
                 return err(QStringLiteral("daxTx accepts either action or positional args, not both"));
             }
         }
-        if (obj.contains("params")) {
+        if (cmd == "memory" && obj.contains("params")) {
             if (!obj.value("params").isObject()) {
                 return err(QStringLiteral("params must be an object"));
             }

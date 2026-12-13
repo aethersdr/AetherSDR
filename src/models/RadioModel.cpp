@@ -1283,32 +1283,7 @@ void RadioModel::setupBackend(const QString& family)
 
     // aetherd RFC 2.3 (RadioModel residual): memory-slot / profile status
     // decoded in the backend drive RadioModel's own state via the apply* methods.
-    connect(m_backend.get(), &IRadioBackend::memoryChanged, this,
-            [this](const MemoryDelta& delta) { applyMemoryChanges(delta, true); });
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshStarted, this,
-            [this](int total) {
-        m_memoryRefreshActive = true;
-        m_memoryImportFailures = 0;
-        emit memoryRefreshStarted(total);
-    });
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshProgress, this,
-            &RadioModel::memoryRefreshProgress);
-    connect(m_backend.get(), &IRadioBackend::memoryRefreshFinished, this,
-            [this](bool success, int completed, int total) {
-        // The backend finishes only after publishing its final delta. Commit
-        // the bank before announcing success, including empty-channel removals.
-        const bool saved = !m_memoryRefreshActive || !usesLocalMemoryBank()
-            || m_localMemories.flush();
-        if (!saved) {
-            emit configurationWarning(QStringLiteral("Memory Sync could not save the bank: %1")
-                                          .arg(m_localMemories.lastError()));
-        }
-        const int stored = saved ? std::max(0, completed - m_memoryImportFailures) : 0;
-        success = success && saved && m_memoryImportFailures == 0;
-        m_memoryRefreshActive = false;
-        m_memoryImportFailures = 0;
-        emit memoryRefreshFinished(success, stored, total);
-    });
+    wireBackendMemories();
     connect(m_backend.get(), &IRadioBackend::profileChanged, this,
             [this](const ProfileDelta& delta) { applyProfileChanges(delta); });
     connect(m_backend.get(), &IRadioBackend::ntpSourceChanged, this,
@@ -10148,6 +10123,36 @@ void RadioModel::resetAudioStreamDiagnostics()
     }
 }
 
+void RadioModel::wireBackendMemories()
+{
+    connect(m_backend.get(), &IRadioBackend::memoryChanged, this,
+            [this](const MemoryDelta& delta) { applyMemoryChanges(delta, true); });
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshStarted, this,
+            [this](int total) {
+        m_memoryRefreshActive = true;
+        m_memoryImportFailures = 0;
+        emit memoryRefreshStarted(total);
+    });
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshProgress, this,
+            &RadioModel::memoryRefreshProgress);
+    connect(m_backend.get(), &IRadioBackend::memoryRefreshFinished, this,
+            [this](bool success, int completed, int total) {
+        // The backend finishes only after publishing its final delta. Commit
+        // the bank before announcing success, including empty-channel removals.
+        const bool saved = !m_memoryRefreshActive || !usesLocalMemoryBank()
+            || m_localMemories.flush();
+        if (!saved) {
+            emit configurationWarning(QStringLiteral("Memory Sync could not save the bank: %1")
+                                          .arg(m_localMemories.lastError()));
+        }
+        const int stored = saved ? std::max(0, completed - m_memoryImportFailures) : 0;
+        success = success && saved && m_memoryImportFailures == 0;
+        m_memoryRefreshActive = false;
+        m_memoryImportFailures = 0;
+        emit memoryRefreshFinished(success, stored, total);
+    });
+}
+
 void RadioModel::handleMemoryStatus(int index, const QMap<QString, QString>& kvs)
 {
     // Folds values this client just wrote into the cache (the memory dialog
@@ -11455,6 +11460,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     wireBackendPcm();
     wireRxDemodAudioBus();
     wireBackendReceiverState();
+    wireBackendMemories();
     // Injected backends bypass onConnected(), but replacement must still drain
     // the old session before test callers can exercise the new one.
     m_txSessionClosing = false;

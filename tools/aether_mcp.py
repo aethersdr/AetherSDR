@@ -869,7 +869,8 @@ MEMORY_FIELDS = {
     "mode": {"type": "string"}, "offsetDir": {"type": "string", "enum": ["simplex", "up", "down"]},
     "offsetHz": {"type": "integer", "minimum": 0, "description": "Repeater shift magnitude in Hz"},
     "toneMode": {"type": "string", "enum": ["off", "ctcss_tx"]},
-    "toneValue": {"type": "number", "description": "CTCSS tone frequency in Hz"},
+    "toneValue": {"type": "number", "minimum": 0, "multipleOf": 0.1,
+                  "description": "CTCSS tone frequency in Hz, in tenths of a Hz"},
     "step": {"type": "integer", "description": "Tuning step in Hz"},
     "rxFilterLow": {"type": "integer"}, "rxFilterHigh": {"type": "integer"},
     "squelch": {"type": "boolean"}, "squelchLevel": {"type": "integer"},
@@ -882,7 +883,7 @@ def memory_tool(action, description, required, optional=()):
              "id": {"type": "string", "description": "Store-scoped entry ID returned by memory_list or memory_get"},
              "revision": {"type": "string", "description": "Expected opaque revision"},
              "group": {"type": "string"}, "minHz": {"type": "integer"}, "maxHz": {"type": "integer"},
-             "requestId": {"type": "string", "description": "Unique key for this create. Reuse it on retry."},
+             "requestId": {"type": "string", "description": "Unique key within this store session. Reconcile before retrying. Reconnect clears the history."},
              "fields": {"type": "object", "additionalProperties": False, "properties": MEMORY_FIELDS}}
     if action == "create":
         props["fields"] = dict(props["fields"], required=["name", "group", "frequencyHz", "mode"])

@@ -268,7 +268,7 @@ def _map_clickat(rest):
 
 
 def _map_memory(rest):
-    if rest and rest[0] == "activate":
+    if rest and rest[0].strip().lower() == "activate":
         return _map_action_value()(rest)
     return _map_action_params(rest)
 

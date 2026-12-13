@@ -97,6 +97,15 @@ edited a row, the assistant should reread it before proposing a new patch.
 Each change is saved independently. Ask for a summary of which channels were
 added, skipped, changed, or still need checking before repeating a group edit.
 
+New channels use the mode’s receive filter unless you specify filter edges.
+For example, an FM channel starts at −8000 to 8000 Hz. Enter tones in tenths
+of a hertz. Editing one field leaves the other settings alone.
+
+If the assistant cannot verify a write, check the list on the original radio
+or computer before trying again. Wait for any sync to finish and compare the
+channel name, group and frequency. A reconnect clears the record of earlier
+requests, so repeating a create can leave two copies.
+
 Flex memories belong to the connected radio. For a local bank, including
 imported Icom channels, the edits are stored in AetherSDR. [Connect an MCP
 assistant](./automation-bridge-and-mcp.md).

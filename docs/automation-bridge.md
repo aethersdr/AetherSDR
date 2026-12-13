@@ -410,7 +410,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`disconnect`](#connect--disconnect) | Normal user disconnect. |
 | **Tuning & slices** | [`tune <mhz>`](#tune) | Set the active slice frequency (VFO; not keying). |
 | | [`targettune <mhz>`](#targettune) | Absolute tune through the commanded-target and band-stack path. |
-| | [`memory activate <index> [panId]`](#memory) | Recall a radio memory through the normal UI policy. |
+| | [`memory`](#memory) | Use `list`, `get`, `create`, `update` or `delete` for saved channels. Only `activate <index> [panId]` recalls one. |
 | | [`slice <action>`](#slice) | Per-slice actions — mode, filter, AGC, DSP, FM tone/offset, antennas, links, fixtures. The authoritative set is the [`slice` action table](#slice); it is pinned to the code by `tools/gen_bridge_docs.py --check`. |
 | **GPS fixtures** | [`gps fixture <6000\|8000>`](#gps) | Disconnected-only GPS status fixture using each production wire format. |
 | **Display / pans** | [`pan <action>`](#pan) | create / center / close a panadapter. |
@@ -2113,16 +2113,63 @@ python3 tools/automation_probe.py memory list '{"group":"Portland Metro"}'
 python3 tools/automation_probe.py memory update '{"id":"<entry-id>","revision":"<revision>","fields":{"group":"Beaverton Repeaters"}}'
 ```
 
-Frequency and repeater offset are integer Hz. Each store reports its permitted
-`writableFields`. List and get work in Observe only. The Flex list is a
-subscription snapshot and reports `complete: false`; a link loss also sets
-`stale`. A write holds the socket reply for up to five seconds. A confirmed
-radio write has matching status readback; a confirmed local write has flushed
-to the bank. Stale revisions and changed destinations stop the edit. On an
-`unverified` result, list the **same store** and reconcile the candidate slot
-and requested fields before deciding whether to retry. Reuse the same create
-request ID when retrying the original request. The bridge never cleans up an
-uncertain slot. Changes to data leave the slice and PTT alone.
+Frequency and repeater offset are integer Hz. Give a nonnegative offset
+magnitude and choose its direction with `offsetDir`. A tone must be a multiple
+of 0.1 Hz. Use `off` or `ctcss_tx` for `toneMode` on Flex. Each store reports
+its `writableFields`. List and get work in Observe only.
+
+A create starts with the following defaults. An update changes only the supplied
+fields. If you give just one filter edge, it must leave the low edge strictly
+below the high edge after applying the default or retaining the existing edge.
+
+| Omitted field on create | Value |
+|---|---|
+| `owner` | Empty string |
+| `step` | 100 Hz |
+| `offsetDir`, `offsetHz` | `simplex`, 0 Hz |
+| `toneMode`, `toneValue` | `off`, 0 Hz |
+| `squelch`, `squelchLevel` | `false`, 0 |
+| `rttyMark`, `rttyShift` | 2125 Hz, 170 Hz |
+| `diglOffset`, `diguOffset` | 2210 Hz, 1500 Hz |
+| `rxFilterLow`, `rxFilterHigh` | Mode passband below |
+
+| Mode | Low / high (Hz) |
+|---|---|
+| FM, NFM, FMN, DFM | −8000 / 8000 |
+| WFM, WBFM | −40000 / 40000 |
+| USB, FDVU, FDV, DV, DSTR, DSTAR | 100 / 2900 |
+| LSB, FDVL | −2900 / −100 |
+| DIGU, NT | 150 / 3000 |
+| DIGL | −3000 / −150 |
+| RTTY | −285 / 115 |
+| CW, CWU, CWL, CWR | −250 / 250 |
+| AM, SAM, AME | −4000 / 4000 |
+| DSB | −3000 / 3000 |
+| DRM | −5000 / 5000 |
+
+The Flex subscription has no end-of-list marker. Its snapshot reports
+`complete: false` and a lost link also sets `stale`. A local bank reports
+`complete: false` during a radio import. Wait for sync to finish before
+deciding which channels are missing.
+
+A write holds the reply for up to five seconds. A confirmed radio write has
+matching status for the requested fields or a removal observation. A local
+write commits before it appears in the list. A `persist_failed` edit leaves
+the previous entry and revision intact. Stale revisions and changed
+destinations stop the edit. Data operations leave tuning and PTT alone.
+
+A timeout or permission change after dispatch can return `unverified` with
+`reconcile_original_store`. List the **original destination** and check any
+`candidateIndex` against the name, group, frequency and other requested fields.
+The bridge never deletes an uncertain slot. Within one store session, reuse
+the same create request ID and identical fields to retrieve the recorded
+outcome. A different payload returns `id_conflict`.
+
+A reconnect changes the store and entry IDs and clears request history.
+Verify the original radio serial or the original local settings bank, list it
+again and reconcile any partial entry before deciding whether a new create is
+needed. Use fresh IDs and revisions for subsequent edits. Replaying the old
+request ID against a new store ID can create a duplicate.
 
 ### `slice`
 Slice lifecycle, mode, diversity, Center Lock, Slice Link, TX assignment,

@@ -142,12 +142,14 @@ ReceiveDispatch RadioModel::requestMemory(const MemoryRequest& request,
         return refuse(QStringLiteral("Unknown memory slot."));
     }
     if (local) {
+        const auto save = policy == MemoryWritePolicy::Gui
+            ? LocalMemoryBank::SavePolicy::Debounced : LocalMemoryBank::SavePolicy::BeforePublish;
         LocalMemoryBank::EditResult result;
         switch (request.action) {
         case MemoryRequest::Action::Create:
             return refuse(QStringLiteral("A local memory requires a complete snapshot."));
-        case MemoryRequest::Action::Update: result = m_localMemories.updateEntry(request.index, request.patch); break;
-        case MemoryRequest::Action::Remove: result = m_localMemories.removeEntry(request.index); break;
+        case MemoryRequest::Action::Update: result = m_localMemories.updateEntry(request.index, request.patch, save); break;
+        case MemoryRequest::Action::Remove: result = m_localMemories.removeEntry(request.index, save); break;
         case MemoryRequest::Action::Recall:
             if (!isConnected() || !recallCachedMemory(request.index)) {
                 return refuse(QStringLiteral("Memory cannot be recalled in this session."));
@@ -219,7 +221,9 @@ void RadioModel::createMemory(const MemoryEntry& entry, QObject* replyContext,
         return;
     }
     if (local) {
-        const LocalMemoryBank::EditResult result = m_localMemories.createEntry(patch.appliedTo(entry));
+        const auto save = policy == MemoryWritePolicy::Gui
+            ? LocalMemoryBank::SavePolicy::Debounced : LocalMemoryBank::SavePolicy::BeforePublish;
+        const LocalMemoryBank::EditResult result = m_localMemories.createEntry(patch.appliedTo(entry), save);
         if (result.code == 0) {
             ++m_memorySlotRevisions[result.index];
             m_memories.insert(result.index, m_localMemories.entries().value(result.index));

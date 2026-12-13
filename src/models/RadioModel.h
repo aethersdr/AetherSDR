@@ -1418,6 +1418,7 @@ public:
                       MemoryWritePolicy policy = MemoryWritePolicy::Gui,
                       const std::function<void(int)>& slotAllocated = {});
     ReceiveDispatch recallMemory(int index, int sliceId);
+    bool memoryRefreshActive() const { return m_memoryRefreshActive; }
     quint64 memorySlotRevision(int index) const { return m_memorySlotRevisions.value(index); }
     // Operator FFT FPS / waterfall rate intent: wire text on Flex; applied to
     // the pan model on self-shaping backends. Returns true if applied or sent.
@@ -2456,6 +2457,7 @@ private:
     std::array<quint64, 5> m_outputIntentRevisions{};
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
+    void wireBackendMemories();
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
