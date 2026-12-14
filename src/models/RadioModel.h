@@ -1552,6 +1552,8 @@ signals:
     // for CWX, which drive the sidetone gate themselves.
     void cwKeyDownChanged(bool down);
     void sliceAdded(SliceModel* slice);
+    // A default create reused a staged model. Its UI is already wired.
+    void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
@@ -3289,7 +3291,12 @@ private:
     quint16  m_wanUdpPort{4991};
     QSet<int>          m_ownedSliceIds;   // slice IDs that belong to our client
     QHash<int, quint32> m_foreignSliceOwners;  // slot id → owning client handle
-    QHash<int, QString> m_reservedSlices;      // slot id → on-radio program (reserveSlice)
+    struct ReservedSlice {
+        QString label;
+        QString panId;
+        double frequencyMhz{0.0};
+    };
+    QHash<int, ReservedSlice> m_reservedSlices;
     QHash<int, int>    m_reservedDax;         // reserved slot id → its DAX channel, as the radio reports
     RegistrationGate   m_registrationGate;
     QSet<int>          m_automationSliceFixtures; // disconnected bridge fixtures

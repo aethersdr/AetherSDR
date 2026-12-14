@@ -3088,7 +3088,7 @@ bool RadioModel::isSlotForeign(int sliceId) const
 QString RadioModel::foreignSliceOwnerStation(int sliceId) const
 {
     if (auto r = m_reservedSlices.constFind(sliceId); r != m_reservedSlices.constEnd()) {
-        return r.value();
+        return r->label;
     }
     auto it = m_foreignSliceOwners.constFind(sliceId);
     if (it == m_foreignSliceOwners.constEnd()) return {};
@@ -12666,9 +12666,14 @@ void RadioModel::reserveSlice(int sliceId, const QString& label)
         return;
     }
     const bool was = m_reservedSlices.contains(sliceId);
-    m_reservedSlices.insert(sliceId, label);
-    if (const SliceModel* adopted = slice(sliceId); adopted && adopted->daxChannel() > 0
-        && m_reservedDax.value(sliceId, -1) != adopted->daxChannel()) {
+    ReservedSlice& receiver = m_reservedSlices[sliceId];
+    receiver.label = label;
+    const SliceModel* adopted = slice(sliceId);
+    if (adopted) {
+        receiver.panId = adopted->panId();
+        receiver.frequencyMhz = adopted->reportedFrequency();
+    }
+    if (adopted && adopted->daxChannel() > 0 && m_reservedDax.value(sliceId, -1) != adopted->daxChannel()) {
         m_reservedDax.insert(sliceId, adopted->daxChannel());
         emit reservedDaxChanged();
     }
@@ -12689,8 +12694,8 @@ QString RadioModel::daxChannelReservedBy(int channel) const
     }
     for (auto it = m_reservedDax.constBegin(); it != m_reservedDax.constEnd(); ++it) {
         if (it.value() == channel) {
-            if (auto label = m_reservedSlices.constFind(it.key()); label != m_reservedSlices.constEnd()) {
-                return label.value();
+            if (auto receiver = m_reservedSlices.constFind(it.key()); receiver != m_reservedSlices.constEnd()) {
+                return receiver->label;
             }
         }
     }
@@ -13008,18 +13013,41 @@ void RadioModel::ensureDefaultSlicePreferringRestoredPan()
     auto& settings = AppSettings::instance();
 
     SliceRecreatePolicy::Inputs in;
-    in.lastFreqMhz = settings.value("LastFrequency", "0").toDouble();
+    bool parsed = false;
+    const double saved = settings.value("LastFrequency", "0").toString().toDouble(&parsed);
+    if (parsed && saved <= SliceModel::kMaximumReportedFrequencyMhz) {
+        in.lastFreqMhz = saved;
+    }
     in.lastMode = settings.value("LastMode", "").toString();
 
-    // If m_activePanId names a pan we already hold, the radio restored it for us
-    // (claimed well before the "slice list" query resolved — see #3212). Feed its
-    // center to the policy so the recreated slice lands inside the visible span.
     PanadapterModel* restored = (!m_activePanId.isEmpty())
         ? m_panadapters.value(m_activePanId, nullptr)
         : nullptr;
     if (restored) {
         in.hasRestoredPan = true;
         in.restoredPanCenterMhz = restored->centerMhz();
+        // Frequency can arrive before the pan ID. Until then only a matching center identifies the receiver.
+        in.receiverAtPanCenter = restored->centerKnown() && std::any_of(
+            m_reservedSlices.cbegin(), m_reservedSlices.cend(), [restored](const ReservedSlice& receiver) {
+                return (receiver.panId.isEmpty() || normalizePanadapterId(receiver.panId) == restored->panId())
+                    && SliceRecreatePolicy::usableFrequency(receiver.frequencyMhz)
+                    && qFuzzyCompare(receiver.frequencyMhz, restored->centerMhz());
+            });
+    }
+
+    // LastFrequency is written on close. On a reconnect the staged operator
+    // dial is newer, but only belongs to this pan on the same physical radio.
+    const QString serial = m_chassisSerial.isEmpty() && !m_wanConn ? m_lastInfo.serial : m_chassisSerial;
+    if (in.receiverAtPanCenter && !serial.isEmpty() && serial == m_staleSessionSerial) {
+        for (const SliceModel* previous : std::as_const(m_staleSlices)) {
+            if (previous && previous->panId() == restored->panId() && !isSlotForeign(previous->sliceId())
+                && (previous->isActive() || m_staleSlices.size() == 1)
+                && SliceRecreatePolicy::usableFrequency(previous->frequency())) {
+                in.lastFreqMhz = previous->frequency();
+                in.lastMode = previous->mode();
+                break;
+            }
+        }
     }
 
     const SliceRecreatePolicy::Decision d = SliceRecreatePolicy::decide(in);
@@ -13065,11 +13093,36 @@ void RadioModel::createDefaultSliceOnPan(const QString& panId,
     if (!valid) { return; }
     const QPointer<RadioModel> alive(this);
     const RadioControlSession session = controlSession();
+    QList<QPointer<SliceModel>> staged;
+    if (!pan->spanContainsMhz(frequencyHz / 1.0e6)) {
+        for (SliceModel* previous : std::as_const(m_staleSlices)) {
+            staged.append(previous);
+        }
+    }
     createSlice({pan->panId(), frequencyHz, mode, antenna}, this,
-        [alive, session](const SliceCreationResult& result) {
-            if (alive && alive->controlSessionCurrent(session)
-                && result.result.kind == RadioControlReply::Kind::Failed) {
+        [alive, session, staged, target = QPointer<PanadapterModel>(pan)](const SliceCreationResult& result) {
+            if (!alive || !alive->controlSessionCurrent(session)) { return; }
+            if (result.result.kind == RadioControlReply::Kind::Failed) {
                 emit alive->sliceCreateFailed(alive->maxSlices(), alive->m_model);
+                return;
+            }
+            if (staged.isEmpty() || result.result.kind != RadioControlReply::Kind::Accepted) { return; }
+            SliceModel* created = alive->resolveCreatedSlice(result.created);
+            if (!created || !staged.contains(created)) { return; }
+
+            // A reclaimed model skips sliceAdded and may already be active.
+            // Presence can precede the first frequency report for this session.
+            const auto reveal = [alive, target, receipt = result.created] {
+                SliceModel* s = alive ? alive->resolveCreatedSlice(receipt) : nullptr;
+                if (s && target && alive->panadapter(s->panId()) == target
+                    && s->frequencyReportedKnown() && !target->spanContainsMhz(s->reportedFrequency())) {
+                    emit alive->defaultSliceReclaimed(s);
+                }
+            };
+            if (created->frequencyReportedKnown()) {
+                reveal();
+            } else {
+                connect(created, &SliceModel::frequencyStatusReported, alive.data(), reveal, Qt::SingleShotConnection);
             }
         });
 }
