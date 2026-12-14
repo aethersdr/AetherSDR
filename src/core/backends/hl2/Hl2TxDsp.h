@@ -34,10 +34,6 @@ public:
     explicit Hl2TxDsp(QObject* parent = nullptr);
     ~Hl2TxDsp() override;
 
-    // Config's defaults, as constants. Config holds a std::vector (in
-    // txStages.eq), so it is not a literal type on GCC 11 / libstdc++ 11, and
-    // Config{} cannot appear in a constant expression there. Compile-time
-    // code reads these instead.
     static constexpr int kDefaultInputSampleRateHz = 24000;
     static constexpr int kDefaultOutputSampleRateHz = 48000;
     static constexpr int kDefaultDspBlockSize = 256;
