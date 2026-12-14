@@ -52,7 +52,7 @@
 #include <tuple>
 #include <utility>
 
-static_assert(AetherSDR::hl2::Hl2TxDsp::Config{}.alcTargetPeak == 0.95,
+static_assert(AetherSDR::hl2::Hl2TxDsp::kDefaultAlcTargetPeak == 0.95,
               "Hl2Backend.h seeds m_alcTargetPeak with this value — keep them equal");
 
 namespace AetherSDR::hl2 {
