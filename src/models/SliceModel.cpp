@@ -381,11 +381,12 @@ void SliceModel::notifyReceiveFilterIntent(SliceFilterRequest::Origin origin)
 
 void SliceModel::setRxAntenna(const QString& ant)
 {
-    if (m_rxAntenna == ant) return;
+    if (m_rxAntenna == ant) { return; }
+    const QString previous = m_rxAntenna;
     m_rxAntenna = ant;
     publishReceiveIntent(m_rxAntennaIntentRevision,
                          [this, ant] { emit rxAntennaChanged(ant); },
-                         [this, ant] { emit receiveRxAntennaRequested(ant); });
+                         [this, ant, previous] { emit receiveRxAntennaRequested(ant, previous); });
 }
 
 void SliceModel::setTxAntenna(const QString& ant)
@@ -396,7 +397,7 @@ void SliceModel::setTxAntenna(const QString& ant)
     const auto current = captureControlIntent(field);
     m_txAntenna = ant;
     emit controlRequested({field, ant});
-    if (!current()) { return; }
+    if (!current() || m_txAntenna != ant) { return; }
     emit txAntennaChanged(ant);
 }
 
@@ -1846,6 +1847,17 @@ void SliceModel::applyChanges(const SliceDelta& d)
         m_chainMode = *d.chainMode;
     }
     const ReceiveObservation previousObservation = m_receiveObservation;
+    bool dspParametersReported = false;
+    for (auto it = d.dspParameters.cbegin(); it != d.dspParameters.cend(); ++it) {
+        if (validDspParameterValue(it.key(), it.value())) {
+            m_dspParameters.insert(it.key(), it.value());
+            m_dspParameterRevisions.insert(it.key(), m_dspParametersRevision + 1);
+            dspParametersReported = true;
+        }
+    }
+    if (dspParametersReported) {
+        ++m_dspParametersRevision;
+    }
     if (d.mode) {
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
@@ -2185,11 +2197,15 @@ void SliceModel::applyChanges(const SliceDelta& d)
         m_qsk = *d.qsk;
         emit qskChanged(m_qsk);
     }
-    if (d.nbFill.has_value()) {
+    // The blanker signals fire on a real change only, as nbLevel does, so a
+    // backend may echo its blanker state freely.
+    if (d.nbFill.has_value() && m_nbFill != *d.nbFill) {
         m_nbFill = *d.nbFill;
         emit nbFillChanged(m_nbFill);
     }
     if (d.nbKind.has_value() || d.nb.has_value()) {
+        const AetherSDR::NoiseBlankerKind oldKind = m_nbKind;
+        const bool wasOn = nbOn();
         // The KIND wins where a backend sent one: it knows which blanker is
         // running. A bare `nb` is a radio's echo, and a bool is all a radio-side
         // blanker has to say — so it must not clobber a host kind with a
@@ -2202,8 +2218,8 @@ void SliceModel::applyChanges(const SliceDelta& d)
         } else if (m_nbKind == AetherSDR::NoiseBlankerKind::Off) {
             m_nbKind = AetherSDR::NoiseBlankerKind::Impulse;
         }
-        emit nbChanged(nbOn());
-        emit nbKindChanged(m_nbKind);
+        if (nbOn() != wasOn) { emit nbChanged(nbOn()); }
+        if (m_nbKind != oldKind) { emit nbKindChanged(m_nbKind); }
     }
     if (d.nr.has_value()) {
         m_nr = *d.nr;
@@ -2573,14 +2589,22 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (chainChanged && m_chainMode == *d.chainMode) {
         emit chainModeChanged(m_chainMode);
     }
+    if (alive && dspParametersReported) {
+        emit dspParametersChanged();
+    }
 }
 
 void SliceModel::invalidateFrequencyObservation()
 {
+    const QPointer<SliceModel> alive(this);
     ++m_receiveSessionGeneration;
+    m_dspParameters.clear();
+    m_dspParameterRevisions.clear();
+    ++m_dspParametersRevision;
     m_agcThresholdMode.reset();
     m_automaticAgcThresholdPending = false;
     emit agcThresholdModeChanged();
+    if (!alive) { return; }
     for (auto& feature : m_dspIntentRevisions) {
         for (quint64& revision : feature) {
             ++revision;
@@ -2603,12 +2627,15 @@ void SliceModel::invalidateFrequencyObservation()
     if (m_receiveObservation != ReceiveObservation{}) {
         m_receiveObservation = {};
         emit receiveObservationChanged();
+        if (!alive) { return; }
     }
     if (m_frequencyReportedKnown) {
         m_frequencyReportedKnown = false;
         m_reportedFrequency = 0.0;
         emit frequencyReported();
+        if (!alive) { return; }
     }
+    emit dspParametersChanged();
 }
 
 void SliceModel::applyRecalledStepHz(int hz)

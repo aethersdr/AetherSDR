@@ -17,7 +17,6 @@
 #include <QElapsedTimer>
 #include <QVector>
 
-// librtlsdr forward
 struct rtlsdr_dev;
 
 namespace AetherSDR::rtl {
@@ -25,15 +24,6 @@ namespace AetherSDR::rtl {
 class RtlSdrWorker;
 class RtlSdrDdc;
 
-// IRadioBackend implementation for RTL-SDR USB dongles.
-//
-// Receive-only (Principle VI): capabilities().canTransmit = false,
-// hostModulates = false. One capture/panadapter, prepared analog receiver bank;
-// AM/SAM use independent WDSP envelope/synchronous receive channels.
-//
-// The worker owns the librtlsdr device handle and runs
-// rtlsdr_read_async → IQ conversion → DDC. Backend relays are delivered to
-// the main thread through queued connections.
 class RtlSdrBackend : public IRadioBackend {
     Q_OBJECT
 
@@ -41,15 +31,11 @@ public:
     explicit RtlSdrBackend(QObject* parent = nullptr);
     ~RtlSdrBackend() override;
 
-    // ---- IRadioBackend ----
     RadioCapabilities capabilities() const override;
 
-    // Demodulates in-process (DDC); there is no VITA-49 stream.
     bool ownsRxAudio() const override { return true; }
     ReceiveControlPolicy receiveControlPolicy() const override { return ReceiveControlPolicy::Confirmed; }
 
-    // RTL-SDR has no radio-side memory; the client owns frequency, mode,
-    // passband, gain, PPM, etc.
     void configureSettingsScope(const RadioSettingsScope&, const RadioSerialIdentity&) override;
     std::optional<bool> storeOperatingState(const RadioSettingsScope&, const RestoredRadioState&) override;
     void applyRestoredState(const RestoredRadioState& state) override;
@@ -99,35 +85,21 @@ public:
     void invokeExtension(const QString& ns, const QString& verb,
                          quint64 requestId, const QVariant& arg = {}) override;
 
-    // Gain control — rtl-specific.
     void setPanRfGain(const QString& panId, int gainDb) override;
 
-    // ---- Identity ----
-    // The backend family string ("rtl"), used by RadioModel::makeBackend().
     static QString familyName();
 
-    // Sample rate validation & clamping against hardware / capabilities constraints
     static uint32_t clampSampleRate(uint32_t requestedHz);
 
-    // Tuner gain an unconfigured dongle comes up at. Not 0: with manual gain mode,
-    // nearestGainTenths() snaps onto the tuner table, which starts at 0.0 dB on both
-    // R820T and R828D, so 0 programs the lowest gain (deaf receiver). Measured on an
-    // RTL-SDR Blog V4 (R828D): 24 snaps to 22.9 dB and a nearby WFM station is
-    // audible; the table top (49.6 dB) overloads the front end on the same signal.
     static constexpr int kDefaultRfGainDb = 24;
-    // Increase only with the integrated architecture evidence described in
-    // docs/rtl-m1-runtime.md. This is independent of the eight stable slots.
     static constexpr int kQualifiedReceiverCapacity = 1;
 
 private:
     bool hasAcceptedSlice(int sliceId) const;
     friend struct RtlSdrBackendTestAccess;
-    // Relay the current worker's token-qualified outputs to the seam once.
     void wireWorker();
-    // Emit the initial snapshot a freshly-connected device would report.
     void emitInitialState();
 
-    // Parse device index or serial from connect request params.
     int deviceIndexFromParams(const QVariantMap& params) const;
     QString serialFromParams(const QVariantMap& params) const;
     friend struct RtlCaptureBackendTestAccess;
@@ -151,11 +123,6 @@ private:
     void finishExtensions(bool success, RtlCaptureTransaction::Token token = {});
     QVariantMap deviceSettingsStatus() const;
     void publishRfMeterDefinitions(bool retireValues = false);
-    // Receivers whose SLC:LEVEL sample no longer describes them once `next`
-    // replaces `prior`: the level is the peak detector bin in the receiver's
-    // passband, so it depends on the session, front end, capture placement, DC
-    // suppression, and that receiver's passband, mode and membership. Monitor
-    // gain/pan/mute and squelch move none of these.
     static std::vector<int> staleRfMeterIds(const RtlCaptureTransaction::State& prior,
                                             const RtlCaptureTransaction::State& next);
     void saveAcceptedDeviceSettings();
@@ -165,17 +132,13 @@ private:
     void publishViewport();
     QByteArray viewportFrame(const QByteArray& frame) const;
 
-
-    // ---- State ----
     bool m_connected{false};
 
-    // Device identity (filled on connect)
     QString m_modelName;
     QString m_serial;
     QString m_vendor;
     QString m_product;
 
-    // Slice 0 state — default to 95.2 MHz FM Wide
     double m_sliceFreqHz{95'200'000.0};
     QString m_sliceMode{"WFM"};
     int m_receiveGain{100};
@@ -183,15 +146,12 @@ private:
     int m_sliceFilterLow{-100000};
     int m_sliceFilterHigh{100000};
 
-    // Pan & Hardware state — default to 95.2 MHz
     double m_panCenterHz{95'200'000.0};
     uint32_t m_sampleRateHz{2'400'000};
     std::optional<RtlViewport> m_viewport;
     double m_viewCenterRequestHz = 0;
     double m_viewSpanRequestHz = 0;
     RtlCaptureTransaction::Token m_pendingViewport;
-    // Only the latest display drag waits here. Never supersede an in-flight
-    // capture with every mouse move, or compensation can starve publication.
     bool m_pendingDrag = false;
     bool m_waitingCaptureFrame = false;
     RtlCaptureTransaction::Token m_dragCapture;
@@ -210,15 +170,11 @@ private:
         quint64 requestId;
         RtlCaptureTransaction::Token token;
     };
-    QHash<QString, PendingExtension> m_pendingExtensionRequests; // one promise per control
-    // Conservative profile until integrated architecture measurements qualify
-    // higher admission. Eight registry slots are representation, not capacity.
+    QHash<QString, PendingExtension> m_pendingExtensionRequests;
     int m_receiverCapacity = kQualifiedReceiverCapacity;
     RtlCaptureTransaction m_capture{{8, kQualifiedReceiverCapacity}};
     std::optional<RtlCaptureTransaction::State> m_lastPublished;
     QMap<int, QMap<QString, RtlSliceSettings::Filter>> m_acceptedModeFilters;
-    // Focus belongs to a configured stable identity, including parked receivers.
-    // It does not change the capture or demodulator bank.
     int m_activeSliceId = -1;
     int m_nextNotchId = 0;
     struct Monitor { int gain = 100; int pan = 50; bool mute = false; };
@@ -246,11 +202,8 @@ private:
     QSet<int> m_omittedSettings;
     QString m_pendingPanId{QStringLiteral("0xe1000000")};
 
-    // Non-owning while connected; RtlSdrWorker closes the handle after its
-    // async read loop has exited.
-    struct rtlsdr_dev* m_device{nullptr};   // rtlsdr_dev_t*
+    struct rtlsdr_dev* m_device{nullptr};
 
-    // Worker thread (owns async USB reader & RtlSdrDdc engine)
     std::unique_ptr<RtlSdrWorker> m_worker;
     std::shared_ptr<RtlStartupTrace> m_startupTrace;
     void markStartup(RtlStartupTrace::Kind kind, int slot = -1);
@@ -265,16 +218,15 @@ private:
         bool operator==(const WfmObservationIdentity&) const = default;
     };
     std::array<std::optional<WfmObservationIdentity>, 8> m_wfmLastObservation;
-    RtlReceivePipeline::Diagnostics m_diagnostics; // owner-thread health cache
+    RtlReceivePipeline::Diagnostics m_diagnostics;
     struct PcmDiagnostics {
         quint64 packets = 0, frames = 0, nonzeroSamples = 0, nonfiniteSamples = 0;
         quint64 discontinuities = 0, queueAgeTotalNs = 0, queueAgeMaxNs = 0;
         quint64 lastDeliveryMs = 0, maxDeliveryGapMs = 0;
         double peak = 0, sumSquaresLeft = 0, sumSquaresRight = 0;
     };
-    // Slots 0..7 are independent pre-monitor taps; slot 8 is the speaker mix.
     std::array<PcmDiagnostics, 9> m_pcmDiagnostics{};
     RtlSdrDdc* ddc();
 };
 
-}  // namespace AetherSDR::rtl
+}

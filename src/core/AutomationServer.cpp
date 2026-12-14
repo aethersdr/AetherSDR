@@ -12,6 +12,7 @@
 #include "DigitalVoiceWaveformSettings.h"
 #include "TxKeyingMarker.h"       // kTxKeyingProperty — authoritative TX-guard marker
 #include "AudioEngine.h"
+#include "DaxTxChain.h"
 #include "NvidiaBnrSettings.h"
 #include "NnrSettings.h"   // BNR intensity (in-process AFX, #3902)
 #include "ClientTxTestTone.h"     // testtone() verb — client-side TX test tone
@@ -19,7 +20,9 @@
 #include "CallsignLookupService.h" // qrz() verb — QRZ lookup cache/service
 #include "CallsignUtils.h"
 #include "models/Nr2SettingsModel.h"
-#include "models/RadioModel.h"   // RadioModel, SliceModel, PanadapterModel (get())
+#include "models/RadioModel.h"
+#include "models/MemoryAutomation.h"
+#include "core/backends/DspParameter.h"
 #include "core/backends/IRadioBackend.h"   // backend()->invokeExtension (sim faults)
 #include "core/backends/HealthSnapshotMerge.h"   // mergeHealthSnapshots — family-neutral
 #include <QHostAddress>                          // telemetry target <ip>
@@ -603,6 +606,14 @@ QJsonObject describeWidget(const QWidget* w)
             o[QStringLiteral("swr")] = w->property("swr").toDouble();
             o[QStringLiteral("rangeMultiplier")] =
                 w->property("rangeMultiplier").toDouble();
+            o[QStringLiteral("rangeCeilingMultiplier")] =
+                w->property("rangeCeilingMultiplier").toDouble();
+            o[QStringLiteral("rangeForwardFullScaleWatts")] =
+                w->property("rangeForwardFullScaleWatts").toDouble();
+            o[QStringLiteral("rangeReflectedFullScaleWatts")] =
+                w->property("rangeReflectedFullScaleWatts").toDouble();
+            o[QStringLiteral("rangeHoldPending")] =
+                w->property("rangeHoldPending").toBool();
             o[QStringLiteral("rangeLegendVisible")] =
                 w->property("rangeLegendVisible").toBool();
             o[QStringLiteral("transmitting")] =
@@ -1652,7 +1663,14 @@ QJsonObject sliceSnapshot(const SliceModel* s, int linkedTo,
             break;
         }
     }
+    QJsonObject advancedDsp;
+    for (const DspParameterSpec& spec : dspParameterSpecs()) {
+        const std::optional<int> value = s->dspParameter(spec.parameter);
+        advancedDsp.insert(QString::fromLatin1(spec.id), !value ? QJsonValue(QJsonValue::Null)
+            : spec.choices.isEmpty() ? QJsonValue(*value) : QJsonValue(spec.choices[*value]));
+    }
     return QJsonObject{
+        {QStringLiteral("advancedDsp"), advancedDsp},
         {QStringLiteral("sliceId"),    s->sliceId()},
         {QStringLiteral("letter"),     s->letter()},
         {QStringLiteral("panId"),      s->panId()},
@@ -1668,6 +1686,8 @@ QJsonObject sliceSnapshot(const SliceModel* s, int linkedTo,
         {QStringLiteral("inCapture"),  s->inCapture()},
         {QStringLiteral("txSlice"),    s->isTxSlice()},
         {QStringLiteral("rxAntenna"),  s->rxAntenna()},
+        {QStringLiteral("rxAntennaList"), QJsonArray::fromStringList(s->rxAntennaList())},
+        {QStringLiteral("txAntennaList"), QJsonArray::fromStringList(s->txAntennaList())},
         {QStringLiteral("txAntenna"),  s->txAntenna()},   // live TX antenna — lets a driver enforce the dummy-load gate before keying (#3646)
         {QStringLiteral("rfGain"),     s->rfGain()},
         {QStringLiteral("audioGain"),  s->audioGain()},
@@ -2445,6 +2465,7 @@ QJsonObject AutomationServer::setAgentActivity(QLocalSocket* socket, const QStri
 AutomationServer::~AutomationServer()
 {
     stop();
+    delete m_memoryAutomation.data();
 #ifdef HAVE_WEBSOCKETS
     // The QWebSockets are parented to this and Qt reaps them, but the
     // TciSimClient structs that own their bookkeeping are raw and are otherwise
@@ -2600,6 +2621,7 @@ bool AutomationServer::start(const QString& serverName)
 
 void AutomationServer::stop()
 {
+    if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
     clearAgentActivity();
     ++m_stationScheduleRevision;
     disconnect(m_stationConnection);
@@ -2693,6 +2715,7 @@ void AutomationServer::setAuthToken(const QString& token)
 {
     if (m_authToken != token) {
         m_authToken = token;
+        if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
         forceUnkey("automation authorization rotated");
         if (self)
@@ -2704,6 +2727,7 @@ void AutomationServer::setReadOnly(bool readOnly)
 {
     if (m_readOnly != readOnly) {
         m_readOnly = readOnly;
+        if (readOnly && m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
         forceUnkey("automation observe-only permission changed");
         if (self)
@@ -2869,6 +2893,7 @@ void AutomationServer::onDisconnected()
 // registry to parse the same positional arguments as a bare request.
 
 struct AutomationServer::VerbArgs {
+    QJsonObject params;
     QString target, path, action, value, model, selector, property;
     QString id, title, detail, tone;
     QString token;                       // shared-secret auth (#3646); JSON `token` field
@@ -2894,6 +2919,10 @@ namespace {
 bool isReadOnlyRequest(const QString& name, const QString& action,
                        const QString& value = {})
 {
+    if (name == QLatin1String("net")) {
+        return action == QLatin1String("list") || action == QLatin1String("get")
+            || action == QLatin1String("open");
+    }
     static const QSet<QString> kSafe = {
         QStringLiteral("ping"),     QStringLiteral("verbs"),
         QStringLiteral("whoami"),   QStringLiteral("dumpTree"),
@@ -2913,6 +2942,9 @@ bool isReadOnlyRequest(const QString& name, const QString& action,
         return true;
     }
 
+    if (name == QLatin1String("memory")) {
+        return action == QLatin1String("list") || action == QLatin1String("get");
+    }
     const QString normalizedAction = action.trimmed().toLower();
     if (name == QLatin1String("lab")) {
         // Stop remains available in observe-only mode to cancel analyzer RF.
@@ -3608,13 +3640,27 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 return s.doTargetTune(a.value);
             });
 
-        add("memory", {}, "memory activate <index> [panId] — recall a radio memory",
+        add("memory", {}, "memory activate <index> [panId] | list|get|create|update|delete — manage saved channels",
             parseActionRest,
-            [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
-                if (a.action.isEmpty()) {
-                    return err(QStringLiteral("memory requires an action (activate)"));
+            [](AutomationServer& s, A& a, QLocalSocket* socket) -> QJsonObject {
+                if (a.action.trimmed().compare(QStringLiteral("activate"), Qt::CaseInsensitive) == 0) {
+                    return s.doMemory(a.action, a.value);
                 }
-                return s.doMemory(a.action, a.value);
+                if (!s.m_memoryAutomation) { return err(QStringLiteral("Memory store unavailable.")); }
+                if (!a.value.isEmpty()) { return err(QStringLiteral("Supply structured memory arguments in params.")); }
+                if (a.action == "list" || a.action == "get") {
+                    QJsonObject response;
+                    s.m_memoryAutomation->execute(a.action, a.params, [&response](const QJsonObject& result) {
+                        response = result;
+                    });
+                    return response;
+                }
+                if (!socket) { return err(QStringLiteral("Memory writes require a reply socket.")); }
+                const QPointer<QLocalSocket> target(socket);
+                s.m_memoryAutomation->execute(a.action, a.params, [target](const QJsonObject& result) {
+                    if (target) { writeJsonResponse(target.data(), result); }
+                });
+                return deferredResponse();
             });
 
         add("cwx", {}, "cwx <send|speed|stop> [args] — CWX keyer (send is TX-gated)",
@@ -4039,6 +4085,18 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                 return s.doMark(a.value);
             });
 
+        add("net", {}, "net list|get|add|edit|delete|open — manage local net reminders",
+            parseActionRest,
+            [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
+                if (!s.m_netReminderHandler) {
+                    return {{"ok", false}, {"outcome", "refused"}, {"reason", "no_gui"}};
+                }
+                if (!a.value.isEmpty()) {
+                    return err(QStringLiteral("net arguments belong in the JSON params object"));
+                }
+                return s.m_netReminderHandler(a.action, a.params);
+            });
+
         add("qrz", {}, "qrz <status|cached|lookup|spottext> [args]",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket*) {
@@ -4101,6 +4159,12 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
             if (obj.contains(QStringLiteral("args")) && obj.contains(QStringLiteral("action"))) {
                 return err(QStringLiteral("daxTx accepts either action or positional args, not both"));
             }
+        }
+        if ((cmd == QLatin1String("net") || cmd == QLatin1String("memory")) && obj.contains("params")) {
+            if (!obj.value("params").isObject()) {
+                return err(QStringLiteral("params must be an object"));
+            }
+            a.params = obj.value("params").toObject();
         }
         a.target   = obj.value(QStringLiteral("target")).toString();
         a.path     = obj.value(QStringLiteral("path")).toString();
@@ -5147,6 +5211,10 @@ void AutomationServer::setRadioModel(RadioModel* model)
         m_meterWindowTimer->stop();
         disconnect(m_meterWindowSamples);
     }
+    if (m_radioModel != target || !m_memoryAutomation) {
+        delete m_memoryAutomation.data();
+        if (target) { m_memoryAutomation = new MemoryAutomation(*target, target); }
+    }
     m_radioModel = target;
     if (changed && m_server && target) {
         m_stationConnection = connect(target, &RadioModel::connectionStateChanged, this,
@@ -5353,7 +5421,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         data[QStringLiteral("tuning")] = tuning;
         // The BACKEND's DSP configuration, as opposed to the client-side chain in `data`,
         // to catch controls that never reach the DSP. Each entry names its `chain` (a
-        // backend may run several, e.g. HL2: WDSP RX, phasing modulator TX) and its
+        // backend may run several, e.g. HL2: WDSP RX, WDSP TXA TX) and its
         // `level`: `channel-config`, `dsp-config`, or `not-configured`. Must be merged
         // BEFORE the property branch below, or `property=backend` (the only form
         // assert_state/wait_for use) can't see it. (#5401)
@@ -6530,7 +6598,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
     } else if (model == QLatin1String("slices")) {
         QJsonArray arr;
         for (const SliceModel* s : radio->slices())
-            arr.append(sliceSnapshot(s, sliceLinkPeerOf(s), radio->radioFilterControl()));
+            arr.append(sliceSnapshot(s, sliceLinkPeerOf(s), radio->radioFilterControl(s->sliceId())));
         return QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("slices"), arr}};
     } else if (model == QLatin1String("pans")) {
         QJsonArray arr;
@@ -6609,7 +6677,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         }
         if (!s)
             return err(QStringLiteral("no slice for selector '") + selector + QStringLiteral("'"));
-        data = sliceSnapshot(s, sliceLinkPeerOf(s), radio->radioFilterControl());
+        data = sliceSnapshot(s, sliceLinkPeerOf(s), radio->radioFilterControl(s->sliceId()));
     } else if (model == QLatin1String("pan")) {
         const PanadapterModel* p = nullptr;
         if (selector.isEmpty() || selector == QLatin1String("active"))
@@ -6624,7 +6692,29 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                    + QStringLiteral(" (use audio|dsp|hostnb|sync|radio|transmit|cwx|equalizer|meters|slice|slices|pan|pans|flags|panstats|renderstats|eqstats|tracedebug|display|clients|daxtx|kiwi|wavestats|clock)"));
     }
 
+    // `get daxtx` also carries the DAX TX chain verdict, the block the Slice
+    // Troubleshooting report has as tx_chain (#4640). It sits beside `daxtx`, never inside it:
+    // `daxtx` stays exactly daxTxOwnershipSnapshot(), as `daxTx status` returns.
+    const bool daxTxModel = model == QLatin1String("daxtx");
+    QJsonObject txChain;
+    if (daxTxModel) {
+        AudioEngine* audio = m_audioEngine;
+        QJsonObject chainState = radio->daxTxChainState();
+        if (audio) {
+            chainState[QStringLiteral("radio_dax_route")] = audio->daxTxUseRadioRoute();
+        }
+        txChain = DaxTxChain::build(chainState, audio ? audio->daxTxFeedDiagnostics() : QJsonObject{});
+    }
+
     if (!property.isEmpty()) {
+        if (daxTxModel && property == QLatin1String("txChain")) {
+            return QJsonObject{
+                {QStringLiteral("ok"), true},
+                {QStringLiteral("model"), model},
+                {QStringLiteral("property"), property},
+                {QStringLiteral("value"), txChain},
+            };
+        }
         if (!data.contains(property))
             return err(QStringLiteral("no property '") + property + QStringLiteral("' on ") + model);
         return QJsonObject{
@@ -6635,11 +6725,15 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         };
     }
 
-    return QJsonObject{
+    QJsonObject reply{
         {QStringLiteral("ok"), true},
         {QStringLiteral("model"), model},
         {model, data},   // keyed by model name: "radio" / "slice" / "pan"
     };
+    if (daxTxModel) {
+        reply[QStringLiteral("txChain")] = txChain;
+    }
+    return reply;
 }
 
 QJsonObject AutomationServer::doDaxTx(const QString& action)

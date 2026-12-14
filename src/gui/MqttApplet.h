@@ -48,8 +48,10 @@ private:
     void finishPasswordLoad();
 
     // MQTT broker password lives in QKeychain rather than AppSettings
-    // (GHSA-mmqp-cm4w-cvpp).  Both calls are async and no-op on builds
-    // without HAVE_KEYCHAIN defined.
+    // (GHSA-mmqp-cm4w-cvpp). Keychain reads are deferred until MQTT actually
+    // connects (restoreConnectionState() or the Enable toggle) so disabled or
+    // fresh profiles never prompt the OS keychain at startup.
+    bool migrateLegacyPasswordIfPresent();
     void loadPasswordFromKeychain();
 
     MqttClient* m_client{nullptr};
@@ -58,6 +60,7 @@ private:
     QTextEdit*   m_messageLog{nullptr};
     QString      m_password;
     bool         m_passwordLoaded{false};
+    bool         m_passwordLoadInFlight{false};
     bool         m_restoreConnectPending{false};
 
     // Publish buttons

@@ -1,6 +1,7 @@
 #include "DeviceDiagnostics.h"
 #include "AppSettings.h"
 #include "AudioEngine.h"
+#include "DaxTxChain.h"
 
 #include <QAudioDevice>
 #include <QAudioFormat>
@@ -283,17 +284,10 @@ QJsonObject buildAudioDevicesSnapshot(const AudioEngine* audio, const QJsonObjec
             audio->txInputNormalizationTo48k(),
             audio->txRadeResamplingTo24k())
         : TxAudioResamplingRoute{};
-    txRoute["voice_input_normalizing_to_48k"] =
-        (audio && audio->isTxStreaming())
-        ? QJsonValue(txResampling.voiceInputNormalizingTo48k)
-        : QJsonValue();
-    txRoute["voice_egress_resampling_to_24k"] =
-        (audio && audio->isTxStreaming())
-        ? QJsonValue(txResampling.voiceEgressResamplingTo24k)
-        : QJsonValue();
-    txRoute["rade_resampling_to_24k"] = (audio && audio->isTxStreaming())
-        ? QJsonValue(txResampling.radeResamplingTo24k)
-        : QJsonValue();
+    const QJsonObject txResamplingFields = txAudioResamplingDiagnostics(
+        txResampling, audio && audio->isTxStreaming());
+    for (auto it = txResamplingFields.begin(); it != txResamplingFields.end(); ++it)
+        txRoute.insert(it.key(), it.value());
     // Surface the active TX slice's id, mode, and per-slice DAX channel here
     // so the bundle's TX route summary has the same context a triager would
     // otherwise have to cross-reference from the per-slice section. WSJT-X /
@@ -318,6 +312,17 @@ QJsonObject buildAudioDevicesSnapshot(const AudioEngine* audio, const QJsonObjec
     txRoute["tx_slice_mode"] = txSliceMode;
     txRoute["tx_slice_dax_channel"] = txSliceDaxChannel;
     obj["tx_route"] = txRoute;
+
+    // The DAX TX chain's own verdict: the first stage missing between a
+    // program's transmit audio and the radio (#4640).
+    {
+        QJsonObject daxTxState = snapshot["dax_tx"].toObject();
+        if (audio && !daxTxState.isEmpty()) {
+            daxTxState["radio_dax_route"] = audio->daxTxUseRadioRoute();
+        }
+        obj["tx_chain"] = DaxTxChain::build(
+            daxTxState, audio ? audio->daxTxFeedDiagnostics() : QJsonObject{});
+    }
 
     QJsonObject volumes;
     volumes["pc_audio_enabled"] = pcAudioEnabled;

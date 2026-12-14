@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QString>
 
+#include <array>
 #include <optional>
 
 // MeterDef moved to the core backend layer (aetherd RFC 2.3 / #4070) so the
@@ -262,6 +263,24 @@ public:
         return !m_alcGainIdxByTxSource.isEmpty() || !m_alcGainIdxBySlice.isEmpty();
     }
 
+    // A radio's own transmit voice stages, published by the HL2 when its
+    // TxProcessing settings switch the stage on (#7524): TX:EQPEAK (dBFS),
+    // TX:LEVELERGAIN and TX:CFCGAIN (dB). Routed like ALCGAIN (TX waveform,
+    // single implicit allowed), not unit-converted. Same three questions as
+    // the ALC gain: is the meter defined, has a sample landed, what is it.
+    enum class TxStageMeter { EqPeak = 0, LevelerGain = 1, CfcGain = 2 };
+    static constexpr int kTxStageMeterCount = 3;
+    static const char* txStageMeterName(TxStageMeter which);
+    bool hasTxStageMeter(TxStageMeter which) const;
+    bool hasTxStageMeterValue(TxStageMeter which) const
+    {
+        return m_txStageHasValue[static_cast<std::size_t>(which)];
+    }
+    float txStageMeterValue(TxStageMeter which) const
+    {
+        return m_txStageValue[static_cast<std::size_t>(which)];
+    }
+
     // Canonical ALC retains the meter's declared units and accepted sample.
     float alcValue() const;
     QString alcUnit() const;
@@ -375,6 +394,10 @@ signals:
     // is cleared because the reading no longer describes the active
     // transmitter. See alcGainDb().
     void alcGainChanged(float db);
+    // A stage meter's reading changed, or was cleared (hasTxStageMeterValue()
+    // false) because it no longer describes the active transmitter. `which`
+    // is a TxStageMeter value.
+    void txStageMeterChanged(int which, float value);
     void alcValueChanged(float value, const QString& unit);
 
     // Emitted when either side of the TX-filter pair changes (dBFS in, dBFS out).
@@ -442,6 +465,10 @@ private:
     // Returns whether anything actually changed, so a no-op re-selection does
     // not emit a clear.
     bool clearAlcGainState();
+    int txStageIndexForActiveTxSlice(TxStageMeter which) const;
+    // Clears every stage reading; returns which were set (bit per meter).
+    unsigned clearTxStageState();
+    void emitTxStageCleared(unsigned which);
     void logCompressionMeterMap(const MeterDef& def) const;
     void logCompressionSummary(const char* reason, bool force = false);
 
@@ -541,6 +568,10 @@ private:
     // separate has-a-sample flag — see hasAlcGainValue().
     float m_alcGainDb{0.0f};
     bool m_hasAlcGainValue{false};
+    std::array<QMap<int, int>, 3> m_txStageIdxByTxSource;
+    std::array<QMap<int, int>, 3> m_txStageIdxBySlice;
+    std::array<float, 3> m_txStageValue{};
+    std::array<bool, 3> m_txStageHasValue{};
     float m_scMic{0.0f};
     float m_scFilt1{0.0f};
     float m_scFilt2{0.0f};

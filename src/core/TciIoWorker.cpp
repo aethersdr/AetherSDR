@@ -119,6 +119,21 @@ QJsonObject TciIoWorker::cachedChronoSnapshot() const
     return m_diagnostics;
 }
 
+void TciIoWorker::noteTxAudioDrop(TciTxAudioDrop drop)
+{
+    if (!m_txAudio->noteDrop(drop, TxCoordinator::monotonicMs())) {
+        return;
+    }
+    // One line per episode, not per frame; see TxAudioDropCounters.
+    const QString line = QStringLiteral("TCI: TX audio dropped before the audio engine,")
+        + QLatin1Char(' ') + QStringLiteral("reason=%1").arg(TciTxAudioCounters::name(drop))
+        + QLatin1Char(' ') + QStringLiteral("count=%1").arg(m_txAudio->drops(drop))
+        + QLatin1Char(' ') + QStringLiteral("frames_in=%1").arg(m_txAudio->frames())
+        + QLatin1Char(' ') + QStringLiteral("frames_forwarded=%1").arg(m_txAudio->forwarded());
+    if (TciTxAudioCounters::expectedWhenIdle(drop)) { qCInfo(lcCat).noquote() << line; }
+    else { qCWarning(lcCat).noquote() << line; }
+}
+
 TciIoWorker::~TciIoWorker() { stop(); }
 
 bool TciIoWorker::start(quint16 requestedPort)
@@ -361,6 +376,13 @@ void TciIoWorker::abortClient(quint64 id, const QString& reason)
     socketDisconnected(id);
 }
 
+void TciIoWorker::setCwCounters(std::shared_ptr<const std::atomic<quint64>> clears,
+                                 std::shared_ptr<const std::atomic<quint64>> stops)
+{
+    m_cwClears = std::move(clears);
+    m_txStops = std::move(stops);
+}
+
 void TciIoWorker::receiveText(quint64 id, const QString& text)
 {
     auto it = m_clients.find(id);
@@ -376,8 +398,11 @@ void TciIoWorker::receiveText(quint64 id, const QString& text)
         closeClient(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("TCI command backlog"));
         return;
     }
+    // One snapshot per frame, before any wait for activation or acknowledgment.
+    const TciCwIngress cwIngress{{m_cwClears ? m_cwClears->load() : 0,
+                                  m_txStops ? m_txStops->load() : 0}, TxCoordinator::monotonicMs()};
     for (const QString& command : commands) {
-        it->texts.push_back({command + QLatin1Char(';'), {}, false, m_daxTxAudioPermit});
+        it->texts.push_back({command + QLatin1Char(';'), {}, false, m_daxTxAudioPermit, cwIngress});
     }
     if (it->activated) { captureTextInputs(*it); }
     it->textBytes += bytes;
@@ -401,7 +426,8 @@ void TciIoWorker::captureTextInputs(Client& client)
         text.captured = true;
         const QString command = text.message.trimmed();
         const int colon = command.indexOf(QLatin1Char(':'));
-        if (command.left(colon).trimmed().compare(QLatin1String("trx"), Qt::CaseInsensitive) == 0) {
+        const QString verb = command.left(colon).trimmed();
+        if (verb.compare(QLatin1String("trx"), Qt::CaseInsensitive) == 0) {
             QString arguments = command.mid(colon + 1);
             if (arguments.endsWith(QLatin1Char(';'))) { arguments.chop(1); }
             const auto request = TciProtocol::parseTrxRequest(arguments.split(QLatin1Char(',')));
@@ -413,7 +439,11 @@ void TciIoWorker::captureTextInputs(Client& client)
             } else if (request && request->transmitting) {
                 text.input = client.producer.request();
             }
-        } else if (command.left(colon).trimmed().compare(QLatin1String("keyer"), Qt::CaseInsensitive) == 0) {
+        } else if (verb.compare(QLatin1String("cw_msg"), Qt::CaseInsensitive) == 0
+                   && command.contains(QLatin1Char(','))) {
+            // Only the long form can start CW. A later release revokes it.
+            text.input = client.producer.request();
+        } else if (verb.compare(QLatin1String("keyer"), Qt::CaseInsensitive) == 0) {
             // A key-down is captured here too, so a later release revokes it.
             QString arguments = command.mid(colon + 1);
             if (arguments.endsWith(QLatin1Char(';'))) { arguments.chop(1); }
@@ -434,7 +464,7 @@ void TciIoWorker::dispatchText(quint64 id)
     it->textInFlight = true;
     // Includes the in-flight message until acknowledgement; controller backlog
     // remains bounded while its event loop is busy.
-    emit textReceived(id, text.message, text.input, text.daxPermit);
+    emit textReceived(id, text.message, text.input, text.daxPermit, text.cwIngress);
 }
 
 void TciIoWorker::setDaxTxAudioPermit(const DaxTxAudioPermit& permit)
@@ -957,18 +987,35 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
 {
     heardFrom(id);
     const TxCoordinator::Context context = m_tciTxContext;
-    if (id != m_txClient || !context.permitsDispatch(TxCoordinator::monotonicMs())) { return; }
-    if (data.size() < static_cast<int>(sizeof(TciAudioHeader))) return;
+    m_txAudio->noteFrame();
+    if (id != m_txClient) {
+        noteTxAudioDrop(TciTxAudioDrop::NotTxClient);
+        return;
+    }
+    if (!context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        noteTxAudioDrop(TciTxAudioDrop::TxContextClosed);
+        return;
+    }
+    if (data.size() < static_cast<int>(sizeof(TciAudioHeader))) {
+        noteTxAudioDrop(TciTxAudioDrop::Malformed);
+        return;
+    }
 
     // Parse header
     TciAudioHeader hdr;
     std::memcpy(&hdr, data.constData(), sizeof(hdr));
 
     // Only accept TX_AUDIO_STREAM (type 2)
-    if (hdr.type != 2) return;
+    if (hdr.type != 2) {
+        noteTxAudioDrop(TciTxAudioDrop::Malformed);
+        return;
+    }
 
     const int payloadBytes = data.size() - static_cast<int>(sizeof(TciAudioHeader));
-    if (payloadBytes <= 0) return;
+    if (payloadBytes <= 0) {
+        noteTxAudioDrop(TciTxAudioDrop::Malformed);
+        return;
+    }
 
     const char* payload = data.constData() + sizeof(TciAudioHeader);
 
@@ -981,7 +1028,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         int validFloats = static_cast<int>(hdr.length);
         int availFloats = payloadBytes / static_cast<int>(sizeof(float));
         if (validFloats > availFloats) validFloats = availFloats;
-        if (validFloats <= 0) return;
+        if (validFloats <= 0) { noteTxAudioDrop(TciTxAudioDrop::Malformed); return; }
 
         pcm = QByteArray(payload,
                          validFloats * static_cast<int>(sizeof(float)));
@@ -989,7 +1036,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         int validSamples = static_cast<int>(hdr.length);
         int availSamples = payloadBytes / static_cast<int>(sizeof(qint16));
         if (validSamples > availSamples) validSamples = availSamples;
-        if (validSamples <= 0) return;
+        if (validSamples <= 0) { noteTxAudioDrop(TciTxAudioDrop::Malformed); return; }
 
         auto* src = reinterpret_cast<const qint16*>(payload);
         pcm.resize(validSamples * static_cast<int>(sizeof(float)));
@@ -998,7 +1045,7 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
             dst[i] = src[i] / 32768.0f;
     }
 
-    if (pcm.isEmpty()) return;
+    if (pcm.isEmpty()) { noteTxAudioDrop(TciTxAudioDrop::Malformed); return; }
 
     int inputFramesSrcRate = 0;   // input frames at the client-declared rate (#3914)
     bool duplicatedStereo = false;
@@ -1061,7 +1108,9 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
             inputFramesSrcRate = stereoFrames;
             pcm = m_txResampler->processStereoToStereo(fSrc, stereoFrames);
         }
-        if (pcm.isEmpty()) return;
+        // A very short frame can leave the resampler with no output yet. That
+        // is a well-formed frame, so it is not counted as a drop.
+        if (pcm.isEmpty()) { return; }
     }
 
     auto* dst = reinterpret_cast<float*>(pcm.data());
@@ -1128,7 +1177,10 @@ void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)
         logTxAudioSummary("running");
 
     if (context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        m_txAudio->noteForwarded();
         emit txPcmReady(pcm, context);
+    } else {
+        noteTxAudioDrop(TciTxAudioDrop::TxContextClosed);
     }
 }
 

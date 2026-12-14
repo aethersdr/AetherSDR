@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 
@@ -49,13 +50,21 @@ public:
     // fields fall back to NetEntry defaults, and entries without an id are
     // assigned one. Unsafe preset tokens populate errors and omit that entry;
     // malformed top-level JSON populates errors and returns empty.
-    static ParseResult parse(const QByteArray& bytes);
+    // Imports can skip non-object rows. Never silently discard them when
+    // loading the file that will be replaced on the next save.
+    enum class Source { Import, SavedSchedule };
+    static ParseResult parse(const QByteArray& bytes, Source source = Source::Import);
 
     // Merge `incoming` into `existing` by id per `policy`. Returns the merged
     // list; never mutates in place. Entries without an id are treated as new.
     static QList<NetEntry> merge(const QList<NetEntry>& existing,
                                  const QList<NetEntry>& incoming,
                                  MergePolicy policy);
+
+    static QJsonObject entryToJson(const NetEntry& entry);
+    static NetEntry entryFromJson(const QJsonObject& object);
+    static bool safeSourceUrl(const QString& source);
+    static bool safePresetToken(const QString& value);
 
     // Generate a fresh stable id (UUID without braces).
     static QString newId();

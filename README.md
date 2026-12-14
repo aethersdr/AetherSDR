@@ -10,7 +10,7 @@
 
 AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each a native build, no Wine or virtual machines. A native aarch64 build also runs on Raspberry Pi and other embedded ARM devices. Built from the ground up with Qt6 and C++20, it speaks the SmartSDR protocol natively and aims to replicate the full SmartSDR experience.
 
-**Current version: 26.12.1** — CalVer (`YY.M.patch[.hotfix]`). | [Download](https://github.com/aethersdr/AetherSDR/releases/latest) | [Discussions](https://github.com/aethersdr/AetherSDR/discussions) | [What's New](https://github.com/aethersdr/AetherSDR/releases)
+**Current version: 26.12.3** — CalVer (`YY.M.patch[.hotfix]`). | [Download](https://github.com/aethersdr/AetherSDR/releases/latest) | [Discussions](https://github.com/aethersdr/AetherSDR/discussions) | [What's New](https://github.com/aethersdr/AetherSDR/releases)
 
 > **Native builds for Linux, macOS, and Windows** — Linux AppImage (x86-64 + aarch64), macOS DMG (Apple Silicon + Intel), Windows installer and portable ZIP. Every platform is built, tested in CI, and released together.
 
@@ -35,13 +35,13 @@ AetherSDR brings full FlexRadio operation to Linux, macOS, and Windows — each 
 - **AetherWSPR** — a receive-only WSPR receiver that runs on the radio itself (FLEX-8000 and Aurora as a container, FLEX-6000 as a legacy waveform), with its spots in SpotHub, on the panadapter and on AetherMap, and optional WSPRnet upload
 - **SpotHub** — DX Cluster, RBN, WSJT-X, POTA, FreeDV Reporter, N1MM+/DXLog contest bandmap, the EiBi shortwave schedule and the KiwiSDR DX Community database, with auto-mode switch and per-feed colouring
 - **Local voice keyer** — twelve PC-microphone recordings up to 30 seconds each, with preview, import/export and F1–F12 playback; radio DVK remains available separately
-- **CW operator suite** — ggmorse plus download-on-demand DeepCW and DeepFist receive decoders where ONNX Runtime is available (ggmorse only on Intel macOS), MIDI/keyboard straight-key and iambic paddles with full QSK, optional Quindar tones
-- **Copy Assist (speech-to-text)** — on-device transcription of received voice via whisper.cpp, docked under the waterfall with confidence color-coding and an optional live preview (English-only streaming, or Apple's recognizer on macOS 26 and later), optionally from the audio before noise reduction. CPU or GPU (Vulkan/Metal, auto-detected), download-on-demand models, optional remote OpenAI-compatible endpoint. Not in the Intel macOS build — see [`docs/asr-copy-assist.md`](docs/asr-copy-assist.md)
+- **CW operator suite** — a tuning indicator in the VFO flag for CW and RTTY, ggmorse plus download-on-demand DeepCW and DeepFist receive decoders where ONNX Runtime is available (ggmorse only on Intel macOS), MIDI/keyboard straight-key and iambic paddles with full QSK, optional Quindar tones
+- **Copy Assist (speech-to-text)** — on-device transcription of received voice via whisper.cpp, docked under the waterfall with confidence color-coding and an optional English-only streaming live preview, optionally from the audio before noise reduction. CPU or GPU (Vulkan/Metal, auto-detected), download-on-demand models, optional remote OpenAI-compatible endpoint. Not in the Intel macOS build — see [`docs/asr-copy-assist.md`](docs/asr-copy-assist.md)
 - **FreeDV RADE** — AI digital-voice codec with a client-side neural encoder/decoder
 - **AetherMap (PSK Reporter) overlays** — optional global precipitation (LibreWXR, with NOAA, ECCC and EUMETNET OPERA regional radar backups and a per-provider legend), NOAA/NWS weather radar with observation playback ([`docs`](docs/psk-reporter-weather-radar.md)) and a NASA/GSFC VIIRS night-lights layer that fades through civil twilight ([`docs`](docs/psk-reporter-city-lights.md)), on both the 2D map and 3D globe
 - **SmartLink remote, remote over CGNAT, and a TCI server** — Auth0/TLS WAN operation; an in-radio Tailscale node, signed in with a QR code, that carries AetherSDR to a FLEX-8000 or Aurora radio behind CGNAT, and to a FLEX-6000 as a legacy waveform (not yet run end to end from AetherSDR); and CAT + audio + IQ + CW + spots + tune and receiver events over a single TCI WebSocket announcing protocol 2.1
 - **Keyboard and MIDI actions from one registry** — band, mode, slice, panadapter, memory, antenna, filter, RIT/XIT and transmit actions, each bindable to a key and a MIDI control
-- **Broad hardware control** — rigctld and virtual-serial CAT, OTRSP two-slice focus for contest loggers, MIDI mapping, the FlexControl knob, serial PTT/CW keying, Multi-Flex operation alongside SmartSDR/Maestro, a CTR2-Max relay over Wi-Fi or USB that serves several USB controllers at once with negotiated spectrum and CW-text extensions for compatible controllers, and touch gestures (pinch-zoom, press-and-hold, kinetic scrolling) on touch screens
+- **Broad hardware control** — rigctld and virtual-serial CAT, OTRSP two-slice focus for contest loggers, MIDI mapping, the FlexControl knob, serial PTT/CW keying, Multi-Flex operation alongside SmartSDR/Maestro, a CTR2-Max relay over Wi-Fi or USB that serves several USB controllers at once with negotiated spectrum and CW-text extensions for compatible controllers, TCI over a CTR2's USB cable to any connected radio, and touch gestures (pinch-zoom, press-and-hold, kinetic scrolling) on touch screens
 - **Workspace canvas** — place pans and applets freely as resizable, layered items with edge and grid snapping, across several windows if you want them. Named workspaces recall which applets are open as well as where they sit, and bind to radio profiles. Off by default; the Classic shell is unchanged until you enable it
 - **A user guide at [docs.aethersdr.com](https://docs.aethersdr.com)** — Stable and Next versions, a printable PDF manual signed with each release, and a Log Analyzer that reads a log or support bundle in your browser without uploading it
 - **In-app updates** — a check at launch, at most once a day, that lights an UPDATE badge in the title bar, and an Updates window (File → Update...) that installs the new release as AetherSDR exits — on Windows, on macOS, and on Linux from an install made with Install for updates or `AetherSDR --install` — alongside the radio's firmware releases
@@ -114,8 +114,10 @@ supported on its own (both below); FlexRadio remains the primary target:
   mode and threshold, TUNE power per band, FFT averaging, FPS and dBm range,
   receivers B–D with their own setpoints, and manual notches), the N2ADR
   IO board's status registers, PureSignal adaptive predistortion, receive
-  noise reduction and auto notch, PA current in amps, and receiver IQ for TCI
-  clients.
+  noise reduction and auto notch, PA current in amps, receiver IQ for TCI
+  clients, WDSP's phase rotator, EQ, leveler, CFC and compressor in the
+  modulator (off by default), a MIC slider that works as a Flex's PC mic gain,
+  SPLIT on a second receiver, and automatic RF gain armed on a new profile.
 - **Networked Icom** — the **IC-705** ([RFC #7595](https://github.com/aethersdr/AetherSDR/issues/7595))
   and the **IC-7300MK2** ([RFC #5517](https://github.com/aethersdr/AetherSDR/issues/5517))
   are **Supported**. Add the radio in **File → Connect to Radio...** and select
@@ -130,11 +132,14 @@ supported on its own (both below); FlexRadio remains the primary target:
   dual-receiver MAIN/SUB control, scope and audio confirmed on an IC-7851;
   transmit is enabled on them but has not been qualified on hardware.
   The IC-905 is **experimental**: it is in the model chooser but not verified.
+  CW text (CWK) is offered on every transmit-capable profile; the six
+  profiles that gained it in v26.12.3 have not been keyed with it on the air.
   Scope-capable models get native Band and Segment Zoom.
 - **ANAN-G2** — **experimental, receive-only**. openHPSDR Protocol 2 discovery
-  with a single receive path, spectrum and audio, live tuning and zoom, live DDC
-  rate changes, and DDC0 edge-droop compensation derived from the Saturn
-  gateware (an in-app calibration can override it). The panadapter is computed
+  with two receivers (the second on DDC3 with its own panadapter), spectrum
+  and audio, live tuning and zoom, live DDC rate changes, and DDC0 edge-droop
+  compensation derived from the Saturn gateware (an in-app calibration can
+  override it). The panadapter is computed
   by WDSP's display analyzer at one point per screen pixel, and the S-meter,
   noise blanker and RF-gain attenuator work. The receiver's AF gain, mute and
   balance apply, and receive audio also plays through the radio's own speaker.

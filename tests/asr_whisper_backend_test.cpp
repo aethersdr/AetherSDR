@@ -28,7 +28,7 @@ int main()
         || pcmPath[0] == '\0') {
         std::printf("[SKIP] set AETHER_ASR_TEST_MODEL and AETHER_ASR_TEST_PCM "
                     "(raw f32 mono 16k) to run real whisper inference\n");
-        return 0;
+        return 77;
     }
 
     WhisperAsrBackend backend;

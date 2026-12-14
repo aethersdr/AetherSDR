@@ -3,6 +3,7 @@
 #include "core/backends/rtl/RtlDcBlocker.h"
 #include "models/CwRxModel.h"
 #include "core/DecoderPcmAdapter.h"
+#include "RtlPipelineTestFeed.h"
 
 #include <QCoreApplication>
 #include <QThreadPool>
@@ -119,9 +120,12 @@ Audio render(T::State recipe, const std::vector<Tone>& tones, double seconds = 1
                 if (packet.firstSample + index >= 24000) { audio[packet.slot].push_back(value); }
             }
         }
-        // Pace the real asynchronous WDSP worker; burst feeding tests its ring
-        // underrun rather than its RF transfer function.
-        std::this_thread::sleep_for(6ms);
+        // Wait for the real WDSP worker to publish this chunk's output; burst
+        // feeding would test its ring underrun rather than its RF transfer function.
+        if (!AetherSDR::test::settleRtlDsp(pipeline)) {
+            check(false, "generated IQ waits for actual WDSP output publication");
+            break;
+        }
     }
     check(!pipeline.needsRepair(), "generated-IQ workload has no receiver withdrawal");
     pipeline.stop();
@@ -483,7 +487,13 @@ void morseThroughRadioDsp()
             if (block) { decoder.feedFixed24(*block); }
         }
         QCoreApplication::processEvents();
-        std::this_thread::sleep_for(6ms);
+        if (!AetherSDR::test::settleRtlDsp(pipeline)) {
+            check(false, "keyed RF waits for actual WDSP output publication");
+            break;
+        }
+        // The decoder's 4 s input ring is not observable here: overflowing it
+        // discards decoded text. Five ms of audio per 2 ms keeps it ahead.
+        std::this_thread::sleep_for(2ms);
     }
     const auto deadline = std::chrono::steady_clock::now() + 500ms;
     while (std::chrono::steady_clock::now() < deadline) {

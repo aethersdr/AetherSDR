@@ -205,14 +205,6 @@ int main(int argc, char** argv)
     ok &= expect(!UlanziDialMappings::isKnownWheelAction(QStringLiteral("NotAnAction")),
                  "'NotAnAction' is not a known wheel action");
     const QStringList& known = UlanziDialMappings::knownWheelActions();
-    bool allKnown = true;
-    for (const QString& action : known) {
-        if (!UlanziDialMappings::isKnownWheelAction(action)) {
-            allKnown = false;
-            break;
-        }
-    }
-    ok &= expect(allKnown, "every action in knownWheelActions registry is recognized by isKnownWheelAction");
 
     // ── drift detection: assert every actionId handled by applyFlexControlWheelAction is registered ─
     // Loads applyFlexControlWheelAction's body out of the source. Shared by

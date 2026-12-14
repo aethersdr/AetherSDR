@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,12 @@
 namespace {
 
 using AetherSDR::AudioEngine;
+
+// Four 250 ms join slices: a slice landing between the holder's release and
+// the joined thread's exit cannot end the join on its own.
+constexpr int kIdleBudgetMs = 1000;
+// Well past the budget, and off the slice grid.
+constexpr int kHoldMs = 2150;
 
 // A planner holder on another thread keeps the lock for holdMs, while the
 // joined thread has to take the same lock before it can finish.
@@ -40,7 +47,7 @@ bool waitsOutHolder(const char* name, std::mutex& planner, int holdMs)
 
     QElapsedTimer timer;
     timer.start();
-    const bool ok = AudioEngine::joinThreadWhilePlannerBusy(*joined, 1000, "test.join");
+    const bool ok = AudioEngine::joinThreadWhilePlannerBusy(*joined, kIdleBudgetMs, "test.join");
     const qint64 ms = timer.elapsed();
     holder.join();
     joined->wait();
@@ -60,9 +67,9 @@ int main(int argc, char** argv)
     bool ok = true;
 
     ok &= waitsOutHolder("waits while the double-precision planner is held",
-                         AetherSDR::fftwPlannerMutex(), 4000);
+                         AetherSDR::fftwPlannerMutex(), kHoldMs);
     ok &= waitsOutHolder("waits while the single-precision planner is held",
-                         AetherSDR::fftwfPlannerMutex(), 4000);
+                         AetherSDR::fftwfPlannerMutex(), kHoldMs);
 
     {
         std::unique_ptr<QThread> quick(QThread::create([] {}));
@@ -81,14 +88,19 @@ int main(int argc, char** argv)
     }
 
     {
-        std::unique_ptr<QThread> stuck(QThread::create([] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(4000));
+        // Stuck until released after the join returns; the 4 s cap ends it if
+        // the join never gives up, so that failure reports instead of hanging.
+        std::promise<void> release;
+        std::shared_future<void> released = release.get_future().share();
+        std::unique_ptr<QThread> stuck(QThread::create([released] {
+            released.wait_for(std::chrono::milliseconds(4000));
         }));
         stuck->start();
         QElapsedTimer timer;
         timer.start();
-        const bool joined = AudioEngine::joinThreadWhilePlannerBusy(*stuck, 1000, "test.join");
+        const bool joined = AudioEngine::joinThreadWhilePlannerBusy(*stuck, kIdleBudgetMs, "test.join");
         const qint64 ms = timer.elapsed();
+        release.set_value();
         stuck->wait();
         if (joined || ms > 2500) {
             std::cerr << "FAIL: gives up when no planner lock is held (ok=" << joined

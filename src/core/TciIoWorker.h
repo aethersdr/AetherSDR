@@ -7,6 +7,9 @@
 #include "TciKeepAlive.h"
 #include "TciRxConverter.h"
 #include "TxCoordinator.h"
+#include "DaxTxFeedCounters.h"
+#include <atomic>
+#include <memory>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
@@ -79,6 +82,9 @@ public:
     void configureClient(const TciStreamConfig& config);
     void configureLineOut(const TciLineOutConfig& config);
     void setLineOutIncludeTx(bool enabled);
+    // Installed before the worker starts. Only the counters cross threads.
+    void setCwCounters(std::shared_ptr<const std::atomic<quint64>> clears,
+                       std::shared_ptr<const std::atomic<quint64>> stops);
     void receiveLineOutPcm(const PcmFrame& frame, bool transmitting);
     void removeClient(quint64 id);
     void setRxBindings(const QHash<quint64, TciRxBinding>& bindings);
@@ -96,6 +102,11 @@ public:
     void resetTxChronoStallStats();
     void acknowledgeLevel(int channel);
     QJsonObject cachedChronoSnapshot() const;
+    // TX audio frames received from clients, how many went on to AudioEngine,
+    // and how many stopped here and why. Atomic, so any thread may read it,
+    // and shared so a reader can outlive this worker (#4640).
+    QJsonObject txAudioSnapshot() const { return m_txAudio->toJson(); }
+    std::shared_ptr<const TciTxAudioCounters> txAudioCounters() const { return m_txAudio; }
     static quint64 rxRouteKey(bool dax, int id)
     { return (quint64(dax) << 32) | static_cast<quint32>(id); }
 
@@ -105,7 +116,7 @@ signals:
     void clientOpened(std::shared_ptr<TciClientLifetime> lifetime, QHostAddress address, quint16 port);
     void clientClosed(quint64 id, int closeCode, int error, const QString& errorText);
     void textReceived(quint64 id, const QString& text, const AetherSDR::TxCoordinator::Request& input,
-                      const AetherSDR::DaxTxAudioPermit& daxPermit);
+                      const AetherSDR::DaxTxAudioPermit& daxPermit, AetherSDR::TciCwIngress cwIngress);
     void rxLevel(int channel, float rms);
     void txLevel(float rms);
     void txPcmReady(const QByteArray& pcm, const AetherSDR::TxCoordinator::Context& context);
@@ -122,6 +133,7 @@ private:
             TxCoordinator::Request input;
             bool captured{false};
             DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
+            TciCwIngress cwIngress{};
         };
         std::deque<Text> texts;
         qsizetype textBytes{0};
@@ -162,6 +174,8 @@ private:
     bool m_txLevelPending{false};
     mutable QMutex m_diagnosticsMutex;
     QJsonObject m_diagnostics;
+    std::shared_ptr<const std::atomic<quint64>> m_cwClears;
+    std::shared_ptr<const std::atomic<quint64>> m_txStops;
     void dispatchText(quint64 id);
     void receiveText(quint64 id, const QString& text);
     void captureTextInputs(Client& client);
@@ -216,6 +230,8 @@ private:
     bool m_accepting{true};
     QTimer m_txChronoTimer;
     quint64 m_txClient{0};
+    void noteTxAudioDrop(TciTxAudioDrop drop);
+    std::shared_ptr<TciTxAudioCounters> m_txAudio{std::make_shared<TciTxAudioCounters>()};
     int m_txChronoTrx{0};
     TxCoordinator::Context m_tciTxContext;
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};

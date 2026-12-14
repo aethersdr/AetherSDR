@@ -402,11 +402,11 @@ AgcCalibrationDialog::AgcCalibrationDialog(RadioModel* radio,
         }
     });
 
-    // A TCI client connecting, disconnecting or starting or stopping audio
-    // (and the server stopping) can change the source. updateModeUi() rewires
-    // only while idle, so a running sweep keeps the source it latched.
+    // A subscription or DAX route change can affect this slice's source.
+    // updateModeUi() rewires only while idle so a sweep keeps its source.
     if (m_tci) {
         connect(m_tci, &TciServer::clientsChanged, this, &AgcCalibrationDialog::updateModeUi);
+        connect(m_tci, &TciServer::rxBindingsChanged, this, &AgcCalibrationDialog::updateModeUi);
     }
 
     // S-meter feed is always from the radio model regardless of audio source.
@@ -555,11 +555,13 @@ bool AgcCalibrationDialog::isTciMode() const
 }
 
 bool AgcCalibrationDialog::tciDeliversAudio(bool running,
-                                            const QVector<TciClientInfo>& clients)
+                                            const QVector<TciClientInfo>& clients, int receiver)
 {
-    return running
+    return running && receiver >= 0
         && std::any_of(clients.cbegin(), clients.cend(),
-                       [](const TciClientInfo& client) { return client.audio; });
+                       [receiver](const TciClientInfo& client) {
+                           return client.audio && (client.audioReceiver < 0 || client.audioReceiver == receiver);
+                       });
 }
 
 void AgcCalibrationDialog::setTciAudioProbe(TciAudioProbe probe)
@@ -573,7 +575,8 @@ bool AgcCalibrationDialog::tciAudioAvailable() const
     if (m_tciAudioProbe) {
         return m_tciAudioProbe();
     }
-    return m_tci && tciDeliversAudio(m_tci->isRunning(), m_tci->connectedClients());
+    return m_tci && tciDeliversAudio(m_tci->isRunning(), m_tci->connectedClients(),
+                                     m_tci->daxAudioReceiverForSlice(m_slice));
 }
 
 void AgcCalibrationDialog::rewireAudioSource()
@@ -688,9 +691,7 @@ void AgcCalibrationDialog::updateModeUi()
         } else if (m_tci && m_slice
                    && (m_slice->mode() == QStringLiteral("DIGU")
                        || m_slice->mode() == QStringLiteral("DIGL"))) {
-            // DIGU/DIGL with a DAX channel, but TCI is off or no client
-            // streams receive audio.
-            m_sourceLabel->setText(tr("Audio source: PC Audio (no TCI client is receiving audio)"));
+            m_sourceLabel->setText(tr("Audio source: PC Audio (no TCI client is receiving this slice's audio)"));
         } else if (m_tci) {
             m_sourceLabel->setText(tr("Audio source: PC Audio (switch to DIGU/DIGL with a DAX channel for TCI)"));
         } else {

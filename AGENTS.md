@@ -17,7 +17,7 @@ nobody loads rules for code they are not changing:
 | The Flex wire path, slices/pans/status, Multi-Flex, KiwiSDR | [`docs/agents/flex-protocol.md`](docs/agents/flex-protocol.md) |
 | `AppSettings`, `radio_settings`, `RadioStateMemory`, migrations, credentials, any setter that persists | [`docs/agents/settings.md`](docs/agents/settings.md) |
 | `tests/`, `tests/tests.cmake`, `.github/workflows/`, the CI image | [`docs/agents/tests-ci.md`](docs/agents/tests-ci.md) |
-| `src/gui/` — MainWindow, dialogs, applets, meters, theme, a11y; or you want to verify UI behavior | [`docs/agents/gui.md`](docs/agents/gui.md) |
+| `src/gui/` — MainWindow, dialogs, applets, meters, theme, a11y; or you want to verify UI behavior with interactive MCP or a repeatable CLI batch | [`docs/agents/gui.md`](docs/agents/gui.md) |
 
 **This file is documentation, not policy.** The rules that bind you live in
 [`CONSTITUTION.md`](CONSTITUTION.md) and [`GOVERNANCE.md`](GOVERNANCE.md), and
@@ -317,7 +317,7 @@ Full dependency list is in `README.md`. Adding a test: declare it in
 
 ### Version and release files
 
-Current version: **26.12.1**.
+Current version: **26.12.3**.
 Versioning scheme is **CalVer** (`YY.M.patch[.hotfix]`) starting from v26.5.1,
 the 1.0-equivalent. Hotfix sub-patches use a 4th component (e.g. 26.5.2.1).
 Earlier tags used semver through v0.9.8.

@@ -192,6 +192,61 @@ void testBandStackKeysUseNativeVhfOnlyWhenCapable()
                   "2m", xvtrs, "X12");
 }
 
+// #7662: a transverter the operator did not name after the band-plan label
+// still answers for the band its RF frequency lies in. Labels are the ones
+// BandSettings::bandForFrequency() produces (BandDefs.h).
+void testBandStackKeysFallBackToTheTransverterInTheBand()
+{
+    // The reported radio: a FLEX-6300 with transverters named "444" and "144".
+    const QVector<XvtrPolicy::Transverter> reported = {
+        xvtr(0, 0, "444", 444.0, 28.0),
+        xvtr(1, 1, "144", 144.0, 28.0),
+    };
+    expectBandKey("a transverter named 144 answers for 2m", "2m", reported, "X1");
+    expectBandKey("a transverter named 444 answers for 440", "440", reported, "X0");
+    expectBandKey("its own name still resolves", "144", reported, "X1");
+    expectUnsupportedBand("a band with no transverter in it is still refused",
+                          "23cm", reported, "has no Flex display pan band= mapping");
+    expectUnsupportedBand("an HF-only list is still refused for 2m",
+                          "2m", {}, "has no Flex display pan band= mapping");
+
+    expectBandKey("an invalid transverter in the band is skipped for a valid one", "2m",
+                  {xvtr(3, 0, "VHF", 144.0, 28.0, false), xvtr(5, 4, "144", 145.0, 28.0)}, "X5");
+    expectUnsupportedBand("an invalid transverter alone does not answer", "2m",
+                          {xvtr(3, 0, "VHF", 144.0, 28.0, false)},
+                          "has no Flex display pan band= mapping");
+
+    // #4191: the exact name wins over a transverter that merely sits in the band,
+    // whatever the order.
+    expectBandKey("a same-named transverter beats one that only sits in the band", "2m",
+                  {xvtr(7, 0, "144", 144.0, 28.0), xvtr(9, 5, "2m", 146.0, 28.0)}, "X9");
+
+    expectBandKey("two in one band: the lowest setup order answers", "440",
+                  {xvtr(4, 6, "444", 444.0, 28.0), xvtr(8, 2, "432", 432.0, 28.0)}, "X8");
+    expectBandKey("no order reported sorts after a reported one", "440",
+                  {xvtr(2, -1, "444", 444.0, 28.0), xvtr(8, 2, "432", 432.0, 28.0)}, "X8");
+    expectBandKey("equal order: the lowest index answers", "440",
+                  {xvtr(6, -1, "444", 444.0, 28.0), xvtr(3, -1, "432", 432.0, 28.0)}, "X3");
+
+    expectBandKey("the band edges are inside the band", "2m",
+                  {xvtr(2, 0, "top", 148.0, 28.0)}, "X2");
+    expectUnsupportedBand("just past the edge is outside it", "2m",
+                          {xvtr(2, 0, "above", 148.001, 28.0)},
+                          "has no Flex display pan band= mapping");
+
+    // A native band never reaches the fallback.
+    expectBandKey("native 2m wins over a transverter that sits in the band", "2m",
+                  {xvtr(1, 1, "144", 144.0, 28.0)}, "2", {.has2Meters = true});
+    expectBandKey("HF is native whatever transverters exist", "10m",
+                  {xvtr(1, 1, "ten", 28.5, 28.0)}, "10");
+
+    // The typed-tune gate, as MainWindow::preselectBandStackForTune asks it.
+    expectBandTuneAdmitted("a typed tune to 144.200 is admitted with the transverter's key",
+                           XvtrPolicy::evaluateBandTune(true, QStringLiteral("2m"), 144.2,
+                                                        0.0, 0.0, reported),
+                           QStringLiteral("X1"));
+}
+
 // #3930 — the tuneToNet() pre-check refuses a net tune when the target band
 // resolves unsupported. Pin the decision core it relies on, using the band
 // names BandSettings::bandForFrequency() actually produces (432.1 MHz → "440",
@@ -421,6 +476,7 @@ int main()
     testBandStackKeysUseFlexIndex();
     testBandStackKeysRefuseGuesses();
     testBandStackKeysUseNativeVhfOnlyWhenCapable();
+    testBandStackKeysFallBackToTheTransverterInTheBand();
     testNetTunePrecheckBandSupport();
     testBandTuneAdmissibilityFollowsBackendNotBandTable();
     testHfWaterfallDoesNotShiftWhenTileLagsByOneSpan();
