@@ -472,6 +472,7 @@ private:
     int m_cwPitchHz = 600;
     bool m_cwSidetoneOn = true;
     int m_cwMonitorGainPct = 50;
+    int m_cwBreakInDelayMs = 500;
     void pushGatewareSidetone();
     hl2::CwKeyerSettings m_cwKeyer;
     void pushGatewareKeyer();
