@@ -1210,6 +1210,15 @@ cost a few integer adds per frame.
 disjoint intervals: `get panstats reset` resets all panes plus the shared
 scheduler counters, and `get panstats 0 reset` resets one pane.
 
+A non-empty selector that matches no panadapter returns `ok: false` with
+`no panadapter for selector '<selector>'`; an unfiltered `get panstats` still
+returns `ok: true` with an empty `pans` array when the session has no local
+pans. The only accepted property is `reset`: a typo such as
+`get panstats 0 rest` returns `ok: false` and resets nothing. `reset` may be
+given once, either as the selector (`get panstats reset`) or as the property
+of one pane (`get panstats 0 reset`). The bridge startup log lists the top-level
+verbs and the canonical models accepted by `get`.
+
 > **Removed field:** `leanMode` (boolean) was dropped when Lean Mode was
 > removed from the app — scripts that keyed on it should stop; every pan now
 > always renders the full-quality path.
