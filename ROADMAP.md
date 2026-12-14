@@ -299,10 +299,6 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   recording, preview/import/export, F1–F12 playback and Local/Radio routing.
   Repeat/CQ automation, permanent CQ/Call chrome and external-control
   extensions remain; the umbrella is not declared complete.
-- **KiwiSDR follow-ups** — WebSDR / OpenWebRX support on top of the shipped
-  public-receiver browser (per-receiver passwords, idle-release, and
-  waterfall polish landed in v26.7.2; warm audio through TX and the
-  resume-after-TX-delay option in v26.8.1).
 - **Extended region band plans** — DXCC entities outside IARU R1/R2/R3.
 - **macOS VirtualAudioBridge audit** ([#2940](https://github.com/aethersdr/AetherSDR/issues/2940))
   — focused security review of the macOS shared-memory audio bridge.
