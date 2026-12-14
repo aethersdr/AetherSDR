@@ -96,6 +96,7 @@ void MainWindow::stopCwRx()
 {
     if (m_cwAudio) { m_cwAudio->setEnabled(false); }
     m_cwDecoder.stop();
+    applyZeroBeatAvailability();
 }
 
 

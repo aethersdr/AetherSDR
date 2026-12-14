@@ -78,8 +78,9 @@ not a radio-reported indication that a signal has been found. Rebuilding the
 slice controls preserves that request. Locking the slice or leaving CW mode
 requests Stop; an existing loop can also be stopped if its license becomes
 unavailable. Disconnecting or losing ownership clears the local request, and
-reconnecting does not restart it. Without a CW auto-tune license, the local **Zero Beat**
-control remains available where its decoder requirements are met.
+reconnecting does not restart it.
+
+Without a CW auto-tune license, the slice shows AetherSDR's own **Zero Beat** button. It moves the slice by the last pitch the ggmorse decoder measured, or by the pitch locked with **🔒P**. While the decoder has no pitch, for example with CW decoding off (**Radio Setup → Phone & CW → Decode RX**), the decoder panel closed, or no tone measured since the decoder started, the button is dimmed and its tooltip says what is missing.
 
 DeepCW discards its provisional text (about 5–7 seconds) when the source changes, audio is interrupted, or decoding stops. Its worker finishes the current inference or model load before stopping, so switching decoders can pause the interface until that work finishes.
 

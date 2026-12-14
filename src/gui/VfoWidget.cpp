@@ -6580,10 +6580,9 @@ void VfoWidget::rebuildFilterButtons()
         } else {
             m_zeroBeatBtn = new QPushButton("Zero Beat");
             m_zeroBeatBtn->setFixedHeight(26);
-#ifdef HAVE_CW_RX_BACKENDS
-            refreshCwDecoderControls();
-#endif
-            m_zeroBeatBtn->setStyleSheet(btnStyle);
+            applyZeroBeatState();
+            ThemeManager::instance().applyStyleSheet(m_zeroBeatBtn, btnStyle
+                + QStringLiteral("QPushButton:disabled { color: {{color.control.unavailable}}; }"));
             connect(m_zeroBeatBtn, &QPushButton::clicked, this, [this]() {
                 emit zeroBeatRequested();
             });
@@ -6604,15 +6603,32 @@ void VfoWidget::rebuildFilterButtons()
 #ifdef HAVE_CW_RX_BACKENDS
 void VfoWidget::refreshCwDecoderControls()
 {
+    applyZeroBeatState();
+}
+#endif
+
+void VfoWidget::setZeroBeatUnavailableReason(const QString& reason)
+{
+    if (reason == m_zeroBeatUnavailableReason) { return; }
+    m_zeroBeatUnavailableReason = reason;
+    applyZeroBeatState();
+}
+
+// A dimmed button carries its reason as tooltip and screen-reader text.
+// A neural decoder gives Zero Beat no pitch at all, so its reason wins.
+void VfoWidget::applyZeroBeatState()
+{
     if (!m_zeroBeatBtn) { return; }
-    const bool selected = CwDecodeSettings::neuralSelected();
-    m_zeroBeatBtn->setEnabled(!selected);
-    const QString reason = selected
-        ? tr("Zero Beat uses ggmorse's pitch estimate; neural decoder pitch is not used") : QString{};
+    QString reason = m_zeroBeatUnavailableReason;
+#ifdef HAVE_CW_RX_BACKENDS
+    if (CwDecodeSettings::neuralSelected()) {
+        reason = tr("Zero Beat uses ggmorse's pitch estimate; neural decoder pitch is not used");
+    }
+#endif
+    m_zeroBeatBtn->setEnabled(reason.isEmpty());
     m_zeroBeatBtn->setToolTip(reason);
     m_zeroBeatBtn->setAccessibleDescription(reason);
 }
-#endif
 
 void VfoWidget::updateFilterHighlight()
 {
