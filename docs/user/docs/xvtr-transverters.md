@@ -132,6 +132,13 @@ AetherSDR lowers the radio's power when the transverter becomes active, but it
 cannot stop the radio keying itself: check the radio's power before keying a
 transverter from the radio.
 
+Before AetherSDR writes the earlier power back on leaving a transverter, it
+checks that the radio is not keyed. A key made at the radio counts only once
+the radio has reported it, and an Icom is polled about every half second. A
+key made at the radio within that half second before the write can transmit
+at the earlier power, into the transverter if it is still connected. Do not
+key at the radio while leaving a transverter or editing its Max Power.
+
 The radio's internal antenna tuner stays unavailable on a transverter band.
 
 Receive-only and Max Power follow the **active** transverter: the one whose
