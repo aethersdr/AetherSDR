@@ -1378,19 +1378,34 @@ private:
     // `const WaterfallStreamState&`.
     class DeepCopyDssPtr {
     public:
-        DeepCopyDssPtr() : m_ptr(std::make_shared<DssRenderer>()) {}
+        DeepCopyDssPtr() = default;
         DeepCopyDssPtr(const DeepCopyDssPtr& other)
-            : m_ptr(std::make_shared<DssRenderer>(*other.m_ptr)) {}
+            : m_ptr(other.m_ptr
+                ? std::make_shared<DssRenderer>(*other.m_ptr)
+                : nullptr) {}
         DeepCopyDssPtr(DeepCopyDssPtr&&) noexcept = default;
         DeepCopyDssPtr& operator=(const DeepCopyDssPtr& other) {
-            m_ptr = std::make_shared<DssRenderer>(*other.m_ptr);
+            m_ptr = other.m_ptr
+                ? std::make_shared<DssRenderer>(*other.m_ptr)
+                : nullptr;
             return *this;
         }
         DeepCopyDssPtr& operator=(DeepCopyDssPtr&&) noexcept = default;
 
-        DssRenderer& operator*() { return *m_ptr; }
+        bool isNull() const { return !m_ptr; }
+        explicit operator bool() const { return m_ptr != nullptr; }
+        void reset() { m_ptr.reset(); }
+        DssRenderer& ensure() {
+            if (!m_ptr) {
+                m_ptr = std::make_shared<DssRenderer>();
+            }
+            return *m_ptr;
+        }
+        const DssRenderer* get() const { return m_ptr.get(); }
+
+        DssRenderer& operator*() { return ensure(); }
         const DssRenderer& operator*() const { return *m_ptr; }
-        DssRenderer* operator->() { return m_ptr.get(); }
+        DssRenderer* operator->() { return &ensure(); }
         const DssRenderer* operator->() const { return m_ptr.get(); }
 
     private:
@@ -2523,10 +2538,8 @@ private:
     QImage m_overlayBg;
     bool m_overlayBgNeedsUpload{true};
 
-    // 3DSS surface layer — the cached 3D image uploaded as a texture and drawn
-    // through the overlay pipeline (overlay.frag, premultiplied alpha) as a
-    // full-screen quad, above the 2D layers and below the static overlay. Reuses
-    // m_ovPipeline / m_ovVbo / m_ovSampler; only the texture + SRB are dedicated.
+    // 3DSS surface layer — lazily allocated only in Mode3D CPU fallback and
+    // freed when returning to Mode2D.
     QRhiShaderResourceBindings* m_dssSrb{nullptr};
     QRhiTexture* m_dssGpuTex{nullptr};
     bool m_dssTexNeedsUpload{true};
@@ -2534,11 +2547,8 @@ private:
     int m_dssTexW{0};
     int m_dssTexH{0};
 
-    // 3DSS GPU height-map mesh (preferred path). The DssRenderer ring store
-    // feeds a ring-buffered RGBA16F dBm + frequency-coverage texture; a static
-    // perspective grid samples it in dss_mesh.vert. Geometry never rebuilds,
-    // so pan/zoom are free. Falls back to the cached-image quad above when the
-    // pipeline can't be created.
+    // 3DSS GPU height-map mesh (preferred path), lazily allocated only when
+    // Mode3D is active and released when switching back to Mode2D.
     QRhiGraphicsPipeline* m_dssMeshFillPipeline{nullptr};  // alpha-blended triangles; outlines on OpenGL
     QRhiGraphicsPipeline* m_dssMeshLinePipeline{nullptr};  // dedicated ribbon triangles; null on OpenGL
     QRhiShaderResourceBindings* m_dssMeshSrb{nullptr};
@@ -2561,6 +2571,7 @@ private:
     QRhiSampler* m_dssHeightSampler{nullptr};
     QRhiSampler* m_dssPaletteSampler{nullptr};
     bool m_dssMeshReady{false};
+    bool m_dssMeshInitAttempted{false};
     DssOutlinePipelineMode m_dssOutlinePipelineMode{
         DssOutlinePipelineMode::DedicatedRibbonPipeline};
     int  m_dssMeshHeadUploaded{-1};          // ring head last uploaded to heightTex
@@ -2572,7 +2583,10 @@ private:
     // so a backend shipping no supplemental overhang renders exactly as before.
     float m_dssRowSpanFactor{1.0f};
 
+    bool checkDssMeshSupported() const;
     void initDssMeshPipeline();
+    void ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch);
+    void releaseDssGpuResources();
     // Frequency span each mesh row should cover, as a multiple of the on-screen
     // bandwidth. See dss_mesh.vert's rowSpanFactor.
     float dssRowSpanTarget(double targetBandwidthMhz) const;
