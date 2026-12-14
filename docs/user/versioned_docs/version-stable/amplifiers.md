@@ -223,6 +223,9 @@ Waking the amp requires its rear power switch to be on. After a power-off reques
 or loss of replies, normal telemetry polling stops. A power-status query every
 five seconds detects front-panel power-on; a confirmed on reply resumes normal
 polling. The check never wakes the amp. Silence does not prove it is off.
+**Speaker alarm** controls the amplifier's audible fault warning. Its setting
+refreshes during normal polling, including after a front-panel power-on.
+Speaker queries use a command the bootloader ignores when the amp is off.
 **RF ACTIVE** and the red status banner mean the amplifier reports forward
 power above zero. Radio TX alone does not indicate amplifier activity. The
 published serial protocol does not report the RCA **KEY IN** / PTT input state,
