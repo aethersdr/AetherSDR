@@ -1,0 +1,100 @@
+#!/bin/sh
+# AppRun: the entry point of the AetherSDR AppImage, and of an installed
+# release tree (<tree>/AppRun, which the `aethersdr` command and the menu
+# entry run).
+#
+# The binaries are built with GCC 16 on Ubuntu 22.04, so they need GCC 16's
+# C++ runtime, libstdc++.so.6 and libgcc_s.so.1, which 22.04 and most other
+# distributions do not have yet. The image carries a copy in
+# usr/optional/libstdc++. It is kept out of usr/lib on purpose: the binaries'
+# RUNPATH would then load it on every host. A host whose own libstdc++ is
+# newer would break, because its GPU driver, linked against that newer copy,
+# loads into this process and finds only the older one ("GLIBCXX_3.4.x not
+# found").
+#
+# So the bundled copy is put on LD_LIBRARY_PATH only when the host's
+# libstdc++ is older than it, or missing. When the host's is as new or newer,
+# it is used. AETHER_APPRUN_DEBUG=1 prints the choice to stderr.
+
+here=$(dirname "$(readlink -f "$0")")
+bundled="$here/usr/optional/libstdc++"
+
+# The newest GLIBCXX_3.4.N version a libstdc++ defines, as N.
+glibcxx_level() {
+    grep -ao 'GLIBCXX_3\.4\.[0-9][0-9]*' "$1" 2>/dev/null | sed 's/.*\.//' | sort -n | tail -n 1
+}
+
+# The libstdc++.so.6 the dynamic loader picks without our help: the
+# ld.so.cache entry for this architecture, or the first in the usual library
+# directories. ldconfig is often not on PATH for users, so its usual paths are
+# tried too.
+host_libstdcxx() {
+    case $(uname -m) in
+        x86_64) tag='x86-64' ;;
+        aarch64) tag='AArch64' ;;
+        *) tag='' ;;
+    esac
+    if [ -n "$tag" ]; then
+        for ldconfig in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
+            lib=$("$ldconfig" -p 2>/dev/null \
+                | sed -n "s/^[[:space:]]*libstdc++\.so\.6 (libc6,${tag}[^)]*) => //p" | head -n 1)
+            if [ -n "$lib" ] && [ -e "$lib" ]; then
+                echo "$lib"
+                return
+            fi
+        done
+    fi
+    for dir in "/usr/lib/$(uname -m)-linux-gnu" "/lib/$(uname -m)-linux-gnu" /usr/lib64 /lib64 /usr/lib /lib; do
+        if [ -e "$dir/libstdc++.so.6" ]; then
+            echo "$dir/libstdc++.so.6"
+            return
+        fi
+    done
+}
+
+# Drop a bundled copy an AppRun before us put on LD_LIBRARY_PATH: this one
+# may be launched by an AetherSDR that chose its own, from an image that may
+# not stay mounted, and this one decides for itself.
+inherited=
+oldifs=$IFS
+IFS=:
+set -f
+for entry in ${LD_LIBRARY_PATH:-}; do
+    case $entry in
+        */usr/optional/libstdc++ | '') ;;
+        *) inherited="${inherited:+$inherited:}$entry" ;;
+    esac
+done
+set +f
+IFS=$oldifs
+
+choice=host
+want=
+have=
+host=
+if [ -e "$bundled/libstdc++.so.6" ]; then
+    want=$(glibcxx_level "$bundled/libstdc++.so.6")
+    host=$(host_libstdcxx)
+    if [ -n "$host" ]; then
+        have=$(glibcxx_level "$host")
+    fi
+    if [ -z "$have" ] || [ "$have" -lt "$want" ]; then
+        choice=bundled
+    fi
+fi
+
+if [ "$choice" = bundled ]; then
+    LD_LIBRARY_PATH="$bundled${inherited:+:$inherited}"
+    export LD_LIBRARY_PATH
+elif [ -n "$inherited" ]; then
+    LD_LIBRARY_PATH=$inherited
+    export LD_LIBRARY_PATH
+else
+    unset LD_LIBRARY_PATH
+fi
+
+if [ -n "${AETHER_APPRUN_DEBUG:-}" ]; then
+    echo "AppRun: libstdc++ ${choice} (host ${host:-none} GLIBCXX_3.4.${have:-?}, bundled GLIBCXX_3.4.${want:-?})" >&2
+fi
+
+exec "$here/usr/bin/AetherSDR" "$@"
