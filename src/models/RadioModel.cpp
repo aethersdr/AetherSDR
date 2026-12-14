@@ -13020,13 +13020,13 @@ void RadioModel::ensureDefaultSlicePreferringRestoredPan()
     }
     in.lastMode = settings.value("LastMode", "").toString();
 
-    // A receiver elsewhere must not displace the operator's restored view (#3212).
     PanadapterModel* restored = (!m_activePanId.isEmpty())
         ? m_panadapters.value(m_activePanId, nullptr)
         : nullptr;
     if (restored) {
         in.hasRestoredPan = true;
         in.restoredPanCenterMhz = restored->centerMhz();
+        // Frequency can arrive before the pan ID. Until then only a matching center identifies the receiver.
         in.receiverAtPanCenter = restored->centerKnown() && std::any_of(
             m_reservedSlices.cbegin(), m_reservedSlices.cend(), [restored](const ReservedSlice& receiver) {
                 return (receiver.panId.isEmpty() || normalizePanadapterId(receiver.panId) == restored->panId())

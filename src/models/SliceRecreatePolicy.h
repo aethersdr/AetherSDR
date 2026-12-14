@@ -6,12 +6,18 @@
 namespace AetherSDR::SliceRecreatePolicy {
 
 enum class Action {
+    // The radio can restore our pan without a slice. Creating another pan
+    // then leaves the restored one empty and consumes a second display (#3212).
     ReuseRestoredPan,
+    // Only a client with no owned pan needs a new display.
     CreateNewPan,
 };
 
 struct Inputs {
     bool hasRestoredPan{false};
+    // PanadapterModel starts at 14.1 MHz. Only a confirmed center can
+    // identify a receiver. A zero or invalid center keeps the pan and
+    // falls back to the operator dial, then the default frequency.
     double restoredPanCenterMhz{0.0};
     // The operator's previous dial, from this session or the last clean close.
     double lastFreqMhz{0.0};

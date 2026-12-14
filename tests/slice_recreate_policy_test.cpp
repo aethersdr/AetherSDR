@@ -1,5 +1,7 @@
-// Reuse the restored pan (#3212). Its center wins unless it belongs
-// to a reserved receiver and a usable operator dial is available (#7709).
+// A persistent GUI session can restore a panadapter with an empty slice
+// list. Creating a second pan leaves the first empty (#3212). These tests
+// pin reuse and the restored center, including the exception for a
+// reserved receiver when an operator dial is available (#7709).
 
 #include "models/SliceRecreatePolicy.h"
 
