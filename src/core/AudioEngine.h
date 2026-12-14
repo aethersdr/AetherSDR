@@ -354,9 +354,8 @@ public:
     Q_INVOKABLE void clearTxAccumulators();
     void discardTxMedia(const TxCoordinator::Context& context);
     void feedDaxTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
-    // The DAX bridge's TX audio (Linux and macOS). Call on this engine's
-    // thread: RADE owning transmit audio, or DAX TX mode off, drops the block
-    // here and counts it, so the counters keep one writer thread (#4640).
+    // Call at bridge delivery (Linux and macOS). Captures the gates before
+    // queueing the block and its accounting onto the engine thread (#4640).
     void feedDaxBridgeTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
     // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
@@ -1247,7 +1246,8 @@ private:
 #endif
     std::atomic<bool>  m_daxTxUseRadioRoute{false}; // false = low-latency route (dax=0)
     DaxTxFeedCounters  m_daxTxFeed;
-    void noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input = nullptr);
+    void noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input = nullptr,
+                           quint64 sequence = nextTxAudioSequence());
     mutable QMutex     m_tciTxAudioCountersMutex;
     std::shared_ptr<const TciTxAudioCounters> m_tciTxAudioCounters;
     std::atomic<bool>  m_transmitting{false}; // true when radio is in TX AND we own TX

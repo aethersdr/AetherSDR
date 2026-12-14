@@ -1397,11 +1397,7 @@ bool MainWindow::startDax()
     });
     connect(m_daxBridge, &DaxBridge::txAudioReady,
             this, [this](const QByteArray& pcm, const TxCoordinator::Context& context) {
-        // RADE and the DAX TX mode are checked, and a refusal counted, on the
-        // engine's thread (feedDaxBridgeTxAudio).
-        QMetaObject::invokeMethod(m_audio, [audio = m_audio, pcm, context] {
-            audio->feedDaxBridgeTxAudio(pcm, context);
-        });
+        m_audio->feedDaxBridgeTxAudio(pcm, context);
     });
 
     // Save current mic selection before forcing PC audio source.

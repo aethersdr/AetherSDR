@@ -16,7 +16,11 @@ namespace AetherSDR {
 
 // One sequence across every counter set, so a reader can tell which layer's
 // last outcome is the newer one.
-inline std::atomic<quint64> g_txAudioOutcomeSequence{0};
+inline quint64 nextTxAudioSequence()
+{
+    static std::atomic<quint64> sequence{0};
+    return sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+}
 
 template <typename Reason, std::size_t N>
 class TxAudioDropCounters {
@@ -32,23 +36,23 @@ public:
     {
         m_out.fetch_add(1, std::memory_order_relaxed);
         m_lastOutcome.store(static_cast<int>(Outcome::Out), std::memory_order_relaxed);
-        stampOutcome();
+        m_lastOutcomeSeq.store(nextTxAudioSequence(), std::memory_order_relaxed);
     }
 
     // True when this drop should be logged: once per episode, not per block.
     // A line is due when the reason differs from the last one logged, or audio
     // got through since, and kLogIntervalMs has passed. nowMs is any monotonic
-    // clock. A drop that does not decide the outcome is counted and logged,
-    // but leaves last_drop and the last outcome to the audio that does.
-    bool noteDrop(Reason reason, qint64 nowMs, bool decidesOutcome = true)
+    // clock. Zero means count and log only. A delayed bridge drop must
+    // also leave a newer outcome on this thread intact.
+    bool noteDrop(Reason reason, qint64 nowMs, quint64 outcomeSeq = nextTxAudioSequence())
     {
         const auto index = static_cast<std::size_t>(reason);
         if (index >= N) { return false; }
         m_drops[index].fetch_add(1, std::memory_order_relaxed);
-        if (decidesOutcome) {
+        if (outcomeSeq > lastOutcomeSequence()) {
             m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
             m_lastOutcome.store(static_cast<int>(Outcome::Dropped), std::memory_order_relaxed);
-            stampOutcome();
+            m_lastOutcomeSeq.store(outcomeSeq, std::memory_order_relaxed);
         }
         const quint64 out = m_out.load(std::memory_order_relaxed);
         const bool newEpisode = m_loggedReason.load(std::memory_order_relaxed) != static_cast<int>(index)
@@ -88,11 +92,6 @@ public:
     }
 
 private:
-    void stampOutcome()
-    {
-        m_lastOutcomeSeq.store(g_txAudioOutcomeSequence.fetch_add(1, std::memory_order_relaxed) + 1,
-                               std::memory_order_relaxed);
-    }
     std::atomic<quint64> m_lastOutcomeSeq{0};
     std::atomic<int> m_lastOutcome{static_cast<int>(Outcome::None)};
     std::atomic<quint64> m_in{0};
@@ -168,16 +167,16 @@ public:
         m_hostBlocks.fetch_add(1, std::memory_order_relaxed);
         m_counts.noteOut();
     }
-    bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs)
+    bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs, quint64 sequence = nextTxAudioSequence())
     {
-        return m_counts.noteDrop(drop, nowMs, decidesOutcome(drop));
+        const bool current = decidesOutcome(drop) && sequence > keyedSequence();
+        return m_counts.noteDrop(drop, nowMs, current ? sequence : 0);
     }
     // The radio's rising transmit edge. An outcome stamped before it belongs
     // to an earlier over and says nothing about this one.
     void noteKeyUp()
     {
-        m_keyedSeq.store(g_txAudioOutcomeSequence.fetch_add(1, std::memory_order_relaxed) + 1,
-                         std::memory_order_relaxed);
+        m_keyedSeq.store(nextTxAudioSequence(), std::memory_order_relaxed);
     }
     quint64 keyedSequence() const { return m_keyedSeq.load(std::memory_order_relaxed); }
 

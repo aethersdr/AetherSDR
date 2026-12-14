@@ -27,6 +27,7 @@
 #include <QTextStream>
 #include <QFile>
 #include <QDateTime>
+#include <QEvent>
 #include <QEventLoop>
 #include <QTimer>
 #include <cstdio>
@@ -34,6 +35,7 @@
 #include <limits>
 #include <functional>
 #include <memory>
+#include <thread>
 
 namespace AetherSDR {
 class AutomationServerTestAccess {
@@ -905,9 +907,7 @@ void chainNamesFirstMissingStage()
           "a receive-only radio is told it cannot transmit, not that it needs no stream");
 }
 
-// With the engine's DAX TX mode off (TciServer leaves it off after a TCI
-// over), a keyed over fed from the DAX bridge names that gate as its last
-// drop, not "no transmit audio has reached AetherSDR".
+// DAX TX mode off is a specific refusal, even with a valid media context.
 void chainNamesTheBridgeGate()
 {
     Fixture f;
@@ -932,6 +932,84 @@ void chainNamesTheBridgeGate()
     f.audio.feedDaxBridgeTxAudio(pcm, context);
     check(DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics()).value("first_missing").toString().isEmpty(),
           "and bridge audio with the mode back on clears it");
+    f.audio.setRadioTransmitting(false, false);
+}
+
+// Keep the owner thread idle until the gate or key has changed. The sender
+// joins before each change, so the queue boundary needs no sleeps or races.
+void queuedBridgeGates()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer producer = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context context = coordinator.mediaContext(producer, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    const auto enqueue = [&](const TxCoordinator::Context& media) {
+        std::thread sender([&] { f.audio.feedDaxBridgeTxAudio(pcm, media); });
+        sender.join();
+    };
+    const auto drain = [&] {
+        QCoreApplication::sendPostedEvents(&f.audio, QEvent::MetaCall);
+        return f.audio.daxTxFeedDiagnostics();
+    };
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(false);
+    enqueue({});
+    check(f.audio.daxTxFeedDiagnostics().value("blocks_in").toInt() == 0,
+          "the sender leaves accounting to the engine thread");
+    f.audio.setRadioTransmitting(true, true);
+    QJsonObject feed = drain();
+    check(feed.value("blocks_in").toInt() == 1
+          && feed.value("dropped").toObject().value("dax_tx_mode_off").toInt() == 1
+          && feed.value("last_drop").toString().isEmpty()
+          && DaxTxChain::build(chainState(), feed).value("verdict").toString().contains(
+              QLatin1String("no transmit audio has reached AetherSDR since the key-up")),
+          "a receive-time refusal counts without supplying audio evidence for the new over");
+
+    enqueue(context);
+    f.audio.setRadioTransmitting(false, false);
+    f.audio.setRadioTransmitting(true, true);
+    feed = drain();
+    check(feed.value("blocks_dropped").toInt() == 2 && feed.value("last_outcome_seq").toInteger() == 0,
+          "a refusal queued across a re-key cannot set the next over's outcome");
+
+    enqueue(context);
+    f.audio.setDaxTxMode(true);
+    feed = drain();
+    check(f.packets.empty() && feed.value("dropped").toObject().value("dax_tx_mode_off").toInt() == 3
+          && feed.value("last_drop").toString() == QLatin1String("dax_tx_mode_off"),
+          "enabling DAX in the queue cannot release audio refused on arrival");
+    enqueue(context);
+    f.audio.setDaxTxMode(false);
+    feed = drain();
+    check(f.packets.empty() && feed.value("dropped").toObject().value("dax_tx_mode_off").toInt() == 4,
+          "disabling DAX before delivery refuses a previously eligible block");
+
+    f.audio.setDaxTxMode(true);
+    enqueue(context);
+    f.audio.setRadeMode(true);
+    feed = drain();
+    check(f.packets.empty() && feed.value("dropped").toObject().value("rade_active").toInt() == 1,
+          "RADE taking ownership in the queue refuses the bridge block");
+    enqueue(context);
+    f.audio.setRadeMode(false);
+    feed = drain();
+    check(f.packets.empty() && feed.value("dropped").toObject().value("rade_active").toInt() == 2,
+          "leaving RADE cannot release a bridge block refused on arrival");
+
+    f.audio.setDaxTxMode(false);
+    enqueue(context);
+    f.audio.setDaxTxMode(true);
+    f.audio.feedDaxBridgeTxAudio(pcm, context);
+    const QJsonObject sent = f.audio.daxTxFeedDiagnostics();
+    feed = drain();
+    check(f.packets.size() == 1 && feed.value("blocks_in").toInt() == 8
+          && feed.value("blocks_dropped").toInt() == 7 && feed.value("last_outcome") == "sent"
+          && feed.value("last_outcome_seq") == sent.value("last_outcome_seq"),
+          "a delayed refusal counts once without replacing a newer send in the same over");
     f.audio.setRadioTransmitting(false, false);
 }
 
@@ -1382,7 +1460,7 @@ int main(int argc, char** argv)
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
     chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade();
-    chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
+    queuedBridgeGates(); chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
     bridgeGateDropLogsAtInfo(true); bridgeGateDropLogsAtInfo(false);
     chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
