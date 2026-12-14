@@ -777,8 +777,12 @@ private:
         DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
         bool waitingForDax{false};
         bool heldForRelease{false};
+        QDeadlineTimer releaseDeadline{QDeadlineTimer::Forever};
     };
     void queuePendingTrxRequest(PendingTrxRequest next);
+    // Refuses the pending key-up, held for an unkey or queued, with
+    // trx:<n>,false; and retires its request.
+    void declinePendingKeyUp(const char* reason);
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
     quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand
