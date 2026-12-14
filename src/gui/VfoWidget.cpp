@@ -5217,14 +5217,13 @@ void VfoWidget::setSlice(SliceModel* slice)
         if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
         if (sqlDisabled && m_slice) {
             m_slice->setSquelchEchoIsManual(false);
-            // CW keeps native SQL untouched while Auto's manual provenance
-            // survives the unavailable visit on the slice, independent of focus.
+            // Only a suspended Auto session arms manual-threshold recovery; data
+            // modes send a one-shot Off without overriding radio state on exit (#7874).
             if (m_slice->displayAutoSquelch()) {
                 m_slice->setRestoreManualSquelchAfterMode(true);
             }
             if ((m_slice->receiveSquelchOn() || m_slice->displayAutoSquelch())
                 && (isDig || isRtty || mode == "DFM")) {
-                m_slice->setRestoreManualSquelchAfterMode(true);
                 m_slice->setSquelch(false, m_slice->receiveSquelchLevel());
                 QSignalBlocker sb(m_sqlBtn);
                 m_sqlBtn->setChecked(false);
@@ -5232,8 +5231,10 @@ void VfoWidget::setSlice(SliceModel* slice)
         } else if (!sqlDisabled && m_slice && !m_slice->externalReceiveReplacementActive()
             && m_slice->restoreManualSquelchAfterMode()) {
             m_slice->restoreManualSquelchAfterModeChange();
-            QSignalBlocker sb(m_sqlBtn);
-            m_sqlBtn->setChecked(true);
+            if (!m_slice->squelchAwaitingModeReport() && m_slice->receiveSquelchOn()) {
+                QSignalBlocker sb(m_sqlBtn);
+                m_sqlBtn->setChecked(true);
+            }
         }
         syncSqlVisuals();
         m_apfBtn->setVisible(isCw);

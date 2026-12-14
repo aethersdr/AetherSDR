@@ -1070,6 +1070,12 @@ void SliceModel::restoreManualSquelchAfterModeChange()
     // The mode setter can be optimistic. Restore only after radio mode
     // readback; retained Auto levels remain non-manual until recovery echoes.
     if (m_squelchRecoveryAwaitingModeReport || m_receiveObservation.mode != m_mode) { return; }
+    if (m_squelchOnKnown && !m_squelchOn) {
+        // The radio reported SQL Off for this returning mode; honor it rather
+        // than writing squelch=1 over a different mode's stored state.
+        setRestoreManualSquelchAfterMode(false);
+        return;
+    }
     m_manualSquelchRestoreSent = true;
     // A previous mode's snapshot must not suppress either recovery field.
     m_squelchOnKnown = false;
@@ -1865,6 +1871,13 @@ void SliceModel::applyChanges(const SliceDelta& d)
         if (m_receiveObservation.mode != d.mode) {
             m_receiveObservation.filterLowHz.reset();
             m_receiveObservation.filterHighHz.reset();
+            if (!d.squelchOn.has_value()) {
+                m_squelchOnKnown = false;
+            }
+            if (m_manualSquelchRestoreSent && !m_manualSquelchRestoreMode.isEmpty()
+                && *d.mode != m_manualSquelchRestoreMode) {
+                setRestoreManualSquelchAfterMode(false);
+            }
         }
         m_receiveObservation.mode = d.mode->isEmpty() || d.mode->size() > 32
             ? std::nullopt : d.mode;
