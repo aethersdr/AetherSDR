@@ -323,6 +323,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/CquamDemodulator.h": {
+  "tag": "mixed(flex)",
+  "note": "C-QUAM AM stereo decode around CquamDsp: stereo decode intent is core; IQ source on FlexRadio is DAX IQ, with typed pan binding",
+  "split": "C-QUAM decode capability + freq-offset/volume/pan intent = core-profile; DAX IQ stream and DaxIqModel wiring = flex. Command encoding is behind IRadioBackend.",
+  "confidence": "high"
+ },
  "core/CwDecoder.h": {
   "tag": "universal",
   "note": "Client-side CW/Morse decoder (ggmorse) over generic 24kHz PCM; radio-agnostic engine DSP feature.",

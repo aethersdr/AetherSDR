@@ -501,6 +501,35 @@ int main()
         return fail("compressed stereo/IQ SND frame should not produce samples");
     }
 
+    // Uncompressed stereo/IQ frame (mod=iq, #176): 10 GPS bytes follow the
+    // header, then big-endian interleaved I,Q pairs.
+    const QByteArray iqPayload = QByteArray(10, '\x11')
+        + QByteArray::fromHex("4000c0000001ffff");
+    const QByteArray iqFrame = extendedSoundFrame(0x08, 0x4b, iqPayload);
+    soundObservation = classifySoundFrame(iqFrame);
+    if (!soundObservation.supported || soundObservation.payloadBytes != 8) {
+        return fail("stereo/IQ SND frame should classify past the GPS header");
+    }
+    const SoundFrameDecodeResult iqDecode = decodeSoundFrame(iqFrame);
+    if (!iqDecode.observation.supported
+        || !iqDecode.monoSamples.isEmpty()
+        || iqDecode.iqSamples.size() != 4
+        || !nearlyEqual(iqDecode.iqSamples[0], 0.5f)
+        || !nearlyEqual(iqDecode.iqSamples[1], -0.5f)
+        || !nearlyEqual(iqDecode.iqSamples[2], 1.0f / 32768.0f)
+        || !nearlyEqual(iqDecode.iqSamples[3], -1.0f / 32768.0f)) {
+        return fail("stereo/IQ SND frame should decode interleaved I/Q samples");
+    }
+    const SoundFrameDecodeResult unpairedIqDecode = decodeSoundFrame(
+        extendedSoundFrame(0x08, 0x4c, QByteArray(10, '\0') + QByteArray::fromHex("4000c0000001")));
+    if (unpairedIqDecode.observation.supported || !unpairedIqDecode.iqSamples.isEmpty()) {
+        return fail("stereo/IQ SND frame with an unpaired sample should be rejected");
+    }
+    const MeterReading iqMeter = extractMeterFromSndVerifiedLayout(iqFrame, MeterContext{});
+    if (!iqMeter.valid || !nearlyEqual(iqMeter.dbm, -127.0f)) {
+        return fail("stereo/IQ SND frame should carry the S-meter at bytes 8-9");
+    }
+
     QByteArray directWaterfallFrame("W/F", 3);
     directWaterfallFrame.append('\x08');
     directWaterfallFrame.append(QByteArray(1024, '\x80'));

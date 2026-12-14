@@ -2958,6 +2958,10 @@ void MainWindow::onSliceRemoved(int id)
     if (m_adaptiveFilterEngine)
         m_adaptiveFilterEngine->resetSlice(id);
 
+    if (id == m_cquamSliceId) {
+        deactivateCquam();
+    }
+
 #ifdef HAVE_RADE
     // If the RADE slice was closed, deactivate RADE
     if (id == m_radeSliceId)
@@ -6905,6 +6909,10 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
         else if (sliceId == m_radeSliceId) deactivateRADE();
     });
 #endif
+
+    connect(w, &VfoWidget::cquamToggled, this, [this](bool on, int sliceId) {
+        setCquamForSlice(sliceId, on);
+    });
 
     // WFM is toggled from the spectrum overlay DAX menu (wired in the per-pan
     // setup beside daxIqChannelChanged), not the flag — no connect here. (#3853)

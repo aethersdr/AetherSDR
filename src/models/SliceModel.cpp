@@ -114,6 +114,24 @@ bool SliceModel::refuseOffThread(const char* setter) const
     return true;
 }
 
+void SliceModel::setCquamEnabled(bool enabled)
+{
+    if (m_cquamEnabled == enabled) {
+        return;
+    }
+    m_cquamEnabled = enabled;
+    emit cquamEnabledChanged(enabled);
+}
+
+void SliceModel::setCquamPilotLocked(bool locked)
+{
+    if (m_cquamPilotLocked == locked) {
+        return;
+    }
+    m_cquamPilotLocked = locked;
+    emit cquamPilotLockedChanged(locked);
+}
+
 void SliceModel::setFrequency(double mhz)
 {
     if (refuseOffThread(__func__)) { return; }

@@ -1,4 +1,5 @@
 #include "KiwiSdrClient.h"
+#include "CquamDsp.h"
 
 #include "KiwiSdrRedirectPolicy.h"
 #include "KiwiSdrProtocol.h"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -39,6 +41,7 @@ constexpr double kDefaultWaterfallCenterMhz = 15.0;
 constexpr double kDefaultWaterfallBandwidthMhz = 30.0;
 constexpr int kSpecSoundHeaderBytes = 6;
 constexpr int kObservedSoundHeaderBytes = 10;
+constexpr quint8 kSoundStereoFlag = 0x08;
 constexpr quint8 kSoundCompressedFlag = 0x10;
 constexpr quint8 kSoundRestartFlag = 0x20;
 constexpr int kSpecWaterfallHeaderBytes = 4;
@@ -312,6 +315,11 @@ bool soundFrameRestart(quint8 flags)
 
 int soundPayloadOffset(const QByteArray& frame)
 {
+    constexpr int kStereoSoundHeaderBytes = kObservedSoundHeaderBytes + 10;
+    if (frame.size() >= kStereoSoundHeaderBytes
+        && (static_cast<quint8>(frame[3]) & kSoundStereoFlag) != 0) {
+        return kStereoSoundHeaderBytes;
+    }
     return frame.size() >= kObservedSoundHeaderBytes
         ? kObservedSoundHeaderBytes
         : kSpecSoundHeaderBytes;
@@ -996,6 +1004,9 @@ void KiwiSdrClient::setTrackedSlice(int sliceId, double frequencyMhz,
     const bool bandChanged =
         (!m_trackedBandName.isEmpty() || !normalizedBandName.isEmpty())
         && m_trackedBandName != normalizedBandName;
+    if (m_cquamDsp && !qFuzzyCompare(m_trackedFrequencyMhz, frequencyMhz)) {
+        m_cquamDsp->reset();   // a new carrier: reacquire instead of slewing
+    }
     m_trackedSliceId = sliceId;
     m_trackedFrequencyMhz = frequencyMhz;
     m_trackedBandName = normalizedBandName;
@@ -1791,8 +1802,64 @@ QString KiwiSdrClient::identityDiagnosticText() const
     return tr("Radio callsign sent: %1.").arg(callsign);
 }
 
+bool KiwiSdrClient::cquamActive() const
+{
+    const QString mode = m_trackedMode.trimmed().toUpper();
+    return m_cquamEnabled && (mode == QStringLiteral("AM") || mode == QStringLiteral("SAM"));
+}
+
+void KiwiSdrClient::setCquamEnabled(bool enabled)
+{
+    if (m_cquamEnabled == enabled) {
+        return;
+    }
+    m_cquamEnabled = enabled;
+    m_cquamDsp.reset();
+    if (m_cquamPilotLocked) {
+        m_cquamPilotLocked = false;
+        emit cquamPilotLockChanged(false);
+    }
+    qCInfo(lcKiwiSdr).noquote()
+        << "KiwiSDR C-QUAM" << (enabled ? "enabled" : "disabled")
+        << QStringLiteral("endpoint=%1").arg(logEndpoint());
+    sendTrackedSliceToServer();
+}
+
+QByteArray KiwiSdrClient::decodeCquamIq(const QVector<float>& iqSamples)
+{
+    const int frames = static_cast<int>(iqSamples.size() / 2);
+    if (frames <= 0) {
+        return {};
+    }
+    if (!m_cquamDsp || std::abs(m_cquamDsp->iqRateHz() - m_soundSampleRateHz) > 0.5) {
+        m_cquamDsp = std::make_unique<CquamDsp>(m_soundSampleRateHz);
+    }
+    const int halfWidthHz = std::max(std::abs(kiwiLowCutHz()), std::abs(kiwiHighCutHz()));
+    m_cquamDsp->setAudioBandwidthHz(static_cast<float>(halfWidthHz));
+    m_cquamDsp->process(iqSamples.constData(), frames, m_cquamAudio);
+
+    if (m_cquamDsp->pilotLocked() != m_cquamPilotLocked) {
+        m_cquamPilotLocked = m_cquamDsp->pilotLocked();
+        qCInfo(lcKiwiSdr).noquote()
+            << "KiwiSDR C-QUAM pilot" << (m_cquamPilotLocked ? "locked" : "lost")
+            << "level=" << m_cquamDsp->pilotLevel()
+            << "carrier_offset_hz=" << m_cquamDsp->carrierOffsetHz();
+        emit cquamPilotLockChanged(m_cquamPilotLocked);
+    }
+    if (m_cquamAudio.empty()) {
+        return {};
+    }
+    QByteArray pcm(static_cast<qsizetype>(m_cquamAudio.size() * sizeof(float)),
+                   Qt::Uninitialized);
+    std::memcpy(pcm.data(), m_cquamAudio.data(), static_cast<size_t>(pcm.size()));
+    return pcm;
+}
+
 QString KiwiSdrClient::kiwiMode() const
 {
+    if (cquamActive()) {
+        return QStringLiteral("iq");
+    }
     const QString mode = m_trackedMode.trimmed().toUpper();
     if (mode == QStringLiteral("LSB") || mode == QStringLiteral("DIGL")) {
         return QStringLiteral("lsb");
@@ -2095,7 +2162,8 @@ void KiwiSdrClient::handleSoundFrame(const QByteArray& frame)
         decodedSound =
             KiwiSdrProtocol::decodeSoundFrame(frame, &m_soundAdpcmState);
         if (!decodedSound.observation.supported
-            || decodedSound.monoSamples.isEmpty()) {
+            || (decodedSound.monoSamples.isEmpty()
+                && decodedSound.iqSamples.isEmpty())) {
             if (compressedSound) {
                 KiwiSdrProtocol::invalidateSoundAdpcmState(&m_soundAdpcmState);
                 m_lastDecodedSoundPcm.clear();
@@ -2167,7 +2235,17 @@ void KiwiSdrClient::handleSoundFrame(const QByteArray& frame)
         return;
     }
 
-    QByteArray pcm = resampleSoundSamples(decodedSound.monoSamples);
+    QByteArray pcm;
+    if (!decodedSound.iqSamples.isEmpty()) {
+        // IQ frames only carry audio through the C-QUAM decoder; any left in
+        // flight after it is switched off are dropped.
+        if (!cquamActive()) {
+            return;
+        }
+        pcm = decodeCquamIq(decodedSound.iqSamples);
+    } else {
+        pcm = resampleSoundSamples(decodedSound.monoSamples);
+    }
     if (!pcm.isEmpty()) {
         if (header.squelched) {
             pcm.fill(0);
@@ -2184,7 +2262,8 @@ void KiwiSdrClient::handleSoundFrame(const QByteArray& frame)
                 << "payload_offset=" << payloadOffset
                 << "payload_len=" << payloadBytes
                 << "decoder="
-                << (compressedSound ? "adpcm16" : "pcm16")
+                << (compressedSound ? "adpcm16"
+                    : (decodedSound.iqSamples.isEmpty() ? "pcm16" : "iq16-cquam"))
                 << "decoded_samples=" << decodedSound.monoSamples.size()
                 << "audio_rate=" << QString::number(m_soundSampleRateHz, 'f', 0)
                 << "sequence=" << header.sequence

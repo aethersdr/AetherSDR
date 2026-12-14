@@ -290,6 +290,13 @@ public:
     bool    playOn()      const { return m_playOn; }
     bool    playEnabled() const { return m_playEnabled; }
 
+    // C-QUAM AM stereo decode (#176): client-side state, never sent to the
+    // radio. Pilot lock is the decoder's "ST" indication.
+    bool    cquamEnabled()     const { return m_cquamEnabled; }
+    bool    cquamPilotLocked() const { return m_cquamPilotLocked; }
+    void    setCquamEnabled(bool enabled);
+    void    setCquamPilotLocked(bool locked);
+
     // Getters — FM duplex/repeater
     QString fmToneMode()          const { return m_fmToneMode; }
     QString fmToneValue()         const { return m_fmToneValue; }
@@ -475,6 +482,8 @@ public:
 
 signals:
     void letterChanged(const QString& newLetter);
+    void cquamEnabledChanged(bool enabled);
+    void cquamPilotLockedChanged(bool locked);
     void frequencyChanged(double mhz);
     // Emitted for every valid radio-reported frequency, including same-value
     // reports. Unlike frequencyChanged(), this never represents an optimistic
@@ -738,6 +747,8 @@ private:
     DspParameterValues m_dspParameters;
     QMap<DspParameter, quint64> m_dspParameterRevisions;
     quint64 m_dspParametersRevision{0};
+    bool    m_cquamEnabled{false};
+    bool    m_cquamPilotLocked{false};
     QString m_mode{"USB"};
     QString m_chainMode;
     QString m_modeBeforeDigitalVoice;

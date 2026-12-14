@@ -1301,8 +1301,10 @@ set(CORE_SOURCES
     src/core/NetScheduleStore.cpp
     src/core/NetScheduleService.cpp
     src/core/NetScheduler.cpp
+    src/core/CquamDemodulator.cpp
     src/core/WfmDemodulator.cpp
     src/core/WfmDsp.cpp
+    src/core/CquamDsp.cpp
     src/core/WaveOutWriter.cpp
     src/core/tnc/Ax25AudioCapture.cpp
     src/core/tnc/AetherAx25LibmodemShim.cpp

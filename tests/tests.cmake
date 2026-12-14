@@ -4709,6 +4709,21 @@ target_include_directories(wfm_dsp_test PRIVATE
 target_link_libraries(wfm_dsp_test PRIVATE Qt6::Core)
 add_test(NAME wfm_dsp_test COMMAND wfm_dsp_test)
 
+# Pins the C-QUAM AM-stereo decoder against a synthesised composite: stereo
+# separation, 25 Hz pilot gating (no false lock on mono or noise), carrier
+# acquisition, and both IQ source rates (Flex DAX IQ, KiwiSDR "iq").
+add_executable(cquam_dsp_test
+    tests/cquam_dsp_test.cpp
+    src/core/CquamDsp.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+)
+target_include_directories(cquam_dsp_test PRIVATE
+    src
+    ${CMAKE_SOURCE_DIR}/third_party/r8brain
+)
+target_link_libraries(cquam_dsp_test PRIVATE Qt6::Core)
+add_test(NAME cquam_dsp_test COMMAND cquam_dsp_test)
+
 # Hardware-gated functional test for the optional NVIDIA AFX GPU denoiser.
 # Built only when the feature is enabled; SKIPs at runtime without a pack/GPU.
 if(ENABLE_NVIDIA_AFX AND ((UNIX AND NOT APPLE) OR WIN32) AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")

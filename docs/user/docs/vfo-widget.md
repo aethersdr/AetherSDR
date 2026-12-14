@@ -76,6 +76,22 @@ To transmit a radio-side recording as a voice keyer, press MOX first, then ▶.
 - **TX** — red when this slice is the transmit slice; gray otherwise. Click a gray TX badge to move transmit to this slice.
 - **SPLIT** / **SWAP** — split operation. Click **SPLIT** to create a transmit slice; on the transmit slice the badge reads **SWAP**. Right-click for the split menu. See [Split Operation](./split-operation.md).
 - **⇄** — this slice is linked to another with **Link Slice**. See [Multi-Slice Operation](./multi-slice-operation.md).
+- **ST** — shown left of the frequency while **Stereo** is on. Lit when the station's AM stereo pilot is locked; gray while it plays mono. See [AM stereo (C-QUAM)](#am-stereo-c-quam).
+
+### AM stereo (C-QUAM)
+
+AetherSDR can decode C-QUAM AM stereo broadcasts on the computer.
+
+1. Tune a slice to the station in **AM** or **SAM**.
+2. Open the 🔊 audio tab and press **Stereo** (shown only in AM and SAM).
+3. The **ST** badge appears. It lights within a few seconds once the station's 25 Hz stereo pilot is found; until then, and for stations that broadcast in mono, you hear mono.
+
+The slice's filter width sets the audio bandwidth. One slice at a time can use **Stereo**; turning it on for another slice moves it there. Changing the slice to any other mode turns it off.
+
+Where the stereo comes from depends on the slice's receiver:
+
+- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI), and it can't run while RADE is active.
+- **KiwiSDR or Web-888:** when the slice uses one as its RX antenna, AetherSDR asks the receiver for IQ and decodes it. See [KiwiSDR and Web-888](./kiwisdr-and-web-888.md).
 
 ### Filter widen and narrow shortcuts
 
@@ -96,6 +112,7 @@ Click a label along the bottom of the flag to open its tab. Controls the slice's
 - **AF** slider with mute
 - **Pan** (left/right) with a center marker
 - **SQL** — squelch on/off and level
+- **Stereo** — AM and SAM only: decode C-QUAM AM stereo. See [AM stereo (C-QUAM)](#am-stereo-c-quam).
 - **AGC-T** — AGC mode (Off / Slow / Med / Fast) and threshold
 - **Auto** — radio-controlled AGC threshold, independent of AGC speed. The
   slider remains enabled; moving it returns threshold control to manual.
@@ -201,6 +218,22 @@ The slice's radio can't use that control.
 There is no recording for this slice yet.
 
 1. Click **⏺** to record, then click it again to stop. **▶** is enabled once a recording exists.
+
+### ST stays gray with Stereo on
+
+No stereo pilot is being received, so the audio stays mono.
+
+1. Check that the station broadcasts C-QUAM stereo at this time of day; many do not, or switch to mono at night.
+2. Tune exactly to the carrier; the decoder follows a few tens of hertz of error, no more.
+3. Widen the filter to at least ±5 kHz, and make sure the signal is strong and steady (skywave fading can drop the pilot).
+
+### Stereo turns itself off with a status-bar message
+
+The FlexRadio path couldn't start. The message says why:
+
+- **C-QUAM stereo needs DAX IQ channel 1 to be free** (or **…which WFM is using**) — stop WFM, or set the DAX IQ applet or TCI to another channel.
+- **C-QUAM stereo cannot run while RADE is active** — turn RADE off first.
+- **C-QUAM stereo needs DAX IQ, which this radio does not provide** — use a KiwiSDR as the slice's RX antenna instead.
 
 ### The flag is a small label with no controls
 

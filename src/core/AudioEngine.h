@@ -1326,7 +1326,8 @@ private:
     std::atomic<int> m_rxOutputRate{DEFAULT_SAMPLE_RATE};
     std::unique_ptr<Resampler> m_rxResampler;       // 24k→device rate, L channel (lazy init)
     std::unique_ptr<Resampler> m_rxResamplerR;      // 24k→device rate, R channel — kept in sync with m_rxResampler
-    std::unique_ptr<Resampler> m_radeRxResampler;   // separate 24k→device rate for RADE decoded speech
+    std::unique_ptr<Resampler> m_radeRxResampler;   // decoded-overlay 24k→device rate, left
+    std::unique_ptr<Resampler> m_radeRxResamplerR;  // ... right (C-QUAM stereo)
     std::unique_ptr<CwSidetoneGenerator> m_cwSidetone;  // local CW sidetone, mixed into RX drain
     // Second, recorder-only CW sidetone generator at the 24 kHz recorder rate.
     // Keyed in lockstep with m_cwSidetone via setCwKeyDown(); the CW record pump

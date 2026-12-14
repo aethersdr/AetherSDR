@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "MainWindow.h"
+#include "core/CquamDemodulator.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -2739,6 +2740,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    deactivateCquam();
 #ifdef HAVE_RADE
     if (m_radeSliceId >= 0)
         deactivateRADE();
@@ -4557,6 +4559,9 @@ void MainWindow::closeEvent(QCloseEvent* event)
     }
 
     m_discovery.stopListening();
+
+    // Before the socket closes, so C-QUAM's audio_mute restore reaches the radio.
+    deactivateCquam();
 
 #ifdef HAVE_RADE
     // Deactivate RADE before disconnecting so the mute-restore command
