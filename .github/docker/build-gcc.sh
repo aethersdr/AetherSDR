@@ -26,8 +26,10 @@
 # the noble aarch64 AppImage and the noble CI image without raising either
 # image's glibc floor.
 #
-# It lives in .github/docker because the CI image is built with that directory
-# as its context. appimage.yml runs the same file from the checkout.
+# Nothing in CI runs it. The CI image and both AppImage legs download the
+# archives it built, published on this repository's gcc-16.2.0 prerelease
+# (fetch-gcc.sh, pinned in gcc-toolchain.env). Run it to build those archives
+# for a new GCC release, or on a machine the published ones do not serve.
 #
 # Needs: build-essential curl ca-certificates xz-utils bzip2 m4 file zstd
 
