@@ -7,7 +7,7 @@ as direction changes.
 
 For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## Current cycle: post-v26.12.2
+## Current cycle: post-v26.12.3
 
 ### In flight
 
@@ -64,7 +64,12 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   G2 receive control on a headless engine, and a graceful stop that releases
   the radio. v26.11.4 let a headless aetherd reach the HL2's receive DSP and
   RF gain, made the signal release family-neutral and extended EB3 over
-  `src/aetherd`. These are
+  `src/aetherd`. v26.12.1 let a desktop pair with a receive-only remote aetherd
+  engine for tuning and receive controls, and gave the Flex backend its own LAN
+  connection lifecycle and command/reply handling. v26.12.3 carries the radio's
+  advanced Flex DSP parameters as a typed backend request
+  (`requestDspParameter`) and declares the HL2's split on a new receiver in the
+  pan-lifecycle record rather than a family check. These are
   scoped M4 increments, not completion of the daemon or the thin UI. Remaining:
   per-client propagation, transmit for SmartLink and the other families,
   transmit audio transport, and a replacement thin UI client — UI code still
@@ -105,7 +110,14 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   audio path (hardware evidence from an IC-7851, receive only; IC-7610 and
   IC-7760 still to be confirmed), and native Band and Segment Zoom on
   scope-capable models. v26.11.4 gives the IC-9700 its own mode list, read
-  from its own CI-V guide. Remaining: transmit confirmation on additional Icom
+  from its own CI-V guide. v26.12.1 made the IC-705 Supported and began
+  receive-only IC-7110 work. v26.12.2 gave MAIN and SUB their own antenna ports
+  and FIL widths on the dual-receiver models, a separate Enter standby on
+  Disconnect on the IC-705 and IC-7300MK2, and receive-only transverters on
+  single-receiver models. v26.12.3 offers CW text (CWK) on the IC-7610,
+  IC-7760, IC-7850/7851, IC-9700, IC-7300 and IC-905 profiles (not yet keyed on
+  the air), asks for the controls an operator sees first at connect, and keeps
+  the IC-9700's SUB scope on its own band. Remaining: transmit confirmation on additional Icom
   models, the per-model SET-menu item numbers the MOD Input check needs, audio
   gain/mute/pan, an automation verb making the modulation
   sources assertable without parsing Radio Health text, and the once-a-second
@@ -139,9 +151,9 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   receiver, and let a headless aetherd tune the G2 over its measured 10 kHz to
   61.43 MHz span with mode, filter, AGC threshold, noise blanker, noise
   reduction, RIT, the step attenuator as RF gain and the radio's own speaker.
-  v26.11.4 bounds FM receive audio with WDSP's FM limiter. The codec is
-  multi-DDC capable but `AnanBackend` still drives one receiver; remaining is
-  the second receiver on its own DDC, then transmit.
+  v26.11.4 bounds FM receive audio with WDSP's FM limiter. v26.12.1 added the
+  second receiver, RX2 on DDC3 with its own slice and panadapter, opened and
+  closed without rebuilding the session. Remaining is transmit.
 - **RTL-SDR — experimental, receive-only** — `librtlsdr` discovery with one
   panadapter and one host-demodulated slice (AM, FM, SSB, CW) on builds carrying
   the libraries, from v26.9.2. v26.9.3 added a bounded receiver lifecycle
@@ -230,6 +242,15 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   removes the pan's DC with a running estimate, adds noise reduction and auto
   notch, keys host modulation from the radio's own PTT, reads PA current and
   the IO board status, and streams receiver IQ to TCI clients. Keyed rendering and hardware-PTT validation remain outstanding.
+  v26.12.1 landed host CW edges at the intended EP2 sample, refused TX mode,
+  filter and slice changes while keyed, and set the TX ALC target to 0.95;
+  v26.12.2 let PROC drive the shared transmit compressor. v26.12.3 runs WDSP's
+  phase rotator, EQ, leveler, CFC and compressor in the modulator, off by
+  default with one owner per function against AetherTX (RFC #7524); makes the
+  MIC slider the PC mic gain, 0–100 %, as on a Flex; programs the AK4951
+  gateware's sidetone and keyer; arms automatic RF gain on a profile with
+  nothing stored; opens a second receiver for SPLIT; and makes TXA the only
+  modulator.
   **The Hermes-Lite 2 is now Supported** ([#7257](https://github.com/aethersdr/AetherSDR/issues/7257), approved):
   board id 6 over Ethernet / openHPSDR Protocol 1, gateware 74, in the desktop
   application. aetherd, other gateware, other boards and the wider Hermes-Lite
@@ -239,8 +260,7 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   stations (one not ON8ST's), over at least two weeks, with no open
   supported-model bug, each station posting hours, modes, OS, version,
   gateware and board on #5678. Remaining work is the rest of
-  panadapter/waterfall parity with the Flex path and arming automatic RF gain
-  by default. Two known costs are on the record rather than hidden: CW
+  panadapter/waterfall parity with the Flex path. Two known costs are on the record rather than hidden: CW
   keeps linear phase, at 4096 taps (85 ms onset) until a notch or a narrow
   passband needs 8192, and the 0.6–1.1 s pan-bandwidth rebuild is off the audio
   path but still a wait.
@@ -292,17 +312,15 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
 
 Approved under the [RFC process](GOVERNANCE.md#rfc-process) and still open:
 **approved for implementation**, whether or not work has started. This is a
-selection, not the whole set; some are partly delivered, such as #6964 and
-#7159. Full list:
+selection, not the whole set; some are partly delivered, such as #7159,
+#7524 and #7720. Full list:
 [`label:"RFC Approved"`](https://github.com/aethersdr/AetherSDR/issues?q=is%3Aopen+label%3A%22RFC+Approved%22).
 
 **Panadapter and display**
 
-- [#5711](https://github.com/aethersdr/AetherSDR/issues/5711) — Per-panadapter spot marker visibility toggle
 - [#5350](https://github.com/aethersdr/AetherSDR/issues/5350) — Optional mini-waterfall for Mini-Pan
 - [#5348](https://github.com/aethersdr/AetherSDR/issues/5348) — Radio-native VFO flag layout — carry a second receiver where a second panadapter cannot go
 - [#4925](https://github.com/aethersdr/AetherSDR/issues/4925) — Retain Band, Segment, or custom panadapter span across tuning and restart
-- [#6799](https://github.com/aethersdr/AetherSDR/issues/6799) — FFT FPS slider sets every open panadapter
 
 **Audio, DSP and transmit**
 
@@ -314,42 +332,36 @@ selection, not the whole set; some are partly delivered, such as #6964 and
 - [#4334](https://github.com/aethersdr/AetherSDR/issues/4334) — On-device text-to-speech (TTS) for the voice keyer — type a message, send it on-air
 - [#5047](https://github.com/aethersdr/AetherSDR/issues/5047) — Add a slice-aware SELCAL32 decoder for aviation monitoring
 - [#6346](https://github.com/aethersdr/AetherSDR/issues/6346) — AetherN³R (Aetherial Neural Net Noise Reduction): weak-SSB neural NR trained on HF receiver noise
-- [#7114](https://github.com/aethersdr/AetherSDR/issues/7114) — FT8 on the radio: a second mode on the AetherWSPR pattern, decoding first
-- [#7193](https://github.com/aethersdr/AetherSDR/issues/7193) — Copy Assist live preview: Apple on-device speech recognition shows provisional text while the selected backend decodes (macOS 26+)
-- [#7263](https://github.com/aethersdr/AetherSDR/issues/7263) — TCI-sourced AGC-T calibration (auto-selected in DIGU/DIGL)
+- [#7524](https://github.com/aethersdr/AetherSDR/issues/7524) — The Hermes-Lite 2 voice chain: a complete transmitter on its own, or an HL2 mini completed by AetherTX?
 
 **Radios, protocol and devices**
 
 - [#6472](https://github.com/aethersdr/AetherSDR/issues/6472) — Client-side transverters for non-Flex radios with separate RX/TX LOs
 - [#5688](https://github.com/aethersdr/AetherSDR/issues/5688) — SIP session border controller — phone patch and two-ended SIP/RTP relay over RF
-- [#5468](https://github.com/aethersdr/AetherSDR/issues/5468) — Complete RTL-SDR receive DSP with multiple slices, independent zoom and stereo WFM
 - [#3894](https://github.com/aethersdr/AetherSDR/issues/3894) — Standalone receive sessions for KiwiSDR and future receive-only providers
-- [#3613](https://github.com/aethersdr/AetherSDR/issues/3613) — Remote RF-quiet receive 'antennas' — WebSDR & KiwiSDR
 - [#5342](https://github.com/aethersdr/AetherSDR/issues/5342) — Make radiocert a universal lifecycle and meter-to-UX certification framework
 - [#5972](https://github.com/aethersdr/AetherSDR/issues/5972) — Native Xiegu G90 backend — CI-V control and external stereo raw-IQ input
 - [#6106](https://github.com/aethersdr/AetherSDR/issues/6106) — Backend-owned hardware profiles for openHPSDR Protocol 2 radios
-- [#6712](https://github.com/aethersdr/AetherSDR/issues/6712) — RF-KIT applet: optional TUNE button, ATU indicator, Error banner and one-click RESET
 - [#6725](https://github.com/aethersdr/AetherSDR/issues/6725) — ANAN-G2: diversity reception on the synchronized DDC0/DDC1 pair
-- [#7092](https://github.com/aethersdr/AetherSDR/issues/7092) — KPA500 four-state main-screen status indicator
 - [#7159](https://github.com/aethersdr/AetherSDR/issues/7159) — Data2G in AetherModem: a native, open HF data modem (ARQ and broadcast)
 - [#7296](https://github.com/aethersdr/AetherSDR/issues/7296) — HF Gateway in AetherModem: one station answering Mercury, Data2G and other HF data modems
 - [#7312](https://github.com/aethersdr/AetherSDR/issues/7312) — TCI extension policy: no one-off verbs; the #7181 set is the only channel
+- [#7377](https://github.com/aethersdr/AetherSDR/issues/7377) — Experimental TS-890S receive support as an out-of-process backend
+- [#7658](https://github.com/aethersdr/AetherSDR/issues/7658) — Constitution exception for networked Icom defaults: LAN/WLAN modulation and Scroll-F
+- [#7720](https://github.com/aethersdr/AetherSDR/issues/7720) — CTR2 USB link: TCI sessions to AetherSDR's TCI server (TCI_READY, capability bit 6)
 
 **Interface and workflow**
 
 - [#6515](https://github.com/aethersdr/AetherSDR/issues/6515) — A View → Meter Type submenu for S-Meter and SmartMTR
 - [#5270](https://github.com/aethersdr/AetherSDR/issues/5270) — Pluggable applets and the Applet Exchange (ApX)
 - [#5010](https://github.com/aethersdr/AetherSDR/issues/5010) — Status-bar clock display options
-- [#1494](https://github.com/aethersdr/AetherSDR/issues/1494) — CW and RTTY tuning indicators: pitch centering and tone alignment
 - [#6212](https://github.com/aethersdr/AetherSDR/issues/6212) — Status bar: caption the supply voltage when it is the only PA reading
 - [#6690](https://github.com/aethersdr/AetherSDR/issues/6690) — AetherModem instances, fixed RX assignment, and a receive-only APRS iGate
-- [#6816](https://github.com/aethersdr/AetherSDR/issues/6816) — Light TGXL STANDBY indicator amber (consistent with applet STANDBY key)
 
 **Project infrastructure**
 
 - [#6435](https://github.com/aethersdr/AetherSDR/issues/6435) — Review routing, TX-path acknowledgement and red-main attribution
 - [#6232](https://github.com/aethersdr/AetherSDR/issues/6232) — Official Windows ARM64 build and release support
-- [#6964](https://github.com/aethersdr/AetherSDR/issues/6964) — Release pages carry only what people download; signatures, symbols and update payloads move to updates.aethersdr.com
 - [#7276](https://github.com/aethersdr/AetherSDR/issues/7276) — Web client served by aetherd as the strategic UI; Qt desktop UI to maintenance and an aetherd client
 - [#7277](https://github.com/aethersdr/AetherSDR/issues/7277) — Zero-backend aetherd: radio backends as signed, on-demand, out-of-process packages
 
@@ -424,35 +436,53 @@ implementation**. An approved RFC moves up into the cycle above. Full list:
 - [#6394](https://github.com/aethersdr/AetherSDR/issues/6394) — Raw-spectrum waterfall row ownership and interval integration
 - [#5223](https://github.com/aethersdr/AetherSDR/issues/5223) — Decouple panadapter zoom from the radio's sample rate
 - [#7431](https://github.com/aethersdr/AetherSDR/issues/7431) — MQTT panadapter overlay: stacked layout, per-topic labels and publisher-chosen line colors
+- [#7707](https://github.com/aethersdr/AetherSDR/issues/7707) — IQ recorder: save a panadapter's DAX IQ stream to a file (part 1 of #4600; playback later)
 
 **Radios, protocol and devices**
 
 - [#4840](https://github.com/aethersdr/AetherSDR/issues/4840) — IC-9700 support for dual VFOs / slices for satellite use
-- [#7506](https://github.com/aethersdr/AetherSDR/issues/7506) — Experimental Icom IC-7110 receive support with MAIN tuning and a selectable MAIN/SUB scope
 - [#7432](https://github.com/aethersdr/AetherSDR/issues/7432) — Show the Antenna Genius's selected antenna name on the radio's ANT1/ANT2 buttons
+- [#7527](https://github.com/aethersdr/AetherSDR/issues/7527) — Satellite state for the IC-9700: name the roles, keep the uplink out of the pane, and tell trackers the truth
+- [#7715](https://github.com/aethersdr/AetherSDR/issues/7715) — AGWPE host port in AetherModem: Pat (Winlink) and other AGWPE clients over AetherModem's AX.25
 
 **Audio, DSP and transmit**
 
 - [#7408](https://github.com/aethersdr/AetherSDR/issues/7408) — RTTY decoder: make REV swap mark and space, so one press fixes an inverted station
 - [#7433](https://github.com/aethersdr/AetherSDR/issues/7433) — Auto ESC: one-click diversity phase/gain sweep, with optional memory per beam heading
+- [#7680](https://github.com/aethersdr/AetherSDR/issues/7680) — RTTY decoders: an fldigi port and DeepRTTY as options in the RTTY pane
+- [#7800](https://github.com/aethersdr/AetherSDR/issues/7800) — CW: a decoder-independent Zero Beat button (Zero Beat v2, from the tuning bar's reading)
+- [#7814](https://github.com/aethersdr/AetherSDR/issues/7814) — RTTY transmit from the RTTY pane (#5318)
 
 **Interface and workflow**
 
 - [#5616](https://github.com/aethersdr/AetherSDR/issues/5616) — Use Case Profile/Settings Manager — combine radio profiles and client presets under one switchable label
 - [#3689](https://github.com/aethersdr/AetherSDR/issues/3689) — Net Reminder Scheduler — post-merge follow-ups (#3684)
-- [#7508](https://github.com/aethersdr/AetherSDR/issues/7508) — Full-hairline Orbit badge for agent control and activity beside Band/Segment Zoom
 - [#7434](https://github.com/aethersdr/AetherSDR/issues/7434) — Export and import workspace canvases as .aetherws files
 - [#7430](https://github.com/aethersdr/AetherSDR/issues/7430) — Publish the clicked spot (call, frequency, bearing, distance) over MQTT for rotator and station controllers
+- [#7744](https://github.com/aethersdr/AetherSDR/issues/7744) — Recall the radio's band stack when typed entry or an external program changes band (#3543)
 
 **Project infrastructure**
 
 - [#2884](https://github.com/aethersdr/AetherSDR/issues/2884) — feat(smartlink): migrate Auth0 from ROPG to Authorization Code + PKCE on dedicated client
+- [#7714](https://github.com/aethersdr/AetherSDR/issues/7714) — Sign app updates and ESP32 firmware with SLH-DSA as well as Ed25519
+- [#7843](https://github.com/aethersdr/AetherSDR/issues/7843) — Constitution II and III: the state's owner is authoritative, wherever it lives
 
 ### Recently shipped
 
 Highlights from the current cycle (v26.12.x). Earlier releases and the
 complete list are in [`CHANGELOG.md`](CHANGELOG.md).
 
+- **Advanced DSP for FlexRadio** — the radio's own NR, NRL, NRF, ANF, ANFL and
+  ANFT parameters in one window, on SmartSDR 4.3.16 or later (v26.12.3).
+- **RTTY tuning indicator** — the VFO flag shows each tone against its line.
+  RFC #1494 (v26.12.3).
+- **Hermes-Lite 2 voice stages** — WDSP's phase rotator, EQ, leveler, CFC and
+  compressor in the modulator, off by default, with a MIC slider that works as
+  a Flex's PC mic gain. RFC #7524 (v26.12.3).
+- **TCI over the CTR2's USB cable** — a USB controller reaches whichever radio
+  AetherSDR is connected to. RFC #7720 (v26.12.3).
+- **Memory channels and net reminders through Orbit** — list, create, edit and
+  delete them from an assistant or the automation CLI (v26.12.3).
 - **CW zero-beat indicator** — the active VFO flag shows which way to tune to center a CW signal (v26.12.2).
 - **Networked Icom transverters** — single-receiver models can tune receive-only transverters in RF frequencies (v26.12.2).
 - **Amplifier controls** — the main-panel KPA500 indicator switches Operate and Standby, and the RF-KIT panel shows tuner state and faults (v26.12.2).
