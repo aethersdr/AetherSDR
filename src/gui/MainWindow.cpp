@@ -37,6 +37,7 @@
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
 #include "UpdatesWindow.h"
+#include "core/BundledRuntime.h"
 #include "core/UpdateController.h"
 #include "WindowCaptionButtons.h"
 #include "WindowChrome.h"
@@ -10265,8 +10266,13 @@ void MainWindow::applyUiScale(int pct)
                                     QCoreApplication::arguments().mid(1));
         }
 #else
-        QProcess::startDetached(QCoreApplication::applicationFilePath(),
-                                QCoreApplication::arguments().mid(1));
+        // This binary again, so with the C++ runtime AppRun chose for it
+        // (BundledRuntime.h); a plain startDetached would leave it out.
+        QProcess relaunch;
+        relaunch.setProgram(QCoreApplication::applicationFilePath());
+        relaunch.setArguments(QCoreApplication::arguments().mid(1));
+        relaunch.setProcessEnvironment(BundledRuntime::forOwnChild());
+        relaunch.startDetached();
 #endif
         QCoreApplication::quit();
     }
