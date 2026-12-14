@@ -16,7 +16,11 @@ namespace AetherSDR {
 
 // One sequence across every counter set, so a reader can tell which layer's
 // last outcome is the newer one.
-inline std::atomic<quint64> g_txAudioOutcomeSequence{0};
+inline quint64 nextTxAudioSequence()
+{
+    static std::atomic<quint64> sequence{0};
+    return sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+}
 
 template <typename Reason, std::size_t N>
 class TxAudioDropCounters {
@@ -32,21 +36,24 @@ public:
     {
         m_out.fetch_add(1, std::memory_order_relaxed);
         m_lastOutcome.store(static_cast<int>(Outcome::Out), std::memory_order_relaxed);
-        stampOutcome();
+        m_lastOutcomeSeq.store(nextTxAudioSequence(), std::memory_order_relaxed);
     }
 
     // True when this drop should be logged: once per episode, not per block.
     // A line is due when the reason differs from the last one logged, or audio
     // got through since, and kLogIntervalMs has passed. nowMs is any monotonic
-    // clock.
-    bool noteDrop(Reason reason, qint64 nowMs)
+    // clock. Zero means count and log only. A delayed bridge drop must
+    // also leave a newer outcome on this thread intact.
+    bool noteDrop(Reason reason, qint64 nowMs, quint64 outcomeSeq = nextTxAudioSequence())
     {
         const auto index = static_cast<std::size_t>(reason);
         if (index >= N) { return false; }
         m_drops[index].fetch_add(1, std::memory_order_relaxed);
-        m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
-        m_lastOutcome.store(static_cast<int>(Outcome::Dropped), std::memory_order_relaxed);
-        stampOutcome();
+        if (outcomeSeq > lastOutcomeSequence()) {
+            m_lastDrop.store(static_cast<int>(index), std::memory_order_relaxed);
+            m_lastOutcome.store(static_cast<int>(Outcome::Dropped), std::memory_order_relaxed);
+            m_lastOutcomeSeq.store(outcomeSeq, std::memory_order_relaxed);
+        }
         const quint64 out = m_out.load(std::memory_order_relaxed);
         const bool newEpisode = m_loggedReason.load(std::memory_order_relaxed) != static_cast<int>(index)
             || m_loggedOut.load(std::memory_order_relaxed) != out;
@@ -85,11 +92,6 @@ public:
     }
 
 private:
-    void stampOutcome()
-    {
-        m_lastOutcomeSeq.store(g_txAudioOutcomeSequence.fetch_add(1, std::memory_order_relaxed) + 1,
-                               std::memory_order_relaxed);
-    }
     std::atomic<quint64> m_lastOutcomeSeq{0};
     std::atomic<int> m_lastOutcome{static_cast<int>(Outcome::None)};
     std::atomic<quint64> m_in{0};
@@ -102,11 +104,13 @@ private:
 };
 
 // Why a block of transmit audio on the DAX path went no further than
-// AudioEngine. Each value is one early return in feedDaxTxAudio(),
-// feedDaxTxAudioInternal() or sendModemTxAudio(), or the final permit check in
-// emitDaxTxPacket().
+// AudioEngine. Each value is one early return in feedDaxBridgeTxAudio(),
+// feedDaxTxAudio(), feedDaxTxAudioInternal() or sendModemTxAudio(), or the
+// final permit check in emitDaxTxPacket().
 enum class DaxTxFeedDrop {
     WsprActive,            // the built-in WSPR beacon owns the stream for its frame
+    RadeActive,            // DAX bridge audio while RADE owns transmit audio
+    DaxTxModeOff,          // DAX bridge audio while the engine's DAX TX mode is off
     StreamNotSelected,     // no confirmed, selected dax_tx stream for this client
     NoTxContext,           // the transmit coordinator did not admit this audio
     RadioNotTransmitting,  // the radio is not keyed for this audio (low-latency route, modem PTT gate)
@@ -122,6 +126,8 @@ public:
     {
         switch (drop) {
         case DaxTxFeedDrop::WsprActive:           return QLatin1String("wspr_active");
+        case DaxTxFeedDrop::RadeActive:           return QLatin1String("rade_active");
+        case DaxTxFeedDrop::DaxTxModeOff:         return QLatin1String("dax_tx_mode_off");
         case DaxTxFeedDrop::StreamNotSelected:    return QLatin1String("stream_not_selected");
         case DaxTxFeedDrop::NoTxContext:          return QLatin1String("no_tx_context");
         case DaxTxFeedDrop::RadioNotTransmitting: return QLatin1String("radio_not_transmitting");
@@ -133,8 +139,20 @@ public:
         return QLatin1String("unknown");
     }
     // Audio a program plays while the radio is in receive is expected, not a
-    // fault, so its line is informational.
-    static bool expectedWhenIdle(DaxTxFeedDrop drop) { return drop == DaxTxFeedDrop::RadioNotTransmitting; }
+    // fault, so its line is informational. So is DAX bridge audio while RADE
+    // or a voice mode owns transmit: a program that plays all the time
+    // reaches these gates on every block.
+    static bool expectedWhenIdle(DaxTxFeedDrop drop)
+    {
+        return drop == DaxTxFeedDrop::RadioNotTransmitting || drop == DaxTxFeedDrop::RadeActive
+            || drop == DaxTxFeedDrop::DaxTxModeOff;
+    }
+
+    // RADE sends its own modem audio down this path. DAX bridge audio refused
+    // while RADE owns transmit is counted, but it does not stand for the over:
+    // one block from a program left playing would otherwise fail a healthy
+    // RADE over.
+    static bool decidesOutcome(DaxTxFeedDrop drop) { return drop != DaxTxFeedDrop::RadeActive; }
 
     void noteBlock() { m_counts.noteIn(); }
     void notePacketSent()
@@ -149,13 +167,16 @@ public:
         m_hostBlocks.fetch_add(1, std::memory_order_relaxed);
         m_counts.noteOut();
     }
-    bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs) { return m_counts.noteDrop(drop, nowMs); }
+    bool noteDrop(DaxTxFeedDrop drop, qint64 nowMs, quint64 sequence = nextTxAudioSequence())
+    {
+        const bool current = decidesOutcome(drop) && sequence > keyedSequence();
+        return m_counts.noteDrop(drop, nowMs, current ? sequence : 0);
+    }
     // The radio's rising transmit edge. An outcome stamped before it belongs
     // to an earlier over and says nothing about this one.
     void noteKeyUp()
     {
-        m_keyedSeq.store(g_txAudioOutcomeSequence.fetch_add(1, std::memory_order_relaxed) + 1,
-                         std::memory_order_relaxed);
+        m_keyedSeq.store(nextTxAudioSequence(), std::memory_order_relaxed);
     }
     quint64 keyedSequence() const { return m_keyedSeq.load(std::memory_order_relaxed); }
 

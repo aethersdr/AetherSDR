@@ -69,6 +69,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMediaDevices>
+#include <QMetaObject>
 #include <QAudioDevice>
 #include <QDir>
 #include <QDateTime>
@@ -10584,9 +10585,10 @@ void AudioEngine::setDaxTxUseRadioRoute(bool on)
                    << "stream=0x" + QString::number(m_txStreamId, 16);
 }
 
-void AudioEngine::noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input)
+void AudioEngine::noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input,
+                                    quint64 sequence)
 {
-    if (!m_daxTxFeed.noteDrop(drop, TxCoordinator::monotonicMs())) {
+    if (!m_daxTxFeed.noteDrop(drop, TxCoordinator::monotonicMs(), sequence)) {
         return;
     }
     // One line per episode, not per block; see TxAudioDropCounters.
@@ -10619,6 +10621,30 @@ void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters
 {
     QMutexLocker lock(&m_tciTxAudioCountersMutex);
     m_tciTxAudioCounters = std::move(counters);
+}
+
+void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    if (inPcm.isEmpty()) {
+        return;
+    }
+    // A key-up or a newer audio outcome can overtake the queued block.
+    // Order bridge refusals at arrival, while keeping one counter writer.
+    const quint64 arrival = nextTxAudioSequence();
+    const bool radeAtArrival = isRadeMode();
+    const bool enabledAtArrival = isDaxTxMode();
+    QMetaObject::invokeMethod(this, [this, inPcm, context, arrival, radeAtArrival, enabledAtArrival] {
+        // Both checks must allow the block. RADE takes precedence if it
+        // owns transmit audio at either end of the queue.
+        const bool rade = radeAtArrival || isRadeMode();
+        if (rade || !enabledAtArrival || !isDaxTxMode()) {
+            m_daxTxFeed.noteBlock();
+            noteDaxTxFeedDrop(rade ? DaxTxFeedDrop::RadeActive : DaxTxFeedDrop::DaxTxModeOff,
+                              nullptr, arrival);
+            return;
+        }
+        feedDaxTxAudio(inPcm, context);
+    });
 }
 
 void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
