@@ -58,7 +58,7 @@ int main()
         std::printf("[SKIP] NVIDIA AFX denoiser not available: %s\n",
                     filter.lastError().toLocal8Bit().constData());
         std::printf("       (set AETHER_NVAFX_DIR to a pack on an NVIDIA GPU to run)\n");
-        return 0;  // hardware-gated: not a failure
+        return 77;  // hardware-gated: ctest reports a skip
     }
     std::printf("AFX denoiser ready.\n");
 

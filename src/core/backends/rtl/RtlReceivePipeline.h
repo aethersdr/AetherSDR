@@ -11,9 +11,6 @@
 #include <memory>
 
 namespace AetherSDR::rtl {
-// One acquisition context and one serialized control owner. Preparation,
-// service and stop are control operations. adopt/process/push are acquisition
-// operations. A command mailbox must fence those two ownership domains.
 class RtlReceivePipeline final : private RtlReceiverRegistry::BlockProcessor,
                                  private RtlReceiverRegistry::AudioSink,
                                  private RtlAudioMixer::Sink {
@@ -28,10 +25,8 @@ public:
         std::uint64_t droppedTraceEvents = 0;
         std::uint64_t queuedPackets = 0;
         std::uint64_t packetQueueHighWater = 0;
-        std::uint64_t packetQueueCapacity = 0; // usable packets, excluding the SPSC sentinel
+        std::uint64_t packetQueueCapacity = 0;
         std::array<std::uint64_t, 8> receiverWithdrawals{};
-        // The worker fills these acquisition-lifetime observations in its
-        // snapshot. A pipeline-only fixture truthfully leaves them at zero.
         std::uint64_t callbackCount = 0;
         std::uint64_t callbackIqSamples = 0;
         std::uint64_t malformedCallbacks = 0;
@@ -42,29 +37,23 @@ public:
         std::uint64_t usbCancelRequests = 0;
         std::array<std::uint64_t, 16> callbackDurationBuckets{};
     };
-    // Independently sampled lifetime counters, not one atomic point-in-time
-    // transaction. The control owner caches these for healthSnapshot().
     Diagnostics diagnostics() const noexcept;
     struct Packet {
         Transaction::Token token;
         std::uint64_t captureEpoch = 0;
         std::uint64_t instance = 0;
         std::uint64_t receiverEpoch = 0;
-        std::uint64_t enqueuedMonotonicNs = 0; // mailbox residence instrumentation
+        std::uint64_t enqueuedMonotonicNs = 0;
         std::uint64_t firstSample = 0;
         int slot = -1;
         std::size_t frames = 0;
         int sampleRateHz = 48000;
         int channelCount = 2;
         bool discontinuity = false;
-        // Present only on the independent WFM slice packet. Travels with the
-        // same accepted session/revision and receiver epoch as its PCM.
         std::optional<bool> wfmStereoDetected;
         std::optional<AetherSDR::WfmReceptionDiagnostics> wfmReception;
         std::array<float, 2048> samples{};
     };
-    // Windowed peak FFT bin in each accepted passband, relative to ADC full
-    // scale. This is neither calibrated dBm nor integrated channel power.
     struct RfObservation {
         Transaction::Token token;
         std::uint64_t producedMs = 0;
@@ -79,9 +68,6 @@ public:
         const auto generation = m_rfGeneration.load(std::memory_order_acquire);
         return (generation & 1) && observation.generation == generation;
     }
-    // Bounded acquisition observations; no formatting, clock reads, allocation,
-    // or logging on the sample callback. The owner drains across bank adoption
-    // so repair cannot erase the fault that requested it.
     struct TraceEvent {
         enum class Kind { ReceiverFailure, MixerMissing };
         Kind kind = Kind::ReceiverFailure;
@@ -94,15 +80,13 @@ public:
         std::uint64_t receiverEpoch = 0;
         std::uint64_t captureFirst = 0;
         std::uint64_t captureFrames = 0;
-        std::uint64_t captureClock = 0; // end of current capture block, at 48 kHz
+        std::uint64_t captureClock = 0;
         std::uint64_t quantumFirst = 0;
         RtlAudioMixer::MissingMask missingMask{};
         std::optional<RtlReceiverRegistry::ProcessingFailure> failure;
     };
     static constexpr unsigned kTraceEvents = 64;
     bool takeTraceEvent(TraceEvent& output) noexcept;
-    // One internal build gate: qualification fixtures opt in explicitly. The
-    // backend uses the same constant for its controls and legacy publication.
     static constexpr bool kQualifiedWfmEnabled = true;
     explicit RtlReceivePipeline(std::size_t capacity = 1,
                                 bool enableWfm = kQualifiedWfmEnabled);
@@ -116,14 +100,11 @@ public:
     Preparation service();
     bool adopt() noexcept;
     bool process(std::uint64_t firstSample, std::span<const std::complex<float>> samples) noexcept;
-    // Acquisition only, before process() for this capture block. Shares the
-    // fixed 2048-bin detector FFT; caller supplies capture-sample identity.
     void observeSpectrum(std::span<const float> bins, std::uint64_t firstSample) noexcept;
-    void stop(); // after acquisition joined
+    void stop();
     bool takePacket(Packet& output) noexcept;
     void setMonitor(int slot, int gain, int pan, bool mute) noexcept;
     bool needsRepair() const noexcept { return m_faults.load(std::memory_order_acquire) != 0; }
-    // Offline observation only; never poll or wait inside acquisition.
     bool outputSettledForTest() const noexcept
     { return !needsRepair() && m_reader.outputSettledForTest(); }
     std::uint64_t droppedPackets() const noexcept { return m_drops.load(std::memory_order_relaxed); }
@@ -144,7 +125,7 @@ private:
                        const RtlAudioMixer::MissingMask&) noexcept override;
     void enqueueTrace(const TraceEvent&) noexcept;
     TraceEvent traceContext() const noexcept;
-    RtlStartupTrace* m_startupTrace = nullptr; // fixed before acquisition; worker retains ownership
+    RtlStartupTrace* m_startupTrace = nullptr;
     const bool m_enableWfm;
     RtlReceiverRegistry m_registry;
     RtlReceiverRegistry::SampleReader m_reader;
@@ -158,21 +139,17 @@ private:
     std::array<std::optional<RtlReceiverRegistry::Handle>, 8> m_handles;
     std::array<RtlReceiverRegistry::ReceiverSpec, 8> m_specs;
     std::array<std::uint64_t, 8> m_epochs{};
-    // Acquisition-only values, copied by adopt() after the mailbox fence.
     Transaction::Token m_token;
     RtlReceiverRegistry::Capture m_capture;
     std::uint64_t m_captureEpoch = 0;
     bool m_legacy = true;
     std::uint8_t m_receivingMask = 0;
     RtlAudioMixer m_mixer;
-    // Set on the first capture block of a new mixer epoch, then retained.
-    // Unchanged epochs must keep their existing sample coordinate and buffers.
     std::optional<std::uint64_t> m_mixerOrigin;
     std::array<int, 8> m_traceStableIds{};
     std::uint64_t m_traceCaptureFirst = 0;
     std::uint64_t m_traceCaptureFrames = 0;
     std::uint64_t m_traceCaptureClock = 0;
-    // Independent SPSC trace queue: overflow is counted and never delays PCM.
     std::array<TraceEvent, kTraceEvents> m_traceEvents;
     alignas(64) std::atomic<unsigned> m_traceWrite{0};
     alignas(64) std::atomic<unsigned> m_traceRead{0};
@@ -190,18 +167,12 @@ private:
     std::array<std::uint64_t, 8> m_squelchEpoch{};
     std::array<SharedCapturePolicy::SliceDescriptor, 8> m_nextMeterPassbands{}, m_meterPassbands{};
     std::array<RfObservation, 4> m_rfObservations{};
-    // Main-thread writer; callback snapshots the epoch. Odd means enabled.
-    // Epoch tagging rejects queued/in-flight samples across disable/re-enable.
     std::atomic<std::uint64_t> m_rfGeneration{1};
     alignas(64) std::atomic<unsigned> m_rfWrite{0};
     alignas(64) std::atomic<unsigned> m_rfRead{0};
     std::array<float, 2048> m_spectrum{};
     std::uint64_t m_spectrumFirstSample = 0;
     bool m_spectrumFresh = false;
-    // SPSC queue. Overflow drops the new packet; the consumer observes the
-    // sample-position gap and marks its next typed frame discontinuous.
-    // Fixed before acquisition. Preserve the singleton's nominal buffering
-    // time as independent analog taps share the existing speaker queue.
     const unsigned m_packetSlots;
     std::unique_ptr<Packet[]> m_packets;
     alignas(64) std::atomic<unsigned> m_write{0};
@@ -214,4 +185,4 @@ private:
     std::atomic<std::uint64_t> m_mixerConfigurationFailures{0};
     std::atomic<bool> m_observed{false};
 };
-} // namespace AetherSDR::rtl
+}

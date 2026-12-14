@@ -20,6 +20,7 @@
 #include "MixerControlAvailability.h"
 #include "PcMicGain.h"
 #include "PhoneCwApplet.h"
+#include "TxProcApplet.h"
 #include "PersistentDialog.h"
 #include "SpectrumOverlayMenu.h"
 #include "RfGainPresentation.h"
@@ -1898,8 +1899,8 @@ void MainWindow::wireRadioModel()
         // macOS pins Bluetooth output in telephony mode.
         if (m_radioModel.transmitModel().micSelection() == "PC") {
             // Apply the client-side PC mic gain (the radio has no hardware
-            // gain stage for PC input): the saved value, or unity on a
-            // host-modulating radio (pcMicGainPercent).
+            // gain stage for PC input): the saved value, or this radio's own
+            // MIC level on a host-modulating radio (pcMicGainPercent).
             m_audio->setPcMicGain(pcMicGainPercent(m_radioModel.transmitModel()));
             if (!m_audio->isTxStreaming()) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
@@ -1971,9 +1972,9 @@ void MainWindow::wireRadioModel()
     }, Qt::QueuedConnection);
 #endif
     // PC mic gain from the slider (in RADE mode the radio's mic input is
-    // unused). Not on a host-modulating backend: the same slider already reaches
-    // the modulator's pre-ALC gain (up to +40 dB, see Hl2Backend::setMicGain)
-    // via TransmitModel::setMicLevel, and applying both would double it. Uses
+    // unused), saved as the global PcMicGain. Not on a host-modulating backend:
+    // there the slider goes through TransmitModel::setMicLevel, the radio keeps
+    // it per radio, and bindPcMicGain applies it (PcMicGain.h). Uses
     // hostModulatesTxAudio() (`hostModulates && canTransmit`), the canonical
     // form (QsoRecordStartPolicy.h).
     connect(m_appletPanel->phoneCwApplet(), &PhoneCwApplet::micLevelChanged,
@@ -2270,7 +2271,11 @@ void MainWindow::wireRadioModel()
             // a transmission that has ended, and left on the face it reads as
             // the gain being applied now.
             m_appletPanel->phoneCwApplet()->resetAlcGain();
+            m_appletPanel->txProcApplet()->resetTxStageMeters();
         }
+        // The radio's stages change only between overs: TX proc refuses a
+        // change while transmitting, and says so.
+        m_appletPanel->txProcApplet()->setTransmitting(tx);
         if (tx) {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator, "QLabel { color: white; background: {{color.accent.danger}}; font-weight: bold; "
                 "font-size: 21px; border-radius: 4px; padding: 0px 1px; }");
@@ -2854,6 +2859,10 @@ void MainWindow::wirePanLifecycle()
                                     ? pan->rfGainHigh() : 0;
         applet->spectrumWidget()->setRfGainPresentation(
             pan->rfGainUnitSuffix(), rfGainNeutral);
+        // rfGainChanged only fires on a change, and a Flex pan's first status
+        // (rfgain= included) lands before this wiring exists (#7816).
+        applet->spectrumWidget()->setRfGain(pan->rfGain());
+        applet->spectrumWidget()->overlayMenu()->setRfGain(pan->rfGain());
         applet->spectrumWidget()->overlayMenu()->setPreampLabels(pan->preampLabels());
         applet->spectrumWidget()->overlayMenu()->setPreampStep(pan->preampStep());
         syncPreampIndicator();
@@ -3329,6 +3338,11 @@ void MainWindow::wireRxDemodAudioSinks()
     connect(m_cwAudio.get(), &DecoderAudioModel::sourceReset,
             this, &MainWindow::clearLiveCwContact);
 
+    // Tuning indicator (#1494): its own route, so it reads with decoding off.
+    m_tuningIndicator = std::make_unique<TuningIndicatorModel>(m_radioModel);
+    connect(m_tuningIndicator.get(), &TuningIndicatorModel::readingChanged,
+            this, &MainWindow::applyTuningIndicator);
+
     // RFC #5468 A5: selected receiver/DAX tap, before speaker gain/mute/mix.
     m_rttyAudio = std::make_unique<DecoderAudioModel>(
         m_radioModel, DecoderAudioModel::Consumer::Rtty);
@@ -3597,6 +3611,9 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         });
     m_automation->setReceiveSyncSnapshotHandler(
         [this]() { return automationReceiveSyncSnapshot(); });
+    m_automation->setNetReminderHandler([this](const QString& action, const QJsonObject& params) {
+        return handleNetReminder(action, params);
+    });
     m_automation->setKiwiSdrSnapshotHandler(
         [this]() { return automationKiwiSdrSnapshot(); });
     m_automation->setTxTimerSnapshotHandler(
@@ -3911,8 +3928,7 @@ void MainWindow::showUnsupportedControlNotice(const QString& message)
 // calls cannot drift the way per-event deltas can.
 //
 // Disconnected reads as NOT radio-wide, so a disconnect restores every pane's
-// pair live with no tooltip -- the permissive value HERMES.md asks for when a
-// capability gate lets go.
+// pair live with no tooltip (permissive fallback when a capability gate lets go).
 //
 // Not ControlAvailabilityRegistry: its predicate sees (connected, caps) and
 // re-applies on capabilitiesChanged only, while which pane stays live also

@@ -1,4 +1,4 @@
-// IcomCIV Phase 0 — RS-BA1 transport wire test. Pins the packet shapes, the
+// Icom RS-BA1 transport wire test. Pins the packet shapes, the
 // handshake, the ping stamp echo, the wrapping sequence comparison, the
 // credential obfuscation table, and the serial/audio envelopes.
 //

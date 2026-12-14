@@ -46,7 +46,7 @@ Click **Configure...** on the **AetherFT8** row in the Waveforms window, or in *
 
 The first computer to click **Apply** claims the receiver: AetherSDR keeps the receiver's admin token in your system keychain, and only that computer can change the settings afterward. On another computer, reinstall the receiver to start over.
 
-The top of the window shows what the receiver is doing, such as **Listening on 20 m** or **Waiting for the radio's clock**, how long its last decode took, and how many cycles it has missed since it started.
+The top of the window shows what the receiver is doing, such as **Listening on 20 m** or **Waiting for the radio's clock**, how long its last decode took, and how many captures it has lost to a long decode since it started.
 
 ## Seeing what it hears
 
@@ -82,7 +82,7 @@ The receiver keeps decoding on the radio whether or not AetherSDR is reading it.
 
 These are limits of the receiver as approved in [#7114](https://github.com/aethersdr/AetherSDR/issues/7114).
 
-- On a busy band, a decode can run past the 2-second target. If it is still running one second into the next cycle, the receiver skips that capture. The Configure window shows the elapsed decode time and the receiver's count of missed cycles ([#7558](https://github.com/aethersdr/AetherSDR/issues/7558)).
+- On a busy band, a decode can run past the 2-second target. If it is still running one second into the next cycle, the receiver skips that capture. The Configure window shows the elapsed decode time and the receiver's count of the captures it skipped this way ([#7558](https://github.com/aethersdr/AetherSDR/issues/7558)).
 - On a FLEX-6300, running it beside the [WSPR receiver](./wspr-receiver.md) slows both, and each misses some cycles ([#7559](https://github.com/aethersdr/AetherSDR/issues/7559)).
 - On a FLEX-6300, **Radio default** puts the receiver's slice on ANT1. If your antenna is on ANT2, it decodes nothing until you set **ANTENNA** ([#7560](https://github.com/aethersdr/AetherSDR/issues/7560)).
 - **DAX CHANNEL** offers 1 to 4 on every radio, including a radio that has only two ([#7561](https://github.com/aethersdr/AetherSDR/issues/7561)).

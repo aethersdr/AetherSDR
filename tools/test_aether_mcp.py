@@ -49,7 +49,7 @@ def _fake_bridge_request(obj, timeout=None):
     if cmd == "whoami":
         return {"ok": True, "pid": 1, "socket": "/tmp/x"}
     if cmd == "grab":
-        return {"ok": True, "path": "/nonexistent.png"}
+        return {"ok": True, "path": obj["path"]}
     return {"ok": True, "cmd": cmd, "echo": obj}
 
 
@@ -89,11 +89,40 @@ def test_field_mapping():
     check("grab_widget default path lands in the temp dir",
           r.get("path", "").startswith(tempfile.gettempdir()), str(r))
 
-    reqs = run_tool("grab_widget", {"target": "SpectrumWidget",
-                                    "path": "/tmp/shot.png"})
+    destination = os.path.join(tempfile.gettempdir(), "shot.png")
+    reqs = run_tool("grab_widget", {"target": "SpectrumWidget", "path": destination, "inline": False})
     r = reqs[0]
     check("grab_widget honors caller-supplied path (#4249)",
-          r.get("path") == "/tmp/shot.png", str(r))
+          r.get("path") == destination, str(r))
+
+    args = {"target": "SpectrumWidget", "inline": False}
+    with patch("os.path.getsize", side_effect=AssertionError("file-only capture touched the PNG")), \
+            patch("time.time", return_value=1234):
+        results = [aether_mcp.handle_tool("grab_widget", args) for _ in range(2)]
+    paths = [json.loads(result["content"][0]["text"])["path"] for result in results]
+    check("file-only captures return distinct paths in the same second",
+          len(set(paths)) == 2 and all(os.path.isabs(path) for path in paths)
+          and all(len(result["content"]) == 1 for result in results), str(paths))
+    check("relative capture is resolved before the bridge call",
+          run_tool("grab_widget", dict(args, path="relative.png"))[0]["path"]
+          == os.path.abspath("relative.png"))
+    for invalid in ({"inline": "false"}, {"path": 42}, {"path": ""}):
+        check("invalid grab options never reach the bridge",
+              not run_tool("grab_widget", dict(args, **invalid)), str(invalid))
+    with tempfile.TemporaryDirectory() as tmp:
+        png = Path(tmp) / "sample.png"
+        png.write_bytes(b"png")
+        with patch.object(aether_mcp, "bridge_request", return_value={"ok": True}):
+            missing = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget", "path": str(png)})
+        check("missing reply path never attaches an old image", missing.get("isError")
+              and len(missing["content"]) == 1)
+        with patch.object(aether_mcp, "bridge_request", return_value={"ok": True, "path": str(png)}):
+            preview = aether_mcp.handle_tool("grab_widget", {"target": "SpectrumWidget"})
+        check("small capture defaults to inline preview", preview["content"][1]["type"] == "image")
+        with patch.object(aether_mcp, "bridge_request", return_value={"ok": False, "error": "missing"}):
+            failure = aether_mcp.handle_tool("grab_widget", {"target": "missing", "path": str(png)})
+        check("failed capture never attaches stale PNG", len(failure["content"]) == 1
+              and json.loads(failure["content"][0]["text"])["ok"] is False)
 
     reqs = run_tool("dump_tree", {})
     check("dump_tree sends cmd=dumpTree", reqs[-1].get("cmd") == "dumpTree", str(reqs))
@@ -172,6 +201,15 @@ def test_field_mapping():
     check("streams → cmd=streams action(scope)",
           r.get("cmd") == "streams" and r.get("action") == "radio", str(r))
 
+    for action in ('list', 'get', 'create', 'update', 'delete'):
+        tool = "memory_" + action
+        schema = next(item for item in aether_mcp.TOOLS if item["name"] == tool)["inputSchema"]
+        args = {key: ({"name": "Club"} if key == "fields" else "sample")
+                for key in schema["required"]}
+        check(tool + " forwards structured fields", run_tool(tool, args) == [
+            {"cmd": "memory", "action": action, "params": args}])
+        check(tool + " rejects unknown schema fields", schema["additionalProperties"] is False)
+
     r = run_tool("memory_profile",
                  {"action": "start", "interval_ms": 2000,
                   "max_samples": 500})[-1]
@@ -183,6 +221,15 @@ def test_field_mapping():
     check("memory_profile snapshot has no synthetic value",
           r.get("cmd") == "memprofile" and r.get("action") == "snapshot"
           and "value" not in r, str(r))
+
+    for action in ('list', 'get', 'add', 'edit', 'delete', 'open'):
+        tool = "net_reminder_" + action
+        schema = next(item for item in aether_mcp.TOOLS if item["name"] == tool)["inputSchema"]
+        args = {key: ({"name": "Club"} if key == "fields" else "sample")
+                for key in schema["required"]}
+        check(tool + " forwards structured fields", run_tool(tool, args) == [
+            {"cmd": "net", "action": action, "params": args}])
+        check(tool + " rejects unknown schema fields", schema["additionalProperties"] is False)
 
     reqs = run_tool("bridge_command", {"request": {"cmd": "whoami"}})
     check("bridge_command passes raw request", reqs[-1].get("cmd") == "whoami", str(reqs))
