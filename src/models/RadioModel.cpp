@@ -2277,19 +2277,39 @@ RadioModel::RadioModel(QObject* parent)
         if (m_xvtrCapPending) {
             applyClientTransverterPowerCap();
         }
+        unkeyIfRadioPowerAboveCap();
     };
     connect(&m_transmitModel, &TransmitModel::rfPowerChanged, this, capOnReport);
     connect(&m_transmitModel, &TransmitModel::powerProvenanceChanged, this, capOnReport);
     connect(&m_transmitModel, &TransmitModel::rfPowerCommandIssued, this, [this](int) {
-        if (!m_xvtrWritingPower && clientTransverterPowerCap() > 0) {
-            if (m_xvtrRestoreRfPower >= 0) {
-                qCInfo(lcProtocol) << "RadioModel: transverter Max Power: operator set RF power"
-                                   << "on the transverter; RF power" << m_xvtrRestoreRfPower
-                                   << "will not be restored on leaving";
-            }
+        // An AetherSDR power change made on the transverter, or after leaving
+        // it while the restore waits for unkey, is the operator's choice.
+        if (!m_xvtrWritingPower && m_xvtrRestoreRfPower >= 0) {
+            qCInfo(lcProtocol) << "RadioModel: transverter Max Power: operator set RF power"
+                               << "on the transverter; RF power" << m_xvtrRestoreRfPower
+                               << "will not be restored on leaving";
             m_xvtrRestoreRfPower = -1;
+            if (m_xvtrRestoreWaitsForUnkey) {
+                applyClientTransverterPowerCap();
+            }
         }
     });
+    // A restore that waits for unkey runs when the radio reports receive. The
+    // timer covers the keyed states with no end signal (a CI-V keyer message
+    // that may still play, a TX activity ending).
+    m_xvtrRestoreRetry = new QTimer(this);
+    m_xvtrRestoreRetry->setInterval(250);
+    connect(m_xvtrRestoreRetry, &QTimer::timeout, this, [this] {
+        applyClientTransverterPowerCap();
+    });
+    const auto restoreOnUnkey = [this] {
+        if (m_xvtrRestoreWaitsForUnkey) {
+            applyClientTransverterPowerCap();
+        }
+    };
+    connect(&m_transmitModel, &TransmitModel::moxChanged, this, restoreOnUnkey);
+    connect(&m_transmitModel, &TransmitModel::transmittingChanged, this, restoreOnUnkey);
+    connect(&m_transmitModel, &TransmitModel::tuneChanged, this, restoreOnUnkey);
     qRegisterMetaType<WfmStereoStatus>();
     qRegisterMetaType<SquelchGateState>();
     qRegisterMetaType<WfmReceptionDiagnostics>();
@@ -4865,6 +4885,15 @@ void RadioModel::clearClientTransverterState()
     m_clientXvtrs = ClientTransverterSet{};
     m_xvtrReportedRadioMhz.clear();
     m_clientXvtrsAvailable = false;
+    // A restore or a pending cap belongs to the radio it was taken from and is
+    // never written to the next one.
+    m_xvtrRestoreRfPower = -1;
+    m_xvtrAppliedCap = 0;
+    m_xvtrRestoreWaitsForUnkey = false;
+    m_xvtrCapPending = false;
+    if (m_xvtrRestoreRetry) {
+        m_xvtrRestoreRetry->stop();
+    }
 }
 
 void RadioModel::refreshClientTransverterQualification()
@@ -4984,9 +5013,7 @@ std::optional<double> RadioModel::probeClientTransverterRadioMhz(double requeste
     // footswitch or front-panel key (observed into m_mox by the poll), a TX
     // activity in flight, or a CI-V text keyer message that may still be
     // playing after its hand-off.
-    const bool keyed = m_transmitModel.isTransmitting() || m_transmitModel.isTuning()
-        || m_transmitModel.isMox() || activeTxActivities() != 0 || cwxMayStillBePlaying();
-    if (keyed) {
+    if (radioMayBeKeyed()) {
         // #6472 ruling 4: the key-on check cannot see a tune made after
         // key-on, so a keyed radio must not be moved onto a transverter's IF,
         // receive-only or before its Max Power has applied.
@@ -5132,10 +5159,25 @@ int RadioModel::clientTransverterPowerCap() const
     return t ? t->maxPowerPercent : 0;
 }
 
-int RadioModel::clientTransverterCappedPower(int percent) const
+int RadioModel::clientTransverterHeldPowerCap() const
 {
     const int cap = clientTransverterPowerCap();
+    if (cap > 0) {
+        return cap;
+    }
+    return m_xvtrRestoreWaitsForUnkey ? m_xvtrAppliedCap : 0;
+}
+
+int RadioModel::clientTransverterCappedPower(int percent) const
+{
+    const int cap = clientTransverterHeldPowerCap();
     return cap > 0 ? std::min(percent, cap) : percent;
+}
+
+bool RadioModel::radioMayBeKeyed() const
+{
+    return m_transmitModel.isTransmitting() || m_transmitModel.isTuning()
+        || m_transmitModel.isMox() || activeTxActivities() != 0 || cwxMayStillBePlaying();
 }
 
 void RadioModel::applyClientTransverterPowerCap()
@@ -5143,6 +5185,28 @@ void RadioModel::applyClientTransverterPowerCap()
     const int cap = clientTransverterPowerCap();
     if (cap <= 0) {
         m_xvtrCapPending = false;
+        // #6472 ruling 4: the earlier power is never raised into a keyed
+        // radio. The cap stopped applying (Radio Setup edit, or the radio
+        // reported a frequency off the transverter), but the radio may still
+        // be on the transverter's IF with its output cabled to it.
+        if (m_xvtrRestoreRfPower >= 0 && radioMayBeKeyed()) {
+            if (!m_xvtrRestoreWaitsForUnkey) {
+                qCInfo(lcProtocol) << "RadioModel: transverter Max Power no longer applies;"
+                                   << "RF power" << m_xvtrRestoreRfPower
+                                   << "is restored when the radio unkeys, requests held at"
+                                   << m_xvtrAppliedCap;
+            }
+            m_xvtrRestoreWaitsForUnkey = true;
+            if (m_xvtrRestoreRetry) {
+                m_xvtrRestoreRetry->start();
+            }
+            return;
+        }
+        m_xvtrRestoreWaitsForUnkey = false;
+        if (m_xvtrRestoreRetry) {
+            m_xvtrRestoreRetry->stop();
+        }
+        m_xvtrAppliedCap = 0;
         if (m_xvtrRestoreRfPower >= 0) {
             const int restore = m_xvtrRestoreRfPower;
             m_xvtrRestoreRfPower = -1;
@@ -5152,6 +5216,11 @@ void RadioModel::applyClientTransverterPowerCap()
         }
         return;
     }
+    m_xvtrRestoreWaitsForUnkey = false;
+    if (m_xvtrRestoreRetry) {
+        m_xvtrRestoreRetry->stop();
+    }
+    m_xvtrAppliedCap = cap;
     // Only a radio-reported power is compared: the model's value before the
     // first report is a compiled-in default, not what the radio is set to.
     if (!m_transmitModel.rfPowerIsFromRadio()) {
@@ -5172,6 +5241,29 @@ void RadioModel::applyClientTransverterPowerCap()
                            << "(restore value" << m_xvtrRestoreRfPower << ")";
         writeClientTransverterPower(cap);
     }
+}
+
+void RadioModel::unkeyIfRadioPowerAboveCap()
+{
+    const int cap = clientTransverterHeldPowerCap();
+    if (cap <= 0 || !m_transmitModel.rfPowerIsFromRadio() || m_transmitModel.rfPower() <= cap) {
+        return;
+    }
+    // Only this client's own over: the radio's own PTT, VOX and front-panel
+    // key are outside what AetherSDR keys.
+    if (!radioMayBeKeyed() || !m_txOperation.permitsCleanup()) {
+        return;
+    }
+    const ClientTransverter* t = m_clientXvtrs.active();
+    const QString name = t ? t->name : QStringLiteral("transverter");
+    qCInfo(lcProtocol).noquote() << "RadioModel: transverter Max Power: radio reports RF power"
+                                 << m_transmitModel.rfPower() << "above the cap" << cap
+                                 << "during this client's over on" << name << "- unkeying";
+    const QString text = tr("Unkeyed: the radio's RF power rose to %1%, above the %2 "
+                            "transverter's Max Power of %3%.")
+                             .arg(m_transmitModel.rfPower()).arg(name).arg(cap);
+    requestTransmitStop(m_txOperation);
+    emitInterlockNotification(text, QStringLiteral("xvtr-power:%1").arg(name));
 }
 
 void RadioModel::writeClientTransverterPower(int percent)
