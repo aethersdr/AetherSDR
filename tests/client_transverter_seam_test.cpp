@@ -19,6 +19,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QStringList>
+#include <QThread>
 
 #include <cmath>
 #include <cstdio>
@@ -494,6 +495,88 @@ static void editingTheCapAppliesToTheActiveTransverter()
     f.radio.transmitModel().setMox(true);
     check(f.backend->keys == 0 && f.interlocks.contains(QStringLiteral("xvtr-rx-only:QO-100")),
           "removing the Max Power makes the transverter receive-only again");
+}
+
+// #6472 ruling 4: nothing raises power into a keyed radio. The cap stopping
+// during an over (a Radio Setup edit) holds the restore until unkey.
+static void editingTheCapAwayDuringAnOverWaitsForUnkey()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(5);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1, "fixture: MOX keys at the cap");
+    f.radio.setClientTransverters({qo100()});
+    check(f.backend->rfPowers == QVector<int>{5},
+          "clearing Max Power during an over writes no earlier power");
+    f.radio.transmitModel().setRfPower(80);
+    check(f.backend->rfPowers == (QVector<int>{5, 5}),
+          "a request during the over stays held to the old Max Power");
+    f.radio.transmitModel().setMox(false);
+    QCoreApplication::processEvents();
+    check(f.backend->rfPowers == (QVector<int>{5, 5}),
+          "the operator's request during the over cancels the restore");
+}
+
+static void leavingByTheDialDuringAnOverRestoresOnUnkey()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    f.reportRfPower(5);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1, "fixture: MOX keys at the cap");
+    f.backend->reportFrequency(14.074);
+    check(f.active(nullptr), "fixture: the radio's dial report leaves the transverter");
+    check(f.backend->rfPowers == QVector<int>{5},
+          "leaving by the dial during an over writes no earlier power");
+    f.radio.transmitModel().setMox(false);
+    for (int i = 0; i < 20 && f.backend->rfPowers.size() < 2; ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(50);
+    }
+    check(f.backend->rfPowers == (QVector<int>{5, 50}),
+          "the earlier power is written back once the radio unkeys");
+}
+
+static void aPowerRaiseDuringAnOverUnkeys()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(5);
+    f.slice->setFrequency(10489.540);
+    f.radio.transmitModel().setMox(true);
+    check(f.backend->keys == 1 && f.backend->unkeys == 0, "fixture: MOX keys at the cap");
+    f.reportRfPower(4);
+    check(f.backend->unkeys == 0, "a report at or below the cap leaves the over alone");
+    f.reportRfPower(40);
+    check(f.backend->unkeys == 1 && f.interlocks.contains(QStringLiteral("xvtr-power:QO-100")),
+          "a report above the cap during this client's over unkeys it");
+    check(f.backend->rfPowers.isEmpty(), "and the radio's own power is still not rewritten");
+}
+
+static void aRestoreIsNotCarriedToTheNextRadio()
+{
+    Fixture f;
+    f.radio.setClientTransverters(cappedList());
+    f.reportRfPower(50);
+    f.slice->setFrequency(10489.540);
+    // Edited before the radio echoes the cap write: the cap waits for a report.
+    f.radio.setClientTransverters(cappedList());
+    auto owned = std::make_unique<RecordingBackend>();
+    RecordingBackend* flex = owned.get();
+    flex->caps.family = QStringLiteral("flex");
+    flex->caps.canTransmit = true;
+    flex->caps.maxSlices = 8;
+    flex->caps.tuningMinHz = 30.0e3;
+    flex->caps.tuningMaxHz = 54.0e6;
+    f.radio.setBackendForTest(std::move(owned), QStringLiteral("flex"));
+    flex->connected = true;
+    f.reportRfPower(60);
+    check(flex->rfPowers.isEmpty(), "the Icom's earlier power is never written to the next radio");
 }
 
 static void nativeBandStillKeys()
@@ -1191,6 +1274,10 @@ int main(int argc, char** argv)
     theCapWaitsForTheFirstPowerReport();
     tunePowerIsHeldToTheCap();
     editingTheCapAppliesToTheActiveTransverter();
+    editingTheCapAwayDuringAnOverWaitsForUnkey();
+    leavingByTheDialDuringAnOverRestoresOnUnkey();
+    aPowerRaiseDuringAnOverUnkeys();
+    aRestoreIsNotCarriedToTheNextRadio();
     internalTunerIsLockedOut();
     headlessTargetsUseTheSameSeam();
     editingTheListKeepsTheRadioOnItsIf();

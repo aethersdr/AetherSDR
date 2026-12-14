@@ -3169,15 +3169,30 @@ private:
     // The active client transverter's Max Power in percent; 0 when none is
     // active or it has none set.
     int clientTransverterPowerCap() const;
+    // The cap power requests are held to: the active transverter's, or while
+    // a restore waits for unkey, the cap that was in force when it stopped
+    // applying. 0 = none.
+    int clientTransverterHeldPowerCap() const;
     // A power request held to that cap; unchanged when there is no cap.
     int clientTransverterCappedPower(int percent) const;
     // Lowers the radio's RF power to the cap on entering a capped transverter
-    // and writes the earlier value back on leaving it. Never raises power on
-    // a transverter and never keys.
+    // and writes the earlier value back on leaving it, once the radio is
+    // unkeyed. Never raises power while keyed and never keys.
     void applyClientTransverterPowerCap();
     void writeClientTransverterPower(int percent);
+    // Keyed by anything: this client's MOX or TUNE, the radio's own PTT or
+    // key, a TX activity in flight, or a CI-V keyer message that may play.
+    bool radioMayBeKeyed() const;
+    // A radio-reported RF power above the cap during this client's own over
+    // ends that over: the key-on check cannot see a raise made after key-on.
+    void unkeyIfRadioPowerAboveCap();
     // The RF power to write back on leaving the capped transverter; -1 = none.
     int m_xvtrRestoreRfPower{-1};
+    // The last Max Power applied; held while a restore waits for unkey.
+    int m_xvtrAppliedCap{0};
+    // The restore waits for the radio to unkey.
+    bool m_xvtrRestoreWaitsForUnkey{false};
+    QTimer* m_xvtrRestoreRetry{nullptr};
     // The cap waits for the radio's first RF power report.
     bool m_xvtrCapPending{false};
     bool m_xvtrWritingPower{false};

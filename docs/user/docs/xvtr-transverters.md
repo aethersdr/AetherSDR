@@ -103,14 +103,23 @@ With a **Max Power** set, AetherSDR holds the radio to it while the transverter
 is active:
 
 - Tuning into the transverter lowers the radio's RF power to Max Power if it
-  is higher. Leaving the transverter writes the earlier power back.
-- If you change RF power yourself while on the transverter, that value is kept
-  when you leave; the earlier power is not written back over it.
+  is higher. Leaving the transverter writes the earlier power back, but only
+  once the radio is unkeyed: if the transverter stops applying during an over
+  (you edit its Max Power in Radio Setup, or the radio reports a frequency
+  outside the IF), power requests stay held to the old Max Power and the
+  earlier power is written when the radio reports receive.
+- If you change RF power in AetherSDR while on the transverter, that value is
+  kept when you leave; the earlier power is not written back over it. A change
+  made on the radio's front panel does not count: the earlier power is still
+  written back when you leave.
 - **RF Power** and **Tune Power** requests above Max Power reach the radio as
   Max Power.
 - **MOX** and **TUNE** are refused until the radio has reported an RF power at
   or below Max Power. If you raise power on the radio's front panel,
   AetherSDR does not change it back, and refuses to key until it is lowered.
+- If the radio reports an RF power above Max Power during an over that
+  AetherSDR keyed (MOX, TUNE, CW or a TCI client), AetherSDR unkeys it with
+  the notice "Unkeyed: the radio's RF power rose to …".
 
 Max Power is a percentage of the radio's power setting, not watts: the same
 percentage is a different power on an IC-705 running from its battery and from
@@ -125,14 +134,13 @@ transverter from the radio.
 
 The radio's internal antenna tuner stays unavailable on a transverter band.
 
-Receive-only follows the **active** transverter: the one whose band you tuned
-to, and only while the radio's dial stays in its IF range. On the radio's own
-bands it transmits as usual, and on an IF frequency with no transverter active
-AetherSDR has nothing to protect. This interlock is a stopgap. The real
-protection is a **Max Power** limit per transverter, which is planned as a
-follow-up and will allow transmitting on a transverter band at a safe power.
+Receive-only and Max Power follow the **active** transverter: the one whose
+band you tuned to, and only while the radio's dial stays in its IF range. On
+the radio's own bands it transmits as usual, and on an IF frequency with no
+transverter active AetherSDR has nothing to protect.
 
-TCI clients see `tx_enable:<trx>,false;` while a transverter is active. After
+TCI clients see `tx_enable:<trx>,false;` while a receive-only transverter is
+active, and `true` on one with Max Power set. After
 tuning away, AetherSDR releases the interlock and updates TCI when the radio
 reports a frequency outside the IF range. If the radio stays on the IF, MOX
 and TUNE stay blocked.
