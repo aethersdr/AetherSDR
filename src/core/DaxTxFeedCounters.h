@@ -141,20 +141,23 @@ public:
         return QLatin1String("unknown");
     }
     // Audio a program plays while the radio is in receive is expected, not a
-    // fault, so its line is informational. So is DAX bridge audio while RADE
-    // or a voice mode owns transmit: a program that plays all the time
-    // reaches these gates on every block.
+    // fault, so its line is informational. So is DAX bridge audio while RADE,
+    // a voice mode or a TCI client owns transmit: a program that plays all
+    // the time reaches these gates on every block.
     static bool expectedWhenIdle(DaxTxFeedDrop drop)
     {
         return drop == DaxTxFeedDrop::RadioNotTransmitting || drop == DaxTxFeedDrop::RadeActive
-            || drop == DaxTxFeedDrop::DaxTxModeOff;
+            || drop == DaxTxFeedDrop::DaxTxModeOff || drop == DaxTxFeedDrop::TciActive;
     }
 
-    // RADE sends its own modem audio down this path. DAX bridge audio refused
-    // while RADE owns transmit is counted, but it does not stand for the over:
-    // one block from a program left playing would otherwise fail a healthy
-    // RADE over.
-    static bool decidesOutcome(DaxTxFeedDrop drop) { return drop != DaxTxFeedDrop::RadeActive; }
+    // RADE and a TCI client each send their own audio down this path. DAX
+    // bridge audio refused while either owns transmit is counted, but it does
+    // not stand for the over: one block from a program left playing would
+    // otherwise fail a healthy RADE or TCI over.
+    static bool decidesOutcome(DaxTxFeedDrop drop)
+    {
+        return drop != DaxTxFeedDrop::RadeActive && drop != DaxTxFeedDrop::TciActive;
+    }
 
     void noteBlock() { m_counts.noteIn(); }
     void notePacketSent()

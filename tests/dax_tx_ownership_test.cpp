@@ -663,8 +663,8 @@ void tciAudioOwnsTheStream()
                 QJsonDocument(feed()).toJson(QJsonDocument::Compact).constData());
     check(f.packets.size() == 5, "every TCI block during the over becomes a packet, and no bridge block does");
     check(dropped("tci_active") == 8
-          && feed().value("last_drop").toString() == QLatin1String("tci_active"),
-          "bridge audio during a TCI over is counted as tci_active");
+          && feed().value("last_outcome").toString() == QLatin1String("sent"),
+          "bridge audio during a TCI over is counted as tci_active, and the over still reads as sent");
 
     // TCI audio stopped: after the window the bridge has the stream again.
     QEventLoop loop;
@@ -797,11 +797,11 @@ void feedDropsAreCountedByReason()
 
     // A TCI client feeding the over owns the stream; other DAX audio yields.
     f.audio.feedTciTxAudio(pcm, context);
+    const QJsonValue outcomeBeforeBridge = feed().value("last_outcome_seq");
     f.audio.feedDaxTxAudio(pcm, context);
     show("TCI audio active");
-    check(dropped("tci_active") == 1
-          && feed().value("last_drop").toString() == QLatin1String("tci_active"),
-          "DAX audio fed while a TCI client is feeding the over is counted as tci_active");
+    check(dropped("tci_active") == 1 && feed().value("last_outcome_seq") == outcomeBeforeBridge,
+          "DAX audio fed while a TCI client is feeding the over is counted as tci_active, not as its outcome");
 
     // Deselected again: the modem producers' own gate, and the final permit.
     f.action(QStringLiteral("release")); f.reply(f.writes.size() - 1); f.stream(false);
@@ -1132,6 +1132,36 @@ void chainBridgeUnderRadeBorrowsNoOutcome()
     f.audio.setTransmitting(false);
     f.audio.setRadioTransmitting(false, false);
     f.audio.setRadeMode(false);
+}
+
+// A TCI over owns the outcome: bridge audio refused as tci_active during it is
+// counted, but a healthy TCI over still reads as sent (#7827).
+void chainIgnoresBridgeAudioDuringTciOver()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer tci = coordinator.registerProducer();
+    const TxCoordinator::Producer bridge = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context tciContext = coordinator.mediaContext(tci, operation);
+    const TxCoordinator::Context bridgeContext = coordinator.mediaContext(bridge, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.feedTciTxAudio(pcm, tciContext);
+    f.audio.feedDaxBridgeTxAudio(pcm, bridgeContext);
+    const QJsonObject chain = DaxTxChain::build(chainState(), f.audio.daxTxFeedDiagnostics());
+    std::printf("    TCI over, then a bridge block: %s\n", qPrintable(chain.value("verdict").toString()));
+    check(chain.value("first_missing").toString().isEmpty(),
+          "a bridge block refused during a TCI over does not fail the TCI over");
+    check(f.audio.daxTxFeedDiagnostics().value("dropped").toObject().value("tci_active").toInt() == 1,
+          "and it is still counted");
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
 }
 
 // With RADE on and the engine's DAX TX mode off together, a bridge block is
@@ -1516,7 +1546,7 @@ int main(int argc, char** argv)
     interruptBeforeDispatch(); catKeysWithForeignDaxStream(); moxKeysFlexDigitalMode();
     deselectedStreamRefusalSaysWhy(); pendingSelectionRefusalIsSilent();
     feedDropsAreCountedByReason(); tciAudioOwnsTheStream(); packetRefusalsAndOversizedWarnings(); dropLogIsOncePerEpisode();
-    chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade();
+    chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade(); chainIgnoresBridgeAudioDuringTciOver();
     queuedBridgeGates(); chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
     bridgeGateDropLogsAtInfo(true); bridgeGateDropLogsAtInfo(false);
     chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();

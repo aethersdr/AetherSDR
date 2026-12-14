@@ -3686,7 +3686,9 @@ A queued drop from before key-up still increments the totals but cannot set
 the current verdict or replace a newer outcome. The engine's DAX TX mode is reported as
 `audio_devices.dax_tx_mode` in the Slice Troubleshooting report. A `rade_active` drop does not set
 `last_drop` or `last_outcome`: RADE's own modem audio decides the over, so a
-program left playing into the bridge does not fail it. `feed.tci` is the TCI layer's count
+program left playing into the bridge does not fail it. A `tci_active` drop
+(DAX audio while a TCI client has fed this over within the last 200 ms) is the
+same: the TCI client's audio decides the over. `feed.tci` is the TCI layer's count
 of frames that never got that far (`not_tx_client`, `tx_context_closed`,
 `malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
 is null only when the app has no TCI server object. A new drop reason is
