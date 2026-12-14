@@ -387,6 +387,28 @@ void testCardActions()
           "re-upsert with one action shows one button");
     check(!visible.contains(QStringLiteral("Raise input level...")),
           "no stale Raise button survives the re-upsert");
+
+    // Same actions, new text: the reused buttons are announced with the new card.
+    PanadapterMessageOverlay renamed;
+    renamed.resize(900, 500);
+    renamed.show();
+    m.detail = QStringLiteral("Old Mic is very quiet.");
+    m.actions = {{QStringLiteral("Open sound settings"), [] {}},
+                 {QStringLiteral("Raise input level..."), [] {}}};
+    renamed.upsertMessage(m);
+    settledMessage(renamed, m.id);
+    m.detail = QStringLiteral("New Mic is very quiet.");
+    renamed.upsertMessage(m);
+    settledMessage(renamed, m.id);
+    bool allNew = true;
+    int shown = 0;
+    for (QPushButton* button : renamed.findChildren<QPushButton*>()) {
+        if (button->isVisible()) {
+            ++shown;
+            allNew = allNew && button->accessibleDescription() == m.detail;
+        }
+    }
+    check(shown == 2 && allNew, "reused buttons are described with the new card's text");
 }
 
 void testRhiFailureStateAndWarningContract()

@@ -772,8 +772,9 @@ private:
     NoInputVoiceKeyNotice m_noInputVoiceKeyNotice;
     void wireMicInputLevel();          // MainWindow_DspApplets.cpp
     bool computerMicVoiceKeyed() const; // MainWindow_DspApplets.cpp
-    void showMicInputNotice(const QString& message, bool canRaise); // MainWindow_DspApplets.cpp
-    void openRaiseInputLevel();        // MainWindow_DspApplets.cpp
+    void showMicInputNotice(const QString& message, bool canRaise,
+                            const QByteArray& deviceId); // MainWindow_DspApplets.cpp
+    void openRaiseInputLevel(const QByteArray& forDevice = {}); // MainWindow_DspApplets.cpp
     void openSystemSoundSettings();    // MainWindow_DspApplets.cpp
     MicInputLevelController* m_micInputLevel{nullptr};
     // Binds the Flex-shaped voice controls — PROC and its NOR/DX/DX+ level — to

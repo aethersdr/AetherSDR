@@ -23,6 +23,7 @@
 #include "ClientTubeEditor.h"
 #include "EqApplet.h"
 #include "PhoneApplet.h"
+#include "PanadapterApplet.h"
 #include "PanadapterStack.h"
 #include "PhoneCwApplet.h"
 #include "TxProcApplet.h"
@@ -258,17 +259,34 @@ void MainWindow::wireMicInputLevel()
     m_micInputLevel = new MicInputLevelController(
         OsInputVolume::createForPlatform(),
         [this]() -> MicInputLevelController::Device {
-            QAudioDevice device = m_audio ? m_audio->inputDevice() : QAudioDevice();
-            if (device.isNull()) {
-                device = QMediaDevices::defaultAudioInput();
+            const AudioEngine::MicCaptureDevice device =
+                m_audio ? m_audio->micCaptureDevice() : AudioEngine::MicCaptureDevice{};
+            if (device.id.isEmpty()) {
+                const QAudioDevice fallback = QMediaDevices::defaultAudioInput();
+                return {fallback.id(), fallback.description(), 0};
             }
-            return {device.id(), device.description()};
+            return {device.id, device.name, device.session};
         },
         this);
-    // Measured on the audio thread; queued here, where the key state lives.
+    // Measured on the audio thread with the device that produced it; queued here,
+    // where the key state lives.
     connect(m_audio, &AudioEngine::micCapturePeakMeasured, this,
-            [this](float peakDbfs, int durationMs, TxAudioSource source) {
-        m_micInputLevel->addCaptureBlock(peakDbfs, durationMs, source, computerMicVoiceKeyed());
+            [this](float peakDbfs, int durationMs, TxAudioSource source,
+                   const QByteArray& deviceId, const QString& deviceName, quint64 session) {
+        m_micInputLevel->addCaptureBlock(peakDbfs, durationMs, source, computerMicVoiceKeyed(),
+                                         {deviceId, deviceName, session});
+    });
+    connect(m_audio, &AudioEngine::inputDeviceChanged, m_micInputLevel,
+            &MicInputLevelController::captureDeviceChanged);
+    connect(m_micInputLevel, &MicInputLevelController::noticeWithdrawn, this, [this] {
+        if (m_panStack) {
+            for (PanadapterApplet* applet : m_panStack->allApplets()) {
+                if (applet && applet->spectrumWidget()) {
+                    applet->spectrumWidget()->removeOverlayMessage(
+                        QStringLiteral("txaudio.quiet-microphone"));
+                }
+            }
+        }
     });
     // The engine sends no blocks between overs, so each edge starts a new judgement.
     connect(&m_radioModel, &RadioModel::operatorTransmitChanged, this, [this](bool) {
@@ -299,7 +317,8 @@ bool MainWindow::computerMicVoiceKeyed() const
                                     tx.daxOn(), pcAudioOn, voiceKeyerPlaying, rade);
 }
 
-void MainWindow::showMicInputNotice(const QString& message, bool canRaise)
+void MainWindow::showMicInputNotice(const QString& message, bool canRaise,
+                                    const QByteArray& deviceId)
 {
     qCInfo(lcAudio).noquote() << "MainWindow:" << message;
     // Painted on the panadapter, which a screen reader cannot read (#3957).
@@ -325,18 +344,19 @@ void MainWindow::showMicInputNotice(const QString& message, bool canRaise)
     QVector<PanadapterOverlayAction> actions;
     actions.append({tr("Open sound settings"), [this] { openSystemSoundSettings(); }});
     if (canRaise) {
-        actions.append({tr("Raise input level..."), [this] { openRaiseInputLevel(); }});
+        actions.append({tr("Raise input level..."),
+                        [this, deviceId] { openRaiseInputLevel(deviceId); }});
     }
     where->showNoticeCard(message, QStringLiteral("txaudio.quiet-microphone"), 20000, actions);
 }
 
-void MainWindow::openRaiseInputLevel()
+void MainWindow::openRaiseInputLevel(const QByteArray& forDevice)
 {
     QWidget* parent = this;
     if (m_radioSetupDialog && m_radioSetupDialog->isActiveWindow()) {
         parent = m_radioSetupDialog;
     }
-    if (!m_micInputLevel->openRaiseDialog(parent)) {
+    if (!m_micInputLevel->openRaiseDialog(parent, forDevice)) {
         statusBar()->showMessage(tr("There is no higher input level to set."), 10000);
     }
 }

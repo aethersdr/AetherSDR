@@ -40,6 +40,10 @@ public:
         return std::nullopt;
     }
 
+    // The window of this transmission is complete; peakDbfs() is its peak.
+    bool  judged() const { return m_judged; }
+    float peakDbfs() const { return m_peakDbfs; }
+
     void transmitEnded()
     {
         m_judged = false;

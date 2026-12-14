@@ -34,7 +34,7 @@ AetherSDR handles sample-rate conversion itself. The microphone is captured at w
 On macOS, **Input Level** shows the system's own input level of the chosen microphone, for example **28 % / 37 dB**. It is the level on the Sound page of the system settings; AetherSDR reads it and never changes it by itself. The line is not shown on Windows and Linux.
 
 - **Open sound settings** opens the system's sound settings.
-- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone.
+- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone. If the level changed while the question was open, nothing is set and the question is asked again with the new level; if the level cannot be read, nothing is set.
 
 ### When a device is plugged in or removed
 
@@ -166,7 +166,7 @@ More causes are listed in [Troubleshooting](./troubleshooting.md).
 
 ### A notice says your microphone is very quiet
 
-The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, before any AetherTX processing or mic gain. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
+The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, measured on the mono signal that is transmitted, before any AetherTX processing or mic gain. Choosing another microphone starts the three seconds again and removes a notice about the previous one. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
 
 1. Press **Open sound settings** on the notice and raise the microphone's input level. On macOS, **Raise input level...** offers to do it for you when the device allows it.
 2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.

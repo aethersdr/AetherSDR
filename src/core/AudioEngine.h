@@ -725,6 +725,14 @@ public:
 #endif
     QAudioDevice outputDevice() const { return m_outputDevice; }
     QAudioDevice inputDevice()  const { return m_inputDevice; }
+    // The capture device in use, safe from any thread. session changes with every
+    // capture stream and device selection.
+    struct MicCaptureDevice {
+        QByteArray id;
+        QString    name;
+        quint64    session{0};
+    };
+    MicCaptureDevice micCaptureDevice() const;
     qsizetype rxBufferBytes() const { return m_rxBufferBytes.load(); }
     qsizetype rxBufferPeakBytes() const { return m_rxBufferPeakBytes.load(); }
     // Sum of queued durations across sources, excluding the device queue.
@@ -908,10 +916,12 @@ signals:
                                              int sampleRate);
 
     void pcMicLevelChanged(float peakDbfs, float avgDbfs);  // client-side PC mic metering
-    // The captured microphone's peak over durationMs, before the AetherTX strip
-    // and every gain. Not emitted while TCI/DAX owns TX audio; tagged
+    // The captured microphone's mono peak over durationMs, before the AetherTX strip
+    // and every gain, with the capture device that produced it. Not emitted while TCI/DAX owns TX audio; tagged
     // EngineGenerated while the test tone replaces the microphone.
-    void micCapturePeakMeasured(float peakDbfs, int durationMs, AetherSDR::TxAudioSource source);
+    void micCapturePeakMeasured(float peakDbfs, int durationMs, AetherSDR::TxAudioSource source,
+                                const QByteArray& deviceId, const QString& deviceName,
+                                quint64 session);
     void txInputDeviceMissingChanged(bool missing);
     void scopeSamplesReady(const QByteArray& monoFloat32Pcm, int sampleRate, bool tx);
     // Emitted on the local TX audio that will feed the radio. For PC mic
@@ -1268,10 +1278,16 @@ private:
     int           m_pcMicSampleCount{0};
     static constexpr int kMicMeterWindowSamples = 24000 / 20;  // ~50ms at 24kHz
 
-    // Raw capture peak, over a ~50 ms window at the device rate (audio thread)
-    void accumulateMicCapturePeak(const TxMicChannelNormalizer::Diagnostics& diagnostics);
+    // Canonical mono capture peak, over a ~50 ms window at the device rate (audio thread)
+    void accumulateMicCapturePeak(const QByteArray& canonical, bool float32,
+                                  const TxMicChannelNormalizer::Diagnostics& diagnostics);
+    void publishMicCaptureDevice(const QAudioDevice& dev);
     float         m_micCapturePeak{0.0f};
     double        m_micCaptureMs{0.0};
+    std::atomic<quint32> m_micCaptureTxEdge{0};
+    quint32       m_micCaptureTxEdgeSeen{0};
+    mutable QMutex   m_micCaptureDeviceMutex;
+    MicCaptureDevice m_micCaptureDevice;
     static constexpr double kMicCaptureWindowMs = 50.0;
 
     QElapsedTimer m_lastRxScopeEmit;

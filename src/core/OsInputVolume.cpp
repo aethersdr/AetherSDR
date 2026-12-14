@@ -2,6 +2,9 @@
 
 #include <QtGlobal>
 
+#include <array>
+#include <cmath>
+
 #ifdef Q_OS_MACOS
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -188,27 +191,52 @@ OsInputVolumeReading OsInputVolume::read(const QByteArray& deviceId) const
     return reading;
 }
 
-bool OsInputVolume::apply(const QByteArray& deviceId, const InputLevelRaise& raise)
+InputLevelApplyResult OsInputVolume::apply(const QByteArray& deviceId,
+                                           const InputLevelRaise& raise)
 {
+    constexpr float kSameLevelDb = 0.5f;
     if (!m_properties || deviceId.isEmpty()) {
-        return false;
+        return InputLevelApplyResult::Unreadable;
     }
     const Control control = Control::Decibels;
-    if (!settable(deviceId, control)) {
-        return false;
-    }
-    const float value = raise.decibels;
     const auto [first, last] = elements(deviceId, control);
-    bool ok = true;
+    if (first > last) {
+        return InputLevelApplyResult::Unreadable;
+    }
+    const auto range = m_properties->decibelRange(deviceId, first);
+    if (!range || raise.decibels > range->second + kSameLevelDb) {
+        return InputLevelApplyResult::Unreadable;
+    }
+    std::array<float, 3> before{};
+    std::optional<float> lowest;
     for (unsigned element = first; element <= last; ++element) {
-        // Only upward: a channel already at or above the target stays there.
         const std::optional<float> current = m_properties->get(deviceId, control, element);
-        if (current && *current >= value) {
+        if (!current || !m_properties->settable(deviceId, control, element)) {
+            return InputLevelApplyResult::Unreadable;
+        }
+        before[element] = *current;
+        if (!lowest || *current < *lowest) {
+            lowest = current;
+        }
+    }
+    if (std::fabs(*lowest - raise.fromDecibels) >= kSameLevelDb) {
+        return InputLevelApplyResult::Changed;
+    }
+    for (unsigned element = first; element <= last; ++element) {
+        if (before[element] >= raise.decibels) {
             continue;
         }
-        ok = m_properties->set(deviceId, control, element, value) && ok;
+        if (!m_properties->set(deviceId, control, element, raise.decibels)) {
+            return InputLevelApplyResult::Refused;
+        }
     }
-    return ok;
+    for (unsigned element = first; element <= last; ++element) {
+        const std::optional<float> now = m_properties->get(deviceId, control, element);
+        if (!now || *now < raise.decibels - kSameLevelDb) {
+            return InputLevelApplyResult::NotVerified;
+        }
+    }
+    return InputLevelApplyResult::Applied;
 }
 
 } // namespace AetherSDR

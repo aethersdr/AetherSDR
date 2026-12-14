@@ -3706,7 +3706,7 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
     connect(dlg, &RadioSetupDialog::txBandSettingsRequested,
             m_txBandAction, &QAction::trigger);
     connect(dlg, &RadioSetupDialog::raiseInputLevelRequested,
-            this, &MainWindow::openRaiseInputLevel);
+            this, [this] { openRaiseInputLevel(); });
     connect(dlg, &RadioSetupDialog::soundSettingsRequested,
             this, &MainWindow::openSystemSoundSettings);
     if (m_micInputLevel) {

@@ -35,6 +35,8 @@ struct MicPeakMeasurement {
 struct InputLevelRaise {
     float decibels{0.0f};
     bool  toMaximum{false};
+    // The level the step was computed from; apply() writes nothing if it moved.
+    float fromDecibels{0.0f};
 };
 
 // One upward step of kLargestRaiseDb, capped at the device maximum, set in dB.
@@ -56,7 +58,7 @@ inline std::optional<InputLevelRaise> proposeInputLevelRaise(
     if (target - *reading.decibels < kSmallestRaiseDb) {
         return std::nullopt;
     }
-    return InputLevelRaise{target, wanted >= *reading.maxDecibels};
+    return InputLevelRaise{target, wanted >= *reading.maxDecibels, *reading.decibels};
 }
 
 } // namespace AetherSDR

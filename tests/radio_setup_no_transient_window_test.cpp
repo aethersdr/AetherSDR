@@ -184,7 +184,9 @@ private slots:
         dialog.refreshInputLevel();
         QCOMPARE(value->text(), QStringLiteral("not reported by this device"));
         QVERIFY(!raise->isEnabled());
-        QVERIFY(raise->accessibleDescription().startsWith(QStringLiteral("Unavailable:")));
+        QCOMPARE(raise->accessibleDescription(),
+                 QStringLiteral("Raise is unavailable if the microphone was silent or the "
+                                "device cannot raise its input level."));
     }
 
     void eqReadoutStaysOwned_data()

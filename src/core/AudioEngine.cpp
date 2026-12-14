@@ -2029,6 +2029,8 @@ AudioEngine::AudioEngine(QObject* parent)
             if (dev.id() == savedInId) { m_inputDevice = dev; break; }
         }
     }
+    publishMicCaptureDevice(m_inputDevice.isNull() ? QMediaDevices::defaultAudioInput()
+                                                   : m_inputDevice);
 
     AudioSummaryLogger::logStartupEnvironment(
         DeviceDiagnostics::buildAudioStartupSnapshot(this, QJsonObject{}));
@@ -8901,36 +8903,67 @@ void AudioEngine::accumulatePcMicMeterInt16Stereo(const QByteArray& int16stereo)
     }
 }
 
-void AudioEngine::accumulateMicCapturePeak(const TxMicChannelNormalizer::Diagnostics& diagnostics)
+void AudioEngine::publishMicCaptureDevice(const QAudioDevice& dev)
 {
-    if (diagnostics.frames <= 0 || diagnostics.inputSampleRate <= 0) {
+    m_micCapturePeak = 0.0f;
+    m_micCaptureMs = 0.0;
+    const QMutexLocker lock(&m_micCaptureDeviceMutex);
+    m_micCaptureDevice = {dev.id(), dev.description(), m_micCaptureDevice.session + 1};
+}
+
+AudioEngine::MicCaptureDevice AudioEngine::micCaptureDevice() const
+{
+    const QMutexLocker lock(&m_micCaptureDeviceMutex);
+    return m_micCaptureDevice;
+}
+
+void AudioEngine::accumulateMicCapturePeak(const QByteArray& canonical, bool float32,
+                                           const TxMicChannelNormalizer::Diagnostics& diagnostics)
+{
+    const int sampleRate = diagnostics.inputSampleRate;
+    const int bytesPerSample = float32 ? int(sizeof(float)) : int(sizeof(int16_t));
+    const int frames = int(canonical.size() / (2 * bytesPerSample));
+    if (frames <= 0 || sampleRate <= 0) {
         return;
     }
-    // Measured only while we transmit: capture also runs on receive for the
-    // PC-mic meter, and the window must start at the key, not before it.
+    // Capture also runs on receive for the PC-mic meter; a window starts at the key.
     // RADE encodes the microphone even in DAX TX mode.
+    const quint32 txEdge = m_micCaptureTxEdge.load(std::memory_order_acquire);
     const bool daxOwnsTx = m_daxTxMode && !m_radeMode.load(std::memory_order_acquire);
-    if (!m_transmitting.load(std::memory_order_acquire) || daxOwnsTx
-        || m_txMicHeld.load(std::memory_order_acquire)) {
+    if (txEdge != m_micCaptureTxEdgeSeen || !m_transmitting.load(std::memory_order_acquire)
+        || daxOwnsTx || m_txMicHeld.load(std::memory_order_acquire)) {
+        m_micCaptureTxEdgeSeen = txEdge;
         m_micCapturePeak = 0.0f;
         m_micCaptureMs = 0.0;
+    }
+    if (!m_transmitting.load(std::memory_order_acquire) || daxOwnsTx
+        || m_txMicHeld.load(std::memory_order_acquire)) {
         return;
     }
-    float peak = std::max(diagnostics.leftPeak, diagnostics.rightPeak);
-    if (diagnostics.selectedMode == TxMicChannelNormalizer::ChannelMode::Left) {
-        peak = diagnostics.leftPeak;
-    } else if (diagnostics.selectedMode == TxMicChannelNormalizer::ChannelMode::Right) {
-        peak = diagnostics.rightPeak;
+    // The canonical block is the transmitted mono, duplicated: read one side, before any gain.
+    float peak = 0.0f;
+    if (float32) {
+        const auto* samples = reinterpret_cast<const float*>(canonical.constData());
+        for (int i = 0; i < frames; ++i) {
+            peak = std::max(peak, std::fabs(samples[i * 2]));
+        }
+    } else {
+        const auto* samples = reinterpret_cast<const int16_t*>(canonical.constData());
+        for (int i = 0; i < frames; ++i) {
+            peak = std::max(peak, std::fabs(samples[i * 2] / 32768.0f));
+        }
     }
     m_micCapturePeak = std::max(m_micCapturePeak, peak);
-    m_micCaptureMs += 1000.0 * diagnostics.frames / diagnostics.inputSampleRate;
+    m_micCaptureMs += 1000.0 * frames / sampleRate;
     if (m_micCaptureMs < kMicCaptureWindowMs) {
         return;
     }
     const TxAudioSource source = m_clientTxTestTone && m_clientTxTestTone->isEnabled()
         ? TxAudioSource::EngineGenerated : TxAudioSource::Microphone;
+    const MicCaptureDevice device = micCaptureDevice();
     emit micCapturePeakMeasured(TxMicChannelNormalizer::dbfs(m_micCapturePeak),
-                                qRound(m_micCaptureMs), source);
+                                qRound(m_micCaptureMs), source, device.id, device.name,
+                                device.session);
     m_micCapturePeak = 0.0f;
     m_micCaptureMs = 0.0;
 }
@@ -9180,6 +9213,7 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
         qCWarning(lcAudio) << "AudioEngine: no audio input device available";
         return false;
     }
+    publishMicCaptureDevice(dev);
 
     qCDebug(lcAudio) << "AudioEngine: input device caps:"
         << dev.minimumSampleRate() << "-" << dev.maximumSampleRate() << "Hz"
@@ -9903,7 +9937,7 @@ void AudioEngine::onTxAudioReady()
         return;
     }
     logTxInputChannelDiagnostics(channelDiagnostics, "TX mic");
-    accumulateMicCapturePeak(channelDiagnostics);
+    accumulateMicCapturePeak(data, capturedFloat32, channelDiagnostics);
 
     // RADE remains a fixed 24 kHz island. Voice skips this block and enters
     // TxVoiceProcessor at the negotiated device rate. Do not call
@@ -10308,6 +10342,7 @@ void AudioEngine::setInputDevice(const QAudioDevice& dev, AudioDeviceSelection s
 {
     m_inputDevice = dev;
     qCDebug(lcAudio) << "AudioEngine: input device set to" << dev.description();
+    publishMicCaptureDevice(dev.isNull() ? QMediaDevices::defaultAudioInput() : dev);
 
     if (persistsAudioDeviceSelection(selection)) {
         auto& s = AppSettings::instance();
@@ -10546,6 +10581,7 @@ void AudioEngine::setTransmitting(bool tx)
 {
     if (m_transmitting == tx) return;
     m_transmitting = tx;
+    m_micCaptureTxEdge.fetch_add(1, std::memory_order_acq_rel);
 
     // A new over always starts with a live mic, whatever ended the last one.
     if (tx) m_txMicHeld.store(false, std::memory_order_release);

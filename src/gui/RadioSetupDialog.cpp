@@ -6116,8 +6116,8 @@ QWidget* RadioSetupDialog::buildAudioTab()
             raiseBtn->setEnabled(canRaise);
             const QString why = canRaise
                 ? tr("Set a higher system input level, after you confirm it.")
-                : tr("Unavailable: there is no higher level to set from here. A transmission "
-                     "with a quiet microphone measures how much more is needed.");
+                : tr("Raise is unavailable if the microphone was silent or the device cannot "
+                     "raise its input level.");
             raiseBtn->setToolTip(why);
             raiseBtn->setAccessibleDescription(why);
         };

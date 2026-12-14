@@ -887,6 +887,14 @@ void PanadapterMessageOverlay::updateActionButtons(Item& item)
     const QPoint origin(box.left() + kIconColumnWidth + 8,
                         box.bottom() + 1 - kCardPaddingBottom - height);
     for (int i = 0; i < item.actionButtons.size(); ++i) {
+        const QString& label = item.message.actions[i].label;
+        if (item.actionButtons[i]->text() != label) {
+            item.actionButtons[i]->setText(label);
+            item.actionButtons[i]->setAccessibleName(label);
+        }
+        if (item.actionButtons[i]->accessibleDescription() != item.message.detail) {
+            item.actionButtons[i]->setAccessibleDescription(item.message.detail);
+        }
         item.actionButtons[i]->setGeometry(rects[i].translated(origin));
         item.actionButtons[i]->show();
         item.actionButtons[i]->raise();

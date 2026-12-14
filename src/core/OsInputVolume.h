@@ -27,6 +27,14 @@ public:
                                                                 unsigned element) const = 0;
 };
 
+enum class InputLevelApplyResult {
+    Applied,     // written, and every channel read back at or above the target
+    Unreadable,  // the device, its range or a channel could not be read; nothing written
+    Changed,     // the level is no longer the one the raise was computed from; nothing written
+    Refused,     // the system refused a write
+    NotVerified, // written, but a channel did not read back at the target
+};
+
 // Reads and sets a capture device's system input level. A platform without a
 // property backend is unsupported(): nothing is read and nothing is set.
 // apply() is the only write and runs on a confirmed operator action only.
@@ -38,7 +46,7 @@ public:
 
     bool supported() const { return m_properties != nullptr; }
     OsInputVolumeReading read(const QByteArray& deviceId) const;
-    bool apply(const QByteArray& deviceId, const InputLevelRaise& raise);
+    InputLevelApplyResult apply(const QByteArray& deviceId, const InputLevelRaise& raise);
 
 private:
     using Control = InputVolumeProperties::Control;

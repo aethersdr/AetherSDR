@@ -61,18 +61,26 @@ private:
     FakeMic* m_mic;
 };
 
+const MicInputLevelController::Device kTestMic{"uid", QStringLiteral("Test Mic"), 1};
+
 std::unique_ptr<MicInputLevelController> controllerFor(FakeMic& mic)
 {
     return std::make_unique<MicInputLevelController>(
         std::make_unique<OsInputVolume>(std::make_unique<FakeProperties>(&mic)),
-        [] { return MicInputLevelController::Device{"uid", QStringLiteral("Test Mic")}; });
+        [] { return kTestMic; });
+}
+
+void captureMs(MicInputLevelController& controller, float peakDbfs, int ms,
+               const MicInputLevelController::Device& device = kTestMic)
+{
+    for (int elapsed = 0; elapsed < ms; elapsed += 50) {
+        controller.addCaptureBlock(peakDbfs, 50, TxAudioSource::Microphone, true, device);
+    }
 }
 
 void quietOver(MicInputLevelController& controller, float peakDbfs)
 {
-    for (int i = 0; i < 80; ++i) {
-        controller.addCaptureBlock(peakDbfs, 50, TxAudioSource::Microphone, true);
-    }
+    captureMs(controller, peakDbfs, 4000);
 }
 
 QPushButton* button(CanonMessageBox* box, const char* name)
@@ -111,7 +119,7 @@ private slots:
     {
         MicInputLevelController controller(
             std::make_unique<OsInputVolume>(nullptr),
-            [] { return MicInputLevelController::Device{"uid", QStringLiteral("Test Mic")}; });
+            [] { return kTestMic; });
         QSignalSpy quiet(&controller, &MicInputLevelController::microphoneQuiet);
         quietOver(controller, -38.0f);
         QCOMPARE(quiet.count(), 1);
@@ -235,6 +243,87 @@ private slots:
         QVERIFY(!controller->proposal());
         QVERIFY(!controller->openRaiseDialog(nullptr));
         QCOMPARE(mic.writes, 0);
+    }
+
+    void levelChangedBeforeConfirmWritesNothingAndAsksAgain()
+    {
+        FakeMic mic;
+        const auto controller = controllerFor(mic);
+        quietOver(*controller, -38.0f);
+        QSignalSpy finished(controller.get(), &MicInputLevelController::raiseFinished);
+        QPointer<CanonMessageBox> box = controller->openRaiseDialog(nullptr);
+        QVERIFY(box);
+        QVERIFY(box->accessibleDescription().contains(QStringLiteral("Set it to 49 dB?")));
+        mic.decibels = 18.0f;
+        button(box, "micInputLevelRaiseConfirm")->click();
+        QCOMPARE(mic.writes, 0);
+        QCOMPARE(*mic.decibels, 18.0f);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toBool(), false);
+        QTRY_VERIFY(!box);
+        QPointer<CanonMessageBox> again = controller->openRaiseDialog(nullptr);
+        QVERIFY(again);
+        QVERIFY(again->accessibleDescription().contains(QStringLiteral("Set it to 30 dB?")));
+        button(again, "micInputLevelRaiseConfirm")->click();
+        QCOMPARE(mic.writes, 1);
+        QCOMPARE(*mic.decibels, 30.0f);
+    }
+
+    void unreadableLevelAtConfirmWritesNothing()
+    {
+        FakeMic mic;
+        const auto controller = controllerFor(mic);
+        quietOver(*controller, -38.0f);
+        QSignalSpy finished(controller.get(), &MicInputLevelController::raiseFinished);
+        QPointer<CanonMessageBox> box = controller->openRaiseDialog(nullptr);
+        QVERIFY(box);
+        mic.decibels.reset();
+        button(box, "micInputLevelRaiseConfirm")->click();
+        QCOMPARE(mic.writes, 0);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toBool(), false);
+        QCOMPARE(finished.first().at(1).toString(),
+                 QStringLiteral("The input level of Test Mic could not be read, so nothing "
+                                "was set."));
+    }
+
+    void measurementStaysWithItsDevice()
+    {
+        FakeMic mic;
+        MicInputLevelController::Device current = kTestMic;
+        MicInputLevelController controller(
+            std::make_unique<OsInputVolume>(std::make_unique<FakeProperties>(&mic)),
+            [&current] { return current; });
+        QSignalSpy quiet(&controller, &MicInputLevelController::microphoneQuiet);
+        QSignalSpy withdrawn(&controller, &MicInputLevelController::noticeWithdrawn);
+        const MicInputLevelController::Device other{"uid-b", QStringLiteral("Other Mic"), 2};
+        captureMs(controller, -38.0f, 2950);
+        current = other;
+        captureMs(controller, -80.0f, 50, other);
+        QCOMPARE(quiet.count(), 0);
+
+        current = kTestMic;
+        captureMs(controller, -38.0f, 4000);
+        QCOMPARE(quiet.count(), 1);
+        QCOMPARE(quiet.first().at(2).toByteArray(), QByteArray("uid"));
+        current = other;
+        controller.captureDeviceChanged();
+        QCOMPARE(withdrawn.count(), 1);
+        QVERIFY(!controller.openRaiseDialog(nullptr, "uid"));
+        QCOMPARE(mic.writes, 0);
+    }
+
+    void normalOverAfterSilentOneOffersRaiseAgain()
+    {
+        FakeMic mic;
+        const auto controller = controllerFor(mic);
+        quietOver(*controller, -75.0f);
+        QVERIFY(!controller->proposal());
+        controller->transmitEnded();
+        QSignalSpy quiet(controller.get(), &MicInputLevelController::microphoneQuiet);
+        captureMs(*controller, -10.0f, 4000);
+        QCOMPARE(quiet.count(), 0);
+        QVERIFY(controller->proposal());
     }
 
     void refusedWriteIsReported()
