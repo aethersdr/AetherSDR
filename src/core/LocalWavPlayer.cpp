@@ -91,9 +91,10 @@ bool LocalWavPlayer::play(const QString& path, QString& error)
         AudioFormatNegotiator::kInternalRate,
         /*bluetoothHfp=*/false, /*preferredRateOverride=*/0,
         AudioFormatNegotiator::FormatPreference::Int16First);
+    const int channels = AudioDeviceNegotiator::localPlaybackChannels(dev);
     for (const QAudioFormat& cand : ladder) {
         QAudioFormat c = cand;
-        c.setChannelCount(2);
+        c.setChannelCount(channels);
         if (dev.isFormatSupported(c)) { fmt = c; haveFormat = true; break; }
     }
     if (!haveFormat) {
@@ -101,21 +102,29 @@ bool LocalWavPlayer::play(const QString& path, QString& error)
         return false;
     }
 
-    // Mono at the device rate, duplicated to both channels in the sink's format.
+    // Resample once and duplicate the mono signal when the sink uses stereo.
     const QByteArray atRate = resampleMono(mono, fileRate, fmt.sampleRate());
     const auto* src = reinterpret_cast<const float*>(atRate.constData());
     const qsizetype frames = atRate.size() / qsizetype(sizeof(float));
     if (fmt.sampleFormat() == QAudioFormat::Float) {
-        m_pcm.resize(frames * 2 * qsizetype(sizeof(float)));
-        auto* dst = reinterpret_cast<float*>(m_pcm.data());
-        for (qsizetype i = 0; i < frames; ++i)
-            dst[2 * i] = dst[2 * i + 1] = src[i];
+        if (channels == 1) {
+            m_pcm = atRate;
+        } else {
+            m_pcm.resize(frames * fmt.bytesPerFrame());
+            auto* dst = reinterpret_cast<float*>(m_pcm.data());
+            for (qsizetype i = 0; i < frames; ++i) {
+                dst[2 * i] = dst[2 * i + 1] = src[i];
+            }
+        }
     } else {
-        m_pcm.resize(frames * 2 * qsizetype(sizeof(qint16)));
+        m_pcm.resize(frames * fmt.bytesPerFrame());
         auto* dst = reinterpret_cast<qint16*>(m_pcm.data());
         for (qsizetype i = 0; i < frames; ++i) {
             const auto v = static_cast<qint16>(std::lround(std::clamp(src[i], -1.0f, 1.0f) * 32767.0f));
-            dst[2 * i] = dst[2 * i + 1] = v;
+            dst[channels * i] = v;
+            if (channels == 2) {
+                dst[channels * i + 1] = v;
+            }
         }
     }
 

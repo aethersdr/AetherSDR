@@ -431,6 +431,9 @@ bool CwSidetonePortAudioSink::start(const QAudioDevice& device,
     PaStreamParameters outParams{};
     outParams.device = devIdx;
     outParams.channelCount = 2;
+#ifdef Q_OS_LINUX
+    if (devInfo->maxOutputChannels == 1) { outParams.channelCount = 1; }
+#endif
     outParams.sampleFormat = paFloat32;
     outParams.hostApiSpecificStreamInfo = nullptr;
 
@@ -466,6 +469,7 @@ bool CwSidetonePortAudioSink::start(const QAudioDevice& device,
 
     // Store generator BEFORE opening so the very first callback (which
     // can fire before Pa_OpenStream returns on some platforms) sees it.
+    m_channels = outParams.channelCount;
     m_generator.store(generator, std::memory_order_release);
     generator->setSampleRateHz(static_cast<int>(sampleRate));
 
@@ -573,14 +577,15 @@ int CwSidetonePortAudioSink::paCallback(const void* /*input*/,
 
     // Always start from silence — PortAudio doesn't guarantee zeroed
     // buffers and the generator mixes additively.
-    std::memset(dst, 0, frameCount * 2 * sizeof(float));
-
     auto* gen = self->m_generator.load(std::memory_order_acquire);
-    if (gen) gen->process(dst, static_cast<int>(frameCount));
+    const int channels = self->m_channels;
+    const unsigned long samples = frameCount * static_cast<unsigned long>(channels);
+    std::memset(dst, 0, samples * sizeof(float));
+    if (gen) gen->process(dst, static_cast<int>(frameCount), channels);
 
-    self->m_edgeProbe.scan(dst, static_cast<int>(frameCount));
+    self->m_edgeProbe.scan(dst, static_cast<int>(frameCount), channels);
     float peak = 0.0f;
-    for (unsigned long i = 0; i < frameCount * 2; ++i) {
+    for (unsigned long i = 0; i < samples; ++i) {
         const float a = dst[i] < 0 ? -dst[i] : dst[i];
         if (a > peak) peak = a;
     }

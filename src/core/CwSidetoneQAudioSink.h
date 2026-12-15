@@ -56,6 +56,7 @@ private:
     // buffer; the chosen format is stored to keep the pump hot path branchless.
     QAudioFormat::SampleFormat m_sampleFormat{QAudioFormat::Float};
     QByteArray           m_scratch;
+    int                  m_channels{2};
 };
 
 } // namespace AetherSDR

@@ -67,6 +67,7 @@ private:
     bool                               m_fallbackOccurred{false};
     QString                            m_fallbackReason;
     bool                               m_paInitialized{false};
+    int                                m_channels{2};
 };
 
 } // namespace AetherSDR

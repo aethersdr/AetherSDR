@@ -29,6 +29,16 @@ QAudioFormat makeFormat(int rate, AFN::SampleFmt fmt, int channels)
     return f;
 }
 
+int localPlaybackChannels([[maybe_unused]] const QAudioDevice& dev)
+{
+#ifdef Q_OS_LINUX
+    if (dev.maximumChannelCount() == 1) {
+        return 1;
+    }
+#endif
+    return 2;
+}
+
 AFN::DeviceCaps probe(const QAudioDevice& dev, AFN::Direction /* dir */, AFN::TargetOs os,
                       bool bluetoothHfp, int preferredRateOverride)
 {
