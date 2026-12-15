@@ -39,9 +39,17 @@ Rules that come with the store:
   support a credential is session-only via
   `AppSettings::setSessionCredential()`. The known credential names live in
   ONE table — `src/core/SettingsCredentialPolicy.h` — shared by the import
-  exodus, the export sanitizer, the `setValue()` seam guard, and the CLI, so
-  add new credentials THERE. Follow the patterns in
-  `MqttSettings`/`AutomationBridgeSettings`/`CopyAssistSettings`.
+  exodus, the export sanitizer, the `setValue()` seam guard, the `--config`
+  CLI, and the Settings Browser. Add new credential names there. Follow the
+  patterns in `MqttSettings`/`AutomationBridgeSettings`/`CopyAssistSettings`.
+  The Settings Browser uses the same secret checks to mask values and disable
+  editing. It masks credential keys and uses
+  `SettingsSanitizer::containsSecretField()` for structured values. Masked flat
+  rows are read-only, and the document viewer disables **Edit Raw JSON…** for
+  masked documents. Editing a masked value would save the placeholder over
+  the stored value. `setRadioFeature()` does not have the credential guard
+  that `setValue()` has, so feature writers must keep credentials out of the
+  documents they save.
 - The legacy XML file (`AetherSDR.settings`) is a **frozen snapshot** from the
   one-time import — never write to it, never delete it outside Reset Settings.
 - Pre-`QApplication` code reads via `SettingsBootstrap::readValue()` and paths
