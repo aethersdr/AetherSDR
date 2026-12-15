@@ -7,6 +7,7 @@
 #include "TestSettingsProfile.h"
 // AutomationServer's QPointer members require these complete types.
 #include "core/AudioEngine.h"
+#include "core/ClientQuindarTone.h"
 #include "core/QsoRecorder.h"
 #include "core/AutomationServer.h"
 #include "core/IConnectionAutomation.h"
@@ -24,6 +25,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -669,6 +671,55 @@ void fmRepeaterAndTransmit()
     check(ok(send("slice clearfixture 0")), "slice fixture is removed again");
 }
 
+void quindarSnapshot()
+{
+    ClientQuindarTone tone;
+    RadioModel radio;
+    AutomationServer server;
+    server.setRadioModel(&radio);
+    const auto snapshot = [&] {
+        return Access::request(server, QByteArrayLiteral("get transmit"))
+            .value(QStringLiteral("transmit")).toObject();
+    };
+    const QJsonObject unattached = snapshot();
+    check(!unattached.isEmpty() && !unattached.contains(QStringLiteral("quindarPhase"))
+              && !unattached.contains(QStringLiteral("quindarActive")),
+          QStringLiteral("unattached transmit model omits Quindar"), unattached);
+
+    tone.setEnabled(true);
+    tone.setStyle(ClientQuindarTone::Style::Tone);
+    tone.setDurationMs(20);
+    tone.prepare(48'000);
+    radio.transmitModel().setQuindarTone(&tone);
+    const auto checkPhase = [&](const char* phase, bool active) {
+        const QJsonObject reply = snapshot();
+        const QJsonValue playing = reply.value(QStringLiteral("quindarActive"));
+        check(reply.value(QStringLiteral("quindarPhase")).toString() == QLatin1String(phase)
+                  && playing.isBool() && playing.toBool() == active,
+              QStringLiteral("Quindar snapshot reports %1").arg(QLatin1String(phase)), reply);
+    };
+    checkPhase("idle", false);
+    tone.startIntro();
+    checkPhase("engaging", true);
+    const QJsonObject property = Access::request(server, QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("get")},
+        {QStringLiteral("model"), QStringLiteral("transmit")},
+        {QStringLiteral("property"), QStringLiteral("quindarPhase")},
+    });
+    check(ok(property) && property.value(QStringLiteral("value")).toString() == QLatin1String("engaging"),
+          QStringLiteral("Quindar phase is accessible through a property query"), property);
+
+    std::array<float, 4801> audio{};
+    tone.process(audio.data(), static_cast<int>(audio.size()), 1);
+    checkPhase("live", false);
+    tone.startOutro();
+    checkPhase("disengaging", true);
+    tone.process(audio.data(), static_cast<int>(audio.size()), 1);
+    checkPhase("idle", false);
+    check(!radio.transmitModel().isMox() && !radio.transmitModel().isTransmitting(),
+          QStringLiteral("reading Quindar keeps the transmitter idle"));
+}
+
 void dexpOmittedOnSim()
 {
     RadioModel radio;
@@ -807,6 +858,7 @@ int main(int argc, char** argv)
     bridgeRevoked();
     deferredConnectFailures();
     fmRepeaterAndTransmit();
+    quindarSnapshot();
     dexpOmittedOnSim();
     netReminderBridge();
     titleBarAndAppletDeferral();

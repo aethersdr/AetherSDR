@@ -920,6 +920,11 @@ uses `radio.iaru_region` and `slices[].chain_mode` for the same observations.
 Add a trailing **property** name to any single-object form to get just that
 field: `get slice active mode` → `{"value":"LSB"}`.
 
+`get transmit` reports `quindarPhase` as `idle`, `engaging`, `live`, or
+`disengaging` when the transmit model has a Quindar generator. `quindarActive`
+is true during the intro (`engaging`) and outro (`disengaging`). Both values
+describe the local generator. Use `transmitting` to read the radio's keying state.
+
 For `get audio`, `receivePresentationOutputSignalEmitCount` counts output
 chunks dispatched to Receive Presentation Sync analysis, while
 `receivePresentationOutputSignalSuppressedCount` counts non-empty output chunks
