@@ -80,10 +80,10 @@ void testRetention(const QString& root, LogManager& manager)
           "log retention reads each saved override");
 
     const QDateTime now = QDateTime::currentDateTime();
-    const auto addFile = [&](const QDir& dir, const QString& name, int daysAgo, qint64 bytes) {
+    const auto addFile = [&](const QDir& dir, const QString& name, int hoursAgo, qint64 bytes) {
         QFile file(dir.filePath(name));
         check(file.open(QIODevice::WriteOnly) && file.resize(bytes)
-                  && file.setFileTime(now.addDays(-daysAgo), QFileDevice::FileModificationTime),
+                  && file.setFileTime(now.addSecs(-3600LL * hoursAgo), QFileDevice::FileModificationTime),
               "create dated retention fixture");
     };
     const auto logName = [](int index) {
@@ -95,16 +95,18 @@ void testRetention(const QString& root, LogManager& manager)
 
     check(QDir(root).mkdir(QStringLiteral("age")), "create age retention fixture directory");
     const QDir byAge(QDir(root).filePath(QStringLiteral("age")));
-    const QList<int> ages{0, 1, 3, 8, 10};
+    // Names ascend with time, as real logs do, and the nearest fixtures sit
+    // half a day either side of the six-day cutoff.
+    const QList<int> ages{240, 156, 132, 24, 0};
     for (int i = 0; i < ages.size(); ++i) {
         addFile(byAge, logName(i), ages.at(i), 32);
     }
     const QString other = QStringLiteral("other.log");
     const QString readme = QStringLiteral("README.md");
-    addFile(byAge, other, 10, 32);
-    addFile(byAge, readme, 10, 32);
+    addFile(byAge, other, 240, 32);
+    addFile(byAge, readme, 240, 32);
     manager.pruneOldLogs(byAge.absolutePath());
-    check(matchingLogs(byAge) == QStringList({logName(0), logName(1), logName(2)}),
+    check(matchingLogs(byAge) == QStringList({logName(2), logName(3), logName(4)}),
           "age pruning removes expired logs and preserves recent logs");
     check(byAge.exists(other) && byAge.exists(readme),
           "pruning ignores filenames outside the timestamped log pattern");
@@ -114,17 +116,27 @@ void testRetention(const QString& root, LogManager& manager)
     const QDir bySize(QDir(root).filePath(QStringLiteral("size")));
     constexpr qint64 kMiB = 1024 * 1024;
     for (int i = 0; i < 10; ++i) {
-        addFile(bySize, logName(i), i + 10, kMiB);
+        addFile(bySize, logName(i), 24 * (19 - i), kMiB);
     }
     manager.pruneOldLogs(bySize.absolutePath());
-    check(matchingLogs(bySize) == QStringList({logName(0), logName(1), logName(2),
-                                              logName(3), logName(4)}),
+    check(matchingLogs(bySize) == QStringList({logName(5), logName(6), logName(7),
+                                              logName(8), logName(9)}),
           "size pruning keeps the newest five MiB even when the age cap is disabled");
 
     settings.setValue(key, QStringLiteral("{\"RetentionDays\":7,\"RetentionMaxTotalMb\":1}"));
     manager.pruneOldLogs(bySize.absolutePath());
-    check(matchingLogs(bySize) == QStringList({logName(0), logName(1)}),
+    check(matchingLogs(bySize) == QStringList({logName(8), logName(9)}),
           "the newest two logs survive both limits");
+
+    settings.setValue(key, QStringLiteral("{\"RetentionDays\":7,\"RetentionMaxTotalMb\":3}"));
+    check(QDir(root).mkdir(QStringLiteral("both")), "create combined retention fixture directory");
+    const QDir byBoth(QDir(root).filePath(QStringLiteral("both")));
+    for (int i = 0; i < 5; ++i) {
+        addFile(byBoth, logName(i), 24 * (4 - i) + 12, kMiB);
+    }
+    manager.pruneOldLogs(byBoth.absolutePath());
+    check(matchingLogs(byBoth) == QStringList({logName(2), logName(3), logName(4)}),
+          "the size cap still applies to logs inside the age limit");
 
     check(QDir(root).mkdir(QStringLiteral("empty")), "create empty retention fixture directory");
     const QString empty = QDir(root).filePath(QStringLiteral("empty"));
@@ -133,6 +145,7 @@ void testRetention(const QString& root, LogManager& manager)
     manager.pruneOldLogs(missing);
     check(QDir(empty).isEmpty() && !QFileInfo::exists(missing),
           "pruning empty and missing directories has no filesystem effect");
+    settings.remove(key);
 }
 } // namespace
 
@@ -180,6 +193,9 @@ int main(int argc, char** argv)
         manager.flushLog();
     }
     check(manager.logCounters().rotationCount == 1, "real writer rotates at the configured cap");
+    // Rotation runs after the batch that carried the last flush, so one more
+    // flush waits until the writer has published the path and moved the alias.
+    manager.flushLog();
     const QString rotated = manager.logFilePath();
     check(rotated != first && QFileInfo(rotated).fileName().startsWith("aethersdr-"),
           "rotation publishes a fresh timestamped path");
@@ -225,6 +241,35 @@ int main(int argc, char** argv)
     manager.flushLog();
     check(hasMarker(direct, "direct-marker") && !QFileInfo(direct).isSymLink(),
           "alias management never replaces a live direct log");
+    manager.shutdownLogging();
+
+    // Every timestamp the rotation can pick in the next two minutes is taken,
+    // so the rotated log must take the -1 suffix instead of truncating one.
+    const QString collisionDir = profile.path() + QStringLiteral("/collision");
+    check(QDir().mkpath(collisionDir), "create same-second collision directory");
+    const QByteArray seeded("seeded log\n");
+    const QDateTime seedFrom = QDateTime::currentDateTime().addSecs(-5);
+    bool seededAll = true;
+    for (int s = 0; s <= 125; ++s) {
+        QFile seed(collisionDir + QStringLiteral("/aethersdr-%1.log").arg(
+            seedFrom.addSecs(s).toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+        seededAll = seededAll && seed.open(QIODevice::WriteOnly) && seed.write(seeded) == seeded.size();
+    }
+    check(seededAll, "seed a log for every timestamp the rotation can pick");
+    check(manager.startLogging(collisionDir + QStringLiteral("/aethersdr-20000105-000000.log"), false),
+          "start logging beside the seeded timestamps");
+    for (int i = 0; i < 24 && manager.logCounters().rotationCount == 0; ++i) {
+        manager.enqueueMessage(QtWarningMsg, context, padding);
+        manager.flushLog();
+    }
+    manager.flushLog(); // wait for the rotation to publish its path
+    const QString suffixed = manager.logFilePath();
+    const QString suffix = QStringLiteral("-1.log");
+    const QString taken = suffixed.left(suffixed.size() - suffix.size()) + QStringLiteral(".log");
+    QFile takenLog(taken);
+    check(manager.logCounters().rotationCount == 1 && suffixed.endsWith(suffix)
+              && takenLog.open(QIODevice::ReadOnly) && takenLog.readAll() == seeded,
+          "a same-second rotation takes the next suffix and leaves the existing log intact");
     manager.shutdownLogging();
 
 #ifdef Q_OS_UNIX
@@ -280,6 +325,8 @@ int main(int argc, char** argv)
             manager.enqueueMessage(QtWarningMsg, context, padding);
             manager.flushLog();
         }
+        // As after the first rotation: wait for the path and the alias.
+        manager.flushLog();
         const QString recovered = manager.logFilePath();
         check(recovered != kept, "rotation recovers once the directory is writable");
         check(QFileInfo(lockedDir + QStringLiteral("/aethersdr.log")).symLinkTarget() == recovered,

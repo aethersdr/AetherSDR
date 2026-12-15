@@ -392,8 +392,9 @@ void testRotationPreservesBatchBoundaries(const QString& dir)
     const QString second = dir + QStringLiteral("/rotation-second.log");
     const QString padding(4096, QLatin1Char('x'));
     const QString batchLine = QStringLiteral("full-batch-marker ") + QString(48, QLatin1Char('x'));
-    // The size cap is crossed early in a 256-entry batch. Hold the first
-    // rotation callback until the entire batch and one extra line are queued.
+    // The size cap is crossed early in a 256-entry batch (kMaxBatchEntries in
+    // AsyncLogWriter.cpp). Hold the first rotation callback until the entire
+    // batch and one extra line are queued.
     constexpr int kBatchEntries = 256;
     constexpr int kWaitMs = 5000;
     QSemaphore initialReached;
@@ -446,29 +447,38 @@ void testRotationPreservesBatchBoundaries(const QString& dir)
                && readAll(second).count("next-batch-marker") == 1);
 }
 
-void testEmptyRotationDestinationDisablesRotation(const QString& dir)
+void testDeclinedRotationDestinationDisablesRotation(const QString& dir)
 {
-    const QString path = dir + QStringLiteral("/rotation-empty-choice.log");
-    QStringList oldPaths;
-    AsyncLogWriter writer;
-    writer.setRotationConfig(4096, [&](const QString& current) {
-        oldPaths.append(current);
-        return QString{};
-    });
-    const bool started = writer.start(path, false);
-    report("empty rotation fixture starts", started);
-    if (!started) {
-        return;
+    // An empty destination and the current path both decline the rotation.
+    for (const bool returnCurrentPath : {false, true}) {
+        const QString path = dir + (returnCurrentPath
+                                        ? QStringLiteral("/rotation-same-choice.log")
+                                        : QStringLiteral("/rotation-empty-choice.log"));
+        QStringList oldPaths;
+        AsyncLogWriter writer;
+        writer.setRotationConfig(4096, [&](const QString& current) {
+            oldPaths.append(current);
+            return returnCurrentPath ? current : QString{};
+        });
+        const bool started = writer.start(path, false);
+        report(returnCurrentPath ? "same-path rotation fixture starts"
+                                 : "empty rotation fixture starts",
+               started);
+        if (!started) {
+            continue;
+        }
+        const QString message = QStringLiteral("append-after-decline ") + QString(4096, QLatin1Char('x'));
+        for (int i = 0; i < 4; ++i) {
+            appendRotationLine(writer, message);
+            writer.flush();
+        }
+        writer.shutdown();
+        report(returnCurrentPath
+                   ? "the current path as destination resubmits no rotation and appends every line"
+                   : "an empty destination resubmits no rotation and appends every line",
+               oldPaths == QStringList({path}) && writer.counters().rotationCount == 0
+                   && readAll(path).count("append-after-decline") == 4);
     }
-    const QString message = QStringLiteral("append-after-empty ") + QString(4096, QLatin1Char('x'));
-    for (int i = 0; i < 4; ++i) {
-        appendRotationLine(writer, message);
-        writer.flush();
-    }
-    writer.shutdown();
-    report("an empty destination resubmits no rotation and appends every line",
-           oldPaths == QStringList({path}) && writer.counters().rotationCount == 0
-               && readAll(path).count("append-after-empty") == 4);
 }
 
 void testRotationRetriesAfterDestinationFailure(const QString& dir)
@@ -483,6 +493,7 @@ void testRotationRetriesAfterDestinationFailure(const QString& dir)
         return;
     }
     QStringList oldPaths;
+    QStringList openedPaths;
     QSemaphore firstAttempt;
     QSemaphore recoveredOpened;
     AsyncLogWriter writer;
@@ -494,6 +505,7 @@ void testRotationRetriesAfterDestinationFailure(const QString& dir)
         }
         return oldPaths.size() == 2 ? recovered : QString{};
     }, [&](const QString& opened) {
+        openedPaths.append(opened);
         if (opened == recovered) {
             recoveredOpened.release();
         }
@@ -519,6 +531,7 @@ void testRotationRetriesAfterDestinationFailure(const QString& dir)
     const QByteArray before = readAll(active);
     report("failed destination keeps the old path until another size limit",
            opened && oldPaths == QStringList({active, active})
+               && openedPaths == QStringList({recovered})
                && writer.counters().rotationCount == 1
                && before.count("before-destination-failure") == 1
                && before.count("below-retry-threshold") == 1
@@ -1190,7 +1203,7 @@ int main(int argc, char** argv)
     testDropAccountingEmitsSummaryAndCounters(dir);
     testHighPriorityReservePreservesCritical(dir);
     testRotationPreservesBatchBoundaries(dir);
-    testEmptyRotationDestinationDisablesRotation(dir);
+    testDeclinedRotationDestinationDisablesRotation(dir);
     testRotationRetriesAfterDestinationFailure(dir);
     testRotationReopenFailureMirrorsToStderr(dir);
     testStderrMirroring(dir);
