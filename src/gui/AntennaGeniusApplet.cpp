@@ -391,7 +391,8 @@ void AntennaGeniusApplet::setConnectionStatus(const QString& text, bool announce
     }
     m_statusLabel->setText(text);
     m_statusLabel->setAccessibleDescription(text);
-    if (announce && isVisible()
+    // A saved address can connect before discovery reveals the panel.
+    if (announce
         && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())) {
         announceStatus(text);
     }
@@ -406,7 +407,7 @@ void AntennaGeniusApplet::announceStatus(const QString& text)
     }
 }
 
-void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
+void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discovery)
 {
     if (m_model == model) return;
     m_model = model;
@@ -428,7 +429,9 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
         }
         QString label = QString("%1 (%2)").arg(info.name, info.ip.toString());
         m_deviceCombo->addItem(label, info.serial);
-        setConnectionStatus(tr("Device found"));
+        if (!m_model->isConnected()) {
+            setConnectionStatus(tr("Device found"));
+        }
 
         // Auto-connect to first discovered device — but not ShackSwitch (handled by SS applet).
         if (!AntennaGeniusModel::isShackSwitch(info) && !m_model->isConnected() && m_deviceCombo->count() == 1
@@ -560,7 +563,9 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
     // Start listening for devices.
     setConnectionSource(m_model->isConnected()
         && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice()));
-    m_model->startDiscovery();
+    if (discovery == Discovery::Start) {
+        m_model->startDiscovery();
+    }
 }
 
 void AntennaGeniusApplet::rebuildAntennaButtons()
@@ -593,8 +598,8 @@ void AntennaGeniusApplet::rebuildAntennaButtons()
             btn->setCheckable(true);
             btn->setStyleSheet(QString(kButtonBase) + kBlueActive);
             const QString direction = transmit ? tr("transmit") : tr("receive");
-            btn->setAccessibleName(tr("Port %1 %2 antenna %3")
-                .arg(portId).arg(direction, ant.name));
+            btn->setAccessibleName(tr("%1 %2 antenna %3")
+                .arg(portId == 1 ? tr("Port A") : tr("Port B"), direction, ant.name));
             btn->setToolTip(tr("%1 antenna %2: %3")
                 .arg(transmit ? tr("TX") : tr("RX"))
                 .arg(ant.id).arg(ant.name));

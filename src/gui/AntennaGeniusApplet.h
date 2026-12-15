@@ -31,7 +31,8 @@ class AntennaGeniusApplet : public QWidget {
 public:
     explicit AntennaGeniusApplet(QWidget* parent = nullptr);
 
-    void setModel(AntennaGeniusModel* model);
+    enum class Discovery { Start, Skip };
+    void setModel(AntennaGeniusModel* model, Discovery discovery = Discovery::Start);
 
 private:
     void buildUI();

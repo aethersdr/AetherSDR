@@ -2169,7 +2169,7 @@ bool checkAgAntennaStatusLabel()
 {
     AntennaGeniusModel model;
     AntennaGeniusApplet applet;
-    applet.setModel(&model);
+    applet.setModel(&model, AntennaGeniusApplet::Discovery::Skip);
     QLabel* label = applet.findChild<QLabel*>(QStringLiteral("agPortAAntennaStatus"));
     if (!label) {
         return false;
@@ -2188,9 +2188,7 @@ bool checkAgAccessibility()
 {
     AntennaGeniusModel model;
     AntennaGeniusApplet applet;
-    applet.setModel(&model);
-    applet.show();
-
+    applet.setModel(&model, AntennaGeniusApplet::Discovery::Skip);
     QHash<QString, QWidget*> named;
     for (QWidget* widget : applet.findChildren<QWidget*>()) {
         named.insert(widget->accessibleName(), widget);
@@ -2237,6 +2235,11 @@ bool checkAgAccessibility()
     AntennaGeniusModelTestAccess::markConnected(model);
     AntennaGeniusModelTestAccess::setDeviceName(model, QStringLiteral("Fixture"));
     emit model.connected();
+    emit model.deviceDiscovered(model.connectedDevice());
+    applet.show();
+    if (named.value("Antenna Genius status")->accessibleDescription() != "Connected — Fixture v") {
+        return false;
+    }
     const bool connectNameStable = connection->accessibleName() == "Antenna Genius connection"
                                    && connection->accessibleDescription().contains("disconnect");
     AntennaGeniusModelTestAccess::setPortAntennaStatus(model, 1, 1);
@@ -2272,7 +2275,7 @@ bool checkAgAntennaSelectionMode()
     AntennaGeniusModelTestAccess::prepareSelectionMode(model, commands);
     model.setSplitRxTxMode(true);
     AntennaGeniusApplet applet;
-    applet.setModel(&model);
+    applet.setModel(&model, AntennaGeniusApplet::Discovery::Skip);
     emit model.antennasChanged();
 
     QCheckBox* split = applet.findChild<QCheckBox*>(QStringLiteral("agSplitRxTxMode"));
@@ -2289,9 +2292,9 @@ bool checkAgAntennaSelectionMode()
     if (!split || split->isChecked() || !bothButton || !rxOnlyButton || !txBothButton
         || !port2Button || !port2TxButton
         || !rxOnlyButton->isEnabled() || !rxGrid
-        || rxOnlyButton->accessibleName() != QStringLiteral("Port 1 receive antenna Receive-only")
-        || txBothButton->accessibleName() != QStringLiteral("Port 1 transmit antenna Both")
-        || port2Button->accessibleName() != QStringLiteral("Port 2 receive antenna Both")
+        || rxOnlyButton->accessibleName() != QStringLiteral("Port A receive antenna Receive-only")
+        || txBothButton->accessibleName() != QStringLiteral("Port A transmit antenna Both")
+        || port2Button->accessibleName() != QStringLiteral("Port B receive antenna Both")
         || !txBothButton->parentWidget()->parentWidget()->isHidden()) {
         return false;
     }
