@@ -37,10 +37,11 @@ namespace {
 constexpr std::array kSpecs = {
     ControlSpec{"freq", 0x05, 0, false, "Operating frequency",
                 Plane::Slice, Encoding::BcdFreq, Wiring::Both,
-                0, 0, "Hz", 30000, 470000000,
+                0, 0, "Hz", 0, 0,
                 "setSliceFrequency", "vfoFreqLabel", true,
                 "Read with 0x03; the radio also reports it unsolicited as 0x00 "
-                "when CI-V Transceive is on."},
+                "when CI-V Transceive is on. The published range spans the "
+                "identified model's receive ranges, gaps included."},
     ControlSpec{"mode", 0x06, 0, false, "Operating mode + filter slot",
                 Plane::Slice, Encoding::ModeFilter, Wiring::Both,
                 0, 3, "enum", 0, 0,
@@ -541,9 +542,10 @@ consteval ControlSpec sharedSpec(std::string_view id)
 constexpr std::array kSelectedBandSpecs{
     sharedSpec("id"),
     ControlSpec{"freq", 0x25, 0x00, true, "MAIN selected VFO frequency",
-                Plane::Slice, Encoding::BcdFreq, Wiring::Both, 0, 0, "Hz", 30'000, 450'000'000,
+                Plane::Slice, Encoding::BcdFreq, Wiring::Both, 0, 0, "Hz", 0, 0,
                 "setSliceFrequency", "vfoFreqLabel", true,
-                "Readback envelope across all regions. The selected region's profile limits tuning."},
+                "The published range is the readback envelope across all regions. "
+                "The selected region's profile limits tuning."},
     ControlSpec{"mode", 0x26, 0x00, true, "MAIN selected VFO mode",
                 Plane::Slice, Encoding::ModeFilter, Wiring::Both, 0, 0, "", 0, 0,
                 "setSliceMode", "vfoModeCombo", true, "Includes DATA and filter slot.", IcomFeature::VfoMode},
@@ -599,6 +601,17 @@ std::span<const ControlSpec> controlSpecs(const IcomModelProfile& profile)
         return kSelectedBandSpecs;
     }
     return kSpecs;
+}
+
+NeutralRange publishedNeutralRange(const IcomModel& model, const ControlSpec& spec)
+{
+    if (spec.id == "freq") {
+        if (const auto envelope = regionalTuningEnvelope(model.civAddress)) {
+            return {static_cast<std::int64_t>(envelope->minHz),
+                    static_cast<std::int64_t>(envelope->maxHz)};
+        }
+    }
+    return {spec.neutralLow, spec.neutralHigh};
 }
 
 bool controlSupported(const IcomModel& model, const IcomModelProfile& profile,

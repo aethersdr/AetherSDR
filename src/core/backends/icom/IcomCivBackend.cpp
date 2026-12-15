@@ -6282,10 +6282,13 @@ QVariantList IcomCivBackend::controlMap() const
         m.insert(QStringLiteral("wiring"), sv(icom::wiringName(c.wiring)));
         m.insert(QStringLiteral("rawRange"),
                  QStringLiteral("%1..%2").arg(c.rawLow).arg(c.rawHigh));
+        const icom::NeutralRange neutral = icom::publishedNeutralRange(*m_model, c);
         m.insert(QStringLiteral("neutralRange"),
                  c.neutralUnit.empty()
                      ? QString()
-                     : QStringLiteral("%1..%2 %3").arg(c.neutralLow).arg(c.neutralHigh)
+                     : QStringLiteral("%1..%2 %3")
+                           .arg(static_cast<qlonglong>(neutral.low))
+                           .arg(static_cast<qlonglong>(neutral.high))
                            .arg(sv(c.neutralUnit)));
         m.insert(QStringLiteral("seamVerb"), sv(c.seamVerb));
         m.insert(QStringLiteral("uiTarget"), sv(c.uiTarget));

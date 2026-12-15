@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -367,13 +369,79 @@ static void testModelTable()
               && envelope->minHz <= std::min(us->tuningMinHz, eu->tuningMinHz)
               && envelope->maxHz >= std::max(us->tuningMaxHz, eu->tuningMaxHz),
           "IC-7110 readbacks are bounded by the hull of every regional profile");
+    const auto publishedFrequency = [](const IcomModel& model) -> std::optional<NeutralRange> {
+        const std::span<const ControlSpec> specs = controlSpecs(profileFor(model));
+        const auto row = std::ranges::find(specs, "freq", &ControlSpec::id);
+        if (row == specs.end() || row->neutralUnit != "Hz") {
+            return std::nullopt;
+        }
+        return publishedNeutralRange(model, *row);
+    };
     if (ic7110 && envelope) {
-        const std::span<const ControlSpec> specs = controlSpecs(profileFor(*ic7110));
-        const auto frequency = std::ranges::find(specs, "freq", &ControlSpec::id);
-        check(frequency != specs.end() && frequency->neutralUnit == "Hz"
-                  && frequency->neutralLow == static_cast<int>(envelope->minHz)
-                  && frequency->neutralHigh == static_cast<int>(envelope->maxHz),
+        const auto frequency = publishedFrequency(*ic7110);
+        check(frequency && frequency->low == static_cast<std::int64_t>(envelope->minHz)
+                  && frequency->high == static_cast<std::int64_t>(envelope->maxHz),
               "IC-7110 control map publishes the complete regional readback envelope");
+    }
+
+    // Literal spans of each model's receive ranges across every version, read
+    // from the Specifications tab of icomjapan.com/lineup/products/<model>/
+    // (icom.co.jp for the IC-7300, whose export page is withdrawn) and the
+    // CX-10G option page for the IC-905's 10.5 GHz. The IC-7110 span is its
+    // readback envelope: Icom Japan's 30 kHz floor, the ruled US 450 MHz top.
+    struct PublishedFrequency {
+        std::uint8_t civAddress;
+        std::string_view market;
+        std::int64_t lowHz;
+        std::int64_t highHz;
+    };
+    constexpr std::array<PublishedFrequency, 11> kPublishedFrequency{{
+        {0xA4, "",   30'000,          470'000'000},
+        {0xBA, "",   30'000,          450'000'000},
+        {0xBA, "US", 30'000,          450'000'000},
+        {0xBA, "EU", 30'000,          450'000'000},
+        {0xA2, "",   144'000'000,   1'300'000'000},
+        {0x98, "",   30'000,           60'000'000},
+        {0xB2, "",   30'000,           60'000'000},
+        {0x8E, "",   30'000,           60'000'000},
+        {0x94, "",   30'000,           74'800'000},
+        {0xB6, "",   30'000,           74'800'000},
+        {0xAC, "",   144'000'000,  10'500'000'000},
+    }};
+    std::size_t modelsCovered = 0;
+    for (const IcomModel& known : knownModels()) {
+        if (std::ranges::find(kPublishedFrequency, known.civAddress, &PublishedFrequency::civAddress)
+            != kPublishedFrequency.end()) {
+            ++modelsCovered;
+        }
+    }
+    check(!knownModels().empty() && modelsCovered == knownModels().size(),
+          "every known Icom model has a published frequency expectation");
+    for (const PublishedFrequency& expected : kPublishedFrequency) {
+        const IcomModel* model = modelForId(expected.civAddress, expected.market);
+        const auto frequency = model ? publishedFrequency(*model) : std::nullopt;
+        const bool matches = frequency && frequency->low == expected.lowHz
+            && frequency->high == expected.highHz;
+        if (!matches) {
+            std::fprintf(stderr, "  freq row for CI-V 0x%02X %.*s\n", expected.civAddress,
+                         static_cast<int>(expected.market.size()), expected.market.data());
+        }
+        check(matches, "the freq row spans the model's published receive ranges");
+    }
+    const auto unidentified = publishedFrequency(unknownModel());
+    check(unidentified && unidentified->low == 0 && unidentified->high == 0,
+          "an unidentified radio publishes no frequency range");
+    if (ic9700) {
+        const std::span<const ControlSpec> specs = controlSpecs(profileFor(*ic9700));
+        const auto txFrequency = std::ranges::find(specs, "repeater.tx.frequency", &ControlSpec::id);
+        const auto rit = std::ranges::find(specs, "rit.offset", &ControlSpec::id);
+        const auto txRange = txFrequency != specs.end()
+            ? std::optional(publishedNeutralRange(*ic9700, *txFrequency)) : std::nullopt;
+        const auto ritRange = rit != specs.end()
+            ? std::optional(publishedNeutralRange(*ic9700, *rit)) : std::nullopt;
+        check(txRange && txRange->low == 0 && txRange->high == 0 && ritRange
+                  && ritRange->low == -9999 && ritRange->high == 9999,
+              "the receive span reaches only the freq row; the transmit frequency row keeps its own range");
     }
     const auto ic705Envelope = regionalTuningEnvelope(0xA4);
     check(ic705 && ic705Envelope && ic705Envelope->minHz == ic705->tuningMinHz
