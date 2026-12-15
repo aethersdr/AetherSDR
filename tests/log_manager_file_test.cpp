@@ -1,4 +1,5 @@
 #include "core/AppSettings.h"
+#include "core/DeviceDiagnostics.h"
 #include "core/LogManager.h"
 #include "core/SupportBundle.h"
 #include "core/ZipArchive.h"
@@ -10,6 +11,9 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMap>
 #include <QString>
 #include <QtCore/qlogging.h>
@@ -124,12 +128,47 @@ int main(int argc, char** argv)
         check(staleAlias.open(QIODevice::WriteOnly), "seed a stale shortcut newer than the real logs");
         staleAlias.write(shellLink);
     }
-    const QString bundlePath = SupportBundle::createBundle({});
+    const QString privateAddress = QStringLiteral("192.0.2.80");
+    const QJsonObject radioSnapshot{
+        {QStringLiteral("transmit"), QJsonObject{
+            {QStringLiteral("mic"), QJsonObject{{QStringLiteral("selection"), QStringLiteral("PC")}}}
+        }},
+        {QStringLiteral("slices"), QJsonArray{QJsonObject{
+            {QStringLiteral("slice_id"), 3},
+            {QStringLiteral("mode"), QStringLiteral("DIGU")},
+            {QStringLiteral("tx_slice"), true},
+            {QStringLiteral("digital"), QJsonObject{{QStringLiteral("dax_channel"), 2}}},
+        }}},
+        {QStringLiteral("dax_tx"), QJsonObject{
+            {QStringLiteral("applicable"), true},
+            {QStringLiteral("connected"), true},
+            {QStringLiteral("foreign_owner"), privateAddress},
+        }},
+    };
+    const QJsonObject diagnostics = DeviceDiagnostics::buildAudioDevicesSnapshot(nullptr, radioSnapshot);
+    const QString bundlePath = SupportBundle::createBundle({}, radioSnapshot);
     QFile bundle(bundlePath);
     check(bundle.open(QIODevice::ReadOnly), "create readable support bundle");
     QString zipError;
     const QMap<QString, QByteArray> entries = readZipEntries(bundle.readAll(), &zipError);
     check(zipError.isEmpty(), "support bundle ZIP is valid");
+    const QByteArray audioEntry = entries.value(QStringLiteral("audio-devices.json"));
+    const QJsonObject audio = QJsonDocument::fromJson(audioEntry).object();
+    const QJsonObject txRoute = audio.value(QStringLiteral("tx_route")).toObject();
+    const QJsonObject txChain = audio.value(QStringLiteral("tx_chain")).toObject();
+    check(txRoute == diagnostics.value(QStringLiteral("tx_route")).toObject()
+              && txRoute.value(QStringLiteral("input")).toString() == QStringLiteral("PC audio input")
+              && txRoute.value(QStringLiteral("tx_slice_dax_channel")).toInt() == 2,
+          "bundle TX route matches Slice Troubleshooting and identifies the TX slice audio");
+    const QJsonObject wantedChain = diagnostics.value(QStringLiteral("tx_chain")).toObject();
+    check(txChain.value(QStringLiteral("applicable")).toBool()
+              && txChain.value(QStringLiteral("first_missing")) == wantedChain.value(QStringLiteral("first_missing"))
+              && txChain.value(QStringLiteral("first_missing")).toString() == QStringLiteral("stream_created")
+              && txChain.value(QStringLiteral("stages")).toArray().size() == 5,
+          "bundle carries the DAX TX chain verdict from Slice Troubleshooting");
+    check(!txChain.value(QStringLiteral("foreign_owner")).toString().isEmpty()
+              && !audioEntry.contains(privateAddress.toUtf8()),
+          "bundle scrubs identifying strings from the DAX TX verdict and stage details");
     int bundledLogs = 0;
     bool hasRotatedMarker = false;
     for (auto entry = entries.cbegin(); entry != entries.cend(); ++entry) {

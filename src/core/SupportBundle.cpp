@@ -2,6 +2,7 @@
 #include "AppSettings.h"
 #include "SettingsSanitizer.h"
 #include "AsyncLogWriter.h"  // redactPii — GHSA-ccrg-j8cp-qhc4
+#include "DeviceDiagnostics.h"
 #include "LogManager.h"
 #include "SystemInventory.h"
 #include "GpuSelector.h"
@@ -14,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
@@ -26,6 +28,27 @@
 namespace AetherSDR {
 
 namespace {
+
+QJsonValue redactDiagnosticValue(const QJsonValue& value)
+{
+    if (value.isObject()) {
+        QJsonObject result;
+        const QJsonObject object = value.toObject();
+        for (auto it = object.cbegin(); it != object.cend(); ++it) {
+            result.insert(it.key(), SettingsSanitizer::isSecretKey(it.key())
+                ? QJsonValue(QStringLiteral("[REDACTED]")) : redactDiagnosticValue(it.value()));
+        }
+        return result;
+    }
+    if (value.isArray()) {
+        QJsonArray result;
+        for (const QJsonValue& item : value.toArray()) {
+            result.append(redactDiagnosticValue(item));
+        }
+        return result;
+    }
+    return value.isString() ? QJsonValue(redactPii(value.toString())) : value;
+}
 
 QList<ZipEntryData> collectSupportBundleEntries(const QString& dirPath)
 {
@@ -221,7 +244,8 @@ bool copyLogRedacted(const QString& from, const QString& to)
 
 }  // namespace
 
-QString SupportBundle::createBundle(const RadioInfo& radio)
+QString SupportBundle::createBundle(const RadioInfo& radio, const QJsonObject& radioSnapshot,
+                                    const AudioEngine* audio)
 {
     auto& logMgr = LogManager::instance();
     logMgr.flushLog();
@@ -229,7 +253,6 @@ QString SupportBundle::createBundle(const RadioInfo& radio)
     // Create temp directory for bundle contents
     QTemporaryDir tmpDir;
     if (!tmpDir.isValid()) return {};
-    tmpDir.setAutoRemove(false);
     const QString tmp = tmpDir.path();
 
     // 1. Copy log files — grab the 3 most recent timestamped logs.
@@ -316,6 +339,22 @@ QString SupportBundle::createBundle(const RadioInfo& radio)
         }
     }
 
+    // Export the same transmit fields as Slice Troubleshooting.
+    {
+        const QJsonObject devices = DeviceDiagnostics::buildAudioDevicesSnapshot(audio, radioSnapshot);
+        const QJsonObject txAudio{
+            {QStringLiteral("tx_route"), devices.value(QStringLiteral("tx_route"))},
+            {QStringLiteral("tx_chain"), devices.value(QStringLiteral("tx_chain"))},
+        };
+        const QJsonObject sanitized =
+            SettingsSanitizer::maskPersonalFields(redactDiagnosticValue(txAudio)).toObject();
+        const QByteArray contents = QJsonDocument(sanitized).toJson(QJsonDocument::Indented);
+        QFile f(tmp + QStringLiteral("/audio-devices.json"));
+        if (!f.open(QIODevice::WriteOnly) || f.write(contents) != contents.size() || !f.flush()) {
+            return {};
+        }
+    }
+
     // 6. Create archive in a dedicated support/ subdirectory
     const QString timestamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
     const QString configDir = QFileInfo(logMgr.logFilePath()).absolutePath();
@@ -324,7 +363,6 @@ QString SupportBundle::createBundle(const RadioInfo& radio)
 
     const QString archivePath = supportDir + "/support-bundle-" + timestamp + ".zip";
     const bool archived = writeSupportBundleZip(tmp, archivePath);
-    tmpDir.setAutoRemove(true);  // clean up temp files
 
     if (!archived || !QFile::exists(archivePath))
         return {};

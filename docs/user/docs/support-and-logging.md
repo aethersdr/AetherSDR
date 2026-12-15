@@ -187,6 +187,7 @@ For anything else, prefer the checkboxes in **Help → Support & Diagnostics...*
 | `aethersdr.log` (plus up to two older logs) | Recent logs, re-scrubbed on the way out |
 | `system-info.json` | AetherSDR version, Qt version, OS, kernel, CPU model with SIMD features, architecture, RAM, GPU, build date |
 | `radio-info.json` | Radio model, firmware, protocol version and callsign, with serial and IP redacted |
+| `audio-devices.json` | TX audio route and DAX TX chain verdict from Slice Troubleshooting, with identifying strings redacted |
 | `settings.txt` | A sanitized dump of your AetherSDR settings with every password and token removed, plus any settings-store notice. See [Settings and Backups](./settings-and-backups.md). |
 | `enabled-categories.txt` | Which log categories were on |
 

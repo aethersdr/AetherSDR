@@ -1812,7 +1812,7 @@ void MainWindow::buildMenuBar()
     // "File an Issue" was previously buried inside the Support dialog; surface
     // it directly so reporting a bug is one click from the Help menu.
     helpMenu->addAction("File an Issue...", this, [this]() {
-        SupportDialog::fileIssue(this, &m_radioModel);
+        SupportDialog::fileIssue(this, &m_radioModel, m_audio);
     });
     helpMenu->addAction("Contributing to AetherSDR...", this, [this]() {
         showHelpGuide(QStringLiteral("Contributing to AetherSDR"), QStringLiteral(":/help/contributing-to-aethersdr.md"));
