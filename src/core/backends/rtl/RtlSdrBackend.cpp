@@ -179,7 +179,7 @@ uint32_t RtlSdrBackend::restorableSampleRate(uint32_t savedHz)
 {
     const uint32_t rate = clampSampleRate(savedHz);
     if (rate <= kMaxRestoredSampleRateHz) { return rate; }
-    qCWarning(lcRtlReceive) << "RTL-SDR: saved sample rate" << rate
+    qCWarning(lcRtlReceive) << "RTL-SDR: saved sample rate" << savedHz
         << "Hz exceeds the reliable" << kMaxRestoredSampleRateHz
         << "Hz; restoring at" << kMaxRestoredSampleRateHz << "Hz (#6395)";
     return kMaxRestoredSampleRateHz;
@@ -1606,6 +1606,10 @@ void RtlSdrBackend::restoreAcceptedSlices()
         }
         return;
     }
+    if (m_restoreFollowsSlice) {
+        desired.followReceiverId = desired.receivers.front().passband.stableId;
+        m_restoreFollowsSlice = false;
+    }
     if (requestCapture(desired)) { m_restoreToken = m_capture.requested(); }
     if (unsupportedAnalogFilter) { emit configurationWarning(analogWarning); }
 }
@@ -1623,6 +1627,7 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
     m_dcSuppression = m_savedDeviceSettings.values.dcSuppression;
     m_receiveMetersEnabled = m_savedDeviceSettings.values.receiveMetersEnabled;
     m_directSampling = 0;
+    m_restoreFollowsSlice = false;
 
     if (state.rfFrequencyHz > 0) {
         const double clampedHz = clampFrequency(state.rfFrequencyHz);
@@ -1637,7 +1642,7 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
         m_sliceFilterLow = qRound(state.filterLowHz);
         m_sliceFilterHigh = qRound(state.filterHighHz);
     }
-    if (state.sampleRateHz > 0) {
+    if (state.sampleRateHz > 0 && m_savedSettings.status != RtlSliceSettings::ReadStatus::Ready) {
         m_sampleRateHz = restorableSampleRate(static_cast<uint32_t>(state.sampleRateHz));
     }
 
@@ -1656,6 +1661,7 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
             && clampSampleRate(static_cast<std::uint32_t>(saved.sampleRateHz)) == saved.sampleRateHz) {
             m_panCenterHz = saved.captureCenterHz;
             m_sampleRateHz = restorableSampleRate(static_cast<std::uint32_t>(saved.sampleRateHz));
+            m_restoreFollowsSlice = m_sampleRateHz < saved.sampleRateHz;
         }
         m_sliceFreqHz = m_panCenterHz;
         const bool nativeRestore = RtlReceivePipeline::kQualifiedWfmEnabled

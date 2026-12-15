@@ -90,12 +90,6 @@ public:
     static QString familyName();
 
     static uint32_t clampSampleRate(uint32_t requestedHz);
-    // The rate a saved capture may come back at (#6395). The RTL2832U is only
-    // reliable up to ~2.4 MS/s; above that it silently drops USB samples while
-    // rtlsdr_get_sample_rate() still reports the programmed rate, so every stage
-    // scaled by achievedSampleRateHz runs slow and the audio is spliced (0.8x real
-    // time at 3.0 MS/s). An explicit sample_rate.set may still pick a faster rate
-    // for this run, but a restore never brings it back unasked.
     static uint32_t restorableSampleRate(uint32_t savedHz);
     static constexpr uint32_t kMaxRestoredSampleRateHz = 2'400'000;
 
@@ -205,6 +199,7 @@ private:
     RtlSliceSettings::ReadResult m_savedSettings;
     bool m_settingsActive = false;
     bool m_restoreAttempted = false;
+    bool m_restoreFollowsSlice = false;
     RtlCaptureTransaction::Token m_restoreToken;
     QVector<int> m_removedSettings;
     QSet<int> m_omittedSettings;
