@@ -7184,6 +7184,17 @@ add_test(NAME hgauge_hover_popup_test COMMAND hgauge_hover_popup_test)
 set_tests_properties(hgauge_hover_popup_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(hgauge_a11y_test
+    tests/hgauge_a11y_test.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+)
+target_include_directories(hgauge_a11y_test PRIVATE src)
+target_link_libraries(hgauge_a11y_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+add_test(NAME hgauge_a11y_test COMMAND hgauge_a11y_test)
+set_tests_properties(hgauge_a11y_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    SKIP_RETURN_CODE 77)
+
 # RangeSlider accessibility announcements (#4565): arrow-key bursts debounce to
 # one settled announcement, while discrete handle-focus moves announce
 # immediately instead of being swallowed by that debounce.

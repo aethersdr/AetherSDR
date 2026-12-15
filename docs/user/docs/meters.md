@@ -18,6 +18,10 @@ To add an applet to the bar or move it into the favorites row, right-click the b
 
 ## Using the meters
 
+Use **Tab** to focus a horizontal gauge in the transmit, peripheral or Radio
+Vitals applet. A screen reader can read the gauge's current value and will
+receive updates while the gauge has focus.
+
 ### S-Meter applet (VU)
 
 An analog needle meter in the applet panel. While receiving it shows the selected receive meter; while transmitting it switches to the selected transmit meter.
