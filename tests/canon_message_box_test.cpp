@@ -231,8 +231,9 @@ int main(int argc, char** argv)
         EXPECT_TRUE(details && details->isHidden());
     }
 
-    // ---- a destructive button is drawn in color.accent.danger, in both
-    //      themes and while focused (autoDefault makes it :default) ----
+    // ---- a destructive button is drawn in color.canon.danger, in both
+    //      themes and while focused (autoDefault makes it :default), and in
+    //      the disabled danger ink while disabled ----
     {
         ThemeManager& tm = ThemeManager::instance();
         const QString before = tm.activeTheme();
@@ -245,7 +246,7 @@ int main(int argc, char** argv)
             box.setDefaultButton(cancel);
             box.show();
             EXPECT_TRUE(QTest::qWaitForWindowExposed(&box));
-            const QColor danger = tm.color(restore, QStringLiteral("color.accent.danger"));
+            const QColor danger = tm.color(restore, QStringLiteral("color.canon.danger"));
             EXPECT_TRUE(restore->palette().color(QPalette::ButtonText) == danger);
             EXPECT_TRUE(inkPixels(restore, danger) > 0);
             EXPECT_TRUE(inkPixels(cancel, danger) == 0);
@@ -253,6 +254,13 @@ int main(int argc, char** argv)
             QApplication::processEvents();
             EXPECT_TRUE(restore->isDefault());
             EXPECT_TRUE(inkPixels(restore, danger) > 0);
+            // Disabled, it reads as unavailable, not as a live red action.
+            restore->setEnabled(false);
+            QApplication::processEvents();
+            EXPECT_TRUE(inkPixels(restore, danger) == 0);
+            EXPECT_TRUE(inkPixels(restore, tm.color(restore, QStringLiteral(
+                                                "color.button.danger.foreground.disabled")))
+                        > 0);
             box.hide();
         }
         tm.setActiveTheme(before);

@@ -24,7 +24,7 @@ class CanonMessageBox : public CanonWindow {
 
 public:
     // Accept and Reject buttons close it as accepted or rejected; Destructive
-    // accepts too, and is drawn in color.accent.danger, for a step that
+    // accepts too, and is drawn in color.canon.danger, for a step that
     // cannot be undone.
     enum class Role { Accept, Reject, Destructive };
 

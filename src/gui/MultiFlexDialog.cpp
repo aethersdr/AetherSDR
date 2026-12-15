@@ -1,4 +1,5 @@
 #include "MultiFlexDialog.h"
+#include "CanonDestructiveStyle.h"
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
 #include "core/ThemeManager.h"
@@ -52,8 +53,7 @@ QPushButton#multiFlexEnableButton[multiFlexOn="false"]:hover {
     border-color: {{color.canon.aqua}};
 }
 QPushButton#disconnectClientButton {
-    color: {{color.accent.danger}};
-    border-color: {{color.accent.danger}};
+    border-color: {{color.canon.danger}};
     padding: 4px 12px;
 }
 QPushButton#disconnectClientButton:hover {
@@ -120,7 +120,7 @@ MultiFlexDialog::MultiFlexDialog(RadioModel* model, QWidget* parent)
     FramelessResizer::install(this);
     ThemeManager::instance().applyStyleSheet(
         bodyWidget(), QString::fromLatin1(kDialogStyle) + canonTableRules()
-                          + QString::fromLatin1(kDialogTableStyle));
+                          + QString::fromLatin1(kDialogTableStyle) + canonDestructiveButtonRules());
 
     auto* root = new QVBoxLayout(bodyWidget());
     root->setContentsMargins(14, 12, 14, 14);
@@ -309,6 +309,7 @@ void MultiFlexDialog::refresh()
             auto* disconnectBtn = new QPushButton(
                 pending ? "Disconnecting" : "Disconnect", m_table);
             disconnectBtn->setObjectName("disconnectClientButton");
+            markCanonDestructive(disconnectBtn);
             disconnectBtn->setCursor(Qt::PointingHandCursor);
             disconnectBtn->setFixedWidth(kDisconnectButtonWidth);
             disconnectBtn->setEnabled(!pending);

@@ -1,5 +1,6 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 #include "models/ConnectionWorkspace.h"
 #include "core/backends/flex/SmartLinkClient.h"
 #include "core/backends/icom/IcomCredentials.h"
@@ -30,6 +31,8 @@
 #include <QScrollArea>
 #include <QToolButton>
 #include <QLabel>
+#include <QImage>
+#include <QPixmap>
 #include <QGroupBox>
 #include <QSpinBox>
 #include <QNetworkReply>
@@ -458,6 +461,42 @@ int main(int argc, char** argv)
         radioMenu->close();
         check("Remove waits for explicit confirmation", panel.workspaceSnapshot() == moved);
         auto* confirmation = panel.findChild<QDialog*>("connectionRemoveConfirmation");
+        auto* confirmationButtons = confirmation ? confirmation->findChild<QDialogButtonBox*>() : nullptr;
+        check("Remove asks in its own confirmation", confirmationButtons != nullptr);
+        if (confirmationButtons) {
+            // The confirming Remove is destructive: color.canon.danger in
+            // each theme, as palette and as painted text; Cancel paints none.
+            ThemeManager& tm = ThemeManager::instance();
+            const QString themeBefore = tm.activeTheme();
+            auto* confirmRemove = panel.findChild<QPushButton*>("connectionConfirmRemove");
+            auto* cancel = confirmationButtons->button(QDialogButtonBox::Cancel);
+            auto dangerPixels = [](QWidget* button, const QColor& danger) {
+                const QImage image = button->grab().toImage();
+                int n = 0;
+                for (int y = 0; y < image.height(); ++y) {
+                    for (int x = 0; x < image.width(); ++x) {
+                        const QColor p = image.pixelColor(x, y);
+                        if (qAbs(p.red() - danger.red()) <= 2 && qAbs(p.green() - danger.green()) <= 2
+                            && qAbs(p.blue() - danger.blue()) <= 2) {
+                            ++n;
+                        }
+                    }
+                }
+                return n;
+            };
+            for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+                check(qPrintable(theme + QStringLiteral(" loads")), tm.setActiveTheme(theme));
+                QCoreApplication::processEvents();
+                const QColor danger = tm.color(confirmRemove, QStringLiteral("color.canon.danger"));
+                check(qPrintable(theme + QStringLiteral(": the confirming Remove is drawn in color.canon.danger")),
+                      confirmRemove && confirmRemove->palette().color(QPalette::ButtonText) == danger
+                          && dangerPixels(confirmRemove, danger) > 0);
+                check(qPrintable(theme + QStringLiteral(": Cancel is not drawn in color.canon.danger")),
+                      cancel && dangerPixels(cancel, danger) == 0);
+            }
+            tm.setActiveTheme(themeBefore);
+            QCoreApplication::processEvents();
+        }
         confirmation->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();
         check("Cancel keeps all saved radio paths", panel.workspaceSnapshot() == moved);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

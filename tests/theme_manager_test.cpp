@@ -1419,7 +1419,7 @@ int main(int argc, char** argv)
         const QStringList canonTokens = {
             "ground", "raised", "nested", "control", "ink", "inkSoft", "muted",
             "line", "lineHi", "cyan", "aqua", "onAccent", "sparkHot", "sparkGold",
-            "sparkGoldHot", "bloom.blue", "bloom.teal", "grid",
+            "sparkGoldHot", "danger", "bloom.blue", "bloom.teal", "grid",
             "category.cyan", "category.aqua", "category.blue", "category.amber",
             "category.violet", "category.rose", "category.teal",
         };
@@ -1453,6 +1453,9 @@ int main(int argc, char** argv)
                 {"inkSoft", "nested", 4.5},   // build-card values
                 {"muted", "ground", 4.5},     // version line, close button
                 {"sparkGold", "control", 3.0},  // Logbook button focus ring
+                // A destructive button's text on the button fill, and on the
+                // hover fill some canon sheets use (#7120).
+                {"danger", "control", 4.5}, {"danger", "nested", 4.5},
                 // Updates window: chapter dots and highlight-card edges are
                 // non-text marks on the ground and the raised card (3:1).
                 {"category.cyan", "ground", 3.0},   {"category.cyan", "raised", 3.0},

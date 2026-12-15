@@ -174,11 +174,11 @@ int main(int argc, char** argv)
         whenShown(kConfirm, [&danger, &tm](CanonWindow* box) {
             QPushButton* yes = button(box, "resetSettingsConfirm");
             danger = yes && yes->palette().color(QPalette::ButtonText)
-                         == tm.color(yes, QStringLiteral("color.accent.danger"));
+                         == tm.color(yes, QStringLiteral("color.canon.danger"));
             QTest::keyClick(box, Qt::Key_Escape);
         });
         ResetSettingsPrompts::confirm(nullptr, backups, paths);
-        check(danger, qPrintable(QStringLiteral("Yes is drawn in color.accent.danger in ") + theme));
+        check(danger, qPrintable(QStringLiteral("Yes is drawn in color.canon.danger in ") + theme));
     }
     tm.setActiveTheme(before);
 

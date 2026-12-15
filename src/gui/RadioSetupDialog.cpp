@@ -13,6 +13,7 @@
 #include "models/CwDecodeSettings.h"
 #include "RttyDecodeSettings.h"
 #include "ScopedChildWidget.h"
+#include "CanonMessageBox.h"
 #include "GuardedSlider.h"
 #include "MixerControlAvailability.h"
 #include "ComboStyle.h"
@@ -1005,11 +1006,15 @@ QPushButton[rsButton="select"]:checked {
     background: {{color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
-QPushButton[rsButton="mute"]:checked,
-QPushButton[rsButton="danger"] {
+QPushButton[rsButton="mute"]:checked {
     color: {{color.accent.danger}};
     background: {{color.toggle.footer.danger.background.checked}};
     border-color: {{color.accent.danger}};
+}
+QPushButton[rsButton="danger"] {
+    color: {{color.canon.danger}};
+    background: {{color.toggle.footer.danger.background.checked}};
+    border-color: {{color.canon.danger}};
 }
 QPushButton[rsButton="danger"]:hover {
     background: {{color.toggle.footer.danger.background.hover}};
@@ -1900,7 +1905,6 @@ QWidget* RadioSetupDialog::buildRadioTab()
         grid->addWidget(m_multiFlexInfoField, 3, 1);
 
         auto* rebootBtn = new QPushButton(QStringLiteral("Reboot Radio"));
-        setButtonRole(rebootBtn, ButtonRole::Danger);
         // Only enable when actually connected; subscribe so disconnect/reconnect
         // disables/re-enables the button without the user having to reopen the
         // dialog. rebootRadio() also early-returns on disconnected, but the
@@ -1926,13 +1930,16 @@ QWidget* RadioSetupDialog::buildRadioTab()
                                  "once the radio finishes booting.");
             const QPointer<RadioSetupDialog> self(this);
             const QPointer<RadioModel> model(m_model);
-            ScopedChildWidget<QMessageBox> boxOwner(
-                QMessageBox::Warning, QStringLiteral("Reboot Radio"), body,
-                QMessageBox::Ok | QMessageBox::Cancel, this);
-            boxOwner.get()->setDefaultButton(QMessageBox::Cancel);
-            const int ret = boxOwner.get()->exec();
+            ScopedChildWidget<CanonMessageBox> boxOwner(QStringLiteral("Reboot Radio"), body, this);
+            boxOwner.get()->setObjectName(QStringLiteral("rebootRadioConfirmation"));
+            QPushButton* cancel =
+                boxOwner.get()->addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject);
+            QPushButton* go =
+                boxOwner.get()->addButton(QStringLiteral("OK"), CanonMessageBox::Role::Destructive);
+            boxOwner.get()->setDefaultButton(cancel);
+            boxOwner.get()->exec();
             if (!self || !boxOwner || !model || self->m_model != model.data()
-                || ret != QMessageBox::Ok) {
+                || boxOwner.get()->clickedButton() != go) {
                 return;
             }
             if (model->rebootRadio(rebootSession)) { self->close(); }
