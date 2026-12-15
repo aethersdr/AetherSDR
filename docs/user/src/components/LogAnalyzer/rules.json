@@ -722,7 +722,7 @@
       "id": "bnr-gpu-unsupported",
       "severity": "problem",
       "title": "BNR: this GPU cannot run the NVIDIA denoiser",
-      "explanation": "The NVIDIA Maxine denoiser would not load on this GPU. BNR needs an NVIDIA RTX 40-series or later GPU with a supported driver.",
+      "explanation": "No supported NVIDIA GPU was found, or the NVIDIA Maxine denoiser would not load on this GPU. BNR needs an NVIDIA RTX 40-series or later GPU with a supported driver.",
       "match": {
         "regex": "NvAFX_Load\\(\\) failed \\(GPU unsupported or model incompatible\\)|NvidiaAfxPack: install failed: no supported NVIDIA GPU found"
       },
@@ -885,9 +885,9 @@
     },
     {
       "id": "bnr-pack-unavailable",
-      "severity": "warning",
-      "title": "BNR: required runtime files are unavailable",
-      "explanation": "A package index has no compatible wheel, or the assembled pack lacks its NVIDIA runtime library. The release needs a compatible package before the download can succeed.",
+      "severity": "problem",
+      "title": "BNR: a file the runtime pack needs is missing",
+      "explanation": "PyPI had no wheel for this platform at the pinned version, or every file downloaded and unpacked but the pack has no NVIDIA runtime library. For a missing wheel, try another network; for a missing library, delete the staged download and download again. If it recurs, report it.",
       "match": {
         "regex": "NvidiaAfxPack: install failed: (no (?:win_amd64|manylinux x86_64) wheel for |assembled pack missing )"
       },

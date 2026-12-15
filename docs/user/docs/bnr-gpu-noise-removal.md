@@ -118,10 +118,11 @@ AetherSDR could not unpack the files or finish installing the pack. The log show
 
 ### The download fails with a missing wheel or "assembled pack missing"
 
-The log shows `NvidiaAfxPack: install failed:` followed by `no … wheel for …` or `assembled pack missing`. The package index has no compatible download, or the assembled pack is missing NVIDIA's runtime library.
+A file the pack needs is not where AetherSDR expects it. `no … wheel for …` means PyPI returned no download for your platform at the version this release pins. `assembled pack missing` means every file downloaded and unpacked, but the NVIDIA runtime library is not in the unpacked pack.
 
-1. Try an AetherSDR release that has the files for your platform.
-2. Otherwise, wait for a compatible pack to be published.
+1. For `no … wheel`, try again from a different network: a proxy that answers PyPI with its own page produces the same message.
+2. For `assembled pack missing`, close AetherSDR and delete the `.staging` folder next to `current` in the cache folder listed under Setup. Then start AetherSDR and click the **Download** button again. Without this, a retry reuses the staged files and stops at the same point.
+3. If it still fails, file a bug report with your log.
 
 ### BNR turns off when you change mode
 
