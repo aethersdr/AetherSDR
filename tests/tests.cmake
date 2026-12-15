@@ -10175,6 +10175,15 @@ endif()
 set_target_properties(log_manager_file_test PROPERTIES AUTOMOC ON)
 add_test(NAME log_manager_file_test COMMAND log_manager_file_test)
 
+# Audio summaries reach the log one record per detail line, so the writer's
+# CR/LF fold never runs them together.
+add_executable(audio_summary_logger_test
+    tests/audio_summary_logger_test.cpp
+)
+target_include_directories(audio_summary_logger_test PRIVATE src)
+target_link_libraries(audio_summary_logger_test PRIVATE aethercore Qt6::Core)
+add_test(NAME audio_summary_logger_test COMMAND audio_summary_logger_test)
+
 # Windows Firewall verdicts and Fix command, and failed external-request
 # logging (aether.network). Pure logic; the COM inspection compiles on Windows
 # only, so this runs everywhere.
