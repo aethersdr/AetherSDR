@@ -8,7 +8,9 @@
 #include <QFile>
 #include <QIODevice>
 #include <QRegularExpression>
+#include <QSemaphore>
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTime>
 
@@ -376,6 +378,165 @@ void testHighPriorityReservePreservesCritical(const QString& dir)
            contents.contains(QStringLiteral("MUST_SURVIVE_critical_marker")));
     report("high-priority reserve: no warning/critical drops recorded",
            c.droppedHighPriorityLines == 0);
+}
+
+void appendRotationLine(AsyncLogWriter& writer, const QString& message)
+{
+    writer.enqueue(QtWarningMsg, QTime(12, 0), QStringLiteral("aether.test"), message);
+}
+
+void testRotationPreservesBatchBoundaries(const QString& dir)
+{
+    const QString initial = dir + QStringLiteral("/rotation-initial.log");
+    const QString first = dir + QStringLiteral("/rotation-first.log");
+    const QString second = dir + QStringLiteral("/rotation-second.log");
+    const QString padding(4096, QLatin1Char('x'));
+    const QString batchLine = QStringLiteral("full-batch-marker ") + QString(48, QLatin1Char('x'));
+    // The size cap is crossed early in a 256-entry batch (kMaxBatchEntries in
+    // AsyncLogWriter.cpp). Hold the first rotation callback until the entire
+    // batch and one extra line are queued.
+    constexpr int kBatchEntries = 256;
+    constexpr int kWaitMs = 5000;
+    QSemaphore initialReached;
+    QSemaphore batchQueued;
+    QSemaphore secondOpened;
+    QStringList oldPaths;
+    QStringList openedPaths;
+    AsyncLogWriter writer;
+    writer.setRotationConfig(4096, [&](const QString& current) -> QString {
+        oldPaths.append(current);
+        if (oldPaths.size() == 1) {
+            initialReached.release();
+            batchQueued.acquire();
+            return first;
+        }
+        return oldPaths.size() == 2 ? second : QString{};
+    }, [&](const QString& opened) {
+        openedPaths.append(opened);
+        if (opened == second) {
+            secondOpened.release();
+        }
+    });
+    const bool started = writer.start(initial, false);
+    report("rotation fixture starts", started);
+    if (!started) {
+        return;
+    }
+    appendRotationLine(writer, QStringLiteral("initial-marker ") + padding);
+    const bool reached = initialReached.tryAcquire(1, kWaitMs);
+    if (reached) {
+        for (int i = 0; i < kBatchEntries; ++i) {
+            appendRotationLine(writer, batchLine);
+        }
+        appendRotationLine(writer, QStringLiteral("next-batch-marker"));
+    }
+    batchQueued.release();
+    const bool rotatedTwice = reached && secondOpened.tryAcquire(1, kWaitMs);
+    writer.shutdown();
+    report("two rotations open fresh files and advance the counter",
+           rotatedTwice && writer.counters().rotationCount == 2
+               && openedPaths == QStringList({first, second}));
+    report("rotation callback receives each previously active path",
+           oldPaths == QStringList({initial, first}));
+    report("the oversized batch remains intact in a single log",
+           readAll(initial).count("initial-marker") == 1
+               && readAll(initial).count("full-batch-marker") == 0
+               && readAll(first).count("full-batch-marker") == kBatchEntries
+               && !readAll(first).contains("next-batch-marker")
+               && !readAll(second).contains("full-batch-marker")
+               && readAll(second).count("next-batch-marker") == 1);
+}
+
+void testDeclinedRotationDestinationDisablesRotation(const QString& dir)
+{
+    // An empty destination and the current path both decline the rotation.
+    for (const bool returnCurrentPath : {false, true}) {
+        const QString path = dir + (returnCurrentPath
+                                        ? QStringLiteral("/rotation-same-choice.log")
+                                        : QStringLiteral("/rotation-empty-choice.log"));
+        QStringList oldPaths;
+        AsyncLogWriter writer;
+        writer.setRotationConfig(4096, [&](const QString& current) {
+            oldPaths.append(current);
+            return returnCurrentPath ? current : QString{};
+        });
+        const bool started = writer.start(path, false);
+        report(returnCurrentPath ? "same-path rotation fixture starts"
+                                 : "empty rotation fixture starts",
+               started);
+        if (!started) {
+            continue;
+        }
+        const QString message = QStringLiteral("append-after-decline ") + QString(4096, QLatin1Char('x'));
+        for (int i = 0; i < 4; ++i) {
+            appendRotationLine(writer, message);
+            writer.flush();
+        }
+        writer.shutdown();
+        report(returnCurrentPath
+                   ? "the current path as destination resubmits no rotation and appends every line"
+                   : "an empty destination resubmits no rotation and appends every line",
+               oldPaths == QStringList({path}) && writer.counters().rotationCount == 0
+                   && readAll(path).count("append-after-decline") == 4);
+    }
+}
+
+void testRotationRetriesAfterDestinationFailure(const QString& dir)
+{
+    const QString active = dir + QStringLiteral("/rotation-retry-active.log");
+    const QString blocked = dir + QStringLiteral("/rotation-blocked");
+    const QString recovered = dir + QStringLiteral("/rotation-retry-recovered.log");
+    constexpr int kWaitMs = 5000;
+    const bool directoryReady = QDir().mkpath(blocked);
+    report("create an existing directory to reject the rotation file open", directoryReady);
+    if (!directoryReady) {
+        return;
+    }
+    QStringList oldPaths;
+    QStringList openedPaths;
+    QSemaphore firstAttempt;
+    QSemaphore recoveredOpened;
+    AsyncLogWriter writer;
+    writer.setRotationConfig(4096, [&](const QString& current) {
+        oldPaths.append(current);
+        if (oldPaths.size() == 1) {
+            firstAttempt.release();
+            return blocked;
+        }
+        return oldPaths.size() == 2 ? recovered : QString{};
+    }, [&](const QString& opened) {
+        openedPaths.append(opened);
+        if (opened == recovered) {
+            recoveredOpened.release();
+        }
+    });
+    const bool started = writer.start(active, false);
+    report("rotation retry fixture starts", started);
+    if (!started) {
+        return;
+    }
+    const QString padding(4096, QLatin1Char('x'));
+    appendRotationLine(writer, QStringLiteral("before-destination-failure ") + padding);
+    const bool attempted = firstAttempt.tryAcquire(1, kWaitMs);
+    if (attempted) {
+        appendRotationLine(writer, QStringLiteral("below-retry-threshold"));
+        writer.flush();
+        appendRotationLine(writer, QStringLiteral("reach-retry-threshold ") + padding);
+    }
+    const bool opened = attempted && recoveredOpened.tryAcquire(1, kWaitMs);
+    if (opened) {
+        appendRotationLine(writer, QStringLiteral("after-rotation-recovery"));
+    }
+    writer.shutdown();
+    const QByteArray before = readAll(active);
+    report("failed destination keeps the old path until another size limit",
+           opened && oldPaths == QStringList({active, active})
+               && openedPaths == QStringList({recovered})
+               && writer.counters().rotationCount == 1
+               && before.count("before-destination-failure") == 1
+               && before.count("below-retry-threshold") == 1
+               && before.count("reach-retry-threshold") == 1
+               && readAll(recovered).count("after-rotation-recovery") == 1);
 }
 
 void testRotationReopenFailureMirrorsToStderr(const QString& dir)
@@ -1041,6 +1202,9 @@ int main(int argc, char** argv)
     testShutdownDrainsAllEnqueuedLines(dir);
     testDropAccountingEmitsSummaryAndCounters(dir);
     testHighPriorityReservePreservesCritical(dir);
+    testRotationPreservesBatchBoundaries(dir);
+    testDeclinedRotationDestinationDisablesRotation(dir);
+    testRotationRetriesAfterDestinationFailure(dir);
     testRotationReopenFailureMirrorsToStderr(dir);
     testStderrMirroring(dir);
 
