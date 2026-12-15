@@ -85,6 +85,7 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 
 - Logs, the GitHub log tail and the support bundle are redacted as described under [What is redacted](#what-is-redacted), but **skim before you post publicly**.
 - `radio-info.json` carries your callsign in clear and the radio's serial and IP only in redacted form.
+- `audio-devices.json` and the audio summary in the log carry your audio device names in clear.
 - Passwords and tokens (SmartLink, MQTT, automation token, Copy Assist API key and others) are kept in the OS keychain, never in the settings, so they cannot appear in `settings.txt`.
 - On Linux, never attach a core file. Attach the `coredumpctl info` text instead.
 
@@ -187,7 +188,7 @@ For anything else, prefer the checkboxes in **Help → Support & Diagnostics...*
 | `aethersdr.log` (plus up to two older logs) | Recent logs, re-scrubbed on the way out |
 | `system-info.json` | AetherSDR version, Qt version, OS, kernel, CPU model with SIMD features, architecture, RAM, GPU, build date |
 | `radio-info.json` | Radio model, firmware, protocol version and callsign, with serial and IP redacted |
-| `audio-devices.json` | TX audio route and DAX TX chain verdict from Slice Troubleshooting, with identifying strings redacted |
+| `audio-devices.json` | TX audio route (including the name of the selected audio input device) and DAX TX chain verdict from Slice Troubleshooting. Addresses, serials and credentials are redacted; device names are kept |
 | `settings.txt` | A sanitized dump of your AetherSDR settings with every password and token removed, plus any settings-store notice. See [Settings and Backups](./settings-and-backups.md). |
 | `enabled-categories.txt` | Which log categories were on |
 

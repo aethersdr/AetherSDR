@@ -1,4 +1,5 @@
 #include "core/AppSettings.h"
+#include "core/AsyncLogWriter.h"
 #include "core/DeviceDiagnostics.h"
 #include "core/LogManager.h"
 #include "core/SupportBundle.h"
@@ -156,7 +157,12 @@ int main(int argc, char** argv)
     const QJsonObject audio = QJsonDocument::fromJson(audioEntry).object();
     const QJsonObject txRoute = audio.value(QStringLiteral("tx_route")).toObject();
     const QJsonObject txChain = audio.value(QStringLiteral("tx_chain")).toObject();
-    check(txRoute == diagnostics.value(QStringLiteral("tx_route")).toObject()
+    // selected_input_device is this host's default input name. The bundle
+    // passes it through redactPii() and the builder does not.
+    QJsonObject wantedRoute = diagnostics.value(QStringLiteral("tx_route")).toObject();
+    wantedRoute.insert(QStringLiteral("selected_input_device"),
+        redactPii(wantedRoute.value(QStringLiteral("selected_input_device")).toString()));
+    check(txRoute == wantedRoute
               && txRoute.value(QStringLiteral("input")).toString() == QStringLiteral("PC audio input")
               && txRoute.value(QStringLiteral("tx_slice_dax_channel")).toInt() == 2,
           "bundle TX route matches Slice Troubleshooting and identifies the TX slice audio");

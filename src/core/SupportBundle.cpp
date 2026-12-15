@@ -339,7 +339,9 @@ QString SupportBundle::createBundle(const RadioInfo& radio, const QJsonObject& r
         }
     }
 
-    // Export the same transmit fields as Slice Troubleshooting.
+    // 5b. TX audio route and DAX TX chain verdict, the same blocks Slice
+    // Troubleshooting shows. A failed write leaves no partial file behind and
+    // the logs still ship, as with a failed log copy.
     {
         const QJsonObject devices = DeviceDiagnostics::buildAudioDevicesSnapshot(audio, radioSnapshot);
         const QJsonObject txAudio{
@@ -349,9 +351,9 @@ QString SupportBundle::createBundle(const RadioInfo& radio, const QJsonObject& r
         const QJsonObject sanitized =
             SettingsSanitizer::maskPersonalFields(redactDiagnosticValue(txAudio)).toObject();
         const QByteArray contents = QJsonDocument(sanitized).toJson(QJsonDocument::Indented);
-        QFile f(tmp + QStringLiteral("/audio-devices.json"));
-        if (!f.open(QIODevice::WriteOnly) || f.write(contents) != contents.size() || !f.flush()) {
-            return {};
+        QSaveFile f(tmp + QStringLiteral("/audio-devices.json"));
+        if (!f.open(QIODevice::WriteOnly) || f.write(contents) != contents.size() || !f.commit()) {
+            qWarning() << "support bundle: audio-devices.json write failed" << f.errorString();
         }
     }
 
