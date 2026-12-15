@@ -27,6 +27,7 @@
 #include <complex>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace AetherSDR {
@@ -3139,8 +3140,17 @@ QJsonObject RadioCertification::run(const Options& o)
         }
         return {};
     };
-    const QString initialMeterSkipReason = o.phase == Phase::Meters ? meterTxSkipReason() : QString{};
-    const bool useTxSetup = initialMeterSkipReason.isEmpty();
+    // tx and all are gated on TX permission before run(), so their transmit
+    // block skips on the backend's capability alone; any other refusal is counted.
+    const auto txBlockSkipReason = [this]() -> QString {
+        return m_radio && !m_radio->backendCanTransmit()
+            ? QStringLiteral("the backend is receive-only") : QString();
+    };
+    const QString initialSkipReason = o.phase == Phase::Meters ? meterTxSkipReason()
+        : o.phase == Phase::Tx || o.phase == Phase::All ? txBlockSkipReason()
+        : QString();
+    // Nothing in a run that skips from the start can key, so it needs no TX setup.
+    const bool useTxSetup = initialSkipReason.isEmpty();
 
     // LEAVE THE RADIO WHERE WE FOUND IT.
     //
@@ -3232,6 +3242,17 @@ QJsonObject RadioCertification::run(const Options& o)
     const bool doTx   = all || o.phase == Phase::Tx;
     const bool doMet  = all || o.phase == Phase::Meters;
 
+    const auto recordSkipped = [this](const QString& id, const QString& title,
+                                      const QString& reason) {
+        m_stages.append(QJsonObject{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("status"), QStringLiteral("skipped")},
+            {QStringLiteral("observation"), reason},
+            {QStringLiteral("measured"), QJsonObject{}},
+        });
+    };
+
     // RECEIVE FIRST WHEN BOTH ARE SELECTED, and not for tidiness. The wire's
     // handedness is ONE fact that both directions consume, and transmit cannot
     // be reasoned about until it is settled — a transmit result read before the
@@ -3241,8 +3262,8 @@ QJsonObject RadioCertification::run(const Options& o)
         stageTuning(o);
         // In an `all` run the transmit block re-runs this, because by then the
         // receive stages have moved the dial. Running it twice would file two
-        // stages with the same id, so tune-only owns it when tx is not selected.
-        if (!doTx)
+        // stages with the same id, so tune owns it when that block will not run it.
+        if (!doTx || !useTxSetup)
             stageControlPlane(o);
     }
 
@@ -3253,7 +3274,7 @@ QJsonObject RadioCertification::run(const Options& o)
         stagePassbandAfterModeChange(o);
     }
 
-    if (doTx) {
+    if (doTx && useTxSetup) {
         // TX safety: re-establish the dial before anything keys. The RX stages park it
         // on the WWV reference carrier and restore only the mode, so keyed stages
         // would otherwise transmit out of band. Also gives
@@ -3265,6 +3286,20 @@ QJsonObject RadioCertification::run(const Options& o)
         stageCarrierSuppression(o);
         stageSideband(o);
         stageLifecycle(o);
+    } else if (doTx) {
+        // Every stage here keys, so none runs and none prepares a dial for one.
+        const std::pair<QString, QString> keyedTxStages[] = {
+            {QStringLiteral("dsp-liveness"), QStringLiteral("Audio reaches the modulator")},
+            {QStringLiteral("rf"), QStringLiteral("The radio actually produces RF")},
+            {QStringLiteral("carrier-suppression"),
+             QStringLiteral("Keyed with no audio produces no carrier")},
+            {QStringLiteral("sideband"),
+             QStringLiteral("Transmit/receive sideband AGREEMENT — not absolute correctness")},
+            {QStringLiteral("lifecycle"), QStringLiteral("Receive muting across the transmit cycle")},
+        };
+        for (const auto& [id, title] : keyedTxStages) {
+            recordSkipped(id, title, initialSkipReason);
+        }
     }
 
     if (doMet) {
@@ -3284,7 +3319,7 @@ QJsonObject RadioCertification::run(const Options& o)
         // Each stage spins the event loop, so check the captured authorization
         // again before preparing the next stimulus.
         const auto keyedSkipReason = [&] {
-            const QString reason = useTxSetup ? meterTxSkipReason() : initialMeterSkipReason;
+            const QString reason = useTxSetup ? meterTxSkipReason() : initialSkipReason;
             if (!reason.isEmpty() && m_keyedSkipReason.isEmpty()) {
                 m_keyedSkipReason = reason;
             }
@@ -3293,14 +3328,9 @@ QJsonObject RadioCertification::run(const Options& o)
         if (const QString reason = keyedSkipReason(); reason.isEmpty()) {
             stageMeterScale(o);
         } else {
-            m_stages.append(QJsonObject{
-                {QStringLiteral("id"), QStringLiteral("meter-scale")},
-                {QStringLiteral("title"),
-                 QStringLiteral("Meters read the right NUMBER, not just a number")},
-                {QStringLiteral("status"), QStringLiteral("skipped")},
-                {QStringLiteral("observation"), reason},
-                {QStringLiteral("measured"), QJsonObject{}},
-            });
+            recordSkipped(QStringLiteral("meter-scale"),
+                          QStringLiteral("Meters read the right NUMBER, not just a number"),
+                          reason);
         }
         // Only the mic-gain half of control-effect keys; its RF gain probe receives.
         stageControlEffect(o, keyedSkipReason());

@@ -313,6 +313,131 @@ void testMetersWithTransmitPermissionKeepsKeyedStages()
           "authorized meters runs the mic-gain half of control-effect");
 }
 
+const QString kTxKeyedStages[] = {
+    QStringLiteral("dsp-liveness"), QStringLiteral("rf"), QStringLiteral("carrier-suppression"),
+    QStringLiteral("sideband"), QStringLiteral("lifecycle"),
+};
+
+void testTxWithoutTransmitCapability()
+{
+    // Capability, not permission: the run holds a valid controller and still
+    // attempts no key, because the backend reports it cannot transmit.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = false;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    constexpr int kPower = 37;
+    constexpr int kMicGain = 27;
+    radio.transmitModel().setRfPower(kPower);
+    AudioEngine audio;
+    audio.setPcMicGain(kMicGain);
+    bool touchedTxSettings = false;
+    QTimer monitor;
+    QObject::connect(&monitor, &QTimer::timeout, &radio, [&] {
+        touchedTxSettings |= audio.pcMicGain() != kMicGain
+            || radio.transmitModel().rfPower() != kPower;
+    });
+    monitor.start(5);
+    QObject::connect(&radio.transmitModel(), &TransmitModel::rfPowerCommandIssued, &radio,
+                     [&](int) { touchedTxSettings = true; });
+
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    bool keyedByRun = false;
+    cert.setKeyObserver([&](bool on, const auto&, bool) { keyedByRun |= on; });
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tx;
+    options.settleMs = 30;
+    options.maxRfPowerPercent = 20;
+    const QJsonObject report = cert.run(options);
+    monitor.stop();
+
+    check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0 && !keyedByRun,
+          "tx on a receive-only backend makes no key attempt");
+    check(!touchedTxSettings && audio.pcMicGain() == kMicGain
+              && radio.transmitModel().rfPower() == kPower
+              && report.value(QStringLiteral("radio")).toObject()
+                     .value(QStringLiteral("rfPowerClampedFromPercent")).isNull(),
+          "tx on a receive-only backend leaves PC mic gain and RF power alone throughout");
+    check(stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+              && stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+          "tx on a receive-only backend skips the transmit dial setup and preconditions");
+    for (const QString& id : kTxKeyedStages) {
+        const QJsonObject stage = stageNamed(cert, id);
+        check(stage.value(QStringLiteral("status")).toString() == QStringLiteral("skipped")
+                  && stage.value(QStringLiteral("observation")).toString()
+                         == QStringLiteral("the backend is receive-only")
+                  && stage.value(QStringLiteral("measured")).toObject().isEmpty(),
+              "tx keyed stage reports skipped with its reason and no measurements");
+    }
+}
+
+void testAllOnReceiveOnlyBackend()
+{
+    // all on a receive-only backend: tune files control-plane once, and nothing keys.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = false;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    AudioEngine audio;
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    bool keyedByRun = false;
+    cert.setKeyObserver([&](bool on, const auto&, bool) { keyedByRun |= on; });
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::All;
+    options.settleMs = 30;
+    const QJsonObject report = cert.run(options);
+
+    int controlPlanes = 0;
+    for (const QJsonValue& v : RadioCertificationTestAccess::stages(cert)) {
+        controlPlanes += v.toObject().value(QStringLiteral("id")).toString()
+                         == QLatin1String("control-plane");
+    }
+    check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0 && !keyedByRun,
+          "all on a receive-only backend makes no key attempt");
+    check(controlPlanes == 1, "all on a receive-only backend files control-plane once");
+    for (const QString& id : kTxKeyedStages) {
+        check(stageNamed(cert, id).value(QStringLiteral("status")).toString()
+                  == QStringLiteral("skipped"),
+              "all on a receive-only backend skips the keyed tx stage");
+    }
+    check(stageNamed(cert, QStringLiteral("meter-scale")).value(QStringLiteral("status")).toString()
+              == QStringLiteral("skipped"),
+          "all on a receive-only backend skips meter-scale");
+}
+
+void testTxWithTransmitCapabilityKeepsKeyedStages()
+{
+    // Transmit-capable and authorized: every stage and its setup run as before.
+    // The fixture never starts a transport, so the keys are refused and counted.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = true;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    radio.transmitModel().setRfPower(37);
+    AudioEngine audio;
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tx;
+    options.settleMs = 30;
+    options.maxRfPowerPercent = 20;
+    const QJsonObject report = cert.run(options);
+
+    check(report.value(QStringLiteral("keyRefusals")).toInt(0) > 0,
+          "authorized tx attempts its keys");
+    check(report.value(QStringLiteral("radio")).toObject()
+                  .value(QStringLiteral("rfPowerClampedFromPercent")).toInt(-1) == 37
+              && radio.transmitModel().rfPower() == 37,
+          "authorized tx clamps RF power for the run and restores it");
+    check(!stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+          "authorized tx establishes the transmit dial");
+    for (const QString& id : kTxKeyedStages) {
+        const QJsonObject stage = stageNamed(cert, id);
+        check(!stage.isEmpty() && !stage.contains(QStringLiteral("status")),
+              "authorized tx runs the keyed stage");
+    }
+}
+
 void testMeterScaleStage()
 {
     // The stage end to end: a 255.99 SWR from an earlier key, aged past the
@@ -551,6 +676,9 @@ int main(int argc, char** argv)
     testMeterScaleStage();
     testMetersWithoutTransmitPermission();
     testMetersWithTransmitPermissionKeepsKeyedStages();
+    testTxWithoutTransmitCapability();
+    testTxWithTransmitCapabilityKeepsKeyedStages();
+    testAllOnReceiveOnlyBackend();
     testDspLivenessRefused();
 
     std::printf("\n%d checks failed\n", failures);
