@@ -133,6 +133,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include "core/ThemeManager.h"
 #include "RadioSetupDialogCommon.h"
@@ -4335,8 +4336,9 @@ std::function<void()> RadioSetupDialog::buildLevelCalibrationGroup(QVBoxLayout* 
 
     auto* intro = new QLabel(
         "Feed a signal of known level into the antenna input (a signal generator, or "
-        "one through a known attenuator), tune the active slice to it, enter its level "
-        "and press Calibrate. This sets the S-meter and the panadapter dBm scale at "
+        "one through a known attenuator), tune the active slice so the signal is inside "
+        "the receive filter (CW or AM, or offset the dial in SSB), let the S-meter "
+        "settle, enter its level and press Calibrate. This sets the S-meter and the panadapter dBm scale at "
         "every RF gain; it does not change what you hear.");
     applyLabelStyle(intro);
     intro->setWordWrap(true);
@@ -4380,7 +4382,6 @@ std::function<void()> RadioSetupDialog::buildLevelCalibrationGroup(QVBoxLayout* 
 
     auto* readout = new QLabel;
     readout->setObjectName(QStringLiteral("hl2LevelCalReadout"));
-    readout->setAccessibleName(QStringLiteral("Receive level calibration"));
     readout->setWordWrap(true);
     setTone(readout, Tone::Value);
     gvb->addWidget(readout);
@@ -4402,6 +4403,10 @@ std::function<void()> RadioSetupDialog::buildLevelCalibrationGroup(QVBoxLayout* 
     auto setStatus = [status](const QString& text, Tone tone) {
         status->setText(text);
         setTone(status, tone);
+        if (!text.isEmpty()) {
+            QAccessibleEvent ev(status, QAccessible::NameChanged);
+            QAccessible::updateAccessibility(&ev);
+        }
     };
 
     // Replies arrive synchronously today; the guard keeps an async one safe.
@@ -4478,26 +4483,40 @@ std::function<void()> RadioSetupDialog::buildLevelCalibrationGroup(QVBoxLayout* 
             [send] { send(QStringLiteral("levelcal.reset"), {}, true); });
 
     // Same identity rule as the frequency group: no radio, nothing to store against.
-    const QList<QPointer<QWidget>> controls{knownSpin, calBtn, resetBtn};
-    return [this, send, controls, readout = QPointer<QLabel>(readout), setStatus] {
+    const QList<QPair<QPointer<QWidget>, QString>> controls{
+        {knownSpin, knownSpin->accessibleDescription()},
+        {calBtn, calBtn->accessibleDescription()},
+        {resetBtn, resetBtn->accessibleDescription()},
+    };
+    // The status line is cleared only when the radio changes, not on every reseed:
+    // unrelated pages reseed this group too.
+    auto lastRadioId = std::make_shared<std::optional<QString>>();
+    return [this, send, controls, readout = QPointer<QLabel>(readout), setStatus,
+            lastRadioId] {
         if (!readout) {
             return;
         }
-        const bool haveRadio = !m_model->settingsScope().radioId().isEmpty();
+        const QString radioId = m_model->settingsScope().radioId();
+        const bool haveRadio = !radioId.isEmpty();
         const bool offered = haveRadio && send(QStringLiteral("levelcal.get"), {}, false);
-        for (const QPointer<QWidget>& w : controls) {
+        const QString reason = haveRadio
+            ? QStringLiteral("Unavailable: this radio does not offer a receive level "
+                             "calibration.")
+            : QStringLiteral("Unavailable: connect the radio first.");
+        for (const auto& [w, description] : controls) {
             if (w) {
                 w->setEnabled(offered);
+                w->setAccessibleDescription(offered ? description : reason);
+                w->setToolTip(offered ? QString() : reason);
             }
         }
-        if (!haveRadio) {
-            readout->setText(QStringLiteral("Connect the radio first."));
-        } else if (!offered) {
-            readout->setText(
-                QStringLiteral("Unavailable: this radio does not offer a receive level "
-                               "calibration."));
+        if (!offered) {
+            readout->setText(reason);
         }
-        setStatus(QString(), Tone::Value);
+        if (*lastRadioId != radioId) {
+            *lastRadioId = radioId;
+            setStatus(QString(), Tone::Value);
+        }
     };
 }
 

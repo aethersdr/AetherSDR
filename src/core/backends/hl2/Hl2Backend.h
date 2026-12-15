@@ -242,6 +242,7 @@ private:
     friend struct Hl2RxOnlyTxChainTestAccess;
     friend struct Hl2AutoGainLawTestAccess;
     friend struct Hl2SessionMemoryTestAccess;
+    friend struct Hl2LevelCalTestAccess;
     friend struct Hl2PureSignalBackendTestAccess;
     friend struct Hl2PersistTestAccess;
     friend struct Hl2HardwarePttTestAccess;

@@ -4594,7 +4594,12 @@ void Hl2Backend::invokeLevelCal(const QString& verb, quint64 requestId, const QV
             refuse(QStringLiteral("levelcal: not while transmitting"));
             return;
         }
-        if (!r || !r->dsp || !r->sMeter.hasValue()) {
+        if (!r || !r->dsp) {
+            refuse(QStringLiteral("levelcal: no receiver for slice %1")
+                       .arg(m.value(QStringLiteral("slice"), -1).toInt()));
+            return;
+        }
+        if (!r->sMeter.hasValue()) {
             refuse(QStringLiteral("levelcal: that slice has no S-meter reading yet"));
             return;
         }

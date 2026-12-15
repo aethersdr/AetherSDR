@@ -33,11 +33,11 @@ std::optional<double> Hl2LevelCal::fullScaleFromReading(double currentFullScaleD
 
 std::optional<double> Hl2LevelCal::loadFullScaleDbm(const RadioSettingsScope& scope)
 {
-    if (!scope.isValid()) {
+    if (!scope.isValid() || scope.radioId().isEmpty()) {
         return std::nullopt;
     }
     const QJsonValue v =
-        scope.feature(QLatin1String(kFeature)).value(QLatin1String(kFieldFullScaleDbm));
+        scope.featureExact(QLatin1String(kFeature)).value(QLatin1String(kFieldFullScaleDbm));
     if (!v.isDouble() || !inRange(v.toDouble())) {
         return std::nullopt;
     }
@@ -54,7 +54,13 @@ bool Hl2LevelCal::saveFullScaleDbm(const RadioSettingsScope& scope,
     if (!fullScaleDbm) {
         ok = scope.removeFeature(QLatin1String(kFeature));
     } else if (inRange(*fullScaleDbm)) {
-        QJsonObject doc = scope.featureExact(QLatin1String(kFeature));
+        int storedVersion = 0;
+        QJsonObject doc = scope.featureExact(QLatin1String(kFeature), &storedVersion);
+        if (storedVersion > kSchemaVersion) {
+            qWarning("Hl2LevelCal: stored RX level calibration is schema %d, newer than %d; "
+                     "not overwriting", storedVersion, kSchemaVersion);
+            return false;
+        }
         doc[QLatin1String(kFieldFullScaleDbm)] = *fullScaleDbm;
         ok = scope.setFeature(QLatin1String(kFeature), kSchemaVersion, doc);
     }

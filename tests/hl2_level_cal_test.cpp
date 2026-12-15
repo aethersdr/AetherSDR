@@ -3,9 +3,12 @@
 // Part A pins the arithmetic: a measured full scale moves the S-meter and the
 // pan offset together, holds a constant signal at one dBm across an LNA change,
 // and leaves the AGC ceiling alone. Part B pins the path from the radio-scoped
-// store to Hl2Backend's reference at connect, and the levelcal.* verbs.
+// store to Hl2Backend's reference at connect, and the levelcal.* verbs. Part C
+// pins the radio-swap clear on one reused backend, Part D the calibrate success
+// path through a receiver built without a wire.
 // Socket-free: the boardMaxRx connect skips discovery; nothing is keyed.
 
+#include "TestDspBuildWait.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/RadioSettingsScope.h"
@@ -13,6 +16,7 @@
 #include "core/backends/hl2/Hl2Backend.h"
 #include "core/backends/hl2/Hl2DbReference.h"
 #include "core/backends/hl2/Hl2LevelCal.h"
+#include "core/backends/hl2/Hl2RxDsp.h"
 
 #include <QCoreApplication>
 #include <QObject>
@@ -24,6 +28,28 @@
 #include <cstdio>
 #include <limits>
 #include <optional>
+
+namespace AetherSDR::hl2 {
+struct Hl2LevelCalTestAccess {
+    // One receiver with a DSP object, no connect and no wire (the
+    // hl2_session_memory_test seam), and this radio's identity.
+    static int bringUpOneReceiver(Hl2Backend& b, const QString& serial)
+    {
+        b.m_radioSerial = serial;
+        b.m_boardMaxRx = Hl2Backend::kAssumedBoardMaxRx;
+        b.buildReceivers(1);
+        const Hl2Backend::Receiver* r = b.rx(0);
+        const auto* ids = b.m_ids.byDdc(0);
+        return (r && r->dsp && ids) ? ids->uiNumber : -1;
+    }
+    // A reading through the production path: Hl2RxDsp::meterUpdate -> backend.
+    static void meter(Hl2Backend& b, float dbfs)
+    {
+        emit b.rx(0)->dsp->meterUpdate(dbfs);
+    }
+    static double smoothed(Hl2Backend& b) { return b.rx(0)->sMeter.value(); }
+};
+}
 
 using namespace AetherSDR;
 using hl2::Hl2DbReference;
@@ -160,9 +186,8 @@ void partB_storeAndVerbs()
     check(Hl2LevelCal::saveFullScaleDbm(measuredScope, 15.0), "a measured figure is stored");
     check(!Hl2LevelCal::loadFullScaleDbm(freshScope), "the other radio has none");
 
-    // One backend per connect: a second connect on the same instance is
-    // queued behind the first one's DSP setup, which only an event loop and a
-    // started wire would complete, and this test opens no socket.
+    // One backend per connect here; Part C covers a second connect on the
+    // same instance.
     const auto stored = [&measuredScope] {
         return Hl2LevelCal::loadFullScaleDbm(measuredScope)
             .value_or(std::numeric_limits<double>::quiet_NaN());
@@ -232,6 +257,84 @@ void partB_storeAndVerbs()
     backend.disconnectRadio();
 }
 
+// ---------------------------------------------------------------------------
+// PART C — a second radio on the SAME backend instance. RadioModel reuses the
+// backend for a same-family connect, so this is the radio-swap path. A
+// disconnect in the same turn supersedes the DSP build (hl2_backend_session_
+// scope_test's seam): MetisClient::start() never runs and nothing binds.
+// ---------------------------------------------------------------------------
+void partC_swapOnOneBackend()
+{
+    const QString measured = QStringLiteral("AA:BB:CC:DD:78:44");
+    const QString fresh = QStringLiteral("AA:BB:CC:DD:78:45");
+    check(Hl2LevelCal::saveFullScaleDbm(RadioSettingsScope(QStringLiteral("hl2"), measured), 15.0),
+          "radio A has a measured figure");
+
+    hl2::Hl2Backend backend;
+    int finished = 0;
+    QObject::connect(&backend, &hl2::Hl2Backend::dspSetupFinished, &backend,
+                     [&finished] { ++finished; });
+
+    connectTo(backend, measured);
+    check(panCalibrated(backend), "radio A connects calibrated");
+    backend.disconnectRadio();
+    check(test::awaitDspBuild("hl2_level_cal_test", [&] { return finished >= 1; }),
+          "radio A's superseded DSP build finishes");
+
+    connectTo(backend, fresh);
+    const Reply r = ask(backend, QStringLiteral("levelcal.get"));
+    check(r.ok && near(r.map.value(QStringLiteral("fullScaleDbm")).toDouble(), 3.0)
+              && !r.map.value(QStringLiteral("calibrated")).toBool(),
+          "radio B on the same backend does not inherit radio A's full scale");
+    check(near(backend.displayOffsetDb(), 3.0 - backend.lnaEffectiveDb()),
+          "radio B's meter offset is the derived 3 - LNA");
+    check(!panCalibrated(backend), "radio B's pan is not declared calibrated");
+    backend.disconnectRadio();
+    test::awaitDspBuild("hl2_level_cal_test", [&] { return finished >= 2; });
+}
+
+// ---------------------------------------------------------------------------
+// PART D — the calibrate success path, the only write the GUI makes, through a
+// receiver built without a wire and a reading fed through Hl2RxDsp::meterUpdate.
+// ---------------------------------------------------------------------------
+void partD_calibrateSuccess()
+{
+    using Access = hl2::Hl2LevelCalTestAccess;
+    const QString serial = QStringLiteral("AA:BB:CC:DD:78:46");
+    const RadioSettingsScope scope(QStringLiteral("hl2"), serial);
+    hl2::Hl2Backend backend;
+    const int ui = Access::bringUpOneReceiver(backend, serial);
+    check(ui >= 0, "a receiver with a DSP object exists without a wire");
+    const QVariantMap ask73{{QStringLiteral("knownDbm"), -73.0}, {QStringLiteral("slice"), ui}};
+    check(ask(backend, QStringLiteral("levelcal.calibrate"),
+              QVariantMap{{QStringLiteral("knownDbm"), -73.0}, {QStringLiteral("slice"), ui + 7}})
+              .error,
+          "calibrate names an unknown slice as such");
+    // -5 dBm: a level whose result would be in range even against the
+    // smoother's unset 0.0, so only the no-reading guard can refuse it.
+    check(ask(backend, QStringLiteral("levelcal.calibrate"),
+              QVariantMap{{QStringLiteral("knownDbm"), -5.0}, {QStringLiteral("slice"), ui}})
+              .error,
+          "before the first meter reading, calibrate is refused");
+    // #7842: a -73 dBm generator reads 12 dB low.
+    const double offset = backend.displayOffsetDb();
+    const float dbfs = static_cast<float>(-85.0 - offset);
+    for (int i = 0; i < 20; ++i) {
+        Access::meter(backend, dbfs);
+    }
+    check(near(Access::smoothed(backend), -85.0, 1e-3), "the slice reads -85 dBm");
+    const Reply r = ask(backend, QStringLiteral("levelcal.calibrate"), ask73);
+    check(r.ok && near(r.map.value(QStringLiteral("fullScaleDbm")).toDouble(), 15.0, 1e-3)
+              && r.map.value(QStringLiteral("calibrated")).toBool(),
+          "calibrate raises full scale by the 12 dB shortfall and marks it measured");
+    check(near(Hl2LevelCal::loadFullScaleDbm(scope).value_or(0.0), 15.0, 1e-3),
+          "and stores it for this radio");
+    Access::meter(backend, dbfs);
+    check(near(Access::smoothed(backend), -73.0, 1e-3),
+          "the next reading of the same signal is -73 dBm, not blended with the old scale");
+    check(panCalibrated(backend), "and the pan is declared calibrated");
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -247,6 +350,10 @@ int main(int argc, char** argv)
     partA_arithmetic();
     std::fprintf(stderr, "-- Part B: store, connect and levelcal verbs\n");
     partB_storeAndVerbs();
+    std::fprintf(stderr, "-- Part C: a second radio on the same backend\n");
+    partC_swapOnOneBackend();
+    std::fprintf(stderr, "-- Part D: calibrate through a socket-free receiver\n");
+    partD_calibrateSuccess();
 
     if (g_failures == 0) {
         std::fprintf(stderr, "hl2_level_cal_test: all checks passed\n");
