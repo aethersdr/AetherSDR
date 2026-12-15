@@ -293,7 +293,7 @@ Click **Display** in the overlay menu. The panel is divided into sections and sc
 
 *The Display panel, opened from the Display button on the panadapter overlay menu.*
 
-On a Flex radio, a pan that is changing bands keeps the incoming band's saved **FFT FPS** and **WtrFall Rate**. **Link Rates** and **Clone to all Pans** skip those two values while the band's settings are loading. You can repeat the action after the band change finishes.
+On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a memory recall, or a frequency typed on another band) can bring that band's saved display settings with it. While the change is in progress, **Link Rates** and **Clone to all Pans** hold the values they would send to that pan (**FFT FPS**, **WtrFall Rate**, and Clone's averaging, waterfall gain and black level). When the change finishes, they apply the latest of each to the new band, in place of that band's saved value. A change you make on that pan yourself in the meantime takes precedence. Clone's confirmation says how many pans are still waiting.
 
 #### PANADAPTER
 

@@ -203,6 +203,7 @@ ReceiveDispatch RadioModel::requestPanDisplay(PanadapterModel* pan, const PanDis
 {
     if (m_displayInventoryUncertain || QThread::currentThread() != thread() || !request.valid() || !pan
         || panadapter(pan->panId()) != pan || !m_backend) { return ReceiveDispatch::Unsupported; }
+    m_panBandTransitions.supersede(pan->panId(), request.field);
     const RadioControlSession session = controlSession();
     const QPointer<RadioModel> alive(this);
     const QPointer<PanadapterModel> original(pan);

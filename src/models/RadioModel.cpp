@@ -7308,6 +7308,19 @@ bool RadioModel::dispatchPanBand(const QString& panId, const QString& bandKey)
     return true;
 }
 
+bool RadioModel::holdPanDisplayWrite(const QString& panId, PanDisplayField field, int value)
+{
+    return holdsPanDisplayWrites(panId) && m_panBandTransitions.hold(panId, controlSession(), field, value);
+}
+
+QHash<PanDisplayField, int> RadioModel::takeHeldPanDisplayWrites(const QString& panId)
+{
+    // A disconnect or session change can settle the band change before the
+    // transitions are cleared; what it held belongs to the session that ended.
+    const PanBandTransitions::HeldWrites held = m_panBandTransitions.release(panId);
+    return controlSessionCurrent(held.session) ? held.values : QHash<PanDisplayField, int>{};
+}
+
 void RadioModel::armProfileLoadPanWriteFlush()
 {
     // Re-arm for exactly when the hold lifts. The hold can be EXTENDED after we

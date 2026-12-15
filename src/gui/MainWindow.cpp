@@ -2258,9 +2258,11 @@ MainWindow::MainWindow(QWidget* parent)
     });
     // The reply follows the new band's own pan and waterfall status, so the
     // widget now holds that band's rates as the restore target. Until here
-    // RadioModel kept the cap off the pan, a tier change included.
+    // RadioModel kept the cap off the pan, a tier change included. Held Link
+    // Rates and Clone writes go first, so a cap still has the last word.
     connect(&m_radioModel, &RadioModel::panBandSettled,
             this, [this](const QString& panId) {
+        applyHeldPanDisplayWrites(panId);
         if (m_adaptiveThrottleActive)
             m_radioModel.sendAdaptiveCapToPan(panId, m_adaptiveFpsCap);
     });
