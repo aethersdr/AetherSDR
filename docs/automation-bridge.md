@@ -558,7 +558,10 @@ label. The report lists missing names and identifies disabled controls. Pass
 
 The scripts request `{"cmd":"dumpTree","action":"accessibility"}`. That mode
 adds `accessibilityAudit` to the reply and `accessibilityNamed` to each widget
-that was checked. Both fields are Boolean.
+that was checked. Both fields are Boolean. Use the JSON request or the
+audit scripts. The positional `dumpTree` command returns the ordinary tree.
+A name derived from button text counts as present, even for a symbol. Review
+symbol-only names manually for clarity.
 
 Each `<node>`:
 
@@ -5668,7 +5671,7 @@ audio devices require separate hardware validation.
 | `agentActivity` | — | Report operator-visible activity on a held connection (JSON text, empty to release) |
 | `ping` | — | liveness check → app + version + build identity + whether a token is required |
 | `verbs` | — | list every bridge verb with aliases and help (this table) |
-| `dumpTree` | — | serialize the full widget tree as JSON |
+| `dumpTree` | — | serialize the full widget tree as JSON (action accessibility adds audit fields) |
 | `repaintScheduling` | — | repaintScheduling <on\|off> — compare display-paced window repaint delivery; does not change radio state |
 | `floors` | — | per-pan measured noise + display floor (dBm) |
 | `gauge` | `gauges` | gauge [<target>] — value, peak and painted fraction of one gauge, or every gauge when no target is given |

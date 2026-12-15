@@ -3,8 +3,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
-import unittest
-from unittest import mock
+from unittest import TestCase, main, mock
 
 from audit_a11y_tree import audit_tree, run_audit
 
@@ -30,7 +29,7 @@ def sample_tree():
     }
 
 
-class AccessibilityAuditTest(unittest.TestCase):
+class AccessibilityAuditTest(TestCase):
     def test_reports_missing_runtime_widget_names_and_keeps_state(self):
         report = audit_tree(sample_tree())
         self.assertEqual(report, {
@@ -69,4 +68,4 @@ class AccessibilityAuditTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    main()
