@@ -200,17 +200,13 @@ inline QKeySequence shortcutSequenceFromKeyEvent(const QKeyEvent* ev)
     return QKeySequence(static_cast<int>(modifiers) | ev->key());
 }
 
-// Real Qt keys that Qt cannot name either (#7466): the keyboard map binds the
-// WIN caps to Key_Super_L/R, and QKeySequence::toString() renders them as
-// unparseable text. Kept apart from kShortcutSidedKeys on purpose: these are
-// not sided keys, so the hold-only rule, the generic fallback and the sided
-// bit mask must not see them. nativeName is the NativeText label on Windows;
-// PortableText (saved settings, CSV) is always `name`, so a binding moves
-// between platforms, and either spelling parses back everywhere.
+// Qt renders Key_Super_L/R (the WIN caps) as unparseable text (#7466). Not
+// sided keys: the hold-only rule, generic fallback and sided bit mask must not
+// see them. Saved text (PortableText) is always `name`; either spelling parses.
 struct ShortcutNamedKey {
     Qt::Key key;
-    const char* name;         // saved text, and displayed text off Windows
-    const char* nativeName;   // displayed text on Windows
+    const char* name;         // PortableText, and NativeText off Windows
+    const char* nativeName;   // NativeText on Windows
 };
 
 inline constexpr ShortcutNamedKey kShortcutNamedKeys[] = {
