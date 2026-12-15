@@ -127,6 +127,34 @@ void returnToInitialGain()
     }
 }
 
+void briefReturnToInitialGain()
+{
+    // A short gain dip lets the return transient pass before a settled-level measurement.
+    constexpr int warmupSamples = 4 * kSampleRate;
+    constexpr int quietSamples = kSampleRate;
+    constexpr double returnTime = static_cast<double>(warmupSamples + quietSamples) / kSampleRate;
+    const auto repeatedNoise = noise(warmupSamples, 0x686c686cu);
+    std::vector<float> input(warmupSamples + quietSamples + kSampleRate);
+    for (int i = 0; i < static_cast<int>(input.size()); ++i) {
+        const bool quiet = i >= warmupSamples && i < warmupSamples + quietSamples;
+        input[i] = (quiet ? 0.02f : 0.04f) * repeatedNoise[i % warmupSamples];
+    }
+
+    for (const int estimator : {0, 1, 2}) {
+        const auto output = process(input, estimator, 0.90f);
+        const double initial = levelDbfs(output, 3.0, 3.8);
+        const double early = levelDbfs(output, returnTime + 0.025, returnTime + 0.125) - initial;
+        const double settled = levelDbfs(output, returnTime + 0.425, returnTime + 0.725) - initial;
+        const char* method = kEstimators[estimator];
+        std::printf("%s brief return to initial gain: residual %+.3f / %+.3f dB\n",
+                    method, early, settled);
+        check(std::isfinite(early) && early < 1.0, method,
+              "a brief gain return raises early residual noise by less than 1 dB");
+        check(std::isfinite(settled) && std::abs(settled) < 1.0, method,
+              "residual noise settles within 1 dB of the initial level after a brief gain return");
+    }
+}
+
 std::vector<float> steppedNoise(std::uint32_t seed)
 {
     std::vector<float> input = noise(11 * kSampleRate, seed);
@@ -218,6 +246,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     gradualGainRise();
     returnToInitialGain();
+    briefReturnToInitialGain();
     residualReferenceUsesLiveControls();
     gainSmoothingPreservesResidualReference();
     filteredNoiseAfterSpeech();
