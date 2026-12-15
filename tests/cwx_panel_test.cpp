@@ -11,7 +11,10 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
+#include <QEventLoop>
 #include <QFontMetrics>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMap>
@@ -24,6 +27,7 @@
 #include <QStackedWidget>
 #include <QStringList>
 #include <QTextEdit>
+#include <QTimer>
 #include <cstdio>
 #include <algorithm>
 #include <string>
@@ -598,6 +602,54 @@ void testFireMacroFollowsFKeyRules()
     report("an out-of-range macro index is refused", !fixture.panel.fireMacro(12, input));
 }
 
+void testSpeedStepSavesWithoutFinishingTheEdit()
+{
+    auto& settings = AppSettings::instance();
+    const QString settingsKey = QStringLiteral("CwxPanel");
+    settings.setValue(settingsKey, QStringLiteral("{\"speedStep\":3,\"fixtureField\":true}"));
+    settings.save();
+    const auto savedStep = [&] {
+        settings.load();
+        const auto stored = QJsonDocument::fromJson(settings.value(settingsKey).toByteArray()).object();
+        report("saving the step preserves other CWX settings",
+               stored.value(QStringLiteral("fixtureField")).toBool());
+        return stored.value(QStringLiteral("speedStep")).toInt();
+    };
+    const auto stepSpin = [](CwxPanel& panel) {
+        return panel.findChild<QSpinBox*>(QStringLiteral("cwxSpeedStepSpin"));
+    };
+    {
+        int finished = 0;
+        Fixture fixture;
+        QSpinBox* step = stepSpin(fixture.panel);
+        report("CWX setup exposes the speed-step editor", step != nullptr);
+        if (!step) {
+            return;
+        }
+        QObject::connect(step, &QSpinBox::editingFinished, step, [&finished] { ++finished; });
+        step->setValue(5);
+        step->setValue(8);
+        report("speed-step edits take effect in the active model", fixture.model.speedStep() == 8);
+        report("pending speed-step edits leave the previous persisted value until the batch flushes",
+               savedStep() == 3);
+        QEventLoop wait;
+        QTimer::singleShot(500, &wait, &QEventLoop::quit);
+        wait.exec();
+        report("the last speed step is saved without a focus-out or Enter",
+               finished == 0 && savedStep() == 8);
+    }
+    {
+        Fixture fixture;
+        QSpinBox* step = stepSpin(fixture.panel);
+        report("reopened CWX reads the most recently saved step", step && step->value() == 8);
+        if (!step) {
+            return;
+        }
+        step->setValue(11);
+    }
+    report("closing the panel saves a pending speed step immediately", savedStep() == 11);
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settingsProfile(QStringLiteral("aether-cwx-panel-test"));
@@ -622,6 +674,7 @@ int main(int argc, char** argv)
     testDxCallBoxFillsCallPlaceholder();
     reproduceIssue4945MinimizedHeight();
     testFireMacroFollowsFKeyRules();
+    testSpeedStepSavesWithoutFinishingTheEdit();
 
     std::printf("\n%s\n",
                 g_failed == 0
