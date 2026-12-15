@@ -57,13 +57,20 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "load failed: %s\n", err.toLocal8Bit().constData()); return 1;
     }
 
-    // 1) Decode the WAV to an ordered list of (time, frame).
     const Ax25ModemProfile profile = (baud == 300) ? Ax25ModemProfile::Hf300 : Ax25ModemProfile::Vhf1200;
+    const Ax25DemodConfig config = ax25DemodConfigForProfile(profile);
+    if (sampleRate != config.sampleRate) {
+        std::fprintf(stderr, "unsupported WAV sample rate: %d Hz (decoder requires %d Hz)\n",
+                     sampleRate, config.sampleRate);
+        return 1;
+    }
+
+    // 1) Decode the WAV to an ordered list of (time, frame).
     struct Rx { double t; Frame frame; };
     QVector<Rx> rx;
     {
         AetherAx25LibmodemShim shim;
-        shim.configure(ax25DemodConfigForProfile(profile, Ax25TonePolarity::Normal));
+        shim.configure(config);
         const int chunk = sampleRate / 10;
         for (size_t off = 0; off < samples.size(); off += chunk) {
             const int n = int(std::min<size_t>(chunk, samples.size() - off));
