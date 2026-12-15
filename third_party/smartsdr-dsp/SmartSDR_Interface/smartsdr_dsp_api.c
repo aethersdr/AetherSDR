@@ -38,7 +38,6 @@
 
 #include "common.h"
 #include "digital_voice_mode_registry.h"
-#include "discovery_client.h"
 #include "hal_listener.h"
 #include "sched_waveform.h"
 #include "traffic_cop.h"
@@ -102,6 +101,10 @@ void* _console_thread(void* param)
 
 BOOL SmartSDR_API_Init(BOOL enable_console, const char* radio_ip)
 {
+    if (radio_ip == NULL || radio_ip[0] == '\0') {
+        return FALSE;
+    }
+
     sem_init(&_startup_sem, 0, 0);
     sem_init(&_communications_sem, 0, 0);
 
@@ -114,17 +117,12 @@ BOOL SmartSDR_API_Init(BOOL enable_console, const char* radio_ip)
         sem_wait(&_startup_sem);
     }
 
-    if (radio_ip != NULL && radio_ip[0] != '\0') {
-        output("Connecting directly to radio %s\n", radio_ip);
-        if (!hal_Listener_Init(radio_ip)) {
-            output("AETHER_DV_ERROR unable to bind secure VITA listener\n");
-            return FALSE;
-        }
-        tc_Init(radio_ip, SMARTSDR_API_PORT);
-        return TRUE;
+    output("Connecting directly to radio %s\n", radio_ip);
+    if (!hal_Listener_Init(radio_ip)) {
+        output("AETHER_DV_ERROR unable to bind secure VITA listener\n");
+        return FALSE;
     }
-
-    dc_Init(radio_ip);
+    tc_Init(radio_ip, SMARTSDR_API_PORT);
     return TRUE;
 }
 

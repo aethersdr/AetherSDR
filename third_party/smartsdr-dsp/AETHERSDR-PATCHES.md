@@ -37,8 +37,8 @@ Local changes:
   Unix-like systems and native Win32 COM-port APIs on Windows.
 - Replaced the original embedded-radio `main.c` with a small command-line entry
   point that accepts AetherSDR's `--host` and `--serial` arguments.
-- Changed startup to connect directly to the supplied radio IP address instead
-  of waiting for a matching discovery packet.
+- Startup requires a radio address and connects to it directly. The unused
+  broadcast discovery client was removed (#3963, 2026-12-15).
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
