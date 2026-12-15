@@ -1355,8 +1355,11 @@ The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
 keeps −20. The run never raises the level or the drive by itself, and the
 `AETHER_AUTOMATION_TX_MAX_POWER` ceiling still clamps drive; the report's
 `radio.txPowerCeilingPercent` is that ceiling, `rfPowerClampedFromPercent` the
-operator setting it lowered. Where a backend withholds SWR below its own forward
-gate (the health keys `forwardPowerSwrGateCounts` and `forwardPowerSwrGateClears`), `rf`
+operator setting it lowered. The ceiling applies to phases that can transmit on
+the connected backend. Cleanup restores the previous RF power only while the
+same session still holds the diagnostic's setpoint. Where a backend withholds
+SWR below its own forward gate (the health keys `forwardPowerSwrGateCounts`
+and `forwardPowerSwrGateClears`), `rf`
 reports `swrResult: gate-not-reached` with the gate, the key's forward peak, the
 tone and the drive, instead of "no SWR reading".
 `meter-scale` publishes `swr` and `micPeakDbfs` only from a confirmed key and a

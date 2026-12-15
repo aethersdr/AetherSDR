@@ -94,6 +94,83 @@ QJsonObject stageNamed(const RadioCertification& cert, const QString& id)
     return {};
 }
 
+class RfPowerProbeBackend final : public hl2::Hl2Backend {
+public:
+    explicit RfPowerProbeBackend(bool txCapable) : m_txCapable(txCapable) {}
+    bool linked{true};
+    bool isConnected() const override { return linked; }
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities result = Hl2Backend::capabilities();
+        result.canTransmit = m_txCapable;
+        return result;
+    }
+
+private:
+    bool m_txCapable;
+};
+
+void testRunRfPowerOwnership()
+{
+    using Phase = RadioCertification::Phase;
+    const auto run = [](Phase phase, bool canTransmit, bool replaceBackend, int operatorPower) {
+        QList<int> writes;
+        RadioModel radio;
+        radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(canTransmit), QStringLiteral("hl2"));
+        auto& tx = radio.transmitModel();
+        tx.setRfPower(80);
+
+        QObject::connect(&tx, &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int power) { writes.append(power); });
+        if (replaceBackend || operatorPower >= 0) {
+            QTimer::singleShot(0, &radio, [&] {
+                if (replaceBackend) {
+                    radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(true), QStringLiteral("hl2"));
+                }
+                if (operatorPower >= 0) { tx.setRfPower(operatorPower); }
+            });
+        }
+        RadioCertification cert(&radio, nullptr);
+        RadioCertification::Options options;
+        options.phase = phase;
+        options.maxRfPowerPercent = 25;
+        cert.run(options);
+        return writes;
+    };
+
+    check(run(Phase::Tune, true, false, -1).isEmpty(), "tune never writes RF power");
+    check(run(Phase::Rx, true, false, -1).isEmpty(), "rx never writes RF power");
+    check(run(Phase::Meters, false, false, -1).isEmpty(), "RX-only meters never writes RF power");
+    check(run(Phase::Tx, true, false, -1) == QList<int>{25, 80},
+          "tx clamps and restores its own RF power");
+    check(run(Phase::Tx, true, false, 55) == QList<int>{25, 55},
+          "tx leaves a newer operator RF power intact");
+    check(run(Phase::Tx, true, true, -1) == QList<int>{25},
+          "tx does not restore old RF power into a replacement backend");
+}
+
+void testSidebandRfPowerOwnership()
+{
+    for (const bool canTransmit : {false, true}) {
+        QList<int> writes;
+        RadioModel radio;
+        radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(canTransmit), QStringLiteral("hl2"));
+        auto& tx = radio.transmitModel();
+        tx.setRfPower(80);
+        QObject::connect(&tx, &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int power) { writes.append(power); });
+        if (canTransmit) {
+            QTimer::singleShot(0, &radio, [&] { tx.setRfPower(55); });
+        }
+        AudioEngine audio;
+        RadioCertification cert(&radio, &audio);
+        RadioCertificationTestAccess::sideband(cert, {});
+        check(canTransmit ? writes == QList<int>{5, 55} : writes.isEmpty(),
+              canTransmit ? "sideband cleanup leaves a newer RF power intact"
+                          : "RX-only sideband never writes RF power");
+    }
+}
+
 void defineMeter(MeterModel& meters, int idx, const char* src, const char* name,
                  const char* unit)
 {
@@ -256,9 +333,9 @@ struct AudioStages {
 AudioStages runAudioStages(bool feedAudio = false)
 {
     RadioModel radio;
-    auto* backend = new IdleBackend();
+    auto owned = std::make_unique<RfPowerProbeBackend>(true);
+    RfPowerProbeBackend* backend = owned.get();
     backend->linked = false;
-    std::unique_ptr<IRadioBackend> owned(static_cast<IRadioBackend*>(backend));
     radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
     const bool fixture = radio.automationApplySliceFixture(0, QStringLiteral("A"));
     backend->linked = true;
@@ -419,6 +496,8 @@ int main(int argc, char** argv)
     check(profile.isValid(), "settings are isolated");
 
     testCaptureRefused();
+    testRunRfPowerOwnership();
+    testSidebandRfPowerOwnership();
     testCaptureArmedButSilent();
     testLifecycleKeyRefusedWithAudio();
     testMeterScaleJudgement();

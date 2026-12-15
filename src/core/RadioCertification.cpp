@@ -2685,6 +2685,14 @@ void RadioCertification::stageSideband(const Options& o)
     if (!m_audio || !m_radio || !o.includeAudioProbe)
         return;
 
+    if (!m_radio->backendCanTransmit()) {
+        record(QStringLiteral("sideband"), QStringLiteral("Transmit/receive sideband agreement"),
+               {}, QStringLiteral("This backend cannot transmit."),
+               QStringLiteral("INCONCLUSIVE — transmit is unavailable"),
+               QStringLiteral("TX/RX sideband agreement"));
+        return;
+    }
+
     // Icom's 16 45 selects the radio's MONI audio. A tone at the output
     // tap cannot distinguish that path from an independently tuned receiver.
     if (m_radio->family() == QLatin1String("icom")) {
@@ -2701,31 +2709,32 @@ void RadioCertification::stageSideband(const Options& o)
     // panadapter can't answer this (raw wire order agrees with the transmitter by
     // construction); the demodulator's RX conjugation and WDSP sideband selection
     // are an independent path.
-    m_radio->setTxAudioMonitor(true);   // hear ourselves, just for this stage
-
-    // Drop drive for this stage: our own TX at full power overloads the receiver
-    // (measured +7.3 dBFS, both sidebands alike). RAII restores power and the TX
-    // monitor on every exit; run()'s epilogue does not restore power.
-    auto& tx = m_radio->transmitModel();
-    const int restorePower = tx.rfPower();
-    const auto restore = qScopeGuard([this, restorePower] {
-        // Re-check the pointers rather than capturing tx by reference: the whole
-        // reason this stage can unwind early is a teardown mid-run, which is
-        // also what would leave m_radio dangling.
-        if (m_radio) {
-            keyViaOperatorPath(false);
+    const RadioControlSession session = m_radio->controlSession();
+    // Full power overloads the receiver during a self-demodulation capture.
+    const int restorePower = m_radio->transmitModel().rfPower();
+    const int probeCeiling = o.maxRfPowerPercent >= 0
+        ? std::min(o.maxRfPowerPercent, kSidebandProbePowerPercent) : kSidebandProbePowerPercent;
+    const int probePower = std::min(restorePower, probeCeiling);
+    bool reducedPower = false;
+    const auto restore = qScopeGuard([this, session, restorePower, probePower, &reducedPower] {
+        keyViaOperatorPath(false);
+        if (m_radio && m_radio->controlSessionCurrent(session)) {
             m_radio->setTxAudioMonitor(false);
-            m_radio->transmitModel().setRfPower(restorePower);
         }
+        if (reducedPower) { restoreRfPower(session, probePower, restorePower); }
         if (m_audio) {
             if (auto* t = m_audio->clientTxTestTone())
                 t->setEnabled(false);
         }
     });
-    const int probeCeiling = o.maxRfPowerPercent >= 0
-        ? std::min(o.maxRfPowerPercent, kSidebandProbePowerPercent) : kSidebandProbePowerPercent;
-    tx.setRfPower(std::min(restorePower, probeCeiling));
+    m_radio->setTxAudioMonitor(true);
+    if (!m_radio || !m_radio->controlSessionCurrent(session)) { return; }
+    if (probePower != restorePower) {
+        reducedPower = true;
+        m_radio->transmitModel().setRfPower(probePower);
+    }
     spin(600);
+    if (!m_radio || !m_audio || !m_radio->controlSessionCurrent(session)) { return; }
 
     // Each capture reports the rate it ACTUALLY saw, in its own out-parameter.
     // See the block below the captures for why this is not a constant.
@@ -3091,8 +3100,27 @@ void RadioCertification::stageLifecycle(const Options&)
     record(QStringLiteral("lifecycle"), title, m, observation, concern, reference);
 }
 
+void RadioCertification::restoreRfPower(const RadioControlSession& session,
+                                         int probePower, int originalPower)
+{
+    if (originalPower < 0 || originalPower == probePower) { return; }
+    if (!m_radio || !m_radio->controlSessionCurrent(session)
+        || m_radio->transmitModel().rfPower() != probePower) {
+        qCInfo(lcAutomation) << "radiocert: RF power restore skipped because the session or setpoint changed";
+        return;
+    }
+    m_radio->transmitModel().setRfPower(originalPower);
+}
+
 QJsonObject RadioCertification::run(const Options& o)
 {
+    const bool all    = o.phase == Phase::All;
+    const bool doTune = all || o.phase == Phase::Tune;
+    const bool doRx   = all || o.phase == Phase::Rx;
+    const bool doTx   = all || o.phase == Phase::Tx;
+    const bool doMet  = all || o.phase == Phase::Meters;
+    const RadioControlSession session = m_radio ? m_radio->controlSession() : RadioControlSession{};
+
     m_stages = QJsonArray{};
     beginSwrObservation();
     const auto stopObservingSwr = qScopeGuard([this] { QObject::disconnect(m_swrConnection); });
@@ -3157,7 +3185,8 @@ QJsonObject RadioCertification::run(const Options& o)
     if (m_radio && o.maxRfPowerPercent >= 0) {
         auto& tx = m_radio->transmitModel();
         const int current = tx.rfPower();
-        if (current > o.maxRfPowerPercent) {
+        if ((doTx || doMet) && current > o.maxRfPowerPercent
+            && m_radio->backendCanTransmit() && m_radio->controlSessionCurrent(session)) {
             powerToRestore = current;
             tx.setRfPower(o.maxRfPowerPercent);
             qCInfo(lcAutomation).noquote()
@@ -3183,9 +3212,8 @@ QJsonObject RadioCertification::run(const Options& o)
         }
         if (quindar)
             quindar->setEnabled(quindarWas);
+        restoreRfPower(session, o.maxRfPowerPercent, powerToRestore);
         if (m_radio) {
-            if (powerToRestore >= 0)
-                m_radio->transmitModel().setRfPower(powerToRestore);
             // ...and back on the operator's frequency and mode, not ours.
             if (auto* slice = m_radio->slice(0)) {
                 if (operatorMhz > 0.0)
@@ -3195,12 +3223,6 @@ QJsonObject RadioCertification::run(const Options& o)
             }
         }
     });
-
-    const bool all    = o.phase == Phase::All;
-    const bool doTune = all || o.phase == Phase::Tune;
-    const bool doRx   = all || o.phase == Phase::Rx;
-    const bool doTx   = all || o.phase == Phase::Tx;
-    const bool doMet  = all || o.phase == Phase::Meters;
 
     // RECEIVE FIRST WHEN BOTH ARE SELECTED, and not for tidiness. The wire's
     // handedness is ONE fact that both directions consume, and transmit cannot

@@ -165,6 +165,7 @@ private:
     // refuse keying (band limits, interlocks) and requestPttOn returns void.
     bool keyViaOperatorPath(bool on);
     bool keyedNow() const;
+    void restoreRfPower(const RadioControlSession& session, int probePower, int originalPower);
 
     // The backend's own SWR gate as its health snapshot publishes it right now
     // (#7063): the forward counts it requires, how many windows of the current
