@@ -8,6 +8,7 @@
 // focused Yes) must leave the settings alone.
 
 #include "TestSettingsProfile.h"
+#include "core/ThemeManager.h"
 #include "gui/CanonMessageBox.h"
 #include "gui/CanonWindow.h"
 #include "gui/ResetSettingsPrompts.h"
@@ -164,6 +165,22 @@ int main(int argc, char** argv)
           "the failure notice lists the files that were removed");
     check(isMessageBox, "the failure notice is a CanonMessageBox");
     check(okClosed, "OK closes the failure notice");
+
+    ThemeManager& tm = ThemeManager::instance();
+    const QString before = tm.activeTheme();
+    for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+        check(tm.setActiveTheme(theme), qPrintable(theme + QStringLiteral(" loads")));
+        bool danger = false;
+        whenShown(kConfirm, [&danger, &tm](CanonWindow* box) {
+            QPushButton* yes = button(box, "resetSettingsConfirm");
+            danger = yes && yes->palette().color(QPalette::ButtonText)
+                         == tm.color(yes, QStringLiteral("color.accent.danger"));
+            QTest::keyClick(box, Qt::Key_Escape);
+        });
+        ResetSettingsPrompts::confirm(nullptr, backups, paths);
+        check(danger, qPrintable(QStringLiteral("Yes is drawn in color.accent.danger in ") + theme));
+    }
+    tm.setActiveTheme(before);
 
     return g_failures ? 1 : 0;
 }
