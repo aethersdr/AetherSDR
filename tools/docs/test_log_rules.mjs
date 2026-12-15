@@ -134,6 +134,19 @@ for (const r of rules) {
   check(findings.some((f) => f.id === r.id), `rule ${r.id} does not fire on its positive sample`);
 }
 
+// Check each variant on its own so one working line cannot hide a missed
+// diagnostic or a second, conflicting recommendation for the same failure.
+for (const id of ['bnr-gpu-unsupported', 'bnr-install-failed', 'bnr-pack-unavailable']) {
+  const p = path.join(ruleSampleDir, `${id}.log`);
+  if (!fs.existsSync(p)) continue;
+  const entries = engine.parseLog(fs.readFileSync(p, 'utf8'));
+  for (const entry of entries.filter(({level}) => level === 'WRN')) {
+    const found = engine.runRules(compiled, [entry]).map((finding) => finding.id);
+    check(found.length === 1 && found[0] === id,
+      `${id} line ${entry.n} should only match ${id}; found ${found.join(', ') || 'none'}`);
+  }
+}
+
 // ── 7. orphaned samples ───────────────────────────────────────────────────
 for (const f of fs.readdirSync(ruleSampleDir)) {
   if (!f.endsWith('.log')) continue;

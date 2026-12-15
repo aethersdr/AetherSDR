@@ -110,11 +110,15 @@ A downloaded file is not the one this version of AetherSDR expects: it was alter
 
 ### The download finishes but BNR is not installed
 
-AetherSDR could not unpack the files, or the unpacked pack is incomplete. The log shows `NvidiaAfxPack: install failed:` followed by `extract failed`, `assembled pack missing`, `could not install into` or `install verification failed`.
+AetherSDR could not find a downloaded archive, unpack the files, or finish installing the pack. The log shows `NvidiaAfxPack: install failed:` followed by `archive not found`, `extract failed`, `could not install into` or `install verification failed`.
 
-1. On Linux, install `unzip` and `zstd`: AetherSDR unpacks the pack with `unzip` and `tar --zstd`.
+1. For extraction errors on Linux, check that `unzip` and `zstd` are installed.
 2. Make sure about 1 GB of disk space is free.
 3. Click the **Download** button again.
+
+### The required runtime files are unavailable
+
+If the log reports `no … wheel for …` or `assembled pack missing`, the package index has no compatible download or the assembled pack is missing NVIDIA's runtime library. Try a release that has the files for your platform, or wait for a compatible pack to be published.
 
 ### BNR turns off when you change mode
 
