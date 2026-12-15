@@ -68,6 +68,14 @@ void testFormatPreservation(const QString& dir)
     report("produced line matches [HH:mm:ss.zzz] LVL cat: msg shape", ok);
 }
 
+void testEmbeddedLineEndings(const QString& dir)
+{
+    const QString contents = writeAndRead(dir + QStringLiteral("/embedded-line-endings.log"),
+        QtInfoMsg, QStringLiteral("aether.x"), QStringLiteral("first\r\nsecond\rthird\nfourth"));
+    report("embedded CRLF, CR and LF remain within one log record",
+        contents == QStringLiteral("[12:34:56.789] INF aether.x: first second third fourth\n"));
+}
+
 void testLabelForEachMsgType(const QString& dir)
 {
     struct Case { QtMsgType type; const char* label; const char* name; };
@@ -1024,6 +1032,7 @@ int main(int argc, char** argv)
     const QString dir = tmp.path();
 
     testFormatPreservation(dir);
+    testEmbeddedLineEndings(dir);
     testLabelForEachMsgType(dir);
     testIpv4Redaction(dir);
     testIpv4VersionExemption(dir);

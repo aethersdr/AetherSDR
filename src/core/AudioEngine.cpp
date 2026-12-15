@@ -7696,6 +7696,17 @@ static QString wisdomResultText(SpectralNR::WisdomResult result)
     return QStringLiteral("unknown");
 }
 
+static void logNr2WisdomLines(const QStringList& lines, bool warning)
+{
+    for (const QString& line : lines) {
+        if (warning) {
+            qCWarning(lcAudioSummary).noquote() << line;
+        } else {
+            qCInfo(lcAudioSummary).noquote() << line;
+        }
+    }
+}
+
 static void logNr2WisdomSummary(const QString& context)
 {
 #ifndef HAVE_FFTW3
@@ -7703,7 +7714,7 @@ static void logNr2WisdomSummary(const QString& context)
     lines << QStringLiteral("Audio NR2 wisdom summary:")
           << QStringLiteral("  context=%1 status=unavailable action=runtime-plans reason=\"built without FFTW3\"")
                  .arg(context);
-    qCInfo(lcAudioSummary).noquote() << lines.join(QLatin1Char('\n'));
+    logNr2WisdomLines(lines, false);
 #else
     const QString directory = wisdomDir();
     const QString path = directory + "aethersdr_fftw_wisdom";
@@ -7735,14 +7746,11 @@ static void logNr2WisdomSummary(const QString& context)
                  .arg(context, status, action)
           << QStringLiteral("  %1").arg(wisdomFileDetailText(info));
 
-    const QString summary = lines.join(QLatin1Char('\n'));
+    logNr2WisdomLines(lines, warn);
     if (warn) {
-        qCWarning(lcAudioSummary).noquote() << summary;
         qCWarning(lcAudio).noquote()
             << QStringLiteral("AudioEngine: NR2 FFTW wisdom %1; %2 %3")
                    .arg(status, action, wisdomFileDetailText(info));
-    } else {
-        qCInfo(lcAudioSummary).noquote() << summary;
     }
 #endif
 }
@@ -7755,12 +7763,7 @@ static void logNr2WisdomGenerationSummary(SpectralNR::WisdomResult result)
           << QStringLiteral("  result=%1").arg(wisdomResultText(result))
           << QStringLiteral("  %1").arg(wisdomFileDetailText(info));
 
-    const QString summary = lines.join(QLatin1Char('\n'));
-    if (result == SpectralNR::WisdomResult::Failed) {
-        qCWarning(lcAudioSummary).noquote() << summary;
-    } else {
-        qCInfo(lcAudioSummary).noquote() << summary;
-    }
+    logNr2WisdomLines(lines, result == SpectralNR::WisdomResult::Failed);
 }
 
 static void applyNr2Settings(SpectralNR& nr2)

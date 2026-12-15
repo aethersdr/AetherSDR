@@ -336,7 +336,11 @@ QByteArray formatLine(QtMsgType type,
                       const QString& category,
                       const QString& message)
 {
-    const QString safeMsg = redactPii(message);
+    QString safeMsg = redactPii(message);
+    // File and stderr consumers use line endings as record separators.
+    safeMsg.replace(QStringLiteral("\r\n"), QStringLiteral(" "));
+    safeMsg.replace(QLatin1Char('\r'), QLatin1Char(' '));
+    safeMsg.replace(QLatin1Char('\n'), QLatin1Char(' '));
     return QString("[%1] %2 %3: %4\n")
         .arg(timestamp.toString(QStringLiteral("HH:mm:ss.zzz")),
              labelForType(type),

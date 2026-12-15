@@ -53,6 +53,8 @@ For refused audio-output or **Show TX in Waterfall** edits, the Protocol / Statu
 
 Below the grid, the dialog shows the path of the current log file, its size, and the last part of the log. **Refresh** re-reads it, **Clear Log** empties it (handy just before reproducing a bug), and **Open Log Folder** opens the log directory in your file manager.
 
+Each log line starts with the time, severity, and category. Line breaks inside a message appear as spaces in the file. The NR2 wisdom summary uses one timestamped entry per detail line.
+
 ## Filing a bug report
 
 **Help → File an Issue...**:
