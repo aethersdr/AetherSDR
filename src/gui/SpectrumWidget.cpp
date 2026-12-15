@@ -15902,18 +15902,19 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
             const int specPhDev = qMax(1, qRound(specH * fbDpr));
             const double sc = qMin(1.0, qMin(double(kDssMaxW) / specPwDev,
                                              double(kDssMaxH) / specPhDev));
-            const int dssW = qMax(2, static_cast<int>(specPwDev * sc));
-            const int dssH = qMax(2, static_cast<int>(specPhDev * sc));
-            const QImage& surf = buildDssImage(QSize(dssW, dssH), 0,
-                                               dssFrameFloorDbm);
+            // Keep the RGBA8 allocation even-aligned for older D3D11 drivers.
+            const QSize dssSize = evenAlignedRhiSize(QSize(
+                qMax(2, static_cast<int>(specPwDev * sc)),
+                qMax(2, static_cast<int>(specPhDev * sc))));
+            const QImage& surf = buildDssImage(dssSize, 0, dssFrameFloorDbm);
             // m_dssGpuTex/m_dssSrb/m_ovSampler come from initOverlayPipeline();
             // guard against a partial GPU init (OOM / device loss) so the
             // fallback never dereferences a null resource.
             if (!surf.isNull() && m_dssGpuTex && m_dssSrb && m_ovSampler) {
-                if (m_dssTexW != dssW || m_dssTexH != dssH) {
-                    m_dssTexW = dssW;
-                    m_dssTexH = dssH;
-                    m_dssGpuTex->setPixelSize(QSize(dssW, dssH));
+                if (m_dssTexW != dssSize.width() || m_dssTexH != dssSize.height()) {
+                    m_dssTexW = dssSize.width();
+                    m_dssTexH = dssSize.height();
+                    m_dssGpuTex->setPixelSize(dssSize);
                     m_dssGpuTex->create();
                     m_dssSrb->setBindings({
                         QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dssGpuTex, m_ovSampler),
