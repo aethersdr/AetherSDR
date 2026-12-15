@@ -912,6 +912,33 @@ target_link_libraries(esp_firmware_catalog_test PRIVATE aethercore aether_monocy
     Qt6::Network)
 add_test(NAME esp_firmware_catalog_test COMMAND esp_firmware_catalog_test)
 
+# PropForecastClient over file:// URLs with injected clocks (no network):
+# HamQSL at most hourly, NOAA every refresh, each source keeps its last good
+# values, failures that never reached HamQSL re-arm, GOES X-ray first.
+add_executable(prop_forecast_client_test tests/prop_forecast_client_test.cpp)
+target_include_directories(prop_forecast_client_test PRIVATE src)
+target_link_libraries(prop_forecast_client_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME prop_forecast_client_test COMMAND prop_forecast_client_test)
+
+# HF Propagation Dashboard fed by that client (FetchOnOpen::No, so no network):
+# precise refresh at kDetailRefreshMs, no zero tables without a forecast, last
+# good NOAA values kept, omitted HamQSL fields shown as the placeholder.
+add_executable(prop_dashboard_refresh_test
+    tests/prop_dashboard_refresh_test.cpp
+    src/gui/PropDashboardDialog.cpp
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(prop_dashboard_refresh_test PRIVATE src tests)
+target_link_libraries(prop_dashboard_refresh_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+set_target_properties(prop_dashboard_refresh_test PROPERTIES AUTOMOC ON)
+add_test(NAME prop_dashboard_refresh_test COMMAND prop_dashboard_refresh_test)
+set_tests_properties(prop_dashboard_refresh_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # CTR2 HID I/O thread with injected device operations (no hidapi, no device,
 # no sockets): shutdown never blocks the owner on slow writes, discardQueued()
 # fences queued output and late acknowledgements, reads and failures surface.
