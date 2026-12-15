@@ -167,12 +167,22 @@ void TxVoiceProcessor::setProcessors(const Processors& processors) noexcept
 
 void TxVoiceProcessor::setStageOrder(uint64_t packedStages) noexcept
 {
-    m_packedStages = packedStages;
+    m_packedStages.store(packedStages, std::memory_order_release);
+}
+
+uint64_t TxVoiceProcessor::stageOrder() const noexcept
+{
+    return m_packedStages.load(std::memory_order_acquire);
 }
 
 void TxVoiceProcessor::setRnnoiseEnabled(bool enabled) noexcept
 {
-    m_rnnoiseEnabled.store(enabled, std::memory_order_relaxed);
+    m_rnnoiseEnabled.store(enabled, std::memory_order_release);
+}
+
+bool TxVoiceProcessor::rnnoiseEnabled() const noexcept
+{
+    return m_rnnoiseEnabled.load(std::memory_order_acquire);
 }
 
 void TxVoiceProcessor::setRnnoise(RNNoiseFilter* rnnoise) noexcept
@@ -182,7 +192,13 @@ void TxVoiceProcessor::setRnnoise(RNNoiseFilter* rnnoise) noexcept
 
 void TxVoiceProcessor::setMicGain(float gain) noexcept
 {
-    m_micGain = std::isfinite(gain) ? std::clamp(gain, 0.0f, 1.0f) : 1.0f;
+    m_micGain.store(std::isfinite(gain) ? std::clamp(gain, 0.0f, 1.0f) : 1.0f,
+                    std::memory_order_relaxed);
+}
+
+float TxVoiceProcessor::micGain() const noexcept
+{
+    return m_micGain.load(std::memory_order_relaxed);
 }
 
 void TxVoiceProcessor::setMeasurementCaptureEnabled(bool enabled) noexcept
@@ -294,11 +310,11 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
         m_normalized48 = m_work48;
     }
 
-    // One acquire load for the whole block: re-reading the member between the
-    // guard and the call would reintroduce the window this is here to close.
+    const uint64_t packedStages = stageOrder();
+    const float gain = micGain();
+    const bool denoise = rnnoiseEnabled();
     auto* const rnnoise = m_rnnoise.load(std::memory_order_acquire);
-    if (m_rnnoiseEnabled.load(std::memory_order_relaxed) && rnnoise
-        && rnnoise->isValid()) {
+    if (denoise && rnnoise && rnnoise->isValid()) {
         rnnoise->process48kStereo(m_work48, m_rnnoiseOutput48);
         m_work48.swap(m_rnnoiseOutput48);
     }
@@ -307,15 +323,15 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     if (m_processors.testTone && m_processors.testTone->isEnabled()) {
         m_processors.testTone->process(work, frames48, kChannels);
     }
-    processChannelStrip(m_work48);
+    processChannelStrip(m_work48, packedStages);
     if (m_captureMeasurements) {
         m_postStrip48 = m_work48;
     }
 
     work = reinterpret_cast<float*>(m_work48.data());
-    if (m_micGain < 0.999f) {
+    if (gain < 0.999f) {
         for (int sample = 0; sample < frames48 * kChannels; ++sample) {
-            work[sample] *= m_micGain;
+            work[sample] *= gain;
         }
     }
     if (m_processors.quindar) {
@@ -452,7 +468,8 @@ int16_t TxVoiceProcessor::quantizeTransportSample(
     return static_cast<int16_t>(std::lround(saturated));
 }
 
-void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo) noexcept
+void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo,
+                                           uint64_t packedStages) noexcept
 {
     auto* samples = reinterpret_cast<float*>(float48Stereo.data());
     const int frames = float48Stereo.size()
@@ -463,7 +480,7 @@ void TxVoiceProcessor::processChannelStrip(QByteArray& float48Stereo) noexcept
         return (held >> txIndex(f) & 1u) != 0;
     };
     for (int index = 0; index < kMaxStages; ++index) {
-        const Stage stage = TxChainLayout::slot<Stage>(m_packedStages, index);
+        const Stage stage = TxChainLayout::slot<Stage>(packedStages, index);
         switch (stage) {
             case Stage::None:
                 return;
@@ -561,11 +578,9 @@ int TxVoiceProcessor::latencyFrames() const noexcept
             * kDspRate / m_outputLeftResampler->srcRate()));
     }
 
+    const bool denoise = rnnoiseEnabled();
     auto* const rnnoise = m_rnnoise.load(std::memory_order_acquire);
-    frames += m_rnnoiseEnabled.load(std::memory_order_relaxed) && rnnoise
-            && rnnoise->isValid()
-        ? 480
-        : 0;
+    frames += denoise && rnnoise && rnnoise->isValid() ? 480 : 0;
     if (m_processors.finalLimiter) {
         frames += m_processors.finalLimiter->latencyFrames();
     }

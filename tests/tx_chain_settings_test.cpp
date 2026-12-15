@@ -17,6 +17,7 @@
 #include "core/ClientFinalLimiter.h"
 #include "core/SettingsPaths.h"
 #include "core/TxChainLayout.h"
+#include "core/TxVoiceProcessor.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -27,6 +28,18 @@
 
 using namespace AetherSDR;
 using Stage = AudioEngine::TxChainStage;
+
+namespace AetherSDR {
+
+class AudioEngineRatesTestAccess {
+public:
+    static TxVoiceProcessor& voiceProcessor(AudioEngine& engine)
+    {
+        return *engine.m_txVoiceProcessor;
+    }
+};
+
+} // namespace AetherSDR
 
 namespace {
 constexpr auto kKey = "ClientCompTxChainStages";
@@ -43,6 +56,7 @@ class TxChainSettingsTest : public QObject {
 private slots:
     void initTestCase();
     void theAudioThreadGetsTheNibbleLayout();
+    void publishesVoiceControlsBeforeCapture();
     void persistsExactlyWhatRuns();
     void loadKeepsTheSavedOrderAndAppendsTheRest();
     void loadDropsRepeatedNames();
@@ -76,6 +90,36 @@ void TxChainSettingsTest::theAudioThreadGetsTheNibbleLayout()
     uint64_t expected = 0;
     QVERIFY(TxChainLayout::pack(order, expected));
     QCOMPARE(engine.txChainPackedForTest(), expected);
+}
+
+void TxChainSettingsTest::publishesVoiceControlsBeforeCapture()
+{
+    AppSettings::instance().setValue(kKey, "Reverb,Eq,Tube,Comp,Enh");
+    AudioEngine engine;
+    TxVoiceProcessor& voice = AudioEngineRatesTestAccess::voiceProcessor(engine);
+    QCOMPARE(TxChainLayout::slot<Stage>(voice.stageOrder(), 0), Stage::Reverb);
+
+    engine.setTxChainStages({Stage::Comp, Stage::Tube});
+    QCOMPARE(TxChainLayout::slot<Stage>(voice.stageOrder(), 0), Stage::Comp);
+    engine.setPcMicGain(35);
+    QCOMPARE(voice.micGain(), 0.35f);
+    QCOMPARE(engine.pcMicGain(), 35);
+
+    engine.setRn2TxEnabled(false);
+    QVERIFY(voice.prepare(48000, 480));
+    const int baselineLatency = voice.latencyFrames();
+    engine.setRn2TxEnabled(true);
+    QVERIFY(voice.rnnoiseEnabled());
+    QCOMPARE(voice.latencyFrames(), baselineLatency + 480);
+
+    QVERIFY(voice.prepare(48000, 480));
+    voice.reset();
+    QCOMPARE(TxChainLayout::slot<Stage>(voice.stageOrder(), 0), Stage::Comp);
+    QCOMPARE(voice.micGain(), 0.35f);
+    QVERIFY(voice.rnnoiseEnabled());
+    engine.setRn2TxEnabled(false);
+    QVERIFY(!voice.rnnoiseEnabled());
+    QCOMPARE(voice.latencyFrames(), baselineLatency);
 }
 
 void TxChainSettingsTest::persistsExactlyWhatRuns()

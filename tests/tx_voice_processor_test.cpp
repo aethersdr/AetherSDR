@@ -731,6 +731,47 @@ void testChannelStripRunsAt48k()
 // Eight retired Gate slots are pass-through; the tube sits in
 // the ninth, which a one-byte-per-slot order could not hold, and a tenth
 // entry shares its byte so a byte-wide decode cannot find it either.
+void testVoiceControlsStayFixedWithinTheBlock()
+{
+    TxVoiceProcessor processor;
+    ClientTube tube;
+    tube.setEnabled(true);
+    tube.setDriveDb(12.0f);
+    TxVoiceProcessor::Processors stages;
+    stages.tube = &tube;
+    stages.eqTapContext = &processor;
+    stages.eqTap = [](void* context, const float*, int) {
+        auto& voice = *static_cast<TxVoiceProcessor*>(context);
+        voice.setStageOrder(0);
+        voice.setMicGain(0.0f);
+    };
+    processor.setProcessors(stages);
+    processor.setMeasurementCaptureEnabled(true);
+
+    const std::vector order{TxVoiceProcessor::Stage::Eq, TxVoiceProcessor::Stage::Tube};
+    uint64_t packed = 0;
+    const bool prepared = AetherSDR::TxChainLayout::pack(order, packed)
+        && processor.prepare(48000, 4800);
+    processor.setStageOrder(packed);
+
+    const QByteArray input = makeCanonicalTone(4800, 48000, 700.0f);
+    QByteArray output = input;
+    const bool first = processor.processCapturedInt16(output);
+    report("a stage reorder waits for the next voice block",
+           prepared && first
+               && processor.normalizedFloat48Stereo() != processor.postChannelStripFloat48Stereo());
+    report("a mic gain change waits for the next voice block",
+           first && leftChannelRms(processor.transportFloat32Stereo(), 100) > 0.01);
+
+    processor.reset();
+    output = input;
+    const bool second = processor.processCapturedInt16(output);
+    report("the next voice block uses the published controls after reset",
+           second
+               && processor.normalizedFloat48Stereo() == processor.postChannelStripFloat48Stereo()
+               && leftChannelRms(processor.transportFloat32Stereo(), 100) == 0.0);
+}
+
 void testNinthSlotStageRuns()
 {
     ClientTube tube;
@@ -1245,6 +1286,7 @@ int main()
     testCapturedFloat32EntryAvoidsInputQuantization();
     testCapturedFloat32MatchesInt16ForRepresentableAudio();
     testChannelStripRunsAt48k();
+    testVoiceControlsStayFixedWithinTheBlock();
     testNinthSlotStageRuns();
     testNonFiniteSamplesCannotPoisonEgressSrc();
     testNonFiniteCapturedFloatCannotPoisonIngressSrc();

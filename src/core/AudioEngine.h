@@ -307,8 +307,8 @@ public:
     QJsonObject automationDspStereoProbe(const QString& mode) const;
 
     // Client-side PC mic gain (0-100 → 0.0-1.0, applied before Opus encoding)
-    void setPcMicGain(int level) { m_pcMicGain.store(qBound(0, level, 100) / 100.0f); }
-    int pcMicGain() const { return qRound(m_pcMicGain.load() * 100.0f); }
+    void setPcMicGain(int level);
+    int pcMicGain() const;
 
     // Opus TX encoding for SmartLink compressed audio
     void setOpusTxEnabled(bool on) { m_opusTxEnabled.store(on); }
@@ -401,7 +401,7 @@ public:
     // modes never see RN2.  Separate instance + atomic from m_rn2 so
     // RX and TX can be toggled independently.  (#2813)
     Q_INVOKABLE void setRn2TxEnabled(bool on);
-    bool rn2TxEnabled() const { return m_rn2TxEnabled.load(); }
+    bool rn2TxEnabled() const;
 
     // Client-side NR4 (libspecbleach spectral noise reduction)
     Q_INVOKABLE void setNr4Enabled(bool on);
@@ -545,10 +545,7 @@ public:
     static constexpr int kMaxTxChainStages = TxChainLayout::kSlots;
 
     // The packed order the audio thread loads each block. Tests only.
-    uint64_t txChainPackedForTest() const noexcept
-    {
-        return m_txChainPacked.load(std::memory_order_acquire);
-    }
+    uint64_t txChainPackedForTest() const noexcept;
 
     // RX chain — same packed-atomic dispatcher pattern as TX, applied
     // to playback audio after the radio's NR has run.  Phase 0 ships
@@ -1209,7 +1206,6 @@ private:
     QByteArray    m_txFloatAccumulator;  // accumulate float32 PCM for RADE modem TX
     QByteArray    m_daxPreTxBuffer;      // short rolling pre-TX buffer for low-latency DAX mode
     std::atomic<bool> m_radeMode{false}; // RADE digital voice mode active (atomic: cross-thread)
-    std::atomic<float> m_pcMicGain{1.0f};     // client-side PC mic gain (0.0-1.0)
     std::atomic<quint64> m_daxTxModeWrites{0};
     std::atomic<bool>  m_daxTxMode{false};    // DAX TX mode: VirtualAudioBridge handles TX
     QElapsedTimer      m_txSourceStartTime;
@@ -1455,7 +1451,6 @@ private:
     // m_dspMutex on toggle-on, freed on toggle-off.  Mirrors the RX
     // RN2 ownership pattern above.  (#2813)
     std::unique_ptr<RNNoiseFilter> m_rn2Tx;
-    std::atomic<bool> m_rn2TxEnabled{false};
 
     // Client-side DFNR (DeepFilterNet3)
 #ifdef HAVE_DFNR
@@ -1520,11 +1515,6 @@ private:
     // Post-DSP TX monitor — owned by MainWindow; we just hold a
     // pointer the audio thread can load lock-free per block.
     std::atomic<ClientPuduMonitor*> m_txPostDspMonitor{nullptr};
-    // Generalised TX DSP chain, packed by TxChainLayout (4 bits per slot)
-    // so the audio thread loads the full order in a single atomic read per
-    // block. TxChainStage::None terminates the list; unused slots are zero.
-    // Default canonical order: [Tube, Eq, Comp, Enh, Reverb].
-    std::atomic<uint64_t> m_txChainPacked{0};
     // Master-bypass snapshot — the stages that were enabled at the
     // moment setTxBypassed(true) was called.  Used solely to restore
     // exactly that set when bypass is released; m_txBypassActive is

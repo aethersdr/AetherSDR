@@ -87,7 +87,9 @@ public:
 
     void setProcessors(const Processors& processors) noexcept;
     void setStageOrder(uint64_t packedStages) noexcept;
+    uint64_t stageOrder() const noexcept;
     void setRnnoiseEnabled(bool enabled) noexcept;
+    bool rnnoiseEnabled() const noexcept;
     // Non-owning association, published with release semantics because the
     // owner writes it from its own thread while the audio thread reads it
     // every block. The owner must pass nullptr before the RNNoiseFilter can
@@ -96,6 +98,7 @@ public:
     // the old pointer dereferences a live filter rather than freed memory.
     void setRnnoise(RNNoiseFilter* rnnoise) noexcept;
     void setMicGain(float gain) noexcept;
+    float micGain() const noexcept;
     void setMeasurementCaptureEnabled(bool enabled) noexcept;
 
     // Input must already be canonical duplicated-stereo int16. The channel
@@ -172,7 +175,7 @@ private:
     // Shared tail of both capture routes: m_inputMono already holds
     // inputFrames of mono float at the device rate.
     bool processCapturedMono(int inputFrames, QByteArray& transportInt16Output);
-    void processChannelStrip(QByteArray& float48Stereo) noexcept;
+    void processChannelStrip(QByteArray& float48Stereo, uint64_t packedStages) noexcept;
     bool processWorkBuffer(int frames48, QByteArray& transportInt16Output);
     int reconcileEgressFrameCounts(int leftFrames, int rightFrames);
     void prepareProcessors();
@@ -185,18 +188,14 @@ private:
     int m_maxInputFrames{0};
     int m_maxDspFrames{0};
     bool m_prepared{false};
-    // Both are read on the audio thread and written from the owner's thread
-    // (setRnnoise at the RN2 ownership seam; setRnnoiseEnabled from the
-    // capture callback today, but latencyFrames() is a public const accessor
-    // any thread may call). Atomics make that well-defined for the cost of
-    // one relaxed/acquire load per block.
+    // The owner publishes controls directly. Processing snapshots them per block.
     std::atomic<RNNoiseFilter*> m_rnnoise{nullptr};
     std::atomic<bool> m_rnnoiseEnabled{false};
+    std::atomic<float> m_micGain{1.0f};
+    std::atomic<uint64_t> m_packedStages{0};
     bool m_captureMeasurements{false};
     bool m_warnedEgressFrameMismatch{false};
     bool m_egressRecoveryPending{false};
-    float m_micGain{1.0f};
-    uint64_t m_packedStages{0};
     uint64_t m_ditherState{kDitherSeed};
     Processors m_processors;
     TxStripFacts m_lastStripFacts;
