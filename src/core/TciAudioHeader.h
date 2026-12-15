@@ -11,7 +11,7 @@ struct TciAudioHeader {
     quint32 codec;        // 0 (uncompressed)
     quint32 crc;          // 0 (unused)
     quint32 length;       // number of real samples in data
-    quint32 type;         // 0=IQ, 1=RX_AUDIO, 2=TX_AUDIO, 3=TX_CHRONO
+    quint32 type;         // 0=IQ, 1=RX_AUDIO, 2=TX_AUDIO, 3=TX_CHRONO, 4=LINEOUT
     quint32 channels;     // 1 or 2
     quint32 count;        // RX_AUDIO or TX_CHRONO packet number
     quint32 reserved[7];  // zero-filled

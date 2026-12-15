@@ -599,6 +599,10 @@ public:
               "the TX edge resets RX counts and chrono has a separate sequence");
         check(worker.m_txChronoPacketCount == 2,
               "an unchanged TX report does not reset packets");
+        worker.stopChrono();
+        worker.sendTxChronoFrame(both->id());
+        check(counts(both, 3, 0) == QList<quint32>{0, 1, 0},
+              "each over's TX_CHRONO sequence starts at 0 without a radio edge");
 
         emit f.model.radioTransmittingChanged(false);
         check(worker.m_txChronoPacketCount == 0, "returning to RX resets chrono");

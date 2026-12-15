@@ -173,7 +173,7 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 
 TCI audio is sent and received as binary frames on the same WebSocket.
 
-TCI 2.1 clients can use the packet counter to detect missing or out-of-order RX audio and TX timing packets. Each client and receiver has its own receive sequence, and TX timing has a separate sequence. The counters reset when the radio switches between receive and transmit.
+TCI 2.1 clients can use the packet counter in the stream header to detect missing or out-of-order RX audio and TX timing packets. Each client has its own sequence for each receiver, and TX timing has a separate sequence. Every sequence starts at 0. A receiver's sequence starts again at 0 when the client stops and restarts its audio or asks for a different receiver, and TX timing starts again at 0 with each transmission. All sequences start again at 0 whenever the radio switches between receive and transmit, including brief switches that AetherSDR does not report with `trx:`, so treat a count of 0 as the start of a new sequence, not as lost packets.
 
 - **Audio doesn't flow until the client asks for it** with `audio_start:<receiver>;`.
 - **PC Audio does not need to be on.** On a FlexRadio, TCI receive audio comes from DAX channels that the TCI server claims for itself; your speaker volume and mute don't affect it. On other radios it comes straight from the slice.

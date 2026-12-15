@@ -7256,7 +7256,7 @@ void TciServer::onWaterfallRowReady(quint32 streamId, const QVector<float>& bins
     }
 
     // TciAudioHeader (64 bytes) + float32 dBm bins.
-    // type=4 (SPECTRUM, AetherSDR extension — not in TCI spec v2.0).
+    // type=4 (SPECTRUM, frozen AetherSDR extension; TCI 2.1 assigns 4 to LINEOUT_STREAM, #7474).
     // The legacy spectrum extension carries its edges in words 8 and 9.
     // Word 8 serves as the packet counter only in RX_AUDIO and TX_CHRONO.
     QByteArray frame(static_cast<int>(sizeof(TciAudioHeader)) + nBins * static_cast<int>(sizeof(float)),
