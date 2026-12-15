@@ -133,9 +133,9 @@ void MainWindow::wireStatusBarMessages()
                        " qproperty-activityDotColor: {{color.canon.cyan}}; background: {{color.background.1}}; font-size: 12px;"
                        " border: 1px solid {{color.background.2}}; border-radius: 4px; }"));
     connect(&m_radioModel.transmitModel(), &TransmitModel::atuTuneFailed,
-            this, [this](ATUStatus, const QString& detail) {
-                statusBar()->showMessage(
-                    tr("ATU Tune Failed - %1").arg(detail), 5000);
+            messageOverlay, [messageOverlay](ATUStatus, const QString& detail) {
+                messageOverlay->showFaultMessage(
+                    MainWindow::tr("ATU Tune Failed - %1").arg(detail), 5000);
             });
     // The transmit time-out's warning (RFC #7021): the model raises the
     // panadapter notice; this is its short audible cue on this computer.

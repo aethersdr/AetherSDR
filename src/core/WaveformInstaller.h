@@ -5,6 +5,7 @@
 #include <optional>
 
 #include <QByteArray>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -41,6 +42,7 @@ private:
 //   2. Client -> Radio: "file upload <size> new_waveform"
 //   3. Radio  -> Client: R<seq>|0|<port>
 //   4. Client connects TCP to radio:<port> and streams raw .ssdr_waveform bytes
+//   5. Radio  -> Client: S0|waveform installed_list=<name>\x7f<version>,...
 //
 // Docker (pcap 4.2.18-waveform-install.pcapng, frame 4496); the filename is in
 // the upload command, with no "file filename" step:
@@ -85,6 +87,8 @@ private:
     friend class WaveformInstallerTestAccess;
     bool m_finishing{false};
     bool m_uploadConnected{false};
+    bool m_confirmingDeployment{false};
+    bool m_deploymentObserved{false};
     QTimer m_idleTimeout;
     enum class PackageKind {
         Legacy,
@@ -94,6 +98,8 @@ private:
     struct PackagePreparationResult {
         QByteArray data;
         QString error;
+        QString waveformName;
+        QString waveformVersion;
     };
 
     using Generation = WaveformUploadState::Generation;
@@ -111,6 +117,13 @@ private:
     void onBytesWritten(Generation generation, QTcpSocket* socket, qint64 bytes);
     void onDisconnected(Generation generation, QTcpSocket* socket);
     void onError(Generation generation, QTcpSocket* socket);
+    void snapshotWaveforms();
+    void observeContainer(const QString& name, const QString& version, bool removed);
+    void observeInstalledList();
+    QString confirmedMessage() const;
+    bool packageVersionMatches(const QString& listed) const;
+    void awaitDeployment(Generation generation);
+    void releaseTransfer(bool abortConnection);
     void finishOperation(Generation generation, bool success, const QString& message);
     void destroySocket(bool abortConnection = true);
 
@@ -120,6 +133,13 @@ private:
     QTcpSocket* m_socket{nullptr};
     QByteArray m_fileData;
     QString m_fileName;
+    QString m_waveformName;
+    QString m_waveformVersion;
+    // Name -> version the radio reported before the last byte was queued.
+    QHash<QString, QString> m_containersBefore;
+    QHash<QString, QString> m_legacyBefore;
+    QString m_observedName;
+    QString m_observedVersion;
     PackageKind m_packageKind{PackageKind::Docker};
     WaveformUploadState m_uploadState;
     Generation m_activeGeneration{0};
@@ -130,6 +150,7 @@ private:
     static constexpr quint16 kFallbackPort = 42607;
     static constexpr int kConnectDelayMs = 200;
     static constexpr int kConnectTimeoutMs = 10000;
+    static constexpr int kDeploymentTimeoutMs = 30'000;
     // The image's size at a pessimistic uplink rate, never under 30 minutes
     // and capped so a wedged transfer cannot run forever.
     static constexpr int kOperationBaseMs = 30 * 60 * 1000;

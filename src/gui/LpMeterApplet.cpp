@@ -141,6 +141,7 @@ LpMeterApplet::LpMeterApplet(QWidget* parent)
     m_swrGauge = new HGauge(kSwrMin, kSwrMax, kSwrRed, "", "", swrTicks(), this);
     m_swrGauge->setRange(kSwrMin, kSwrMax, kSwrRed, swrTicks(), kSwrAmber);
     m_swrGauge->setAccessibleName(tr("Standing wave ratio"));
+    m_swrGauge->setAccessibleReadout(QStringLiteral("1.00:1"));
     auto* swrRow = new QHBoxLayout;
     swrRow->setSpacing(4);
     swrRow->addWidget(m_swrValue);
@@ -192,6 +193,8 @@ void LpMeterApplet::setReading(const LpMeter::Reading& reading)
 {
     m_reading = reading;
     m_pwrGauge->setValue(static_cast<float>(reading.powerW));
+    m_swrGauge->setAccessibleReadout(QStringLiteral("%1:1").arg(
+        std::max<double>(reading.swr, kSwrMin), 0, 'f', 2));
     // Clamp only the GAUGE, never the readout: the needle cannot leave its
     // axis but the number must still tell the truth about an over-range.
     m_swrGauge->setValue(static_cast<float>(
@@ -229,6 +232,7 @@ void LpMeterApplet::setConnected(bool connected)
         m_foreignIntervalMs = -1;
         m_pwrGauge->setValueImmediate(0.0f);
         m_swrGauge->setValueImmediate(kSwrMin);
+        m_swrGauge->setAccessibleReadout(QStringLiteral("1.00:1"));
     }
     refreshStatusPill();
     refreshLabels();

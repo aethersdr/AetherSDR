@@ -179,8 +179,9 @@ worker-thread event-loop code is fine — that is precisely the #4602 case.
 - **Credential seam**: `SettingsCredentialPolicy.h` is the single table of
   credential names, shared by the import exodus, the sanitizer (exact names +
   shape regex, recursive over JSON values), the `setValue()` seam guard
-  (flat keys divert to the session vault; document fields are stripped), and
-  the CLI's `set` refusal.
+  (flat keys divert to the session vault; document fields are stripped), the
+  CLI's `set` refusal, and the Settings Browser (it cannot edit a masked row
+  or document).
 - **Busy is not corrupt**: `SQLITE_BUSY/LOCKED` anywhere in the open sequence
   fails the session instead of quarantining (POSIX `rename()` succeeds on
   open files — quarantining a live store split-brains a concurrent writer);

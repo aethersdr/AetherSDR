@@ -74,6 +74,7 @@
 #include <QApplication>
 #include <QAccessible>
 #include <QAccessibleValueChangeEvent>
+#include <QAccessibleWidget>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
@@ -2027,9 +2028,76 @@ void SpectrumWidget::applyNativeWindowIsolationPolicy()
 #endif
 }
 
+namespace {
+
+bool hasAdaptiveFilterMarkers(const SpectrumWidget::SliceOverlay& overlay)
+{
+    return overlay.adaptiveEnabled && (overlay.mode == QLatin1String("USB")
+                                    || overlay.mode == QLatin1String("LSB"));
+}
+
+class SpectrumWidgetAccessible final : public QAccessibleWidget {
+public:
+    explicit SpectrumWidgetAccessible(SpectrumWidget* spectrum)
+        : QAccessibleWidget(spectrum, QAccessible::Graphic) {}
+
+    QString text(QAccessible::Text kind) const override
+    {
+        const auto* spectrum = static_cast<const SpectrumWidget*>(widget());
+        if (kind == QAccessible::Value && spectrum) {
+            return spectrum->accessibleAdaptiveFilterSummary();
+        }
+#ifdef Q_OS_LINUX
+        // AT-SPI carries the text readout through Description, since Value is numeric.
+        if (kind == QAccessible::Description && spectrum) {
+            const QString description = QAccessibleWidget::text(kind);
+            const QString readout = spectrum->accessibleAdaptiveFilterSummary();
+            return description.isEmpty() ? readout : readout + QLatin1Char(' ') + description;
+        }
+#endif
+        return QAccessibleWidget::text(kind);
+    }
+};
+
+QAccessibleInterface* spectrumAccessibleFactory(const QString& key, QObject* object)
+{
+    if (key == QLatin1String("AetherSDR::SpectrumWidget")) {
+        if (auto* spectrum = qobject_cast<SpectrumWidget*>(object)) {
+            return new SpectrumWidgetAccessible(spectrum);
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
 SpectrumWidget::SpectrumWidget(QWidget* parent)
     : SPECTRUM_BASE_CLASS(parent)
 {
+    static const bool accessibleFactoryInstalled = [] {
+        QAccessible::installFactory(spectrumAccessibleFactory);
+        return true;
+    }();
+    Q_UNUSED(accessibleFactoryInstalled);
+    m_adaptiveAccessibilityTimer.setSingleShot(true);
+    m_adaptiveAccessibilityTimer.setInterval(250);
+    connect(&m_adaptiveAccessibilityTimer, &QTimer::timeout, this, [this]() {
+        if (!isVisible() || !QAccessible::isActive()) {
+            return;
+        }
+        const QString value = accessibleAdaptiveFilterSummary();
+        if (value == m_lastAdaptiveAccessibilityValue) {
+            return;
+        }
+        m_lastAdaptiveAccessibilityValue = value;
+#ifdef Q_OS_LINUX
+        QAccessibleEvent event(this, QAccessible::DescriptionChanged);
+#else
+        QAccessibleValueChangeEvent event(this, value);
+#endif
+        QAccessible::updateAccessibility(&event);
+    });
+
     // Container declaration — every token lookup made by this widget or
     // any of its children (without their own declaration) resolves
     // through the "spectrum" scope chain.  Token migration into this
@@ -8649,6 +8717,7 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
             markOverlayDirty("slice");
         }
     }
+    scheduleAdaptiveAccessibilityUpdate();
 }
 
 void SpectrumWidget::setSliceOverlayInCapture(int sliceId, bool inCapture)
@@ -8677,6 +8746,7 @@ void SpectrumWidget::setSliceOverlayAdaptive(int sliceId, bool enabled)
     auto& o = m_sliceOverlays[idx];
     if (o.adaptiveEnabled == enabled) return;
     o.adaptiveEnabled = enabled;
+    scheduleAdaptiveAccessibilityUpdate();
     markOverlayDirty();
 }
 
@@ -8687,7 +8757,39 @@ void SpectrumWidget::setSliceOverlayAdaptiveActive(int sliceId, bool active)
     auto& o = m_sliceOverlays[idx];
     if (o.adaptiveActive == active) return;
     o.adaptiveActive = active;
+    scheduleAdaptiveAccessibilityUpdate();
     markOverlayDirty();
+}
+
+QString SpectrumWidget::accessibleAdaptiveFilterSummary() const
+{
+    QStringList markers;
+    for (const SliceOverlay& overlay : m_sliceOverlays) {
+        if (!hasAdaptiveFilterMarkers(overlay)) {
+            continue;
+        }
+        const qint64 edge1 = qAbs(qint64{overlay.filterLowHz});
+        const qint64 edge2 = qAbs(qint64{overlay.filterHighHz});
+        const QString status = overlay.adaptiveActive ? tr("AUTO engaged") : tr("AUTO idle");
+        const QString summary = tr("Slice %1. %2. Audio low cut %L3 Hz. High cut %L4 Hz.")
+            .arg(SliceLabel::plainText(overlay.sliceId, overlay.perClientLetter), status)
+            .arg(std::min(edge1, edge2))
+            .arg(std::max(edge1, edge2));
+        if (overlay.isActive) {
+            markers.prepend(summary);
+        } else {
+            markers.append(summary);
+        }
+    }
+    return markers.isEmpty() ? tr("No adaptive RX filter markers on this panadapter.")
+                             : markers.join(QLatin1Char(' '));
+}
+
+void SpectrumWidget::scheduleAdaptiveAccessibilityUpdate()
+{
+    if (isVisible() && QAccessible::isActive() && !m_adaptiveAccessibilityTimer.isActive()) {
+        m_adaptiveAccessibilityTimer.start();
+    }
 }
 
 void SpectrumWidget::setCapturePlacementAction(QAction* action)
@@ -8882,6 +8984,7 @@ void SpectrumWidget::setSliceOverlayLetter(int sliceId, const QString& letter)
         if (so.sliceId == sliceId) {
             if (so.perClientLetter == letter) return;
             so.perClientLetter = letter;
+            scheduleAdaptiveAccessibilityUpdate();
             markOverlayDirty();
             return;
         }
@@ -8891,7 +8994,10 @@ void SpectrumWidget::setSliceOverlayLetter(int sliceId, const QString& letter)
 void SpectrumWidget::removeSliceOverlay(int sliceId)
 {
     int idx = overlayIndex(sliceId);
-    if (idx >= 0) m_sliceOverlays.remove(idx);
+    if (idx >= 0) {
+        m_sliceOverlays.remove(idx);
+        scheduleAdaptiveAccessibilityUpdate();
+    }
     markOverlayDirty();
 }
 
@@ -8928,7 +9034,12 @@ void SpectrumWidget::setVfoFrequency(double freqMhz)
 void SpectrumWidget::setVfoFilter(int lowHz, int highHz)
 {
     auto* o = const_cast<SliceOverlay*>(activeOverlay());
-    if (o) { o->filterLowHz = lowHz; o->filterHighHz = highHz; markOverlayDirty(); }
+    if (o) {
+        o->filterLowHz = lowHz;
+        o->filterHighHz = highHz;
+        scheduleAdaptiveAccessibilityUpdate();
+        markOverlayDirty();
+    }
 }
 
 void SpectrumWidget::setSliceInfo(int sliceId, bool isTxSlice)
@@ -11767,6 +11878,7 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         } else {
             ao->filterHighHz = hz;
         }
+        scheduleAdaptiveAccessibilityUpdate();
         markOverlayDirty();
         emit filterChangeRequested(ao->filterLowHz, ao->filterHighHz);
         ev->accept();
@@ -18067,10 +18179,6 @@ void SpectrumWidget::drawSmartMtrValueLabels(QPainter& p)
     }
 }
 
-// TODO(a11y): QAccessibleInterface needed — the adaptive-filter markers drawn
-// here (edge triangles, audio low/high cut labels, AUTO status ball) are
-// data-bearing content a screen reader can't introspect. Expose via a
-// SpectrumWidget QAccessibleInterface. Tracked in aethersdr/AetherSDR#3957.
 SpectrumWidget::DssDepthGeometry
 SpectrumWidget::buildDssDepthGeometry(const QRect& specRect,
                                       float floorDbm) const
@@ -18636,9 +18744,7 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
         // body. Shown whenever the feature is enabled (even at the baseline
         // width); hidden only when the passband is too narrow to read two
         // markers. White (#ffffff) to match the SmartMTR extreme triangles.
-        const bool adaptiveSsb = so.adaptiveEnabled &&
-            (so.mode == QStringLiteral("USB") || so.mode == QStringLiteral("LSB"));
-        if (adaptiveSsb && fW >= 14) {
+        if (hasAdaptiveFilterMarkers(so) && fW >= 14) {
             float floorDbm = m_measuredNoiseFloorDbm;
             float norm;
             if (floorDbm > -500.0f && m_dynamicRange > 0.0f) {

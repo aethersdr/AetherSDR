@@ -471,7 +471,7 @@ foreach(_case IN ITEMS rateMatrix bandwidthAndMono negotiatedSpeakerOutput
         transitionsAndRejection queueBudgetsAndDeviceTransitions lineOutDrainCatchUp
         effects-bypass effects-EQ
         effects-NR2 effects-RN2 effects-NR4 effects-DFNR effects-MNR kiwiDeviceRateMatrix
-        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
+        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory kiwiOverflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
     add_test(NAME audio_engine_rates_${_case}_test
         COMMAND audio_engine_rates_test --case=${_case})
     set_tests_properties(audio_engine_rates_${_case}_test PROPERTIES TIMEOUT 120)
@@ -2880,6 +2880,21 @@ add_test(NAME stage_tab_bar_drag_test COMMAND stage_tab_bar_drag_test)
 set_tests_properties(stage_tab_bar_drag_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(aethertx_control_accessibility_test
+    tests/aethertx_control_accessibility_test.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqParamRow.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(aethertx_control_accessibility_test PRIVATE src)
+target_link_libraries(aethertx_control_accessibility_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME aethertx_control_accessibility_test COMMAND aethertx_control_accessibility_test)
+set_tests_properties(aethertx_control_accessibility_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(comp_makeup_fader_test
     tests/comp_makeup_fader_test.cpp
     src/gui/ClientCompMeter.cpp
@@ -4852,6 +4867,19 @@ target_link_libraries(status_bar_message_test PRIVATE Qt6::Widgets Qt6::Test)
 add_test(NAME status_bar_message_test COMMAND status_bar_message_test)
 set_tests_properties(status_bar_message_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# An offline ATU status transition announces its fault with the status bar hidden.
+add_executable(atu_fault_announcement_test
+    tests/atu_fault_announcement_test.cpp
+    src/gui/StatusBarMessageOverlay.h
+)
+target_include_directories(atu_fault_announcement_test PRIVATE src)
+target_link_libraries(atu_fault_announcement_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+set_target_properties(atu_fault_announcement_test PROPERTIES AUTOMOC ON)
+add_test(NAME atu_fault_announcement_test COMMAND atu_fault_announcement_test)
+set_tests_properties(atu_fault_announcement_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    SKIP_RETURN_CODE 77)
+
 # #7078: socket-free voice-key notice and MIC readiness policy.
 add_executable(tx_voice_key_notice_test tests/tx_voice_key_notice_test.cpp)
 target_include_directories(tx_voice_key_notice_test PRIVATE src)
@@ -5724,6 +5752,17 @@ add_executable(waveform_scope_model_test
 target_include_directories(waveform_scope_model_test PRIVATE src)
 target_link_libraries(waveform_scope_model_test PRIVATE Qt6::Core)
 add_test(NAME waveform_scope_model_test COMMAND waveform_scope_model_test)
+
+# Inspect the actual scope's platform accessibility interface without a GPU.
+add_executable(waveform_scope_accessibility_test
+    tests/waveform_scope_accessibility_test.cpp
+    src/gui/WaveformScopeModel.cpp
+    src/gui/WaveformWidget.cpp
+)
+target_include_directories(waveform_scope_accessibility_test PRIVATE src)
+target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
+add_test(NAME waveform_scope_accessibility_test COMMAND waveform_scope_accessibility_test)
+set_tests_properties(waveform_scope_accessibility_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Engine-level test: drives AdaptiveFilterEngine::processFrame through a real
 # SliceModel (signals only, no radio) with monotonic timestamps — covers the
@@ -7197,6 +7236,17 @@ add_test(NAME hgauge_hover_popup_test COMMAND hgauge_hover_popup_test)
 set_tests_properties(hgauge_hover_popup_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(hgauge_a11y_test
+    tests/hgauge_a11y_test.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+)
+target_include_directories(hgauge_a11y_test PRIVATE src)
+target_link_libraries(hgauge_a11y_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+add_test(NAME hgauge_a11y_test COMMAND hgauge_a11y_test)
+set_tests_properties(hgauge_a11y_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    SKIP_RETURN_CODE 77)
+
 # RangeSlider accessibility announcements (#4565): arrow-key bursts debounce to
 # one settled announcement, while discrete handle-focus moves announce
 # immediately instead of being swallowed by that debounce.
@@ -7615,6 +7665,9 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME automation_logwatch_arguments
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_automation_logwatch.py)
+    add_test(NAME audit_a11y_tree_test
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_audit_a11y_tree.py)
     # Bridge docs must stay in sync with the verb registry (#4174 Phase 3):
     # fail CI if the generated verb table drifts or a detail heading is dup'd.
     add_test(NAME bridge_docs_check
@@ -10158,6 +10211,15 @@ if(UNIX)
 endif()
 set_target_properties(log_manager_file_test PROPERTIES AUTOMOC ON)
 add_test(NAME log_manager_file_test COMMAND log_manager_file_test)
+
+# Audio summaries reach the log one record per detail line, so the writer's
+# CR/LF fold never runs them together.
+add_executable(audio_summary_logger_test
+    tests/audio_summary_logger_test.cpp
+)
+target_include_directories(audio_summary_logger_test PRIVATE src)
+target_link_libraries(audio_summary_logger_test PRIVATE aethercore Qt6::Core)
+add_test(NAME audio_summary_logger_test COMMAND audio_summary_logger_test)
 
 # Windows Firewall verdicts and Fix command, and failed external-request
 # logging (aether.network). Pure logic; the COM inspection compiles on Windows
