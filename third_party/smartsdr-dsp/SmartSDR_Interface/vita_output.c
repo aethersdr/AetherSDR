@@ -32,8 +32,6 @@
  * ************************************************************************** */
 
 #include <sys/socket.h>
-#include <linux/if_ether.h>
-#include <linux/if_packet.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <string.h>

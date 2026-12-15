@@ -41,6 +41,9 @@ Local changes:
   of waiting for a matching discovery packet.
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
+- Removed unused Linux packet-socket and TCP includes and their compatibility
+  headers. The radio API socket uses standard TCP socket interfaces. The VITA
+  listeners still use the Ethernet frame size to bound UDP receive buffers.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
 - Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`
