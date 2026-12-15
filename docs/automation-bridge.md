@@ -548,6 +548,21 @@ appears exactly once, as a **root**, never nested under its `QObject` parent
 even when it has one. Walk `roots` to find them; do not expect to reach a
 floated pan (or a parented context menu) by descending from `MainWindow`.
 
+For a read-only audit of accessible names, run `python3 tools/audit_a11y_tree.py`
+or `python3 tools/automation_validate.py --a11y`. Open the panel or dialog to
+inspect before running the command. The audit checks visible focusable widgets
+and buttons exposed by Qt accessibility, including controls created when a
+device becomes available. Qt can derive a name from button text or an associated
+label. The report lists missing names and identifies disabled controls. Pass
+`--json FILE` to save the report for comparison.
+
+The scripts request `{"cmd":"dumpTree","action":"accessibility"}`. That mode
+adds `accessibilityAudit` to the reply and `accessibilityNamed` to each widget
+that was checked. Both fields are Boolean. Use the JSON request or the
+audit scripts. The positional `dumpTree` command returns the ordinary tree.
+A name derived from button text counts as present, even for a symbol. Review
+symbol-only names manually for clarity.
+
 Each `<node>`:
 
 ```jsonc
@@ -5656,7 +5671,7 @@ audio devices require separate hardware validation.
 | `agentActivity` | — | Report operator-visible activity on a held connection (JSON text, empty to release) |
 | `ping` | — | liveness check → app + version + build identity + whether a token is required |
 | `verbs` | — | list every bridge verb with aliases and help (this table) |
-| `dumpTree` | — | serialize the full widget tree as JSON |
+| `dumpTree` | — | serialize the full widget tree as JSON (action accessibility adds audit fields) |
 | `repaintScheduling` | — | repaintScheduling <on\|off> — compare display-paced window repaint delivery; does not change radio state |
 | `floors` | — | per-pan measured noise + display floor (dBm) |
 | `gauge` | `gauges` | gauge [<target>] — value, peak and painted fraction of one gauge, or every gauge when no target is given |
