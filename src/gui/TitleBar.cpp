@@ -427,7 +427,7 @@ TitleBar::TitleBar(QWidget* parent)
     // value the operator reads rather than reads *about*.
     const QString barValueStyle = QStringLiteral(
         "QLabel { color: {{color.text.secondary}}; font-size: 11px; background: transparent;"
-        " font-family: \"{{font.family.mono}}\", \"JetBrains Mono\", monospace; }");
+        " font-family: {{font.family.mono}}, \"JetBrains Mono\", monospace; }");
     const QString iconBtnStyle = QStringLiteral(
         "QPushButton { background: transparent; border: none; padding: 0;"
         " border-radius: 4px; }"
