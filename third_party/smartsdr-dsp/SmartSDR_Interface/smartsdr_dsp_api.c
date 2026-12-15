@@ -43,8 +43,6 @@
 #include "sched_waveform.h"
 #include "traffic_cop.h"
 
-static uint32 _api_version;
-static uint32 _handle;
 static pthread_t _console_thread_ID;
 
 static BOOL console_thread_abort = FALSE;
@@ -53,29 +51,17 @@ static sem_t _startup_sem, _communications_sem;
 
 void api_setVersion(uint32 version)
 {
-    _api_version = version;
-    output(ANSI_MAGENTA "version = %d.%d.%d.%d\n",
-           _api_version >> 24,
-           _api_version >> 16 & 0xFF,
-           _api_version >> 8 & 0xFF,
-           _api_version & 0xFF);
-}
-
-uint32 api_getVersion(void)
-{
-    return _api_version;
+    output(ANSI_MAGENTA "version = %u.%u.%u.%u\n",
+           version >> 24,
+           (version >> 16) & 0xFFU,
+           (version >> 8) & 0xFFU,
+           version & 0xFFU);
 }
 
 void api_setHandle(uint32 handle)
 {
-    _handle = handle;
     output(ANSI_MAGENTA "handle = 0x%08X\n", handle);
     sem_post(&_communications_sem);
-}
-
-uint32 api_getHandle(void)
-{
-    return _handle;
 }
 
 void SmartSDR_API_Shutdown(void)
