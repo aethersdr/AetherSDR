@@ -25,6 +25,11 @@ Imported source:
 
 Local changes:
 
+- Removed the unused standalone GMSK file-output diagnostic, its bulk and
+  conversion helpers, and an unused ThumbDV delay helper (#3963, 2026-12-15).
+  The 36 helper source files total 12,247 lines after the removal, down from
+  12,491. The queue test fixtures compile only into the queue test.
+
 - Removed the imported OpenDV-derived D-STAR framing/state implementation and
   its GPL-2.0-only definitions. The helper now links the independently authored
   GPL-3.0-or-later `third_party/crdv` protocol core; its clean-room provenance,
