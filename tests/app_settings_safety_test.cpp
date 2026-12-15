@@ -26,6 +26,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QMap>
 #include <QStandardPaths>
 #include <QXmlStreamWriter>
@@ -1005,6 +1006,53 @@ void testNicknameKeySurvivesDisk()
 // station-row deletion, the structured radio_settings enumeration, and the
 // writability probe. Exercised through reset()+load() round-trips so every
 // claim is about the persisted file, not the in-memory cache.
+// The persistent GUI client ID lock. Each case unsets AETHER_AUTOMATION,
+// whose identity path returns before the lock is taken.
+QString guiClientLockPath()
+{
+    return AppSettings::instance().filePath() + QStringLiteral(".gui-client.lock");
+}
+
+void testGuiClientLockReusedPid()
+{
+    qunsetenv("AETHER_AUTOMATION");
+    AppSettings& settings = AppSettings::instance();
+    settings.load();
+    // A crashed owner whose PID this process now has, as every relaunch inside a
+    // PID namespace does: captured from a real lock, then left with no holder.
+    QByteArray contents;
+    {
+        QLockFile capture(guiClientLockPath());
+        capture.setStaleLockTime(0);
+        if (capture.tryLock(0)) {
+            QFile held(guiClientLockPath());
+            if (held.open(QIODevice::ReadOnly)) {
+                contents = held.readAll();
+            }
+        }
+    }
+    expect(!contents.isEmpty() && writeFile(guiClientLockPath(), contents),
+           "a dead owner's identity lock naming this process's PID is on disk");
+    settings.initializeGuiClientIdentity();
+    expect(!settings.guiClientIdentityIsTransient()
+               && settings.effectiveGuiClientId() == settings.persistentGuiClientId(),
+           "the next launch reclaims the persistent GUI client ID despite the reused PID");
+}
+
+void testGuiClientLockLiveHolder()
+{
+    qunsetenv("AETHER_AUTOMATION");
+    AppSettings& settings = AppSettings::instance();
+    settings.load();
+    QLockFile holder(guiClientLockPath());
+    holder.setStaleLockTime(0);
+    expect(holder.tryLock(0), "another local process holds the identity lock");
+    settings.initializeGuiClientIdentity();
+    expect(settings.guiClientIdentityIsTransient()
+               && settings.effectiveGuiClientId() != settings.persistentGuiClientId(),
+           "a live owner keeps the persistent ID and this process uses its own");
+}
+
 void testBrowserApi()
 {
     AppSettings& settings = AppSettings::instance();
@@ -1276,6 +1324,10 @@ int main(int argc, char** argv)
         testNicknameKeySurvivesDisk();
     } else if (scenario == QStringLiteral("browser-api")) {
         testBrowserApi();
+    } else if (scenario == QStringLiteral("gui-client-lock-reused-pid")) {
+        testGuiClientLockReusedPid();
+    } else if (scenario == QStringLiteral("gui-client-lock-live-holder")) {
+        testGuiClientLockLiveHolder();
     } else {
         std::fprintf(stderr, "unknown scenario: %s\n", argv[1]);
         return 2;

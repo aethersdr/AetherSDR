@@ -3397,7 +3397,9 @@ foreach(APP_SETTINGS_SCENARIO
         display-slice-depth-default
         display-pan-menu-state
         nickname-key-roundtrip
-        browser-api)
+        browser-api
+        gui-client-lock-reused-pid
+        gui-client-lock-live-holder)
     add_test(
         NAME app_settings_safety_${APP_SETTINGS_SCENARIO}
         COMMAND app_settings_safety_test ${APP_SETTINGS_SCENARIO})
