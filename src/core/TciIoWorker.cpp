@@ -12,6 +12,7 @@
 #include <QWebSocketServer>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <utility>
 
@@ -54,7 +55,7 @@ TciIoWorker::TciIoWorker(QObject* parent)
         }
         it->socket->sendTextMessage(message);
     };
-    m_rxSend = [this](quint64 id, const QByteArray& data) { return sendBinary(id, data); };
+    m_audioSend = [this](quint64 id, const QByteArray& data) { return sendBinary(id, data); };
     m_rxBacklog = [this](quint64 id) {
         const auto client = m_clients.constFind(id);
         return client != m_clients.cend() && client->socket ? client->socket->bytesToWrite() : -1;
@@ -608,7 +609,7 @@ void TciIoWorker::receiveLineOutPcm(const PcmFrame& frame, bool transmitting)
             if (!converter->valid()) { continue; }
             client->converter = converter;
         }
-        const auto send = m_rxSend;
+        const auto send = m_audioSend;
         const auto backlog = m_rxBacklog;
         converter->process(std::span<const float>(samples.constData(), samples.size()),
             [self, id, config, converter, input, send, backlog](QVector<float> stereo) {
@@ -651,7 +652,18 @@ void TciIoWorker::configureClient(const TciStreamConfig& config)
         || old.rate != config.rate || old.channels != config.channels || old.format != config.format) {
         client.converters.clear();
     }
+    if (old.audio != config.audio || old.receiver != config.receiver) {
+        client.packetCounts.clear();
+    }
     client.config = config;
+}
+
+void TciIoWorker::resetStreamPacketCounts()
+{
+    for (RxClient& client : m_rxClients) {
+        client.packetCounts.clear();
+    }
+    m_txChronoPacketCount = 0;
 }
 
 void TciIoWorker::setRxGain(int channel, float gain)
@@ -757,12 +769,12 @@ void TciIoWorker::receivePcm(quint64 key, const PcmFrame& frame)
             if (!converter->valid()) { continue; }
             client->converters.insert(key, converter);
         }
-        const auto send = m_rxSend;
+        const auto send = m_audioSend;
         const auto backlog = m_rxBacklog;
         const bool processed = converter->process(std::span<const float>(input.samples().constData(), input.samples().size()),
             [self, id, generation, key, input, converter, config, binding, gain, send, backlog](QVector<float> stereo) {
                 if (!self || !self->rxDeliveryCurrent(id, generation, key, input, converter)) { return false; }
-                const QByteArray packet = encodeRxAudio(binding.trx, config.rate, config.channels, config.format, stereo, gain);
+                QByteArray packet = encodeRxAudio(binding.trx, config.rate, config.channels, config.format, stereo, gain);
                 const qint64 pending = backlog(id);
                 if (!self || !self->rxDeliveryCurrent(id, generation, key, input, converter)) { return false; }
                 if (pending < 0 || pending > kMaxRxBacklogBytes - packet.size()) {
@@ -775,6 +787,8 @@ void TciIoWorker::receivePcm(quint64 key, const PcmFrame& frame)
                     self->m_rxClose(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("RX audio backlog limit"));
                     return false;
                 }
+                const quint32 count = self->m_rxClients[id].packetCounts[binding.trx]++;
+                std::memcpy(packet.data() + offsetof(TciAudioHeader, count), &count, sizeof(count));
                 const qint64 sent = send(id, packet);
                 if (!self) { return false; }
                 if (sent != packet.size()) {
@@ -831,6 +845,7 @@ void TciIoWorker::stopChrono()
 {
     if (m_txClient) { logTxAudioSummary("stop"); }
     m_txChronoTimer.stop();
+    m_txChronoPacketCount = 0;
     m_txClient = 0;
     m_tciTxContext = {};
     m_txResampler.reset();
@@ -978,9 +993,11 @@ void TciIoWorker::sendTxChronoFrame(quint64 client)
     hdr.length     = kTxChronoSamples; // matches audio_stream_samples
     hdr.type       = 3;                // TX_CHRONO
     hdr.channels   = 2;
+    hdr.count      = m_txChronoPacketCount++;
     std::memcpy(frame.data(), &hdr, sizeof(hdr));
-    sendBinary(client, frame);
     m_txChronoRequestedFrames += kTxChronoStereoFrames;
+    const auto send = m_audioSend;
+    send(client, frame);
 }
 
 void TciIoWorker::receiveBinary(quint64 id, const QByteArray& data)

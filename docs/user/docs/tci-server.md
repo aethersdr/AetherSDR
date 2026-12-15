@@ -173,6 +173,8 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 
 TCI audio is sent and received as binary frames on the same WebSocket.
 
+TCI 2.1 clients can use the packet counter to detect missing or out-of-order RX audio and TX timing packets. Each client and receiver has its own receive sequence, and TX timing has a separate sequence. The counters reset when the radio switches between receive and transmit.
+
 - **Audio doesn't flow until the client asks for it** with `audio_start:<receiver>;`.
 - **PC Audio does not need to be on.** On a FlexRadio, TCI receive audio comes from DAX channels that the TCI server claims for itself; your speaker volume and mute don't affect it. On other radios it comes straight from the slice.
 - RTL-SDR receive audio follows the stable receiver map and remains independent of speaker gain and mute; receiver squelch still applies. Normal launches offer one RTL receiver. Extra receivers belong to the [process-only evaluation](./rtl-sdr.md#multi-receiver-evaluation), not a higher production limit. RTL has no transmit or IQ export.
