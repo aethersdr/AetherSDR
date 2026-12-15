@@ -144,8 +144,10 @@ void TxVoiceProcessor::reset()
         m_processors.quindar->reset();
     }
     if (auto* rnnoise = m_rnnoise.load(std::memory_order_acquire);
-        m_rnnoiseEnabled.load(std::memory_order_relaxed) && rnnoise) {
-        rnnoise->reset();
+        rnnoiseEnabled() && rnnoise) {
+        // This clear also answers any request made before it.
+        m_rnnoiseResetPending.store(false, std::memory_order_relaxed);
+        rnnoise->clearState();
     }
     m_work48.resize(0);
     m_resampledMono48.resize(0);
@@ -188,6 +190,11 @@ bool TxVoiceProcessor::rnnoiseEnabled() const noexcept
 void TxVoiceProcessor::setRnnoise(RNNoiseFilter* rnnoise) noexcept
 {
     m_rnnoise.store(rnnoise, std::memory_order_release);
+}
+
+void TxVoiceProcessor::requestRnnoiseReset() noexcept
+{
+    m_rnnoiseResetPending.store(true, std::memory_order_release);
 }
 
 void TxVoiceProcessor::setMicGain(float gain) noexcept
@@ -315,6 +322,9 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     const bool denoise = rnnoiseEnabled();
     auto* const rnnoise = m_rnnoise.load(std::memory_order_acquire);
     if (denoise && rnnoise && rnnoise->isValid()) {
+        if (m_rnnoiseResetPending.exchange(false, std::memory_order_acquire)) {
+            rnnoise->clearState();
+        }
         rnnoise->process48kStereo(m_work48, m_rnnoiseOutput48);
         m_work48.swap(m_rnnoiseOutput48);
     }

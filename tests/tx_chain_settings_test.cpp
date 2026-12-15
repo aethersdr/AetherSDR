@@ -15,6 +15,7 @@
 #include "core/AudioEngine.h"
 #include "core/ChannelStripPresets.h"
 #include "core/ClientFinalLimiter.h"
+#include "core/RNNoiseFilter.h"
 #include "core/SettingsPaths.h"
 #include "core/TxChainLayout.h"
 #include "core/TxVoiceProcessor.h"
@@ -25,6 +26,9 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QtTest>
+
+#include <cmath>
+#include <memory>
 
 using namespace AetherSDR;
 using Stage = AudioEngine::TxChainStage;
@@ -37,6 +41,7 @@ public:
     {
         return *engine.m_txVoiceProcessor;
     }
+    static RNNoiseFilter* rn2Tx(AudioEngine& engine) { return engine.m_rn2Tx.get(); }
 };
 
 } // namespace AetherSDR
@@ -48,6 +53,20 @@ QString stored()
 {
     return AppSettings::instance().value(kKey, "").toString();
 }
+
+QByteArray stereoTone48k(int frames, double frequencyHz)
+{
+    QByteArray block(frames * 2 * static_cast<int>(sizeof(float)), Qt::Uninitialized);
+    auto* samples = reinterpret_cast<float*>(block.data());
+    constexpr double kTwoPi = 6.28318530717958647692;
+    for (int frame = 0; frame < frames; ++frame) {
+        const float sample =
+            0.25f * static_cast<float>(std::sin(kTwoPi * frequencyHz * frame / 48000.0));
+        samples[frame * 2] = sample;
+        samples[frame * 2 + 1] = sample;
+    }
+    return block;
+}
 }  // namespace
 
 class TxChainSettingsTest : public QObject {
@@ -57,6 +76,7 @@ private slots:
     void initTestCase();
     void theAudioThreadGetsTheNibbleLayout();
     void publishesVoiceControlsBeforeCapture();
+    void rn2ReenableLeavesTheFilterToTheAudioThread();
     void persistsExactlyWhatRuns();
     void loadKeepsTheSavedOrderAndAppendsTheRest();
     void loadDropsRepeatedNames();
@@ -120,6 +140,56 @@ void TxChainSettingsTest::publishesVoiceControlsBeforeCapture()
     engine.setRn2TxEnabled(false);
     QVERIFY(!voice.rnnoiseEnabled());
     QCOMPARE(voice.latencyFrames(), baselineLatency);
+}
+
+// The enable path asks the voice processor to clear RN2 instead of resetting
+// the filter itself: after a quick off/on, a block that loaded the pointer
+// before the disable may still be inside the filter. The next block clears it.
+void TxChainSettingsTest::rn2ReenableLeavesTheFilterToTheAudioThread()
+{
+    const auto runBlock = [](TxVoiceProcessor& voice, const QByteArray& stereo) {
+        QByteArray transport;
+        return voice.processFloat48(reinterpret_cast<const float*>(stereo.constData()),
+                                    480, transport);
+    };
+    AudioEngine engine;
+    TxVoiceProcessor& voice = AudioEngineRatesTestAccess::voiceProcessor(engine);
+    // No strip stages, so the post-strip measurement is exactly RN2's output.
+    voice.setStageOrder(0);
+    voice.setMeasurementCaptureEnabled(true);
+    QVERIFY(voice.prepare(48000, 480));
+    QVERIFY(!engine.rn2TxEnabled());
+    engine.setRn2TxEnabled(true);
+    RNNoiseFilter* filter = AudioEngineRatesTestAccess::rn2Tx(engine);
+    QVERIFY(filter && filter->isValid());
+
+    const auto twinFilter = [] {
+        return std::make_unique<RNNoiseFilter>(RNNoiseFilter::OutputMode::ProcessedMono,
+                                               RNNoiseFilter::RateDomain::Native48k);
+    };
+    auto twin = twinFilter();
+    QByteArray out;
+    QByteArray twinOut;
+    QVERIFY(runBlock(voice, stereoTone48k(480, 1900.0)));
+    twin->process48kStereo(stereoTone48k(480, 1900.0), twinOut);
+
+    engine.setRn2TxEnabled(false);
+    engine.setRn2TxEnabled(true);
+    QCOMPARE(AudioEngineRatesTestAccess::rn2Tx(engine), filter);
+
+    // The setter left the filter's history alone...
+    filter->process48kStereo(stereoTone48k(480, 700.0), out);
+    twin->process48kStereo(stereoTone48k(480, 700.0), twinOut);
+    QVERIFY(!out.isEmpty());
+    QCOMPARE(out, twinOut);
+
+    // ...and the next block clears it before using it.
+    auto fresh = twinFilter();
+    QByteArray freshOut;
+    QVERIFY(runBlock(voice, stereoTone48k(480, 1100.0)));
+    fresh->process48kStereo(stereoTone48k(480, 1100.0), freshOut);
+    QCOMPARE(voice.postChannelStripFloat48Stereo(), freshOut);
+    engine.setRn2TxEnabled(false);
 }
 
 void TxChainSettingsTest::persistsExactlyWhatRuns()

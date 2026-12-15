@@ -727,10 +727,7 @@ void testChannelStripRunsAt48k()
                != processor.postChannelStripFloat48Stereo());
 }
 
-// A stage past the eighth slot still runs: the order is 16 four-bit slots.
-// Eight retired Gate slots are pass-through; the tube sits in
-// the ninth, which a one-byte-per-slot order could not hold, and a tenth
-// entry shares its byte so a byte-wide decode cannot find it either.
+// A control changed mid-block, here from the EQ tap, waits for the next block.
 void testVoiceControlsStayFixedWithinTheBlock()
 {
     TxVoiceProcessor processor;
@@ -772,6 +769,10 @@ void testVoiceControlsStayFixedWithinTheBlock()
                && leftChannelRms(processor.transportFloat32Stereo(), 100) == 0.0);
 }
 
+// A stage past the eighth slot still runs: the order is 16 four-bit slots.
+// Eight retired Gate slots are pass-through; the tube sits in
+// the ninth, which a one-byte-per-slot order could not hold, and a tenth
+// entry shares its byte so a byte-wide decode cannot find it either.
 void testNinthSlotStageRuns()
 {
     ClientTube tube;
@@ -1216,8 +1217,9 @@ void testRnnoisePublicationCycle()
     processor.setRnnoise(nullptr);
     const auto unpublished = runBlock();
 
+    // Re-enable exactly the way AudioEngine's enable path does.
+    processor.requestRnnoiseReset();
     processor.setRnnoise(&rnnoise);
-    rnnoise.reset();
     const auto republished = runBlock();
 
     const int expectedBytes = 240 * 2 * static_cast<int>(sizeof(int16_t));
@@ -1268,6 +1270,93 @@ void testRnnoisePublicationCycle()
                + " with=" + std::to_string(withRnnoise));
 }
 
+// RN2's per-enable reset belongs to the thread that runs RN2. An off/on that
+// lands while a block is inside the filter only asks; the next block clears
+// the filter in place before using it. With no channel strip, the post-strip
+// measurement is exactly what RN2 produced.
+void testRnnoiseResetRunsOnTheProcessingThread()
+{
+    const auto native48k = [] {
+        return std::make_unique<RNNoiseFilter>(
+            RNNoiseFilter::OutputMode::ProcessedMono,
+            RNNoiseFilter::RateDomain::Native48k);
+    };
+    const auto start = [](TxVoiceProcessor& processor, RNNoiseFilter* filter) {
+        processor.setMeasurementCaptureEnabled(true);
+        processor.setRnnoise(filter);
+        processor.setRnnoiseEnabled(true);
+        return processor.prepare(48000, 480);
+    };
+    auto reenabledFilter = native48k();
+    auto keptFilter = native48k();
+    auto freshFilter = native48k();
+    TxVoiceProcessor reenabled;
+    TxVoiceProcessor kept;
+    TxVoiceProcessor fresh;
+    const bool started = start(reenabled, reenabledFilter.get())
+        && start(kept, keptFilter.get()) && start(fresh, freshFilter.get());
+
+    const std::vector<float> history = makeFloatStereoTone(480, 48000, 1900.0f);
+    const std::vector<float> next = makeFloatStereoTone(480, 48000, 700.0f);
+    QByteArray transport;
+    const bool primed = reenabled.processFloat48(history.data(), 480, transport)
+        && kept.processFloat48(history.data(), 480, transport);
+
+    // Off and on again as AudioEngine::setRn2TxEnabled() does it, with no
+    // block in between.
+    reenabled.setRnnoiseEnabled(false);
+    reenabled.setRnnoise(nullptr);
+    reenabled.requestRnnoiseReset();
+    reenabled.setRnnoise(reenabledFilter.get());
+    reenabled.setRnnoiseEnabled(true);
+
+    const bool ran = reenabled.processFloat48(next.data(), 480, transport)
+        && kept.processFloat48(next.data(), 480, transport)
+        && fresh.processFloat48(next.data(), 480, transport);
+    report("a requested RN2 reset runs before the next block uses the filter",
+           started && primed && ran
+               && reenabled.postChannelStripFloat48Stereo()
+                   == fresh.postChannelStripFloat48Stereo());
+    report("without a request, RN2 history carries into the next block",
+           ran && kept.postChannelStripFloat48Stereo()
+                      != fresh.postChannelStripFloat48Stereo());
+
+    // Asking writes nothing to the filter: the owner's thread never touches
+    // state that a running block may be inside.
+    const auto bytes = [](const std::vector<float>& stereo) {
+        return QByteArray(reinterpret_cast<const char*>(stereo.data()),
+                          static_cast<int>(stereo.size() * sizeof(float)));
+    };
+    auto askedFilter = native48k();
+    auto twinFilter = native48k();
+    QByteArray asked;
+    QByteArray twin;
+    askedFilter->process48kStereo(bytes(history), asked);
+    twinFilter->process48kStereo(bytes(history), twin);
+    TxVoiceProcessor owner;
+    owner.setRnnoise(askedFilter.get());
+    owner.setRnnoiseEnabled(true);
+    owner.requestRnnoiseReset();
+    askedFilter->process48kStereo(bytes(next), asked);
+    twinFilter->process48kStereo(bytes(next), twin);
+    report("requesting an RN2 reset leaves the filter untouched",
+           !asked.isEmpty() && asked == twin);
+
+    // clearState() is reset() without the free and malloc.
+    auto cleared = native48k();
+    auto recreated = native48k();
+    QByteArray clearedOut;
+    QByteArray recreatedOut;
+    cleared->process48kStereo(bytes(history), clearedOut);
+    recreated->process48kStereo(bytes(history), recreatedOut);
+    cleared->clearState();
+    recreated->reset();
+    cleared->process48kStereo(bytes(next), clearedOut);
+    recreated->process48kStereo(bytes(next), recreatedOut);
+    report("RNNoiseFilter::clearState() matches reset()",
+           cleared->isValid() && !clearedOut.isEmpty() && clearedOut == recreatedOut);
+}
+
 } // namespace
 
 int main()
@@ -1298,6 +1387,7 @@ int main()
     testRnnoiseNative48kIsland();
     testDisabledRnnoiseIsNotDereferencedDuringPrepare();
     testRnnoisePublicationCycle();
+    testRnnoiseResetRunsOnTheProcessingThread();
     testLatencyAccounting();
     testLatencyIncludesFinalLimiterLookahead();
 

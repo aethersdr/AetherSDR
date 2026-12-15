@@ -83,6 +83,8 @@ public:
     // maxInputFrames sizes the normal realtime working set; an unusually
     // large capture callback is still processed rather than discarded.
     bool prepare(int inputRate, int maxInputFrames);
+    // Runs on the thread that processes blocks, because it clears the
+    // published RNNoise filter in place.
     void reset();
 
     void setProcessors(const Processors& processors) noexcept;
@@ -97,6 +99,10 @@ public:
     // then keeps the object alive, so a racing acquire load that still sees
     // the old pointer dereferences a live filter rather than freed memory.
     void setRnnoise(RNNoiseFilter* rnnoise) noexcept;
+    // Any thread may ask. The next block that runs RNNoise clears the filter
+    // in place first, so nothing but the processing thread writes filter
+    // state that a running block can be reading.
+    void requestRnnoiseReset() noexcept;
     void setMicGain(float gain) noexcept;
     float micGain() const noexcept;
     void setMeasurementCaptureEnabled(bool enabled) noexcept;
@@ -191,6 +197,7 @@ private:
     // The owner publishes controls directly. Processing snapshots them per block.
     std::atomic<RNNoiseFilter*> m_rnnoise{nullptr};
     std::atomic<bool> m_rnnoiseEnabled{false};
+    std::atomic<bool> m_rnnoiseResetPending{false};
     std::atomic<float> m_micGain{1.0f};
     std::atomic<uint64_t> m_packedStages{0};
     bool m_captureMeasurements{false};

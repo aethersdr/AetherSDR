@@ -398,8 +398,9 @@ public:
 
     // Client-side RN2 — TX path (mic pre-amp).  Runs on the voice path
     // in onTxAudioReady() AFTER the RADE/DAX early-returns, so digital
-    // modes never see RN2.  Separate instance + atomic from m_rn2 so
-    // RX and TX can be toggled independently.  (#2813)
+    // modes never see RN2.  A separate instance from m_rn2, with its
+    // enable flag in TxVoiceProcessor, so RX and TX can be toggled
+    // independently.  (#2813)
     Q_INVOKABLE void setRn2TxEnabled(bool on);
     bool rn2TxEnabled() const;
 
@@ -1447,9 +1448,9 @@ private:
     std::unique_ptr<RNNoiseFilter> m_kiwiSdrRn2;
     std::atomic<bool> m_rn2Enabled{false};
 
-    // Client-side RN2 — TX path (mic pre-amp).  Lazy-allocated under
-    // m_dspMutex on toggle-on, freed on toggle-off.  Mirrors the RX
-    // RN2 ownership pattern above.  (#2813)
+    // Client-side RN2 — TX path (mic pre-amp).  Constructed under
+    // m_dspMutex on the first enable and kept for the engine's lifetime,
+    // because a block may still hold the pointer after a disable.  (#2813)
     std::unique_ptr<RNNoiseFilter> m_rn2Tx;
 
     // Client-side DFNR (DeepFilterNet3)

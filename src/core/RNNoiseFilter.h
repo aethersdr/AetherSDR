@@ -60,6 +60,12 @@ public:
     // Reset internal state (e.g., on band change).
     void reset();
 
+    // The same defined state as reset(), but the RNNoise states are
+    // re-initialized in place rather than freed and recreated, so a Native48k
+    // filter allocates nothing. Only the thread that processes this filter may
+    // call it.
+    void clearState();
+
 private:
     int processingChannels() const;
     void processStereoFrames(const float* interleavedStereo, int stereoFrames);

@@ -8586,10 +8586,11 @@ void AudioEngine::setNnrModel(int slot)
 }
 
 // ─── RN2 — TX path (mic pre-amp) ──────────────────────────────────────────────
-// Mirrors the RX RN2 setter above (lazy-alloc under m_dspMutex, atomic guard
-// for the audio-thread read).  No mutual-exclusion with other TX-side NR
-// because there is none — RN2 is the only neural denoiser on the mic path
-// today.  Persistence is via the AetherialTubePreampTx nested-JSON key.
+// The filter is constructed under m_dspMutex on the first enable and kept for
+// the engine's lifetime; TxVoiceProcessor holds the enable flag and the
+// published pointer.  No mutual-exclusion with other TX-side NR because there
+// is none — RN2 is the only neural denoiser on the mic path today.
+// Persistence is via the AetherialTubePreampTx nested-JSON key.
 
 bool AudioEngine::rn2TxEnabled() const
 {
@@ -8622,9 +8623,11 @@ void AudioEngine::setRn2TxEnabled(bool on)
             emit rn2TxEnabledChanged(false);
             return;
         }
-        // A retained filter still holds the previous session's frame
-        // accumulator, so start each enable from a defined state.
-        m_rn2Tx->reset();
+        // Each enable starts from a defined state, but not by resetting the
+        // filter here: after a quick off/on, a block that loaded the pointer
+        // before the disable can still be inside it. The voice processor
+        // clears it on its own thread before the next block uses it.
+        m_txVoiceProcessor->requestRnnoiseReset();
         m_txVoiceProcessor->setRnnoise(m_rn2Tx.get());
         m_txVoiceProcessor->setRnnoiseEnabled(true);
     } else {
