@@ -2003,6 +2003,7 @@ add_test(NAME icom_power_clamp_model_test COMMAND icom_power_clamp_model_test)
 # with add_test(). Receive-only: it never sends a PTT command.
 #   cmake --build build --target icom_live_probe
 #   ./build/icom_live_probe ic-705.local <user> <password>
+# not registered: manual probe requiring a real Icom radio.
 add_executable(icom_live_probe EXCLUDE_FROM_ALL
     tests/icom_live_probe.cpp)
 target_include_directories(icom_live_probe PRIVATE src)
@@ -2017,6 +2018,7 @@ target_link_libraries(icom_live_probe PRIVATE aethercore Qt6::Core Qt6::Network)
 #   ICOM_USER=.. ICOM_PW=.. ./build/icom_live_civ_probe 172.17.0.96 A4 pin   # typed
 # Credentials come from the environment, never argv: argv is world-readable
 # through /proc for the life of the process.
+# not registered: manual CI-V address probe requiring a real Icom radio.
 add_executable(icom_live_civ_probe EXCLUDE_FROM_ALL tests/icom_live_civ_probe.cpp)
 target_include_directories(icom_live_civ_probe PRIVATE src)
 target_link_libraries(icom_live_civ_probe PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -2025,6 +2027,7 @@ target_link_libraries(icom_live_civ_probe PRIVATE aethercore Qt6::Core Qt6::Netw
 # registered with add_test(). Build it and run it by hand against a radio:
 #   cmake --build build --target hl2_live_band_filter_probe
 #   ./build/hl2_live_band_filter_probe 192.168.1.21
+# not registered: manual band-filter probe requiring a real Hermes-Lite 2.
 add_executable(hl2_live_band_filter_probe EXCLUDE_FROM_ALL
     tests/hl2_live_band_filter_probe.cpp)
 target_include_directories(hl2_live_band_filter_probe PRIVATE src)
@@ -6157,6 +6160,7 @@ add_test(NAME kiwi_public_directory_test COMMAND kiwi_public_directory_test)
 
 # Demonstration tool: honest, API-policy-aware read of the AetherSDR mirror
 # (proof-of-concept shown to operators — see docs/kiwisdr-public-directory.md).
+# not registered: directory demonstration tool that contacts the public mirror.
 add_executable(kiwi_directory_poc
     tools/kiwi_directory_poc.cpp
     src/core/KiwiPublicDirectory.cpp
@@ -8208,7 +8212,7 @@ target_compile_definitions(hid_device_parser_test PRIVATE HAVE_HIDAPI)
 add_test(NAME hid_device_parser_test COMMAND hid_device_parser_test)
 
 # Offline AX.25 decode diagnostic: replays a captured WAV through the decoder.
-# Not a ctest (needs an input file); built on demand for troubleshooting.
+# not registered: offline troubleshooting tool that needs a user-supplied WAV.
 add_executable(ax25_replay EXCLUDE_FROM_ALL
     tools/ax25_replay.cpp
     tools/Ax25ReplayWav.cpp
@@ -8232,6 +8236,7 @@ target_include_directories(ax25_replay_wav_test PRIVATE tools)
 target_link_libraries(ax25_replay_wav_test PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME ax25_replay_wav_test COMMAND ax25_replay_wav_test)
 
+# not registered: offline session analyzer that needs a user-supplied capture.
 add_executable(ax25_session_analyze EXCLUDE_FROM_ALL
     tools/ax25_session_analyze.cpp
     tools/Ax25SessionWav.cpp
@@ -9238,6 +9243,7 @@ endif()
 option(AETHER_ENABLE_HL2_SIGNAL_STOP_TEST
        "Build and register the opt-in HL2 signal-stop process test" OFF)
 if(AETHER_ENABLE_HL2_SIGNAL_STOP_TEST)
+    # not registered: child executable launched by the opt-in Python test driver.
     add_executable(hl2_signal_stop_child tests/hl2_signal_stop_child.cpp)
     target_include_directories(hl2_signal_stop_child PRIVATE src)
     target_link_libraries(hl2_signal_stop_child PRIVATE aethercore Qt6::Core Qt6::Network)
@@ -12852,18 +12858,21 @@ set_tests_properties(container_nesting_test PROPERTIES
 #   ./build/rigctld_test [--host HOST] [--port PORT] [--ptt] [--cw]
 #   ./build/CAT_TS-2000_test  [--host HOST] [--port PORT] [--ptt] [--cw] [--pty PATH]
 #   ./build/CAT_Flex_test     [--host HOST] [--port PORT] [--ptt] [--cw] [--pty PATH]
+# not registered: manual client requiring a running rigctld endpoint.
 add_executable(rigctld_test EXCLUDE_FROM_ALL
     tests/rigctld_test.cpp
 )
 target_include_directories(rigctld_test PRIVATE src)
 target_link_libraries(rigctld_test PRIVATE Qt6::Core Qt6::Network)
 
+# not registered: manual client requiring a TCP or serial CAT endpoint.
 add_executable(CAT_TS-2000_test EXCLUDE_FROM_ALL
     tests/CAT_TS-2000_test.cpp
 )
 target_include_directories(CAT_TS-2000_test PRIVATE src)
 target_link_libraries(CAT_TS-2000_test PRIVATE Qt6::Core Qt6::Network)
 
+# not registered: manual client requiring a TCP or serial Flex CAT endpoint.
 add_executable(CAT_Flex_test EXCLUDE_FROM_ALL
     tests/CAT_Flex_test.cpp
 )
