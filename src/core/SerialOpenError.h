@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMetaType>
 #include <QString>
 
 namespace AetherSDR {
@@ -17,6 +18,15 @@ enum class SerialOpenFailureKind {
     InUse,        // accessible, but another program or lock holds it
     Other,
 };
+
+enum class SerialOpenOrigin { Requested, Startup };
+
+constexpr bool serialOpenFailureShowsDialog(SerialOpenFailureKind kind,
+                                            SerialOpenOrigin origin)
+{
+    return kind != SerialOpenFailureKind::None
+        && (origin != SerialOpenOrigin::Startup || kind != SerialOpenFailureKind::NotFound);
+}
 
 // What the probe saw of the device node. Filled by probeSerialDevice() on a
 // real system; tests fill it directly (CI runs as root, where access() always
@@ -66,3 +76,5 @@ QString serialOpenFailureSummary(const SerialOpenFailure& f);
 QString serialOpenFailureAdvice(const SerialOpenFailure& f);
 
 } // namespace AetherSDR
+
+Q_DECLARE_METATYPE(AetherSDR::SerialOpenOrigin)
