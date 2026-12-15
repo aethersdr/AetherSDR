@@ -5,15 +5,23 @@
 #include "LogManager.h"
 #include "../models/RadioModel.h"
 
+#include <QByteArrayView>
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTcpSocket>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <array>
+#include <cstring>
 #include <utility>
+#include <zlib.h>
 
 namespace AetherSDR {
 
@@ -28,6 +36,192 @@ QList<const WaveformInstaller*>& liveInstallers()
 {
     static QList<const WaveformInstaller*> list;
     return list;
+}
+
+struct ContainerIdentity {
+    QString name;
+    QString version;
+    bool operator==(const ContainerIdentity&) const = default;
+};
+
+constexpr qsizetype kTarBlock = 512;
+constexpr qint64 kMaxArchiveBytes = 2LL * 1024 * 1024 * 1024;
+constexpr qsizetype kMaxMetadataEntry = 256 * 1024;
+constexpr qsizetype kMaxMetadataBytes = 8 * 1024 * 1024;
+
+// Only read archive metadata into memory. Inflating a layer must not allocate
+// space proportional to its uncompressed size.
+class ImageArchiveReader {
+public:
+    ImageArchiveReader(const QByteArray& data, bool gzip) : m_data(data), m_gzip(gzip)
+    {
+        if (m_gzip) {
+            m_stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.constData()));
+            m_stream.avail_in = static_cast<uInt>(data.size());
+            m_initialized = inflateInit2(&m_stream, MAX_WBITS + 16) == Z_OK;
+        }
+    }
+
+    ~ImageArchiveReader()
+    {
+        if (m_initialized) {
+            inflateEnd(&m_stream);
+        }
+    }
+
+    ImageArchiveReader(const ImageArchiveReader&) = delete;
+    ImageArchiveReader& operator=(const ImageArchiveReader&) = delete;
+
+    bool read(qint64 size, char* destination = nullptr)
+    {
+        if (size < 0 || size > kMaxArchiveBytes - m_position) {
+            return false;
+        }
+        if (!m_gzip) {
+            if (size > m_data.size() - m_position) {
+                return false;
+            }
+            if (destination) {
+                std::memcpy(destination, m_data.constData() + m_position, size);
+            }
+            m_position += size;
+            return true;
+        }
+        if (!m_initialized) {
+            return false;
+        }
+        std::array<Bytef, 32 * 1024> scratch;
+        while (size > 0) {
+            const uInt count = static_cast<uInt>(qMin<qint64>(size, scratch.size()));
+            m_stream.next_out = destination ? reinterpret_cast<Bytef*>(destination) : scratch.data();
+            m_stream.avail_out = count;
+            const int status = inflate(&m_stream, Z_NO_FLUSH);
+            const uInt produced = count - m_stream.avail_out;
+            if (produced == 0 || (status != Z_OK && status != Z_STREAM_END)) {
+                return false;
+            }
+            size -= produced;
+            m_position += produced;
+            if (destination) {
+                destination += produced;
+            }
+            if (status == Z_STREAM_END) {
+                return size == 0;
+            }
+        }
+        return true;
+    }
+
+private:
+    const QByteArray& m_data;
+    const bool m_gzip;
+    bool m_initialized{false};
+    qint64 m_position{0};
+    z_stream m_stream{};
+};
+
+QHash<QString, QByteArray> imageMetadata(const QByteArray& data, bool gzip)
+{
+    ImageArchiveReader archive(data, gzip);
+    QHash<QString, QByteArray> files;
+    qsizetype metadataBytes = 0;
+    std::array<char, kTarBlock> block;
+    while (archive.read(kTarBlock, block.data())) {
+        const QByteArrayView header(block.data(), block.size());
+        if (header.count('\0') == kTarBlock) {
+            return files;
+        }
+        quint32 checksum = 0;
+        for (int i = 0; i < kTarBlock; ++i) {
+            checksum += i >= 148 && i < 156 ? quint32(' ') : quint32(quint8(header[i]));
+        }
+        bool ok = false;
+        const quint32 stored = header.mid(148, 8).toByteArray().replace('\0', "").trimmed().toUInt(&ok, 8);
+        if (!ok || checksum != stored) {
+            return {};
+        }
+        const qint64 size = header.mid(124, 12).toByteArray().replace('\0', "").trimmed().toLongLong(&ok, 8);
+        if (!ok || size < 0 || size > kMaxArchiveBytes) {
+            return {};
+        }
+        QString name = QString::fromLatin1(block.data(), qstrnlen(block.data(), 100));
+        const QString prefix = QString::fromLatin1(block.data() + 345, qstrnlen(block.data() + 345, 155));
+        if (!prefix.isEmpty() && header.mid(257, 6) == QByteArrayView("ustar\0", 6)) {
+            name.prepend(prefix + QLatin1Char('/'));
+        }
+        if (name.startsWith(QLatin1String("./"))) {
+            name.remove(0, 2);
+        }
+        const char type = header[156];
+        const bool isMetadata = (type == '0' || type == '\0') && size <= kMaxMetadataEntry
+            && (name.endsWith(QLatin1String(".json")) || name.startsWith(QLatin1String("blobs/sha256/")));
+        if (isMetadata) {
+            if (metadataBytes + size > kMaxMetadataBytes || files.contains(name) || files.size() >= 1024) {
+                return {};
+            }
+            QByteArray bytes(size, Qt::Uninitialized);
+            if (!archive.read(size, bytes.data())) {
+                return {};
+            }
+            metadataBytes += size;
+            files.insert(name, std::move(bytes));
+        } else if (!archive.read(size)) {
+            return {};
+        }
+        if (!archive.read((kTarBlock - size % kTarBlock) % kTarBlock)) {
+            return {};
+        }
+    }
+    return {};
+}
+
+QString ociBlobPath(const QJsonValue& descriptor)
+{
+    const QString digest = descriptor.toObject().value(QStringLiteral("digest")).toString();
+    if (!digest.startsWith(QLatin1String("sha256:")) || digest.size() != 71) {
+        return {};
+    }
+    const QByteArray hex = digest.mid(7).toLatin1();
+    if (QByteArray::fromHex(hex).toHex() != hex) {
+        return {};
+    }
+    return QStringLiteral("blobs/sha256/") + QString::fromLatin1(hex);
+}
+
+ContainerIdentity containerIdentity(const QByteArray& data, bool gzip)
+{
+    const QHash<QString, QByteArray> files = imageMetadata(data, gzip);
+    QStringList configs;
+    if (files.contains(QStringLiteral("manifest.json"))) {
+        const QJsonArray manifest = QJsonDocument::fromJson(files.value(QStringLiteral("manifest.json"))).array();
+        for (const QJsonValue& image : manifest) {
+            configs.append(image.toObject().value(QStringLiteral("Config")).toString());
+        }
+    } else {
+        const QJsonObject index = QJsonDocument::fromJson(files.value(QStringLiteral("index.json"))).object();
+        for (const QJsonValue& image : index.value(QStringLiteral("manifests")).toArray()) {
+            const QJsonObject manifest = QJsonDocument::fromJson(files.value(ociBlobPath(image))).object();
+            configs.append(ociBlobPath(manifest.value(QStringLiteral("config"))));
+        }
+    }
+
+    ContainerIdentity identity;
+    for (QString path : configs) {
+        if (path.startsWith(QLatin1String("./"))) {
+            path.remove(0, 2);
+        }
+        const QJsonObject config = QJsonDocument::fromJson(files.value(path)).object();
+        const QJsonObject labels = config.value(QStringLiteral("config")).toObject()
+            .value(QStringLiteral("Labels")).toObject();
+        const ContainerIdentity candidate{
+            labels.value(QStringLiteral("com.flexradio.waveform.name")).toString(),
+            labels.value(QStringLiteral("com.flexradio.waveform.version")).toString()};
+        if (candidate.name.isEmpty() || (!identity.name.isEmpty() && candidate != identity)) {
+            return {};
+        }
+        identity = candidate;
+    }
+    return identity;
 }
 
 } // namespace
@@ -64,9 +258,14 @@ WaveformInstaller::WaveformInstaller(RadioModel* model, QObject* parent)
     liveInstallers().append(this);
     m_idleTimeout.setSingleShot(true);
     connect(&m_idleTimeout, &QTimer::timeout, this, [this] {
-        finishOperation(m_activeGeneration, false, tr("Waveform upload timed out while waiting for data."));
+        finishOperation(m_activeGeneration, false, m_confirmingDeployment
+            ? tr("The waveform image was sent, but the radio did not confirm that it started %1. "
+                 "An image of the same name and version may already be on the radio.").arg(m_waveformName)
+            : tr("Waveform upload timed out while waiting for data."));
     });
     if (model) {
+        connect(&model->flexWaveformModel(), &FlexWaveformModel::containerStatusReceived,
+                this, &WaveformInstaller::observeContainer);
         connect(model, &RadioModel::connectionStateChanged, this, [this] {
             if (isInstalling() && !m_model->controlSessionCurrent(m_session)) {
                 finishOperation(m_activeGeneration, false, tr("Original radio session ended during installation."));
@@ -119,9 +318,10 @@ WaveformInstaller::PackagePreparationResult WaveformInstaller::preparePackage(
         return result;
     }
 
+    bool isGzip = false;
     if (kind == PackageKind::Docker) {
         const QByteArray header = file.read(262);
-        const bool isGzip = header.size() >= 2
+        isGzip = header.size() >= 2
             && static_cast<quint8>(header[0]) == 0x1fU
             && static_cast<quint8>(header[1]) == 0x8bU;
         const bool isTar = header.size() >= 262
@@ -150,6 +350,10 @@ WaveformInstaller::PackagePreparationResult WaveformInstaller::preparePackage(
                 .arg(package.error);
             return result;
         }
+    } else {
+        const ContainerIdentity identity = containerIdentity(data, isGzip);
+        result.waveformName = identity.name;
+        result.waveformVersion = identity.version;
     }
 
     result.data = std::move(data);
@@ -223,6 +427,8 @@ void WaveformInstaller::beginInstall(const QString& filePath, PackageKind kind, 
                     return;
                 }
                 m_fileData = result.data;
+                m_waveformName = result.waveformName;
+                m_waveformVersion = result.waveformVersion;
                 requestUploadPort(generation);
             });
     watcher->setFuture(QtConcurrent::run(
@@ -420,14 +626,14 @@ void WaveformInstaller::onBytesWritten(Generation generation,
 
     if (m_uploadState.complete(generation)) {
         qCDebug(lcWaveform) << "WaveformInstaller: upload complete";
-        emit progressChanged(100, tr("Upload complete - installing on radio..."));
-        if (!alive || !m_uploadState.isCurrent(generation)) { return; }
-        finishOperation(
-            generation,
-            true,
-            m_packageKind == PackageKind::Legacy
-                ? tr("Legacy waveform bytes sent. Check the installed-waveform list for confirmation.")
-                : tr("Docker waveform image bytes sent. Check the installed-waveform list for confirmation."));
+        if (m_packageKind == PackageKind::Docker) {
+            awaitDeployment(generation);
+        } else {
+            emit progressChanged(100, tr("Upload complete - installing on radio..."));
+            if (!alive || !m_uploadState.isCurrent(generation)) { return; }
+            finishOperation(generation, true,
+                tr("Legacy waveform bytes sent. Check the installed-waveform list for confirmation."));
+        }
         return;
     }
 
@@ -463,6 +669,59 @@ void WaveformInstaller::onError(Generation generation, QTcpSocket* socket)
                     tr("Upload failed: %1").arg(socket->errorString()));
 }
 
+void WaveformInstaller::observeContainer(const QString& name, const QString& version, bool removed)
+{
+    const Generation generation = m_activeGeneration;
+    // The control status can reach the GUI before the final bytesWritten signal.
+    if (m_packageKind != PackageKind::Docker || !m_uploadState.isCurrent(generation)
+        || m_uploadState.queuedBytes() != m_uploadState.totalBytes()
+        || !m_model || !m_model->controlSessionCurrent(m_session) || m_waveformName != name) {
+        return;
+    }
+    m_deploymentObserved = !removed && (m_waveformVersion.isEmpty() || m_waveformVersion == version);
+    if (m_confirmingDeployment && m_deploymentObserved) {
+        finishOperation(generation, true, tr("The radio reported that %1 started.").arg(name));
+    }
+}
+
+void WaveformInstaller::awaitDeployment(Generation generation)
+{
+    if (!m_model || !m_model->controlSessionCurrent(m_session)) {
+        finishOperation(generation, false, tr("Original radio session ended during installation."));
+        return;
+    }
+    if (m_waveformName.isEmpty()) {
+        finishOperation(generation, false,
+            tr("The waveform image was sent. AetherSDR could not identify the waveform in the package "
+               "to confirm that it started. Check the installed-waveform list."));
+        return;
+    }
+    if (m_deploymentObserved) {
+        finishOperation(generation, true, tr("The radio reported that %1 started.").arg(m_waveformName));
+        return;
+    }
+
+    m_confirmingDeployment = true;
+    releaseTransfer(false);
+    m_idleTimeout.start(kDeploymentTimeoutMs);
+    emit progressChanged(100, tr("Waiting for the radio to start %1...").arg(m_waveformName));
+}
+
+void WaveformInstaller::releaseTransfer(bool abortConnection)
+{
+    if (m_transfer) {
+        if (m_model) {
+            m_model->finishFileTransfer(m_transfer, m_uploadConnected ? 3000 : 0);
+        } else {
+            m_transfer->cancel();
+        }
+    }
+    m_transfer.reset();
+    destroySocket(abortConnection);
+    m_fileData.clear();
+    m_uploadPort = 0;
+}
+
 void WaveformInstaller::finishOperation(Generation generation,
                                         bool success,
                                         const QString& message)
@@ -474,12 +733,11 @@ void WaveformInstaller::finishOperation(Generation generation,
     m_finishing = true;
     m_idleTimeout.stop();
     m_uploadState.invalidate();
-    if (m_model) { m_model->finishFileTransfer(m_transfer, m_uploadConnected ? 3000 : 0); }
-    else if (m_transfer) { m_transfer->cancel(); }
-    m_transfer.reset();
-    destroySocket(!success);
-    m_fileData.clear();
-    m_uploadPort = 0;
+    releaseTransfer(!success);
+    m_confirmingDeployment = false;
+    m_deploymentObserved = false;
+    m_waveformName.clear();
+    m_waveformVersion.clear();
     m_finishing = false;
     // Before finished(): a handler there may open a modal result box, and the
     // other windows shouldn't wait for it to close.

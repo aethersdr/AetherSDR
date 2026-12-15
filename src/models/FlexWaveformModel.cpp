@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QVariant>
 
 namespace AetherSDR {
@@ -19,7 +20,14 @@ void FlexWaveformModel::applyStatus(const WaveformStatusDelta& d)
 {
     switch (d.kind) {
     case WaveformStatusDelta::Kind::InstalledList: applyInstalledList(d); return;
-    case WaveformStatusDelta::Kind::Container: applyContainer(d); return;
+    case WaveformStatusDelta::Kind::Container: {
+        const QPointer<FlexWaveformModel> alive(this);
+        applyContainer(d);
+        if (alive) {
+            emit containerStatusReceived(d.name, d.version, d.removed);
+        }
+        return;
+    }
     case WaveformStatusDelta::Kind::Wfp: applyWfpStatus(d); return;
     case WaveformStatusDelta::Kind::Restarted: emit restarted(d.name, d.ok); return;
     case WaveformStatusDelta::Kind::Report: handleGenericStatus(d.report); return;

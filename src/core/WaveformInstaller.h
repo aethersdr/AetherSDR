@@ -85,6 +85,8 @@ private:
     friend class WaveformInstallerTestAccess;
     bool m_finishing{false};
     bool m_uploadConnected{false};
+    bool m_confirmingDeployment{false};
+    bool m_deploymentObserved{false};
     QTimer m_idleTimeout;
     enum class PackageKind {
         Legacy,
@@ -94,6 +96,8 @@ private:
     struct PackagePreparationResult {
         QByteArray data;
         QString error;
+        QString waveformName;
+        QString waveformVersion;
     };
 
     using Generation = WaveformUploadState::Generation;
@@ -111,6 +115,9 @@ private:
     void onBytesWritten(Generation generation, QTcpSocket* socket, qint64 bytes);
     void onDisconnected(Generation generation, QTcpSocket* socket);
     void onError(Generation generation, QTcpSocket* socket);
+    void observeContainer(const QString& name, const QString& version, bool removed);
+    void awaitDeployment(Generation generation);
+    void releaseTransfer(bool abortConnection);
     void finishOperation(Generation generation, bool success, const QString& message);
     void destroySocket(bool abortConnection = true);
 
@@ -120,6 +127,8 @@ private:
     QTcpSocket* m_socket{nullptr};
     QByteArray m_fileData;
     QString m_fileName;
+    QString m_waveformName;
+    QString m_waveformVersion;
     PackageKind m_packageKind{PackageKind::Docker};
     WaveformUploadState m_uploadState;
     Generation m_activeGeneration{0};
@@ -130,6 +139,7 @@ private:
     static constexpr quint16 kFallbackPort = 42607;
     static constexpr int kConnectDelayMs = 200;
     static constexpr int kConnectTimeoutMs = 10000;
+    static constexpr int kDeploymentTimeoutMs = 30'000;
     // The image's size at a pessimistic uplink rate, never under 30 minutes
     // and capped so a wedged transfer cannot run forever.
     static constexpr int kOperationBaseMs = 30 * 60 * 1000;
