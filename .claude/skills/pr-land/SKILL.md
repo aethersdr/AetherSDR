@@ -790,7 +790,9 @@ Under Principle XI a fix is demonstrated by CI re-running on the
 status check green. That run is independent of this pass, and **the pass does not wait for it**. `main`'s
 push-triggered workflows (CI, Full Suite, CodeQL, the system-libraries
 canary) take up to about an hour. The maintainer checks the result later and
-comes back if anything fails.
+comes back if anything fails. Full Suite runs one push at a time, so in a burst
+of merges the squash commit may have only a cancelled Full Suite run; its Linux
+test verdict is then the next finished run on a later `main` commit.
 
 So, once the merge fires, record the squash SHA for the report and stop:
 

@@ -46,17 +46,29 @@ const entry = (id, failed) => `**Run:** ${runUrl(id)}\n**Commit:** \`ppppppp\`\n
 
 // One case: the parent's runs (newest first), the tracking issues already
 // filed, the PRs associated with the commit, and this run's FAILED value.
-async function attribute({runs = [], issues = [], pulls = [], failed, throws = false}) {
+// `chain` replaces `runs` for a longer first-parent history: the ancestors,
+// nearest first, each with its own runs and associated PRs.
+async function attribute({runs = [], chain = [{sha: PARENT, runs}], issues = [], pulls = [], failed,
+                          throws = false}) {
   const written = [];
   const fail = () => { if (throws) throw new Error('stubbed API failure'); };
+  const at = sha => chain.find(c => c.sha === sha) || {};
   const github = {
     rest: {
       repos: {
-        listPullRequestsAssociatedWithCommit: async () => { fail(); return {data: pulls}; },
-        getCommit: async () => { fail(); return {data: {parents: [{sha: PARENT}]}}; },
+        listPullRequestsAssociatedWithCommit: async ({commit_sha}) => {
+          fail();
+          return {data: commit_sha === SHA ? pulls : (at(commit_sha).pulls || [])};
+        },
+        getCommit: async ({ref}) => {
+          fail();
+          const i = ref === SHA ? 0 : chain.findIndex(c => c.sha === ref) + 1;
+          const next = i > 0 || ref === SHA ? chain[i] : undefined;
+          return {data: {parents: next ? [{sha: next.sha}] : []}};
+        },
       },
       actions: {
-        listWorkflowRuns: async () => ({data: {workflow_runs: runs.map(r => ({
+        listWorkflowRuns: async ({head_sha}) => ({data: {workflow_runs: (at(head_sha).runs || []).map(r => ({
           status: 'completed', html_url: runUrl(r.id), ...r}))}}),
       },
       issues: {
@@ -80,7 +92,8 @@ async function attribute({runs = [], issues = [], pulls = [], failed, throws = f
     () => fsStub, github, context, core, {env});
   if (written.length !== 1) throw new Error(`expected one issue write, got ${written.length}`);
   const field = name => (written[0].match(new RegExp(`^\\*\\*${name}:\\*\\* (.*)$`, 'm')) || [])[1];
-  return {source: field('Source PR'), parent: field('Main before this commit')};
+  return {source: field('Source PR'), parent: field('Main before this commit'),
+          untested: field('Untested before this commit')};
 }
 
 const issue = (number, ...entries) => ({number, state: 'open', body: entries[0], comments: entries.slice(1),
@@ -105,8 +118,31 @@ function ctestFailed(lines) {
   }
 }
 
+// Full Suite runs one at a time, so a burst of merges leaves commits without a
+// run; attribution walks back past them to the nearest finished run.
+const Q = 'q'.repeat(40);
+const R = 'r'.repeat(40);
+const S = 's'.repeat(40);
+const longChain = Array.from({length: 30}, (_, i) => ({sha: i.toString(16).padStart(40, '0'), runs: []}));
+
 const cases = [
-  ['green parent', {runs: [{id: 10, conclusion: 'success'}], failed: 'a (Failed)'}, {parent: FIRST}],
+  ['green parent', {runs: [{id: 10, conclusion: 'success'}], failed: 'a (Failed)'}, {parent: FIRST, untested: /^$/}],
+  ['green two commits back',
+    {chain: [{sha: Q, runs: [{id: 12, conclusion: 'cancelled'}], pulls: merged.map(p => ({...p, number: 80}))},
+             {sha: R, runs: [{id: 20, conclusion: 'success'}]}], failed: 'a (Failed)'},
+    {parent: /^green at `rrrrrrr` \(\S+\/20\), 2 commits back — this commit or the untested commit before it is the first red one$/,
+     untested: /^`qqqqqqq` \(#80\)$/}],
+  ['new failure on a red base past two untested commits',
+    {chain: [{sha: Q, runs: []}, {sha: S, runs: []}, {sha: R, runs: red}],
+     issues: [issue(1, entry(10, 'a (Failed)'))], failed: 'a (Failed) b (Failed)'},
+    {parent: /but `b` failed here and not there: those start at this commit or one of the 2 untested commits before it$/,
+     untested: /^`qqqqqqq`, `sssssss`$/}],
+  ['incomplete lists past an untested commit',
+    {chain: [{sha: Q, runs: []}, {sha: R, runs: red}], issues: [], failed: 'a (Failed)'},
+    {parent: /a test failing here but not there starts at this commit or the untested commit before it$/}],
+  ['walk is bounded', {chain: longChain, failed: 'a (Failed)'},
+    {parent: /^no finished run in the 25 commits before this one$/}],
+  ['commit with no parent', {chain: [], failed: 'a (Failed)'}, {parent: /^unknown$/, untested: /^$/}],
   ['new failure on a red parent',
     {runs: red, issues: [issue(1, entry(10, 'a (Failed)'))], failed: 'a (Failed) b (Failed)'},
     {parent: added('b')}],
