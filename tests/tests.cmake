@@ -4571,6 +4571,16 @@ target_link_libraries(qso_recorder_playback_lifecycle_test PRIVATE Qt6::Core Qt6
 add_test(NAME qso_recorder_playback_lifecycle_test COMMAND qso_recorder_playback_lifecycle_test)
 set_tests_properties(qso_recorder_playback_lifecycle_test PROPERTIES TIMEOUT 120)
 
+# Audio sinks ended mid-stream discard their queue, never drain it (#7617):
+# a source-token pin over every QAudioSink owner and the PortAudio sidetone.
+# No audio device, no sockets.
+add_executable(audio_sink_retire_source_pin_test tests/audio_sink_retire_source_pin_test.cpp)
+target_link_libraries(audio_sink_retire_source_pin_test PRIVATE Qt6::Core)
+target_compile_definitions(audio_sink_retire_source_pin_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME audio_sink_retire_source_pin_test COMMAND audio_sink_retire_source_pin_test)
+set_tests_properties(audio_sink_retire_source_pin_test PROPERTIES TIMEOUT 30)
+
 # RFC #5468 A3 format/parser/converter helpers: no sockets or audio devices.
 add_executable(qso_recording_format_test
     tests/qso_recording_format_test.cpp
