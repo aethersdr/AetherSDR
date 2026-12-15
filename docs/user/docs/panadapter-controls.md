@@ -150,7 +150,7 @@ Lock view freezes a panadapter's frequency range, so the slice moves across a st
 - Clicking the spectrum or a spot, typing a frequency or recalling a memory tunes in place when the frequency is already on screen, and so does a band button on radios without band stacks. Near the edge, a click lands on the nearest step that is still on screen.
 - On a FlexRadio a band button recalls that band's saved view. A typed frequency or memory that is on screen but across a band edge tunes in place, without recalling that band's saved antenna, mode and filter.
 - Going somewhere off screen still moves the display: a band button, a memory, a spot or DX click, a typed frequency, or a logging program over CAT/TCI. The lock stays on at the new range.
-- The range itself is frozen too: dragging the display or the frequency scale, Ctrl+scroll, pinch-to-zoom and the zoom shortcuts do nothing, the − + S B zoom buttons are dimmed, and **Center Slice** is unavailable. Unlock to change the range. Turning Lock view on while a zoom is still settling cancels that zoom, and the display returns to the range the radio holds.
+- The range itself is frozen too: dragging the display or the frequency scale, Ctrl+scroll, pinch-to-zoom and the zoom shortcuts do nothing, the − + S B zoom buttons are dimmed, and **Center Slice** is unavailable. Unlock to change the range.
 - Lock view and Center Lock do opposite things, so turning one on turns the other off for that panadapter.
 - Closing a panadapter with its **✕**, or choosing a layout with fewer panadapters, forgets its Lock view setting.
 - A padlock turned on or off while no radio is connected applies to the next radio you connect and is remembered for it.

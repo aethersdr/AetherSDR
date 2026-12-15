@@ -1326,6 +1326,67 @@ int main(int argc, char** argv)
         }, [](SpectrumWidget&) {},
             "span fixed while a Ctrl-wheel zoom settles: it is dropped and the radio's range returns");
 
+        // A pane still showing KiwiSDR asks for no re-sync: on leaving KiwiSDR,
+        // MainWindow's reconcile brings the radio to the view on screen.
+        {
+            SpectrumWidget widget;
+            widget.resize(1000, 600);
+            widget.setBandwidthLimits(0.001, 1.0);
+            widget.setFrequencyRangeImmediate(14.100, 0.008);
+            widget.setKiwiSdrDisplaySourceKiwi(true);
+            int rangeRequests = 0;
+            int resyncs = 0;
+            int settled = 0;
+            QObject::connect(&widget, &SpectrumWidget::frequencyRangeChangeRequested,
+                &widget, [&](double, double) { ++rangeRequests; });
+            QObject::connect(&widget, &SpectrumWidget::panGeometryResyncNeeded,
+                &widget, [&] { ++resyncs; });
+            QObject::connect(&widget, &SpectrumWidget::frequencyRangeSettled,
+                &widget, [&](double, double) { ++settled; });
+            mouse(widget, QEvent::MouseButtonPress, 700, scaleRow(widget));
+            mouse(widget, QEvent::MouseMove, 800, scaleRow(widget));
+            const double draggedSpan = widget.bandwidthMhz();
+            const int beforeFixed = rangeRequests;
+            widget.setSpanControlPlacement(true, false, /*spanFixed=*/true);
+            mouse(widget, QEvent::MouseMove, 900, scaleRow(widget));
+            mouse(widget, QEvent::MouseButtonRelease, 900, scaleRow(widget));
+            wait(450);
+            check(!near(draggedSpan, 0.008) && rangeRequests == beforeFixed && resyncs == 0
+                && settled == 1 && near(widget.bandwidthMhz(), draggedSpan),
+                "span fixed mid drag on a KiwiSDR pane: no re-sync, the view stays for the reconcile");
+        }
+
+        // With a pan drag held, the re-sync for a dropped zoom waits for its release.
+        {
+            SpectrumWidget widget;
+            widget.resize(1000, 600);
+            widget.setBandwidthLimits(0.001, 1.0);
+            widget.setFrequencyRangeImmediate(14.100, 0.008);
+            int rangeRequests = 0;
+            int resyncs = 0;
+            QObject::connect(&widget, &SpectrumWidget::frequencyRangeChangeRequested,
+                &widget, [&](double, double) { ++rangeRequests; });
+            QObject::connect(&widget, &SpectrumWidget::panGeometryResyncNeeded,
+                &widget, [&] { ++resyncs; });
+            const QPointF point(750, 150);
+            QWheelEvent zoom(point, widget.mapToGlobal(point), {}, QPoint(0, -120),
+                Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&widget, &zoom);
+            const int waterfallY = widget.height() - widget.waterfallPixelHeight() / 2;
+            mouse(widget, QEvent::MouseButtonPress, 300, waterfallY);
+            mouse(widget, QEvent::MouseMove, 400, waterfallY);
+            const bool panning = widget.panDragActive();
+            const int beforeFixed = rangeRequests;
+            widget.setSpanControlPlacement(true, false, /*spanFixed=*/true);
+            wait(200);
+            const int resyncsWhileHeld = resyncs;
+            mouse(widget, QEvent::MouseButtonRelease, 400, waterfallY);
+            wait(300);
+            check(panning && beforeFixed > 0 && resyncsWhileHeld == 0 && resyncs == 1
+                && rangeRequests == beforeFixed,
+                "span fixed with a pan drag held: the dropped zoom re-syncs after the release");
+        }
+
         // The scale strip offers a span drag only where one would work.
         for (const bool spanFixed : {false, true}) {
             SpectrumWidget widget;

@@ -11390,12 +11390,19 @@ void SpectrumWidget::discardSpanGesture()
     for (QTimer* timer : {m_frequencyRangeSettleTimer, m_frequencyRangeCommandTimer}) {
         if (timer) { timer->stop(); }
     }
+    // A pane still showing KiwiSDR owns its range, and on leaving KiwiSDR
+    // MainWindow's reconcile brings the radio to this view: no re-sync.
+    const bool resync = !m_kiwiSdrDisplaySourceKiwi;
     if (m_draggingPan || m_draggingVfo) {
-        deferIncomingRange(m_centerMhz, m_bandwidthMhz);
+        if (resync) {
+            deferIncomingRange(m_centerMhz, m_bandwidthMhz);
+        }
         return;
     }
     commitFrequencyPreview();
-    emit panGeometryResyncNeeded();
+    if (resync) {
+        emit panGeometryResyncNeeded();
+    }
     if (m_dssZoomFloorSyncTimer) {
         m_dssZoomFloorSyncTimer->stop();
     }
