@@ -383,7 +383,7 @@ private:
     static const VerbSpec* findVerb(const QString& cmd);
     static QString verbNamesJoined();
 
-    QJsonObject doDumpTree() const;
+    QJsonObject doDumpTree(bool accessibilityAudit) const;
     QJsonObject doLab(const QString& action, const QString& value) const;
     QJsonObject doDeviceDiagnostics(const QString& action) const;
     QJsonObject doFloors() const;

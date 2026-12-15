@@ -38,6 +38,7 @@
 #include "core/KiwiSdrProtocol.h"
 #include "core/MemoryFieldValues.h"
 #include "models/RadioModel.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 #include "Theme.h"
@@ -7250,8 +7251,15 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nrBtn, Feature::Nr);
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
-        registerSignalControl(m_apfBtn, Feature::Apf);
-        registerSignalControl(m_apfSlider, Feature::Apf);
+        // APF follows the control actions' rule: the radio's peaking filter and
+        // a CW slice, then any declared record.
+        const auto apfAvailable = [this](bool connected, const RadioCapabilities& caps) {
+            return !connected
+                || (m_slice && receiveDspActionAvailable(caps, Feature::Apf, m_slice->mode()));
+        };
+        const QString apfReason = tr("This receive control is unavailable for this radio or mode");
+        m_filterAvailability->registerRestriction(m_apfBtn, apfReason, apfAvailable);
+        m_filterAvailability->registerRestriction(m_apfSlider, apfReason, apfAvailable);
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
             tr("This DSP level is unavailable for the current radio or receive mode"),
