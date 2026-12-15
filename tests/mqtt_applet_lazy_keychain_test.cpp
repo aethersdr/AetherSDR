@@ -1,5 +1,6 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/MqttClient.h"
 #include "core/MqttSettings.h"
 #include "gui/MqttApplet.h"
 
@@ -9,6 +10,8 @@
 #include <QCoreApplication>
 #include <QPushButton>
 #include <QSignalSpy>
+
+#include <QLabel>
 
 #include <cstdio>
 
@@ -133,6 +136,38 @@ int main(int argc, char** argv)
                   "turning MQTT off during keychain load still emitted connectRequested");
         }
     }
+
+    const MqttConnectionConfig originalConfig = loadMqttConnectionConfig();
+    saveMqttConnectionConfig({QStringLiteral("station.example"), 1883,
+                              QStringLiteral("test-user"), false, {}});
+    saveMqttConnectionEnabled(false);
+    {
+        MqttClient client;
+        MqttApplet applet;
+        applet.setMqttClient(&client);
+        applet.setCachedPassword(QStringLiteral("test-password"));
+        auto* enable = findEnableButton(applet);
+        auto* status = applet.findChild<QLabel*>(QStringLiteral("mqttConnectionStatus"));
+        auto* warning = applet.findChild<QLabel*>(QStringLiteral("mqttAppletPlaintextWarning"));
+        check(enable && status && warning, "MQTT reports broker status and security warning");
+        if (enable && status && warning) {
+            QObject::connect(&applet, &MqttApplet::connectRequested, &client, [&client] {
+                emit client.connectionError(QStringLiteral("test broker error"));
+            });
+            enable->click();
+            check(!warning->isHidden() && !warning->text().isEmpty()
+                      && enable->accessibleDescription() == warning->text(),
+                  "initiating remote plaintext with a password shows the applet warning");
+            QCoreApplication::sendPostedEvents(&applet);
+            check(status->text() == QStringLiteral("test broker error"),
+                  "synchronous broker errors stay visible alongside the warning");
+            enable->click();
+            check(warning->isHidden() && enable->accessibleDescription().isEmpty(),
+                  "turning MQTT off clears the applet warning");
+        }
+    }
+
+    saveMqttConnectionConfig(originalConfig);
 
     // 5. A password cached from MQTT Settings skips the keychain read entirely.
     QKeychain::TestControl::reset();

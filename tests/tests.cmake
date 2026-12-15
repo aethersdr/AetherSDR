@@ -3164,11 +3164,26 @@ add_executable(mqtt_applet_lazy_keychain_test
 target_include_directories(mqtt_applet_lazy_keychain_test BEFORE PRIVATE tests/fakes src tests)
 target_compile_definitions(mqtt_applet_lazy_keychain_test PRIVATE HAVE_KEYCHAIN)
 target_link_libraries(mqtt_applet_lazy_keychain_test PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
 set_target_properties(mqtt_applet_lazy_keychain_test PROPERTIES AUTOMOC ON)
 add_test(NAME mqtt_applet_lazy_keychain_test COMMAND mqtt_applet_lazy_keychain_test)
 set_tests_properties(mqtt_applet_lazy_keychain_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Compile MqttClient with MQTT enabled and TLS absent against a recording
+# libmosquitto double. No network or broker is needed to check the downgrade.
+add_executable(mqtt_client_no_tls_test
+    tests/mqtt_client_no_tls_test.cpp
+    src/core/MqttClient.cpp
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+)
+target_include_directories(mqtt_client_no_tls_test PRIVATE src tests third_party/mosquitto/include)
+target_compile_definitions(mqtt_client_no_tls_test PRIVATE HAVE_MQTT LIBMOSQUITTO_STATIC)
+target_link_libraries(mqtt_client_no_tls_test PRIVATE Qt6::Core Qt6::Test Threads::Threads)
+set_target_properties(mqtt_client_no_tls_test PROPERTIES AUTOMOC ON)
+add_test(NAME mqtt_client_no_tls_test COMMAND mqtt_client_no_tls_test)
 
 # CanonMessageBox (RFC #6226): the canon question box reports the button
 # clicked, and none when it is closed instead.
@@ -8105,7 +8120,7 @@ add_executable(mqtt_settings_test
     $<TARGET_OBJECTS:aether_test_settings>
 )
 target_include_directories(mqtt_settings_test PRIVATE src)
-target_link_libraries(mqtt_settings_test PRIVATE Qt6::Core)
+target_link_libraries(mqtt_settings_test PRIVATE Qt6::Core Qt6::Network)
 add_test(NAME mqtt_settings_test COMMAND mqtt_settings_test)
 
 # Pure-math test for the ATU pre-tune center-frequency calculator.
@@ -13318,6 +13333,7 @@ set(AETHER_SETTINGS_CONSUMERS
     peripheral_auth_handshake_test
     automation_sensitive_grab_command_test
     mqtt_applet_lazy_keychain_test
+    mqtt_client_no_tls_test
 )
 foreach(_settings_consumer IN LISTS AETHER_SETTINGS_CONSUMERS)
     if(TARGET ${_settings_consumer})

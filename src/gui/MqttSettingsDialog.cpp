@@ -8,6 +8,7 @@
 #include "core/MqttSettings.h"
 #include "core/ThemeManager.h"
 
+#include <QAccessible>
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -210,6 +211,7 @@ void MqttSettingsDialog::buildUi()
     form->addRow(tr("Password:"), m_passEdit);
 
     m_tlsCheck = new QCheckBox(tr("Use TLS"));
+    m_tlsCheck->setObjectName(QStringLiteral("mqttUseTls"));
     form->addRow(tr("TLS:"), m_tlsCheck);
 
     auto* caRow = new QWidget;
@@ -223,6 +225,13 @@ void MqttSettingsDialog::buildUi()
     form->addRow(tr("CA cert:"), caRow);
 
     brokerLayout->addLayout(form);
+    m_plaintextWarning = new QLabel(brokerTab);
+    m_plaintextWarning->setObjectName(QStringLiteral("mqttSettingsPlaintextWarning"));
+    m_plaintextWarning->setWordWrap(true);
+    ThemeManager::instance().applyStyleSheet(m_plaintextWarning,
+        QStringLiteral("color: {{color.accent.warning}};"));
+    m_plaintextWarning->hide();
+    brokerLayout->addWidget(m_plaintextWarning);
     ModemChrome::insetSpinText(brokerTab, kFieldPadH + kFieldBorder);
     brokerLayout->addStretch();
     tabs->addTab(brokerTab, tr("Broker"));
@@ -234,6 +243,9 @@ void MqttSettingsDialog::buildUi()
             m_portSpin->setValue(1883);
         }
     });
+    connect(m_tlsCheck, &QCheckBox::toggled, this, &MqttSettingsDialog::updatePlaintextWarning);
+    connect(m_hostEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
+    connect(m_passEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
     connect(browseCa, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
             this, tr("Select MQTT CA Certificate"), m_caFileEdit->text());
@@ -336,6 +348,22 @@ void MqttSettingsDialog::buildUi()
     connect(dialogButtons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(dialogButtons->button(QDialogButtonBox::Apply), &QPushButton::clicked,
             this, &MqttSettingsDialog::saveSettings);
+}
+
+void MqttSettingsDialog::updatePlaintextWarning()
+{
+    const QString warning = mqttPlaintextPasswordWarning(
+        m_hostEdit->text(), m_tlsCheck->isChecked(), !m_passEdit->text().isEmpty());
+    if (m_plaintextWarning->text() == warning) {
+        return;
+    }
+    m_plaintextWarning->setText(warning);
+    m_plaintextWarning->setVisible(!warning.isEmpty());
+    m_tlsCheck->setAccessibleDescription(warning);
+    if (m_plaintextWarning->isVisible() && QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent event(m_plaintextWarning, warning);
+        QAccessible::updateAccessibility(&event);
+    }
 }
 
 void MqttSettingsDialog::loadSettings()

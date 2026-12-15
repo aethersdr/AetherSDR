@@ -9,7 +9,9 @@
 #include "gui/MqttSettingsDialog.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPointer>
@@ -62,6 +64,33 @@ void portTextIsInset()
     check(editor && editor->textMargins().left() > 0, "the port's text is inset");
 }
 
+void plaintextWarningFollowsBrokerFields()
+{
+    MqttSettingsDialog dialog;
+    auto* host = dialog.findChild<QLineEdit*>(QStringLiteral("mqttHost"));
+    auto* password = dialog.findChild<QLineEdit*>(QStringLiteral("mqttPassword"));
+    auto* tls = dialog.findChild<QCheckBox*>(QStringLiteral("mqttUseTls"));
+    auto* warning = dialog.findChild<QLabel*>(QStringLiteral("mqttSettingsPlaintextWarning"));
+    if (!host || !password || !tls || !warning) {
+        check(false, "the broker tab exposes its plaintext warning");
+        return;
+    }
+    host->setText(QStringLiteral("station.example"));
+    password->setText(QStringLiteral("test-password"));
+    check(!warning->isHidden() && !warning->text().isEmpty()
+              && tls->accessibleDescription() == warning->text(),
+          "remote plaintext password shows an accessible warning");
+    tls->setChecked(true);
+    check(warning->isHidden() && tls->accessibleDescription().isEmpty(),
+          "turning on TLS clears the warning");
+    tls->setChecked(false);
+    host->setText(QStringLiteral("127.0.0.1"));
+    check(warning->isHidden(), "loopback suppresses the warning");
+    host->setText(QStringLiteral("station.example"));
+    password->clear();
+    check(warning->isHidden(), "removing the password clears the warning");
+}
+
 // MainWindow opens the window with WA_DeleteOnClose. Every way out destroys
 // it, Esc included (QDialog::done() closes, it does not only hide), so a
 // half-edited field never comes back: the next open reloads the saved values.
@@ -100,6 +129,7 @@ int main(int argc, char** argv)
 
     fieldMenuIsOpaque();
     portTextIsInset();
+    plaintextWarningFollowsBrokerFields();
     everyCloseDestroysTheWindow();
 
     return g_failures ? 1 : 0;

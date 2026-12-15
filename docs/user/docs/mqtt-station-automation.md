@@ -115,8 +115,15 @@ For any MQTT-connected antenna switch (Node-RED, ESP32, Raspberry Pi, …):
 |-------|-------|
 | **Host** / **Port** | Broker address; port defaults to 1883 |
 | **User** / **Password** | Optional; leave blank for unauthenticated brokers |
-| **TLS**: **Use TLS** | Encrypt the connection |
+| **TLS**: **Use TLS** | Require encryption when connecting to the broker |
 | **CA cert** | Optional CA certificate file (**Browse...**); blank uses the system CA bundle |
+
+When a password is configured for a non-loopback broker with **Use TLS** off,
+the **Broker** tab warns that the password can be sent without encryption.
+The **MQTT** applet shows the same warning when it attempts that connection.
+If the applet says **MQTT TLS is unavailable in this build**, the connection
+was refused because **Use TLS** is checked. Connect with a build that includes
+MQTT TLS support.
 
 **Subscriptions**: a table of **Topic** and **Display** with **Add** / **Remove**. Ticking **Display** shows that topic's latest value on the panadapter. Below it, **Internal AetherSDR Topics** lists the built-in subscribe topics with an enable for each.
 

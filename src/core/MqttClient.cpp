@@ -56,19 +56,33 @@ void MqttClient::connectToBroker(const QString& host, quint16 port,
                                   const QString& caFile)
 {
 #ifdef HAVE_MQTT
-    m_host = host;
-    m_port = port;
-    m_username = username;
-    m_password = password;
-    m_useTls   = useTls;
-    m_caFile   = caFile;
     m_reconnectTimer.stop();
+    m_pollTimer.stop();
 
     if (m_mosq) {
         mosquitto_loop_stop(m_mosq, true);
         mosquitto_destroy(m_mosq);
         m_mosq = nullptr;
     }
+    ++m_transportGeneration;
+    m_connected = false;
+
+#ifndef HAVE_MQTT_TLS
+    if (useTls) {
+        m_reconnectAttempts = 0;
+        const QString error = tr("MQTT TLS is unavailable in this build");
+        qCWarning(lcMqtt) << error;
+        emit connectionError(error);
+        return;
+    }
+#endif
+
+    m_host = host;
+    m_port = port;
+    m_username = username;
+    m_password = password;
+    m_useTls   = useTls;
+    m_caFile   = caFile;
 
     m_mosq = mosquitto_new(nullptr, true, this);
     if (!m_mosq) {
@@ -273,7 +287,11 @@ void MqttClient::publish(const QString& topic, const QByteArray& payload)
 void MqttClient::onConnect(struct mosquitto*, void* obj, int rc)
 {
     auto* self = static_cast<MqttClient*>(obj);
-    QMetaObject::invokeMethod(self, [self, rc] {
+    const quint64 generation = self->m_transportGeneration.load();
+    QMetaObject::invokeMethod(self, [self, rc, generation] {
+        if (generation != self->m_transportGeneration) {
+            return;
+        }
         if (rc == 0) {
             self->m_connected = true;
             self->m_reconnectAttempts = 0;
@@ -296,7 +314,11 @@ void MqttClient::onConnect(struct mosquitto*, void* obj, int rc)
 void MqttClient::onDisconnect(struct mosquitto*, void* obj, int rc)
 {
     auto* self = static_cast<MqttClient*>(obj);
-    QMetaObject::invokeMethod(self, [self, rc] {
+    const quint64 generation = self->m_transportGeneration.load();
+    QMetaObject::invokeMethod(self, [self, rc, generation] {
+        if (generation != self->m_transportGeneration) {
+            return;
+        }
         bool wasConnected = self->m_connected.exchange(false);
         if (wasConnected) {
             qCDebug(lcMqtt) << "MqttClient: disconnected (rc=" << rc << ")";
@@ -317,9 +339,13 @@ void MqttClient::onMessage(struct mosquitto*, void* obj,
                             const struct mosquitto_message* msg)
 {
     auto* self = static_cast<MqttClient*>(obj);
+    const quint64 generation = self->m_transportGeneration.load();
     QString topic = QString::fromUtf8(msg->topic);
     QByteArray payload(static_cast<const char*>(msg->payload), msg->payloadlen);
-    QMetaObject::invokeMethod(self, [self, topic, payload] {
+    QMetaObject::invokeMethod(self, [self, topic, payload, generation] {
+        if (generation != self->m_transportGeneration) {
+            return;
+        }
         qCDebug(lcMqtt) << "MqttClient: received" << topic << payload;
         emit self->messageReceived(topic, payload);
     });
