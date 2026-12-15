@@ -29,6 +29,7 @@
 #include <QSignalSpy>
 #include <QThread>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -74,6 +75,7 @@ struct Hl2CodecMicTestAccess {
         }, Qt::BlockingQueuedConnection);
         return ok;
     }
+    static bool resamplerPrimed(const Hl2Backend& b) { return b.m_codecMicResamplerPrimed; }
     static void codecMic(Hl2Backend& b, const std::vector<float>& mono48) { b.onCodecMic(mono48); }
     static void drainTxDsp(Hl2Backend& b)
     {
@@ -232,15 +234,12 @@ static void decimation()
         }
         std::vector<float> out;
         std::size_t at = 0;
-        for (const std::size_t chunk : {std::size_t{37}, std::size_t{126}, std::size_t{61}}) {
-            while (at < held.size()) {
-                const std::size_t n = std::min(chunk, held.size() - at);
-                d.push(std::span(held).subspan(at, n), out);
-                at += n;
-                break;
-            }
+        const std::size_t chunks[] = {37, 126, 61};
+        for (std::size_t k = 0; at < held.size(); ++k) {
+            const std::size_t n = std::min(chunks[k % 3], held.size() - at);
+            d.push(std::span<const std::int16_t>(held).subspan(at, n), out);
+            at += n;
         }
-        d.push(std::span(held).subspan(at), out);
         bool exact = out.size() == 500;
         for (std::size_t n = 0; exact && n < out.size(); ++n) {
             exact = out[n] == static_cast<float>(static_cast<int>(n) * 13 - 3000) / 32768.0f;
@@ -333,11 +332,14 @@ static void metisCapture()
     const int rounds = ep6SamplesPerPacket(1);
     const auto word = [](int r) { return static_cast<std::int16_t>((r / 2) * 3 - 500); };
 
-    MetisClientTestAccess::feedDatagram(client, makeEp6(1, 0, 0, word));
-    check(iq.count() == 1 && mic.isEmpty(), "capture off: IQ flows, no mic is decoded");
+    for (int p = 0; p < 8; ++p) {
+        MetisClientTestAccess::feedDatagram(
+            client, makeEp6(1, static_cast<std::uint32_t>(p), p * rounds, word));
+    }
+    check(iq.count() == 8 && mic.isEmpty(), "capture off: IQ flows, no mic is decoded");
 
     client.setCodecMicCapture(true);
-    for (int p = 1; p <= 8; ++p) {
+    for (int p = 8; p <= 15; ++p) {
         MetisClientTestAccess::feedDatagram(
             client, makeEp6(1, static_cast<std::uint32_t>(p), p * rounds, word));
     }
@@ -349,16 +351,17 @@ static void metisCapture()
     }
     bool exact = !got.empty();
     for (std::size_t n = 0; exact && n < got.size(); ++n) {
-        const int r = rounds + static_cast<int>(n) * 2;
+        const int r = 8 * rounds + static_cast<int>(n) * 2;
         exact = got[n] == static_cast<float>(word(r)) / 32768.0f;
     }
-    check(iq.count() == 9 && exact, "capture on at 96 kHz: every second round, in order");
+    check(iq.count() == 16 && exact, "capture on at 96 kHz: every second round, in order");
 
     client.setLocalCodec(false);
     mic.clear();
-    MetisClientTestAccess::feedDatagram(client, makeEp6(1, 9, 9 * rounds, word));
-    MetisClientTestAccess::feedDatagram(client, makeEp6(1, 10, 10 * rounds, word));
-    MetisClientTestAccess::feedDatagram(client, makeEp6(1, 11, 11 * rounds, word));
+    for (int p = 16; p < 24; ++p) {
+        MetisClientTestAccess::feedDatagram(
+            client, makeEp6(1, static_cast<std::uint32_t>(p), p * rounds, word));
+    }
     check(mic.isEmpty(), "no codec declared: capture is ignored");
 }
 
@@ -487,7 +490,8 @@ static void backendFeedsTxDsp()
     Access::codecMic(b, tone48);
     Access::drainTxDsp(b);
     QCoreApplication::processEvents();
-    check(micPeaks().empty(), "no admitted transmit context: the codec feeds nothing");
+    check(micPeaks().empty() && !Access::resamplerPrimed(b),
+          "no admitted transmit context: the codec feeds nothing, not even the resampler");
     Access::setKeyed(b, false);
 }
 
