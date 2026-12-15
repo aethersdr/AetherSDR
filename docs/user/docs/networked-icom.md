@@ -64,6 +64,8 @@ To add a radio, open **File → Connect to Radio...**, choose **+ Add radio by I
 
 Choose **Connect by IP**. After a successful login, the radio appears in your selected location. Next time, select it in the chooser and click **Connect**. With **Auto-detect (recommended)**, AetherSDR identifies the IC-705 by CI-V. The model list also offers **IC-705 — A4** for its factory address. If the handshake fails, the message names the target and the likely cause.
 
+For an automated login with a fresh profile, set `AETHER_ICOM_USERNAME` and `AETHER_ICOM_PASSWORD` before starting AetherSDR. A saved user name takes precedence. AetherSDR uses the environment password only if the password field is empty, the connection has no saved credential of its own, and no matching legacy password is already loaded. AetherSDR never saves the environment password. Supply it again on the next launch.
+
 ### Wake and standby
 
 Open **Startup and connection preferences** near the bottom of the Connect to Radio window. **Wake Icom on connect** is off by default. When enabled, AetherSDR sends one wake request if an IC-705, IC-7300MK2, or IC-9700 in standby doesn't answer identification. This checkbox never puts the radio to sleep on disconnect. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.
@@ -125,11 +127,21 @@ WSJT-X and similar programs work through the [TCI Server](./tci-server.md): FT8 
 
 ### CW text: CWK
 
-On an Icom the status-bar CWX toggle reads **CWK**: CWX text is sent through the radio's own CI-V text keyer, on models that have one (IC-705, IC-7300MK2). It drives the same [CWX Panel](./cwx-panel.md).
+Click **CWK** in the status bar to open the [CWX Panel](./cwx-panel.md). The radio's CI-V keyer sends the text. In CW mode the radio transmits it when **BK-IN** is on or the radio is already transmitting.
+
+The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental and follows Icom's CI-V guides. It is **not hardware-confirmed** on those models. The receive-only IC-7110 has no CWK.
+
+On MAIN/SUB radios, wait for the **TX** receiver, frequency and CW mode to be confirmed before sending. Changing the transmit receiver cancels text still waiting in AetherSDR. Press **Escape** to stop the radio's keyer.
 
 ### FM repeaters and XFC
 
 The FM controls set tone, duplex and offset where the model supports them. On an Icom, the FM **REV** button becomes **XFC**, a momentary transmit-frequency check; it always releases when hidden or on disconnect. The IC-705 and IC-9700 support the extended tone registers (including DTCS); the IC-7300MK2 supports tone and tone squelch, and its offset controls are disabled.
+
+On the IC-705, IC-9700 and IC-7300MK2, the automation bridge can report
+`freq` as `NOT-TESTED` during `controls scrub`. This protects your repeater
+settings. In FM, the frequency check runs only after the radio confirms
+tone access is off. If a setting is still being confirmed, wait for the
+radio to update before running the check again.
 
 Outside FM, AetherSDR checks for a held **XFC** button about once a second.
 A brief press between checks can go unseen. On the IC-705 and IC-9700, a
@@ -282,7 +294,7 @@ radio never reported as transmitting.
 ## Known issues
 
 - On the IC-7300MK2, transmit audio drops out for about a third of a second roughly every 1.2 seconds while the radio stays keyed ([#6169](https://github.com/aethersdr/AetherSDR/issues/6169)).
-- CW speed, break-in and pitch do nothing on models without a CW text keyer, such as the IC-9700 ([#6110](https://github.com/aethersdr/AetherSDR/issues/6110)).
+- On the receive-only IC-7110, the CW pitch control has no effect ([#6110](https://github.com/aethersdr/AetherSDR/issues/6110)).
 - On the IC-9700, the panadapter trace can sit on the bottom line and look blank on a quiet band with the preamp off ([#4814](https://github.com/aethersdr/AetherSDR/issues/4814)).
 - In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
 
@@ -335,5 +347,3 @@ The radio's modulation input does not match the PC Audio setting.
 - [Manual Connection](./manual-connection.md)
 - [TCI Server](./tci-server.md)
 - [USB Control Surfaces](./usb-control-surfaces.md)
-- [`docs/architecture/icom-capability-profiles.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/architecture/icom-capability-profiles.md)
-- [`docs/architecture/aetherd-icom-civ-backend-design.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/architecture/aetherd-icom-civ-backend-design.md)

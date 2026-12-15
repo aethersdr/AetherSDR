@@ -268,6 +268,12 @@ def _map_clickat(rest):
     raise SystemExit("error: clickAt needs <x> <y> or <target> <x> <y>")
 
 
+def _map_memory(rest):
+    if rest and rest[0].strip().lower() == "activate":
+        return _map_action_value()(rest)
+    return _map_action_params(rest)
+
+
 def _map_dragat(rest):
     _need(rest, 5, "dragAt needs <target> <x> <y> <dx> <dy> [modifiers]")
     for name, value in zip(("x", "y", "dx", "dy"), rest[1:5]):
@@ -417,7 +423,7 @@ MAPPERS = {
     "connect": _map_action_value("connect needs <list|show|hide|local|ip|wait> [args]"),
     "slice": _map_action_value("slice needs an action"),
     "interlock": _map_action_value("interlock needs probe"),
-    "memory": _map_action_value("memory needs <activate> <index> [panId]"),
+    "memory": _map_memory,
     "waveform": _map_action_value(
         "waveform needs <start|stop|unregister|resync> [args]"),
     "pan": _map_action_value("pan needs <create|add|center|close|remove> [value]"),

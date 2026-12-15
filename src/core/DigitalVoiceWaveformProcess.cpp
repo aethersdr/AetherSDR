@@ -1,5 +1,6 @@
 #include "DigitalVoiceWaveformProcess.h"
 
+#include "BundledRuntime.h"
 #include "LogManager.h"
 #include "DigitalVoiceWaveformSettings.h"
 
@@ -309,7 +310,9 @@ bool DigitalVoiceWaveformProcess::startForRadio(const QHostAddress& radioAddress
     m_process.setProgram(executable);
     m_process.setArguments(launchArguments(radioAddress, effectiveMyCall, descriptor));
     m_process.setWorkingDirectory(exeInfo.absolutePath());
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    // aether-dv-waveform ships beside this binary and needs the C++ runtime
+    // AppRun chose for it (BundledRuntime.h).
+    QProcessEnvironment env = BundledRuntime::forOwnChild();
     env.insert(QStringLiteral("SSDR_RADIO_ADDRESS"), radioAddress.toString());
     env.insert(QStringLiteral("AETHER_DV_VOCODER"), backendArg);
     if (!serialPort.isEmpty()) {

@@ -1829,6 +1829,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/BundledRuntime.h": {
+  "tag": "ui-support",
+  "note": "Process environment on Linux: keeps the C++ runtime AppRun put on LD_LIBRARY_PATH away from programs the app starts and gives it back to the tree's own binaries; pure client plumbing, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/LocalWavPlayer.h": {
   "tag": "ui-support",
   "note": "Plays a voice-keyer slot's WAV on this computer's speakers (RFC #4214 PREV) through the output device the operator chose, fed via core/AudioOutputRouter.h. Never touches the radio or the transmitter: OS playback-device plumbing, no radio state, same precedent as core/AudioOutputRouter.h itself.",

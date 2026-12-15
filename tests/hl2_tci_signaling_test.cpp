@@ -367,8 +367,9 @@ static void testLocalTuneIsBroadcastAfterTheCarrier()
 // tune edge has to be published from the model, not ride on a trx: edge.
 static void testRadioReportedTuneIsBroadcast()
 {
+    // No connectToRadio(): a default model already speaks the Flex command
+    // plane, and a failed connect resets TX state, racing the tune under test.
     RadioModel model;
-    model.connectToRadio(flexInfo());
     TciServer server(&model);
     QStringList broadcasts;
     QObject::connect(&server, &TciServer::tciMessage,

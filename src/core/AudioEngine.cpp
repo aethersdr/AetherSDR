@@ -69,6 +69,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMediaDevices>
+#include <QMetaObject>
 #include <QAudioDevice>
 #include <QDir>
 #include <QDateTime>
@@ -2999,18 +3000,10 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
             m_daxTxMode.load(std::memory_order_acquire),
             m_txInputRate != TxVoiceProcessor::kDspRate,
             m_radeTxNeedsResample);
-    tx["resampling_active"] = txRunning
-        ? QJsonValue(txResampling.active)
-        : QJsonValue();
-    tx["voice_input_normalizing_to_48k"] = txRunning
-        ? QJsonValue(txResampling.voiceInputNormalizingTo48k)
-        : QJsonValue();
-    tx["voice_egress_resampling_to_24k"] = txRunning
-        ? QJsonValue(txResampling.voiceEgressResamplingTo24k)
-        : QJsonValue();
-    tx["rade_resampling_to_24k"] = txRunning
-        ? QJsonValue(txResampling.radeResamplingTo24k)
-        : QJsonValue();
+    const QJsonObject txResamplingFields =
+        DeviceDiagnostics::txAudioResamplingDiagnostics(txResampling, txRunning);
+    for (auto it = txResamplingFields.begin(); it != txResamplingFields.end(); ++it)
+        tx.insert(it.key(), it.value());
     tx["note"] = m_txInputMono ? QStringLiteral("mono input promoted to stereo for radio TX") : QString();
     const TxCaptureHealthTracker::Snapshot txHealth =
         m_txCaptureHealth.snapshot(txCaptureNowMs());
@@ -10663,9 +10656,10 @@ void AudioEngine::setDaxTxUseRadioRoute(bool on)
                    << "stream=0x" + QString::number(m_txStreamId, 16);
 }
 
-void AudioEngine::noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input)
+void AudioEngine::noteDaxTxFeedDrop(DaxTxFeedDrop drop, const TxMicChannelNormalizer::Diagnostics* input,
+                                    quint64 sequence)
 {
-    if (!m_daxTxFeed.noteDrop(drop, TxCoordinator::monotonicMs())) {
+    if (!m_daxTxFeed.noteDrop(drop, TxCoordinator::monotonicMs(), sequence)) {
         return;
     }
     // One line per episode, not per block; see TxAudioDropCounters.
@@ -10698,6 +10692,30 @@ void AudioEngine::setTciTxAudioCounters(std::shared_ptr<const TciTxAudioCounters
 {
     QMutexLocker lock(&m_tciTxAudioCountersMutex);
     m_tciTxAudioCounters = std::move(counters);
+}
+
+void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    if (inPcm.isEmpty()) {
+        return;
+    }
+    // A key-up or a newer audio outcome can overtake the queued block.
+    // Order bridge refusals at arrival, while keeping one counter writer.
+    const quint64 arrival = nextTxAudioSequence();
+    const bool radeAtArrival = isRadeMode();
+    const bool enabledAtArrival = isDaxTxMode();
+    QMetaObject::invokeMethod(this, [this, inPcm, context, arrival, radeAtArrival, enabledAtArrival] {
+        // Both checks must allow the block. RADE takes precedence if it
+        // owns transmit audio at either end of the queue.
+        const bool rade = radeAtArrival || isRadeMode();
+        if (rade || !enabledAtArrival || !isDaxTxMode()) {
+            m_daxTxFeed.noteBlock();
+            noteDaxTxFeedDrop(rade ? DaxTxFeedDrop::RadeActive : DaxTxFeedDrop::DaxTxModeOff,
+                              nullptr, arrival);
+            return;
+        }
+        feedDaxTxAudio(inPcm, context);
+    });
 }
 
 void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)

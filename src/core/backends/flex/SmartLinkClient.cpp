@@ -317,6 +317,7 @@ void SmartLinkClient::forgetRefreshToken(const QString& id)
 
 void SmartLinkClient::tryAutoLogin()
 {
+    ++m_autoLoginAttempts;
     if (m_authenticated) {
         reconnect();
         return;

@@ -4262,9 +4262,8 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
         // reference has already removed the crystal error this page exists to
         // model, so a manual ppb on top of it does not refine the correction —
         // it reintroduces exactly the error that was measured off the old
-        // crystal. docs/architecture/hl2-frequency-calibration.md §4 requires
-        // the control to be disabled, and the backend refuses the verb as well;
-        // this is the half the operator can see.
+        // crystal. The control must be disabled while CL1 is locked, and the
+        // backend refuses the verb as well; this is the half the operator sees.
         //
         // THIS PAGE ASKS FOR ITSELF. It used to read m_hl2ExternalRefLocked and
         // nothing else, and that member has only two writers — both on the HL2
@@ -4319,8 +4318,8 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
 
 namespace {
 
-// One line per register of the `ioboard.status` reply (docs/HERMES.md,
-// "The IO board status read"). Raw codes where the board defines no meaning.
+// One line per register of the `ioboard.status` reply. Raw codes where the
+// board defines no meaning.
 QString describeIoBoardStatus(const QVariantMap& m)
 {
     QStringList inputs;
@@ -4658,21 +4657,18 @@ QWidget* RadioSetupDialog::buildHl2HardwareTab()
     mvb->addWidget(cl1Chk);
     controls->append(cl1Chk);
 
-    // THE ATTENUATOR WARNING IS ON THE PAGE, NOT IN THE TOOLTIP, and that is a
-    // requirement rather than a preference: docs/architecture/
-    // hl2-frequency-calibration.md §4 says "Any UI that offers this must say
-    // so, in the UI, not just the release notes." A tooltip is not in the UI
-    // for this purpose — it needs a hover the operator has no reason to make,
-    // and the reader who most needs this is the one connecting the cable
-    // without hesitating. It is also NOT hidden behind the checkbox's state:
-    // by the time the box is ticked the cable is already on.
+    // THE ATTENUATOR WARNING IS ON THE PAGE, NOT IN THE TOOLTIP: a tooltip
+    // needs a hover the operator has no reason to make, and the reader who most
+    // needs this is the one connecting the cable without hesitating. It is also
+    // NOT hidden behind the checkbox's state: by the time the box is ticked the
+    // cable is already on.
     //
-    // TWO DIFFERENT CAUTIONS LIVE IN THAT SECTION AND THEY MUST NOT BE MERGED.
-    // §4 warns about the ANTENNA input — a GPSDO's +7…+13 dBm reaching the
-    // AD9866, which has no attenuator ahead of it, needing >=30 dB — and that
-    // one already has its home on the Calibration page's reference combo.
-    // THIS one is the CL1 jack, a clock input, where the hazard is a 5 V sine
-    // against a part expecting 3.3 V square and the figure is >=6 dB. A first
+    // TWO DIFFERENT CAUTIONS MUST NOT BE MERGED. The ANTENNA input caution — a
+    // GPSDO's +7…+13 dBm reaching the AD9866, which has no attenuator ahead of
+    // it, needing >=30 dB — already has its home on the Calibration page's
+    // reference combo. THIS one is the CL1 jack, a clock input, where the
+    // hazard is a 5 V sine against a part expecting 3.3 V square and the figure
+    // is >=6 dB. A first
     // draft of this label welded them ("…>=6 dB… or it overloads the AD9866"),
     // which names the wrong port and under-specs the antenna case by ~24 dB.
     // Do not reintroduce the AD9866 here: nothing on CL1 reaches it.

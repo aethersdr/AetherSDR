@@ -1,4 +1,4 @@
-// IcomCIV Phase 1 — CI-V command-plane test. Pins the framing, the two BCD
+// Icom CI-V command-plane test. Pins the framing, the two BCD
 // endiannesses, the reassembler's resynchronisation rules, the mode vocabulary
 // mapping, and the scope command encodings.
 //

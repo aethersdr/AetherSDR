@@ -22,9 +22,9 @@ The in-app guide **Help → Understanding Noise Cancellation...** covers the sam
 
 ## Using the radio-side filters (FPGA)
 
-On a FlexRadio these run on the radio's FPGA — zero CPU cost to your PC (the noise blanker on the Hermes-Lite 2 and ANAN-G2 is the exception; see [NB](#nb--noise-blanker)). All use preset, optimized parameters with no user adjustments required — just toggle on/off. We did, however, add "amount" sliders in the DSP slide bar menu if you're feeling adventurous.
+On a FlexRadio these run on the radio's FPGA — zero CPU cost to your PC (the noise blanker on the Hermes-Lite 2 and ANAN-G2 is the exception; see [NB](#nb--noise-blanker)). The DSP tab provides on/off buttons and amount controls. Supported FlexRadio firmware also exposes advanced parameters; opening the tab does not change the radio's settings.
 
-The radio-side buttons are on the VFO flag's **DSP** tab: NR, NB, ANF and APF on the first row; NRL, NRS, RNN and NRF on the second.
+The filters on the VFO flag’s **DSP** tab depend on your radio model and receive mode.
 
 The **NRL**, **NRS** and **ANFL** amount controls show the radio's reported levels. Profile recalls and changes made by another client update the displayed values. AetherSDR accepts the NRS readback without restoring a previously selected amount over it.
 
@@ -54,6 +54,65 @@ report Advanced Noise Mitigation entitlement. Retained entitlement works
 even when a SmartSDR+ subscription has expired. **NRS** and **NRF** additionally
 require a FLEX-8000 or Aurora platform. NRS resets its level only; it has no
 advanced parameters.
+
+### Advanced parameters
+
+Open **DSP** on the VFO flag, then select **Advanced DSP…**. The window shows
+the slice, frequency (for example, **14.225.000 MHz**) and mode. Choose **NR**, **NRL**, **NRF**, **ANF**, **ANFL**
+or **ANFT**. Opening the window and switching tabs send no commands.
+
+**On radio** shows the last value reported by the radio. Change a value under
+**Edit**. The window highlights unsent changes and counts them at the bottom
+of the current tab. Type a valid number and click **Apply** on that row.
+Clearing a number or entering an incomplete value disables **Apply**.
+While the row shows **Waiting…**, the confirmed
+value stays visible. If the radio rejects the change or takes too long to
+confirm it, check the message below the row. AetherSDR never retries automatically.
+
+**Discard** removes unsent edits on the current tab. **Reset NR**, for example,
+asks the radio to restore the NR defaults. NR edits stay visible while the
+request is pending. An accepted reset clears those edits. If the reset fails,
+check the message and review the edits before trying again. Other filters
+stay unchanged. Use the **Parameters:** selector on the VFO for a wider reset.
+
+Switching tabs preserves edits. Applying one row keeps your other edits as long
+as their radio values stay the same. A change to a field on the radio cancels
+a draft for that field, including an edit still waiting to be sent. Closing
+the window or losing access clears unsent edits.
+
+<img src="/img/screens/advanced-dsp.png" width="411" alt="Advanced DSP for slice A. NR Delay is 25 on the radio and 26 in Edit. Only the Delay row has Apply enabled." />
+
+*Compare the current radio value with your edit before pressing Apply.*
+
+| Algorithm | Controls and allowed values |
+| --- | --- |
+| NR, ANF | **Delay** 1–512 · **Window** 32, 64, 128, 256, 512 · **Inverse SDFT** One, Half, Zero · **Adaptation** Auto, Fast, Slow |
+| NRL, ANFL | **Delay** 1–512; **Taps** 1–512; **Leakage** 0–100 |
+| ANFT | **Tone min (dB)** −150 to −50; **Tone diff (dB)** 1–60 |
+| NRF | **Window** 512, 1024, 2048, 4096, 8192 |
+
+If your radio rejects **512** for the NR or ANF **Window**, try **256** or a
+smaller window. The **On radio** column shows the last confirmed value.
+
+FlexRadio does not recommend the **Zero** inverse-SDFT choice. NRS has no
+advanced parameters. On SmartSDR 4.3.16+, NRF uses **Window** instead of a level;
+the legacy NRF amount slider is disabled with an explanation.
+
+Advanced editing requires SmartSDR **4.3.16 or later**, a current slice owned
+by this client, a supported receive mode and radio-confirmed **Advanced Noise
+Mitigation** entitlement. Entitlement retained after a SmartSDR+ subscription
+expires remains valid. Subscription dates or the presence of parameter status
+alone do not grant access. NR, ANF, NRL, ANFL and ANFT are supported on the
+FLEX-6000 series, including FLEX-6700, subject to those requirements. NRF
+requires FLEX-8000 or Aurora hardware. Advanced controls remain visible and
+disabled with the reason when unavailable or waiting for their first report.
+FM modes exclude advanced editing; ANF, ANFL and ANFT additionally exclude CW,
+RTTY, DIGU, DIGL and FreeDV modes.
+
+Older firmware can report numeric adaptation/inverse-SDFT modes. AetherSDR does
+not infer their mapping; advanced editing remains disabled on that firmware.
+Ordinary supported on/off and amount controls continue to operate. These
+radio-owned parameters are not saved or restored from computer settings.
 
 ### NR — Noise Reduction
 General-purpose noise reduction. Adjustable level (0-100). Good starting point for noisy bands.

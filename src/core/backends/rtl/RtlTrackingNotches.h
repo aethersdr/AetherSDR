@@ -32,4 +32,4 @@ struct RtlTrackingNotches {
         return true;
     }
 };
-} // namespace AetherSDR::rtl
+}

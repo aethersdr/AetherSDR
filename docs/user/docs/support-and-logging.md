@@ -21,6 +21,12 @@ or grant transmit permission. Select your display plan under **View → Band Pla
 
 In diagnostic JSON, `network.packet_drop_count` counts individual missing audio, FFT, waterfall and meter packets after the reorder wait, plus DAX sequence breaks. It matches **Session missing packets / DAX breaks** in **Tools → Network Diagnostics...**. A burst of three absent audio packets adds three to this count; the network-quality score still treats the burst as one gap.
 
+For TX audio, the JSON uses the explicit
+`voice_input_normalizing_to_48k`, `voice_egress_resampling_to_24k` and
+`rade_resampling_to_24k` fields instead of the ambiguous generic
+`resampling_active` key. RX, sidetone and Quindar endpoints retain
+`resampling_active`. While TX is not streaming, the three TX fields are `null`.
+
 Before you file a report, drop your log or support bundle on the [Log Analyzer](/log-analyzer). It checks for known problems and links the fix for each one it finds. It runs in your browser; the file is never uploaded. **Help → Log Analyzer** and the **Log Analyzer** button in **Help → Support & Diagnostics...** open it.
 
 The Help menu starts with **AetherSDR Documentation** (this site), **Printable Manual (PDF)** and **Log Analyzer**, which open in your browser. It also has **Getting Started...**, **AetherSDR Help...**, **What's New...**, three how-to guides (**Understanding Noise Cancellation...**, **Configuring AetherSDR Controls...**, **Configuring Data Modes...**), **AetherSDR Website**, **Donate to AetherSDR**, **Contributing to AetherSDR...**, **Check for Updates...**, **Check for Updates Automatically** and **About AetherSDR**. On Windows and Linux the menus are behind the **☰** button at the left of the title bar; on macOS they are in the system menu bar.

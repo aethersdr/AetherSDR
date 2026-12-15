@@ -1695,6 +1695,16 @@ void MainWindow::wireRadioModel()
     });
     connect(&m_radioModel, &RadioModel::sliceAdded,
             this, &MainWindow::onSliceAdded);
+    connect(&m_radioModel, &RadioModel::defaultSliceReclaimed, this, [this](SliceModel* slice) {
+        if (m_shuttingDown || m_applyingLayout || !slice
+            || m_bandRecallSelection.isActive(slice->panId(), QDateTime::currentMSecsSinceEpoch())) {
+            return;
+        }
+        const SliceModel* selected = activeSlice();
+        if (selected && selected != slice) { return; }
+        revealFrequencyIfNeeded(slice, slice->reportedFrequency(), TuneIntent::RevealOffscreen,
+                                "default-slice-reclaimed");
+    });
     connect(&m_radioModel, &RadioModel::sliceRemoved,
             this, &MainWindow::onSliceRemoved);
     // A removed TX slice hands a radio-wide span control to the fallback
@@ -3928,8 +3938,7 @@ void MainWindow::showUnsupportedControlNotice(const QString& message)
 // calls cannot drift the way per-event deltas can.
 //
 // Disconnected reads as NOT radio-wide, so a disconnect restores every pane's
-// pair live with no tooltip -- the permissive value HERMES.md asks for when a
-// capability gate lets go.
+// pair live with no tooltip (permissive fallback when a capability gate lets go).
 //
 // Not ControlAvailabilityRegistry: its predicate sees (connected, caps) and
 // re-applies on capabilitiesChanged only, while which pane stays live also

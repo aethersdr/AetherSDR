@@ -288,8 +288,11 @@ jobs:
         if: matrix.label == 'apple-silicon'
         run: bash scripts/setup/setup-sherpa-onnx.sh
 
+      # Homebrew ships no Intel macOS bottle for ccache or its dependencies, so the
+      # action's `brew install ccache` would build them all from source there.
       - name: Set up ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168
+        if: matrix.label != 'intel'
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae
         with:
           key: ccache-macos-${{ matrix.label }}
           max-size: 500M
@@ -380,8 +383,7 @@ jobs:
             "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g" \
             "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g" \
             -DENABLE_RTL=ON -DREQUIRE_RTL=ON \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            ${{ matrix.label != 'intel' && '-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache' || '' }} \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="${{ matrix.deploy_target }}" \
             -DCMAKE_PREFIX_PATH="$QT_PREFIX;$DEPS_PREFIX;$(brew --prefix)" \
             -DMQTT_TLS=OFF \

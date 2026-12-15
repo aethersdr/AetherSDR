@@ -1,4 +1,4 @@
-// aetherd HL2 Phase 1a — Hl2Spectrum unit test. Feeds synthetic IQ through the
+// Hl2Spectrum unit test. Feeds synthetic IQ through the
 // FFT panadapter path and checks: a complex tone peaks at the expected
 // fftshifted bin, DC lands at the centre bin, partial frames accumulate across
 // calls, a large DC offset is removed so it does not swamp a real tone, and a

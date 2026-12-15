@@ -37,6 +37,7 @@
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
 #include "UpdatesWindow.h"
+#include "core/BundledRuntime.h"
 #include "core/UpdateController.h"
 #include "WindowCaptionButtons.h"
 #include "WindowChrome.h"
@@ -8683,8 +8684,8 @@ void MainWindow::applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const
         //
         // AVAILABILITY AND ARMED STATE TOGETHER, on this one existing fanout.
         // The switch is persisted by the BACKEND in its own operating state
-        // (docs/HERMES.md: never a flat AppSettings key), so it can already be
-        // armed by the time this runs on a reconnect -- and a checkbox that
+        // (never a flat AppSettings key), so it can already be armed by the
+        // time this runs on a reconnect -- and a checkbox that
         // did not reflect that would report a control as off while it was
         // holding the operator's gain down.
         auto* autoGain = m_radioModel.autoRfGain();
@@ -10277,8 +10278,13 @@ void MainWindow::applyUiScale(int pct)
                                     QCoreApplication::arguments().mid(1));
         }
 #else
-        QProcess::startDetached(QCoreApplication::applicationFilePath(),
-                                QCoreApplication::arguments().mid(1));
+        // This binary again, so with the C++ runtime AppRun chose for it
+        // (BundledRuntime.h); a plain startDetached would leave it out.
+        QProcess relaunch;
+        relaunch.setProgram(QCoreApplication::applicationFilePath());
+        relaunch.setArguments(QCoreApplication::arguments().mid(1));
+        relaunch.setProcessEnvironment(BundledRuntime::forOwnChild());
+        relaunch.startDetached();
 #endif
         QCoreApplication::quit();
     }

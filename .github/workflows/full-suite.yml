@@ -40,7 +40,12 @@ jobs:
         - /usr/share/dotnet:/host-unused/dotnet
         - /opt/ghc:/host-unused/ghc
         - /opt/hostedtoolcache/CodeQL:/host-unused/codeql
-    timeout-minutes: 90
+    # Sized for a cold ccache, not a warm one. A compiler change (the CI
+    # image's GCC) misses every object, and the full graph then takes about
+    # 110 minutes to build on this runner; ccache is saved only after a build
+    # that finished, so a limit below that keeps every later run cold too.
+    # Warm runs take 36-80 minutes.
+    timeout-minutes: 180
     env:
       CCACHE_DIR: /ccache
       # Keep the cap sized for the full test graph (#7443). The active cache

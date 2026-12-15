@@ -253,6 +253,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // True from a session's teardown until the next connect: transmit
+    // admission is closed for that whole span.
+    bool  isTxSessionClosing() const { return m_txSessionClosing; }
     // True when the interlock's tx_client_handle is this client (or has
     // never been reported) — false only when another client provably owns
     // the transmitter. See the interlock status parse.
@@ -482,9 +485,9 @@ public:
     bool hasHostNoiseBlanker() const;
     // The backend's automatic receive-gain control (AutoRfGainControl.h), or
     // nullptr with no radio or none offered. One interface handle instead of
-    // forwarders keeps the control's vocabulary behind the seam
-    // (docs/HERMES.md). Not permissive on disconnect: it can only add a
-    // control. Borrowed, never cached — the pointer dies with the backend.
+    // forwarders keeps the control's vocabulary behind the seam. Not permissive
+    // on disconnect: it can only add a control. Borrowed, never cached — the
+    // pointer dies with the backend.
     IAutoRfGainControl* autoRfGain() const;
 
     // The last front-end state the backend published, for a view that is built
@@ -1352,10 +1355,14 @@ public:
                                    QObject* replyContext = nullptr,
                                    const RadioControlCompletion& completion = {},
                                    std::optional<RadioControlSession> expectedSession = {});
+    // External writers reconcile against radio status. A GUI edit may publish
+    // on acknowledgement and clean up a definitely refused, untouched allocation.
+    enum class MemoryWritePolicy { Gui, AwaitRadioStatus };
     ReceiveDispatch requestMemory(const MemoryRequest& request,
                                   QObject* replyContext = nullptr,
                                   const RadioControlCompletion& completion = {},
-                                  std::optional<RadioControlSession> expectedSession = {});
+                                  std::optional<RadioControlSession> expectedSession = {},
+                                  MemoryWritePolicy policy = MemoryWritePolicy::Gui);
     ReceiveDispatch requestWaveformEnv(const WaveformEnvRequest& request,
                                        QObject* replyContext = nullptr,
                                        const RadioControlCompletion& completion = {});
@@ -1423,8 +1430,11 @@ public:
     }
     void createMemory(const MemoryEntry& entry, QObject* replyContext,
                       const MemoryCreateCompletion& completion,
-                      std::optional<RadioControlSession> expectedSession = {});
+                      std::optional<RadioControlSession> expectedSession = {},
+                      MemoryWritePolicy policy = MemoryWritePolicy::Gui,
+                      const std::function<void(int)>& slotAllocated = {});
     ReceiveDispatch recallMemory(int index, int sliceId);
+    bool memoryRefreshActive() const { return m_memoryRefreshActive; }
     quint64 memorySlotRevision(int index) const { return m_memorySlotRevisions.value(index); }
     // Operator FFT FPS / waterfall rate intent: wire text on Flex; applied to
     // the pan model on self-shaping backends. Returns true if applied or sent.
@@ -1542,6 +1552,8 @@ signals:
     // for CWX, which drive the sidetone gate themselves.
     void cwKeyDownChanged(bool down);
     void sliceAdded(SliceModel* slice);
+    // A default create reused a staged model. Its UI is already wired.
+    void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
@@ -1598,7 +1610,7 @@ signals:
     // stereo), whoever produced it. Exactly one producer is bound, chosen only
     // in wireRxDemodAudioBus(). RadioModel outlives backend swaps, so consumers
     // (decoders, recorder tap) subscribe here once and never bind the Flex
-    // stream directly. A pre-AGC modem feed is a separate signal (docs/HERMES.md §18).
+    // stream directly. A pre-AGC modem feed is a separate signal.
     void rxDemodAudioReady(const AetherSDR::PcmFrame& pcm);
     // The backend was replaced because the operator picked a radio of another
     // family. Consumers holding backend-owned objects (PanadapterStream) must
@@ -1653,6 +1665,7 @@ signals:
     void stationAntennasChanged();
     // (Amplifier presence/state/telemetry signals moved to AmpModel — bind
     //  m_radioModel.amplifier() directly. #4094.)
+    void radioMemoryObserved(const AetherSDR::MemoryDelta& delta);
     void memoryChanged(int index);
     void memoryRemoved(int index);
     void memoriesCleared();
@@ -1747,8 +1760,8 @@ signals:
                                const QString& panId);
     // A Flex-syntax command was dropped because this backend has no command
     // plane (HL2, Icom): the control that emitted it moved and nothing reached
-    // the radio — the HERMES §17 shape, made visible (M0, #5263). Emitted on
-    // EVERY drop; the UI's one-shot-per-session throttling is the consumer's
+    // the radio (M0, #5263). Emitted on EVERY drop; the UI's
+    // one-shot-per-session throttling is the consumer's
     // job, so logs and any non-UI consumers can observe each occurrence.
     void commandDropped(const QString& command);
     // Emitted when global profile list or active profile changes.
@@ -1903,8 +1916,15 @@ public:
     // Capture when binding an operator control; never refresh a stale intent at dispatch.
     quint64 receiveControlSession() const { return m_receiveControlGeneration; }
     QString dspParameterResetUnavailableReason(const SliceModel* source, quint64 session,
-                                               DspParameterResetTarget target) const;
-    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target);
+                                               DspParameterResetTarget target,
+                                               const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                  const RadioControlCompletion& completion = {});
+    QString dspParameterUnavailableReason(const SliceModel* source, quint64 session,
+                                          std::optional<DspParameter> parameter = std::nullopt,
+                                          const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameter(SliceModel* source, quint64 session, const DspParameterRequest& request,
+                             const RadioControlCompletion& completion = {});
     // SmartSDR protocol version from the V line (e.g. "1.4.0.0"), empty until connected
     QString protocolVersion() const { return m_protocolVersion; }
 
@@ -1922,6 +1942,10 @@ private slots:
                                 const SpectrumCoverage& coverage);
 
 private:
+    RadioControlFence dspCommandFence(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                       std::optional<DspParameter> parameter,
+                                       const SessionCommandGuard& editGuard = {});
+
     std::optional<bool> m_reportedRadioSpeaker;
     void resetAudioControls();
     void applyAudioStreamDelta(const AudioStreamDelta& delta);
@@ -2016,7 +2040,7 @@ private:
     // capability is (or later becomes) engaged.
     void refreshCwProfilesIfSupported();
     void refreshCwProfilesOnCapabilityChange();
-    void applyMemoryChanges(const MemoryDelta& delta);
+    void applyMemoryChanges(const MemoryDelta& delta, bool fromBackend = false);
     void reportMemoryImportFailure(const QString& reason);
     void applyProfileChanges(const ProfileDelta& delta);
     // fenced: only from the observation session being run (an automation
@@ -2261,7 +2285,7 @@ private:
     // Health that survives disconnection, so it lives here rather than in the
     // backend. Null unless the selected family declared one (only that family
     // pays for its timer). Typed as the interface: this header must name no
-    // family and include no family's header (docs/HERMES.md pre-PR grep).
+    // family and include no family's header.
     std::unique_ptr<IOfflineHealthSource> m_offlineHealth;
     // Which family built m_offlineHealth (the interface deliberately carries no
     // family); empty when none is held. Lets ensureOfflineHealth() rebuild on a
@@ -2462,6 +2486,7 @@ private:
     std::array<quint64, 5> m_outputIntentRevisions{};
     quint64 m_receiveControlGeneration{0};
     void wireBackendReceiverState();
+    void wireBackendMemories();
     void wireBackendReceiveData();
     std::optional<ReceiveTelemetry> backendReceiveTelemetry() const;
     void clearRadioSpeakerReport();
@@ -3266,7 +3291,12 @@ private:
     quint16  m_wanUdpPort{4991};
     QSet<int>          m_ownedSliceIds;   // slice IDs that belong to our client
     QHash<int, quint32> m_foreignSliceOwners;  // slot id → owning client handle
-    QHash<int, QString> m_reservedSlices;      // slot id → on-radio program (reserveSlice)
+    struct ReservedSlice {
+        QString label;
+        QString panId;
+        double frequencyMhz{0.0};
+    };
+    QHash<int, ReservedSlice> m_reservedSlices;
     QHash<int, int>    m_reservedDax;         // reserved slot id → its DAX channel, as the radio reports
     RegistrationGate   m_registrationGate;
     QSet<int>          m_automationSliceFixtures; // disconnected bridge fixtures
@@ -3408,7 +3438,7 @@ private:
 
     // What this backend's transport can measure, independent of the live
     // counters stopNetworkMonitor() drops. Keeps a disconnected HL2 from falling
-    // back to the Flex branch and rendering "< 1 ms" (docs/HERMES.md § 21.3).
+    // back to the Flex branch and rendering "< 1 ms".
     // Sticky-once-true per field; reset only in teardownBackend().
     struct BackendLinkShape {
         bool reports   = false;   // a backend has published a LinkStats at all
