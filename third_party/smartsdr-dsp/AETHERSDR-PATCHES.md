@@ -148,3 +148,6 @@ Local changes:
   waveform commands with radio responses and assigned stream IDs.
 - Build only the local helper executable; the historical Windows GUI,
   `.ssdr_waveform` package, IDE metadata, and binary artifacts are not vendored.
+- Removed the dormant HAL stream report from `hal_listener.c` and
+  `hal_listener.h`, including its uncalled stream type formatter and the
+  commented counter hooks in the listener and `vita_output.c`.

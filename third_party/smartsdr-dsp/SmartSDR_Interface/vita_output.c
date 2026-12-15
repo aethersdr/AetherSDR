@@ -152,7 +152,6 @@ static void _vita_formatWaveformPacket(Complex* buffer, uint32 samples, uint32 s
 	waveform_packet.timestamp_frac_l = htonl((uint32)fractional_picoseconds);
 
 	memcpy(waveform_packet.payload, buffer, samples * sizeof(Complex));
-	//HAL_update_count(stream_id, class_id_h, class_id_l, samples * 8 + 28, HAL_STATUS_OUTPUT_OK, OUTPUT, WFM, ip_addr, port);
 }
 
 BOOL emit_waveform_output(BufferDescriptor buf_desc_out)
