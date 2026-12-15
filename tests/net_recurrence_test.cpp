@@ -18,10 +18,9 @@ bool expect(bool condition, const char* message)
     return condition;
 }
 
-// UTC instant builder that avoids Qt 6.5+ QTimeZone::utc() (CI Qt is pre-6.5).
 QDateTime utc(int y, int mo, int d, int h, int mi)
 {
-    return QDateTime(QDate(y, mo, d), QTime(h, mi), QTimeZone("UTC"));
+    return QDateTime(QDate(y, mo, d), QTime(h, mi), QTimeZone::UTC);
 }
 
 } // namespace
@@ -127,6 +126,18 @@ int main()
         ok &= expect(occ.toUTC() == utc(2026, 3, 30, 9, 0),
                      "fifth Monday skips February and occurs on March 30");
     }
+    {
+        // February 2028 starts on a Tuesday and has 29 days, so the leap day is
+        // both its fifth and its last Tuesday.
+        const QDateTime fifth = NetRecurrence::nextOccurrence(
+            "FREQ=MONTHLY;BYDAY=5TU", "09:00", "Etc/UTC", QDate(), utc(2028, 2, 1, 0, 0));
+        const QDateTime last = NetRecurrence::nextOccurrence(
+            "FREQ=MONTHLY;BYDAY=-1TU", "09:00", "Etc/UTC", QDate(), utc(2028, 2, 1, 0, 0));
+        ok &= expect(fifth.toUTC() == utc(2028, 2, 29, 9, 0),
+                     "fifth Tuesday of February 2028 is the leap day");
+        ok &= expect(last.toUTC() == utc(2028, 2, 29, 9, 0),
+                     "last Tuesday of February 2028 is the leap day");
+    }
 
     // --- daily interval -------------------------------------------------
     {
@@ -139,6 +150,10 @@ int main()
     }
 
     // --- DST correctness (America/Chicago, 20:00 local stays 20:00) -----
+    // A host without these zones fails here rather than on a DST assertion.
+    ok &= expect(QTimeZone("America/Chicago").isValid()
+                     && QTimeZone("Australia/Lord_Howe").isValid(),
+                 "the time zone database has America/Chicago and Australia/Lord_Howe");
     {
         // Winter (CST = UTC-6): Tue Feb 3 2026, 20:00 CST = Feb 4 02:00 UTC.
         const QDateTime winter = NetRecurrence::nextOccurrence(
@@ -169,6 +184,26 @@ int main()
                      "02:30 in the spring-forward gap resolves to 03:30 CDT that day");
         ok &= expect(following.toUTC() == utc(2026, 3, 15, 7, 30),
                      "the following week returns to 02:30 CDT");
+    }
+    {
+        // Lord Howe Island springs forward 30 minutes (02:00 -> 02:30) on Sun
+        // Oct 4 2026, so a skipped 02:15 moves by the gap, to 02:45 local.
+        const QDateTime gap = NetRecurrence::nextOccurrence(
+            "FREQ=WEEKLY;BYDAY=SU", "02:15", "Australia/Lord_Howe", QDate(), utc(2026, 10, 3, 0, 0));
+        ok &= expect(gap.toUTC() == utc(2026, 10, 3, 15, 45),
+                     "a 30-minute gap moves 02:15 to 02:45 local, not 03:15");
+    }
+    {
+        // 01:30 happens twice in Chicago on Sun Nov 1 2026 (02:00 CDT falls back
+        // to 01:00 CST). RFC 5545 takes the first: 01:30 CDT = 06:30Z.
+        const QDateTime overlap = NetRecurrence::nextOccurrence(
+            "FREQ=WEEKLY;BYDAY=SU", "01:30", "America/Chicago", QDate(), utc(2026, 10, 31, 12, 0));
+        const QDateTime following = NetRecurrence::nextOccurrence(
+            "FREQ=WEEKLY;BYDAY=SU", "01:30", "America/Chicago", QDate(), overlap);
+        ok &= expect(overlap.toUTC() == utc(2026, 11, 1, 6, 30),
+                     "01:30 on the fall-back night is the first 01:30 (CDT)");
+        ok &= expect(following.toUTC() == utc(2026, 11, 8, 7, 30),
+                     "the repeated 01:30 does not fire a second time that night");
     }
 
     // --- one-time ("Once" / Repeat = Never) -----------------------------
