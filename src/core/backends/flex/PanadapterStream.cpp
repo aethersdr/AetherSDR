@@ -188,13 +188,21 @@ void PanadapterStream::applyReceiveBufferSize()
     const int granted =
         m_socket->socketOption(QAbstractSocket::ReceiveBufferSizeSocketOption).toInt();
     m_grantedRcvBufBytes.store(granted);
+    const int comparable = NetworkSettings::vitaReceiveBufferGrant(granted);
+    QString capNote;
+    if (comparable > 0 && comparable < requested) {
+#ifdef Q_OS_LINUX
+        capNote = QStringLiteral("(capped by net.core.rmem_max — raise it for more headroom)");
+#else
+        capNote = QStringLiteral("(below request)");
+#endif
+    }
     qCInfo(lcVita49).noquote()
         << "PanadapterStream: VITA UDP receive buffer"
         << QStringLiteral("requested=%1").arg(requested)
         << QStringLiteral("granted=%1").arg(granted)
-        << (granted < requested
-                ? QStringLiteral("(capped by net.core.rmem_max — raise it for more headroom)")
-                : QString());
+        << QStringLiteral("effective=%1").arg(comparable)
+        << capNote;
     emit receiveBufferApplied(requested, granted);
 }
 

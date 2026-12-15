@@ -4,6 +4,7 @@
 #include "core/PeripheralSettings.h"
 #include "core/SpeConnection.h"
 #include "core/backends/IRadioBackend.h"
+#include "core/backends/flex/PanadapterStream.h"
 #include "gui/RadioSetupDialog.h"
 #include "gui/ClientEqOutputFader.h"
 #include "gui/ShackSwitchApplet.h"
@@ -30,6 +31,10 @@ public:
         dialog.buildDeferredTab(dialog.m_pageIndexes.value(name, -1));
     }
     static bool allPagesBuilt(RadioSetupDialog& dialog) { return dialog.m_deferredBuilders.isEmpty(); }
+    static QLabel* bufferGrant(RadioSetupDialog& dialog)
+    {
+        return qobject_cast<QLabel*>(dialog.m_vitaReceiveBufferStatus);
+    }
 };
 
 struct AntennaGeniusModelTestAccess {
@@ -148,6 +153,36 @@ private slots:
         QVERIFY(RadioSetupDialogTestAccess::allPagesBuilt(dialog));
         qInfo() << pages.size() << "Radio Setup pages constructed; transient windows:" << recorder.seen;
         QVERIFY2(recorder.seen.isEmpty(), qPrintable(recorder.seen.join(QStringLiteral("; "))));
+    }
+
+    void vitaReceiveBufferUsesRequestUnits()
+    {
+        PanadapterStream stream;
+        RadioModel model;
+        auto backend = std::make_unique<CapabilityBackend>();
+        backend->connected = true;
+        backend->caps.usesVita49Transport = true;
+        model.setBackendForTest(std::move(backend), QStringLiteral("vita-buffer-report"), &stream);
+        RadioSetupDialog dialog(&model);
+        RadioSetupDialogTestAccess::buildPage(dialog, QStringLiteral("Network"));
+        QLabel* grant = RadioSetupDialogTestAccess::bufferGrant(dialog);
+        QVERIFY(grant);
+        QCOMPARE(grant->text(), QStringLiteral("granted: — (applies on connect)"));
+
+        constexpr int kMiB = 1024 * 1024;
+#ifdef Q_OS_LINUX
+        constexpr int kReadbackFactor = 2;
+        const QString capText = QStringLiteral("granted: 3 MB  (capped by net.core.rmem_max)");
+#else
+        constexpr int kReadbackFactor = 1;
+        const QString capText = QStringLiteral("granted: 3 MB  (below request)");
+#endif
+        emit stream.receiveBufferApplied(4 * kMiB, 4 * kMiB * kReadbackFactor);
+        QCOMPARE(grant->text(), QStringLiteral("granted: 4 MB"));
+        emit stream.receiveBufferApplied(4 * kMiB, 3 * kMiB * kReadbackFactor);
+        QCOMPARE(grant->text(), capText);
+        emit stream.receiveBufferApplied(4 * kMiB, 0);
+        QCOMPARE(grant->text(), QStringLiteral("granted: — (applies on connect)"));
     }
 
     void eqReadoutStaysOwned_data()
