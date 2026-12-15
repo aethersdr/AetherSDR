@@ -1190,6 +1190,7 @@ MainWindow::MainWindow(QWidget* parent)
         // legacy key only encoded RX-side decode; the new blob also holds
         // the independent TX-side toggle.
         CwDecodeSettings::migrateLegacy();
+        CwDecodeSettings::migratePitchRangeGap();
 
         // One-shot migration: remove persisted per-slice audio mute state.
         // The radio does not persist audio_mute, so restoring it from

@@ -7230,6 +7230,21 @@ set_tests_properties(range_slider_a11y_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
 
+# RangeSlider minimum gap (#5745): with a gap set, a handle moved into it
+# pushes the other one; without one a handle stops at the other. Socket-free.
+add_executable(range_slider_gap_test
+    tests/range_slider_gap_test.cpp
+    src/gui/RangeSlider.cpp
+)
+target_include_directories(range_slider_gap_test PRIVATE src)
+target_link_libraries(range_slider_gap_test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets
+)
+set_target_properties(range_slider_gap_test PROPERTIES AUTOMOC ON)
+add_test(NAME range_slider_gap_test COMMAND range_slider_gap_test)
+set_tests_properties(range_slider_gap_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # RelayBar accessibility announcements (#4565): an ATU sweep debounces to one
 # settled position, and the last-published value is forgotten on focus loss so
 # a position that moved while unfocused is still announced when it returns.
