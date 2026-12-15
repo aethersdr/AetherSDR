@@ -2,6 +2,7 @@
 #include "CanonIndicators.h"
 #include "CanonMessageBox.h"
 #include "FramelessResizer.h"
+#include "GlyphFallback.h"
 #include "ModemChrome.h"
 #include "ScopedChildWidget.h"
 
@@ -66,6 +67,21 @@ void selectPresetMode(QComboBox& combo, const QString& mode)
         combo.addItem(token);
     }
     combo.setCurrentText(token);
+}
+
+// Every IANA time zone ID, read from the system once per run.
+const QStringList& ianaTimeZoneIds()
+{
+    static const QStringList ids = [] {
+        QStringList list;
+        const QList<QByteArray> available = QTimeZone::availableTimeZoneIds();
+        for (const QByteArray& id : available) {
+            list.append(QString::fromUtf8(id));
+        }
+        list.removeDuplicates();
+        return list;
+    }();
+    return ids;
 }
 
 // Friendly one-line preview of the next firing, e.g.
@@ -347,15 +363,16 @@ bool editNetEntry(QWidget* parent, NetEntry& entry,
     c.timezone->setEditable(true);
     c.timezone->setInsertPolicy(QComboBox::NoInsert);
     {
-        const QByteArray sys = QTimeZone::systemTimeZoneId();
-        c.timezone->addItem(QString::fromUtf8(sys));
-        c.timezone->addItem(QStringLiteral("Etc/UTC"));
-        const auto ids = QTimeZone::availableTimeZoneIds();
-        for (const QByteArray& id : ids) {
-            const QString s = QString::fromUtf8(id);
-            if (c.timezone->findText(s) < 0)
-                c.timezone->addItem(s);
-        }
+        // The system zone can change while the app runs, so it is read on
+        // every open; only the full list is cached.
+        const QString systemZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+        const QString utcZone = QStringLiteral("Etc/UTC");
+        QStringList others = ianaTimeZoneIds();
+        others.removeAll(systemZone);
+        others.removeAll(utcZone);
+        c.timezone->addItem(systemZone);
+        c.timezone->addItem(utcZone);
+        c.timezone->addItems(others);
         c.timezone->setCurrentIndex(0);
     }
     timeRow->addWidget(c.timezone, 1);
@@ -701,11 +718,15 @@ int NetSchedulerDialog::selectedRow() const
 void NetSchedulerDialog::populateTable()
 {
     const QColor muted = ModemChrome::colour("{{color.canon.muted}}", this);
+    // A word where no installed font has the tick: this mark carries meaning.
+    const QString tick = QStringLiteral("✓");
+    const QString enabledMark =
+        canDrawText(m_table->font(), tick) ? tick : QStringLiteral("Yes");
     m_table->setRowCount(m_service.entries().size());
     for (int row = 0; row < m_service.entries().size(); ++row) {
         const NetEntry& e = m_service.entries().at(row);
 
-        auto* onItem = new QTableWidgetItem(e.enabled ? QStringLiteral("✓") : QString());
+        auto* onItem = new QTableWidgetItem(e.enabled ? enabledMark : QString());
         onItem->setTextAlignment(Qt::AlignCenter);
         onItem->setData(Qt::UserRole, e.id);
         m_table->setItem(row, 0, onItem);

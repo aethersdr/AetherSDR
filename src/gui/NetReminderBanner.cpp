@@ -1,4 +1,5 @@
 #include "NetReminderBanner.h"
+#include "GlyphFallback.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -24,6 +25,10 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
     auto* glyph = new QLabel(QStringLiteral("📻"), this);
     glyph->setStyleSheet("font-size: 22px;");
     root->addWidget(glyph, 0, Qt::AlignTop);
+    // Decoration only: without an emoji font, drop it rather than show a box.
+    if (!canDrawText(glyph->font(), glyph->text())) {
+        glyph->hide();
+    }
 
     auto* textCol = new QVBoxLayout();
     textCol->setSpacing(2);
@@ -58,10 +63,7 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
         Q_EMIT tuneRequested(m_netId);
         close();
     });
-    connect(dismissBtn, &QPushButton::clicked, this, [this] {
-        Q_EMIT dismissed(m_netId);
-        close();
-    });
+    connect(dismissBtn, &QPushButton::clicked, this, &QWidget::close);
 
     // Keep a handle so showReminder can flip the enabled state.
     m_tuneButton = tuneBtn;
