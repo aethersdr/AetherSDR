@@ -8,6 +8,7 @@
 // machine behave?" — isolating logical protocol bugs from RF/half-duplex timing.
 //
 // Usage: ax25_session_analyze <capture.wav> [baud=1200]
+//   capture.wav: 24 kHz mono float32, the decoder's only rate.
 
 #include "Ax25SessionWav.h"
 
@@ -84,7 +85,7 @@ int main(int argc, char** argv)
     }
     std::printf("== %s ==\n", path.toLocal8Bit().constData());
     std::printf("decoded %d frame(s) over %.0f s\n", int(rx.size()),
-                samples.size() / double(sampleRate ? sampleRate : 1));
+                samples.size() / double(sampleRate));
     if (rx.isEmpty()) { std::printf("(no frames)\n\n"); return 0; }
 
     // 2) Identify our local address (the dest the far end is talking to) + peer.

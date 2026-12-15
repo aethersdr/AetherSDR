@@ -1,11 +1,12 @@
 // ax25_replay — offline AX.25 decode diagnostic.
 //
-// Loads a mono float32 WAV (e.g. an AetherModem "Capture 3m" recording) and
+// Loads a mono float32 WAV (e.g. an AetherModem "Capture 3m" RX recording) and
 // replays it through the AetherAx25LibmodemShim decoder, printing every decoded
 // frame plus the final reject diagnostics. This lets us debug an on-air decode
 // failure from a captured .wav with no radio in the loop.
 //
 // Usage: ax25_replay <capture.wav> [baud]
+//   capture.wav: 24 kHz mono float32, the decoder's only rate.
 //   baud: 300 (HF) or 1200 (VHF). Default 1200.
 
 #include "core/tnc/AetherAx25LibmodemShim.h"
