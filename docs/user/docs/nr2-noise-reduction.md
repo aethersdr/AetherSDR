@@ -46,7 +46,7 @@ NR2 is less effective against impulse noise (clicks, pops, lightning crashes); u
 
 The first time you enable NR2, AetherSDR optimizes the FFT plans it uses (FFTW "wisdom"). An **FFTW Wisdom** window appears while this runs:
 
-<img src="/img/screens/fftw-wisdom-window.png" width="500" alt="FFTW Wisdom window. It reads Computing COMPLEX FORWARD FFT size 2048... and This window will automatically close when wisdom generation is complete, above a progress bar at 38%, Working..., an elapsed time of 0:09 and a Cancel button." />
+<img src="/img/screens/fftw-wisdom-window.png" width="500" alt="FFTW Wisdom window with a round close button. It is computing a complex forward FFT of size 512 and says the window closes automatically when generation completes. The gradient progress bar reads 23%. Below it are the working indicator, an elapsed time of 0:02, and a Cancel button." />
 
 *The FFTW Wisdom window, shown the first time NR2 starts on a computer.*
 
