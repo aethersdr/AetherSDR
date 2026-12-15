@@ -471,7 +471,7 @@ foreach(_case IN ITEMS rateMatrix bandwidthAndMono negotiatedSpeakerOutput
         transitionsAndRejection queueBudgetsAndDeviceTransitions lineOutDrainCatchUp
         effects-bypass effects-EQ
         effects-NR2 effects-RN2 effects-NR4 effects-DFNR effects-MNR kiwiDeviceRateMatrix
-        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
+        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory kiwiOverflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
     add_test(NAME audio_engine_rates_${_case}_test
         COMMAND audio_engine_rates_test --case=${_case})
     set_tests_properties(audio_engine_rates_${_case}_test PROPERTIES TIMEOUT 120)
@@ -10181,6 +10181,15 @@ if(UNIX)
 endif()
 set_target_properties(log_manager_file_test PROPERTIES AUTOMOC ON)
 add_test(NAME log_manager_file_test COMMAND log_manager_file_test)
+
+# Audio summaries reach the log one record per detail line, so the writer's
+# CR/LF fold never runs them together.
+add_executable(audio_summary_logger_test
+    tests/audio_summary_logger_test.cpp
+)
+target_include_directories(audio_summary_logger_test PRIVATE src)
+target_link_libraries(audio_summary_logger_test PRIVATE aethercore Qt6::Core)
+add_test(NAME audio_summary_logger_test COMMAND audio_summary_logger_test)
 
 # Windows Firewall verdicts and Fix command, and failed external-request
 # logging (aether.network). Pure logic; the COM inspection compiles on Windows

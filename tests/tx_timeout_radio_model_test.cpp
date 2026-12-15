@@ -6,6 +6,7 @@
 // and that the time-out never keys.
 
 #include "TestSettingsProfile.h"
+#include "core/WsprBeacon.h"
 #include "core/backends/CwControlRequest.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/SliceDelta.h"
@@ -450,6 +451,107 @@ int main(int argc, char** argv)
         client.invalidate();
         Access::tick(radio);
         report("producer_lifetime_end_releases", latched && !radio.txTimeoutLatched());
+    }
+
+    // The beacon preflight refuses while an input holds the latch, and its
+    // refresh clears the latch once that input is gone.
+    {
+        RadioModel radio;
+        qint64 now = 5'000'000;
+        Access::setClock(radio, &now);
+        const TxCoordinator::Producer client = radio.registerTxProducer();
+        int clears = 0;
+        QObject::connect(&radio, &RadioModel::txTimeoutLatchChanged, &radio,
+                         [&](bool latched) { clears += latched ? 0 : 1; });
+        const auto preflight = [&] {
+            const TxTimeoutSettings host = radio.txTimeoutSettings();
+            return WsprBeacon::timeoutShortfall(radio.transmitModel().interlockTimeout(),
+                                                host.enabled, host.timeoutS,
+                                                radio.refreshTxTimeoutLatch());
+        };
+        using Reason = WsprBeacon::TimeoutShortfall;
+        report("wspr_can_arm_before_the_latch", preflight() == Reason::None);
+        Access::hold(radio, client.request());
+        runOver(radio, now, 180'000);
+        Access::radioKeyed(radio, false);
+        report("wspr_preflight_reports_the_latch_while_an_input_holds",
+               preflight() == Reason::HostLatched);
+        client.invalidate();
+        report("wspr_preflight_clears_a_dead_holder_without_waiting_for_the_timer",
+               preflight() == Reason::None && clears == 1);
+    }
+
+    // An expiry invalidates an armed beacon's request before txTimeoutExpired.
+    {
+        RadioModel radio;
+        qint64 now = 5'000'000;
+        Access::setClock(radio, &now);
+        const TxCoordinator::Producer beacon = radio.registerTxProducer();
+        const TxCoordinator::Request armedBeacon = beacon.request();
+        bool validAtExpiry = true;
+        QObject::connect(&radio, &RadioModel::txTimeoutExpired, &radio,
+                         [&] { validAtExpiry = armedBeacon.valid(); });
+        runOver(radio, now, 180'000);
+        Access::radioKeyed(radio, false);
+        report("wspr_expiry_invalidates_the_armed_request_before_the_signal",
+               !validAtExpiry && !radio.txTimeoutLatched());
+    }
+
+    // A local TUNE times out while a beacon is armed, on a backend without PTT
+    // readback: the unkey edge is published inside the stop and nothing else
+    // holds, so the latch is already clear when txTimeoutExpired is emitted.
+    {
+        int downs = 0;
+        bool keyDown = false;
+        RadioModel radio;
+        qint64 now = 5'000'000;
+        Access::setClock(radio, &now);
+        auto owned = std::make_unique<CwKeyingStub>();
+        {
+            hl2::Hl2Backend real;
+            owned->caps = real.capabilities();
+        }
+        owned->caps.canTransmit = true;
+        owned->downs = &downs;
+        owned->keyDown = &keyDown;
+        radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+        SliceDelta slice;
+        slice.frequency = 14.0956;
+        slice.mode = QStringLiteral("DIGU");
+        slice.panId = QStringLiteral("0x40000000");
+        slice.txSlice = true;
+        radio.emitBackendSliceChangedForTest(0, slice);
+        const auto beacon = std::make_shared<TxController>(&radio, TransmitModel::PttSource::Wspr);
+        const TxCoordinator::Request armedBeacon =
+            beacon->captureProgram(TxController::Activity::Mox).request();
+        int expiries = 0;
+        bool validAtExpiry = true;
+        bool latchedAtExpiry = true;
+        bool busyAtExpiry = true;
+        QObject::connect(&radio, &RadioModel::txTimeoutExpired, &radio, [&] {
+            ++expiries;
+            validAtExpiry = armedBeacon.valid();
+            latchedAtExpiry = radio.txTimeoutLatched();
+            busyAtExpiry = radio.transmitModel().isTransmitting() || radio.transmitModel().isTuning();
+        });
+        const bool tuned = radio.localTxController()->capture(TxController::Activity::Tune).start();
+        const bool keyed = pumpUntil([&] { return radio.isRadioTransmitting(); }, 2000);
+        for (qint64 t = 0; t < 181'000 && expiries == 0; t += 250) {
+            now += 250;
+            Access::tick(radio);
+        }
+        const bool rekeyed = radio.requestProducerPttOn(armedBeacon, TransmitModel::PttSource::Wspr);
+        const std::string detail = "tuned=" + std::to_string(tuned) + " keyed=" + std::to_string(keyed)
+            + " expiries=" + std::to_string(expiries) + " valid=" + std::to_string(validAtExpiry)
+            + " latched=" + std::to_string(latchedAtExpiry) + " busy=" + std::to_string(busyAtExpiry)
+            + " rekeyed=" + std::to_string(rekeyed) + " tx=" + std::to_string(radio.isRadioTransmitting());
+        report("wspr_local_tune_expiry_clears_the_latch_before_the_signal",
+               tuned && keyed && expiries == 1 && !validAtExpiry && !latchedAtExpiry && !busyAtExpiry
+                   && WsprBeacon::invalidatedRequest(false, busyAtExpiry, true, latchedAtExpiry)
+                          == WsprBeacon::InvalidatedRequest::StopTimedOut,
+               detail);
+        report("wspr_armed_request_cannot_key_after_the_expiry",
+               !rekeyed && !radio.isRadioTransmitting(), detail);
     }
 
     // The local controls are reset by the stop: their next press is fresh.
