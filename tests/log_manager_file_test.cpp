@@ -6,12 +6,14 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 #include <QtCore/qlogging.h>
 
 #include <cstdio>
@@ -60,6 +62,78 @@ void checkAlias(const QString& dir, const QString& target)
           "Windows does not create a renamed shortcut");
 #endif
 }
+
+void testRetention(const QString& root, LogManager& manager)
+{
+    auto& settings = AppSettings::instance();
+    const auto defaults = manager.retentionConfig();
+    check(defaults.activeLogMaxMb == 100 && defaults.retentionDays == 7
+              && defaults.retentionMaxTotalMb == 500,
+          "log retention uses its documented defaults with no saved configuration");
+
+    const QString key = QStringLiteral("LogRetention");
+    settings.setValue(key, QStringLiteral(
+        "{\"ActiveLogMaxMb\":12,\"RetentionDays\":6,\"RetentionMaxTotalMb\":0}"));
+    const auto ageConfig = manager.retentionConfig();
+    check(ageConfig.activeLogMaxMb == 12 && ageConfig.retentionDays == 6
+              && ageConfig.retentionMaxTotalMb == 0,
+          "log retention reads each saved override");
+
+    const QDateTime now = QDateTime::currentDateTime();
+    const auto addFile = [&](const QDir& dir, const QString& name, int daysAgo, qint64 bytes) {
+        QFile file(dir.filePath(name));
+        check(file.open(QIODevice::WriteOnly) && file.resize(bytes)
+                  && file.setFileTime(now.addDays(-daysAgo), QFileDevice::FileModificationTime),
+              "create dated retention fixture");
+    };
+    const auto logName = [](int index) {
+        return QStringLiteral("aethersdr-retention-%1.log").arg(index, 2, 10, QLatin1Char('0'));
+    };
+    const auto matchingLogs = [](const QDir& dir) {
+        return dir.entryList({QStringLiteral("aethersdr-*.log")}, QDir::Files, QDir::Name);
+    };
+
+    check(QDir(root).mkdir(QStringLiteral("age")), "create age retention fixture directory");
+    const QDir byAge(QDir(root).filePath(QStringLiteral("age")));
+    const QList<int> ages{0, 1, 3, 8, 10};
+    for (int i = 0; i < ages.size(); ++i) {
+        addFile(byAge, logName(i), ages.at(i), 32);
+    }
+    const QString other = QStringLiteral("other.log");
+    const QString readme = QStringLiteral("README.md");
+    addFile(byAge, other, 10, 32);
+    addFile(byAge, readme, 10, 32);
+    manager.pruneOldLogs(byAge.absolutePath());
+    check(matchingLogs(byAge) == QStringList({logName(0), logName(1), logName(2)}),
+          "age pruning removes expired logs and preserves recent logs");
+    check(byAge.exists(other) && byAge.exists(readme),
+          "pruning ignores filenames outside the timestamped log pattern");
+
+    settings.setValue(key, QStringLiteral("{\"RetentionDays\":0,\"RetentionMaxTotalMb\":5}"));
+    check(QDir(root).mkdir(QStringLiteral("size")), "create size retention fixture directory");
+    const QDir bySize(QDir(root).filePath(QStringLiteral("size")));
+    constexpr qint64 kMiB = 1024 * 1024;
+    for (int i = 0; i < 10; ++i) {
+        addFile(bySize, logName(i), i + 10, kMiB);
+    }
+    manager.pruneOldLogs(bySize.absolutePath());
+    check(matchingLogs(bySize) == QStringList({logName(0), logName(1), logName(2),
+                                              logName(3), logName(4)}),
+          "size pruning keeps the newest five MiB even when the age cap is disabled");
+
+    settings.setValue(key, QStringLiteral("{\"RetentionDays\":7,\"RetentionMaxTotalMb\":1}"));
+    manager.pruneOldLogs(bySize.absolutePath());
+    check(matchingLogs(bySize) == QStringList({logName(0), logName(1)}),
+          "the newest two logs survive both limits");
+
+    check(QDir(root).mkdir(QStringLiteral("empty")), "create empty retention fixture directory");
+    const QString empty = QDir(root).filePath(QStringLiteral("empty"));
+    const QString missing = QDir(root).filePath(QStringLiteral("missing"));
+    manager.pruneOldLogs(empty);
+    manager.pruneOldLogs(missing);
+    check(QDir(empty).isEmpty() && !QFileInfo::exists(missing),
+          "pruning empty and missing directories has no filesystem effect");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -70,6 +144,8 @@ int main(int argc, char** argv)
     }
     QCoreApplication app(argc, argv);
     AppSettings::instance().load();
+    LogManager& manager = LogManager::instance();
+    testRetention(profile.path(), manager);
     AppSettings::instance().setValue(QStringLiteral("LogRetention"),
         QStringLiteral("{\"ActiveLogMaxMb\":1}"));
 
@@ -84,7 +160,6 @@ int main(int argc, char** argv)
     check(QFile::link(previous, dir + QStringLiteral("/aethersdr.log")),
           "seed legacy latest-log alias");
 
-    LogManager& manager = LogManager::instance();
     const QString first = dir + QStringLiteral("/aethersdr-20000102-000000.log");
     if (!manager.startLogging(first, false)) {
         check(false, "start timestamped logging");
