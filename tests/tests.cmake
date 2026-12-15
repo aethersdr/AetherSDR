@@ -90,7 +90,9 @@ set_tests_properties(window_repaint_scheduler_test PROPERTIES
 # second singleton. A test that touches AppSettings adds
 # $<TARGET_OBJECTS:aether_test_settings> and still joins
 # AETHER_SETTINGS_CONSUMERS for aether_sqlite3. LogManager calls AppSettings,
-# so aether_test_log_manager needs aether_test_settings too.
+# so aether_test_log_manager needs aether_test_settings too. The settings
+# sanitizer scrubs its dump with redactPii(), so aether_test_settings needs
+# aether_test_async_log_writer.
 add_library(aether_test_settings OBJECT ${AETHER_SETTINGS_SOURCES})
 target_include_directories(aether_test_settings PRIVATE src)
 target_link_libraries(aether_test_settings PRIVATE Qt6::Core aether_sqlite3)
@@ -2675,6 +2677,7 @@ add_executable(slice_label_test
     tests/slice_label_test.cpp
     $<TARGET_OBJECTS:aether_test_slice_label>
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(slice_label_test PRIVATE src)
 target_link_libraries(slice_label_test PRIVATE Qt6::Gui)
@@ -2691,6 +2694,7 @@ add_executable(vfo_display_defaults_test
     tests/vfo_display_defaults_test.cpp
     src/gui/VfoDisplayDefaults.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(vfo_display_defaults_test PRIVATE src tests)
 target_link_libraries(vfo_display_defaults_test PRIVATE Qt6::Core)
@@ -2772,6 +2776,7 @@ add_executable(split_qsy_settings_test
     $<TARGET_OBJECTS:aether_test_slice_model>
     $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(split_qsy_settings_test PRIVATE src tests)
 target_compile_definitions(split_qsy_settings_test PRIVATE
@@ -3443,6 +3448,7 @@ add_executable(nr2_settings_model_test
     tests/nr2_settings_model_test.cpp
     src/models/Nr2SettingsModel.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(nr2_settings_model_test PRIVATE src tests)
 target_link_libraries(nr2_settings_model_test PRIVATE Qt6::Core Qt6::Test)
@@ -3464,6 +3470,7 @@ add_executable(rn2_settings_model_test
     tests/rn2_settings_model_test.cpp
     src/models/Rn2SettingsModel.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(rn2_settings_model_test PRIVATE src tests)
 target_link_libraries(rn2_settings_model_test PRIVATE Qt6::Core Qt6::Test)
@@ -5571,6 +5578,7 @@ add_executable(band_plan_license_filter_test
     tests/band_plan_license_filter_test.cpp
     src/models/BandPlanManager.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(band_plan_license_filter_test PRIVATE src)
 target_link_libraries(band_plan_license_filter_test PRIVATE Qt6::Core Qt6::Gui)
@@ -5580,6 +5588,7 @@ add_executable(band_plan_zoom_test
     tests/band_plan_zoom_test.cpp
     src/models/BandPlanManager.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(band_plan_zoom_test PRIVATE src)
 target_link_libraries(band_plan_zoom_test PRIVATE Qt6::Core Qt6::Gui)
@@ -5589,6 +5598,7 @@ add_executable(kiwisdr_dx_spots_test
     tests/kiwisdr_dx_spots_test.cpp
     src/models/BandPlanManager.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(kiwisdr_dx_spots_test PRIVATE src tests)
@@ -6211,6 +6221,7 @@ add_test(NAME iambic_keyer_test COMMAND iambic_keyer_test)
 add_executable(passive_spots_policy_test
     tests/passive_spots_policy_test.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
     src/core/SpotCommandPolicy.cpp
 )
 target_include_directories(passive_spots_policy_test PRIVATE src)
@@ -7836,6 +7847,7 @@ add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp
     $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(shortcut_manager_test PRIVATE src)
 target_link_libraries(shortcut_manager_test PRIVATE Qt6::Core Qt6::Widgets)
@@ -7848,6 +7860,7 @@ add_executable(control_action_registry_test
     src/gui/ControlActionRegistry.cpp
     $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(control_action_registry_test PRIVATE src)
 target_link_libraries(control_action_registry_test PRIVATE Qt6::Core Qt6::Widgets Qt6::Test)
@@ -7861,6 +7874,7 @@ add_executable(shortcut_tooltip_test
     src/gui/ControlActionRegistry.cpp
     $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(shortcut_tooltip_test PRIVATE src tests)
 target_link_libraries(shortcut_tooltip_test PRIVATE Qt6::Widgets Qt6::Test)
@@ -7872,6 +7886,7 @@ add_executable(window_shortcut_test
     tests/window_shortcut_test.cpp
     $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(window_shortcut_test PRIVATE src)
 target_link_libraries(window_shortcut_test PRIVATE Qt6::Widgets Qt6::Test)
@@ -8050,6 +8065,7 @@ add_executable(mqtt_settings_test
     src/core/MqttSettings.cpp
     src/core/MqttAntennaAlias.cpp
     $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
 )
 target_include_directories(mqtt_settings_test PRIVATE src)
 target_link_libraries(mqtt_settings_test PRIVATE Qt6::Core)
@@ -11217,7 +11233,8 @@ add_test(NAME tx_voice_mode_gate_test COMMAND tx_voice_mode_gate_test)
 add_executable(tx_processing_settings_test
     tests/tx_processing_settings_test.cpp
     src/core/TxProcessingSettings.cpp
-    $<TARGET_OBJECTS:aether_test_settings>)
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>)
 target_include_directories(tx_processing_settings_test PRIVATE src tests)
 target_link_libraries(tx_processing_settings_test PRIVATE Qt6::Core)
 add_test(NAME tx_processing_settings_test COMMAND tx_processing_settings_test)

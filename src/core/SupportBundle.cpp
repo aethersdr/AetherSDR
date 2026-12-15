@@ -310,24 +310,19 @@ QString SupportBundle::createBundle(const RadioInfo& radio, const QJsonObject& r
             f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
     }
 
-    // 4. Sanitized settings: the store dump through the recursive secret
-    // redactor, store metadata included for upgrade diagnostics. Every line,
-    // the load notice too, then goes through redactPii() like the logs: path
-    // settings and notices name home directories, and radio feature rows are
-    // keyed by serial.
+    // 4. Sanitized settings: the scrubbed store dump, store metadata included
+    // for upgrade diagnostics, plus the load notice, which can name a path
+    // under the home directory and is scrubbed the same way.
     {
-        QString text = SettingsSanitizer::dump();
-        const QString notice = AppSettings::instance().loadNotice();
-        if (!notice.isEmpty()) {
-            text += QStringLiteral("\n## load notice\n") + notice + QLatin1Char('\n');
-        }
-        QStringList lines = text.split(QLatin1Char('\n'));
-        for (QString& line : lines) {
-            line = redactPii(line);
-        }
         QFile dst(tmp + "/settings.txt");
         if (dst.open(QIODevice::WriteOnly)) {
-            dst.write(lines.join(QLatin1Char('\n')).toUtf8());
+            dst.write(SettingsSanitizer::dump().toUtf8());
+            const QString notice = AppSettings::instance().loadNotice();
+            if (!notice.isEmpty()) {
+                dst.write("\n## load notice\n");
+                dst.write(redactPii(notice).toUtf8());
+                dst.write("\n");
+            }
         }
     }
 

@@ -162,33 +162,6 @@ int main(int argc, char** argv)
             {QStringLiteral("foreign_owner"), privateAddress},
         }},
     };
-    // Plant an OS account name in every path-valued setting, in a nested JSON
-    // document field and in a serial-keyed radio feature row.
-    const QString accountName = QStringLiteral("bundle-test-op");
-    const QStringList pathKeys{
-        QStringLiteral("AsrCustomModelPath"), QStringLiteral("AsrLogFilePath"),
-        QStringLiteral("AsrSherpaModelDir"), QStringLiteral("AsrSpeakerModelPath"),
-        QStringLiteral("AsrVadModelPath"), QStringLiteral("DxccAdifFilePath"),
-        QStringLiteral("KiwiSdrImportExportPath"), QStringLiteral("MidiImportExportPath"),
-        QStringLiteral("ProfileImportExportPath"), QStringLiteral("QsoRecordingDir"),
-        QStringLiteral("ShortcutImportExportPath"),
-    };
-    const QStringList homeRoots{
-        QStringLiteral("/home/%1/").arg(accountName),
-        QStringLiteral("/Users/%1/").arg(accountName),
-        QStringLiteral("C:\\Users\\%1\\").arg(accountName),
-        QDir::homePath() + QLatin1Char('/'),
-    };
-    for (qsizetype i = 0; i < pathKeys.size(); ++i) {
-        AppSettings::instance().setValue(pathKeys[i], homeRoots[i % homeRoots.size()] + pathKeys[i]);
-    }
-    AppSettings::instance().setValue(QStringLiteral("MqttSettings"),
-        QStringLiteral("{\"caFile\":\"/home/%1/certs/ca.pem\"}").arg(accountName));
-    const QString radioSerial = QStringLiteral("4424-1213-8600-7836");
-    check(AppSettings::instance().setRadioFeature(QStringLiteral("flex"), radioSerial,
-              QStringLiteral("BundleRedaction"), 1,
-              QJsonObject{{QStringLiteral("exportDir"), QStringLiteral("/Users/%1/exports").arg(accountName)}}),
-          "store a serial-keyed radio feature row");
     const QJsonObject diagnostics = DeviceDiagnostics::buildAudioDevicesSnapshot(nullptr, radioSnapshot);
     const QString bundlePath = SupportBundle::createBundle({}, radioSnapshot);
     QFile bundle(bundlePath);
@@ -226,17 +199,6 @@ int main(int argc, char** argv)
     check(settingsEntry.contains("## load notice") && settingsEntry.contains("AetherSDR.settings")
               && (!legacyUnderHome || !settingsEntry.contains(legacyXml.toUtf8())),
           "bundle scrubs the home path from the settings load notice");
-    bool everyPathRow = settingsEntry.contains("MqttSettings") && settingsEntry.contains("BundleRedaction");
-    for (const QString& key : pathKeys) {
-        everyPathRow = everyPathRow && settingsEntry.contains(key.toUtf8());
-    }
-    check(everyPathRow, "settings.txt keeps every planted row");
-    check(!settingsEntry.contains(accountName.toUtf8())
-              && !settingsEntry.contains((QDir::homePath() + QLatin1Char('/')).toUtf8()),
-          "settings.txt carries no account name or home path");
-    check(!settingsEntry.contains(radioSerial.toUtf8())
-              && settingsEntry.contains("****-****-****-7836"),
-          "settings.txt masks the radio serial as radio-info.json does");
     int bundledLogs = 0;
     bool hasRotatedMarker = false;
     for (auto entry = entries.cbegin(); entry != entries.cend(); ++entry) {

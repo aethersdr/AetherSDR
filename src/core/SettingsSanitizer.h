@@ -8,7 +8,8 @@ class QJsonObject;
 namespace AetherSDR {
 
 // Secret-safe rendering of the settings store for diagnostics (the support
-// bundle's settings section and `AetherSDR --config export`).
+// bundle's settings section, the Settings Browser's Export Sanitized and
+// `AetherSDR --config export`).
 //
 // The store itself must never contain credentials (RFC #4603 proposal E — they
 // live in the OS keychain), so redaction here is defense-in-depth: it protects
@@ -34,8 +35,9 @@ bool containsSecretField(const QJsonObject& doc);
 QString redactedValue(const QString& key, const QString& value);
 
 // Full sanitized dump of the loaded AppSettings instance (app + station
-// scopes), one "key<TAB>value" per line under "## section" headers. Diagnostic
-// output — NOT a restorable backup.
+// scopes), one "key<TAB>value" per line under "## section" headers. Every line
+// then goes through redactPii(), so home paths and serials are scrubbed as in
+// the logs. Diagnostic output — NOT a restorable backup.
 QString dump();
 
 // Replaces account identities (email, user name) at any depth with

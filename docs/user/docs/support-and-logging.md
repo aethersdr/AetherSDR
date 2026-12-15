@@ -189,7 +189,7 @@ For anything else, prefer the checkboxes in **Help → Support & Diagnostics...*
 | `system-info.json` | AetherSDR version, Qt version, OS, kernel, CPU model with SIMD features, architecture, RAM, GPU, build date |
 | `radio-info.json` | Radio model, firmware, protocol version and callsign, with serial and IP redacted |
 | `audio-devices.json` | TX audio route (including the name of the selected audio input device) and DAX TX chain verdict from Slice Troubleshooting. Addresses, serials and credentials are redacted; device names are kept |
-| `settings.txt` | A sanitized dump of your AetherSDR settings with every password and token removed, plus any settings-store notice. Every line is then scrubbed as the logs are, so folder and file paths show your home directory as `~` and radio serials keep only their last group. See [Settings and Backups](./settings-and-backups.md). |
+| `settings.txt` | The same sanitized dump as **Export Sanitized...**: every password and token removed, your home directory shown as `~` in folder and file paths, and radio serials kept only to their last group. It also includes any settings-store notice, scrubbed the same way. See [Settings and Backups](./settings-and-backups.md). |
 | `enabled-categories.txt` | Which log categories were on |
 
 ## Known issues
