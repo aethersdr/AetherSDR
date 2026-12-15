@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QDateTime>
 #include <QDialogButtonBox>
+#include <QFont>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -598,6 +599,20 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         m_solarTypeLabel->setAlignment(Qt::AlignCenter);
         m_solarTypeLabel->setStyleSheet(kMutedStyle);
         solarCol->addWidget(m_solarTypeLabel);
+
+        auto* solarCredit = new QLabel(tr("Courtesy of NASA/SDO and the AIA, EVE, and HMI science teams."));
+        solarCredit->setFixedWidth(kSolarLunarImageSize);
+        solarCredit->setWordWrap(true);
+        solarCredit->setAlignment(Qt::AlignHCenter);
+        QFont creditFont = solarCredit->font();
+        creditFont.setPixelSize(11);
+        creditFont.setBold(false);
+        solarCredit->setFont(creditFont);
+        solarCredit->setMargin(3);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(solarCredit, QStringLiteral(
+            "QLabel { color: {{color.text.secondary}}; background: {{color.background.1}}; border-radius: 4px; }"));
+        solarCredit->setMinimumHeight(solarCredit->heightForWidth(kSolarLunarImageSize));
+        solarCol->addWidget(solarCredit, 0, Qt::AlignHCenter);
 
         auto* lunarCol = new QVBoxLayout;
         lunarCol->setSpacing(6);
