@@ -49,6 +49,13 @@ color.toggle.warning.foreground.checked   ← color.accent.warning
 color.toggle.warning.border.checked       ← color.accent.warning
 ```
 
+The arrows show each token's origin. Two Success tokens are bundled as
+literals so the checked label meets WCAG AA 4.5:1 against its fill
+(#7322): Default Dark's `success.background.checked` is `#004a33`, a
+deeper green than `color.background.success`, and Default Light's
+`success.foreground.checked` is `#146634`, darker than
+`color.accent.success`. `tests/theme_manager_test.cpp` guards the ratio.
+
 The `color.background.warning` primitive is **new in this PR** —
 introduced for tribe symmetry with the existing
 `color.background.success`.  Dark theme value `#5a3a0a`, light theme
