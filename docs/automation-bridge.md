@@ -3779,8 +3779,8 @@ connected and never keys.
 ```
 
 Fields: `open` (the port is actually open), `device` (full system path of the
-last open/close), `error` (summary of the last failed open, empty after a
-successful open or a close), `errorCode` (errno, or the Win32 error; 0 when not
+last open/close), `error` (summary of a failed open or device loss, empty
+after a successful open or normal close), `errorCode` (errno, or the Win32 error; 0 when not
 known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4 other),
 `group` (the group whose membership would grant access; set only for a Linux
 permission failure where that is the remedy), `errorDialogVisible` (the "Serial

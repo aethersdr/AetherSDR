@@ -5,10 +5,19 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEventLoop>
+#include <QFile>
 #include <QString>
+#include <QTimer>
 
 #include <cstdio>
 #include <vector>
+
+#ifdef Q_OS_LINUX
+#include <cstdlib>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 using namespace AetherSDR;
 
@@ -30,6 +39,65 @@ void check(bool passed, const char* message)
         ++failures;
     }
 }
+
+#ifdef Q_OS_LINUX
+void testDeviceLoss()
+{
+    const int fd = ::posix_openpt(O_RDWR | O_NOCTTY);
+    if (fd < 0) {
+        std::fprintf(stderr, "serial_open_state_test: device loss skipped, no pseudo-terminal available\n");
+        return;
+    }
+    QFile master;
+    if (!master.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        check(false, "the test can own the pseudo-terminal master");
+        return;
+    }
+    if (::grantpt(fd) != 0 || ::unlockpt(fd) != 0) {
+        check(false, "the test can unlock the pseudo-terminal slave");
+        return;
+    }
+    const QString device = QFile::decodeName(::ptsname(fd));
+    if (device.isEmpty()) {
+        check(false, "the test can identify the pseudo-terminal slave");
+        return;
+    }
+
+    SerialPortController controller;
+    QEventLoop waitForClose;
+    std::vector<State> observed;
+    int cancellations = 0;
+    QObject::connect(&controller, &SerialPortController::txInputsCancelled, &waitForClose,
+                     [&] { ++cancellations; });
+    QObject::connect(&controller, &SerialPortController::connectionStateChanged, &waitForClose,
+                     [&](bool open, const QString& path, const QString& error,
+                         int, int kind, const QString&) {
+        observed.push_back({open, path, error, kind});
+        if (!open) {
+            waitForClose.quit();
+        }
+    });
+    const bool opened = controller.open(device, 9600, 8, 0, 1);
+    check(opened && controller.isOpen(), "the pseudo-terminal opens");
+    if (!opened) {
+        return;
+    }
+    master.close();
+    QTimer::singleShot(1500, &waitForClose, &QEventLoop::quit);
+    waitForClose.exec();
+    QCoreApplication::processEvents();
+    check(!controller.isOpen(), "loss of the pseudo-terminal closes the port");
+    check(cancellations == 1, "losing the port fences pending transmit inputs once");
+    check(observed.size() == 2, "device loss publishes one closed state after open");
+    if (observed.size() == 2) {
+        const State& state = observed.back();
+        check(!state.open && state.device == device && !state.error.isEmpty()
+              && state.kind == static_cast<int>(SerialOpenFailureKind::NotFound),
+              "the closed state retains the lost device path and OS error");
+    }
+}
+#endif
 
 } // namespace
 
@@ -101,5 +169,8 @@ int main(int argc, char** argv)
               "a missing device must be classified as NotFound");
     }
 
+#ifdef Q_OS_LINUX
+    testDeviceLoss();
+#endif
     return failures == 0 ? 0 : 1;
 }

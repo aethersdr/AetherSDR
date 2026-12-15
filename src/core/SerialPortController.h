@@ -15,8 +15,9 @@
 #endif
 #endif
 
-#ifdef Q_OS_WIN
 #include <atomic>
+
+#ifdef Q_OS_WIN
 #include <QThread>
 #endif
 
@@ -135,6 +136,9 @@ private:
     void applyPin(PinFunction targetFn, bool active);
     void updatePolling();
     void reportOpenFailure(const SerialOpenFailure& failure);
+    void queuePortLoss(quint64 portEpoch, SerialOpenFailure failure);
+    void closePort(SerialOpenFailure failure);
+    void publishPortClosed(const QString& device, SerialOpenFailure failure);
 
     // Output state
     PinFunction m_dtrFn{PinFunction::None};
