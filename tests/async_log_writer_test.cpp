@@ -76,6 +76,16 @@ void testEmbeddedLineEndings(const QString& dir)
         contents == QStringLiteral("[12:34:56.789] INF aether.x: first second third fourth\n"));
 }
 
+void testUnicodeLineSeparators(const QString& dir)
+{
+    const QString contents = writeAndRead(dir + QStringLiteral("/unicode-separators.log"),
+        QtInfoMsg, QStringLiteral("aether.x"),
+        QStringLiteral("first") + QChar(QChar::LineSeparator) + QStringLiteral("second")
+            + QChar(QChar::ParagraphSeparator) + QStringLiteral("third"));
+    report("U+2028 and U+2029 remain within one log record",
+        contents == QStringLiteral("[12:34:56.789] INF aether.x: first second third\n"));
+}
+
 void testLabelForEachMsgType(const QString& dir)
 {
     struct Case { QtMsgType type; const char* label; const char* name; };
@@ -1033,6 +1043,7 @@ int main(int argc, char** argv)
 
     testFormatPreservation(dir);
     testEmbeddedLineEndings(dir);
+    testUnicodeLineSeparators(dir);
     testLabelForEachMsgType(dir);
     testIpv4Redaction(dir);
     testIpv4VersionExemption(dir);
