@@ -541,9 +541,9 @@ consteval ControlSpec sharedSpec(std::string_view id)
 constexpr std::array kSelectedBandSpecs{
     sharedSpec("id"),
     ControlSpec{"freq", 0x25, 0x00, true, "MAIN selected VFO frequency",
-                Plane::Slice, Encoding::BcdFreq, Wiring::Both, 0, 0, "Hz", 30000, 440000000,
+                Plane::Slice, Encoding::BcdFreq, Wiring::Both, 0, 0, "Hz", 30'000, 450'000'000,
                 "setSliceFrequency", "vfoFreqLabel", true,
-                "The receive ranges are published in the model profile."},
+                "This range covers all regions. The selected regional model profile limits tuning."},
     ControlSpec{"mode", 0x26, 0x00, true, "MAIN selected VFO mode",
                 Plane::Slice, Encoding::ModeFilter, Wiring::Both, 0, 0, "", 0, 0,
                 "setSliceMode", "vfoModeCombo", true, "Includes DATA and filter slot.", IcomFeature::VfoMode},

@@ -367,6 +367,14 @@ static void testModelTable()
               && envelope->minHz <= std::min(us->tuningMinHz, eu->tuningMinHz)
               && envelope->maxHz >= std::max(us->tuningMaxHz, eu->tuningMaxHz),
           "IC-7110 readbacks are bounded by the hull of every regional profile");
+    if (ic7110 && envelope) {
+        const std::span<const ControlSpec> specs = controlSpecs(profileFor(*ic7110));
+        const auto frequency = std::ranges::find(specs, "freq", &ControlSpec::id);
+        check(frequency != specs.end() && frequency->neutralUnit == "Hz"
+                  && frequency->neutralLow == static_cast<int>(envelope->minHz)
+                  && frequency->neutralHigh == static_cast<int>(envelope->maxHz),
+              "IC-7110 control map publishes the complete regional readback envelope");
+    }
     const auto ic705Envelope = regionalTuningEnvelope(0xA4);
     check(ic705 && ic705Envelope && ic705Envelope->minHz == ic705->tuningMinHz
               && ic705Envelope->maxHz == ic705->tuningMaxHz && !regionalTuningEnvelope(0x01),
