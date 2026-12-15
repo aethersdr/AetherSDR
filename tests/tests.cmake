@@ -8124,9 +8124,9 @@ target_include_directories(local_playback_pcm_test PRIVATE src)
 target_link_libraries(local_playback_pcm_test PRIVATE Qt6::Core)
 add_test(NAME local_playback_pcm_test COMMAND local_playback_pcm_test)
 
-# The WFM output refuses a device that does not take its 48 kHz Float layout
-# instead of opening another format. A null QAudioDevice stands in for the
-# refusing output, so no audio server is reached.
+# The WFM output tries one real start in its 48 kHz Float layout and refuses the
+# output when that fails, instead of opening another format. The sink start is
+# injected (WaveOutWriterTestAccess), so no audio server is reached.
 add_executable(wave_out_writer_test tests/wave_out_writer_test.cpp)
 target_include_directories(wave_out_writer_test PRIVATE src)
 target_link_libraries(wave_out_writer_test PRIVATE aethercore Qt6::Core Qt6::Multimedia)

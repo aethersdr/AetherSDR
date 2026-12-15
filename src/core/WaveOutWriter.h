@@ -9,6 +9,7 @@
 #include <QString>
 #include <QTimer>
 #include <atomic>
+#include <functional>
 #include <vector>
 
 namespace AetherSDR {
@@ -44,6 +45,8 @@ private:
 class WaveOutWriter : public QObject
 {
     Q_OBJECT
+    friend class WaveOutWriterTestAccess;
+
 public:
     explicit WaveOutWriter(QObject* parent = nullptr);
     ~WaveOutWriter() override;
@@ -69,6 +72,8 @@ private slots:
     void pushData();
 
 private:
+    QAudio::Error startSink(const QAudioDevice& device, const QAudioFormat& format);
+
     WfmRingBuffer m_ring;
     QAudioSink*   m_sink{nullptr};
     QIODevice*    m_io{nullptr};
@@ -77,6 +82,9 @@ private:
     QString       m_errorString;
     std::atomic<int> m_sourceChannels{0};
     std::atomic<int> m_sinkChannels{0};
+
+    // Tests replace only the sink start, after the format is chosen.
+    std::function<QAudio::Error(const QAudioFormat&)> m_startSinkForTest;
 };
 
 } // namespace AetherSDR

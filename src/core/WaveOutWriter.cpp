@@ -90,28 +90,16 @@ bool WaveOutWriter::openDevice(const QAudioDevice& found, int sampleRate, int ch
     fmt.setChannelCount(sinkChannels);
     fmt.setSampleFormat(QAudioFormat::Float);
 
-    if (!found.isFormatSupported(fmt)) {
-        m_errorString = QStringLiteral("output \"%1\" does not take %2 Hz %3-channel Float audio")
+    // A real start decides, not isFormatSupported(), which false-negatives on
+    // WASAPI multichannel USB interfaces (#4641). No other format is tried.
+    const QAudio::Error startError = startSink(found, fmt);
+    if (startError != QAudio::NoError) {
+        m_errorString = QStringLiteral("output \"%1\" refused %2 Hz %3-channel Float audio (error %4)")
                             .arg(found.description())
                             .arg(sampleRate)
-                            .arg(sinkChannels);
+                            .arg(sinkChannels)
+                            .arg(static_cast<int>(startError));
         qCWarning(lcAudio).noquote() << "WaveOutWriter:" << m_errorString;
-        return false;
-    }
-
-    m_sink = new QAudioSink(found, fmt, this);
-
-    // Push mode: start() returns the QIODevice we write into.
-    m_io = m_sink->start();
-
-    if (!m_io || m_sink->error() != QAudio::NoError) {
-        m_errorString = QStringLiteral("output \"%1\" failed to start (error %2)")
-                            .arg(found.description())
-                            .arg(static_cast<int>(m_sink->error()));
-        qCWarning(lcAudio).noquote() << "WaveOutWriter:" << m_errorString;
-        delete m_sink;
-        m_sink = nullptr;
-        m_io   = nullptr;
         return false;
     }
     m_sourceChannels.store(channelCount, std::memory_order_relaxed);
@@ -132,6 +120,25 @@ bool WaveOutWriter::openDevice(const QAudioDevice& found, int sampleRate, int ch
                      << "ch="   << fmt.channelCount()
                      << "fmt="  << fmt.sampleFormat();
     return true;
+}
+
+QAudio::Error WaveOutWriter::startSink(const QAudioDevice& device, const QAudioFormat& format)
+{
+    if (m_startSinkForTest) {
+        return m_startSinkForTest(format);
+    }
+    m_sink = new QAudioSink(device, format, this);
+    // Push mode: start() returns the QIODevice we write into.
+    m_io = m_sink->start();
+    if (m_io && m_sink->error() == QAudio::NoError) {
+        return QAudio::NoError;
+    }
+    const QAudio::Error error =
+        m_sink->error() != QAudio::NoError ? m_sink->error() : QAudio::OpenError;
+    delete m_sink;
+    m_sink = nullptr;
+    m_io   = nullptr;
+    return error;
 }
 
 void WaveOutWriter::close()
