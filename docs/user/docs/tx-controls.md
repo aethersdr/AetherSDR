@@ -164,7 +164,9 @@ press **Enter** or leave the value field to apply it. The field follows the
 radio's supported range.
 **Pitch** sits directly below **Speed**: use its slider or enter a frequency
 in Hz in the value field. Pitch follows the radio's supported range and step.
-Status refreshes preserve an unfinished speed or pitch entry.
+Status refreshes preserve an unfinished speed or pitch entry, with one
+exception: on radios that confirm the receive pitch, such as RTL-SDR, a refresh
+replaces an unfinished pitch entry with the confirmed pitch, even while you type.
 **Breakin**, **Iambic**, and **Hold Delay** share a separate row.
 **Hold Delay** re-sends your break-in delay after CW speed changes made here;
 it does not cover speed changes made at the radio or by another client.
