@@ -58,8 +58,8 @@ Radios that publish their own filter widths (such as networked Icom) show
 those instead. On the IC-7610, IC-7760 and IC-7851, FIL1 through FIL3 select
 the radio’s saved slots for MAIN or SUB. Switching slots recalls the width
 stored on the radio. Dragging the passband edges edits the selected slot.
-The Adaptive RX filter, width changes sent through CAT or TCI, and memory
-recalls that set a passband also overwrite the width saved in that slot.
+Width changes sent through CAT or TCI and memory recalls that set a passband
+also overwrite the width saved in that slot.
 FM has fixed widths. Each VFO shows its own receiver’s filter, and the RX
 applet follows the active receiver.
 
@@ -76,6 +76,9 @@ applet: tick **Adaptive RX filter** and set the **Lo cut / Hi cut** bounds and
 the **SNR**, **Speed**, **Splat** and **Het** options. The filter readout shows
 **AUTO** while a fit is live, it is suspended while you transmit, and any
 manual filter change takes back control. See [VFO Widget](./vfo-widget.md).
+
+The checkbox is unavailable on Icom receivers with saved FIL slots. This
+protects the stored width while you listen.
 
 ### AF gain, pan and mute
 

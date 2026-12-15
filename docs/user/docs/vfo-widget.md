@@ -145,6 +145,7 @@ In NT (NAVTEX) mode, the factory presets keep the low cut at 95 Hz. The **100** 
 ##### Adaptive RX filter (USB and LSB)
 
 Under the filter presets in USB and LSB, **Adaptive RX filter** automatically fits the receive passband to the width of the signal you are hearing.
+The checkbox is unavailable on Icom receivers with saved FIL slots to protect their stored widths.
 
 | Control | Choices |
 |---------|---------|

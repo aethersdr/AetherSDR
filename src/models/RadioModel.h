@@ -2526,7 +2526,7 @@ private:
     void dispatchSliceFilter(const SliceFilterRequest& request);
     void dispatchSliceAgc(const SliceAgcRequest& request);
     void dispatchSliceAgcThresholdMode(AgcThresholdMode mode);
-    void refreshAutoAgcThresholdAvailability();
+    void refreshSliceReceiveAvailability();
     void dispatchSliceDsp(const SliceDspRequest& request);
     void dispatchSliceAudio(const SliceAudioRequest& request);
     void dispatchSliceWfmForceMono(bool forceMono);

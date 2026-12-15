@@ -929,7 +929,15 @@ void testPassbandDecomposition()
     IcomCivBackend backend;
     Access::prepare(backend, "IC-705");
     QSignalSpy slice(&backend, &IRadioBackend::sliceChanged);
-    backend.setSliceFilter(0, 600, 2600);
+    Access::forget(backend);
+    for (const int high : {1700, 1900, 2100}) {
+        backend.requestSliceFilter(0, {400, high, SliceFilterRequest::Origin::Adaptive});
+    }
+    check(Access::issued(backend).empty() && slice.isEmpty(),
+          "adaptive filter requests leave the single receiver's saved width and published passband alone");
+    Access::forget(backend);
+    slice.clear();
+    backend.requestSliceFilter(0, {600, 2600, SliceFilterRequest::Origin::Operator});
     const auto sent = Access::issued(backend);
     const auto width = writes(sent, cmd::kSetting, settingSub::kFilterWidth);
     const auto inner = writes(sent, cmd::kLevel, level::kPbtInner);
