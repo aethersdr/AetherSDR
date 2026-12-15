@@ -18,7 +18,7 @@ enum class ToggleTribe { Accent, Success, Warning };
 | Tribe | Semantic | Root-scope checked-bg | Per-applet override? |
 |---|---|---|---|
 | **Accent**  | Generic on / off, mode selectors | `color.accent.dim`         | yes — TX red / RX green / comp amber |
-| **Success** | Enable, activate, connect        | `color.background.success` | no  — semantic colour is the point |
+| **Success** | Enable, activate, connect        | `color.background.success` (Default Dark: `#004a33`) | no  — semantic colour is the point |
 | **Warning** | Caution, armed, high-stakes      | `color.background.warning` | no  — semantic colour is the point |
 
 Pick a tribe by what the toggled state *means*, not by what colour it
@@ -40,8 +40,8 @@ color.toggle.accent.background.checked    ← color.accent.dim
 color.toggle.accent.foreground.checked    ← color.accent
 color.toggle.accent.border.checked        ← color.accent
 
-color.toggle.success.background.checked   ← color.background.success
-color.toggle.success.foreground.checked   ← color.accent.success
+color.toggle.success.background.checked   ← color.background.success (Default Dark: literal #004a33, #7322)
+color.toggle.success.foreground.checked   ← color.accent.success (Default Light: literal #146634, #7322)
 color.toggle.success.border.checked       ← color.accent.success
 
 color.toggle.warning.background.checked   ← color.background.warning

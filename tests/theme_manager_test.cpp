@@ -1918,6 +1918,8 @@ int main(int argc, char** argv)
             EXPECT_TRUE(text.isValid() && text.alpha() == 255);
             EXPECT_TRUE(contrast(text, fill) >= 4.5);
             EXPECT_TRUE(contrast(border, fill) >= 3.0);
+            // Some dialogs draw canon ink on the same fill.
+            EXPECT_TRUE(contrast(theme.color(QStringLiteral("color.canon.ink")), fill) >= 4.5);
         }
         EXPECT_TRUE(theme.setActiveTheme(originalTheme));
     }
