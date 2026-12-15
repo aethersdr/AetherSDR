@@ -7,6 +7,8 @@
 #include "SoftwareOpenGlRequest.h"
 #include "core/AppSettings.h"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QApplication>
 #include <QFile>
 #include <QFontMetrics>
@@ -37,6 +39,7 @@ constexpr int kDefaultSampleRate = 24000;
 constexpr int kMinSampleRate = 8000;
 constexpr int kMaxSampleRate = 192000;
 constexpr int kNoAudioTimeoutMs = 1000;
+constexpr int kAccessibleUpdateIntervalMs = 250;
 constexpr int kMinWindowMs = 40;
 // Per-profile window ceilings — the sidebar applet's Window slider tops out
 // at 20 s; the strip fork historically allowed 30 s for CE-SSB envelope
@@ -89,6 +92,37 @@ QString formatSampleRate(int sampleRate)
     return QStringLiteral("%1 kHz").arg(sampleRate / 1000.0, 0, 'f', 1);
 }
 
+class WaveformWidgetAccessible final : public QAccessibleWidget {
+public:
+    explicit WaveformWidgetAccessible(WaveformWidget* scope)
+        : QAccessibleWidget(scope, QAccessible::Graphic) {}
+
+    QString text(QAccessible::Text kind) const override
+    {
+        const auto* scope = static_cast<const WaveformWidget*>(widget());
+        if (kind == QAccessible::Value && scope) {
+            return scope->accessibleSummary();
+        }
+#ifdef Q_OS_LINUX
+        // AT-SPI's Value interface is numeric. Carry the scope's text through Description.
+        if (kind == QAccessible::Description && scope) {
+            return scope->accessibleSummary() + QLatin1Char(' ') + scope->toolTip();
+        }
+#endif
+        return QAccessibleWidget::text(kind);
+    }
+};
+
+QAccessibleInterface* waveformAccessibleFactory(const QString& key, QObject* object)
+{
+    if (key == QLatin1String("AetherSDR::WaveformWidget")) {
+        if (auto* scope = qobject_cast<WaveformWidget*>(object)) {
+            return new WaveformWidgetAccessible(scope);
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 WaveformWidget::WaveformWidget(QWidget* parent)
@@ -105,6 +139,11 @@ WaveformWidget::WaveformWidget(Profile profile, QWidget* parent)
     // unantialiased trace. Preserved per-profile through the merge.
     , m_antialiasedStroke(profile == Profile::Strip)
 {
+    static const bool accessibleFactoryInstalled = [] {
+        QAccessible::installFactory(waveformAccessibleFactory);
+        return true;
+    }();
+    Q_UNUSED(accessibleFactoryInstalled);
     setMinimumSize(minimumSizeHint());
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -144,8 +183,29 @@ WaveformWidget::WaveformWidget(Profile profile, QWidget* parent)
     setObjectName(profile == Profile::Strip ? QStringLiteral("stripWaveformScope")
                                             : QStringLiteral("waveAppletScope"));
     setAccessibleName(profile == Profile::Strip
-                          ? QStringLiteral("Strip waveform scope")
-                          : QStringLiteral("WAVE waveform scope"));
+                          ? tr("Strip waveform scope")
+                          : tr("WAVE waveform scope"));
+
+    m_accessibleUpdateTimer.setInterval(kAccessibleUpdateIntervalMs);
+    connect(&m_accessibleUpdateTimer, &QTimer::timeout, this, [this] {
+        if (!isVisible() || !QAccessible::isActive()) {
+            m_accessibleUpdateTimer.stop();
+            return;
+        }
+        if (m_paused || audioIsStale()) {
+            m_accessibleUpdateTimer.stop();
+        }
+        const QString value = accessibleSummary();
+        if (value != m_lastAccessibleValue) {
+            m_lastAccessibleValue = value;
+#ifdef Q_OS_LINUX
+            QAccessibleEvent event(this, QAccessible::DescriptionChanged);
+#else
+            QAccessibleValueChangeEvent event(this, value);
+#endif
+            QAccessible::updateAccessibility(&event);
+        }
+    });
 
     m_perfSince.start();
 
@@ -186,6 +246,7 @@ void WaveformWidget::appendScopeSamples(const QByteArray& monoFloat32Pcm,
     m_perfAppendedSamples += static_cast<quint64>(samples);
 
     scheduleRepaint();
+    scheduleAccessibleUpdate();
 }
 
 void WaveformWidget::invalidateRenderCaches()
@@ -204,6 +265,7 @@ void WaveformWidget::setTransmitting(bool tx)
     // displayModel() now returns a different model instance whose per-model
     // generation() is unrelated to the last-uploaded one — force a refresh.
     invalidateRenderCaches();
+    scheduleAccessibleUpdate();
     update();
 }
 
@@ -211,6 +273,7 @@ void WaveformWidget::clear()
 {
     m_rx.clear();
     m_tx.clear();
+    scheduleAccessibleUpdate();
     update();
 }
 
@@ -223,6 +286,7 @@ void WaveformWidget::setViewMode(ViewMode mode)
     // [level,amplitude,0,0] vs Scope [min,max,rms,peak]); a mode switch with
     // unchanged columnCount + frozen generation must still re-upload.
     invalidateRenderCaches();
+    scheduleAccessibleUpdate();
     update();
 }
 
@@ -241,6 +305,7 @@ void WaveformWidget::setZoomWindowMs(int windowMs)
         // window re-bins from the snapshot rather than pulling live data.
         m_pausedModel.configure(m_pausedModel.sampleRate(), sanitized);
     }
+    scheduleAccessibleUpdate();
     update();
 }
 
@@ -287,6 +352,31 @@ void WaveformWidget::resetPerfStats()
 int WaveformWidget::activeSampleRate() const
 {
     return displayModel().sampleRate();
+}
+
+QString WaveformWidget::accessibleSummary() const
+{
+    QString mode;
+    switch (m_viewMode) {
+    case ViewMode::Graph:        mode = tr("Scope view"); break;
+    case ViewMode::Envelope:     mode = tr("Envelope view"); break;
+    case ViewMode::Bars:         mode = tr("History view"); break;
+    case ViewMode::VerticalBars: mode = tr("Bands view"); break;
+    }
+    const bool tx = m_paused ? m_pausedTransmitting : m_transmitting;
+    QString summary = tr("%1. %2.").arg(tx ? tr("Transmit audio") : tr("Receive audio"), mode);
+    if (m_paused) {
+        summary += tr(" Paused.");
+    }
+
+    const WaveformScopeModel::WindowStats stats = displayModel().windowStats();
+    if (stats.empty || audioIsStale()) {
+        return summary + tr(" No audio.");
+    }
+    return summary + tr(" RMS %L1 dBFS. Peak %L2 dBFS. Clipped samples %L3.")
+        .arg(linearToDb(stats.rms), 0, 'f', 1)
+        .arg(linearToDb(stats.peak), 0, 'f', 1)
+        .arg(stats.clipCount);
 }
 
 QVariantMap WaveformWidget::wavestatsSnapshot(bool reset)
@@ -348,12 +438,6 @@ void WaveformWidget::prepareForTopLevelChange()
 }
 
 #ifndef AETHER_GPU_SPECTRUM
-// TODO(a11y): QAccessibleInterface needed — this scope custom-paints
-// data-bearing content (min/max envelope, RMS band, peak, clip flags, and the
-// peak/RMS/clip header readout) in both this CPU path and the GPU render()
-// path. A screen reader sees only the accessibleName, not the live values.
-// Expose via a WaveformWidget QAccessibleInterface. Tracked in
-// aethersdr/AetherSDR#3959.
 void WaveformWidget::paintEvent(QPaintEvent* event)
 {
     QElapsedTimer paintTimer;
@@ -463,10 +547,7 @@ void WaveformWidget::paintEvent(QPaintEvent* event)
                          timeText);
     }
 
-    const qint64 sinceAppend = activeModel().msSinceLastAppend();
-    const bool stale = !m_paused
-        && (sinceAppend < 0 || sinceAppend > kNoAudioTimeoutMs);
-    if (stats.empty || stale)
+    if (stats.empty || audioIsStale())
         drawNoAudio(painter, plotRect, source);
 
     if (m_paused && drawFooter)
@@ -518,6 +599,12 @@ const WaveformScopeModel& WaveformWidget::activeModel() const
 const WaveformScopeModel& WaveformWidget::displayModel() const
 {
     return m_paused ? m_pausedModel : activeModel();
+}
+
+bool WaveformWidget::audioIsStale() const
+{
+    const qint64 ageMs = activeModel().msSinceLastAppend();
+    return !m_paused && (ageMs < 0 || ageMs > kNoAudioTimeoutMs);
 }
 
 QRectF WaveformWidget::plotArea() const
@@ -594,6 +681,7 @@ void WaveformWidget::setPaused(bool paused)
     // frozen snapshot; force a refresh so the swap isn't skipped by a
     // coincidental generation() match.
     invalidateRenderCaches();
+    scheduleAccessibleUpdate();
     update();
 }
 
@@ -1088,6 +1176,13 @@ void WaveformWidget::scheduleRepaint()
     }
 }
 
+void WaveformWidget::scheduleAccessibleUpdate()
+{
+    if (isVisible() && QAccessible::isActive() && !m_accessibleUpdateTimer.isActive()) {
+        m_accessibleUpdateTimer.start();
+    }
+}
+
 int WaveformWidget::sanitizeSampleRate(int sampleRate)
 {
     if (sampleRate <= 0)
@@ -1423,9 +1518,7 @@ void WaveformWidget::renderGpuFrame(QRhiCommandBuffer* cb)
         }
     }
 
-    const qint64 sinceAppend = activeModel().msSinceLastAppend();
-    const bool stale = !m_paused
-        && (sinceAppend < 0 || sinceAppend > kNoAudioTimeoutMs);
+    const bool stale = audioIsStale();
 
     auto* batch = r->nextResourceUpdateBatch();
 
