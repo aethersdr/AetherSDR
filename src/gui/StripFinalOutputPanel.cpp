@@ -183,7 +183,8 @@ protected:
 
     static bool ceilingKey(const QKeyEvent& event)
     {
-        if (event.modifiers() != Qt::NoModifier && event.modifiers() != Qt::ControlModifier) {
+        const Qt::KeyboardModifiers modifiers = event.modifiers() & ~Qt::KeypadModifier;
+        if (modifiers != Qt::NoModifier && modifiers != Qt::ControlModifier) {
             return false;
         }
         switch (event.key()) {

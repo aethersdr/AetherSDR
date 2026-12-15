@@ -79,6 +79,10 @@ void AetherTxControlAccessibilityTest::limiterCeilingUsesTheSameRangeForKeyboard
     QCOMPARE(value->currentValue().toFloat(), limiter->ceilingDb());
     QTest::keyClick(ceiling, Qt::Key_Down, Qt::ControlModifier);
     QCOMPARE(limiter->ceilingDb(), -6.9f);
+    QTest::keyClick(ceiling, Qt::Key_Up, Qt::KeypadModifier | Qt::ControlModifier);
+    QCOMPARE(limiter->ceilingDb(), -5.9f);
+    QTest::keyClick(ceiling, Qt::Key_Left, Qt::KeypadModifier);
+    QCOMPARE(limiter->ceilingDb(), -6.0f);
     QTest::keyClick(ceiling, Qt::Key_Home);
     QCOMPARE(limiter->ceilingDb(), -12.0f);
     QTest::keyClick(ceiling, Qt::Key_End);

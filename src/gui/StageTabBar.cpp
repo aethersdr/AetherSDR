@@ -130,7 +130,8 @@ protected:
 private:
     static bool moveKey(const QKeyEvent& event)
     {
-        return event.modifiers() == Qt::NoModifier
+        // Qt also marks ordinary macOS arrow keys as keypad input.
+        return (event.modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier
             && (event.key() == Qt::Key_Up || event.key() == Qt::Key_Down);
     }
 

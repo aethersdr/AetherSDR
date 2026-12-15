@@ -152,7 +152,9 @@ void StageTabBarDragTest::keyboardMovesOnlyTheFocusedStage()
 
     QTest::keyClick(grip, Qt::Key_Up);
     QCOMPARE(tx.commits, 1);
-    QTest::keyClick(grip, Qt::Key_Down);
+    QTest::keyClick(grip, Qt::Key_Down, Qt::ShiftModifier | Qt::KeypadModifier);
+    QCOMPARE(tx.commits, 1);
+    QTest::keyClick(grip, Qt::Key_Down, Qt::KeypadModifier);
     QCOMPARE(tx.order, QVector<int>({TxGate, TxEq, TxDeEss}));
     QCOMPARE(tx.commits, 2);
 }
