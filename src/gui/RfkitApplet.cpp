@@ -238,7 +238,7 @@ RfkitApplet::RfkitApplet(QWidget* parent)
     m_pwrLabel = makeValueLabel(this);
     m_pwrLabel->setText(QStringLiteral("PWR"));
     m_pwrGauge = new HGauge(0.0f, static_cast<float>(kForwardMaxWatts),
-                            kForwardMaxWatts * kRedZoneFraction, QString(), QString(),
+                            kForwardMaxWatts * kRedZoneFraction, QString(), QStringLiteral("W"),
                             evenTicks(static_cast<float>(kForwardMaxWatts)), this);
     m_pwrGauge->setWindowPeakEnabled(true);
     m_pwrGauge->setAccessibleName(tr("Forward power"));
@@ -251,7 +251,7 @@ RfkitApplet::RfkitApplet(QWidget* parent)
     m_refLabel = makeValueLabel(this);
     m_refLabel->setText(QStringLiteral("REF"));
     m_refGauge = new HGauge(0.0f, static_cast<float>(kReflectedMaxWatts), kReflectedMaxWatts / 2.0f,
-                            QString(), QString(), evenTicks(static_cast<float>(kReflectedMaxWatts)), this);
+                            QString(), QStringLiteral("W"), evenTicks(static_cast<float>(kReflectedMaxWatts)), this);
     m_refGauge->setAccessibleName(tr("Reflected power"));
     m_refGauge->setCautionColor(theme.color(this, QStringLiteral("color.accent.warning")));
     auto* refRow = new QHBoxLayout;
@@ -268,6 +268,7 @@ RfkitApplet::RfkitApplet(QWidget* parent)
                              {4.0f, QStringLiteral("5")},   {5.0f, QString::fromUtf8("\xe2\x88\x9e")}},
                             this, kSwrGaugeYellow);
     m_swrGauge->setAccessibleName(tr("SWR"));
+    m_swrGauge->setAccessibleReadout(QStringLiteral("1.00:1"));
     m_swrGauge->setCautionColor(theme.color(this, QStringLiteral("color.accent.warning")));
     // The caution colour is a paint-code colour, so the theme does not repaint it
     // for us: follow a theme change, or a custom theme would go stale until restart.
@@ -533,6 +534,10 @@ void RfkitApplet::setStatus(const Rfkit::Status& status)
                              ? swrGaugePosition(static_cast<float>(status.power->swr.value)) : 0.0f);
     }
 
+    const double swr = status.power && status.power->forward.value >= 1.0
+        ? status.power->swr.value : 1.0;
+    m_swrGauge->setAccessibleReadout(QStringLiteral("%1:1").arg(swr, 0, 'f', 2));
+
     // One red banner for whatever the amplifier says is wrong: its own status
     // text from /data (idle is empty, so any text is a fault, e.g. "High SWR")
     // and the operational-interface error, shown in the amplifier's own words.
@@ -774,6 +779,7 @@ void RfkitApplet::setConnected(bool connected)
         m_pwrGauge->clearPeak();
         m_refGauge->setValueImmediate(0.0f);
         m_swrGauge->setValueImmediate(0.0f);
+        m_swrGauge->setAccessibleReadout(QStringLiteral("1.00:1"));
         // Force the repaint so the placeholders replace the last readings now
         // rather than on the next tick.
         m_valuesDirty = true;

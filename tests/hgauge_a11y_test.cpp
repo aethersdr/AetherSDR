@@ -84,6 +84,20 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    AetherSDR::HGauge swr(0.0f, 5.0f, 2.0f, {}, {}, {}, &host);
+    swr.setAccessibleReadout(QStringLiteral("1.00:1"));
+    QAccessibleInterface* ratio = QAccessible::queryAccessibleInterface(&swr);
+    expect(ratio && !ratio->valueInterface() && ratio->text(QAccessible::Value) == "1.00:1",
+           "idle SWR reads one, without exposing the nonlinear scale");
+    swr.setValue(1.0f);
+    swr.setAccessibleReadout(QStringLiteral("1.50:1"));
+    expect(ratio && ratio->text(QAccessible::Value) == "1.50:1",
+           "SWR reports the measurement instead of the bar position");
+    swr.setValue(3.0f);
+    swr.setAccessibleReadout(QStringLiteral("8.00:1"));
+    expect(ratio && ratio->text(QAccessible::Value) == "8.00:1",
+           "clipping the bar does not clip the accessible reading");
+
     watchedGauge = &gauge;
     const bool wasActive = QAccessible::isActive();
     const auto oldHandler = QAccessible::installUpdateHandler(recordUpdate);

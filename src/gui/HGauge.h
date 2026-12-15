@@ -189,6 +189,15 @@ public:
     }
 
     float value() const { return m_value; }
+
+    // Nonlinear or clipped bars use display coordinates. Expose the actual
+    // reading as text without advertising the bar's range as a measurement.
+    void setAccessibleReadout(const QString& reading) {
+        if (m_accessibleReadout != reading) {
+            m_accessibleReadout = reading;
+            scheduleAccessibleUpdate();
+        }
+    }
     // Drawn [0,1] fill after ballistics; can differ from value() (see
     // setRange). A setReversed() gauge paints 1.0f - filledFraction().
     float filledFraction() const { return m_smooth.value(); }
@@ -604,6 +613,9 @@ private:
         if (!isEnabled() || !std::isfinite(m_value)) {
             return tr("Unavailable");
         }
+        if (!m_accessibleReadout.isEmpty()) {
+            return m_accessibleReadout;
+        }
         return hoverValueText(m_unit.isEmpty() ? 2 : 1);
     }
 
@@ -867,6 +879,7 @@ private:
 
     static constexpr int kAccessibilityAnnouncementIntervalMs = 100;
     QTimer m_accessibilityTimer;
+    QString m_accessibleReadout;
     QString m_lastAccessibleValue;
 };
 
@@ -894,6 +907,9 @@ public:
 
     void* interface_cast(QAccessible::InterfaceType type) override {
         if (type == QAccessible::ValueInterface) {
+            if (!gauge()->m_accessibleReadout.isEmpty()) {
+                return nullptr;
+            }
             return static_cast<QAccessibleValueInterface*>(this);
         }
         return QAccessibleWidget::interface_cast(type);
