@@ -175,6 +175,16 @@ uint32_t RtlSdrBackend::clampSampleRate(uint32_t requestedHz)
     return bestRate;
 }
 
+uint32_t RtlSdrBackend::restorableSampleRate(uint32_t savedHz)
+{
+    const uint32_t rate = clampSampleRate(savedHz);
+    if (rate <= kMaxRestoredSampleRateHz) { return rate; }
+    qCWarning(lcRtlReceive) << "RTL-SDR: saved sample rate" << rate
+        << "Hz exceeds the reliable" << kMaxRestoredSampleRateHz
+        << "Hz; restoring at" << kMaxRestoredSampleRateHz << "Hz (#6395)";
+    return kMaxRestoredSampleRateHz;
+}
+
 RtlSdrBackend::RtlSdrBackend(QObject* parent)
     : IRadioBackend(parent)
 {
@@ -1628,7 +1638,7 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
         m_sliceFilterHigh = qRound(state.filterHighHz);
     }
     if (state.sampleRateHz > 0) {
-        m_sampleRateHz = clampSampleRate(static_cast<uint32_t>(state.sampleRateHz));
+        m_sampleRateHz = restorableSampleRate(static_cast<uint32_t>(state.sampleRateHz));
     }
 
     const QJsonObject rfGain =
@@ -1645,7 +1655,7 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
             && saved.sampleRateHz == std::floor(saved.sampleRateHz)
             && clampSampleRate(static_cast<std::uint32_t>(saved.sampleRateHz)) == saved.sampleRateHz) {
             m_panCenterHz = saved.captureCenterHz;
-            m_sampleRateHz = static_cast<std::uint32_t>(saved.sampleRateHz);
+            m_sampleRateHz = restorableSampleRate(static_cast<std::uint32_t>(saved.sampleRateHz));
         }
         m_sliceFreqHz = m_panCenterHz;
         const bool nativeRestore = RtlReceivePipeline::kQualifiedWfmEnabled
