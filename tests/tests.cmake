@@ -3730,6 +3730,19 @@ add_test(NAME weather_radar_wrap_render_test COMMAND weather_radar_wrap_render_t
 set_tests_properties(weather_radar_wrap_render_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# #5443: deliver only the completed render jobs on an offscreen map.
+add_executable(map_live_update_test
+    tests/map_live_update_test.cpp
+    src/gui/map/MapMarkerBatchItem.cpp
+    src/gui/map/MapPathBatchItem.cpp
+    src/gui/map/MapTerminatorItem.cpp)
+target_include_directories(map_live_update_test PRIVATE src tests)
+target_link_libraries(map_live_update_test PRIVATE aethercore qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Concurrent Qt6::Test)
+add_test(NAME map_live_update_test COMMAND map_live_update_test)
+set_tests_properties(map_live_update_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+
 # Production playback controller + injected QNetworkReply delivery (NO sockets).
 # Proves delayed/out-of-order downloads, view cache reuse, and retained geometry.
 qt_add_resources(RADAR_TEST_RESOURCES resources/radar.qrc)
@@ -13123,6 +13136,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_apf_agc_off_test
     show_tx_in_waterfall_client_flag_test
     automation_persist_diagnostics_test
+    map_live_update_test
     weather_radar_loading_test
     hl2_gain_restore_test
     hl2_rx_only_tx_chain_test
@@ -13577,7 +13591,7 @@ target_compile_definitions(aether_test_wisdom_isolation PRIVATE
 #
 # No suite-wide timeout existed before this: `enable_testing()` without
 # `include(CTest)` configures none, so a hung test blocked its CI gate
-# indefinitely — the since-removed map_live_update_test ran 35 minutes
+# indefinitely — the original map_live_update_test ran 35 minutes
 # producing nothing before it was killed by hand (#5271). A timeout turns a hang into a fast, LOGGED
 # failure: ctest counts it as failed, so --output-on-failure finally prints
 # the captured output that a hang withholds.
