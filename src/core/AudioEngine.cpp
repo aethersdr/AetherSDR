@@ -4638,7 +4638,13 @@ void AudioEngine::closeRxSink()
         m_audioSink   = nullptr;
         // Guard: same stale-device-handle crash can occur on the RX side (#1059).
         if (sink->state() != QAudio::StoppedState) {
+#ifdef Q_OS_LINUX
+            // A stalled PipeWire sink cannot drain. Discard queued RX audio so
+            // Qt disconnects the stream before the watchdog opens another one.
+            sink->reset();
+#else
             sink->stop();
+#endif
         }
         delete sink;
     }
