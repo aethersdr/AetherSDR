@@ -587,6 +587,7 @@ void PanadapterStream::stop()
     if (m_socket) {
         m_socket->close();
     }
+    m_grantedRcvBufBytes.store(0);
     m_radioAddress = QHostAddress();
     m_radioPort = 0;
     m_localAddress = QHostAddress();

@@ -217,8 +217,9 @@ public:
     // caller's responsibility (NetworkSettings, on the GUI thread). (#3810)
     Q_INVOKABLE void setReceiveBufferSizeBytes(int bytes);
 
-    // Kernel-granted SO_RCVBUF after the last apply (may be < requested when
-    // capped by net.core.rmem_max). 0 until the first bind. Safe from any thread.
+    // Raw kernel SO_RCVBUF readback after the last apply (doubled on Linux; see
+    // NetworkSettings::vitaReceiveBufferGrant()). 0 before the first bind and
+    // after stop(). Safe from any thread.
     int grantedReceiveBufferBytes() const { return m_grantedRcvBufBytes.load(); }
 
 signals:
@@ -249,7 +250,9 @@ signals:
     // Meter data: parallel arrays of (meter_index, raw_int16_value).
     void meterDataReady(const QVector<quint16>& ids, const QVector<qint16>& vals);
     // Emitted after the receive buffer is (re)applied on a bind or a live
-    // setReceiveBufferSizeBytes(). granted < requested ⇒ capped by rmem_max.
+    // setReceiveBufferSizeBytes(). grantedBytes is the raw kernel readback;
+    // pass it through NetworkSettings::vitaReceiveBufferGrant() before
+    // comparing it with requestedBytes.
     void receiveBufferApplied(int requestedBytes, int grantedBytes);
 
 private slots:
@@ -262,6 +265,7 @@ private:
     friend class VitaSequenceLossLogTestAccess;
     friend struct PanadapterDbmRangeTestAccess;
     friend struct PanadapterLatePacketTestAccess;
+    friend struct PanadapterReceiveBufferTestAccess;
     PcmProducer m_pcmProducer;
     std::map<quint32, std::unique_ptr<PcmProducer>> m_daxPcm;
     void publishLegacyDaxAudio(quint32 streamId, int channel, const QByteArray& pcm);

@@ -37,6 +37,13 @@ public:
     }
 };
 
+struct PanadapterReceiveBufferTestAccess {
+    static void setGranted(PanadapterStream& stream, int kernelBytes)
+    {
+        stream.m_grantedRcvBufBytes.store(kernelBytes);
+    }
+};
+
 struct AntennaGeniusModelTestAccess {
     static void supplyAntennas(AntennaGeniusModel& model, int radioPorts)
     {
@@ -81,6 +88,7 @@ class CapabilityBackend final : public IRadioBackend {
 public:
     bool connected{false};
     RadioCapabilities caps;
+    std::unique_ptr<PanadapterStream> stream;
     RadioCapabilities capabilities() const override { return caps; }
     bool isConnected() const override { return connected; }
     void connectRadio(const RadioConnectRequest&) override {}
@@ -157,9 +165,10 @@ private slots:
 
     void vitaReceiveBufferUsesRequestUnits()
     {
-        PanadapterStream stream;
         RadioModel model;
         auto backend = std::make_unique<CapabilityBackend>();
+        backend->stream = std::make_unique<PanadapterStream>();
+        PanadapterStream& stream = *backend->stream;
         backend->connected = true;
         backend->caps.usesVita49Transport = true;
         model.setBackendForTest(std::move(backend), QStringLiteral("vita-buffer-report"), &stream);
@@ -182,6 +191,32 @@ private slots:
         emit stream.receiveBufferApplied(4 * kMiB, 3 * kMiB * kReadbackFactor);
         QCOMPARE(grant->text(), capText);
         emit stream.receiveBufferApplied(4 * kMiB, 0);
+        QCOMPARE(grant->text(), QStringLiteral("granted: — (applies on connect)"));
+    }
+
+    void vitaReceiveBufferGrantClearsOnStop()
+    {
+        constexpr int kMiB = 1024 * 1024;
+#ifdef Q_OS_LINUX
+        constexpr int kReadbackFactor = 2;
+#else
+        constexpr int kReadbackFactor = 1;
+#endif
+        RadioModel model;
+        auto backend = std::make_unique<CapabilityBackend>();
+        backend->stream = std::make_unique<PanadapterStream>();
+        PanadapterStream& stream = *backend->stream;
+        backend->caps.usesVita49Transport = true;
+        // A 1 MB session's grant, then the disconnect that closes its socket.
+        PanadapterReceiveBufferTestAccess::setGranted(stream, kMiB * kReadbackFactor);
+        stream.stop();
+        QCOMPARE(stream.grantedReceiveBufferBytes(), 0);
+
+        model.setBackendForTest(std::move(backend), QStringLiteral("vita-buffer-stopped"), &stream);
+        RadioSetupDialog dialog(&model);
+        RadioSetupDialogTestAccess::buildPage(dialog, QStringLiteral("Network"));
+        QLabel* grant = RadioSetupDialogTestAccess::bufferGrant(dialog);
+        QVERIFY(grant);
         QCOMPARE(grant->text(), QStringLiteral("granted: — (applies on connect)"));
     }
 
