@@ -181,6 +181,10 @@ state and switches it between OPERATE and STANDBY. Click it, or Tab to it and
 press Return or Enter. Screen readers announce it as a button with its
 state.
 
+Screen readers announce PGXL standby, operating and transmitting states. An
+amplifier fault or protection message is announced even while the applet is
+closed.
+
 ## Using the Antenna Genius applet (AG)
 
 The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.

@@ -9,6 +9,7 @@
 
 #include <QAbstractItemView>
 #include <QAccessible>
+#include <QApplication>
 #include <QVBoxLayout>
 #include <QFontMetrics>
 #include <QGridLayout>
@@ -554,6 +555,10 @@ void AmpApplet::buildUI()
     connect(&m_labelTimer, &QTimer::timeout, this, &AmpApplet::updateValueLabels);
     m_labelTimer.start();
 
+    m_announcementTimer.setSingleShot(true);
+    m_announcementTimer.setInterval(100);
+    connect(&m_announcementTimer, &QTimer::timeout, this, &AmpApplet::announceState);
+
 
     applyDensityAtScale(1.0);
     updatePortRows();
@@ -655,6 +660,9 @@ void AmpApplet::buildExpandedUI()
 void AmpApplet::setAmpModel(AmpModel* model)
 {
     if (m_model == model) return;
+    m_announcementTimer.stop();
+    m_lastAnnouncement.clear();
+    m_announcedFault = false;
     if (m_model) {
         // BOTH directions. disconnect(m_model, …, this, …) only drops
         // connections whose SENDER is the model; the command connections below
@@ -1014,7 +1022,9 @@ void AmpApplet::setAlertText(const QString& text)
     const QString shown = text.trimmed();
     if (m_alertOverlay->text() == shown) return;
     m_alertOverlay->setText(shown);
+    m_alertOverlay->setAccessibleDescription(shown);
     applyAlertStyle();
+    scheduleStateAnnouncement();
 
     // The amplifier raises the alert and later clears it with an empty frame;
     // the overlay simply follows those two, so its dwell time is whatever the
@@ -1026,13 +1036,54 @@ void AmpApplet::setAlertText(const QString& text)
     layOutAlertOverlay();
     m_alertOverlay->raise();
     m_alertOverlay->show();
+}
 
-    // Announce it: the banner appears and disappears on the amplifier's
-    // schedule, and a reader that is not looking at it would otherwise never
-    // learn the amplifier had faulted.
-    m_alertOverlay->setAccessibleDescription(shown);
-    if (QAccessible::isActive()) {
-        QAccessibleEvent event(m_alertOverlay, QAccessible::Alert);
+void AmpApplet::scheduleStateAnnouncement()
+{
+    // The state word and its protection message can arrive separately.
+    if (QAccessible::isActive() && !m_announcementTimer.isActive()) {
+        m_announcementTimer.start();
+    }
+}
+
+void AmpApplet::announceState()
+{
+    if (!QAccessible::isActive()) {
+        return;
+    }
+    const QString alert = m_alertOverlay->text();
+    const bool fault = !alert.isEmpty() || m_stateWord == QLatin1String("FAULT");
+    QString message;
+    if (!alert.isEmpty()) {
+        message = tr("Amplifier reports %1").arg(alert);
+    } else if (fault) {
+        if (m_announcedFault) {
+            return;
+        }
+        message = tr("Amplifier fault");
+    } else if (m_stateWord == QLatin1String("TRANSMIT_A")) {
+        message = tr("Amplifier transmitting on port A");
+    } else if (m_stateWord == QLatin1String("TRANSMIT_B")) {
+        message = tr("Amplifier transmitting on port B");
+    } else if (m_standby) {
+        message = tr("Amplifier standby");
+    } else if (m_operating) {
+        message = tr("Amplifier operating");
+    }
+
+    m_announcedFault = fault;
+    if (message == m_lastAnnouncement) {
+        return;
+    }
+    m_lastAnnouncement = message;
+    if (!message.isEmpty()) {
+        QWidget* target = window();
+        if (!target->isVisible() && QApplication::activeWindow()) {
+            target = QApplication::activeWindow();
+        }
+        QAccessibleAnnouncementEvent event(target, message);
+        using Politeness = QAccessible::AnnouncementPoliteness;
+        event.setPoliteness(fault ? Politeness::Assertive : Politeness::Polite);
         QAccessible::updateAccessibility(&event);
     }
 }
@@ -1544,6 +1595,7 @@ void AmpApplet::setState(const QString& state)
                    || m_stateWord.startsWith(QLatin1String("TRANSMIT")));
     applyStateToControls();
     updatePortRows();
+    scheduleStateAnnouncement();
 }
 
 bool AmpApplet::wantsOperate() const
