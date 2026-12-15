@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -88,6 +89,10 @@ struct Hl2GatewareSidetoneTestAccess {
             out = MetisClientTestAccess::params(*metis);
         }, Qt::BlockingQueuedConnection);
         return out;
+    }
+    static std::optional<int> pendingHang(const Hl2Backend& b)
+    {
+        return b.pendingCwHangTimeMsForTest();
     }
 };
 }  // namespace AetherSDR::hl2
@@ -199,6 +204,17 @@ void rotationCarriesHang()
     c.setGatewareSidetone(true, 64, 800, 640);
     check(MetisClientTestAccess::oneShotQueuedFor(c, ccCwSidetonePitch(800, 640)) == 1,
           "a pitch change keeps the hang time");
+
+    c.setGatewareSidetone(true, 64, 800, 1500);
+    radioReports(c, 3, false);
+    check(scan(c, 16).last == ccCwSidetonePitch(800, 1023)
+              && MetisClientTestAccess::oneShotQueued(c) == 0,
+          "a 1500 ms delay goes out as 1023 ms");
+    c.setGatewareSidetone(true, 64, 800, 2000);
+    check(MetisClientTestAccess::oneShotQueued(c) == 0,
+          "a delay change that encodes to the bank on the radio queues nothing");
+    check(MetisClientTestAccess::params(c).cwHangTimeMs == 2000,
+          "and the client still holds the delay it was given");
 }
 
 void bareHl2()
@@ -251,7 +267,7 @@ void backendWiring()
     Access::setCodec(b, Hl2HardwareOptions::Codec::Ak4951);
     MetisClient::Params p = Access::clientParams(b);
     check(p.gatewareSidetone && p.cwHangTimeMs == 500,
-          "AK4951 declared: the client gets TransmitModel's default 500 ms delay");
+          "AK4951 declared: the backend holds TransmitModel's default 500 ms delay");
 
     TransmitControlRequest delay;
     delay.field = Field::CwDelay;
@@ -286,7 +302,7 @@ void backendWiring()
     saved.cwDelay = 300;
     b.applyRestoredState(saved);
     p = Access::clientParams(b);
-    check(p.cwHangTimeMs == 300, "a restored delay reaches the radio keyer");
+    check(p.cwHangTimeMs == 300, "the backend holds a restored delay");
     saved.cwDelay = -1;
     b.applyRestoredState(saved);
     p = Access::clientParams(b);
@@ -297,6 +313,29 @@ void backendWiring()
     b.requestTransmitControl(delay, TunePowerContext::Deferred);
     p = Access::clientParams(b);
     check(!p.gatewareSidetone, "a bare HL2 still writes no 0x10 after a delay change");
+}
+
+void connectSeed()
+{
+    using Access = Hl2GatewareSidetoneTestAccess;
+    using Field = TransmitControlRequest::Field;
+    Hl2Backend b;
+    Access::setCodec(b, Hl2HardwareOptions::Codec::Ak4951);
+    RestoredRadioState saved;
+    saved.cwDelay = 300;
+    b.applyRestoredState(saved);
+    RadioConnectRequest request;
+    request.host = QStringLiteral("192.0.2.1");
+    request.serial = QStringLiteral("AA:BB:CC:DD:EE:71");
+    request.params.insert(QStringLiteral("boardMaxRx"), 4);
+    b.connectRadio(request);
+    check(Access::pendingHang(b) == 300, "the session a connect starts carries the restored delay");
+    TransmitControlRequest delay;
+    delay.field = Field::CwDelay;
+    delay.value = 120;
+    b.requestTransmitControl(delay, TunePowerContext::Deferred);
+    check(Access::pendingHang(b) == 120, "a delay changed while the DSP opens reaches that session");
+    b.disconnectRadio();
 }
 
 }  // namespace
@@ -314,6 +353,7 @@ int main(int argc, char** argv)
     bareHl2();
     idleGate();
     backendWiring();
+    connectSeed();
     if (g_failures == 0) {
         std::fprintf(stderr, "hl2_ak4951_hang_time_test: all passed\n");
     }

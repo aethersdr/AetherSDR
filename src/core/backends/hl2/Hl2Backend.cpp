@@ -4470,6 +4470,14 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
     }
 }
 
+std::optional<int> Hl2Backend::pendingCwHangTimeMsForTest() const
+{
+    if (!m_pendingConnect) {
+        return std::nullopt;
+    }
+    return m_pendingConnect->mp.cwHangTimeMs;
+}
+
 std::optional<std::pair<bool, std::uint32_t>> Hl2Backend::pendingCl1ReferenceForTest() const
 {
     if (!m_pendingConnect) {

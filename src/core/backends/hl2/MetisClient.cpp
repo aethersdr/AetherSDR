@@ -854,8 +854,9 @@ void MetisClient::setGatewareSidetone(bool present, int volume, int pitchHz, int
 {
     const bool switchedOn = present && !m_params.gatewareSidetone;
     const bool volumeChanged = switchedOn || volume != m_params.sidetoneVolume;
-    const bool hangPitchChanged = switchedOn || pitchHz != m_params.sidetonePitchHz
-        || cwHangTimeMs != m_params.cwHangTimeMs;
+    const bool hangPitchChanged = switchedOn
+        || ccCwSidetonePitch(pitchHz, cwHangTimeMs)
+            != ccCwSidetonePitch(m_params.sidetonePitchHz, m_params.cwHangTimeMs);
     m_params.gatewareSidetone = present;
     m_params.sidetoneVolume = volume;
     m_params.sidetonePitchHz = pitchHz;
