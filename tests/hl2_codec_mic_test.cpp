@@ -312,13 +312,20 @@ static void sourcePolicy()
               && hostBlockPasses(MicSource::Codec, TxAudioSource::EngineGenerated, false),
           "MIC selected: TCI/DAX and WSPR still pass");
 
-    check(!codecMicFeeds(MicSource::Pc, true, 1000, -1), "PC selected: the codec never feeds");
-    check(!codecMicFeeds(MicSource::Codec, false, 1000, -1), "unkeyed: the codec never feeds");
-    check(codecMicFeeds(MicSource::Codec, true, 1000, -1), "keyed with MIC: the codec feeds");
-    check(!codecMicFeeds(MicSource::Codec, true, 1000, 1000 - kCodecMicYieldMs + 1),
-          "another source in the last 200 ms: the codec yields");
-    check(codecMicFeeds(MicSource::Codec, true, 1000, 1000 - kCodecMicYieldMs),
-          "200 ms after the other source: the codec feeds again");
+    check(!codecMicFeeds(MicSource::Pc, true, false, 1000, -1),
+          "PC selected: the codec never feeds");
+    check(!codecMicFeeds(MicSource::Codec, false, false, 1000, -1),
+          "unkeyed: the codec never feeds");
+    check(codecMicFeeds(MicSource::Codec, true, false, 1000, -1),
+          "keyed with MIC: the codec feeds");
+    check(!codecMicFeeds(MicSource::Codec, true, true, 1000, -1),
+          "another source owns the over, no block from it yet: the codec stays off");
+    check(!codecMicFeeds(MicSource::Codec, true, true, 1000, 1000 - 10 * kCodecMicYieldMs),
+          "another source owns the over, silent for longer than 200 ms: still off");
+    check(!codecMicFeeds(MicSource::Codec, true, false, 1000, 1000 - kCodecMicYieldMs + 1),
+          "another source's block in the last 200 ms: the codec yields");
+    check(codecMicFeeds(MicSource::Codec, true, false, 1000, 1000 - kCodecMicYieldMs),
+          "200 ms after another source's block, no source owning the over: the codec feeds");
 }
 
 static void metisCapture()
@@ -476,6 +483,25 @@ static void backendFeedsTxDsp()
     const std::vector<float> halved = micPeaks();
     check(std::abs(halved.back() - unity.back() + 6.02f) < 0.3f,
           "the MIC slider attenuates the codec mic by 6 dB at 50");
+
+    meters.clear();
+    b.setHostMicrophoneHeld(true);
+    b.setRadioMicrophoneContext(authority.context);
+    for (int i = 0; i < 4; ++i) {
+        Access::codecMic(b, tone48);
+    }
+    Access::drainTxDsp(b);
+    QCoreApplication::processEvents();
+    check(micPeaks().empty() && !Access::resamplerPrimed(b),
+          "keyed with MIC while another source owns the over, before its first block: "
+          "nothing reaches the TX DSP");
+    b.setHostMicrophoneHeld(false);
+    for (int i = 0; i < 4; ++i) {
+        Access::codecMic(b, tone48);
+    }
+    Access::drainTxDsp(b);
+    check(waitFor([&] { return micPeaks().size() >= 4; }),
+          "the other source releases the over: the codec feeds again");
 
     meters.clear();
     Access::setKeyed(b, false);

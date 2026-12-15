@@ -20,6 +20,9 @@ enum class TxAudioPathBlock { None, PcAudio, MicInput, NoInputDevice };
     const bool noSeamInput =
         caps.takesTxAudioOverSeam && pcAudioEnabled && txInputDeviceMissing;
     if (caps.hostModulates) {
+        if (caps.hasSelectableMicInputs && micSelection != u"PC") {
+            return TxAudioPathBlock::MicInput;
+        }
         return noSeamInput ? TxAudioPathBlock::NoInputDevice : TxAudioPathBlock::None;
     }
     if (caps.takesTxAudioOverSeam && !pcAudioEnabled) {
@@ -59,6 +62,20 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
     }
     return caps.takesTxAudioOverSeam && caps.canTransmit
         && (pcAudioEnabled || caps.hostModulates);
+}
+
+// Whether a mic selection now on PC should start TX capture. A Flex needs an
+// assigned TX stream. A host-modulated radio has none, and its capture starts
+// only from a capability publish, so the change back to PC starts it.
+[[nodiscard]] inline bool txCaptureStartOnMicSelection(
+    bool connected, const RadioCapabilities& caps, bool selectionChanged,
+    bool hasAnyTxStream)
+{
+    if (hasAnyTxStream) {
+        return true;
+    }
+    return connected && selectionChanged && caps.hostModulates
+        && caps.takesTxAudioOverSeam && caps.canTransmit;
 }
 
 // A radio this computer modulates and may key: the HL2 today. The two #7078

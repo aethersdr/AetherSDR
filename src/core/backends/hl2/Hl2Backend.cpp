@@ -4591,7 +4591,11 @@ void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRat
 void Hl2Backend::setRadioMicrophoneContext(const TxCoordinator::Context& context)
 {
     m_radioMicContext = context;
-    m_otherTxAudioMs = -1;
+}
+
+void Hl2Backend::setHostMicrophoneHeld(bool held)
+{
+    m_hostMicHeld = held;
 }
 
 void Hl2Backend::selectMicSource(hl2::MicSource source)
@@ -4612,7 +4616,8 @@ void Hl2Backend::selectMicSource(hl2::MicSource source)
 void Hl2Backend::onCodecMic(const std::vector<float>& mono48)
 {
     const qint64 now = TxCoordinator::monotonicMs();
-    if (!hl2::codecMicFeeds(m_micSource, m_keyed, now, m_otherTxAudioMs) || !m_txDsp
+    if (!hl2::codecMicFeeds(m_micSource, m_keyed, m_hostMicHeld, now, m_otherTxAudioMs)
+        || !m_txDsp
         || !m_radioMicContext.permitsDispatch(now)) {
         if (m_codecMicResamplerPrimed) {
             m_codecMicResampler->reset();

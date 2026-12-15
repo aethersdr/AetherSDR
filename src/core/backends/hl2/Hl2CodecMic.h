@@ -49,10 +49,10 @@ inline constexpr qint64 kCodecMicYieldMs = 200;
     return source == MicSource::Pc || origin != TxAudioSource::Microphone || !passesStrip;
 }
 
-[[nodiscard]] constexpr bool codecMicFeeds(MicSource source, bool keyed, qint64 nowMs,
-                                           qint64 lastOtherSourceMs) noexcept
+[[nodiscard]] constexpr bool codecMicFeeds(MicSource source, bool keyed, bool hostMicHeld,
+                                           qint64 nowMs, qint64 lastOtherSourceMs) noexcept
 {
-    if (source != MicSource::Codec || !keyed) {
+    if (source != MicSource::Codec || !keyed || hostMicHeld) {
         return false;
     }
     return lastOtherSourceMs < 0 || nowMs - lastOtherSourceMs >= kCodecMicYieldMs;

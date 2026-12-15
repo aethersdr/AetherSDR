@@ -863,6 +863,7 @@ void RadioModel::setupBackend(const QString& family)
         // published under this radio's rows.
         if (auto* offline = ensureOfflineHealth(m_family))
             m_backend->setOfflineHealthSource(offline);
+        m_backend->setHostMicrophoneHeld(m_hostMicHeld);
 
         if (auto* flex = dynamic_cast<FlexBackend*>(m_backend.get())) {
             flex->setModelProvider([this]{ return m_model; });

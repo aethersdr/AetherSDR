@@ -140,6 +140,7 @@ public:
                             const TxCoordinator::Context& context,
                             const TxStripFacts& strip) override;
     void setRadioMicrophoneContext(const TxCoordinator::Context& context) override;
+    void setHostMicrophoneHeld(bool held) override;
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     void setTxFilter(int lowHz, int highHz) override;
@@ -737,6 +738,7 @@ private:
     std::unique_ptr<hl2::CodecMicResampler> m_codecMicResampler;
     bool m_codecMicResamplerPrimed = false;
     qint64 m_otherTxAudioMs = -1;
+    bool m_hostMicHeld = false;
     void selectMicSource(hl2::MicSource source);
     void onCodecMic(const std::vector<float>& mono48);
 
