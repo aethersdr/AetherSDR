@@ -25,8 +25,9 @@ Building from source with GNU compilers needs GCC 16 or newer, the compiler CI
 and the release AppImages build with. CMake stops at configure, and says why,
 with an older GCC, with Clang older than 23 on Linux, and with a C++ standard
 library that is libstdc++ older than GCC 16's, whichever compiler uses it. The
-prebuilt AppImages need none of this: they carry GCC 16's C++ runtime and
-still run on Ubuntu 22.04.
+prebuilt AppImages need none of this: they carry GCC 16's C++ runtime. The
+x86_64 AppImage still runs on Ubuntu 22.04; the aarch64 one needs glibc 2.38
+or newer (Ubuntu 24.04, Debian 13).
 
 | Distribution | GCC 16 |
 |--------------|--------|

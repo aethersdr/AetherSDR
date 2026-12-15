@@ -204,7 +204,8 @@ release is built with. Configure stops with an older GCC, with Clang older than
 Debian testing ship it, and Ubuntu 26.04+ has it as `g++-16`; on Ubuntu 22.04
 and 24.04, Debian 13 and Raspberry Pi OS, install the toolchain this repository
 publishes (see [`docs/BUILDING.md`](docs/BUILDING.md#compiler-gcc-16)). The
-prebuilt AppImages do not need it and still run on Ubuntu 22.04.
+prebuilt AppImages do not need it. The x86_64 AppImage still runs on Ubuntu
+22.04; the aarch64 one needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13).
 
 **Qt 6.12 is required** — the Qt every release is built against. Few distros
 package it yet, so Qt comes from `scripts/setup/setup-qt.sh`
