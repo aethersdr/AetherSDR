@@ -1190,6 +1190,7 @@ MainWindow::MainWindow(QWidget* parent)
         // legacy key only encoded RX-side decode; the new blob also holds
         // the independent TX-side toggle.
         CwDecodeSettings::migrateLegacy();
+        CwDecodeSettings::migratePitchRangeGap();
 
         // One-shot migration: remove persisted per-slice audio mute state.
         // The radio does not persist audio_mute, so restoring it from
@@ -6311,6 +6312,7 @@ void MainWindow::buildUI()
     // applyFirmwareCurrencyToVersionLabel() drops the tab stop it does not need.
     m_radioVersionLabel->installEventFilter(this);
     keyboardOperable(m_radioVersionLabel);
+    m_radioVersionLabel->setFocusPolicy(Qt::NoFocus);
     radioVbox->addWidget(m_radioInfoLabel);
     radioVbox->addWidget(m_radioVersionLabel);
     hbox->addWidget(radioStack);
@@ -8397,7 +8399,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // NOT hasRadioSideDsp: Icom declares that true for NR/NB/notch and has no
     // APF register. The row's only effect is Flex `slice set <n> apf=`, so it
     // rides hasAudioPeakingFilter (permissive while disconnected, like LMS).
-    // The DSP-tab APF button is still ungated — pre-existing, left alone.
+    // The VFO's DSP-tab APF button follows receiveDspActionAvailable() instead.
     if (m_appletPanel && m_appletPanel->phoneCwApplet()) {
         const RadioCapabilities cwCaps = connected ? caps : RadioCapabilities{};
         m_appletPanel->phoneCwApplet()->setCompressionMaximumDb(cwCaps.compressionMaximumDb);

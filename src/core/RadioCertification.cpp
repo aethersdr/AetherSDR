@@ -28,6 +28,7 @@
 #include <complex>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace AetherSDR {
@@ -582,7 +583,7 @@ bool RadioCertification::keyedRfConfirmed() const
 // Meter stages. LAST, because nothing above may depend on them.
 // ---------------------------------------------------------------------------
 
-void RadioCertification::stageControlEffect(const Options& o)
+void RadioCertification::stageControlEffect(const Options& o, const QString& micSkipReason)
 {
     // CONTROLS ARE CERTIFIED BY THEIR EFFECT, NEVER BY READBACK.
     //
@@ -621,40 +622,45 @@ void RadioCertification::stageControlEffect(const Options& o)
         return s2.value(QStringLiteral("micPeakDbfs")).toDouble(-999.0);
     };
 
-    // What the engine had, not the saved PcMicGain: a host-modulating radio
-    // keeps its own level (gui/PcMicGain.h).
-    const int restoreMic = m_audio->pcMicGain();
-    const double micFull = keyedMicPeak(100);
-    const double micHalf = keyedMicPeak(50);
-    m_audio->setPcMicGain(restoreMic);
-
-    // Halving a linear gain is -6.02 dB. This is arithmetic, not a guess about
-    // the radio, which is what makes it a usable threshold on hardware nobody
-    // has characterised.
-    const double micDelta = micFull - micHalf;
-
     // This stage does not exercise the RF power slider. A halving stimulus is
     // unusable on HL2: the gateware decodes only the drive register's top nibble
     // (44 % and 50 % both map to nibble 7), and HL2FilterE3 is nonlinear, so the
     // ratio doesn't cancel (measured −4.44 dB for 100→50 %, −2.33 dB for 50→25 %).
     // The power row is certified by monotonicity instead.
-    QJsonObject m{
-        {QStringLiteral("micGain100Dbfs"), micFull},
-        {QStringLiteral("micGain50Dbfs"), micHalf},
-        {QStringLiteral("micGainDeltaDb"), micDelta},
-        {QStringLiteral("micGainExpectedDb"), -6.02},
-        {QStringLiteral("rfPowerExercised"), false},
-    };
-
+    QJsonObject m{{QStringLiteral("rfPowerExercised"), false}};
     QStringList problems;
-    if (micFull < -998.0 || micHalf < -998.0)
-        problems << QStringLiteral("no mic peak reading — cannot certify mic gain by effect");
-    else if (std::fabs(micDelta - 6.02) > 1.5)
-        problems << QStringLiteral(
-            "halving mic gain moved the transmitted level by %1 dB, not the 6.0 dB "
-            "a linear halving must produce — the control and the meter disagree "
-            "about what the gain is")
-            .arg(micDelta, 0, 'f', 1);
+
+    // Only the mic-gain half keys. A run that cannot transmit skips it, writes
+    // no mic gain, and still runs the receive-only RF gain probe below.
+    if (!micSkipReason.isEmpty()) {
+        m[QStringLiteral("micGainExercised")] = false;
+        m[QStringLiteral("micGainNotExercised")] = micSkipReason;
+    } else {
+        // What the engine had, not the saved PcMicGain: a host-modulating radio
+        // keeps its own level (gui/PcMicGain.h).
+        const int restoreMic = m_audio->pcMicGain();
+        const double micFull = keyedMicPeak(100);
+        const double micHalf = keyedMicPeak(50);
+        m_audio->setPcMicGain(restoreMic);
+
+        // Halving a linear gain is -6.02 dB. This is arithmetic, not a guess about
+        // the radio, which is what makes it a usable threshold on hardware nobody
+        // has characterised.
+        const double micDelta = micFull - micHalf;
+        m[QStringLiteral("micGain100Dbfs")] = micFull;
+        m[QStringLiteral("micGain50Dbfs")] = micHalf;
+        m[QStringLiteral("micGainDeltaDb")] = micDelta;
+        m[QStringLiteral("micGainExpectedDb")] = -6.02;
+
+        if (micFull < -998.0 || micHalf < -998.0)
+            problems << QStringLiteral("no mic peak reading — cannot certify mic gain by effect");
+        else if (std::fabs(micDelta - 6.02) > 1.5)
+            problems << QStringLiteral(
+                "halving mic gain moved the transmitted level by %1 dB, not the 6.0 dB "
+                "a linear halving must produce — the control and the meter disagree "
+                "about what the gain is")
+                .arg(micDelta, 0, 'f', 1);
+    }
 
     // RF gain, certified by effect, no family gate. Seam path: rfGainChanged ->
     // RadioModel::setPanRfGainFor -> backend (HL2: MetisClient::setLnaGainDb, AD9866
@@ -1747,7 +1753,11 @@ void RadioCertification::stageMeterInventory()
     }
     if (!inconclusive.isEmpty()) {
         QString why;
-        if (m_keyRefusals > 0 && !anyKeyedWindow) {
+        const bool keyedStagesSkipped = !anyKeyedWindow && !m_keyedSkipReason.isEmpty();
+        if (keyedStagesSkipped) {
+            why = QStringLiteral("the keyed meter checks were skipped because %1")
+                      .arg(m_keyedSkipReason);
+        } else if (m_keyRefusals > 0 && !anyKeyedWindow) {
             // A refused action reads as a broken subject. Name the refusal,
             // because it is the actionable fact and the meters are not the
             // subject of it.
@@ -1803,8 +1813,10 @@ void RadioCertification::stageMeterInventory()
                          : QStringLiteral("this run produced no confirmed RF"))
             + inconclusive.join(QStringLiteral(", "))
             + QStringLiteral(". ") + why
-            + QStringLiteral(". Re-run with drive up and into a load before "
-                             "concluding anything about them");
+            + (keyedStagesSkipped
+                   ? QString()
+                   : QStringLiteral(". Re-run with drive up and into a load before "
+                                    "concluding anything about them"));
         concern = concern.isEmpty() ? lead : lead + QStringLiteral(". ") + concern;
     }
 
@@ -3252,6 +3264,31 @@ QJsonObject RadioCertification::run(const Options& o)
     m_keyedDrivePercentMax = -1;
     m_renderedWhileKeyed = QJsonObject{};
     m_keyRefusals = 0;
+    m_keyedSkipReason.clear();
+
+    const auto meterTxSkipReason = [this]() -> QString {
+        if (!m_radio || !m_radio->isConnected()) {
+            return QStringLiteral("the radio is disconnected");
+        }
+        if (!m_radio->backendCanTransmit()) {
+            return QStringLiteral("the backend is receive-only");
+        }
+        if (!m_txController || !m_txController->valid() || !m_txController->belongsTo(m_radio)) {
+            return QStringLiteral("transmit is not authorized for this run");
+        }
+        return {};
+    };
+    // tx and all are gated on TX permission before run(), so their transmit
+    // block skips on the backend's capability alone; any other refusal is counted.
+    const auto txBlockSkipReason = [this]() -> QString {
+        return m_radio && !m_radio->backendCanTransmit()
+            ? QStringLiteral("the backend is receive-only") : QString();
+    };
+    const QString initialSkipReason = o.phase == Phase::Meters ? meterTxSkipReason()
+        : o.phase == Phase::Tx || o.phase == Phase::All ? txBlockSkipReason()
+        : QString();
+    // Nothing in a run that skips from the start can key, so it needs no TX setup.
+    const bool useTxSetup = initialSkipReason.isEmpty();
 
     SliceRunState state;
     const QScopedValueRollback trackSlice(m_sliceRun, &state);
@@ -3299,7 +3336,7 @@ QJsonObject RadioCertification::run(const Options& o)
     // A diagnostic cannot measure a chain that is injecting its own audio into
     // it ("no audio" has to mean it).
     bool quindarWas = false;
-    ClientQuindarTone* quindar = m_audio ? m_audio->clientQuindarTone() : nullptr;
+    ClientQuindarTone* quindar = useTxSetup && m_audio ? m_audio->clientQuindarTone() : nullptr;
     if (quindar) {
         quindarWas = quindar->isEnabled();
         quindar->setEnabled(false);
@@ -3312,7 +3349,7 @@ QJsonObject RadioCertification::run(const Options& o)
     // whatever RF power the operator had set, on the one verb that keys
     // repeatedly and unattended. That is the case the ceiling exists for.
     int powerToRestore = -1;
-    if (m_radio && o.maxRfPowerPercent >= 0) {
+    if (useTxSetup && m_radio && o.maxRfPowerPercent >= 0) {
         auto& tx = m_radio->transmitModel();
         const int current = tx.rfPower();
         if ((doTx || doMet) && current > o.maxRfPowerPercent
@@ -3335,10 +3372,13 @@ QJsonObject RadioCertification::run(const Options& o)
     // same instant the bug is introduced. Cheap insurance on the one verb whose
     // failure mode is a stuck transmitter.
     const auto cleanup = [&] {
-        keyViaOperatorPath(false);
-        if (m_audio) {
-            if (auto* tone = m_audio->clientTxTestTone())
-                tone->setEnabled(false);
+        if (useTxSetup) {
+            keyViaOperatorPath(false);
+            if (m_audio) {
+                if (auto* tone = m_audio->clientTxTestTone()) {
+                    tone->setEnabled(false);
+                }
+            }
         }
         if (m_audio && quindar)
             quindar->setEnabled(quindarWas);
@@ -3346,6 +3386,17 @@ QJsonObject RadioCertification::run(const Options& o)
         restoreDiagnosticSlice();
     };
     auto epilogue = qScopeGuard(cleanup);
+
+    const auto recordSkipped = [this](const QString& id, const QString& title,
+                                      const QString& reason) {
+        m_stages.append(QJsonObject{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("status"), QStringLiteral("skipped")},
+            {QStringLiteral("observation"), reason},
+            {QStringLiteral("measured"), QJsonObject{}},
+        });
+    };
 
     // RECEIVE FIRST WHEN BOTH ARE SELECTED, and not for tidiness. The wire's
     // handedness is ONE fact that both directions consume, and transmit cannot
@@ -3356,8 +3407,8 @@ QJsonObject RadioCertification::run(const Options& o)
         stageTuning(o);
         // In an `all` run the transmit block re-runs this, because by then the
         // receive stages have moved the dial. Running it twice would file two
-        // stages with the same id, so tune-only owns it when tx is not selected.
-        if (!doTx)
+        // stages with the same id, so tune owns it when that block will not run it.
+        if (!doTx || !useTxSetup)
             stageControlPlane(o);
     }
 
@@ -3368,7 +3419,7 @@ QJsonObject RadioCertification::run(const Options& o)
         stagePassbandAfterModeChange(o);
     }
 
-    if (doTx) {
+    if (doTx && useTxSetup) {
         // TX safety: re-establish the dial before anything keys. The RX stages park it
         // on the WWV reference carrier and restore only the mode, so keyed stages
         // would otherwise transmit out of band. Also gives
@@ -3380,6 +3431,20 @@ QJsonObject RadioCertification::run(const Options& o)
         stageCarrierSuppression(o);
         stageSideband(o);
         stageLifecycle(o);
+    } else if (doTx) {
+        // Every stage here keys, so none runs and none prepares a dial for one.
+        const std::pair<QString, QString> keyedTxStages[] = {
+            {QStringLiteral("dsp-liveness"), QStringLiteral("Audio reaches the modulator")},
+            {QStringLiteral("rf"), QStringLiteral("The radio actually produces RF")},
+            {QStringLiteral("carrier-suppression"),
+             QStringLiteral("Keyed with no audio produces no carrier")},
+            {QStringLiteral("sideband"),
+             QStringLiteral("Transmit/receive sideband AGREEMENT — not absolute correctness")},
+            {QStringLiteral("lifecycle"), QStringLiteral("Receive muting across the transmit cycle")},
+        };
+        for (const auto& [id, title] : keyedTxStages) {
+            recordSkipped(id, title, initialSkipReason);
+        }
     }
 
     if (doMet) {
@@ -3389,25 +3454,32 @@ QJsonObject RadioCertification::run(const Options& o)
         stageFrontEndInterlock();
         stageSquelchScale(o);
 
-        // THIS BLOCK KEYS TOO, so it needs the same dial guarantee the transmit
-        // block above established.
-        //
-        // stageMeterScale() and stageControlEffect() both transmit. Without this,
-        // `radiocert meters` standalone keyed on whatever the operator last tuned
-        // — the identical defect fixed for the transmit block, left in place for
-        // this one because the keying here is less obvious from the phase name.
-        // In an `all` run doTx has already done it, and re-running would file two
-        // stages under one id, so this mirrors doTune's guard.
-        if (!doTx) {
+        // Standalone keyed meter tests need a known dial. The TX phase of
+        // an all run has already established it.
+        if (!doTx && useTxSetup && meterTxSkipReason().isEmpty()) {
             stageControlPlane(o);
             stagePreconditions();
         }
-        // INVENTORY LAST. A transmit meter cannot have a value before anything
-        // has transmitted, so running the inventory first reports every TX meter
-        // as "never fed" — true, and useless. Exercise them, then take stock:
-        // what is still unfed after a keyed stage is genuinely unfed.
-        stageMeterScale(o);
-        stageControlEffect(o);
+
+        // Each stage spins the event loop, so check the captured authorization
+        // again before preparing the next stimulus.
+        const auto keyedSkipReason = [&] {
+            const QString reason = useTxSetup ? meterTxSkipReason() : initialSkipReason;
+            if (!reason.isEmpty() && m_keyedSkipReason.isEmpty()) {
+                m_keyedSkipReason = reason;
+            }
+            return reason;
+        };
+        if (const QString reason = keyedSkipReason(); reason.isEmpty()) {
+            stageMeterScale(o);
+        } else {
+            recordSkipped(QStringLiteral("meter-scale"),
+                          QStringLiteral("Meters read the right NUMBER, not just a number"),
+                          reason);
+        }
+        // Only the mic-gain half of control-effect keys; its RF gain probe receives.
+        stageControlEffect(o, keyedSkipReason());
+        // After the keyed stages: a TX meter has no value until something has transmitted.
         stageMeterInventory();
     }
 

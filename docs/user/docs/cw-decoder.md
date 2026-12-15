@@ -89,7 +89,7 @@ The neural decoders are not available on Intel Macs; there the selector does not
 
 The decoder processes the received audio on a separate worker thread. It detects the dominant tone frequency, then uses a Goertzel filter and timing analysis to decode Morse characters.
 
-- **Auto pitch detection** within the pitch search range
+- **Auto pitch detection** within the pitch search range. In ggmorse, those bounds also set the decoder's input filter cutoffs.
 - **Auto speed detection** within the speed search range
 - **Cost function**: measures how well the detected on/off timing matches ideal Morse ratios; this drives the confidence colors
 
@@ -136,7 +136,7 @@ Decoded text is published to the MQTT topic `aethersdr/cw/decode`, one JSON mess
 | **Sens** | 0–100. Hides low-confidence characters: 0 shows everything, higher values show only confident decodes. Each decoder has its own setting: ggmorse starts at 30, DeepFist and DeepCW at 0. |
 | **🔒P** | Lock the decoder's pitch at the current value |
 | **🔒S** | Lock the decoder's speed at the current WPM |
-| **Pitch** | Pitch search range, 300–1200 Hz (default 500–700 Hz), remembered and the same on every pan. When the CW pitch changes, or when you connect to the radio, the range moves to the pitch ±150 Hz, unless it already covers the pitch; then it stays as you set it. |
+| **Pitch** | Pitch search range, 300–1200 Hz (default 500–700 Hz), at least 50 Hz wide: dragging one end toward the other pushes the other end along. Remembered and the same on every pan. When the CW pitch changes, or when you connect to the radio, the range moves to the pitch ±150 Hz, unless it already covers the pitch; then it stays as you set it. |
 | **WPM** | Speed search range, 5–60 WPM (default 15–40 WPM), remembered and the same on every pan |
 | **CPY ALL** / **CPY VIS** | Copy all decoded text, or just the visible text, to the clipboard |
 | **A− / A+** | Decoded-text size (8–32 px), remembered |

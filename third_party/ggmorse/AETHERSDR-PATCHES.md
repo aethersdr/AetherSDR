@@ -2,7 +2,7 @@
 
 The source snapshot is pinned to ggerganov/ggmorse commit
 `8fb433d6cd6a71940f51b5724663ec0c75bf0b62` (see `COMMIT`). AetherSDR carries
-three local changes to the otherwise exact upstream snapshot:
+four local changes to the otherwise exact upstream snapshot:
 
 1. `src/ggmorse.cpp`: Æ, Ø and Å added to the Morse alphabet as Latin-1
    `0xC6`, `0xD8` and `0xC5` — Æ `·−·−` (also Ä), Ø `−−−·` (also Ö),
@@ -21,6 +21,13 @@ three local changes to the otherwise exact upstream snapshot:
 3. `src/ggmorse.cpp`: the decode loop no longer writes decoded characters,
    `?` and word spacing to stdout (`printf` / `fflush(stdout)`); `rxData` is
    the output, and the stdout copy filled CI logs with test Morse (#5745).
+4. `src/ggmorse.cpp`: `setParametersDecode()` builds the high-pass and
+   low-pass filters from the supplied pitch bounds; upstream builds them from
+   the bounds being replaced, so the cutoffs lag one range behind the pitch
+   search. The high-pass is off (`Filter::None`) while the lower bound is at or
+   above 2 kHz, the Nyquist frequency of the 4 kHz base rate it runs at, where
+   the first-order design is unstable; the TX decoder's range is its pitch
+   ± 150 Hz, and CW pitch goes to 6000 Hz (#5745).
 
 ## When refreshing ggmorse
 

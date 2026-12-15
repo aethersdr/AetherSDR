@@ -705,6 +705,18 @@ int main(int argc, char** argv)
         check(Access::queueDepth(backend) == 0 && !Access::sent(backend, buildFrameSub(
                   0x50, 0x29, 1, std::array<std::uint8_t,3>{0x1a, 3, 0x30})),
               "desktop mode normalization preserves the radio's saved filter width");
+        const auto beforeAdaptive = backend.capabilities();
+        for (int rx : {0, 1}) {
+            for (int high : {1800, 2200, 2600}) {
+                backend.requestSliceFilter(rx, {300, high, SliceFilterRequest::Origin::Adaptive});
+            }
+        }
+        const auto afterAdaptive = backend.capabilities();
+        check(Access::queueDepth(backend) == 0
+                  && afterAdaptive.filterControlForSlice(0) == beforeAdaptive.filterControlForSlice(0)
+                  && afterAdaptive.filterControlForSlice(1) == beforeAdaptive.filterControlForSlice(1),
+              "adaptive requests neither queue writes nor alter either receiver's saved FIL width");
+        Access::clearCommands(backend);
         backend.setSliceFilterPreset(1, 3);
         Access::pump(backend);
         check(Access::sent(backend, buildFrameSub(0x50, 0x26, 1, std::array<std::uint8_t,3>{1, 0, 3})),

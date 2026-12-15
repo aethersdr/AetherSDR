@@ -5,6 +5,7 @@
 #include "models/HostCwTextKeyer.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 
@@ -264,6 +265,14 @@ bool rfGainRangeKnown(const PanadapterModel& pan)
 double panGainToRfLevel(int gain, int low, int high)
 {
     return qBound(0.0, static_cast<double>(gain - low) / (high - low), 1.0);
+}
+
+// The APF control actions' rule: the radio's peaking filter and a CW slice.
+bool apfAvailable(const RadioModel* model, const SliceModel& slice)
+{
+    return model
+        && receiveDspActionAvailable(model->backendCapabilities(),
+                                     ReceiveDspControl::Feature::Apf, slice.mode());
 }
 
 } // namespace
@@ -1728,6 +1737,8 @@ QString RigctlProtocol::cmdSetLevel(const QString& args)
         return rprt(0);
     }
     if (level == "APF") {
+        if (!apfAvailable(m_model, *slice))
+            return rprt(-11);   // RIG_ENAVAIL
         const int lvl = qBound(0, qRound(val * 100.0), 100);
         QMetaObject::invokeMethod(slice, [slice, lvl]() {
             slice->setApfLevel(lvl);
@@ -2068,7 +2079,10 @@ QString RigctlProtocol::cmdSetFunc(const QString& args)
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setAnf(on); }, Qt::QueuedConnection);
         return rprt(0);
     }
+    // APF ON needs the radio's peaking filter and a CW slice; OFF is accepted.
     if (func == "APF") {
+        if (on && !apfAvailable(m_model, *slice))
+            return rprt(-11);   // RIG_ENAVAIL
         QMetaObject::invokeMethod(slice, [slice, on]() { slice->setApf(on); }, Qt::QueuedConnection);
         return rprt(0);
     }

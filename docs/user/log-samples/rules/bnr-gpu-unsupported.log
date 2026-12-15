@@ -6,3 +6,4 @@
 [09:14:02.141] INF aether.sysinfo: Speech engine CPU baseline: x86-64-v3
 [09:14:02.152] DBG default: Starting AetherSDR 26.10.1
 [09:51:00.000] WRN aether.audio: AudioEngine: NVIDIA AFX denoiser unavailable for "RX" - NvAFX_Load() failed (GPU unsupported or model incompatible)
+[09:51:01.000] WRN aether.nvafx: NvidiaAfxPack: install failed: no supported NVIDIA GPU found
