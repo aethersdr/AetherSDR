@@ -1,8 +1,14 @@
+#include "core/ClientComp.h"
+#include "core/ClientEq.h"
+#include "core/ClientFinalLimiter.h"
+#include "core/ClientPudu.h"
+#include "core/ClientQuindarTone.h"
+#include "core/ClientReverb.h"
 #include "core/ClientTube.h"
+#include "core/ClientTxTestTone.h"
 #include "core/RNNoiseFilter.h"
 #include "core/Resampler.h"
 #include "core/TxChainLayout.h"
-#include "core/ClientFinalLimiter.h"
 #include "core/TxVoiceProcessor.h"
 
 #include <QByteArray>
@@ -31,6 +37,11 @@ public:
         TxVoiceProcessor& processor, int leftFrames, int rightFrames)
     {
         return processor.reconcileEgressFrameCounts(leftFrames, rightFrames);
+    }
+
+    static bool hasIndependentRightEgress(const TxVoiceProcessor& processor)
+    {
+        return bool(processor.m_outputRightResampler);
     }
 
     static void dirtyEgressResamplerHistories(TxVoiceProcessor& processor)
@@ -554,6 +565,123 @@ void test48kBypassAndMeasurementBoundaries()
     report("mono voice remains duplicated stereo through egress",
            duplicatedStereo(processor.transportFloat32Stereo(), true)
                && duplicatedStereo(transportOutput, false));
+}
+
+void testDuplicatedMonoEgressMatchesStereo()
+{
+    using Egress = TxVoiceProcessor::Egress;
+    using Stage = TxVoiceProcessor::Stage;
+
+    struct VoiceStrip {
+        AetherSDR::ClientEq eq;
+        AetherSDR::ClientComp comp;
+        ClientTube tube;
+        AetherSDR::ClientPudu pudu;
+        AetherSDR::ClientReverb reverb;
+        AetherSDR::ClientFinalLimiter limiter;
+        AetherSDR::ClientTxTestTone tone;
+        AetherSDR::ClientQuindarTone quindar;
+        RNNoiseFilter rnnoise{RNNoiseFilter::OutputMode::ProcessedMono,
+                              RNNoiseFilter::RateDomain::Native48k};
+        TxVoiceProcessor processor;
+
+        explicit VoiceStrip(Egress mode) : processor(mode)
+        {
+            eq.setEnabled(true);
+            eq.setMasterGain(0.8f);
+            comp.setEnabled(true);
+            comp.setPhaseRotatorStages(4);
+            tube.setEnabled(true);
+            tube.setDriveDb(12.0f);
+            pudu.setEnabled(true);
+            reverb.setEnabled(true);
+            reverb.setMix(0.42f);
+            limiter.setEnabled(true);
+            quindar.setEnabled(true);
+            processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, &limiter, &tone, &quindar});
+            processor.setRnnoise(&rnnoise);
+            processor.setRnnoiseEnabled(true);
+        }
+    };
+
+    for (const int rate : {24000, 44100, 48000, 96000}) {
+        VoiceStrip baseline(Egress::Stereo);
+        VoiceStrip mono(Egress::DuplicatedMono);
+        const std::vector order{Stage::Tube, Stage::Eq, Stage::Comp, Stage::Enh, Stage::Reverb};
+        uint64_t stages = 0;
+        const bool ready = AetherSDR::TxChainLayout::pack(order, stages)
+            && baseline.processor.prepare(rate, 480)
+            && mono.processor.prepare(rate, 480);
+        baseline.processor.setStageOrder(stages);
+        mono.processor.setStageOrder(stages);
+        bool equal = ready;
+        qsizetype bytes = 0;
+
+        for (int block = 0; block < 36; ++block) {
+            const int frames = block % 3 == 0 ? 701 : 321;
+            const bool useFloat = block % 2 == 0;
+            QByteArray paired;
+            if (useFloat) {
+                const auto samples = makeFloatStereoTone(frames, rate, 937.0f);
+                paired = QByteArray(reinterpret_cast<const char*>(samples.data()),
+                                    static_cast<qsizetype>(samples.size() * sizeof(float)));
+            } else {
+                paired = makeCanonicalTone(frames, rate, 937.0f);
+            }
+            QByteArray single = paired;
+
+            if (block == 8) {
+                baseline.quindar.startIntro();
+                mono.quindar.startIntro();
+            }
+            if (block == 18) {
+                baseline.tone.setEnabled(true);
+                mono.tone.setEnabled(true);
+            }
+            if (block == 28) {
+                baseline.quindar.startOutro();
+                mono.quindar.startOutro();
+            }
+
+            const bool stereoOk = useFloat ? baseline.processor.processCapturedFloat32(paired)
+                                           : baseline.processor.processCapturedInt16(paired);
+            const bool monoOk = useFloat ? mono.processor.processCapturedFloat32(single)
+                                         : mono.processor.processCapturedInt16(single);
+            equal &= stereoOk == monoOk && single == paired
+                && mono.processor.transportFloat32Stereo() == baseline.processor.transportFloat32Stereo();
+            if (monoOk) {
+                bytes += single.size();
+            }
+        }
+
+        report("mic egress matches the independent resamplers sample for sample",
+               equal && bytes > 0, std::to_string(rate) + " Hz");
+        report("mono egress has one SRC and the same configured latency",
+               AetherSDR::TxVoiceProcessorTestAccess::hasIndependentRightEgress(baseline.processor)
+                   && !AetherSDR::TxVoiceProcessorTestAccess::hasIndependentRightEgress(mono.processor)
+                   && mono.processor.latencyFrames() == baseline.processor.latencyFrames(),
+               std::to_string(rate) + " Hz");
+    }
+}
+
+void testDefaultEgressPreservesStereo()
+{
+    constexpr int frames = 4800;
+    std::vector<float> input = makeFloatStereoTone(frames, 48000, 750.0f);
+    for (int i = 0; i < frames; ++i) {
+        input[2 * i + 1] = -input[2 * i];
+    }
+    TxVoiceProcessor processor;
+    QByteArray output;
+    const bool processed = processor.prepare(48000, frames)
+        && processor.processFloat48(input.data(), frames, output);
+    const QByteArray& stereo = processor.transportFloat32Stereo();
+    const float* samples = reinterpret_cast<const float*>(stereo.constData());
+    bool opposite = processed && leftChannelRms(stereo, 100) > 0.05;
+    for (qsizetype i = 0; i < stereo.size() / static_cast<qsizetype>(sizeof(float)); i += 2) {
+        opposite &= std::abs(samples[i] + samples[i + 1]) < 1e-6f;
+    }
+    report("the default offline path preserves non-mono stereo at egress", opposite);
 }
 
 void testDeviceRateNormalization()
@@ -1240,6 +1368,8 @@ int main()
     testResamplerResetRestoresFreshState();
     testStereoEgressMismatchSalvagesAndRealigns();
     test48kBypassAndMeasurementBoundaries();
+    testDuplicatedMonoEgressMatchesStereo();
+    testDefaultEgressPreservesStereo();
     testDeviceRateNormalization();
     testFloat48OfflineEntryAvoidsInputQuantization();
     testCapturedFloat32EntryAvoidsInputQuantization();
