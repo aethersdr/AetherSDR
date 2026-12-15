@@ -557,6 +557,30 @@ static int thumbDV_writeSerial( FT_HANDLE handle , unsigned char * buffer, uint3
     return status;
 }
 
+static BOOL _thumbDVHasAmbe3000ProductId(const unsigned char* data, size_t length)
+{
+    static const char family[] = "AMBE3000";
+    const size_t family_length = sizeof(family) - 1U;
+    const size_t max_product_id_bytes = 16U;
+    if (length <= family_length || memcmp(data, family, family_length) != 0) {
+        return FALSE;
+    }
+
+    // DVSI bounds the NUL-terminated product ID to 16 bytes. A variant
+    // suffix may follow the family name before the terminator.
+    const size_t limit = length < max_product_id_bytes ? length : max_product_id_bytes;
+    for (size_t i = family_length; i < limit; ++i) {
+        const unsigned char ch = data[i];
+        if (ch == '\0') {
+            return TRUE;
+        }
+        if (!(ch >= 'A' && ch <= 'Z') && !(ch >= '0' && ch <= '9')) {
+            return FALSE;
+        }
+    }
+    return FALSE;
+}
+
 static int _check_serial( FT_HANDLE handle )
 {
 	int ret  = 0;
@@ -908,6 +932,11 @@ int thumbDV_processSerial( FT_HANDLE handle )
     if ( packet_type == AMBE3000_CTRL_PKT_TYPE ) {
         if ( respLen >= AMBE3000_HEADER_LEN + 1U ) {
             _last_control_field = buffer[AMBE3000_HEADER_LEN];
+            if (_last_control_field == 0x30U
+                    && !_thumbDVHasAmbe3000ProductId(buffer + AMBE3000_HEADER_LEN + 1U,
+                                                     respLen - AMBE3000_HEADER_LEN - 1U)) {
+                _last_control_field = 0xffU;
+            }
         }
         thumbDV_dump( ANSI_YELLOW "Serial data" ANSI_WHITE, buffer, respLen );
     } else if ( packet_type == AMBE3000_CHAN_PKT_TYPE ) {

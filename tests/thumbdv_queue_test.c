@@ -32,6 +32,9 @@ void sched_waveform_setHandle(FT_HANDLE * handle)
 #if defined(__linux__)
 typedef struct fake_dv3000 {
     int master_fd;
+    const unsigned char * product_id;
+    size_t product_id_size;
+    int product_id_parity;
     // atomic, not volatile: volatile is not a synchronization primitive and
     // TSan (rightly) reports the main thread's store racing this thread's
     // load. responses is written by this thread only and read by main only
@@ -80,52 +83,90 @@ static void * fake_dv3000_thread(void * opaque)
             continue;
         }
 
-        const unsigned char response[5] = {
+        unsigned char response[32] = {
             0x61U, 0x00U, 0x01U, 0x00U,
             payload[0] == 0x33U ? 0x39U : payload[0]
         };
-        if (write(fake->master_fd, response, sizeof(response))
-            == (ssize_t)sizeof(response)) {
+        size_t response_size = 5U;
+        if (payload[0] == 0x30U && fake->product_id_size != 0U) {
+            memcpy(response + response_size, fake->product_id, fake->product_id_size);
+            response_size += fake->product_id_size;
+            const size_t parity_size = fake->product_id_parity ? 2U : 0U;
+            response[2] = (unsigned char)(response_size - 4U + parity_size);
+            if (fake->product_id_parity) {
+                response[response_size++] = 0x2fU;
+                unsigned char parity = 0U;
+                for (size_t i = 1U; i < response_size; ++i) {
+                    parity ^= response[i];
+                }
+                response[response_size++] = parity;
+            }
+        }
+        if (write(fake->master_fd, response, response_size) == (ssize_t)response_size) {
             fake->responses++;
         }
     }
     return NULL;
 }
 
-static int test_serial_probe(void)
+static int test_product_id_probe(const unsigned char * product_id, size_t product_id_size,
+                                 int with_parity, int expect_verified)
 {
-    int failed = 0;
-    FT_HANDLE missing_handle = NULL;
-    const FT_STATUS missing_status = FT_OpenEx(
-        "/definitely/not/a/thumbdv", FT_OPEN_BY_SERIAL_NUMBER, &missing_handle);
-    failed += missing_status != FT_DEVICE_NOT_FOUND;
-    failed += strstr(AetherSerial_GetLastError(), "No such file") == NULL;
-
     int master_fd = -1;
     int slave_fd = -1;
     char slave_name[256] = {0};
     if (openpty(&master_fd, &slave_fd, slave_name, NULL, NULL) != 0) {
-        return failed + 1;
+        return 1;
     }
 
-    fake_dv3000 fake = { .master_fd = master_fd, .stop = 0, .responses = 0U };
+    fake_dv3000 fake = {
+        .master_fd = master_fd,
+        .product_id = product_id,
+        .product_id_size = product_id_size,
+        .product_id_parity = with_parity,
+        .stop = 0
+    };
     pthread_t fake_thread;
     if (pthread_create(&fake_thread, NULL, fake_dv3000_thread, &fake) != 0) {
         close(master_fd);
         close(slave_fd);
-        return failed + 1;
+        return 1;
     }
 
     setenv("AETHER_DV_THUMBDV_SERIAL", slave_name, 1);
-    failed += thumbDV_probeConfiguredSerial() != 0;
+    const int verified = thumbDV_probeConfiguredSerial() == 0;
+    const int unexpected_result = verified != expect_verified;
+    if (unexpected_result) {
+        fprintf(stderr, "ThumbDV product-ID test (%zu bytes, parity %d): wanted %d, got %d\n",
+                product_id_size, with_parity, expect_verified, verified);
+    }
     unsetenv("AETHER_DV_THUMBDV_SERIAL");
 
     atomic_store(&fake.stop, 1);
     pthread_join(fake_thread, NULL);
     // Read the count only after the join: the fake thread is the sole writer.
-    failed += fake.responses < 2U;
     close(master_fd);
     close(slave_fd);
+    return unexpected_result + (fake.responses < 2U);
+}
+
+static int test_serial_probe(void)
+{
+    FT_HANDLE missing_handle = NULL;
+    const FT_STATUS missing_status = FT_OpenEx(
+        "/definitely/not/a/thumbdv", FT_OPEN_BY_SERIAL_NUMBER, &missing_handle);
+    int failed = missing_status != FT_DEVICE_NOT_FOUND;
+    failed += strstr(AetherSerial_GetLastError(), "No such file") == NULL;
+
+    static const unsigned char ambe3000[] = "AMBE3000";
+    static const unsigned char ambe3000_satf[] = "AMBE3000SATF";
+    static const unsigned char other_product[] = "Other UART";
+    failed += test_product_id_probe(ambe3000, sizeof(ambe3000), 0, 1);
+    failed += test_product_id_probe(ambe3000_satf, sizeof(ambe3000_satf), 1, 1);
+    failed += test_product_id_probe(NULL, 0U, 0, 0);
+    failed += test_product_id_probe(other_product, sizeof(other_product), 0, 0);
+    failed += test_product_id_probe(ambe3000, sizeof(ambe3000) - 1U, 0, 0);
+    failed += test_product_id_probe(ambe3000, sizeof(ambe3000) - 1U, 1, 0);
     return failed;
 }
 #endif

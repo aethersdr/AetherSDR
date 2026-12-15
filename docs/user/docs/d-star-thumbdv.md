@@ -37,7 +37,7 @@ Open **Tools → Waveforms...** and find the **D-STAR** card under **Local Digit
 | **Station and routing** | **MYCALL**, **Suffix**, **URCALL**, **RPT1**, **RPT2** and a 20-character **Message**. |
 | **Advanced** | The helper's executable path. Leave it blank to use the bundled helper. |
 
-- A ThumbDV is only saved once it has answered with a valid DV3000 reply, so a wrong serial port is never remembered by mistake.
+- AetherSDR automatically selects a ThumbDV after it acknowledges reset and reports an AMBE-3000 product ID. USB information helps AetherSDR find ports to check.
 - **MYCALL** defaults to the radio's callsign. It must be 3–8 letters and digits, containing at least one of each. Suffix, routing and message fields are checked before the helper starts, so a malformed header is never transmitted.
 - The default route is **CQCQCQ / DIRECT / DIRECT** (URCALL / RPT1 / RPT2).
 
