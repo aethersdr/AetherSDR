@@ -67,7 +67,7 @@ AudioFormatNegotiator::SampleFmt fromQt(QAudioFormat::SampleFormat f);
 // Build a concrete QAudioFormat from a negotiator candidate/result.
 QAudioFormat makeFormat(int rate, AudioFormatNegotiator::SampleFmt fmt, int channels);
 
-// Local playback prefers stereo and uses one channel for mono-only Linux outputs.
+// AudioFormatNegotiator::localPlaybackChannels() for this device on the host OS.
 int localPlaybackChannels(const QAudioDevice& dev);
 
 } // namespace AudioDeviceNegotiator

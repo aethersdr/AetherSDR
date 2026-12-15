@@ -1,4 +1,6 @@
 #include "core/WaveOutWriter.h"
+#include "core/AudioDeviceNegotiator.h"
+#include "core/LocalPlaybackPcm.h"
 #include "core/LogManager.h"
 #include <QMediaDevices>
 #include <algorithm>
@@ -68,22 +70,33 @@ bool WaveOutWriter::open(const QString& deviceId, int sampleRate, int channelCou
         }
     }
     if (found.isNull()) {
+        m_errorString = QStringLiteral("output %1 was not found").arg(deviceId);
         qCDebug(lcAudio) << "WaveOutWriter::open: device not found —" << deviceId;
         return false;
     }
+    return openDevice(found, sampleRate, channelCount);
+}
 
-    // Prefer Float32 — universally supported by all Qt audio backends and
-    // virtual audio cables. Fall back to the device's preferred format only
-    // if Float32 is somehow not available.
+bool WaveOutWriter::openDevice(const QAudioDevice& found, int sampleRate, int channelCount)
+{
+    close();
+    m_errorString.clear();
+
+    const int sinkChannels = channelCount == 2
+        ? AudioDeviceNegotiator::localPlaybackChannels(found)
+        : channelCount;
     QAudioFormat fmt;
     fmt.setSampleRate(sampleRate);
-    fmt.setChannelCount(channelCount);
+    fmt.setChannelCount(sinkChannels);
     fmt.setSampleFormat(QAudioFormat::Float);
 
     if (!found.isFormatSupported(fmt)) {
-        qCDebug(lcAudio) << "WaveOutWriter::open: Float32 not supported by"
-                         << found.description() << "— falling back to preferred format";
-        fmt = found.preferredFormat();
+        m_errorString = QStringLiteral("output \"%1\" does not take %2 Hz %3-channel Float audio")
+                            .arg(found.description())
+                            .arg(sampleRate)
+                            .arg(sinkChannels);
+        qCWarning(lcAudio).noquote() << "WaveOutWriter:" << m_errorString;
+        return false;
     }
 
     m_sink = new QAudioSink(found, fmt, this);
@@ -92,13 +105,17 @@ bool WaveOutWriter::open(const QString& deviceId, int sampleRate, int channelCou
     m_io = m_sink->start();
 
     if (!m_io || m_sink->error() != QAudio::NoError) {
-        qCDebug(lcAudio) << "WaveOutWriter::open: QAudioSink::start() failed, error="
-                         << m_sink->error();
+        m_errorString = QStringLiteral("output \"%1\" failed to start (error %2)")
+                            .arg(found.description())
+                            .arg(static_cast<int>(m_sink->error()));
+        qCWarning(lcAudio).noquote() << "WaveOutWriter:" << m_errorString;
         delete m_sink;
         m_sink = nullptr;
         m_io   = nullptr;
         return false;
     }
+    m_sourceChannels.store(channelCount, std::memory_order_relaxed);
+    m_sinkChannels.store(sinkChannels, std::memory_order_relaxed);
 
     // Drive writes at 10 ms intervals: each tick asks the sink how many bytes
     // it can accept (bytesFree) and serves exactly that many from the ring
@@ -131,12 +148,23 @@ void WaveOutWriter::close()
         m_io   = nullptr;
     }
     m_deviceName.clear();
+    m_sourceChannels.store(0, std::memory_order_relaxed);
+    m_sinkChannels.store(0, std::memory_order_relaxed);
     qCDebug(lcAudio) << "WaveOutWriter closed";
 }
 
 void WaveOutWriter::write(const QByteArray& pcm)
 {
     if (pcm.isEmpty()) return;
+    if (m_sourceChannels.load(std::memory_order_relaxed) == 2
+        && m_sinkChannels.load(std::memory_order_relaxed) == 1) {
+        const qsizetype frames = pcm.size() / qsizetype(2 * sizeof(float));
+        QByteArray mono(frames * qsizetype(sizeof(float)), Qt::Uninitialized);
+        LocalPlaybackPcm::foldFloatStereoToMono(reinterpret_cast<const float*>(pcm.constData()),
+                                                frames, reinterpret_cast<float*>(mono.data()));
+        m_ring.write(mono.constData(), static_cast<int>(mono.size()));
+        return;
+    }
     m_ring.write(pcm.constData(), pcm.size());
 }
 

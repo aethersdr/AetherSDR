@@ -1,6 +1,7 @@
 #include "ClientPuduMonitor.h"
 #include "AudioDeviceNegotiator.h"
 #include "AudioSummaryLogger.h"
+#include "LocalPlaybackPcm.h"
 #include "Resampler.h"
 
 #include <QAudioDevice>
@@ -249,13 +250,7 @@ void ClientPuduMonitor::startPlayback()
         // the ladder and the sink is opened in pull mode against the result.
         if (!preparePlaybackPcm(c.sampleRate())) continue;
         if (channels == 1) {
-            const qsizetype frames = m_playPcm.size() / kBytesPerFrame;
-            auto* pcm = reinterpret_cast<int16_t*>(m_playPcm.data());
-            for (qsizetype i = 0; i < frames; ++i) {
-                const int sum = int(pcm[2 * i]) + int(pcm[2 * i + 1]);
-                pcm[i] = static_cast<int16_t>(sum / 2);
-            }
-            m_playPcm.resize(frames * sizeof(int16_t));
+            LocalPlaybackPcm::foldInt16StereoToMono(m_playPcm);
         }
         if (c.sampleFormat() == QAudioFormat::Float) {
             const qsizetype samples = m_playPcm.size() / sizeof(int16_t);

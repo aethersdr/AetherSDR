@@ -179,10 +179,11 @@ QString formatCwSidetone(const CwSidetoneSummary& summary)
 {
     QStringList lines;
     lines << QStringLiteral("Audio CW sidetone summary:")
-          << QStringLiteral("  backend=\"%1\" %2 rate=%3Hz path=%4")
+          << QStringLiteral("  backend=\"%1\" %2 rate=%3Hz channels=%4 path=%5")
                  .arg(valueOrUnknown(summary.backend),
                       field(QStringLiteral("device"), summary.deviceDescription))
                  .arg(summary.sampleRate)
+                 .arg(summary.channelCount)
                  .arg(valueOrUnknown(summary.timingPath))
           << QStringLiteral("  %1").arg(fallbackText(summary.fallbackOccurred,
                                                      summary.fallbackReason));

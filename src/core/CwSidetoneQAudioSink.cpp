@@ -1,6 +1,7 @@
 #include "CwSidetoneQAudioSink.h"
 #include "AudioDeviceNegotiator.h"
 #include "CwSidetoneGenerator.h"
+#include "LocalPlaybackPcm.h"
 #include "LogManager.h"
 
 #include <QAudioFormat>
@@ -9,8 +10,6 @@
 #include <QIODevice>
 #include <QMediaDevices>
 #include <QTimer>
-
-#include <algorithm>
 
 namespace AetherSDR {
 
@@ -135,22 +134,13 @@ void CwSidetoneQAudioSink::onTimerTick()
         m_edgeProbe.scan(reinterpret_cast<const float*>(chunk.constData()), frames, m_channels);
         m_device->write(chunk);
     } else {
-        const qsizetype scratchBytes = qsizetype(frames) * m_channels * qsizetype(sizeof(float));
-        if (m_scratch.size() < scratchBytes) m_scratch.resize(scratchBytes);
-        auto* fbuf = reinterpret_cast<float*>(m_scratch.data());
-        const int samples = frames * m_channels;
-        std::fill_n(fbuf, samples, 0.0f);
-        m_generator->process(fbuf, frames, m_channels);
-        m_edgeProbe.scan(fbuf, frames, m_channels);
-
         QByteArray chunk(byteCount, Qt::Uninitialized);
-        auto* ibuf = reinterpret_cast<int16_t*>(chunk.data());
-        for (int i = 0; i < samples; ++i) {
-            float s = fbuf[i];
-            if (s >  1.0f) s =  1.0f;
-            if (s < -1.0f) s = -1.0f;
-            ibuf[i] = static_cast<int16_t>(s * 32767.0f);
-        }
+        LocalPlaybackPcm::renderFloatToInt16(
+            m_scratch, frames * m_channels, reinterpret_cast<int16_t*>(chunk.data()),
+            [this, frames](float* fbuf) {
+                m_generator->process(fbuf, frames, m_channels);
+                m_edgeProbe.scan(fbuf, frames, m_channels);
+            });
         m_device->write(chunk);
     }
 }

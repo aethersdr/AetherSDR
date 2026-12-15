@@ -1,4 +1,5 @@
 #include "CwSidetonePortAudioSink.h"
+#include "AudioFormatNegotiator.h"
 #include "CwSidetoneDeviceMatch.h"
 #include "CwSidetoneGenerator.h"
 #include "LogManager.h"
@@ -430,10 +431,8 @@ bool CwSidetonePortAudioSink::start(const QAudioDevice& device,
     // device explicitly rejects 48 kHz.
     PaStreamParameters outParams{};
     outParams.device = devIdx;
-    outParams.channelCount = 2;
-#ifdef Q_OS_LINUX
-    if (devInfo->maxOutputChannels == 1) { outParams.channelCount = 1; }
-#endif
+    outParams.channelCount = AudioFormatNegotiator::localPlaybackChannels(
+        devInfo->maxOutputChannels, AudioFormatNegotiator::hostTargetOs());
     outParams.sampleFormat = paFloat32;
     outParams.hostApiSpecificStreamInfo = nullptr;
 

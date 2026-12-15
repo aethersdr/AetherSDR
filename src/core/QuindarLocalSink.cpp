@@ -107,6 +107,7 @@ bool QuindarLocalSink::start(const QAudioDevice& device,
         return false;
     }
     m_actualRate = fmt.sampleRate();
+    m_channels = fmt.channelCount();
     m_tone = tone;
 
     if (!m_timer) {
@@ -138,8 +139,7 @@ void QuindarLocalSink::onTimerTick()
     if (!m_sink || !m_device || !m_tone) return;
     const qsizetype freeBytes = m_sink->bytesFree();
     if (freeBytes <= 0) return;
-    const QAudioFormat format = m_sink->format();
-    const qsizetype frameBytes = format.bytesPerFrame();
+    const qsizetype frameBytes = qsizetype(m_channels) * qsizetype(sizeof(float));
     const qsizetype byteCount = (freeBytes / frameBytes) * frameBytes;
     if (byteCount == 0) return;
 
@@ -152,8 +152,7 @@ void QuindarLocalSink::onTimerTick()
     // Disengaging, leaves it as zeros otherwise.  Identical waveform
     // to what the TX-stream insertion produces, so the operator hears
     // exactly what the radio is transmitting.
-    m_tone->processSidetone(buf, frames, static_cast<double>(m_actualRate),
-                           format.channelCount());
+    m_tone->processSidetone(buf, frames, static_cast<double>(m_actualRate), m_channels);
 
     m_device->write(chunk);
 }

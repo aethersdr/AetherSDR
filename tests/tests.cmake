@@ -8104,7 +8104,7 @@ target_link_libraries(cw_sidetone_device_match_test PRIVATE Qt6::Core)
 add_test(NAME cw_sidetone_device_match_test COMMAND cw_sidetone_device_match_test)
 
 # The env-gated sample-exact edge probe both sidetone sinks feed (#5200). No
-# PortAudio and no audio device: scan() takes a plain interleaved stereo float
+# PortAudio and no audio device: scan() takes a plain interleaved float
 # buffer, so the instrument is a pure function of its samples and runs on every
 # runner. The load-bearing row is the empty-stream reset — dump() used to skip
 # its reset when a stream recorded no edges, leaking that stream's whole sample
@@ -8114,6 +8114,23 @@ add_executable(cw_sidetone_edge_probe_test tests/cw_sidetone_edge_probe_test.cpp
 target_include_directories(cw_sidetone_edge_probe_test PRIVATE src)
 target_link_libraries(cw_sidetone_edge_probe_test PRIVATE Qt6::Core)
 add_test(NAME cw_sidetone_edge_probe_test COMMAND cw_sidetone_edge_probe_test)
+
+# The PCM layouts the local playback sinks write on a mono-only output (#7618):
+# the (L+R)/2 folds, the WAV player's mono-to-sink layout, and the sidetone's
+# Int16 render, whose reused scratch must not replay the last block while idle.
+# Header-only and device-free.
+add_executable(local_playback_pcm_test tests/local_playback_pcm_test.cpp)
+target_include_directories(local_playback_pcm_test PRIVATE src)
+target_link_libraries(local_playback_pcm_test PRIVATE Qt6::Core)
+add_test(NAME local_playback_pcm_test COMMAND local_playback_pcm_test)
+
+# The WFM output refuses a device that does not take its 48 kHz Float layout
+# instead of opening another format. A null QAudioDevice stands in for the
+# refusing output, so no audio server is reached.
+add_executable(wave_out_writer_test tests/wave_out_writer_test.cpp)
+target_include_directories(wave_out_writer_test PRIVATE src)
+target_link_libraries(wave_out_writer_test PRIVATE aethercore Qt6::Core Qt6::Multimedia)
+add_test(NAME wave_out_writer_test COMMAND wave_out_writer_test)
 
 # #4281 — who owns the Client-Side QSO recorder's TX slot. Pure, header-only,
 # so the truth table is a compile-time assertion; the run-time rows carry the
