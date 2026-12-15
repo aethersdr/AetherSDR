@@ -43,7 +43,7 @@ bool confirm(QWidget* parent, const QString& backupDir, const QStringList& paths
                + QStringLiteral(
                    "QPushButton { padding: 6px 18px; }"
                    "QPushButton:default { color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
-                   "QPushButton[role=\"destructive\"] { color: {{color.canon.sparkGold}}; }");
+                   "QPushButton[role=\"destructive\"] { color: {{color.accent.danger}}; }");
     });
 
     auto* root = new QVBoxLayout(dlg.bodyWidget());

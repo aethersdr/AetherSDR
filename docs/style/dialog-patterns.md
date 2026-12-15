@@ -281,7 +281,7 @@ A question or notice from a canon window uses `CanonMessageBox`
 with the title as a canon header, the text, optional further text, and the
 buttons at the bottom right. `clickedButton()` names the button clicked and is
 null when the box is closed any other way; the default button is outlined in
-cyan and a destructive one is drawn in gold. `setDetailedText()` adds a
+cyan and a destructive one uses `color.accent.danger`. `setDetailedText()` adds a
 read-only list to scroll and copy below the texts, in place of `QMessageBox`'s
 detailed text. The CTR2 window's questions, the Keyboard Shortcuts editor's
 questions, the Net Scheduler's, Profile Manager's and MIDI Controller Mapping's questions and notices, and Reset Settings' failure notice use it. Reset Settings'

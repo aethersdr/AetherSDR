@@ -41,7 +41,7 @@ CanonMessageBox::CanonMessageBox(const QString& title, const QString& text, QWid
                    "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
                    "QPushButton { padding: 6px 18px; }"
                    "QPushButton:default { color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
-                   "QPushButton[role=\"destructive\"] { color: {{color.canon.sparkGold}}; }");
+                   "QPushButton[role=\"destructive\"] { color: {{color.accent.danger}}; }");
     });
 
     auto* root = new QVBoxLayout(bodyWidget());
