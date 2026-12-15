@@ -1574,55 +1574,58 @@ void kiwiOverflowPreservesDspHistory()
     constexpr int kRate = 24000;
     constexpr int kPacketFrames = 240;
     for (bool legacy : {true, false}) {
-        for (Effect effect : {Effect::None, Effect::Eq, Effect::Nr2}) {
-            const auto render = [&](bool burst) {
-                Fixture fixture(kRate);
-                const QString sourceId = legacy ? QString() : kKiwiId;
-                PcmProducer producer;
-                if (legacy) {
-                    fixture.engine.setKiwiSdrAudioEnabled(true);
-                } else {
-                    fixture.engine.setKiwiSdrAudioSourceEnabled(sourceId, true);
-                    check(producer.start(PcmPurpose::Auxiliary), "Kiwi overflow producer starts");
-                }
-                const auto submit = [&](const QVector<float>& samples) {
+        for (int deviceRate : {24000, 44100, 48000}) {
+            for (Effect effect : {Effect::None, Effect::Eq, Effect::Nr2}) {
+                const auto render = [&](bool burst) {
+                    Fixture fixture(deviceRate);
+                    const QString sourceId = legacy ? QString() : kKiwiId;
+                    PcmProducer producer;
                     if (legacy) {
-                        fixture.engine.feedKiwiSdrAudioData(bytes(samples));
+                        fixture.engine.setKiwiSdrAudioEnabled(true);
                     } else {
-                        fixture.engine.feedKiwiPcmFrame(sourceId, *producer.produce(samples));
+                        fixture.engine.setKiwiSdrAudioSourceEnabled(sourceId, true);
+                        check(producer.start(PcmPurpose::Auxiliary), "Kiwi overflow producer starts");
                     }
-                };
-                submit(QVector<float>(2 * kPacketFrames, 0.0f));
-                check(enableEffect(fixture.engine, effect), "Kiwi overflow effect enables");
-                check(AudioEngineRatesTestAccess::prepareKiwi(fixture.engine),
-                      "Kiwi overflow processing state initializes");
-                for (int packet = 0; packet < 64; ++packet) {
+                    const auto submit = [&](const QVector<float>& samples) {
+                        if (legacy) {
+                            fixture.engine.feedKiwiSdrAudioData(bytes(samples));
+                        } else {
+                            fixture.engine.feedKiwiPcmFrame(sourceId, *producer.produce(samples));
+                        }
+                    };
                     submit(QVector<float>(2 * kPacketFrames, 0.0f));
-                    fixture.tick();
-                }
-                fixture.finish();
-                const qsizetype initialPlayback = fixture.output.size();
-                fixture.capture();
-                for (int packet = 0; packet < 140; ++packet) {
-                    submit(tone(kRate, kPacketFrames, packet * kPacketFrames));
-                    if (!burst) {
+                    check(enableEffect(fixture.engine, effect), "Kiwi overflow effect enables");
+                    check(AudioEngineRatesTestAccess::prepareKiwi(fixture.engine),
+                          "Kiwi overflow processing state initializes");
+                    for (int packet = 0; packet < 64; ++packet) {
+                        submit(QVector<float>(2 * kPacketFrames, 0.0f));
                         fixture.tick();
                     }
-                }
-                fixture.finish();
-                if (burst) {
-                    check(fixture.output.size() - initialPlayback < 140 * kPacketFrames * kFrameBytes,
-                          "Kiwi overflow drops speaker backlog");
-                }
-                return fixture.captured(QStringLiteral("post"), QStringLiteral("kiwi"), sourceId);
-            };
-            const QByteArray continuous = render(false);
-            const QByteArray burst = render(true);
-            std::printf("Kiwi overflow %s %s continuous=%lld burst=%lld\n",
-                        legacy ? "legacy" : "managed", effectName(effect),
-                        static_cast<long long>(continuous.size() / kFrameBytes),
-                        static_cast<long long>(burst.size() / kFrameBytes));
-            check(samePcm(continuous, burst), "Kiwi overflow preserves the post-DSP audio history");
+                    fixture.finish();
+                    const qsizetype initialPlayback = fixture.output.size();
+                    fixture.capture();
+                    for (int packet = 0; packet < 140; ++packet) {
+                        submit(tone(kRate, kPacketFrames, packet * kPacketFrames));
+                        if (!burst) {
+                            fixture.tick();
+                        }
+                    }
+                    fixture.finish();
+                    if (burst) {
+                        check(fixture.output.size() - initialPlayback
+                                  < 140 * kPacketFrames * kFrameBytes * deviceRate / kRate,
+                              "Kiwi overflow drops speaker backlog");
+                    }
+                    return fixture.captured(QStringLiteral("post"), QStringLiteral("kiwi"), sourceId);
+                };
+                const QByteArray continuous = render(false);
+                const QByteArray burst = render(true);
+                std::printf("Kiwi overflow %s device=%d %s continuous=%lld burst=%lld\n",
+                            legacy ? "legacy" : "managed", deviceRate, effectName(effect),
+                            static_cast<long long>(continuous.size() / kFrameBytes),
+                            static_cast<long long>(burst.size() / kFrameBytes));
+                check(samePcm(continuous, burst), "Kiwi overflow preserves the post-DSP audio history");
+            }
         }
 
         for (Effect effect : {Effect::None, Effect::Nr2}) {
@@ -1659,6 +1662,51 @@ void kiwiOverflowPreservesDspHistory()
                   "Kiwi overflow keeps the presentation delay queued as raw input");
             check(advanced > 0 && advanced <= kRate / 10,
                   "Kiwi overflow advances only the overage and quiet-cut tail through DSP");
+        }
+
+        for (Effect effect : {Effect::None, Effect::Nr2}) {
+            const QString sourceId = legacy ? QString() : kKiwiId;
+            const auto render = [&](bool reduce) {
+                Fixture fixture(48000);
+                PcmProducer producer;
+                if (legacy) {
+                    fixture.engine.setKiwiSdrAudioEnabled(true);
+                } else {
+                    fixture.engine.setKiwiSdrAudioSourceEnabled(sourceId, true);
+                    check(producer.start(PcmPurpose::Auxiliary), "reduced Kiwi producer starts");
+                }
+                check(enableEffect(fixture.engine, effect), "reduced Kiwi effect enables");
+                check(AudioEngineRatesTestAccess::prepareKiwi(fixture.engine),
+                      "reduced Kiwi processing state initializes");
+                if (reduce) {
+                    fixture.engine.setReceivePresentationDelays(0, 2000, sourceId);
+                }
+                fixture.capture();
+                for (int packet = 0; packet < 180; ++packet) {
+                    const auto samples = tone(kRate, kPacketFrames, packet * kPacketFrames);
+                    if (legacy) {
+                        fixture.engine.feedKiwiSdrAudioData(bytes(samples));
+                    } else {
+                        fixture.engine.feedKiwiPcmFrame(sourceId, *producer.produce(samples));
+                    }
+                    if (!reduce) {
+                        fixture.tick();
+                    }
+                }
+                if (reduce) {
+                    fixture.engine.setReceivePresentationDelays(0, 500, sourceId);
+                    check(!fixture.captured(QStringLiteral("post"), QStringLiteral("kiwi"),
+                                            sourceId).isEmpty(),
+                          "lowering the Kiwi delay advances the released backlog through DSP");
+                }
+                fixture.finish();
+                return fixture.captured(QStringLiteral("post"), QStringLiteral("kiwi"), sourceId);
+            };
+            const QByteArray reference = render(false);
+            const QByteArray reduced = render(true);
+            check(reduced.size() <= reference.size()
+                      && samePcm(reduced, reference.left(reduced.size())),
+                  "lowering the Kiwi delay keeps the post-DSP history contiguous");
         }
     }
 }

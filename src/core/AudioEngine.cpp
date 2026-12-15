@@ -2367,12 +2367,10 @@ void AudioEngine::drainRxAudio(qsizetype freeBytes, qsizetype playbackQueuedByte
         processMixedRxAudioData(mainPcm, RxDspSource::Main);
     }
 
-    // NR2 regression guard:
-    // With NR2 enabled, Kiwi packets stay whole until this timer processes
-    // them through their Kiwi-only NR2 state into post-DSP Kiwi FIFOs.
-    // Do not chop raw Kiwi into timer-sized pieces and feed NR2 here; that
-    // reintroduced speech-correlated static. Raw Kiwi draining below is
-    // only used while NR2 is off.
+    // With NR2 enabled, Kiwi packets reach their Kiwi-only NR2 state in
+    // arrival order, from the packet loop above or from an overflow trim
+    // that may split one. Raw Kiwi draining below runs only while NR2 is
+    // off.
     const qsizetype queuedKiwiFrames = m_kiwiSdrOutputBuffer.size() / frameBytes;
     const qsizetype wantedKiwiOutputFrames =
         freeFrames > queuedKiwiFrames ? freeFrames - queuedKiwiFrames : 0;
