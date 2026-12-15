@@ -244,13 +244,12 @@ void zero_csb(Circular_Short_Buffer cb)
 
 int csbContains(Circular_Short_Buffer cb)
 {
-	int contains;
-
-	contains = (cb->end - cb->start);
-	if (contains < 0)
+	int contains = cb->end - cb->start;
+	if (contains < 0) {
 		contains += cb->size;
+	}
 
-		return contains;
+	return contains;
 }
 
 
