@@ -4,13 +4,13 @@
 
 #include <QLabel>
 #include <QTimer>
-#include <QEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "core/PropForecastClient.h"
 
 class QNetworkAccessManager;
 class QFrame;
+class QPushButton;
 
 namespace AetherSDR {
 
@@ -18,18 +18,22 @@ class PropDashboardDialog : public PersistentDialog {
     Q_OBJECT
 
 public:
-    explicit PropDashboardDialog(PropForecastClient* client, QWidget* parent = nullptr);
+    // No builds the dialog without touching the network, for tests.
+    enum class FetchOnOpen { Yes, No };
+
+    explicit PropDashboardDialog(PropForecastClient* client, QWidget* parent = nullptr,
+                                 FetchOnOpen fetchOnOpen = FetchOnOpen::Yes);
 
 private:
-    bool eventFilter(QObject* obj, QEvent* ev) override;
     void refresh();
     void onDetailUpdated(const PropForecastDetail& detail);
     void fetchImages();
     void updateLearningNotes();
     void updateVhfLearningNotes();
-    static QString kpColor(double kp);
+    void fitWrappedLabels();
 
     PropForecastClient* m_client;
+    FetchOnOpen m_fetchOnOpen{FetchOnOpen::Yes};
     QNetworkAccessManager* m_nam{nullptr};
     QTimer m_refreshTimer;
 
@@ -43,7 +47,7 @@ private:
     QLabel* m_vhfNoteLabels[kVhfNoteCount]{};
 
     // Solar/Lunar imagery
-    QLabel* m_solarImage{nullptr};
+    QPushButton* m_solarImage{nullptr};
     QLabel* m_solarTypeLabel{nullptr};
     QLabel* m_lunarImage{nullptr};
     QLabel* m_lunarPhaseLabel{nullptr};
@@ -52,6 +56,8 @@ private:
     int m_solarTypeIndex{0};
     void fetchSolarImage();
     void cycleSolarImage();
+    void setSolarImageStatus(const QString& status);
+    void setLunarImageStatus(const QString& status);
 
     // Combined 3-day table: Kp + blackout + radiation
     QLabel* m_dayHeaders[3]{};

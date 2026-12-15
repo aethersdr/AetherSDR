@@ -1,5 +1,6 @@
 #include "PskReporterMapDialog.h"
 #include "GuardedSlider.h"
+#include "PropagationSeverity.h"
 #include "PskBeaconLevelPolicy.h"
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
@@ -317,15 +318,6 @@ QString statusHex(const QWidget* w, const char* token)
     return ThemeManager::instance().color(w, QLatin1String(token)).name();
 }
 
-// HF band-condition pill color, matching PropDashboardDialog's palette.
-QString bandConditionColor(const QString& condition)
-{
-    if (condition == QLatin1String("Good")) return QStringLiteral("#66d19e");
-    if (condition == QLatin1String("Fair")) return QStringLiteral("#f2c14e");
-    if (condition == QLatin1String("Poor")) return QStringLiteral("#ff8c6b");
-    return QStringLiteral("#7f93a5");
-}
-
 // Short labels for the four N0NBH band groups (matching PropForecastDetail
 // index order: 0=80m-40m, 1=30m-20m, 2=17m-15m, 3=12m-10m).
 const char* const kBandGroupLabels[4] = { "80-40m", "30-20m", "17-15m", "12-10m" };
@@ -608,8 +600,9 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     m_weatherRadarPlayButton->setAutoRaise(true);
     m_weatherRadarPlayButton->setAccessibleName(
         tr("Play historical weather radar"));
-    m_weatherRadarPlayButton->setToolTip(
+    m_weatherRadarPlayButton->setAccessibleDescription(
         tr("Loop through published radar images; no generated transitions"));
+    m_weatherRadarPlayButton->setToolTip(m_weatherRadarPlayButton->accessibleDescription());
     m_weatherRadarPlayButton->setEnabled(
         m_weatherRadarCheck->isChecked());
 
@@ -1390,6 +1383,9 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
 
     if (m_propForecast != nullptr) {
         auto* conditionsBox = new QGroupBox(tr("Band conditions"), controls);
+        // Default Light darkens the warning mark here so a Fair pill's border
+        // clears 3:1 against the panel.
+        theme::setContainer(conditionsBox, QStringLiteral("canon/aetherMap/bandConditions"));
         QFormLayout* conditionsForm = formFor(conditionsBox);
         for (int i = 0; i < 4; ++i) {
             auto* pill = new QLabel(conditionsBox);
@@ -1400,6 +1396,8 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         // Immediately after Reports, before the map/overlay configuration.
         sections->insertWidget(2, conditionsBox);
         connect(m_propForecast, &PropForecastClient::detailUpdated, this,
+                [this] { updateBandConditions(); });
+        connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
                 [this] { updateBandConditions(); });
     }
     m_statusLabel = new QLabel(bodyWidget());
@@ -2947,10 +2945,15 @@ void PskReporterMapDialog::updateBandConditions()
                                   cond.isEmpty() ? tr("no data") : cond));
         pill->setText(QStringLiteral("%1 %2")
                           .arg(QString::fromLatin1(kBandGroupLabels[i]), shown));
-        pill->setStyleSheet(
-            QStringLiteral("background-color: %1; color: #1a1a1a;"
-                           " border-radius: 4px; padding: 1px 6px;")
-                .arg(bandConditionColor(cond)));
+        // The tint is resolved from the token here, so a theme change repaints
+        // through this function rather than the tracked template.
+        const PropagationSeverity severity = bandConditionSeverity(cond);
+        const QString mark = propagationMarkToken(severity);
+        ThemeManager::instance().applyStyleSheet(pill, QStringLiteral(
+            "QLabel { background: %1; border: 1px solid {{%2}}; color: {{%3}};"
+            " border-radius: 4px; padding: 1px 6px; }")
+                .arg(theme::withAlpha(pill, mark, kPropagationTintAlpha).name(QColor::HexArgb), mark,
+                     propagationTextToken(severity)));
     }
 }
 

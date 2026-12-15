@@ -428,6 +428,28 @@
             "color.knob.foreground":   "#005f85",
             "color.slider.background": "{color.gray.750}",
             "color.slider.foreground": "#005f85"
+          },
+          "scopes": {
+            "aetherMap": {
+              "tokens": {},
+              "scopes": {
+                "bandConditions": {
+                  "tokens": {
+                    "color.accent.warning": "#a85a00"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "dialog": {
+          "tokens": {},
+          "scopes": {
+            "propDashboard": {
+              "tokens": {
+                "color.accent.warning": "#a85a00"
+              }
+            }
           }
         },
         "applet": {

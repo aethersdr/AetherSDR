@@ -1,8 +1,10 @@
 #include "PropDashboardDialog.h"
+#include "PropagationSeverity.h"
 #include "core/NetworkDiagnostics.h"
 #include "core/AppSettings.h"
 
 #include <QColor>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDialogButtonBox>
 #include <QFont>
@@ -11,6 +13,7 @@
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QImage>
 #include <QJsonArray>
 #include <QLabel>
@@ -18,6 +21,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPixmap>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QScreen>
 #include <QSizePolicy>
@@ -66,17 +70,24 @@ static constexpr SolarImageType kSolarTypes[] = {
 };
 static constexpr int kSolarTypeCount = 5;
 
+QString solarImageName(int typeIndex)
+{
+    return QCoreApplication::translate("AetherSDR::PropDashboardDialog", "Solar image, %1")
+        .arg(QString::fromUtf8(kSolarTypes[typeIndex % kSolarTypeCount].label));
+}
+
 const QString kDialogStyle = QStringLiteral(
-    "QDialog { background: #08121d; color: #d7e7f2; }"
+    "QDialog { background: {{color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel { background: transparent; border: none; }"
-    "QToolTip { color: #e8f4fb; background-color: #102131; border: 1px solid #355166; padding: 6px 8px; }");
+    "QToolTip { color: {{color.text.primary}}; background-color: {{color.background.1}};"
+    " border: 1px solid {{color.border.strong}}; padding: 6px 8px; }");
 
 const QString kGroupStyle = QStringLiteral(
     "QGroupBox {"
-    " color: #d7e7f2;"
+    " color: {{color.text.primary}};"
     " font-weight: 700;"
-    " background: #0b1724;"
-    " border: 1px solid #243a4e;"
+    " background: {{color.background.0}};"
+    " border: 1px solid {{color.border.strong}};"
     " border-radius: 12px;"
     " margin-top: 10px;"
     " padding-top: 16px;"
@@ -85,104 +96,129 @@ const QString kGroupStyle = QStringLiteral(
     " subcontrol-origin: margin;"
     " left: 12px;"
     " padding: 0 6px;"
-    " color: #57c3e7;"
+    " color: {{color.canon.cyan}};"
     "}");
 
 const QString kLabelStyle = QStringLiteral(
-    "QLabel { color: #8fa5b7; font-size: 11px; background: transparent; border: none; }");
+    "QLabel { color: {{color.text.secondary}}; font-size: 11px; background: transparent; border: none; }");
 const QString kHeaderLabelStyle = QStringLiteral(
-    "QLabel { color: #d7e7f2; font-size: 11px; font-weight: 700; background: transparent; border: none; }");
+    "QLabel { color: {{color.text.primary}}; font-size: 11px; font-weight: 700; background: transparent; border: none; }");
 const QString kValueStyle = QStringLiteral(
-    "QLabel { color: #d7e7f2; font-weight: 700; font-size: 13px; background: transparent; border: none; }");
+    "QLabel { color: {{color.text.primary}}; font-weight: 700; font-size: 13px; background: transparent; border: none; }");
 const QString kMutedStyle = QStringLiteral(
-    "QLabel { color: #7f93a5; font-size: 10px; background: transparent; border: none; }");
+    "QLabel { color: {{color.text.secondary}}; font-size: 10px; background: transparent; border: none; }");
 const QString kLearnTitleStyle = QStringLiteral(
-    "QLabel { color: #d7e7f2; font-size: 12px; font-weight: 700; background: transparent; border: none; }");
+    "QLabel { color: {{color.text.primary}}; font-size: 12px; font-weight: 700; background: transparent; border: none; }");
 const QString kLearnBodyStyle = QStringLiteral(
-    "QLabel { color: #a9bccb; font-size: 11px; line-height: 1.35; background: transparent; border: none; }");
+    "QLabel { color: {{color.text.secondary}}; font-size: 11px; line-height: 1.35; background: transparent; border: none; }");
+const QString kLearnPanelStyle = QStringLiteral(
+    "QFrame { background: {{color.background.0}}; border: 1px solid {{color.border.strong}}; border-radius: 10px; }");
+const QString kImageWellStyle = QStringLiteral(
+    "QLabel, QPushButton { background: {{color.background.0}}; color: {{color.text.secondary}};"
+    " border: 1px solid {{color.border.strong}}; border-radius: 10px; font-size: 11px; }"
+    "QPushButton:focus { border: 2px solid {{color.border.accent}}; }");
 
-QString tintedBackground(const QString& accent)
+void applyThemed(QWidget* widget, const QString& sheet)
 {
-    QColor color(accent);
-    color.setAlpha(40);
-    return color.name(QColor::HexArgb);
+    ThemeManager::instance().applyStyleSheet(widget, sheet);
 }
 
-QString pillStyle(const QString& accent)
+// The shapes a reading's mark takes: its border and tint in the mark token,
+// its text in the text token.
+enum class MarkShape { Pill, Cell, Badge, Card };
+
+void applyMark(QWidget* widget, MarkShape shape, const QString& markToken, const QString& textToken)
 {
-    return QString(
-        "QLabel {"
-        " color: %1;"
-        " font-weight: 700;"
-        " font-size: 11px;"
-        " background: %2;"
-        " border: 1px solid %1;"
-        " border-radius: 11px;"
-        " padding: 4px 10px;"
-        "}")
-        .arg(accent, tintedBackground(accent));
+    // The tint is computed from the token, so reapplyMarks() runs this again
+    // on a theme change; the tracked template alone would keep the old tint.
+    widget->setProperty("propMarkShape", static_cast<int>(shape));
+    widget->setProperty("propMarkToken", markToken);
+    widget->setProperty("propTextToken", textToken);
+    QString sheet;
+    switch (shape) {
+    case MarkShape::Pill:
+        sheet = QStringLiteral(
+            "QLabel { color: {{%1}}; font-weight: 700; font-size: 11px; background: %2;"
+            " border: 1px solid {{%3}}; border-radius: 11px; padding: 4px 10px; }");
+        break;
+    case MarkShape::Cell:
+        sheet = QStringLiteral(
+            "QLabel { color: {{%1}}; font-weight: 700; font-size: 11px; background: %2;"
+            " border: 1px solid {{%3}}; border-radius: 8px; padding: 3px 8px; }");
+        break;
+    case MarkShape::Badge:
+        sheet = QStringLiteral(
+            "QLabel { color: {{%1}}; font-weight: 700; font-size: 10px; background: %2;"
+            " border: 1px solid {{%3}}; border-radius: 9px; padding: 3px 8px; }");
+        break;
+    case MarkShape::Card:
+        sheet = QStringLiteral(
+            "QFrame#metricCard { background: %2; border: 1px solid {{%3}}; border-radius: 12px; }"
+            "QLabel#metricTitle { color: {{color.text.secondary}}; font-size: 10px; font-weight: 700;"
+            " background: transparent; border: none; }"
+            "QLabel#metricValue { color: {{%1}}; font-size: 24px; font-weight: 800;"
+            " background: transparent; border: none; }"
+            "QLabel#metricDetail { color: {{color.text.primary}}; font-size: 11px;"
+            " background: transparent; border: none; }");
+        break;
+    }
+    const QString tint = theme::withAlpha(widget, markToken, kPropagationTintAlpha).name(QColor::HexArgb);
+    applyThemed(widget, sheet.arg(textToken, tint, markToken));
 }
 
-QString metricCardStyle(const QString& accent)
+void applySeverity(QWidget* widget, MarkShape shape, PropagationSeverity severity)
 {
-    return QString(
-        "QFrame#metricCard {"
-        " background: #0d1b29;"
-        " border: 1px solid %1;"
-        " border-radius: 12px;"
-        "}"
-        "QLabel#metricTitle {"
-        " color: #8fa5b7;"
-        " font-size: 10px;"
-        " font-weight: 700;"
-        " background: transparent;"
-        " border: none;"
-        "}"
-        "QLabel#metricValue {"
-        " color: %1;"
-        " font-size: 24px;"
-        " font-weight: 800;"
-        " background: transparent;"
-        " border: none;"
-        "}"
-        "QLabel#metricDetail {"
-        " color: #d7e7f2;"
-        " font-size: 11px;"
-        " background: transparent;"
-        " border: none;"
-        "}")
-        .arg(accent);
+    applyMark(widget, shape, propagationMarkToken(severity), propagationTextToken(severity));
 }
 
-QString forecastCellStyle(const QString& accent)
+void reapplyMarks(QWidget* root)
 {
-    return QString(
-        "QLabel {"
-        " color: %1;"
-        " font-weight: 700;"
-        " font-size: 11px;"
-        " background: #101d2b;"
-        " border: 1px solid #22384d;"
-        " border-radius: 8px;"
-        " padding: 3px 8px;"
-        "}")
-        .arg(accent);
+    for (QWidget* widget : root->findChildren<QWidget*>()) {
+        const QVariant shape = widget->property("propMarkShape");
+        if (!shape.isValid())
+            continue;
+        applyMark(widget, static_cast<MarkShape>(shape.toInt()),
+                  widget->property("propMarkToken").toString(),
+                  widget->property("propTextToken").toString());
+    }
 }
 
-QString compactBadgeStyle(const QString& accent)
-{
-    return QString(
-        "QLabel {"
-        " color: %1;"
-        " font-weight: 700;"
-        " font-size: 10px;"
-        " background: %2;"
-        " border: 1px solid %1;"
-        " border-radius: 9px;"
-        " padding: 3px 8px;"
-        "}")
-        .arg(accent, tintedBackground(accent));
-}
+// These nested layouts do not pass a word-wrapped label's height-for-width up
+// to the scroll area, so each label is held at heightForWidth(width()): any
+// shorter and its text clips, any taller and spare room pushes the text off
+// its row. A label marked wrapFitMinimumOnly may grow, to absorb its column's
+// spare height.
+class WrappedLabelFitter : public QObject {
+public:
+    using QObject::QObject;
+
+    static void fit(QLabel* label)
+    {
+        // heightForWidth() never answers below the label's minimum height, so
+        // it is measured with the label's own limits lifted.
+        const int oldMinimum = label->minimumHeight();
+        const int oldMaximum = label->maximumHeight();
+        label->setMinimumHeight(0);
+        label->setMaximumHeight(QWIDGETSIZE_MAX);
+        const int height = label->heightForWidth(label->width());
+        if (height <= 0) {
+            label->setMinimumHeight(oldMinimum);
+            label->setMaximumHeight(oldMaximum);
+            return;
+        }
+        label->setMinimumHeight(height);
+        if (!label->property("wrapFitMinimumOnly").toBool())
+            label->setMaximumHeight(height);
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Resize)
+            fit(static_cast<QLabel*>(watched));
+        return false;
+    }
+};
 
 QPixmap cropPixmapToVisibleSquare(const QPixmap& source, int threshold = 6, int padding = 6)
 {
@@ -241,11 +277,11 @@ QString kIndexSummary(double kp)
     return "Quiet geomagnetic field";
 }
 
-QString aIndexColor(int aIndex)
+PropagationSeverity aIndexSeverity(int aIndex)
 {
-    if (aIndex >= 30) return "#ff6b6b";
-    if (aIndex >= 15) return "#f2c14e";
-    return "#66d19e";
+    if (aIndex >= 30) return PropagationSeverity::Severe;
+    if (aIndex >= 15) return PropagationSeverity::Fair;
+    return PropagationSeverity::Good;
 }
 
 QString aIndexSummary(int aIndex)
@@ -255,12 +291,12 @@ QString aIndexSummary(int aIndex)
     return "Daily average remains calm";
 }
 
-QString sfiColor(int sfi)
+PropagationSeverity sfiSeverity(int sfi)
 {
-    if (sfi >= 170) return "#66d19e";
-    if (sfi >= 120) return "#8fd27a";
-    if (sfi > 0) return "#f2c14e";
-    return "#7f93a5";
+    if (sfi >= 170) return PropagationSeverity::Good;
+    if (sfi >= 120) return PropagationSeverity::Improving;
+    if (sfi > 0) return PropagationSeverity::Fair;
+    return PropagationSeverity::Unknown;
 }
 
 QString sfiSummary(int sfi)
@@ -271,12 +307,12 @@ QString sfiSummary(int sfi)
     return "Awaiting solar flux data";
 }
 
-QString sunspotColor(int sunspots)
+PropagationSeverity sunspotSeverity(int sunspots)
 {
-    if (sunspots >= 150) return "#66d19e";
-    if (sunspots >= 75) return "#8fd27a";
-    if (sunspots >= 0) return "#f2c14e";
-    return "#7f93a5";
+    if (sunspots >= 150) return PropagationSeverity::Good;
+    if (sunspots >= 75) return PropagationSeverity::Improving;
+    if (sunspots >= 0) return PropagationSeverity::Fair;
+    return PropagationSeverity::Unknown;
 }
 
 QString sunspotSummary(int sunspots)
@@ -287,12 +323,12 @@ QString sunspotSummary(int sunspots)
     return "Awaiting sunspot data";
 }
 
-QString xrayColor(const QString& xrayClass)
+PropagationSeverity xraySeverity(const QString& xrayClass)
 {
-    if (xrayClass.startsWith('X') || xrayClass.startsWith('M')) return "#ff6b6b";
-    if (xrayClass.startsWith('C')) return "#f2c14e";
-    if (!xrayClass.isEmpty()) return "#66d19e";
-    return "#7f93a5";
+    if (xrayClass.startsWith('X') || xrayClass.startsWith('M')) return PropagationSeverity::Severe;
+    if (xrayClass.startsWith('C')) return PropagationSeverity::Fair;
+    if (!xrayClass.isEmpty()) return PropagationSeverity::Good;
+    return PropagationSeverity::Unknown;
 }
 
 QString xraySummary(const QString& xrayClass)
@@ -303,54 +339,47 @@ QString xraySummary(const QString& xrayClass)
     return "Awaiting X-ray data";
 }
 
-QString bandColor(const QString& condition)
+
+PropagationSeverity geomagFieldSeverity(const QString& field)
 {
-    if (condition == "Good") return "#66d19e";
-    if (condition == "Fair") return "#f2c14e";
-    if (condition == "Poor") return "#ff8c6b";
-    return "#7f93a5";
+    if (field.contains("STORM", Qt::CaseInsensitive)) return PropagationSeverity::Severe;
+    if (field.contains("ACTIVE", Qt::CaseInsensitive)) return PropagationSeverity::Fair;
+    if (field.contains("UNSETTLED", Qt::CaseInsensitive)) return PropagationSeverity::Unsettled;
+    if (!field.isEmpty()) return PropagationSeverity::Good;
+    return PropagationSeverity::Unknown;
 }
 
-QString geomagFieldColor(const QString& field)
-{
-    if (field.contains("STORM", Qt::CaseInsensitive)) return "#ff6b6b";
-    if (field.contains("ACTIVE", Qt::CaseInsensitive)) return "#f2c14e";
-    if (field.contains("UNSETTLED", Qt::CaseInsensitive)) return "#e8b955";
-    if (!field.isEmpty()) return "#66d19e";
-    return "#7f93a5";
-}
-
-QString noiseColor(const QString& noise)
+PropagationSeverity noiseSeverity(const QString& noise)
 {
     if (noise.contains("S4") || noise.contains("S5") || noise.contains("S6") ||
         noise.contains("S7") || noise.contains("S8") || noise.contains("S9")) {
-        return "#ff8c6b";
+        return PropagationSeverity::Poor;
     }
-    if (noise.contains("S2") || noise.contains("S3")) return "#f2c14e";
-    if (!noise.isEmpty()) return "#66d19e";
-    return "#7f93a5";
+    if (noise.contains("S2") || noise.contains("S3")) return PropagationSeverity::Fair;
+    if (!noise.isEmpty()) return PropagationSeverity::Good;
+    return PropagationSeverity::Unknown;
 }
 
-QString solarWindColor(double wind)
+PropagationSeverity solarWindSeverity(double wind)
 {
-    if (wind >= 650.0) return "#ff8c6b";
-    if (wind >= 500.0) return "#f2c14e";
-    if (wind > 0.0) return "#66d19e";
-    return "#7f93a5";
+    if (wind >= 650.0) return PropagationSeverity::Poor;
+    if (wind >= 500.0) return PropagationSeverity::Fair;
+    if (wind > 0.0) return PropagationSeverity::Good;
+    return PropagationSeverity::Unknown;
 }
 
-QString probabilityColor(int probability)
+PropagationSeverity probabilitySeverity(int probability)
 {
-    if (probability >= 30) return "#ff6b6b";
-    if (probability >= 10) return "#f2c14e";
-    return "#66d19e";
+    if (probability >= 30) return PropagationSeverity::Severe;
+    if (probability >= 10) return PropagationSeverity::Fair;
+    return PropagationSeverity::Good;
 }
 
-QString vhfColor(const QString& condition)
+PropagationSeverity vhfSeverity(const QString& condition)
 {
-    if (condition.contains("Open", Qt::CaseInsensitive)) return "#66d19e";
-    if (!condition.isEmpty()) return "#7f93a5";
-    return "#7f93a5";
+    return condition.contains("Open", Qt::CaseInsensitive)
+        ? PropagationSeverity::Good
+        : PropagationSeverity::Unknown;
 }
 
 void applyToolTip(QWidget* widget, const QString& toolTip)
@@ -361,22 +390,24 @@ void applyToolTip(QWidget* widget, const QString& toolTip)
         child->setToolTip(toolTip);
 }
 
-} // namespace
-
-QString PropDashboardDialog::kpColor(double kp)
+PropagationSeverity kpSeverity(double kp)
 {
-    if (kp >= 5.0) return "#ff6b6b";
-    if (kp >= 3.0) return "#f2c14e";
-    return "#66d19e";
+    if (kp >= 5.0) return PropagationSeverity::Severe;
+    if (kp >= 3.0) return PropagationSeverity::Fair;
+    return PropagationSeverity::Good;
 }
 
-PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* parent)
+} // namespace
+
+PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* parent,
+                                         FetchOnOpen fetchOnOpen)
     : PersistentDialog(QStringLiteral("HF Propagation Dashboard"),
                        QStringLiteral("PropDashboardDialogGeometry"), parent),
-      m_client(client)
+      m_client(client),
+      m_fetchOnOpen(fetchOnOpen)
 {
     theme::setContainer(this, QStringLiteral("dialog/propDashboard"));
-    setStyleSheet(kDialogStyle);
+    applyThemed(this, kDialogStyle);
 
     const QScreen* screen = parentWidget() && parentWidget()->screen()
         ? parentWidget()->screen()
@@ -412,7 +443,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         auto* label = new QLabel(init);
         label->setAlignment(Qt::AlignCenter);
         label->setMinimumWidth(62);
-        label->setStyleSheet(kValueStyle);
+        applyThemed(label, kValueStyle);
         return label;
     };
 
@@ -420,13 +451,13 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         auto* label = new QLabel(init);
         label->setAlignment(Qt::AlignCenter);
         label->setMinimumHeight(28);
-        label->setStyleSheet(pillStyle("#7f93a5"));
+        applySeverity(label, MarkShape::Pill, PropagationSeverity::Unknown);
         return label;
     };
 
     {
         auto* group = new QGroupBox("Current Conditions");
-        group->setStyleSheet(kGroupStyle);
+        applyThemed(group, kGroupStyle);
         auto* v = new QVBoxLayout(group);
         v->setContentsMargins(12, 18, 12, 12);
         v->setSpacing(8);
@@ -438,7 +469,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
             card->setObjectName("metricCard");
             card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
             card->setMinimumHeight(108);
-            card->setStyleSheet(metricCardStyle("#7f93a5"));
+            applySeverity(card, MarkShape::Card, PropagationSeverity::Unknown);
 
             auto* cardLayout = new QVBoxLayout(card);
             cardLayout->setContentsMargins(12, 10, 12, 10);
@@ -470,7 +501,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         }
 
         auto* hint = new QLabel("Hover any card for a quick plain-language explanation.");
-        hint->setStyleSheet(kMutedStyle);
+        applyThemed(hint, kMutedStyle);
 
         v->addLayout(cards);
         v->addWidget(hint);
@@ -482,20 +513,21 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
     {
         auto* group = new QGroupBox("3-Day Forecast");
-        group->setStyleSheet(kGroupStyle);
+        applyThemed(group, kGroupStyle);
         auto* g = new QGridLayout(group);
         g->setContentsMargins(12, 18, 12, 12);
         g->setVerticalSpacing(6);
         g->setHorizontalSpacing(8);
 
         auto* timeHdr = new QLabel("UTC");
-        timeHdr->setStyleSheet(kHeaderLabelStyle);
+        applyThemed(timeHdr, kHeaderLabelStyle);
         g->addWidget(timeHdr, 0, 0);
 
         for (int d = 0; d < 3; ++d) {
             m_dayHeaders[d] = new QLabel(QStringLiteral("\u2014"));
             m_dayHeaders[d]->setAlignment(Qt::AlignCenter);
-            m_dayHeaders[d]->setStyleSheet(forecastCellStyle("#d7e7f2"));
+            applyMark(m_dayHeaders[d], MarkShape::Cell, QStringLiteral("color.border.strong"),
+                      QStringLiteral("color.text.primary"));
             g->addWidget(m_dayHeaders[d], 0, d + 1);
         }
 
@@ -505,18 +537,18 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         };
         for (int p = 0; p < 8; ++p) {
             auto* lbl = new QLabel(periods[p]);
-            lbl->setStyleSheet(kLabelStyle);
+            applyThemed(lbl, kLabelStyle);
             g->addWidget(lbl, p + 1, 0);
             for (int d = 0; d < 3; ++d) {
                 m_kpCells[d][p] = makeTableValue();
-                m_kpCells[d][p]->setStyleSheet(forecastCellStyle("#d7e7f2"));
+                applySeverity(m_kpCells[d][p], MarkShape::Cell, PropagationSeverity::Unknown);
                 g->addWidget(m_kpCells[d][p], p + 1, d + 1);
             }
         }
 
         int row = 9;
         auto* maxLbl = new QLabel("Max Kp");
-        maxLbl->setStyleSheet(kHeaderLabelStyle);
+        applyThemed(maxLbl, kHeaderLabelStyle);
         g->addWidget(maxLbl, row, 0);
         for (int d = 0; d < 3; ++d) {
             m_maxKpLabels[d] = makePillValue();
@@ -526,12 +558,12 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         ++row;
         auto* sep = new QLabel;
         sep->setFixedHeight(1);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(sep, "QLabel { background: {{color.background.1}}; }");
+        applyThemed(sep, QStringLiteral("QLabel { background: {{color.border.strong}}; }"));
         g->addWidget(sep, row, 0, 1, 4);
 
         ++row;
         auto* r1Lbl = new QLabel("R1-R2");
-        r1Lbl->setStyleSheet(kLabelStyle);
+        applyThemed(r1Lbl, kLabelStyle);
         g->addWidget(r1Lbl, row, 0);
         for (int d = 0; d < 3; ++d) {
             m_r1r2Labels[d] = makePillValue();
@@ -540,7 +572,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
         ++row;
         auto* r3Lbl = new QLabel("R3+");
-        r3Lbl->setStyleSheet(kLabelStyle);
+        applyThemed(r3Lbl, kLabelStyle);
         g->addWidget(r3Lbl, row, 0);
         for (int d = 0; d < 3; ++d) {
             m_r3Labels[d] = makePillValue();
@@ -549,7 +581,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
         ++row;
         auto* s1Lbl = new QLabel("S1+");
-        s1Lbl->setStyleSheet(kLabelStyle);
+        applyThemed(s1Lbl, kLabelStyle);
         g->addWidget(s1Lbl, row, 0);
         for (int d = 0; d < 3; ++d) {
             m_s1Labels[d] = makePillValue();
@@ -560,14 +592,15 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         m_rationale = new QLabel;
         m_rationale->setWordWrap(true);
         m_rationale->setText("Forecast rationale will appear when NOAA publishes the current discussion.");
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_rationale, "QLabel {"
-            " color: #9cb0c0;"
+        m_rationale->setObjectName(QStringLiteral("forecastRationale"));
+        applyThemed(m_rationale, QStringLiteral("QLabel {"
+            " color: {{color.text.secondary}};"
             " font-size: 10px;"
-            " background: #0f1d2b;"
-            " border: 1px solid {{color.background.1}};"
+            " background: {{color.background.1}};"
+            " border: 1px solid {{color.border.strong}};"
             " border-radius: 10px;"
             " padding: 8px;"
-            "}");
+            "}"));
         g->addWidget(m_rationale, row, 0, 1, 4);
 
         row1->addWidget(group, 3);
@@ -575,7 +608,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
     {
         auto* group = new QGroupBox("Solar And Lunar");
-        group->setStyleSheet(kGroupStyle);
+        applyThemed(group, kGroupStyle);
         auto* v = new QVBoxLayout(group);
         v->setContentsMargins(12, 18, 12, 12);
         v->setSpacing(10);
@@ -585,22 +618,29 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
         auto* solarCol = new QVBoxLayout;
         solarCol->setSpacing(6);
-        m_solarImage = new QLabel;
+        m_solarImage = new QPushButton;
+        m_solarImage->setObjectName(QStringLiteral("solarImage"));
         m_solarImage->setFixedSize(kSolarLunarImageSize, kSolarLunarImageSize);
-        m_solarImage->setAlignment(Qt::AlignCenter);
-        m_solarImage->setStyleSheet("QLabel { background: #02070d; border: 1px solid #22374a; border-radius: 10px; }");
+        m_solarImage->setIconSize(QSize(kSolarLunarImageSize - 4, kSolarLunarImageSize - 4));
+        m_solarImage->setFlat(true);
+        m_solarImage->setAutoDefault(false);
+        m_solarImage->setFocusPolicy(Qt::StrongFocus);
+        applyThemed(m_solarImage, kImageWellStyle);
         m_solarImage->setCursor(Qt::PointingHandCursor);
-        m_solarImage->setToolTip("Click to cycle through solar images");
-        m_solarImage->setText("Loading...");
-        m_solarImage->installEventFilter(this);
+        m_solarImage->setToolTip(tr("Click, or press Space, to show the next solar image"));
+        m_solarImage->setAccessibleDescription(tr("Shows the next of five solar views."));
+        setSolarImageStatus(tr("Loading..."));
+        connect(m_solarImage, &QPushButton::clicked, this, &PropDashboardDialog::cycleSolarImage);
         solarCol->addWidget(m_solarImage, 0, Qt::AlignCenter);
 
         m_solarTypeLabel = new QLabel("Corona (193\xc3\x85)");
+        m_solarTypeLabel->setObjectName(QStringLiteral("solarTypeLabel"));
         m_solarTypeLabel->setAlignment(Qt::AlignCenter);
-        m_solarTypeLabel->setStyleSheet(kMutedStyle);
+        applyThemed(m_solarTypeLabel, kMutedStyle);
         solarCol->addWidget(m_solarTypeLabel);
 
         auto* solarCredit = new QLabel(tr("Courtesy of NASA/SDO and the AIA, EVE, and HMI science teams."));
+        solarCredit->setObjectName(QStringLiteral("solarCredit"));
         solarCredit->setFixedWidth(kSolarLunarImageSize);
         solarCredit->setWordWrap(true);
         solarCredit->setAlignment(Qt::AlignHCenter);
@@ -609,24 +649,26 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         creditFont.setBold(false);
         solarCredit->setFont(creditFont);
         solarCredit->setMargin(3);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(solarCredit, QStringLiteral(
+        applyThemed(solarCredit, QStringLiteral(
             "QLabel { color: {{color.text.secondary}}; background: {{color.background.1}}; border-radius: 4px; }"));
-        solarCredit->setMinimumHeight(solarCredit->heightForWidth(kSolarLunarImageSize));
         solarCol->addWidget(solarCredit, 0, Qt::AlignHCenter);
 
         auto* lunarCol = new QVBoxLayout;
         lunarCol->setSpacing(6);
         m_lunarImage = new QLabel;
+        m_lunarImage->setObjectName(QStringLiteral("lunarImage"));
         m_lunarImage->setFixedSize(kSolarLunarImageSize, kSolarLunarImageSize);
         m_lunarImage->setAlignment(Qt::AlignCenter);
-        m_lunarImage->setStyleSheet("QLabel { background: #02070d; border: 1px solid #22374a; border-radius: 10px; }");
-        m_lunarImage->setText("Loading...");
+        applyThemed(m_lunarImage, kImageWellStyle);
+        setLunarImageStatus(tr("Loading..."));
         lunarCol->addWidget(m_lunarImage, 0, Qt::AlignCenter);
 
         m_lunarPhaseLabel = new QLabel;
-        m_lunarPhaseLabel->setAlignment(Qt::AlignCenter);
+        m_lunarPhaseLabel->setObjectName(QStringLiteral("lunarPhaseLabel"));
+        m_lunarPhaseLabel->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
         m_lunarPhaseLabel->setWordWrap(true);
-        m_lunarPhaseLabel->setStyleSheet("QLabel { color: #f2d889; font-size: 10px; }");
+        m_lunarPhaseLabel->setProperty("wrapFitMinimumOnly", true);
+        applyThemed(m_lunarPhaseLabel, kMutedStyle);
         lunarCol->addWidget(m_lunarPhaseLabel);
 
         imagesRow->addLayout(solarCol, 1);
@@ -634,25 +676,22 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
         auto* learnPanel = new QFrame;
         learnPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(learnPanel, "QFrame {"
-            " background: {{color.background.0}};"
-            " border: 1px solid #22384d;"
-            " border-radius: 10px;"
-            "}");
+        applyThemed(learnPanel, kLearnPanelStyle);
         auto* learnLayout = new QVBoxLayout(learnPanel);
         learnLayout->setContentsMargins(10, 10, 10, 10);
         learnLayout->setSpacing(8);
 
         auto* learnTitle = new QLabel("What To Look For");
-        learnTitle->setStyleSheet(kLearnTitleStyle);
+        applyThemed(learnTitle, kLearnTitleStyle);
         auto* learnHint = new QLabel("Click the solar image to cycle wavelengths and build intuition from different solar views.");
         learnHint->setWordWrap(true);
-        learnHint->setStyleSheet(kMutedStyle);
+        applyThemed(learnHint, kMutedStyle);
         learnLayout->addWidget(learnTitle);
         learnLayout->addWidget(learnHint);
 
         static const char* noteBadges[kLearningNoteCount] = {"VIEW", "HF", "MOON"};
-        static const char* noteColors[kLearningNoteCount] = {"#57c3e7", "#66d19e", "#f2d889"};
+        static const char* noteTokens[kLearningNoteCount] = {
+            "color.canon.category.cyan", "color.canon.category.teal", "color.canon.category.amber"};
         for (int i = 0; i < kLearningNoteCount; ++i) {
             auto* row = new QHBoxLayout;
             row->setSpacing(8);
@@ -662,11 +701,12 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
             auto* badge = new QLabel(noteBadges[i]);
             badge->setAlignment(Qt::AlignCenter);
             badge->setFixedWidth(kTeachingBadgeWidth);
-            badge->setStyleSheet(compactBadgeStyle(noteColors[i]));
+            applyMark(badge, MarkShape::Badge, QString::fromLatin1(noteTokens[i]),
+                      QStringLiteral("color.text.primary"));
 
             m_learningNoteLabels[i] = new QLabel("Loading...");
             m_learningNoteLabels[i]->setWordWrap(true);
-            m_learningNoteLabels[i]->setStyleSheet(kLearnBodyStyle);
+            applyThemed(m_learningNoteLabels[i], kLearnBodyStyle);
 
             row->addWidget(badge, 0, Qt::AlignTop);
             row->addWidget(m_learningNoteLabels[i], 1);
@@ -687,7 +727,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
     {
         auto* group = new QGroupBox("HF Band Conditions");
-        group->setStyleSheet(kGroupStyle);
+        applyThemed(group, kGroupStyle);
         auto* g = new QGridLayout(group);
         g->setContentsMargins(12, 18, 12, 12);
         g->setVerticalSpacing(8);
@@ -697,17 +737,17 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
         auto* dayHdr = new QLabel("Day");
         dayHdr->setAlignment(Qt::AlignCenter);
-        dayHdr->setStyleSheet(kHeaderLabelStyle);
+        applyThemed(dayHdr, kHeaderLabelStyle);
         g->addWidget(dayHdr, 0, 1);
 
         auto* nightHdr = new QLabel("Night");
         nightHdr->setAlignment(Qt::AlignCenter);
-        nightHdr->setStyleSheet(kHeaderLabelStyle);
+        applyThemed(nightHdr, kHeaderLabelStyle);
         g->addWidget(nightHdr, 0, 2);
 
         for (int i = 0; i < 4; ++i) {
             auto* lbl = new QLabel(bandNames[i]);
-            lbl->setStyleSheet(kLabelStyle);
+            applyThemed(lbl, kLabelStyle);
             g->addWidget(lbl, i + 1, 0);
             m_bandDayLabels[i] = makePillValue();
             g->addWidget(m_bandDayLabels[i], i + 1, 1);
@@ -718,7 +758,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         int r = 5;
         auto addRow = [&](const char* name, QLabel*& label, const QString& tip) {
             auto* lbl = new QLabel(name);
-            lbl->setStyleSheet(kLabelStyle);
+            applyThemed(lbl, kLabelStyle);
             lbl->setToolTip(tip);
             g->addWidget(lbl, r, 0);
             label = makePillValue();
@@ -735,7 +775,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
 
     {
         auto* group = new QGroupBox("VHF Conditions");
-        group->setStyleSheet(kGroupStyle);
+        applyThemed(group, kGroupStyle);
         auto* v = new QVBoxLayout(group);
         v->setContentsMargins(12, 18, 12, 12);
         v->setSpacing(8);
@@ -745,47 +785,44 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         g->setHorizontalSpacing(12);
 
         auto* aurLbl = new QLabel("Aurora");
-        aurLbl->setStyleSheet(kLabelStyle);
+        applyThemed(aurLbl, kLabelStyle);
         g->addWidget(aurLbl, 0, 0);
         m_auroraLabel = makePillValue();
         g->addWidget(m_auroraLabel, 0, 1);
 
         auto* esNaLbl = new QLabel("E-Skip NA");
-        esNaLbl->setStyleSheet(kLabelStyle);
+        applyThemed(esNaLbl, kLabelStyle);
         g->addWidget(esNaLbl, 1, 0);
         m_esNaLabel = makePillValue();
         g->addWidget(m_esNaLabel, 1, 1);
 
         auto* esEuLbl = new QLabel("E-Skip EU");
-        esEuLbl->setStyleSheet(kLabelStyle);
+        applyThemed(esEuLbl, kLabelStyle);
         g->addWidget(esEuLbl, 2, 0);
         m_esEuLabel = makePillValue();
         g->addWidget(m_esEuLabel, 2, 1);
 
         auto* note = new QLabel("Open usually means auroral or sporadic-E enhancement is more likely than usual.");
         note->setWordWrap(true);
-        note->setStyleSheet(kMutedStyle);
+        applyThemed(note, kMutedStyle);
 
         auto* learnPanel = new QFrame;
-        AetherSDR::ThemeManager::instance().applyStyleSheet(learnPanel, "QFrame {"
-            " background: {{color.background.0}};"
-            " border: 1px solid #22384d;"
-            " border-radius: 10px;"
-            "}");
+        applyThemed(learnPanel, kLearnPanelStyle);
         auto* learnLayout = new QVBoxLayout(learnPanel);
         learnLayout->setContentsMargins(10, 10, 10, 10);
         learnLayout->setSpacing(8);
 
         auto* learnTitle = new QLabel("What These Mean");
-        learnTitle->setStyleSheet(kLearnTitleStyle);
+        applyThemed(learnTitle, kLearnTitleStyle);
         auto* learnHint = new QLabel("Aurora and sporadic-E are two very different reasons VHF can travel much farther than usual.");
         learnHint->setWordWrap(true);
-        learnHint->setStyleSheet(kMutedStyle);
+        applyThemed(learnHint, kMutedStyle);
         learnLayout->addWidget(learnTitle);
         learnLayout->addWidget(learnHint);
 
         static const char* vhfBadges[kVhfNoteCount] = {"AURORA", "E-SKIP"};
-        static const char* vhfColors[kVhfNoteCount] = {"#57c3e7", "#66d19e"};
+        static const char* vhfTokens[kVhfNoteCount] = {
+            "color.canon.category.cyan", "color.canon.category.teal"};
         for (int i = 0; i < kVhfNoteCount; ++i) {
             auto* row = new QHBoxLayout;
             row->setSpacing(8);
@@ -795,11 +832,12 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
             auto* badge = new QLabel(vhfBadges[i]);
             badge->setAlignment(Qt::AlignCenter);
             badge->setFixedWidth(kTeachingBadgeWidth);
-            badge->setStyleSheet(compactBadgeStyle(vhfColors[i]));
+            applyMark(badge, MarkShape::Badge, QString::fromLatin1(vhfTokens[i]),
+                      QStringLiteral("color.text.primary"));
 
             m_vhfNoteLabels[i] = new QLabel("Loading...");
             m_vhfNoteLabels[i]->setWordWrap(true);
-            m_vhfNoteLabels[i]->setStyleSheet(kLearnBodyStyle);
+            applyThemed(m_vhfNoteLabels[i], kLearnBodyStyle);
 
             row->addWidget(badge, 0, Qt::AlignTop);
             row->addWidget(m_vhfNoteLabels[i], 1);
@@ -826,9 +864,24 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
     connect(m_client, &PropForecastClient::forecastUpdated,
             this, [this](const PropForecast&) { refresh(); });
 
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, [this]() { reapplyMarks(this); });
+    // The marks were tinted before their widgets joined the dialog's scope.
+    reapplyMarks(this);
+
+    auto* fitter = new WrappedLabelFitter(this);
+    for (QLabel* label : findChildren<QLabel*>()) {
+        if (label->wordWrap())
+            label->installEventFilter(fitter);
+    }
+
     refresh();
     updateLearningNotes();
     updateVhfLearningNotes();
+
+    if (m_fetchOnOpen == FetchOnOpen::No)
+        return;
+
     m_client->fetchDetail();
     fetchImages();
 
@@ -838,6 +891,14 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
         fetchImages();
     });
     m_refreshTimer.start();
+}
+
+void PropDashboardDialog::fitWrappedLabels()
+{
+    for (QLabel* label : findChildren<QLabel*>()) {
+        if (label->wordWrap())
+            WrappedLabelFitter::fit(label);
+    }
 }
 
 void PropDashboardDialog::fetchImages()
@@ -852,7 +913,7 @@ void PropDashboardDialog::fetchImages()
     connect(lr, &QNetworkReply::finished, this, [this, lr]() {
         lr->deleteLater();
         if (lr->error() != QNetworkReply::NoError) {
-            m_lunarImage->setText("N/A");
+            setLunarImageStatus(tr("N/A"));
             return;
         }
 
@@ -888,6 +949,7 @@ void PropDashboardDialog::fetchImages()
                         kSolarLunarImageSize,
                         Qt::KeepAspectRatio,
                         Qt::SmoothTransformation));
+                    setLunarImageStatus(QString());
                 }
             }
         });
@@ -899,28 +961,29 @@ void PropDashboardDialog::refresh()
     const PropForecast fc = m_client->lastForecast();
     const PropForecastDetail& det = m_client->lastDetail();
 
-    auto setCard = [this](int index, const QString& value, const QString& detail, const QString& accent) {
+    auto setCard = [this](int index, const QString& value, const QString& detail,
+                          PropagationSeverity severity) {
         m_metricValueLabels[index]->setText(value);
         m_metricDetailLabels[index]->setText(detail);
-        m_metricCards[index]->setStyleSheet(metricCardStyle(accent));
+        applySeverity(m_metricCards[index], MarkShape::Card, severity);
     };
 
     if (fc.kIndex >= 0.0) {
         setCard(kMetricKIndex,
                 QString::number(fc.kIndex, 'f', 2),
                 kIndexSummary(fc.kIndex),
-                kpColor(fc.kIndex));
+                kpSeverity(fc.kIndex));
     } else {
-        setCard(kMetricKIndex, QStringLiteral("\u2014"), "Awaiting WWV update", "#7f93a5");
+        setCard(kMetricKIndex, QStringLiteral("\u2014"), "Awaiting WWV update", PropagationSeverity::Unknown);
     }
 
     if (fc.aIndex >= 0) {
         setCard(kMetricAIndex,
                 QString::number(fc.aIndex),
                 aIndexSummary(fc.aIndex),
-                aIndexColor(fc.aIndex));
+                aIndexSeverity(fc.aIndex));
     } else {
-        setCard(kMetricAIndex, QStringLiteral("\u2014"), "Awaiting WWV update", "#7f93a5");
+        setCard(kMetricAIndex, QStringLiteral("\u2014"), "Awaiting WWV update", PropagationSeverity::Unknown);
     }
 
     const int solarFlux = fc.sfi > 0 ? fc.sfi : det.solarFlux10cm;
@@ -928,27 +991,27 @@ void PropDashboardDialog::refresh()
         setCard(kMetricSfi,
                 QString::number(solarFlux),
                 sfiSummary(solarFlux),
-                sfiColor(solarFlux));
+                sfiSeverity(solarFlux));
     } else {
-        setCard(kMetricSfi, QStringLiteral("\u2014"), "Awaiting solar flux data", "#7f93a5");
+        setCard(kMetricSfi, QStringLiteral("\u2014"), "Awaiting solar flux data", PropagationSeverity::Unknown);
     }
 
     if (det.sunspotNumber >= 0) {
         setCard(kMetricSunspots,
                 QString::number(det.sunspotNumber),
                 sunspotSummary(det.sunspotNumber),
-                sunspotColor(det.sunspotNumber));
+                sunspotSeverity(det.sunspotNumber));
     } else {
-        setCard(kMetricSunspots, QStringLiteral("\u2014"), "Awaiting sunspot data", "#7f93a5");
+        setCard(kMetricSunspots, QStringLiteral("\u2014"), "Awaiting sunspot data", PropagationSeverity::Unknown);
     }
 
     if (!det.xrayClass.isEmpty()) {
         setCard(kMetricXray,
                 det.xrayClass,
                 xraySummary(det.xrayClass),
-                xrayColor(det.xrayClass));
+                xraySeverity(det.xrayClass));
     } else {
-        setCard(kMetricXray, QStringLiteral("\u2014"), "Awaiting X-ray data", "#7f93a5");
+        setCard(kMetricXray, QStringLiteral("\u2014"), "Awaiting X-ray data", PropagationSeverity::Unknown);
     }
 
     updateLearningNotes();
@@ -964,19 +1027,19 @@ void PropDashboardDialog::onDetailUpdated(const PropForecastDetail& det)
         for (int p = 0; p < 8; ++p) {
             double kp = det.kpForecast[d][p];
             m_kpCells[d][p]->setText(QString::number(kp, 'f', 2));
-            m_kpCells[d][p]->setStyleSheet(forecastCellStyle(kpColor(kp)));
+            applySeverity(m_kpCells[d][p], MarkShape::Cell, kpSeverity(kp));
         }
         m_maxKpLabels[d]->setText(QString::number(det.maxKp[d], 'f', 2));
-        m_maxKpLabels[d]->setStyleSheet(pillStyle(kpColor(det.maxKp[d])));
+        applySeverity(m_maxKpLabels[d], MarkShape::Pill, kpSeverity(det.maxKp[d]));
     }
 
     for (int d = 0; d < 3; ++d) {
         m_r1r2Labels[d]->setText(QString("%1%").arg(det.blackoutR1R2[d]));
-        m_r1r2Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.blackoutR1R2[d])));
+        applySeverity(m_r1r2Labels[d], MarkShape::Pill, probabilitySeverity(det.blackoutR1R2[d]));
         m_r3Labels[d]->setText(QString("%1%").arg(det.blackoutR3[d]));
-        m_r3Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.blackoutR3[d])));
+        applySeverity(m_r3Labels[d], MarkShape::Pill, probabilitySeverity(det.blackoutR3[d]));
         m_s1Labels[d]->setText(QString("%1%").arg(det.radiationS1[d]));
-        m_s1Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.radiationS1[d])));
+        applySeverity(m_s1Labels[d], MarkShape::Pill, probabilitySeverity(det.radiationS1[d]));
     }
 
     QString rat;
@@ -993,41 +1056,41 @@ void PropDashboardDialog::onDetailUpdated(const PropForecastDetail& det)
     for (int i = 0; i < 4; ++i) {
         if (!det.bandDay[i].isEmpty()) {
             m_bandDayLabels[i]->setText(det.bandDay[i]);
-            m_bandDayLabels[i]->setStyleSheet(pillStyle(bandColor(det.bandDay[i])));
+            applySeverity(m_bandDayLabels[i], MarkShape::Pill, bandConditionSeverity(det.bandDay[i]));
         }
         if (!det.bandNight[i].isEmpty()) {
             m_bandNightLabels[i]->setText(det.bandNight[i]);
-            m_bandNightLabels[i]->setStyleSheet(pillStyle(bandColor(det.bandNight[i])));
+            applySeverity(m_bandNightLabels[i], MarkShape::Pill, bandConditionSeverity(det.bandNight[i]));
         }
     }
 
     if (!det.xrayClass.isEmpty()) {
         m_xrayLabel->setText(det.xrayClass);
-        m_xrayLabel->setStyleSheet(pillStyle(xrayColor(det.xrayClass)));
+        applySeverity(m_xrayLabel, MarkShape::Pill, xraySeverity(det.xrayClass));
     }
     if (det.solarWind > 0) {
         m_windLabel->setText(QString("%1 km/s").arg(det.solarWind, 0, 'f', 1));
-        m_windLabel->setStyleSheet(pillStyle(solarWindColor(det.solarWind)));
+        applySeverity(m_windLabel, MarkShape::Pill, solarWindSeverity(det.solarWind));
     }
     if (!det.geomagField.isEmpty()) {
         m_geoFieldLabel->setText(det.geomagField);
-        m_geoFieldLabel->setStyleSheet(pillStyle(geomagFieldColor(det.geomagField)));
+        applySeverity(m_geoFieldLabel, MarkShape::Pill, geomagFieldSeverity(det.geomagField));
     }
     if (!det.signalNoise.isEmpty()) {
         m_noiseLabel->setText(det.signalNoise);
-        m_noiseLabel->setStyleSheet(pillStyle(noiseColor(det.signalNoise)));
+        applySeverity(m_noiseLabel, MarkShape::Pill, noiseSeverity(det.signalNoise));
     }
     if (!det.vhfAurora.isEmpty()) {
         m_auroraLabel->setText(det.vhfAurora);
-        m_auroraLabel->setStyleSheet(pillStyle(vhfColor(det.vhfAurora)));
+        applySeverity(m_auroraLabel, MarkShape::Pill, vhfSeverity(det.vhfAurora));
     }
     if (!det.esNorthAmerica.isEmpty()) {
         m_esNaLabel->setText(det.esNorthAmerica);
-        m_esNaLabel->setStyleSheet(pillStyle(vhfColor(det.esNorthAmerica)));
+        applySeverity(m_esNaLabel, MarkShape::Pill, vhfSeverity(det.esNorthAmerica));
     }
     if (!det.esEurope.isEmpty()) {
         m_esEuLabel->setText(det.esEurope);
-        m_esEuLabel->setStyleSheet(pillStyle(vhfColor(det.esEurope)));
+        applySeverity(m_esEuLabel, MarkShape::Pill, vhfSeverity(det.esEurope));
     }
 
     refresh();
@@ -1082,6 +1145,7 @@ void PropDashboardDialog::updateLearningNotes()
     m_learningNoteLabels[0]->setText(viewNote);
     m_learningNoteLabels[1]->setText(hfNote);
     m_learningNoteLabels[2]->setText(moonNote);
+    fitWrappedLabels();
 }
 
 void PropDashboardDialog::updateVhfLearningNotes()
@@ -1103,6 +1167,7 @@ void PropDashboardDialog::updateVhfLearningNotes()
 
     m_vhfNoteLabels[0]->setText(auroraNote);
     m_vhfNoteLabels[1]->setText(esNote);
+    fitWrappedLabels();
 }
 
 void PropDashboardDialog::fetchSolarImage()
@@ -1111,38 +1176,58 @@ void PropDashboardDialog::fetchSolarImage()
     QString url = QString("https://sdo.gsfc.nasa.gov/assets/img/latest/latest_256_%1.jpg").arg(type.code);
 
     m_solarTypeLabel->setText(type.label);
-    m_solarImage->setText("Loading...");
+    setSolarImageStatus(m_solarImage->text());
     updateLearningNotes();
 
+    if (m_fetchOnOpen == FetchOnOpen::No)
+        return;
+
+    m_solarImage->setIcon(QIcon());
+    setSolarImageStatus(tr("Loading..."));
     QNetworkRequest req{QUrl{url}};
     req.setHeader(QNetworkRequest::UserAgentHeader, "AetherSDR");
     auto* reply = m_nam->get(req);
     NetworkDiagnostics::watch(reply, "propagation");
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    const int typeIndex = m_solarTypeIndex;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, typeIndex]() {
         reply->deleteLater();
+        // Cycling again starts a newer request; a slower, older reply must not
+        // put its image under the newer view's label.
+        if (typeIndex != m_solarTypeIndex)
+            return;
         if (reply->error() == QNetworkReply::NoError) {
             QPixmap pm;
-            if (pm.loadFromData(reply->readAll()))
-                m_solarImage->setPixmap(pm.scaled(kSolarLunarImageSize, kSolarLunarImageSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            if (pm.loadFromData(reply->readAll())) {
+                setSolarImageStatus(QString());
+                m_solarImage->setIcon(QIcon(pm.scaled(m_solarImage->iconSize(), Qt::KeepAspectRatio,
+                                                      Qt::SmoothTransformation)));
+            }
         } else {
-            m_solarImage->setText("Unavailable");
+            setSolarImageStatus(tr("Unavailable"));
         }
     });
+}
+
+// The accessible name replaces the visible text for a screen reader, so a
+// status the image shows instead of a picture goes into the name as well.
+void PropDashboardDialog::setSolarImageStatus(const QString& status)
+{
+    m_solarImage->setText(status);
+    const QString name = solarImageName(m_solarTypeIndex);
+    m_solarImage->setAccessibleName(status.isEmpty() ? name : tr("%1, %2").arg(name, status));
+}
+
+void PropDashboardDialog::setLunarImageStatus(const QString& status)
+{
+    if (!status.isEmpty())
+        m_lunarImage->setText(status);
+    m_lunarImage->setAccessibleName(status.isEmpty() ? tr("Moon image") : tr("Moon image, %1").arg(status));
 }
 
 void PropDashboardDialog::cycleSolarImage()
 {
     m_solarTypeIndex = (m_solarTypeIndex + 1) % kSolarTypeCount;
     fetchSolarImage();
-}
-
-bool PropDashboardDialog::eventFilter(QObject* obj, QEvent* ev)
-{
-    if (obj == m_solarImage && ev->type() == QEvent::MouseButtonPress) {
-        cycleSolarImage();
-        return true;
-    }
-    return QDialog::eventFilter(obj, ev);
 }
 
 } // namespace AetherSDR
