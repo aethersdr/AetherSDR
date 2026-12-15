@@ -207,6 +207,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <functional>
 #include <QApplication>
 #include <QAudioDevice>
@@ -12231,7 +12232,10 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         // current band, antenna, and preamp setup automatically.
         auto* panStack = m_panStack;
         SpectrumWidget* sw = panStack ? panStack->spectrum(pan->panId()) : nullptr;
-        const float noiseFloor = sw ? sw->noiseFloorDbm() : -1000.0f;
+        std::optional<float> noiseFloor;
+        if (sw && sw->noiseFloorDbm() > -500.0f) {
+            noiseFloor = sw->noiseFloorDbm();
+        }
 
         // Use the active slice mode so USB pans only show USB markers and
         // LSB pans only show LSB markers — no more double-marking one signal.
@@ -12248,9 +12252,11 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         if (!bufPtr) { bufPtr = std::make_shared<AetherSDR::SpectrogramBuffer>(); }
         bufPtr->push(bins, pan->centerMhz(), pan->bandwidthMhz());
 
-        const auto detected =
-            AetherSDR::detectVoiceSignals(bins, pan->centerMhz(), pan->bandwidthMhz(),
-                                          voiceRanges, noiseFloor, sliceMode);
+        if (!state.detector) {
+            state.detector = std::make_shared<VoiceSignalDetector>();
+        }
+        const auto detected = state.detector->detect(bins, pan->centerMhz(), pan->bandwidthMhz(),
+                                                     voiceRanges, noiseFloor, sliceMode);
         auto& entries = m_sHistoryData[panId];
         for (const auto& sig : detected) {
             bool found = false;

@@ -4160,6 +4160,12 @@ target_include_directories(bandplan_voice_labels_test PRIVATE src)
 target_link_libraries(bandplan_voice_labels_test PRIVATE Qt6::Core Qt6::Gui)
 add_test(NAME bandplan_voice_labels_test COMMAND bandplan_voice_labels_test)
 
+# Deterministic S-History detection from synthetic FFT bins, without a radio.
+add_executable(voice_signal_detector_test tests/voice_signal_detector_test.cpp)
+target_include_directories(voice_signal_detector_test PRIVATE src)
+target_link_libraries(voice_signal_detector_test PRIVATE aethercore Qt6::Test)
+add_test(NAME voice_signal_detector_test COMMAND voice_signal_detector_test)
+
 # IARU R1 / SSA rows match their charts, including the optional `usage`
 # annotation; loads through BandPlanManager so parser and resource are
 # checked together (#4667).

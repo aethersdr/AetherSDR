@@ -4,6 +4,8 @@
 #include <QString>
 #include <QPair>
 
+#include <optional>
+
 namespace AetherSDR {
 
 // A voice-bandwidth SSB signal detected in a single FFT frame.
@@ -18,21 +20,28 @@ struct DetectedVoiceSignal {
 // (PHONE, SSB, USB, AM, FM/RPT).
 bool isVoiceSegmentLabel(const QString& label);
 
-// Find contiguous regions ≥1.8 kHz wide and ≥6 dB above the noise floor in
-// FFT bins (dBm). Regions are capped at 2.7 kHz; overflow becomes a second
-// marker only if it has its own qualifying peak.
-//   voiceRangesMhz: limit the scan to these {lowMhz, highMhz} ranges (band-plan
-//     voice segments); empty = whole pan.
-//   rollingNoiseFloorDbm: used if > -500, else the per-frame 10th percentile.
-//   sliceMode: "USB"/"LSB" overrides the energy-asymmetry heuristic; empty
-//     uses the heuristic (e.g. AM/FM pans).
-QVector<DetectedVoiceSignal> detectVoiceSignals(
-    const QVector<float>& binsDbm,
-    double centerMhz,
-    double bandwidthMhz,
-    const QVector<QPair<double, double>>& voiceRangesMhz = {},
-    float rollingNoiseFloorDbm = -1000.0f,
-    const QString& sliceMode = {});
+// Reuses scratch storage for successive FFT frames from one panadapter.
+class VoiceSignalDetector {
+public:
+    // Empty voice ranges allow detections across the pan. Without a measured
+    // floor, use the frame's 10th percentile. USB and LSB override the
+    // energy-asymmetry heuristic.
+    QVector<DetectedVoiceSignal> detect(
+        const QVector<float>& binsDbm,
+        double centerMhz,
+        double bandwidthMhz,
+        const QVector<QPair<double, double>>& voiceRangesMhz = {},
+        std::optional<float> rollingNoiseFloorDbm = std::nullopt,
+        const QString& sliceMode = {});
+
+private:
+    struct Frame;
+    static void tryAppend(const Frame& frame, QVector<DetectedVoiceSignal>& results,
+                          int lo, int hi, const QString& mode);
+    QVector<float> m_sortedScratch;
+    QVector<bool> m_inVoiceScratch;
+    QVector<float> m_filledScratch;
+};
 
 // Format a peak-dBm value as an S-meter label, rounded UP to the next unit.
 // Scale: S9 = -73 dBm, 6 dB/S-unit.  Examples: -85 → "S8", -63 → "S9+10".
