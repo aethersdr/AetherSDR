@@ -11,7 +11,9 @@
 //      over, and a second window restores the size it saves;
 //   3. the Enabled / Disabled button is drawn in color.toggle.success when
 //      multiFLEX is on and color.accent.danger when it is off, under Default
-//      Dark and Default Light;
+//      Dark and Default Light; while no connected radio confirms multiFLEX it
+//      is unavailable, and reads color.control.unavailable on no fill, on or
+//      off;
 //   4. in the station table, the PTT tick is drawn in color.accent.success
 //      (a glyph the UI font carries, so no color-emoji fallback grays it), our own
 //      station is color.canon.cyan with no Disconnect button, and another
@@ -292,6 +294,80 @@ private slots:
             measure(true);
             measure(false);
             measure(true);   // the property flip repolishes in both directions
+        }
+        QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("\n"))));
+    }
+
+    void unavailableEnableButtonReadsUnavailableOnOrOff()
+    {
+        auto& tm = ThemeManager::instance();
+        const ThemeRestore restoreTheme;
+        QStringList failures;
+        for (const char* theme : {"Default Dark", "Default Light"}) {
+            QVERIFY2(tm.setActiveTheme(QLatin1String(theme)), theme);
+            for (bool on : {true, false}) {
+                RadioModel model;
+                RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+                RadioDelta observation;
+                observation.multiFlexEnabled = on;
+                emit backend->radioChanged(observation);
+                MultiFlexDialog window(&model);
+                window.show();
+                QVERIFY(QTest::qWaitForWindowExposed(&window));
+                QPushButton* button = findEnableButton(window);
+                QVERIFY(button);
+                const QString state = on ? QStringLiteral("Enabled") : QStringLiteral("Disabled");
+                const QColor success = tm.color(button, QStringLiteral("color.toggle.success.foreground.checked"));
+                const QColor successBorder = tm.color(button, QStringLiteral("color.toggle.success.border.checked"));
+                const QColor danger = tm.color(button, QStringLiteral("color.accent.danger"));
+                const QColor unavailable = tm.color(button, QStringLiteral("color.control.unavailable"));
+                // CONTROL: live, the button reads its on/off color, and the
+                // unavailable token differs from it.
+                QVERIFY(button->isEnabled());
+                QCOMPARE(button->text(), state);
+                QCOMPARE(button->palette().color(QPalette::Active, QPalette::ButtonText),
+                         on ? success : danger);
+                QVERIFY(unavailable != success && unavailable != danger);
+                // CONTROL: hovering the live button draws the aqua border.
+                const QColor aqua = tm.color(button, QStringLiteral("color.canon.aqua"));
+                QTest::mouseMove(&window, QPoint(4, window.height() - 4));
+                QCoreApplication::processEvents();
+                QTest::mouseMove(button, button->rect().center());
+                QCoreApplication::processEvents();
+                QVERIFY(pixelsNear(button->grab().toImage(), aqua, 6) > 0);
+                QTest::mouseMove(&window, QPoint(4, window.height() - 4));
+                QCoreApplication::processEvents();
+
+                backend->live = false;
+                emit model.infoChanged();
+                QCoreApplication::processEvents();
+                QVERIFY(!button->isEnabled());
+                QCOMPARE(button->text(), state);
+                QTest::mouseMove(button, button->rect().center());
+                QCoreApplication::processEvents();
+                const QPalette palette = button->palette();
+                const QColor text = palette.color(QPalette::Disabled, QPalette::ButtonText);
+                const QColor fill = palette.color(QPalette::Disabled, QPalette::Button);
+                const QImage image = button->grab().toImage();
+                const int green = pixelsNear(image, successBorder, 6);
+                const int red = pixelsNear(image, danger, 6);
+                const int hovered = pixelsNear(image, aqua, 6);
+                qInfo().noquote() << QStringLiteral("UNAVAILABLE %1 %2: text %3, fill alpha %4, success %5, danger %6, hovered aqua %7")
+                                         .arg(QLatin1String(theme), state, text.name())
+                                         .arg(fill.alpha()).arg(green).arg(red).arg(hovered);
+                if (text != unavailable)
+                    failures << QStringLiteral("%1 %2: unavailable text is %3, not %4")
+                                    .arg(QLatin1String(theme), state, text.name(), unavailable.name());
+                if (fill.alpha() != 0)
+                    failures << QStringLiteral("%1 %2: unavailable button keeps a fill (%3)")
+                                    .arg(QLatin1String(theme), state, fill.name(QColor::HexArgb));
+                if (green != 0 || red != 0)
+                    failures << QStringLiteral("%1 %2: unavailable button still draws success %3, danger %4")
+                                    .arg(QLatin1String(theme), state).arg(green).arg(red);
+                if (hovered != 0)
+                    failures << QStringLiteral("%1 %2: hovering the unavailable button draws aqua %3")
+                                    .arg(QLatin1String(theme), state).arg(hovered);
+            }
         }
         QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("\n"))));
     }
