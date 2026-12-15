@@ -767,20 +767,38 @@ int main(int argc, char** argv)
         check(health.values.contains("rtlMixerLateFrames") && health.values.contains("rtlMixerRejectedBlocks")
             && health.values.value("rtlMixerConfigurationFailures").toULongLong() == 0,
             "observed mixer diagnostics have explicit values without an invariant failure");
-        const PcmFrame reconnect = frames[0];
+        const PcmFrame beforeInvalidation = frames[0];
         bool invalidationObserved = false;
         bool reentrantCreate = true;
         QObject::connect(&multiple, &IRadioBackend::connectionError, [&] {
             invalidationObserved = multiple.isConnected();
             reentrantCreate = multiple.createSlice({}, 100400000);
         });
+        // Quiescing the saturated acquisition can take longer than publishing
+        // the invalidation. Start the disconnect wait at the device readback.
+        {
+            std::lock_guard lock(device->mutex);
+            device->holdReadback = true;
+        }
         device->badReadback = true;
         multiple.invokeExtension(QStringLiteral("rtl"), QStringLiteral("sample_rate.set"), 3000, 2000000);
-        check(waitFor([&] { return !multiple.isConnected(); }), "multi-receiver capture invalidation disconnects");
-        check(invalidationObserved && !reentrantCreate,
-            "reentrant creation refuses the invalidated capture before disconnect notification");
-        check(!reconnect.current(), "disconnect revokes native PCM immediately");
-        check(multiple.healthSnapshot().isEmpty(), "disconnected health cannot report stale live counters");
+        const bool reachedReadback = waitFor([&] {
+            std::lock_guard lock(device->mutex);
+            return device->inReadback;
+        }, 10'000);
+        check(reachedReadback, "saturated acquisition quiesces and reaches device readback");
+        if (reachedReadback) {
+            check(multiple.isConnected() && beforeInvalidation.current(),
+                "previous capture and PCM remain live while readback is held");
+        }
+        device->releaseReadback();
+        if (reachedReadback) {
+            check(waitFor([&] { return !multiple.isConnected(); }), "multi-receiver capture invalidation disconnects");
+            check(invalidationObserved && !reentrantCreate,
+                "reentrant creation refuses the invalidated capture before disconnect notification");
+            check(!beforeInvalidation.current(), "disconnect revokes native PCM immediately");
+            check(multiple.healthSnapshot().isEmpty(), "disconnected health cannot report stale live counters");
+        }
     }
     // Cancellation cannot interrupt an in-progress device control. Timeout
     // must retain the device; its later thread exit must still retire it.

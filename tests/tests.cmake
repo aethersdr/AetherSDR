@@ -2506,7 +2506,8 @@ if(AETHER_BACKEND_RTL)
     target_include_directories(rtl_capture_worker_test PRIVATE src tests)
     target_link_libraries(rtl_capture_worker_test PRIVATE aethercore Qt6::Core Qt6::Test)
     add_test(NAME rtl_capture_worker_test COMMAND rtl_capture_worker_test)
-    set_tests_properties(rtl_capture_worker_test PROPERTIES TIMEOUT 20)
+    # Allow the saturation and readback checks to reach their own deadlines.
+    set_tests_properties(rtl_capture_worker_test PROPERTIES TIMEOUT 60)
     # The same binary with every injected USB callback 30 ms slow: a fast
     # device thread is no longer something a check can assume by accident.
     # 30 ms is where the old fixed-count block feeding first broke the
