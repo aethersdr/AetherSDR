@@ -5,7 +5,6 @@
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QEvent>
 #include <QString>
 
 #include <cstdio>
@@ -94,7 +93,7 @@ int main(int argc, char** argv)
     settings.setValue("SerialPortOpen", "True");
     check(!controller.loadSettings(SerialOpenOrigin::Startup), "a missing port fails the startup attempt");
     check(!controller.loadSettings(), "a missing port fails an explicit request too");
-    QCoreApplication::sendPostedEvents(&app, QEvent::MetaCall);
+    QCoreApplication::processEvents();
     check(observed.size() == 2, "each failed open publishes one queued state update");
     for (const State& state : observed) {
         check(!state.open && !controller.isOpen(), "a failed port must be closed");

@@ -136,8 +136,7 @@ private:
     std::atomic<quint64> m_inputPortEpoch{0};
     void applyPin(PinFunction targetFn, bool active);
     void updatePolling();
-    void reportOpenFailure(const SerialOpenFailure& failure,
-                           SerialOpenOrigin origin = SerialOpenOrigin::Requested);
+    void reportOpenFailure(const SerialOpenFailure& failure);
 
     // Output state
     PinFunction m_dtrFn{PinFunction::None};

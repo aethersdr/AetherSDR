@@ -68,8 +68,7 @@ void SerialPortController::publishPaddleInput(bool dit, bool dah, const TxCoordi
     emit cwPaddleChanged(dit, dah, m_paddleInput, m_paddleKeyInput);
 }
 
-void SerialPortController::reportOpenFailure(const SerialOpenFailure& failure,
-                                             SerialOpenOrigin origin)
+void SerialPortController::reportOpenFailure(const SerialOpenFailure& failure)
 {
     const QString summary = serialOpenFailureSummary(failure);
     qCWarning(lcDevices) << "SerialPortController:" << summary
@@ -78,7 +77,7 @@ void SerialPortController::reportOpenFailure(const SerialOpenFailure& failure,
     emit errorOccurred(summary);
     emit connectionStateChanged(false, failure.device, failure.error,
                                 failure.nativeCode, static_cast<int>(failure.kind),
-                                failure.group, origin);
+                                failure.group, failure.origin);
 }
 
 void SerialPortController::retireTxInputs()
@@ -138,7 +137,8 @@ bool SerialPortController::open(const QString& portName, int baudRate,
         failure.device = portName;
         failure.error = qt_error_string(static_cast<int>(err)).trimmed();
         failure.nativeCode = static_cast<int>(err);
-        reportOpenFailure(failure, origin);
+        failure.origin = origin;
+        reportOpenFailure(failure);
         return false;
     }
 
@@ -154,7 +154,8 @@ bool SerialPortController::open(const QString& portName, int baudRate,
         failure.error = QStringLiteral("Failed to read port state: %1")
                             .arg(qt_error_string(static_cast<int>(err)).trimmed());
         failure.nativeCode = static_cast<int>(err);
-        reportOpenFailure(failure, origin);
+        failure.origin = origin;
+        reportOpenFailure(failure);
         return false;
     }
     dcb.BaudRate        = static_cast<DWORD>(baudRate);
@@ -178,7 +179,8 @@ bool SerialPortController::open(const QString& portName, int baudRate,
         failure.error = QStringLiteral("Failed to configure baud/framing: %1")
                             .arg(qt_error_string(static_cast<int>(err)).trimmed());
         failure.nativeCode = static_cast<int>(err);
-        reportOpenFailure(failure, origin);
+        failure.origin = origin;
+        reportOpenFailure(failure);
         return false;
     }
 
@@ -404,7 +406,8 @@ bool SerialPortController::open(const QString& portName, int baudRate,
                    && failure.nativeCode == 0) {
             failure.nativeCode = probe.statErrno;
         }
-        reportOpenFailure(failure, origin);
+        failure.origin = origin;
+        reportOpenFailure(failure);
         return false;
     }
 

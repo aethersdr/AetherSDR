@@ -48,6 +48,7 @@ struct SerialOpenFailure {
     // Group whose membership would grant access. Set only when that is the
     // relevant remedy (Linux, group-rw node, process not in the group).
     QString group;
+    SerialOpenOrigin origin{SerialOpenOrigin::Requested};
 };
 
 // Pure classification from the probe plus Qt's report. qtNotFound and
