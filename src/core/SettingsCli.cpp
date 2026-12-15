@@ -26,17 +26,17 @@ const char* const kUsage =
 
 } // namespace
 
-int run(const QStringList& args, QString& out, QString& err)
+int run(const QStringList& args, const Sink& out, const Sink& err)
 {
     const QString op = args.value(0);
     const QString key = args.value(1);
     const auto usage = [&err] {
-        err += QString::fromUtf8(kUsage);
+        err(QString::fromUtf8(kUsage));
         return 1;
     };
 
     if (op == QStringLiteral("path")) {
-        out += SettingsPaths::databasePath() + QLatin1Char('\n');
+        out(SettingsPaths::databasePath() + QLatin1Char('\n'));
         return 0;
     }
 
@@ -44,7 +44,7 @@ int run(const QStringList& args, QString& out, QString& err)
     settings.load();  // runs the one-time XML import exactly like the GUI would
     const QString notice = settings.loadNotice();
     if (!notice.isEmpty()) {
-        err += QStringLiteral("notice: %1\n").arg(notice);
+        err(QStringLiteral("notice: %1\n").arg(notice));
     }
 
     if (op == QStringLiteral("list")) {
@@ -55,7 +55,7 @@ int run(const QStringList& args, QString& out, QString& err)
             if (!prefix.isEmpty() && !k.startsWith(prefix)) {
                 continue;
             }
-            out += k + QLatin1Char('\t') + settings.value(k).toString() + QLatin1Char('\n');
+            out(k + QLatin1Char('\t') + settings.value(k).toString() + QLatin1Char('\n'));
         }
         return 0;
     }
@@ -64,14 +64,14 @@ int run(const QStringList& args, QString& out, QString& err)
             return usage();
         }
         if (!settings.contains(key)) {
-            err += QStringLiteral("%1: no such key\n").arg(key);
+            err(QStringLiteral("%1: no such key\n").arg(key));
             return 2;
         }
-        out += settings.value(key).toString() + QLatin1Char('\n');
+        out(settings.value(key).toString() + QLatin1Char('\n'));
         return 0;
     }
     if (op == QStringLiteral("export")) {
-        out += SettingsSanitizer::dump();
+        out(SettingsSanitizer::dump());
         return 0;
     }
     if (op == QStringLiteral("features")) {
@@ -82,11 +82,10 @@ int run(const QStringList& args, QString& out, QString& err)
             if (!family.isEmpty() && row.family != family) {
                 continue;
             }
-            out += SettingsSanitizer::documentLabel(row.family, row.radioId, row.feature,
-                                                    row.schemaVersion)
-                   + QLatin1Char('\t')
-                   + SettingsSanitizer::redactedDocument(row.feature, row.value)
-                   + QLatin1Char('\n');
+            out(SettingsSanitizer::documentLabel(row.family, row.radioId, row.feature,
+                                                 row.schemaVersion)
+                + QLatin1Char('\t') + SettingsSanitizer::sanitizedDocument(row.feature, row.value)
+                + QLatin1Char('\n'));
         }
         return 0;
     }
@@ -100,13 +99,18 @@ int run(const QStringList& args, QString& out, QString& err)
         // its value, and credentials are never stored here. Deleting one is
         // always allowed.
         if (set && SettingsSanitizer::hidesSecret(key, value)) {
-            err += QStringLiteral("refusing: '%1' %2, and credentials are never stored in "
+            err(QStringLiteral("refusing: '%1' %2, and credentials are never stored in "
                                   "the settings database (RFC #4603). Use the app's own "
                                   "UI, which stores it in the OS keychain.\n")
                        .arg(key, SettingsSanitizer::isSecretKey(key)
                                      ? QStringLiteral("is a credential-shaped key")
                                      : QStringLiteral("has a value holding a "
-                                                      "credential-shaped field"));
+                                                      "credential-shaped field")));
+            return 1;
+        }
+        if (!settings.storeWritable()) {
+            err(QStringLiteral("error: the settings store is read-only this session (see "
+                               "warnings above); nothing was changed\n"));
             return 1;
         }
         if (set) {
@@ -118,22 +122,25 @@ int run(const QStringList& args, QString& out, QString& err)
         settings.save();
         // Evidence over assertion: confirm the change from the database file,
         // not the cache.
+        // An unreadable file is not evidence that a row is gone.
         const QString path = SettingsPaths::databasePath();
         QString persisted;
-        const bool inApp = SettingsDatabase::readAppValueFromFile(path, key, persisted);
+        bool appRead = false;
+        const bool inApp = SettingsDatabase::readAppValueFromFile(path, key, persisted, &appRead);
         bool ok = set && inApp && persisted == value;
         if (!set) {
             QString stationValue;
-            ok = !inApp
-                 && !SettingsDatabase::readStationValueFromFile(path, settings.stationName(),
-                                                                key, stationValue);
+            bool stationRead = false;
+            const bool inStation = SettingsDatabase::readStationValueFromFile(
+                path, settings.stationName(), key, stationValue, &stationRead);
+            ok = appRead && stationRead && !inApp && !inStation;
         }
         if (!ok) {
-            err += QStringLiteral("error: change did not persist (see warnings above — "
-                                  "store may be read-only)\n");
+            err(QStringLiteral("error: change did not persist (see warnings above — "
+                               "store may be read-only)\n"));
             return 1;
         }
-        out += QStringLiteral("ok\n");
+        out(QStringLiteral("ok\n"));
         return 0;
     }
     return usage();

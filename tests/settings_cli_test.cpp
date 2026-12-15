@@ -11,6 +11,8 @@
 #include "core/SettingsSanitizer.h"
 
 #include <QCoreApplication>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonObject>
 
 #include <cstdio>
@@ -40,7 +42,9 @@ Result cli(const QStringList& args)
 {
     AppSettings::instance().reset();
     Result result;
-    result.code = SettingsCli::run(args, result.out, result.err);
+    result.code = SettingsCli::run(
+        args, [&result](const QString& text) { result.out += text; },
+        [&result](const QString& text) { result.err += text; });
     return result;
 }
 
@@ -167,6 +171,9 @@ void testFeaturesAndExportWithholdDamagedSecrets()
     expect(features.out.contains(QStringLiteral("hl2/AA:BB:CC:DD:EE:02/CleanDoc@v1\t{\"mode\":\"CW\"}")),
            "control: a clean document is printed as stored, under its label");
 
+    expect(!features.out.contains(QStringLiteral("op@example.invalid")),
+           "features masks an account identity in a damaged document, as export does");
+
     const Result family = cli({QStringLiteral("features"), QStringLiteral("hl")});
     expect(family.code == 0 && family.out.isEmpty(), "features filters by the whole family name");
 
@@ -242,6 +249,31 @@ void testPathAndUsage()
            "set without a value prints the usage");
 }
 
+// A store the CLI cannot write must not report success. Runs last: it takes
+// the profile's database away from this process.
+void testUnwritableStoreIsNotOk()
+{
+#ifdef Q_OS_WIN
+    std::printf("[SKIP] POSIX permission fixture is not available on Windows\n");
+#else
+    const Result seeded = cli({QStringLiteral("set"), QStringLiteral("LockedCfg"), QStringLiteral("1")});
+    expect(seeded.code == 0, "the locked-store probe row is written");
+    const QString db = SettingsPaths::databasePath();
+    QFile::setPermissions(db, QFileDevice::Permissions());
+    if (QFileInfo(db).isReadable()) {
+        QFile::setPermissions(db, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        std::printf("[SKIP] this process can bypass file permissions\n");
+        return;
+    }
+    const Result unset = cli({QStringLiteral("unset"), QStringLiteral("LockedCfg")});
+    std::printf("       (unset on an unreadable store: exit %d, %s)\n", unset.code,
+                qPrintable(unset.err.trimmed().section(QLatin1Char('\n'), -1)));
+    expect(unset.code == 1 && unset.out.isEmpty(),
+           "unset on a store it cannot open or read fails instead of reporting ok");
+    QFile::setPermissions(db, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -259,6 +291,7 @@ int main(int argc, char** argv)
     testFeaturesAndExportWithholdDamagedSecrets();
     testPredicatePair();
     testPathAndUsage();
+    testUnwritableStoreIsNotOk();
 
     std::printf("\n%s\n", g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;

@@ -118,13 +118,10 @@ static int runConfigCli(int argc, char* argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("AetherSDR"));
     QCoreApplication::setApplicationVersion(QStringLiteral(AETHERSDR_VERSION));
 
-    QString out;
-    QString err;
-    const int code =
-        AetherSDR::SettingsCli::run(QCoreApplication::arguments().mid(2), out, err);
-    std::fputs(qPrintable(err), stderr);
-    std::fputs(qPrintable(out), stdout);
-    return code;
+    return AetherSDR::SettingsCli::run(
+        QCoreApplication::arguments().mid(2),
+        [](const QString& text) { std::fputs(qPrintable(text), stdout); },
+        [](const QString& text) { std::fputs(qPrintable(text), stderr); });
 }
 
 #ifdef Q_OS_LINUX

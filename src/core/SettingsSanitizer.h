@@ -43,6 +43,10 @@ QString redactedValue(const QString& key, const QString& value);
 bool documentHidesSecret(const QString& feature, const QString& stored);
 QString redactedDocument(const QString& feature, const QString& stored);
 
+// A document as the dump and `--config features` print it: redacted, with
+// account identities masked too (see maskPersonalFields()).
+QString sanitizedDocument(const QString& feature, const QString& stored);
+
 // How the dump and `--config features` name a radio_settings row.
 QString documentLabel(const QString& family, const QString& radioId,
                       const QString& feature, int schemaVersion);

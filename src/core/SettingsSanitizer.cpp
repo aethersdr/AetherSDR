@@ -169,12 +169,6 @@ QString dumpValue(const QString& key, const QString& value)
     return maskPersonalText(redactedValue(key, value), false);
 }
 
-QString dumpDocument(const QString& feature, const QString& stored)
-{
-    if (isPersonalKey(feature) && !stored.isEmpty()) { return kRedacted; }
-    return maskPersonalText(redactedDocument(feature, stored), true);
-}
-
 } // namespace
 
 bool containsSecretField(const QJsonObject& doc)
@@ -243,6 +237,14 @@ QString redactedDocument(const QString& feature, const QString& stored)
     return isSecretKey(feature) || doc.isNull() ? kRedacted : compact(redactedJson(doc));
 }
 
+QString sanitizedDocument(const QString& feature, const QString& stored)
+{
+    if (isPersonalKey(feature) && !stored.isEmpty()) {
+        return kRedacted;
+    }
+    return maskPersonalText(redactedDocument(feature, stored), true);
+}
+
 QString documentLabel(const QString& family, const QString& radioId,
                       const QString& feature, int schemaVersion)
 {
@@ -289,7 +291,7 @@ QString dump()
         out += QStringLiteral("## radio_settings\n");
         for (const auto& row : radioRows) {
             out += documentLabel(row.family, row.radioId, row.feature, row.schemaVersion)
-                   + QLatin1Char('\t') + dumpDocument(row.feature, row.value) + QLatin1Char('\n');
+                   + QLatin1Char('\t') + sanitizedDocument(row.feature, row.value) + QLatin1Char('\n');
         }
     }
     return out;

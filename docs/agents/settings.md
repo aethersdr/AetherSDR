@@ -53,17 +53,18 @@ Rules that come with the store:
   `refresh`, `credential`, …), so an ordinary name such as `credentialId`
   masks its row or document too. The Settings Browser's table, document
   preview and viewer, `--config features`, `--config export` and the support
-  bundle all mask with this pair. Anything masked is read-only, because
-  editing it would save the placeholder over the stored value. Every operator
-  write refuses what would be masked: `--config set`, the browser's
-  **Add Key…**, its inline edit, and the viewer's **Save**. Masked flat rows
-  cannot be deleted in the browser; `--config unset <key>` removes them, from
-  the app settings and the current station's settings. A whole document stays
-  deletable in the browser even when masked, which is how a legacy document
-  holding a credential is removed. `setValue()` diverts only the policy's
-  exact credential names, and `setRadioFeature()` and `setStationValue()`
-  have no credential guard, so the app's own writers must keep credentials
-  out of what they save.
+  bundle all mask with this pair; `--config list` and `get` print stored
+  values as they are, for the store's owner to repair it. Anything masked is
+  read-only, because editing it would save the placeholder over the stored
+  value. Every operator write refuses what would be masked: `--config set`,
+  the browser's **Add Key…**, its inline edit, and the viewer's **Save**.
+  Masked flat rows cannot be deleted in the browser; `--config unset <key>`
+  removes them, from the app settings and the current station's settings. A
+  whole document stays deletable in the browser even when masked, which is
+  how a legacy document holding a credential is removed. `setValue()` diverts
+  only the policy's exact credential names, and `setRadioFeature()` and
+  `setStationValue()` have no credential guard, so the app's own writers must
+  keep credentials out of what they save.
 - The legacy XML file (`AetherSDR.settings`) is a **frozen snapshot** from the
   one-time import — never write to it, never delete it outside Reset Settings.
 - Pre-`QApplication` code reads via `SettingsBootstrap::readValue()` and paths
