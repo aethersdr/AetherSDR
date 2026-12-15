@@ -1478,6 +1478,84 @@ void testScopeFallbackCancelsQueuedScrollF()
           "the fallback to Center drops the queued SCROLL-F write");
 }
 
+struct FixedScopeCase {
+    const char* model;
+    std::uint8_t address;
+    std::uint64_t startHz;
+    std::uint64_t targetHz;
+    std::uint64_t widthHz;
+};
+
+void testFixedSupersededScopeSweep(const FixedScopeCase& spec)
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, spec.model);
+    Access::scopeStartup(backend);
+    Access::deliver(backend, frequencyEcho(spec.startHz));
+    Access::deliver(backend, frame(cmd::kScope, scope::kEdgeNumber, {0x00, 0x04}));
+    Access::deliver(backend, frame(cmd::kScope, scope::kMode, {0x00, 0x01}));
+    const auto sweep = [&](std::uint64_t lower, std::uint64_t upper) {
+        Access::deliver(backend, *scopeEdgeSweep(lower, upper, spec.address, 0x01));
+    };
+    const auto tuneAndCenter = [&](std::uint64_t hz) {
+        backend.setSliceFrequency(0, static_cast<double>(hz));
+        backend.setPanCenter(QStringLiteral("0"), static_cast<double>(hz),
+                             IRadioBackend::PanCenterIntent::Range);
+    };
+    const std::uint64_t halfWidth = spec.widthHz / 2;
+    sweep(spec.startHz - halfWidth, spec.startHz + halfWidth);
+    Access::forget(backend);
+
+    QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+    tuneAndCenter(spec.targetHz);
+    sweep(spec.startHz - halfWidth, spec.startHz + halfWidth);
+    check(view.isEmpty(), "an old sweep cannot publish geometry during a deferred Fixed move");
+    Access::settleScope(backend);
+    auto edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1, "the first Fixed move writes its window");
+    if (edges.size() != 1) {
+        return;
+    }
+    const EdgeWrite first = edges.front();
+    Access::ageCommandedTune(backend, 3000);
+    Access::deliver(backend, frequencyEcho(spec.targetHz));
+    sweep(first.lowerHz, first.upperHz);
+    Access::forget(backend);
+
+    tuneAndCenter(spec.startHz);
+    Access::settleScope(backend);
+    edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1, "the Fixed return writes its window");
+    if (edges.size() != 1) {
+        return;
+    }
+    const EdgeWrite returned = edges.front();
+    Access::forget(backend);
+
+    Access::armThrottle(backend);
+    tuneAndCenter(spec.targetHz);
+    QCoreApplication::processEvents();
+    check(Access::edgeWritePending(backend), "the second Fixed move waits for the write throttle");
+    sweep(first.lowerHz, first.upperHz);
+    Access::settleScope(backend);
+    edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1 && edges.front().lowerHz == first.lowerHz
+              && edges.front().upperHz == first.upperHz,
+          "a sweep showing the first move cannot cancel the second Fixed write");
+    view.clear();
+    sweep(returned.lowerHz, returned.upperHz);
+    if (!edges.empty()) {
+        sweep(edges.back().lowerHz, edges.back().upperHz);
+    }
+    check(!view.isEmpty(), "Fixed geometry is published once its sweep arrives");
+    if (!view.isEmpty()) {
+        const double centre = view.last().at(1).toDouble() * 1e6;
+        const double span = view.last().at(2).toDouble() * 1e6;
+        check(std::abs(centre - static_cast<double>(spec.targetHz)) <= span / 2.0,
+              "the final Fixed view contains the VFO");
+    }
+}
+
 // Fixed with the VFO dragged off screen, then Scroll-F: the seeded window must
 // hold the VFO, or the radio pages the moment SCROLL-F lands.
 void testScrollFSeedHoldsTheVfo()
@@ -2900,6 +2978,9 @@ int main(int argc, char** argv)
     testScrollCUsesNoEdgeSlot();
     testScopeFallbackCancelsQueuedScrollF();
     testScrollFSeedHoldsTheVfo();
+    testFixedSupersededScopeSweep({"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000});
+    testFixedSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 192'000});
+    testFixedSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000});
     testOperatorPickEndsStartupInit();
     testViewHoldFollowsScopeMode();
     testZeroWidthSweepKeepsTheHold();

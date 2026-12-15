@@ -2451,14 +2451,26 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             m_scopeLowerHz  = sweep->startHz;
             m_scopeUpperHz  = sweep->endHz;
         }
+        // The deferred center request still owns the displayed geometry.
+        // The latest sweep remains available to size its window.
+        const bool edgeDriven = scopeWindowIsEdgeDriven();
+        if (edgeDriven && m_scopePendingCentreHz) {
+            return;
+        }
         std::vector<float> dbm = toDbm(*sweep, geom, m_scopeCal);
 
         if (m_scopeEdgeTarget && m_scopeEdgeHoldUntilMs > 0) {
             const ScopeEdgeWindow t = *m_scopeEdgeTarget;
-            const bool arrived =
-                std::llabs(sweep->startHz - static_cast<std::int64_t>(t.lowerHz)) <= kScopeEdgeMatchHz
+            // A matching sweep can predate a different write already issued.
+            // That write can still move the radio until the throttle sends t.
+            const bool otherWrite = m_scopeEdgeWritten
+                && (m_scopeEdgeWrittenRange != m_scopeEdgeTargetRange
+                    || m_scopeEdgeWritten->lowerHz != t.lowerHz
+                    || m_scopeEdgeWritten->upperHz != t.upperHz);
+            const bool arrived = !otherWrite
+                && std::llabs(sweep->startHz - static_cast<std::int64_t>(t.lowerHz)) <= kScopeEdgeMatchHz
                 && std::llabs(sweep->endHz - static_cast<std::int64_t>(t.upperHz)) <= kScopeEdgeMatchHz;
-            const bool holding = scopeWindowIsEdgeDriven() && nowMs() < m_scopeEdgeHoldUntilMs;
+            const bool holding = edgeDriven && nowMs() < m_scopeEdgeHoldUntilMs;
             if (!arrived && holding) {
                 if (sweep->bandwidthHz() > 0) {
                     const float fill =
