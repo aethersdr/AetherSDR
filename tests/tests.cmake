@@ -7500,6 +7500,12 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME codeql_coverage_guard
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_codeql_coverage.py)
+    # The AppImage legs' glibc-floor gate (tools/check_appimage_abi.py), from
+    # injected readelf reports plus one real DT_RELR ELF where cc can link it.
+    # No sockets.
+    add_test(NAME appimage_abi_check_test
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_appimage_abi.py)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # packaging/linux/AppRun's host-or-bundled libstdc++ choice, run in a
         # scratch tree with stand-in libraries and a stub ldconfig. No sockets.

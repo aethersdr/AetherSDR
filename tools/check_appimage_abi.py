@@ -8,7 +8,9 @@ usr/optional/libstdc++ (AppRun puts it on the library path only when the
 host's is older). Two things can quietly break a host this image claims to
 support, so both fail the check:
 
-  * any ELF file in the image needing a GLIBC_ version above --max-glibc;
+  * any ELF file in the image needing a GLIBC_ version above --max-glibc,
+    or a non-numbered one (GLIBC_ABI_DT_RELR) from a later glibc release, or
+    one this check cannot place;
   * any symbol version needed from a library the image bundles (libstdc++,
     libgcc_s, libgomp, Qt, ...) that the bundled copy does not define.
 
@@ -33,8 +35,23 @@ RUNTIME = ("libstdc++.so.6", "libgcc_s.so.1")
 LICENSES = ("COPYING3", "COPYING.RUNTIME")   # GPL-3.0 + GCC Runtime Library Exception 3.1
 
 
+# Symbol versions glibc defines that are not GLIBC_<release>, with the release
+# that first defined each. Anything else not numbered is refused rather than
+# read as version zero, which would pass every floor.
+GLIBC_ABI_SINCE = {
+    "GLIBC_ABI_DT_RELR": "2.36",   # DT_RELR packed relocations (ld -z pack-relative-relocs)
+}
+
+
 def version_key(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))
+
+
+def glibc_release(v: str) -> str | None:
+    """The glibc release that first provides GLIBC_ version v, or None if unknown."""
+    if re.fullmatch(r"GLIBC_\d+(\.\d+)*", v):
+        return v.removeprefix("GLIBC_")
+    return GLIBC_ABI_SINCE.get(v)
 
 
 def is_elf(path: Path) -> bool:
@@ -75,11 +92,11 @@ def read_versions(path: Path) -> tuple[set[str], dict[str, set[str]]]:
     return defined, needed
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("appdir", type=Path)
     ap.add_argument("--max-glibc", required=True, help="highest GLIBC_ version any file may need")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     root = a.appdir.resolve()
     problems: list[str] = []
 
@@ -119,10 +136,17 @@ def main() -> int:
                 if family not in highest or version_key(v) > version_key(highest[family][0]):
                     highest[family] = (v, rel)
                 if v.startswith("GLIBC_") and not v.startswith("GLIBC_PRIVATE"):
-                    if glibc_max[1] is None or version_key(v) > version_key(glibc_max[0]):
-                        glibc_max = (v, rel)
-                    if version_key(v) > version_key(a.max_glibc):
-                        problems.append(f"{rel} needs {v} from {lib}, above the {a.max_glibc} floor")
+                    release = glibc_release(v)
+                    if release is None:
+                        problems.append(f"{rel} needs {v} from {lib}, and this check does not know "
+                                        "which glibc release first provides it")
+                        continue
+                    if glibc_max[1] is None or version_key(release) > version_key(glibc_max[0]):
+                        glibc_max = (release, rel)
+                    if version_key(release) > version_key(a.max_glibc):
+                        detail = "" if v == f"GLIBC_{release}" else f" (glibc {release})"
+                        problems.append(f"{rel} needs {v}{detail} from {lib}, "
+                                        f"above the {a.max_glibc} floor")
                 elif lib in defined_by and v not in defined_by[lib]:
                     problems.append(f"{rel} needs {v} from {lib}, which the bundled {lib} does not define")
 
@@ -141,7 +165,8 @@ def main() -> int:
         for p in problems:
             print(f"ERROR: {p}", file=sys.stderr)
         return 1
-    print(f"OK: nothing needs more than {glibc_max[0] or 'no GLIBC'} (floor {a.max_glibc}), "
+    newest = f"glibc {glibc_max[0]}" if glibc_max[1] else "no GLIBC"
+    print(f"OK: nothing needs more than {newest} (floor {a.max_glibc}), "
           "and every version needed from a bundled library is defined by it")
     return 0
 
