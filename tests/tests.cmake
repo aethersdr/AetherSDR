@@ -65,6 +65,12 @@ unset(_aether_root_code)
 unset(_aether_stray_targets)
 unset(_aether_stray_registrations)
 
+# #5443: pin the shared wait helpers with controlled signal and worker delivery.
+add_executable(test_event_loop_test tests/test_event_loop_test.cpp)
+target_link_libraries(test_event_loop_test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME test_event_loop_test COMMAND test_event_loop_test)
+set_tests_properties(test_event_loop_test PROPERTIES TIMEOUT 25)
+
 # Socket-free QWidget update coalescing, trailing delivery and lifetime.
 add_executable(window_repaint_scheduler_test
     tests/window_repaint_scheduler_test.cpp
