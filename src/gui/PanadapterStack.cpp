@@ -8,17 +8,22 @@
 #include "core/AppSettings.h"
 #include "core/LogManager.h"
 
+#include <QDir>
+#include <QFile>
 #include <QHash>
 #include <QHBoxLayout>
 #include <QLayout>
+#include <QSaveFile>
 #include <QStringList>
 #include <QVariant>
 #include <QVBoxLayout>
 #include <QPointer>
 #include <QTimer>
+#include <QUuid>
 #include <QWindow>
 
 #include <functional>
+#include <utility>
 
 // After moving a QRhiWidget between top-level windows, force a fresh initialize()
 // cycle so Metal binds to the new NSView. The backing-store notification is sent
@@ -98,47 +103,98 @@ PanadapterStack::PanadapterStack(QWidget* parent)
     m_splitter->setChildrenCollapsible(false);
     hbox->addWidget(m_splitter, 1);
 
-    // Crash-loop guard (#4617). Evaluated here, at construction, and nowhere
-    // else: this is the last point at which the marker on disk can only have
-    // been written by a *previous* process. Deferring the check to
-    // restoreFloatingState() would race a pop-out performed during this
-    // session's own settle window and throw away a layout that never crashed.
+    checkFloatingRestore();
+}
+
+void PanadapterStack::checkFloatingRestore()
+{
+    m_floatingRestoreDeferred = false;
     auto& settings = AppSettings::instance();
-    const QString savedIds = settings.value(kFloatingPanIdsKey, "").toString();
-    const bool restorePending =
-        settings.value(kFloatingRestorePendingKey, kSettingsFalse).toBool();
+    const QDir directory(settings.filePath() + QStringLiteral(".floating-restore"));
+    const QStringList pattern{QStringLiteral("*.pending")};
+    constexpr auto entries = QDir::Files | QDir::NoSymLinks;
+    if (directory.entryList(pattern, entries).isEmpty()
+        && !settings.value(kFloatingRestorePendingKey, kSettingsFalse).toBool()) {
+        return;
+    }
+
+    // Serialize recovery against other local writers of the saved layout.
+    QLockFile recovery(settings.filePath() + QStringLiteral(".floating-restore.lock"));
+    recovery.setStaleLockTime(0);
+    if (!recovery.tryLock(kFloatingRestoreLockWaitMs)) {
+        m_floatingRestoreDeferred = true;
+        return;
+    }
+
+    bool liveOwner = false;
+    QStringList staleMarkers;
+    for (const QString& pending : directory.entryList(pattern, entries)) {
+        const QString path = directory.filePath(pending);
+        QLockFile owner(path + QStringLiteral(".lock"));
+        owner.setStaleLockTime(0);
+        if (owner.tryLock(0)) {
+            // A settling process removes its marker before releasing its
+            // lock. Recheck after acquiring in case it just finished.
+            if (QFile::exists(path)) {
+                staleMarkers.append(path);
+            }
+        } else if (owner.error() == QLockFile::LockFailedError) {
+            liveOwner = true;
+        } else {
+            m_floatingRestoreDeferred = true;
+            return;
+        }
+    }
+
+    QString legacyValue;
+    const bool legacyPending = settings.readAppRowFromDisk(kFloatingRestorePendingKey, legacyValue)
+        && QVariant(legacyValue).toBool();
+    QString savedIds;
+    settings.readAppRowFromDisk(kFloatingPanIdsKey, savedIds);
     const FloatingRestoreAction action =
-        evaluateFloatingRestore(!savedIds.isEmpty(), restorePending);
-    if (action == FloatingRestoreAction::DropSavedIds) {
+        evaluateFloatingRestore(!savedIds.isEmpty(), legacyPending || !staleMarkers.isEmpty(),
+                                liveOwner);
+    if (action == FloatingRestoreAction::Defer) {
+        m_floatingRestoreDeferred = true;
+        return;
+    }
+    const FloatingRestoreWrites writes = floatingRestoreWrites(action);
+    if (!writes.clearMarker) {
+        return;
+    }
+
+    if (writes.clearSavedIds) {
+        // Force a dirty entry even if the cached value was empty when a
+        // sibling subsequently wrote the on-disk row.
+        settings.remove(kFloatingPanIdsKey);
+        settings.setValue(kFloatingPanIdsKey, QString());
+        m_floatingRestoreAbandonedCount =
+            static_cast<int>(savedIds.split(',', Qt::SkipEmptyParts).size());
         qCWarning(lcGui)
             << "PanadapterStack: the previous session did not survive floating"
             << savedIds
             << "— starting docked and forgetting the saved float state (#4617)";
-        m_floatingRestoreAbandonedCount =
-            static_cast<int>(savedIds.split(',', Qt::SkipEmptyParts).size());
-        // Tell the operator at launch, not only if they get as far as a
-        // successful connect — the #4617 case is precisely the one where
-        // connecting is the act the user has learnt to fear. A zero-timer is
-        // late enough that MainWindow::wirePanLifecycle() has connected to us
-        // (the event loop has not started yet at construction) and early
-        // enough that the notice describes *this* launch.
-        QTimer::singleShot(0, this,
-                           &PanadapterStack::announceAbandonedFloatingRestore);
+        QTimer::singleShot(0, this, &PanadapterStack::announceAbandonedFloatingRestore);
     }
-
-    // The writes come from the policy header too, so that dropping the
-    // marker-clearing write — which would leave the guard armed forever and
-    // cost the layout on every launch — fails floating_restore_policy_test
-    // rather than passing it.
-    const FloatingRestoreWrites writes = floatingRestoreWrites(action);
-    if (writes.clearSavedIds) {
-        settings.setValue(kFloatingPanIdsKey, QString());
-    }
-    if (writes.clearMarker) {
+    if (legacyPending) {
+        settings.remove(kFloatingRestorePendingKey);
         settings.setValue(kFloatingRestorePendingKey, kSettingsFalse);
     }
-    if (writes.clearSavedIds || writes.clearMarker) {
+    if (writes.clearSavedIds || legacyPending) {
         settings.save();
+    }
+
+    // Retire the files only once the settings write is visible on disk.
+    QString persisted;
+    if ((writes.clearSavedIds && (!settings.readAppRowFromDisk(kFloatingPanIdsKey, persisted)
+                                  || !persisted.isEmpty()))
+        || (legacyPending && (!settings.readAppRowFromDisk(kFloatingRestorePendingKey, persisted)
+                               || persisted != QLatin1String(kSettingsFalse)))) {
+        m_floatingRestoreDeferred = true;
+        return;
+    }
+    for (const QString& stale : staleMarkers) {
+        QFile::remove(stale);
     }
 }
 
@@ -150,14 +206,24 @@ void PanadapterStack::announceAbandonedFloatingRestore()
 
 void PanadapterStack::armFloatingRestoreMarker()
 {
-    // Persisted here rather than left to the caller's save(): on the replay
-    // path the pan ID is *already* on disk, so the marker has to reach disk
-    // before the float work begins or a crash inside it is indistinguishable
-    // from a clean session. One extra transaction per pop-out buys that
-    // ordering, and it keeps the argument local to this function.
-    auto& settings = AppSettings::instance();
-    settings.setValue(kFloatingRestorePendingKey, kSettingsTrue);
-    settings.save();
+    if (!m_floatingRestoreOwner) {
+        const QString directory =
+            AppSettings::instance().filePath() + QStringLiteral(".floating-restore");
+        const QString path = QDir(directory).filePath(
+            QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".pending"));
+        QDir().mkpath(directory);
+        auto owner = std::make_unique<QLockFile>(path + QStringLiteral(".lock"));
+        owner->setStaleLockTime(0);
+        QSaveFile pending(path);
+        // The pending file survives even if a recovery process dies while
+        // probing the stale owner lock.
+        if (!owner->tryLock(0) || !pending.open(QIODevice::WriteOnly) || !pending.commit()) {
+            qCWarning(lcGui) << "PanadapterStack: failed to arm floating restore guard";
+            return;
+        }
+        m_floatingRestoreOwner = std::move(owner);
+        m_floatingRestoreMarker = path;
+    }
 
     if (!m_floatingRestoreSettleTimer) {
         m_floatingRestoreSettleTimer = new QTimer(this);
@@ -173,12 +239,15 @@ void PanadapterStack::armFloatingRestoreMarker()
 
 void PanadapterStack::clearFloatingRestoreMarker()
 {
-    auto& settings = AppSettings::instance();
-    if (!settings.value(kFloatingRestorePendingKey, kSettingsFalse).toBool()) {
+    if (!m_floatingRestoreOwner) {
         return;
     }
-    settings.setValue(kFloatingRestorePendingKey, kSettingsFalse);
-    settings.save();
+    if (!QFile::remove(m_floatingRestoreMarker) && QFile::exists(m_floatingRestoreMarker)) {
+        qCWarning(lcGui) << "PanadapterStack: failed to retire floating restore guard";
+        return;
+    }
+    m_floatingRestoreOwner.reset();
+    m_floatingRestoreMarker.clear();
 }
 
 void PanadapterStack::reclaimBandStackPanel()
@@ -1272,9 +1341,17 @@ void PanadapterStack::prepareShutdown()
 
 void PanadapterStack::saveFloatingState() const
 {
+    auto& settings = AppSettings::instance();
+    QLockFile recovery(settings.filePath() + QStringLiteral(".floating-restore.lock"));
+    recovery.setStaleLockTime(0);
+    if (!recovery.tryLock(kFloatingRestoreLockWaitMs)) {
+        qCWarning(lcGui) << "PanadapterStack: timed out saving the shared floating layout";
+        return;
+    }
+
     QStringList ids;
-    const QString saved =
-        AppSettings::instance().value(kFloatingPanIdsKey, "").toString();
+    QString saved;
+    settings.readAppRowFromDisk(kFloatingPanIdsKey, saved);
     for (const QString& id : saved.split(',', Qt::SkipEmptyParts)) {
         if (!m_seenPanIds.contains(id) && !ids.contains(id)) {
             ids << id;
@@ -1285,12 +1362,24 @@ void PanadapterStack::saveFloatingState() const
             ids << id;
         }
     }
-    AppSettings::instance().setValue(kFloatingPanIdsKey, ids.join(','));
-    AppSettings::instance().save();
+    const QString layout = ids.join(',');
+    if (layout != saved && settings.value(kFloatingPanIdsKey, "").toString() == layout) {
+        settings.remove(kFloatingPanIdsKey);
+    }
+    settings.setValue(kFloatingPanIdsKey, layout);
+    settings.save();
 }
 
 void PanadapterStack::restoreFloatingState()
 {
+    const bool wasDeferred = m_floatingRestoreDeferred;
+    if (wasDeferred) {
+        checkFloatingRestore();
+        if (m_floatingRestoreDeferred) {
+            return;
+        }
+    }
+
     // The constructor already dropped the saved IDs if the previous session
     // died floating them, and already announced it on a zero-timer at launch.
     // Say it once more here: the launch notice competes with the connect
@@ -1300,8 +1389,12 @@ void PanadapterStack::restoreFloatingState()
     announceAbandonedFloatingRestore();
     m_floatingRestoreAbandonedCount = 0;
 
-    const QString saved =
-        AppSettings::instance().value(kFloatingPanIdsKey, "").toString();
+    auto& settings = AppSettings::instance();
+    // The layout arranger may have staged IDs across a temporary redock.
+    QString saved = settings.value(kFloatingPanIdsKey, "").toString();
+    if (wasDeferred) {
+        settings.readAppRowFromDisk(kFloatingPanIdsKey, saved);
+    }
     if (saved.isEmpty()) return;
     // Each floatPanadapter() re-arms the crash-loop marker, so the replay is
     // covered by the same guard as an interactive pop-out.

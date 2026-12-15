@@ -38,6 +38,23 @@ int testHealthySessionReplays()
     return 0;
 }
 
+int testAnActiveProcessKeepsItsMarker()
+{
+    using namespace AetherSDR;
+    if (evaluateFloatingRestore(true, false, true) != FloatingRestoreAction::Replay) {
+        return fail("a live sibling's marker cannot trigger crash recovery");
+    }
+    const auto action = evaluateFloatingRestore(true, true, true);
+    if (action != FloatingRestoreAction::Defer) {
+        return fail("defer recovery while another process is settling the shared layout");
+    }
+    const auto writes = floatingRestoreWrites(action);
+    if (writes.clearSavedIds || writes.clearMarker) {
+        return fail("a deferred recovery must leave both the layout and markers intact");
+    }
+    return 0;
+}
+
 int testCrashedSessionStartsDocked()
 {
     using namespace AetherSDR;
@@ -127,6 +144,7 @@ int testWritesMatchTheDecision()
 int main()
 {
     if (const int rc = testHealthySessionReplays()) return rc;
+    if (const int rc = testAnActiveProcessKeepsItsMarker()) return rc;
     if (const int rc = testCrashedSessionStartsDocked()) return rc;
     if (const int rc = testStaleMarkerIsRetiredNotEscalated()) return rc;
     if (const int rc = testGuardIsSingleUse()) return rc;

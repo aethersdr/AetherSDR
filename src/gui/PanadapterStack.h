@@ -1,10 +1,13 @@
 #pragma once
 
 #include <QWidget>
+#include <QLockFile>
 #include <QMap>
 #include <QSet>
 #include <QSplitter>
 #include <QStringList>
+
+#include <memory>
 
 class QTimer;
 
@@ -144,6 +147,7 @@ public:
     // the new window all land within one event-loop turn — so this only has to
     // outlast that turn plus the deferred refreshAfterReparent().
     static constexpr int kFloatingRestoreSettleMs = 5000;
+    static constexpr int kFloatingRestoreLockWaitMs = 250;
 
     void prepareShutdown();
 
@@ -174,6 +178,7 @@ signals:
 private:
     void rebuildDockedSplitter();
     // Arm / retire the persisted "a float is in flight" marker (#4617).
+    void checkFloatingRestore();
     void armFloatingRestoreMarker();
     void clearFloatingRestoreMarker();
     void announceAbandonedFloatingRestore();
@@ -202,6 +207,9 @@ private:
     // restoreFloatingState(), which consumes it.
     int m_floatingRestoreAbandonedCount{0};
     QTimer* m_floatingRestoreSettleTimer{nullptr};
+    std::unique_ptr<QLockFile> m_floatingRestoreOwner;
+    QString m_floatingRestoreMarker;
+    bool m_floatingRestoreDeferred{false};
 };
 
 } // namespace AetherSDR
