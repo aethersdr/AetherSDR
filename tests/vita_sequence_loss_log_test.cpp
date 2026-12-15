@@ -6,6 +6,7 @@
 
 #include "core/backends/flex/PanadapterStream.h"
 #include "core/backends/flex/VitaSequenceLossReport.h"
+#include "core/OpusCodec.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -19,6 +20,53 @@
 namespace AetherSDR {
 class VitaSequenceLossLogTestAccess {
 public:
+    struct Retirement {
+        bool atCapacity;
+        bool recentRetained;
+        bool oldestRetired;
+        bool audioReleased;
+        bool freshGeneration;
+    };
+
+    // Exercise bookkeeping directly without opening or feeding a socket.
+    static Retirement retireOldEntries(PanadapterStream& stream, quint32 meterId)
+    {
+        QMutexLocker lock(&stream.m_statsMutex);
+        constexpr quint32 kOld = 1;
+        constexpr quint32 kRecent = 2;
+        const int limit = PanadapterStream::kMaxTrackedStreams;
+        auto& old = stream.streamStatsForPacketLocked(kOld);
+        const quint64 oldGeneration = old.generation;
+        old.reorder.add(0, {}, 0);
+        old.reorder.add(2, {}, 1, QByteArray("held"));
+        stream.m_pendingRxStreams.insert(kOld);
+        const qsizetype heldBytes = old.reorder.queuedBytes();
+        stream.m_queuedAudioBytes += heldBytes;
+        stream.m_audioStreamStats[kOld] = {};
+        stream.m_audioPlc[kOld] = {};
+        stream.m_audioPlcGenerations[kOld] = oldGeneration;
+        stream.m_opusCodecs.try_emplace(kOld);
+        for (quint32 id = kRecent; id < static_cast<quint32>(limit); ++id) {
+            stream.streamStatsForPacketLocked(id);
+        }
+        stream.streamStatsForPacketLocked(kRecent);
+        stream.streamStatsForPacketLocked(static_cast<quint32>(limit));
+        stream.streamStatsForPacketLocked(static_cast<quint32>(limit + 1));
+        // The meter and the idle audio entry were used earliest.
+        const bool atCapacity = stream.m_streamStats.size() == limit;
+        const bool recentRetained = stream.m_streamStats.contains(kRecent);
+        const bool oldestRetired = !stream.m_streamStats.contains(meterId)
+            && !stream.m_streamStats.contains(kOld);
+        const bool audioReleased = heldBytes > 0 && stream.m_queuedAudioBytes == 0
+            && !stream.m_pendingRxStreams.contains(kOld)
+            && !stream.m_audioStreamStats.contains(kOld)
+            && !stream.m_audioPlc.contains(kOld)
+            && !stream.m_audioPlcGenerations.contains(kOld)
+            && !stream.m_opusCodecs.contains(kOld);
+        const bool freshGeneration = stream.streamStatsForPacketLocked(kOld).generation != oldGeneration;
+        return {atCapacity, recentRetained, oldestRetired, audioReleased, freshGeneration};
+    }
+
     static void flush(PanadapterStream& stream)
     {
         stream.m_rxReorderNowForTest = stream.rxReorderNowMs() + VitaRxReorder::kWaitMs;
@@ -86,6 +134,25 @@ int main(int argc, char** argv)
         report("the first error after the interval reports", l.recordError(14000));
         report("it carries every error held back plus itself", l.reportErrors() == 1001);
         report("its window is the interval", l.reportWindowMs() == 10000);
+    }
+
+    {
+        PanadapterStream stream;
+        const auto previousHandler = qInstallMessageHandler(capture);
+        constexpr quint32 kMeterStream = 0x7000000Cu;
+        VitaSequenceLossLogTestAccess::feedMeter(stream, kMeterStream, 0);
+        VitaSequenceLossLogTestAccess::feedMeter(stream, kMeterStream, 2);
+        VitaSequenceLossLogTestAccess::flush(stream);
+        qInstallMessageHandler(previousHandler);
+        g_warnings.clear();
+        const auto result = VitaSequenceLossLogTestAccess::retireOldEntries(stream, kMeterStream);
+        report("stream tracking stays at the configured capacity", result.atCapacity);
+        report("most recent state survives retirement", result.recentRetained);
+        report("least-recent state is retired", result.oldestRetired);
+        report("retirement releases reorder bytes and decoder state", result.audioReleased);
+        report("a recreated stream id receives a fresh generation", result.freshGeneration);
+        report("retirement preserves cumulative packet and gap totals",
+               stream.packetTotalCount() == 2 && stream.packetErrorCount() == 1);
     }
 
     {
