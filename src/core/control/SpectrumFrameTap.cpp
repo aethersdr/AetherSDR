@@ -47,6 +47,7 @@ bool SpectrumFrameTap::offer(quint32 streamId, const QVector<float>& binsDbm, qi
     auto it = m_streams.find(streamId);
     if (it == m_streams.end()) {
         if (m_streams.size() >= kMaxStreams) {
+            ++m_streamCapRefusals;
             return false;
         }
         it = m_streams.insert(streamId, Stream{});

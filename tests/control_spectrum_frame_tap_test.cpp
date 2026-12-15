@@ -101,13 +101,16 @@ bool testRemovedStreamFreesItsSlot()
         ok = ok && tap.offer(id, bins(2, 0), 1);
     }
     ok = check(ok, "streams fill to the cap")
-        && check(!tap.offer(65, bins(2, 0), 1), "a 65th open stream is refused");
+        && check(tap.streamCapRefusals() == 0, "no refusal while under the cap")
+        && check(!tap.offer(65, bins(2, 0), 1), "a 65th open stream is refused")
+        && check(tap.streamCapRefusals() == 1, "the 65th stream's refusal is counted");
     tap.offer(1, bins(2, 0), 2);
     tap.offer(1, bins(2, 0), 3);
     tap.remove(1);
     ok = ok && check(tap.streamCount() == SpectrumFrameTap::kMaxStreams - 1, "remove frees a slot")
         && check(!tap.pending(1) && tap.overwritten(1) == 0, "remove drops the stream's frame and counter")
         && check(tap.offer(65, bins(2, 0), 4), "a 65th distinct stream is admitted after a removal")
+        && check(tap.streamCapRefusals() == 1, "an admitted frame adds no refusal")
         && check(tap.pending(2), "remove leaves the other streams pending");
     tap.remove(65);
     ok = ok && check(tap.offer(1, bins(2, 0), 5), "a removed stream id can come back");
@@ -122,6 +125,7 @@ bool testRefusalsChangeNothing()
         && check(tap.streamCount() == 0, "a refused frame creates no stream")
         && check(!tap.offer(1, QVector<float>(static_cast<int>(SpectrumFrameCodec::kMaxBins) + 1), 1),
                  "a frame above the bin cap is refused")
+        && check(tap.streamCapRefusals() == 0, "a bin-count refusal is not a stream-cap refusal")
         && check(tap.offer(1, QVector<float>(static_cast<int>(SpectrumFrameCodec::kMaxBins)), 1),
                  "a frame at the bin cap is admitted");
     for (quint32 id = 2; id <= SpectrumFrameTap::kMaxStreams; ++id) {
@@ -130,8 +134,10 @@ bool testRefusalsChangeNothing()
     ok = ok && check(tap.streamCount() == SpectrumFrameTap::kMaxStreams, "streams fill to the cap")
         && check(!tap.offer(1000, bins(2, 0), 1), "a new stream beyond the cap is refused")
         && check(tap.offer(1, bins(2, 0), 2), "an existing stream is still admitted at the cap");
+    ok = ok && check(tap.streamCapRefusals() == 1, "the refused new stream is counted");
     tap.clear();
-    return ok && check(tap.streamCount() == 0 && !tap.pending(1), "clear drops every stream");
+    return ok && check(tap.streamCount() == 0 && !tap.pending(1), "clear drops every stream")
+        && check(tap.streamCapRefusals() == 0, "clear resets the refusal count");
 }
 
 bool testCodecRoundTripIsBitExact()
@@ -206,11 +212,18 @@ bool testCodecRejectsMalformed()
     // One bin past the cap with a payload that matches it: only the cap refuses these.
     DataPlaneSpectrumFrame atCap;
     atCap.binsDbm = QVector<float>(static_cast<int>(SpectrumFrameCodec::kMaxBins));
-    QByteArray overCap = SpectrumFrameCodec::encode(atCap) + QByteArray(4, '\0');
+    const QByteArray atCapWire = SpectrumFrameCodec::encode(atCap);
+    // Built from good's header, not from encode(): a broken encoder must not
+    // shrink the buffer the bin count is written into.
+    QByteArray overCap = good.left(SpectrumFrameCodec::kHeaderBytes)
+        + QByteArray((SpectrumFrameCodec::kMaxBins + 1) * 4, '\0');
     qToLittleEndian<quint32>(static_cast<quint32>(SpectrumFrameCodec::kMaxBins) + 1,
                              overCap.data() + SpectrumFrameCodec::kOffsetBinCount);
     DataPlaneSpectrumFrame overCapFrame;
     overCapFrame.binsDbm = QVector<float>(static_cast<int>(SpectrumFrameCodec::kMaxBins) + 1);
+    // A zero-bin claim whose length matches it: only the zero guard refuses this.
+    QByteArray zeroConsistent = good.left(SpectrumFrameCodec::kHeaderBytes);
+    std::memset(zeroConsistent.data() + SpectrumFrameCodec::kOffsetBinCount, 0, 4);
     return check(SpectrumFrameCodec::decode(good).has_value(), "the control frame decodes")
         && check(!SpectrumFrameCodec::decode(good.left(SpectrumFrameCodec::kHeaderBytes - 1)), "short header refused")
         && check(!SpectrumFrameCodec::decode(good.left(good.size() - 1)), "truncated bins refused")
@@ -219,11 +232,14 @@ bool testCodecRejectsMalformed()
         && check(!SpectrumFrameCodec::decode(badVersion), "unknown version refused")
         && check(!SpectrumFrameCodec::decode(badKind), "unknown kind refused")
         && check(!SpectrumFrameCodec::decode(badReserved), "non-zero reserved refused")
-        && check(!SpectrumFrameCodec::decode(zeroBins), "zero bins refused")
+        && check(!SpectrumFrameCodec::decode(zeroBins), "zero bins under a 16-bin payload refused")
         && check(!SpectrumFrameCodec::decode(huge), "bin count above the cap refused")
         && check(SpectrumFrameCodec::encode(DataPlaneSpectrumFrame{}).isEmpty(), "an empty frame does not encode")
         && check(!SpectrumFrameCodec::decode(overCap), "a consistent frame one bin over the cap is refused")
         && check(SpectrumFrameCodec::encode(overCapFrame).isEmpty(), "a frame one bin over the cap does not encode")
+        && check(SpectrumFrameCodec::decode(atCapWire).has_value(), "a frame at the bin cap encodes and decodes")
+        && check(!SpectrumFrameCodec::decode(zeroConsistent), "a consistent zero-bin frame is refused")
+        && check(!SpectrumFrameCodec::decode(good.left(8)), "a header cut before its bin count is refused")
         && check(SpectrumFrameCodec::kHeaderBytes + SpectrumFrameCodec::kMaxBins * 4
                      <= AetherSDR::control::ProtocolLimits::kMaxMessageBytes,
                  "the largest frame fits the control message cap");

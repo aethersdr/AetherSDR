@@ -36,9 +36,15 @@ public:
     static constexpr int kMaxStreams = 64;
 
     // False when refused: no bins, more than SpectrumFrameCodec::kMaxBins, or a
-    // new stream beyond kMaxStreams. A refused frame changes nothing.
+    // new stream beyond kMaxStreams. A refused frame changes no stream; a
+    // refusal for the stream cap is counted in streamCapRefusals().
     bool offer(quint32 streamId, const QVector<float>& binsDbm, qint64 emittedNs,
                const SpectrumDecodeScale& decodeScale = {});
+
+    // Frames refused because they would have opened a stream beyond
+    // kMaxStreams, since construction or the last clear(). Tells a capped
+    // stream from an idle one, which overwritten() and pending() cannot.
+    [[nodiscard]] quint64 streamCapRefusals() const { return m_streamCapRefusals; }
 
     // The pending frame for the stream, consumed. Empty when none is pending.
     [[nodiscard]] std::optional<DataPlaneSpectrumFrame> take(quint32 streamId);
@@ -56,7 +62,11 @@ public:
     void remove(quint32 streamId) { m_streams.remove(streamId); }
 
     // Session end: pending frames, counters and sequences are dropped.
-    void clear() { m_streams.clear(); }
+    void clear()
+    {
+        m_streams.clear();
+        m_streamCapRefusals = 0;
+    }
 
 private:
     struct Stream {
@@ -65,6 +75,7 @@ private:
         quint64 overwritten = 0;
     };
     QHash<quint32, Stream> m_streams;
+    quint64 m_streamCapRefusals = 0;
 };
 
 // Proposed binary frame, version 1, little-endian, every field naturally
@@ -74,7 +85,34 @@ private:
 //  16  u64 sequence            24  i64 emittedNs    32  u64 decode generation (0 = no scale)
 //  40  f32 decode minDbm       44  f32 decode maxDbm
 //  48  f32 bins[binCount]
-// One frame is at most the control codec's message cap.
+// A decoder refuses any other magic, version or kind, a non-zero reserved, a
+// binCount of 0 or above kMaxBins, and a length other than 48 + 4 * binCount.
+//
+// Bins: IEEE 754 binary32, carried bit for bit. NaN and +/-inf are legal and
+// are not normalised; a reader that draws them treats a NaN bin as "no data"
+// and an infinite one as clipped to its display range.
+//
+// Decode scale: it means something only when SpectrumDecodeScale::valid()
+// holds (generation non-zero and a plausible finite range). Otherwise the bins
+// are absolute dBm and min and max are ignored. "No scale" is generation 0;
+// encode() writes min and max as given, so a reader keys on generation alone.
+//
+// emittedNs: PerfTelemetry::nowNs() of the producing engine, a steady clock
+// counted from that process's start. Only differences between frames of one
+// engine session mean anything; it is not comparable across hosts or restarts.
+//
+// Transport: the header carries no length, so a frame delimits itself only as
+// v1 kind 1, and needs a message-framed transport (one frame per WebSocket
+// binary message). A byte stream cannot skip an unknown kind, and the
+// newline-delimited local control socket cannot carry it, since bin bytes
+// include 0x0A.
+//
+// Size: one frame is at most ProtocolLimits::kMaxMessageBytes (256 KiB), the
+// control codec's message cap that the welcome advertises as maxMessageBytes,
+// so kMaxBins is 65,524. That bound is part of v1: changing the constant
+// changes it, and needs a version bump. FlexReceiveData::kMaxBins is 65,535, so
+// a producer may emit up to 11 bins more than v1 carries; offer() refuses such
+// a frame and returns false, and the caller decimates it or drops it.
 class SpectrumFrameCodec final {
 public:
     static constexpr int kOffsetReserved = 6;
