@@ -2633,6 +2633,9 @@ bool AutomationServer::start(const QString& serverName)
 
 void AutomationServer::stop()
 {
+#ifdef HAVE_WEBSOCKETS
+    clearTciMonitor();
+#endif
     if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
     clearAgentActivity();
     ++m_stationScheduleRevision;
@@ -2726,6 +2729,9 @@ void AutomationServer::stop()
 void AutomationServer::setAuthToken(const QString& token)
 {
     if (m_authToken != token) {
+#ifdef HAVE_WEBSOCKETS
+        clearTciMonitor();
+#endif
         m_authToken = token;
         if (m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
@@ -2739,6 +2745,11 @@ void AutomationServer::setReadOnly(bool readOnly)
 {
     if (m_readOnly != readOnly) {
         m_readOnly = readOnly;
+#ifdef HAVE_WEBSOCKETS
+        if (readOnly) {
+            clearTciMonitor();
+        }
+#endif
         if (readOnly && m_memoryAutomation) { m_memoryAutomation->cancelPending(); }
         const QPointer<AutomationServer> self(this);
         forceUnkey("automation observe-only permission changed");
@@ -3875,12 +3886,12 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
         // help field directly after `{aliases},`, so either a comment there or
         // adjacent-literal concatenation drops this row from the verb table.
         add("tci", {},
-            "tci start|status|stop|send|trace|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics",
+            "tci start|status|stop|send|trace|monitor|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics",
             parseActionRest,
             [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
                 if (a.action.isEmpty()) {
                     return err(QStringLiteral(
-                        "tci requires start|status|stop|send|trace|routes"));
+                        "tci requires start|status|stop|send|trace|monitor|routes"));
                 }
                 return s.doTci(a.action, a.value);
             });
@@ -12615,41 +12626,12 @@ QJsonObject AutomationServer::doDss(const QString& action,
 // `tci start [port|sdc [port]] | status | stop [abrupt]`: in-process TCI client
 // simulator (#3305/#4009/#3913); `send`, `trace` and `routes` are diagnostics.
 #ifdef HAVE_WEBSOCKETS
-void AutomationServer::appendTciTrace(const QString& direction,
-                                      const QString& client, const QString& text)
-{
-    if (!m_tciTraceEnabled) {
-        return;
-    }
-    if (!m_tciTraceClock.isValid()) {
-        m_tciTraceClock.start();
-    }
-
-    const QStringList commands = text.split(QLatin1Char(';'), Qt::SkipEmptyParts);
-    for (const QString& command : commands) {
-        const QString normalized = command.trimmed();
-        if (normalized.isEmpty()) {
-            continue;
-        }
-        m_tciTrace.push_back(TciTraceEntry{
-            ++m_tciTraceSeq,
-            m_tciTraceClock.elapsed(),
-            direction,
-            client,
-            normalized + QLatin1Char(';'),
-        });
-        while (m_tciTrace.size() > kTciTraceMax) {
-            m_tciTrace.pop_front();
-        }
-    }
-}
-
 void AutomationServer::sendTciSimText(TciSimClient* sim, const QString& text)
 {
     if (!sim || !sim->socket) {
         return;
     }
-    appendTciTrace(QStringLiteral("client->server"), sim->id, text);
+    m_tciTrace.append(QStringLiteral("client->server"), sim->id, text);
     sim->socket->sendTextMessage(text);
 }
 
@@ -12719,12 +12701,12 @@ void AutomationServer::tciSimTeardown(TciSimClient* sim, bool abrupt)
         if (wasAudioStarted) {
             const QString stop
                 = QStringLiteral("audio_stop:%1;").arg(sim->receiver);
-            appendTciTrace(QStringLiteral("client->server"), sim->id, stop);
+            m_tciTrace.append(QStringLiteral("client->server"), sim->id, stop);
             socket->sendTextMessage(stop);
         }
         if (wasIqStarted) {
             const QString stop = QStringLiteral("iq_stop:%1;").arg(sim->receiver);
-            appendTciTrace(QStringLiteral("client->server"), sim->id, stop);
+            m_tciTrace.append(QStringLiteral("client->server"), sim->id, stop);
             socket->sendTextMessage(stop);
         }
         socket->close();
@@ -12740,31 +12722,67 @@ void AutomationServer::tciSimTeardown(TciSimClient* sim, bool abrupt)
     socket->deleteLater();
 }
 
-QJsonObject AutomationServer::tciTraceSnapshot(int limit) const
+void AutomationServer::clearTciMonitor()
 {
-    limit = std::clamp(limit, 1, static_cast<int>(kTciTraceMax));
-    QJsonArray entries;
-    const size_t first = m_tciTrace.size() > static_cast<size_t>(limit)
-        ? m_tciTrace.size() - static_cast<size_t>(limit)
-        : 0;
-    for (size_t i = first; i < m_tciTrace.size(); ++i) {
-        const TciTraceEntry& entry = m_tciTrace[i];
-        entries.append(QJsonObject{
-            {QStringLiteral("seq"), static_cast<qint64>(entry.seq)},
-            {QStringLiteral("elapsedMs"), entry.elapsedMs},
-            {QStringLiteral("direction"), entry.direction},
-            {QStringLiteral("client"), entry.client},
-            {QStringLiteral("text"), entry.text},
-        });
+    if (const auto trace = m_activeTciMonitor.lock()) {
+        trace->stop();
+        trace->clear();
     }
-    return QJsonObject{
-        {QStringLiteral("ok"), true},
-        {QStringLiteral("capturing"), m_tciTraceEnabled},
-        {QStringLiteral("count"), static_cast<qint64>(m_tciTrace.size())},
-        {QStringLiteral("lastSeq"), static_cast<qint64>(m_tciTraceSeq)},
-        {QStringLiteral("entries"), entries},
-    };
+    m_activeTciMonitor.reset();
 }
+
+namespace {
+
+QJsonObject handleTciTrace(TciTextTrace& trace, const QString& kind,
+                           const QString& action, const QString& arg)
+{
+    if (action.isEmpty() || action == QLatin1String("status")) {
+        bool ok = false;
+        const int limit = arg.toInt(&ok);
+        return trace.snapshot(ok ? limit : 100);
+    }
+    if (action == QLatin1String("start")) {
+        trace.start();
+        return trace.snapshot();
+    }
+    if (action == QLatin1String("stop")) {
+        trace.stop();
+        return trace.snapshot();
+    }
+    if (action == QLatin1String("clear")) {
+        trace.clear();
+        return trace.snapshot();
+    }
+    if (action == QLatin1String("export")) {
+        if (arg.isEmpty()) {
+            return err(QStringLiteral("tci %1 export requires a path").arg(kind));
+        }
+        QSaveFile file(arg);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return err(QStringLiteral("cannot open %1 path: ").arg(kind) + file.errorString());
+        }
+#ifdef Q_OS_UNIX
+        if (kind == QLatin1String("monitor")
+            && !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+            return err(QStringLiteral("cannot restrict monitor export permissions"));
+        }
+#endif
+        const QByteArray payload = QJsonDocument(trace.snapshot(TciTextTrace::kMaxEntries))
+                                      .toJson(QJsonDocument::Indented);
+        if (file.write(payload) != payload.size() || !file.commit()) {
+            return err(QStringLiteral("cannot write %1 path: ").arg(kind) + file.errorString());
+        }
+        return QJsonObject{
+            {QStringLiteral("ok"), true},
+            {QStringLiteral("action"), kind + QStringLiteral("-export")},
+            {QStringLiteral("path"), QFileInfo(arg).absoluteFilePath()},
+            {QStringLiteral("bytes"), payload.size()},
+        };
+    }
+    return err(QStringLiteral("tci %1 requires start|stop|clear|status [limit]|export <path>").arg(kind));
+}
+
+} // namespace
 #endif
 
 QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
@@ -12880,63 +12898,32 @@ QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
             {QStringLiteral("action"), QStringLiteral("send")},
             {QStringLiteral("client"), sim->id},
             {QStringLiteral("command"), command},
-            {QStringLiteral("traceSeq"), static_cast<qint64>(m_tciTraceSeq)},
+            {QStringLiteral("traceSeq"), m_tciTrace.lastSequence()},
         };
     }
 
-    if (normalizedAction == QLatin1String("trace")) {
-        const QString simplified = value.simplified();
-        const QString traceAction = simplified.section(QLatin1Char(' '), 0, 0).toLower();
-        const QString traceArg = simplified.section(QLatin1Char(' '), 1).trimmed();
-        if (traceAction.isEmpty() || traceAction == QLatin1String("status")) {
-            bool ok = false;
-            const int requested = traceArg.toInt(&ok);
-            return tciTraceSnapshot(ok ? requested : 100);
+    if (normalizedAction == QLatin1String("trace") || normalizedAction == QLatin1String("monitor")) {
+        const QString trimmed = value.trimmed();
+        static const QRegularExpression separator(QStringLiteral("\\s"));
+        const qsizetype split = trimmed.indexOf(separator);
+        const QString captureAction = trimmed.left(split).toLower();
+        const QString arg = split < 0 ? QString() : trimmed.mid(split).trimmed();
+        if (normalizedAction == QLatin1String("trace")) {
+            return handleTciTrace(m_tciTrace, normalizedAction, captureAction, arg);
         }
-        if (traceAction == QLatin1String("start")) {
-            m_tciTrace.clear();
-            m_tciTraceSeq = 0;
-            m_tciTraceClock.start();
-            m_tciTraceEnabled = true;
-            return tciTraceSnapshot();
+        const bool start = captureAction == QLatin1String("start");
+        auto monitor = m_activeTciMonitor.lock();
+        if (start || !monitor) {
+            monitor = m_tciMonitorProvider ? m_tciMonitorProvider() : nullptr;
         }
-        if (traceAction == QLatin1String("stop")) {
-            m_tciTraceEnabled = false;
-            return tciTraceSnapshot();
+        if (!monitor) {
+            return err(QStringLiteral("TCI server monitor unavailable"));
         }
-        if (traceAction == QLatin1String("clear")) {
-            m_tciTrace.clear();
-            m_tciTraceSeq = 0;
-            if (m_tciTraceEnabled) {
-                m_tciTraceClock.start();
-            } else {
-                m_tciTraceClock.invalidate();
-            }
-            return tciTraceSnapshot();
+        if (start) {
+            clearTciMonitor();
+            m_activeTciMonitor = monitor;
         }
-        if (traceAction == QLatin1String("export")) {
-            if (traceArg.isEmpty()) {
-                return err(QStringLiteral("tci trace export requires a path"));
-            }
-            QSaveFile file(traceArg);
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                return err(QStringLiteral("cannot open trace path: ") + file.errorString());
-            }
-            const QByteArray payload
-                = QJsonDocument(tciTraceSnapshot(static_cast<int>(kTciTraceMax)))
-                      .toJson(QJsonDocument::Indented);
-            if (file.write(payload) != payload.size() || !file.commit()) {
-                return err(QStringLiteral("cannot write trace path: ") + file.errorString());
-            }
-            return QJsonObject{
-                {QStringLiteral("ok"), true},
-                {QStringLiteral("action"), QStringLiteral("trace-export")},
-                {QStringLiteral("path"), QFileInfo(traceArg).absoluteFilePath()},
-                {QStringLiteral("bytes"), payload.size()},
-            };
-        }
-        return err(QStringLiteral(
-            "tci trace requires start|stop|clear|status [limit]|export <path>"));
+        return handleTciTrace(*monitor, normalizedAction, captureAction, arg);
     }
 
     if (normalizedAction == QLatin1String("start")) {
@@ -13005,7 +12992,7 @@ QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
         connect(sim->socket, &QWebSocket::textMessageReceived,
                 this, [this, sim](const QString& msg) {
             ++sim->textMsgs;
-            appendTciTrace(QStringLiteral("server->client"), sim->id, msg);
+            m_tciTrace.append(QStringLiteral("server->client"), sim->id, msg);
             if (sim->ready) return;
             const QStringList cmds = msg.split(QLatin1Char(';'));
             for (const QString& c : cmds) {
@@ -13134,7 +13121,7 @@ QJsonObject AutomationServer::doTci(const QString& action, const QString& value)
     }
 
     return err(QStringLiteral(
-        "tci requires start|status|stop|send|trace|routes"));
+        "tci requires start|status|stop|send|trace|monitor|routes"));
 #endif
 }
 

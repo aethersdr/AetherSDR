@@ -729,6 +729,12 @@ aethersdr_tx_power_max:0;         # the same, naming the transmitting receiver
 
 The **TCI / CAT / rigctld** category in **Help → Support & Diagnostics...** logs the TCI server. See [Support and Logging](./support-and-logging.md).
 
+For a headless capture from the TCI WebSocket listener, an enabled agent
+automation bridge can run `tci monitor start`, inspect recent commands with
+`tci monitor status 50`, and stop and export the capture with
+`tci monitor stop` and `tci monitor export <path>`. The export identifies
+the peer and direction for each captured command and reply.
+
 ### The server won't start because port 50001 is in use
 
 Another program already listens on the TCI port.
