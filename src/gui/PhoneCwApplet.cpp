@@ -160,9 +160,11 @@ void PhoneCwApplet::setMonitorAvailable(bool available)
     }
 }
 
-void PhoneCwApplet::setSelectableMicInputs(bool selectable)
+void PhoneCwApplet::setSelectableMicInputs(bool selectable, const QStringList& inputs)
 {
     m_selectableMicInputs = selectable;
+    m_micInputSet = selectable ? inputs : QStringList{};
+    const bool flexConnectors = selectable && m_micInputSet.isEmpty();
     // +ACC mixes the rear ACCESSORY connector in with the selected input --
     // the same Flex connector family as the MIC/BAL/LINE/ACC entries the combo
     // below collapses to PC, and the same `mic acc` wire text a radio without a
@@ -172,17 +174,19 @@ void PhoneCwApplet::setSelectableMicInputs(bool selectable)
     // (theme-style-guide.md, Three-state controls); a tooltip alone is never
     // announced.
     if (m_accBtn) {
-        m_accBtn->setEnabled(selectable);
-        if (selectable) {
+        m_accBtn->setEnabled(flexConnectors);
+        if (flexConnectors) {
             m_accBtn->setToolTip(QString());
             m_accBtn->setAccessibleDescription(
                 QStringLiteral("Enable accessory microphone input"));
         } else {
             const QSignalBlocker blocker(m_accBtn);
             m_accBtn->setChecked(false);
-            const QString reason = QStringLiteral(
-                "Unavailable: this radio has no accessory audio input. It takes "
-                "transmit audio from this computer.");
+            const QString reason = selectable
+                ? QStringLiteral("Unavailable: this radio has no accessory audio input.")
+                : QStringLiteral(
+                      "Unavailable: this radio has no accessory audio input. It takes "
+                      "transmit audio from this computer.");
             m_accBtn->setToolTip(reason);
             m_accBtn->setAccessibleDescription(reason);
         }
@@ -193,11 +197,12 @@ void PhoneCwApplet::setSelectableMicInputs(bool selectable)
     // radio has a mic input we could use", which is exactly the wrong thing to
     // tell someone whose transmission is silent because the radio is listening
     // to its network port. PC is the only source we can actually feed.
-    const QString wanted = selectable ? m_micSourceCombo->currentText()
-                                      : QStringLiteral("PC");
-    const QStringList items = selectable
-        ? QStringList{"MIC", "BAL", "LINE", "ACC", "PC"}
-        : QStringList{"PC"};
+    const QString wanted = !selectable ? QStringLiteral("PC")
+        : (!flexConnectors && m_model) ? m_model->micSelection()
+        : m_micSourceCombo->currentText();
+    const QStringList items = !selectable ? QStringList{"PC"}
+        : flexConnectors ? QStringList{"MIC", "BAL", "LINE", "ACC", "PC"}
+        : m_micInputSet;
     QStringList existing;
     for (int i = 0; i < m_micSourceCombo->count(); ++i)
         existing << m_micSourceCombo->itemText(i);
@@ -417,7 +422,7 @@ void PhoneCwApplet::buildPhonePanel()
                     m_model->setMicLevel(v);
                 const bool clientOwnsGain =
                     m_radeActive
-                    || (m_selectableMicInputs && m_model
+                    || (m_selectableMicInputs && m_model && !m_model->hostModulation()
                         && m_model->micSelection() == QLatin1String("PC"));
                 if (clientOwnsGain)
                     emit micLevelChanged(v);
@@ -1244,6 +1249,14 @@ void PhoneCwApplet::setTransmitModel(TransmitModel* model)
         if (!m_micSourceCombo) return;
         m_updatingFromModel = true;
         const QSignalBlocker blocker(m_micSourceCombo);
+        if (on && m_selectableMicInputs && !m_micInputSet.isEmpty()) {
+            const int idx = m_micSourceCombo->findText(m_model->micSelection());
+            m_micSourceCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+            m_micSourceCombo->setEnabled(true);
+            m_micSourceCombo->setToolTip(QString());
+            m_updatingFromModel = false;
+            return;
+        }
         if (on) {
             m_micSourceCombo->clear();
             m_micSourceCombo->addItem(QStringLiteral("PC"));
@@ -1261,6 +1274,12 @@ void PhoneCwApplet::setTransmitModel(TransmitModel* model)
         m_updatingFromModel = true;
         const QSignalBlocker blocker(m_micSourceCombo);
         const QString current = m_model->micSelection();
+        if (m_selectableMicInputs && !m_micInputSet.isEmpty()) {
+            const int idx = m_micSourceCombo->findText(current);
+            if (idx >= 0) m_micSourceCombo->setCurrentIndex(idx);
+            m_updatingFromModel = false;
+            return;
+        }
         m_micSourceCombo->clear();
         m_micSourceCombo->addItems(m_model->micInputList());
         int idx = m_micSourceCombo->findText(current);
@@ -1383,7 +1402,7 @@ void PhoneCwApplet::syncPhoneFromModel()
     // adopt that radio value.
     const bool clientOwnsGain =
         m_radeActive
-        || (m_selectableMicInputs
+        || (m_selectableMicInputs && !m_model->hostModulation()
             && m_model->micSelection() == QLatin1String("PC"));
     const QSignalBlocker micLevelBlocker(m_micLevelSlider);
     if (clientOwnsGain) {

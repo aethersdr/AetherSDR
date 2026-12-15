@@ -25,6 +25,7 @@
 #include "core/backends/TransmitDelta.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QPushButton>
 #include <QSignalSpy>
 
@@ -93,6 +94,40 @@ int main(int argc, char** argv)
     check(acc->isEnabled(), "selectable inputs -> +ACC is live again");
     check(acc->accessibleDescription() == liveDescription,
           "and its own description is restored");
+
+    // A host-modulated radio with its own declared inputs (an HL2 with the
+    // AK4951 codec, #7869): exactly PC and MIC, live, and +ACC still dimmed.
+    QComboBox* source = nullptr;
+    for (QComboBox* c : applet.findChildren<QComboBox*>()) {
+        if (c->accessibleName() == QLatin1String("Microphone source"))
+            source = c;
+    }
+    check(source != nullptr, "the source combo is discoverable by accessibleName");
+    if (!source) return 1;
+    model.setHostModulation(true);
+    applet.setSelectableMicInputs(true, {QStringLiteral("PC"), QStringLiteral("MIC")});
+    QStringList items;
+    for (int i = 0; i < source->count(); ++i)
+        items << source->itemText(i);
+    check(items == (QStringList{QStringLiteral("PC"), QStringLiteral("MIC")}),
+          "declared inputs: exactly PC and MIC, no Flex connectors");
+    check(source->isEnabled() && source->currentText() == QLatin1String("PC"),
+          "declared inputs: the combo is live and shows the model's PC");
+    check(!acc->isEnabled()
+              && acc->accessibleDescription().startsWith(QLatin1String("Unavailable:")),
+          "declared inputs: +ACC stays dimmed with its reason");
+    commands.clear();
+    source->setCurrentIndex(source->findText(QStringLiteral("MIC")));
+    check(model.micSelection() == QLatin1String("MIC") && commands.count() == 1,
+          "choosing MIC is an operator intent that reaches the model");
+    emit model.hostModulationChanged(true);
+    check(source->count() == 2 && source->isEnabled()
+              && source->currentText() == QLatin1String("MIC"),
+          "a host-modulation edge does not collapse declared inputs to PC");
+    applet.setSelectableMicInputs(false);
+    check(source->count() == 1 && !source->isEnabled()
+              && model.micSelection() == QLatin1String("PC"),
+          "inputs withdrawn: PC only, dimmed, and the model is told PC");
 
     std::printf("phone_cw_acc_availability_test: %s\n", g_failures == 0 ? "PASS" : "FAIL");
     return g_failures == 0 ? 0 : 1;

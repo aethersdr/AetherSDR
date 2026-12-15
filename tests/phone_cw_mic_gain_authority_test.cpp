@@ -245,5 +245,18 @@ int main(int argc, char** argv)
     check(clientGain.isEmpty(),
           "synthetic PC operator move does not alter client PcMicGain");
 
+    // HL2 with the AK4951 codec (#7869): PC is selectable, but on a
+    // host-modulated radio the backend still owns the MIC level.
+    model.setHostModulation(true);
+    applet.setSelectableMicInputs(true, {QStringLiteral("PC"), QStringLiteral("MIC")});
+    model.applyMicSelectionState(QStringLiteral("PC"));
+    reportMicLevel(model, 44);
+    check(slider->value() == 44,
+          "host-modulated PC with declared inputs adopts backend mic level");
+    clientGain.clear();
+    slider->setValue(45);
+    check(model.micLevel() == 45 && clientGain.isEmpty(),
+          "host-modulated PC move reaches the radio model, not PcMicGain");
+
     return failures == 0 ? 0 : 1;
 }
