@@ -38,6 +38,7 @@
 #include "SpectrumWidget.h"
 #include "PanadapterMessageOverlay.h"
 #include "TitleBar.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "FirmwareInstallDialog.h"
 #include "Ctr2AudioSpectrumFeeder.h"
@@ -216,6 +217,14 @@ static bool isCwMomentaryActionId(const QString& id)
     return id == QLatin1String(kCwStraightKeyActionId)
         || id == QLatin1String(kCwLeftPaddleActionId)
         || id == QLatin1String(kCwRightPaddleActionId);
+}
+
+// The APF control actions' rule, for the controller paths outside the registry.
+static bool apfActionAvailable(const RadioModel& radio, const SliceModel& slice)
+{
+    return radio.isConnected()
+        && receiveDspActionAvailable(radio.backendCapabilities(),
+                                     ReceiveDspControl::Feature::Apf, slice.mode());
 }
 
 
@@ -533,7 +542,12 @@ void MainWindow::handleFlexControlButton(int button, int action,
     } else if (actionName == "ClearXit") {
         if (auto* s = activeSlice()) s->setXit(s->xitOn(), 0);
     } else if (actionName == "ToggleApf") {
-        if (auto* s = activeSlice()) s->setApf(!s->apfOn());
+        if (auto* s = activeSlice()) {
+            if (apfActionAvailable(m_radioModel, *s))
+                s->setApf(!s->apfOn());
+            else
+                refuseControlAction(QStringLiteral("APF"), false);
+        }
     } else if (actionName == "BandZoom") {
         // Radio-authoritative per-pan toggle shared by all entry points (#4057).
         togglePanZoomMode(/*segmentZoom=*/false);
@@ -1131,6 +1145,10 @@ void MainWindow::dispatchHidAction(const QString& actionName,
         }
     } else if (actionName == "ToggleApf") {
         if (auto* s = activeSlice()) {
+            if (!apfActionAvailable(m_radioModel, *s)) {
+                refuseControlAction(QStringLiteral("APF"), false);
+                return;
+            }
             const bool next = !s->apfOn();
             s->setApf(next);
 #ifdef HAVE_HIDAPI
@@ -1624,9 +1642,9 @@ void MainWindow::applyFlexControlWheelAction(const QString& actionId, int steps)
             // off this is a no-op plus a notice explaining why, shown as a
             // transient card on the slice's pan (status bar only if there is no
             // pan; its temporary messages hide the permanent widgets, #4649).
-            // TMate 2 also shows it on its display. APF is CW-only, so stay
-            // silent in other modes.
-            if (!isCwMode(s->mode()))
+            // TMate 2 also shows it on its display. Where APF is unavailable
+            // (outside CW, or a radio without it), stay silent.
+            if (!apfActionAvailable(m_radioModel, *s))
                 return;
             if (!s->apfOn()) {
                 // One notice per window, not one per detent: a timed card is
