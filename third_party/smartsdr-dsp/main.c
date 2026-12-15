@@ -11,12 +11,47 @@
 #include <string.h>
 #include <unistd.h>
 
+#if defined(__linux__)
+#include <errno.h>
+#include <linux/capability.h>
+#include <linux/prctl.h>
+#include <sys/syscall.h>
+#endif
+
 #include "smartsdr_dsp_api.h"
 #include "digital_voice_mode_registry.h"
 #include "aether_vocoder_backend.h"
 #include "common.h"
 
 static volatile sig_atomic_t shutdown_requested = 0;
+
+#if defined(__linux__)
+static const char* restrict_helper_privileges(void)
+{
+    // Use the kernel ABI because the vendor prctl shim only names threads.
+    if (syscall(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL) != 0) {
+        return "enable no_new_privs";
+    }
+
+    struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3 };
+    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3];
+    if (syscall(SYS_capget, &header, caps) != 0) {
+        return "read helper capabilities";
+    }
+
+    uint32 current_caps = 0U;
+    for (size_t i = 0U; i < _LINUX_CAPABILITY_U32S_3; ++i) {
+        current_caps |= caps[i].effective | caps[i].permitted | caps[i].inheritable;
+    }
+    if (current_caps != 0U) {
+        const struct __user_cap_data_struct empty_caps[_LINUX_CAPABILITY_U32S_3] = {0};
+        if (syscall(SYS_capset, &header, empty_caps) != 0) {
+            return "drop helper capabilities";
+        }
+    }
+    return NULL;
+}
+#endif
 
 static void on_signal(int signo)
 {
@@ -156,6 +191,14 @@ static const char* dstar_configuration_error(void)
 
 int main(int argc, char* argv[])
 {
+#if defined(__linux__)
+    const char* restriction_error = restrict_helper_privileges();
+    if (restriction_error != NULL) {
+        fprintf(stdout, "AETHER_DV_ERROR Unable to %s: %s\n", restriction_error, strerror(errno));
+        return 4;
+    }
+#endif
+
     BOOL enable_console = FALSE;
     const char* radio_ip = NULL;
     const char* vocoder = NULL;

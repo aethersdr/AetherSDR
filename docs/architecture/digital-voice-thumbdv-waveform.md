@@ -27,6 +27,19 @@ citations, the integration contract, tests, and a source manifest ship with
 `crdv`. The local D-STAR controls and client-side DSTR mode affordances are
 enabled only in builds that include the helper.
 
+### Linux helper privileges
+
+Before opening a serial device or connecting to the radio, the bundled Linux
+helper sets `no_new_privs` and clears its effective, permitted, and inheritable
+capability sets. Clearing those sets also clears ambient capabilities.
+`no_new_privs` prevents a later program invocation from granting the helper
+additional privileges. The helper exits with `AETHER_DV_ERROR` if it cannot
+apply these restrictions.
+
+The helper still runs with the caller's user and group IDs. Files, serial
+devices, and network endpoints remain accessible according to those IDs and
+any restrictions imposed by the surrounding package or service.
+
 ### Device discovery and access
 
 `DStarModel` is the single serial-device authority for both AetherModem and the
