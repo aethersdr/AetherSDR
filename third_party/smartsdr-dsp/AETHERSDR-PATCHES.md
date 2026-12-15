@@ -124,6 +124,8 @@ Local changes:
 - Changed waveform output from a zero-valued sample-count timestamp to current
   UTC plus real-time fractional picoseconds, matching current Flex waveform
   clients and the radio's waveform input timestamp mode.
+- Serialize VITA waveform I/Q using byte copies for the IEEE 754 sample bits
+  before converting to network byte order.
 - Send waveform output through the same UDP socket and source port used for
   waveform input. The adopted helper announced port 5000 for input but replied
   from a separate unbound socket; current FlexRadio and FreeDV waveform clients

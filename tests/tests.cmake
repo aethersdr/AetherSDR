@@ -1431,6 +1431,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/bit_pattern_matcher.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/gmsk_modem.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/circular_buffer.c)
+    target_compile_features(dstar_tx_path_test PRIVATE c_std_11)
     target_compile_definitions(dstar_tx_path_test PRIVATE _DEFAULT_SOURCE)
     target_include_directories(dstar_tx_path_test BEFORE PRIVATE
         $<$<BOOL:${WIN32}>:${DIGITAL_VOICE_WAVEFORM_DIR}/compat/windows>
@@ -1454,6 +1455,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         tests/vita_packet_count_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_packet_sequence.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_output.c)
+    target_compile_features(vita_packet_count_test PRIVATE c_std_11)
     target_compile_definitions(vita_packet_count_test PRIVATE _DEFAULT_SOURCE)
     target_include_directories(vita_packet_count_test BEFORE PRIVATE
         $<$<BOOL:${WIN32}>:${DIGITAL_VOICE_WAVEFORM_DIR}/compat/windows>
