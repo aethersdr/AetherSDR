@@ -54,7 +54,11 @@ literals so the checked label meets WCAG AA 4.5:1 against its fill
 (#7322): Default Dark's `success.background.checked` is `#004a33`, a
 deeper green than `color.background.success`, and Default Light's
 `success.foreground.checked` is `#146634`, darker than
-`color.accent.success`. `tests/theme_manager_test.cpp` guards the ratio.
+`color.accent.success`. Default Light's `warning.foreground.checked` is
+`#8a5200`, the light warning amber ruled in #6765, instead of
+`color.amber.500` (#7939). The LP meter's
+status pill draws these pairs too. `tests/theme_manager_test.cpp` guards
+the ratios.
 
 The `color.background.warning` primitive is **new in this PR** —
 introduced for tribe symmetry with the existing

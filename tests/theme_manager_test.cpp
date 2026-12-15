@@ -1920,6 +1920,13 @@ int main(int argc, char** argv)
             EXPECT_TRUE(contrast(border, fill) >= 3.0);
             // Some dialogs draw canon ink on the same fill.
             EXPECT_TRUE(contrast(theme.color(QStringLiteral("color.canon.ink")), fill) >= 4.5);
+            // Checked Warning toggles and the LP meter's NO DATA pill draw
+            // text on the Warning pair (#7939).
+            const QColor warnFill = theme.color(QStringLiteral("color.toggle.warning.background.checked"));
+            const QColor warnText = theme.color(QStringLiteral("color.toggle.warning.foreground.checked"));
+            EXPECT_TRUE(warnFill.isValid() && warnFill.alpha() == 255);
+            EXPECT_TRUE(warnText.isValid() && warnText.alpha() == 255);
+            EXPECT_TRUE(contrast(warnText, warnFill) >= 4.5);
         }
         EXPECT_TRUE(theme.setActiveTheme(originalTheme));
     }

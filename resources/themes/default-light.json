@@ -353,7 +353,7 @@
             "success.foreground.checked": "#146634",
             "success.border.checked":     "{color.green.500}",
             "warning.background.checked": "#f5e8d0",
-            "warning.foreground.checked": "{color.amber.500}",
+            "warning.foreground.checked": "#8a5200",
             "warning.border.checked":     "{color.amber.500}",
             "footer.warning.background.checked": "#2dffb84d",
             "footer.warning.background.hover":   "#46ffb84d",

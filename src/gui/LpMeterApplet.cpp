@@ -32,13 +32,17 @@ constexpr const char* kInfoDimStyle =
 constexpr const char* kCallsignStyle =
     "QLabel { color: {{color.text.label}}; font-size: 10px; font-weight: bold; }";
 
+// The pills carry 9 px text, so they draw the toggle tokens, which hold
+// 4.5:1 text contrast in both bundled themes (#7939).
 constexpr const char* kPillFlowing =
-    "QLabel { background: {{color.background.success}}; color: {{color.accent.success}}; "
-    "border: 1px solid {{color.accent.success}}; border-radius: 3px; font-size: 9px; "
+    "QLabel { background: {{color.toggle.success.background.checked}}; "
+    "color: {{color.toggle.success.foreground.checked}}; "
+    "border: 1px solid {{color.toggle.success.border.checked}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 constexpr const char* kPillStalled =
-    "QLabel { background: {{color.background.warning}}; color: {{color.accent.warning}}; "
-    "border: 1px solid {{color.accent.warning}}; border-radius: 3px; font-size: 9px; "
+    "QLabel { background: {{color.toggle.warning.background.checked}}; "
+    "color: {{color.toggle.warning.foreground.checked}}; "
+    "border: 1px solid {{color.toggle.warning.border.checked}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 constexpr const char* kPillOffline =
     "QLabel { background: {{color.background.2}}; color: {{color.text.disabled}}; "
