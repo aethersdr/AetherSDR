@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QNetworkAccessManager>
 #include <QTimer>
@@ -101,6 +102,8 @@ private:
     bool                 m_enabled{false};
     bool                 m_fetchInFlight{false};
     int                  m_detailPending{0};  // count of outstanding detail fetches
+    QElapsedTimer        m_lastBandRequest;
+    QString              m_bandConditionsXml;
 
     static constexpr const char* kUrl         = "https://services.swpc.noaa.gov/text/wwv.txt";
     static constexpr const char* kForecastUrl = "https://services.swpc.noaa.gov/text/3-day-forecast.txt";
@@ -108,6 +111,7 @@ private:
     static constexpr const char* kBandUrl     = "https://www.hamqsl.com/solarxml.php";
     static constexpr const char* kXrayUrl     = "https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json";
     static constexpr int kIntervalMs  = 60 * 60 * 1000;  // 1 hour
+    static constexpr int kHamQslIntervalMs = 60 * 60 * 1000;
 };
 
 } // namespace AetherSDR

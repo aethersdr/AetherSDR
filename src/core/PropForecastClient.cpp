@@ -124,8 +124,13 @@ void PropForecastClient::fetch()
 
 void PropForecastClient::fetchDetail()
 {
+    if (m_detailPending > 0) { return; }
+
+    const bool requestBands = !m_lastBandRequest.isValid()
+        || m_lastBandRequest.elapsed() >= kHamQslIntervalMs;
     m_detail = PropForecastDetail{};
-    m_detailPending = 4;  // forecast + indices + band conditions + xray
+    if (!m_bandConditionsXml.isEmpty()) { parseBandConditions(m_bandConditionsXml); }
+    m_detailPending = requestBands ? 4 : 3;
 
     auto makeReq = [](const char* url) {
         QNetworkRequest req{QUrl{QString(url)}};
@@ -156,14 +161,23 @@ void PropForecastClient::fetchDetail()
         checkDone();
     });
 
-    // Fetch band conditions from N0NBH
-    auto* r3 = m_nam.get(makeReq(kBandUrl));
-    connect(r3, &QNetworkReply::finished, this, [this, r3, checkDone] {
-        r3->deleteLater();
-        if (r3->error() == QNetworkReply::NoError)
-            parseBandConditions(QString::fromUtf8(r3->readAll()));
-        checkDone();
-    });
+    // HamQSL asks clients to request its XML feed at most once per hour.
+    // Keep its latest data through the dashboard's other refreshes.
+    if (requestBands) {
+        m_lastBandRequest.start();
+        auto* reply = m_nam.get(makeReq(kBandUrl));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, checkDone] {
+            reply->deleteLater();
+            if (reply->error() == QNetworkReply::NoError) {
+                const QString xml = QString::fromUtf8(reply->readAll());
+                if (!xml.isEmpty()) {
+                    m_bandConditionsXml = xml;
+                    parseBandConditions(m_bandConditionsXml);
+                }
+            }
+            checkDone();
+        });
+    }
 
     // Fetch X-ray flux
     auto* r4 = m_nam.get(makeReq(kXrayUrl));

@@ -817,6 +817,7 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
     m_client->fetchDetail();
     fetchImages();
 
+    m_refreshTimer.setTimerType(Qt::PreciseTimer);
     m_refreshTimer.setInterval(30 * 60 * 1000);
     connect(&m_refreshTimer, &QTimer::timeout, this, [this]() {
         m_client->fetchDetail();
