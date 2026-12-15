@@ -3610,8 +3610,16 @@ void MainWindow::setLinkPanDisplayRates(bool on)
     }
 }
 
-// The pans an operator's FFT FPS or waterfall-rate move applies to: the source
-// alone, or with the link on, every open pan with the source first.
+bool MainWindow::holdCrossPanDisplayRates(const QString& panId) const
+{
+    // A radio-side band change can replace the pan's saved rates before its
+    // reply. Keep cross-pan edits out of that window.
+    return !m_radioModel.shapesDisplayRatesLocally()
+        && m_radioModel.panBandInFlight(panId);
+}
+
+// Keep the source first. Linked targets with radio-owned rates wait for
+// their own band change to settle before they can receive another edit.
 QList<PanadapterApplet*> MainWindow::displayRateTargets(PanadapterApplet* source) const
 {
     QList<PanadapterApplet*> targets{source};
@@ -3619,7 +3627,7 @@ QList<PanadapterApplet*> MainWindow::displayRateTargets(PanadapterApplet* source
         return targets;
     }
     for (auto* applet : m_panStack->allApplets()) {
-        if (applet && applet != source) {
+        if (applet && applet != source && !holdCrossPanDisplayRates(applet->panId())) {
             targets.append(applet);
         }
     }
@@ -3904,6 +3912,7 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         }
         const QString targetPanId = target->panId();
         const bool targetIsKiwi = kiwiSdrPanDisplaysKiwi(targetPanId);
+        const bool holdRates = holdCrossPanDisplayRates(targetPanId);
 
         // ── PANADAPTER ────────────────────────────────────────────────────
         dst->setFftHeatMap(src->fftHeatMap());
@@ -3975,14 +3984,14 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         }
         dst->setFftAverage(src->fftAverage());
         dst->setFftWeightedAvg(src->fftWeightedAvg());
-        // Always update the widget's restore target; only ask the radio when the
-        // congestion-aware throttle isn't holding the rates down (same rule as
-        // the FPS slider — otherwise the clone fights the cap).
-        dst->setFftFps(src->fftFps());
-        scheduleClientFftFpsSave(dst->panIndex(), src->fftFps());
-        if (!m_adaptiveThrottleActive) {
-            m_radioModel.requestPanDisplayRates(targetPanId, src->fftFps(),
-                                                /*wfMs=*/0);
+        if (!holdRates) {
+            // Preserve the operator's restore target while the throttle is active.
+            dst->setFftFps(src->fftFps());
+            scheduleClientFftFpsSave(dst->panIndex(), src->fftFps());
+            if (!m_adaptiveThrottleActive) {
+                m_radioModel.requestPanDisplayRates(targetPanId, src->fftFps(),
+                                                    /*wfMs=*/0);
+            }
         }
 
         // ── Waterfall level/rate controls ─────────────────────────────────
@@ -4010,18 +4019,16 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
             m_radioModel.setWaterfallColorGainFor(targetPanId, src->wfColorGain(),
                                                  dst->wfAutoBlack());
             m_radioModel.setWaterfallBlackLevelFor(targetPanId, src->wfBlackLevel());
-            // Clamp like the slider path does (applyWaterfallLineDuration).
-            // The source value came through the same clamp today, so this is
-            // belt-and-braces — but the two paths should not disagree about
-            // what a legal rate is.
-            const int wfRate = std::clamp(src->wfLineDuration(),
-                                          AetherSDR::WaterfallRate::kMin,
-                                          AetherSDR::WaterfallRate::kMax);
-            dst->setWfLineDuration(wfRate);
-            scheduleClientWaterfallRateSave(dst->panIndex(), wfRate);
-            if (!m_adaptiveThrottleActive) {
-                m_radioModel.requestPanDisplayRates(targetPanId, /*fps=*/0,
-                                                    wfRate);
+            if (!holdRates) {
+                const int wfRate = std::clamp(src->wfLineDuration(),
+                                              AetherSDR::WaterfallRate::kMin,
+                                              AetherSDR::WaterfallRate::kMax);
+                dst->setWfLineDuration(wfRate);
+                scheduleClientWaterfallRateSave(dst->panIndex(), wfRate);
+                if (!m_adaptiveThrottleActive) {
+                    m_radioModel.requestPanDisplayRates(targetPanId, /*fps=*/0,
+                                                        wfRate);
+                }
             }
         }
 

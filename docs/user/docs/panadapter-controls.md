@@ -293,6 +293,8 @@ Click **Display** in the overlay menu. The panel is divided into sections and sc
 
 *The Display panel, opened from the Display button on the panadapter overlay menu.*
 
+On a Flex radio, a pan that is changing bands keeps the incoming band's saved **FFT FPS** and **WtrFall Rate**. **Link Rates** and **Clone to all Pans** skip those two values while the band's settings are loading. You can repeat the action after the band change finishes.
+
 #### PANADAPTER
 
 | Control | Range / default | What it does |

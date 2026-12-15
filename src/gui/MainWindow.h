@@ -978,6 +978,7 @@ private:
     void reloadLinkPanDisplayRates();
     void setLinkPanDisplayRates(bool on);
     QList<PanadapterApplet*> displayRateTargets(PanadapterApplet* source) const;
+    bool holdCrossPanDisplayRates(const QString& panId) const;
     // FFT FPS and the dBm scale, which a Flex stores for a pan and a radio
     // with no display engine does not. Same store and deferral as the
     // waterfall rate, only where the backend declares the client the owner.

@@ -520,6 +520,22 @@ int main(int argc, char** argv)
         check(followsWithin(wiring, "const auto applyWaterfallLineDuration = [this, applet, sw](int rate) {",
                             "for (auto* target : displayRateTargets(applet)) {", 2500),
               "the waterfall rate applies to every pan displayRateTargets() returns");
+        check(followsWithin(wiring, "bool MainWindow::holdCrossPanDisplayRates(",
+                            "!m_radioModel.shapesDisplayRatesLocally()\n        && m_radioModel.panBandInFlight(panId)", 330),
+              "cross-pan edits hold only radio-owned rates during a band change");
+        check(followsWithin(wiring, "QList<PanadapterApplet*> MainWindow::displayRateTargets(",
+                            "applet != source && !holdCrossPanDisplayRates(applet->panId())", 520),
+              "Link Rates filters only its non-source targets during a band change");
+        check(followsWithin(wiring, "int MainWindow::cloneDisplaySettingsToAllPans(",
+                            "const bool holdRates = holdCrossPanDisplayRates(targetPanId);", 1500),
+              "Clone checks the band of the target pan");
+        const QRegularExpression cloneFpsGuard(QStringLiteral(
+            R"(if \(!holdRates\) \{[^{}]*dst->setFftFps\(src->fftFps\(\)\);)"));
+        const QRegularExpression cloneWaterfallGuard(QStringLiteral(
+            R"(if \(!holdRates\) \{[^{}]*dst->setWfLineDuration\(wfRate\);)"));
+        check(cloneFpsGuard.match(wiring).hasMatch(), "Clone holds the widget FPS during the target's band change");
+        check(cloneWaterfallGuard.match(wiring).hasMatch(),
+              "Clone holds the widget waterfall rate during the target's band change");
 
         // The dBm range: both operator gestures adopt, both primes restore.
         check(wiring.count(QStringLiteral("adoptClientOwnedDbmRange(applet->panId()")) >= 3,
