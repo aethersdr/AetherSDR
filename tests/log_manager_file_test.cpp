@@ -2,6 +2,7 @@
 #include "core/AsyncLogWriter.h"
 #include "core/DeviceDiagnostics.h"
 #include "core/LogManager.h"
+#include "core/SettingsPaths.h"
 #include "core/SupportBundle.h"
 #include "core/ZipArchive.h"
 #include "TestSettingsProfile.h"
@@ -74,7 +75,22 @@ int main(int argc, char** argv)
         return 1;
     }
     QCoreApplication app(argc, argv);
+    // A legacy settings file changed after migration leaves a load notice
+    // naming its absolute path, which sits under the profile's HOME.
+    const QString legacyXml = SettingsPaths::legacyXmlPath();
+    const auto writeLegacyXml = [&legacyXml](const QByteArray& value) {
+        QDir().mkpath(QFileInfo(legacyXml).absolutePath());
+        QFile xml(legacyXml);
+        const QByteArray doc = "<?xml version=\"1.0\"?>\n<Settings><Key000>" + value + "</Key000></Settings>\n";
+        return xml.open(QIODevice::WriteOnly | QIODevice::Truncate) && xml.write(doc) == doc.size();
+    };
+    check(writeLegacyXml("original"), "seed a legacy settings file");
     AppSettings::instance().load();
+    check(writeLegacyXml("downgraded"), "change the legacy settings file after migration");
+    AppSettings::instance().reset();
+    AppSettings::instance().load();
+    check(AppSettings::instance().loadNotice().contains(legacyXml),
+          "the settings load notice names the legacy file's absolute path");
     AppSettings::instance().setValue(QStringLiteral("LogRetention"),
         QStringLiteral("{\"ActiveLogMaxMb\":1}"));
 
@@ -175,6 +191,14 @@ int main(int argc, char** argv)
     check(!txChain.value(QStringLiteral("foreign_owner")).toString().isEmpty()
               && !audioEntry.contains(privateAddress.toUtf8()),
           "bundle scrubs identifying strings from the DAX TX verdict and stage details");
+    const QByteArray settingsEntry = entries.value(QStringLiteral("settings.txt"));
+    const bool legacyUnderHome = legacyXml.startsWith(QDir::homePath() + QLatin1Char('/'));
+#ifdef Q_OS_UNIX
+    check(legacyUnderHome, "the legacy settings file sits under the profile's HOME");
+#endif
+    check(settingsEntry.contains("## load notice") && settingsEntry.contains("AetherSDR.settings")
+              && (!legacyUnderHome || !settingsEntry.contains(legacyXml.toUtf8())),
+          "bundle scrubs the home path from the settings load notice");
     int bundledLogs = 0;
     bool hasRotatedMarker = false;
     for (auto entry = entries.cbegin(); entry != entries.cend(); ++entry) {

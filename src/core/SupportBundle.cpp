@@ -321,7 +321,7 @@ QString SupportBundle::createBundle(const RadioInfo& radio, const QJsonObject& r
             const QString notice = AppSettings::instance().loadNotice();
             if (!notice.isEmpty()) {
                 dst.write("\n## load notice\n");
-                dst.write(notice.toUtf8());
+                dst.write(redactPii(notice).toUtf8());
                 dst.write("\n");
             }
         }
