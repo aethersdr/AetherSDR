@@ -87,6 +87,7 @@ private slots:
     void receiveColumnCannotReorderTheTransmitChain();
     void transmitColumnCannotReorderTheReceiveChain();
     void theTwoWindowsDoNotShareAMimeType();
+    void keyboardMovesOnlyTheFocusedStage();
 };
 
 void StageTabBarDragTest::aBarAcceptsItsOwnWindowsDrag()
@@ -132,6 +133,28 @@ void StageTabBarDragTest::theTwoWindowsDoNotShareAMimeType()
     Bar tx(QStringLiteral("aetherTx"), { TxGate });
     QVERIFY2(rx.bar.dragMimeType() != tx.bar.dragMimeType(),
              qPrintable(rx.bar.dragMimeType()));
+}
+
+void StageTabBarDragTest::keyboardMovesOnlyTheFocusedStage()
+{
+    Bar tx(QStringLiteral("aetherTx"), { TxGate, TxEq, TxDeEss });
+    tx.bar.show();
+    tx.bar.setCurrentStage(TxGate);
+    auto* grip = tx.bar.findChild<QWidget*>(QStringLiteral("aetherTxGripS2"));
+    QVERIFY(grip);
+    QVERIFY(grip->focusPolicy() & Qt::TabFocus);
+    grip->setFocus();
+
+    QTest::keyClick(grip, Qt::Key_Up);
+    QCOMPARE(tx.order, QVector<int>({TxEq, TxGate, TxDeEss}));
+    QCOMPARE(tx.bar.currentStage(), int(TxGate));
+    QVERIFY(grip->accessibleDescription().contains(QStringLiteral("Position 1 of 3")));
+
+    QTest::keyClick(grip, Qt::Key_Up);
+    QCOMPARE(tx.commits, 1);
+    QTest::keyClick(grip, Qt::Key_Down);
+    QCOMPARE(tx.order, QVector<int>({TxGate, TxEq, TxDeEss}));
+    QCOMPARE(tx.commits, 2);
 }
 
 QTEST_MAIN(StageTabBarDragTest)
