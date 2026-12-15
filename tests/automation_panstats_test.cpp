@@ -126,6 +126,19 @@ int main(int argc, char** argv)
     check(allModelsListed && advertised.size() == expectedModels.size(),
           "banner model list contains every canonical get model exactly once");
 
+    // Each advertised name must still reach a doGet() branch.
+    QStringList unhandled;
+    for (const QString& model : advertised) {
+        const QString error =
+            request(QByteArray("get ") + model.toUtf8())
+                .value(QStringLiteral("error"))
+                .toString();
+        if (error.startsWith(QStringLiteral("unknown model:")))
+            unhandled << model;
+    }
+    check(unhandled.isEmpty(),
+          "every advertised model reaches a doGet() branch");
+
     const QString piped =
         AetherSDR::AutomationServerTestAccess::modelNamesPiped();
     QJsonObject reply = request("get");

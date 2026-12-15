@@ -495,7 +495,9 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 > (`AutomationServer::verbRegistry()`, #4174) that owns its name, aliases,
 > bare-line parsing, and dispatch; the startup banner, the unknown-command
 > error, and [`verbs`](#verbs) are all derived from it. When this table and
-> the running app disagree, trust `verbs` — it cannot go stale.
+> the running app disagree, trust `verbs` — it cannot go stale. The bridge
+> startup log lists the top-level verbs and the canonical models accepted by
+> `get`.
 
 ### `ping`
 Connectivity / handshake, and which build is answering.
@@ -1205,19 +1207,21 @@ cost a few integer adds per frame.
 | `paintsPerSec` / `paintMsPerSec` | software-QPainter path — always 0 in a GPU build, where `SpectrumWidget::paintEvent()` is not compiled at all (see README ▸ GPU Spectrum Rendering); non-zero only in a build configured `-DAETHER_GPU_SPECTRUM=OFF` |
 | `renderScheduler` | shared panadapter repaint scheduler counters; `coalescedRequests` and `avgWidgetsPerFlush` show cross-pan request coalescing |
 
-`selector` filters by pan index (`get panstats 0`) or objectName. `property`
-`reset` zeroes the counters after the read so successive reads measure
-disjoint intervals: `get panstats reset` resets all panes plus the shared
-scheduler counters, and `get panstats 0 reset` resets one pane.
+`selector` filters by pan index (`get panstats 0`) or objectName. The only
+accepted property is `reset`; it zeroes the counters after the read so
+successive reads measure disjoint intervals. `get panstats reset` resets every
+pane plus the shared scheduler counters; the same unfiltered reset in JSON is
+`{"cmd":"get","model":"panstats","property":"reset"}` with no selector.
+Adding a selector (`get panstats 0 reset`, or JSON with `"selector":"0"` and
+`"property":"reset"`) resets only the matching pane. Supplying `reset` as both
+selector and property returns `ok: false` with
+`panstats reset must be a selector or a property, not both`.
 
 A non-empty selector that matches no panadapter returns `ok: false` with
 `no panadapter for selector '<selector>'`; an unfiltered `get panstats` still
 returns `ok: true` with an empty `pans` array when the session has no local
-pans. The only accepted property is `reset`: a typo such as
-`get panstats 0 rest` returns `ok: false` and resets nothing. `reset` may be
-given once, either as the selector (`get panstats reset`) or as the property
-of one pane (`get panstats 0 reset`). The bridge startup log lists the top-level
-verbs and the canonical models accepted by `get`.
+pans. A typo such as `get panstats 0 rest` returns `ok: false` and resets
+nothing.
 
 > **Removed field:** `leanMode` (boolean) was dropped when Lean Mode was
 > removed from the app — scripts that keyed on it should stop; every pan now
