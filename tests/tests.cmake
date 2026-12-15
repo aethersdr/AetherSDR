@@ -1597,6 +1597,12 @@ add_executable(nnr_controls_test tests/nnr_controls_test.cpp)
 target_link_libraries(nnr_controls_test PRIVATE aethercore)
 add_test(NAME nnr_controls_test COMMAND nnr_controls_test)
 
+# Fast SpectralNR regression cases on the production processor (#5443).
+add_executable(spectral_nr_stream_test tests/spectral_nr_stream_test.cpp)
+target_include_directories(spectral_nr_stream_test PRIVATE src)
+target_link_libraries(spectral_nr_stream_test PRIVATE aethercore Qt6::Test)
+add_test(NAME spectral_nr_stream_test COMMAND spectral_nr_stream_test)
+
 # WDSP's post2 psychoacoustic stage as ported into SpectralNR. Pins the two
 # parts that could not be copied verbatim: the band limit is a frequency
 # derived from the live FFT geometry rather than WDSP's bin fraction, and the
