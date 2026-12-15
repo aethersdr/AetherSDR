@@ -5102,8 +5102,10 @@ at once.
 **`controls map`** — every CI-V message the backend names, with its wire address,
 raw and seam ranges, the seam verb it maps to, the UI control that drives it, and
 what it has actually done this session. Read-only; works with no radio attached.
-For the IC-7110, the `freq` row shows the readback bounds across all regions,
-from 30 kHz to 450 MHz. The selected regional profile still limits tuning.
+For the IC-7110, the `freq` row shows the readback envelope across all regions:
+the span of every region's ranges, 30 kHz to 450 MHz, including gaps no region
+covers. The 450 MHz top comes from the US profile and is not hardware-confirmed.
+The selected region's profile limits tuning.
 For Icom, `supported`, `profileFeature`, `profileEvidence`, and `profileSource`
 describe the effective active-model row; an unsupported row is declaration
 inventory, not a claim that the radio accepts it. Core controls and scope on a
