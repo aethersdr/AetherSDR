@@ -3366,6 +3366,13 @@ set_tests_properties(settings_browser_dialog PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 90)
 
+# `AetherSDR --config` (SettingsCli) against an isolated settings profile:
+# what set refuses, what unset removes, and what features/export withhold.
+add_executable(settings_cli_test tests/settings_cli_test.cpp)
+target_include_directories(settings_cli_test PRIVATE src tests)
+target_link_libraries(settings_cli_test PRIVATE aethercore Qt6::Core)
+add_test(NAME settings_cli COMMAND settings_cli_test)
+
 # AppSettings persistence safety. Each scenario is a separate process because
 # AppSettings is a process-wide singleton and load state must not leak between
 # cases.

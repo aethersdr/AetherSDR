@@ -209,10 +209,29 @@ void seedStore()
                QStringLiteral("{\"zulu\":1, \"alpha\":2.50}"));
     s.save();
 
+    // Masked rows the browser must neither edit nor delete: a damaged JSON
+    // value whose words name a credential, and a station row hiding one.
+    s.setValue(QStringLiteral("DamagedFlatCfg"),
+               QStringLiteral("{\"enabled\":true,\"token\":\"tok-FLAT-PROBE\""));
+    s.setStationValue(QStringLiteral("StationKeyedCfg"),
+                      QStringLiteral("{\"token\":\"tok-STATION-PROBE\"}"));
+    s.setStationValue(QStringLiteral("StationPlainCfg"), QStringLiteral("{\"zulu\":1}"));
+    s.setValue(QStringLiteral("InlineProbeCfg"), QStringLiteral("{\"alpha\":1}"));
+    s.save();
+
     // Radio-scope documents: clean, and present-but-unparseable.
     s.setRadioFeature(QStringLiteral("hl2"), QStringLiteral("AA:BB:CC:DD:EE:01"),
                       QStringLiteral("CleanDoc"), 1,
                       QJsonObject{{QStringLiteral("mode"), QStringLiteral("CW")}});
+    // A document holding a credential field, and one whose FEATURE NAME is
+    // credential-shaped while its fields are not.
+    s.setRadioFeature(QStringLiteral("hl2"), QStringLiteral("AA:BB:CC:DD:EE:01"),
+                      QStringLiteral("KeyedDoc"), 1,
+                      QJsonObject{{QStringLiteral("mode"), QStringLiteral("CW")},
+                                  {QStringLiteral("api_token"), QStringLiteral("tok-DOC-PROBE")}});
+    s.setRadioFeature(QStringLiteral("hl2"), QStringLiteral("AA:BB:CC:DD:EE:01"),
+                      QStringLiteral("SessionToken"), 1,
+                      QJsonObject{{QStringLiteral("mode"), QStringLiteral("USB-PROBE")}});
 }
 
 void testMaskedRowsAreReadOnly()
@@ -984,6 +1003,280 @@ void testQuestionsSurviveBrowserDeletion()
     s.save();
 }
 
+// What one document shows: its preview cell, then the viewer's header, text
+// and Edit Raw JSON… state. `act` runs inside the open viewer; without one the
+// viewer is closed.
+struct DocumentView {
+    bool opened{false};
+    QString preview;
+    QString header;
+    QString text;
+    bool editEnabled{false};
+};
+
+DocumentView viewDocument(const QString& feature,
+                          const std::function<void(CanonWindow*)>& act = {})
+{
+    DocumentView view;
+    SettingsBrowserDialog d;
+    d.resize(900, 600);
+    d.show();
+    QTest::qWaitForWindowExposed(&d);
+    QTreeWidget* tree = treeOf(d);
+    QTableWidget* table = tableOf(d);
+    if (!tree || !table || !selectScope(tree, QStringLiteral("AA:BB:CC:DD:EE:01"))) {
+        return view;
+    }
+    settle();
+    const int row = rowForKey(table, feature);
+    if (row < 0) {
+        return view;
+    }
+    view.preview = table->item(row, 2)->text();
+    Driver<CanonWindow> viewer([](CanonWindow* w) { return w->objectName() == "settingsDocumentViewer"; },
+        [&](CanonWindow* w) {
+            view.opened = true;
+            for (QLabel* label : w->findChildren<QLabel*>()) {
+                view.header += label->text() + QLatin1Char('\n');
+            }
+            if (auto* text = w->findChild<QPlainTextEdit*>()) {
+                view.text = text->toPlainText();
+            }
+            for (QPushButton* b : w->findChildren<QPushButton*>()) {
+                if (b->text().startsWith(QStringLiteral("Edit Raw JSON"))) {
+                    view.editEnabled = b->isEnabled();
+                }
+            }
+            if (act) {
+                act(w);
+            }
+            if (w->isVisible()) {
+                w->reject();
+            }
+        });
+    sendDoubleClick(table, row, 2);
+    settle();
+    d.hide();
+    return view;
+}
+
+bool masked(const QString& shown) { return shown.contains(QStringLiteral("[REDACTED]")); }
+
+// A document holding a credential opens read-only: Edit Raw JSON… would put
+// the placeholder in the buffer and Save would write it over the secret.
+void testSecretDocumentViewerIsReadOnly()
+{
+    const DocumentView secret = viewDocument(QStringLiteral("KeyedDoc"));
+    expect(secret.opened, "the credential-holding document opens in the viewer");
+    expect(!secret.editEnabled, "Edit Raw JSON is disabled for a document holding a credential");
+    expect(masked(secret.text) && !secret.text.contains(QStringLiteral("tok-DOC-PROBE"))
+               && secret.text.contains(QStringLiteral("CW")),
+           "the viewer masks the credential field and shows the rest");
+    expect(secret.header.contains(QStringLiteral("masked, read-only")),
+           "the viewer says the document is masked and read-only");
+
+    const DocumentView clean = viewDocument(QStringLiteral("CleanDoc"));
+    expect(clean.opened && clean.editEnabled,
+           "control: Edit Raw JSON is enabled for a clean document");
+}
+
+// A document that does not parse has no field to mask, so when its words name
+// a credential the whole stored text is withheld, in the preview and in the
+// viewer. A damaged document that names none stays visible for recovery.
+void testDamagedDocumentIsMasked()
+{
+    const DocumentView damaged = viewDocument(QStringLiteral("DamagedKeyedDoc"));
+    expect(damaged.opened, "the damaged credential-holding document opens");
+    expect(masked(damaged.preview) && !damaged.preview.contains(QStringLiteral("tok-DAMAGED-PROBE")),
+           "the preview withholds a damaged document that holds a credential");
+    expect(masked(damaged.text) && !damaged.text.contains(QStringLiteral("tok-DAMAGED-PROBE")),
+           "the viewer withholds the stored bytes of a damaged document that holds a credential");
+    expect(damaged.header.contains(QStringLiteral("DOES NOT PARSE")) && !damaged.editEnabled,
+           "it is still reported as unparseable and read-only");
+
+    const DocumentView corrupt = viewDocument(QStringLiteral("CorruptDoc"));
+    expect(corrupt.preview.contains(QStringLiteral("710000"))
+               && corrupt.text.contains(QStringLiteral("710000")),
+           "control: a damaged document naming no credential shows its stored bytes");
+
+    SettingsBrowserDialog dlg;
+    QTableWidget* table = tableOf(dlg);
+    const int row = rowForKey(table, QStringLiteral("DamagedFlatCfg"));
+    expect(row >= 0, "the damaged flat value is listed");
+    if (row >= 0) {
+        const QTableWidgetItem* item = table->item(row, 1);
+        expect(masked(item->text()) && !item->text().contains(QStringLiteral("tok-FLAT-PROBE")),
+               "a damaged JSON flat value that names a credential is masked");
+        expect(!(item->flags() & Qt::ItemIsEditable), "and, being masked, is read-only");
+    }
+}
+
+// The preview column and the viewer decide masking with one predicate, so a
+// credential-shaped FEATURE NAME masks both, as a credential-shaped key masks
+// a flat row.
+void testPreviewAndViewerAgree()
+{
+    const DocumentView named = viewDocument(QStringLiteral("SessionToken"));
+    expect(named.opened, "the credential-named document opens");
+    expect(masked(named.preview) && !named.preview.contains(QStringLiteral("USB-PROBE")),
+           "the preview masks a document whose feature name is credential-shaped");
+    expect(masked(named.text) && !named.text.contains(QStringLiteral("USB-PROBE")),
+           "the viewer masks it too, rather than showing it or an empty {}");
+    expect(!named.editEnabled, "and keeps it read-only");
+
+    bool agree = true;
+    for (const char* feature : {"CleanDoc", "KeyedDoc", "SessionToken", "CorruptDoc", "DamagedKeyedDoc"}) {
+        const DocumentView v = viewDocument(QLatin1String(feature));
+        const bool same = v.opened && masked(v.preview) == masked(v.text);
+        std::printf("       (%s: preview masked %d, viewer masked %d)\n", feature,
+                    masked(v.preview), masked(v.text));
+        agree = agree && same;
+    }
+    expect(agree, "for every seeded document the preview and the viewer agree on masking");
+}
+
+// Every operator write path refuses what the browser would mask: Add Key, an
+// inline edit, and the viewer's Save. Credentials never enter the store.
+void testOperatorWritesRefuseMaskedValues()
+{
+    auto& s = AppSettings::instance();
+    SettingsBrowserDialog d;
+    d.resize(900, 600);
+    d.show();
+    QTest::qWaitForWindowExposed(&d);
+    QTreeWidget* tree = treeOf(d);
+    QTableWidget* table = tableOf(d);
+    QPushButton* add = buttonByAccessibleName(&d, QStringLiteral("Add settings key"));
+    if (!tree || !table || !add || !selectScope(tree, QStringLiteral("App Settings"))) {
+        expect(false, "the browser shows App Settings and Add Key");
+        return;
+    }
+    settle();
+
+    QString disk;
+    {
+        Driver<CanonWindow> addKey([](CanonWindow* w) { return w->objectName() == "settingsAddKeyDialog"; },
+            [](CanonWindow* w) {
+                for (QLineEdit* e : w->findChildren<QLineEdit*>()) {
+                    if (e->accessibleName() == "New key name") e->setText("AddProbeCfg");
+                    if (e->accessibleName() == "New key value") {
+                        e->setText("{\"enabled\":true,\"token\":\"tok-ADD-PROBE\"}");
+                        e->setFocus();
+                        QTest::keyClick(e, Qt::Key_Return);
+                    }
+                }
+            });
+        Driver<CanonMessageBox> refused([](CanonMessageBox* b) { return b->windowTitle() == "Credential Refused"; },
+                                        clickText<CanonMessageBox>("OK"));
+        Driver<CanonMessageBox> create([](CanonMessageBox* b) { return b->windowTitle() == "Create Raw Key?"; },
+                                       clickText<CanonMessageBox>("Create"));
+        add->click();
+        settle();
+        expect(addKey.seen && refused.seen, "Add Key refuses a value holding a credential-shaped field");
+        expect(!create.seen && !s.contains(QStringLiteral("AddProbeCfg"))
+                   && !SettingsDatabase::readAppValueFromFile(SettingsPaths::databasePath(),
+                                                              QStringLiteral("AddProbeCfg"), disk),
+               "and nothing reaches the store");
+    }
+
+    const int row = rowForKey(table, QStringLiteral("InlineProbeCfg"));
+    if (row < 0) {
+        expect(false, "the inline-edit probe row is listed");
+        return;
+    }
+    const QString before = s.value(QStringLiteral("InlineProbeCfg")).toString();
+    table->item(row, 1)->setText(QStringLiteral("{\"alpha\":1,\"api_key\":\"sk-INLINE-PROBE\"}"));
+    settle();
+    const QString after = table->item(row, 1)->text();
+    const bool fileUnchanged = SettingsDatabase::readAppValueFromFile(
+                                   SettingsPaths::databasePath(), QStringLiteral("InlineProbeCfg"), disk)
+                               && disk == before;
+    expect(fileUnchanged && s.value(QStringLiteral("InlineProbeCfg")).toString() == before,
+           "an inline edit to a value holding a credential is not written");
+    expect(after == before, "the cell reverts to the stored bytes");
+    auto* status = d.findChild<QLabel*>(QStringLiteral("settingsBrowserStatus"));
+    expect(status && status->text().contains(QStringLiteral("NOT written")),
+           "the status line says the edit was not written");
+
+    table->item(row, 1)->setText(QStringLiteral("{\"alpha\":2}"));
+    settle();
+    expect(SettingsDatabase::readAppValueFromFile(SettingsPaths::databasePath(),
+                                                  QStringLiteral("InlineProbeCfg"), disk)
+               && disk == QStringLiteral("{\"alpha\":2}"),
+           "control: a clean inline edit is written");
+    d.hide();
+
+    bool saveRefused = false;
+    const DocumentView edited = viewDocument(QStringLiteral("CleanDoc"), [&saveRefused](CanonWindow* w) {
+        QPushButton* edit = nullptr;
+        QPushButton* save = nullptr;
+        for (QPushButton* b : w->findChildren<QPushButton*>()) {
+            if (b->text().startsWith(QStringLiteral("Edit Raw JSON"))) edit = b;
+            if (b->text() == QStringLiteral("Save")) save = b;
+        }
+        auto* text = w->findChild<QPlainTextEdit*>();
+        if (!edit || !save || !text) return;
+        edit->click();
+        text->setPlainText(QStringLiteral("{\"mode\":\"CW\",\"api_token\":\"tok-SAVE-PROBE\"}"));
+        Driver<CanonMessageBox> notice([](CanonMessageBox* b) { return b->windowTitle() == "Credential Refused"; },
+                                       clickText<CanonMessageBox>("OK"));
+        save->click();
+        saveRefused = notice.seen;
+    });
+    const QJsonObject stored = s.radioFeatureExact(QStringLiteral("hl2"), QStringLiteral("AA:BB:CC:DD:EE:01"),
+                                                   QStringLiteral("CleanDoc"));
+    expect(edited.opened && saveRefused, "the viewer's Save refuses a document holding a credential field");
+    expect(!stored.contains(QStringLiteral("api_token"))
+               && stored.value(QStringLiteral("mode")).toString() == QStringLiteral("CW"),
+           "and the stored document is unchanged");
+}
+
+// Masked flat rows can't be deleted here, in the app or the station scope;
+// their tooltip names `--config unset`, which removes them. A masked document
+// stays deletable.
+void testMaskedFlatRowsAreNotDeletable()
+{
+    SettingsBrowserDialog d;
+    d.resize(900, 600);
+    d.show();
+    QTest::qWaitForWindowExposed(&d);
+    QTreeWidget* tree = treeOf(d);
+    QTableWidget* table = tableOf(d);
+    QPushButton* del = buttonByAccessibleName(&d, QStringLiteral("Delete selected setting"));
+    if (!tree || !table || !del) {
+        expect(false, "the browser shows its table and Delete");
+        return;
+    }
+    const auto deletable = [&](const QString& scope, const QString& key) {
+        if (!selectScope(tree, scope)) return -1;
+        settle();
+        const int row = rowForKey(table, key);
+        if (row < 0) return -1;
+        table->selectRow(row);
+        settle();
+        return del->isEnabled() ? 1 : 0;
+    };
+    expect(deletable(QStringLiteral("App Settings"), QStringLiteral("VoiceChainCfg")) == 0,
+           "Delete is disabled on a masked app row");
+    expect(deletable(QStringLiteral("App Settings"), QStringLiteral("PlainCfg")) == 1,
+           "control: Delete is enabled on a clean app row");
+    const int row = rowForKey(table, QStringLiteral("PlainCfg"));
+    const int maskedRow = rowForKey(table, QStringLiteral("VoiceChainCfg"));
+    expect(maskedRow >= 0
+               && table->item(maskedRow, 1)->toolTip().contains(
+                   QStringLiteral("--config unset VoiceChainCfg")),
+           "a masked row's tooltip names the command that removes it");
+    expect(row >= 0 && table->item(row, 1)->toolTip().isEmpty(),
+           "control: a clean row carries no such tooltip");
+    expect(deletable(QStringLiteral("Station:"), QStringLiteral("StationKeyedCfg")) == 0,
+           "Delete is disabled on a masked station row");
+    expect(deletable(QStringLiteral("Station:"), QStringLiteral("StationPlainCfg")) == 1,
+           "control: Delete is enabled on a clean station row");
+    expect(deletable(QStringLiteral("AA:BB:CC:DD:EE:01"), QStringLiteral("KeyedDoc")) == 1,
+           "a masked document stays deletable");
+    d.hide();
+}
+
 void testClosePaths()
 {
     for (int path = 0; path < 3; ++path) {
@@ -1097,6 +1390,13 @@ int main(int argc, char** argv)
                                    QStringLiteral("AA:BB:CC:DD:EE:01"),
                                    QStringLiteral("ArrayDoc"), 4,
                                    QStringLiteral("[{\"slot\":1}]"));
+            // Damaged AND holding a credential: no field to mask, so the
+            // whole stored text must be withheld.
+            raw.upsertRadioFeature(QStringLiteral("hl2"),
+                                   QStringLiteral("AA:BB:CC:DD:EE:01"),
+                                   QStringLiteral("DamagedKeyedDoc"), 1,
+                                   QStringLiteral("{\"mode\":\"CW\",\"api_token\":"
+                                                  "\"tok-DAMAGED-PROBE\""));
             raw.close();
         }
     }
@@ -1115,6 +1415,11 @@ int main(int argc, char** argv)
     testAddKeyFocusesKeyName();
     testViewerResizesFromItsEdges();
     testQuestionsSurviveBrowserDeletion();
+    testSecretDocumentViewerIsReadOnly();
+    testDamagedDocumentIsMasked();
+    testPreviewAndViewerAgree();
+    testOperatorWritesRefuseMaskedValues();
+    testMaskedFlatRowsAreNotDeletable();
     testClosePaths();
     testLegibleAtMinimum();
     testGeometryCarriesOver();
