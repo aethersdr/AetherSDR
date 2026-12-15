@@ -515,17 +515,6 @@ QString TciProtocol::generateInitBurst()
         // gain steppers).
         burst += QStringLiteral("volume:%1;")
                      .arg(volumeDbFromPercent(activeOutputVolumePercent(m_model)));
-
-        // Which slice holds GUI focus (#4160) — AetherSDR extension. Without
-        // it a control surface learns focus only from the next change event,
-        // so every dial it owns targets trx 0 until the operator happens to
-        // switch slices. Emitted pre-READY with the rest of the state dump.
-        int activeTrx = -1;
-        QString activeLetter;
-        if (resolveActiveSlice(activeTrx, activeLetter)) {
-            burst += QStringLiteral("active_slice:%1,%2;")
-                         .arg(activeTrx).arg(activeLetter);
-        }
     }
 
     // ── Phase 3: Audio / IQ stream configuration ──────────────────────
@@ -2256,11 +2245,9 @@ QString TciProtocol::cmdDiguOffset(const QStringList& args, bool /*isSet*/)
 
 // ── Focus / TX frequency ───────────────────────────────────────────────────
 
-// `active_slice:<trx>;` — AetherSDR extension (#4160), read-only: reports the
-// GUI-focused slice so control surfaces can follow it. (`set_in_focus` is the
-// opposite direction.) SET (2+ args) is ignored: focus is GUI-owned and
-// remote focus-steal would need an RFC. A 1-arg form is answered as a GET,
-// since that's what clients shaped like `rx_mute:0;` send.
+// Frozen legacy GET for GUI focus. Controllers receive automatic updates
+// through the opt-in extension. A 1-arg form is also answered for older
+// clients that send GET in the same form as `rx_mute:0;`.
 QString TciProtocol::cmdActiveSlice(const QStringList& args)
 {
     if (args.size() >= 2) return {};   // SET — ignored, see above

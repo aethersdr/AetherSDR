@@ -298,6 +298,8 @@ private:
     void broadcastTxPermission(SliceModel* slice);
     void broadcastTxPermissions();
     void publishActiveTrx();
+    QString activeSliceStateLine() const;
+    void registerActiveSliceGroup();
     SliceModel* sliceForPanId(const QString& panId) const;
     void broadcast(const QString& msg);
     // The extension set's one gate: nothing reaches a client that has not
