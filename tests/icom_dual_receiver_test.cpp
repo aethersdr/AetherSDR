@@ -242,6 +242,38 @@ struct IcomCivBackendTestAccess {
     { return b.m_receivers[receiver].calibration.referenceDb; }
     static std::uint64_t audioFrames(const IcomCivBackend& b, int receiver)
     { return b.m_receivers[receiver].audioFrames; }
+    static std::size_t edgesOnWire(const IcomCivBackend& b, int receiver)
+    { return b.m_receivers[receiver].edgesOnWire.size(); }
+    static qint64 newestEdgeAnswerAfterDispatchMs(const IcomCivBackend& b, int receiver)
+    {
+        const auto& onWire = b.m_receivers[receiver].edgesOnWire;
+        return onWire.empty() ? -1 : onWire.back().answeredByMs - b.m_civScheduler.stats().lastDispatchMs;
+    }
+    // The radio has not answered the writes on the wire, however long the test took.
+    static void radioStillApplying(IcomCivBackend& b, int receiver)
+    { for (auto& sent : b.m_receivers[receiver].edgesOnWire) { sent.answeredByMs = b.nowMs() + 60'000; } }
+    static void radioAnswerTimePassed(IcomCivBackend& b, int receiver)
+    { for (auto& sent : b.m_receivers[receiver].edgesOnWire) { sent.answeredByMs = b.nowMs(); } }
+    static void armWindowThrottle(IcomCivBackend& b, int receiver)
+    { b.m_receivers[receiver].lastWindowWriteMs = b.nowMs(); }
+    static void clearWindowThrottle(IcomCivBackend& b, int receiver)
+    { b.m_receivers[receiver].lastWindowWriteMs = b.nowMs() - 1000; }
+    // A read goes out on a clock far enough ahead that it cannot time out in the test.
+    static void holdReadInFlight(IcomCivBackend& b, int item)
+    {
+        queueOperatorMenuRead(b, item);
+        b.pumpCiv(b.nowMs() + 60'000);
+    }
+    static bool windowFlushPending(const IcomCivBackend& b, int receiver)
+    { return b.m_receivers[receiver].windowFlushScheduled; }
+    // Flush a throttled window write now rather than after its real 200 ms.
+    static void flushWindow(IcomCivBackend& b, int receiver)
+    {
+        auto& state = b.m_receivers[receiver];
+        state.windowFlushScheduled = false;
+        ++state.windowEpoch;
+        b.flushDualScopeWindow(receiver);
+    }
 };
 }
 
@@ -272,6 +304,140 @@ std::vector<std::uint8_t> makeScope(int receiver, int mode, std::uint64_t a,
         body[17 + 600] = 100; // would have been truncated at 475
     }
     return body;
+}
+
+// MAIN in Fixed: jump to J, return to R, then jump to J again inside the write
+// throttle, with a sweep of J arriving before the throttle sends the second
+// write. R is either on the wire, unshown, or still queued behind a read.
+bool dualMoveBackAndAgain(IcomCivBackend& backend, std::uint8_t model, std::vector<double>& centers,
+                          bool returnOnWire = true)
+{
+    using Access = IcomCivBackendTestAccess;
+    Access::prepare(backend, model);
+    const auto injectWire = [&](const std::vector<std::uint8_t>& wire) {
+        Access::inject(backend, {wire.begin() + 4, wire.end() - 1});
+    };
+    injectWire(buildFrameSub(0x50,0x25,0,encodeFreq(14100000)));
+    injectWire(buildFrameSub(0x50,0x25,1,encodeFreq(14300000)));
+    Access::inject(backend, makeScope(0,1,14000000,14200000));
+    Access::inject(backend, {0x27,0x16,0,1});
+    Access::inject(backend, {0x27,0x16,1,1});
+    QObject::connect(&backend, &IRadioBackend::panCenterBandwidthChanged,
+                     [&centers](const QString& id, double center, double) {
+                         if (id == QStringLiteral("0")) { centers.push_back(center); }
+                     });
+    const auto jump = cmdScopeFixedEdge(0x50,6,4,14050000,14250000);
+    const auto back = cmdScopeFixedEdge(0x50,6,4,14000000,14200000);
+
+    Access::clearCommands(backend);
+    backend.setPanCenter(QStringLiteral("0"),14150000,IRadioBackend::PanCenterIntent::Range);
+    Access::inject(backend, makeScope(0,1,14000000,14200000));
+    check(centers.empty(), "dual: an old sweep cannot publish geometry during a deferred window move");
+    Access::events();
+    injectWire(cmdScopeFixedEdge(0x50,6,4,14000000,14500000));
+    Access::pump(backend);
+    if (!Access::sent(backend,jump)) {
+        check(false, "dual: the first window move writes the borrowed preset");
+        return false;
+    }
+    Access::inject(backend, {0x27,0x16,0,4});
+    Access::inject(backend, makeScope(0,1,14050000,14250000));
+
+    Access::clearCommands(backend);
+    Access::clearWindowThrottle(backend,0);
+    if (!returnOnWire) {
+        Access::holdReadInFlight(backend, 1);
+    }
+    backend.setPanCenter(QStringLiteral("0"),14100000,IRadioBackend::PanCenterIntent::Range);
+    Access::events();
+    if (returnOnWire) {
+        Access::pump(backend);
+        check(Access::sent(backend,back) && Access::edgesOnWire(backend,0) == 1,
+              "dual: the return write goes on the wire");
+        Access::radioStillApplying(backend,0);
+        Access::clearCommands(backend);
+    } else {
+        check(Access::sentOrQueued(backend,back) && !Access::sent(backend,back),
+              "dual: the return write waits behind the read in flight");
+    }
+
+    Access::armWindowThrottle(backend,0);
+    backend.setPanCenter(QStringLiteral("0"),14150000,IRadioBackend::PanCenterIntent::Range);
+    QCoreApplication::processEvents();
+    check(Access::windowFlushPending(backend,0), "dual: the second window move waits for the write throttle");
+    Access::inject(backend, makeScope(0,1,14050000,14250000));
+    Access::flushWindow(backend,0);
+    if (!returnOnWire) {
+        const bool replaced = Access::sentOrQueued(backend,jump) && !Access::sentOrQueued(backend,back);
+        check(replaced, "dual: the second window write replaces a return write still queued");
+        return replaced;
+    }
+    Access::pump(backend);
+    const bool second = Access::sent(backend,jump);
+    check(second, "dual: a sweep showing the first move cannot cancel the second window write");
+    return second;
+}
+
+void testDualSupersededScopeMove(std::uint8_t model)
+{
+    using Access = IcomCivBackendTestAccess;
+    IcomCivBackend backend;
+    std::vector<double> centers;
+    if (!dualMoveBackAndAgain(backend, model, centers)) { return; }
+    centers.clear();
+    Access::inject(backend, makeScope(0,1,14050000,14250000));
+    Access::inject(backend, makeScope(0,1,14000000,14200000));
+    check(centers.empty(), "dual: neither an old sweep of the second window nor the return window "
+                           "publishes before the radio shows the return write");
+    Access::inject(backend, makeScope(0,1,14050000,14250000));
+    check(!centers.empty() && std::abs(centers.back() - 14.15) < 1e-9,
+          "dual: the final view is the second move's window");
+}
+
+// The second move holds only for the radio's answer time to the earlier write,
+// and never across a scope mode change or a disconnect.
+void testDualSupersededHoldIsBounded(std::uint8_t model)
+{
+    using Access = IcomCivBackendTestAccess;
+    {
+        IcomCivBackend backend;
+        std::vector<double> centers;
+        if (!dualMoveBackAndAgain(backend, model, centers)) { return; }
+        check(Access::edgesOnWire(backend,0) == 2 && Access::newestEdgeAnswerAfterDispatchMs(backend,0) == 300,
+              "dual: an edge write on the wire is awaited for 300 ms from its dispatch");
+        Access::radioAnswerTimePassed(backend,0);
+        centers.clear();
+        Access::inject(backend, makeScope(0,1,14050000,14250000));
+        check(!centers.empty() && Access::edgesOnWire(backend,0) == 0,
+              "dual: after the answer time a sweep of the latest window is believed");
+    }
+    {
+        IcomCivBackend backend;
+        std::vector<double> centers;
+        if (!dualMoveBackAndAgain(backend, model, centers)) { return; }
+        centers.clear();
+        Access::inject(backend, makeScope(0,3,14050000,14250000));
+        check(!centers.empty() && Access::edgesOnWire(backend,0) == 0,
+              "dual: a scope mode change drops the edge writes awaited on the wire");
+    }
+    {
+        IcomCivBackend backend;
+        std::vector<double> centers;
+        if (!dualMoveBackAndAgain(backend, model, centers)) { return; }
+        centers.clear();
+        Access::inject(backend, {cmd::kScope, scope::kMode, 0, 3});
+        Access::inject(backend, makeScope(0,3,14050000,14250000));
+        check(!centers.empty() && Access::edgesOnWire(backend,0) == 0,
+              "dual: a scope mode reply drops the edge writes awaited on the wire");
+    }
+    {
+        IcomCivBackend backend;
+        std::vector<double> centers;
+        if (!dualMoveBackAndAgain(backend, model, centers)) { return; }
+        check(Access::edgesOnWire(backend,0) == 2, "dual: both edge writes are awaited before the disconnect");
+        backend.disconnectRadio();
+        check(Access::edgesOnWire(backend,0) == 0, "dual: a disconnect drops the edge writes awaited on the wire");
+    }
 }
 
 void testCwTransmitReceiver(std::uint8_t model)
@@ -686,6 +852,13 @@ int main(int argc, char** argv)
     }
     checkLanOutputStartup();
     checkLanOutputReconnect();
+    for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
+        testDualSupersededScopeMove(model);
+        testDualSupersededHoldIsBounded(model);
+        IcomCivBackend backend;
+        std::vector<double> centers;
+        dualMoveBackAndAgain(backend, model, centers, false);
+    }
     for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
         using Access = IcomCivBackendTestAccess;
         IcomCivBackend backend;

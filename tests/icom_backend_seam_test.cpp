@@ -175,6 +175,34 @@ struct IcomCivBackendTestAccess {
     {
         return b.m_scopeEdgeHoldUntilMs - b.nowMs();
     }
+    static std::size_t edgesOnWire(const IcomCivBackend& b) { return b.m_scopeEdgesOnWire.size(); }
+    static qint64 newestEdgeAnswerAfterDispatchMs(const IcomCivBackend& b)
+    {
+        return b.m_scopeEdgesOnWire.empty() ? -1
+            : b.m_scopeEdgesOnWire.back().answeredByMs - b.m_civScheduler.stats().lastDispatchMs;
+    }
+    // The radio acknowledges the command in flight; the next one goes out in its slot.
+    static void acceptAndDispatchNext(IcomCivBackend& b)
+    {
+        CivFrame ok;
+        ok.cmd = kCivOk;
+        deliver(b, ok);
+        b.pumpCiv(std::max<qint64>(b.nowMs(), b.m_civScheduler.stats().lastDispatchMs
+                                                  + IcomCivScheduler::kSlotMs));
+    }
+    // The radio has not answered the writes on the wire, however long the test took.
+    static void radioStillApplying(IcomCivBackend& b)
+    {
+        for (auto& sent : b.m_scopeEdgesOnWire) {
+            sent.answeredByMs = b.nowMs() + 60'000;
+        }
+    }
+    static void radioAnswerTimePassed(IcomCivBackend& b)
+    {
+        for (auto& sent : b.m_scopeEdgesOnWire) {
+            sent.answeredByMs = b.nowMs();
+        }
+    }
     static void refuse(IcomCivBackend& b, const char* key) { b.handleScopeRefusal(key); }
     static bool scopeModesOffered(const IcomCivBackend& b) { return b.scopeModesOffered(); }
     static void scopeStartup(IcomCivBackend& b) { b.applyScopeStartup(); }
@@ -1478,81 +1506,188 @@ void testScopeFallbackCancelsQueuedScrollF()
           "the fallback to Center drops the queued SCROLL-F write");
 }
 
-struct FixedScopeCase {
+struct SupersededScopeCase {
     const char* model;
     std::uint8_t address;
     std::uint64_t startHz;
     std::uint64_t targetHz;
     std::uint64_t widthHz;
+    ScopeMode mode = ScopeMode::Fixed;
 };
 
-void testFixedSupersededScopeSweep(const FixedScopeCase& spec)
+struct SupersededScopeMoves {
+    EdgeWrite first;
+    EdgeWrite returned;
+    EdgeWrite second;
+};
+
+void supersededSweep(IcomCivBackend& backend, const SupersededScopeCase& spec,
+                     std::uint64_t lowerHz, std::uint64_t upperHz)
 {
-    IcomCivBackend backend;
+    Access::deliver(backend, *scopeEdgeSweep(lowerHz, upperHz, spec.address,
+                                             static_cast<std::uint8_t>(spec.mode)));
+}
+
+void supersededSweep(IcomCivBackend& backend, const SupersededScopeCase& spec, const EdgeWrite& w)
+{
+    supersededSweep(backend, spec, w.lowerHz, w.upperHz);
+}
+
+void tuneAndCenter(IcomCivBackend& backend, std::uint64_t hz)
+{
+    backend.setSliceFrequency(0, static_cast<double>(hz));
+    backend.setPanCenter(QStringLiteral("0"), static_cast<double>(hz),
+                         IRadioBackend::PanCenterIntent::Range);
+}
+
+// Jump, return, then jump again inside the write throttle, with a sweep of the
+// first window arriving before the throttle sends the second write. The return
+// write is either on the wire or still queued behind its tune.
+std::optional<SupersededScopeMoves> moveBackAndAgain(IcomCivBackend& backend,
+                                                     const SupersededScopeCase& spec,
+                                                     QSignalSpy& view, bool returnOnWire = true)
+{
     Access::prepare(backend, spec.model);
     Access::scopeStartup(backend);
     Access::deliver(backend, frequencyEcho(spec.startHz));
     Access::deliver(backend, frame(cmd::kScope, scope::kEdgeNumber, {0x00, 0x04}));
-    Access::deliver(backend, frame(cmd::kScope, scope::kMode, {0x00, 0x01}));
-    const auto sweep = [&](std::uint64_t lower, std::uint64_t upper) {
-        Access::deliver(backend, *scopeEdgeSweep(lower, upper, spec.address, 0x01));
-    };
-    const auto tuneAndCenter = [&](std::uint64_t hz) {
-        backend.setSliceFrequency(0, static_cast<double>(hz));
-        backend.setPanCenter(QStringLiteral("0"), static_cast<double>(hz),
-                             IRadioBackend::PanCenterIntent::Range);
-    };
+    Access::deliver(backend, frame(cmd::kScope, scope::kMode,
+                                   {0x00, static_cast<std::uint8_t>(spec.mode)}));
     const std::uint64_t halfWidth = spec.widthHz / 2;
-    sweep(spec.startHz - halfWidth, spec.startHz + halfWidth);
+    supersededSweep(backend, spec, spec.startHz - halfWidth, spec.startHz + halfWidth);
     Access::forget(backend);
+    view.clear();
 
-    QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
-    tuneAndCenter(spec.targetHz);
-    sweep(spec.startHz - halfWidth, spec.startHz + halfWidth);
-    check(view.isEmpty(), "an old sweep cannot publish geometry during a deferred Fixed move");
+    tuneAndCenter(backend, spec.targetHz);
+    supersededSweep(backend, spec, spec.startHz - halfWidth, spec.startHz + halfWidth);
+    check(view.isEmpty(), "an old sweep cannot publish geometry during a deferred window move");
     Access::settleScope(backend);
     auto edges = edgeWrites(Access::issued(backend));
-    check(edges.size() == 1, "the first Fixed move writes its window");
+    check(edges.size() == 1, "the first window move writes its window");
     if (edges.size() != 1) {
-        return;
+        return std::nullopt;
     }
     const EdgeWrite first = edges.front();
     Access::ageCommandedTune(backend, 3000);
     Access::deliver(backend, frequencyEcho(spec.targetHz));
-    sweep(first.lowerHz, first.upperHz);
+    supersededSweep(backend, spec, first);
     Access::forget(backend);
 
-    tuneAndCenter(spec.startHz);
+    tuneAndCenter(backend, spec.startHz);
     Access::settleScope(backend);
     edges = edgeWrites(Access::issued(backend));
-    check(edges.size() == 1, "the Fixed return writes its window");
+    check(edges.size() == 1, "the return move writes its window");
     if (edges.size() != 1) {
-        return;
+        return std::nullopt;
     }
     const EdgeWrite returned = edges.front();
-    Access::forget(backend);
+    if (returnOnWire) {
+        Access::acceptAndDispatchNext(backend);
+        check(Access::edgesOnWire(backend) == 1, "the return write goes on the wire after the tune");
+        Access::radioStillApplying(backend);
+        Access::forget(backend);
+    }
 
     Access::armThrottle(backend);
-    tuneAndCenter(spec.targetHz);
+    tuneAndCenter(backend, spec.targetHz);
     QCoreApplication::processEvents();
-    check(Access::edgeWritePending(backend), "the second Fixed move waits for the write throttle");
-    sweep(first.lowerHz, first.upperHz);
+    check(Access::edgeWritePending(backend), "the second window move waits for the write throttle");
+    supersededSweep(backend, spec, first);
     Access::settleScope(backend);
     edges = edgeWrites(Access::issued(backend));
     check(edges.size() == 1 && edges.front().lowerHz == first.lowerHz
               && edges.front().upperHz == first.upperHz,
-          "a sweep showing the first move cannot cancel the second Fixed write");
-    view.clear();
-    sweep(returned.lowerHz, returned.upperHz);
-    if (!edges.empty()) {
-        sweep(edges.back().lowerHz, edges.back().upperHz);
+          "a sweep showing the first move cannot cancel the second window write");
+    if (edges.size() != 1) {
+        return std::nullopt;
     }
-    check(!view.isEmpty(), "Fixed geometry is published once its sweep arrives");
+    if (returnOnWire) {
+        Access::acceptAndDispatchNext(backend);
+    }
+    return SupersededScopeMoves{first, returned, edges.front()};
+}
+
+// The return write never left the queue, so the second write replaces it.
+void testSupersededQueuedReturn(const SupersededScopeCase& spec)
+{
+    IcomCivBackend backend;
+    QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+    if (!moveBackAndAgain(backend, spec, view, false)) {
+        return;
+    }
+    check(Access::edgesOnWire(backend) == 0, "a return write still queued is not on the wire");
+}
+
+void testSupersededScopeSweep(const SupersededScopeCase& spec)
+{
+    IcomCivBackend backend;
+    QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+    const auto moves = moveBackAndAgain(backend, spec, view);
+    if (!moves) {
+        return;
+    }
+    view.clear();
+    supersededSweep(backend, spec, moves->first);
+    supersededSweep(backend, spec, moves->returned);
+    check(view.isEmpty(),
+          "neither an old sweep of the second window nor the return window publishes "
+          "before the radio shows the return write");
+    supersededSweep(backend, spec, moves->second);
+    check(!view.isEmpty(), "the window geometry is published once its sweep arrives");
     if (!view.isEmpty()) {
-        const double centre = view.last().at(1).toDouble() * 1e6;
+        const double center = view.last().at(1).toDouble() * 1e6;
         const double span = view.last().at(2).toDouble() * 1e6;
-        check(std::abs(centre - static_cast<double>(spec.targetHz)) <= span / 2.0,
-              "the final Fixed view contains the VFO");
+        check(std::abs(center - static_cast<double>(spec.targetHz)) <= span / 2.0,
+              "the final view contains the VFO");
+    }
+}
+
+// The second move holds only for the radio's answer time to the earlier write,
+// and never across a scope mode change or a disconnect.
+void testSupersededScopeHoldIsBounded()
+{
+    const SupersededScopeCase spec{"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000};
+    {
+        IcomCivBackend backend;
+        QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+        const auto moves = moveBackAndAgain(backend, spec, view);
+        if (!moves) {
+            return;
+        }
+        check(Access::edgesOnWire(backend) == 2
+                  && Access::newestEdgeAnswerAfterDispatchMs(backend) == 300,
+              "an edge write on the wire is awaited for 300 ms from its dispatch");
+        Access::radioAnswerTimePassed(backend);
+        view.clear();
+        supersededSweep(backend, spec, moves->first);
+        check(!view.isEmpty() && Access::edgesOnWire(backend) == 0,
+              "after the answer time a sweep of the latest window is believed");
+    }
+    {
+        IcomCivBackend backend;
+        QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+        const auto moves = moveBackAndAgain(backend, spec, view);
+        if (!moves) {
+            return;
+        }
+        view.clear();
+        SupersededScopeCase scrollF = spec;
+        scrollF.mode = ScopeMode::ScrollF;
+        supersededSweep(backend, scrollF, moves->first);
+        check(!view.isEmpty() && Access::edgesOnWire(backend) == 0,
+              "a scope mode change drops the edge writes awaited on the wire");
+    }
+    {
+        IcomCivBackend backend;
+        QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+        const auto moves = moveBackAndAgain(backend, spec, view);
+        if (!moves) {
+            return;
+        }
+        check(Access::edgesOnWire(backend) == 2, "both edge writes are awaited before the disconnect");
+        backend.disconnectRadio();
+        check(Access::edgesOnWire(backend) == 0,
+              "a disconnect drops the edge writes awaited on the wire");
     }
 }
 
@@ -2978,9 +3113,17 @@ int main(int argc, char** argv)
     testScrollCUsesNoEdgeSlot();
     testScopeFallbackCancelsQueuedScrollF();
     testScrollFSeedHoldsTheVfo();
-    testFixedSupersededScopeSweep({"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000});
-    testFixedSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 192'000});
-    testFixedSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000});
+    testSupersededScopeSweep({"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000});
+    testSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 192'000});
+    testSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000});
+    testSupersededScopeSweep(
+        {"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000, ScopeMode::ScrollF});
+    testSupersededScopeSweep(
+        {"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000, ScopeMode::ScrollF});
+    testSupersededScopeHoldIsBounded();
+    testSupersededQueuedReturn({"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000});
+    testSupersededQueuedReturn(
+        {"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000, ScopeMode::ScrollF});
     testOperatorPickEndsStartupInit();
     testViewHoldFollowsScopeMode();
     testZeroWidthSweepKeepsTheHold();

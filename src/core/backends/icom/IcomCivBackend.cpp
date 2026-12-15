@@ -1995,6 +1995,9 @@ void IcomCivBackend::noteSweepScopeMode(ScopeMode mode)
         }
     }
     initialiseScopeMode(mode);
+    if (changed) {
+        m_scopeEdgesOnWire.clear();
+    }
     if (changed && !scopeWindowIsEdgeDriven()) {
         resetScopeEdgeState();
     }
@@ -2200,6 +2203,7 @@ void IcomCivBackend::resetScopeEdgeState()
     m_scopeEdgeTargetRange = 0;
     m_scopeEdgeWrittenRange = 0;
     m_scopeEdgeHoldUntilMs = 0;
+    m_scopeEdgesOnWire.clear();
     m_scopePendingCentreHz.reset();
     if (m_scopeEdgeWriteTimer) {
         m_scopeEdgeWriteTimer->stop();
@@ -2323,6 +2327,67 @@ void IcomCivBackend::writeScopeEdgeWindow(int rangeNumber, const ScopeEdgeWindow
     m_scopeLastEdgeWriteMs = now;
 }
 
+// A dispatched 27 1E is answered within kScopeBlankSweepMs. Until a sweep shows
+// it, or that time passes, the radio can still move to its window.
+void IcomCivBackend::noteScopeEdgeDispatched(const IcomCivScheduler::Dispatch& dispatch,
+                                             qint64 nowMs)
+{
+    const bool single = dispatch.key == "scope.edgewin";
+    if (!single && (!hasDualReceivers() || m_dualRestoring)) {
+        return;
+    }
+    if (dispatch.frame.size() < 6 || dispatch.frame[4] != cmd::kScope
+        || dispatch.frame[5] != scope::kFixedEdge) {
+        return;
+    }
+    const auto frame = parseFrame(dispatch.frame);
+    if (!frame || frame->cmd != cmd::kScope || !frame->hasSub || frame->sub != scope::kFixedEdge
+        || frame->data.size() != 12) {
+        return;
+    }
+    const auto lower = decodeFreq(std::span<const std::uint8_t>(frame->data).subspan(2, 5));
+    const auto upper = decodeFreq(std::span<const std::uint8_t>(frame->data).subspan(7, 5));
+    if (!lower || !upper) {
+        return;
+    }
+    const ScopeEdgeOnWire sent{ScopeEdgeWindow{*lower, *upper}, nowMs + kScopeBlankSweepMs};
+    const auto expired = [nowMs](const ScopeEdgeOnWire& e) { return nowMs >= e.answeredByMs; };
+    if (single) {
+        std::erase_if(m_scopeEdgesOnWire, expired);
+        m_scopeEdgesOnWire.push_back(sent);
+        return;
+    }
+    const int range = decodeBcdByte(frame->data[0]);
+    const int slot = decodeBcdByte(frame->data[1]);
+    for (ReceiverState& state : m_receivers) {
+        if (state.windowTarget && state.windowRange == range && state.borrowedSlot == slot) {
+            std::erase_if(state.edgesOnWire, expired);
+            state.edgesOnWire.push_back(sent);
+        }
+    }
+}
+
+// The radio applies edge writes in order, so a sweep showing the oldest one
+// retires it, and nothing newer.
+void IcomCivBackend::noteSweepOnWire(std::vector<ScopeEdgeOnWire>& onWire, std::int64_t startHz,
+                                     std::int64_t endHz, std::int64_t toleranceHz, qint64 nowMs)
+{
+    std::erase_if(onWire, [nowMs](const ScopeEdgeOnWire& e) { return nowMs >= e.answeredByMs; });
+    if (!onWire.empty()
+        && std::llabs(startHz - static_cast<std::int64_t>(onWire.front().window.lowerHz)) <= toleranceHz
+        && std::llabs(endHz - static_cast<std::int64_t>(onWire.front().window.upperHz)) <= toleranceHz) {
+        onWire.erase(onWire.begin());
+    }
+}
+
+bool IcomCivBackend::earlierWriteOnWire(const std::vector<ScopeEdgeOnWire>& onWire,
+                                        const ScopeEdgeWindow& target)
+{
+    return std::ranges::any_of(onWire, [&target](const ScopeEdgeOnWire& e) {
+        return e.window.lowerHz != target.lowerHz || e.window.upperHz != target.upperHz;
+    });
+}
+
 void IcomCivBackend::onScopeSelectorChanged(std::uint8_t selector)
 {
     qCInfo(lcIcomPan) << "radio now streams scope" << (selector == 0 ? "MAIN" : "SUB");
@@ -2430,6 +2495,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             onScopeSelectorChanged(sweep->selector);
         }
         m_scopeSelectorSeenAtMs = nowMs();
+        if (!sweep->outOfRange && sweep->bandwidthHz() > 0) {
+            noteSweepOnWire(m_scopeEdgesOnWire, sweep->startHz, sweep->endHz, kScopeEdgeMatchHz,
+                            nowMs());
+        }
         if (m_scopeBlankSweepUntilMs > 0 && nowMs() < m_scopeBlankSweepUntilMs
             && !sweep->outOfRange && !sweep->raw.empty()
             && std::ranges::all_of(sweep->raw, [](std::uint8_t v) { return v == 0; })) {
@@ -2461,13 +2530,13 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
 
         if (m_scopeEdgeTarget && m_scopeEdgeHoldUntilMs > 0) {
             const ScopeEdgeWindow t = *m_scopeEdgeTarget;
-            // A matching sweep can predate a different write already issued.
-            // That write can still move the radio until the throttle sends t.
+            // A matching sweep can predate a different write, queued or on the
+            // wire, that can still move the radio after it.
             const bool otherWrite = m_scopeEdgeWritten
                 && (m_scopeEdgeWrittenRange != m_scopeEdgeTargetRange
                     || m_scopeEdgeWritten->lowerHz != t.lowerHz
                     || m_scopeEdgeWritten->upperHz != t.upperHz);
-            const bool arrived = !otherWrite
+            const bool arrived = !otherWrite && !earlierWriteOnWire(m_scopeEdgesOnWire, t)
                 && std::llabs(sweep->startHz - static_cast<std::int64_t>(t.lowerHz)) <= kScopeEdgeMatchHz
                 && std::llabs(sweep->endHz - static_cast<std::int64_t>(t.upperHz)) <= kScopeEdgeMatchHz;
             const bool holding = edgeDriven && nowMs() < m_scopeEdgeHoldUntilMs;
@@ -4326,6 +4395,7 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         m_scopeEdgeHoldUntilMs = nowMs + kScopeEdgeHoldMs;
         m_scopeBlankSweepUntilMs = nowMs + kScopeBlankSweepMs;
     }
+    noteScopeEdgeDispatched(*dispatch, nowMs);
     serviceSchedulerWaiters(nowMs);
 }
 
