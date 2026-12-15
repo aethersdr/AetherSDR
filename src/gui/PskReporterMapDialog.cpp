@@ -29,6 +29,7 @@
 #include <cmath>
 #include <utility>
 
+#include <QAccessible>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCursor>
@@ -1578,7 +1579,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
         // encode the same string. (PR #4537 review.)
         double lat = 0.0, lon = 0.0;
         if (!MaidenheadLocator::toLatLon(grid, lat, lon)) {
-            setBeaconStatus(
+            announceBeaconStatus(
                 tr("“%1” is not a valid grid locator — expected 4 characters "
                    "like DM06").arg(grid));
             // Put the last good value back rather than leaving an unusable
@@ -2063,11 +2064,11 @@ void PskReporterMapDialog::scheduleBeacon(const std::shared_ptr<TxController>& c
     m_beaconTransition = true;
     const auto transition = qScopeGuard([self] { if (self) { self->m_beaconTransition = false; } });
     if (m_audioEngine == nullptr || m_radioModel == nullptr) {
-        setBeaconStatus(tr("TX audio is unavailable"));
+        announceBeaconStatus(tr("TX audio is unavailable"));
         return;
     }
     if (m_audioEngine->isRadeMode()) {
-        setBeaconStatus(tr("Stop RADE first"));
+        announceBeaconStatus(tr("Stop RADE first"));
         return;
     }
 
@@ -2075,26 +2076,26 @@ void PskReporterMapDialog::scheduleBeacon(const std::shared_ptr<TxController>& c
     // the Flex-shaped preconditions below. An RX-only backend (RFC §6,
     // capabilities().canTransmit == false) has no transmitter to check.
     if (!m_radioModel->backendCapabilities().canTransmit) {
-        setBeaconStatus(tr("This radio cannot transmit"));
+        announceBeaconStatus(tr("This radio cannot transmit"));
         return;
     }
     TransmitModel& tx = m_radioModel->transmitModel();
     if (tx.isTransmitting() || tx.isTuning()) {
-        setBeaconStatus(tr("Transmitter is already in use"));
+        announceBeaconStatus(tr("Transmitter is already in use"));
         return;
     }
     SliceModel* slice = m_radioModel->txSlice();
     if (slice == nullptr) {
-        setBeaconStatus(tr("No TX slice is selected"));
+        announceBeaconStatus(tr("No TX slice is selected"));
         return;
     }
     if (slice->isLocked()) {
-        setBeaconStatus(tr("TX slice is locked"));
+        announceBeaconStatus(tr("TX slice is locked"));
         return;
     }
     const QString timeoutProblem = beaconTimeoutProblem();
     if (!timeoutProblem.isEmpty()) {
-        setBeaconStatus(timeoutProblem);
+        announceBeaconStatus(timeoutProblem);
         return;
     }
 
@@ -2102,7 +2103,7 @@ void PskReporterMapDialog::scheduleBeacon(const std::shared_ptr<TxController>& c
         m_beaconCallsign->text(), m_beaconGrid->text(),
         m_beaconPower->currentData().toInt());
     if (!encoded) {
-        setBeaconStatus(encoded.error);
+        announceBeaconStatus(encoded.error);
         return;
     }
 
@@ -2187,6 +2188,16 @@ void PskReporterMapDialog::setBeaconStatus(const QString& text, const char* colo
     }
 }
 
+void PskReporterMapDialog::announceBeaconStatus(const QString& text, const char* colourToken)
+{
+    setBeaconStatus(text, colourToken);
+    if (!text.isEmpty() && QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent event(this, text);
+        event.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
+        QAccessible::updateAccessibility(&event);
+    }
+}
+
 void PskReporterMapDialog::stopBeacon(const QString& status, BeaconStopOutcome outcome)
 {
     const QPointer<PskReporterMapDialog> self(this);
@@ -2243,13 +2254,13 @@ void PskReporterMapDialog::stopBeacon(const QString& status, BeaconStopOutcome o
     setBeaconControlsEnabled(true);
     switch (outcome) {
     case BeaconStopOutcome::Completed:
-        setBeaconStatus(status, "color.accent.success");
+        announceBeaconStatus(status, "color.accent.success");
         break;
     case BeaconStopOutcome::Cancelled:
-        setBeaconStatus(status, "color.text.secondary");
+        announceBeaconStatus(status, "color.text.secondary");
         break;
     case BeaconStopOutcome::Interrupted:
-        setBeaconStatus(status, "color.accent.warning");
+        announceBeaconStatus(status, "color.accent.warning");
         break;
     }
 }
