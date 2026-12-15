@@ -548,6 +548,18 @@ appears exactly once, as a **root**, never nested under its `QObject` parent
 even when it has one. Walk `roots` to find them; do not expect to reach a
 floated pan (or a parented context menu) by descending from `MainWindow`.
 
+For a read-only audit of accessible names, run `python3 tools/audit_a11y_tree.py`
+or `python3 tools/automation_validate.py --a11y`. Open the panel or dialog to
+inspect before running the command. The audit checks visible focusable widgets
+and buttons exposed by Qt accessibility, including controls created when a
+device becomes available. Qt can derive a name from button text or an associated
+label. The report lists missing names and identifies disabled controls. Pass
+`--json FILE` to save the report for comparison.
+
+The scripts request `{"cmd":"dumpTree","action":"accessibility"}`. That mode
+adds `accessibilityAudit` to the reply and `accessibilityNamed` to each widget
+that was checked. Both fields are Boolean.
+
 Each `<node>`:
 
 ```jsonc
