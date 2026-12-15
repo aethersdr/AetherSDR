@@ -234,12 +234,16 @@ looks from the radio side: `GET /v1/session` on the shim's tailnet address,
 TCP 48993. This listener is on the tailnet only, applies the same allowlist
 as the relay (403 otherwise), and answers each caller with only its own
 sessions. AetherSDR polls it every 2 s for the Network Diagnostics window.
+Each authorized read keeps sampling at 2 s and disco pings at 4 s for
+10 s. When idle, the shim samples every 30 s and pings every 60 s. The
+first read after an idle spell can return a sample up to 30 s old or a ping
+up to 60 s old when the peer is reachable.
 
 | Field | Meaning |
 |---|---|
 | `path`, `endpoint`, `relay` | `direct` (with the client's address), `peer-relay`, `relay` (with the DERP region) or `unknown` |
 | `path_changes`, `path_since_s` | How often the path has changed, and how long it has held |
-| `rtt_ms`, `rtt_via`, `rtt_age_s` | The shim's own disco ping to the client, every 4 s; `-1` until one succeeds |
+| `rtt_ms`, `rtt_via`, `rtt_age_s` | RTT, path and age of the last successful shim-to-client disco ping. RTT is `-1` until a ping succeeds. |
 | `to_client_kbps`, `from_client_kbps`, `last_handshake_s` | WireGuard throughput and handshake age for this peer |
 | `shim_cpu_pct`, `shim_rss_kb`, `mtu_clamp` | The container's own load, and the `network_mtu` it injects |
 | `sessions[].streams[]` | Per VITA-49 stream, counted as datagrams leave the radio, before the tunnel: `packets`, `gaps` (missed packets) and `breaks` (sequence discontinuities, the unit AetherSDR's own stream counters use) |

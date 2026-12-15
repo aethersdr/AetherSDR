@@ -101,6 +101,9 @@ func TestSessionReportShowsOnlyTheCallersSessions(t *testing.T) {
 	if rec := call("100.64.0.9:5000"); rec.Code != http.StatusForbidden {
 		t.Fatalf("refused caller got %d", rec.Code)
 	}
+	if n.telemetryReadAt.Load() != 0 {
+		t.Fatal("refused caller updated the active telemetry window")
+	}
 	rec := call("100.64.0.5:5000")
 	var got SessionReport
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || len(got.Sessions) != 2 {
@@ -108,6 +111,9 @@ func TestSessionReportShowsOnlyTheCallersSessions(t *testing.T) {
 	}
 	if got.Endpoint == "203.0.113.7:41641" {
 		t.Fatal("another peer's endpoint leaked")
+	}
+	if n.telemetryReadAt.Load() == 0 {
+		t.Fatal("accepted caller did not update the active telemetry window")
 	}
 }
 

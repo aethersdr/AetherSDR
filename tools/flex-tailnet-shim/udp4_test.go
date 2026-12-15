@@ -1,11 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"net"
 	"net/netip"
 	"testing"
-	"time"
 
 	"tailscale.com/net/packet"
 )
@@ -50,12 +51,41 @@ func TestBuildUDP4NeverReusesTheBuffer(t *testing.T) {
 	}
 }
 
+func TestBuildUDP4EncodesComputedZeroChecksum(t *testing.T) {
+	src := netip.MustParseAddrPort("192.0.2.10:4993")
+	dst := netip.MustParseAddrPort("198.51.100.24:5000")
+	// This vector sums to 0xffff with the checksum field clear. RFC 768
+	// encodes its computed zero checksum as 0xffff.
+	payload := []byte{0xec, 0x7a}
+	pkt := buildUDP4(src, dst, payload)
+	if got := binary.BigEndian.Uint16(pkt[26:28]); got != 0xffff {
+		t.Fatalf("computed zero encoded as %#04x, want 0xffff", got)
+	}
+	var parsed packet.Parsed
+	parsed.Decode(pkt)
+	if parsed.Src != src || parsed.Dst != dst || !bytes.Equal(parsed.Payload(), payload) {
+		t.Fatal("the zero-checksum vector did not decode to the original datagram")
+	}
+}
+
+type recordingPacketConn struct {
+	net.PacketConn // Only WriteTo is used by toClient.
+	writes         int
+	data           []byte
+	peer           net.Addr
+}
+
+func (c *recordingPacketConn) WriteTo(data []byte, peer net.Addr) (int, error) {
+	c.writes++
+	c.data, c.peer = bytes.Clone(data), peer
+	return len(data), nil
+}
+
 // toClient injects what fits the tailnet MTU and sends the rest, and anything
 // Inject refuses, through ClientOut, so no datagram is dropped by the choice.
 func TestToClientInjectsWhatFitsAndFallsBack(t *testing.T) {
-	out := loopUDP(t)
-	sink := loopUDP(t)
-	dst := sink.LocalAddr().(*net.UDPAddr).AddrPort()
+	out := &recordingPacketConn{}
+	dst := netip.MustParseAddrPort("192.0.2.10:61000")
 	var injected [][]byte
 	refuse := false
 	r := &Relay{
@@ -69,28 +99,27 @@ func TestToClientInjectsWhatFitsAndFallsBack(t *testing.T) {
 			return nil
 		},
 	}
-	recv := func() int {
-		sink.SetReadDeadline(time.Now().Add(2 * time.Second))
-		b := make([]byte, 4096)
-		n, err := sink.Read(b)
-		if err != nil {
-			t.Fatalf("expected a datagram on ClientOut: %v", err)
+	checkFallback := func(payload []byte, writes int) {
+		t.Helper()
+		if err := r.toClient(payload, dst); err != nil {
+			t.Fatalf("fallback failed: %v", err)
 		}
-		return n
+		if out.writes != writes || out.peer == nil || out.peer.String() != dst.String() ||
+			!bytes.Equal(out.data, payload) || len(injected) != 2 {
+			t.Fatalf("fallback: %d writes to %v, payload %d bytes, %d injected", out.writes, out.peer, len(out.data), len(injected))
+		}
 	}
 
-	if err := r.toClient(make([]byte, 1136), dst); err != nil || len(injected) != 1 {
+	if err := r.toClient(make([]byte, 1136), dst); err != nil || len(injected) != 1 || out.writes != 0 {
 		t.Fatalf("a 1136-byte datagram should be injected: err %v, injected %d", err, len(injected))
 	}
-	if err := r.toClient(make([]byte, injectMaxPacket), dst); err != nil || len(injected) != 1 || recv() != injectMaxPacket {
-		t.Fatalf("an oversize datagram should go through ClientOut")
+	if err := r.toClient(make([]byte, injectMaxPacket-28), dst); err != nil || len(injected) != 2 ||
+		len(injected[1]) != injectMaxPacket || out.writes != 0 {
+		t.Fatalf("a packet at the MTU should be injected: err %v, injected %d, fallback writes %d", err, len(injected), out.writes)
 	}
+	checkFallback(bytes.Repeat([]byte{1}, injectMaxPacket-28+1), 1)
 	refuse = true
-	if err := r.toClient(make([]byte, 100), dst); err != nil || recv() != 100 {
-		t.Fatalf("a datagram Inject refuses should go through ClientOut")
-	}
+	checkFallback([]byte("refused by injection"), 2)
 	r.Inject = nil
-	if err := r.toClient(make([]byte, 50), dst); err != nil || recv() != 50 {
-		t.Fatalf("without Inject everything should go through ClientOut")
-	}
+	checkFallback([]byte("injection unavailable"), 3)
 }

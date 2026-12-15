@@ -142,7 +142,8 @@ func pathOf(curAddr, peerRelay, relay string) string {
 }
 
 // sample refreshes path, throughput and handshake for every peer, then pings
-// the peers that have relay sessions. Called every 2 s while the node runs.
+// the peers that have relay sessions when ping is true. runTelemetry calls it
+// at the cadence selected by telemetryDue.
 func (t *linkTelemetry) sample(ctx context.Context, lc *local.Client, sessionPeers []netip.Addr, ping bool) {
 	st, err := lc.Status(ctx)
 	if err != nil {
