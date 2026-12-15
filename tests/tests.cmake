@@ -7500,6 +7500,13 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME codeql_coverage_guard
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_codeql_coverage.py)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # packaging/linux/AppRun's host-or-bundled libstdc++ choice, run in a
+        # scratch tree with stand-in libraries and a stub ldconfig. No sockets.
+        add_test(NAME apprun_runtime_choice_test
+                 COMMAND ${PYTHON3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/apprun_runtime_choice_test.py)
+    endif()
     add_test(NAME aether_mcp_field_mapping
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_aether_mcp.py)

@@ -12,9 +12,11 @@
 # loads into this process and finds only the older one ("GLIBCXX_3.4.x not
 # found").
 #
-# So the bundled copy is put on LD_LIBRARY_PATH only when the host's
-# libstdc++ is older than it, or missing. When the host's is as new or newer,
-# it is used. AETHER_APPRUN_DEBUG=1 prints the choice to stderr.
+# So the bundled copy is put on LD_LIBRARY_PATH only when the libstdc++ the
+# loader would otherwise use is older than it, or missing. That one comes from
+# an inherited LD_LIBRARY_PATH entry if one holds it, and from the system
+# otherwise. When it is as new or newer, it is used. AETHER_APPRUN_DEBUG=1
+# prints the choice to stderr.
 
 here=$(dirname "$(readlink -f "$0")")
 bundled="$here/usr/optional/libstdc++"
@@ -24,16 +26,42 @@ glibcxx_level() {
     grep -ao 'GLIBCXX_3\.4\.[0-9][0-9]*' "$1" 2>/dev/null | sed 's/.*\.//' | sort -n | tail -n 1
 }
 
-# The libstdc++.so.6 the dynamic loader picks without our help: the
-# ld.so.cache entry for this architecture, or the first in the usual library
-# directories. ldconfig is often not on PATH for users, so its usual paths are
-# tried too.
+case $(uname -m) in
+    x86_64) tag='x86-64' machine=62 ;;
+    aarch64) tag='AArch64' machine=183 ;;
+    *) tag='' machine='' ;;
+esac
+
+# Whether $1 is a 64-bit ELF file for this machine. The loader passes over
+# any other it finds in an LD_LIBRARY_PATH directory (a 32-bit one, say).
+elf_for_this_machine() {
+    if [ -z "$machine" ] || ! command -v od >/dev/null 2>&1; then
+        return 0
+    fi
+    class=$(od -An -t u1 -j 4 -N 1 "$1" 2>/dev/null | tr -d ' ')
+    mach=$(od -An -t u2 -j 18 -N 2 "$1" 2>/dev/null | tr -d ' ')
+    [ "$class" = 2 ] && [ "$mach" = "$machine" ]
+}
+
+# The libstdc++.so.6 the dynamic loader picks without our help: the first in
+# the inherited LD_LIBRARY_PATH entries, which it searches before anything
+# else, then the ld.so.cache entry for this architecture, then the first in
+# the usual library directories. ldconfig is often not on PATH for users, so
+# its usual paths are tried too.
 host_libstdcxx() {
-    case $(uname -m) in
-        x86_64) tag='x86-64' ;;
-        aarch64) tag='AArch64' ;;
-        *) tag='' ;;
-    esac
+    oldifs=$IFS
+    IFS=:
+    set -f
+    for entry in $inherited; do
+        if [ -e "$entry/libstdc++.so.6" ] && elf_for_this_machine "$entry/libstdc++.so.6"; then
+            set +f
+            IFS=$oldifs
+            echo "$entry/libstdc++.so.6"
+            return
+        fi
+    done
+    set +f
+    IFS=$oldifs
     if [ -n "$tag" ]; then
         for ldconfig in ldconfig /sbin/ldconfig /usr/sbin/ldconfig; do
             lib=$("$ldconfig" -p 2>/dev/null \
