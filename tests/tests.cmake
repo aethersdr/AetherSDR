@@ -471,7 +471,7 @@ foreach(_case IN ITEMS rateMatrix bandwidthAndMono negotiatedSpeakerOutput
         transitionsAndRejection queueBudgetsAndDeviceTransitions lineOutDrainCatchUp
         effects-bypass effects-EQ
         effects-NR2 effects-RN2 effects-NR4 effects-DFNR effects-MNR kiwiDeviceRateMatrix
-        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
+        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory kiwiOverflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
     add_test(NAME audio_engine_rates_${_case}_test
         COMMAND audio_engine_rates_test --case=${_case})
     set_tests_properties(audio_engine_rates_${_case}_test PROPERTIES TIMEOUT 120)
@@ -7231,6 +7231,21 @@ set_tests_properties(range_slider_a11y_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
 
+# RangeSlider minimum gap (#5745): with a gap set, a handle moved into it
+# pushes the other one; without one a handle stops at the other. Socket-free.
+add_executable(range_slider_gap_test
+    tests/range_slider_gap_test.cpp
+    src/gui/RangeSlider.cpp
+)
+target_include_directories(range_slider_gap_test PRIVATE src)
+target_link_libraries(range_slider_gap_test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets
+)
+set_target_properties(range_slider_gap_test PROPERTIES AUTOMOC ON)
+add_test(NAME range_slider_gap_test COMMAND range_slider_gap_test)
+set_tests_properties(range_slider_gap_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # RelayBar accessibility announcements (#4565): an ATU sweep debounces to one
 # settled position, and the last-published value is forgotten on focus loss so
 # a position that moved while unfocused is still announced when it returns.
@@ -7629,6 +7644,9 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME automation_logwatch_arguments
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_automation_logwatch.py)
+    add_test(NAME audit_a11y_tree_test
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_audit_a11y_tree.py)
     # Bridge docs must stay in sync with the verb registry (#4174 Phase 3):
     # fail CI if the generated verb table drifts or a detail heading is dup'd.
     add_test(NAME bridge_docs_check
@@ -10172,6 +10190,15 @@ if(UNIX)
 endif()
 set_target_properties(log_manager_file_test PROPERTIES AUTOMOC ON)
 add_test(NAME log_manager_file_test COMMAND log_manager_file_test)
+
+# Audio summaries reach the log one record per detail line, so the writer's
+# CR/LF fold never runs them together.
+add_executable(audio_summary_logger_test
+    tests/audio_summary_logger_test.cpp
+)
+target_include_directories(audio_summary_logger_test PRIVATE src)
+target_link_libraries(audio_summary_logger_test PRIVATE aethercore Qt6::Core)
+add_test(NAME audio_summary_logger_test COMMAND audio_summary_logger_test)
 
 # Windows Firewall verdicts and Fix command, and failed external-request
 # logging (aether.network). Pure logic; the COM inspection compiles on Windows

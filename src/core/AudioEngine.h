@@ -1028,6 +1028,8 @@ private:
     void processRxAudioData(const QByteArray& pcm, bool emitTncTap,
                             RxAudioBuffer targetBuffer = RxAudioBuffer::Main);
     void trimMainRxBuffers(qsizetype targetRawBytes);
+    void trimRxSourceBuffers(qsizetype targetRawBytes, RxDspSource source,
+                             ExternalRxAudioSourceState* externalSource = nullptr);
     void processMixedRxAudioData(const QByteArray& pcm,
                                  RxDspSource source = RxDspSource::Main,
                                  ExternalRxAudioSourceState* externalSource = nullptr);

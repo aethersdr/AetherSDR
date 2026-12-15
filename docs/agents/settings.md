@@ -39,9 +39,24 @@ Rules that come with the store:
   support a credential is session-only via
   `AppSettings::setSessionCredential()`. The known credential names live in
   ONE table — `src/core/SettingsCredentialPolicy.h` — shared by the import
-  exodus, the export sanitizer, the `setValue()` seam guard, and the CLI, so
-  add new credentials THERE. Follow the patterns in
-  `MqttSettings`/`AutomationBridgeSettings`/`CopyAssistSettings`.
+  exodus, the export sanitizer, the `setValue()` seam guard, the `--config`
+  CLI, and the Settings Browser. Add new credential names there. Follow the
+  patterns in `MqttSettings`/`AutomationBridgeSettings`/`CopyAssistSettings`.
+  In each Settings Browser view the same check decides both masking and
+  editability, so anything shown masked is read-only. Flat rows are masked
+  when `SettingsSanitizer::isSecretKey()` matches the key or
+  `SettingsSanitizer::containsSecretField()` finds a matching field in a JSON
+  value; the document viewer uses `containsSecretField()`. `isSecretKey()`
+  matches the policy's credential key and field names plus a name pattern
+  (`token`, `refresh`, `credential`, …), so an ordinary name such as
+  `credentialId` masks its row or document too; `--config set` refuses the
+  same names. Masked flat rows cannot be edited or deleted, and the document
+  viewer disables **Edit Raw JSON…** for masked documents. A whole document
+  stays deletable, which is how a legacy document holding a credential is
+  removed. Editing a masked value would save the placeholder over the stored
+  value. `setRadioFeature()` and `setStationValue()` do not have the
+  credential guard that `setValue()` has, so their callers must keep
+  credentials out of what they save.
 - The legacy XML file (`AetherSDR.settings`) is a **frozen snapshot** of ordinary
   settings from the one-time import. The startup migration strips known
   credentials from it and its recovery copies (#7857). Only Reset Settings
