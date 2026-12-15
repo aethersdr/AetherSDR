@@ -2278,11 +2278,11 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<SliceAgcRequest>();
     qRegisterMetaType<AgcThresholdMode>();
     connect(this, &RadioModel::infoChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::licenseFeaturesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::capabilitiesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::infoChanged,
             this, &RadioModel::panNoiseFloorRangeAvailabilityChanged);
     connect(this, &RadioModel::licenseFeaturesChanged,
@@ -11001,7 +11001,12 @@ void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
     }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> source(s);
-    s->m_autoAgcThresholdSupported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const RadioCapabilities caps = backendCapabilities();
+    s->m_autoAgcThresholdSupported = caps.autoAgcThresholdControl.has_value();
+    s->setAdaptiveFilterAvailable(caps.filterControlForSlice(s->sliceId()).presets.isEmpty());
+    if (!owner || !source) {
+        return;
+    }
     s->m_agcCalibrationAuthority = [owner, source] {
         return owner && source && owner->isConnected() && !owner->m_stagingReceiveModels
             && owner->slice(source->sliceId()) == source.data();
@@ -11147,9 +11152,11 @@ QString RadioModel::panNoiseFloorRangeUnavailableReason() const
     return {};
 }
 
-void RadioModel::refreshAutoAgcThresholdAvailability()
+void RadioModel::refreshSliceReceiveAvailability()
 {
-    const bool supported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const QPointer<RadioModel> alive(this);
+    const RadioCapabilities caps = backendCapabilities();
+    const bool supported = caps.autoAgcThresholdControl.has_value();
     QList<QPointer<SliceModel>> sources;
     sources.reserve(m_slices.size());
     for (SliceModel* source : m_slices) {
@@ -11159,6 +11166,11 @@ void RadioModel::refreshAutoAgcThresholdAvailability()
         if (source && source->m_autoAgcThresholdSupported != supported) {
             source->m_autoAgcThresholdSupported = supported;
             emit source->agcThresholdModeChanged();
+            if (!alive) { return; }
+        }
+        if (source) {
+            source->setAdaptiveFilterAvailable(caps.filterControlForSlice(source->sliceId()).presets.isEmpty());
+            if (!alive) { return; }
         }
     }
     emit autoAgcThresholdAvailabilityChanged();

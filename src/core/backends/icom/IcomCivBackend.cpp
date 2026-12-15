@@ -4771,7 +4771,9 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
 
 void IcomCivBackend::requestSliceFilter(int receiver, const SliceFilterRequest& request)
 {
-    if (hasDualReceivers() && request.origin == SliceFilterRequest::Origin::ModeNormalization) {
+    // The width command edits the saved FIL slot on both single and dual receivers.
+    if (request.origin == SliceFilterRequest::Origin::Adaptive
+        || (hasDualReceivers() && request.origin == SliceFilterRequest::Origin::ModeNormalization)) {
         return;
     }
     setSliceFilter(receiver, request.lowHz, request.highHz);
