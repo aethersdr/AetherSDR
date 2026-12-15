@@ -139,6 +139,35 @@ int testWritesMatchTheDecision()
     return 0;
 }
 
+int testMarkersRetireOnlyOnceTheWriteIsOnDisk()
+{
+    using namespace AetherSDR;
+    const auto drop = floatingRestoreWrites(FloatingRestoreAction::DropSavedIds);
+    const auto stale = floatingRestoreWrites(FloatingRestoreAction::ClearStaleMarker);
+
+    if (!floatingRestorePersisted(drop, false, {true, true, false})) {
+        return fail("a confirmed empty layout row lets the recovery retire its markers");
+    }
+    // A save that never reached disk: retiring now would leave the crashed IDs
+    // on disk with nothing left to stop the next launch replaying them.
+    if (floatingRestorePersisted(drop, false, {true, false, false})) {
+        return fail("the dropped IDs are still on disk, so the markers must stay");
+    }
+    if (floatingRestorePersisted(drop, false, {false, true, false})) {
+        return fail("an unreadable layout row is not proof the IDs were cleared");
+    }
+    if (floatingRestorePersisted(stale, true, {true, false, false})) {
+        return fail("the legacy marker did not read back as False, so the recovery is not done");
+    }
+    if (!floatingRestorePersisted(stale, true, {true, false, true})) {
+        return fail("a legacy row read back as False with nothing to clear completes the recovery");
+    }
+    if (!floatingRestorePersisted(stale, false, {false, false, false})) {
+        return fail("retiring only file markers needs no settings read-back");
+    }
+    return 0;
+}
+
 } // namespace
 
 int main()
@@ -149,6 +178,7 @@ int main()
     if (const int rc = testStaleMarkerIsRetiredNotEscalated()) return rc;
     if (const int rc = testGuardIsSingleUse()) return rc;
     if (const int rc = testWritesMatchTheDecision()) return rc;
+    if (const int rc = testMarkersRetireOnlyOnceTheWriteIsOnDisk()) return rc;
     std::printf("floating_restore_policy_test: all cases passed\n");
     return 0;
 }

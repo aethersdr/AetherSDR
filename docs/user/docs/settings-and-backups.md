@@ -143,7 +143,7 @@ The settings store holds **this computer's** preferences. FlexRadio global, TX a
 
 ### Panadapters came back docked after AetherSDR closed unexpectedly
 
-If AetherSDR closes while a pop-out window is opening, the next launch restores its panadapters docked to avoid repeating the failure. Pop out the panadapter again to retry. If another running copy uses the same settings, its in-progress pop-out cannot trigger this recovery by itself.
+If AetherSDR closes while a pop-out window is opening, the next launch restores its panadapters docked to avoid repeating the failure. Pop out the panadapter again to retry. Another running copy of this version or later that shares the same settings cannot trigger this recovery with its own pop-out. An older version running at the same time can.
 
 ### Your settings came back after you deleted `AetherSDR.db`
 

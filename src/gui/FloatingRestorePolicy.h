@@ -60,4 +60,23 @@ constexpr FloatingRestoreWrites floatingRestoreWrites(FloatingRestoreAction acti
     return {false, false};
 }
 
+// What a read-back of the store shows after the recovery's save.
+struct FloatingRestoreDiskState {
+    bool idsRowRead;        // the FloatingPanIds row was read from disk
+    bool idsRowEmpty;       // ...and it is empty
+    bool legacyRowRetired;  // the legacy boolean row was read back as False
+};
+
+// Whether the recovery's writes reached disk, so its markers may be retired and
+// the operator told. Retiring before that would let a failed save replay the
+// crash on the next launch with nothing left to stop it.
+constexpr bool floatingRestorePersisted(FloatingRestoreWrites writes, bool legacyPending,
+                                        FloatingRestoreDiskState disk)
+{
+    if (writes.clearSavedIds && (!disk.idsRowRead || !disk.idsRowEmpty)) {
+        return false;
+    }
+    return !legacyPending || disk.legacyRowRetired;
+}
+
 } // namespace AetherSDR

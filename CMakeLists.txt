@@ -1588,6 +1588,7 @@ set(GUI_SOURCES
     src/gui/MiniPanApplet.cpp
     src/gui/RangeSlider.cpp
     src/gui/PanadapterStack.cpp
+    src/gui/FloatingRestoreMarkers.cpp
     src/gui/PanLayoutDialog.cpp
     src/gui/AppletPanel.cpp
     src/gui/KiwiSdrApplet.cpp
