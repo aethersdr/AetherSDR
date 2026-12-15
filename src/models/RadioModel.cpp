@@ -1761,8 +1761,15 @@ void RadioModel::wireBackendReceiverState()
                                     << sliceId << "from previous session";
                 m_slices.append(s);
                 s->setControlPolicy(m_backend->receiveControlPolicy());
-                s->setNrsLevelMaximum(backendCapabilities().nrsLevelControl
+                const RadioCapabilities caps = backendCapabilities();
+                s->setNrsLevelMaximum(caps.nrsLevelControl
                     .value_or(RadioCapabilities::NrsLevelControl{}).levelMaximum);
+                const QPointer<RadioModel> owner(this);
+                const QPointer<SliceModel> source(s);
+                s->setAdaptiveFilterAvailable(caps.filterControlForSlice(sliceId).presets.isEmpty());
+                if (!owner || !source || generation != m_backendReceiverGeneration || slice(sliceId) != s) {
+                    return;
+                }
                 s->applyChanges(mapped);
                 m_meterModel.setActiveTxSlice(activeTxSliceNum());
                 refreshTxPowerLimit();
