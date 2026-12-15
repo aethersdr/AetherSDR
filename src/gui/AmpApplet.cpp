@@ -539,12 +539,8 @@ void AmpApplet::buildUI()
     m_alertOverlay->setVisible(false);
     m_alertOverlay->setAccessibleName(tr("Amplifier alert"));
 
-    // Both operate controls do the same thing: command the state the
-    // amplifier is not in. Routed through one lambda so the rail button and
-    // the panel key can never disagree about which way the toggle goes.
     for (QPushButton* btn : {m_operateBtn, static_cast<QPushButton*>(m_stbyKey)}) {
-        connect(btn, &QPushButton::clicked, this,
-                [this]() { emit operateToggled(wantsOperate()); });
+        connect(btn, &QPushButton::clicked, this, &AmpApplet::toggleOperate);
     }
 
     // Label text throttle — update PWR/SWR/Id text at 10 Hz so the digits
@@ -1544,6 +1540,13 @@ void AmpApplet::setState(const QString& state)
                    || m_stateWord.startsWith(QLatin1String("TRANSMIT")));
     applyStateToControls();
     updatePortRows();
+}
+
+void AmpApplet::toggleOperate()
+{
+    if (!m_stateWord.isEmpty()) {
+        emit operateToggled(wantsOperate());
+    }
 }
 
 bool AmpApplet::wantsOperate() const

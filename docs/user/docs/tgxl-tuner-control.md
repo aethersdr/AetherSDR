@@ -49,6 +49,10 @@ state polls still provide relay and antenna details.
 
 ## Using the tuner applet
 
+In **Settings → Configure Shortcuts... → Tuner**, assign **Tuner Genius XL
+Cycle OPERATE / BYPASS / STANDBY** to use the applet's operating-state control
+from the keyboard. It ships without a binding.
+
 Docked in the applet panel, the TUN applet (title "TGXL") shows:
 
 <img src="/img/screens/tgxl-applet.png" width="248" alt="TGXL applet. PWR and SWR bar meters at the top, then C1, L and C2 bars reading 8, 16 and 24 beside TUNE and STANDBY buttons, and a green DIRECT status at the bottom right." />
