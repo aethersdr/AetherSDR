@@ -5701,6 +5701,17 @@ target_include_directories(waveform_scope_model_test PRIVATE src)
 target_link_libraries(waveform_scope_model_test PRIVATE Qt6::Core)
 add_test(NAME waveform_scope_model_test COMMAND waveform_scope_model_test)
 
+# Inspect the actual scope's platform accessibility interface without a GPU.
+add_executable(waveform_scope_accessibility_test
+    tests/waveform_scope_accessibility_test.cpp
+    src/gui/WaveformScopeModel.cpp
+    src/gui/WaveformWidget.cpp
+)
+target_include_directories(waveform_scope_accessibility_test PRIVATE src)
+target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
+add_test(NAME waveform_scope_accessibility_test COMMAND waveform_scope_accessibility_test)
+set_tests_properties(waveform_scope_accessibility_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Engine-level test: drives AdaptiveFilterEngine::processFrame through a real
 # SliceModel (signals only, no radio) with monotonic timestamps — covers the
 # wall-clock pacing / send-throttle / QSO-handoff logic the measurement test

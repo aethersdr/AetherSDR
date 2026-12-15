@@ -23,6 +23,7 @@ What you can expect:
 - **Every interactive control has a name** (and, where useful, a description), so a screen reader announces "Master volume" or "Dock applet panel left" rather than just "button".
 - **Live values are announced.** The S-meter and the VFO frequency announce their values as they change. Announcements wait for a value to settle, so tuning across a band doesn't flood you with interim readings.
 - **Custom-drawn meters report their values.** Meters and indicators that AetherSDR paints itself expose their current reading to the screen reader.
+- **The WAVE scope reports its readout.** Navigate to the waveform scope to read the receive or transmit source, view, RMS, peak and clipped-sample count. The readout also identifies a paused scope or one with no audio.
 - **Aetherial Audio knobs report their names, values and ranges.** Every Aetherial Audio knob, including the compact **Tube** tile's Drive, Tone, Bias, Output and Mix, reads as a slider and supports screen-reader increase/decrease actions. Knobs that share a label within one stage say which group they belong to, such as the Exciter's "Body mix" and "Clarity mix". A focused knob announces its value after adjustments pause for 250 ms; unchanged background polling stays silent.
 - **Status is given in words, not color alone.** For example, each radio tab in the title bar states its connection state ("Link lost" and so on) as text as well as with the colored dot.
 - **Unavailable controls say why.** A control your radio or build can't use is dimmed rather than hidden, and the reason is announced along with it (for example, a headphone control on a radio with no headphone output).
@@ -45,10 +46,6 @@ Animated elements, such as those in the About window, hold still when your opera
 ## Reporting a problem
 
 Please report accessibility gaps. If something is silent, mislabeled or unreachable from the keyboard, use **Help → File an Issue...** and say which screen reader and platform you use. See [Support and Logging](./support-and-logging.md). Ongoing screen-reader work, including JAWS, is tracked in [issue #4896](https://github.com/aethersdr/AetherSDR/issues/4896).
-
-## Known issues
-
-- The WAVE waveform scope announces only its name, not its peak, RMS or clip readout ([#3959](https://github.com/aethersdr/AetherSDR/issues/3959)).
 
 ## Troubleshooting
 
