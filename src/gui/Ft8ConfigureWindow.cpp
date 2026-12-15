@@ -1,6 +1,7 @@
 #include "Ft8ConfigureWindow.h"
 
 #include "CanonIndicators.h"
+#include "ReceiverDaxCombo.h"
 
 #include "core/Ft8AgentClient.h"
 #include "core/TailnetShimTokenStore.h"
@@ -171,6 +172,13 @@ Ft8ConfigureWindow::Ft8ConfigureWindow(RadioModel* model, QWidget* parent)
     m_decodeLabel->setAccessibleName(tr("Decode time against the cycle budget"));
     layout->addWidget(m_decodeLabel);
 
+    m_daxBoundLabel = roleLabel(QString(), "hint", body);
+    m_daxBoundLabel->setAlignment(Qt::AlignCenter);
+    m_daxBoundLabel->setWordWrap(true);
+    m_daxBoundLabel->setAccessibleName(tr("DAX channel in use"));
+    m_daxBoundLabel->hide();
+    layout->addWidget(m_daxBoundLabel);
+
     auto* rule = new QFrame(body);
     rule->setObjectName(QStringLiteral("fsRule"));
     layout->addWidget(rule);
@@ -232,12 +240,15 @@ Ft8ConfigureWindow::Ft8ConfigureWindow(RadioModel* model, QWidget* parent)
     if (m_model) {
         connect(m_model, &RadioModel::antListChanged, this, [this](const QStringList&) { fillAntennas(); });
     }
-    m_daxCombo = new QComboBox(body);
-    m_daxCombo->setAccessibleName(tr("DAX channel"));
+    m_daxCombo = new ReceiverDaxCombo(tr("The DAX audio channel the receiver uses for its own slice. "
+                                         "It must differ from any other receiver's: the WSPR receiver "
+                                         "starts on 4, this one on 3."),
+                                      body);
     fillDaxChannels();
     if (m_model) {
         connect(m_model, &RadioModel::infoChanged, this, &Ft8ConfigureWindow::fillDaxChannels);
-        connect(m_model, &RadioModel::connectionStateChanged, this, &Ft8ConfigureWindow::fillDaxChannels);
+        connect(m_model, &RadioModel::reservedDaxChanged, this, &Ft8ConfigureWindow::fillDaxChannels);
+        connect(m_model, &RadioModel::connectionStateChanged, this, [this](bool) { closeIfSessionEnded(); });
     }
     addKey(rgrid, 0, 0, tr("BAND"), m_bandCombo);
     addKey(rgrid, 0, 2, tr("ANTENNA"), m_antennaCombo);
@@ -283,18 +294,23 @@ Ft8ConfigureWindow::Ft8ConfigureWindow(RadioModel* model, QWidget* parent)
         if (!newToken.isEmpty()) {
             m_token = newToken;
             m_claimed = true;
+            m_tokenSaving = true;
             TailnetShimTokenStore::save(m_radioSerial, newToken, this,
                                         [this](bool persisted, const QString& error) {
+                m_tokenSaving = false;
                 if (!persisted) {
                     setMessage(tr("Saved. This computer couldn't store the receiver's admin token (%1), "
                                   "so after a restart it can no longer change these settings.").arg(error),
                                QStringLiteral("error"));
+                    return;
                 }
+                closeIfSessionEnded();
             }, TailnetShimTokenStore::Entry::Ft8);
         }
         m_loaded = config;
         showConfig(config, true);
         setMessage(tr("Saved. The receiver applies them on its next cycle."), QStringLiteral("ok"));
+        closeIfSessionEnded();
     });
     connect(m_client, &Ft8AgentClient::requestFailed, this,
             [this](const QString& operation, const QString& message, bool unauthorized) {
@@ -378,33 +394,9 @@ void Ft8ConfigureWindow::fillAntennas()
 void Ft8ConfigureWindow::fillDaxChannels()
 {
     const int saved = m_loaded ? m_loaded->daxChannel : 0;
-    const int radioChannels = m_model && m_model->isConnected() ? m_model->maxSlices() : 0;
-    const QList<int> want = ft8::daxChoices(saved, radioChannels);
-    const QString unavailable = saved > 0 && !want.contains(saved)
-        ? tr("Saved channel %1 is unavailable").arg(saved) : QString();
-    const QString description = tr("Choose a free DAX audio channel for the receiver's slice.");
-    m_daxCombo->setPlaceholderText(unavailable);
-    m_daxCombo->setToolTip(unavailable);
-    m_daxCombo->setAccessibleDescription(unavailable.isEmpty()
-        ? description : tr("%1. %2").arg(unavailable, description));
-    QList<int> shown;
-    for (int i = 0; i < m_daxCombo->count(); ++i) {
-        shown.append(m_daxCombo->itemData(i).toInt());
-    }
-    if (shown == want) {
-        return;
-    }
-    const int keep = m_daxCombo->currentData().toInt();
-    const QSignalBlocker block(m_daxCombo);
-    m_daxCombo->clear();
-    for (const int ch : want) {
-        m_daxCombo->addItem(QString::number(ch), ch);
-    }
-    int idx = m_daxCombo->findData(keep);
-    if (idx < 0) {
-        idx = m_daxCombo->findData(saved);
-    }
-    m_daxCombo->setCurrentIndex(idx);
+    m_daxCombo->fill(ft8::daxChoices(saved, m_model ? m_model->maxSlices() : 0), saved,
+                     m_lastBound > 0 ? m_lastBound : saved,
+                     [this](int channel) { return m_model ? m_model->daxChannelReservedBy(channel) : QString(); });
 }
 
 void Ft8ConfigureWindow::load()
@@ -439,6 +431,7 @@ void Ft8ConfigureWindow::showConfig(const Ft8Config& config, bool claimed)
     fillDaxChannels();
     m_antennaCombo->setCurrentIndex(qMax(0, m_antennaCombo->findData(config.rxant)));
     m_daxCombo->setCurrentIndex(m_daxCombo->findData(config.daxChannel));
+    showDaxBound();
     if (m_messageLabel->text() == tr("Reading the receiver's settings…")) {
         setMessage(QString());
     }
@@ -461,6 +454,16 @@ void Ft8ConfigureWindow::showStatus(const Ft8Status& st)
                                                              : tr("From the radio: %1").arg(st.callsign));
     m_gridEdit->setPlaceholderText(st.grid.isEmpty() ? tr("The radio's GPS grid")
                                                      : tr("From the radio: %1").arg(st.grid));
+
+    // Its slice keeps its channel through a gap in the audio, so the last
+    // bound channel stays the receiver's own, left unlabeled as held.
+    const int lastBound = st.daxChannelBound > 0 ? st.daxChannelBound : m_lastBound;
+    if (st.daxChannelBound != m_boundChannel || lastBound != m_lastBound) {
+        m_boundChannel = st.daxChannelBound;
+        m_lastBound = lastBound;
+        fillDaxChannels();
+    }
+    showDaxBound();
 
     // The newest cycle's decode time against the budget, and what running
     // over has cost. The receiver counts only the captures it lost because an
@@ -489,10 +492,35 @@ Ft8Config Ft8ConfigureWindow::collect() const
     c.grid = m_gridEdit->text().trimmed();
     c.band = m_bandCombo->currentData().toString();
     c.rxant = m_antennaCombo->currentData().toString();
-    if (m_daxCombo->currentIndex() >= 0) {
-        c.daxChannel = m_daxCombo->currentData().toInt();
-    }
+    c.daxChannel = m_daxCombo->channel(c.daxChannel);
     return c;
+}
+
+void Ft8ConfigureWindow::closeIfSessionEnded()
+{
+    // The receiver's address and token are this radio's, so the window ends
+    // with its session rather than edit another radio's receiver. A save in
+    // flight finishes first, as a first save's reply carries the only copy
+    // of the admin token, and so does storing that token. A failure is left
+    // on screen: only a success runs this again.
+    if (m_model && !m_model->isConnected() && !m_busy && !m_tokenSaving) {
+        close();
+    }
+}
+
+void Ft8ConfigureWindow::showDaxBound()
+{
+    const int saved = m_loaded ? m_loaded->daxChannel : 0;
+    QString text;
+    if (m_boundChannel > 0 && saved > 0 && m_boundChannel != saved) {
+        // A saved channel this radio doesn't have was refused. One it has is
+        // most likely still being applied.
+        text = m_daxCombo->findData(saved) < 0
+            ? tr("Receiving on DAX channel %1. The radio refused channel %2.").arg(m_boundChannel).arg(saved)
+            : tr("Receiving on DAX channel %1, not the saved %2.").arg(m_boundChannel).arg(saved);
+    }
+    m_daxBoundLabel->setText(text);
+    m_daxBoundLabel->setVisible(!text.isEmpty());
 }
 
 void Ft8ConfigureWindow::apply()

@@ -42,7 +42,7 @@ To update it, remove it and install it again. That starts it over with default s
 
 ## Configuring the receiver
 
-Click **Configure...** on the **AetherFT8** row in the Waveforms window, or in **SpotHub → FT8**. The receiver keeps these settings itself, on the radio, so they apply with no computer connected. Click **Apply** to send your changes to the radio. The receiver applies them on its next cycle.
+Click **Configure...** on the **AetherFT8** row in the Waveforms window, or in **SpotHub → FT8**. The receiver keeps these settings itself, on the radio, so they apply with no computer connected. Click **Apply** to send your changes to the radio. The receiver applies them on its next cycle. The window closes when AetherSDR disconnects from the radio, once any save in progress has finished; if the save fails, the window stays open to say why.
 
 The first computer to click **Apply** claims the receiver: AetherSDR keeps the receiver's admin token in your system keychain, and only that computer can change the settings afterward. On another computer, reinstall the receiver to start over.
 
@@ -69,11 +69,9 @@ The receiver keeps decoding on the radio whether or not AetherSDR is reading it.
 |---|---|
 | **BAND** | The band the receiver listens on, 2200 m to 2 m, at the standard FT8 frequency for that band. It stays there: band hopping isn't set up from this window |
 | **ANTENNA** | The receive antenna for its slice; **Radio default** leaves the radio's choice |
-| **DAX CHANNEL** | The requested DAX audio channel for the receiver's slice, 3 by default. Pick a free channel from the options supported by the connected radio. If the radio refuses the requested channel, the receiver tries the next lower one. |
+| **DAX CHANNEL** | The DAX audio channel the receiver asks for its slice, 3 by default. It must differ from any other receiver's: the WSPR receiver starts on 4. The list offers only the connected radio's channels, and a channel another receiver holds shows its name, such as **4 (WSPR receiver)**. If the radio refuses the channel, the receiver tries the next lower one that no other slice is using |
 
-If the saved channel is unavailable on the connected radio, the chooser shows
-its number as unavailable. Selecting an available channel replaces the saved
-setting. Applying changes to other settings keeps the existing channel request.
+If the saved channel isn't on the connected radio, the list shows **Saved channel 3 is unavailable** and the receiver uses a lower channel. The line under the status says which, such as **Receiving on DAX channel 2. The radio refused channel 3.** You don't have to change it, and applying changes to other settings keeps it. If you pick a channel yourself, that replaces the saved one, and the receiver asks for it even if another slice is using it.
 
 ### What the receiver does to the radio
 

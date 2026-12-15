@@ -185,6 +185,12 @@ bool reachableAddress(const QHostAddress& address);
 // the last LAN session, and may be another radio's.
 bool reachableRadio(bool overWan, const QHostAddress& address);
 
+// The DAX CHANNEL entries of a receiver's Configure window (WSPR and FT8; both
+// receivers accept 1 to 8): 1 to 4 within the radio's channel count, then the
+// saved channel when it is above 4 and the radio has it. A count of 0 means
+// unknown, up to 8.
+QList<int> daxChoices(int savedChannel, int radioChannels = 0);
+
 // Writes a bundled package to `dir` for the installer, reusing a matching
 // copy already there. Only bytes matching the pin are written: empty, with
 // `error` set, otherwise.

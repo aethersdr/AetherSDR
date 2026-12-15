@@ -1537,6 +1537,7 @@ set(GUI_SOURCES
     src/gui/TailnetShimDialog.cpp
     src/gui/WsprConfigureWindow.cpp
     src/gui/Ft8ConfigureWindow.cpp
+    src/gui/ReceiverDaxCombo.cpp
     src/gui/QrCodeImage.cpp
     src/gui/ClientRxDspApplet.cpp
     src/gui/DragValuePopup.cpp
