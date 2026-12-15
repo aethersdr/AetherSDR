@@ -6,12 +6,13 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QPointer>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 
 #include <atomic>
 #include <cstdio>
 #include <memory>
-#include <semaphore>
 #include <thread>
 
 namespace {
@@ -56,14 +57,20 @@ void TestEventLoopTest::alreadyTrueLeavesQueuedWorkAlone()
 
 void TestEventLoopTest::waitObservesWorkerWithoutDelivery()
 {
-    std::binary_semaphore start{0};
+    QSemaphore start;
     std::atomic_bool workerReady{false};
-    std::jthread worker([&] {
+    std::thread worker([&] {
         start.acquire();
         workerReady.store(true);
     });
 
     int observations = 0;
+    const auto joinWorker = qScopeGuard([&] {
+        if (observations < 2) {
+            start.release();
+        }
+        worker.join();
+    });
     const bool result = AetherTest::waitFor([&] {
         // Release the worker during the wait without posting a GUI event.
         // Requiring several observations distinguishes periodic polling from
@@ -74,10 +81,6 @@ void TestEventLoopTest::waitObservesWorkerWithoutDelivery()
         }
         return observations >= 4 && workerReady.load();
     });
-    if (observations < 2) {
-        start.release();
-    }
-    worker.join();
     check(result, "periodic observation sees the worker's flag without an event from the worker");
 }
 
@@ -105,11 +108,10 @@ void TestEventLoopTest::signalWaitCountsQueuedDeliveries()
 
     // Emit on this thread so both QSignalSpy recording and inspection stay
     // on one thread, even though a worker initiates the deliveries.
-    std::jthread worker([this] {
+    std::thread([this] {
         QMetaObject::invokeMethod(this, [this] { emit observed(2); }, Qt::QueuedConnection);
         QMetaObject::invokeMethod(this, [this] { emit observed(3); }, Qt::QueuedConnection);
-    });
-    worker.join();
+    }).join();
     check(spy.size() == 1, "worker-posted signals are still pending before the wait");
     check(AetherTest::waitForSignal(spy, 3), "the observer waits for the requested emission count");
     if (check(spy.size() == 3, "the observer received all three signals")) {
