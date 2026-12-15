@@ -152,6 +152,8 @@ void EqApplet::buildUI()
         row->addWidget(m_onBtn);
 
         auto* resetBtn = new ResetButton;
+        resetBtn->setAccessibleName(tr("Reset equalizer bands"));
+        resetBtn->setAccessibleDescription(tr("Set all bands in the selected equalizer to 0 dB."));
         m_resetBtn = resetBtn;
         connect(resetBtn, &QPushButton::clicked, this, [this]() {
             if (!m_model) return;

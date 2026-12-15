@@ -6311,6 +6311,7 @@ void MainWindow::buildUI()
     // applyFirmwareCurrencyToVersionLabel() drops the tab stop it does not need.
     m_radioVersionLabel->installEventFilter(this);
     keyboardOperable(m_radioVersionLabel);
+    m_radioVersionLabel->setFocusPolicy(Qt::NoFocus);
     radioVbox->addWidget(m_radioInfoLabel);
     radioVbox->addWidget(m_radioVersionLabel);
     hbox->addWidget(radioStack);
