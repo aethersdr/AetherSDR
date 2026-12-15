@@ -310,20 +310,24 @@ QString SupportBundle::createBundle(const RadioInfo& radio, const QJsonObject& r
             f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
     }
 
-    // 4. Sanitized settings — dumped from the store through the recursive
-    // redactor (a secret-shaped field nested inside a JSON document value is
-    // redacted too, not just secret-named rows). Store metadata (migration
-    // stamps, backup history) rides along for upgrade diagnostics.
+    // 4. Sanitized settings: the store dump through the recursive secret
+    // redactor, store metadata included for upgrade diagnostics. Every line,
+    // the load notice too, then goes through redactPii() like the logs: path
+    // settings and notices name home directories, and radio feature rows are
+    // keyed by serial.
     {
+        QString text = SettingsSanitizer::dump();
+        const QString notice = AppSettings::instance().loadNotice();
+        if (!notice.isEmpty()) {
+            text += QStringLiteral("\n## load notice\n") + notice + QLatin1Char('\n');
+        }
+        QStringList lines = text.split(QLatin1Char('\n'));
+        for (QString& line : lines) {
+            line = redactPii(line);
+        }
         QFile dst(tmp + "/settings.txt");
         if (dst.open(QIODevice::WriteOnly)) {
-            dst.write(SettingsSanitizer::dump().toUtf8());
-            const QString notice = AppSettings::instance().loadNotice();
-            if (!notice.isEmpty()) {
-                dst.write("\n## load notice\n");
-                dst.write(redactPii(notice).toUtf8());
-                dst.write("\n");
-            }
+            dst.write(lines.join(QLatin1Char('\n')).toUtf8());
         }
     }
 
