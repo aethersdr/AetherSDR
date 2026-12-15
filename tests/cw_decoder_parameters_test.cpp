@@ -1,10 +1,13 @@
 #include "core/CwDecoder.h"
 #include "ggmorse/ggmorse.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLoggingCategory>
+#include <QObject>
+#include <QString>
 #include <QThread>
 #include <QVector>
 
@@ -53,7 +56,6 @@ void expectPitchRangeFiltersFollowUpdates()
         decode.frequencyRangeMin_hz = lower;
         decode.frequencyRangeMax_hz = upper;
         decoder.setParametersDecode(decode);
-        decoder.setParametersDecode(decode);
 
         size_t read = 0;
         decoder.decode([&](void* destination, uint32_t maxBytes) {
@@ -98,7 +100,7 @@ void pumpEvents(int milliseconds)
     QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
 }
 
-QByteArray makeCwPcm(float frequencyHz)
+QByteArray makeCwPcm(float frequencyHz, const char* message = "VVV VVV VVV VVV VVV")
 {
     GGMorse::Parameters parameters = GGMorse::getDefaultParameters();
     parameters.sampleRateOut = 24000.0f;
@@ -114,8 +116,7 @@ QByteArray makeCwPcm(float frequencyHz)
         return {};
     }
 
-    constexpr char kMessage[] = "VVV VVV VVV VVV VVV";
-    if (!encoder.init(static_cast<int>(sizeof(kMessage) - 1), kMessage)) {
+    if (!encoder.init(static_cast<int>(std::strlen(message)), message)) {
         return {};
     }
 
@@ -177,6 +178,38 @@ void feedKnownSignal(AetherSDR::CwDecoder& decoder, const QByteArray& pcm)
     }
 }
 
+bool decodes(AetherSDR::CwDecoder& decoder, const QByteArray& pcm, const QString& wanted)
+{
+    QString text;
+    const auto connection = QObject::connect(&decoder, &AetherSDR::CwDecoder::textDecoded,
+        [&text](const QString& chunk, float) { text += chunk; });
+    feedKnownSignal(decoder, pcm);
+    QElapsedTimer timer;
+    timer.start();
+    while (!text.contains(wanted) && timer.elapsed() < 8000) {
+        pumpEvents(20);
+    }
+    QObject::disconnect(connection);
+    return text.contains(wanted);
+}
+
+// The TX decoder's range is its known pitch +/- 150 Hz. Above 2150 Hz the lower
+// bound passes the 2 kHz Nyquist frequency of ggmorse's 4 kHz base rate, where
+// a first-order high-pass at that cutoff is unstable.
+void expectHighKnownPitchDecodes()
+{
+    AetherSDR::CwDecoder decoder;
+    decoder.setKnownParameters(2500.0f, 20.0f);
+    decoder.start();
+    expect(decodes(decoder, makeCwPcm(2500.0f), QStringLiteral("V")),
+           "a decoder with a 2500 Hz known pitch decodes a 2500 Hz signal");
+    decoder.setKnownParameters(600.0f, 20.0f);
+    expect(decodes(decoder, makeCwPcm(600.0f, "PARIS PARIS PARIS"), QStringLiteral("PARIS")),
+           "the same running decoder decodes 600 Hz after its known pitch moves from 2500 Hz");
+    decoder.stop();
+    pumpEvents(20);
+}
+
 } // namespace
 
 namespace AetherSDR {
@@ -187,6 +220,7 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     expectPitchRangeFiltersFollowUpdates();
+    expectHighKnownPitchDecodes();
 
     const QByteArray pcm = makeCwPcm(600.0f);
     expect(!pcm.isEmpty(), "fixture generates 24 kHz stereo float CW PCM");
