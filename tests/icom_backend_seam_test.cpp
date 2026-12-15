@@ -1,7 +1,7 @@
 // Socket-free IcomCivBackend seam policy. An unstarted IcomSession stands in
 // for the transport: setters enqueue on the production CI-V scheduler, the
-// dispatched frames are read back from the backend's own trace, and radio
-// replies enter onCivFrame directly. No socket, peer, or event-loop wait.
+// dispatched frames are captured through the recording serial writer or the
+// backend's trace, and radio replies enter onCivFrame directly.
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomModels.h"
@@ -605,6 +605,59 @@ void testCapabilityFlags()
     check(mk2Result.count() == 1
               && !mk2Result.first().at(1).toMap().contains(QStringLiteral("gps")),
           "profile.show has no GPS block for a model without GPS");
+}
+
+void testDialLockWireAndReadback()
+{
+    constexpr struct {
+        const char* name;
+        std::uint8_t address;
+    } models[] = {{"IC-705", 0xA4}, {"IC-7300MK2", 0xB6}, {"IC-9700", 0xA2}};
+    for (const auto& model : models) {
+        for (const bool locked : {true, false}) {
+            IcomStreamTestAccess::Frames sent;
+            IcomCivBackend backend;
+            Access::prepare(backend, model.name);
+            Access::ownStream(backend, &sent);
+            QSignalSpy changes(&backend, &IRadioBackend::radioDialLockChanged);
+            check(backend.requestSliceLock(0, locked) == ReceiveDispatch::Dispatched,
+                  "profiled Icom accepts the primary slice's dial-lock intent");
+            Access::settle(backend);
+            const std::vector<std::uint8_t> expected{
+                0xFE, 0xFE, model.address, 0xE0, 0x16, 0x50,
+                static_cast<std::uint8_t>(locked), 0xFD};
+            check(!sent.empty() && sent.front() == expected,
+                  (QByteArray(model.name) + (locked ? " sends 16 50 01 to its CI-V address"
+                                                   : " sends 16 50 00 to its CI-V address")).constData());
+            check(changes.isEmpty(), "a dial-lock request does not publish radio state");
+
+            CivFrame reply;
+            reply.cmd = 0x16;
+            reply.hasSub = true;
+            reply.sub = 0x50;
+            reply.data = {static_cast<std::uint8_t>(locked)};
+            Access::deliver(backend, reply);
+            check(changes.count() == 1 && changes.first().at(0).toBool() == locked,
+                  "radio dial-lock readback publishes the reported state");
+            Access::deliver(backend, reply);
+            check(changes.count() == 1, "repeated dial-lock readback leaves state alone");
+            reply.data = {static_cast<std::uint8_t>(!locked)};
+            Access::deliver(backend, reply);
+            check(changes.count() == 2 && changes.last().at(0).toBool() == !locked,
+                  "an independent front-panel change updates the reported lock");
+        }
+    }
+
+    IcomStreamTestAccess::Frames sent;
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-7610");
+    Access::ownStream(backend, &sent);
+    check(backend.requestSliceLock(0, true) == ReceiveDispatch::LocalOnly,
+          "an unprofiled Icom keeps its slice lock local");
+    backend.setRadioDialLock(true);
+    Access::settle(backend);
+    check(sent.empty() && Access::issued(backend).empty(),
+          "an unprofiled Icom emits no radio dial-lock write");
 }
 
 // Client transverters are declared only for a model that shows one receiver
@@ -2865,6 +2918,7 @@ int main(int argc, char** argv)
     testIc9700PreampWireState();
     testWaiterLifetime(app);
     testCapabilityFlags();
+    testDialLockWireAndReadback();
     testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();
