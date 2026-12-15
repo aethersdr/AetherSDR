@@ -9,9 +9,11 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <numbers>
 
 namespace {
 
@@ -28,6 +30,61 @@ void expect(bool condition, const char* message)
 bool near(float actual, float expected)
 {
     return std::abs(actual - expected) < 0.01f;
+}
+
+void expectPitchRangeFiltersFollowUpdates()
+{
+    constexpr int kRate = 24'000;
+    constexpr std::array kTones{312.5, 625.0, 1000.0};
+    constexpr int kInputFrame = GGMorse::kDefaultSamplesPerFrame * (kRate / int(GGMorse::kBaseSampleRate));
+    GGMorse::WaveformF pcm(kRate / kInputFrame * kInputFrame);
+    for (size_t i = 0; i < pcm.size(); ++i) {
+        for (const double frequency : kTones) {
+            pcm[i] += 0.25 * std::sin(2.0 * std::numbers::pi * frequency * i / kRate);
+        }
+    }
+    GGMorse::Parameters parameters = GGMorse::getDefaultParameters();
+    parameters.sampleRateInp = kRate;
+    const auto powers = [&](float lower, float upper) {
+        GGMorse decoder(parameters);
+        GGMorse::ParametersDecode decode = GGMorse::getDefaultParametersDecode();
+        decode.frequency_hz = kTones[1];
+        decode.speed_wpm = 20.0f;
+        decode.frequencyRangeMin_hz = lower;
+        decode.frequencyRangeMax_hz = upper;
+        decoder.setParametersDecode(decode);
+        decoder.setParametersDecode(decode);
+
+        size_t read = 0;
+        decoder.decode([&](void* destination, uint32_t maxBytes) {
+            const size_t count = std::min(pcm.size() - read, maxBytes / sizeof(float));
+            std::memcpy(destination, pcm.data() + read, count * sizeof(float));
+            read += count;
+            return static_cast<uint32_t>(count * sizeof(float));
+        });
+        const auto spectrum = decoder.getSpectrogram();
+        std::array<float, kTones.size()> result{};
+        if (!spectrum.empty()) {
+            const auto& last = spectrum.back();
+            for (size_t i = 0; i < kTones.size(); ++i) {
+                const int bin = std::lround(kTones[i] * last.size() / GGMorse::kBaseSampleRate);
+                result[i] = last[bin];
+            }
+        }
+        return result;
+    };
+
+    const auto wide = powers(200.0f, 1200.0f);
+    const auto raiseLower = powers(500.0f, 1200.0f);
+    const auto lowerUpper = powers(200.0f, 750.0f);
+    expect(wide[0] > 0 && wide[1] > 0 && wide[2] > 0,
+           "the wide decoder sees the wanted tone and both interfering tones");
+    expect(raiseLower[0] < 0.7f * wide[0] && raiseLower[1] > 0.5f * wide[1],
+           "raising the lower pitch bound attenuates the lower tone while retaining the wanted tone");
+    expect(lowerUpper[2] < 0.8f * wide[2] && lowerUpper[1] > 0.5f * wide[1],
+           "lowering the upper pitch bound attenuates the upper tone while retaining the wanted tone");
+    std::cout << "Lower and upper out-of-range power ratios: "
+              << raiseLower[0] / wide[0] << ", " << lowerUpper[2] / wide[2] << '\n';
 }
 
 void pumpEvents(int milliseconds)
@@ -129,6 +186,7 @@ Q_LOGGING_CATEGORY(lcDsp, "tests.cwdecoder", QtWarningMsg)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    expectPitchRangeFiltersFollowUpdates();
 
     const QByteArray pcm = makeCwPcm(600.0f);
     expect(!pcm.isEmpty(), "fixture generates 24 kHz stereo float CW PCM");

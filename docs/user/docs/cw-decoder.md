@@ -89,7 +89,7 @@ The neural decoders are not available on Intel Macs; there the selector does not
 
 The decoder processes the received audio on a separate worker thread. It detects the dominant tone frequency, then uses a Goertzel filter and timing analysis to decode Morse characters.
 
-- **Auto pitch detection** within the pitch search range
+- **Auto pitch detection** within the pitch search range. In ggmorse, those bounds also set the decoder's input filter cutoffs.
 - **Auto speed detection** within the speed search range
 - **Cost function**: measures how well the detected on/off timing matches ideal Morse ratios; this drives the confidence colors
 
