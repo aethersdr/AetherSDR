@@ -2402,6 +2402,9 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     // Send both bandwidth AND current center to prevent the radio from
     // auto-centering the panadapter (which causes band jumps).
     auto emitZoom = [this](double factor) {
+        if (m_spanControlFixed) {
+            return;
+        }
         // Clamp to limits so the final click always reaches the exact min/max,
         // matching mouse-drag which uses std::clamp (#1458).
         const double newBw = std::clamp(m_bandwidthMhz * factor, m_minBwMhz, m_maxBwMhz);
@@ -10405,8 +10408,8 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
             return;
         }
 
-        if (m_viewLocked) {
-            ev->accept();  // frozen range: no span drag
+        if (m_viewLocked || m_spanControlFixed) {
+            ev->accept();
             return;
         }
         m_draggingBandwidth = true;
@@ -12482,8 +12485,8 @@ bool SpectrumWidget::event(QEvent* ev)
 bool SpectrumWidget::applyAnchoredZoom(double bandwidthFactor,
                                        const QPointF& globalPosition)
 {
-    // A locked view's range is frozen, whichever pinch path got here.
-    if (m_viewLocked) {
+    // An anchored center is meaningful only if the span can change too.
+    if (m_viewLocked || m_spanControlFixed) {
         return true;
     }
     // No-op (and NaN/non-positive) factors are consumed but change nothing.
@@ -12638,6 +12641,11 @@ void SpectrumWidget::wheelEvent(QWheelEvent* ev)
     const int mx = static_cast<int>(ev->position().x());
     const int rightStripW = (ev->position().y() >= wfY) ? waterfallStripWidth() : DBM_STRIP_W;
     if (mx >= width() - rightStripW) {
+        ev->accept();
+        return;
+    }
+
+    if ((ev->modifiers() & Qt::ControlModifier) && m_spanControlFixed) {
         ev->accept();
         return;
     }

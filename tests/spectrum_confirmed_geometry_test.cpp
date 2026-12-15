@@ -1239,6 +1239,40 @@ int main(int argc, char** argv)
         check(reqSpan < 0, "anchored zoom past min bandwidth is clamped (no request)");
     }
     {
+        const auto checkFixedSpanGesture = [&](auto gesture, const char* description) {
+            SpectrumWidget widget;
+            widget.resize(1000, 600);
+            widget.setBandwidthLimits(0.001, 1.0);
+            widget.setFrequencyRangeImmediate(14.100, 0.008);
+            widget.setSpanControlPlacement(true, false, /*spanFixed=*/true);
+            int rangeRequests = 0;
+            QObject::connect(&widget, &SpectrumWidget::frequencyRangeChangeRequested,
+                &widget, [&](double, double) { ++rangeRequests; });
+
+            gesture(widget);
+            check(rangeRequests == 0 && near(widget.centerMhz(), 14.100)
+                && near(widget.bandwidthMhz(), 0.008), description);
+        };
+        checkFixedSpanGesture([](SpectrumWidget& widget) {
+            const QPointF anchor = widget.mapToGlobal(QPointF(750, 150));
+            SpectrumOffscreenTestAccess::anchoredZoom(widget, 1.5, anchor);
+        }, "fixed span: pinch has no range request or preview");
+        checkFixedSpanGesture([&](SpectrumWidget& widget) {
+            const QPointF point(750, 150);
+            QWheelEvent wheel(point, widget.mapToGlobal(point), {}, QPoint(0, -120),
+                Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&widget, &wheel);
+            check(wheel.isAccepted(), "fixed span: Ctrl-wheel is consumed");
+        }, "fixed span: Ctrl-wheel has no range request or preview");
+        checkFixedSpanGesture([](SpectrumWidget& widget) {
+            const int scaleY = (widget.spectrumPixelHeight()
+                + widget.height() - widget.waterfallPixelHeight()) / 2;
+            mouse(widget, QEvent::MouseButtonPress, 700, scaleY);
+            mouse(widget, QEvent::MouseMove, 800, scaleY);
+            mouse(widget, QEvent::MouseButtonRelease, 800, scaleY);
+        }, "fixed span: frequency-scale drag has no range request or preview");
+    }
+    {
         // #6883: while FFT frames present, a waterfall row and its scroll ride
         // the next FFT present. If the stream stops right after, the deferred
         // row and its finished scroll must still be presented. One FFT frame,

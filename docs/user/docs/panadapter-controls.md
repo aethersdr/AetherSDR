@@ -22,6 +22,10 @@ A second press at the same zoom does nothing; Icom zoom is not a toggle. FlexRad
 
 ### Mouse controls
 
+On a fixed-span panadapter, Ctrl+scroll, pinching, and dragging the frequency
+scale leave the display range unchanged. Drag the spectrum or waterfall to
+move the center where the radio supports it.
+
 | Action | Spectrum / waterfall | Frequency scale | dBm scale | Waterfall time scale |
 |--------|---------------------|-----------------|-----------|---------------------|
 | **Drag** | Pan the display | Zoom the span | Shift the reference level | — |
