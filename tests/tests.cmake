@@ -4845,6 +4845,19 @@ target_link_libraries(status_bar_message_test PRIVATE Qt6::Widgets Qt6::Test)
 add_test(NAME status_bar_message_test COMMAND status_bar_message_test)
 set_tests_properties(status_bar_message_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# An offline ATU status transition announces its fault with the status bar hidden.
+add_executable(atu_fault_announcement_test
+    tests/atu_fault_announcement_test.cpp
+    src/gui/StatusBarMessageOverlay.h
+)
+target_include_directories(atu_fault_announcement_test PRIVATE src)
+target_link_libraries(atu_fault_announcement_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+set_target_properties(atu_fault_announcement_test PROPERTIES AUTOMOC ON)
+add_test(NAME atu_fault_announcement_test COMMAND atu_fault_announcement_test)
+set_tests_properties(atu_fault_announcement_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    SKIP_RETURN_CODE 77)
+
 # #7078: socket-free voice-key notice and MIC readiness policy.
 add_executable(tx_voice_key_notice_test tests/tx_voice_key_notice_test.cpp)
 target_include_directories(tx_voice_key_notice_test PRIVATE src)
