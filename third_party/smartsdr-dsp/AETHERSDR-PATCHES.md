@@ -131,6 +131,9 @@ Local changes:
 - Added persisted, validated MYCALL/suffix/URCALL/RPT1/RPT2/message launch
   configuration and focused sanitizer-backed modem, lifecycle, queue, VITA, and
   process tests.
+- Removed unused field-by-field station setters (#3963, 2026-12-15). Startup,
+  live configuration and modem fixtures apply a complete station configuration
+  after validation.
 - Added constant-space waveform delivery telemetry: the helper aggregates 188
   RX or TX timestamp intervals before emitting one directional metric line.
   RX reports effective rate, VITA gaps, inferred 128-sample source deficits,
