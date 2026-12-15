@@ -407,12 +407,19 @@ char* _tc_commandList_getResponse(uint32 sequence)
 
         pthread_mutex_unlock(&_commandList_mutex);
         struct timespec deadline;
-        deadline.tv_sec = time(NULL) + COMMAND_RESPONSE_TIMEOUT_SECONDS;
-        deadline.tv_nsec = 0;
-        int wait_result;
-        do {
-            wait_result = sem_timedwait(&iterator->semaphore, &deadline);
-        } while (wait_result != 0 && errno == EINTR);
+        int wait_result = clock_gettime(CLOCK_REALTIME, &deadline);
+        if (wait_result == 0) {
+            deadline.tv_sec += COMMAND_RESPONSE_TIMEOUT_SECONDS;
+            do {
+                wait_result = sem_timedwait(&iterator->semaphore, &deadline);
+            } while (wait_result != 0 && errno == EINTR);
+            if (wait_result != 0) {
+                output("Traffic Cop: timed out waiting for command response %u\n", sequence);
+            }
+        } else {
+            output("Traffic Cop: could not read the clock for command response %u: %s\n",
+                   sequence, strerror(errno));
+        }
 #ifdef DEBUG
         output("received post %d...\n",sequence);
 #endif
@@ -424,8 +431,6 @@ char* _tc_commandList_getResponse(uint32 sequence)
         free(iterator);
         if (wait_result != 0) {
             free(response);
-            output("Traffic Cop: timed out waiting for command response %u\n",
-                   sequence);
             return NULL;
         }
         return response;
@@ -501,9 +506,7 @@ static uint32 _sendAPIcommand(char* command, uint32* sequence, BOOL block)
     return SUCCESS;
 }
 
-//! send a command to the SmartSDR API (radio) and wait for a response
-//! this is a blocking call on the radio and will not return if the SmartSDR
-//! process is not running or not responding
+//! Send a command to the SmartSDR API and optionally wait for a response.
 uint32 tc_sendSmartSDRcommand(char* command, BOOL block, char** response)
 {
     if (response) *response = NULL;

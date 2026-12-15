@@ -146,5 +146,7 @@ Local changes:
 - Trimmed config-file line endings so blank lines are not transmitted as
   malformed API commands, and added an opt-in setup trace for correlating
   waveform commands with radio responses and assigned stream IDs.
+- Preserve the subsecond part of the clock when starting a SmartSDR command
+  response wait, and reuse the same deadline after a signal interruption.
 - Build only the local helper executable; the historical Windows GUI,
   `.ssdr_waveform` package, IDE metadata, and binary artifacts are not vendored.
