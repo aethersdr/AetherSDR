@@ -14,6 +14,19 @@ class WidgetConstructionTest(unittest.TestCase):
         return checker.check_widget_constructor_names(
             text.splitlines(), "class Panel final : public QWidget {};")
 
+    def test_named_panel_builder(self):
+        source = '''Panel::Panel() { new QVBoxLayout(this); buildPhonePanel(); }
+        void Panel::buildPhonePanel() { input->setAccessibleName("Pitch"); }'''
+        self.assertEqual(self.findings(source), [])
+
+    def test_project_bases_and_digit_separators(self):
+        source = '''Panel::Panel() { timeout = 15'000; buildUI(); }
+        void Panel::buildUI() { new QPushButton(this); delay = 30'000; }'''
+        for base in ("PersistentDialog", "CanonWindow", "CanonApplet", "QWidget"):
+            with self.subTest(base=base):
+                self.assertEqual(len(checker.check_widget_constructor_names(
+                    source.splitlines(), f"class Panel : public {base} {{}};")), 1)
+
     def test_same_class_builder_is_checked(self):
         source = '''Panel::Panel() : value{0} { this->buildUI(); }
         void Panel::buildUI() {

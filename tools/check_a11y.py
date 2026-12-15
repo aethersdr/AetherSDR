@@ -91,7 +91,8 @@ def check_file(path: Path) -> list:
         try:
             declarations = path.with_suffix(".h").read_text(encoding="utf-8", errors="replace")
         except OSError:
-            pass
+            # Standalone source files can declare widgets without a companion header.
+            declarations = ""
     findings += check_widget_constructor_names(lines, declarations)
     findings += check_custom_painted_widgets(lines, path)
     findings += check_disabled_reason_is_accessible(lines)
@@ -266,10 +267,10 @@ def cpp_body(code: str, arguments: int) -> str:
 
 def check_widget_constructor_names(lines: list, declarations: str = "") -> list:
     qwidget_subclass_re = re.compile(
-        r"\bclass\s+(\w+)\s*(?:final\s*)?:[^;{]*\bQ(?:Widget|Frame|Dialog|MainWindow|GroupBox|"
-        r"ScrollArea|StackedWidget|TabWidget|Splitter|DockWidget)\b"
+        r"\bclass\s+(\w+)\s*(?:final\s*)?:[^;{]*\b(?:CanonWindow|PersistentDialog|CanonApplet|Q(?:Widget|Frame|Dialog|MainWindow|GroupBox|"
+        r"ScrollArea|StackedWidget|TabWidget|Splitter|DockWidget))\b"
     )
-    helper_name = r"(?:buildUI|buildUi|setupUI|setupUi)"
+    helper_name = r"(?:build|setup)[A-Z]\w*"
     definition = re.compile(r"^[ \t]*(?:void\s+)?(?P<owner>\w+)::"
                             rf"(?P<method>(?P=owner)|{helper_name})\s*\(", re.MULTILINE)
     helper_call = re.compile(r"(?:(\b\w+)\s*(?:->|\.|::)\s*)?"
@@ -424,7 +425,7 @@ ACCESSIBLE_RE = re.compile(RECEIVER + r"\s*->\s*(?:setAccessibleDescription|setS
 # entire blocks. Preserve newlines so annotations still point at source lines.
 CPP_NON_CODE_RE = re.compile(
     r'//[^\n]*|/\*.*?\*/|R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\(.*?\)(?P=delimiter)"'
-    r'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.DOTALL)
+    r'|"(?:\\.|[^"\\])*"|(?<![0-9a-fA-F])\'(?:\\.|[^\'\\\n])*\'', re.DOTALL)
 
 
 def mask_cpp_non_code(text: str) -> str:
