@@ -8,6 +8,7 @@
 // Usage: ax25_replay <capture.wav> [baud]
 //   capture.wav: 24 kHz mono float32, the decoder's only rate.
 //   baud: 300 (HF) or 1200 (VHF). Default 1200.
+// Exit: 0 frames decoded, 1 load or sample-rate error, 2 usage, 3 no frames.
 
 #include "core/tnc/AetherAx25LibmodemShim.h"
 #include "Ax25ReplayWav.h"
@@ -38,7 +39,16 @@ int main(int argc, char** argv)
         return 2;
     }
     const QString path = QString::fromLocal8Bit(argv[1]);
-    const int baud = (argc >= 3) ? QString::fromLocal8Bit(argv[2]).toInt() : 1200;
+    int baud = 1200;
+    if (argc >= 3) {
+        bool ok = false;
+        baud = QString::fromLocal8Bit(argv[2]).toInt(&ok);
+        if (!ok || (baud != 300 && baud != 1200)) {
+            std::fprintf(stderr, "unsupported baud: %s (expected 300 or 1200)\n"
+                                 "usage: %s <capture.wav> [baud=1200]\n", argv[2], argv[0]);
+            return 2;
+        }
+    }
 
     std::vector<float> samples;
     int sampleRate = 0;
