@@ -96,7 +96,8 @@ the Tuner Genius XL.
 
 - **MEM** shows the tuner's real memory state as the radio reports it, not
   just your last click.
-- ATU tune failures are reported in the status bar.
+- ATU tune failures are reported in the status bar. Screen readers receive an
+  immediate announcement, including when the status bar is hidden.
 - After a successful match, pressing **ATU** again at the same TX frequency
   requests bypass. At a different TX frequency, it starts a new matching cycle.
 - On FlexRadio, selecting **XVTA**, **XVTB** or **XVTR** as the TX antenna dims
