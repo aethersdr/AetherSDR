@@ -1318,7 +1318,7 @@
         "pad": 6
       },
       "caption": "The Advanced group on the Network page, with the agent automation (MCP) switch. The access token is blacked out.",
-      "alt": "Advanced group of the Network page. Enforce Private IP Connections and Agent Automation (MCP) both read Enabled. The Access Token field is blacked out, beside Copy and Rotate buttons. Below are the Allow TX via MCP checkbox (Enable transmit control), the Observe only checkbox (Read-only, block all driving), Network MTU at 1450 bytes and a VITA-49 RX buffer slider at 4 MB, granted 8 MB."
+      "alt": "Advanced group of the Network page. Enforce Private IP Connections reads Enabled, and Agent Automation (MCP) reads Enabled, dimmed. The Access Token field is blacked out, beside Copy and Rotate buttons. Below are the Allow TX via MCP checkbox (Enable transmit control, dimmed), the Observe only checkbox (Read-only, block all driving), Network MTU at 1450 bytes and a VITA-49 RX buffer slider at 4 MB, granted 4 MB."
     },
     {
       "id": "radio-setup-audio",
