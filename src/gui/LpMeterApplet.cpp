@@ -32,8 +32,8 @@ constexpr const char* kInfoDimStyle =
 constexpr const char* kCallsignStyle =
     "QLabel { color: {{color.text.label}}; font-size: 10px; font-weight: bold; }";
 
-// The pills carry 9 px text, so they draw the toggle tokens, which hold
-// 4.5:1 text contrast in both bundled themes (#7939).
+// The LIVE / SHARED and NO DATA pills carry 9 px text, so they draw the toggle
+// tokens, which hold 4.5:1 text contrast in both bundled themes (#7939).
 constexpr const char* kPillFlowing =
     "QLabel { background: {{color.toggle.success.background.checked}}; "
     "color: {{color.toggle.success.foreground.checked}}; "
