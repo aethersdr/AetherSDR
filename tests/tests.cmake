@@ -6883,6 +6883,12 @@ if (ENABLE_ASR)
     set_target_properties(asr_model_manager_test PROPERTIES AUTOMOC ON)
     add_test(NAME asr_model_manager_test COMMAND asr_model_manager_test)
 
+    # #5443: capture the real multipart upload and inject replies without a socket.
+    add_executable(asr_remote_backend_test tests/asr_remote_backend_test.cpp)
+    target_link_libraries(asr_remote_backend_test PRIVATE aetherasr Qt6::Test)
+    add_test(NAME asr_remote_backend_test COMMAND asr_remote_backend_test)
+    set_tests_properties(asr_remote_backend_test PROPERTIES TIMEOUT 15)
+
     # VAD segmenter: pure C++, synthetic audio, no Qt/model.
     add_executable(asr_segmenter_test
         tests/asr_segmenter_test.cpp
