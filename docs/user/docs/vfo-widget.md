@@ -157,6 +157,8 @@ Under the filter presets in USB and LSB, **Adaptive RX filter** automatically fi
 
 While a fit is applied, the filter readout shows **AUTO**. Adaptive fitting pauses while you transmit.
 
+On the panadapter spectrum display, screen readers can read each adaptive filter's slice name, whether **AUTO** is engaged or idle, and its current audio low and high cuts. The active slice is read first when it has an adaptive filter.
+
 #### X/RIT
 
 - RIT on/off, zero, step buttons and Hz readout
