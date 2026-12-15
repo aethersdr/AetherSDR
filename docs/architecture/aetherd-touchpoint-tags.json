@@ -1794,8 +1794,8 @@
   "confidence": "high"
  },
  "models/ReceiveDspActionPolicy.h": {
-  "tag": "ui-support",
-  "note": "Desktop control action availability from the active slice mode and backend capability snapshot. Carries no radio state or wire commands.",
+  "tag": "universal",
+  "note": "Pure availability rule for receive-DSP control actions: capability snapshot plus the slice mode in canonical spelling. Radio-family-neutral, no QObject, no I/O, no wire commands.",
   "split": "",
   "confidence": "high"
  },
