@@ -392,8 +392,10 @@ FT_STATUS FT_GetStatus(FT_HANDLE handle, DWORD* rxBytes, DWORD* txBytes, DWORD* 
 #include <termios.h>
 #include <unistd.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #ifdef __APPLE__
 #include <IOKit/serial/ioss.h>
 #endif
@@ -596,50 +598,63 @@ FT_STATUS FT_Write(FT_HANDLE handle, void* buffer, DWORD bytesToWrite, DWORD* by
         return FT_INVALID_PARAMETER;
     }
 
+    enum { WriteStallTimeoutMs = 1000 };
+    const int64_t nanosPerMs = 1000000;
     size_t total = 0;
+    bool stalled = false;
+    struct timespec stallStart = {0};
     const uint8_t* p = (const uint8_t*)buffer;
     while (total < bytesToWrite) {
-        ssize_t n = write(h->fd, p + total, (size_t)bytesToWrite - total);
-        if (n < 0) {
+        const ssize_t n = write(h->fd, p + total, (size_t)bytesToWrite - total);
+        if (n > 0) {
+            total += (size_t)n;
+            *bytesWritten = (DWORD)total;
+            stalled = false;
+            continue;
+        }
+
+        const int writeError = n < 0 ? errno : 0;
+        if (writeError != 0 && writeError != EINTR && writeError != EAGAIN
+            && writeError != EWOULDBLOCK) {
+            return posix_error("write", writeError);
+        }
+
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+            return posix_error("clock_gettime", errno);
+        }
+        if (!stalled) {
+            stallStart = now;
+            stalled = true;
+        }
+        const int64_t elapsedNs = ((int64_t)now.tv_sec - stallStart.tv_sec)
+            * 1000000000LL + now.tv_nsec - stallStart.tv_nsec;
+        const int64_t elapsedMs = elapsedNs / nanosPerMs;
+        if (elapsedMs >= WriteStallTimeoutMs) {
+            break;
+        }
+        if (writeError == EINTR) {
+            continue;
+        }
+
+        struct pollfd pfd = { .fd = h->fd, .events = POLLOUT, .revents = 0 };
+        const int pollResult = poll(&pfd, 1, WriteStallTimeoutMs - (int)elapsedMs);
+        if (pollResult == 0) {
+            break;
+        }
+        if (pollResult < 0) {
             if (errno == EINTR) {
                 continue;
             }
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                // Kernel TX buffer full on the non-blocking fd; wait for it
-                // to drain rather than dropping the vocoder frame.
-                struct pollfd pfd = { .fd = h->fd, .events = POLLOUT, .revents = 0 };
-                int pollResult;
-                do {
-                    pollResult = poll(&pfd, 1, 1000);
-                } while (pollResult < 0 && errno == EINTR);
-                if (pollResult <= 0) {
-                    return pollResult == 0
-                        ? aether_serial_error(FT_IO_ERROR,
-                                              "Timed out waiting to write serial data")
-                        : posix_error("poll", errno);
-                }
-                continue;
-            }
-            return posix_error("write", errno);
+            return posix_error("poll", errno);
         }
-        if (n == 0) {
-            struct pollfd pfd = { .fd = h->fd, .events = POLLOUT, .revents = 0 };
-            int pollResult;
-            do {
-                pollResult = poll(&pfd, 1, 1000);
-            } while (pollResult < 0 && errno == EINTR);
-            if (pollResult <= 0) {
-                return pollResult == 0
-                    ? aether_serial_error(FT_IO_ERROR,
-                                          "Timed out waiting to write serial data")
-                    : posix_error("poll", errno);
-            }
-            continue;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            return posix_error("poll", pfd.revents & POLLNVAL ? EBADF : EIO);
         }
-        total += (size_t)n;
     }
-    *bytesWritten = (DWORD)total;
-    return FT_OK;
+    return total == bytesToWrite
+        ? FT_OK
+        : aether_serial_error(FT_IO_ERROR, "Timed out waiting to write serial data");
 }
 
 FT_STATUS FT_SetBaudRate(FT_HANDLE handle, ULONG baudRate)
