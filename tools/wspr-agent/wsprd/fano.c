@@ -160,15 +160,12 @@ int fano(
 // Look forward */
     ngamma = np->gamma + np->tm[np->i];
     if(ngamma >= t) {
-      if(np->gamma < t + delta) {               // Node is acceptable
-	/* First time we've visited this node;
-	 * Tighten threshold.
-	 *
-	 * This loop could be replaced with
-	 *   t += delta * ((ngamma - t)/delta);
-	 * but the multiply and divide are slower.
-	 */
-	while(ngamma >= t + delta) t += delta;
+      if (np->gamma < t + delta && ngamma >= t + delta) {
+        // The common one-step advance needs no quotient on ARMv7.
+        t += delta;
+        while (ngamma >= t + delta) {
+          t += delta;
+        }
       }
       np[1].gamma = ngamma;                     // Move forward
       np[1].encstate = np->encstate << 1;

@@ -30,11 +30,11 @@ struct WsprPackage {
     static constexpr const char* kVersion = "0.1.15";
     // FLEX-6000: a legacy waveform, whose settings persist on /user.
     static constexpr Pin kLegacy{":/waveforms/AetherWSPR.ssdr_waveform", "AetherWSPR.ssdr_waveform",
-                                 "b695017d8efff8c9a77a8aadc39549d71450ea797e72ef0b66a156bf76d94621", 160296};
+                                 "00e4fa39d0ada742dd1f8406c448ba82d749cabc4b998ec5f4947655ddd7b7c0", 160303};
     // FLEX-8000 and Aurora: a container, because a legacy waveform has only
     // RAM there and the container's writable layer survives a reboot.
     static constexpr Pin kContainer{":/waveforms/AetherWSPR.tar.gz", "AetherWSPR.tar.gz",
-                                    "36e6e5dafba80d8821f70051263bfffb489e756e14a6851294e0028b5453aa39", 174378};
+                                    "2fefcae0dcede82e4836948d6ce44914b6a88f72c15e24c0a2749b41a79eaa05", 174450};
 };
 
 // The receiver's waveform name, in both packages.
