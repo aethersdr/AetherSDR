@@ -1258,11 +1258,17 @@ int main(int argc, char** argv)
             SpectrumOffscreenTestAccess::anchoredZoom(widget, 1.5, anchor);
         }, "fixed span: pinch has no range request or preview");
         checkFixedSpanGesture([&](SpectrumWidget& widget) {
+            int tunes = 0;
+            QObject::connect(&widget, &SpectrumWidget::incrementalTuneRequested,
+                &widget, [&](double) { ++tunes; });
             const QPointF point(750, 150);
-            QWheelEvent wheel(point, widget.mapToGlobal(point), {}, QPoint(0, -120),
+            QWheelEvent zoom(point, widget.mapToGlobal(point), {}, QPoint(0, -120),
                 Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
-            QApplication::sendEvent(&widget, &wheel);
-            check(wheel.isAccepted(), "fixed span: Ctrl-wheel is consumed");
+            QApplication::sendEvent(&widget, &zoom);
+            QWheelEvent tune(point, widget.mapToGlobal(point), {}, QPoint(0, -120),
+                Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&widget, &tune);
+            check(tunes == 1, "fixed span: Ctrl-wheel does not debounce the next tuning notch");
         }, "fixed span: Ctrl-wheel has no range request or preview");
         checkFixedSpanGesture([](SpectrumWidget& widget) {
             const int scaleY = (widget.spectrumPixelHeight()

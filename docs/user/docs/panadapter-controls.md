@@ -22,10 +22,6 @@ A second press at the same zoom does nothing; Icom zoom is not a toggle. FlexRad
 
 ### Mouse controls
 
-On a fixed-span panadapter, Ctrl+scroll, pinching, and dragging the frequency
-scale leave the display range unchanged. Drag the spectrum or waterfall to
-move the center where the radio supports it.
-
 | Action | Spectrum / waterfall | Frequency scale | dBm scale | Waterfall time scale |
 |--------|---------------------|-----------------|-----------|---------------------|
 | **Drag** | Pan the display | Zoom the span | Shift the reference level | — |
@@ -38,6 +34,7 @@ move the center where the radio supports it.
 - **View → Single-Click to Tune** (off by default) makes a single click tune instead of a double-click.
 - Clicking an empty part of a panadapter that has no slice on it adds a new slice there.
 - Dragging a slice to the edge of the pan keeps panning the display, unless [Lock view](#lock-view) is on. While it is on, dragging the display or the frequency scale and Ctrl+scroll do nothing.
+- When the radio's span is fixed, the − and + zoom buttons are dimmed and their tooltip says why. Ctrl+scroll, pinch-to-zoom, dragging the frequency scale and the zoom shortcuts leave the range unchanged. Dragging the spectrum or waterfall still moves the center if the radio allows it. A pane showing KiwiSDR still zooms the KiwiSDR view.
 - On a trackpad, scroll vertically to tune. Sideways swipes are ignored. If your system supports pinch-to-zoom, point at a signal in the spectrum or waterfall and pinch to change the span. The frequency under the pointer stays in place.
 - If the wheel tunes the wrong way for your mouse or trackball, turn on **Radio Setup → Appearance & Behavior → Reverse mouse-wheel tuning direction**.
 - Dragging any slider shows its value in a small popup.
@@ -55,6 +52,8 @@ On a touchscreen the panadapter and the rest of the app are fully operable by to
 | **Drag** in a list or menu | Flick-scroll it, with momentum; a tap still selects the item |
 
 While [Lock view](#lock-view) is on, dragging the spectrum or waterfall and pinching do not change the range.
+
+When the radio's span is fixed, pinching does not change the range either.
 
 Touch-scroll works in every scrollable list and menu. The exception is the drag-to-rearrange lists — the applet panel down the left edge and the favorites picker — where a drag moves items instead of scrolling.
 
