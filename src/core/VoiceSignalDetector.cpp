@@ -12,8 +12,7 @@ namespace {
 
     // Upper bound for voice signals.  Regions wider than this cannot be voice —
     // they are wideband interference (OTH radar, broadcast splatter, etc.) and
-    // are emitted as a single QRM entry at the region centre rather than being
-    // split into multiple 2.7 kHz voice chunks.
+    // are emitted as a single QRM entry at the region center.
     constexpr double kVoiceMaxHz = 8000.0;
 
     // Region boundary: bins at least this far above the EMA floor are included
@@ -80,16 +79,12 @@ void VoiceSignalDetector::tryAppend(const Frame& frame, QVector<DetectedVoiceSig
         // anywhere and kHz snapping would misplace them.
         fMhz = rawFreqMhz;
     } else {
-        // Snap toward the carrier, which is typically on a whole kHz.
-        const double snapped = mode == QStringLiteral("USB")
+        // Snap toward the carrier, which is typically on a whole kHz. A USB peak
+        // more than 1 kHz above its carrier reports 1 kHz high; a passband-bias
+        // fix would break the more common case of a peak under 700 Hz.
+        fMhz = mode == QStringLiteral("USB")
             ? std::floor(rawFreqMhz * 1000.0) / 1000.0
             : std::ceil (rawFreqMhz * 1000.0) / 1000.0;
-        const double snapOffHz = std::abs(rawFreqMhz - snapped) * 1.0e6;
-        if (snapOffHz <= 1200.0) {
-            fMhz = snapped;
-        } else {
-            fMhz = std::round(rawFreqMhz * 10000.0) / 10000.0; // 100 Hz
-        }
     }
     qCDebug(lcSHistory,
         "  DETECTED: %.4f MHz  %s  peak=%.1f dBm (%s)  width=%.0f Hz%s",
@@ -122,10 +117,11 @@ QVector<DetectedVoiceSignal> VoiceSignalDetector::detect(
     if (rollingNoiseFloorDbm) {
         noiseFloor = *rollingNoiseFloorDbm;
     } else {
-        m_sortedScratch.resizeForOverwrite(N);
-        std::copy(binsDbm.cbegin(), binsDbm.cend(), m_sortedScratch.begin());
-        std::sort(m_sortedScratch.begin(), m_sortedScratch.end());
-        noiseFloor = m_sortedScratch[N * kNoisePctile / 100];
+        m_percentileScratch.resizeForOverwrite(N);
+        std::copy(binsDbm.cbegin(), binsDbm.cend(), m_percentileScratch.begin());
+        const auto pctIt = m_percentileScratch.begin() + N * kNoisePctile / 100;
+        std::nth_element(m_percentileScratch.begin(), pctIt, m_percentileScratch.end());
+        noiseFloor = *pctIt;
     }
     const Frame frame{binsDbm, startMhz, bandwidthMhz, hzPerBin, noiseFloor};
     const float threshold = noiseFloor + kThresholdDb;
@@ -138,11 +134,20 @@ QVector<DetectedVoiceSignal> VoiceSignalDetector::detect(
         static_cast<int>(voiceRangesMhz.size()));
 
     // ── Voice-range mask ──────────────────────────────────────────────────
+    // Supplied ranges mask voice-width regions even when none overlaps the pan;
+    // only an empty list leaves the whole pan open. A range that misses every
+    // bin center cannot set the mask, so it is skipped.
     if (!voiceRangesMhz.isEmpty()) {
+        const double firstBinMhz = startMhz + 0.5 / N * bandwidthMhz;
+        const double lastBinMhz = startMhz + (N - 0.5) / N * bandwidthMhz;
+        m_panRangesScratch.clear();
+        for (const auto& r : voiceRangesMhz) {
+            if (r.second >= firstBinMhz && r.first <= lastBinMhz) { m_panRangesScratch.append(r); }
+        }
         m_inVoiceScratch.fill(false, N);
-        for (int j = 0; j < N; ++j) {
+        for (int j = 0; j < N && !m_panRangesScratch.isEmpty(); ++j) {
             const double f = startMhz + (j + 0.5) / N * bandwidthMhz;
-            for (const auto& r : voiceRangesMhz) {
+            for (const auto& r : m_panRangesScratch) {
                 if (f >= r.first && f <= r.second) { m_inVoiceScratch[j] = true; break; }
             }
         }
@@ -154,19 +159,27 @@ QVector<DetectedVoiceSignal> VoiceSignalDetector::detect(
     // region detector sees the full 2-3 kHz footprint instead of fragments.
     // Narrow digital signals (CW, FT8) expand by ≤ 2×kFillHz, keeping
     // their total below kVoiceMinHz when kFillHz < (kVoiceMinHz / 2).
+    // A deque of bin indices, levels falling front to back, gives each window
+    // max in O(N).
     const int fillBins = std::max(1, static_cast<int>(kFillHz / hzPerBin));
+    const int reach = std::min(fillBins, N - 1);
     m_filledScratch.resizeForOverwrite(N);
+    m_windowScratch.resizeForOverwrite(N);
+    int* const window = m_windowScratch.data();
+    int head = 0;
+    int tail = 0;
+    int nextBin = 0;
     for (int j = 0; j < N; ++j) {
-        float mx = binsDbm[j];
-        for (int k = 1; k <= fillBins; ++k) {
-            if (j - k >= 0) { mx = std::max(mx, binsDbm[j - k]); }
-            if (j + k <  N) { mx = std::max(mx, binsDbm[j + k]); }
+        for (const int last = std::min(N - 1, j + reach); nextBin <= last; ++nextBin) {
+            while (tail > head && binsDbm[window[tail - 1]] <= binsDbm[nextBin]) { --tail; }
+            window[tail++] = nextBin;
         }
-        m_filledScratch[j] = mx;
+        while (window[head] < j - reach) { ++head; }
+        m_filledScratch[j] = binsDbm[window[head]];
     }
 
     // ── Contiguous-region detection on the filled spectrum ────────────────
-    // The inVoice mask is applied at REGION level for voice-width signals only.
+    // The voice-range mask is applied at REGION level for voice-width signals only.
     // Narrow carriers (QRM tones) are scanned across the full visible spectrum
     // because interference does not respect band-plan boundaries.
     int i = 0;
@@ -210,14 +223,13 @@ QVector<DetectedVoiceSignal> VoiceSignalDetector::detect(
 
         const bool isUsb = (mode == QStringLiteral("USB"));
         if (isNarrow) {
-            // Narrow carrier (continuous tone, staggered OFDM QRM, etc.).
-            // Report as a single entry without 2.7 kHz voice splitting.
+            // Narrow carrier (continuous tone, staggered OFDM QRM, etc.):
+            // one entry at its peak bin.
             tryAppend(frame, results, start, end, mode);
         } else if (widthHz > kVoiceMaxHz) {
-            // Wideband interference (OTH radar, broadcast splatter, etc.).
-            // Too wide to be voice — emit ONE entry at the region centre so it
-            // is tracked as a single QRM source rather than exploding into many
-            // 2.7 kHz voice chunks that clutter the panadapter.
+            // Wideband interference (OTH radar, broadcast splatter, etc.) is too
+            // wide to be voice: one entry at the region center, tracked as a
+            // single QRM source.
             const float pk = *std::max_element(binsDbm.constBegin() + start,
                                                binsDbm.constBegin() + end + 1);
             if (pk >= noiseFloor + kMinPeakAboveFloorDb) {

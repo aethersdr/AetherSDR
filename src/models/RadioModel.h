@@ -2561,6 +2561,9 @@ private:
     // WDSP-averaged; Icom: a CI-V sweep). Where rows get integrated is open in
     // RFC #5782 — do not add an accumulator here until it lands.
     QHash<int, qint64> m_backendWfLastRowNs;
+    // Backend pan indexes whose latest spectrum frame had a non-finite bin, so
+    // a run of dropped frames logs once.
+    QSet<int> m_backendNonFiniteSpectrumPans;
     // Pre-seed default only; 100 is the top of the 1..100 rate control and
     // matches SpectrumWidget's m_wfLineDuration default (#4606).
     static constexpr int kBackendDefaultWfRate = 100;

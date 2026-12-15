@@ -19,6 +19,21 @@ void setBins(QVector<float>& bins, int first, int pastLast, float dbm)
     std::fill(bins.begin() + first, bins.begin() + pastLast, dbm);
 }
 
+// A reused detector must return exactly what a new one returns.
+void expectSameAsFresh(VoiceSignalDetector& reused, const QVector<float>& bins, int expected)
+{
+    const auto got = reused.detect(bins, kCenterMhz, kBandwidthMhz);
+    const auto want = VoiceSignalDetector().detect(bins, kCenterMhz, kBandwidthMhz);
+    QCOMPARE(want.size(), expected);
+    QCOMPARE(got.size(), want.size());
+    for (qsizetype i = 0; i < want.size(); ++i) {
+        QCOMPARE(got[i].freqMhz, want[i].freqMhz);
+        QCOMPARE(got[i].peakDbm, want[i].peakDbm);
+        QCOMPARE(got[i].widthHz, want[i].widthHz);
+        QCOMPARE(got[i].mode, want[i].mode);
+    }
+}
+
 } // namespace
 
 class VoiceSignalDetectorTest : public QObject {
@@ -38,6 +53,22 @@ private Q_SLOTS:
         QCOMPARE(detected.size(), 1);
         QVERIFY(detected.front().widthHz >= 1800.0);
         QCOMPARE(detected.front().peakDbm, -106.0f);
+    }
+
+    void fillsFourHundredHertzEachSideWithinTheFrame()
+    {
+        QVector<float> bins(kBinCount, kFloorDbm);
+        bins[5] = -90.0f;
+        bins[1000] = -90.0f;
+        bins[kBinCount - 5] = -90.0f;
+        VoiceSignalDetector detector;
+
+        // 10 Hz bins: each tone widens by 40 bins a side, clipped at the edges.
+        const auto tones = detector.detect(bins, kCenterMhz, kBandwidthMhz, {}, kFloorDbm);
+        QCOMPARE(tones.size(), 3);
+        QCOMPARE(tones[0].widthHz, 460.0);
+        QCOMPARE(tones[1].widthHz, 810.0);
+        QCOMPARE(tones[2].widthHz, 450.0);
     }
 
     void splitsOnlyAfterAnEightDecibelValley()
@@ -75,6 +106,9 @@ private Q_SLOTS:
         QCOMPARE(detector.detect(bins, kCenterMhz, kBandwidthMhz, ssb, kFloorDbm).size(), 1);
         QVERIFY(detector.detect(bins, kCenterMhz, kBandwidthMhz, digital, kFloorDbm).isEmpty());
         QCOMPARE(detector.detect(bins, kCenterMhz, kBandwidthMhz, {}, kFloorDbm).size(), 1);
+        // Ranges that all miss the pan still mask; only an empty list means the whole pan.
+        const QVector<QPair<double, double>> otherBand{{7.125, 7.300}};
+        QVERIFY(detector.detect(bins, kCenterMhz, kBandwidthMhz, otherBand, kFloorDbm).isEmpty());
 
         bins.fill(kFloorDbm);
         bins[700] = -90.0f;
@@ -140,7 +174,9 @@ private Q_SLOTS:
         const auto full = detector.detect(bins, kCenterMhz, kBandwidthMhz, ssb);
         QCOMPARE(full.size(), 1);
 
-        QVERIFY(detector.detect(QVector<float>(19, kFloorDbm), kCenterMhz, kBandwidthMhz).isEmpty());
+        // Without the size guard, 19 strong bins would be one wideband marker.
+        QVERIFY(detector.detect(QVector<float>(19, -80.0f), kCenterMhz, kBandwidthMhz, {},
+                                kFloorDbm).isEmpty());
         QVERIFY(detector.detect(bins, kCenterMhz, 0.0).isEmpty());
         QVERIFY(detector.detect(QVector<float>(500, kFloorDbm), kCenterMhz, kBandwidthMhz, ssb).isEmpty());
 
@@ -149,6 +185,42 @@ private Q_SLOTS:
         QCOMPARE(fullAgain.front().freqMhz, full.front().freqMhz);
         QCOMPARE(fullAgain.front().widthHz, full.front().widthHz);
         QCOMPARE(fullAgain.front().peakDbm, full.front().peakDbm);
+    }
+
+    void growsScratchAfterASmallFrame()
+    {
+        VoiceSignalDetector detector;
+        QVERIFY(detector.detect(QVector<float>(500, kFloorDbm), kCenterMhz, kBandwidthMhz).isEmpty());
+
+        // A percentile taken from the first 500 bins alone would sit 20 dB
+        // high and gate out the signal at bin 1400.
+        QVector<float> bins(kBinCount, kFloorDbm);
+        setBins(bins, 0, 500, kFloorDbm + 20.0f);
+        setBins(bins, 1400, 1620, -88.0f);
+        expectSameAsFresh(detector, bins, 2);
+    }
+
+    void growsTheWindowScratchForAFallingFrame()
+    {
+        VoiceSignalDetector detector;
+        QVERIFY(detector.detect(QVector<float>(500, kFloorDbm), kCenterMhz, kBandwidthMhz).isEmpty());
+
+        // A falling ramp keeps every bin of the fill window queued, so the
+        // window scratch is used to its full frame length.
+        QVector<float> bins(kBinCount);
+        for (int i = 0; i < kBinCount; ++i) { bins[i] = -60.0f - 0.05f * static_cast<float>(i); }
+        expectSameAsFresh(detector, bins, 1);
+    }
+
+    void shrinksScratchForASmallerFrame()
+    {
+        VoiceSignalDetector detector;
+        // Leaves 2000 very low values in the percentile scratch.
+        QVERIFY(detector.detect(QVector<float>(kBinCount, -150.0f), kCenterMhz, kBandwidthMhz).isEmpty());
+
+        QVector<float> bins(500, kFloorDbm);
+        setBins(bins, 200, 260, -100.0f);
+        expectSameAsFresh(detector, bins, 1);
     }
 };
 

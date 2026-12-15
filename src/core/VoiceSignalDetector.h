@@ -8,9 +8,11 @@
 
 namespace AetherSDR {
 
-// A voice-bandwidth SSB signal detected in a single FFT frame.
+// A signal region detected in a single FFT frame.
 struct DetectedVoiceSignal {
-    double  freqMhz;   // carrier edge frequency (left for USB, right for LSB)
+    double  freqMhz;   // wideband: region center; a segment of 1.8 kHz or more:
+                       // peak snapped to the whole kHz on its carrier side;
+                       // a narrower segment: its peak bin
     float   peakDbm;   // loudest bin within the region
     QString mode;      // "USB" or "LSB"
     double  widthHz;   // detected bandwidth (useful for QRM notch width)
@@ -20,12 +22,15 @@ struct DetectedVoiceSignal {
 // (PHONE, SSB, USB, AM, FM/RPT).
 bool isVoiceSegmentLabel(const QString& label);
 
-// Reuses scratch storage for successive FFT frames from one panadapter.
+// Detects signals in one panadapter's FFT frames. The scratch buffers make an
+// instance single-pan and single-thread.
 class VoiceSignalDetector {
 public:
-    // Empty voice ranges allow detections across the pan. Without a measured
-    // floor, use the frame's 10th percentile. USB and LSB override the
-    // energy-asymmetry heuristic.
+    // Reports a region at least 6 dB above the floor (after a ±400 Hz gap fill)
+    // whose peak is at least 13 dB above it. With voice ranges, a region of
+    // 1.8 kHz or more must touch one. 1.8-8 kHz regions split once at an 8 dB
+    // valley; wider ones give one marker at their center. Without a measured
+    // floor, the frame's 10th percentile is used. USB/LSB override the heuristic.
     QVector<DetectedVoiceSignal> detect(
         const QVector<float>& binsDbm,
         double centerMhz,
@@ -38,8 +43,10 @@ private:
     struct Frame;
     static void tryAppend(const Frame& frame, QVector<DetectedVoiceSignal>& results,
                           int lo, int hi, const QString& mode);
-    QVector<float> m_sortedScratch;
+    QVector<float> m_percentileScratch;
+    QVector<QPair<double, double>> m_panRangesScratch;
     QVector<bool> m_inVoiceScratch;
+    QVector<int> m_windowScratch;
     QVector<float> m_filledScratch;
 };
 
