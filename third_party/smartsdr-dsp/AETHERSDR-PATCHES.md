@@ -43,8 +43,8 @@ Local changes:
   includes so the helper builds on macOS, Linux, and Windows.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
-- Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`
-  but does not provide usable unnamed POSIX semaphores.
+- Added an Apple-only shim for unnamed POSIX semaphores. The helper resolves
+  these operations through the shim's private symbols.
 - Added `aether_vocoder_backend.*` as a thin ThumbDV-only wrapper for the
   vocoder calls used by the local helper.
 - Applied CodeQL hardening to vendored runtime code that is compiled into the

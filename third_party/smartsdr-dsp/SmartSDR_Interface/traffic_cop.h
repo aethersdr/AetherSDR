@@ -38,10 +38,6 @@
 #include "aether_tcp_frame_buffer.h"
 #include <time.h>
 
-#if defined(__APPLE__)
-int sem_timedwait(sem_t* sem, const struct timespec* absolute_timeout);
-#endif
-
 typedef struct _recieve
 {
     char* recv_buf;

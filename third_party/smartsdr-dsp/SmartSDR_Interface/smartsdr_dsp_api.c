@@ -31,12 +31,12 @@
  *
  * ************************************************************************** */
 
-#include <semaphore.h>
 #include <unistd.h>
 
 #include <sys/prctl.h>
 
 #include "common.h"
+#include "aether_sem_compat.h"
 #include "digital_voice_mode_registry.h"
 #include "discovery_client.h"
 #include "hal_listener.h"

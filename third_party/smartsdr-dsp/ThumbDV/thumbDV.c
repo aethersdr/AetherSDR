@@ -54,6 +54,7 @@
 #include <netinet/in.h>
 
 #include "common.h"
+#include "aether_sem_compat.h"
 #include "datatypes.h"
 #include "hal_buffer.h"
 
