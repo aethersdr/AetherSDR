@@ -1674,6 +1674,13 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
                 stopBeacon(tr("Stopped: transmitter unkeyed"));
             }
         });
+        // Emitted after the expiry has invalidated the armed request; the latch
+        // may already be clear by the next tick, so the cause is kept here.
+        connect(m_radioModel, &RadioModel::txTimeoutExpired, this, [this] {
+            if (m_beaconArmed && !m_beaconTransmitting) {
+                m_beaconStoppedByTimeout = true;
+            }
+        });
         // Both signals: connectionStateChanged carries the radio identity change
         // (capabilities are already published by then), and
         // hostModulationChanged covers a mid-session capability republish but
@@ -2156,7 +2163,7 @@ QString PskReporterMapDialog::beaconTimeoutLatchProblem() const
     return tr("Transmit is held after a time-out: release every PTT input, then arm the beacon again.");
 }
 
-QString PskReporterMapDialog::beaconTimeoutProblem() const
+QString PskReporterMapDialog::beaconTimeoutProblem()
 {
     if (m_radioModel == nullptr) {
         return {};
@@ -2299,19 +2306,34 @@ void PskReporterMapDialog::updateBeaconState()
         return;
     }
     if (!m_beaconRequest.valid()) {
-        m_beaconStoppedByTimeout = m_beaconStoppedByTimeout || m_radioModel->txTimeoutLatched();
-        if (m_beaconStoppedByTimeout && !m_beaconTransmitting) {
-            const QString status = tr("Stopped: %1").arg(beaconTimeoutLatchProblem());
-            const TransmitModel& tx = m_radioModel->transmitModel();
-            if (tx.isTransmitting() || tx.isTuning()) {
-                // An invalidation can arrive before the radio reports RX.
-                // Keep waiting here without restoring the borrowed filter.
-                setBeaconStatus(status);
-                return;
+        const QPointer<PskReporterMapDialog> self(this);
+        const bool hostLatched = m_radioModel->refreshTxTimeoutLatch();
+        if (!self) {
+            return;
+        }
+        const TransmitModel& tx = m_radioModel->transmitModel();
+        switch (WsprBeacon::invalidatedRequest(m_beaconTransmitting,
+                                               tx.isTransmitting() || tx.isTuning(),
+                                               m_beaconStoppedByTimeout, hostLatched)) {
+        case WsprBeacon::InvalidatedRequest::WaitForReceive: {
+            const QString waiting = m_beaconStoppedByTimeout
+                ? tr("Transmit time-out · waiting for receive")
+                : tr("Stopping · waiting for receive");
+            if (m_beaconStatus->text() != waiting) {
+                announceBeaconStatus(waiting);
             }
-            stopBeacon(status);
-        } else {
+            return;
+        }
+        case WsprBeacon::InvalidatedRequest::StopLatched:
+            stopBeacon(tr("Stopped: %1").arg(beaconTimeoutLatchProblem()));
+            return;
+        case WsprBeacon::InvalidatedRequest::StopTimedOut:
+            stopBeacon(tr("Stopped: the transmit time-out ended the transmission. "
+                          "Arm the beacon again."));
+            return;
+        case WsprBeacon::InvalidatedRequest::Stop:
             stopBeacon(tr("Stopped: original TX request is no longer valid"));
+            return;
         }
         return;
     }

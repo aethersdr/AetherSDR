@@ -75,8 +75,10 @@ private:
     void stopBeacon(const QString& status,
                     BeaconStopOutcome outcome = BeaconStopOutcome::Interrupted);
     void updateBeaconState();
-    // Empty when neither the radio's nor the host's time-out would cut a frame.
-    QString beaconTimeoutProblem() const;
+    // Empty when the host time-out is not latched and neither the radio's nor
+    // the host's time-out would cut a frame. It refreshes the latch as
+    // admission does, which can emit RadioModel::txTimeoutLatchChanged.
+    QString beaconTimeoutProblem();
     QString beaconTimeoutLatchProblem() const;
     void setBeaconStatus(const QString& text, const char* colourToken = "color.accent.warning");
     void announceBeaconStatus(const QString& text, const char* colourToken = "color.accent.warning");

@@ -175,6 +175,23 @@ void testSampleTimingAndTailSilence()
               && WsprBeacon::slotDecision(true, true, true) == Slot::Defer,
           "idle and sufficient keys; busy and sufficient still defers");
 
+    // An armed beacon whose request was invalidated (#7644).
+    using Invalidated = WsprBeacon::InvalidatedRequest;
+    check(WsprBeacon::invalidatedRequest(true, true, false, false) == Invalidated::Stop
+              && WsprBeacon::invalidatedRequest(true, true, true, true) == Invalidated::Stop,
+          "the beacon's own over stops at once");
+    check(WsprBeacon::invalidatedRequest(false, true, true, true) == Invalidated::WaitForReceive
+              && WsprBeacon::invalidatedRequest(false, true, true, false) == Invalidated::WaitForReceive
+              && WsprBeacon::invalidatedRequest(false, true, false, false) == Invalidated::WaitForReceive,
+          "nothing borrowed is restored during another producer's over, whatever invalidated it");
+    check(WsprBeacon::invalidatedRequest(false, false, false, false) == Invalidated::Stop
+              && WsprBeacon::invalidatedRequest(false, false, false, true) == Invalidated::Stop,
+          "an invalidation that was not a time-out stops with the generic reason");
+    check(WsprBeacon::invalidatedRequest(false, false, true, true) == Invalidated::StopLatched,
+          "an idle transmitter with the latch still held names the latch");
+    check(WsprBeacon::invalidatedRequest(false, false, true, false) == Invalidated::StopTimedOut,
+          "an idle transmitter whose latch already cleared names the time-out, not the latch");
+
     const WsprBeacon::EncodeResult encoded =
         WsprBeacon::encode(QStringLiteral("K1ABC"),
                            QStringLiteral("FN42"), 37);

@@ -61,9 +61,9 @@ public:
         return TimeoutShortfall::None;
     }
 
-    // The slot-boundary preflight. A busy transmitter is
-    // waited out first: a refusal restores the borrowed TX filter, which must
-    // not reach the radio during another producer's over.
+    // The slot-boundary preflight. A busy transmitter is waited out first: a
+    // refusal restores the borrowed TX filter, which must not reach the radio
+    // during another producer's over.
     enum class SlotDecision { Key, Defer, StopBusy, StopTimeout };
     static constexpr SlotDecision slotDecision(bool transmitterBusy, bool deferralsLeft,
                                                bool timeoutsSufficient)
@@ -71,6 +71,19 @@ public:
         if (transmitterBusy) { return deferralsLeft ? SlotDecision::Defer : SlotDecision::StopBusy; }
         if (!timeoutsSufficient) { return SlotDecision::StopTimeout; }
         return SlotDecision::Key;
+    }
+
+    // A beacon whose request is no longer valid. Its own over stops at once;
+    // otherwise nothing borrowed is restored until the transmitter is idle.
+    // A time-out names the latch only while the latch still holds.
+    enum class InvalidatedRequest { Stop, WaitForReceive, StopLatched, StopTimedOut };
+    static constexpr InvalidatedRequest invalidatedRequest(bool beaconKeyed, bool transmitterBusy,
+                                                           bool timedOut, bool hostLatched)
+    {
+        if (beaconKeyed) { return InvalidatedRequest::Stop; }
+        if (transmitterBusy) { return InvalidatedRequest::WaitForReceive; }
+        if (!timedOut) { return InvalidatedRequest::Stop; }
+        return hostLatched ? InvalidatedRequest::StopLatched : InvalidatedRequest::StopTimedOut;
     }
 
     using Symbols = std::array<uint8_t, kSymbolCount>;
