@@ -21,6 +21,7 @@ namespace AetherSDR {
 
 class RadioModel;
 class AudioEngine;
+class SliceModel;
 
 // Transmit bring-up instrument: drives the whole TX chain against one radio
 // (no simulator, no second receiver) and reports what every stage did.
@@ -126,6 +127,10 @@ private:
     // ---- control-plane stages (no DSP, no meters) ----
     void stageModeMap();
     void stageTuning(const Options& o);
+    SliceModel* diagnosticSlice() const;
+    bool setDiagnosticFrequency(double mhz);
+    bool setDiagnosticMode(const QString& mode);
+    void restoreDiagnosticSlice();
 
     // ---- meter stages, LAST ----
     void stageMeterInventory();
@@ -273,6 +278,9 @@ private:
     KeyObserver m_onKey;
     int m_keyRefusals = 0;   // keys the radio refused; reported, never ignored
     QJsonArray m_stages;
+
+    struct SliceRunState;
+    SliceRunState* m_sliceRun = nullptr;
 
     // ---- keyed-RF evidence, accumulated across every stage that keys ----
     //

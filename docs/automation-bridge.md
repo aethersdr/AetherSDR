@@ -1415,6 +1415,13 @@ and the noise gate is searched too. A two-minute `meters` run is not a hang. Use
 groundwave carrier below S9, or the attenuator in front of a strong one. Each stage
 restores the slice, squelch, processor and front end it changed.
 
+### Slice state during `radiocert`
+
+The diagnostic restores frequency and mode independently on the original slice
+and session. Operator changes take priority over the diagnostic's remaining
+tuning and mode probes. The `restore` stage reports the controls it requested
+back to their original values and gives a reason for any skipped writes.
+
 ### `radiocert persist`
 
 `radiocert persist` returns a **read-only persistence snapshot**, also allowed in
