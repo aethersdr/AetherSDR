@@ -10,6 +10,7 @@
 #include <QtEndian>
 #include <QVector>
 #include <algorithm>
+#include <atomic>
 #include <barrier>
 #include <cmath>
 #include <utility>
@@ -122,6 +123,7 @@ Run run(const std::vector<QByteArray>& packets, const std::vector<int>& order,
     return runAt(packets, arrivals, plc);
 }
 
+// ThreadSanitizer catches a GUI-thread PLC map access here; a plain run checks delivery.
 void daxRetirementDuringSpeakerDecode()
 {
     constexpr int kIterations = 256;
@@ -131,6 +133,7 @@ void daxRetirementDuringSpeakerDecode()
     QObject::connect(&stream, &PanadapterStream::pcmFrameReady,
         [&decoded](const PcmFrame&) { ++decoded; });
 
+    std::atomic<bool> fed{false};
     std::barrier start(2);
     std::thread worker([&] {
         start.arrive_and_wait();
@@ -140,9 +143,11 @@ void daxRetirementDuringSpeakerDecode()
             qToBigEndian<quint32>(kStream + i, reinterpret_cast<uchar*>(datagram.data()) + 4);
             VitaSequenceLossLogTestAccess::feed(stream, datagram, i);
         }
+        fed.store(true);
     });
     start.arrive_and_wait();
-    for (int i = 0; i < kIterations; ++i) {
+    // Churn until the worker finishes, so the two threads always overlap.
+    for (int i = 0; i < kIterations || !fed.load(); ++i) {
         stream.registerDaxStream(kDaxStream, 1);
         stream.unregisterDaxStream(kDaxStream);
     }
