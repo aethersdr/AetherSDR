@@ -97,9 +97,9 @@ import transaction commits.
    `migrated_key_count`, `source_path`, `source_mtime`, `source_sha256`),
    commit. Any failure rolls back and the session runs read-only from the
    parsed XML values; the import retries next launch.
-3. **The XML stays in place as a frozen snapshot.** Downgrade contract is
-   snapshot-only: an older release finds its file (settings-as-of-upgrade-day)
-   and runs normally. If it saves into the file, the next new-version launch
+3. **The XML stays in place as a frozen snapshot of ordinary settings.** The
+   downgrade contract is snapshot-only. An older release finds the ordinary
+   settings as of upgrade day. If it saves into the file, the next new-version launch
    detects the changed hash and shows a one-time "changes were not carried
    forward" notice — no silent merging in either direction. A hand-deleted DB
    re-imports the snapshot (restore-to-upgrade-day fallback).
@@ -108,8 +108,16 @@ import transaction commits.
 
 ## Credentials (never in the database)
 
-The store must never contain a credential — QtKeychain (service `"AetherSDR"`)
-is the only persistent credential store. The import performs the **exodus**:
+QtKeychain (service `"AetherSDR"`) is the only persistent credential store.
+
+After importing, startup removes known credentials from the legacy XML and
+its `.bak`, `.tmp` and `.corrupt` siblings. This cleanup also runs against
+already-migrated stores without importing historical credentials again. If the
+keychain write fails, the newly imported credential stays session-only and
+the legacy copy is still removed (#7857). The importer journals the scrubbed
+source hash before replacing the file so a restart can distinguish a completed
+cleanup from a genuine edit by an older release. The import moves credentials
+to these keychain entries.
 
 | Legacy location | Destination |
 |---|---|

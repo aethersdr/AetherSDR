@@ -493,24 +493,22 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
     auto& settings = AppSettings::instance();
     // A password diverted by the XML import (RFC #4603) normally reaches the
     // keychain during the import; the session vault covers a failed write.
-    QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
-        legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
+    const QString legacy = settings.takeSessionCredential(mqttKeychainKey());
     if (!legacy.isEmpty()) {
+        settings.setSessionCredential(mqttKeychainKey(), legacy);
         m_passEdit->setText(legacy);
         auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
         job->setAutoDelete(true);
+        job->setInsecureFallback(false);
         job->setKey(mqttKeychainKey());
         job->setTextData(legacy);
         connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
             if (j->error() != QKeychain::NoError) {
                 qCWarning(lcMqtt) << "MqttSettingsDialog: keychain migration write failed:"
                                   << j->errorString()
-                                  << "- legacy plaintext entry preserved for retry";
+                                  << "— password retained for this session";
                 return;
             }
-            AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-            AppSettings::instance().save();
             qCInfo(lcMqtt) << "MqttSettingsDialog: migrated MQTT password to keychain";
         });
         job->start();
@@ -536,9 +534,7 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
     // No keychain: session-only (RFC #4603 — credentials never persist in the
     // settings store). take + set keeps it available for later dialog opens.
     auto& settings = AppSettings::instance();
-    QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
-        legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
+    const QString legacy = settings.takeSessionCredential(mqttKeychainKey());
     if (!legacy.isEmpty()) {
         settings.setSessionCredential(mqttKeychainKey(), legacy);
         qCWarning(lcMqtt) << "MqttSettingsDialog: HAVE_KEYCHAIN not set - MQTT "
@@ -550,10 +546,8 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
 
 void MqttSettingsDialog::savePasswordToKeychain(const QString& password)
 {
+    AppSettings::instance().setSessionCredential(mqttKeychainKey(), password);
 #ifdef HAVE_KEYCHAIN
-    AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-    AppSettings::instance().save();
-
     if (password.isEmpty()) {
         auto* job = new QKeychain::DeletePasswordJob(mqttKeychainService());
         job->setAutoDelete(true);
@@ -571,6 +565,7 @@ void MqttSettingsDialog::savePasswordToKeychain(const QString& password)
 
     auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
     job->setAutoDelete(true);
+    job->setInsecureFallback(false);
     job->setKey(mqttKeychainKey());
     job->setTextData(password);
     connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
@@ -581,14 +576,9 @@ void MqttSettingsDialog::savePasswordToKeychain(const QString& password)
     });
     job->start();
 #else
-    // No keychain: session-only (RFC #4603 — never a plaintext copy in the
-    // settings store). Any stale legacy row is cleared while we're here.
     qCWarning(lcMqtt) << "MqttSettingsDialog: HAVE_KEYCHAIN not set - MQTT "
                          "password is session-only and must be re-entered "
                          "next launch";
-    AppSettings::instance().setSessionCredential(mqttKeychainKey(), password);
-    AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-    AppSettings::instance().save();
 #endif
 }
 

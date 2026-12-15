@@ -5,6 +5,7 @@
 
 #include <qt6keychain/keychain.h>
 
+#include <QEvent>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QPushButton>
@@ -24,6 +25,32 @@ void check(bool condition, const char* message)
         std::fprintf(stderr, "FAIL: %s\n", message);
         ++g_failures;
     }
+}
+
+void verifySessionPasswordSurvivesKeychainFailure()
+{
+    QKeychain::TestControl::reset();
+    auto& settings = AppSettings::instance();
+    const QString password = QStringLiteral("synthetic-imported-credential");
+    settings.setSessionCredential(mqttKeychainKey(), password);
+    saveMqttConnectionEnabled(true);
+    MqttApplet applet;
+    QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
+    applet.restoreConnectionState();
+    check(connectSpy.count() == 1 && connectSpy.first().at(3).toString() == password,
+          "the imported session password is available to the broker connection");
+    auto* pendingWrite = QKeychain::TestControl::pendingWrite;
+    check(pendingWrite && !pendingWrite->insecureFallback(),
+          "a keychain retry must forbid plaintext fallback");
+    if (pendingWrite) {
+        QKeychain::TestControl::pendingWrite = nullptr;
+        pendingWrite->finish(QKeychain::NoBackendAvailable);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    check(settings.takeSessionCredential(mqttKeychainKey()) == password
+              && !settings.contains(QStringLiteral("MqttPass")),
+          "MQTT Settings can still obtain the imported password from the session vault");
+    saveMqttConnectionEnabled(false);
 }
 
 QPushButton* findEnableButton(MqttApplet& applet)
@@ -49,6 +76,7 @@ int main(int argc, char** argv)
     }
     QApplication app(argc, argv);
     AppSettings::instance().load();
+    verifySessionPasswordSurvivesKeychainFailure();
 
     // 1. Fresh/disabled profile: constructing MqttApplet and restoring state
     //    must not touch the OS keychain.

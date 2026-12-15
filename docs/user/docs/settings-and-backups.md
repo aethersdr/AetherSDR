@@ -65,8 +65,8 @@ Radio-specific state for radios that do not remember it themselves (for example 
 
 > **Upgrading from an older version:** releases before the SQLite store kept settings in an XML file, `AetherSDR.settings`. On the first launch of a newer version:
 >
-> - The XML file is imported automatically and verified key by key, then **left in place, untouched**, as a frozen snapshot of your settings on upgrade day.
-> - The MQTT password, the automation-bridge token and the Copy Assist remote API key are moved out of the settings and into the OS keychain.
+> - The XML file is imported automatically and verified key by key. AetherSDR keeps ordinary settings in the snapshot and removes known passwords and tokens from the XML and its recovery copies. It also cleans up snapshots from earlier imports.
+> - AetherSDR moves imported credentials such as the MQTT password, the automation-bridge token and the Copy Assist remote API key to the OS keychain. If the keychain is unavailable, those credentials work for the current session. Enter them again after restarting.
 > - If you roll back to an older release, it finds your settings as they were on upgrade day. Changes made in the newer version stay with the newer version.
 > - If an older release then writes to the XML file, the next launch of the newer version shows a one-time notice that those changes were not carried forward. Settings are never merged in either direction.
 

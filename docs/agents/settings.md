@@ -42,8 +42,10 @@ Rules that come with the store:
   exodus, the export sanitizer, the `setValue()` seam guard, and the CLI, so
   add new credentials THERE. Follow the patterns in
   `MqttSettings`/`AutomationBridgeSettings`/`CopyAssistSettings`.
-- The legacy XML file (`AetherSDR.settings`) is a **frozen snapshot** from the
-  one-time import — never write to it, never delete it outside Reset Settings.
+- The legacy XML file (`AetherSDR.settings`) is a **frozen snapshot** of ordinary
+  settings from the one-time import. The startup migration strips known
+  credentials from it and its recovery copies (#7857). Only Reset Settings
+  deletes these files.
 - Pre-`QApplication` code reads via `SettingsBootstrap::readValue()` and paths
   come from `SettingsPaths` — never hand-build a config path.
 - The `AetherSDR --config <list|get|set|unset|export|features|path>` CLI
