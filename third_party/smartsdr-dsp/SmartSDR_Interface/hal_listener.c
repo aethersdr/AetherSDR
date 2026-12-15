@@ -87,6 +87,9 @@ static pthread_t _hal_listen_thread;
 static vita_packet_sequence_tracker _input_packet_sequences;
 static BOOL _diag_vita_timing = FALSE;
 
+_Static_assert(sizeof(vita_if_data) >= ETH_FRAME_LEN,
+	"VITA receive storage must hold the full socket read");
+
 enum {
 	VITA_TIMING_STREAMS = 8U,
 	VITA_TIMING_REPORT_INTERVALS = 188U
@@ -114,7 +117,7 @@ static vita_timing_entry _vita_timing_entries[VITA_TIMING_STREAMS];
 //static Thread _hal_counter_thread;
 
 // prototypes
-static void _hal_ListenerParsePacket(uint8* packet, int32 length, struct sockaddr_in* sender);
+static void _hal_ListenerParsePacket(VitaIFData packet, int32 length, struct sockaddr_in* sender);
 static void _hal_ListenerProcessWaveformPacket(VitaIFData p, uint32 stream_id, int32 length, struct sockaddr_in* sender);
 
 static vita_timing_entry* _hal_TimingEntry(uint32 stream_id)
@@ -530,7 +533,7 @@ static void _hal_ListenerProcessWaveformPacket(VitaIFData p, uint32 stream_id, i
 	uint32 packet_frames = hal_VitaIFPacketPayloadSize(p)/buf_desc->sample_size;
 
 	// verify the frames fit in the actual packet size
-	if(packet_frames * 8 > length - 28)
+	if(packet_frames * 8U > (uint32)(length - 28))
 	{
 		output( "\033[91mIncoming packet size (%d) smaller than vita header claims\033[m\n", length);
 		//HAL_update_count(htonl(p->stream_id), htonl(p->class_id_h), htonl(p->class_id_l),length,HAL_STATUS_WFM_SIZE_WRONG, INPUT, AUD, sender->sin_addr.s_addr, sender->sin_port);
@@ -612,7 +615,7 @@ static struct timeval timeout;
 //! Allocates a buffer and receives one packet.
 //! /param buffer Buffer to be allocated and populated with packet data
 //! /returns Number of bytes read if successful, otherwise an error (recvfrom)
-static BOOL _hal_ListenerRecv(uint8* buffer, int32* len, struct sockaddr_in* sender_addr)
+static BOOL _hal_ListenerRecv(VitaIFData buffer, int32* len, struct sockaddr_in* sender_addr)
 {
 	socklen_t addr_len = sizeof(struct sockaddr_in);
 
@@ -695,7 +698,7 @@ static void* _hal_ListenerLoop(void* param)
 //	thread_setRunning(_hal_listen_thread);
 
 	struct sockaddr_in sender;
-	uint8 buf[ETH_FRAME_LEN];
+	vita_if_data packet;
 	prctl(PR_SET_NAME, "DV-halListener");
 
 	while(!hal_listen_abort)
@@ -707,8 +710,8 @@ static void* _hal_ListenerLoop(void* param)
 		while (!success && !hal_listen_abort)
 		{
 			memset(&sender,0,sizeof(struct sockaddr_in));
-			memset(&buf,0,ETH_FRAME_LEN);
-			success = _hal_ListenerRecv(buf, &length, &sender);
+			memset(&packet, 0, sizeof(packet));
+			success = _hal_ListenerRecv(&packet, &length, &sender);
 		}
 
 		if (!hal_listen_abort)
@@ -727,7 +730,7 @@ static void* _hal_ListenerLoop(void* param)
 
 			// length was reasonable -- lets try to parse the packet
 			//precisionTimerLap("HAL Listener Parse Packet");
-			_hal_ListenerParsePacket(buf, length, &sender);
+			_hal_ListenerParsePacket(&packet, length, &sender);
 		}
 	}
 
@@ -735,15 +738,13 @@ static void* _hal_ListenerLoop(void* param)
 	return NULL;
 }
 
-static void _hal_ListenerParsePacket(uint8* packet, int32 length, struct sockaddr_in* sender)
+static void _hal_ListenerParsePacket(VitaIFData p, int32 length, struct sockaddr_in* sender)
 {
 	//Stream s;
 
 	// make sure packet is long enough to inspect for VITA header info
 	if(length < 28)
 		return;
-
-	VitaIFData p = (VitaIFData) packet;
 
 	// does this packet have our OUI?
 	if(htonl(p->class_id_h) != 0x00001C2D)
@@ -759,7 +760,7 @@ static void _hal_ListenerParsePacket(uint8* packet, int32 length, struct sockadd
 	{
 		return;
 	}
-	if (aether_vita_packet_validate(packet, (size_t)length, host_stream_id) != 0)
+	if (aether_vita_packet_validate((const uint8*)p, (size_t)length, host_stream_id) != 0)
 	{
 		return;
 	}

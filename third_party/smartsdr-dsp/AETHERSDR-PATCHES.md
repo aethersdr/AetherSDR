@@ -128,6 +128,8 @@ Local changes:
   waveform input. The adopted helper announced port 5000 for input but replied
   from a separate unbound socket; current FlexRadio and FreeDV waveform clients
   use one announced socket bidirectionally.
+- Receive waveform datagrams into typed VITA storage while retaining the
+  Ethernet-frame read limit and the actual datagram length used for admission.
 - Added persisted, validated MYCALL/suffix/URCALL/RPT1/RPT2/message launch
   configuration and focused sanitizer-backed modem, lifecycle, queue, VITA, and
   process tests.
