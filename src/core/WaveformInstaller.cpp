@@ -38,6 +38,13 @@ QList<const WaveformInstaller*>& liveInstallers()
     return list;
 }
 
+// The radio has listed a legacy package's header Version with a leading "v"
+// (docs/architecture/digital-voice-thumbdv-waveform.md, live findings).
+QString withoutVersionPrefix(const QString& version)
+{
+    return version.startsWith(QLatin1Char('v'), Qt::CaseInsensitive) ? version.mid(1) : version;
+}
+
 struct ContainerIdentity {
     QString name;
     QString version;
@@ -92,12 +99,21 @@ public:
         }
         std::array<Bytef, 32 * 1024> scratch;
         while (size > 0) {
+            if (m_memberEnded) {
+                // Concatenated gzip members are one stream (RFC 1952 section 2.2).
+                if (m_stream.avail_in == 0 || inflateReset(&m_stream) != Z_OK) {
+                    return false;
+                }
+                m_memberEnded = false;
+            }
             const uInt count = static_cast<uInt>(qMin<qint64>(size, scratch.size()));
             m_stream.next_out = destination ? reinterpret_cast<Bytef*>(destination) : scratch.data();
             m_stream.avail_out = count;
             const int status = inflate(&m_stream, Z_NO_FLUSH);
             const uInt produced = count - m_stream.avail_out;
-            if (produced == 0 || (status != Z_OK && status != Z_STREAM_END)) {
+            if (status == Z_STREAM_END) {
+                m_memberEnded = true;
+            } else if (status != Z_OK || produced == 0) {
                 return false;
             }
             size -= produced;
@@ -105,17 +121,21 @@ public:
             if (destination) {
                 destination += produced;
             }
-            if (status == Z_STREAM_END) {
-                return size == 0;
-            }
         }
         return true;
+    }
+
+    bool atEnd() const
+    {
+        return m_gzip ? m_initialized && m_memberEnded && m_stream.avail_in == 0
+                      : m_position == m_data.size();
     }
 
 private:
     const QByteArray& m_data;
     const bool m_gzip;
     bool m_initialized{false};
+    bool m_memberEnded{false};
     qint64 m_position{0};
     z_stream m_stream{};
 };
@@ -172,7 +192,9 @@ QHash<QString, QByteArray> imageMetadata(const QByteArray& data, bool gzip)
             return {};
         }
     }
-    return {};
+    // Some writers omit the end-of-archive blocks; running out of data at a
+    // header boundary is still a complete archive.
+    return archive.atEnd() ? files : QHash<QString, QByteArray>{};
 }
 
 QString ociBlobPath(const QJsonValue& descriptor)
@@ -199,9 +221,28 @@ ContainerIdentity containerIdentity(const QByteArray& data, bool gzip)
         }
     } else {
         const QJsonObject index = QJsonDocument::fromJson(files.value(QStringLiteral("index.json"))).object();
-        for (const QJsonValue& image : index.value(QStringLiteral("manifests")).toArray()) {
-            const QJsonObject manifest = QJsonDocument::fromJson(files.value(ociBlobPath(image))).object();
-            configs.append(ociBlobPath(manifest.value(QStringLiteral("config"))));
+        QJsonArray descriptors = index.value(QStringLiteral("manifests")).toArray();
+        // A multi-platform or attested build nests one image index; its
+        // attestation manifests carry no waveform labels, and a save of one
+        // platform can list others whose blobs it left out.
+        for (int depth = 0; depth < 2 && !descriptors.isEmpty(); ++depth) {
+            QJsonArray nested;
+            for (const QJsonValue& descriptor : descriptors) {
+                if (descriptor.toObject().value(QStringLiteral("annotations")).toObject()
+                        .value(QStringLiteral("vnd.docker.reference.type")).toString()
+                    == QLatin1String("attestation-manifest")) {
+                    continue;
+                }
+                const QJsonObject blob = QJsonDocument::fromJson(files.value(ociBlobPath(descriptor))).object();
+                if (blob.contains(QStringLiteral("manifests"))) {
+                    for (const QJsonValue& inner : blob.value(QStringLiteral("manifests")).toArray()) {
+                        nested.append(inner);
+                    }
+                } else if (blob.contains(QStringLiteral("config"))) {
+                    configs.append(ociBlobPath(blob.value(QStringLiteral("config"))));
+                }
+            }
+            descriptors = nested;
         }
     }
 
@@ -258,14 +299,52 @@ WaveformInstaller::WaveformInstaller(RadioModel* model, QObject* parent)
     liveInstallers().append(this);
     m_idleTimeout.setSingleShot(true);
     connect(&m_idleTimeout, &QTimer::timeout, this, [this] {
-        finishOperation(m_activeGeneration, false, m_confirmingDeployment
-            ? tr("The waveform image was sent, but the radio did not confirm that it started %1. "
-                 "An image of the same name and version may already be on the radio.").arg(m_waveformName)
-            : tr("Waveform upload timed out while waiting for data."));
+        if (!m_confirmingDeployment) {
+            finishOperation(m_activeGeneration, false, tr("Waveform upload timed out while waiting for data."));
+            return;
+        }
+        // The radio may skip a package whose name and version it already lists
+        // without sending a status, so its list tells that from a failed install.
+        const bool container = m_packageKind == PackageKind::Docker;
+        std::optional<QString> listed;
+        if (m_model && !m_waveformName.isEmpty()) {
+            for (const FlexWaveformEntry& entry : m_model->flexWaveformModel().waveforms()) {
+                if (entry.isContainer == container && entry.name == m_waveformName) {
+                    listed = entry.version;
+                    if (packageVersionMatches(entry.version)) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (listed && packageVersionMatches(*listed)) {
+            finishOperation(m_activeGeneration, true, container
+                ? tr("%1 %2 is already on the radio, which kept it instead of deploying the upload again.")
+                      .arg(m_waveformName, m_waveformVersion)
+                : tr("%1 %2 was already on the radio's installed list, and still is.").arg(m_waveformName, *listed));
+            return;
+        }
+        QString message;
+        if (!container) {
+            message = listed
+                ? tr("The waveform package was sent, but the radio still lists %1 %2.").arg(m_waveformName, *listed)
+                : tr("The waveform package was sent, but the radio did not list %1 as installed.")
+                      .arg(m_waveformName);
+        } else if (m_waveformName.isEmpty()) {
+            message = tr("The waveform image was sent, but the radio did not report a new or updated waveform. "
+                         "AetherSDR could not read the waveform's name from the package. An image of the same "
+                         "name and version may already be on the radio.");
+        } else {
+            message = tr("The waveform image was sent, but the radio did not confirm that it started %1. "
+                         "An image of the same name and version may already be on the radio.").arg(m_waveformName);
+        }
+        finishOperation(m_activeGeneration, false, message);
     });
     if (model) {
         connect(&model->flexWaveformModel(), &FlexWaveformModel::containerStatusReceived,
                 this, &WaveformInstaller::observeContainer);
+        connect(&model->flexWaveformModel(), &FlexWaveformModel::installedListReceived,
+                this, &WaveformInstaller::observeInstalledList);
         connect(model, &RadioModel::connectionStateChanged, this, [this] {
             if (isInstalling() && !m_model->controlSessionCurrent(m_session)) {
                 finishOperation(m_activeGeneration, false, tr("Original radio session ended during installation."));
@@ -276,7 +355,18 @@ WaveformInstaller::WaveformInstaller(RadioModel* model, QObject* parent)
 
 void WaveformInstaller::cancel()
 {
-    finishOperation(m_activeGeneration, false, tr("Waveform installation cancelled."));
+    QString message = tr("Waveform installation cancelled.");
+    if (m_confirmingDeployment && m_packageKind == PackageKind::Legacy) {
+        message = tr("Stopped waiting. The waveform package was already sent, so the radio may still install "
+                     "%1. Check the installed-waveform list.").arg(m_waveformName);
+    } else if (m_confirmingDeployment) {
+        message = m_waveformName.isEmpty()
+            ? tr("Stopped waiting. The waveform image was already sent, so the radio may still start the "
+                 "waveform. Check the installed-waveform list.")
+            : tr("Stopped waiting. The waveform image was already sent, so the radio may still start %1. "
+                 "Check the installed-waveform list.").arg(m_waveformName);
+    }
+    finishOperation(m_activeGeneration, false, message);
 }
 
 void WaveformInstaller::install(const QString& filePath, std::optional<RadioControlSession> session)
@@ -350,6 +440,8 @@ WaveformInstaller::PackagePreparationResult WaveformInstaller::preparePackage(
                 .arg(package.error);
             return result;
         }
+        result.waveformName = package.waveformName;
+        result.waveformVersion = package.version;
     } else {
         const ContainerIdentity identity = containerIdentity(data, isGzip);
         result.waveformName = identity.name;
@@ -401,6 +493,7 @@ void WaveformInstaller::beginInstall(const QString& filePath, PackageKind kind, 
 
     m_fileName = fileName;
     m_packageKind = kind;
+    snapshotWaveforms();
     m_uploadPort = 0;
     m_uploadConnected = false;
     m_activeGeneration = m_uploadState.begin(fileSize);
@@ -626,14 +719,7 @@ void WaveformInstaller::onBytesWritten(Generation generation,
 
     if (m_uploadState.complete(generation)) {
         qCDebug(lcWaveform) << "WaveformInstaller: upload complete";
-        if (m_packageKind == PackageKind::Docker) {
-            awaitDeployment(generation);
-        } else {
-            emit progressChanged(100, tr("Upload complete - installing on radio..."));
-            if (!alive || !m_uploadState.isCurrent(generation)) { return; }
-            finishOperation(generation, true,
-                tr("Legacy waveform bytes sent. Check the installed-waveform list for confirmation."));
-        }
+        awaitDeployment(generation);
         return;
     }
 
@@ -669,19 +755,109 @@ void WaveformInstaller::onError(Generation generation, QTcpSocket* socket)
                     tr("Upload failed: %1").arg(socket->errorString()));
 }
 
+void WaveformInstaller::snapshotWaveforms()
+{
+    m_containersBefore.clear();
+    m_legacyBefore.clear();
+    if (!m_model) {
+        return;
+    }
+    for (const FlexWaveformEntry& entry : m_model->flexWaveformModel().waveforms()) {
+        (entry.isContainer ? m_containersBefore : m_legacyBefore).insert(entry.name, entry.version);
+    }
+}
+
 void WaveformInstaller::observeContainer(const QString& name, const QString& version, bool removed)
 {
     const Generation generation = m_activeGeneration;
-    // The control status can reach the GUI before the final bytesWritten signal.
     if (m_packageKind != PackageKind::Docker || !m_uploadState.isCurrent(generation)
-        || m_uploadState.queuedBytes() != m_uploadState.totalBytes()
-        || !m_model || !m_model->controlSessionCurrent(m_session) || m_waveformName != name) {
+        || !m_model || !m_model->controlSessionCurrent(m_session)) {
         return;
     }
-    m_deploymentObserved = !removed && (m_waveformVersion.isEmpty() || m_waveformVersion == version);
-    if (m_confirmingDeployment && m_deploymentObserved) {
-        finishOperation(generation, true, tr("The radio reported that %1 started.").arg(name));
+    // The control status can reach the GUI before the final bytesWritten
+    // signal, but nothing reported before the last byte was queued is about
+    // this image.
+    if (m_uploadState.queuedBytes() != m_uploadState.totalBytes()) {
+        if (removed) {
+            m_containersBefore.remove(name);
+        } else {
+            m_containersBefore.insert(name, version);
+        }
+        return;
     }
+    if (!m_waveformName.isEmpty()) {
+        if (name != m_waveformName) {
+            return;
+        }
+        m_deploymentObserved = !removed && (m_waveformVersion.isEmpty() || m_waveformVersion == version);
+        m_observedName = name;
+    } else if (removed) {
+        if (name == m_observedName && version == m_observedVersion) {
+            m_deploymentObserved = false;
+        }
+    } else {
+        // The package's labels could not be read, so a container the radio
+        // did not already report at this version is taken as the upload's.
+        const auto before = m_containersBefore.constFind(name);
+        if (before != m_containersBefore.cend() && *before == version) {
+            return;
+        }
+        m_deploymentObserved = true;
+        m_observedName = name;
+        m_observedVersion = version;
+    }
+    if (m_confirmingDeployment && m_deploymentObserved) {
+        finishOperation(generation, true, confirmedMessage());
+    }
+}
+
+void WaveformInstaller::observeInstalledList()
+{
+    const Generation generation = m_activeGeneration;
+    if (m_packageKind != PackageKind::Legacy || !m_uploadState.isCurrent(generation)
+        || !m_model || !m_model->controlSessionCurrent(m_session)) {
+        return;
+    }
+    QHash<QString, QString> listed;
+    for (const FlexWaveformEntry& entry : m_model->flexWaveformModel().waveforms()) {
+        if (!entry.isContainer) {
+            listed.insert(entry.name, entry.version);
+        }
+    }
+    // A list sent before the last byte was queued says nothing about this package.
+    if (m_uploadState.queuedBytes() != m_uploadState.totalBytes()) {
+        m_legacyBefore = listed;
+        return;
+    }
+    const auto entry = listed.constFind(m_waveformName);
+    const auto before = m_legacyBefore.constFind(m_waveformName);
+    m_deploymentObserved = entry != listed.cend()
+        && (packageVersionMatches(*entry) || before == m_legacyBefore.cend() || *before != *entry);
+    m_observedName = m_waveformName;
+    if (m_confirmingDeployment && m_deploymentObserved) {
+        finishOperation(generation, true, confirmedMessage());
+    }
+}
+
+bool WaveformInstaller::packageVersionMatches(const QString& listed) const
+{
+    if (m_waveformVersion.isEmpty()) {
+        return false;
+    }
+    return m_packageKind == PackageKind::Legacy
+        ? withoutVersionPrefix(listed) == withoutVersionPrefix(m_waveformVersion)
+        : listed == m_waveformVersion;
+}
+
+QString WaveformInstaller::confirmedMessage() const
+{
+    if (m_packageKind == PackageKind::Legacy) {
+        return tr("The radio listed %1 as installed.").arg(m_observedName);
+    }
+    return m_waveformName.isEmpty()
+        ? tr("The radio reported that %1 started. AetherSDR couldn't read the waveform's name from the "
+             "package, so it took %1 to be this upload.").arg(m_observedName)
+        : tr("The radio reported that %1 started.").arg(m_observedName);
 }
 
 void WaveformInstaller::awaitDeployment(Generation generation)
@@ -690,21 +866,19 @@ void WaveformInstaller::awaitDeployment(Generation generation)
         finishOperation(generation, false, tr("Original radio session ended during installation."));
         return;
     }
-    if (m_waveformName.isEmpty()) {
-        finishOperation(generation, false,
-            tr("The waveform image was sent. AetherSDR could not identify the waveform in the package "
-               "to confirm that it started. Check the installed-waveform list."));
-        return;
-    }
     if (m_deploymentObserved) {
-        finishOperation(generation, true, tr("The radio reported that %1 started.").arg(m_waveformName));
+        finishOperation(generation, true, confirmedMessage());
         return;
     }
 
     m_confirmingDeployment = true;
     releaseTransfer(false);
     m_idleTimeout.start(kDeploymentTimeoutMs);
-    emit progressChanged(100, tr("Waiting for the radio to start %1...").arg(m_waveformName));
+    emit progressChanged(100, m_packageKind == PackageKind::Legacy
+        ? tr("Waiting for the radio to list %1...").arg(m_waveformName)
+        : m_waveformName.isEmpty()
+        ? tr("Waiting for the radio to start the waveform...")
+        : tr("Waiting for the radio to start %1...").arg(m_waveformName));
 }
 
 void WaveformInstaller::releaseTransfer(bool abortConnection)
@@ -738,6 +912,10 @@ void WaveformInstaller::finishOperation(Generation generation,
     m_deploymentObserved = false;
     m_waveformName.clear();
     m_waveformVersion.clear();
+    m_containersBefore.clear();
+    m_legacyBefore.clear();
+    m_observedName.clear();
+    m_observedVersion.clear();
     m_finishing = false;
     // Before finished(): a handler there may open a modal result box, and the
     // other windows shouldn't wait for it to close.

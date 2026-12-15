@@ -19,7 +19,14 @@ FlexWaveformModel::FlexWaveformModel(QObject* parent)
 void FlexWaveformModel::applyStatus(const WaveformStatusDelta& d)
 {
     switch (d.kind) {
-    case WaveformStatusDelta::Kind::InstalledList: applyInstalledList(d); return;
+    case WaveformStatusDelta::Kind::InstalledList: {
+        const QPointer<FlexWaveformModel> alive(this);
+        applyInstalledList(d);
+        if (alive) {
+            emit installedListReceived();
+        }
+        return;
+    }
     case WaveformStatusDelta::Kind::Container: {
         const QPointer<FlexWaveformModel> alive(this);
         applyContainer(d);

@@ -173,11 +173,16 @@ container (see [RADE Digital Voice](./rade-digital-voice.md)).
 Waveform installation stays with the radio connection that started it. If the
 radio reconnects while you choose or prepare the package, start the install
 again. Another firmware, profile or Radio DVK transfer must finish first.
-After a Docker waveform upload, AetherSDR waits up to 30 seconds for the radio
-to report that the container started. If the radio never confirms it, the
-install reports a failure. An image of the same name and version may still be
-stored on the radio after its container was removed. For a legacy waveform,
-check the installed-waveform list after the upload completes.
+After the upload, AetherSDR waits up to 30 seconds for the radio to confirm
+the waveform: a Docker container that started, or a legacy waveform in the
+radio's installed-waveform list. For a Docker image it looks for the waveform
+name and version in the image's labels. If it can't read them, any container
+the radio newly reports, or reports at a new version, counts. If the radio
+already has that waveform at that version, it keeps it and the install says
+so. Otherwise, if the radio never confirms it, the install reports a failure.
+An image of the same name and version may still be stored on the radio after
+its container was removed. If you cancel while AetherSDR is waiting, the
+package has already been sent, so the radio may still install it.
 
 ## Part 4 — Sign the radio in to your tailnet
 
