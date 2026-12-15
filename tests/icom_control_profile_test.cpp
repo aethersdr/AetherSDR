@@ -403,6 +403,13 @@ struct IcomCivBackendTestAccess {
     {
         return backend.m_civScheduler.m_queue.size();
     }
+
+    static bool noTunerActivity(const IcomCivBackend& backend)
+    {
+        return backend.m_civScheduler.idle()
+            && backend.m_lastOutboundCiv.isEmpty()
+            && !backend.m_tunerStatusPending;
+    }
 };
 } // namespace AetherSDR::icom
 
@@ -959,6 +966,19 @@ int main(int argc, char** argv)
         }
         const std::uint8_t addr = model->civAddress;
         const auto xfc = cmdReadTransmitFrequencyCheck(addr);
+        const bool hasTuner = std::string_view(name) != "IC-9700";
+        IcomCivBackend startup;
+        Access::prepareSession(startup, *model);
+        const RadioCapabilities caps = startup.capabilities();
+        check(caps.hasTuner == hasTuner && !caps.hasTunerMemories,
+              "Icom advertises a tuner only on equipped profiles and never Flex tuner memories");
+        Access::triggerConnectBurst(startup);
+        const auto tunerStartupPriority =
+            Access::queuedPriority(startup, cmdReadTuner(addr));
+        check(tunerStartupPriority == (hasTuner
+                  ? std::optional{IcomCivScheduler::Priority::Maintenance} : std::nullopt),
+              "startup queues tuner status at Maintenance priority only on equipped profiles");
+
         IcomCivBackend modePolls;
         Access::prepareSession(modePolls, *model);
         Access::setMode(modePolls, CivMode::Usb);
@@ -999,8 +1019,30 @@ int main(int argc, char** argv)
                   && Access::queuedFrame(modePolls, cmdReadRepeaterOffsetDirection(addr)) == duplex,
               "FM polls repeater access and supported duplex state");
 
-        if (std::string_view(name) == "IC-9700") {
+        if (!hasTuner) {
             check(!Access::pollsTuner(modePolls), "a tunerless profile never polls the tuner");
+            constexpr quint64 kTunerRequestId = 9700;
+            quint64 refusedId = 0;
+            IcomCivBackend legacy;
+            Access::prepareSession(legacy, *model);
+            QObject::connect(&legacy, &IRadioBackend::extensionError,
+                             [&refusedId](quint64 id, const QString&) { refusedId = id; });
+            legacy.invokeExtension(QStringLiteral("icom"), QStringLiteral("tuner.start"),
+                                   kTunerRequestId, {});
+            check(refusedId == kTunerRequestId && Access::noTunerActivity(legacy),
+                  "IC-9700 refuses the retired tuner extension before scheduling CI-V");
+
+            TxTestAuthority authority;
+            for (const bool start : {true, false}) {
+                IcomCivBackend tuner;
+                Access::prepareSession(tuner, *model);
+                tuner.setTransmitContext(authority.context);
+                tuner.setAtu(start, authority.operation);
+                Access::dispatchReady(tuner);
+                check(Access::noTunerActivity(tuner),
+                      start ? "IC-9700 tuner start leaves no transaction or pending tune"
+                            : "IC-9700 tuner bypass leaves no transaction or pending tune");
+            }
             continue;
         }
         IcomCivBackend groups;
