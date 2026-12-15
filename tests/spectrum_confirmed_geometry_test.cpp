@@ -1277,6 +1277,74 @@ int main(int argc, char** argv)
             mouse(widget, QEvent::MouseMove, 800, scaleY);
             mouse(widget, QEvent::MouseButtonRelease, 800, scaleY);
         }, "fixed span: frequency-scale drag has no range request or preview");
+
+        // A span that becomes fixed mid-gesture drops the gesture: nothing more
+        // is requested, and the owner's re-push of the radio's range lands.
+        const auto checkFixedMidGesture = [&](auto start, auto finish, const char* description) {
+            SpectrumWidget widget;
+            widget.resize(1000, 600);
+            widget.setBandwidthLimits(0.001, 1.0);
+            widget.setFrequencyRangeImmediate(14.100, 0.008);
+            int rangeRequests = 0;
+            int resyncs = 0;
+            QObject::connect(&widget, &SpectrumWidget::frequencyRangeChangeRequested,
+                &widget, [&](double, double) { ++rangeRequests; });
+            // Stands in for MainWindow::resyncPanGeometryToView(): the radio
+            // still holds 14.100 MHz and 8 kHz.
+            QObject::connect(&widget, &SpectrumWidget::panGeometryResyncNeeded,
+                &widget, [&] {
+                    ++resyncs;
+                    widget.setFrequencyRangeImmediate(14.100, 0.008);
+                });
+
+            start(widget);
+            const bool previewed = rangeRequests > 0 && !near(widget.bandwidthMhz(), 0.008);
+            const int beforeFixed = rangeRequests;
+            widget.setSpanControlPlacement(true, false, /*spanFixed=*/true);
+            finish(widget);
+            wait(450);
+            check(previewed && rangeRequests == beforeFixed && resyncs == 1
+                && near(widget.centerMhz(), 14.100) && near(widget.bandwidthMhz(), 0.008),
+                description);
+        };
+        const auto scaleRow = [](SpectrumWidget& widget) {
+            return (widget.spectrumPixelHeight()
+                + widget.height() - widget.waterfallPixelHeight()) / 2;
+        };
+        checkFixedMidGesture([&](SpectrumWidget& widget) {
+            mouse(widget, QEvent::MouseButtonPress, 700, scaleRow(widget));
+            mouse(widget, QEvent::MouseMove, 800, scaleRow(widget));
+        }, [&](SpectrumWidget& widget) {
+            mouse(widget, QEvent::MouseMove, 900, scaleRow(widget));
+            mouse(widget, QEvent::MouseButtonRelease, 900, scaleRow(widget));
+        }, "span fixed mid scale drag: the drag is dropped and the radio's range returns");
+        checkFixedMidGesture([](SpectrumWidget& widget) {
+            const QPointF point(750, 150);
+            QWheelEvent zoom(point, widget.mapToGlobal(point), {}, QPoint(0, -120),
+                Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&widget, &zoom);
+        }, [](SpectrumWidget&) {},
+            "span fixed while a Ctrl-wheel zoom settles: it is dropped and the radio's range returns");
+
+        // The scale strip offers a span drag only where one would work.
+        for (const bool spanFixed : {false, true}) {
+            SpectrumWidget widget;
+            widget.resize(1000, 600);
+            widget.setFrequencyRangeImmediate(14.100, 0.008);
+            widget.setSpanControlPlacement(true, false, spanFixed);
+            const QPointF local(700, scaleRow(widget));
+            QMouseEvent hover(QEvent::MouseMove, local, local,
+                widget.mapToGlobal(local.toPoint()), Qt::NoButton, Qt::NoButton,
+                Qt::NoModifier);
+            QApplication::sendEvent(&widget, &hover);
+            if (spanFixed) {
+                check(widget.cursor().shape() != Qt::SizeHorCursor,
+                    "fixed span: the frequency scale shows no resize cursor");
+            } else {
+                check(widget.cursor().shape() == Qt::SizeHorCursor,
+                    "unfixed baseline: the frequency scale shows the resize cursor");
+            }
+        }
     }
     {
         // #6883: while FFT frames present, a waterfall row and its scroll ride

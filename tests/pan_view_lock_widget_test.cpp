@@ -157,47 +157,91 @@ void testRangeGestures()
     }
 }
 
+// Stands in for MainWindow::resyncPanGeometryToView(): the radio still holds
+// kCenter and kSpan, and the owner pushes them back when the widget asks.
+void restoreOnResync(SpectrumWidget& widget, int& resyncs)
+{
+    QObject::connect(&widget, &SpectrumWidget::panGeometryResyncNeeded, &widget,
+                     [&widget, &resyncs] {
+                         ++resyncs;
+                         widget.setFrequencyRangeImmediate(kCenter, kSpan);
+                     });
+}
+
+int scaleRow(SpectrumWidget& widget)
+{
+    return (widget.spectrumPixelHeight() + widget.height() - widget.waterfallPixelHeight()) / 2;
+}
+
 // A zoom's final range command trails the gesture on a settle timer. Locking
-// inside that window sends it at once, so nothing moves the view afterward.
-void testLockLandsSettlingZoom()
+// inside that window drops it, and the view returns to the radio's range.
+void testLockDropsSettlingZoom()
 {
     SpectrumWidget widget;
     prepare(widget);
     Requests requests(widget);
+    int resyncs = 0;
+    restoreOnResync(widget, resyncs);
     ctrlWheel(widget);
+    const int beforeLock = requests.rangeChanges();
+    const bool zoomed = beforeLock > 0 && !near(widget.bandwidthMhz(), kSpan);
     widget.setViewLocked(true);
-    const int atLock = requests.rangeChanges();
     wait(450);
-    check(atLock > 0 && requests.rangeChanges() == atLock,
-          "locking mid-zoom lands the zoom at once; nothing is requested after the lock");
+    check(zoomed, "unlocked baseline: the Ctrl+wheel zoom was requested and previewed");
+    check(requests.rangeChanges() == beforeLock && resyncs == 1
+              && near(widget.centerMhz(), kCenter) && near(widget.bandwidthMhz(), kSpan),
+          "locking mid-zoom drops the zoom: nothing more is requested, the radio's range returns");
 }
 
 // A restore or the bridge can lock while a frequency-scale drag is in flight:
-// the drag ends there, so later mouse moves change nothing, and a release back
-// at the press point is still the end of a drag, not a click-to-tune.
-void testLockEndsSpanDrag()
+// the drag is dropped there, so later mouse moves change nothing, and a release
+// back at the press point is still the end of a drag, not a click-to-tune.
+void testLockDropsSpanDrag()
 {
     SpectrumWidget widget;
     prepare(widget);
     widget.setSingleClickTune(true);
     Requests requests(widget);
-    const int scaleY = (widget.spectrumPixelHeight()
-        + widget.height() - widget.waterfallPixelHeight()) / 2;
+    int resyncs = 0;
+    restoreOnResync(widget, resyncs);
+    const int scaleY = scaleRow(widget);
     mouse(widget, QEvent::MouseButtonPress, 400, scaleY);
     mouse(widget, QEvent::MouseMove, 460, scaleY);
     const double draggedSpan = widget.bandwidthMhz();
+    const int beforeLock = requests.rangeChanges();
     widget.setViewLocked(true);
-    const int atLock = requests.rangeChanges();
     mouse(widget, QEvent::MouseMove, 620, scaleY);
     mouse(widget, QEvent::MouseMove, 402, scaleY);
     mouse(widget, QEvent::MouseButtonRelease, 402, scaleY);
     wait(450);
-    check(!near(draggedSpan, kSpan) && atLock > 0,
+    check(!near(draggedSpan, kSpan) && beforeLock > 0,
           "unlocked baseline: the scale drag was changing the span");
-    check(near(widget.bandwidthMhz(), draggedSpan) && requests.rangeChanges() == atLock,
-          "locking mid-drag ends the span drag: later moves change and request nothing");
+    check(requests.rangeChanges() == beforeLock && resyncs == 1
+              && near(widget.centerMhz(), kCenter) && near(widget.bandwidthMhz(), kSpan),
+          "locking mid-drag drops the span drag: nothing more is requested, the radio's range returns");
     check(near(requests.clicked, 0.0),
           "locking mid-drag: the release back at the press point does not tune");
+}
+
+// The scale strip offers a span drag only where one would work.
+void testScaleCursor()
+{
+    for (const bool locked : {false, true}) {
+        SpectrumWidget widget;
+        prepare(widget);
+        widget.setViewLocked(locked);
+        const QPointF local(400, scaleRow(widget));
+        QMouseEvent hover(QEvent::MouseMove, local, local, widget.mapToGlobal(local.toPoint()),
+                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&widget, &hover);
+        if (locked) {
+            check(widget.cursor().shape() != Qt::SizeHorCursor,
+                  "locked: the frequency scale shows no resize cursor");
+        } else {
+            check(widget.cursor().shape() == Qt::SizeHorCursor,
+                  "unlocked baseline: the frequency scale shows the resize cursor");
+        }
+    }
 }
 
 void testSliceDrag()
@@ -318,8 +362,9 @@ int main(int argc, char** argv)
     TestSettingsProfile profile("pan-view-lock-widget");
     QApplication app(argc, argv);
     testRangeGestures();
-    testLockLandsSettlingZoom();
-    testLockEndsSpanDrag();
+    testLockDropsSettlingZoom();
+    testLockDropsSpanDrag();
+    testScaleCursor();
     testSliceDrag();
     testClickNearEdge();
     testButtons();

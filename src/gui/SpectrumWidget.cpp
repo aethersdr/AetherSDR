@@ -8711,15 +8711,9 @@ void SpectrumWidget::setViewLocked(bool locked)
         return;
     }
     if (locked) {
-        // A restore or the bridge can lock mid-gesture. A span drag ends here
-        // and a zoom still settling lands now, so nothing moves the view once
-        // it is locked; a pan drag already goes inert under the lock.
-        if (m_draggingBandwidth) {
-            endBandwidthDrag();
-            m_spotClickConsumed = true;  // the press began a drag, not a click
-        } else {
-            finishFrequencyRangeSettleUpdate();
-        }
+        // A restore or the bridge can lock mid-gesture. The span gesture is
+        // dropped, not landed; a pan drag already goes inert under the lock.
+        discardSpanGesture();
     }
     m_viewLocked = locked;
     if (m_viewLockBtn) {
@@ -11376,6 +11370,39 @@ void SpectrumWidget::endBandwidthDrag()
     finishFrequencyRangeSettleUpdate();
 }
 
+// The range can no longer change (the span became fixed or the view locked),
+// so the span gesture in flight requests nothing more. The owner re-pushes the
+// radio's geometry instead of the preview landing. Pan and VFO drags own the
+// view until their release, so the re-sync waits for them.
+void SpectrumWidget::discardSpanGesture()
+{
+    if (!frequencyRangeGestureActive() && !m_frequencyRangeCommandThrottle.hasPending()) {
+        return;
+    }
+    if (m_draggingBandwidth) {
+        m_draggingBandwidth = false;
+        m_spotClickConsumed = true;  // the press began a drag, not a click
+        setSpectrumCursor(Qt::CrossCursor);
+    }
+    m_frequencyRangeSettlePending = false;
+    m_frequencyRangePendingValid = false;
+    m_frequencyRangeCommandThrottle.clear();
+    for (QTimer* timer : {m_frequencyRangeSettleTimer, m_frequencyRangeCommandTimer}) {
+        if (timer) { timer->stop(); }
+    }
+    if (m_draggingPan || m_draggingVfo) {
+        deferIncomingRange(m_centerMhz, m_bandwidthMhz);
+        return;
+    }
+    commitFrequencyPreview();
+    emit panGeometryResyncNeeded();
+    if (m_dssZoomFloorSyncTimer) {
+        m_dssZoomFloorSyncTimer->stop();
+    }
+    armDssZoomFloorSyncAfterSettle();
+    emit frequencyRangeSettled(m_centerMhz, m_bandwidthMhz);
+}
+
 void SpectrumWidget::beginPanDrag(const QMouseEvent& press)
 {
     m_draggingPan = true;
@@ -11812,6 +11839,8 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         const QRect wfRect(0, wfY, width(), height() - wfY);
         if (waterfallLiveButtonRect(wfRect).contains(ev->position().toPoint())) {
             setSpectrumCursor(Qt::PointingHandCursor);
+        } else if (m_viewLocked || m_spanControlFixed) {
+            setSpectrumCursor(Qt::CrossCursor);  // the span drag is refused here
         } else {
             setSpectrumCursor(Qt::SizeHorCursor);
         }
