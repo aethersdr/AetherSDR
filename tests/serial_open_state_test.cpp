@@ -88,6 +88,7 @@ int main(int argc, char** argv)
     settings.setValue("SerialAutoOpen", "True");
     settings.setValue("SerialPortOpen", "False");
     check(controller.loadSettings(), "Auto-open alone must not attempt an open");
+    QCoreApplication::processEvents();
     check(observed.empty(), "Auto-open alone must leave the controller closed");
 
     settings.setValue("SerialPortOpen", "True");
