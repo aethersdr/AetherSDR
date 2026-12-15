@@ -6022,6 +6022,14 @@ target_link_libraries(linux_install_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(linux_install_test PROPERTIES AUTOMOC ON)
 add_test(NAME linux_install_test COMMAND linux_install_test)
 
+# AppRun's bundled C++ runtime entry kept from programs the app starts, given
+# back to its own (BundledRuntime). Starts env(1) twice; no sockets.
+add_executable(bundled_runtime_test tests/bundled_runtime_test.cpp)
+target_include_directories(bundled_runtime_test PRIVATE src tests)
+target_link_libraries(bundled_runtime_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(bundled_runtime_test PROPERTIES AUTOMOC ON)
+add_test(NAME bundled_runtime_test COMMAND bundled_runtime_test)
+
 # MacInstall (RFC #5304 Phase 4): the bundle of the binary, the checks before
 # the swap (injected), the swap of the staged bundle for the installed one
 # with the previous version kept, and UpdateInstaller's prepareSwap and
@@ -6373,6 +6381,7 @@ add_test(NAME rx_playback_mute_owners_test COMMAND rx_playback_mute_owners_test)
 
 add_executable(digital_voice_waveform_process_test
     tests/digital_voice_waveform_process_test.cpp
+    src/core/BundledRuntime.cpp
     src/core/DigitalVoiceWaveformTelemetry.cpp
     src/core/DigitalVoiceWaveformProcess.cpp
     src/core/DigitalVoiceModeRegistry.cpp
@@ -6406,6 +6415,7 @@ add_test(NAME mode_cycle_test COMMAND mode_cycle_test)
 add_executable(dstar_model_test
     tests/dstar_model_test.cpp
     src/models/DStarModel.cpp
+    src/core/BundledRuntime.cpp
     src/core/DigitalVoiceWaveformTelemetry.cpp
     src/core/DigitalVoiceWaveformProcess.cpp
     src/core/DigitalVoiceModeRegistry.cpp
@@ -7490,6 +7500,19 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME codeql_coverage_guard
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_codeql_coverage.py)
+    # The AppImage legs' glibc-floor gate (tools/check_appimage_abi.py), from
+    # injected readelf reports plus one real DT_RELR ELF where cc can link it.
+    # No sockets.
+    add_test(NAME appimage_abi_check_test
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_appimage_abi.py)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # packaging/linux/AppRun's host-or-bundled libstdc++ choice, run in a
+        # scratch tree with stand-in libraries and a stub ldconfig. No sockets.
+        add_test(NAME apprun_runtime_choice_test
+                 COMMAND ${PYTHON3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/apprun_runtime_choice_test.py)
+    endif()
     add_test(NAME aether_mcp_field_mapping
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_aether_mcp.py)
