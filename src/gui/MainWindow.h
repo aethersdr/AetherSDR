@@ -1660,7 +1660,7 @@ private:
     // SerialPortOpen request setting.
     bool                  m_serialPortOpen{false};
     QString               m_serialPortDevice;
-    QString               m_serialPortError;      // empty unless the last open failed
+    QString               m_serialPortError;      // empty unless the last open failed or the device was lost
     int                   m_serialPortErrorCode{0};
     int                   m_serialPortFailureKind{0};  // SerialOpenFailureKind
     QString               m_serialPortGroup;
@@ -1670,7 +1670,8 @@ private:
     void handleSerialConnectionState(bool open, const QString& device,
                                      const QString& error, int nativeCode,
                                      int failureKind, const QString& group);
-    void showSerialOpenError(const SerialOpenFailure& failure);
+    void showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                             const QString& summary);
 #endif
     QTimer               m_flexCoalesceTimer;
     double               m_flexTargetMhz{-1.0};
