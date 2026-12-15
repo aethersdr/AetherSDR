@@ -1,8 +1,9 @@
 // radiocert must not report a reading it never took (#7083, #7084).
 //
 // Socket-free: the stages run against a RadioModel with a backend installed for
-// test and an AudioEngine that is constructed and never started. No
-// TxController is given, so every key is refused and nothing can transmit.
+// test and an AudioEngine that is constructed and never started. The backend
+// never starts a transport, so every key is refused and nothing can transmit,
+// including in the one case that gives the run a TxController.
 
 #include "core/RadioCertification.h"
 #include "core/AudioEngine.h"
@@ -11,6 +12,7 @@
 #include "core/PcmFrame.h"
 #include "models/MeterModel.h"
 #include "models/RadioModel.h"
+#include "models/TxController.h"
 #include "TestSettingsProfile.h"
 
 #include <QCoreApplication>
@@ -205,6 +207,9 @@ void testMetersWithoutTransmitPermission()
         check(radio.isConnected() && radio.backendCanTransmit() == backendCanTransmit,
               "fixture: connected backend has the intended transmit capability");
 
+        // Defined and never fed, so the inventory has to say why it was not exercised.
+        defineMeter(radio.meterModel(), 1, "TX", "MICPEAK", "dBFS");
+
         constexpr int kPower = 37;
         constexpr int kMicGain = 27;
         radio.transmitModel().setRfPower(kPower);
@@ -217,8 +222,14 @@ void testMetersWithoutTransmitPermission()
                 || radio.transmitModel().rfPower() != kPower;
         });
         monitor.start(5);
+        // The timer only ticks while the run spins; an RF power write is caught
+        // where it happens.
+        QObject::connect(&radio.transmitModel(), &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int) { touchedTxSettings = true; });
 
         RadioCertification cert(&radio, &audio);
+        bool keyedByRun = false;
+        cert.setKeyObserver([&](bool on, const auto&, bool) { keyedByRun |= on; });
         RadioCertification::Options options;
         options.phase = RadioCertification::Phase::Meters;
         options.settleMs = 30;
@@ -226,29 +237,80 @@ void testMetersWithoutTransmitPermission()
         const QJsonObject report = cert.run(options);
         monitor.stop();
 
-        check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0,
+        check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0 && !keyedByRun,
               "meters without transmit permission makes no key attempt");
         check(!touchedTxSettings && audio.pcMicGain() == kMicGain
               && radio.transmitModel().rfPower() == kPower,
               "receive-only meters leaves PC mic gain and RF power alone throughout");
-        check(stageNamed(cert, QStringLiteral("control-plane")).isEmpty(),
-              "receive-only meters skips the transmit dial setup");
+        check(stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+                  && stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+              "receive-only meters skips the transmit dial setup and preconditions");
         const QString expectedReason = backendCanTransmit
             ? QStringLiteral("transmit is not authorized for this run")
             : QStringLiteral("the backend is receive-only");
-        for (const QString& id : {QStringLiteral("meter-scale"), QStringLiteral("control-effect")}) {
-            const QJsonObject stage = stageNamed(cert, id);
-            check(stage.value(QStringLiteral("status")).toString() == QStringLiteral("skipped")
-                  && stage.value(QStringLiteral("observation")).toString() == expectedReason
-                  && stage.value(QStringLiteral("measured")).toObject().isEmpty(),
-                  "keyed meter stage reports skipped with its reason and no measurements");
-        }
+        const QJsonObject meterScale = stageNamed(cert, QStringLiteral("meter-scale"));
+        check(meterScale.value(QStringLiteral("status")).toString() == QStringLiteral("skipped")
+                  && meterScale.value(QStringLiteral("observation")).toString() == expectedReason
+                  && meterScale.value(QStringLiteral("measured")).toObject().isEmpty(),
+              "meter-scale reports skipped with its reason and no measurements");
+        const QJsonObject controlEffect = stageNamed(cert, QStringLiteral("control-effect"));
+        const QJsonObject effect = controlEffect.value(QStringLiteral("measured")).toObject();
+        check(!controlEffect.isEmpty() && !controlEffect.contains(QStringLiteral("status"))
+                  && !controlEffect.contains(QStringLiteral("concern"))
+                  && effect.value(QStringLiteral("micGainExercised")).toBool(true) == false
+                  && effect.value(QStringLiteral("micGainNotExercised")).toString() == expectedReason
+                  && !effect.contains(QStringLiteral("micGain100Dbfs")),
+              "control-effect skips only its keyed mic-gain half, with the reason");
+        check(effect.contains(QStringLiteral("rfGainExercised")),
+              "control-effect still runs its receive-only RF gain probe");
         check(!stageNamed(cert, QStringLiteral("control-domain")).isEmpty()
               && !stageNamed(cert, QStringLiteral("front-end-interlock")).isEmpty()
               && !stageNamed(cert, QStringLiteral("squelch-scale")).isEmpty()
               && !stageNamed(cert, QStringLiteral("meter-inventory")).isEmpty(),
               "the non-keying meter stages still report results");
+        const QString inventoryConcern = stageNamed(cert, QStringLiteral("meter-inventory"))
+                                             .value(QStringLiteral("concern")).toString();
+        check(inventoryConcern.contains(QStringLiteral("the keyed meter checks were skipped because ")
+                                        + expectedReason)
+                  && !inventoryConcern.contains(QStringLiteral("Re-run with drive up")),
+              "the inventory names the skip instead of advising more drive");
     }
+}
+
+void testMetersWithTransmitPermissionKeepsKeyedStages()
+{
+    // Authorized: the keyed stages and their setup run. The backend never starts
+    // a transport, so every key is refused before anything leaves the process.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = true;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    radio.transmitModel().setRfPower(37);
+    AudioEngine audio;
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Meters;
+    options.settleMs = 30;
+    options.maxRfPowerPercent = 20;
+    const QJsonObject report = cert.run(options);
+
+    check(report.value(QStringLiteral("radio")).toObject()
+                  .value(QStringLiteral("rfPowerClampedFromPercent")).toInt(-1) == 37
+              && radio.transmitModel().rfPower() == 37,
+          "authorized meters clamps RF power for the run and restores it");
+    check(!stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+          "authorized meters establishes the transmit dial");
+    for (const QString& id : {QStringLiteral("meter-scale"), QStringLiteral("control-effect")}) {
+        const QJsonObject stage = stageNamed(cert, id);
+        check(!stage.isEmpty() && !stage.contains(QStringLiteral("status")),
+              "authorized meters runs the keyed stage");
+    }
+    const QJsonObject effect = stageNamed(cert, QStringLiteral("control-effect"))
+                                   .value(QStringLiteral("measured")).toObject();
+    check(effect.contains(QStringLiteral("micGain100Dbfs"))
+              && !effect.contains(QStringLiteral("micGainNotExercised")),
+          "authorized meters runs the mic-gain half of control-effect");
 }
 
 void testMeterScaleStage()
@@ -488,6 +550,7 @@ int main(int argc, char** argv)
     testMeterScaleJudgement();
     testMeterScaleStage();
     testMetersWithoutTransmitPermission();
+    testMetersWithTransmitPermissionKeepsKeyedStages();
     testDspLivenessRefused();
 
     std::printf("\n%d checks failed\n", failures);

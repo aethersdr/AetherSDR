@@ -565,7 +565,7 @@ bool RadioCertification::keyedRfConfirmed() const
 // Meter stages. LAST, because nothing above may depend on them.
 // ---------------------------------------------------------------------------
 
-void RadioCertification::stageControlEffect(const Options& o)
+void RadioCertification::stageControlEffect(const Options& o, const QString& micSkipReason)
 {
     // CONTROLS ARE CERTIFIED BY THEIR EFFECT, NEVER BY READBACK.
     //
@@ -604,40 +604,45 @@ void RadioCertification::stageControlEffect(const Options& o)
         return s2.value(QStringLiteral("micPeakDbfs")).toDouble(-999.0);
     };
 
-    // What the engine had, not the saved PcMicGain: a host-modulating radio
-    // keeps its own level (gui/PcMicGain.h).
-    const int restoreMic = m_audio->pcMicGain();
-    const double micFull = keyedMicPeak(100);
-    const double micHalf = keyedMicPeak(50);
-    m_audio->setPcMicGain(restoreMic);
-
-    // Halving a linear gain is -6.02 dB. This is arithmetic, not a guess about
-    // the radio, which is what makes it a usable threshold on hardware nobody
-    // has characterised.
-    const double micDelta = micFull - micHalf;
-
     // This stage does not exercise the RF power slider. A halving stimulus is
     // unusable on HL2: the gateware decodes only the drive register's top nibble
     // (44 % and 50 % both map to nibble 7), and HL2FilterE3 is nonlinear, so the
     // ratio doesn't cancel (measured −4.44 dB for 100→50 %, −2.33 dB for 50→25 %).
     // The power row is certified by monotonicity instead.
-    QJsonObject m{
-        {QStringLiteral("micGain100Dbfs"), micFull},
-        {QStringLiteral("micGain50Dbfs"), micHalf},
-        {QStringLiteral("micGainDeltaDb"), micDelta},
-        {QStringLiteral("micGainExpectedDb"), -6.02},
-        {QStringLiteral("rfPowerExercised"), false},
-    };
-
+    QJsonObject m{{QStringLiteral("rfPowerExercised"), false}};
     QStringList problems;
-    if (micFull < -998.0 || micHalf < -998.0)
-        problems << QStringLiteral("no mic peak reading — cannot certify mic gain by effect");
-    else if (std::fabs(micDelta - 6.02) > 1.5)
-        problems << QStringLiteral(
-            "halving mic gain moved the transmitted level by %1 dB, not the 6.0 dB "
-            "a linear halving must produce — the control and the meter disagree "
-            "about what the gain is")
-            .arg(micDelta, 0, 'f', 1);
+
+    // Only the mic-gain half keys. A run that cannot transmit skips it, writes
+    // no mic gain, and still runs the receive-only RF gain probe below.
+    if (!micSkipReason.isEmpty()) {
+        m[QStringLiteral("micGainExercised")] = false;
+        m[QStringLiteral("micGainNotExercised")] = micSkipReason;
+    } else {
+        // What the engine had, not the saved PcMicGain: a host-modulating radio
+        // keeps its own level (gui/PcMicGain.h).
+        const int restoreMic = m_audio->pcMicGain();
+        const double micFull = keyedMicPeak(100);
+        const double micHalf = keyedMicPeak(50);
+        m_audio->setPcMicGain(restoreMic);
+
+        // Halving a linear gain is -6.02 dB. This is arithmetic, not a guess about
+        // the radio, which is what makes it a usable threshold on hardware nobody
+        // has characterised.
+        const double micDelta = micFull - micHalf;
+        m[QStringLiteral("micGain100Dbfs")] = micFull;
+        m[QStringLiteral("micGain50Dbfs")] = micHalf;
+        m[QStringLiteral("micGainDeltaDb")] = micDelta;
+        m[QStringLiteral("micGainExpectedDb")] = -6.02;
+
+        if (micFull < -998.0 || micHalf < -998.0)
+            problems << QStringLiteral("no mic peak reading — cannot certify mic gain by effect");
+        else if (std::fabs(micDelta - 6.02) > 1.5)
+            problems << QStringLiteral(
+                "halving mic gain moved the transmitted level by %1 dB, not the 6.0 dB "
+                "a linear halving must produce — the control and the meter disagree "
+                "about what the gain is")
+                .arg(micDelta, 0, 'f', 1);
+    }
 
     // RF gain, certified by effect, no family gate. Seam path: rfGainChanged ->
     // RadioModel::setPanRfGainFor -> backend (HL2: MetisClient::setLnaGainDb, AD9866
@@ -1731,7 +1736,11 @@ void RadioCertification::stageMeterInventory()
     }
     if (!inconclusive.isEmpty()) {
         QString why;
-        if (m_keyRefusals > 0 && !anyKeyedWindow) {
+        const bool keyedStagesSkipped = !anyKeyedWindow && !m_keyedSkipReason.isEmpty();
+        if (keyedStagesSkipped) {
+            why = QStringLiteral("the keyed meter checks were skipped because %1")
+                      .arg(m_keyedSkipReason);
+        } else if (m_keyRefusals > 0 && !anyKeyedWindow) {
             // A refused action reads as a broken subject. Name the refusal,
             // because it is the actionable fact and the meters are not the
             // subject of it.
@@ -1787,8 +1796,10 @@ void RadioCertification::stageMeterInventory()
                          : QStringLiteral("this run produced no confirmed RF"))
             + inconclusive.join(QStringLiteral(", "))
             + QStringLiteral(". ") + why
-            + QStringLiteral(". Re-run with drive up and into a load before "
-                             "concluding anything about them");
+            + (keyedStagesSkipped
+                   ? QString()
+                   : QStringLiteral(". Re-run with drive up and into a load before "
+                                    "concluding anything about them"));
         concern = concern.isEmpty() ? lead : lead + QStringLiteral(". ") + concern;
     }
 
@@ -3114,6 +3125,7 @@ QJsonObject RadioCertification::run(const Options& o)
     m_keyedDrivePercentMax = -1;
     m_renderedWhileKeyed = QJsonObject{};
     m_keyRefusals = 0;
+    m_keyedSkipReason.clear();
 
     const auto meterTxSkipReason = [this]() -> QString {
         if (!m_radio || !m_radio->isConnected()) {
@@ -3271,26 +3283,28 @@ QJsonObject RadioCertification::run(const Options& o)
 
         // Each stage spins the event loop, so check the captured authorization
         // again before preparing the next stimulus.
-        const auto runKeyedStage = [&](const QString& id, const QString& title, auto stage) {
+        const auto keyedSkipReason = [&] {
             const QString reason = useTxSetup ? meterTxSkipReason() : initialMeterSkipReason;
-            if (reason.isEmpty()) {
-                (this->*stage)(o);
-                return;
+            if (!reason.isEmpty() && m_keyedSkipReason.isEmpty()) {
+                m_keyedSkipReason = reason;
             }
+            return reason;
+        };
+        if (const QString reason = keyedSkipReason(); reason.isEmpty()) {
+            stageMeterScale(o);
+        } else {
             m_stages.append(QJsonObject{
-                {QStringLiteral("id"), id},
-                {QStringLiteral("title"), title},
+                {QStringLiteral("id"), QStringLiteral("meter-scale")},
+                {QStringLiteral("title"),
+                 QStringLiteral("Meters read the right NUMBER, not just a number")},
                 {QStringLiteral("status"), QStringLiteral("skipped")},
                 {QStringLiteral("observation"), reason},
                 {QStringLiteral("measured"), QJsonObject{}},
             });
-        };
-        runKeyedStage(QStringLiteral("meter-scale"),
-                      QStringLiteral("Meters read the right NUMBER, not just a number"),
-                      &RadioCertification::stageMeterScale);
-        runKeyedStage(QStringLiteral("control-effect"),
-                      QStringLiteral("Controls are certified by their effect, not readback"),
-                      &RadioCertification::stageControlEffect);
+        }
+        // Only the mic-gain half of control-effect keys; its RF gain probe receives.
+        stageControlEffect(o, keyedSkipReason());
+        // After the keyed stages: a TX meter has no value until something has transmitted.
         stageMeterInventory();
     }
 

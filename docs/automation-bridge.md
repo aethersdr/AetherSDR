@@ -1389,10 +1389,26 @@ verification on a separate receiver.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
-`radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below and reports the
-meter inventory. On a receive-only backend or with bridge TX permission off,
-it skips the transmit dial setup, `meter-scale`, and `control-effect`. The two
-keyed stages report `status: "skipped"` and give the reason in `observation`.
+`radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below, then
+`meter-scale` and `control-effect`, then the meter inventory. `meter-scale` and
+the mic-gain half of `control-effect` key; the RF gain and AGC-T half of
+`control-effect` only receives. When the radio is disconnected, the backend is
+receive-only, or the run has no transmit authorization (bridge TX permission
+off), the run skips the keyed work and the transmit dial setup and
+`preconditions` stages that prepare it:
+
+- `meter-scale` reports `status: "skipped"` with the reason in `observation` and
+  an empty `measured`.
+- `control-effect` still runs its RF gain probe and reports
+  `micGainExercised: false` with the reason in `micGainNotExercised`. It writes
+  no mic gain.
+- The inventory names the reason for any transmit meter it could not judge.
+
+A run that skips from the start applies no RF power clamp, so
+`rfPowerClampedFromPercent` is null, and `radio.frequencyMhz` and `radio.mode`
+name the dial the keyed work would have used. The check repeats before
+`meter-scale` and before the mic-gain half, so `radiocert all` skips them for the
+same reasons, for example on a receive-only backend.
 
 | Stage | What it does | Concern when |
 |---|---|---|
