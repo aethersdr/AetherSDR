@@ -2873,6 +2873,21 @@ add_test(NAME stage_tab_bar_drag_test COMMAND stage_tab_bar_drag_test)
 set_tests_properties(stage_tab_bar_drag_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(aethertx_control_accessibility_test
+    tests/aethertx_control_accessibility_test.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqParamRow.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(aethertx_control_accessibility_test PRIVATE src)
+target_link_libraries(aethertx_control_accessibility_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME aethertx_control_accessibility_test COMMAND aethertx_control_accessibility_test)
+set_tests_properties(aethertx_control_accessibility_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(comp_makeup_fader_test
     tests/comp_makeup_fader_test.cpp
     src/gui/ClientCompMeter.cpp
