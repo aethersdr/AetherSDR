@@ -76,6 +76,11 @@ type recordingPacketConn struct {
 }
 
 func (c *recordingPacketConn) WriteTo(data []byte, peer net.Addr) (int, error) {
+	// ClientOut is a gonet.UDPConn in production, whose WriteTo asserts
+	// *net.UDPAddr unchecked.
+	if _, ok := peer.(*net.UDPAddr); !ok {
+		return 0, errors.New("WriteTo needs a *net.UDPAddr")
+	}
 	c.writes++
 	c.data, c.peer = bytes.Clone(data), peer
 	return len(data), nil
@@ -122,4 +127,28 @@ func TestToClientInjectsWhatFitsAndFallsBack(t *testing.T) {
 	checkFallback([]byte("refused by injection"), 2)
 	r.Inject = nil
 	checkFallback([]byte("injection unavailable"), 3)
+}
+
+// An IPv6 destination is never injected as an IPv4 packet; toClient sends
+// it through ClientOut6, and fails cleanly when the node has no IPv6 socket.
+func TestToClientSendsIPv6ThroughClientOut6(t *testing.T) {
+	out, out6 := &recordingPacketConn{}, &recordingPacketConn{}
+	dst := netip.AddrPortFrom(netip.IPv6Loopback(), 61000)
+	r := &Relay{
+		ClientOut: out,
+		InjectSrc: netip.AddrPortFrom(netip.IPv4Unspecified(), 4993),
+		Inject: func([]byte) error {
+			t.Fatal("an IPv6 datagram was injected")
+			return nil
+		},
+	}
+	payload := []byte("IPv6 client")
+	if err := r.toClient(payload, dst); !errors.Is(err, errNoIPv6) || out.writes != 0 {
+		t.Fatalf("no IPv6 socket: err %v, %d IPv4 writes", err, out.writes)
+	}
+	r.ClientOut6 = out6
+	if err := r.toClient(payload, dst); err != nil || out.writes != 0 || out6.writes != 1 ||
+		out6.peer.String() != dst.String() || !bytes.Equal(out6.data, payload) {
+		t.Fatalf("IPv6: err %v, %d IPv4 writes, %d IPv6 writes to %v", err, out.writes, out6.writes, out6.peer)
+	}
 }

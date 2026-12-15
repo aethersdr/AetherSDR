@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tailscale.com/client/local"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 )
 
@@ -189,19 +190,28 @@ func (t *linkTelemetry) sample(ctx context.Context, lc *local.Client, sessionPee
 		t.mu.Lock()
 		if pt := t.peers[ip]; pt != nil {
 			if err == nil && res != nil && res.Err == "" {
-				pt.rttMs = res.LatencySeconds * 1000
-				switch {
-				case res.Endpoint != "":
-					pt.rttVia = "direct"
-				case res.PeerRelay != "":
-					pt.rttVia = "peer relay"
-				case res.DERPRegionCode != "":
-					pt.rttVia = "DERP(" + res.DERPRegionCode + ")"
-				}
-				pt.rttAt = time.Now()
+				pt.notePing(res, time.Now())
 			}
 		}
 		t.mu.Unlock()
+	}
+}
+
+// notePing records a successful ping. rttVia always names this ping's path,
+// so it never pairs an earlier ping's path with this RTT.
+func (pt *peerTelemetry) notePing(res *ipnstate.PingResult, at time.Time) {
+	pt.rttMs, pt.rttAt = res.LatencySeconds*1000, at
+	switch {
+	case res.Endpoint != "":
+		pt.rttVia = "direct"
+	case res.PeerRelay != "":
+		pt.rttVia = "peer relay"
+	case res.DERPRegionCode != "":
+		pt.rttVia = "DERP(" + res.DERPRegionCode + ")"
+	case res.DERPRegionID != 0:
+		pt.rttVia = "DERP"
+	default:
+		pt.rttVia = ""
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"testing"
 	"time"
+
+	"tailscale.com/ipn/ipnstate"
 )
 
 // vitaPacket builds a minimal VITA-49 header: type 3 (extension data with
@@ -155,5 +157,28 @@ func TestTelemetrySamplesFullRateOnlyWhileRead(t *testing.T) {
 	n.telemetryReadAt.Store(now.Add(-telemetryActiveFor - time.Second).UnixNano())
 	if n.telemetryDue(1, now) {
 		t.Fatal("read 11 s ago: tick 1 still sampled at full rate")
+	}
+}
+
+// Each successful ping names its own path: a DERP ping whose region has no
+// code must not keep the previous ping's region.
+func TestPingPathBelongsToThatPing(t *testing.T) {
+	pt := &peerTelemetry{rttMs: -1}
+	at := time.Now()
+	for _, c := range []struct {
+		res  ipnstate.PingResult
+		want string
+	}{
+		{ipnstate.PingResult{DERPRegionID: 1, DERPRegionCode: "sea"}, "DERP(sea)"},
+		{ipnstate.PingResult{DERPRegionID: 900}, "DERP"},
+		{ipnstate.PingResult{}, ""},
+		{ipnstate.PingResult{Endpoint: "ep", LatencySeconds: 0.0125}, "direct"},
+		{ipnstate.PingResult{PeerRelay: "relay"}, "peer relay"},
+	} {
+		at = at.Add(time.Second)
+		pt.notePing(&c.res, at)
+		if pt.rttVia != c.want || pt.rttMs != c.res.LatencySeconds*1000 || !pt.rttAt.Equal(at) {
+			t.Fatalf("after %+v: via %q, rtt %v ms, at %v; want via %q", c.res, pt.rttVia, pt.rttMs, pt.rttAt, c.want)
+		}
 	}
 }
