@@ -1975,6 +1975,8 @@
       "id": "keyboard-shortcuts",
       "page": "keyboard-shortcuts",
       "anchor_heading": "intro",
+      "radio": "demo",
+      "offscreen": true,
       "settle": 1.5,
       "steps": [
         {
