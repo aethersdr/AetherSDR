@@ -9582,11 +9582,8 @@ QJsonObject AutomationServer::doRadioCert(const QString& phaseArg, const QString
             "Refusing to default to 'all', which keys the transmitter")
             .arg(phaseArg.trimmed()));
 
-    // tune and rx do not key; tx and all do, and are gated. `meters` is not gated:
-    // its inventory stage only reads MeterModel, and only stageMeterScale and
-    // stageControlEffect transmit, failing safe via the key-refusal path counted in
-    // `keyRefusals`. So a `meters` run without TX still reports whether meters are
-    // wired at all.
+    // TX and all require authorization. Meters can still report its receive
+    // checks and inventory when the runner skips the keyed stages.
     const bool keys = opts.phase == RadioCertification::Phase::Tx
                    || opts.phase == RadioCertification::Phase::All;
     if (keys && !m_txAllowed)

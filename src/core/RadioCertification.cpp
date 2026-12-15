@@ -3115,6 +3115,21 @@ QJsonObject RadioCertification::run(const Options& o)
     m_renderedWhileKeyed = QJsonObject{};
     m_keyRefusals = 0;
 
+    const auto meterTxSkipReason = [this]() -> QString {
+        if (!m_radio || !m_radio->isConnected()) {
+            return QStringLiteral("the radio is disconnected");
+        }
+        if (!m_radio->backendCanTransmit()) {
+            return QStringLiteral("the backend is receive-only");
+        }
+        if (!m_txController || !m_txController->valid() || !m_txController->belongsTo(m_radio)) {
+            return QStringLiteral("transmit is not authorized for this run");
+        }
+        return {};
+    };
+    const QString initialMeterSkipReason = o.phase == Phase::Meters ? meterTxSkipReason() : QString{};
+    const bool useTxSetup = initialMeterSkipReason.isEmpty();
+
     // LEAVE THE RADIO WHERE WE FOUND IT.
     //
     // Every stage that moves the dial restored it to o.frequencyMhz (14.200 by
@@ -3141,7 +3156,7 @@ QJsonObject RadioCertification::run(const Options& o)
     // A diagnostic cannot measure a chain that is injecting its own audio into
     // it ("no audio" has to mean it).
     bool quindarWas = false;
-    ClientQuindarTone* quindar = m_audio ? m_audio->clientQuindarTone() : nullptr;
+    ClientQuindarTone* quindar = useTxSetup && m_audio ? m_audio->clientQuindarTone() : nullptr;
     if (quindar) {
         quindarWas = quindar->isEnabled();
         quindar->setEnabled(false);
@@ -3154,7 +3169,7 @@ QJsonObject RadioCertification::run(const Options& o)
     // whatever RF power the operator had set, on the one verb that keys
     // repeatedly and unattended. That is the case the ceiling exists for.
     int powerToRestore = -1;
-    if (m_radio && o.maxRfPowerPercent >= 0) {
+    if (useTxSetup && m_radio && o.maxRfPowerPercent >= 0) {
         auto& tx = m_radio->transmitModel();
         const int current = tx.rfPower();
         if (current > o.maxRfPowerPercent) {
@@ -3176,10 +3191,13 @@ QJsonObject RadioCertification::run(const Options& o)
     // same instant the bug is introduced. Cheap insurance on the one verb whose
     // failure mode is a stuck transmitter.
     const auto epilogue = qScopeGuard([&] {
-        keyViaOperatorPath(false);
-        if (m_audio) {
-            if (auto* tone = m_audio->clientTxTestTone())
-                tone->setEnabled(false);
+        if (useTxSetup) {
+            keyViaOperatorPath(false);
+            if (m_audio) {
+                if (auto* tone = m_audio->clientTxTestTone()) {
+                    tone->setEnabled(false);
+                }
+            }
         }
         if (quindar)
             quindar->setEnabled(quindarWas);
@@ -3244,25 +3262,35 @@ QJsonObject RadioCertification::run(const Options& o)
         stageFrontEndInterlock();
         stageSquelchScale(o);
 
-        // THIS BLOCK KEYS TOO, so it needs the same dial guarantee the transmit
-        // block above established.
-        //
-        // stageMeterScale() and stageControlEffect() both transmit. Without this,
-        // `radiocert meters` standalone keyed on whatever the operator last tuned
-        // — the identical defect fixed for the transmit block, left in place for
-        // this one because the keying here is less obvious from the phase name.
-        // In an `all` run doTx has already done it, and re-running would file two
-        // stages under one id, so this mirrors doTune's guard.
-        if (!doTx) {
+        // Standalone keyed meter tests need a known dial. The TX phase of
+        // an all run has already established it.
+        if (!doTx && useTxSetup && meterTxSkipReason().isEmpty()) {
             stageControlPlane(o);
             stagePreconditions();
         }
-        // INVENTORY LAST. A transmit meter cannot have a value before anything
-        // has transmitted, so running the inventory first reports every TX meter
-        // as "never fed" — true, and useless. Exercise them, then take stock:
-        // what is still unfed after a keyed stage is genuinely unfed.
-        stageMeterScale(o);
-        stageControlEffect(o);
+
+        // Each stage spins the event loop, so check the captured authorization
+        // again before preparing the next stimulus.
+        const auto runKeyedStage = [&](const QString& id, const QString& title, auto stage) {
+            const QString reason = useTxSetup ? meterTxSkipReason() : initialMeterSkipReason;
+            if (reason.isEmpty()) {
+                (this->*stage)(o);
+                return;
+            }
+            m_stages.append(QJsonObject{
+                {QStringLiteral("id"), id},
+                {QStringLiteral("title"), title},
+                {QStringLiteral("status"), QStringLiteral("skipped")},
+                {QStringLiteral("observation"), reason},
+                {QStringLiteral("measured"), QJsonObject{}},
+            });
+        };
+        runKeyedStage(QStringLiteral("meter-scale"),
+                      QStringLiteral("Meters read the right NUMBER, not just a number"),
+                      &RadioCertification::stageMeterScale);
+        runKeyedStage(QStringLiteral("control-effect"),
+                      QStringLiteral("Controls are certified by their effect, not readback"),
+                      &RadioCertification::stageControlEffect);
         stageMeterInventory();
     }
 

@@ -1389,9 +1389,10 @@ verification on a separate receiver.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
-`radiocert meters [freqMhz] [sql=<MHz>]` runs three non-keying stages before its
-keyed ones. With bridge TX permission off, every key is refused and counted in
-`keyRefusals`, and these three still run:
+`radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below and reports the
+meter inventory. On a receive-only backend or with bridge TX permission off,
+it skips the transmit dial setup, `meter-scale`, and `control-effect`. The two
+keyed stages report `status: "skipped"` and give the reason in `observation`.
 
 | Stage | What it does | Concern when |
 |---|---|---|

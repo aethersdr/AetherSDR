@@ -82,7 +82,15 @@ void check(bool condition, const char* message)
 class IdleBackend final : public hl2::Hl2Backend {
 public:
     bool linked{true};
+    std::optional<bool> transmitCapability;
+
     bool isConnected() const override { return linked; }
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps = hl2::Hl2Backend::capabilities();
+        caps.canTransmit = transmitCapability.value_or(caps.canTransmit);
+        return caps;
+    }
 };
 
 QJsonObject stageNamed(const RadioCertification& cert, const QString& id)
@@ -184,6 +192,62 @@ void testMeterScaleJudgement()
         check(r.swrNote.contains(QLatin1String("not measurable"))
                   && r.swrNote.contains(QLatin1String("refused")),
               "meter-scale: a refused key says the SWR was not measurable, as documented");
+    }
+}
+
+void testMetersWithoutTransmitPermission()
+{
+    for (bool backendCanTransmit : {false, true}) {
+        RadioModel radio;
+        auto backend = std::make_unique<IdleBackend>();
+        backend->transmitCapability = backendCanTransmit;
+        radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+        check(radio.isConnected() && radio.backendCanTransmit() == backendCanTransmit,
+              "fixture: connected backend has the intended transmit capability");
+
+        constexpr int kPower = 37;
+        constexpr int kMicGain = 27;
+        radio.transmitModel().setRfPower(kPower);
+        AudioEngine audio;
+        audio.setPcMicGain(kMicGain);
+        bool touchedTxSettings = false;
+        QTimer monitor;
+        QObject::connect(&monitor, &QTimer::timeout, &radio, [&] {
+            touchedTxSettings |= audio.pcMicGain() != kMicGain
+                || radio.transmitModel().rfPower() != kPower;
+        });
+        monitor.start(5);
+
+        RadioCertification cert(&radio, &audio);
+        RadioCertification::Options options;
+        options.phase = RadioCertification::Phase::Meters;
+        options.settleMs = 30;
+        options.maxRfPowerPercent = 20;
+        const QJsonObject report = cert.run(options);
+        monitor.stop();
+
+        check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0,
+              "meters without transmit permission makes no key attempt");
+        check(!touchedTxSettings && audio.pcMicGain() == kMicGain
+              && radio.transmitModel().rfPower() == kPower,
+              "receive-only meters leaves PC mic gain and RF power alone throughout");
+        check(stageNamed(cert, QStringLiteral("control-plane")).isEmpty(),
+              "receive-only meters skips the transmit dial setup");
+        const QString expectedReason = backendCanTransmit
+            ? QStringLiteral("transmit is not authorized for this run")
+            : QStringLiteral("the backend is receive-only");
+        for (const QString& id : {QStringLiteral("meter-scale"), QStringLiteral("control-effect")}) {
+            const QJsonObject stage = stageNamed(cert, id);
+            check(stage.value(QStringLiteral("status")).toString() == QStringLiteral("skipped")
+                  && stage.value(QStringLiteral("observation")).toString() == expectedReason
+                  && stage.value(QStringLiteral("measured")).toObject().isEmpty(),
+                  "keyed meter stage reports skipped with its reason and no measurements");
+        }
+        check(!stageNamed(cert, QStringLiteral("control-domain")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("front-end-interlock")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("squelch-scale")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("meter-inventory")).isEmpty(),
+              "the non-keying meter stages still report results");
     }
 }
 
@@ -423,6 +487,7 @@ int main(int argc, char** argv)
     testLifecycleKeyRefusedWithAudio();
     testMeterScaleJudgement();
     testMeterScaleStage();
+    testMetersWithoutTransmitPermission();
     testDspLivenessRefused();
 
     std::printf("\n%d checks failed\n", failures);
