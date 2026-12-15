@@ -562,16 +562,18 @@ void Hl2RxDsp::setNotchTuneFrequency(double tuneHz)
         m_channel->setNotchTuneFrequency(tuneHz);
 }
 
-bool Hl2RxDsp::spectrumFrameDue()
+bool Hl2RxDsp::processSpectrumBlock(const std::vector<std::complex<float>>& iq,
+                                   std::optional<qint64> pacedTimeMs)
 {
-    if (m_spectrumIntervalMs <= 0)
-        return true;
-    if (!m_spectrumClock.isValid()) {
-        m_spectrumClock.start();
-        m_lastSpectrumMs = 0;
-        return true;
+    if (pacedTimeMs && *pacedTimeMs - m_lastSpectrumMs < m_spectrumIntervalMs) {
+        m_spectrum->accumulate(iq);
+        return false;
     }
-    return (m_spectrumClock.elapsed() - m_lastSpectrumMs) >= m_spectrumIntervalMs;
+    if (m_spectrum->process(iq, m_bins) <= 0) {
+        return false;
+    }
+    emit spectrumReady(m_bins);
+    return true;
 }
 
 void Hl2RxDsp::onSequenceGap()
@@ -596,13 +598,17 @@ void Hl2RxDsp::processIqBlock(const std::vector<std::complex<float>>& iq)
     for (std::size_t n = 0; n < iq.size(); ++n)
         m_conjugated[n] = std::conj(iq[n]);
 
-    if (spectrumFrameDue()) {
-        if (m_spectrum->process(m_conjugated, m_bins) > 0) {
-            emit spectrumReady(m_bins);
-            m_lastSpectrumMs = m_spectrumClock.elapsed();
+    std::optional<qint64> pacedTimeMs;
+    if (m_spectrumIntervalMs > 0) {
+        if (m_spectrumClock.isValid()) {
+            pacedTimeMs = m_spectrumClock.elapsed();
+        } else {
+            m_spectrumClock.start();
+            m_lastSpectrumMs = 0;
         }
-    } else {
-        m_spectrum->accumulate(m_conjugated);
+    }
+    if (processSpectrumBlock(m_conjugated, pacedTimeMs) && m_spectrumClock.isValid()) {
+        m_lastSpectrumMs = m_spectrumClock.elapsed();
     }
 
     if (m_iqTap.load(std::memory_order_relaxed)) {

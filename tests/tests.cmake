@@ -2070,6 +2070,11 @@ target_include_directories(hl2_spectrum_test PRIVATE src ${FFTW3_INCLUDE_DIRS})
 target_link_libraries(hl2_spectrum_test PRIVATE aethercore Qt6::Core ${FFTW3_LIBRARIES})
 add_test(NAME hl2_spectrum_test COMMAND hl2_spectrum_test)
 
+add_executable(hl2_spectrum_rate_test tests/hl2_spectrum_rate_test.cpp)
+target_include_directories(hl2_spectrum_rate_test PRIVATE src ${FFTW3_INCLUDE_DIRS})
+target_link_libraries(hl2_spectrum_rate_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_spectrum_rate_test COMMAND hl2_spectrum_rate_test)
+
 # #6092: squelch level -> pan scale. The HL2 amsq gate referred to the LNA
 # against on8st's measured rows, each backend's squelchLevelScale record, and
 # the drawn line against a synthetic carrier through Hl2Spectrum. Backends are

@@ -342,6 +342,8 @@ signals:
     void iqReady(const std::vector<float>& interleavedIq);
 
 private:
+    friend struct Hl2SpectrumRateTestAccess;
+
     void applyMinimumPhaseForMode();
     bool applyFilterTaps(int notchCount, int hysteresisFromTaps = 0);
     void pushSquelchToChannel();
@@ -349,7 +351,8 @@ private:
     void applyNoiseReduction();
     void applyAutoNotch();
     void applyAgcOffLevel();
-    bool spectrumFrameDue();
+    bool processSpectrumBlock(const std::vector<std::complex<float>>& iq,
+                              std::optional<qint64> pacedTimeMs);
 
     void installChannel(RebuildResult result);
     void armMeterSettle();
