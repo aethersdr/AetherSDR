@@ -46,10 +46,8 @@ public:
 
 private:
     void load();
-    // Rebuild ANTENNA and DAX CHANNEL from what the radio lists and what the
-    // receiver has saved (ft8::antennaChoices, ft8::daxChoices), keeping the
-    // selection. Run on every change to either input, so an entry the radio
-    // doesn't offer is in the list exactly while it is the saved one.
+    // Rebuild ANTENNA and DAX CHANNEL from radio capabilities and receiver
+    // settings while retaining applicable edits.
     void fillAntennas();
     void fillDaxChannels();
     void showConfig(const Ft8Config& config, bool claimed);

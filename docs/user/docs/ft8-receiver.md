@@ -69,7 +69,11 @@ The receiver keeps decoding on the radio whether or not AetherSDR is reading it.
 |---|---|
 | **BAND** | The band the receiver listens on, 2200 m to 2 m, at the standard FT8 frequency for that band. It stays there: band hopping isn't set up from this window |
 | **ANTENNA** | The receive antenna for its slice; **Radio default** leaves the radio's choice |
-| **DAX CHANNEL** | The DAX audio channel its slice uses, 3 by default. It must differ from any other receiver's: the WSPR receiver starts on 4. If the radio refuses the channel, the receiver steps down to the next one |
+| **DAX CHANNEL** | The requested DAX audio channel for the receiver's slice, 3 by default. Pick a free channel from the options supported by the connected radio. If the radio refuses the requested channel, the receiver tries the next lower one. |
+
+If the saved channel is unavailable on the connected radio, the chooser shows
+its number as unavailable. Selecting an available channel replaces the saved
+setting. Applying changes to other settings keeps the existing channel request.
 
 ### What the receiver does to the radio
 
@@ -86,7 +90,6 @@ These are limits of the receiver as approved in [#7114](https://github.com/aethe
 - On a busy band, a decode can run past the 2-second target. If it is still running one second into the next cycle, the receiver skips that capture. The Configure window shows the elapsed decode time and the receiver's count of the captures it skipped this way ([#7558](https://github.com/aethersdr/AetherSDR/issues/7558)).
 - On a FLEX-6300, running it beside the [WSPR receiver](./wspr-receiver.md) slows both, and each misses some cycles ([#7559](https://github.com/aethersdr/AetherSDR/issues/7559)).
 - On a FLEX-6300, **Radio default** puts the receiver's slice on ANT1. If your antenna is on ANT2, it decodes nothing until you set **ANTENNA** ([#7560](https://github.com/aethersdr/AetherSDR/issues/7560)).
-- **DAX CHANNEL** offers 1 to 4 on every radio, including a radio that has only two ([#7561](https://github.com/aethersdr/AetherSDR/issues/7561)).
 
 ## Troubleshooting
 

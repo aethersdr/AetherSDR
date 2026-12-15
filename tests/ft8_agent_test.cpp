@@ -325,6 +325,11 @@ void testConfigureLists()
     check(ft8::daxChoices(6) == QList<int>({1, 2, 3, 4, 6}), "a saved channel 5 to 8 is added");
     check(ft8::daxChoices(0) == QList<int>({1, 2, 3, 4}) && ft8::daxChoices(9) == QList<int>({1, 2, 3, 4}),
           "a channel the receiver refuses is not");
+    check(ft8::daxChoices(3, 2) == QList<int>({1, 2}) && ft8::daxChoices(6, 2) == QList<int>({1, 2}),
+          "a two-channel radio offers only channels 1 and 2 even with a higher saved setting");
+    check(ft8::daxChoices(1, 1) == QList<int>({1}), "a single-channel radio offers only channel 1");
+    check(ft8::daxChoices(6, 8) == QList<int>({1, 2, 3, 4, 6}),
+          "a supported saved higher channel stays selectable");
 }
 
 void testSkippedCycles()

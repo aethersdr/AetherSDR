@@ -234,9 +234,11 @@ Ft8ConfigureWindow::Ft8ConfigureWindow(RadioModel* model, QWidget* parent)
     }
     m_daxCombo = new QComboBox(body);
     m_daxCombo->setAccessibleName(tr("DAX channel"));
-    m_daxCombo->setAccessibleDescription(tr("The DAX audio channel the receiver uses for its own slice. "
-                                            "It must differ from any other receiver's: the WSPR receiver starts on 4, this one on 3."));
     fillDaxChannels();
+    if (m_model) {
+        connect(m_model, &RadioModel::infoChanged, this, &Ft8ConfigureWindow::fillDaxChannels);
+        connect(m_model, &RadioModel::connectionStateChanged, this, &Ft8ConfigureWindow::fillDaxChannels);
+    }
     addKey(rgrid, 0, 0, tr("BAND"), m_bandCombo);
     addKey(rgrid, 0, 2, tr("ANTENNA"), m_antennaCombo);
     addKey(rgrid, 1, 0, tr("DAX CHANNEL"), m_daxCombo);
@@ -376,7 +378,15 @@ void Ft8ConfigureWindow::fillAntennas()
 void Ft8ConfigureWindow::fillDaxChannels()
 {
     const int saved = m_loaded ? m_loaded->daxChannel : 0;
-    const QList<int> want = ft8::daxChoices(saved);
+    const int radioChannels = m_model && m_model->isConnected() ? m_model->maxSlices() : 0;
+    const QList<int> want = ft8::daxChoices(saved, radioChannels);
+    const QString unavailable = saved > 0 && !want.contains(saved)
+        ? tr("Saved channel %1 is unavailable").arg(saved) : QString();
+    const QString description = tr("Choose a free DAX audio channel for the receiver's slice.");
+    m_daxCombo->setPlaceholderText(unavailable);
+    m_daxCombo->setToolTip(unavailable);
+    m_daxCombo->setAccessibleDescription(unavailable.isEmpty()
+        ? description : tr("%1. %2").arg(unavailable, description));
     QList<int> shown;
     for (int i = 0; i < m_daxCombo->count(); ++i) {
         shown.append(m_daxCombo->itemData(i).toInt());
@@ -394,7 +404,7 @@ void Ft8ConfigureWindow::fillDaxChannels()
     if (idx < 0) {
         idx = m_daxCombo->findData(saved);
     }
-    m_daxCombo->setCurrentIndex(qMax(0, idx));
+    m_daxCombo->setCurrentIndex(idx);
 }
 
 void Ft8ConfigureWindow::load()
@@ -424,16 +434,11 @@ void Ft8ConfigureWindow::showConfig(const Ft8Config& config, bool claimed)
     if (band >= 0) {
         m_bandCombo->setCurrentIndex(band);
     }
-    // The lists follow the saved settings: an antenna the radio doesn't list
-    // or a DAX channel 5 to 8 is offered while the receiver is on it, so Apply
-    // doesn't move the receiver, and is gone once it is saved elsewhere.
+    // Preserve the receiver's saved settings through list rebuilds.
     fillAntennas();
     fillDaxChannels();
     m_antennaCombo->setCurrentIndex(qMax(0, m_antennaCombo->findData(config.rxant)));
-    const int dax = m_daxCombo->findData(config.daxChannel);
-    if (dax >= 0) {
-        m_daxCombo->setCurrentIndex(dax);
-    }
+    m_daxCombo->setCurrentIndex(m_daxCombo->findData(config.daxChannel));
     if (m_messageLabel->text() == tr("Reading the receiver's settings…")) {
         setMessage(QString());
     }
@@ -484,7 +489,9 @@ Ft8Config Ft8ConfigureWindow::collect() const
     c.grid = m_gridEdit->text().trimmed();
     c.band = m_bandCombo->currentData().toString();
     c.rxant = m_antennaCombo->currentData().toString();
-    c.daxChannel = m_daxCombo->currentData().toInt();
+    if (m_daxCombo->currentIndex() >= 0) {
+        c.daxChannel = m_daxCombo->currentData().toInt();
+    }
     return c;
 }
 

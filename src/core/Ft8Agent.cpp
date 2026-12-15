@@ -16,6 +16,8 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#include <algorithm>
+
 namespace AetherSDR {
 namespace ft8 {
 
@@ -232,10 +234,15 @@ QStringList antennaChoices(const QStringList& radioAntennas, const QString& sele
     return out;
 }
 
-QList<int> daxChoices(int savedChannel)
+QList<int> daxChoices(int savedChannel, int radioChannels)
 {
-    QList<int> out{1, 2, 3, 4};
-    if (savedChannel >= 5 && savedChannel <= 8) {
+    const int supported = radioChannels > 0 ? std::min(radioChannels, 8) : 8;
+    const int usual = std::min(supported, 4);
+    QList<int> out;
+    for (int channel = 1; channel <= usual; ++channel) {
+        out.append(channel);
+    }
+    if (savedChannel > usual && savedChannel <= supported) {
         out.append(savedChannel);
     }
     return out;

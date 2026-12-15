@@ -194,9 +194,10 @@ bool reachableRadio(bool overWan, const QHostAddress& address);
 // receiver on such an antenna isn't moved to the radio's default by a
 // rebuild of the list.
 QStringList antennaChoices(const QStringList& radioAntennas, const QString& selected);
-// Its DAX CHANNEL entries: 1 to 4, then the receiver's saved channel when
-// that is one of the 5 to 8 it also accepts, so Apply doesn't rewrite it.
-QList<int> daxChoices(int savedChannel);
+// DAX CHANNEL offers the receiver's usual channels within the radio's
+// capacity, plus a saved higher channel the radio supports. Zero means the
+// radio's capacity is unknown.
+QList<int> daxChoices(int savedChannel, int radioChannels = 0);
 
 // Write the bundled package to `dir` and return its path, or empty with
 // `error` set when the shipped bytes do not match the pin. Mirrors
