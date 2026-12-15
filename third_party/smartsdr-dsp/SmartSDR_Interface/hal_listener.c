@@ -593,13 +593,11 @@ static void _hal_ListenerProcessWaveformPacket(VitaIFData p, uint32 stream_id, i
 		// figure out how many frames to copy to the buffer
 	uint32 frames_to_copy = packet_frames;
 
-	//output("Buffer mag before memcpy %.6g\n", hal_BufferMag(buf_desc));
 	// copy the frames from the packet into the buffer
 	memcpy(buf_desc->buf_ptr, // dest
 			p->payload, // src
 			(size_t)frames_to_copy * buf_desc->sample_size); // number of bytes to copy
 
-	//output("Buffer mag after memcpy %.6g\n", hal_BufferMag(buf_desc));
 	/* We now require a full frame to arrive in each packet so we don't handle segmentation of data across packets */
 	buf_desc->stream_id = host_stream_id;
 	// send off the buffer to processor that handles giving it to the correct waveform

@@ -70,18 +70,6 @@
 
 
 /* *****************************************************************************
- *	BOOL cfbIsFull(Circular_Float_Buffer cb)
- *		Test to check if the buffer is FULL
- *		Returns TRUE if full
- */
-
-bool cfbIsFull(Circular_Float_Buffer cb)
-{
-	return ((cb->end + 1) % cb->size == cb->start);
-}
-
-
-/* *****************************************************************************
  *	BOOL cfbIsEmpty(Circular_Float_Buffer cb)
  *		Test to check if the buffer is EMPTY
  *		Returns TRUE if empty
@@ -96,7 +84,6 @@ bool cfbIsEmpty(Circular_Float_Buffer cb)
 /* *****************************************************************************
  *	void cbWriteChar(Circular_Buffer cb, unsigned char temp)
  *		Write an element, overwriting oldest element if buffer is full.
- *		App can choose to avoid the overwrite by checking cbIsFull().
  */
 
 void cbWriteFloat(Circular_Float_Buffer cb, float sample)
@@ -115,7 +102,7 @@ void cbWriteFloat(Circular_Float_Buffer cb, float sample)
 /* *****************************************************************************
  *	unsigned char cbReadChar(CircularBuffer *cb)
  *		Returns oldest element.
- *		Calling function must ensure [cbIsEmpty() != TRUE], first.
+ *		Call only when cfbIsEmpty() is false.
  */
 
 float cbReadFloat(Circular_Float_Buffer cb)
@@ -166,33 +153,8 @@ int cfbContains(Circular_Float_Buffer cb)
 
 
 /* *****************************************************************************
- *	BOOL cfbIsFull(Circular_Float_Buffer cb)
- *		Test to check if the buffer is FULL
- *		Returns TRUE if full
- */
-
-bool csbIsFull(Circular_Short_Buffer cb)
-{
-	return ((cb->end + 1) % cb->size == cb->start);
-}
-
-
-/* *****************************************************************************
- *	BOOL csbIsEmpty(Circular_Short_Buffer cb)
- *		Test to check if the buffer is EMPTY
- *		Returns TRUE if empty
- */
-
-bool csbIsEmpty(Circular_Short_Buffer cb)
-{
-	return cb->end == cb->start;
-}
-
-
-/* *****************************************************************************
  *	void cbWriteChar(Circular_Buffer cb, unsigned char temp)
  *		Write an element, overwriting oldest element if buffer is full.
- *		App can choose to avoid the overwrite by checking cbIsFull().
  */
 
 void cbWriteShort(Circular_Short_Buffer cb, short sample)
@@ -209,7 +171,7 @@ void cbWriteShort(Circular_Short_Buffer cb, short sample)
 /* *****************************************************************************
  *	unsigned char cbReadShort(Circular_Short_Buffer *cb)
  *		Returns oldest element.
- *		Calling function must ensure [csbIsEmpty() != TRUE], first.
+ *		Call only when csbContains() reports at least one element.
  */
 
 short cbReadShort(Circular_Short_Buffer cb)
@@ -219,19 +181,6 @@ short cbReadShort(Circular_Short_Buffer cb)
 	temp = cb->elems[cb->start];
 	cb->start = (cb->start + 1) % cb->size;
 	return temp;
-}
-
-
-/* *****************************************************************************
- *	void zero_cfb(Circular_Short_Buffer cb)
- *
- *		Empties circular buffer
- */
-
-void zero_csb(Circular_Short_Buffer cb)
-{
-	cb->start = 0;
-	cb->end	 = 0;
 }
 
 

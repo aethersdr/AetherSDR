@@ -47,6 +47,8 @@ Local changes:
   but does not provide usable unnamed POSIX semaphores.
 - Added `aether_vocoder_backend.*` as a thin ThumbDV-only wrapper for the
   vocoder calls used by the local helper.
+- Removed two unused scheduler vocoder sample buffers and unused circular
+  buffer and HAL buffer routines.
 - Applied CodeQL hardening to vendored runtime code that is compiled into the
   helper: widened command argument loops, promoted buffer byte-count
   multiplication before allocation/copy, matched printf format types, and opened
