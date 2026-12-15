@@ -25,15 +25,33 @@
 #include "models/TunerModel.h"
 #include "core/TgxlConnection.h"
 #include "core/backends/TunerDelta.h"
-#include <QLabel>
 
+#include <QAccessible>
 #include <QApplication>
 #include <QDeadlineTimer>
 #include <QLabel>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QStringList>
+#include <QVBoxLayout>
 
 #include <cstdio>
+
+namespace AetherSDR {
+struct PeripheralConnectionTestAccess {
+    static void injectTransport(TgxlConnection& connection)
+    {
+        connection.m_connectTransport = [](const QString&, quint16) {};
+        connection.m_commandWriter = [](const QByteArray&) {};
+    }
+    static void finishHandshake(TgxlConnection& connection)
+    {
+        connection.onConnected();
+        connection.processBytes("V1.2.17\n");
+    }
+    static void close(TgxlConnection& connection) { connection.onDisconnected(); }
+};
+}
 
 using namespace AetherSDR;
 
@@ -77,11 +95,93 @@ void seed(TunerModel& model, bool operate, bool bypass)
     model.applyChanges(d);
 }
 
+using Politeness = QAccessible::AnnouncementPoliteness;
+QList<QPair<QString, Politeness>> lossAnnouncements;
+QObject* announcementTarget = nullptr;
+
+void recordLossAnnouncement(QAccessibleEvent* event)
+{
+    if (event->type() == QAccessible::Announcement) {
+        const auto* notice = static_cast<const QAccessibleAnnouncementEvent*>(event);
+        announcementTarget = notice->object();
+        lossAnnouncements.append({notice->message(), notice->politeness()});
+    }
+}
+
+void testDirectLossAnnouncement()
+{
+    const bool wasActive = QAccessible::isActive();
+    const auto oldHandler = QAccessible::installUpdateHandler(recordLossAnnouncement);
+    const auto restore = qScopeGuard([=]() {
+        QAccessible::installUpdateHandler(oldHandler);
+        QAccessible::setActive(wasActive);
+        lossAnnouncements.clear();
+        announcementTarget = nullptr;
+    });
+    QAccessible::setActive(true);
+
+    TgxlConnection connection;
+    PeripheralConnectionTestAccess::injectTransport(connection);
+    TunerModel model;
+    model.setDirectConnection(&connection);
+    QWidget window;
+    QVBoxLayout layout(&window);
+    QPushButton other(QStringLiteral("Other control"), &window);
+    TunerApplet applet(&window);
+    applet.setTunerModel(&model);
+    layout.addWidget(&other);
+    layout.addWidget(&applet);
+    applet.hide();
+    window.show();
+    other.setFocus();
+    settle();
+    CHECK(!applet.isVisible() && other.hasFocus());
+
+    const auto connect = [&]() {
+        connection.connectToTgxl(QStringLiteral("192.0.2.2"), 9010);
+        PeripheralConnectionTestAccess::finishHandshake(connection);
+        CHECK(connection.isConnected());
+    };
+    // A failed initial attempt and an intentional disconnect stay quiet.
+    connection.connectToTgxl(QStringLiteral("192.0.2.2"), 9010);
+    PeripheralConnectionTestAccess::close(connection);
+    connect();
+    connection.disconnect();
+    PeripheralConnectionTestAccess::close(connection);
+    CHECK(lossAnnouncements.isEmpty());
+
+    connect();
+    PeripheralConnectionTestAccess::close(connection);
+    CHECK(lossAnnouncements.size() == 1);
+    CHECK(announcementTarget == &window);
+    if (!lossAnnouncements.isEmpty()) {
+        CHECK(lossAnnouncements.constLast() ==
+              qMakePair(QStringLiteral("Tuner Genius XL connection lost"), Politeness::Assertive));
+    }
+    connect();
+    PeripheralConnectionTestAccess::close(connection);
+    CHECK(lossAnnouncements.size() == 1);
+
+    // A surviving radio relay remains usable and changes urgency.
+    model.setHandle(QStringLiteral("0x2000"));
+    applet.setRadioConnected(true);
+    connect();
+    PeripheralConnectionTestAccess::close(connection);
+    CHECK(lossAnnouncements.size() == 2);
+    if (!lossAnnouncements.isEmpty()) {
+        CHECK(lossAnnouncements.constLast() ==
+              qMakePair(QStringLiteral("Tuner Genius XL direct connection lost. Control is available through the radio."),
+                        Politeness::Polite));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
+
+    testDirectLossAnnouncement();
 
     TunerModel model;
     model.setHandle(QStringLiteral("0x2000"));

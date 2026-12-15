@@ -366,6 +366,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 emit presenceChanged(false);
             emit directConnectionChanged(false);
         });
+        connect(m_directConn, &TgxlConnection::connectionLost, this, &TunerModel::directConnectionLost);
         // Alerts are pushed to every client, so this arrives whether or not
         // it was this client that asked for the tune.
         connect(m_directConn, &TgxlConnection::alertChanged, this,
