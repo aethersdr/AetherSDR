@@ -14,6 +14,16 @@
 
 namespace AetherSDR::hl2 {
 
+// QElapsedTimer's isValid()/start()/elapsed() shape on a timeline the test sets.
+struct VirtualClock {
+    qint64 nowMs = 0;
+    std::optional<qint64> epochMs;
+
+    bool isValid() const { return epochMs.has_value(); }
+    void start() { epochMs = nowMs; }
+    qint64 elapsed() const { return nowMs - *epochMs; }
+};
+
 struct Hl2SpectrumRateTestAccess {
     static void prepare(Hl2RxDsp& dsp, int fftSize, int sampleRate)
     {
@@ -21,11 +31,9 @@ struct Hl2SpectrumRateTestAccess {
     }
 
     static void feed(Hl2RxDsp& dsp, const std::vector<std::complex<float>>& iq,
-                     qint64 timeMs, std::optional<qint64> pacedTimeMs)
+                     VirtualClock& clock)
     {
-        if (dsp.processSpectrumBlock(iq, pacedTimeMs)) {
-            dsp.m_lastSpectrumMs = timeMs;
-        }
+        dsp.paceSpectrum(iq, clock);
     }
 };
 
@@ -48,17 +56,16 @@ int main(int argc, char** argv)
         Hl2RxDsp dsp;
         Hl2SpectrumRateTestAccess::prepare(dsp, kFftSize, rate);
         dsp.setSpectrumRateFps(kRequestedFps);
-        qint64 timeMs = 0;
+        VirtualClock clock;
         std::vector<qint64> frames;
         QObject::connect(&dsp, &Hl2RxDsp::spectrumReady, &dsp,
-                         [&](const std::vector<float>&) { frames.push_back(timeMs); });
+                         [&](const std::vector<float>&) { frames.push_back(clock.nowMs); });
 
-        // Replay one second of EP6-sized IQ blocks at the nominal rate.
-        // The first arrival starts an epoch, and later arrivals share it.
+        // Replay one second of EP6-sized IQ blocks, each arriving at its
+        // nominal time on the virtual clock.
         for (qint64 sample = 0; sample < rate; sample += kEp6BlockSamples) {
-            timeMs = 1000 * sample / rate;
-            Hl2SpectrumRateTestAccess::feed(dsp, iq, timeMs,
-                sample == 0 ? std::nullopt : std::optional<qint64>(timeMs));
+            clock.nowMs = 1000 * sample / rate;
+            Hl2SpectrumRateTestAccess::feed(dsp, iq, clock);
         }
 
         const qint64 packetMs = (1000 * kEp6BlockSamples + rate - 1) / rate;

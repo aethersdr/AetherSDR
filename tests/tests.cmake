@@ -2071,7 +2071,7 @@ target_link_libraries(hl2_spectrum_test PRIVATE aethercore Qt6::Core ${FFTW3_LIB
 add_test(NAME hl2_spectrum_test COMMAND hl2_spectrum_test)
 
 add_executable(hl2_spectrum_rate_test tests/hl2_spectrum_rate_test.cpp)
-target_include_directories(hl2_spectrum_rate_test PRIVATE src ${FFTW3_INCLUDE_DIRS})
+target_include_directories(hl2_spectrum_rate_test PRIVATE src)
 target_link_libraries(hl2_spectrum_rate_test PRIVATE aethercore Qt6::Core)
 add_test(NAME hl2_spectrum_rate_test COMMAND hl2_spectrum_rate_test)
 
