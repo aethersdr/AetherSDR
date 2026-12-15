@@ -243,6 +243,11 @@ void fadesRetunesAndEpochs()
         std::this_thread::sleep_for(1ms);
         submission = pipeline.prepareDetailed(recipe);
     }
+    if (submission != Pipeline::Submission::Accepted) {
+        std::fprintf(stderr, "parked SAM resume stopped on %s\n",
+            submission == Pipeline::Submission::RetryRetiringSlot ? "RetryRetiringSlot"
+            : submission == Pipeline::Submission::RetryPlannerBusy ? "RetryPlannerBusy" : "Failed");
+    }
     check(submission == Pipeline::Submission::Accepted && ready(pipeline) && pipeline.adopt(), "parked SAM recreates");
     const auto resumed = feed(pipeline, position, 2.5, [](double t) { return am(t, 25300, 1000); });
     check(resumed.identities[0].instance != retuned.identities[0].instance
