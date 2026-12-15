@@ -58,10 +58,7 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
         Q_EMIT tuneRequested(m_netId);
         close();
     });
-    connect(dismissBtn, &QPushButton::clicked, this, [this] {
-        Q_EMIT dismissed(m_netId);
-        close();
-    });
+    connect(dismissBtn, &QPushButton::clicked, this, &QWidget::close);
 
     // Keep a handle so showReminder can flip the enabled state.
     m_tuneButton = tuneBtn;

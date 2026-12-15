@@ -346,18 +346,25 @@ bool editNetEntry(QWidget* parent, NetEntry& entry,
     c.timezone = new QComboBox(&dlg);
     c.timezone->setEditable(true);
     c.timezone->setInsertPolicy(QComboBox::NoInsert);
-    {
-        const QByteArray sys = QTimeZone::systemTimeZoneId();
-        c.timezone->addItem(QString::fromUtf8(sys));
-        c.timezone->addItem(QStringLiteral("Etc/UTC"));
+    static const QStringList installedTimeZones = [] {
         const auto ids = QTimeZone::availableTimeZoneIds();
+        QStringList names;
+        names.reserve(ids.size());
         for (const QByteArray& id : ids) {
-            const QString s = QString::fromUtf8(id);
-            if (c.timezone->findText(s) < 0)
-                c.timezone->addItem(s);
+            names.append(QString::fromUtf8(id));
         }
-        c.timezone->setCurrentIndex(0);
-    }
+        names.removeDuplicates();
+        return names;
+    }();
+    const QString systemTimeZone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+    const QString utcTimeZone = QStringLiteral("Etc/UTC");
+    QStringList choices = installedTimeZones;
+    choices.removeAll(systemTimeZone);
+    choices.removeAll(utcTimeZone);
+    choices.prepend(utcTimeZone);
+    choices.prepend(systemTimeZone);
+    c.timezone->addItems(choices);
+    c.timezone->setCurrentIndex(0);
     timeRow->addWidget(c.timezone, 1);
     form->addRow(QStringLiteral("At"), timeRow);
 
