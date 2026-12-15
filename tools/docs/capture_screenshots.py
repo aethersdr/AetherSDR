@@ -10,19 +10,20 @@ automation bridge's raw unix-socket JSON protocol (docs/automation-bridge.md
 identifies the station, and writes the results to
 ``docs/user/static/img/screens/<id>.png``.
 
-Three kinds of shot, three passes (Linux; see docs/user/README.md):
+Three kinds of shot, four passes (Linux; see docs/user/README.md):
 
 * Real radio -- every shot not tagged otherwise. ``--radio-serial <serial>
   --no-netns``: the app must reach the LAN, and the script connects only to
   that serial and aborts (after disconnecting) if it lands on any other radio.
-* Demo -- shots tagged ``"radio": "demo"`` (the pages that teach the
-  simulator). Without ``--radio-serial`` the script connects to DEMO-0001, in a
-  private network + UTS namespace (``unshare -n -u --map-current-user``) so no
-  real radio can be discovered or reached.
-* Popups -- shots tagged ``"offscreen": true``. On Wayland a popup menu needs
-  a focused window, which a background capture never has, so menus are shot in
-  a ``--platform offscreen --dpr <ratio>`` pass (with or without
-  ``--radio-serial``, for the radio or the demo ones).
+* Demo -- shots tagged ``"radio": "demo"``. Without ``--radio-serial`` the
+  script connects to DEMO-0001, in a private network + UTS namespace
+  (``unshare -n -u --map-current-user``) so no real radio can be discovered or
+  reached.
+* Offscreen -- shots tagged ``"offscreen": true``: popup menus (on Wayland a
+  popup menu needs a focused window, which a background capture never has)
+  and a few other windows. They are shot in a ``--platform offscreen --dpr
+  <ratio>`` pass (with or without ``--radio-serial``, for the radio or the demo
+  ones).
 
 On-screen passes use a real compositor: ``--platform wayland`` (or xcb) with
 ``--allow-gpu-build``, so the GPU panadapter renders. ``--hypr-workspace N``
@@ -33,15 +34,17 @@ removes that rule on exit. ``--only id1,id2`` re-shoots a subset;
 
 Rendering. Under ``QT_QPA_PLATFORM=offscreen`` there is no GL context, so the
 default QRhi (GPU) panadapter shows "Spectrum renderer unavailable"; only the
-popup pass runs there. The script refuses a GPU build without
+offscreen pass runs there. The script refuses a GPU build without
 ``--allow-gpu-build``.
 
-Safety. The app is launched with a fresh settings directory,
+Safety. The app is launched with a fresh settings directory, a scratch home
+that the XDG config, data, cache and state directories all point into,
 ``AETHER_AUTOMATION_NO_TX=1``, a random bridge token and an explicit socket;
 the script refuses transmit verbs and never presses a keying control. Steps
 that change the radio undo themselves (``remove_extra_slices``,
 ``notch_snapshot``/``notch_remove_new``, which never touches a notch that was
-there before). On exit it disconnects and kills only the PID it launched.
+there before), and ``seed_memories`` refuses to run against a real radio. On
+exit it disconnects and kills only the PID it launched.
 
 Redaction. After the crop, every visible widget in the grab whose text holds
 an IP or MAC address, the serial, a tailnet name, a GPS position, the bridge
@@ -275,8 +278,8 @@ class Capture:
     def __init__(self, args, manifest):
         self.args = args
         self.manifest = manifest
-        # Shots tagged "radio": "demo" teach the simulator and run against
-        # DEMO-0001; every other shot runs against the --radio-serial radio.
+        # Shots tagged "radio": "demo" run against DEMO-0001; every other
+        # shot runs against the --radio-serial radio.
         self.serial = args.radio_serial or DEMO_SERIAL
         self.demo = self.serial == DEMO_SERIAL
         self.secrets = []           # literal strings to black out (see redact)
@@ -289,7 +292,7 @@ class Capture:
 
     def key(self, name):
         """Manifest key for this run: "setup", "setup_demo", and for the
-        offscreen popup pass "setup_offscreen" / "setup_demo_offscreen"
+        offscreen pass "setup_offscreen" / "setup_demo_offscreen"
         when the manifest has one."""
         key = name + "_demo" if self.demo else name
         if self.args.platform == "offscreen" and key + "_offscreen" in self.manifest:
@@ -332,7 +335,13 @@ class Capture:
         self.workdir = tempfile.mkdtemp(prefix="ads-", dir=tmp)
         settings = os.path.join(self.workdir, "settings")
         home = os.path.join(self.workdir, "home")
-        for d in (settings, home, os.path.join(home, ".config")):
+        xdg = {
+            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+            "XDG_DATA_HOME": os.path.join(home, ".local", "share"),
+            "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+            "XDG_STATE_HOME": os.path.join(home, ".local", "state"),
+        }
+        for d in (settings, home, *xdg.values()):
             os.makedirs(d, exist_ok=True)
         sock_name = "ads-%d" % os.getpid()
         self.socket_path = os.path.join(tmp, sock_name)
@@ -347,7 +356,7 @@ class Capture:
             env.pop(k, None)
         env.update({
             "HOME": home,
-            "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+            **xdg,
             "AETHER_SETTINGS_DIR": settings,
             "QT_QPA_PLATFORM": self.args.platform,
             "AETHER_AUTOMATION": "1",
@@ -555,6 +564,9 @@ class Capture:
         if "remove_extra_slices" in step:
             self.remove_extra_slices()
             return
+        if "seed_memories" in step:
+            self.seed_memories(step)
+            return
         if "notch_snapshot" in step:
             self.notches_before = {n["id"] for n in self.notches()}
             return
@@ -562,6 +574,22 @@ class Capture:
             self.remove_new_notches()
             return
         raise BridgeError("unknown step %r" % step)
+
+    def seed_memories(self, step):
+        """Create step["seed_memories"] channels named "Memory 1" up, from
+        start_hz in step_hz steps. Demo only: there they go into the launch's
+        scratch memory bank, while on a real radio they would be written to
+        the radio's own memories."""
+        if not self.demo:
+            raise BridgeError("seed_memories runs only against the demo")
+        listing = self.bridge.request({"cmd": "memory", "action": "list", "params": {}})
+        store = listing["store"]["id"]
+        start, step_hz = step.get("start_hz", 14000000), step.get("step_hz", 10000)
+        for i in range(step["seed_memories"]):
+            self.bridge.request({"cmd": "memory", "action": "create", "params": {
+                "store": store, "requestId": "docs-seed-%d" % (i + 1),
+                "fields": {"name": "Memory %d" % (i + 1), "group": "",
+                           "frequencyHz": start + i * step_hz, "mode": "USB"}}})
 
     def remove_extra_slices(self):
         """Undo a shot's extra slices (split, +RX): keep the lowest-numbered
@@ -921,8 +949,9 @@ class Capture:
             missing = only - {s["id"] for s in everything}
             if missing:
                 sys.exit("error: unknown shot id(s): %s" % ", ".join(sorted(missing)))
-        # Popup menus need a focused window on Wayland, so shots tagged
-        # "offscreen" run in a separate --platform offscreen pass.
+        # Shots tagged "offscreen" (popup menus, which need a focused window
+        # on Wayland, and a few others) run in a separate --platform offscreen
+        # pass.
         offscreen = self.args.platform == "offscreen"
         shots = [s for s in everything if (not only or s["id"] in only)
                  and (s.get("radio") == "demo") == self.demo
@@ -994,7 +1023,7 @@ def main():
     ap.add_argument("--allow-gpu-build", action="store_true")
     ap.add_argument("--dpr", type=float, default=1.0,
                     help="device pixel ratio of the offscreen screen (match the on-screen "
-                         "pass, e.g. 1.6667, so popups are as sharp as the other shots)")
+                         "pass, e.g. 1.6667, so offscreen shots are as sharp as the others)")
     ap.add_argument("--wayland-display", help="WAYLAND_DISPLAY for --platform wayland")
     ap.add_argument("--hypr-workspace", type=int,
                     help="Hyprland: open the app's windows silently on this workspace")
