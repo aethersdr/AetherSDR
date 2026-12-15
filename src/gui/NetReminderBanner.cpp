@@ -1,5 +1,6 @@
 #include "NetReminderBanner.h"
 
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -21,8 +22,10 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
     root->setContentsMargins(14, 12, 12, 12);
     root->setSpacing(12);
 
-    auto* glyph = new QLabel(QStringLiteral("📻"), this);
+    auto* glyph = new QLabel(this);
     glyph->setStyleSheet("font-size: 22px;");
+    glyph->ensurePolished();
+    glyph->setText(glyph->fontMetrics().inFontUcs4(U'📻') ? QStringLiteral("📻") : tr("Net"));
     root->addWidget(glyph, 0, Qt::AlignTop);
 
     auto* textCol = new QVBoxLayout();

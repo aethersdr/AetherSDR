@@ -58,6 +58,7 @@ At reminder time a banner appears in the main window with:
 - **Dismiss** — closes the reminder.
 
 AetherSDR also tries to show a desktop notification.
+If the installed fonts lack the radio symbol, the banner reads **Net**.
 
 On a supported radio, a captured preset also reapplies its tuning step and any
 saved repeater offset or tone fields. Fields absent from the preset are left
@@ -161,7 +162,7 @@ radio.
 Reminders are switched off for that net.
 
 1. Select the net and press **Enable**. Its **On** column shows that reminders
-   are on.
+   are on with a check mark or **Yes**, depending on the installed fonts.
 
 ## See also
 
