@@ -223,6 +223,28 @@ void testLockDropsSpanDrag()
           "locking mid-drag: the release back at the press point does not tune");
 }
 
+// A pan drag goes inert under the lock, so what it showed past the last
+// command is never sent: the owner re-pushes the radio's range after release.
+void testLockMidPanDragResyncsAfterRelease()
+{
+    SpectrumWidget widget;
+    prepare(widget);
+    int resyncs = 0;
+    QObject::connect(&widget, &SpectrumWidget::panGeometryResyncNeeded, &widget,
+                     [&resyncs] { ++resyncs; });
+    const int waterfallY = widget.height() - widget.waterfallPixelHeight() / 2;
+    mouse(widget, QEvent::MouseButtonPress, 200, waterfallY);
+    mouse(widget, QEvent::MouseMove, 320, waterfallY);
+    const bool panning = widget.panDragActive();
+    widget.setViewLocked(true);
+    wait(200);
+    const int resyncsWhileHeld = resyncs;
+    mouse(widget, QEvent::MouseButtonRelease, 320, waterfallY);
+    wait(300);
+    check(panning && resyncsWhileHeld == 0 && resyncs == 1,
+          "locking mid pan drag: the radio's range is re-pushed after the release");
+}
+
 // The scale strip offers a span drag only where one would work.
 void testScaleCursor()
 {
@@ -364,6 +386,7 @@ int main(int argc, char** argv)
     testRangeGestures();
     testLockDropsSettlingZoom();
     testLockDropsSpanDrag();
+    testLockMidPanDragResyncsAfterRelease();
     testScaleCursor();
     testSliceDrag();
     testClickNearEdge();

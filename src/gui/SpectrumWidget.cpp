@@ -8712,8 +8712,12 @@ void SpectrumWidget::setViewLocked(bool locked)
     }
     if (locked) {
         // A restore or the bridge can lock mid-gesture. The span gesture is
-        // dropped, not landed; a pan drag already goes inert under the lock.
+        // dropped, not landed. A pan drag goes inert under the lock, so the
+        // owner re-pushes the radio's range once it is released.
         discardSpanGesture();
+        if (m_draggingPan && !m_kiwiSdrDisplaySourceKiwi) {
+            deferIncomingRange(m_centerMhz, m_bandwidthMhz);
+        }
     }
     m_viewLocked = locked;
     if (m_viewLockBtn) {
@@ -11394,6 +11398,11 @@ void SpectrumWidget::discardSpanGesture()
     // MainWindow's reconcile brings the radio to this view: no re-sync.
     const bool resync = !m_kiwiSdrDisplaySourceKiwi;
     if (m_draggingPan || m_draggingVfo) {
+        // A pan drag shares the zoom's preview and commits it on release; a
+        // VFO drag does not, so the dropped zoom's preview lands here.
+        if (!m_draggingPan) {
+            commitFrequencyPreview();
+        }
         if (resync) {
             deferIncomingRange(m_centerMhz, m_bandwidthMhz);
         }
