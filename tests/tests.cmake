@@ -10815,7 +10815,7 @@ set_tests_properties(startup_autoconnect_lockout_test PROPERTIES
 # the arithmetic and parent-chain matching in isolation, not a replacement
 # for the PR's own real-X11-input proof.
 #
-# Built and executed unfiltered on every push to main
+# Built and executed unfiltered post-merge on main
 # (.github/workflows/full-suite.yml) and again weekly under the sanitizers,
 # like every other Linux test; CI's Linux PR job builds no tests, and the
 # per-PR gate in ci.yml is frozen and does not take new entries

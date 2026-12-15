@@ -33,10 +33,10 @@ The macOS job builds those targets and its gate tests on both PRs and
 test outside the PR target list can fail to compile after merge even if the
 PR checks pass. macOS-only tests outside its gate targets need a local build.
 Every test in `tests.cmake` that the default Linux configure builds runs
-unfiltered on every push to `main`
-(`full-suite.yml`) and twice weekly under the sanitizers (`sanitizers.yml`). (A test
-behind a default-OFF option runs in neither unless that lane passes the
-option; say so in the PR.) `tools/check_ci_test_gate.py` runs in
+unfiltered post-merge on `main` (`full-suite.yml`, one run at a time, so a
+burst of merges shares a run) and twice weekly under the sanitizers
+(`sanitizers.yml`). (A test behind a default-OFF option runs in neither unless
+that lane passes the option; say so in the PR.) `tools/check_ci_test_gate.py` runs in
 `Static checks` and fails the PR if a `-R` pattern in a pull-request workflow
 resolves to a name the frozen list does not carry. Removing a test from the
 gate is fine: run the script with `--update` and commit the shorter list.

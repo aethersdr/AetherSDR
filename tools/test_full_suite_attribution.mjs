@@ -47,12 +47,15 @@ const entry = (id, failed) => `**Run:** ${runUrl(id)}\n**Commit:** \`ppppppp\`\n
 // One case: the parent's runs (newest first), the tracking issues already
 // filed, the PRs associated with the commit, and this run's FAILED value.
 // `chain` replaces `runs` for a longer first-parent history: the ancestors,
-// nearest first, each with its own runs and associated PRs.
-async function attribute({runs = [], chain = [{sha: PARENT, runs}], issues = [], pulls = [], failed,
-                          throws = false}) {
+// nearest first, each with its own runs and associated PRs. `seconds` gives a
+// commit a second parent, whose runs come from `side`. A run's `attempts` are
+// its earlier attempts, oldest first. `throwAt` fails that getCommit call.
+async function attribute({runs = [], chain = [{sha: PARENT, runs}], side = [], seconds = {}, issues = [],
+                          pulls = [], failed, throws = false, throwAt = 0}) {
   const written = [];
   const fail = () => { if (throws) throw new Error('stubbed API failure'); };
-  const at = sha => chain.find(c => c.sha === sha) || {};
+  const at = sha => [...chain, ...side].find(c => c.sha === sha) || {};
+  let commits = 0;
   const github = {
     rest: {
       repos: {
@@ -62,14 +65,21 @@ async function attribute({runs = [], chain = [{sha: PARENT, runs}], issues = [],
         },
         getCommit: async ({ref}) => {
           fail();
+          if (++commits === throwAt) throw new Error('stubbed API failure');
           const i = ref === SHA ? 0 : chain.findIndex(c => c.sha === ref) + 1;
           const next = i > 0 || ref === SHA ? chain[i] : undefined;
-          return {data: {parents: next ? [{sha: next.sha}] : []}};
+          const parents = next ? [{sha: next.sha}] : [];
+          return {data: {parents: seconds[ref] ? [...parents, {sha: seconds[ref]}] : parents}};
         },
       },
       actions: {
         listWorkflowRuns: async ({head_sha}) => ({data: {workflow_runs: (at(head_sha).runs || []).map(r => ({
-          status: 'completed', html_url: runUrl(r.id), ...r}))}}),
+          status: 'completed', run_attempt: 1, html_url: runUrl(r.id), ...r}))}}),
+        getWorkflowRunAttempt: async ({run_id, attempt_number}) => {
+          const run = [...chain, ...side].flatMap(c => c.runs || []).find(r => r.id === run_id);
+          return {data: {id: run_id, run_attempt: attempt_number, status: 'completed', html_url: runUrl(run_id),
+                         ...run.attempts[attempt_number - 1]}};
+        },
       },
       issues: {
         listForRepo: async ({state}) => ({data: issues.filter(i => state === 'all' || i.state === state)}),
@@ -123,12 +133,15 @@ function ctestFailed(lines) {
 const Q = 'q'.repeat(40);
 const R = 'r'.repeat(40);
 const S = 's'.repeat(40);
-const longChain = Array.from({length: 30}, (_, i) => ({sha: i.toString(16).padStart(40, '0'), runs: []}));
+const T = 't'.repeat(40);
+const longChain = Array.from({length: 30}, (_, i) => ({sha: i.toString(16).padStart(7, '0') + 'a'.repeat(33), runs: []}));
+const STOPPED = (n, last) => new RegExp(`^(\`[0-9a-f]{7}\`, ){${n - 1}}\`${last}\` \\(the walk stops at 25; older commits were not checked\\)$`);
 
 const cases = [
   ['green parent', {runs: [{id: 10, conclusion: 'success'}], failed: 'a (Failed)'}, {parent: FIRST, untested: /^$/}],
   ['green two commits back',
-    {chain: [{sha: Q, runs: [{id: 12, conclusion: 'cancelled'}], pulls: merged.map(p => ({...p, number: 80}))},
+    {chain: [{sha: Q, runs: [{id: 12, conclusion: 'cancelled'}],
+              pulls: [{number: 81, merged_at: null, user: {login: 'other'}}, ...merged.map(p => ({...p, number: 80}))]},
              {sha: R, runs: [{id: 20, conclusion: 'success'}]}], failed: 'a (Failed)'},
     {parent: /^green at `rrrrrrr` \(\S+\/20\), 2 commits back — this commit or the untested commit before it is the first red one$/,
      untested: /^`qqqqqqq` \(#80\)$/}],
@@ -141,7 +154,29 @@ const cases = [
     {chain: [{sha: Q, runs: []}, {sha: R, runs: red}], issues: [], failed: 'a (Failed)'},
     {parent: /a test failing here but not there starts at this commit or the untested commit before it$/}],
   ['walk is bounded', {chain: longChain, failed: 'a (Failed)'},
-    {parent: /^no finished run in the 25 commits before this one$/}],
+    {parent: /^no finished run in the 25 commits before this one$/, untested: STOPPED(25, '0000018')}],
+  ['walk that fails partway says so', {chain: longChain, failed: 'a (Failed)', throwAt: 3},
+    {parent: /^unknown$/,
+     untested: /^`0000000`, `0000001` \(a lookup failed here; older commits were not checked\)$/}],
+  ['merge commit walks its first parent',
+    {chain: [{sha: Q, runs: []}, {sha: R, runs: [{id: 20, conclusion: 'success'}]}],
+     side: [{sha: T, runs: red}], seconds: {[Q]: T}, failed: 'a (Failed)'},
+    {parent: /^green at `rrrrrrr` .*, 2 commits back — /, untested: /^`qqqqqqq`$/}],
+  // A run reports its latest attempt; a re-run still going or cancelled leaves
+  // the verdict of the newest finished attempt before it.
+  ['parent being re-run keeps its earlier verdict',
+    {runs: [{id: 10, status: 'in_progress', conclusion: null, run_attempt: 3,
+             attempts: [{conclusion: 'failure'}, {conclusion: 'cancelled'}]}],
+     issues: [issue(1, entry(10, 'a (Failed)'))], failed: 'a (Failed)'},
+    {parent: SAME, untested: /^$/}],
+  ['cancelled re-run keeps the earlier verdict',
+    {runs: [{id: 10, conclusion: 'cancelled', run_attempt: 3,
+             attempts: [{conclusion: 'success'}, {conclusion: 'cancelled'}]}],
+     failed: 'a (Failed)'}, {parent: FIRST, untested: /^$/}],
+  ['first attempt still running',
+    {chain: [{sha: Q, runs: [{id: 13, status: 'in_progress', conclusion: null}]}, {sha: R, runs: red}],
+     issues: [issue(1, entry(10, 'a (Failed)'))], failed: 'a (Failed)'},
+    {parent: /^red at `rrrrrrr` \(\S+\/10\), 2 commits back, and nothing fails here/, untested: /^`qqqqqqq`$/}],
   ['commit with no parent', {chain: [], failed: 'a (Failed)'}, {parent: /^unknown$/, untested: /^$/}],
   ['new failure on a red parent',
     {runs: red, issues: [issue(1, entry(10, 'a (Failed)'))], failed: 'a (Failed) b (Failed)'},
@@ -170,7 +205,7 @@ const cases = [
     issues: [issue(1, entry(10, 'a (Failed)'))], failed: 'a (Failed) b (Failed)'},
     {parent: added('b')}],
   ['no finished parent run', {runs: [{id: 12, conclusion: 'cancelled'}], failed: 'a (Failed)'},
-    {parent: /^no finished run for parent `ppppppp`$/}],
+    {parent: /^no finished run for parent `ppppppp`$/, untested: /^`ppppppp`$/}],
   ['merged source PR', {runs: red, pulls: merged, failed: 'a (Failed)'}, {source: /^#77 by @author$/}],
   ['direct push with an open associated PR',
     {runs: red, pulls: [{number: 78, merged_at: null, user: {login: 'other'}}], failed: 'a (Failed)'},

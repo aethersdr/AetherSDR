@@ -10,8 +10,8 @@ name: CI
 # portability, #4559's Windows-only separator failure) — not because Linux
 # cannot run them; most of them also run on the weekly Linux lane. That list
 # does not grow. The full suite runs unfiltered in two places, and a test that
-# the default configure builds joins BOTH the moment it is declared: on every
-# push to main (full-suite.yml, minutes after a merge — that is the one that
+# the default configure builds joins BOTH the moment it is declared:
+# post-merge on main (full-suite.yml, one run at a time — that is the one that
 # will tell you) and again weekly under the sanitizers (sanitizers.yml). So a
 # new test needs no step here — do not add one, however invisible the defect
 # it pins. tools/check_ci_test_gate.py (Static checks) fails any -R pattern
@@ -25,8 +25,8 @@ on:
   # Post-merge guard. We dropped the "Require branches up to date before
   # merging" branch-protection bit because it forced a CI rerun on every
   # PR whenever main moved (~15–25 min × N stale PRs per batch day).
-  # Windows and macOS validate the merged commit in CI. Full Suite validates
-  # Linux on the same main push.
+  # Windows and macOS validate every merged commit in CI. Full Suite validates
+  # Linux on main one run at a time, so a burst of merges shares a run.
   push:
     branches: [main]
 
@@ -678,7 +678,7 @@ jobs:
         # the 6-hour job limit.
         #
         # No job in this file runs the Linux test suite; the full suite runs
-        # unfiltered on full-suite.yml (every push to main) and again weekly on
+        # unfiltered on full-suite.yml (post-merge on main) and again weekly on
         # sanitizers.yml. The tests built and run here are the ones whose claim
         # is about the MSVC toolchain, which a Linux lane cannot make.
         #
