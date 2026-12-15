@@ -71,9 +71,11 @@ void NetReminderBanner::showReminder(const QString& netId, const QString& headli
     m_headline->setText(headline);
     m_detail->setText(detail);
     if (m_tuneButton) {
+        const QString reason = canTune ? QString()
+                                       : QStringLiteral("Connect a radio to tune to this net");
         m_tuneButton->setEnabled(canTune);
-        m_tuneButton->setToolTip(canTune ? QString()
-                                         : QStringLiteral("Connect a radio to tune to this net"));
+        m_tuneButton->setToolTip(reason);
+        m_tuneButton->setAccessibleDescription(reason);
     }
     adjustSize();
     anchorToParent();
