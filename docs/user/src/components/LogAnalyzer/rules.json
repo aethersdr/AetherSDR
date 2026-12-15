@@ -840,7 +840,7 @@
       "id": "bnr-install-failed",
       "severity": "problem",
       "title": "BNR: the runtime pack downloaded but did not install",
-      "explanation": "AetherSDR could not find a staged archive, unpack the runtime pack, or finish installing it. For extraction errors on Linux, check that unzip and zstd are installed.",
+      "explanation": "AetherSDR could not find the archive to import, unpack the runtime pack, or finish installing it. For extraction errors on Linux, check that unzip and zstd are installed.",
       "match": {
         "regex": "NvidiaAfxPack: install failed: (archive not found|wheel extract failed: |extract failed: |wheel \\S+ contained no DLLs|could not install into |install verification failed)"
       },
@@ -891,7 +891,7 @@
       "match": {
         "regex": "NvidiaAfxPack: install failed: (no (?:win_amd64|manylinux x86_64) wheel for |assembled pack missing )"
       },
-      "docs": "/next/bnr-gpu-noise-removal#the-required-runtime-files-are-unavailable",
+      "docs": "/next/bnr-gpu-noise-removal#the-download-fails-with-a-missing-wheel-or-assembled-pack-missing",
       "source": [
         {
           "file": "src/core/NvidiaAfxPack.cpp",
