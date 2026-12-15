@@ -93,7 +93,11 @@ Open **Settings → SpotHub...** and choose the **WSPR** tab, then click **Start
 - The radio removes the receiver's slice when its last GUI client disconnects, so closing SmartSDR or AetherSDR can lose the cycle in progress. The receiver makes a new slice at once and carries on with the next cycle.
 - It waits for the radio's clock to be set before it starts recording, up to about a minute and a half after the radio boots.
 - Removing or updating the receiver starts it over with default settings, and any computer can claim it again.
-- Decoding takes one processor core for about 10 to 25 seconds in each two-minute cycle, at low priority, so SmartSDR always comes first.
+- Decoding runs at low priority so SmartSDR can keep responding. Decode time depends on band activity, decode depth, and what else the radio is running.
+
+## Known issues
+
+- Running AetherFT8 beside WSPR on a FLEX-6300 can cause either receiver to miss cycles ([#7559](https://github.com/aethersdr/AetherSDR/issues/7559)).
 
 ## Related pages
 
