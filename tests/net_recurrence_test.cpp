@@ -84,6 +84,17 @@ int main()
         ok &= expect(occ.toUTC() == utc(2026, 6, 9, 20, 0),
                      "occurrence is strictly after the reference instant");
     }
+    {
+        const QDateTime after = utc(2026, 6, 5, 0, 0);
+        const QDateTime anchored = NetRecurrence::nextOccurrence(
+            "FREQ=WEEKLY", "20:00", "Etc/UTC", QDate(2026, 6, 4), after);
+        const QDateTime unanchored = NetRecurrence::nextOccurrence(
+            "FREQ=WEEKLY", "20:00", "Etc/UTC", QDate(), after);
+        ok &= expect(anchored.toUTC() == utc(2026, 6, 11, 20, 0),
+                     "weekly rule without BYDAY uses the anchor's weekday");
+        ok &= expect(!unanchored.isValid(),
+                     "weekly rule without BYDAY or anchor has no occurrence");
+    }
 
     // --- weekly INTERVAL phase (needs startDate anchor) -----------------
     {
@@ -109,6 +120,12 @@ int main()
             "FREQ=MONTHLY;BYDAY=-1WE", "09:00", "Etc/UTC", QDate(), utc(2026, 6, 1, 0, 0));
         ok &= expect(occ.toUTC() == utc(2026, 6, 24, 9, 0),
                      "monthly last-Wednesday resolves to Jun 24");
+    }
+    {
+        const QDateTime occ = NetRecurrence::nextOccurrence(
+            "FREQ=MONTHLY;BYDAY=5MO", "09:00", "Etc/UTC", QDate(), utc(2026, 2, 1, 0, 0));
+        ok &= expect(occ.toUTC() == utc(2026, 3, 30, 9, 0),
+                     "fifth Monday skips February and occurs on March 30");
     }
 
     // --- daily interval -------------------------------------------------
@@ -142,6 +159,16 @@ int main()
                      "summer net is still 20:00 local (CDT)");
         ok &= expect(summer.toUTC() == utc(2026, 7, 8, 1, 0),
                      "20:00 CDT equals 01:00 UTC — DST offset applied");
+    }
+    {
+        const QDateTime gap = NetRecurrence::nextOccurrence(
+            "FREQ=WEEKLY;BYDAY=SU", "02:30", "America/Chicago", QDate(), utc(2026, 3, 8, 7, 55));
+        const QDateTime following = NetRecurrence::nextOccurrence(
+            "FREQ=WEEKLY;BYDAY=SU", "02:30", "America/Chicago", QDate(), utc(2026, 3, 8, 8, 30));
+        ok &= expect(gap.toUTC() == utc(2026, 3, 8, 8, 30),
+                     "02:30 in the spring-forward gap resolves to 03:30 CDT that day");
+        ok &= expect(following.toUTC() == utc(2026, 3, 15, 7, 30),
+                     "the following week returns to 02:30 CDT");
     }
 
     // --- one-time ("Once" / Repeat = Never) -----------------------------
