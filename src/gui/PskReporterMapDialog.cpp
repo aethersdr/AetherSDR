@@ -2093,6 +2093,9 @@ void PskReporterMapDialog::scheduleBeacon(const std::shared_ptr<TxController>& c
         return;
     }
     const QString timeoutProblem = beaconTimeoutProblem();
+    if (!self) {
+        return;
+    }
     if (!timeoutProblem.isEmpty()) {
         setBeaconStatus(timeoutProblem);
         return;
@@ -2147,6 +2150,11 @@ void PskReporterMapDialog::scheduleBeacon(const std::shared_ptr<TxController>& c
     updateBeaconState();
 }
 
+QString PskReporterMapDialog::beaconTimeoutLatchProblem() const
+{
+    return tr("Transmit is held after a time-out: release every PTT input, then arm the beacon again.");
+}
+
 QString PskReporterMapDialog::beaconTimeoutProblem() const
 {
     if (m_radioModel == nullptr) {
@@ -2157,7 +2165,10 @@ QString PskReporterMapDialog::beaconTimeoutProblem() const
     static_assert(WsprBeacon::kMinimumInterlockTimeoutMs % 1000 == 0,
                   "the refusal texts state the minimum in whole seconds");
     constexpr int minimumS = WsprBeacon::kMinimumInterlockTimeoutMs / 1000;
-    switch (WsprBeacon::timeoutShortfall(radioMs, host.enabled, host.timeoutS)) {
+    const bool hostLatched = m_radioModel->refreshTxTimeoutLatch();
+    switch (WsprBeacon::timeoutShortfall(radioMs, host.enabled, host.timeoutS, hostLatched)) {
+    case WsprBeacon::TimeoutShortfall::HostLatched:
+        return beaconTimeoutLatchProblem();
     case WsprBeacon::TimeoutShortfall::Radio:
         return tr("Radio TX timeout is %1 s; set Radio Setup → Transmit → Timeout (sec) "
                   "to at least %2 s")
@@ -2204,6 +2215,7 @@ void PskReporterMapDialog::stopBeacon(const QString& status, BeaconStopOutcome o
     m_beaconTransmitting = false;
     m_beaconSlotMs = 0;
     m_beaconStopDeadlineMs = 0;
+    m_beaconStoppedByTimeout = false;
     m_beaconDeferrals = 0;
     m_beaconDeferReason.clear();
     if (m_radioModel != nullptr) {
@@ -2276,7 +2288,20 @@ void PskReporterMapDialog::updateBeaconState()
         return;
     }
     if (!m_beaconRequest.valid()) {
-        stopBeacon(tr("Stopped: original TX request is no longer valid"));
+        m_beaconStoppedByTimeout = m_beaconStoppedByTimeout || m_radioModel->txTimeoutLatched();
+        if (m_beaconStoppedByTimeout && !m_beaconTransmitting) {
+            const QString status = tr("Stopped: %1").arg(beaconTimeoutLatchProblem());
+            const TransmitModel& tx = m_radioModel->transmitModel();
+            if (tx.isTransmitting() || tx.isTuning()) {
+                // An invalidation can arrive before the radio reports RX.
+                // Keep waiting here without restoring the borrowed filter.
+                setBeaconStatus(status);
+                return;
+            }
+            stopBeacon(status);
+        } else {
+            stopBeacon(tr("Stopped: original TX request is no longer valid"));
+        }
         return;
     }
 
@@ -2335,20 +2360,6 @@ void PskReporterMapDialog::updateBeaconState()
         stopBeacon(encoded ? tr("WSPR audio unavailable") : encoded.error);
         return;
     }
-    // Arming a few hundred ms before a boundary leaves the radio's `stream
-    // create` still in flight at slot time. That is an ordinary race, not a
-    // failure, so roll to the next slot rather than throwing the operator's
-    // arming away — but give up after a bounded number of slots so a stream
-    // that never arrives cannot leave the beacon armed indefinitely.
-    if (!m_radioModel->hasWsprTxStream()) {
-        if (m_beaconDeferrals >= kBeaconMaxDeferrals) {
-            stopBeacon(tr("Stopped: WSPR TX audio stream is not ready"));
-            return;
-        }
-        deferBeaconToNextSlot(tr("Re-armed · waiting for WSPR TX audio stream"));
-        return;
-    }
-
     // The transmitter can be taken between arming and the slot — MOX for a
     // quick voice contact, DAX, TCI, a tune. That is transient and the
     // operator has not withdrawn anything, so roll to the next slot rather
@@ -2365,7 +2376,11 @@ void PskReporterMapDialog::updateBeaconState()
     // during another producer's over.
     const bool transmitterBusy = m_radioModel->transmitModel().isTransmitting()
         || m_radioModel->transmitModel().isTuning();
+    const QPointer<PskReporterMapDialog> self(this);
     const QString timeoutProblem = transmitterBusy ? QString() : beaconTimeoutProblem();
+    if (!self) {
+        return;
+    }
     switch (WsprBeacon::slotDecision(transmitterBusy, m_beaconDeferrals < kBeaconMaxDeferrals,
                                      timeoutProblem.isEmpty())) {
     case WsprBeacon::SlotDecision::StopBusy:
@@ -2381,8 +2396,17 @@ void PskReporterMapDialog::updateBeaconState()
         break;
     }
 
+    // A stream requested just before the boundary can still be starting.
+    if (!m_radioModel->hasWsprTxStream()) {
+        if (m_beaconDeferrals >= kBeaconMaxDeferrals) {
+            stopBeacon(tr("Stopped: WSPR TX audio stream is not ready"));
+            return;
+        }
+        deferBeaconToNextSlot(tr("Re-armed · waiting for WSPR TX audio stream"));
+        return;
+    }
+
     // Last look at the channel before the key. See reassertBeaconChannel().
-    const QPointer<PskReporterMapDialog> self(this);
     const TxCoordinator::Request request = m_beaconRequest;
     QString channelProblem;
     const bool channelReady = reassertBeaconChannel(&channelProblem);
@@ -2425,7 +2449,12 @@ void PskReporterMapDialog::updateBeaconState()
         return;
     }
     if (!keyed || !request.valid() || !request.sameRequest(m_beaconRequest)) {
-        stopBeacon(tr("Transmit request was blocked"));
+        const QString problem = m_radioModel && m_radioModel->txTimeoutLatched()
+            ? beaconTimeoutProblem() : QString();
+        if (self) {
+            stopBeacon(problem.isEmpty() ? tr("Transmit request was blocked")
+                                         : tr("Stopped: %1").arg(problem));
+        }
         return;
     }
     m_beaconContext = m_radioModel->captureDaxTxMedia(request);

@@ -148,14 +148,18 @@ void testSampleTimingAndTailSilence()
               && WsprBeacon::isHostTimeoutSufficient(true, 180)
               && WsprBeacon::isHostTimeoutSufficient(false, 15),
           "120 s, 180 s and a disabled host time-out allow WSPR");
-    check(WsprBeacon::timeoutShortfall(0, true, 60) == Shortfall::Host,
+    check(WsprBeacon::timeoutShortfall(0, true, 60, false) == Shortfall::Host,
           "host 60 s refuses on a radio without its own timeout");
-    check(WsprBeacon::timeoutShortfall(20000, true, 60) == Shortfall::Radio,
+    check(WsprBeacon::timeoutShortfall(20000, true, 60, false) == Shortfall::Radio,
           "a short radio timeout is reported before the host one");
     const AetherSDR::TxTimeoutSettings defaults = AetherSDR::TxTimeoutSettings::defaultsFor(0);
-    check(WsprBeacon::timeoutShortfall(0, defaults.enabled, defaults.timeoutS) == Shortfall::None
-              && WsprBeacon::timeoutShortfall(120000, false, 60) == Shortfall::None,
+    check(WsprBeacon::timeoutShortfall(0, defaults.enabled, defaults.timeoutS, false) == Shortfall::None
+              && WsprBeacon::timeoutShortfall(120000, false, 60, false) == Shortfall::None,
           "the default host time-out and a disabled one still start a beacon");
+    check(WsprBeacon::timeoutShortfall(120000, true, 180, true) == Shortfall::HostLatched,
+          "a held host time-out blocks arming even when both timers are long enough");
+    check(WsprBeacon::timeoutShortfall(20000, true, 60, true) == Shortfall::HostLatched,
+          "an active hold is reported before either configured duration");
     static_assert(WsprBeacon::kTransmitDurationMs < WsprBeacon::kMinimumInterlockTimeoutMs);
 
     // Slot gate (#7639 review): busy defers before a short time-out refuses.

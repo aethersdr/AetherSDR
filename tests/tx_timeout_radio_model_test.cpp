@@ -6,6 +6,7 @@
 // and that the time-out never keys.
 
 #include "TestSettingsProfile.h"
+#include "core/WsprBeacon.h"
 #include "core/backends/CwControlRequest.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/SliceDelta.h"
@@ -450,6 +451,42 @@ int main(int argc, char** argv)
         client.invalidate();
         Access::tick(radio);
         report("producer_lifetime_end_releases", latched && !radio.txTimeoutLatched());
+    }
+
+    // A beacon can arm before the time-out latches while waiting for its slot.
+    {
+        RadioModel radio;
+        qint64 now = 5'000'000;
+        Access::setClock(radio, &now);
+        Recorder rec(radio);
+        const TxCoordinator::Producer client = radio.registerTxProducer();
+        const TxCoordinator::Producer beacon = radio.registerTxProducer();
+        const TxCoordinator::Request armedBeacon = beacon.request();
+        int clears = 0;
+        QObject::connect(&radio, &RadioModel::txTimeoutLatchChanged, &radio,
+                         [&](bool latched) { clears += latched ? 0 : 1; });
+        const auto preflight = [&] {
+            const TxTimeoutSettings host = radio.txTimeoutSettings();
+            return WsprBeacon::timeoutShortfall(radio.transmitModel().interlockTimeout(),
+                                                host.enabled, host.timeoutS,
+                                                radio.refreshTxTimeoutLatch());
+        };
+        using Reason = WsprBeacon::TimeoutShortfall;
+        using Slot = WsprBeacon::SlotDecision;
+        report("wspr_can_arm_before_the_latch", preflight() == Reason::None);
+        Access::hold(radio, client.request());
+        runOver(radio, now, 180'000);
+        Access::radioKeyed(radio, false);
+        const Reason atSlot = preflight();
+        report("wspr_slot_after_expiry_reports_the_same_latch_and_does_not_key",
+               !armedBeacon.valid() && atSlot == Reason::HostLatched
+                   && WsprBeacon::slotDecision(false, true, atSlot == Reason::None) == Slot::StopTimeout
+                   && rec.moxOn == 0 && rec.tuneOn == 0 && rec.engaged == 0);
+        report("wspr_reports_busy_first_if_an_over_is_still_active",
+               WsprBeacon::slotDecision(true, true, atSlot == Reason::None) == Slot::Defer);
+        client.invalidate();
+        report("wspr_preflight_clears_a_dead_holder_without_waiting_for_the_timer",
+               preflight() == Reason::None && clears == 1);
     }
 
     // The local controls are reset by the stop: their next press is fresh.

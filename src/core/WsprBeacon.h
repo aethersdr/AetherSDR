@@ -50,17 +50,18 @@ public:
         return !enabled || static_cast<int64_t>(timeoutS) * 1000 >= kMinimumInterlockTimeoutMs;
     }
 
-    // Which time-out would cut a frame short; the radio's is reported first.
-    enum class TimeoutShortfall { None, Radio, Host };
+    // An active latch blocks the next frame even with sufficient durations.
+    enum class TimeoutShortfall { None, HostLatched, Radio, Host };
     static constexpr TimeoutShortfall timeoutShortfall(int radioTimeoutMs, bool hostEnabled,
-                                                       int hostTimeoutS)
+                                                       int hostTimeoutS, bool hostLatched)
     {
+        if (hostLatched) { return TimeoutShortfall::HostLatched; }
         if (!isInterlockTimeoutSufficient(radioTimeoutMs)) { return TimeoutShortfall::Radio; }
         if (!isHostTimeoutSufficient(hostEnabled, hostTimeoutS)) { return TimeoutShortfall::Host; }
         return TimeoutShortfall::None;
     }
 
-    // The slot-boundary gate once the stream is ready. A busy transmitter is
+    // The slot-boundary preflight. A busy transmitter is
     // waited out first: a refusal restores the borrowed TX filter, which must
     // not reach the radio during another producer's over.
     enum class SlotDecision { Key, Defer, StopBusy, StopTimeout };
