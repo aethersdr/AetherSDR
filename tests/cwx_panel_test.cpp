@@ -602,7 +602,7 @@ void testFireMacroFollowsFKeyRules()
     report("an out-of-range macro index is refused", !fixture.panel.fireMacro(12, input));
 }
 
-void testSpeedStepSavesWithoutFinishingTheEdit()
+void testSpeedStepPersistence()
 {
     auto& settings = AppSettings::instance();
     const QString settingsKey = QStringLiteral("CwxPanel");
@@ -637,17 +637,21 @@ void testSpeedStepSavesWithoutFinishingTheEdit()
         wait.exec();
         report("the last speed step is saved without a focus-out or Enter",
                finished == 0 && savedStep() == 8);
+        step->setValue(9);
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, "\r");
+        QCoreApplication::sendEvent(step, &enter);
+        report("pressing Enter saves the pending step at once", finished == 1 && savedStep() == 9);
     }
     {
         Fixture fixture;
         QSpinBox* step = stepSpin(fixture.panel);
-        report("reopened CWX reads the most recently saved step", step && step->value() == 8);
+        report("reopened CWX reads the most recently saved step", step && step->value() == 9);
         if (!step) {
             return;
         }
         step->setValue(11);
     }
-    report("closing the panel saves a pending speed step immediately", savedStep() == 11);
+    report("destroying the panel saves a pending speed step immediately", savedStep() == 11);
 }
 
 int main(int argc, char** argv)
@@ -674,7 +678,7 @@ int main(int argc, char** argv)
     testDxCallBoxFillsCallPlaceholder();
     reproduceIssue4945MinimizedHeight();
     testFireMacroFollowsFKeyRules();
-    testSpeedStepSavesWithoutFinishingTheEdit();
+    testSpeedStepPersistence();
 
     std::printf("\n%s\n",
                 g_failed == 0

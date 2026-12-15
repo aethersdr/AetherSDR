@@ -127,7 +127,7 @@ To watch your own sending, turn on the **TX** decode of the [CW Decoder](./cw-de
 | **Step** | How many WPM each `+` or `-` speed prefix changes the speed (1–20) |
 | **F1–F12** | Twelve macro texts |
 
-**Step** takes effect immediately. AetherSDR saves the last value after a short pause or when the panel closes.
+**Step** takes effect immediately. AetherSDR saves it a moment after your last change, when you press Enter or leave the field, and when AetherSDR quits.
 
 **Delay** follows the radio's break-in delay. AetherSDR does not push a default or enforce a minimum when you connect.
 
