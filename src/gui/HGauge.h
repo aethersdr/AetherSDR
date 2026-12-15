@@ -16,6 +16,8 @@
 #include <QPainter>
 #include <QPoint>
 #include <QStringList>
+#include <QStyle>
+#include <QStyleOptionFocusRect>
 #include <QWidget>
 #include <QWheelEvent>
 #include <QTimer>
@@ -51,6 +53,23 @@ public:
     {
         setFixedHeight(24);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        installAccessibleFactory();
+        setFocusPolicy(Qt::TabFocus);
+
+        m_accessibilityTimer.setSingleShot(true);
+        m_accessibilityTimer.setInterval(kAccessibilityAnnouncementIntervalMs);
+        connect(&m_accessibilityTimer, &QTimer::timeout, this, [this]() {
+            if (!hasFocus() || !QAccessible::isActive()) {
+                return;
+            }
+            const QString value = accessibleValueText();
+            if (value == m_lastAccessibleValue) {
+                return;
+            }
+            m_lastAccessibleValue = value;
+            QAccessibleValueChangeEvent event(this, value);
+            QAccessible::updateAccessibility(&event);
+        });
 
         applyExtremesScale();
         m_smooth.setTarget(fractionFor(m_value));
@@ -126,6 +145,7 @@ public:
         m_unit = unit;
         publishAutomationState();
         update();
+        scheduleAccessibleUpdate();
     }
 
     const QString& label() const { return m_label; }
@@ -194,6 +214,7 @@ public:
         }
         publishAutomationState();
         refreshHoverPopup();
+        scheduleAccessibleUpdate();
     }
 
     void setValueImmediate(float v) {
@@ -204,6 +225,7 @@ public:
         publishAutomationState();
         update();
         refreshHoverPopup();
+        scheduleAccessibleUpdate();
     }
 
     void setPeakValue(float v) {
@@ -363,6 +385,18 @@ public:
 
 protected:
     static constexpr qreal kUnavailableOpacity = 0.4;
+
+    void focusInEvent(QFocusEvent* event) override {
+        QWidget::focusInEvent(event);
+        update();
+    }
+
+    void focusOutEvent(QFocusEvent* event) override {
+        m_accessibilityTimer.stop();
+        m_lastAccessibleValue.clear();
+        QWidget::focusOutEvent(event);
+        update();
+    }
 
     void changeEvent(QEvent* ev) override {
         QWidget::changeEvent(ev);
@@ -553,9 +587,31 @@ protected:
         const QFontMetrics lfm(lblFont);
         int labelW = lfm.horizontalAdvance(m_label);
         p.drawText((w - labelW) / 2, barY + barH / 2 + lfm.ascent() / 2 - 1, m_label);
+
+        if (hasFocus()) {
+            QStyleOptionFocusRect option;
+            option.initFrom(this);
+            option.rect = rect().adjusted(1, 1, -1, -1);
+            style()->drawPrimitive(QStyle::PE_FrameFocusRect, &option, &p, this);
+        }
     }
 
 private:
+    friend class HGaugeAccessible;
+    static void installAccessibleFactory();
+
+    QString accessibleValueText() const {
+        if (!isEnabled() || !std::isfinite(m_value)) {
+            return tr("Unavailable");
+        }
+        return hoverValueText(m_unit.isEmpty() ? 2 : 1);
+    }
+
+    void scheduleAccessibleUpdate() {
+        if (hasFocus() && QAccessible::isActive() && !m_accessibilityTimer.isActive()) {
+            m_accessibilityTimer.start();
+        }
+    }
 
     enum class PeakSource {
         Disabled,
@@ -649,10 +705,10 @@ private:
         setProperty("gaugePeakEnabled", m_peakEnabled);
     }
 
-    QString hoverValueText() const {
+    QString hoverValueText(int precision = 1) const {
         if (m_hoverFormatter)
             return m_hoverFormatter(m_value);
-        QString text = QString::number(m_value, 'f', 1);
+        QString text = QString::number(m_value, 'f', precision);
         if (!m_unit.isEmpty())
             text += QLatin1Char(' ') + m_unit;
         return text;
@@ -808,7 +864,67 @@ private:
     MeterSmoother m_smooth;
     QTimer        m_animTimer;
     QElapsedTimer m_animElapsed;
+
+    static constexpr int kAccessibilityAnnouncementIntervalMs = 100;
+    QTimer m_accessibilityTimer;
+    QString m_lastAccessibleValue;
 };
+
+class HGaugeAccessible : public QAccessibleWidget, public QAccessibleValueInterface {
+public:
+    explicit HGaugeAccessible(HGauge* gauge)
+        : QAccessibleWidget(gauge, QAccessible::Indicator) {}
+
+    QString text(QAccessible::Text type) const override {
+        if (type == QAccessible::Value) {
+            return gauge()->accessibleValueText();
+        }
+        const QString text = QAccessibleWidget::text(type);
+        if (type == QAccessible::Name && text.isEmpty()) {
+            return gauge()->label();
+        }
+        return text;
+    }
+
+    QAccessible::State state() const override {
+        QAccessible::State state = QAccessibleWidget::state();
+        state.readOnly = true;
+        return state;
+    }
+
+    void* interface_cast(QAccessible::InterfaceType type) override {
+        if (type == QAccessible::ValueInterface) {
+            return static_cast<QAccessibleValueInterface*>(this);
+        }
+        return QAccessibleWidget::interface_cast(type);
+    }
+
+    QVariant currentValue() const override { return gauge()->value(); }
+    QVariant minimumValue() const override { return gauge()->m_min; }
+    QVariant maximumValue() const override { return gauge()->m_max; }
+    QVariant minimumStepSize() const override { return 0.0; }
+    void setCurrentValue(const QVariant&) override {}
+
+private:
+    const HGauge* gauge() const { return static_cast<const HGauge*>(widget()); }
+};
+
+inline void HGauge::installAccessibleFactory() {
+    static const auto factory = [](const QString& key, QObject* object) -> QAccessibleInterface* {
+        // HGauge inherits QWidget's meta-object. The runtime type identifies the meter.
+        if (key == QLatin1String("QWidget")) {
+            if (auto* gauge = dynamic_cast<HGauge*>(object)) {
+                return new HGaugeAccessible(gauge);
+            }
+        }
+        return nullptr;
+    };
+    static const bool installed = [] {
+        QAccessible::installFactory(factory);
+        return true;
+    }();
+    Q_UNUSED(installed);
+}
 
 // ── RelayBar: horizontal bar for relay position (0–255) ───────────────────────
 // Supports mousewheel scrolling for manual relay adjustment (#469).

@@ -233,7 +233,7 @@ void TunerApplet::buildUI()
     m_pwrLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_pwrLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_pwrLabel->setStyleSheet(kRowLabelStyle);
-    m_fwdGauge = new HGauge(0.0f, 200.0f, 125.0f, "", "",
+    m_fwdGauge = new HGauge(0.0f, 200.0f, 125.0f, "", tr("watts"),
         {{0, "0"}, {50, "50"}, {100, "100"}, {150, "150"}, {200, "200"}},
         this, 80.0f);
     setPowerHighRange(false);

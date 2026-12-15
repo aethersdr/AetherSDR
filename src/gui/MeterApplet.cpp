@@ -155,7 +155,7 @@ MeterApplet::MeterApplet(QWidget* parent)
     vbox->addWidget(m_paTempGauge);
 
     // ── Supply voltage gauge ───────────────────────────────────────────────────
-    m_supplyGauge = new HGauge(10.0f, 16.0f, 15.0f, "Supply Voltage", "",
+    m_supplyGauge = new HGauge(10.0f, 16.0f, 15.0f, "Supply Voltage", tr("volts"),
         {{10.5f, "10.5"}, {12, "12"}, {13.8f, "13.8"}, {15, "15"}},
         this, 14.1f);
     m_supplyGauge->setObjectName(QStringLiteral("mtrSupplyVoltageGauge"));
@@ -163,7 +163,7 @@ MeterApplet::MeterApplet(QWidget* parent)
     vbox->addWidget(m_supplyGauge);
 
     // ── Main Fan gauge ─────────────────────────────────────────────────────────
-    m_fanGauge = new HGauge(0.0f, 3000.0f, 2500.0f, "Main Fan", "",
+    m_fanGauge = new HGauge(0.0f, 3000.0f, 2500.0f, "Main Fan", tr("revolutions per minute"),
         {{0, "0"}, {500, "500"}, {1000, "1k"}, {1500, "1.5k"}, {2000, "2k"}, {3000, "3k"}},
         this, 2000.0f);
     m_fanGauge->setAccessibleName(tr("Main fan speed"));
@@ -249,6 +249,7 @@ void MeterApplet::updatePaInstrumentState()
     }
 
     if (m_paInstrumentConnected && m_paCurrentAvailable) {
+        m_paTempGauge->setUnit(tr("amperes"));
         m_paTempGauge->setRange(0.0f, 20.0f, kPaCurrentRedlineAmps,
                                 kPaCurrentTicks, kPaCurrentWarningAmps);
         m_paTempGauge->setValueImmediate(0.0f);
@@ -351,6 +352,7 @@ void MeterApplet::updatePaTempDisplay()
     }
     // Apply the correct scale — snapping avoids animating the fill bar
     // across the °C→°F unit jump when the user toggles.
+    m_paTempGauge->setUnit(m_tempFahrenheit ? tr("degrees Fahrenheit") : tr("degrees Celsius"));
     if (m_tempFahrenheit) {
         m_paTempGauge->setRange(32.0f, 248.0f, 158.0f, kFahrenheitTicks, 131.0f);
         if (m_hasPaTemp)
