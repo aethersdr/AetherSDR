@@ -18,6 +18,7 @@
 #include "core/TgxlConnection.h"
 #include "core/backends/TunerDelta.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QDeadlineTimer>
 #include <QLabel>
@@ -25,6 +26,8 @@
 #include <QFontMetrics>
 #include <QImage>
 #include <QPushButton>
+#include <QScopeGuard>
+#include <QVBoxLayout>
 
 #include <cstdio>
 #include <functional>
@@ -76,12 +79,105 @@ bool aVisibleKeyReads(QWidget* applet, const QString& caption)
     return false;
 }
 
+using Politeness = QAccessible::AnnouncementPoliteness;
+struct Announcement {
+    QObject* target;
+    QString text;
+    Politeness politeness;
+};
+QList<Announcement> announcements;
+
+void recordAnnouncement(QAccessibleEvent* event)
+{
+    if (event->type() == QAccessible::Announcement) {
+        const auto* notice = static_cast<const QAccessibleAnnouncementEvent*>(event);
+        announcements.append({notice->object(), notice->message(), notice->politeness()});
+    }
+}
+
+void testTunerAnnouncements()
+{
+    const bool wasActive = QAccessible::isActive();
+    const auto oldHandler = QAccessible::installUpdateHandler(recordAnnouncement);
+    const auto restore = qScopeGuard([=]() {
+        QAccessible::installUpdateHandler(oldHandler);
+        QAccessible::setActive(wasActive);
+        announcements.clear();
+    });
+    QAccessible::setActive(true);
+    announcements.clear();
+
+    QWidget window;
+    QVBoxLayout layout(&window);
+    QPushButton other(QStringLiteral("Other control"), &window);
+    TgxlConnection connection;
+    TunerModel model;
+    model.setHandle(QStringLiteral("0x2000"));
+    model.setDirectConnection(&connection);
+    TunerApplet applet(&window);
+    applet.setTunerModel(&model);
+    layout.addWidget(&other);
+    layout.addWidget(&applet);
+    applet.hide();
+    window.show();
+    other.setFocus();
+    settle(170);
+    CHECK(announcements.isEmpty());
+    CHECK(!applet.isVisible() && other.hasFocus());
+
+    const auto checkLatest = [&](qsizetype count, const QString& message, Politeness politeness) {
+        CHECK(announcements.size() == count);
+        if (!announcements.isEmpty()) {
+            CHECK(announcements.constLast().target == &window);
+            CHECK(announcements.constLast().text == message);
+            CHECK(announcements.constLast().politeness == politeness);
+        }
+    };
+
+    TunerDelta mode;
+    mode.operate = true;
+    model.applyChanges(mode);
+    settle(170);
+    checkLatest(1, QStringLiteral("Tuner operating"), Politeness::Polite);
+    mode.bypass = true;
+    model.applyChanges(mode);
+    settle(170);
+    checkLatest(2, QStringLiteral("Tuner bypass"), Politeness::Polite);
+    mode.operate = false;
+    model.applyChanges(mode);
+    model.applyChanges(mode);
+    settle(170);
+    checkLatest(3, QStringLiteral("Tuner standby"), Politeness::Polite);
+
+    const auto deviceMessage = [&](const QString& line) {
+        CHECK(QMetaObject::invokeMethod(&connection, "processLine", Qt::DirectConnection,
+                                        Q_ARG(QString, line)));
+    };
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    checkLatest(4, QStringLiteral("SWR PROTECTION"), Politeness::Assertive);
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    deviceMessage(QStringLiteral("M|"));
+    if (const QLabel* overlay = alertOverlay(&applet)) {
+        CHECK(overlay->accessibleDescription().isEmpty());
+    } else {
+        CHECK(false);
+    }
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    CHECK(announcements.size() == 4);
+    deviceMessage(QStringLiteral("M|Tuned SWR: 1.14:1"));
+    checkLatest(5, QStringLiteral("Tuned SWR: 1.14:1"), Politeness::Polite);
+    deviceMessage(QStringLiteral("M|"));
+    CHECK(announcements.size() == 5);
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
 {
     qputenv("AETHER_AUTOMATION", "1");  // HGauge publishes its range for assertions.
     QApplication app(argc, argv);
+
+    testTunerAnnouncements();
 
     TunerModel model;
     model.setHandle(QStringLiteral("0x2000"));

@@ -129,6 +129,9 @@ private:
     // not yet knowable. Never both: only one port can be transmitting.
     void updateActivePort();
     void setAlertText(const QString& text);
+    void showAlert(const QString& text, bool success);
+    void announce(const QString& message, bool assertive);
+    void announceMode();
     // The tuner sends no severity with an alert, so it is read off the text.
     void applyAlertStyle();
     void layOutAlertOverlay();
@@ -226,6 +229,10 @@ private:
     QTimer*      m_relayResultTimer{nullptr};
     QTimer*      m_relayDwellTimer{nullptr};
     bool         m_alertIsGood{false};
+    QTimer*      m_modeAnnouncementTimer{nullptr};
+    QString      m_lastMode;
+    QString      m_lastAnnouncedFault;
+    QElapsedTimer m_faultAnnouncementElapsed;
     RelayDial*   m_c1Dial{nullptr};
     RelayDial*   m_lDial{nullptr};
     RelayDial*   m_c2Dial{nullptr};

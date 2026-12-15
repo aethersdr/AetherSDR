@@ -11,6 +11,7 @@
 
 #include <QAccessible>
 #include <QActionGroup>
+#include <QApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
@@ -29,6 +30,8 @@ namespace AetherSDR {
 namespace {
 
 constexpr const char* kTunerAppletSettingsKey = "TunerApplet";
+constexpr int kModeAnnouncementDelayMs = 100;
+constexpr int kRepeatedFaultIntervalMs = 1000;
 
 QJsonObject readTunerAppletSettings()
 {
@@ -156,6 +159,11 @@ TunerApplet::TunerApplet(QWidget* parent)
         }
     });
 
+    m_modeAnnouncementTimer = new QTimer(this);
+    m_modeAnnouncementTimer->setSingleShot(true);
+    m_modeAnnouncementTimer->setInterval(kModeAnnouncementDelayMs);
+    connect(m_modeAnnouncementTimer, &QTimer::timeout, this, &TunerApplet::announceMode);
+
     // Relay-only completion notice. The first timer waits for the settled SWR
     // to arrive after the tune ends — the meters lag the tuning edge — and the
     // second takes the banner down again, because on this path there is no
@@ -166,11 +174,7 @@ TunerApplet::TunerApplet(QWidget* parent)
     m_relayResultTimer->setInterval(500);
     connect(m_relayResultTimer, &QTimer::timeout, this, [this]() {
         if (m_model && m_model->hasDirectConnection()) return;
-        // Same wording as the tuner's own notice, so the severity rule reads
-        // it the same way and a tune result looks the same wherever it came
-        // from. It is our sentence, not a quotation: nothing on this path
-        // reported it.
-        setAlertText(tr("Tuned SWR: %1:1").arg(m_swr, 0, 'f', 2));
+        showAlert(tr("Tuned SWR: %1:1").arg(m_swr, 0, 'f', 2), true);
         m_relayDwellTimer->start();
     });
     m_relayDwellTimer = new QTimer(this);
@@ -963,10 +967,17 @@ void TunerApplet::applyAlertStyle()
 void TunerApplet::setAlertText(const QString& text)
 {
     const QString shown = text.trimmed();
-    if (m_alertOverlay->text() == shown) return;
-    m_alertOverlay->setText(shown);
+    showAlert(shown, shown.startsWith(QLatin1String("Tuned"), Qt::CaseInsensitive));
+}
 
-    m_alertIsGood = shown.startsWith(QLatin1String("Tuned"), Qt::CaseInsensitive);
+void TunerApplet::showAlert(const QString& shown, bool success)
+{
+    if (m_alertOverlay->text() == shown && m_alertIsGood == success) {
+        return;
+    }
+    m_alertOverlay->setText(shown);
+    m_alertOverlay->setAccessibleDescription(shown);
+    m_alertIsGood = success;
     applyAlertStyle();
 
     // The tuner raises the alert and later clears it with an empty frame; the
@@ -974,22 +985,49 @@ void TunerApplet::setAlertText(const QString& text)
     // device chose.
     if (shown.isEmpty()) {
         m_alertOverlay->hide();
-    } else {
-        layOutAlertOverlay();
-        m_alertOverlay->raise();
-        m_alertOverlay->show();
+        return;
     }
+    layOutAlertOverlay();
+    m_alertOverlay->raise();
+    m_alertOverlay->show();
 
-    // Announce it: the strip appears and disappears on the tuner's schedule,
-    // and a reader that is not looking at it would otherwise never learn a
-    // tune had refused to run.
-    if (!shown.isEmpty()) {
-        m_alertOverlay->setAccessibleDescription(shown);
-        if (QAccessible::isActive()) {
-            QAccessibleEvent event(m_alertOverlay, QAccessible::Alert);
-            QAccessible::updateAccessibility(&event);
+    if (QAccessible::isActive()) {
+        if (!success) {
+            if (shown == m_lastAnnouncedFault
+                && !m_faultAnnouncementElapsed.hasExpired(kRepeatedFaultIntervalMs)) {
+                return;
+            }
+            m_lastAnnouncedFault = shown;
+            m_faultAnnouncementElapsed.start();
         }
+        announce(shown, !success);
     }
+}
+
+void TunerApplet::announce(const QString& message, bool assertive)
+{
+    QWidget* target = window();
+    if (!target->isVisible() && QApplication::activeWindow()) {
+        target = QApplication::activeWindow();
+    }
+    QAccessibleAnnouncementEvent event(target, message);
+    using Politeness = QAccessible::AnnouncementPoliteness;
+    event.setPoliteness(assertive ? Politeness::Assertive : Politeness::Polite);
+    QAccessible::updateAccessibility(&event);
+}
+
+void TunerApplet::announceMode()
+{
+    if (!m_model || !m_model->isPresent()) {
+        m_lastMode.clear();
+        return;
+    }
+    const QString mode = !m_model->isOperate() ? tr("Tuner standby")
+        : m_model->isBypass() ? tr("Tuner bypass") : tr("Tuner operating");
+    if (!m_lastMode.isEmpty() && m_lastMode != mode && QAccessible::isActive()) {
+        announce(mode, false);
+    }
+    m_lastMode = mode;
 }
 
 void TunerApplet::updatePortRows()
@@ -1094,11 +1132,18 @@ void TunerApplet::setTxAntenna(const QString& antenna)
 void TunerApplet::setTunerModel(TunerModel* model)
 {
     if (m_model == model) return;
+    if (m_model) {
+        disconnect(m_model, nullptr, this, nullptr);
+    }
+    m_modeAnnouncementTimer->stop();
+    m_lastMode.clear();
+    m_lastAnnouncedFault.clear();
     m_model = model;
     if (!m_model) return;
 
     // State changes → refresh UI
     connect(m_model, &TunerModel::stateChanged, this, &TunerApplet::syncFromModel);
+    connect(m_model, &TunerModel::presenceChanged, this, &TunerApplet::announceMode);
     connect(m_model, &TunerModel::stateChanged, this, [this]() {
         updateSourceIndicator(m_directConnected);
     });
@@ -1219,6 +1264,7 @@ void TunerApplet::setTunerModel(TunerModel* model)
     });
 
     syncFromModel();
+    announceMode();
 }
 
 void TunerApplet::syncFromModel()
@@ -1280,6 +1326,11 @@ void TunerApplet::syncFromModel()
     applyTunerStateToPorts(operate, bypass);
 
     updatePortRows();
+
+    // The displayed mode has two fields that can change during one transition.
+    if (!m_modeAnnouncementTimer->isActive()) {
+        m_modeAnnouncementTimer->start();
+    }
 }
 
 void TunerApplet::applyTunerStateToPorts(bool operate, bool bypass)
