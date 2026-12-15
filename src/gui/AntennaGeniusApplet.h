@@ -38,9 +38,11 @@ private:
     void tryManualConnect();
     void attemptDirectConnection(const AgDeviceInfo& info, bool force = false);
     void setConnectionSource(bool connected);
+    void setConnectionStatus(const QString& text, bool announce = false);
+    void announceStatus(const QString& text);
     void syncFromModel();
     void rebuildAntennaButtons();
-    void updatePortDisplay(int portId);
+    void updatePortDisplay(int portId, bool announceChanges = false);
     void applyAntennaSelectionMode();
 
     AntennaGeniusModel* m_model{nullptr};
