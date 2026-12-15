@@ -299,6 +299,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_pitchRangeSlider = new RangeSlider(CwDecodeSettings::kPitchSpan.low,
                                          CwDecodeSettings::kPitchSpan.high,
                                          pitch.low, pitch.high, "Pitch", {}, this);
+    m_pitchRangeSlider->setMinimumGap(CwDecodeSettings::kPitchMinGap);
     m_pitchRangeSlider->setFixedWidth(195);
     m_pitchRangeSlider->setToolTip("Decoder pitch search range (Hz)");
     m_pitchRangeSlider->installEventFilter(this);
