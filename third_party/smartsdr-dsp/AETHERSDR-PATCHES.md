@@ -41,20 +41,29 @@ Local changes:
   of waiting for a matching discovery packet.
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
+- Removed unused Linux packet-socket and TCP includes and their compatibility
+  headers. The radio API socket uses standard TCP socket interfaces. The VITA
+  listeners still use the Ethernet frame size to bound UDP receive buffers.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
-- Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`
-  but does not provide usable unnamed POSIX semaphores.
+- Added an Apple-only shim for unnamed POSIX semaphores. The helper resolves
+  these operations through the shim's private symbols.
 - Added `aether_vocoder_backend.*` as a thin ThumbDV-only wrapper for the
   vocoder calls used by the local helper.
+- Removed two unused scheduler vocoder sample buffers and unused circular
+  buffer and HAL buffer routines.
 - Applied CodeQL hardening to vendored runtime code that is compiled into the
   helper: widened command argument loops, promoted buffer byte-count
   multiplication before allocation/copy, matched printf format types, and opened
   the waveform config directly instead of checking it with `stat()` first.
+- Reserve a command's reply state and semaphore before sending it, and
+  return a local error if either reservation fails.
 - Applied additional runtime hardening to compiled helper code: clamped VITA
   waveform payload copies to the fixed HAL receive buffer capacity, clamped
   command token counts before argv termination, and made serial `FT_Write` retry
   partial/non-blocking writes instead of silently dropping vocoder frame bytes.
+- Removed unused API version and handle storage, terminal echo helpers, and
+  general utilities from the helper's control code (#3963, 2026-12-15).
 - Changed the D-STAR TX scheduler to insert legal null AMBE voice frames when
   the ThumbDV encoder has not produced a frame for a consumed 20 ms speech
   block, keeping the RF frame stream continuous during serial/vocoder underruns.
@@ -73,6 +82,8 @@ Local changes:
   D-STAR startup, TX voice/output, end-pattern, tail-flush, RX reset, and
   AMBE/audio activity diagnostics. Set `AETHER_DSTAR_VERBOSE_RX_IDLE_DIAG=1`
   when the raw idle RX buffer cadence is needed.
+- Wait for POSIX shutdown signals on the main thread and exit with success on
+  a deliberate stop.
 - Fixed the local helper's end-of-transmission setter so key-up can clear a
   prior unkey request instead of leaving the global end flag stuck true.
 - Fixed the local helper scheduler so RX buffers delivered during an active TX
@@ -119,6 +130,7 @@ Local changes:
   and reset old request state after a serial-device reconnect.
 - Removed an unused combined ThumbDV encode wrapper and two unused queue
   queries from the helper and private vocoder interface.
+- Apply one monotonic 100 ms deadline to the ThumbDV packet header and payload.
 - Maintained VITA packet counts per output stream, rejected malformed slow-data
   message indices and malformed header chunk lengths, rejected undersized RX
   AMBE output buffers, rejected short/non-128-sample waveform VITA input, and
@@ -126,6 +138,8 @@ Local changes:
 - Changed waveform output from a zero-valued sample-count timestamp to current
   UTC plus real-time fractional picoseconds, matching current Flex waveform
   clients and the radio's waveform input timestamp mode.
+- Serialize VITA waveform I/Q using byte copies for the IEEE 754 sample bits
+  before converting to network byte order.
 - Send waveform output through the same UDP socket and source port used for
   waveform input. The adopted helper announced port 5000 for input but replied
   from a separate unbound socket; current FlexRadio and FreeDV waveform clients
@@ -148,5 +162,10 @@ Local changes:
 - Trimmed config-file line endings so blank lines are not transmitted as
   malformed API commands, and added an opt-in setup trace for correlating
   waveform commands with radio responses and assigned stream IDs.
+- Preserve the subsecond part of the clock when starting a SmartSDR command
+  response wait, and reuse the same deadline after a signal interruption.
 - Build only the local helper executable; the historical Windows GUI,
   `.ssdr_waveform` package, IDE metadata, and binary artifacts are not vendored.
+- Removed the dormant HAL stream report from `hal_listener.c` and
+  `hal_listener.h`, including its uncalled stream type formatter and the
+  commented counter hooks in the listener and `vita_output.c`.

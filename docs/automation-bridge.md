@@ -1365,6 +1365,16 @@ remains available in supported modes.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate
 
+The bridge refuses `radiocert tx` and `radiocert all` without TX permission.
+When the backend reports it cannot transmit, the transmit block attempts no key:
+it skips the transmit dial setup (`control-plane`) and `preconditions`, and
+`dsp-liveness`, `rf`, `carrier-suppression`, `sideband` and `lifecycle` each
+report `status: "skipped"` with the reason in `observation` and an empty
+`measured`. `keyRefusals` stays 0. In `radiocert all` the tune block then files
+`control-plane` itself. On a transmit-capable radio, a key the radio declines (a
+band limit, an interlock, or permission revoked mid-run) is still counted in
+`keyRefusals`.
+
 The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
 `tone=<dBFS>` (−60 to −3) sets that level for both, and every other keyed stage
 keeps −20. The run never raises the level or the drive by itself, and the
@@ -1404,9 +1414,27 @@ verification on a separate receiver.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
-`radiocert meters [freqMhz] [sql=<MHz>]` runs three non-keying stages before its
-keyed ones. With bridge TX permission off, every key is refused and counted in
-`keyRefusals`, and these three still run:
+`radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below, then
+`meter-scale` and `control-effect`, then the meter inventory. `meter-scale` and
+the mic-gain half of `control-effect` key; the RF gain and AGC-T half of
+`control-effect` only receives. When the radio is disconnected, the backend is
+receive-only, or the run has no transmit authorization (bridge TX permission
+off), the run skips the keyed work and the transmit dial setup and
+`preconditions` stages that prepare it:
+
+- `meter-scale` reports `status: "skipped"` with the reason in `observation` and
+  an empty `measured`.
+- `control-effect` still runs its RF gain probe and reports
+  `micGainExercised: false` with the reason in `micGainNotExercised`. It writes
+  no mic gain.
+- The inventory names the reason for any transmit meter it could not judge.
+
+A run that skips its keyed work from the start (this, or a `tx` or `all` run on
+a receive-only backend) applies no RF power clamp, so
+`rfPowerClampedFromPercent` is null, and `radio.frequencyMhz` and `radio.mode`
+name the dial the keyed work would have used. The check repeats before
+`meter-scale` and before the mic-gain half, so `radiocert all` skips them for the
+same reasons, for example on a receive-only backend.
 
 | Stage | What it does | Concern when |
 |---|---|---|

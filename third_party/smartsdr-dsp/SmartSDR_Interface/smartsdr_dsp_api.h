@@ -43,9 +43,7 @@ enum {
 };
 
 void api_setVersion(uint32 version);
-uint32 api_getVersion(void);
 void api_setHandle(uint32 handle);
-uint32 api_getHandle(void);
 void SmartSDR_API_Shutdown(void);
 BOOL SmartSDR_API_Init(BOOL enable_console, const char * radio_ip);
 uint32 register_mode(void);

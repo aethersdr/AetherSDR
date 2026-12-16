@@ -66,6 +66,11 @@ device, and the validated D-STAR station/routing fields:
   --rpt1 <RPT1> --rpt2 <RPT2> --message <20-character-message>
 ```
 
+On POSIX, the helper blocks SIGINT and SIGTERM before spawning workers.
+The main thread waits for a pending stop request, then exits successfully.
+Process exit closes the helper's serial and network handles even while
+registration or serial recovery is pending.
+
 AetherSDR runs the helper from its executable directory and sets the equivalent
 environment variables:
 
@@ -130,7 +135,9 @@ name. The helper contains no `ThumbDV` registration fallback or old-name cleanup
 path. `AetherDV.cfg` is a bundled informational manifest; registration behavior
 is owned by the validated mode registry rather than an executable command script.
 
-The TCP receive loop starts before registration. Every command has a bounded
+The TCP receive loop starts before registration. The helper reserves a reply
+record and its semaphore before writing a command that needs a response.
+Every registration command has a bounded
 response wait, every non-removal command must return code zero, and the app does
 not report the service as Running until the helper emits a verified ready record.
 The remove response must be received and parsed, but an absent current
@@ -233,6 +240,9 @@ been purged. The scheduler reads pending plus available encode work atomically,
 preventing a final response from moving between those states while EOT overtakes
 it. Device reconnect waits for the old read thread, purges queued frames, and
 resets the old device's pending request generations.
+The serial reader applies one monotonic 100 ms deadline from the start of a
+response read through the final payload byte. A timeout uses the same device
+recovery path as other serial read failures.
 
 VITA packet counters are maintained per output stream ID and wrap modulo 16, as
 required by the four-bit VITA packet-count field. RX and TX stream traffic no

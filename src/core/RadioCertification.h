@@ -130,7 +130,8 @@ private:
     // ---- meter stages, LAST ----
     void stageMeterInventory();
     void stageMeterScale(const Options& o);
-    void stageControlEffect(const Options& o);
+    // A non-empty micSkipReason skips the keyed mic-gain half; the RF gain probe still runs.
+    void stageControlEffect(const Options& o, const QString& micSkipReason = {});
 
     // ---- what the operator reads off a control: non-keying, before the above ----
     //
@@ -306,6 +307,9 @@ private:
     // "raise drive" cannot be the advice at full drive. -1 = never sampled.
     int m_keyedDrivePercentMax = -1;
     bool m_fwdPowerMeterDefined = false;
+    // Why the keyed meter checks were skipped; empty when they ran. The
+    // inventory names it instead of advising a re-run with more drive.
+    QString m_keyedSkipReason;
 
     // The consumer-side reading taken while the radio was actually keyed.
     // stageMeterInventory runs after stageControlEffect has unkeyed and settled

@@ -37,15 +37,10 @@
 
 void lock_printf_init(void);
 void output(const char *fmt,...);
-void tsAdd(struct timespec* time1, struct timespec time2);
-float tsfSubtract(struct timespec time1, struct timespec time2);
 uint32 usSince(struct timespec time);
-uint32 msSince(struct timespec time);
 uint32 getIP(char* text);
 void lock_malloc_init(void);
 void* safe_malloc(size_t size);
 void safe_free(void* ptr);
-void printIP(uint32 ip);
-void charReplace( char * string, char oldChar, char newChar );
 
 #endif /* UTILS_H_ */
