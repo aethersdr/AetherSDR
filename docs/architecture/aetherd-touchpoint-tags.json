@@ -773,6 +773,18 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Mfj998Connection.h": {
+  "tag": "peripheral(mfj998)",
+  "note": "Direct RS-232/USB-serial client (4800 8N1) for the MFJ-998 IntelliTuner \u2014 a standalone serial accessory with no FlexRadio awareness, same precedent as core/Kpa500Connection.h. Reads the tuner's own reports, runs a read cycle while it sleeps and the rig receives, and queues each write with its read-back. Not radio-family wire; NOT behind the IRadioBackend radio seam.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/Mfj998Protocol.h": {
+  "tag": "peripheral(mfj998)",
+  "note": "Wire codec for the MFJ-998 peripheral: a streaming decoder for its wake/sleep bytes, status records and checksummed frames, a state tracker, and the read and write builders. From W9MDB's open-source AmpAutoTunerUtil driver and passive captures of the tuner on the wire, clean-room inputs (Constitution Principle IV). Peripheral accessory wire, NOT behind the IRadioBackend radio seam.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RttyDecoder.h": {
   "tag": "universal",
   "note": "Radio-agnostic RTTY (Baudot) DSP decoder over generic 24 kHz PCM; engine-side digital-mode decode feature.",

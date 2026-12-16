@@ -38,6 +38,8 @@ public:
     void open(const QString& portName);
     void close();
     bool isOpen() const;
+    // "COM12 (4800 8N1)", or the port and why it is not open.
+    QString description() const;
     QString portName() const { return m_portName; }
 
     void setTuneAllowed(bool on) { m_tuneAllowed = on; }
@@ -70,6 +72,16 @@ public:
     // "untested" for any other value.
     bool requestTelemetry(int config, QString* reason);
     static bool telemetryTested(int config) { return config == 0x0002 || config == 0x1001 || config == 0x3005; }
+    // The setting kept on the tuner, before the port opens (the saved choice).
+    // Untested values are ignored. The read cycle writes it when the tuner
+    // reads otherwise.
+    void setTelemetryTarget(int config)
+    {
+        if (telemetryTested(config)) {
+            m_telemetryTarget = config;
+        }
+    }
+    int telemetryTarget() const { return m_telemetryTarget; }
     // Diagnostic: every raw FF record logged with the RF-KIT's readings over
     // the same window, and every amp reading while the tuner is awake; the
     // applet shows the raw reading (no smoothing).
@@ -83,6 +95,8 @@ public:
     QJsonObject snapshot() const;
 
 signals:
+    void connected();
+    void disconnected();
     void statusChanged(const QJsonObject& snapshot);
     void portError(const QString& message);
 

@@ -63,6 +63,8 @@ Mfj998Connection::Mfj998Connection(QObject* parent)
 
 Mfj998Connection::~Mfj998Connection()
 {
+    // No signals from a half-destroyed object: the receivers may be gone.
+    blockSignals(true);
     close();
 }
 
@@ -88,12 +90,27 @@ void Mfj998Connection::close()
     m_pollState = PollState::Idle;
     m_pollQueue.clear();
     if (m_port) {
+        const bool wasOpen = m_port->isOpen();
         m_port->close();
         m_port->deleteLater();
         m_port = nullptr;
+        if (wasOpen) {
+            emit disconnected();
+        }
     }
     m_decoder.reset();
     m_tracker.reset();
+}
+
+QString Mfj998Connection::description() const
+{
+    if (isOpen()) {
+        return QStringLiteral("%1 (4800 8N1)").arg(m_portName);
+    }
+    if (m_portName.isEmpty()) {
+        return QStringLiteral("no serial port set");
+    }
+    return m_lastError.isEmpty() ? m_portName : QStringLiteral("%1: %2").arg(m_portName, m_lastError);
 }
 
 bool Mfj998Connection::isOpen() const
@@ -132,6 +149,7 @@ void Mfj998Connection::tryOpen()
     // Leave DTR/RTS as they are: the tuner does not use them.
     m_lastError.clear();
     qCInfo(lcMfj998).noquote() << "MFJ-998: listening on" << m_portName << "(4800 8N1)";
+    emit connected();
     connect(serial, &QSerialPort::readyRead, this, &Mfj998Connection::onReadyRead);
     connect(serial, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError e) {
         if (e == QSerialPort::NoError || !m_port) {
@@ -153,6 +171,7 @@ void Mfj998Connection::tryOpen()
             m_overEndTimer->stop();
             m_overOpen = false;
             publish();
+            emit disconnected();
             m_reopenTimer->start();
         }
     });
@@ -579,9 +598,10 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
     w.hot = hot;
     switch (c) {
     case Mfj998::Control::SetC: w.label = QStringLiteral("set C %1 pF").arg(value); break;
-    case Mfj998::Control::SetL: w.label = QStringLiteral("set L %1 uH (%2 steps)")
-                                              .arg(Mfj998::lHundredths(Mfj998::lSteps(value)) / 100.0, 0, 'f', 2)
-                                              .arg(Mfj998::lSteps(value));
+    case Mfj998::Control::SetL:
+        w.label = QStringLiteral("set L %1 uH (%2 steps)")
+                      .arg(Mfj998::lHundredths(Mfj998::lSteps(value)) / 100.0, 0, 'f', 2)
+                      .arg(Mfj998::lSteps(value));
         break;
     case Mfj998::Control::CUp: w.label = QStringLiteral("C up"); break;
     case Mfj998::Control::CDown: w.label = QStringLiteral("C down"); break;
