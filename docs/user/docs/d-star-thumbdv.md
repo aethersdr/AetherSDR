@@ -65,6 +65,7 @@ Open **Tools → AetherModem...** and select the **D-STAR** tab. The header show
 | **Advanced route details** | The raw **URCALL**, **RPT1** and **RPT2** fields, plus the helper executable. |
 
 **Voice Service** shows the vocoder (**ThumbDV / DV3000**), the **ThumbDV device** with **Refresh**, and **Autostart at launch**.
+Use **Stop** to end the local service while it is starting or running.
 
 **D-STAR Traffic** logs D-STAR activity (station, destination, URCALL / RPT1 / RPT2 and slice). Use the search box to filter it, or clear it. Below the log, type a **TX MESSAGE** of up to 20 characters and click **Set TX Message**; the **ACTIVE** line shows the message currently being sent.
 

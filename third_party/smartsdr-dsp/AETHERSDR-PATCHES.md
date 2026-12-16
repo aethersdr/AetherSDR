@@ -82,6 +82,8 @@ Local changes:
   D-STAR startup, TX voice/output, end-pattern, tail-flush, RX reset, and
   AMBE/audio activity diagnostics. Set `AETHER_DSTAR_VERBOSE_RX_IDLE_DIAG=1`
   when the raw idle RX buffer cadence is needed.
+- Wait for POSIX shutdown signals on the main thread and exit with success on
+  a deliberate stop.
 - Fixed the local helper's end-of-transmission setter so key-up can clear a
   prior unkey request instead of leaving the global end flag stuck true.
 - Fixed the local helper scheduler so RX buffers delivered during an active TX
