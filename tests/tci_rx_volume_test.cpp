@@ -227,6 +227,10 @@ void testReceiverValidation()
           "a valid receiver filter applies both cuts and notifies");
 
     const QStringList invalidCommands{
+        QStringLiteral("mute"),
+        QStringLiteral("mute:,false"),
+        QStringLiteral("mute:receiver,false"),
+        QStringLiteral("mute:0x1,false"),
         QStringLiteral("rx_mute"),
         QStringLiteral("rx_mute:,false"),
         QStringLiteral("rx_mute:receiver,false"),
