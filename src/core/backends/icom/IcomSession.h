@@ -77,6 +77,7 @@ public:
     }
     [[nodiscard]] QString deviceName() const;
     [[nodiscard]] RadioId radioId() const;
+    [[nodiscard]] QHostAddress peerAddress() const;
     [[nodiscard]] std::uint8_t civAddress() const noexcept
     {
         return m_civAddress.load(std::memory_order_acquire);

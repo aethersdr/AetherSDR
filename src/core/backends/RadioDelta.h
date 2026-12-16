@@ -2,6 +2,7 @@
 
 #include <optional>
 
+#include <QHostAddress>
 #include <QMetaType>
 #include <QString>
 
@@ -55,6 +56,9 @@ struct RadioDelta {
     // DAX-IQ capacity
     std::optional<int>     daxiqCapacity;
     std::optional<int>     daxiqAvailable;
+
+    // The transport peer may differ from the radio-reported IP behind NAT.
+    std::optional<QHostAddress> peerAddress;
 };
 
 }  // namespace AetherSDR

@@ -249,6 +249,12 @@ bool IcomSession::start(const Params& params)
     return true;
 }
 
+QHostAddress IcomSession::peerAddress() const
+{
+    QMutexLocker lock(&m_stateMutex);
+    return m_params.host;
+}
+
 RadioId IcomSession::radioId() const
 {
     QMutexLocker lock(&m_stateMutex);
