@@ -49,6 +49,8 @@ enum class MessageType : std::uint8_t {
     AudioSpectrumLinear = 0x42,  // host -> device: [bars N][low Hz][high Hz][N levels], even split
     CwText = 0x43,         // host -> device: [confidence 0..3][decoded CW, ASCII]
     Firmware = 0x44,       // both: an application update session (see firmware below)
+    // 0x45 is never sent (bit 5 is WIDE_REPORTS).
+    TciReady = 0x46,       // device -> host, control: answers HELLO asking for a TCI session
 };
 
 constexpr std::uint8_t kExtensionFirst = 0x40;
@@ -59,6 +61,22 @@ constexpr std::uint32_t capabilityBit(MessageType type)
 }
 // Largest payload each extension type may carry; 0 for one not defined.
 int extensionMaxLength(MessageType type);
+// Control messages: one header, no payload, any counter, and they set the
+// counter the next sequenced message must carry. TciReady is the only
+// extension among them.
+constexpr bool isControl(MessageType type)
+{
+    return type == MessageType::Hello || type == MessageType::Ready
+        || type == MessageType::Closed || type == MessageType::TciReady;
+}
+
+// TCI links: capability bit 6. A device that negotiated it may answer HELLO
+// with TciReady instead of Ready. The host then attaches a session on its TCI
+// server in place of the radio connection and answers Ready; Data carries TCI
+// text both ways until Closed. A Hello from such a device is answered with
+// the host's own Hello, so the device chooses Flex or TCI again.
+// docs/ctr2-usb-relay-design.md, "TCI links".
+constexpr std::uint32_t kTciBit = capabilityBit(MessageType::TciReady);
 
 // Wide reports: capability bit 5, which names no message (0x45 is never
 // sent). Once accepted, both directions carry the link's 8-byte reports
@@ -74,9 +92,16 @@ constexpr int kReportsPerWideReport = 7;
 
 // Extensions the relay uses. Firmware is negotiated only by the updater
 // (Ctr2FirmwareUpdater), never on a relaying link.
+// TCI links only in a build with a TCI server: a device is then told by the
+// accepted mask, not by a refusal on every link.
+#ifdef HAVE_WEBSOCKETS
+constexpr std::uint32_t kHostTci = kTciBit;
+#else
+constexpr std::uint32_t kHostTci = 0;
+#endif
 constexpr std::uint32_t kHostCapabilities = capabilityBit(MessageType::AudioSpectrum)
     | capabilityBit(MessageType::RelayUdpPort) | capabilityBit(MessageType::AudioSpectrumLinear)
-    | capabilityBit(MessageType::CwText) | kWideReportsBit;
+    | capabilityBit(MessageType::CwText) | kWideReportsBit | kHostTci;
 
 // HID Feature report 0x02, exactly 8 bytes after the report ID (9 in all):
 //   ['C']['X'][extension version 0x01][0x00][capabilities, 32 bits MSB first]
@@ -286,7 +311,8 @@ public:
 
     void reset();
     // Extension types accepted (capabilityBit mask); kept across reset().
-    // Bits for types with no defined length are dropped.
+    // Bits for types with no defined length are dropped, except TciReady,
+    // a control message that carries none.
     void setExtensions(std::uint32_t caps);
     bool failed() const { return m_error != Error::None; }
     Error error() const { return m_error; }

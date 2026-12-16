@@ -2,6 +2,8 @@
 // Inject decoded frames into the production backend. No sockets or radio peer.
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
+#include "core/backends/icom/IcomStream.h"
+#include "core/backends/icom/IcomProtocol.h"
 #include "core/Resampler.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
@@ -15,9 +17,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <ranges>
+#include <vector>
 
 using namespace AetherSDR;
 using namespace AetherSDR::icom;
@@ -169,11 +173,14 @@ struct IcomCivBackendTestAccess {
     static void clearSplit(IcomCivBackend& b) { b.m_dualSplit.reset(); }
     // Borrow Dualwatch so restoration has a readback to wait for, then lose the
     // transport while the bounded wait is running.
-    static bool restoreAcrossSessionLoss(IcomCivBackend& b)
+    static bool restoreAcrossSessionLoss(IcomCivBackend& b, bool& abortRequested)
     {
         b.m_dualWatchOwned = true;
         b.m_dualWatch = true;
-        QTimer::singleShot(40, &b, [&b] { b.onSessionDisconnected(QStringLiteral("transport lost")); });
+        QTimer::singleShot(40, &b, [&b, &abortRequested] {
+            abortRequested = sentOrQueued(b, cmdAbortCwMessage(0x50));
+            b.onSessionDisconnected(QStringLiteral("transport lost"));
+        });
         return b.restoreDualScopePresetsConfirmed();
     }
     static bool restoring(const IcomCivBackend& b) { return b.m_dualRestoring; }
@@ -265,6 +272,95 @@ std::vector<std::uint8_t> makeScope(int receiver, int mode, std::uint64_t a,
         body[17 + 600] = 100; // would have been truncated at 475
     }
     return body;
+}
+
+void testCwTransmitReceiver(std::uint8_t model)
+{
+    using Access = IcomCivBackendTestAccess;
+    TxTestAuthority authority;
+    int completions = 0;
+    std::vector<std::vector<std::uint8_t>> packets;
+    IcomCivBackend backend;
+    Access::prepare(backend, model);
+    IcomStream& serial = Access::captureSerial(backend, packets);
+    const auto text = cmdSendCwMessage(0x50, "CQ");
+    const auto send = [&] { return backend.sendCwText(QStringLiteral("CQ"), authority.operation); };
+    const auto refused = [&] {
+        Access::clearCommands(backend);
+        return !send().isEmpty() && !Access::sentOrQueued(backend, text);
+    };
+    Access::inject(backend, {0x25, 0, 0, 0, 0x07, 0x14, 0});
+    Access::inject(backend, {0x26, 0, 0x03, 0, 1});
+    check(refused(), "CW text requires confirmed split even with MAIN in CW");
+    Access::inject(backend, {0x0f, 1});
+    Access::inject(backend, {0x25, 1, 0, 0, 0x07, 0x07, 0});
+    check(refused(), "CW text requires the SUB TX mode");
+    Access::inject(backend, {0x26, 1, 0x01, 0, 1});
+    check(refused(), "CW on MAIN cannot authorize text with SUB in USB");
+    Access::inject(backend, {0x26, 1, 0x07, 0, 1});
+    Access::receiverKnown(backend, true, 0);
+    check(refused(), "CW text requires the SUB TX frequency");
+    Access::inject(backend, {0x25, 1, 0, 0, 0x07, 0x07, 0});
+    Access::clearCommands(backend);
+    check(send().isEmpty() && Access::sentOrQueued(backend, text), "confirmed SUB in CW-R accepts text");
+    Access::clearCommands(backend);
+    check(backend.requestSliceControl(0, {SliceControlRequest::Field::TxSlice, true})
+              == ReceiveDispatch::Dispatched, "request MAIN for CW");
+    check(!send().isEmpty() && !Access::sentOrQueued(backend, text), "pending MAIN blocks CW");
+    Access::inject(backend, {0xfa});
+    Access::inject(backend, {0x0f, 1});
+    check(refused(), "rejected MAIN and a contradictory SUB reply still block CW");
+    backend.abortCwText(authority.operation);
+    check(Access::sent(backend, cmdAbortCwMessage(0x50)), "CW Stop remains available during selection");
+
+    Access::inject(backend, {0x0f, 0});
+    check(Access::holdRead(backend, buildFrame(0x50, cmd::kDuplex)), "hold a split read ahead of text");
+    check(backend.sendCwText(QStringLiteral("CQ"), authority.operation,
+              TxCoordinator::Completion([&completions] { ++completions; })).isEmpty()
+              && Access::sentOrQueued(backend, text) && !Access::sent(backend, text),
+          "confirmed MAIN queues text behind a read");
+    Access::inject(backend, {0x0f, 1});
+    Access::pump(backend);
+    check(!Access::sentOrQueued(backend, text) && completions == 1,
+          "changing TX receiver discards queued text and completes it once");
+
+    Access::clearCommands(backend);
+    packets.clear();
+    check(send().isEmpty(), "confirmed SUB accepts a fresh operator request");
+    Access::pump(backend);
+    if (packets.empty() || !std::ranges::equal(serialPayload(packets.back()), text)) {
+        check(false, "CW reaches the injected serial writer");
+        return;
+    }
+    const auto original = packets.back();
+    const std::uint16_t sequence = parseHeader(original).seq;
+    Access::inject(backend, {0x0f, 1});
+    Access::inject(backend, {0x26, 1, 0x07, 0, 1});
+    Access::inject(backend, {0x25, 0, 0, 0, 0x09, 0x14, 0});
+    const auto before = packets.size();
+    IcomStreamTestAccess::replay(serial, sequence);
+    check(packets.size() == before + 1 && packets.back() == original,
+          "duplicate reports and tuning the other receiver preserve a valid retry");
+    Access::inject(backend, {0x0f, 0});
+    Access::inject(backend, {0x0f, 1});
+    IcomStreamTestAccess::replay(serial, sequence);
+    check(packets.back().size() == kHeaderSize && parseHeader(packets.back()).seq == sequence,
+          "returning to the original TX receiver cannot revive old CW text");
+
+    Access::clearCommands(backend);
+    backend.setSliceFrequency(1, 7'080'000);
+    check(!send().isEmpty(), "CW waits for a pending TX retune");
+    Access::inject(backend, {0x25, 1, 0, 0, 0x08, 0x07, 0});
+    Access::clearCommands(backend);
+    check(send().isEmpty(), "TX frequency readback allows a new CW message");
+    check(Access::holdRead(backend, buildFrame(0x50, cmd::kDuplex)), "hold a read for a TX mode change");
+    check(send().isEmpty() && Access::sentOrQueued(backend, text), "CW waits behind the read");
+    Access::inject(backend, {0x26, 1, 0x01, 0, 1});
+    Access::inject(backend, {0x0f, 1});
+    Access::pump(backend);
+    check(!Access::sentOrQueued(backend, text), "a mode change discards queued CW before dispatch");
+    backend.disconnectRadio();
+    check(Access::sent(backend, cmdAbortCwMessage(0x50)), "disconnect sends CW Stop on the active bus");
 }
 
 void testAntennas(std::uint8_t model)
@@ -584,7 +680,10 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     TestSettingsProfile settings(QStringLiteral("icom-dual-receiver"));
     if (!settings.isValid()) { return 1; }
-    for (std::uint8_t model : {0x98, 0xb2, 0x8e}) { testAntennas(model); }
+    for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
+        testAntennas(model);
+        testCwTransmitReceiver(model);
+    }
     checkLanOutputStartup();
     checkLanOutputReconnect();
     for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
@@ -606,6 +705,18 @@ int main(int argc, char** argv)
         check(Access::queueDepth(backend) == 0 && !Access::sent(backend, buildFrameSub(
                   0x50, 0x29, 1, std::array<std::uint8_t,3>{0x1a, 3, 0x30})),
               "desktop mode normalization preserves the radio's saved filter width");
+        const auto beforeAdaptive = backend.capabilities();
+        for (int rx : {0, 1}) {
+            for (int high : {1800, 2200, 2600}) {
+                backend.requestSliceFilter(rx, {300, high, SliceFilterRequest::Origin::Adaptive});
+            }
+        }
+        const auto afterAdaptive = backend.capabilities();
+        check(Access::queueDepth(backend) == 0
+                  && afterAdaptive.filterControlForSlice(0) == beforeAdaptive.filterControlForSlice(0)
+                  && afterAdaptive.filterControlForSlice(1) == beforeAdaptive.filterControlForSlice(1),
+              "adaptive requests neither queue writes nor alter either receiver's saved FIL width");
+        Access::clearCommands(backend);
         backend.setSliceFilterPreset(1, 3);
         Access::pump(backend);
         check(Access::sent(backend, buildFrameSub(0x50, 0x26, 1, std::array<std::uint8_t,3>{1, 0, 3})),
@@ -1127,7 +1238,9 @@ int main(int argc, char** argv)
     for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
         IcomCivBackend backend;
         IcomCivBackendTestAccess::prepare(backend, model);
-        const bool confirmed = IcomCivBackendTestAccess::restoreAcrossSessionLoss(backend);
+        bool abortRequested = false;
+        const bool confirmed = IcomCivBackendTestAccess::restoreAcrossSessionLoss(backend, abortRequested);
+        check(abortRequested, "dual-receiver scope restoration requests CW Stop before teardown");
         check(!confirmed && !IcomCivBackendTestAccess::restoring(backend),
               "a transport loss during scope restoration ends the restoration");
         backend.disconnectRadio();

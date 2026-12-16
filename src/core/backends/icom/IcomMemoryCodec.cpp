@@ -112,7 +112,7 @@ DecodedMode decodeMode(std::uint8_t value, bool dataMode)
     return {modeToNeutral(*mode, dataMode), mode};
 }
 
-}  // namespace
+}
 
 std::vector<std::uint8_t> cmdReadMemory(
     std::uint8_t to, MemoryDialect dialect, int group, int channel)
@@ -173,9 +173,6 @@ std::optional<IcomMemoryChannel> decodeMemory(
         return std::nullopt;
     }
 
-    // IC-705 and IC-7300MK2 replies can carry both frequency blocks with
-    // Split OFF. Use their explicit split flag below. IC-9700 indicates
-    // split by the presence of the second frequency block.
     memory.split = dialect == MemoryDialect::Ic9700
         && payload.size() == static_cast<std::size_t>(layout.splitBytes);
     const std::optional<std::uint64_t> frequency = decodeFreqExact(
@@ -235,8 +232,6 @@ std::optional<IcomMemoryChannel> decodeMemory(
         }
         memory.split = memory.split || ((selectByte >> 4) != 0);
     }
-    // Neutral recall cannot represent the second frequency block or RPS.
-    // Keep split and RPS records visible but non-recallable.
     memory.recallable = mode.mode.has_value() && !memory.split && duplex != 3;
 
     if (layout.dtcsOffset >= 0) {
@@ -323,19 +318,24 @@ std::optional<std::vector<std::vector<std::uint8_t>>> buildExtendedMemoryRecallF
     const int txTenths = static_cast<int>(std::lround(txToneHz * 10.0));
     const int rxTenths = static_cast<int>(std::lround(rxToneHz * 10.0));
 
+    if ((needsTxCtcss && txTenths == 0) || (needsRxCtcss && rxTenths == 0)) {
+        return std::nullopt;
+    }
+
     std::vector<std::vector<std::uint8_t>> frames;
     frames.reserve(7);
     if (includeMode) {
         frames.push_back(cmdSetVfoMode(to, mode, dataMode, filter));
     }
     frames.push_back(cmdSetRepeaterOffsetDirection(to, direction));
-    if (direction != RepeaterOffsetDirection::Simplex && offsetHz > 0) {
+    // An active duplex direction must also clear a previous nonzero shift.
+    if (direction != RepeaterOffsetDirection::Simplex) {
         frames.push_back(cmdSetRepeaterOffset(to, offsetHz));
     }
-    if (needsTxCtcss && txTenths > 0) {
+    if (needsTxCtcss) {
         frames.push_back(cmdSetRepeaterToneRegister(to, repeaterTone::kTxCtcss, txTenths));
     }
-    if (needsRxCtcss && rxTenths > 0) {
+    if (needsRxCtcss) {
         frames.push_back(cmdSetRepeaterToneRegister(to, repeaterTone::kRxCtcss, rxTenths));
     }
     if (needsDtcs && dtcsCode > 0) {
@@ -346,4 +346,4 @@ std::optional<std::vector<std::vector<std::uint8_t>>> buildExtendedMemoryRecallF
     return frames;
 }
 
-}  // namespace AetherSDR::icom
+}

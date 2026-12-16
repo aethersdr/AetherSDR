@@ -642,15 +642,17 @@ int main()
         check(scheduler.stats().inFlightCount == 2,
               "sibling slots remain active after middle slot completes");
 
-        // FA refusal attributes to the oldest remaining in-flight slot (memory.1).
         check(scheduler.observe(CivFrame{0xE0, 0xB6, kCivNg, false, 0, {}}, 1045)
-                  == IcomCivScheduler::Observation::Accepted,
-              "FA refusal resolves against the oldest in-flight slot");
-        check(scheduler.stats().refusals == 1 && scheduler.stats().lastRefusedKey == "memory.1",
-              "FA refusal records the exact refused transaction key");
-        check(scheduler.stats().inFlightCount == 1
-                  && scheduler.stats().inFlightKey == "memory.3",
-              "healthy sibling slot survives oldest slot refusal");
+                  == IcomCivScheduler::Observation::Unmatched
+                  && scheduler.observe(ok(), 1046) == IcomCivScheduler::Observation::Unmatched,
+              "headerless FA and FB cannot select between two reads");
+        check(scheduler.stats().refusals == 0 && scheduler.stats().inFlightCount == 2
+                  && !scheduler.awaitingRead("memory.1"),
+              "ambiguous refusals leave both reads outstanding");
+        check(scheduler.observe(CivFrame{0xE0, 0xB6, 0x1A, true, 0x00, {0x00, 0x01, 0xFF}}, 1047)
+                  == IcomCivScheduler::Observation::Accepted
+                  && scheduler.awaitingRead("memory.3"),
+              "a delayed addressed reply resolves the matching read");
 
         // Enqueue an Operator write while memory.3 is in flight: write waits, and
         // memory.4 does NOT fill behind the waiting Operator write.
@@ -683,8 +685,21 @@ int main()
               "fourth memory read completes");
     }
 
-    // WAN RTT (> 60 ms) uses 20 ms pipelined read spacing; steady-state
-    // maxReadInFlight == 1 dispatches immediately after a reply (no 25 ms stall).
+    {
+        IcomCivScheduler scheduler;
+        scheduler.setMaxReadInFlight(3);
+        scheduler.enqueue(read("first", 0x16, 0x40, Priority::Control), 0);
+        scheduler.enqueue(read("second", 0x16, 0x41, Priority::Control), 0);
+        check(scheduler.takeNext(0).has_value() && !scheduler.takeNext(0)
+                  && scheduler.nextDispatchDelayMs(0) == 15 && !scheduler.takeNext(14)
+                  && scheduler.takeNext(15).has_value(),
+              "a dispatch at the session clock origin starts a full pipeline gap");
+        scheduler.setLinkMetrics(200, 5);
+        (void)scheduler.reset();
+        check(scheduler.maxReadInFlight() == 1 && scheduler.pipelinedReadGapMs() == 15
+                  && scheduler.readTimeoutMs() == 350,
+              "reconnecting starts with one slot and no previous link metrics");
+    }
     {
         IcomCivScheduler scheduler;
         scheduler.setMaxReadInFlight(2);
@@ -707,9 +722,11 @@ int main()
         check(scheduler.takeNext(3000).has_value(), "steady-state write dispatches");
         check(scheduler.observe(ok(), 3006) == IcomCivScheduler::Observation::Accepted,
               "LAN write ACK arrives in 6 ms");
-        const auto confirm = scheduler.takeNext(3006);
-        check(confirm && confirm->key == "freq",
-              "steady-state maxReadInFlight=1 dispatches confirmation immediately on reply (no 25 ms stall)");
+        check(scheduler.nextDispatchDelayMs(3006) == 19 && !scheduler.takeNext(3006)
+                  && !scheduler.takeNext(3024),
+              "one-slot links preserve the full 25 ms gap after an early ACK");
+        const auto confirm = scheduler.takeNext(3025);
+        check(confirm && confirm->key == "freq", "confirmation is eligible at the slot boundary");
     }
 
     // Independent per-slot timeout expiration and Emergency displacement of multiple reads.

@@ -155,7 +155,7 @@ MeterApplet::MeterApplet(QWidget* parent)
     vbox->addWidget(m_paTempGauge);
 
     // ── Supply voltage gauge ───────────────────────────────────────────────────
-    m_supplyGauge = new HGauge(10.0f, 16.0f, 15.0f, "Supply Voltage", "",
+    m_supplyGauge = new HGauge(10.0f, 16.0f, 15.0f, "Supply Voltage", tr("volts"),
         {{10.5f, "10.5"}, {12, "12"}, {13.8f, "13.8"}, {15, "15"}},
         this, 14.1f);
     m_supplyGauge->setObjectName(QStringLiteral("mtrSupplyVoltageGauge"));
@@ -163,7 +163,7 @@ MeterApplet::MeterApplet(QWidget* parent)
     vbox->addWidget(m_supplyGauge);
 
     // ── Main Fan gauge ─────────────────────────────────────────────────────────
-    m_fanGauge = new HGauge(0.0f, 3000.0f, 2500.0f, "Main Fan", "",
+    m_fanGauge = new HGauge(0.0f, 3000.0f, 2500.0f, "Main Fan", tr("revolutions per minute"),
         {{0, "0"}, {500, "500"}, {1000, "1k"}, {1500, "1.5k"}, {2000, "2k"}, {3000, "3k"}},
         this, 2000.0f);
     m_fanGauge->setAccessibleName(tr("Main fan speed"));
@@ -177,6 +177,15 @@ MeterApplet::MeterApplet(QWidget* parent)
 void MeterApplet::setMeterModel(MeterModel* model)
 {
     m_model = model;
+
+    const auto updateSupplyScale = [this](int index) {
+        const MeterDef* def = m_model->meterDef(index);
+        if (def && def->source == QStringLiteral("RAD") && def->name == QStringLiteral("+13.8A")) {
+            setHighVoltageScale(def->high == 52.0);
+        }
+    };
+    connect(model, &MeterModel::meterDefinitionChanged, this, updateSupplyScale);
+    updateSupplyScale(model->findMeter(QStringLiteral("RAD"), QStringLiteral("+13.8A")));
 
     connect(model, &MeterModel::hwTelemetryChanged,
             this, [this](float paTemp, float supplyV) {
@@ -249,6 +258,7 @@ void MeterApplet::updatePaInstrumentState()
     }
 
     if (m_paInstrumentConnected && m_paCurrentAvailable) {
+        m_paTempGauge->setUnit(tr("amperes"));
         m_paTempGauge->setRange(0.0f, 20.0f, kPaCurrentRedlineAmps,
                                 kPaCurrentTicks, kPaCurrentWarningAmps);
         m_paTempGauge->setValueImmediate(0.0f);
@@ -286,8 +296,27 @@ void MeterApplet::setSupplyVoltageTelemetryState(bool connected, bool available)
     // MeterModel::clear() and removeMeter() drop the sample-validity sentinel
     // without a telemetry update, so restore the neutral label when the shared
     // capability lifecycle reports either transition.
+    const MeterDef* def = connected && available && m_model
+        ? m_model->meterDef(m_model->findMeter(QStringLiteral("RAD"), QStringLiteral("+13.8A")))
+        : nullptr;
+    setHighVoltageScale(def && def->high == 52.0);
     if (!connected || !available || !m_model || !m_model->hasSupplyVoltage()) {
         resetSupplyVoltageDisplay();
+    }
+}
+
+void MeterApplet::setHighVoltageScale(bool highVoltage)
+{
+    if (m_highVoltageScale == highVoltage) {
+        return;
+    }
+    m_highVoltageScale = highVoltage;
+    // The low-voltage warning thresholds do not apply to the 48 V rail.
+    if (highVoltage) {
+        m_supplyGauge->setRange(40.0f, 52.0f, 52.0f, {{44, "44"}, {48, "48"}, {52, "52"}});
+    } else {
+        m_supplyGauge->setRange(10.0f, 16.0f, 15.0f,
+                                {{10.5f, "10.5"}, {12, "12"}, {13.8f, "13.8"}, {15, "15"}}, 14.1f);
     }
 }
 
@@ -351,6 +380,7 @@ void MeterApplet::updatePaTempDisplay()
     }
     // Apply the correct scale — snapping avoids animating the fill bar
     // across the °C→°F unit jump when the user toggles.
+    m_paTempGauge->setUnit(m_tempFahrenheit ? tr("degrees Fahrenheit") : tr("degrees Celsius"));
     if (m_tempFahrenheit) {
         m_paTempGauge->setRange(32.0f, 248.0f, 158.0f, kFahrenheitTicks, 131.0f);
         if (m_hasPaTemp)

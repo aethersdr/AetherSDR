@@ -51,10 +51,6 @@ int main()
     check(!dbmRangeLooksPlausible(-1882.0f, -1792.0f),
           "-1882/-1792, 71 steps later, still rejected");
 
-    // The span never changes: the loop slides refLevel and keeps dynamicRange.
-    // A drifting span would mean a different fault, so pin the shape too.
-    check(std::abs((-64.0f - -154.0f) - 90.0f) < 0.01f, "span is 90 dB at the start");
-    check(std::abs((-1792.0f - -1882.0f) - 90.0f) < 0.01f, "span is still 90 dB at the end");
 
     // A fixed-scale backend's own calibration (ScopeCalibration: floor -140,
     // span 80) MUST be plausible -- if it were not, the re-seed the fix falls

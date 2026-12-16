@@ -16,18 +16,8 @@
 // therefore fail a connect that is working, so the warn stage exists to say
 // "slow, still going" and only the far stage fails.
 //
-// THE NUMBERS BELOW ARE MEASUREMENTS, AND THEY MOVED THE BOUND. The first
-// version of this file asserted that an open still running at 150 s "has
-// failed", against a 90 s bound. Both were wrong: a cold first open on an IDLE
-// machine measures 98269 ms
-// (streams/hl2-telemetry/runs/d57_bench_quiet_result.txt, 21 load samples
-// between 3.3 and 4.1), so 90 s failed a working connect every time on a quiet
-// machine, and 150 s is inside the working range rather than outside it. Under
-// load the same open is 188128 ms and whole cold connects are 193-219 s
-// (streams/hl2-telemetry/runs/d57_quiet_connect.py). And the largest figure is
-// not this bench's at all: #4877, closed, reports 178.7 s on an i9-13980HX and
-// 188-190 s across four CI runs as the EXPECTED cold cost. Hence the checks
-// here run against 600 s.
+// A cold first open with no FFTW wisdom cache takes ~98-219 s depending on CPU
+// load (#4877 reports ~179-190 s across CI runs), so the failure bound is 600 s.
 
 #include "core/backends/hl2/Hl2DspSetupPolicy.h"
 
@@ -135,7 +125,7 @@ int main()
     check(dspSetupAction(4'100) == DspSetupAction::None,
           "a cached first open (4.1 s measured) is silent");
     check(dspSetupAction(20'000) == DspSetupAction::Warn,
-          "~19 s, HERMES 22.3's documented first-open cost, warns without failing");
+          "~19 s first-open FFTW planning cost warns without failing");
     check(dspSetupAction(98'269) == DspSetupAction::Warn,
           "98.3 s, a cold open measured on an IDLE machine, must NOT fail");
     check(dspSetupAction(150'000) == DspSetupAction::Warn,

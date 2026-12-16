@@ -45,7 +45,7 @@ std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noe
         return -1;
     }
     const bool writeInFlight = hasWriteInFlight();
-    const bool slotClearByReply = m_lastReplyAtMs >= m_lastDispatchMs;
+    const bool slotClearByReply = m_maxReadInFlight > 1 && m_lastReplyAtMs >= m_lastDispatchMs;
     std::int64_t minDelay = -1;
     const auto consider = [&minDelay](std::int64_t delay) {
         if (delay <= 0) {
@@ -75,7 +75,7 @@ std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noe
                 if (!m_inFlight.empty()) {
                     continue;
                 }
-                if (!slotClearByReply && m_lastDispatchMs > 0) {
+                if (!slotClearByReply && m_lastDispatchMs >= 0) {
                     wait = std::max(wait, m_lastDispatchMs + kSlotMs - nowMs);
                 }
             } else {
@@ -83,11 +83,11 @@ std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noe
                     continue;
                 }
                 if (!m_inFlight.empty()) {
-                    if (m_lastDispatchMs > 0) {
+                    if (m_lastDispatchMs >= 0) {
                         wait = std::max(wait,
                             m_lastDispatchMs + pipelinedReadGapMs(queued.request.priority) - nowMs);
                     }
-                } else if (!slotClearByReply && m_lastDispatchMs > 0) {
+                } else if (!slotClearByReply && m_lastDispatchMs >= 0) {
                     wait = std::max(wait, m_lastDispatchMs + kSlotMs - nowMs);
                 }
             }
@@ -196,15 +196,6 @@ void IcomCivScheduler::noteResponse(const Queued& request, std::int64_t nowMs)
         ? request.request.frame[4] : std::uint8_t{0};
 }
 
-// Two requests are duplicates only if they ask the SAME register the same way.
-//
-// The semantic key is deliberately coarse — 04, 06, 26 and the transceive
-// forms all key on "mode" — because that coarseness is what makes an operator
-// mode write supersede an in-flight mode read of any form.  Coalescing must
-// not inherit it: 04 (mode) and 26 (mode + DATA + filter) are different
-// registers, and sendConnectReadBurst queues both on purpose so 26 can correct
-// 04 when they disagree.  Collapsing them by key alone silently deleted one of
-// the two, and which one survived depended on enqueue order.
 bool IcomCivScheduler::sameReplyShape(const Request& a, const Request& b) noexcept
 {
     return a.expectsReply == b.expectsReply
@@ -229,10 +220,6 @@ std::uint64_t IcomCivScheduler::enqueue(Request request, std::int64_t nowMs)
         ++currentGeneration;
     }
 
-    // Clamp BEFORE coalescing: queued entries hold clamped notBeforeMs, so comparing
-    // against an unclamped 0 makes the "equal-or-better already queued" test fail,
-    // re-pushing the entry and resetting enqueuedAtMs — which effectivePriority()
-    // ages on, so a request re-queued faster than kPriorityAgingMs would never age.
     if (request.notBeforeMs < nowMs) {
         request.notBeforeMs = nowMs;
     }
@@ -256,16 +243,10 @@ std::uint64_t IcomCivScheduler::enqueue(Request request, std::int64_t nowMs)
                 ++it;
                 continue;
             }
-            // A newer write replaces an older queued write.  A confirmation
-            // read must coexist with the write it confirms, so only collapse
-            // requests with the same reply-bearing shape.
             if (!sameReplyShape(it->request, request)) {
                 ++it;
                 continue;
             }
-            // A new write generation and its confirmation replace an older
-            // queued generation.  This is what makes a fast slider converge
-            // on its newest value rather than preserving the first unsent one.
             if (it->generation < currentGeneration) {
                 it = m_queue.erase(it);
                 ++m_stats.coalesced;
@@ -358,6 +339,12 @@ void IcomCivScheduler::expireRead(std::int64_t nowMs)
                                        return queued.request.key == expired.request.key
                                            && sameReplyShape(queued.request, expired.request);
                                    });
+                // Retain the original generation for late replies while
+                // the replacement is paused behind a transmit interval.
+                m_expired.push_back(Expired{expired, nowMs + kLateReplyGraceMs});
+                while (m_expired.size() > kMaxExpiredTracked) {
+                    m_expired.pop_front();
+                }
                 if (!duplicateQueued) {
                     expired.dispatchedAtMs = -1;
                     m_queue.push_front(std::move(expired));
@@ -426,8 +413,6 @@ void IcomCivScheduler::dropStaleExpired(std::int64_t nowMs)
 
 std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_t nowMs)
 {
-    // Scheduling uses a session-relative clock; authority deadlines use the
-    // engine's steady clock. A cancelled command never occupies a reply slot.
     const qint64 authorityNow = TxCoordinator::monotonicMs();
     std::erase_if(m_queue, [authorityNow](const Queued& queued) {
         return queued.request.txCommand
@@ -439,11 +424,6 @@ std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_
         return std::nullopt;
     }
 
-    // meterOverdue: a visible meter has waited past its freshness budget, so
-    // background aging stands down.
-    // backgroundStarved: the ceiling on that stand-down, measured from the LATER of
-    // the request's enqueue and the last background dispatch, so it rate-limits
-    // background work instead of latching on under a backlog.
     bool meterOverdue = false;
     bool backgroundStarved = false;
     std::optional<Priority> bestReadyWritePriority;
@@ -468,11 +448,9 @@ std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_
             }
         }
     }
-    // One background request is admitted when the ceiling is reached; the
-    // dispatch below re-arms both guards, so the admission is single-shot.
     const bool yieldToMeters = (m_backgroundSinceMeter || meterOverdue) && !backgroundStarved;
     const bool writeInFlight = hasWriteInFlight();
-    const bool slotClearByReply = m_lastReplyAtMs >= m_lastDispatchMs;
+    const bool slotClearByReply = m_maxReadInFlight > 1 && m_lastReplyAtMs >= m_lastDispatchMs;
 
     auto best = m_queue.end();
     for (auto it = m_queue.begin(); it != m_queue.end(); ++it) {
@@ -505,12 +483,12 @@ std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_
             if (pipeliningRead) {
                 // Pace pipelined reads so half-duplex radio CI-V buses do not
                 // drop frames on 0 ms back-to-back bursts.
-                if (m_lastDispatchMs > 0
+                if (m_lastDispatchMs >= 0
                     && nowMs - m_lastDispatchMs < pipelinedReadGapMs(it->request.priority)) {
                     continue;
                 }
             } else if (!slotClearByReply
-                       && m_lastDispatchMs > 0 && nowMs - m_lastDispatchMs < kSlotMs) {
+                       && m_lastDispatchMs >= 0 && nowMs - m_lastDispatchMs < kSlotMs) {
                 continue;
             }
         }
@@ -576,11 +554,6 @@ IcomCivScheduler::Priority
 IcomCivScheduler::effectivePriority(const Queued& request, std::int64_t nowMs,
                                      bool yieldToMeters) const noexcept
 {
-    // Aging lets background reconciliation progress under meter load, but only one
-    // aged background request may win before the next ready meter (PTT/operator/
-    // emergency dispatches don't consume the meter turn), and an overdue meter stands
-    // aging down. Both are DELAYS, never a hold: takeNext() lifts the floor once
-    // kBackgroundStarvationCeilingMs passes with no background dispatch.
     const int base = static_cast<int>(request.request.priority);
     if (base <= static_cast<int>(Priority::ActiveMeter)) {
         return request.request.priority;
@@ -594,11 +567,6 @@ IcomCivScheduler::effectivePriority(const Queued& request, std::int64_t nowMs,
 
 bool IcomCivScheduler::matches(const CivFrame& frame, const Queued& request) const noexcept
 {
-    // FB/FA is the radio's terminal response even when a queried leaf is not
-    // implemented.  With exactly one ordinary command outstanding, it is
-    // unambiguously the completion for that transaction.  It releases the
-    // slot but carries no state; the backend therefore decodes nothing from
-    // it and remains radio-authoritative.
     if (frame.isOk() || frame.isNg()) {
         return true;
     }
@@ -623,15 +591,16 @@ IcomCivScheduler::Observation IcomCivScheduler::observe(const CivFrame& frame,
     expireRead(nowMs);
     dropStaleExpired(nowMs);
 
-    // A generic FB/FA only ever completes the live transaction.  Matching it
-    // against a parked one would let one ACK retire two transactions.
     const bool generic = frame.isOk() || frame.isNg();
 
     auto matchedIt = m_inFlight.end();
     if (!m_inFlight.empty()) {
         if (generic) {
-            // FB/FA carries no command header; attribute to the oldest in-flight slot.
-            matchedIt = m_inFlight.begin();
+            // FB/FA carries no command header. A lost or reordered reply
+            // makes every remaining slot ambiguous until the pipeline drains.
+            if (m_inFlight.size() == 1) {
+                matchedIt = m_inFlight.begin();
+            }
         } else {
             for (auto it = m_inFlight.begin(); it != m_inFlight.end(); ++it) {
                 if (matches(frame, *it)) {
@@ -647,9 +616,6 @@ IcomCivScheduler::Observation IcomCivScheduler::observe(const CivFrame& frame,
             ++m_stats.unmatchedFrames;
             return Observation::Unmatched;
         }
-        // Late answer to a transaction we stopped waiting for.  It is only
-        // reportable when a newer intent has since superseded it; otherwise it
-        // is simply a slow reply and the backend should adopt it as usual.
         for (auto it = m_expired.begin(); it != m_expired.end(); ++it) {
             if (!matches(frame, it->request)) {
                 continue;
@@ -717,8 +683,10 @@ IcomCivScheduler::ResetResult IcomCivScheduler::reset(TerminalOutcome outcome) n
     m_inFlight.clear();
     m_expired.clear();
     m_generations.clear();
-    m_lastDispatchMs = 0;
+    m_lastDispatchMs = -1;
     m_lastReplyAtMs = -1;
+    m_lastRttMs = -1;
+    m_maxReadInFlight = 1;
     m_interactiveQuietUntilMs = 0;
     m_readTimeoutMs = kReadTimeoutMs;
     m_txActive = false;
@@ -740,4 +708,4 @@ IcomCivScheduler::Stats IcomCivScheduler::stats() const
     return out;
 }
 
-}  // namespace AetherSDR::icom
+}

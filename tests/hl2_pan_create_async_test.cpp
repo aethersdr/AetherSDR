@@ -1,7 +1,6 @@
 // Socket-free initial-build timing, receiver identity and failure rollback.
 // Receiver/DSP setup and link state are injected without connectRadio(),
 // discovery or MetisClient::start(). Thread holds force each tested ordering.
-// See docs/HERMES.md §22.4 for the production contract.
 
 #include "core/backends/SliceDelta.h"
 #include "core/backends/TransmitDelta.h"
@@ -891,9 +890,7 @@ void aFailedTxBuildHandsTheModulatorTheNewOwnersMode()
     check(after.mode == Mode::Lsb && after.filterLowHz == lsb.first
               && after.filterHighHz == lsb.second,
           "the modulator follows receiver 0: LSB with LSB's passband");
-#if AETHER_HL2_TX_TXA
     check(Access::txChannelMode(backend) == Mode::Lsb, "the TX channel runs LSB");
-#endif
     check(txFilterEcho == lsb, "the published TX passband follows: LSB's pair is announced");
 
     std::optional<std::pair<double, double>> published;
@@ -907,11 +904,7 @@ void aFailedTxBuildHandsTheModulatorTheNewOwnersMode()
     // TXA publishes the channel's signed pair: LSB is the negative mirror.
     std::fprintf(stderr, "     published hl2-tx passband: %g..%g Hz\n",
                  published ? published->first : 0.0, published ? published->second : 0.0);
-#if AETHER_HL2_TX_TXA
     const std::pair<double, double> expected(-lsb.second, -lsb.first);
-#else
-    const std::pair<double, double> expected(lsb.first, lsb.second);
-#endif
     check(published == expected, "the TX chain's published passband is LSB's");
 }
 

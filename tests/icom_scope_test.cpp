@@ -1,4 +1,4 @@
-// IcomCIV Phase 2 — scope decoder test. Pins the WLAN single-packet path (the
+// Icom scope decoder test. Pins the WLAN single-packet path (the
 // one the IC-705 backend actually runs), the centre-mode half-width span, the
 // out-of-range short packet, the BCD division counters, and the USB
 // multi-division assembly.

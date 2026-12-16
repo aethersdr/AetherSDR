@@ -907,6 +907,7 @@ public:
     void setSliceOverlayAdaptive(int sliceId, bool enabled);
     // Status of the adaptive fit (green/red ball after the high-cut label)
     void setSliceOverlayAdaptiveActive(int sliceId, bool active);
+    QString accessibleAdaptiveFilterSummary() const;
     void setCenterLockSliceId(int sliceId);
     int centerLockSliceId() const { return m_centerLockSliceId; }
     // Lock view (see PanViewLockPolicy.h). setViewLocked() is the programmatic
@@ -1362,7 +1363,8 @@ private:
     void requestFrequencyRangeChange(double centerMhz, double bandwidthMhz,
                                      bool force = false);
     void applyPanDragCenter(double newCenterMhz, bool force);
-    void beginPanDrag(int startX);
+    void beginPanDrag(const QMouseEvent& press);
+    void endPanDrag();
     void endBandwidthDrag();
     void schedulePanDragDeferredUpdate();
     void schedulePanDragSettleUpdate();
@@ -2111,6 +2113,7 @@ private:
     qint64 m_frequencyPreviewCommitMaxNs{0};
     // Waterfall pan drag state
     bool m_draggingPan{false};
+    bool m_panDragFromTouch{false};
     int  m_panDragStartX{0};
     double m_panDragStartCenter{0.0};
     double m_panDragWaterfallFrameCenterMhz{0.0};
@@ -2722,6 +2725,10 @@ private:
     // A range, centre or edge-pan request the widget sent to the radio.
     void noteTraceGeometryRequest(double centerMhz, double bandwidthMhz);
     bool traceGeometryInFlight() const;
+
+    void scheduleAdaptiveAccessibilityUpdate();
+    QTimer m_adaptiveAccessibilityTimer;
+    QString m_lastAdaptiveAccessibilityValue;
 };
 
 } // namespace AetherSDR

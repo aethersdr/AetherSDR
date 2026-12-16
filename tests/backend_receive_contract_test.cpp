@@ -565,18 +565,34 @@ void remainingModelControls()
     using Access = icom::IcomCivBackendTestAccess;
     const std::array<TransmitControlRequest, 3> cwRequests{{
         {TF::CwPitch, 700}, {TF::CwSpeed, 25}, {TF::CwBreakIn, true}}};
-    for (const int modelId : {0xA4, 0xB6, 0xA2}) {
+    // The IC-9700 supports CWK. The IC-7110 documents the keyer but remains receive-only.
+    for (const int modelId : {0xA4, 0xB6, 0xA2, 0xBA}) {
+        const bool supported = modelId != 0xBA;
         for (const TransmitControlRequest& request : cwRequests) {
             icom::IcomCivBackend backend;
             Access::prepare(backend);
             Access::selectModel(backend, *icom::modelForId(modelId));
-            const bool supported = modelId != 0xA2;
+            check(backend.capabilities().hasRadioSideCwKeyer == supported,
+                  "Icom CWK availability matches the model's transmit qualification");
             check(backend.requestTransmitControl(request)
                       == (supported ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported),
                   "Icom CW settings preserve the declared keyer capability gate");
             check((Access::queuedCount(backend) != 0) == supported,
-                  "unsupported Icom CW settings queue no CI-V writes");
+                  "Icom CW settings queue CI-V writes only on supported models");
         }
+    }
+    // No profile declares CWK for this identity, so the keyer stays off even with transmit.
+    icom::IcomModel unprofiled = *icom::modelForId(0xA4);
+    unprofiled.civAddress = 0x01;
+    for (const TransmitControlRequest& request : cwRequests) {
+        icom::IcomCivBackend backend;
+        Access::prepare(backend);
+        Access::selectModel(backend, unprofiled);
+        check(backend.capabilities().canTransmit && !backend.capabilities().hasRadioSideCwKeyer,
+              "a transmit-capable Icom without a CWK profile advertises no keyer");
+        check(backend.requestTransmitControl(request) == ReceiveDispatch::Unsupported
+                  && Access::queuedCount(backend) == 0,
+              "a transmit-capable Icom without a CWK profile refuses CW settings");
     }
     // IC-705 command list: RF power 14 0A, mic gain 14 0B, CW pitch 14 09.
     for (const auto field : {SF::Rit, SF::Xit}) {

@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace AetherSDR::icom;
 
@@ -153,7 +154,7 @@ static void testPowerAndOthers()
     check(near(meterValue(MeterId::Overflow, 1, 0), 1.0), "OVF set");
     check(near(meterValue(MeterId::Overflow, 0, 0), 0.0), "OVF clear");
 
-    // IC-7851 official manual curves (200 W PA, 48 V rail, 15 A Id, 30 dB COMP, 200% ALC).
+    // IC-7851 official manual curves (200 W PA, 48 V rail, 15 A Id, 30 dB COMP, 100% ALC).
     check(hasVoltageCalibration(MeterCalibration::Ic7851)
               && hasCurrentCalibration(MeterCalibration::Ic7851),
           "IC-7851 has both Vd and Id calibration");
@@ -168,8 +169,11 @@ static void testPowerAndOthers()
           "IC-7851 SWR follows the official manual curve");
     check(near(meterValue(MeterId::Alc, 0, 0, MeterCalibration::Ic7851), 0.0)
               && near(meterValue(MeterId::Alc, 120, 0, MeterCalibration::Ic7851), 100.0)
-              && near(meterValue(MeterId::Alc, 255, 0, MeterCalibration::Ic7851), 200.0),
-          "IC-7851 ALC maps raw 0/120/255 to 0/100/200 percent (0.0/1.0/2.0)");
+              && near(meterValue(MeterId::Alc, 255, 0, MeterCalibration::Ic7851), 100.0),
+          "IC-7851 ALC saturates at the documented maximum of 120");
+    check(near(meterValue(MeterId::Vd, 0, 0, MeterCalibration::Ic7851), 0.0)
+              && near(meterValue(MeterId::Vd, 150, 0, MeterCalibration::Ic7851), 0.0),
+          "out-of-range voltage samples never report a fabricated 44 V");
     check(near(meterValue(MeterId::Comp, 0, 0, MeterCalibration::Ic7851), 0.0)
               && near(meterValue(MeterId::Comp, 130, 0, MeterCalibration::Ic7851), 15.0)
               && near(meterValue(MeterId::Comp, 241, 0, MeterCalibration::Ic7851), 30.0),
@@ -201,8 +205,8 @@ static void testSpecs()
           "Vd polls every 2 s across RX and TX");
     const MeterSpec* po = meterSpecFor(MeterId::Power);
     const MeterSpec* alc = meterSpecFor(MeterId::Alc);
-    check(po && swr && alc && po->intervalMs == 80 && swr->intervalMs == 80 && alc->intervalMs == 80,
-          "Po, SWR, and ALC default to 80 ms LAN TX cadence");
+    check(po && swr && alc && po->intervalMs == 200 && swr->intervalMs == 200 && alc->intervalMs == 200,
+          "Po, SWR, and ALC default to 200 ms until link metrics are available");
     const MeterSpec* id = meterSpecFor(MeterId::Id);
     check(id && id->when == MeterWhen::TxOnly && id->intervalMs == 250,
           "Id polls at 250 ms TX cadence");
@@ -388,14 +392,21 @@ static void testPolledTxMeterMinimumHold()
     check(p.shouldPublish(MeterId::Swr, 0, 1800, true),
           "SWR zero drops immediately once Po is zero, breaking any prior hold");
 
-    // ALC is never held on zero — even while Po > 0 — so ALC tracks real radio
-    // ALC immediately on SSB pauses without a 200-400 ms freeze.
-    check(p.shouldPublish(MeterId::Power, 143, 1850, true),
-          "active RF power resumes");
-    check(p.shouldPublish(MeterId::Alc, 60, 1900, true),
-          "a real ALC sample is published immediately");
-    check(p.shouldPublish(MeterId::Alc, 0, 1950, true),
-          "ALC minimum publishes immediately and is never held by holdIsolatedTxMinimums");
+    check(p.shouldPublish(MeterId::Power, 143, 1850, true)
+              && p.shouldPublish(MeterId::Alc, 60, 1900, true)
+              && !p.shouldPublish(MeterId::Alc, 0, 1950, true)
+              && p.shouldPublish(MeterId::Alc, 55, 1960, true),
+          "isolated ALC zero between real samples is held while power is positive");
+    check(p.shouldPublish(MeterId::Power, 0, 1970, true)
+              && p.shouldPublish(MeterId::Alc, 0, 1980, true),
+          "confirmed zero power releases ALC immediately");
+    MeterPoller unknown;
+    unknown.setTransmitting(true);
+    check(unknown.shouldPublish(MeterId::Alc, 70, 100, true)
+              && !unknown.shouldPublish(MeterId::Alc, 0, 110, true)
+              && !unknown.shouldPublish(MeterId::Alc, 0, 309, true)
+              && unknown.shouldPublish(MeterId::Alc, 0, 310, true),
+          "ALC waits one confirmation interval when power is unknown");
 
     // The policy is deliberately not a family-wide meter smoother. Other
     // readings, including forward power, keep their existing publication.
@@ -442,6 +453,19 @@ static void testPollerTxImmediateAndAdaptiveCadence()
     p.setVisible(MeterId::Id, true);
     p.setVisible(MeterId::Vd, true);
 
+    MeterPoller loss;
+    for (const MeterId id : {MeterId::Power, MeterId::Swr, MeterId::Alc}) {
+        loss.setVisible(id, true);
+    }
+    loss.setTransmitting(true);
+    check(loss.due(1000).size() == 3, "all three default meters start on confirmation");
+    loss.markAnswered(MeterId::Power, 1010);
+    loss.markAnswered(MeterId::Swr, 1040);
+    check(loss.due(1209).empty() && loss.due(1210) == std::vector{MeterId::Power}
+              && loss.due(1240) == std::vector{MeterId::Swr} && loss.isInFlight(MeterId::Alc),
+          "a missing ALC reply leaves power and SWR on independent 200 ms deadlines");
+
+    p.setLinkRttMs(10);
     p.noteUserCommand(1000);
     check(p.due(1000).empty(), "RX metering yields during user guard before TX confirm");
     p.setTransmitting(true);
@@ -454,10 +478,9 @@ static void testPollerTxImmediateAndAdaptiveCadence()
         p.markAnswered(id, 1000);
     }
 
-    // Default/LAN RTT (unset or 10 ms): Po/SWR/ALC poll every 80 ms, Id every 250 ms, Vd every 2000 ms.
     check(p.pollIntervalMs(MeterId::Power) == 80 && p.pollIntervalMs(MeterId::Swr) == 80
               && p.pollIntervalMs(MeterId::Alc) == 80,
-          "unset RTT defaults Po/SWR/ALC to 80 ms");
+          "10 ms RTT opts into 80 ms synchronized meter polling");
     check(p.due(1079).empty(), "LAN TX fast meters wait full 80 ms interval");
     const auto lanDue = p.due(1080);
     check(lanDue.size() == 3 && lanDue[0] == MeterId::Power
@@ -501,11 +524,11 @@ static void testPollerTxImmediateAndAdaptiveCadence()
           "WAN Po/SWR/ALC become due at +200 ms");
 
     p.reset();
-    check(p.pollIntervalMs(MeterId::Power) == 80, "reset restores default unset-RTT interval");
+    check(p.pollIntervalMs(MeterId::Power) == 200, "reset restores default unset-RTT interval");
 }
 
 // ---------------------------------------------------------------------------
-// Phase 5 — the model table
+// The model table
 // ---------------------------------------------------------------------------
 
 static void testModelTable()
@@ -821,11 +844,13 @@ static void testCapabilityProfiles()
               && controlSupported(model705, p705, *dtcs)
               && !controlSupported(modelMk2, pMk2, *dtcs),
           "DTCS write/read wiring is effective only for documented model profiles");
-    const IcomModel& identityOnly = *modelForId(0xAC); // IC-905 remains unprofiled
+    // Keep the IC-905 scope geometry but exercise the fallback for an unlisted identity.
+    IcomModel identityOnly = *modelForId(0xAC);
+    identityOnly.civAddress = 0x01;
     const IcomModelProfile& identityOnlyProfile = profileFor(identityOnly);
     const ControlSpec* frequency = spec("freq");
     const ControlSpec* scopeMode = spec("scope.onoff");
-    check(identityOnlyProfile.supports(IcomFeature::Core)
+    check(identityOnlyProfile.features.empty() && identityOnlyProfile.supports(IcomFeature::Core)
               && identityOnlyProfile.evidenceFor(IcomFeature::Core) == nullptr
               && frequency
               && controlSupported(identityOnly, identityOnlyProfile, *frequency),
@@ -887,6 +912,7 @@ static void testCapabilityProfiles()
         const ControlSpec* accessCtcss = spec("repeater.access.ctcss");
         const ControlSpec* compSql = spec("squelch.composite");
         check(tsql && tsql->cmd == 0x16 && tsql->sub == 0x43
+                  && tsql->wiring == Wiring::Declared && !tsql->readAtConnect
                   && controlSupported(modelMk2, pMk2, *tsql)
                   && controlSupported(*ic7851, p7851, *tsql)
                   && !controlSupported(model705, p705, *tsql)
@@ -898,6 +924,7 @@ static void testCapabilityProfiles()
                   && !controlSupported(*ic7851, p7851, *accessCtcss),
               "16 5D extended tone access is gated to Extended-dialect models");
         check(compSql && compSql->cmd == 0x15 && compSql->sub == 0x05
+                  && compSql->wiring == Wiring::Declared && !compSql->readAtConnect
                   && controlSupported(model705, p705, *compSql)
                   && controlSupported(modelMk2, pMk2, *compSql)
                   && controlSupported(*ic7851, p7851, *compSql),

@@ -1,6 +1,3 @@
-// PureSignal for the Hermes-Lite 2. See Hl2PureSignal.h for the design and the
-// calcc behaviour it relies on.
-
 #include "core/backends/hl2/Hl2PureSignal.h"
 
 #include "core/backends/hl2/Hl2TxDsp.h"
@@ -15,8 +12,6 @@ static Q_LOGGING_CATEGORY(lcHl2Ps, "aether.hl2.puresignal")
 
 namespace AetherSDR::hl2 {
 
-// ---- Hl2PsGain ---------------------------------------------------------------
-
 int Hl2PsGain::stepDb(int fb) noexcept
 {
     if (fb <= 0)
@@ -27,8 +22,6 @@ int Hl2PsGain::stepDb(int fb) noexcept
     const long db = std::lround(20.0 * std::log10(double(fb) / centre));
     return int(std::clamp<long>(db, -kMaxStepDb, kMaxStepDb));
 }
-
-// ---- Hl2PsController ---------------------------------------------------------
 
 Hl2PsController::Flags Hl2PsController::flagsFor(Mode m) noexcept
 {
@@ -67,9 +60,6 @@ void Hl2PsController::stopAuto(bool correctionHeld)
 {
     if (m_mode != Mode::Auto)
         return;
-    // `turnon` alone: calcc stops calibrating at its next state and goes
-    // through LTURNON to LSTAYON with the correction it has. Restoring waits
-    // for that LSTAYON and then holds, as it does for a loaded correction.
     if (correctionHeld)
         select(Mode::Restoring);
     else
@@ -90,10 +80,6 @@ void Hl2PsController::reset()
 
 std::optional<int> Hl2PsController::gainMove(const Report& r)
 {
-    // Judge each finished attempt once, and only one calcc collected after
-    // the last flags: an attempt that was already being calculated when they
-    // went out still reports the old gain, and it lands while calcc is back
-    // in LRESET or LWAIT. Collecting states come only after that.
     const bool fresh = m_lastAttempts && r.attempts != *m_lastAttempts;
     m_lastAttempts = r.attempts;
     if (r.state >= LMoxDelay && r.state <= MoxCheck)
@@ -106,7 +92,7 @@ std::optional<int> Hl2PsController::gainMove(const Report& r)
         return std::nullopt;
     const int next = Hl2PsGain::clampAtt(m_att + Hl2PsGain::stepDb(r.feedbackLevel));
     if (next == m_att)
-        return std::nullopt;   // at the end of the range: nothing to gain
+        return std::nullopt;
     m_att = next;
     return next;
 }
@@ -122,19 +108,12 @@ Hl2PsController::Step Hl2PsController::step(const Report& r)
         return out;
     }
     if (m_settling) {
-        // GetPSInfo's state is the one calcc was in when its last pscc()
-        // began, so the read after a flag write can predate them. Unkeyed,
-        // one pscc() runs per tick and it always does. Not judged.
         m_settling = false;
         m_lastAttempts = r.attempts;
         return out;
     }
 
     if (const auto att = gainMove(r)) {
-        // The calibration under way mixes samples from both gains, and a
-        // correction made at the old gain is wrong at the new one. Start the
-        // same mode over; calcc's MOX delay lets the new gain settle before
-        // it collects again.
         out.attenuationDb = att;
         out.flags = flagsFor(m_mode);
         m_settling = true;
@@ -152,8 +131,6 @@ Hl2PsController::Step Hl2PsController::step(const Report& r)
         if (r.state == LStayOn && r.correcting) {
             m_mode = Mode::Hold;
         } else if (m_sawActive && r.state == LReset && !r.correcting) {
-            // calcc gave up: three bad calculations, or a collection that
-            // could not fill. It sits in LRESET with nothing armed.
             if (m_singleStarts < kSingleAttempts) {
                 ++m_singleStarts;
                 out.flags = flagsFor(Mode::Single);
@@ -176,8 +153,6 @@ Hl2PsController::Step Hl2PsController::step(const Report& r)
     }
     return out;
 }
-
-// ---- Hl2PureSignal -----------------------------------------------------------
 
 Hl2PureSignal::Hl2PureSignal(Hl2TxDsp* tx, QObject* parent)
     : QObject(parent), m_tx(tx)
@@ -202,7 +177,6 @@ WdspChannel* Hl2PureSignal::channel()
 {
     WdspChannel* ch = m_tx ? m_tx->pureSignalChannel() : nullptr;
     if (ch && m_tx->modulatorGeneration() != m_seededGeneration) {
-        // A rebuilt TXA channel starts with calcc's defaults and no correction.
         seedChannel(ch);
         m_seededGeneration = m_tx->modulatorGeneration();
         if (m_enabled)
@@ -246,8 +220,6 @@ void Hl2PureSignal::setEnabled(bool on, quint64 generation)
         m_timer->start();
         qCInfo(lcHl2Ps) << "HL2 PureSignal: on";
     } else {
-        // Correction off on the way out. calcc only moves inside pscc(), so
-        // first block enters LRESET; the second runs it and releases correction.
         if (WdspChannel* ch = channel()) {
             ch->pureSignalControl(true, false, false, false);
             ch->pureSignalMox(false);
@@ -279,7 +251,7 @@ void Hl2PureSignal::setKeyed(bool keyed)
     if (keyed == m_keyed)
         return;
     m_keyed = keyed;
-    m_fill = 0;   // a half chunk from the last over must not lead the next
+    m_fill = 0;
     if (m_enabled) {
         if (WdspChannel* ch = channel())
             ch->pureSignalMox(keyed);
@@ -304,7 +276,6 @@ void Hl2PureSignal::setAutoCalibrate(bool on)
         if (on)
             m_ctl.selectAuto();
         else {
-            // The last tick can predate a failed Auto calculation.
             if (WdspChannel* ch = channel()) {
                 ch->pureSignalInfo(&m_lastInfo);
             }
@@ -346,7 +317,7 @@ void Hl2PureSignal::setAttenuationDb(int att)
 void Hl2PureSignal::saveCorrection(const QString& path)
 {
     const QByteArray p = path.toLocal8Bit();
-    if (p.size() >= 256) {   // calcc ignores it silently; the backend refuses first
+    if (p.size() >= 256) {
         qCWarning(lcHl2Ps) << "HL2 PureSignal: path too long to save to" << path;
         return;
     }
@@ -361,7 +332,7 @@ void Hl2PureSignal::restoreCorrection(const QString& path)
     if (!m_enabled)
         return;
     const QByteArray p = path.toLocal8Bit();
-    if (p.size() >= 256) {   // calcc would load nothing and we would turn it on
+    if (p.size() >= 256) {
         qCWarning(lcHl2Ps) << "HL2 PureSignal: path too long to restore from" << path;
         return;
     }
@@ -405,10 +376,6 @@ void Hl2PureSignal::flushFeed()
 
 void Hl2PureSignal::pumpIdle(WdspChannel* ch)
 {
-    // Unkeyed, nothing feeds calcc and its state machine stands still. A short
-    // block of silence lets a reset, a restore or a turn-on take effect
-    // between overs. With mox clear calcc never gets past LWAIT on it, so
-    // silence cannot become a calibration.
     static constexpr int kIdle = 64;
     double zt[2 * kIdle] = {};
     double zr[2 * kIdle] = {};
@@ -429,7 +396,6 @@ void Hl2PureSignal::onTick()
     WdspChannel::PureSignalInfo info;
     ch->pureSignalInfo(&info);
     m_lastInfo = info;
-    // Before the step: the attempt that just finished ran at this attenuation.
     m_measured.observe(info.feedbackFresh, info.attempts, m_ctl.attenuationDb());
     const auto out = m_ctl.step({info.state, info.correcting, info.feedbackLevel,
                                  info.feedbackFresh, info.attempts});
@@ -469,8 +435,6 @@ void Hl2PureSignal::publish()
         s.feedbackLimit = m_measured.limit(s.attenuationDb, s.feedbackLevel);
     }
     if (s.feedbackLimit != m_last.feedbackLimit || !m_havePublished) {
-        // In the log as well as the applet: the PS tile need not be open, and
-        // a support bundle should show that the feedback path was overdriven.
         if (s.feedbackLimit > 0) {
             qCWarning(lcHl2Ps).nospace()
                 << "HL2 PureSignal: feedback " << s.feedbackLevel << " too strong to calibrate at "
@@ -526,4 +490,4 @@ QVariantMap pureSignalStatusFields(const Hl2PureSignalStatus& s)
     };
 }
 
-}  // namespace AetherSDR::hl2
+}
