@@ -65,6 +65,7 @@ void TestEventLoopTest::waitObservesWorkerWithoutDelivery()
     });
 
     int observations = 0;
+    int heldObservations = 0;
     const auto joinWorker = qScopeGuard([&] {
         if (observations < 2) {
             start.release();
@@ -73,15 +74,20 @@ void TestEventLoopTest::waitObservesWorkerWithoutDelivery()
     });
     const bool result = AetherTest::waitFor([&] {
         // Release the worker during the wait without posting a GUI event.
-        // Requiring several observations distinguishes periodic polling from
-        // evaluating once on entry and twice when the timeout expires.
+        // A single tick at the deadline can produce four observations
+        // including entry and the two checks after the loop exits.
         ++observations;
         if (observations == 2) {
             start.release();
         }
-        return observations >= 4 && workerReady.load();
+        const bool ready = observations >= 10 && workerReady.load();
+        if (ready) {
+            ++heldObservations;
+        }
+        return ready;
     });
     check(result, "periodic observation sees the worker's flag without an event from the worker");
+    check(heldObservations <= 3, "the wait stops polling once the predicate holds");
 }
 
 void TestEventLoopTest::timeoutAndDeferredDelete()
@@ -130,7 +136,7 @@ void TestEventLoopTest::pumpKeepsItsWindowAndDrainsQueuedWork()
     QElapsedTimer timer;
     timer.start();
     AetherTest::pumpFor(windowMs);
-    check(firstDelivered, "the event loop delivers queued work during the window");
+    check(firstDelivered, "queued work has been delivered when the pump returns");
     check(timer.elapsed() >= windowMs, "delivering work does not shorten the pumping window");
 
     bool finalDelivered = false;
