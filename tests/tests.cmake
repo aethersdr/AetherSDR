@@ -5928,13 +5928,11 @@ if(ENABLE_SPECBLEACH)
     add_test(NAME specbleach_rate_domain_test COMMAND specbleach_rate_domain_test)
 endif()
 
-# tests/TestEventLoop.h is test infrastructure that makes correctness claims, so
-# it carries its own proof — including a negative case that pins the #4693
-# iteration-count idiom as genuinely broken, so the trap cannot quietly stop
-# being a trap. No aethercore link: the header depends only on Qt, and keeping
-# the target minimal means it still builds when the app does not. Every case
-# drives a worker thread, which is the delivery path the helpers exist to
-# observe.
+# #5443: pin the shared wait helpers with controlled signal and worker delivery.
+add_executable(test_event_loop_test tests/test_event_loop_test.cpp)
+target_link_libraries(test_event_loop_test PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME test_event_loop_test COMMAND test_event_loop_test)
+set_tests_properties(test_event_loop_test PROPERTIES TIMEOUT 25)
 
 # Just the voice fixture — linking the full resources.qrc pulled 5.8 MB of
 # application assets into a unit test to reach one 458 KB WAV (PR #4689 review).
