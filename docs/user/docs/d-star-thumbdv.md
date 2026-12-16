@@ -108,6 +108,12 @@ Another program has the serial port open. The helper opens it exclusively.
 1. Close the other program using the port.
 2. Start the D-STAR service again.
 
+### The ThumbDV reader or connection monitor could not start
+
+Restart the D-STAR service if the log reports that the ThumbDV read queue,
+reader, or connection monitor could not start. During reconnect, the helper
+keeps retrying while it waits for a working serial reader.
+
 ### Access denied to the ThumbDV on Linux
 
 Your user has no permission on the serial device.

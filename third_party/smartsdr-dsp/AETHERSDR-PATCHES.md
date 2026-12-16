@@ -162,6 +162,8 @@ Local changes:
   waveform commands with radio responses and assigned stream IDs.
 - Preserve the subsecond part of the clock when starting a SmartSDR command
   response wait, and reuse the same deadline after a signal interruption.
+- Check ThumbDV read queue and worker startup, publish the handle once both
+  workers are running, and retry a reconnect whose reader fails to start.
 - Build only the local helper executable; the historical Windows GUI,
   `.ssdr_waveform` package, IDE metadata, and binary artifacts are not vendored.
 - Removed the dormant HAL stream report from `hal_listener.c` and

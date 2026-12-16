@@ -155,6 +155,11 @@ from an ID's numeric pattern. With the reference radio,
 the assigned D-STAR streams were `0x81000001` (TX input), `0x81000000` (RX input),
 `0x01000001` (TX output), and `0x01000000` (RX output).
 
+The helper publishes a ThumbDV connection once its serial reader and connection
+monitor are running. The scheduler has no ThumbDV handle while reconnect waits
+for a replacement reader. A failed attempt closes the candidate port before the
+next retry.
+
 ## Station And Routing Configuration
 
 The Waveforms window stores shared service configuration in the
