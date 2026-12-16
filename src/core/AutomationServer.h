@@ -37,6 +37,7 @@ class QTimer;
 namespace AetherSDR {
 
 class RadioModel;
+class MemoryAutomation;
 class SliceModel;
 class AudioEngine;
 class QsoRecorder;
@@ -240,6 +241,10 @@ public:
     {
         m_memoryActivateHandler = std::move(handler);
     }
+    void setNetReminderHandler(std::function<QJsonObject(const QString&, const QJsonObject&)> handler)
+    {
+        m_netReminderHandler = std::move(handler);
+    }
     void setReceiveSyncSnapshotHandler(std::function<QJsonObject()> handler)
     {
         m_receiveSyncSnapshotHandler = std::move(handler);
@@ -378,7 +383,7 @@ private:
     static const VerbSpec* findVerb(const QString& cmd);
     static QString verbNamesJoined();
 
-    QJsonObject doDumpTree() const;
+    QJsonObject doDumpTree(bool accessibilityAudit) const;
     QJsonObject doLab(const QString& action, const QString& value) const;
     QJsonObject doDeviceDiagnostics(const QString& action) const;
     QJsonObject doFloors() const;
@@ -651,6 +656,7 @@ private:
     QJsonObject doBandscope(const QString& action);
     QJsonObject doDroopCal(const QString& action, const QString& value);
     QJsonObject doTargetTune(const QString& value);
+    std::function<QJsonObject(const QString&, const QJsonObject&)> m_netReminderHandler;
     QJsonObject doMemory(const QString& action, const QString& arg);
     // Demo fault injection (RFC #4288 #4): route a fault to backend->
     // invokeExtension("sim", …). No-op error on non-Sim backends.
@@ -776,6 +782,7 @@ private:
     // still bounding an abandoned synthetic press.
     static constexpr int kPointerGestureLeaseMs = 60000;
     QPointer<RadioModel> m_radioModel;           // for get(); may be null
+    QPointer<MemoryAutomation> m_memoryAutomation;
     QPointer<AudioEngine> m_audioEngine;          // for get audio; may be null
     QPointer<QsoRecorder> m_qsoRecorder;          // for record(); may be null
     QPointer<AetherClockModel> m_clockModel;      // for get clock; may be null

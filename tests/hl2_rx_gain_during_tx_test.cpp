@@ -1,4 +1,4 @@
-// HL2 receive gain while transmitting (docs/HERMES.md §13 row 22). The claims:
+// HL2 receive gain while transmitting. The claims:
 //   - 0x0e carries [15] enable, [14] native mode and the cap's code exactly when
 //     the receive gain is above kRxGainDuringTxCapDb and PureSignal is off;
 //   - fed to a model of ad9866.v's FAST_LNA block, the AD9866 runs at the cap

@@ -21,7 +21,8 @@ jobs:
   sanitize:
     name: ${{ matrix.sanitizer.label }}
     # Pinned, not ubuntu-latest: the 26.04 runner image's host vm.mmap_rnd_bits
-    # is higher than the GCC 13 TSan runtime in the 24.04 containers supports,
+    # is higher than the TSan runtime in the 24.04 containers supported when
+    # it was GCC 13's (GCC 16's since; not re-measured),
     # so every instrumented binary (rcc first) dies with "ThreadSanitizer:
     # unexpected memory mapping" before the build finishes (#6911). The sysctl
     # is host-wide, not per container; if a 24.04 image ever raises it, this
@@ -48,7 +49,7 @@ jobs:
             # ON here too, not only under TSan: the churn test's documented
             # failure class is a heap use-after-free on the receiver vector,
             # and a sequential UAF produces no TSan report — catching it is
-            # ASan's job. See HERMES §20.15.
+            # ASan's job.
             receiver_churn: "ON"
             # ASan + UBSan applied via CXXFLAGS / LDFLAGS so the flags
             # reach every target the build produces — including the

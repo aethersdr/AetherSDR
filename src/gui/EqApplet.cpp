@@ -2,6 +2,7 @@
 #include "GuardedSlider.h"
 #include "core/AppSettings.h"
 
+#include <QAccessible>
 #include <QPushButton>
 #include <QLabel>
 #include <QSlider>
@@ -151,6 +152,8 @@ void EqApplet::buildUI()
         row->addWidget(m_onBtn);
 
         auto* resetBtn = new ResetButton;
+        resetBtn->setAccessibleName(tr("Reset equalizer bands"));
+        resetBtn->setAccessibleDescription(tr("Set all bands in the selected equalizer to 0 dB."));
         m_resetBtn = resetBtn;
         connect(resetBtn, &QPushButton::clicked, this, [this]() {
             if (!m_model) return;
@@ -202,6 +205,19 @@ void EqApplet::buildUI()
 
         vbox->addLayout(row);
     }
+
+    // ── Who runs the transmit EQ (Hermes-Lite 2) ────────────────────────────
+    // A status, built hidden: setTxOwnerStatus() shows it while an HL2 is
+    // bound, where the TX bands below are also the radio's own EQ.
+    m_txOwnerLabel = new QLabel;
+    m_txOwnerLabel->setObjectName(QStringLiteral("eqTxOwner"));
+    m_txOwnerLabel->setTextFormat(Qt::PlainText);
+    m_txOwnerLabel->setWordWrap(true);
+    m_txOwnerLabel->setAccessibleName(tr("Transmit EQ owner"));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_txOwnerLabel,
+        "QLabel { color: {{color.text.secondary}}; font-size: 10px; }");
+    m_txOwnerLabel->setVisible(false);
+    vbox->addWidget(m_txOwnerLabel);
 
     // ── Band label row ──────────────────────────────────────────────────────
     {
@@ -376,6 +392,21 @@ void EqApplet::syncFromModel()
     }
 
     m_updatingFromModel = false;
+}
+
+void EqApplet::setTxOwnerStatus(const QString& text)
+{
+    if (!m_txOwnerLabel) {
+        return;
+    }
+    m_txOwnerLabel->setVisible(!text.isEmpty());
+    if (m_txOwnerLabel->text() == text) {
+        return;
+    }
+    m_txOwnerLabel->setText(text);
+    m_txOwnerLabel->setAccessibleDescription(text);
+    QAccessibleEvent event(m_txOwnerLabel, QAccessible::DescriptionChanged);
+    QAccessible::updateAccessibility(&event);
 }
 
 } // namespace AetherSDR

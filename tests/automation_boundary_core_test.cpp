@@ -13,6 +13,7 @@
 #include "core/RadioDiscovery.h"
 #include "core/backends/sim/SimBackend.h"
 #include "models/RadioModel.h"
+#include "models/MemoryAutomation.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -414,6 +415,77 @@ void memoryActivate()
         {QStringLiteral("value"), QStringLiteral("12 0x40000000")}});
     check(ok(reply) && index == 12 && pan == QStringLiteral("0x40000000"),
           "memory activate keeps index and pan", reply);
+    const auto mixed = Access::request(server, QJsonObject{
+        {"cmd", "memory"}, {"action", " Activate "}, {"value", "0"}});
+    check(ok(mixed) && index == 0 && pan.isEmpty(), "mixed-case recall keeps slot zero", mixed);
+    const auto upper = Access::request(server, QJsonObject{
+        {"cmd", "memory"}, {"action", "ACTIVATE"}, {"value", "7 0x40000000"}});
+    check(ok(upper) && index == 7 && pan == "0x40000000", "uppercase recall keeps pan", upper);
+    const auto ping = Access::request(server, QJsonObject{{"cmd", "ping"}, {"params", QJsonValue::Null}});
+    check(ok(ping), "unrelated verbs still ignore params", ping);
+    const auto invalid = Access::request(server, QJsonObject{
+        {"cmd", "memory"}, {"action", "list"}, {"params", QJsonValue::Null}});
+    check(!ok(invalid) && errorOf(invalid).contains("object"), "memory requires a params object", invalid);
+}
+
+void bridgeRevoked()
+{
+    for (bool allocated : {false, true}) {
+        RadioModel model;
+        RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+        RadioSetupControlTestAccess::serial(model, "TEST-A");
+        AutomationServer server;
+        server.setRadioModel(&model);
+        auto* service = model.findChild<MemoryAutomation*>();
+        check(service != nullptr, "the server has a memory service");
+        if (!service) { return; }
+        QJsonObject list;
+        service->execute("list", {}, [&](const QJsonObject& r) { list = r; });
+        const QJsonObject fields{{"name", "Revoked"}, {"group", "Test"}, {"frequencyHz", 146520000}, {"mode", "FM"}};
+        const QJsonObject params{{"store", list["store"].toObject()["id"]},
+                                 {"requestId", "revoke"}, {"fields", fields}};
+        int replies = 0;
+        QJsonObject result;
+        service->execute("create", params, [&](const QJsonObject& r) { ++replies; result = r; });
+        if (allocated) {
+            backend->replyLast({RadioControlReply::Kind::Accepted, 0, "42"});
+        }
+        QJsonObject pending;
+        service->execute("create", params, [&](const QJsonObject& r) { pending = r; });
+        check(pending["outcome"] == "unverified" && pending.value("candidateIndex").toInt(-1) == (allocated ? 42 : -1),
+              "pending retry reports exactly the known allocation");
+        if (allocated) { server.setReadOnly(true); }
+        else { server.setAuthToken("rotated"); }
+        check(replies == 1 && result["outcome"] == "unverified"
+              && result.value("candidateIndex") == pending.value("candidateIndex")
+              && result["store"].toObject()["stale"].toBool() && result["reason"] == "reconcile_original_store",
+              "same-store permission loss does not claim cancellation", result);
+        backend->replyLast({RadioControlReply::Kind::Accepted, 0, "43"});
+        QJsonObject replay;
+        service->execute("create", params, [&](const QJsonObject& r) { replay = r; });
+        check(replies == 1 && replay == result && backend->commands.size() == (allocated ? 2 : 1),
+              "retired allocation cannot trigger population, cleanup or a second response");
+    }
+}
+
+void memoryObserveOnly()
+{
+    RadioModel radio;
+    AutomationServer server;
+    server.setRadioModel(&radio);
+    server.setReadOnly(true);
+    auto call = [&](const QString& action, const QJsonObject& params = {}) {
+        return Access::request(server, QJsonObject{{"cmd", "memory"}, {"action", action}, {"params", params}});
+    };
+    const auto listed = call("list");
+    check(ok(listed) && listed["store"].toObject()["kind"] == "local_bank", "observe-only can list the local bank", listed);
+    const QString store = listed["store"].toObject()["id"].toString();
+    const auto missing = call("get", {{"id", store + ":99999"}});
+    check(missing["reason"] == "not_found", "observe-only get reaches the entry lookup", missing);
+    for (const QString& action : {"create", "update", "delete", "activate"}) {
+        const auto refused = call(action);
+        check(!ok(refused) && errorOf(refused).contains("read-only mode"), "observe-only refuses memory " + action, refused);
+    }
 }
 
 class RefusingConnection final : public QObject, public IConnectionAutomation
@@ -626,6 +698,38 @@ void dexpOmittedOnSim()
 }
 
 
+// Cover the real parser and permission gate without starting its listener.
+void netReminderBridge()
+{
+    AutomationServer server;
+    const QJsonObject params{{"id", "saved-net"}};
+    const auto request = [&](const QString& action, const QJsonValue& args) {
+        return Access::request(server, QJsonObject{{"cmd", "net"}, {"action", action}, {"params", args}});
+    };
+    check(request("open", params)["reason"] == "no_gui", "net open reports an unavailable GUI");
+    int calls = 0;
+    server.setNetReminderHandler([&](const QString& action, const QJsonObject& received) {
+        ++calls;
+        return QJsonObject{{"ok", true}, {"action", action}, {"params", received}};
+    });
+    const QJsonObject fields{{"name", "City net"}, {"preset", QJsonObject{{"mode", "FM"}}}};
+    const QJsonObject addParams{{"id", "saved-net"}, {"fields", fields}};
+    const auto added = request("add", addParams);
+    check(ok(added) && added["params"].toObject() == addParams, "net add preserves nested fields", added);
+    check(!ok(request("add", QJsonArray{})), "net rejects a non-object params envelope");
+    check(ok(Access::request(server, QJsonObject{{"cmd", "ping"}, {"params", QJsonArray{}}})),
+          "net envelope validation leaves other commands unchanged");
+    server.setReadOnly(true);
+    for (const QString& action : {"list", "get", "open"}) {
+        check(ok(request(action, params)), "observe-only permits net " + action);
+    }
+    for (const QString& action : {"add", "edit", "delete"}) {
+        const auto refused = request(action, params);
+        check(!ok(refused), "observe-only refuses net " + action, refused);
+    }
+    check(calls == 4, "refused net requests never reach the schedule owner");
+}
+
 // titlebar / applet (#6198 review): validate synchronously, activate on the
 // next main-loop turn — never inside the socket read callback, where a tab
 // click can raise a window and `close` runs closeEvent (#3646). The reply
@@ -699,9 +803,12 @@ int main(int argc, char** argv)
     interlockProbe();
     jsonIdAndMhzContract();
     memoryActivate();
+    memoryObserveOnly();
+    bridgeRevoked();
     deferredConnectFailures();
     fmRepeaterAndTransmit();
     dexpOmittedOnSim();
+    netReminderBridge();
     titleBarAndAppletDeferral();
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return failures == 0 ? 0 : 1;

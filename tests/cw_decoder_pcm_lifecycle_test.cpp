@@ -54,7 +54,10 @@ QVector<float> makeMorse()
     encoding.frequency_hz = 600.0f;
     encoding.speedCharacters_wpm = 20.0f;
     encoding.speedFarnsworth_wpm = 20.0f;
-    constexpr char message[] = "VVV VVV VVV VVV VVV";
+    // Nine Vs: three per check, with six to spare for a restarted worker that
+    // loses its first word while ggmorse re-locks pitch and speed. Feeds are
+    // wall-clock paced, so every extra word costs runtime in each feed.
+    constexpr char message[] = "VVV VVV VVV";
     if (!encoder.setParametersEncode(encoding)
         || !encoder.init(sizeof(message) - 1, message)) { return {}; }
     QByteArray bytes;

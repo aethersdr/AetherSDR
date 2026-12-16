@@ -414,6 +414,10 @@ QScrollBar::sub-line:vertical {
         sheet.remove(ownIndicatorRules);
         sheet += canonIndicatorRules();
         sheet += QStringLiteral(
+            "QComboBox:editable, QAbstractSpinBox {"
+            " selection-background-color: {{color.canon.nested}};"
+            " selection-color: {{color.canon.ink}}; }");
+        sheet += QStringLiteral(
             "QPushButton:disabled { color: {{color.button.foreground.disabled}}; }");
         sheet += QStringLiteral(
             "QListWidget { color: {{color.canon.inkSoft}}; background: {{color.canon.nested}};"

@@ -3,13 +3,11 @@
 //
 // WHAT THIS REPLACED, and why the replacement is not cosmetic. The first
 // version of this feature gated its two model-level entry points on
-// `m_family != QLatin1String("hl2")`. `docs/HERMES.md`'s "For coding agents —
-// keep bring-up inside the family backend" (jensenpat, f6f56458, merged in
-// 1457d06d) forbids exactly that construct above the seam, and #5554 §2.8
-// separately wants the `dynamic_cast<hl2::Hl2Backend*>` shape retired. Neither
-// is a style note: a family test above the seam excludes anything that behaves
-// the same way without carrying the name, which is the same defect #5618 fixed
-// for extension namespaces.
+// `m_family != QLatin1String("hl2")`. Family-string branching above the seam
+// and `dynamic_cast<hl2::Hl2Backend*>` (#5554 §2.8) are forbidden: a family
+// test above the seam excludes anything that behaves the same way without
+// carrying the name, which is the same defect #5618 fixed for extension
+// namespaces.
 //
 // So the model asks OfflineHealthRegistry what the selected family declared,
 // and `src/core/backends/hl2/Hl2TelemetryService.cpp` is what declares it.

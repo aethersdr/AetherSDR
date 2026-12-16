@@ -1397,11 +1397,7 @@ bool MainWindow::startDax()
     });
     connect(m_daxBridge, &DaxBridge::txAudioReady,
             this, [this](const QByteArray& pcm, const TxCoordinator::Context& context) {
-        if (m_audio->isRadeMode()) return;
-        if (!m_audio->isDaxTxMode()) return;
-        QMetaObject::invokeMethod(m_audio, [audio = m_audio, pcm, context] {
-            audio->feedDaxTxAudio(pcm, context);
-        });
+        m_audio->feedDaxBridgeTxAudio(pcm, context);
     });
 
     // Save current mic selection before forcing PC audio source.

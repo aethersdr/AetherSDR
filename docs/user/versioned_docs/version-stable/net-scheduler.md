@@ -79,6 +79,22 @@ characters. The error identifies the net and field to correct; the existing
 schedule stays unchanged. Safe waveform mode names are preserved even when
 they are outside the common choices.
 
+### Add club nets with an assistant
+
+Ask your MCP-connected assistant to find nets for a city or club. Have it show the
+club's current schedule, receiver dial frequency and mode, local time, time zone,
+and any uncertainty. Pick the nets you want. The assistant can add each reminder
+without a connected radio and use `net_reminder_open` to show it in Net Scheduler.
+The selected reminder displays its source URL when available. Two nets can share
+a repeater and still have different schedules.
+
+The assistant does the lookup. AetherSDR saves the schedule locally. Opening
+the reminder leaves tuning under your control. [Connect an MCP assistant](./automation-bridge-and-mcp.md).
+
+A weekly net with no explicit weekday repeats on the weekday of its start
+date. Use a repeat interval from 1 to 52 and receive filter edges between
+−12,000 and 12,000 Hz. An assistant can set a reminder up to 365 days ahead.
+
 ## Reference
 
 ### The schedule list
@@ -110,6 +126,17 @@ corner, Escape, or ⌘W (Ctrl+W on Windows and Linux). It reopens where you
 left it.
 
 ## Troubleshooting
+
+### A change to a reminder won't save
+
+If another window is saving, try again when it finishes. If the reminder
+changed or was removed, check the current list before editing or importing
+again.
+
+If the error names a damaged `NetSchedule.json` file or duplicate reminder
+IDs, the assistant can't read or change the schedule. Back up the file at
+the path shown, then repair it or restore a known good copy. Retry the
+operation to load the repaired file.
 
 ### Tune Now doesn't tune the radio
 

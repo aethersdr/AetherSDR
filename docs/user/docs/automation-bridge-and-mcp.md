@@ -86,6 +86,21 @@ The token decides which client you have deliberately let in. It is not a wall ag
 
 It offers typed tools (`bridge_status`, `dump_tree`, `grab_widget`, `get_state`, `get_log`, `invoke`, `tune`, `slice`, `pan`, `record`, `menu`, `connect`, `capture_audio`, `wait_for`, `assert_state` and more), plus a raw `bridge_command` for everything else, a `validate_ui_change` prompt, and read-only state resources. The transmit verbs are deliberately reachable only through `bridge_command`.
 
+Use MCP for interactive checks. For a PR screenshot, set `inline` to `false` on
+`grab_widget` to return capture details and the saved PNG path. Omit it to
+preview a small image inline. Each screenshot gets a unique temporary file
+unless you specify a path. Relative paths start in the MCP server's working
+directory.
+
+For a repeatable check, run `python3 tools/automation_probe.py --socket SOCKET batch proof.json`
+or pipe the plan into `batch -`. Replace `SOCKET` with the intended instance's
+socket. Review the commands and file destinations before running the plan.
+The CLI checks the expected values and reports a verdict with screenshot
+and audio capture paths. It resolves relative capture paths from the
+directory where you run the command. Omit the screenshot path to keep a
+separate PNG for each step.
+[CLI batch format and examples](https://github.com/aethersdr/AetherSDR/blob/main/docs/automation-bridge.md#repeatable-cli-proofs)
+
 The `app_instance` tool can launch the build in a specified AetherSDR worktree.
 It preserves the selected saved profile, including an inherited
 `AETHER_SETTINGS_DIR`, and honors `AutoConnectToLastRadio`. The app can connect

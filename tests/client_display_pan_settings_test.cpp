@@ -22,6 +22,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonObject>
+#include <QRegularExpression>
 
 #include <cmath>
 #include <cstdio>
@@ -562,9 +563,10 @@ int main(int argc, char** argv)
                   && wiring.count(QStringLiteral("ClientDisplaySettings::saveWaterfallRate(")) == 1,
               "the waterfall rate has one stored read and one stored write");
         // Every build, also one without librtlsdr: the RTL declaration as text.
-        check(readSource("src/core/backends/rtl/RtlSdrBackend.cpp").contains(QStringLiteral(
-                  "c.panWaterfallRateShaping =\n"
-                  "        PanWaterfallRateShaping{/*clientPersistsWaterfallRate*/ true};")),
+        check(QRegularExpression(QStringLiteral(
+                  R"(c\.panWaterfallRateShaping\s*=\s*PanWaterfallRateShaping\{\s*true\s*\};)"))
+                  .match(readSource("src/core/backends/rtl/RtlSdrBackend.cpp"))
+                  .hasMatch(),
               "the RTL backend declares the client the waterfall rate owner");
         check(followsWithin(wiring, "bool MainWindow::clientOwnsPanDbmRange() const",
                             "m_radioModel.backendCapabilities().clientPersistsDbmRange();",

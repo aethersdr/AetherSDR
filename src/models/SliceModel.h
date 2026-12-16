@@ -12,6 +12,7 @@
 #include <optional>
 
 #include "core/backends/NoiseBlankerKind.h"
+#include "core/backends/DspParameter.h"
 #include "core/backends/SliceDelta.h"
 #include "core/backends/ReceiveCommand.h"
 
@@ -88,6 +89,7 @@ public:
     // recognise a genuine manual filter edit without value-guessing. RFC #3878.
     quint64 userFilterEpoch() const { return m_userFilterEpoch; }
     // Getters — Adaptive RX filter (client-side ESSB auto-fit; RFC #3878)
+    bool    adaptiveFilterAvailable() const { return m_adaptiveFilterAvailable; }
     bool    adaptiveFilterEnabled() const { return m_adaptiveFilterEnabled; }
     int     adaptiveMinLowCut()     const { return m_adaptiveMinLowCut; }  // Hz
     int     adaptiveMaxHighCut()    const { return m_adaptiveMaxHighCut; } // Hz
@@ -109,6 +111,18 @@ public:
                                       ? m_externalReceiveAudioPan
                                       : m_audioPan; }
     int     flexAudioPan() const { return m_audioPan; }
+
+    const DspParameterValues& dspParameters() const { return m_dspParameters; }
+    std::optional<int> dspParameter(DspParameter parameter) const
+    {
+        const auto found = m_dspParameters.constFind(parameter);
+        return found == m_dspParameters.cend() ? std::nullopt : std::optional<int>(found.value());
+    }
+    quint64 dspParametersRevision() const { return m_dspParametersRevision; }
+    quint64 dspParameterRevision(DspParameter parameter) const
+    {
+        return m_dspParameterRevisions.value(parameter);
+    }
 
     // Getters — RX DSP state
     QString rxAntenna()   const { return m_rxAntenna; }
@@ -450,6 +464,7 @@ signals:
     // fire (same-value reports, optimistic-value echoes, or invalidation).
     void frequencyReported();
     void receiveObservationChanged();
+    void dspParametersChanged();
     void receiveModeReported(); // including same-value reports after an intent
     // Legacy local-intent notifications, not backend dispatch. In particular,
     // linked slices consume frequencyChanged BEFORE frequencyCommandIssued
@@ -498,6 +513,7 @@ signals:
     void chainModeChanged(const QString& chainMode);
     void filterChanged(int low, int high);
     void adaptiveFilterEnabledChanged(bool on);
+    void adaptiveFilterAvailabilityChanged();
     void adaptiveMinLowCutChanged(int hz);
     void adaptiveMaxHighCutChanged(int hz);
     void adaptiveMinSnrChanged(int level);
@@ -630,6 +646,7 @@ private:
         for (quint64& revision : m_controlIntentRevisions) { ++revision; }
     }
     friend class RadioModel;
+    void setAdaptiveFilterAvailable(bool available);
     bool refuseOffThread(const char* setter) const;
     void setNrsLevelMaximum(int maximum);
     int m_nrsLevelMaximum = 100;
@@ -696,6 +713,9 @@ private:
     double  m_reportedFrequency{0.0};
     bool    m_frequencyReportedKnown{false};
     ReceiveObservation m_receiveObservation;
+    DspParameterValues m_dspParameters;
+    QMap<DspParameter, quint64> m_dspParameterRevisions;
+    quint64 m_dspParametersRevision{0};
     QString m_mode{"USB"};
     QString m_chainMode;
     QString m_modeBeforeDigitalVoice;
@@ -707,6 +727,7 @@ private:
     // The filter edges themselves stay radio-authoritative (never persisted);
     // only enabled + the two bounds are persisted by the GUI.
     bool    m_adaptiveFilterEnabled{false};
+    bool    m_adaptiveFilterAvailable{true};
     int     m_adaptiveMinLowCut{0};      // Hz, one of {0,50,100,200}
     int     m_adaptiveMaxHighCut{4000};  // Hz, one of {3000,3500,4000,6000}
     int     m_adaptiveMinSnr{1};         // 0=Sensitive,1=Normal,2=Strong

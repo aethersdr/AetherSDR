@@ -449,7 +449,8 @@ def main() -> int:
     args = ap.parse_args()
 
     try:
-        names = seam_signals(BACKEND_H.read_text(errors="replace"))
+        names = seam_signals(
+            BACKEND_H.read_text(encoding="utf-8", errors="replace"))
     except SystemExit as refusal:
         # A refusal is the most deliberately designed failure this tool has —
         # it must not be the one GitHub declines to annotate. SystemExit writes
@@ -465,7 +466,11 @@ def main() -> int:
     out = render(names)
 
     if args.check:
-        current = PROBE_TABLE.read_text() if PROBE_TABLE.is_file() else ""
+        # Explicit utf-8 so the locale codec gets no say, but default
+        # (universal) newline handling: a core.autocrlf=true checkout
+        # materializes the committed LF as CRLF, and that file is pristine.
+        current = (PROBE_TABLE.read_text(encoding="utf-8")
+                   if PROBE_TABLE.is_file() else "")
         if current == out:
             print(f"seam probe table up to date ({len(names)} signals)")
             return 0
@@ -490,7 +495,10 @@ def main() -> int:
         return 1
 
     PROBE_TABLE.parent.mkdir(parents=True, exist_ok=True)
-    PROBE_TABLE.write_text(out)
+    # Explicit utf-8: a cp1252 locale would write the header's em dash as the
+    # single byte 0x97, which is not UTF-8 (#6987). newline="" pins LF, so
+    # the committed file is identical on every platform.
+    PROBE_TABLE.write_text(out, encoding="utf-8", newline="")
     print(f"wrote {PROBE_TABLE.relative_to(REPO)}: {len(names)} seam signals")
     return 0
 

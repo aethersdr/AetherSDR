@@ -309,8 +309,49 @@
           "_sleep": 0.8
         }
       ],
-      "caption": "The VFO flag with the DSP tab open on a FlexRadio: the radio's noise filters plus the AetherRX and AetherTX launchers.",
-      "alt": "VFO flag with the DSP tab open below the frequency. A grid of toggle buttons reads NR, NB, ANF, NRL, NRS, RNN, NRF, ANFL, ANFT, and two launcher buttons, AetherRX and AetherTX."
+      "device_pixel_ratio": 2,
+      "caption": "The DSP tab keeps the level slider above the Advanced DSP button.",
+      "alt": "Slice A with NR enabled, the NR slider at 73 and Advanced DSP below it.",
+      "capture_note": "Production VFO rendered offscreen at 2x with injected FLEX-6700 status. No radio connection."
+    },
+    {
+      "id": "advanced-dsp",
+      "page": "dsp-noise-mitigation",
+      "anchor_heading": "Advanced parameters",
+      "device_pixel_ratio": 2,
+      "steps": [
+        {
+          "cmd": "invoke",
+          "target": "DSP settings",
+          "action": "click",
+          "_sleep": 0.8
+        },
+        {
+          "cmd": "invoke",
+          "target": "advancedDspButton",
+          "action": "click"
+        },
+        {
+          "wait_visible": "advancedDspControls"
+        }
+      ],
+      "grab": {
+        "target": "advancedDspControls"
+      },
+      "cleanup": [
+        {
+          "close_windows": true
+        },
+        {
+          "cmd": "invoke",
+          "target": "DSP settings",
+          "action": "click",
+          "_sleep": 0.8
+        }
+      ],
+      "caption": "Compare the current radio value with your edit before pressing Apply.",
+      "alt": "Advanced DSP for slice A. NR Delay is 25 on the radio and 26 in Edit. Only the Delay row has Apply enabled.",
+      "capture_note": "Production panel rendered offscreen at 2x with injected FLEX-6700 status and a draft Delay of 26. No radio connection or RF. The live capture steps open the panel without changing any values."
     },
     {
       "id": "display-panel",

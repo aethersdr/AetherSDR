@@ -25,6 +25,11 @@ public:
     void setHigh(int v);
     void setRange(int min, int max);
 
+    // Keeps high - low >= gap. A handle moved into the gap pushes the other
+    // one along; with no gap (the default) a handle stops at the other one.
+    void setMinimumGap(int gap);
+    int  minimumGap() const { return m_minimumGap; }
+
     QSize sizeHint()        const override { return {m_leftLabelW + 100 + kRightLabelW, 20}; }
     QSize minimumSizeHint() const override { return {m_leftLabelW +  60 + kRightLabelW, 18}; }
 
@@ -43,6 +48,7 @@ protected:
 
 private:
     int m_min, m_max, m_low, m_high;
+    int m_minimumGap{0};
     QString m_label;
     QString m_unit;
 
@@ -55,6 +61,9 @@ private:
     enum class Handle { None, Low, High };
     Handle m_dragging{Handle::None};
     Handle m_focused {Handle::None};  // handle that responds to keyboard
+
+    void moveHandle(Handle handle, int v);
+    void setHandle(Handle handle, int v);
 
     QRect grooveRect()        const;
     QRect handleRect(int val) const;
