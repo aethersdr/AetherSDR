@@ -1366,7 +1366,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
             ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
             ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
         target_compile_definitions(dstar_helper_shutdown_test PRIVATE _DEFAULT_SOURCE)
-        target_include_directories(dstar_helper_shutdown_test PRIVATE
+        target_include_directories(dstar_helper_shutdown_test BEFORE PRIVATE
             ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
             ${DIGITAL_VOICE_WAVEFORM_DIR}/include
             ${DIGITAL_VOICE_WAVEFORM_DIR}
@@ -1558,7 +1558,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
             ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
             ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c)
         target_compile_definitions(thumbdv_response_deadline_test PRIVATE _DEFAULT_SOURCE)
-        target_include_directories(thumbdv_response_deadline_test PRIVATE
+        target_include_directories(thumbdv_response_deadline_test BEFORE PRIVATE
             ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
             ${DIGITAL_VOICE_WAVEFORM_DIR}/include
             ${DIGITAL_VOICE_WAVEFORM_DIR}
@@ -1593,7 +1593,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
             ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
             ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
         target_compile_definitions(digital_voice_command_admission_test PRIVATE _DEFAULT_SOURCE)
-        target_include_directories(digital_voice_command_admission_test PRIVATE
+        target_include_directories(digital_voice_command_admission_test BEFORE PRIVATE
             ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
             ${DIGITAL_VOICE_WAVEFORM_DIR}/include
             ${DIGITAL_VOICE_WAVEFORM_DIR}
@@ -1636,7 +1636,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
             ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
             ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
         target_compile_definitions(digital_voice_command_deadline_test PRIVATE _DEFAULT_SOURCE)
-        target_include_directories(digital_voice_command_deadline_test PRIVATE
+        target_include_directories(digital_voice_command_deadline_test BEFORE PRIVATE
             ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
             ${DIGITAL_VOICE_WAVEFORM_DIR}/include
             ${DIGITAL_VOICE_WAVEFORM_DIR}
