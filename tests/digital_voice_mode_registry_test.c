@@ -5,6 +5,7 @@
 /* Keep assertions active in Release builds because they execute the fixture. */
 #undef NDEBUG
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,6 +111,19 @@ static void assert_successful_registration(void)
            == DIGITAL_VOICE_STREAM_UNKNOWN);
 }
 
+static void* read_snapshots(void* unused)
+{
+    (void)unused;
+    for (unsigned int i = 0; i < 4096U; ++i) {
+        const digital_voice_stream_map map = digital_voice_mode_registry_streams();
+        assert(map.rx_stream_in_id == (map.valid ? 0x81000000U : 0U));
+        assert(map.tx_stream_in_id == (map.valid ? 0x81000001U : 0U));
+        assert(map.rx_stream_out_id == (map.valid ? 0x01000000U : 0U));
+        assert(map.tx_stream_out_id == (map.valid ? 0x01000001U : 0U));
+    }
+    return NULL;
+}
+
 int main(void)
 {
     assert(digital_voice_mode_registry_init("BAD", "DFM", "AetherDStar")
@@ -158,8 +172,14 @@ int main(void)
         assert_no_streams();
     }
 
-    reset_fixture();
-    assert_successful_registration();
+    // Keep the command fixture on one thread. Only the published map is shared.
+    pthread_t reader;
+    assert(pthread_create(&reader, NULL, read_snapshots, NULL) == 0);
+    for (unsigned int i = 0; i < 32U; ++i) {
+        reset_fixture();
+        assert_successful_registration();
+    }
+    assert(pthread_join(reader, NULL) == 0);
     puts("All digital voice mode registry tests passed.");
     return 0;
 }
