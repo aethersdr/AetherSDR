@@ -1351,6 +1351,29 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     aether_enable_digital_voice_test_sanitizers(digital_voice_buffer_queue_test)
     add_test(NAME digital_voice_buffer_queue_test COMMAND digital_voice_buffer_queue_test)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Wrap D2XX reads without opening a serial device.
+        add_executable(thumbdv_media_reply_test
+            tests/thumbdv_media_reply_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(thumbdv_media_reply_test PRIVATE
+            _DEFAULT_SOURCE AETHER_DSTAR_TESTING)
+        target_include_directories(thumbdv_media_reply_test BEFORE PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(thumbdv_media_reply_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_media_reply_test PRIVATE
+            LINKER:--wrap=FT_GetStatus LINKER:--wrap=FT_Read)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_media_reply_test)
+        add_test(NAME thumbdv_media_reply_test COMMAND thumbdv_media_reply_test)
+    endif()
+
     add_executable(digital_voice_slice_ownership_test
         tests/digital_voice_slice_ownership_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_slice_ownership.c)

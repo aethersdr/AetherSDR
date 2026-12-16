@@ -234,6 +234,11 @@ preventing a final response from moving between those states while EOT overtakes
 it. Device reconnect waits for the old read thread, purges queued frames, and
 resets the old device's pending request generations.
 
+The reader validates CHAND and SPEECHD before crediting a reply to a request.
+D-STAR CHAND contains 72 bits and SPEECHD carries 160 signed 16-bit samples
+with a one-byte count. A complete optional DCMODE field may follow SPEECHD.
+A malformed reply starts serial recovery before any media is queued.
+
 VITA packet counters are maintained per output stream ID and wrap modulo 16, as
 required by the four-bit VITA packet-count field. RX and TX stream traffic no
 longer consume one shared sequence. The UDP listener rejects packets shorter

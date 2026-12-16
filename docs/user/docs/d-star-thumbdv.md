@@ -115,6 +115,11 @@ Your user has no permission on the serial device.
 2. Unplug and replug the ThumbDV.
 3. On systems without systemd-logind, add yourself to `dialout` or `uucp`, then log out and back in.
 
+### A ThumbDV voice reply error appears during operation
+
+The helper reconnects the vocoder automatically. If the error keeps recurring,
+unplug and reconnect the ThumbDV, then start the D-STAR service again.
+
 ## See also
 
 - [AetherModem Packet Radio](./aethermodem-packet-radio.md)

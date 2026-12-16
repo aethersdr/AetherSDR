@@ -911,6 +911,12 @@ int thumbDV_processSerial( FT_HANDLE handle )
         }
         thumbDV_dump( ANSI_YELLOW "Serial data" ANSI_WHITE, buffer, respLen );
     } else if ( packet_type == AMBE3000_CHAN_PKT_TYPE ) {
+        if ( respLen != AMBE3000_HEADER_LEN + 2U + THUMBDV_DSTAR_AMBE_BYTES
+             || buffer[AMBE3000_HEADER_LEN] != 0x01U
+             || buffer[AMBE3000_HEADER_LEN + 1U] != 8U * THUMBDV_DSTAR_AMBE_BYTES ) {
+            _thumbDVSetLastError( "Invalid DV3000 D-STAR channel reply (%u bytes)", respLen );
+            return FT_OTHER_ERROR;
+        }
         if ( !_thumbDVQueueResponseIfCurrent( &_encoded_requests,
                                               _encoded_root,
                                               &_encoded_list_lock,
@@ -923,6 +929,16 @@ int thumbDV_processSerial( FT_HANDLE handle )
             output( "AETHER_DSTAR_DIAG stale_thumbdv_response type=encoded\n" );
         }
     } else if ( packet_type == AMBE3000_SPEECH_PKT_TYPE ) {
+        const unsigned int speech_length = AMBE3000_HEADER_LEN + 2U
+            + 2U * THUMBDV_DSTAR_PCM_SAMPLES;
+        // SPEECHD has a one-byte count. A complete DCMODE field may follow.
+        const BOOL has_dcmode = respLen == speech_length + 3U && buffer[speech_length] == 0x02U;
+        if ( ( respLen != speech_length && !has_dcmode )
+             || buffer[AMBE3000_HEADER_LEN] != 0x00U
+             || buffer[AMBE3000_HEADER_LEN + 1U] != THUMBDV_DSTAR_PCM_SAMPLES ) {
+            _thumbDVSetLastError( "Invalid DV3000 D-STAR speech reply (%u bytes)", respLen );
+            return FT_OTHER_ERROR;
+        }
         if ( !_thumbDVQueueResponseIfCurrent( &_decoded_requests,
                                               _decoded_root,
                                               &_decoded_list_lock,
@@ -955,7 +971,6 @@ int thumbDV_unlinkAudio(short * speech_out)
 
     BufferDescriptor desc = _thumbDVDecodedList_UnlinkHead();
     uint32 samples_in_speech_packet = 0;
-    uint32 length = 0;
 
     if ( desc != NULL ) {
         if ( desc->num_samples < 6U ) {
@@ -963,13 +978,6 @@ int thumbDV_unlinkAudio(short * speech_out)
                     desc->num_samples );
             hal_BufferRelease(&desc);
             return samples_returned;
-        }
-
-        length = ( ( ( unsigned char * )desc->buf_ptr )[1] << 8 ) + ( ( unsigned char * )desc->buf_ptr )[2];;
-
-        if ( length != 0x142 ) {
-            output( ANSI_YELLOW "WARNING LENGTH DOESN'T MATCH %u " ANSI_WHITE, length );
-            thumbDV_dump( "MISMATHCED", ( ( unsigned char * ) desc->buf_ptr ), desc->num_samples );
         }
 
         samples_in_speech_packet = ( ( unsigned char * )desc->buf_ptr )[5];
