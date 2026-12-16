@@ -41,7 +41,9 @@ Local changes:
   of waiting for a matching discovery packet.
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
-
+- Removed unused Linux packet-socket and TCP includes and their compatibility
+  headers. The radio API socket uses standard TCP socket interfaces. The VITA
+  listeners still use the Ethernet frame size to bound UDP receive buffers.
 - On Linux, the helper sets `no_new_privs` and clears effective, permitted,
   and inheritable capabilities before serial or network access. It exits
   with `AETHER_DV_ERROR` if it cannot apply these restrictions.

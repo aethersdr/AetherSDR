@@ -35,7 +35,6 @@
 #include <string.h> // for memset
 #include <sys/socket.h>
 #include <linux/if_ether.h>
-#include <linux/if_packet.h>
 #include <netinet/in.h> // for htonl, htons
 #include <arpa/inet.h>
 #include <pthread.h>
