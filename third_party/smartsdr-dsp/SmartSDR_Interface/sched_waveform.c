@@ -34,7 +34,6 @@
 
 #include <stdlib.h>
 #include <pthread.h>
-#include <semaphore.h>
 #include <string.h>		// for memset
 #include <unistd.h>
 #include <fcntl.h>
@@ -47,6 +46,7 @@
 #include "common.h"
 #include "aether_buffer_queue.h"
 #include "aether_dstar_protocol.h"
+#include "aether_sem_compat.h"
 #include "aether_smartsdr_command.h"
 #include "datatypes.h"
 #include "hal_buffer.h"

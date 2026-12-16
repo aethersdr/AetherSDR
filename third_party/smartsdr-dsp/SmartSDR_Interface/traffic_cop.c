@@ -49,6 +49,7 @@
 #include <sys/prctl.h>
 
 #include "common.h"
+#include "aether_sem_compat.h"
 #include "aether_smartsdr_command.h"
 #include "traffic_cop.h"
 #include "status_processor.h"
