@@ -39,6 +39,7 @@ struct FakeDevice {
     std::optional<std::pair<float, float>> range;
     int writes{0};
     bool ignoreWrites{false};
+    bool secondRangeMissing{false};
 };
 
 class FakeProperties final : public InputVolumeProperties {
@@ -81,8 +82,11 @@ public:
         (control == Control::Scalar ? e.scalar : e.decibels) = value;
         return true;
     }
-    std::optional<std::pair<float, float>> decibelRange(const QByteArray&, unsigned) const override
+    std::optional<std::pair<float, float>> decibelRange(const QByteArray&, unsigned element) const override
     {
+        if (element == 2 && m_device->secondRangeMissing) {
+            return std::nullopt;
+        }
         return m_device->range;
     }
 
@@ -189,6 +193,19 @@ void testApply()
     check("an unreadable channel stops the write before the first channel",
           volumeFor(oneGone).apply(kMic, {49.0f, false, 37.0f}) == Result::Unreadable
               && oneGone.writes == 0);
+
+    oneGone.elements[2].readFails = false;
+    oneGone.elements[2].decibels = 38.0f;
+    oneGone.secondRangeMissing = true;
+    check("validate the second channel range before writing the first",
+          volumeFor(oneGone).apply(kMic, {49.0f, false, 37.0f}) == Result::Unreadable
+              && oneGone.writes == 0);
+
+    FakeDevice drift = squareLawMic();
+    drift.elements[0].decibels = 36.75f;
+    check("a small decrease cannot turn a confirmed step into more than 12 dB",
+          volumeFor(drift).apply(kMic, {49.0f, false, 37.0f}) == Result::Changed
+              && drift.writes == 0);
 
     FakeDevice noRange = squareLawMic();
     noRange.range.reset();

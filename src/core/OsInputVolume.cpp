@@ -203,15 +203,19 @@ InputLevelApplyResult OsInputVolume::apply(const QByteArray& deviceId,
     if (first > last) {
         return InputLevelApplyResult::Unreadable;
     }
-    const auto range = m_properties->decibelRange(deviceId, first);
-    if (!range || raise.decibels > range->second + kSameLevelDb) {
+    if (!std::isfinite(raise.decibels) || !std::isfinite(raise.fromDecibels)) {
         return InputLevelApplyResult::Unreadable;
     }
     std::array<float, 3> before{};
     std::optional<float> lowest;
     for (unsigned element = first; element <= last; ++element) {
         const std::optional<float> current = m_properties->get(deviceId, control, element);
-        if (!current || !m_properties->settable(deviceId, control, element)) {
+        const auto range = m_properties->decibelRange(deviceId, element);
+        if (!current || !std::isfinite(*current) || !range
+            || !std::isfinite(range->first) || !std::isfinite(range->second)
+            || *current < range->first || *current > range->second
+            || raise.decibels < range->first || raise.decibels > range->second
+            || !m_properties->settable(deviceId, control, element)) {
             return InputLevelApplyResult::Unreadable;
         }
         before[element] = *current;
@@ -219,7 +223,9 @@ InputLevelApplyResult OsInputVolume::apply(const QByteArray& deviceId,
             lowest = current;
         }
     }
-    if (std::fabs(*lowest - raise.fromDecibels) >= kSameLevelDb) {
+    // Read-back tolerance must not enlarge the operator's confirmed step.
+    if (std::fabs(*lowest - raise.fromDecibels) >= kSameLevelDb
+        || raise.decibels > *lowest + kLargestRaiseDb) {
         return InputLevelApplyResult::Changed;
     }
     for (unsigned element = first; element <= last; ++element) {
@@ -232,7 +238,7 @@ InputLevelApplyResult OsInputVolume::apply(const QByteArray& deviceId,
     }
     for (unsigned element = first; element <= last; ++element) {
         const std::optional<float> now = m_properties->get(deviceId, control, element);
-        if (!now || *now < raise.decibels - kSameLevelDb) {
+        if (!now || !std::isfinite(*now) || *now < raise.decibels - kSameLevelDb) {
             return InputLevelApplyResult::NotVerified;
         }
     }
