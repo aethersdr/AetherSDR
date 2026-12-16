@@ -679,7 +679,8 @@ void RadioModel::handRestoredStateToBackend()
 // process-lifetime session cache primed by the connect dialog precisely so this
 // call cannot block on the keyring — see its header.
 static void populateFamilyParams(RadioConnectRequest& req, const QString& family,
-                                 const QHostAddress& sessionBindAddress = {})
+                                 const QHostAddress& sessionBindAddress = {},
+                                 const QHostAddress& probedAddress = {})
 {
     // The probe's winning local address is transport metadata, not a family
     // parameter. Keep it neutral so each backend can use the route without
@@ -719,6 +720,9 @@ static void populateFamilyParams(RadioConnectRequest& req, const QString& family
 
     if (family.compare(QLatin1String("icom"), Qt::CaseInsensitive) != 0)
         return;
+    if (!probedAddress.isNull()) {
+        req.params.insert(QStringLiteral("icom.probedAddress"), QVariant::fromValue(probedAddress));
+    }
     req.params.insert(QStringLiteral("icom.ic7110Market"), IcomSettings::ic7110Market(
         req.host, req.port ? req.port : IcomSettings::defaultBasePort()));
     req.params.insert(QStringLiteral("icom.username"), IcomSettings::username());
@@ -4294,7 +4298,8 @@ void RadioModel::connectToRadio(const RadioInfo& info)
         req.serialIdentity = info.serialIdentity;
         req.requireExplicitLocalBind = info.bindSettings.mode == RadioBindMode::Explicit;
         req.explicitLocalBindAddress = info.bindSettings.bindAddress;
-        populateFamilyParams(req, info.family, info.sessionBindAddress);
+        populateFamilyParams(req, info.family, info.sessionBindAddress,
+                             info.isRouted && !info.hostname.isEmpty() ? info.address : QHostAddress());
         handRestoredStateToBackend();
         m_backend->connectRadio(req);
     }
@@ -10352,14 +10357,7 @@ bool RadioModel::recallCachedMemory(int index)
             target->applyRecalledFmRepeater(direction, offsetMhz, toneMode, toneHz);
         }
     }
-    // Only command squelch when the memory carries squelch state. Imported radio
-    // memories from rigs that do not store per-channel squelch leave squelch
-    // absent; commanding (false, 0) on recall would open FM squelch wide.
-    const bool applySquelch = memory.hasSquelch
-        || memory.squelch
-        || memory.squelchLevel > 0
-        || memory.importSource.isEmpty();
-    if (applySquelch) {
+    if (memory.storesSquelch()) {
         target->setSquelch(memory.squelch, memory.squelchLevel);
     }
 
@@ -12511,6 +12509,11 @@ void RadioModel::applyRadioChanges(const RadioDelta& d, const std::function<bool
         changed = true;
     }
     if (d.radioOptions) { m_radioOptions = *d.radioOptions; changed = true; }
+    if (d.peerAddress && !d.peerAddress->isNull() && !m_lastInfo.hostname.isEmpty()) {
+        m_lastInfo.address = *d.peerAddress;
+        m_ip = d.peerAddress->toString();
+        changed = true;
+    }
     if (d.ip) { m_ip = *d.ip; changed = true; }
     if (d.netmask) { m_netmask = *d.netmask; changed = true; }
     if (d.gateway) { m_gateway = *d.gateway; changed = true; }

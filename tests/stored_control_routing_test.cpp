@@ -953,6 +953,51 @@ void memoryRecallSquelchPolicy()
     check(!slice->squelchOn() && slice->squelchLevel() == 0,
           "imported memory with explicit squelch applies stored squelch state");
 
+    const auto edit = [&](const MemoryPatch& patch) {
+        return model.requestMemory({MemoryRequest::Action::Update, importedSlot, patch}, &model)
+            == ReceiveDispatch::LocalOnly;
+    };
+    MemoryPatch rename;
+    rename.name = QStringLiteral("Home repeater");
+    check(edit(rename) && !model.memories().value(importedSlot).hasSquelch,
+          "an unrelated local edit keeps imported squelch absent");
+    const MemoryEntry unedited = model.memories().value(importedSlot);
+    check(!MemoryPatch::fromEntry(unedited).appliedTo(unedited).hasSquelch,
+          "copying an untouched imported entry preserves absence");
+    MemoryPatch onlyOff;
+    onlyOff.squelch = false;
+    MemoryPatch onlyZero;
+    onlyZero.squelchLevel = 0;
+    check(onlyOff.appliedTo(unedited).hasSquelch && onlyZero.appliedTo(unedited).hasSquelch,
+          "either explicit field alone establishes presence, even at its default");
+    MemoryPatch enable;
+    enable.squelch = true;
+    enable.squelchLevel = 35;
+    check(edit(enable) && model.recallCachedMemory(importedSlot)
+              && slice->squelchOn() && slice->squelchLevel() == 35,
+          "local squelch on overrides missing imported state");
+    MemoryPatch disable;
+    disable.squelch = false;
+    disable.squelchLevel = 0;
+    check(edit(disable), "explicit local Off/0 is accepted");
+    slice->setSquelch(true, 57);
+    check(model.recallCachedMemory(importedSlot) && !slice->squelchOn() && slice->squelchLevel() == 0,
+          "explicit local Off/0 overrides live squelch");
+    check(StoredControlTestAccess::flush(model), "explicit squelch flushes durably");
+    {
+        RadioModel reloaded;
+        reloaded.setBackendForTest(std::make_unique<HostAndSquelchTestBackend>(), QStringLiteral("sim"));
+        reloaded.publishLocalMemories();
+        SliceModel* target = RadioSetupControlTestAccess::addSlice(reloaded, 0);
+        target->setActive(true);
+        for (const int slot : {importedSlot, withSqlSlot}) {
+            target->setSquelch(true, 37);
+            check(reloaded.memories().value(slot).hasSquelch && reloaded.recallCachedMemory(slot)
+                      && !target->squelchOn() && target->squelchLevel() == 0,
+                  "both local and backend Off/0 survive a bank reload");
+        }
+    }
+
     // 4. Ordinary local/manual memories (no importSource) retain full squelch
     // recall for both OFF/0 and ON/level.
     slice->setSquelch(true, 55);
@@ -1015,6 +1060,18 @@ void hostnameConnectAndReconnect()
                                                 QStringLiteral("ic7300.example.local")})
               && backend->reconnectFlags == QList<bool>({false, true}),
           "connectToRadio and auto-reconnect preserve hostname over cached IP");
+
+    RadioDelta peer;
+    peer.peerAddress = QHostAddress(QStringLiteral("192.0.2.99"));
+    backend->radioChanged(peer);
+    check(model.radioAddress() == *peer.peerAddress && model.ip() == peer.peerAddress->toString()
+              && model.lastRadioInfo().connectHost() == byName.hostname,
+          "a new peer updates the transport address while retaining the hostname");
+    RadioDelta network;
+    network.ip = QStringLiteral("10.0.0.5");
+    backend->radioChanged(network);
+    check(model.radioAddress() == *peer.peerAddress && model.ip() == *network.ip,
+          "a radio-reported LAN address does not replace a routed transport peer");
 
     // Empty hostname preserves exact IP-only behavior for Flex and other radios.
     backend->connectHosts.clear();

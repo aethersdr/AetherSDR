@@ -6,6 +6,8 @@
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QStringList>
+#include <QUrl>
 #include <QtGlobal>
 #include <QJsonObject>
 
@@ -36,8 +38,8 @@ quint16 portOr(const QJsonObject& obj, const char* field, quint16 fallback)
 QString marketKey(const QString& host, quint16 port)
 {
     const QString normalized = IcomSettings::normalizeHost(host);
-    const QString keyHost = normalized.isEmpty() ? host.trimmed().toLower() : normalized;
-    return QStringLiteral("%1|%2").arg(keyHost).arg(port);
+    if (normalized.isEmpty()) { return {}; }
+    return QStringLiteral("%1|%2").arg(normalized).arg(port);
 }
 
 }
@@ -52,14 +54,17 @@ QJsonObject IcomSettings::readObj()
 
 QString IcomSettings::ic7110Market(const QString& host, quint16 port)
 {
-    return readObj().value("ic7110Markets").toObject().value(marketKey(host, port)).toString();
+    const QString key = marketKey(host, port);
+    if (key.isEmpty()) { return {}; }
+    return readObj().value("ic7110Markets").toObject().value(key).toString();
 }
 
 void IcomSettings::setIc7110Market(const QString& host, quint16 port, const QString& market)
 {
-    auto obj = readObj();
-    auto markets = obj.value("ic7110Markets").toObject();
-    const auto key = marketKey(host, port);
+    const QString key = marketKey(host, port);
+    if (key.isEmpty()) { return; }
+    QJsonObject obj = readObj();
+    QJsonObject markets = obj.value("ic7110Markets").toObject();
     if (markets.value(key).toString() == market)
         return;
     if (market == "US" || market == "EU")
@@ -127,7 +132,9 @@ QString IcomSettings::normalizeHost(const QString& host)
     if (cleaned.isEmpty()) {
         return {};
     }
+    bool international = false;
     for (const QChar ch : cleaned) {
+        international |= ch.unicode() > 0x7F;
         if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7F) {
             return {};
         }
@@ -139,12 +146,17 @@ QString IcomSettings::normalizeHost(const QString& host)
     if (cleaned.size() > 1 && cleaned.endsWith(QLatin1Char('.'))) {
         cleaned.chop(1);
     }
-    static const QRegularExpression kHostNameRe(
-        QStringLiteral("^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$"));
-    if (cleaned.size() <= 253 && kHostNameRe.match(cleaned).hasMatch()) {
-        return cleaned.toLower();
+    if (international) {
+        cleaned = QString::fromLatin1(QUrl::toAce(cleaned));
     }
-    return {};
+    if (cleaned.isEmpty() || cleaned.size() > 253) { return {}; }
+    static const QRegularExpression kLabel(
+        QStringLiteral("^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$"));
+    const QStringList labels = cleaned.split(QLatin1Char('.'));
+    for (const QString& label : labels) {
+        if (!kLabel.match(label).hasMatch()) { return {}; }
+    }
+    return cleaned.toLower();
 }
 
 QString IcomSettings::lastHost()

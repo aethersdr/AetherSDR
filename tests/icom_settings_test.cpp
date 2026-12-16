@@ -116,15 +116,31 @@ int main(int argc, char** argv)
     check(IcomSettings::normalizeHost(QStringLiteral("[]")).isEmpty(),
           "empty brackets are rejected");
 
+    check(IcomSettings::normalizeHost(QStringLiteral("b\u00fccher.example."))
+              == QStringLiteral("xn--bcher-kva.example"),
+          "international hostnames and their ASCII form share an identity");
+    check(IcomSettings::normalizeHost(QStringLiteral("a..b")).isEmpty()
+              && IcomSettings::normalizeHost(QStringLiteral("a.-b")).isEmpty()
+              && IcomSettings::normalizeHost(QString(64, QLatin1Char('a')) + ".test").isEmpty(),
+          "malformed and overlong DNS labels are refused");
+    const auto storedIcom = [] {
+        return QJsonDocument::fromJson(AppSettings::instance().value("Icom").toString().toUtf8()).object();
+    };
+    const QJsonObject beforeInvalidMarket = storedIcom();
+    IcomSettings::setIc7110Market(QStringLiteral("bad host"), 50001, QStringLiteral("EU"));
+    check(storedIcom() == beforeInvalidMarket && IcomSettings::ic7110Market("bad host", 50001).isEmpty(),
+          "invalid host cannot create or read a market key");
     IcomSettings::setLastHost(QStringLiteral("  [Radio.Example.LOCAL.]  "));
+    check(storedIcom().value("lastHost").toString() == QStringLiteral("radio.example.local"),
+          "the stored last host is normalized before reading it back");
     check(IcomSettings::lastHost() == QStringLiteral("radio.example.local"),
           "lastHost persists normalized FQDN without overwriting with IP");
     IcomSettings::setLastHost(QStringLiteral("  198.51.100.20  "));
     check(IcomSettings::lastHost() == QStringLiteral("198.51.100.20"),
           "lastHost persists canonical IPv4");
     IcomSettings::setLastHost(QStringLiteral("bad\nhost"));
-    check(IcomSettings::lastHost().isEmpty(),
-          "invalid lastHost clears field rather than persisting bad input");
+    check(IcomSettings::lastHost().isEmpty() && !storedIcom().contains("lastHost"),
+          "invalid lastHost clears the stored field");
     IcomSettings::setIc7110Market(QStringLiteral("[Radio.Example.LOCAL]"), 50001, QStringLiteral("US"));
     check(IcomSettings::ic7110Market(QStringLiteral("radio.example.local"), 50001)
               == QStringLiteral("US"),

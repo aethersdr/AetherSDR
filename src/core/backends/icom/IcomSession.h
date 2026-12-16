@@ -61,6 +61,7 @@ public:
     [[nodiscard]] std::uint8_t advertisedCivAddress() const noexcept { return m_advertisedCivAddress; }
     [[nodiscard]] QString deviceName() const { return m_deviceName; }
     [[nodiscard]] const RadioId& radioId() const noexcept { return m_radioId; }
+    [[nodiscard]] QHostAddress peerAddress() const { return m_params.host; }
     [[nodiscard]] std::uint8_t civAddress() const noexcept { return m_params.civAddress; }
 
     void setCivAddress(std::uint8_t address) noexcept { m_params.civAddress = address; }

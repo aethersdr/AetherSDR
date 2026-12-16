@@ -15,6 +15,8 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QHostAddress>
+#include <QHostInfo>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QSignalSpy>
@@ -34,6 +36,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace AetherSDR;
@@ -89,7 +92,20 @@ struct IcomCivBackendTestAccess {
         b.onCivFrame(frame, generation);
     }
     static IcomSession* session(const IcomCivBackend& b) { return b.m_session.get(); }
-    static int pendingHostLookupId(const IcomCivBackend& b) { return b.m_pendingHostLookupId; }
+    struct Resolver {
+        QStringList names;
+        std::vector<IcomCivBackend::HostReply> replies;
+        std::vector<int> canceled;
+    };
+    static void injectResolver(IcomCivBackend& b, Resolver& resolver)
+    {
+        b.m_lookupHost = [&resolver](const QString& name, IcomCivBackend::HostReply reply) {
+            resolver.names.append(name);
+            resolver.replies.push_back(std::move(reply));
+            return static_cast<int>(resolver.replies.size());
+        };
+        b.m_abortHostLookup = [&resolver](int id) { resolver.canceled.push_back(id); };
+    }
     static void expectPttConfirmation(IcomCivBackend& b, bool keyed)
     {
         b.m_keyed = !keyed;
@@ -2853,7 +2869,9 @@ void testRadioModelStandbyConsent()
 void testHostnameValidationAndLookupCancel()
 {
     using Access = IcomCivBackendTestAccess;
+    Access::Resolver resolver;
     IcomCivBackend backend;
+    Access::injectResolver(backend, resolver);
     QSignalSpy errors(&backend, &IRadioBackend::connectionError);
 
     RadioConnectRequest req;
@@ -2876,13 +2894,41 @@ void testHostnameValidationAndLookupCancel()
           "IPv6 literal emits clear RS-BA1 IPv4-only connectionError");
 
     errors.clear();
-    req.host = QStringLiteral("nonexistent.example.invalid");
+    check(resolver.names.isEmpty(), "invalid and literal targets bypass the resolver");
+    req.host = QStringLiteral("Radio.Example.");
     backend.connectRadio(req);
+    backend.connectRadio(req);
+    check(resolver.names == QStringList{QStringLiteral("radio.example"), QStringLiteral("radio.example")}
+              && resolver.canceled == std::vector<int>{1},
+          "a replacement attempt cancels the previous normalized lookup");
+    if (resolver.replies.size() != 2) { return; }
+    QHostInfo failure;
+    failure.setError(QHostInfo::HostNotFound);
+    resolver.replies[0](failure);
+    check(errors.isEmpty(), "late failure cannot retire the replacement lookup");
     backend.disconnectRadio();
-    QCoreApplication::processEvents();
-    check(Access::pendingHostLookupId(backend) == -1 && !Access::session(backend)
-              && errors.isEmpty(),
-          "disconnectRadio cancels pending async hostname lookup cleanly");
+    resolver.replies[1](failure);
+    check(resolver.canceled == std::vector<int>({1, 2}) && !Access::session(backend) && errors.isEmpty(),
+          "disconnect aborts the active lookup and rejects a late reply");
+
+    backend.connectRadio(req);
+    if (resolver.replies.size() != 3) { check(false, "lookup after disconnect"); return; }
+    QHostInfo ipv6;
+    ipv6.setAddresses({QHostAddress(QStringLiteral("2001:db8::1"))});
+    resolver.replies.back()(ipv6);
+    check(errors.size() == 1 && errors.first().first().toString().contains(QStringLiteral("IPv6"))
+              && !Access::session(backend), "IPv6-only resolution is refused before session startup");
+    errors.clear();
+    backend.connectRadio(req);
+    if (resolver.replies.size() != 4) { check(false, "lookup after IPv6 refusal"); return; }
+    resolver.replies.back()(QHostInfo{});
+    check(errors.size() == 1 && errors.first().first().toString().contains(QStringLiteral("No addresses"))
+              && !Access::session(backend), "empty resolution is distinguished from IPv6-only");
+    errors.clear();
+    backend.connectRadio(req);
+    if (resolver.replies.size() != 5) { check(false, "lookup after empty result"); return; }
+    resolver.replies.back()(failure);
+    check(errors.size() == 1 && !Access::session(backend), "current resolver errors are reported");
 }
 
 int main(int argc, char** argv)

@@ -265,6 +265,10 @@ SquelchLevelScale measuredSquelchScale(const SquelchScaleProfile& profile)
 IcomCivBackend::IcomCivBackend(QObject* parent)
     : IRadioBackend(parent), m_model(&unknownModel())
 {
+    m_lookupHost = [this](const QString& host, HostReply reply) {
+        return QHostInfo::lookupHost(host, this, std::move(reply));
+    };
+    m_abortHostLookup = &QHostInfo::abortHostLookup;
     m_clock.start();
     m_diagnosticInstanceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
@@ -609,9 +613,10 @@ void IcomCivBackend::publishCapabilities()
     emit capabilitiesChanged();
 }
 
-void IcomCivBackend::publishIdentity()
+void IcomCivBackend::publishIdentity(const QHostAddress& peer)
 {
     RadioDelta r;
+    if (!peer.isNull()) { r.peerAddress = peer; }
     const QString modelName = QString::fromUtf8(m_model->name.data(),
                                                 static_cast<int>(m_model->name.size()));
     r.model = modelName;
@@ -738,7 +743,7 @@ int IcomCivBackend::activeTxBandwidthItem() const
 void IcomCivBackend::cancelPendingHostLookup()
 {
     if (m_pendingHostLookupId >= 0) {
-        QHostInfo::abortHostLookup(m_pendingHostLookupId);
+        m_abortHostLookup(m_pendingHostLookupId);
         m_pendingHostLookupId = -1;
     }
 }
@@ -828,8 +833,17 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
         return;
     }
 
-    m_pendingHostLookupId = QHostInfo::lookupHost(
-        normalizedHost, this,
+    // A manual probe has just resolved this endpoint. Retries carry only
+    // the name so a DHCP change cannot pin them to the previous session.
+    const QHostAddress probed = request.params.value(QStringLiteral("icom.probedAddress")).value<QHostAddress>();
+    if (!request.automaticReconnect && probed.protocol() == QAbstractSocket::IPv4Protocol) {
+        p.host = probed;
+        startSession(p, sessionGeneration);
+        return;
+    }
+
+    m_pendingHostLookupId = m_lookupHost(
+        normalizedHost,
         [this, sessionGeneration, normalizedHost, params = p](const QHostInfo& info) mutable {
             if (sessionGeneration != m_sessionGeneration) {
                 return;
@@ -848,9 +862,10 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
                 }
             }
             if (ipv4.isNull()) {
-                emit connectionError(QStringLiteral(
-                    "Icom host %1 resolved only to IPv6; RS-BA1 requires an IPv4 address.")
-                    .arg(normalizedHost));
+                emit connectionError(info.addresses().isEmpty()
+                    ? QStringLiteral("No addresses found for Icom host %1.").arg(normalizedHost)
+                    : QStringLiteral("Icom host %1 resolved only to IPv6. RS-BA1 requires IPv4.")
+                          .arg(normalizedHost));
                 return;
             }
             params.host = ipv4;
@@ -1515,7 +1530,7 @@ void IcomCivBackend::onSessionConnected(const QString& deviceName)
     m_lastOutboundCivAtMs = 0;
 
     m_model = &unknownModel();
-    publishIdentity();
+    publishIdentity(m_session->peerAddress());
 
     m_rxResampler = std::make_unique<Resampler>(
         static_cast<double>(m_audioRateHz), static_cast<double>(kEngineAudioRateHz), 4096);
