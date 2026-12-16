@@ -32,7 +32,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
    - **Read L, C, antenna and relay** (on by default): reads the tuner's settings while it is idle and the radio is receiving.
    - **Allow TUNE** (off by default): enables the applet's **TUNE** key.
    - **Allow control writes** (off by default): enables L, C, antenna, amplifier relay, AUTO / SEMI, **STORE** and **BYPASS**.
-   - **Power telemetry**: how often the tuner reports power while keyed, **A** every 200 ms, **B** every 100 ms or **C** every 500 ms.
+   - **Power telemetry**: how often the tuner reports power while keyed, **A** every 200 ms, **B** every 100 ms or **C** every 500 ms. Setting it writes to the tuner, so it needs **Allow control writes**. With control writes off, AetherSDR writes nothing to the tuner and uses the tuner's own setting as it finds it.
 4. The **MFJ** button appears in the applet bar, under **Transmit**, while the port is open.
 
 ## Using the applet

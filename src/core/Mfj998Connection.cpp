@@ -72,6 +72,7 @@ void Mfj998Connection::open(const QString& portName)
 {
     close();
     m_telemetryTries = 0;
+    m_telemetryBlockLogged = false;
     m_portName = portName.trimmed();
     if (!m_portName.isEmpty()) {
         tryOpen();
@@ -351,18 +352,25 @@ void Mfj998Connection::onReadyRead()
                     }
                 }
                 // Power telemetry: the read cycle checks the auto-status
-                // setting and sets 00 02 when it is anything else (the tuner
-                // was found at 00 00; a power cycle may reset it).
+                // setting and sets the chosen target when it is anything else
+                // (the tuner was found at 00 00; a power cycle may reset it).
+                // Only with control writes allowed: with them off nothing is
+                // ever written, and the tuner's own setting is used as found.
                 if (!op.write && !op.readback && !refused && op.query == Mfj998::Query::AutoStatus) {
                     const int want = m_telemetryTarget;
                     const int v = Mfj998::replyValue(e.bytes, op.query);
+                    if (!m_controlAllowed && v >= 0 && v != want && !m_telemetryBlockLogged) {
+                        m_telemetryBlockLogged = true;
+                        qCInfo(lcMfj998).noquote() << "MFJ-998: auto-status reads" << cfgHex(v)
+                                                   << QStringLiteral("(setting %1); not written, control writes are off").arg(cfgHex(want));
+                    }
                     bool queued = false;  // a write already waiting (two reads in one round)
                     for (const Op& q : m_pollQueue) {
                         if (q.write && q.fn == 0x21 && q.sub == 0x16) {
                             queued = true;
                         }
                     }
-                    if (v >= 0 && v != want && m_telemetryTries < 3 && !queued) {
+                    if (m_controlAllowed && v >= 0 && v != want && m_telemetryTries < 3 && !queued) {
                         ++m_telemetryTries;
                         Op w;
                         w.frame = Mfj998::autoStatusCommand(quint8(want >> 8), quint8(want));

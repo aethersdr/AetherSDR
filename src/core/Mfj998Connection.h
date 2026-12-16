@@ -73,8 +73,9 @@ public:
     bool requestTelemetry(int config, QString* reason);
     static bool telemetryTested(int config) { return config == 0x0002 || config == 0x1001 || config == 0x3005; }
     // The setting kept on the tuner, before the port opens (the saved choice).
-    // Untested values are ignored. The read cycle writes it when the tuner
-    // reads otherwise.
+    // Untested values are ignored. With control writes allowed, the read
+    // cycle writes it when the tuner reads otherwise; with them off nothing
+    // is written and the tuner's own setting is used as found.
     void setTelemetryTarget(int config)
     {
         if (telemetryTested(config)) {
@@ -125,6 +126,7 @@ private:
     bool m_readsEnabled = true;
     bool m_transmitting = false;
     int m_telemetryTries = 0;  // auto-status writes this connection (at most 3)
+    bool m_telemetryBlockLogged = false;  // "not written, control off" logged once per connection
     int m_telemetryTarget = 0x0002;  // the auto-status setting kept on the tuner
     bool m_diag = false;
     struct AmpWindow {
