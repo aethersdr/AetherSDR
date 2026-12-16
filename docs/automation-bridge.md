@@ -898,7 +898,7 @@ connects).
 |---|---|---|
 | `audio` | — | audio-engine snapshot (RX/TX stream state, mute, buffer counters, Opus TX pacing counters, KiwiSDR TX mute gate, Receive Presentation output-signal counters) |
 | `dsp` | — | client-side AetherDSP noise-reduction state, **plus a `backend` object** carrying the backend-owned DSP read-back (`family` and a `chains` list, each entry naming its `chain` and its `level`) when the active backend reports one — see [`get dsp`](#get-dsp) |
-| `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` (measured forward power, Watts, **display-smoothed** — the same number as `get meters`.`fwdPower`; `get meters`.`fwdPowerInstant` is the unsmoothed sample, which is what a gate reading back a drive change wants) and `paTemp` are **null** unless a live sample says otherwise; neither reports a fabricated zero. The operator's requested drive is `get transmit`.`rfPower`, which is a different quantity. |
+| `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` is measured forward power in watts, the same value as `get meters`.`fwdPower` while live. Both `txPower` and `paTemp` are **null** without a live sample. The operator's requested drive is `get transmit`.`rfPower`. |
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
 | `transmit` | — | TX-chain snapshot: RF/tune power, mic/processor/monitor, VOX/AM/DEXP, TX filter, CW (speed/pitch/break-in/delay/sidetone/iambic mode/paddle swap/CWL/monitor gain+pan), ATU, APD. Validate that a TX/Phone/CW applet control reached the radio model. |
 | `cwx` | — | CWX keyer + queue-drain watch — see [`get cwx`](#get-cwx) |
@@ -1002,10 +1002,17 @@ Phone/CW gauges use the native units, including percent on Icom, and retain
 dBFS on Flex/HL2. IC-7300MK2 compression uses the guide's 0/15/30 dB calibration
 points and a 30 dB face; other radio compression faces retain their old range.
 
-`get meters.fwdPowerInstant` exposes unsmoothed watts. Native floating-point values retain
-fractional watts through MeterModel; Flex wire decoding is unchanged. This
-removes display-integer truncation, but adds no precision beyond the radio's
-native meter resolution. Check `fwdPowerAgeMs` before treating it as current RF.
+`get meters.fwdPower` and live `get radio.txPower` follow the model's display
+value in watts, before any gauge animation. The model smooths steady 20 Hz
+readings. At intervals of 80 ms or longer, it passes each sample through
+directly, including Icom at 200 ms and Hermes-Lite 2 at 100 ms or longer.
+An established fast stream smooths one long interval and switches to direct
+readings on a second consecutive long interval. A shorter interval resumes
+smoothing.
+
+Use `get meters.fwdPowerInstant` for the latest unsmoothed sample when checking
+a drive change. Check `fwdPowerAgeMs` before treating either value as current
+RF. Fractional watts retain the radio's native meter resolution.
 
 ### `get cwx`
 CWX keyer state, including the **queue-drain watch** that the #3949 fix relies

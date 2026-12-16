@@ -1181,9 +1181,11 @@ void testForwardPowerStillSmoothsRealReadings()
     MeterModel model;
     model.defineMeter(txMeter(8, "FWDPWR", "dBm"));
 
-    model.updateValues({8}, {rawDb(36.5f)});          // ~4.5 W, first sample
+    const ReceiveReceipt now = ReceiveReceipt::now();
+    model.updateValuesWithReceiptForTest({8}, {36.5f},
+                                         {now.monotonicNs - 50'000'000, now.utcMs - 50});
     const float first = model.fwdPower();
-    model.updateValues({8}, {rawDb(30.0f)});          // ~1.0 W, a real drop
+    model.updateValuesWithReceiptForTest({8}, {30.0f}, now);
 
     // Slow-decay smoothing means the displayed value must LAG the new reading,
     // sitting between the two rather than snapping to the lower one.
@@ -1204,9 +1206,11 @@ void testForwardPowerJustAboveTheThresholdStaysSmoothed()
     MeterModel model;
     model.defineMeter(txMeter(8, "FWDPWR", "dBm"));
 
-    model.updateValues({8}, {rawDb(36.5f)});          // ~4.5 W, establish a level
+    const ReceiveReceipt now = ReceiveReceipt::now();
+    model.updateValuesWithReceiptForTest({8}, {36.5f},
+                                         {now.monotonicNs - 50'000'000, now.utcMs - 50});
     const float keyed = model.fwdPower();
-    model.updateValues({8}, {rawDb(0.7f)});           // ~0.00117 W, above the floor
+    model.updateValuesWithReceiptForTest({8}, {0.7f}, now);
 
     // Smoothed, so it must LAG rather than snap: still well above zero after one
     // sample. A snap-to-zero here would mean the threshold had eaten a real
@@ -1286,7 +1290,7 @@ void testForwardPowerDtSmoothingMatchesFlex20Hz()
     report("Flex 20 Hz multi-step attack/decay trajectory has zero regression", exactMatch);
 }
 
-void testForwardPowerDtSmoothingMatchesWallClockAtIcomCadences()
+void testForwardPowerCadenceTransitions()
 {
     const auto epoch = std::make_shared<ReceiveDataEpoch>();
     epoch->active.store(true, std::memory_order_release);
@@ -1295,20 +1299,23 @@ void testForwardPowerDtSmoothingMatchesWallClockAtIcomCadences()
     const qint64 baseNs = receiveMonotonicNs() - 5'000'000'000LL;
     const qint64 baseMs = QDateTime::currentMSecsSinceEpoch() - 5000;
 
-    // --- Icom fast LAN cadence (dt = 100 ms >= 80 ms): bypasses model double-smoothing ---
+    {
+        MeterModel ic9700;
+        ic9700.defineMeter(txMeter(8, "FWDPWR", "Watts"));
+        feedReceivedMeter(ic9700, 8, 20.0f, baseNs, baseMs, lease);
+        const float seed = ic9700.fwdPower();
+        feedReceivedMeter(ic9700, 8, 100.0f, baseNs + 200'000'000, baseMs + 200, lease);
+        const float rise = ic9700.fwdPower();
+        feedReceivedMeter(ic9700, 8, 20.0f, baseNs + 400'000'000, baseMs + 400, lease);
+        report("IC-9700 at 200 ms passes 20 / 100 / 20 W directly",
+               seed == 20.0f && rise == 100.0f && ic9700.fwdPower() == 20.0f);
+        report("activity trend stays independent of the direct IC-9700 gauge",
+               nearlyEqual(ic9700.fwdPowerTrend(), 54.0f)
+                   && ic9700.fwdPowerInstant() == 20.0f);
+    }
+
     {
         constexpr qint64 kDtNs = 100'000'000LL;
-
-        // Direct 0 -> 100 W step passes immediately.
-        MeterModel stepModel;
-        stepModel.defineMeter(txMeter(8, "FWDPWR", "Watts"));
-        feedReceivedMeter(stepModel, 8, 0.0f, baseNs, baseMs, lease);
-        feedReceivedMeter(stepModel, 8, 100.0f, baseNs + kDtNs, baseMs + 100, lease);
-        report("Icom 100 ms cadence 0->100 W step passes watts directly",
-               std::fabs(stepModel.fwdPower() - 100.0f) < 1e-5f);
-
-        // Rising mid-TX step (5 W -> 100 W) and partial-step fall (100 W -> 10 W)
-        // pass directly without redundant model smoothing lag.
         MeterModel directModel;
         directModel.defineMeter(txMeter(8, "FWDPWR", "Watts"));
         feedReceivedMeter(directModel, 8, 5.0f, baseNs, baseMs, lease);
@@ -1316,12 +1323,11 @@ void testForwardPowerDtSmoothingMatchesWallClockAtIcomCadences()
         const float afterRise = directModel.fwdPower();
         feedReceivedMeter(directModel, 8, 10.0f, baseNs + 2 * kDtNs, baseMs + 200, lease);
         const float afterFall = directModel.fwdPower();
-        report("Icom 100 ms cadence bypasses double-smoothing on rising and partial falling steps",
+        report("100 ms samples pass rising and partial falling steps directly",
                std::fabs(afterRise - 100.0f) < 1e-5f
                    && std::fabs(afterFall - 10.0f) < 1e-5f);
     }
 
-    // --- Icom standard/WAN cadence (dt = 214 ms >= 80 ms): direct pass-through ---
     {
         constexpr qint64 kDtNs = 214'000'000LL;
 
@@ -1332,12 +1338,11 @@ void testForwardPowerDtSmoothingMatchesWallClockAtIcomCadences()
         const float afterRise = model.fwdPower();
         feedReceivedMeter(model, 8, 25.0f, baseNs + 2 * kDtNs, baseMs + 428, lease);
         const float afterFall = model.fwdPower();
-        report("Icom 214 ms cadence bypasses double-smoothing on rising and partial falling steps",
+        report("214 ms samples pass rising and partial falling steps directly",
                std::fabs(afterRise - 100.0f) < 1e-5f
                    && std::fabs(afterFall - 25.0f) < 1e-5f);
     }
 
-    // --- Flex 20 Hz stream resilience against a single jitter spike (dt = 100 ms) ---
     {
         MeterModel flexJitter;
         flexJitter.defineMeter(txMeter(8, "FWDPWR", "Watts"));
@@ -1382,6 +1387,47 @@ void testForwardPowerDtSmoothingMatchesWallClockAtIcomCadences()
         report("FWDPWR receipt clock resets cleanly on disconnect clear()",
                std::fabs(alphaAfterClear - 0.50) < 1e-6);
     }
+}
+
+void testForwardPowerIntervalBoundaries()
+{
+    const auto step = [](qint64 gapNs) {
+        MeterModel model;
+        model.defineMeter(txMeter(8, "FWDPWR", "Watts"));
+        const ReceiveReceipt now = ReceiveReceipt::now();
+        model.updateValuesWithReceiptForTest({8}, {20.0f},
+                                             {now.monotonicNs - gapNs, now.utcMs - gapNs / 1'000'000});
+        model.updateValuesWithReceiptForTest({8}, {100.0f}, now);
+        return model.fwdPower();
+    };
+    // One 50 ms attack halves the remaining distance to the new sample.
+    const double afterOneMs = 100.0 - 80.0 * std::pow(0.5, 1.0 / 50.0);
+    report("sub-millisecond intervals use the 1 ms attack",
+           std::fabs(step(1) - afterOneMs) < 1e-4
+               && std::fabs(step(1'000'000) - afterOneMs) < 1e-4);
+    const double beforeCutoff = 100.0 - 80.0 * std::pow(0.5, 79.999999 / 50.0);
+    report("first slow gap bypasses at exactly 80 ms",
+           std::fabs(step(79'999'999) - beforeCutoff) < 1e-4
+               && step(80'000'000) == 100.0f);
+}
+
+void testForwardPowerTrendLifetime()
+{
+    MeterModel model;
+    model.defineMeter(txMeter(8, "FWDPWR", "Watts"));
+    model.defineMeter(txMeter(9, "SWR", "SWR"));
+    model.updateValues({8}, {20});
+    model.updateValues({8}, {100});
+    model.updateValues({9}, {rawDb(3.0f)});
+    report("SWR alone cannot advance the forward-power trend",
+           nearlyEqual(model.fwdPowerTrend(), 60.0f));
+    model.removeMeter(8);
+    report("withdrawing FWDPWR clears the activity trend", model.fwdPowerTrend() == 0.0f);
+    model.defineMeter(txMeter(8, "FWDPWR", "Watts"));
+    model.updateValues({8}, {5});
+    report("the next definition seeds its own trend", model.fwdPowerTrend() == 5.0f);
+    model.clear();
+    report("disconnect clears the activity trend", model.fwdPowerTrend() == 0.0f);
 }
 
 void testForwardPowerZeroTimestampPreservesLegacySmoothing()
@@ -2305,7 +2351,9 @@ int main(int argc, char** argv)
     testForwardPowerStillSmoothsRealReadings();
     testForwardPowerJustAboveTheThresholdStaysSmoothed();
     testForwardPowerDtSmoothingMatchesFlex20Hz();
-    testForwardPowerDtSmoothingMatchesWallClockAtIcomCadences();
+    testForwardPowerCadenceTransitions();
+    testForwardPowerIntervalBoundaries();
+    testForwardPowerTrendLifetime();
     testForwardPowerZeroTimestampPreservesLegacySmoothing();
     testSwrIsLiveWhileTxMetersAreFresh();
     testSwrIsSuppressedOnceTxMetersGoStale();

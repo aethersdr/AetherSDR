@@ -97,6 +97,12 @@ While connected to a radio without supply-voltage telemetry, **Supply Voltage** 
 
 A scrolling trend of **SWR**, **RL** (return loss, computed from SWR) and **PWR** (smoothed forward power) while you transmit, with incident markers.
 
+When **SRC** reads **RAD**, **HLTH** uses a separate power trend to track
+activity. Brief dips around 0.75 W can leave the trend active. Only fresh
+forward-power readings at or above 0.75 W qualify a new SWR sample for a
+warning. The **RF Pwr** gauge in [TX Controls](./tx-controls.md) can move
+faster than the **PWR** trend.
+
 <img src="/img/screens/antenna-health.png" width="248" alt="Antenna Health applet. A green OK badge, SRC TUN and a score of 100 sit at the top. Below, a chart has three flat trend lanes labeled SWR, RL and PWR, and a footer reads SWR 1.00, RL 45dB, PWR 1.00 W and VAR 0.00." />
 
 *The Antenna Health applet on receive: the trend lines fill in when you transmit.*

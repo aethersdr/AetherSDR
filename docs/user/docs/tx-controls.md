@@ -41,6 +41,13 @@ Hover **RF Pwr** or **SWR** for a floating badge with the exact value
 (for example `12 W` or `1.12:1`). Forward power drops to zero as soon as you
 unkey, and SWR does not show a stale reading while you receive.
 
+The **RF Pwr** gauge follows the radio’s reporting rate. With steady 20 Hz
+FlexRadio readings, AetherSDR smooths the power samples. With slower updates
+such as Icom and Hermes-Lite 2, the gauge receives each reading directly.
+The IC-705 animates the gauge between readings. The IC-9700 updates the
+gauge about five times a second. On SSB you may see distinct steps as
+your voice level changes.
+
 An external amplifier or tuner adds its own applet: see [Amplifiers](./amplifiers.md) and the
 PGXL section of [Peripherals](./peripherals.md) for amplifiers, and [TGXL Tuner Control](./tgxl-tuner-control.md) for
 the Tuner Genius XL.

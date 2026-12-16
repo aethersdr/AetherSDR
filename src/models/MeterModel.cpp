@@ -55,9 +55,18 @@ constexpr double kFwdPowerLegacyAttackAlpha = 0.50;
 constexpr double kFwdPowerLegacyDecayAlpha = 0.15;
 constexpr double kFwdPowerMinDtSec = 0.001;
 constexpr double kFwdPowerMaxDtSec = 2.0;
-// Slow-polled backends (e.g. Icom CI-V at 80–214 ms) bypass redundant model
-// smoothing so the 120 Hz GUI MeterSmoother is the single ballistic layer.
-constexpr double kFwdPowerSlowCadenceDtSec = 0.080;
+constexpr qint64 kFwdPowerSlowGapNs = 80'000'000;
+constexpr float kFwdPowerSeedFloorWatts = 0.01f;
+
+float forwardPowerStep(float previous, float watts)
+{
+    if (previous < kFwdPowerSeedFloorWatts) {
+        return watts;
+    }
+    const float alpha = static_cast<float>(watts > previous
+        ? kFwdPowerLegacyAttackAlpha : kFwdPowerLegacyDecayAlpha);
+    return alpha * watts + (1.0f - alpha) * previous;
+}
 
 double fwdPowerAttackTauSec()
 {
@@ -397,12 +406,9 @@ void MeterModel::removeMeter(int index)
         // the stamp, so a FWDPWR meter re-declared within kTxMeterStaleMs would
         // otherwise report the departed meter's watts before any packet arrives.
         // A zero stamp also returns swrSampleLive() to its "no forward power" branch.
-        m_fwdPower = 0.0f;
+        m_fwdPower = {};
         m_fwdPowerInstant = 0.0f;
         m_lastFwdPowerUpdateMs = 0;
-        m_lastFwdPowerReceiptNs = 0;
-        m_fwdPowerFastCadence = false;
-        m_fwdPowerSlowStreak = 0;
     }
     if (index == m_refPwrIdx) {
         m_refPwrIdx = -1;
@@ -675,16 +681,13 @@ void MeterModel::clear()
     m_tgxlSwr = 1.0f;
     m_lastTgxlFwdPowerUpdateMs = 0;
     m_lastTgxlSwrUpdateMs = 0;
-    m_fwdPower = 0.0f;
+    m_fwdPower = {};
     m_fwdPowerInstant = 0.0f;
     m_reflectedPower = 0.0f;
     m_swr = 1.0f;
     m_lastTxMeterUpdateMs = 0;
     m_lastTxMeterReceivedNs = 0;
     m_lastFwdPowerUpdateMs = 0;
-    m_lastFwdPowerReceiptNs = 0;
-    m_fwdPowerFastCadence = false;
-    m_fwdPowerSlowStreak = 0;
     m_lastReflectedPowerUpdateMs = 0;
     m_lastSwrUpdateMs = 0;
     m_micPeak = -50.0f;
@@ -1081,7 +1084,7 @@ std::optional<float> MeterModel::fwdPowerIfLive() const
     if (age < 0 || age > kTxMeterStaleMs) {
         return std::nullopt;
     }
-    return m_fwdPower;
+    return fwdPower();
 }
 
 bool MeterModel::hasRecentTxMeters(qint64 maxAgeMs) const
@@ -1117,6 +1120,45 @@ void MeterModel::setLastSwrUpdateMsForTest(qint64 ms)
     m_valueUpdatedMs[m_swrIdx] = ms;
     m_valueReceivedNs[m_swrIdx] = ms > 0
         ? receiveMonotonicNs() - (QDateTime::currentMSecsSinceEpoch() - ms) * 1'000'000 : 0;
+}
+
+void MeterModel::ForwardPowerResponse::update(float watts, qint64 receiptNs)
+{
+    if (watts <= kNoCarrierWatts) {
+        *this = {};
+        return;
+    }
+
+    // Antenna Health needs continuity across the activity threshold. Advance
+    // its trend once per FWDPWR sample, independent of SWR-only updates.
+    trend = forwardPowerStep(trend, watts);
+    const qint64 previousNs = lastReceiptNs;
+    lastReceiptNs = receiptNs;
+    if (display < kFwdPowerSeedFloorWatts) {
+        display = watts;
+        previousIntervalFast = false;
+        return;
+    }
+    if (previousNs <= 0 || receiptNs <= previousNs) {
+        display = forwardPowerStep(display, watts);
+        return;
+    }
+
+    // An established fast stream tolerates one long gap. Slow pollers such
+    // as Icom (200 ms) pass through immediately, even without GUI smoothing.
+    const qint64 gapNs = receiptNs - previousNs;
+    const bool slow = gapNs >= kFwdPowerSlowGapNs;
+    const bool bypass = slow && !previousIntervalFast;
+    previousIntervalFast = !slow;
+    if (bypass) {
+        display = watts;
+        return;
+    }
+    const double dtSec = std::clamp(static_cast<double>(gapNs) * 1e-9,
+                                    kFwdPowerMinDtSec, kFwdPowerMaxDtSec);
+    const double tauSec = watts > display ? fwdPowerAttackTauSec() : fwdPowerDecayTauSec();
+    const float alpha = static_cast<float>(1.0 - std::exp(-dtSec / tauSec));
+    display = alpha * watts + (1.0f - alpha) * display;
 }
 
 void MeterModel::updateValuesWithReceiptForTest(const QVector<quint16>& ids,
@@ -1252,53 +1294,7 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
             m_fwdPowerInstant = watts;
             fwdInstantChanged = true;
             directionalChanged = true;
-            // Wall-clock exponential smoothing anchored to FlexRadio's 20 Hz (50 ms)
-            // cadence (attack α=0.50, decay α=0.15). Slow-polled cadences (>=80 ms,
-            // e.g. Icom CI-V) pass watts directly so the GUI MeterSmoother is the
-            // single shared ballistic layer across Po, SWR, ALC, and Id.
-            if (watts <= kNoCarrierWatts) {
-                m_fwdPower = 0.0f;
-                m_lastFwdPowerReceiptNs = 0;
-                m_fwdPowerFastCadence = false;
-                m_fwdPowerSlowStreak = 0;
-            } else if (m_fwdPower < 0.01f) {
-                m_fwdPower = watts;  // first sample — no smoothing
-                m_lastFwdPowerReceiptNs = receipt.monotonicNs > 0 ? receipt.monotonicNs : 0;
-                m_fwdPowerFastCadence = false;
-                m_fwdPowerSlowStreak = 0;
-            } else {
-                const bool rising = watts > m_fwdPower;
-                bool bypassSmoothing = false;
-                float alpha = rising ? static_cast<float>(kFwdPowerLegacyAttackAlpha)
-                                     : static_cast<float>(kFwdPowerLegacyDecayAlpha);
-                if (receipt.monotonicNs > 0 && m_lastFwdPowerReceiptNs > 0
-                    && receipt.monotonicNs > m_lastFwdPowerReceiptNs) {
-                    const double rawDtSec =
-                        static_cast<double>(receipt.monotonicNs - m_lastFwdPowerReceiptNs) * 1e-9;
-                    if (rawDtSec >= kFwdPowerSlowCadenceDtSec) {
-                        ++m_fwdPowerSlowStreak;
-                        if (!m_fwdPowerFastCadence || m_fwdPowerSlowStreak >= 2) {
-                            m_fwdPowerFastCadence = false;
-                            bypassSmoothing = true;
-                        }
-                    } else {
-                        m_fwdPowerFastCadence = true;
-                        m_fwdPowerSlowStreak = 0;
-                    }
-                    if (!bypassSmoothing) {
-                        const double dtSec = std::clamp(
-                            rawDtSec, kFwdPowerMinDtSec, kFwdPowerMaxDtSec);
-                        const double tauSec = rising ? fwdPowerAttackTauSec() : fwdPowerDecayTauSec();
-                        alpha = static_cast<float>(1.0 - std::exp(-dtSec / tauSec));
-                    }
-                }
-                m_fwdPower = bypassSmoothing
-                    ? watts
-                    : (alpha * watts + (1.0f - alpha) * m_fwdPower);
-                if (receipt.monotonicNs > 0) {
-                    m_lastFwdPowerReceiptNs = receipt.monotonicNs;
-                }
-            }
+            m_fwdPower.update(watts, receipt.monotonicNs);
             txChanged = true;
         } else if (idx == m_refPwrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
@@ -1446,7 +1442,7 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
 
     // sLevelChanged is now emitted per-slice inline above
     if (txChanged) {
-        emit txMetersChanged(m_fwdPower, publishedSwr, swrValid);
+        emit txMetersChanged(fwdPower(), publishedSwr, swrValid);
         if (!current()) { return; }
     }
     if (directionalChanged) {
