@@ -222,7 +222,7 @@ int main(int argc, char** argv)
         check(concern.contains(QLatin1String("this run DID produce RF")),
               "the reason says plainly that the run radiated");
 
-        // The gate must NAME itself — CERTIFICATION.md 2.3.
+        // The gate must NAME itself.
         const QString reason = swr.value(QStringLiteral("inconclusiveReason")).toString();
         check(reason.contains(QLatin1String("320")),
               "the reason names the gate the backend applies");

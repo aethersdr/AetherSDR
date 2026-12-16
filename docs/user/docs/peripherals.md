@@ -216,6 +216,9 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   after that, the status line asks you to reconnect. Until port status arrives,
   selections that cannot be checked against the other port are blocked.
 - **AUTO** per port turns the device's own auto mode on or off for that port.
+- Screen readers can identify the antenna controls by port. While the applet
+  is visible, connection changes, connection errors and changes to a port's
+  band or selected antenna are announced.
 
 ## Reference
 

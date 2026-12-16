@@ -822,7 +822,7 @@ void NvidiaAfxPack::assembleAndCommit()
     const QString root = cacheRoot();
     QString packRoot = m_staging;
     if (!QFile::exists(QDir(packRoot).filePath(QString::fromLatin1(kCoreRelPath)))) {
-        fail(QStringLiteral("assembled pack missing %1 (AFX-bits archive not published yet?)")
+        fail(QStringLiteral("assembled pack missing %1 (staged files incomplete: delete .staging and download again)")
                  .arg(QString::fromLatin1(kCoreRelPath)));
         return;
     }

@@ -7,8 +7,8 @@
 // backend, so neither can answer these.
 // While a backend exists, healthSnapshot() stays authoritative and wins every key
 // collision; this fills gaps. No family name above the seam: a family declares
-// its instrument via OfflineHealthRegistry::declare() (docs/HERMES.md, "keep
-// bring-up inside the family backend"); RadioModel is the consumer.
+// its instrument via OfflineHealthRegistry::declare(); RadioModel is the
+// consumer.
 
 #include "core/backends/IRadioBackend.h"   // HealthSnapshot
 

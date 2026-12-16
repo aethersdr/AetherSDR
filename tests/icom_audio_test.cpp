@@ -1,4 +1,4 @@
-// IcomCIV Phase 3 — audio payload test. Pins the codec round trips, the refusal
+// Icom audio payload test. Pins the codec round trips, the refusal
 // of codecs we cannot decode, and the unequal 1364 + 556 transmit split.
 //
 // Pure protocol: no sockets, no Qt, no hardware.

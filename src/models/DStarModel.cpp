@@ -1,5 +1,6 @@
 #include "DStarModel.h"
 
+#include "core/BundledRuntime.h"
 #include "core/DigitalVoiceWaveformProcess.h"
 #include "core/DigitalVoiceWaveformSettings.h"
 
@@ -873,6 +874,8 @@ void DStarModel::startNextSerialProbe()
         QStringLiteral("--serial"), path
     });
     m_serialProbe.setWorkingDirectory(executableInfo.absolutePath());
+    // The probe is aether-dv-waveform, which ships in this tree.
+    m_serialProbe.setProcessEnvironment(BundledRuntime::forOwnChild());
     m_serialProbe.start();
 
     const quint64 generation = m_activeSerialProbeGeneration;

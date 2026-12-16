@@ -454,7 +454,7 @@ void Kpa500Connection::slowPollTick()
         return;
 
     const QString& cmd = cmds[m_slowIndex];
-    // A bootloader P wakes the amp, including the P inside ^SP;.
+    // Speaker readback is only useful while the amp is confirmed on.
     if (cmd != "SP" || (m_responding && m_status.powerOn.value_or(false) && !m_powerOffRequested)) {
         sendRaw(Kpa500::buildQuery(cmd.toLatin1().constData()));
     }

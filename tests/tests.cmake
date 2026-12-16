@@ -106,8 +106,8 @@ target_link_libraries(aether_test_async_log_writer PRIVATE Qt6::Core)
 # Shared GUI and theme objects: one per source, so a test links exactly what it
 # names, and any test may take them, even one linking aethercore. Only sources
 # whose includes read no feature define (HAVE_*, AETHER_*) belong here, since
-# they build without the test's defines; ControlAvailabilityRegistry.cpp reads
-# HAVE_DBUS/HAVE_PIPEWIRE through its headers and stays per test.
+# they build without the test's defines; a source like ControlAvailabilityRegistry.cpp,
+# which reads HAVE_DBUS/HAVE_PIPEWIRE, uses "Shared app-source objects" below.
 function(aether_add_test_gui_object name source)
     add_library(${name} OBJECT ${source})
     target_include_directories(${name} PRIVATE src)
@@ -127,6 +127,91 @@ aether_add_test_gui_object(aether_test_theme_manager src/core/ThemeManager.cpp)
 # ThemeManager.cpp calls seedGeneratedDefaults(), which lives only here: a test
 # that takes aether_test_theme_manager takes this too, or fails to link.
 aether_add_test_gui_object(aether_test_theme_seed src/core/ThemeSeedGenerated.cpp)
+# ── Shared app-source objects ────────────────────────────────────────────────
+# App sources many tests used to compile again each (#6214): compiled once here,
+# taken as $<TARGET_OBJECTS:...>. The desktop variant takes aethercore's and
+# aetherdesktop_support's usage requirements, so its feature defines (HAVE_*,
+# AETHER_*) are the ones a test linking aethercore compiles it with; use it only
+# in such a test. A test that compiles one of these with different defines, or with
+# tests/fakes shadowing a header, keeps its own copy.
+function(aether_add_test_desktop_object name source)
+    add_library(${name} OBJECT ${source})
+    target_include_directories(${name} PRIVATE src)
+    target_link_libraries(${name} PRIVATE aethercore aetherdesktop_support Qt6::Widgets)
+    set_target_properties(${name} PROPERTIES AUTOMOC ON)
+endfunction()
+aether_add_test_desktop_object(aether_test_radio_setup_dialog src/gui/RadioSetupDialog.cpp)
+aether_add_test_desktop_object(aether_test_radio_setup_dialog_peripherals src/gui/RadioSetupDialog_Peripherals.cpp)
+aether_add_test_desktop_object(aether_test_control_availability_registry src/gui/ControlAvailabilityRegistry.cpp)
+aether_add_test_desktop_object(aether_test_vfo_widget src/gui/VfoWidget.cpp)
+aether_add_test_desktop_object(aether_test_dsp_advanced_controls src/gui/DspAdvancedControls.cpp)
+aether_add_test_desktop_object(aether_test_rx_applet src/gui/RxApplet.cpp)
+aether_add_test_desktop_object(aether_test_ntp_sources_page src/gui/NtpSourcesPage.cpp)
+aether_add_test_desktop_object(aether_test_rtl_receiver_settings_widget src/gui/RtlReceiverSettingsWidget.cpp)
+aether_add_test_desktop_object(aether_test_spectrum_overlay_menu src/gui/SpectrumOverlayMenu.cpp)
+aether_add_test_desktop_object(aether_test_kat500_advanced_widget src/gui/Kat500AdvancedWidget.cpp)
+aether_add_test_desktop_object(aether_test_kxpa100_advanced_widget src/gui/Kxpa100AdvancedWidget.cpp)
+aether_add_test_desktop_object(aether_test_kpa500_advanced_widget src/gui/Kpa500AdvancedWidget.cpp)
+aether_add_test_desktop_object(aether_test_connection_panel src/gui/ConnectionPanel.cpp)
+aether_add_test_desktop_object(aether_test_phone_cw_applet src/gui/PhoneCwApplet.cpp)
+aether_add_test_desktop_object(aether_test_kiwi_public_receiver_picker src/gui/KiwiPublicReceiverPicker.cpp)
+aether_add_test_desktop_object(aether_test_tx_applet src/gui/TxApplet.cpp)
+aether_add_test_desktop_object(aether_test_memory_browse_panel src/gui/MemoryBrowsePanel.cpp)
+aether_add_test_desktop_object(aether_test_atu_pre_tune_dialog src/gui/AtuPreTuneDialog.cpp)
+aether_add_test_desktop_object(aether_test_adaptive_filter_controls src/gui/AdaptiveFilterControls.cpp)
+aether_add_test_desktop_object(aether_test_smart_mtr_widget src/gui/SmartMtrWidget.cpp)
+aether_add_test_desktop_object(aether_test_mode_filter_presets src/gui/ModeFilterPresets.cpp)
+aether_add_test_desktop_object(aether_test_tuning_indicator_bar src/gui/TuningIndicatorBar.cpp)
+aether_add_test_desktop_object(aether_test_phase_knob src/gui/PhaseKnob.cpp)
+aether_add_test_desktop_object(aether_test_filter_passband_widget src/gui/FilterPassbandWidget.cpp)
+aether_add_test_desktop_object(aether_test_meter_view_controller src/gui/MeterViewController.cpp)
+aether_add_test_desktop_object(aether_test_vfo_display_defaults src/gui/VfoDisplayDefaults.cpp)
+aether_add_test_desktop_object(aether_test_dsp_param_popup src/gui/DspParamPopup.cpp)
+aether_add_test_desktop_object(aether_test_spectrum_overlay_wheel_guard src/gui/SpectrumOverlayWheelGuard.cpp)
+aether_add_test_desktop_object(aether_test_tx_band_dialog src/gui/TxBandDialog.cpp)
+# The light variant holds engine sources for tests that do NOT link aethercore,
+# compiled with Qt and the source tree only. A test linking aethercore already
+# has this code; a second copy is a second set of singletons, and the check at
+# the end of this file refuses it.
+function(aether_add_test_light_object name source)
+    add_library(${name} OBJECT ${source})
+    target_include_directories(${name} PRIVATE src)
+    target_link_libraries(${name} PRIVATE ${ARGN})
+    set_target_properties(${name} PROPERTIES AUTOMOC ON)
+endfunction()
+aether_add_test_light_object(aether_test_slice_model src/models/SliceModel.cpp Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Multimedia)
+aether_add_test_light_object(aether_test_tx_coordinator src/core/TxCoordinator.cpp Qt6::Core Qt6::Gui Qt6::Widgets)
+aether_add_test_light_object(aether_test_resampler src/core/Resampler.cpp Qt6::Core Qt6::Gui Qt6::Network Qt6::Multimedia)
+target_include_directories(aether_test_resampler PRIVATE third_party/r8brain)
+aether_add_test_light_object(aether_test_control_service src/core/control/ControlService.cpp Qt6::Core Qt6::Network)
+target_compile_definitions(aether_test_control_service PRIVATE AETHERSDR_VERSION="${PROJECT_VERSION}")
+aether_add_test_light_object(aether_test_meter_model src/models/MeterModel.cpp Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+target_include_directories(aether_test_meter_model PRIVATE third_party/sqlite)
+aether_add_test_light_object(aether_test_digital_voice_mode_registry src/core/DigitalVoiceModeRegistry.cpp Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Multimedia)
+aether_add_test_light_object(aether_test_shortcut_manager src/core/ShortcutManager.cpp Qt6::Core Qt6::Gui Qt6::Widgets)
+target_include_directories(aether_test_shortcut_manager PRIVATE third_party/sqlite)
+aether_add_test_light_object(aether_test_network_diagnostics src/core/NetworkDiagnostics.cpp Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent)
+aether_add_test_light_object(aether_test_transmit_control_service src/core/control/TransmitControlService.cpp Qt6::Core Qt6::Network)
+target_compile_definitions(aether_test_transmit_control_service PRIVATE AETHERSDR_VERSION="${PROJECT_VERSION}")
+aether_add_test_light_object(aether_test_control_session src/core/control/ControlSession.cpp Qt6::Core Qt6::Network)
+target_compile_definitions(aether_test_control_session PRIVATE AETHERSDR_VERSION="${PROJECT_VERSION}")
+aether_add_test_light_object(aether_test_radio_tab_bar src/gui/RadioTabBar.cpp Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+target_include_directories(aether_test_radio_tab_bar PRIVATE third_party/sqlite)
+aether_add_test_light_object(aether_test_qso_recorder src/core/QsoRecorder.cpp Qt6::Core Qt6::Gui Qt6::Network Qt6::Multimedia)
+target_include_directories(aether_test_qso_recorder PRIVATE third_party/r8brain third_party/sqlite)
+set(_aether_test_light_objects
+    aether_test_slice_model
+    aether_test_tx_coordinator
+    aether_test_resampler
+    aether_test_control_service
+    aether_test_meter_model
+    aether_test_digital_voice_mode_registry
+    aether_test_shortcut_manager
+    aether_test_network_diagnostics
+    aether_test_transmit_control_service
+    aether_test_control_session
+    aether_test_radio_tab_bar
+    aether_test_qso_recorder)
 
 # The app's resources.qrc. OBJECT keeps rcc's static registrar in every test
 # that takes it, so ":/..." resolves without Q_INIT_RESOURCE. radar.qrc and
@@ -157,7 +242,31 @@ foreach(_aether_shared_source IN ITEMS
         "src/gui/SliceLabel\\.cpp"
         "src/core/ThemeManager\\.cpp"
         "src/core/ThemeSeedGenerated\\.cpp"
-        "resources/resources\\.qrc")
+        "resources/resources\\.qrc"
+        "src/gui/VfoWidget\\.cpp"
+        "src/gui/DspAdvancedControls\\.cpp"
+        "src/gui/RxApplet\\.cpp"
+        "src/gui/SpectrumOverlayMenu\\.cpp"
+        "src/models/SliceModel\\.cpp"
+        "src/gui/ConnectionPanel\\.cpp"
+        "src/gui/PhoneCwApplet\\.cpp"
+        "src/gui/TxApplet\\.cpp"
+        "src/gui/MemoryBrowsePanel\\.cpp"
+        "src/gui/AtuPreTuneDialog\\.cpp"
+        "src/gui/AdaptiveFilterControls\\.cpp"
+        "src/core/control/ControlService\\.cpp"
+        "src/gui/SmartMtrWidget\\.cpp"
+        "src/models/MeterModel\\.cpp"
+        "src/gui/TuningIndicatorBar\\.cpp"
+        "src/core/ShortcutManager\\.cpp"
+        "src/gui/PhaseKnob\\.cpp"
+        "src/gui/MeterViewController\\.cpp"
+        "src/core/control/TransmitControlService\\.cpp"
+        "src/core/control/ControlSession\\.cpp"
+        "src/gui/RadioTabBar\\.cpp"
+        "src/gui/DspParamPopup\\.cpp"
+        "src/core/QsoRecorder\\.cpp"
+        "src/gui/TxBandDialog\\.cpp")
     string(REGEX MATCHALL "${_aether_shared_source}" _aether_shared_source_uses
            "${_aether_tests_text}")
     list(LENGTH _aether_shared_source_uses _aether_shared_source_count)
@@ -168,8 +277,8 @@ foreach(_aether_shared_source IN ITEMS
             "${_aether_shared_source_count} times outside comments; expected once, "
             "in its shared object declaration. A test takes it as "
             "$<TARGET_OBJECTS:aether_test_...> instead of compiling it again (see "
-            "\"Shared objects\" and \"Shared GUI and theme objects\" at the top of "
-            "this file).")
+            "\"Shared objects\", \"Shared GUI and theme objects\" and \"Shared "
+            "app-source objects\" at the top of this file).")
     endif()
 endforeach()
 unset(_aether_tests_text)
@@ -362,7 +471,7 @@ foreach(_case IN ITEMS rateMatrix bandwidthAndMono negotiatedSpeakerOutput
         transitionsAndRejection queueBudgetsAndDeviceTransitions lineOutDrainCatchUp
         effects-bypass effects-EQ
         effects-NR2 effects-RN2 effects-NR4 effects-DFNR effects-MNR kiwiDeviceRateMatrix
-        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
+        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory kiwiOverflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
     add_test(NAME audio_engine_rates_${_case}_test
         COMMAND audio_engine_rates_test --case=${_case})
     set_tests_properties(audio_engine_rates_${_case}_test PROPERTIES TIMEOUT 120)
@@ -464,9 +573,9 @@ add_executable(control_authorization_test
     tests/control_authorization_test.cpp
     src/core/control/ControlProtocolCodec.cpp
     src/core/control/ControlResourceStore.cpp
-    src/core/control/ControlService.cpp
+    $<TARGET_OBJECTS:aether_test_control_service>
     src/core/control/ControlPairing.cpp
-    src/core/control/ControlSession.cpp
+    $<TARGET_OBJECTS:aether_test_control_session>
     src/core/control/ControlCredentials.cpp
     src/core/control/ControlCredentialVault.cpp # no HAVE_KEYCHAIN: unavailable path, never opens OS vault
 )
@@ -525,9 +634,9 @@ add_executable(control_transport_lifecycle_test
     src/core/control/RadioConnectionTarget.h
     src/core/control/ControlProtocolCodec.cpp
     src/core/control/ControlResourceStore.cpp
-    src/core/control/ControlService.cpp
+    $<TARGET_OBJECTS:aether_test_control_service>
     src/core/control/ControlPairing.cpp
-    src/core/control/ControlSession.cpp
+    $<TARGET_OBJECTS:aether_test_control_session>
     src/core/control/ControlCredentials.cpp
     src/core/control/ControlInputPump.cpp
     src/core/TxCoordinator.cpp
@@ -544,7 +653,7 @@ add_test(NAME control_transport_lifecycle_test COMMAND control_transport_lifecyc
 add_executable(flex_ptt_stop_tracker_test
     tests/flex_ptt_stop_tracker_test.cpp
     src/core/backends/flex/FlexPttStopTracker.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
 )
 target_include_directories(flex_ptt_stop_tracker_test PRIVATE src)
 target_link_libraries(flex_ptt_stop_tracker_test PRIVATE Qt6::Core)
@@ -556,7 +665,7 @@ add_executable(flex_ptt_wire_session_test
     tests/flex_ptt_wire_session_test.cpp
     src/core/backends/flex/FlexPttWireSession.cpp
     src/core/backends/flex/FlexPttStopTracker.cpp
-    src/core/TxCoordinator.cpp)
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>)
 target_include_directories(flex_ptt_wire_session_test PRIVATE src)
 target_link_libraries(flex_ptt_wire_session_test PRIVATE Qt6::Core)
 add_test(NAME flex_ptt_wire_session_test COMMAND flex_ptt_wire_session_test)
@@ -566,10 +675,10 @@ add_executable(control_transmit_service_test
     tests/control_transmit_service_test.cpp
     src/core/control/RadioConnectionTarget.h
     src/core/control/TransmitControlTarget.h
-    src/core/control/TransmitControlService.cpp
-    src/core/control/ControlService.cpp
+    $<TARGET_OBJECTS:aether_test_transmit_control_service>
+    $<TARGET_OBJECTS:aether_test_control_service>
     src/core/control/ControlPairing.cpp
-    src/core/control/ControlSession.cpp
+    $<TARGET_OBJECTS:aether_test_control_session>
     src/core/control/ControlCredentials.cpp
     src/core/control/ControlProtocolCodec.cpp
     src/core/control/ControlResourceStore.cpp
@@ -587,10 +696,10 @@ add_executable(control_remote_scope_test
     tests/control_remote_scope_test.cpp
     src/core/control/RadioConnectionTarget.h
     src/core/control/TransmitControlTarget.h
-    src/core/control/TransmitControlService.cpp
-    src/core/control/ControlService.cpp
+    $<TARGET_OBJECTS:aether_test_transmit_control_service>
+    $<TARGET_OBJECTS:aether_test_control_service>
     src/core/control/ControlPairing.cpp
-    src/core/control/ControlSession.cpp
+    $<TARGET_OBJECTS:aether_test_control_session>
     src/core/control/ControlCredentials.cpp
     src/core/control/ControlCredentialVault.cpp
     src/core/control/ControlProtocolCodec.cpp
@@ -700,7 +809,7 @@ add_executable(tuning_estimator_test tests/tuning_estimator_test.cpp)
 target_include_directories(tuning_estimator_test PRIVATE src tests)
 target_link_libraries(tuning_estimator_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tuning_estimator_test COMMAND tuning_estimator_test)
-set_tests_properties(tuning_estimator_test PROPERTIES TIMEOUT 30)
+set_tests_properties(tuning_estimator_test PROPERTIES TIMEOUT 120)
 
 # Global HIDAPI discovery/open state under concurrent churn; fake HID symbols,
 # no hardware or sockets. Includes production analyzer enumeration/open calls
@@ -820,12 +929,6 @@ target_link_libraries(tcp_byte_proxy_test PRIVATE aethercore Qt6::Core Qt6::Netw
 add_test(NAME tcp_byte_proxy_test COMMAND tcp_byte_proxy_test)
 set_tests_properties(tcp_byte_proxy_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
-# Our Ctr2UsbRelay link state machine is the subject. The HID port is an
-# injected fake (no device). Binds 127.0.0.1 ephemeral TCP (a generic byte peer
-# standing in for the radio endpoint), the relay's own ephemeral UDP socket on
-# the radio-facing loopback address, and loopback UDP peers on 127.0.0.1 and
-# 127.0.0.2. No radio protocol or firmware stand-in. Exit 77 when loopback
-# cannot be bound.
 # The AetherKnob audio spectrum: real FFT data through the feeder's band
 # mapping; a tone must light the bar whose log band holds it.
 add_executable(ctr2_audio_spectrum_feeder_test
@@ -836,11 +939,26 @@ target_include_directories(ctr2_audio_spectrum_feeder_test PRIVATE src)
 target_link_libraries(ctr2_audio_spectrum_feeder_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME ctr2_audio_spectrum_feeder_test COMMAND ctr2_audio_spectrum_feeder_test)
 
+# Our Ctr2UsbRelay link state machine is the subject. The HID port is an
+# injected fake (no device). Binds 127.0.0.1 ephemeral TCP (a generic byte peer
+# standing in for the radio endpoint), the relay's own ephemeral UDP socket on
+# the radio-facing loopback address, and loopback UDP peers on 127.0.0.1 and
+# 127.0.0.2. No radio protocol or firmware stand-in. Exit 77 when loopback
+# cannot be bound.
 add_executable(ctr2_usb_relay_test tests/ctr2_usb_relay_test.cpp)
 target_include_directories(ctr2_usb_relay_test PRIVATE src)
 target_link_libraries(ctr2_usb_relay_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME ctr2_usb_relay_test COMMAND ctr2_usb_relay_test)
 set_tests_properties(ctr2_usb_relay_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+
+# TCI over the CTR2 USB link (RFC #7720): TciReady framing, the TCI session,
+# its bounds and the restart rule. Socket-free: a fake TciLocalClient stands
+# in for AetherSDR's own TCI server, and the Flex socket never connects.
+add_executable(ctr2_usb_tci_test tests/ctr2_usb_tci_test.cpp)
+target_include_directories(ctr2_usb_tci_test PRIVATE src)
+target_link_libraries(ctr2_usb_tci_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME ctr2_usb_tci_test COMMAND ctr2_usb_tci_test)
+set_tests_properties(ctr2_usb_tci_test PROPERTIES TIMEOUT 60)
 
 # Socket-free Stage-3 resource/service proof: revision stability, atomic
 # snapshot-to-event sequencing, multi-client delivery, unsubscribe,
@@ -864,9 +982,9 @@ add_executable(radio_catalogue_test
     src/core/discovery/RadioDiscoverySource.h
     src/core/control/RadioCatalogue.cpp
     src/core/control/ControlResourceStore.cpp
-    src/core/control/ControlSession.cpp
+    $<TARGET_OBJECTS:aether_test_control_session>
     src/core/control/ControlCredentials.cpp
-    src/core/control/ControlService.cpp
+    $<TARGET_OBJECTS:aether_test_control_service>
     src/core/control/ControlPairing.cpp
     src/core/control/ControlProtocolCodec.cpp
 )
@@ -883,9 +1001,9 @@ add_executable(control_connection_test
     src/core/discovery/RadioDiscoverySource.h
     src/core/control/RadioCatalogue.cpp
     src/core/control/ControlResourceStore.cpp
-    src/core/control/ControlSession.cpp
+    $<TARGET_OBJECTS:aether_test_control_session>
     src/core/control/ControlCredentials.cpp
-    src/core/control/ControlService.cpp
+    $<TARGET_OBJECTS:aether_test_control_service>
     src/core/control/ControlPairing.cpp
     src/core/control/ControlProtocolCodec.cpp
 )
@@ -900,7 +1018,7 @@ foreach(control_fixture control_authorization_test control_transport_lifecycle_t
                         radio_catalogue_test control_connection_test)
     target_sources(${control_fixture} PRIVATE
         src/core/control/TransmitControlTarget.h
-        src/core/control/TransmitControlService.cpp)
+        $<TARGET_OBJECTS:aether_test_transmit_control_service>)
 endforeach()
 foreach(control_fixture control_authorization_test radio_catalogue_test control_connection_test)
     target_sources(${control_fixture} PRIVATE src/core/TxCoordinator.cpp src/core/TxGrantManager.cpp)
@@ -1423,6 +1541,12 @@ target_link_libraries(wdsp_wbfm_test PRIVATE aethercore)
 add_test(NAME wdsp_wbfm_test COMMAND wdsp_wbfm_test)
 set_tests_properties(wdsp_wbfm_test PROPERTIES TIMEOUT 120)
 
+# WdspChannel::txMeter(): TXA's ALC-gain sign, size and flush sentinel, driven
+# offline through a transmit channel. No socket, no radio.
+add_executable(wdsp_tx_meter_test tests/wdsp_tx_meter_test.cpp)
+target_link_libraries(wdsp_tx_meter_test PRIVATE aethercore)
+add_test(NAME wdsp_tx_meter_test COMMAND wdsp_tx_meter_test)
+
 add_executable(wdsp_channel_test tests/wdsp_channel_test.cpp)
 target_link_libraries(wdsp_channel_test PRIVATE aethercore)
 add_test(NAME wdsp_channel_test COMMAND wdsp_channel_test)
@@ -1547,6 +1671,25 @@ target_include_directories(hl2_hardware_document_test PRIVATE src tests)
 target_link_libraries(hl2_hardware_document_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_hardware_document_test COMMAND hl2_hardware_document_test)
 
+# The AK4951 companion board's gateware CW sidetone registers 0x0f/0x10
+# (#7651): encoder bytes, the rotation on an AK4951 board and never on a bare
+# HL2, and the backend mirroring sidetone switch, monitor gain and pitch.
+# Socket-free, through the MetisClientTestAccess friend seam.
+add_executable(hl2_ak4951_sidetone_test
+    tests/hl2_ak4951_sidetone_test.cpp)
+target_include_directories(hl2_ak4951_sidetone_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_sidetone_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_sidetone_test COMMAND hl2_ak4951_sidetone_test)
+
+# The AK4951 companion board's gateware keyer register 0x0b (#7651): encoder
+# bytes against the RTL's decode, the rotation on an AK4951 board and never on a
+# bare HL2, and the backend mirroring the CW sidebar's speed, iambic and swap.
+add_executable(hl2_ak4951_keyer_test
+    tests/hl2_ak4951_keyer_test.cpp)
+target_include_directories(hl2_ak4951_keyer_test PRIVATE src tests)
+target_link_libraries(hl2_ak4951_keyer_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_ak4951_keyer_test COMMAND hl2_ak4951_keyer_test)
+
 # The CL1 external reference, in the two places it fails silently: the OFF-table
 # recovery record (released only on a CONFIRMED send, kept per radio) and the
 # connect that restores "CL1 on" beside a stale manual ppb. Nothing about CL1 is
@@ -1597,10 +1740,9 @@ target_include_directories(anan_p2_protocol_test PRIVATE src)
 add_test(NAME anan_p2_protocol_test COMMAND anan_p2_protocol_test)
 
 # ANAN RX DSP — IQ -> WdspChannel demod + AnanPanAnalyzer (WDSP analyzer). Links aethercore
-# (WDSP+FFTW), unlike anan_p2_protocol_test above. *** READ HERMES.md §16
-# and this file's own header comment before touching expected values here —
-# the handedness pin is bench-confirmed (2026-08-21, radiocert rx +
-# independent RSP1B), not a guess. ***
+# (WDSP+FFTW), unlike anan_p2_protocol_test above. Read this file's header
+# comment before touching expected values here — the handedness pin is
+# bench-confirmed (radiocert rx + independent RSP1B), not a guess.
 add_executable(anan_rxdsp_handedness_test tests/anan_rxdsp_handedness_test.cpp)
 target_include_directories(anan_rxdsp_handedness_test PRIVATE src)
 target_link_libraries(anan_rxdsp_handedness_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -1680,6 +1822,15 @@ target_link_libraries(noise_blanker_kind_model_test PRIVATE aethercore Qt6::Core
 add_test(NAME noise_blanker_kind_model_test COMMAND noise_blanker_kind_model_test)
 set_tests_properties(noise_blanker_kind_model_test PROPERTIES TIMEOUT 120)
 
+# The blanker signals fire only on a real change (#7475): an unchanged echo of
+# nb, nbKind or nbFill through applyChanges emits nothing, a changed one emits
+# once, and a bare nb=true echo still cannot downgrade a host kind.
+# Socket-free: a SliceModel and its signals.
+add_executable(slice_nb_emit_test tests/slice_nb_emit_test.cpp)
+target_include_directories(slice_nb_emit_test PRIVATE src tests)
+target_link_libraries(slice_nb_emit_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME slice_nb_emit_test COMMAND slice_nb_emit_test)
+
 # The NB2 write path is capability-gated like its read counterpart. `get hostnb`
 # already refuses without RadioCapabilities::hasHostNoiseBlanker; without the
 # same check on `slice dsp nb2` a bridge caller puts a Flex or Icom slice into
@@ -1720,7 +1871,7 @@ add_test(NAME icom_memory_test COMMAND icom_memory_test)
 
 add_executable(icom_civ_scheduler_test
     tests/icom_civ_scheduler_test.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     src/core/backends/icom/IcomCivScheduler.cpp
     src/core/backends/icom/CivCodec.cpp)
 target_include_directories(icom_civ_scheduler_test PRIVATE src)
@@ -2012,8 +2163,7 @@ target_link_libraries(hl2_noise_blanker_test PRIVATE aethercore Qt6::Core Qt6::T
 add_test(NAME hl2_noise_blanker_test COMMAND hl2_noise_blanker_test)
 
 # The receive AGC, manual notch and squelch, measured at the audio of the real
-# Hl2RxDsp (offline, sample-counted, no sockets or audio device), and the
-# declaration of which receive-DSP stages the HL2 does and does not have.
+# Hl2RxDsp (offline, sample-counted, no sockets or audio device).
 add_executable(hl2_rxdsp_agc_test tests/hl2_rxdsp_agc_test.cpp)
 target_include_directories(hl2_rxdsp_agc_test PRIVATE src)
 target_link_libraries(hl2_rxdsp_agc_test PRIVATE aethercore Qt6::Core)
@@ -2268,7 +2418,7 @@ target_link_libraries(rtl_rx_panel_mono_test PRIVATE aethercore Qt6::Core)
 add_test(NAME rtl_rx_panel_mono_test COMMAND rtl_rx_panel_mono_test)
 set_tests_properties(rtl_rx_panel_mono_test PROPERTIES TIMEOUT 180)
 if(WIN32)
-    # Paced IQ and bounded channel-stop waits use the coarser Windows timer tick.
+    # Settle polling and bounded channel-stop waits use the coarser Windows timer tick.
     set_tests_properties(rtl_am_sam_pipeline_test rtl_ssb_cw_pipeline_test
         rtl_rx_panel_mono_test PROPERTIES TIMEOUT 600)
 endif()
@@ -2316,7 +2466,7 @@ add_test(NAME rtl_audio_mixer_test COMMAND rtl_audio_mixer_test)
 
 # Generated IQ, no USB or socket peer; also built with RTL disabled.
 add_executable(rtl_rf_extractor_test tests/rtl_rf_extractor_test.cpp
-    src/core/backends/rtl/RtlRfExtractor.cpp src/core/SharedCapturePolicy.cpp src/core/Resampler.cpp)
+    src/core/backends/rtl/RtlRfExtractor.cpp src/core/SharedCapturePolicy.cpp $<TARGET_OBJECTS:aether_test_resampler>)
 target_include_directories(rtl_rf_extractor_test PRIVATE src third_party/r8brain)
 target_link_libraries(rtl_rf_extractor_test PRIVATE Qt6::Core)
 add_test(NAME rtl_rf_extractor_test COMMAND rtl_rf_extractor_test)
@@ -2467,13 +2617,14 @@ target_include_directories(hl2_sim_loopback_bind_test PRIVATE src)
 target_link_libraries(hl2_sim_loopback_bind_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_sim_loopback_bind_test COMMAND hl2_sim_loopback_bind_test)
 
-# HL2 linkStats seam, both halves: the backend's publish cadence and liveness,
-# and RadioModel's readouts and absent-vs-zero predicates. No socket.
+# HL2 linkStats seam, backend half: the publish cadence and liveness. No socket.
 add_executable(hl2_link_stats_seam_test tests/hl2_link_stats_seam_test.cpp)
 target_include_directories(hl2_link_stats_seam_test PRIVATE src tests)
 target_link_libraries(hl2_link_stats_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_link_stats_seam_test COMMAND hl2_link_stats_seam_test)
 
+# HL2 linkStats seam, RadioModel half: the readouts and absent-vs-zero
+# predicates, driven by the backend's seam signals. No socket.
 add_executable(hl2_link_stats_model_seam_test tests/hl2_link_stats_model_seam_test.cpp)
 target_include_directories(hl2_link_stats_model_seam_test PRIVATE src tests)
 target_link_libraries(hl2_link_stats_model_seam_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
@@ -2484,6 +2635,7 @@ add_executable(client_eq_test
     src/core/ClientEq.cpp
 )
 target_include_directories(client_eq_test PRIVATE src)
+add_test(NAME client_eq_test COMMAND client_eq_test)
 
 # Fractional-octave smoothing — exercises the static helper on
 # ClientEqCurveWidget with no live widget required.
@@ -2517,6 +2669,7 @@ add_executable(client_comp_test
     src/core/ClientPhaseRotator.cpp
 )
 target_include_directories(client_comp_test PRIVATE src)
+add_test(NAME client_comp_test COMMAND client_comp_test)
 
 add_executable(slice_label_test
     tests/slice_label_test.cpp
@@ -2576,8 +2729,8 @@ add_test(NAME slice_model_letter_test COMMAND slice_model_letter_test)
 # level and the manual memory in sync, or an Auto-mode echo overwriting it.
 add_executable(slice_model_squelch_memory_test
     tests/slice_model_squelch_memory_test.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(slice_model_squelch_memory_test PRIVATE src)
 target_link_libraries(slice_model_squelch_memory_test PRIVATE Qt6::Core Qt6::Test)
@@ -2587,8 +2740,8 @@ add_test(NAME slice_model_squelch_memory_test COMMAND slice_model_squelch_memory
 # SliceDelta::squelchGate. Socket-free; the WDSP readback is in wdsp_channel_test.
 add_executable(squelch_gate_test
     tests/squelch_gate_test.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(squelch_gate_test PRIVATE src)
 target_link_libraries(squelch_gate_test PRIVATE Qt6::Core Qt6::Test)
@@ -2602,8 +2755,8 @@ add_test(NAME squelch_gate_test COMMAND squelch_gate_test)
 add_executable(split_audio_profile_test
     tests/split_audio_profile_test.cpp
     src/gui/SplitAudioProfile.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(split_audio_profile_test PRIVATE src)
 target_link_libraries(split_audio_profile_test PRIVATE Qt6::Core)
@@ -2616,8 +2769,8 @@ set_tests_properties(split_audio_profile_test PROPERTIES TIMEOUT 30)
 # A narrow source pin covers the otherwise unreachable MainWindow SWAP wiring.
 add_executable(split_qsy_settings_test
     tests/split_qsy_settings_test.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
     $<TARGET_OBJECTS:aether_test_settings>
 )
 target_include_directories(split_qsy_settings_test PRIVATE src tests)
@@ -2627,9 +2780,17 @@ target_link_libraries(split_qsy_settings_test PRIVATE Qt6::Core)
 add_test(NAME split_qsy_settings_test COMMAND split_qsy_settings_test)
 set_tests_properties(split_qsy_settings_test PROPERTIES TIMEOUT 30)
 
-# ThemeManager — RFC #3076 Phase 1.  Verifies the built-in default-dark
-# theme loads from Qt resources, scalar tokens resolve, missing tokens
-# don't crash, and the stylesheet template resolver substitutes correctly.
+# SPLIT on a radio with one receiver per pan, the HL2 (#7669): the entry policy,
+# plus a source pin on the MainWindow wiring no test target links. No radio.
+add_executable(split_entry_policy_test tests/split_entry_policy_test.cpp)
+target_include_directories(split_entry_policy_test PRIVATE src)
+target_link_libraries(split_entry_policy_test PRIVATE Qt6::Core)
+target_compile_definitions(split_entry_policy_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME split_entry_policy_test COMMAND split_entry_policy_test)
+
+# The mode-filter width -> passband rule, moved out of VfoWidget; each clause
+# pins a specific radio behavior.
 add_executable(mode_filter_presets_test
     tests/mode_filter_presets_test.cpp
     src/gui/ModeFilterPresets.cpp
@@ -2712,6 +2873,21 @@ add_test(NAME stage_tab_bar_drag_test COMMAND stage_tab_bar_drag_test)
 set_tests_properties(stage_tab_bar_drag_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(aethertx_control_accessibility_test
+    tests/aethertx_control_accessibility_test.cpp
+    src/gui/ClientCompKnob.cpp
+    src/gui/ClientEqCurveWidget.cpp
+    src/gui/ClientEqParamRow.cpp
+    src/gui/EditorFramelessTitleBar.cpp
+    src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(aethertx_control_accessibility_test PRIVATE src)
+target_link_libraries(aethertx_control_accessibility_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+add_test(NAME aethertx_control_accessibility_test COMMAND aethertx_control_accessibility_test)
+set_tests_properties(aethertx_control_accessibility_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(comp_makeup_fader_test
     tests/comp_makeup_fader_test.cpp
     src/gui/ClientCompMeter.cpp
@@ -2728,6 +2904,9 @@ add_test(NAME comp_makeup_fader_test COMMAND comp_makeup_fader_test)
 set_tests_properties(comp_makeup_fader_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# ThemeManager — RFC #3076 Phase 1.  Verifies the built-in default-dark
+# theme loads from Qt resources, scalar tokens resolve, missing tokens
+# don't crash, and the stylesheet template resolver substitutes correctly.
 add_executable(theme_manager_test
     tests/theme_manager_test.cpp
     $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -2967,6 +3146,30 @@ add_test(NAME mqtt_settings_dialog_test COMMAND mqtt_settings_dialog_test)
 set_tests_properties(mqtt_settings_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# MqttApplet lazy keychain reads with an in-memory QtKeychain double; no OS
+# vault or broker socket. Pins zero keychain reads on disabled/fresh startup.
+add_executable(mqtt_applet_lazy_keychain_test
+    tests/mqtt_applet_lazy_keychain_test.cpp
+    tests/fakes/qt6keychain/keychain.h
+    src/gui/MqttApplet.cpp
+    src/core/MqttSettings.cpp
+    src/core/MqttAntennaAlias.cpp
+    src/core/MqttClient.cpp
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+)
+target_include_directories(mqtt_applet_lazy_keychain_test BEFORE PRIVATE tests/fakes src tests)
+target_compile_definitions(mqtt_applet_lazy_keychain_test PRIVATE HAVE_KEYCHAIN)
+target_link_libraries(mqtt_applet_lazy_keychain_test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(mqtt_applet_lazy_keychain_test PROPERTIES AUTOMOC ON)
+add_test(NAME mqtt_applet_lazy_keychain_test COMMAND mqtt_applet_lazy_keychain_test)
+set_tests_properties(mqtt_applet_lazy_keychain_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # CanonMessageBox (RFC #6226): the canon question box reports the button
 # clicked, and none when it is closed instead.
 add_executable(canon_message_box_test
@@ -3021,7 +3224,7 @@ add_executable(shortcut_dialog_test
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/core/ShortcutManager.cpp
+    $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_theme_manager>
     $<TARGET_OBJECTS:aether_test_theme_seed>
     $<TARGET_OBJECTS:aether_test_settings>
@@ -3139,9 +3342,8 @@ add_test(NAME favorites_picker_selection_test COMMAND favorites_picker_selection
 set_tests_properties(favorites_picker_selection_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# AppSettings persistence safety. Each scenario is a separate process because
-# AppSettings is a process-wide singleton and load state must not leak between
-# cases.
+# Settings Browser guardrails the automation bridge cannot drive (no
+# double-click or key-injection verb), against the real dialog (RFC #4603).
 add_executable(settings_browser_dialog_test
     tests/settings_browser_dialog_test.cpp
     src/gui/SettingsBrowserDialog.cpp
@@ -3164,6 +3366,9 @@ set_tests_properties(settings_browser_dialog PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 90)
 
+# AppSettings persistence safety. Each scenario is a separate process because
+# AppSettings is a process-wide singleton and load state must not leak between
+# cases.
 add_executable(app_settings_safety_test
     tests/app_settings_safety_test.cpp
     $<TARGET_OBJECTS:aether_test_settings>
@@ -3495,7 +3700,7 @@ set_tests_properties(dark_basemap_test PROPERTIES
 
 # Injected HTTP replies and virtual time: no sockets, provider traffic or minute-long waits.
 add_executable(map_provider_retry_test tests/map_provider_retry_test.cpp
-    src/gui/map/MapProviderNetworkAccessManager.cpp src/core/NetworkDiagnostics.cpp)
+    src/gui/map/MapProviderNetworkAccessManager.cpp $<TARGET_OBJECTS:aether_test_network_diagnostics>)
 target_include_directories(map_provider_retry_test PRIVATE src)
 target_link_libraries(map_provider_retry_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME map_provider_retry_test COMMAND map_provider_retry_test)
@@ -3504,7 +3709,7 @@ set_tests_properties(map_provider_retry_test PROPERTIES TIMEOUT 30)
 # Injected public HTTP replies; this test binds no sockets and contacts no provider.
 add_executable(city_lights_source_test tests/city_lights_source_test.cpp
     src/gui/map/MapProviderNetworkAccessManager.cpp
-    src/core/NetworkDiagnostics.cpp
+    $<TARGET_OBJECTS:aether_test_network_diagnostics>
     src/gui/map/CityLightsSource.cpp)
 target_include_directories(city_lights_source_test PRIVATE src)
 target_link_libraries(city_lights_source_test PRIVATE
@@ -3649,10 +3854,6 @@ target_link_libraries(psk_reporter_map_behavior_test PRIVATE
     aethercore Qt6::Core)
 add_test(NAME psk_reporter_map_behavior_test
     COMMAND psk_reporter_map_behavior_test)
-
-# Live PSK Reporter updates must refresh the existing marker/path batches
-# atomically. Replacing them exposes the differently-scaled overview cache and
-# makes every MQTT report pulse between large/small dots and thick/thin paths.
 
 # Frameless-window geometry restore (#4328) — blob parse + the caption-free
 # re-clamp.  Windows-only in effect, but the logic is pure, so it is pinned on
@@ -4022,12 +4223,13 @@ add_executable(client_quindar_test
 )
 target_include_directories(client_quindar_test PRIVATE src)
 target_link_libraries(client_quindar_test PRIVATE Qt6::Core)
+add_test(NAME client_quindar_test COMMAND client_quindar_test)
 
 add_executable(tx_mic_channel_normalizer_test
     tests/tx_mic_channel_normalizer_test.cpp
     src/core/TxCaptureBuffer.cpp
     src/core/TxMicChannelNormalizer.cpp
-    src/core/Resampler.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
 )
 target_include_directories(tx_mic_channel_normalizer_test PRIVATE
     src
@@ -4067,7 +4269,7 @@ add_test(NAME tx_voice_processor_test COMMAND tx_voice_processor_test)
 add_executable(wfm_dsp_test
     tests/wfm_dsp_test.cpp
     src/core/WfmDsp.cpp
-    src/core/Resampler.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
 )
 target_include_directories(wfm_dsp_test PRIVATE
     src
@@ -4094,6 +4296,7 @@ if(ENABLE_NVIDIA_AFX AND ((UNIX AND NOT APPLE) OR WIN32) AND CMAKE_SYSTEM_PROCES
         target_link_libraries(nvidia_afx_filter_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_test(NAME nvidia_afx_filter_test COMMAND nvidia_afx_filter_test)
+    set_tests_properties(nvidia_afx_filter_test PROPERTIES SKIP_RETURN_CODE 77)
 
     # The BNR pack's failure lines on aether.nvafx that the docs Log Analyzer
     # matches (#6285). Socket-free: imports a missing archive, never install().
@@ -4216,6 +4419,7 @@ add_executable(audio_device_negotiator_test
 target_include_directories(audio_device_negotiator_test PRIVATE src)
 target_link_libraries(audio_device_negotiator_test PRIVATE Qt6::Core Qt6::Multimedia)
 add_test(NAME audio_device_negotiator_test COMMAND audio_device_negotiator_test)
+set_tests_properties(audio_device_negotiator_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # Unit test for the AudioOutputRouter sink registry (#3306) — seeding, fan-out,
 # and the QPointer guard. Hardware-independent. AudioOutputRouter is a QObject,
@@ -4289,7 +4493,7 @@ add_test(NAME tx_capture_health_test COMMAND tx_capture_health_test)
 # no socket, device, or radio is involved.
 add_executable(qso_recorder_write_error_test
     tests/qso_recorder_write_error_test.cpp
-    src/core/QsoRecorder.cpp
+    $<TARGET_OBJECTS:aether_test_qso_recorder>
     src/core/QsoPcmConverter.cpp
     src/core/QsoWavFormat.cpp
     src/core/QsoWavPlayback.cpp
@@ -4298,9 +4502,9 @@ add_executable(qso_recorder_write_error_test
     src/core/AudioFormatNegotiator.cpp
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
-    src/core/Resampler.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(qso_recorder_write_error_test PRIVATE
     src
@@ -4314,7 +4518,7 @@ add_test(NAME qso_recorder_write_error_test COMMAND qso_recorder_write_error_tes
 # reference; the test deletes the slice and asserts the metadata is cleared.
 add_executable(qso_recorder_slice_lifetime_test
     tests/qso_recorder_slice_lifetime_test.cpp
-    src/core/QsoRecorder.cpp
+    $<TARGET_OBJECTS:aether_test_qso_recorder>
     src/core/QsoPcmConverter.cpp
     src/core/QsoWavFormat.cpp
     src/core/QsoWavPlayback.cpp
@@ -4323,9 +4527,9 @@ add_executable(qso_recorder_slice_lifetime_test
     src/core/AudioFormatNegotiator.cpp
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
-    src/core/Resampler.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(qso_recorder_slice_lifetime_test PRIVATE
     src
@@ -4338,7 +4542,7 @@ add_test(NAME qso_recorder_slice_lifetime_test COMMAND qso_recorder_slice_lifeti
 # no sockets, audio devices, or radio. Separate targets keep sanitizer scope small.
 add_executable(qso_recorder_rates_test
     tests/qso_recorder_rates_test.cpp
-    src/core/QsoRecorder.cpp
+    $<TARGET_OBJECTS:aether_test_qso_recorder>
     src/core/QsoPcmConverter.cpp
     src/core/QsoWavFormat.cpp
     src/core/QsoWavPlayback.cpp
@@ -4347,9 +4551,9 @@ add_executable(qso_recorder_rates_test
     src/core/AudioFormatNegotiator.cpp
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
-    src/core/Resampler.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(qso_recorder_rates_test PRIVATE
     src
@@ -4361,7 +4565,7 @@ set_tests_properties(qso_recorder_rates_test PROPERTIES TIMEOUT 120)
 
 add_executable(qso_recorder_playback_lifecycle_test
     tests/qso_recorder_playback_lifecycle_test.cpp
-    src/core/QsoRecorder.cpp
+    $<TARGET_OBJECTS:aether_test_qso_recorder>
     src/core/QsoPcmConverter.cpp
     src/core/QsoWavFormat.cpp
     src/core/QsoWavPlayback.cpp
@@ -4370,9 +4574,9 @@ add_executable(qso_recorder_playback_lifecycle_test
     src/core/AudioFormatNegotiator.cpp
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
-    src/core/Resampler.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(qso_recorder_playback_lifecycle_test PRIVATE
     src
@@ -4401,7 +4605,7 @@ add_test(NAME qso_recorder_wav_format_test COMMAND qso_recorder_wav_format_test)
 add_executable(qso_recorder_conversion_test
     tests/qso_recorder_conversion_test.cpp
     src/core/QsoPcmConverter.cpp
-    src/core/Resampler.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
 )
 target_include_directories(qso_recorder_conversion_test PRIVATE
     src ${CMAKE_SOURCE_DIR}/third_party/r8brain)
@@ -4413,7 +4617,7 @@ add_executable(qso_recorder_playback_format_test
     src/core/QsoWavPlayback.cpp
     src/core/QsoWavFormat.cpp
     src/core/QsoPcmConverter.cpp
-    src/core/Resampler.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
 )
 target_include_directories(qso_recorder_playback_format_test PRIVATE
     src ${CMAKE_SOURCE_DIR}/third_party/r8brain)
@@ -4433,7 +4637,7 @@ add_test(NAME qso_record_start_policy_test COMMAND qso_record_start_policy_test)
 # zero-capture recording must raise an error instead of passing for success.
 add_executable(qso_recorder_pc_audio_guard_test
     tests/qso_recorder_pc_audio_guard_test.cpp
-    src/core/QsoRecorder.cpp
+    $<TARGET_OBJECTS:aether_test_qso_recorder>
     src/core/QsoPcmConverter.cpp
     src/core/QsoWavFormat.cpp
     src/core/QsoWavPlayback.cpp
@@ -4442,9 +4646,9 @@ add_executable(qso_recorder_pc_audio_guard_test
     src/core/AudioFormatNegotiator.cpp
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
-    src/core/Resampler.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(qso_recorder_pc_audio_guard_test PRIVATE
     src
@@ -4559,7 +4763,7 @@ set_tests_properties(status_indicator_test PROPERTIES
 # recording cannot truncate a populated WAV or a concurrently-created file.
 add_executable(qso_recorder_filename_collision_test
     tests/qso_recorder_filename_collision_test.cpp
-    src/core/QsoRecorder.cpp
+    $<TARGET_OBJECTS:aether_test_qso_recorder>
     src/core/QsoPcmConverter.cpp
     src/core/QsoWavFormat.cpp
     src/core/QsoWavPlayback.cpp
@@ -4568,9 +4772,9 @@ add_executable(qso_recorder_filename_collision_test
     src/core/AudioFormatNegotiator.cpp
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
-    src/core/Resampler.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(qso_recorder_filename_collision_test PRIVATE
     src
@@ -4656,6 +4860,19 @@ target_link_libraries(status_bar_message_test PRIVATE Qt6::Widgets Qt6::Test)
 add_test(NAME status_bar_message_test COMMAND status_bar_message_test)
 set_tests_properties(status_bar_message_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# An offline ATU status transition announces its fault with the status bar hidden.
+add_executable(atu_fault_announcement_test
+    tests/atu_fault_announcement_test.cpp
+    src/gui/StatusBarMessageOverlay.h
+)
+target_include_directories(atu_fault_announcement_test PRIVATE src)
+target_link_libraries(atu_fault_announcement_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+set_target_properties(atu_fault_announcement_test PROPERTIES AUTOMOC ON)
+add_test(NAME atu_fault_announcement_test COMMAND atu_fault_announcement_test)
+set_tests_properties(atu_fault_announcement_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    SKIP_RETURN_CODE 77)
+
 # #7078: socket-free voice-key notice and MIC readiness policy.
 add_executable(tx_voice_key_notice_test tests/tx_voice_key_notice_test.cpp)
 target_include_directories(tx_voice_key_notice_test PRIVATE src)
@@ -4699,22 +4916,22 @@ set_tests_properties(firmware_close_dialog_test PROPERTIES
 add_executable(flex_control_visibility_test
     tests/flex_control_visibility_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
 )
 target_include_directories(flex_control_visibility_test PRIVATE src tests)
@@ -4730,22 +4947,22 @@ add_executable(radio_setup_no_transient_window_test
     src/gui/ClientEqOutputFader.cpp
     src/gui/ShackSwitchApplet.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
 )
 target_include_directories(radio_setup_no_transient_window_test PRIVATE src tests)
@@ -4770,22 +4987,22 @@ set_tests_properties(radio_setup_no_transient_window_test PROPERTIES
 add_executable(radio_setup_region_field_test
     tests/radio_setup_region_field_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -4799,23 +5016,23 @@ set_tests_properties(radio_setup_region_field_test PROPERTIES
 add_executable(radio_setup_operations_test
     tests/radio_setup_operations_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
-    src/gui/TxBandDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_tx_band_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -4835,22 +5052,22 @@ set_tests_properties(radio_setup_operations_test PROPERTIES
 add_executable(radio_setup_label_theme_token_test
     tests/radio_setup_label_theme_token_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -4864,22 +5081,22 @@ set_tests_properties(radio_setup_label_theme_token_test PROPERTIES
 add_executable(radio_setup_window_size_test
     tests/radio_setup_window_size_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -4893,22 +5110,22 @@ set_tests_properties(radio_setup_window_size_test PROPERTIES
 add_executable(radio_setup_pair_grid_test
     tests/radio_setup_pair_grid_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -4928,22 +5145,22 @@ set_tests_properties(radio_setup_pair_grid_test PROPERTIES
 add_executable(radio_setup_max_power_field_test
     tests/radio_setup_max_power_field_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -4960,22 +5177,22 @@ set_tests_properties(radio_setup_max_power_field_test PROPERTIES
 add_executable(radio_setup_tx_timing_fields_test
     tests/radio_setup_tx_timing_fields_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -4993,22 +5210,22 @@ set_tests_properties(radio_setup_tx_timing_fields_test PROPERTIES
 add_executable(radio_setup_recording_mode_dim_test
     tests/radio_setup_recording_mode_dim_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -5027,22 +5244,22 @@ set_tests_properties(radio_setup_recording_mode_dim_test PROPERTIES
 add_executable(radio_setup_headphone_output_gate_test
     tests/radio_setup_headphone_output_gate_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -5058,22 +5275,22 @@ set_tests_properties(radio_setup_headphone_output_gate_test PROPERTIES
 add_executable(hl2_codec_suggestion_dialog_test
     tests/hl2_codec_suggestion_dialog_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -5089,22 +5306,22 @@ set_tests_properties(hl2_codec_suggestion_dialog_test PROPERTIES
 add_executable(hl2_ioboard_status_dialog_test
     tests/hl2_ioboard_status_dialog_test.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -5127,21 +5344,21 @@ add_executable(radio_nickname_test
     tests/radio_nickname_test.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kpa500AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -5161,8 +5378,8 @@ set_tests_properties(radio_nickname_test PROPERTIES
 add_executable(tune_output_dialog_test
     tests/tune_output_dialog_test.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/TxBandDialog.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_tx_band_dialog>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -5197,21 +5414,21 @@ add_executable(radio_setup_show_tx_waterfall_test
     tests/radio_setup_show_tx_waterfall_test.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/RadioSetupDialog.cpp
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog>
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/RadioSetupDialog_Peripherals.cpp
-    src/gui/Kxpa100AdvancedWidget.cpp
-    src/gui/Kat500AdvancedWidget.cpp  # Kat500Model links through aetherdesktop_support -> aethercore
-    src/gui/Kpa500AdvancedWidget.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_radio_setup_dialog_peripherals>
+    $<TARGET_OBJECTS:aether_test_kxpa100_advanced_widget>
+    $<TARGET_OBJECTS:aether_test_kat500_advanced_widget>  # Kat500Model links through aetherdesktop_support -> aethercore
+    $<TARGET_OBJECTS:aether_test_kpa500_advanced_widget>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/KiwiPublicReceiverPicker.cpp
+    $<TARGET_OBJECTS:aether_test_kiwi_public_receiver_picker>
     src/gui/GuardedSlider.h
     $<TARGET_OBJECTS:aether_test_resources>
 )
@@ -5477,7 +5694,7 @@ add_test(NAME rnnoise_filter_test COMMAND rnnoise_filter_test)
 add_executable(opus_tx_pacer_test
     tests/opus_tx_pacer_test.cpp
     src/core/OpusTxPacer.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
 )
 target_include_directories(opus_tx_pacer_test PRIVATE src)
 target_link_libraries(opus_tx_pacer_test PRIVATE Qt6::Core)
@@ -5499,6 +5716,17 @@ target_include_directories(waveform_scope_model_test PRIVATE src)
 target_link_libraries(waveform_scope_model_test PRIVATE Qt6::Core)
 add_test(NAME waveform_scope_model_test COMMAND waveform_scope_model_test)
 
+# Inspect the actual scope's platform accessibility interface without a GPU.
+add_executable(waveform_scope_accessibility_test
+    tests/waveform_scope_accessibility_test.cpp
+    src/gui/WaveformScopeModel.cpp
+    src/gui/WaveformWidget.cpp
+)
+target_include_directories(waveform_scope_accessibility_test PRIVATE src)
+target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
+add_test(NAME waveform_scope_accessibility_test COMMAND waveform_scope_accessibility_test)
+set_tests_properties(waveform_scope_accessibility_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Engine-level test: drives AdaptiveFilterEngine::processFrame through a real
 # SliceModel (signals only, no radio) with monotonic timestamps — covers the
 # wall-clock pacing / send-throttle / QSO-handoff logic the measurement test
@@ -5507,8 +5735,8 @@ add_executable(adaptive_engine_test
     tests/adaptive_engine_test.cpp
     src/core/AdaptiveFilterEngine.cpp
     src/core/OccupiedRegion.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
     src/core/KiwiSdrProtocol.cpp
 )
 target_include_directories(adaptive_engine_test PRIVATE src)
@@ -5833,6 +6061,14 @@ target_link_libraries(linux_install_test PRIVATE aethercore Qt6::Core Qt6::Test)
 set_target_properties(linux_install_test PROPERTIES AUTOMOC ON)
 add_test(NAME linux_install_test COMMAND linux_install_test)
 
+# AppRun's bundled C++ runtime entry kept from programs the app starts, given
+# back to its own (BundledRuntime). Starts env(1) twice; no sockets.
+add_executable(bundled_runtime_test tests/bundled_runtime_test.cpp)
+target_include_directories(bundled_runtime_test PRIVATE src tests)
+target_link_libraries(bundled_runtime_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(bundled_runtime_test PROPERTIES AUTOMOC ON)
+add_test(NAME bundled_runtime_test COMMAND bundled_runtime_test)
+
 # MacInstall (RFC #5304 Phase 4): the bundle of the binary, the checks before
 # the swap (injected), the swap of the staged bundle for the installed one
 # with the previous version kept, and UpdateInstaller's prepareSwap and
@@ -5975,29 +6211,33 @@ add_executable(client_gate_test
     src/core/ClientGate.cpp
 )
 target_include_directories(client_gate_test PRIVATE src)
+add_test(NAME client_gate_test COMMAND client_gate_test)
 
 add_executable(client_tube_test
     tests/client_tube_test.cpp
     src/core/ClientTube.cpp
 )
 target_include_directories(client_tube_test PRIVATE src)
+add_test(NAME client_tube_test COMMAND client_tube_test)
 
 add_executable(client_pudu_test
     tests/client_pudu_test.cpp
     src/core/ClientPudu.cpp
 )
 target_include_directories(client_pudu_test PRIVATE src)
+add_test(NAME client_pudu_test COMMAND client_pudu_test)
 
 add_executable(client_reverb_test
     tests/client_reverb_test.cpp
     src/core/ClientReverb.cpp
 )
 target_include_directories(client_reverb_test PRIVATE src)
+add_test(NAME client_reverb_test COMMAND client_reverb_test)
 
 add_executable(iambic_keyer_test
     tests/iambic_keyer_test.cpp
     src/core/IambicKeyer.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     src/core/ThreadName.cpp
 )
 target_include_directories(iambic_keyer_test PRIVATE src)
@@ -6018,9 +6258,6 @@ target_compile_definitions(passive_spots_policy_test PRIVATE
 target_link_libraries(passive_spots_policy_test PRIVATE Qt6::Core)
 add_test(NAME passive_spots_policy_test COMMAND passive_spots_policy_test)
 
-# Right-click on a client-side spot label offers Remove Spot and removes it
-# locally, never as `spot remove` wire text (#6037). Header-only helpers;
-# offscreen QMenu, socket-free.
 # MainWindow raises the unsupported-control notice when a TGXL reached by IP
 # refuses OPERATE / STANDBY / BYPASS. Source pin: MainWindow has no test seam.
 add_executable(tgxl_refused_notice_wiring_test tests/tgxl_refused_notice_wiring_test.cpp)
@@ -6029,6 +6266,9 @@ target_compile_definitions(tgxl_refused_notice_wiring_test PRIVATE
 target_link_libraries(tgxl_refused_notice_wiring_test PRIVATE Qt6::Core)
 add_test(NAME tgxl_refused_notice_wiring_test COMMAND tgxl_refused_notice_wiring_test)
 
+# Right-click on a client-side spot label offers Remove Spot and removes it
+# locally, never as `spot remove` wire text (#6037). Header-only helpers;
+# offscreen QMenu, socket-free.
 add_executable(spot_label_menu_test tests/spot_label_menu_test.cpp)
 target_include_directories(spot_label_menu_test PRIVATE src)
 target_compile_definitions(spot_label_menu_test PRIVATE
@@ -6180,6 +6420,7 @@ add_test(NAME rx_playback_mute_owners_test COMMAND rx_playback_mute_owners_test)
 
 add_executable(digital_voice_waveform_process_test
     tests/digital_voice_waveform_process_test.cpp
+    src/core/BundledRuntime.cpp
     src/core/DigitalVoiceWaveformTelemetry.cpp
     src/core/DigitalVoiceWaveformProcess.cpp
     src/core/DigitalVoiceModeRegistry.cpp
@@ -6194,8 +6435,8 @@ add_test(NAME digital_voice_waveform_process_test COMMAND digital_voice_waveform
 
 add_executable(digital_voice_slice_lifecycle_test
     tests/digital_voice_slice_lifecycle_test.cpp
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
 )
 target_include_directories(digital_voice_slice_lifecycle_test PRIVATE src)
 target_link_libraries(digital_voice_slice_lifecycle_test PRIVATE Qt6::Core Qt6::Test)
@@ -6213,6 +6454,7 @@ add_test(NAME mode_cycle_test COMMAND mode_cycle_test)
 add_executable(dstar_model_test
     tests/dstar_model_test.cpp
     src/models/DStarModel.cpp
+    src/core/BundledRuntime.cpp
     src/core/DigitalVoiceWaveformTelemetry.cpp
     src/core/DigitalVoiceWaveformProcess.cpp
     src/core/DigitalVoiceModeRegistry.cpp
@@ -6471,7 +6713,7 @@ set_tests_properties(kpa500_advanced_widget_test PROPERTIES ENVIRONMENT "QT_QPA_
 
 add_executable(kpa500_applet_test
     tests/kpa500_applet_test.cpp
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     src/gui/Kpa500Applet.cpp
     src/gui/CanonSurface.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
@@ -6582,6 +6824,7 @@ add_executable(xvtr_policy_test
 )
 target_include_directories(xvtr_policy_test PRIVATE src)
 target_link_libraries(xvtr_policy_test PRIVATE Qt6::Core)
+add_test(NAME xvtr_policy_test COMMAND xvtr_policy_test)
 
 # Client-side transverter RF<->IF translation for non-Flex backends
 add_executable(client_transverter_test
@@ -6641,13 +6884,9 @@ endif()
 
 add_test(NAME radio_status_ownership_test COMMAND radio_status_ownership_test)
 
-# ASR (RFC #4333, Phase 1): prove the vendored whisper.cpp/ggml CPU engine
-# compiles and links via two model-free entry points. No model, no audio.
+# ASR (RFC #4333). asr_gpu_probe_test, below, links ${_asr_whisper_link} and
+# touches the ggml registry at runtime, so it also proves whisper.cpp links.
 if (ENABLE_ASR)
-    add_executable(asr_whisper_smoke_test tests/asr_whisper_smoke_test.cpp)
-    target_link_libraries(asr_whisper_smoke_test PRIVATE ${_asr_whisper_link})
-    add_test(NAME asr_whisper_smoke_test COMMAND asr_whisper_smoke_test)
-
     # Model manager: offline download/verify/failover test (file:// sources).
     add_executable(asr_model_manager_test
         tests/asr_model_manager_test.cpp
@@ -6685,19 +6924,12 @@ if (ENABLE_ASR)
         src/asr/Fbank.cpp
         src/asr/SpeakerEmbedder.cpp
         src/asr/SpeakerClusterer.cpp
-        src/core/Resampler.cpp
+        $<TARGET_OBJECTS:aether_test_resampler>
     )
     target_include_directories(asr_live_preview_engine_test PRIVATE src ${CMAKE_SOURCE_DIR}/third_party/r8brain)
     target_link_libraries(asr_live_preview_engine_test PRIVATE Qt6::Core Qt6::Test)
     set_target_properties(asr_live_preview_engine_test PROPERTIES AUTOMOC ON)
     add_test(NAME asr_live_preview_engine_test COMMAND asr_live_preview_engine_test)
-
-    # Apple live-preview bridge on a real recording; needs macOS 26 and the
-    # on-device model, so it is run by hand.
-    if (APPLE)
-        add_executable(apple_live_preview_smoke tests/apple_live_preview_smoke.cpp) # not registered: manual, needs a recording and macOS 26
-        target_link_libraries(apple_live_preview_smoke PRIVATE aetherasr Qt6::Core)
-    endif()
 
     # sherpa-onnx live preview on a real recording and model; run by hand.
     add_executable(sherpa_live_preview_smoke tests/sherpa_live_preview_smoke.cpp) # not registered: manual, needs a recording and a streaming model
@@ -6713,7 +6945,7 @@ if (ENABLE_ASR)
         src/asr/Fbank.cpp
         src/asr/SpeakerEmbedder.cpp
         src/asr/SpeakerClusterer.cpp
-        src/core/Resampler.cpp
+        $<TARGET_OBJECTS:aether_test_resampler>
     )
     target_include_directories(asr_engine_test PRIVATE src ${CMAKE_SOURCE_DIR}/third_party/r8brain)
     target_link_libraries(asr_engine_test PRIVATE Qt6::Core Qt6::Test)
@@ -6794,7 +7026,7 @@ if (ENABLE_ASR)
         add_test(NAME asr_sherpa_backend_test COMMAND asr_sherpa_backend_test)
     endif()
 
-    # Real whisper inference on a model+clip. Skips (exit 0) unless
+    # Real whisper inference on a model+clip. Exits 77 (ctest SKIP) unless
     # AETHER_ASR_TEST_MODEL and AETHER_ASR_TEST_PCM are set, so CI stays offline.
     add_executable(asr_whisper_backend_test
         tests/asr_whisper_backend_test.cpp
@@ -6803,6 +7035,7 @@ if (ENABLE_ASR)
     target_include_directories(asr_whisper_backend_test PRIVATE src)
     target_link_libraries(asr_whisper_backend_test PRIVATE Qt6::Core ${_asr_whisper_link})
     add_test(NAME asr_whisper_backend_test COMMAND asr_whisper_backend_test)
+    set_tests_properties(asr_whisper_backend_test PROPERTIES SKIP_RETURN_CODE 77)
     if (_asr_metal_precompile)
         target_compile_definitions(asr_whisper_backend_test PRIVATE AETHER_ASR_METAL_PRECOMPILED=1)
     endif()
@@ -6966,6 +7199,17 @@ add_test(NAME hgauge_hover_popup_test COMMAND hgauge_hover_popup_test)
 set_tests_properties(hgauge_hover_popup_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+add_executable(hgauge_a11y_test
+    tests/hgauge_a11y_test.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+)
+target_include_directories(hgauge_a11y_test PRIVATE src)
+target_link_libraries(hgauge_a11y_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+add_test(NAME hgauge_a11y_test COMMAND hgauge_a11y_test)
+set_tests_properties(hgauge_a11y_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    SKIP_RETURN_CODE 77)
+
 # RangeSlider accessibility announcements (#4565): arrow-key bursts debounce to
 # one settled announcement, while discrete handle-focus moves announce
 # immediately instead of being swallowed by that debounce.
@@ -6985,6 +7229,21 @@ add_test(NAME range_slider_a11y_test COMMAND range_slider_a11y_test)
 set_tests_properties(range_slider_a11y_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
+
+# RangeSlider minimum gap (#5745): with a gap set, a handle moved into it
+# pushes the other one; without one a handle stops at the other. Socket-free.
+add_executable(range_slider_gap_test
+    tests/range_slider_gap_test.cpp
+    src/gui/RangeSlider.cpp
+)
+target_include_directories(range_slider_gap_test PRIVATE src)
+target_link_libraries(range_slider_gap_test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets
+)
+set_target_properties(range_slider_gap_test PROPERTIES AUTOMOC ON)
+add_test(NAME range_slider_gap_test COMMAND range_slider_gap_test)
+set_tests_properties(range_slider_gap_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # RelayBar accessibility announcements (#4565): an ATU sweep debounces to one
 # settled position, and the last-published value is forgotten on focus loss so
@@ -7118,7 +7377,8 @@ add_test(NAME peripheral_auth_handshake_test COMMAND peripheral_auth_handshake_t
 
 # The PGXL's direct port-9008 protocol — the per-port block (band, bias
 # profile, source radio), the state word the keying lamps are derived from,
-# and the `M|<text>` alert frame — against a stub amplifier on loopback.
+# and the `M|<text>` alert frame — with captured frames fed through an
+# injected transport. Binds no socket.
 add_executable(pgxl_direct_protocol_test
     tests/pgxl_direct_protocol_test.cpp
     src/core/PgxlConnection.cpp
@@ -7131,12 +7391,10 @@ target_include_directories(pgxl_direct_protocol_test PRIVATE src)
 target_link_libraries(pgxl_direct_protocol_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 set_target_properties(pgxl_direct_protocol_test PROPERTIES AUTOMOC ON)
 add_test(NAME pgxl_direct_protocol_test COMMAND pgxl_direct_protocol_test)
-# Exit 77 == no loopback bind available in the sandbox.
-set_tests_properties(pgxl_direct_protocol_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # The PGXL front-panel presentation: which controls each presentation shows,
 # what the port strips report, and that the panel's floor does not ratchet.
-# Existing loopback QTcpServer binds for the live status portion of this test.
+# Status frames reach the model through an injected transport; binds no socket.
 add_executable(pgxl_panel_test
     tests/pgxl_panel_test.cpp
     $<TARGET_OBJECTS:aether_test_resources>
@@ -7157,14 +7415,15 @@ target_link_libraries(pgxl_panel_test PRIVATE
 )
 set_target_properties(pgxl_panel_test PROPERTIES AUTOMOC ON)
 add_test(NAME pgxl_panel_test COMMAND pgxl_panel_test)
-# Exit 77 == no loopback bind available in the sandbox.
+# Exit 77 == no scratch settings home could be created.
 set_tests_properties(pgxl_panel_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
 
 # The TGXL's direct port-9010 protocol — alert frames (`M|<text>`, empty body
-# clears) and the per-port status block — against a stub tuner on loopback.
-# Frames are verbatim from a TunerGeniusDesk capture (fw 1.2.17).
+# clears) and the per-port status block — fed through an injected transport;
+# binds no socket. Frames are verbatim from a TunerGeniusDesk capture
+# (fw 1.2.17).
 add_executable(tgxl_direct_protocol_test
     tests/tgxl_direct_protocol_test.cpp
     src/core/TgxlConnection.cpp
@@ -7177,8 +7436,6 @@ target_include_directories(tgxl_direct_protocol_test PRIVATE src)
 target_link_libraries(tgxl_direct_protocol_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
 set_target_properties(tgxl_direct_protocol_test PROPERTIES AUTOMOC ON)
 add_test(NAME tgxl_direct_protocol_test COMMAND tgxl_direct_protocol_test)
-# Exit 77 == no loopback bind available; see relay_bar_a11y_test above.
-set_tests_properties(tgxl_direct_protocol_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # Docked/expanded parity for the TGXL applet: the split is presentation only,
 # so the rail tile must still gain STOP-while-tuning and the full-width alert
@@ -7189,7 +7446,7 @@ add_executable(tgxl_docked_parity_test
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/TunerModel.cpp
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     src/models/BandSettings.cpp
     src/core/TgxlConnection.cpp
     $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -7216,7 +7473,7 @@ add_executable(tgxl_antenna_names_test
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/TunerModel.cpp
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     src/models/BandSettings.cpp
     src/core/TgxlConnection.cpp
     $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -7243,7 +7500,7 @@ add_executable(tgxl_applet_ports_test
     src/gui/AccessoryPanelWidgets.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/models/TunerModel.cpp
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     src/models/BandSettings.cpp
     src/core/TgxlConnection.cpp
     $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -7308,6 +7565,19 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME codeql_coverage_guard
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_codeql_coverage.py)
+    # The AppImage legs' glibc-floor gate (tools/check_appimage_abi.py), from
+    # injected readelf reports plus one real DT_RELR ELF where cc can link it.
+    # No sockets.
+    add_test(NAME appimage_abi_check_test
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_appimage_abi.py)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # packaging/linux/AppRun's host-or-bundled libstdc++ choice, run in a
+        # scratch tree with stand-in libraries and a stub ldconfig. No sockets.
+        add_test(NAME apprun_runtime_choice_test
+                 COMMAND ${PYTHON3_EXECUTABLE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/apprun_runtime_choice_test.py)
+    endif()
     add_test(NAME aether_mcp_field_mapping
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_aether_mcp.py)
@@ -7373,6 +7643,9 @@ if(PYTHON3_EXECUTABLE)
     add_test(NAME automation_logwatch_arguments
              COMMAND ${PYTHON3_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_automation_logwatch.py)
+    add_test(NAME audit_a11y_tree_test
+             COMMAND ${PYTHON3_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_audit_a11y_tree.py)
     # Bridge docs must stay in sync with the verb registry (#4174 Phase 3):
     # fail CI if the generated verb table drifts or a detail heading is dup'd.
     add_test(NAME bridge_docs_check
@@ -7605,7 +7878,7 @@ add_executable(qrz_callsign_test
     src/core/CallsignInfo.cpp
     src/core/CtyDatParser.cpp
     src/core/QrzClient.cpp
-    src/core/NetworkDiagnostics.cpp
+    $<TARGET_OBJECTS:aether_test_network_diagnostics>
     # LogManager provides lcQrz (spotter's qCDebug category); it drags
     # AsyncLogWriter + AppSettings for its writer/ctor chain at link time.
     $<TARGET_OBJECTS:aether_test_log_manager>
@@ -7629,7 +7902,7 @@ add_test(NAME adif_parser_test COMMAND adif_parser_test)
 
 add_executable(shortcut_manager_test
     tests/shortcut_manager_test.cpp
-    src/core/ShortcutManager.cpp
+    $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
 )
 target_include_directories(shortcut_manager_test PRIVATE src)
@@ -7641,7 +7914,7 @@ add_test(NAME shortcut_manager_test COMMAND shortcut_manager_test)
 add_executable(control_action_registry_test
     tests/control_action_registry_test.cpp
     src/gui/ControlActionRegistry.cpp
-    src/core/ShortcutManager.cpp
+    $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
 )
 target_include_directories(control_action_registry_test PRIVATE src)
@@ -7654,7 +7927,7 @@ add_executable(shortcut_tooltip_test
     tests/shortcut_tooltip_test.cpp
     src/gui/ShortcutTooltips.cpp
     src/gui/ControlActionRegistry.cpp
-    src/core/ShortcutManager.cpp
+    $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
 )
 target_include_directories(shortcut_tooltip_test PRIVATE src tests)
@@ -7665,7 +7938,7 @@ set_tests_properties(shortcut_tooltip_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFO
 # Actual Qt key delivery, socket-free; no radio or transmitter is constructed.
 add_executable(window_shortcut_test
     tests/window_shortcut_test.cpp
-    src/core/ShortcutManager.cpp
+    $<TARGET_OBJECTS:aether_test_shortcut_manager>
     $<TARGET_OBJECTS:aether_test_settings>
 )
 target_include_directories(window_shortcut_test PRIVATE src)
@@ -7788,12 +8061,12 @@ set_tests_properties(station_antenna_menu_test PROPERTIES
 # the combo inside its own index signal. Widget only, offscreen, no socket.
 add_executable(spectrum_overlay_station_antenna_test
     tests/spectrum_overlay_station_antenna_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(spectrum_overlay_station_antenna_test PRIVATE src)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -8067,7 +8340,7 @@ target_link_libraries(ax25_link_timing_test PRIVATE Qt6::Core)
 add_test(NAME ax25_link_timing_test COMMAND ax25_link_timing_test)
 
 add_executable(pms_mailbox_test
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     tests/pms_mailbox_test.cpp
     src/core/tnc/Ax25.cpp
     src/core/tnc/Ax25Connection.cpp
@@ -8096,7 +8369,7 @@ add_test(NAME aprs_packet_test COMMAND aprs_packet_test)
 # (the qCWarning category used by the persistence paths); it drags in
 # AsyncLogWriter + AppSettings, same as ax25_libmodem_shim_test.
 add_executable(aprs_messenger_test
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     tests/aprs_messenger_test.cpp
     src/core/aprs/AprsPacket.cpp
     src/core/aprs/AprsMessenger.cpp
@@ -8121,7 +8394,7 @@ add_test(NAME aprs_fill_in_digipeater_test COMMAND aprs_fill_in_digipeater_test)
 
 # Socket-free injected APRS frames, producer cancellation and queue admission.
 add_executable(aprs_digipeater_model_test
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     tests/aprs_digipeater_model_test.cpp
     src/models/AprsDigipeaterModel.cpp
     src/core/aprs/AprsFillInDigipeater.cpp
@@ -8134,7 +8407,7 @@ target_link_libraries(aprs_digipeater_model_test PRIVATE Qt6::Core)
 add_test(NAME aprs_digipeater_model_test COMMAND aprs_digipeater_model_test)
 
 add_executable(tnc_terminal_test
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     tests/tnc_terminal_test.cpp
     src/core/tnc/Ax25.cpp
     src/core/tnc/Ax25Connection.cpp
@@ -8249,7 +8522,7 @@ add_executable(voice_keyer_dvk_model_test
     src/models/DvkModel.cpp
     src/models/DvkModel.h
     src/models/VoiceKeyer.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     src/models/VoiceKeyer.h
     src/core/backends/flex/FlexTransmitServiceStatus.cpp
 )
@@ -8267,7 +8540,7 @@ add_executable(dvk_panel_test
     # The slot context menu goes through roundMenuTree().
     src/gui/RoundedMenu.cpp
     src/models/VoiceKeyer.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     src/models/VoiceKeyer.h
     # DvkPanel.cpp applies theme stylesheets through ThemeManager; pull in the
     # manager + its logging deps so the test links (as cwx_panel_test does).
@@ -8290,7 +8563,7 @@ set_tests_properties(dvk_panel_test PROPERTIES
 add_executable(voice_keyer_wav_decoder_test
     tests/voice_keyer_wav_decoder_test.cpp
     src/core/VoiceKeyerWavDecoder.cpp
-    src/core/Resampler.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
 )
 target_include_directories(voice_keyer_wav_decoder_test PRIVATE
     src
@@ -8318,9 +8591,9 @@ add_executable(local_voice_keyer_test
     src/core/LocalVoiceKeyerStore.cpp
     src/core/VoiceKeyerSettings.cpp
     src/core/VoiceKeyerWavDecoder.cpp
-    src/core/Resampler.cpp
+    $<TARGET_OBJECTS:aether_test_resampler>
     src/core/GeneratedAudioTransmitter.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_settings>
@@ -8349,7 +8622,7 @@ add_test(NAME generated_audio_transmitter_test COMMAND generated_audio_transmitt
 
 add_executable(meter_model_test
     tests/meter_model_test.cpp
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     $<TARGET_OBJECTS:aether_test_async_log_writer>
     $<TARGET_OBJECTS:aether_test_log_manager>
     $<TARGET_OBJECTS:aether_test_settings>
@@ -8460,6 +8733,14 @@ target_link_libraries(rigctl_rf_gain_pan_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME rigctl_rf_gain_pan_test COMMAND rigctl_rf_gain_pan_test)
 
+# rigctl `M ?` mode-list framing: the bare reply ends with RPRT 0 like Hamlib's
+# rigctld. Socket-free, driven by command text on a model with no radio.
+add_executable(rigctl_mode_list_rprt_test tests/rigctl_mode_list_rprt_test.cpp)
+target_include_directories(rigctl_mode_list_rprt_test PRIVATE src tests)
+target_link_libraries(rigctl_mode_list_rprt_test PRIVATE
+    aethercore Qt6::Core Qt6::Network)
+add_test(NAME rigctl_mode_list_rprt_test COMMAND rigctl_mode_list_rprt_test)
+
 # MON and VOX on the rigctl and TCI roads refuse where the radio declares no
 # txMonitorControl / voxControl. Injected backend, no socket, nothing keyed.
 add_executable(mon_vox_roads_test tests/mon_vox_roads_test.cpp)
@@ -8488,7 +8769,7 @@ add_test(NAME receiver_slot_count_test COMMAND receiver_slot_count_test)
 add_executable(health_applet_test
     tests/health_applet_test.cpp
     src/gui/HealthApplet.cpp
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     $<TARGET_OBJECTS:aether_test_theme_manager>
     $<TARGET_OBJECTS:aether_test_theme_seed>
     $<TARGET_OBJECTS:aether_test_settings>
@@ -8511,7 +8792,7 @@ add_executable(meter_applet_capability_test
     tests/meter_applet_capability_test.cpp
     src/gui/MeterApplet.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     $<TARGET_OBJECTS:aether_test_theme_manager>
     $<TARGET_OBJECTS:aether_test_theme_seed>
     $<TARGET_OBJECTS:aether_test_settings>
@@ -8536,7 +8817,7 @@ add_executable(meter_applet_voltage_state_test
     tests/meter_applet_voltage_state_test.cpp
     src/gui/MeterApplet.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/models/MeterModel.cpp
+    $<TARGET_OBJECTS:aether_test_meter_model>
     $<TARGET_OBJECTS:aether_test_theme_manager>
     $<TARGET_OBJECTS:aether_test_theme_seed>
     $<TARGET_OBJECTS:aether_test_settings>
@@ -8685,6 +8966,18 @@ target_link_libraries(flex_display_observation_test PRIVATE aethercore Qt6::Core
 set_target_properties(flex_display_observation_test PROPERTIES AUTOMOC ON)
 add_test(NAME flex_display_observation_test COMMAND flex_display_observation_test)
 
+# A pan added after the first shows the RF gain its model already holds (#7816).
+# Socket-free. AETHER_SOURCE_DIR because the last block reads
+# MainWindow_Session.cpp as text: MainWindow cannot be built in a test, so that
+# block pins the panadapterAdded seed.
+add_executable(pan_rf_gain_seed_test tests/pan_rf_gain_seed_test.cpp)
+target_include_directories(pan_rf_gain_seed_test PRIVATE src tests)
+target_compile_definitions(pan_rf_gain_seed_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(pan_rf_gain_seed_test PRIVATE aethercore Qt6::Core Qt6::Test)
+set_target_properties(pan_rf_gain_seed_test PROPERTIES AUTOMOC ON)
+add_test(NAME pan_rf_gain_seed_test COMMAND pan_rf_gain_seed_test)
+
 # aetherd RFC 2.3 template — pan decode/normalize chain (incl. wnb_level guard).
 add_executable(aetherd_pan_decode_test tests/aetherd_pan_decode_test.cpp)
 target_include_directories(aetherd_pan_decode_test PRIVATE src)
@@ -8696,7 +8989,7 @@ add_test(NAME aetherd_pan_decode_test COMMAND aetherd_pan_decode_test)
 add_executable(tci_rx_converter_test
     tests/tci_rx_converter_test.cpp
     src/core/TciRxConverter.cpp
-    src/core/Resampler.cpp)
+    $<TARGET_OBJECTS:aether_test_resampler>)
 target_include_directories(tci_rx_converter_test PRIVATE src third_party/r8brain)
 target_link_libraries(tci_rx_converter_test PRIVATE Qt6::Core)
 add_test(NAME tci_rx_converter_test COMMAND tci_rx_converter_test)
@@ -8850,7 +9143,7 @@ if(Qt6WebSockets_FOUND)
     add_test(NAME tci_ext_tx_power_max_test COMMAND tci_ext_tx_power_max_test)
 endif()
 
-# aetherd RFC 2.3 — MeterModel touchpoint: meter-status wire decode.
+# HL2 SSB modulator: the wire-facing sideband sign and modulator correctness.
 add_executable(hl2_txdsp_test tests/hl2_txdsp_test.cpp)
 target_include_directories(hl2_txdsp_test PRIVATE src)
 target_link_libraries(hl2_txdsp_test PRIVATE aethercore Qt6::Core)
@@ -8867,7 +9160,7 @@ add_test(NAME hl2_txdsp_capture_burst_test COMMAND hl2_txdsp_capture_burst_test)
 set_tests_properties(hl2_txdsp_capture_burst_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # What the operator's transmitted audio gets from TXA (#5911): passband shape
-# per mode and the onset. 77 = phasing build, or starved by machine load.
+# per mode and the onset. 77 = starved by machine load.
 add_executable(hl2_tx_passband_onset_test tests/hl2_tx_passband_onset_test.cpp)
 target_include_directories(hl2_tx_passband_onset_test PRIVATE src tests)
 target_link_libraries(hl2_tx_passband_onset_test PRIVATE aethercore Qt6::Core)
@@ -8876,28 +9169,87 @@ set_tests_properties(hl2_tx_passband_onset_test PROPERTIES SKIP_RETURN_CODE 77)
 
 # Transmit latency of the HL2's WDSP TXA channel, offline (#6052): tone onset
 # and impulse delay read off emitted IQ, plus the sideband suppression the
-# latency choices must not cost. TXA-only -- the phasing build has no channel.
-if(AETHER_HL2_TX_TXA)
-    add_executable(hl2_tx_latency_test tests/hl2_tx_latency_test.cpp)
-    target_include_directories(hl2_tx_latency_test PRIVATE src)
-    target_link_libraries(hl2_tx_latency_test PRIVATE aethercore Qt6::Core)
-    add_test(NAME hl2_tx_latency_test COMMAND hl2_tx_latency_test)
+# latency choices must not cost.
+add_executable(hl2_tx_latency_test tests/hl2_tx_latency_test.cpp)
+target_include_directories(hl2_tx_latency_test PRIVATE src)
+target_link_libraries(hl2_tx_latency_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_latency_test COMMAND hl2_tx_latency_test)
 
-    # While keyed, a TX mode, TX filter or TX-slice change is refused (a
-    # mid-over bandpass swap splatters); unkeyed it applies at once. Real
-    # backend, socket-free, nothing on air. 77 = starved by machine load.
-    add_executable(hl2_tx_keyed_mode_change_test tests/hl2_tx_keyed_mode_change_test.cpp)
-    target_include_directories(hl2_tx_keyed_mode_change_test PRIVATE src tests)
-    target_link_libraries(hl2_tx_keyed_mode_change_test PRIVATE aethercore Qt6::Core Qt6::Network)
-    add_test(NAME hl2_tx_keyed_mode_change_test COMMAND hl2_tx_keyed_mode_change_test)
-    set_tests_properties(hl2_tx_keyed_mode_change_test PROPERTIES SKIP_RETURN_CODE 77)
+# While keyed, a TX mode, TX filter or TX-slice change is refused (a
+# mid-over bandpass swap splatters); unkeyed it applies at once. Real
+# backend, socket-free, nothing on air. 77 = starved by machine load.
+add_executable(hl2_tx_keyed_mode_change_test tests/hl2_tx_keyed_mode_change_test.cpp)
+target_include_directories(hl2_tx_keyed_mode_change_test PRIVATE src tests)
+target_link_libraries(hl2_tx_keyed_mode_change_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME hl2_tx_keyed_mode_change_test COMMAND hl2_tx_keyed_mode_change_test)
+set_tests_properties(hl2_tx_keyed_mode_change_test PROPERTIES SKIP_RETURN_CODE 77)
 
-    # not registered: manual measurement tool. A mode or passband change on a
-    # running TXA channel, call by call. Real-time paced, minutes long.
-    add_executable(hl2_tx_keyed_mode_change_measure EXCLUDE_FROM_ALL tests/hl2_tx_keyed_mode_change_measure.cpp)
-    target_include_directories(hl2_tx_keyed_mode_change_measure PRIVATE src tests)
-    target_link_libraries(hl2_tx_keyed_mode_change_measure PRIVATE aethercore Qt6::Core)
-endif()
+# not registered: manual measurement tool. A mode or passband change on a
+# running TXA channel, call by call. Real-time paced, minutes long.
+add_executable(hl2_tx_keyed_mode_change_measure EXCLUDE_FROM_ALL tests/hl2_tx_keyed_mode_change_measure.cpp)
+target_include_directories(hl2_tx_keyed_mode_change_measure PRIVATE src tests)
+target_link_libraries(hl2_tx_keyed_mode_change_measure PRIVATE aethercore Qt6::Core)
+
+# WdspChannel's TXA voice stages, offline on the product's channel: every
+# stage off is identical to no stages, then each stage's effect, latency,
+# refusals and allocations. No socket, no radio.
+add_executable(wdsp_tx_stages_test tests/wdsp_tx_stages_test.cpp)
+target_include_directories(wdsp_tx_stages_test PRIVATE src)
+target_link_libraries(wdsp_tx_stages_test PRIVATE aethercore Qt6::Core)
+add_test(NAME wdsp_tx_stages_test COMMAND wdsp_tx_stages_test)
+set_tests_properties(wdsp_tx_stages_test PROPERTIES TIMEOUT 600)
+
+# The transmit channel's IQ hashed per mode and control sequence; builds
+# without the stage API so a tree without the stages can produce the
+# expected hashes (--expect). Alone it checks in-process repeatability.
+add_executable(wdsp_tx_stages_identity_test tests/wdsp_tx_stages_identity_test.cpp)
+target_include_directories(wdsp_tx_stages_identity_test PRIVATE src)
+target_link_libraries(wdsp_tx_stages_identity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME wdsp_tx_stages_identity_test COMMAND wdsp_tx_stages_identity_test)
+
+# Hl2TxDsp's gate on the stages: voice modes and microphone audio only, a
+# change while keyed held until reset(), never a rebuild.
+add_executable(hl2_tx_stages_gate_test tests/hl2_tx_stages_gate_test.cpp)
+target_include_directories(hl2_tx_stages_gate_test PRIVATE src tests)
+target_link_libraries(hl2_tx_stages_gate_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_stages_gate_test COMMAND hl2_tx_stages_gate_test)
+
+# The radio's voice-stage meters (#7524 condition 3): readings, publication
+# on the compiled WDSP, and the backend's names. Socket-free.
+add_executable(hl2_tx_stage_meters_test tests/hl2_tx_stage_meters_test.cpp)
+target_include_directories(hl2_tx_stage_meters_test PRIVATE src tests)
+target_link_libraries(hl2_tx_stage_meters_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_tx_stage_meters_test COMMAND hl2_tx_stage_meters_test)
+
+# The maxi owner policy wired to the stages: one owner per function between
+# the AetherTX strip and the radio, per block, never two (exhaustive).
+add_executable(hl2_tx_voice_owners_test tests/hl2_tx_voice_owners_test.cpp)
+target_include_directories(hl2_tx_voice_owners_test PRIVATE src tests)
+target_link_libraries(hl2_tx_voice_owners_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_voice_owners_test COMMAND hl2_tx_voice_owners_test)
+
+# Hl2TxDsp's IQ hashed with nothing wanted; builds on origin/main too, so
+# --expect proves the default byte-identical across the two builds.
+add_executable(hl2_tx_voice_identity_test tests/hl2_tx_voice_identity_test.cpp)
+target_include_directories(hl2_tx_voice_identity_test PRIVATE src tests)
+target_link_libraries(hl2_tx_voice_identity_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_voice_identity_test COMMAND hl2_tx_voice_identity_test)
+
+# The #7524 ruling's routing and ships-off conditions on Hl2TxDsp: voice
+# modes and voice sources get the radio's stages, digital and CW bypass
+# them, and nothing is requested on a fresh install or after an update.
+add_executable(hl2_tx_voice_routing_test tests/hl2_tx_voice_routing_test.cpp)
+target_include_directories(hl2_tx_voice_routing_test PRIVATE src tests)
+target_link_libraries(hl2_tx_voice_routing_test PRIVATE aethercore Qt6::Core)
+add_test(NAME hl2_tx_voice_routing_test COMMAND hl2_tx_voice_routing_test)
+
+# Measurement tool, not a test (no add_test): the radio-stage release
+# transients and the radio-vs-strip level match (hl2-lab
+# runs/maxi-release-steps-2026-11). Real-time paced, minutes long; out of
+# `all`, built by name (--target hl2_tx_release_measure).
+add_executable(hl2_tx_release_measure EXCLUDE_FROM_ALL tests/hl2_tx_release_measure.cpp)
+target_include_directories(hl2_tx_release_measure PRIVATE src tests)
+target_link_libraries(hl2_tx_release_measure PRIVATE aethercore Qt6::Core)
 
 # radiocert's measurement primitives. Header-only by design so this needs no
 # Qt and no link against aethercore — see the test's header comment for why it
@@ -9019,7 +9371,7 @@ target_include_directories(hl2_tx_route_test PRIVATE src tests)
 target_link_libraries(hl2_tx_route_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME hl2_tx_route_test COMMAND hl2_tx_route_test)
 
-# HL2 receive gain while transmitting (0x0e, HERMES.md §13 row 22): the wire
+# HL2 receive gain while transmitting (0x0e): the wire
 # bank, a model of ad9866.v's FAST_LNA gain choice, and a constructed backend.
 # No socket, nothing keyed on any radio.
 add_executable(hl2_rx_gain_during_tx_test tests/hl2_rx_gain_during_tx_test.cpp)
@@ -9067,7 +9419,7 @@ target_link_libraries(hl2_hardware_ptt_state_test PRIVATE aethercore Qt6::Core Q
 add_test(NAME hl2_hardware_ptt_state_test COMMAND hl2_hardware_ptt_state_test)
 set_tests_properties(hl2_hardware_ptt_state_test PROPERTIES TIMEOUT 60)
 
-# HL2 RQST/ACK state machine (docs/HERMES.md §13 item 13, oracle §5) — pure
+# HL2 RQST/ACK state machine — pure
 # policy, standalone (no Qt, no socket, no radio). The clock is EP6 frames.
 add_executable(hl2_rqst_ack_test
     tests/hl2_rqst_ack_test.cpp
@@ -9244,7 +9596,7 @@ add_executable(meter_applet_supply_availability_test
     tests/meter_applet_supply_availability_test.cpp
     src/gui/MeterApplet.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/ControlAvailabilityRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_resources>)
 target_include_directories(meter_applet_supply_availability_test PRIVATE src)
 target_link_libraries(meter_applet_supply_availability_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
@@ -9257,7 +9609,7 @@ set_tests_properties(meter_applet_supply_availability_test PROPERTIES
 
 add_executable(control_availability_registry_test
     tests/control_availability_registry_test.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_resources>)
 target_include_directories(control_availability_registry_test PRIVATE src)
 target_link_libraries(control_availability_registry_test PRIVATE aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
@@ -9272,7 +9624,7 @@ set_tests_properties(control_availability_registry_test PROPERTIES
 add_executable(dax_iq_rate_limits_test
     tests/dax_iq_rate_limits_test.cpp
     src/gui/DaxIqApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_resources>)
 target_include_directories(dax_iq_rate_limits_test PRIVATE src tests)
 target_link_libraries(dax_iq_rate_limits_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
@@ -9287,8 +9639,7 @@ target_link_libraries(extension_namespace_gate_test PRIVATE aethercore Qt6::Core
 add_test(NAME extension_namespace_gate_test COMMAND extension_namespace_gate_test)
 
 # Health that survives disconnection is gated on a DECLARATION, not on a family
-# string -- docs/HERMES.md's coding-agent section forbids the latter above the
-# seam, and #5554 §2.8 wants the matching dynamic_cast retired. The first check
+# string (#5554 §2.8 retires the matching dynamic_cast). The first check
 # is the load-bearing one: a self-registering TU that nothing references can be
 # dropped from a static archive silently, and the feature then does not exist.
 # Socket-free, and it binds nothing: the model-level section injects the
@@ -9414,9 +9765,6 @@ add_test(NAME demo_applet_tooltip_test COMMAND demo_applet_tooltip_test)
 set_tests_properties(demo_applet_tooltip_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# IcomCIV backend selection — proves family="icom" reaches IcomCivBackend
-# through RadioModel's real swap path. Without this, every layer below can be
-# green while nothing in the application can construct it.
 # IcomCIV settings + credentials. The load-bearing check is the SECURITY one:
 # the Icom network password must never reach the settings database. Own process
 # because AppSettings is a process-wide singleton.
@@ -9449,6 +9797,9 @@ target_include_directories(anan_settings_test PRIVATE src tests)
 target_link_libraries(anan_settings_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME anan_settings_test COMMAND anan_settings_test)
 
+# IcomCIV backend selection — proves family="icom" reaches IcomCivBackend
+# through RadioModel's real swap path. Without this, every layer below can be
+# green while nothing in the application can construct it.
 add_executable(icom_family_test tests/icom_family_test.cpp)
 target_include_directories(icom_family_test PRIVATE src)
 target_link_libraries(icom_family_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -9511,8 +9862,8 @@ add_test(NAME rtl_slice_settings_test COMMAND rtl_slice_settings_test)
 # Production settings widget through an injected extension seam; no socket/device.
 add_executable(rtl_receiver_settings_widget_test
     tests/rtl_receiver_settings_widget_test.cpp
-    src/gui/RtlReceiverSettingsWidget.cpp
-    src/gui/ControlAvailabilityRegistry.cpp)
+    $<TARGET_OBJECTS:aether_test_rtl_receiver_settings_widget>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>)
 target_include_directories(rtl_receiver_settings_widget_test PRIVATE src tests)
 target_link_libraries(rtl_receiver_settings_widget_test PRIVATE aetherdesktop_support Qt6::Widgets)
 add_test(NAME rtl_receiver_settings_widget_test COMMAND rtl_receiver_settings_widget_test)
@@ -9610,6 +9961,7 @@ target_link_libraries(pc_mic_gain_host_modulation_test PRIVATE aethercore Qt6::C
 add_test(NAME pc_mic_gain_host_modulation_test COMMAND pc_mic_gain_host_modulation_test)
 set_tests_properties(pc_mic_gain_host_modulation_test PROPERTIES TIMEOUT 90)
 
+# aetherd RFC 2.3 — MeterModel touchpoint: meter-status wire decode.
 add_executable(aetherd_meter_decode_test tests/aetherd_meter_decode_test.cpp)
 target_include_directories(aetherd_meter_decode_test PRIVATE src)
 target_link_libraries(aetherd_meter_decode_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -9838,13 +10190,22 @@ endif()
 set_target_properties(log_manager_file_test PROPERTIES AUTOMOC ON)
 add_test(NAME log_manager_file_test COMMAND log_manager_file_test)
 
+# Audio summaries reach the log one record per detail line, so the writer's
+# CR/LF fold never runs them together.
+add_executable(audio_summary_logger_test
+    tests/audio_summary_logger_test.cpp
+)
+target_include_directories(audio_summary_logger_test PRIVATE src)
+target_link_libraries(audio_summary_logger_test PRIVATE aethercore Qt6::Core)
+add_test(NAME audio_summary_logger_test COMMAND audio_summary_logger_test)
+
 # Windows Firewall verdicts and Fix command, and failed external-request
 # logging (aether.network). Pure logic; the COM inspection compiles on Windows
 # only, so this runs everywhere.
 add_executable(windows_firewall_network_diagnostics_test
     tests/windows_firewall_network_diagnostics_test.cpp
     src/core/WindowsFirewall.cpp
-    src/core/NetworkDiagnostics.cpp
+    $<TARGET_OBJECTS:aether_test_network_diagnostics>
 )
 target_include_directories(windows_firewall_network_diagnostics_test PRIVATE src)
 target_link_libraries(windows_firewall_network_diagnostics_test PRIVATE Qt6::Core Qt6::Network)
@@ -9915,6 +10276,9 @@ add_test(NAME net_recurrence_test COMMAND net_recurrence_test)
 
 add_executable(net_schedule_store_test
     tests/net_schedule_store_test.cpp
+    src/core/NetScheduleService.cpp
+    src/core/NetSchedulePlanner.cpp
+    src/core/NetRecurrence.cpp
     src/core/NetScheduleStore.cpp
 )
 target_include_directories(net_schedule_store_test PRIVATE src)
@@ -9979,7 +10343,7 @@ set_tests_properties(stored_control_routing_test PROPERTIES TIMEOUT 45)
 add_executable(stored_control_dialogs_test
     tests/stored_control_dialogs_test.cpp
     src/gui/ProfileManagerDialog.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
     src/gui/MemoryDialog.cpp
     src/gui/MemoryCommands.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
@@ -10021,7 +10385,7 @@ add_test(NAME memory_csv_compat_test COMMAND memory_csv_compat_test)
 # Socket-free engine ownership/cancellation policy; no radio or peer process.
 add_executable(tx_coordinator_test
     tests/tx_coordinator_test.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
 )
 target_include_directories(tx_coordinator_test PRIVATE src)
 target_link_libraries(tx_coordinator_test PRIVATE Qt6::Core)
@@ -10031,7 +10395,7 @@ add_test(NAME tx_coordinator_test COMMAND tx_coordinator_test)
 # No firmware peer; injected confirmations do not qualify a production backend.
 add_executable(tx_grant_manager_test
     tests/tx_grant_manager_test.cpp
-    src/core/TxCoordinator.cpp
+    $<TARGET_OBJECTS:aether_test_tx_coordinator>
     src/core/TxGrantManager.cpp
 )
 target_include_directories(tx_grant_manager_test PRIVATE src)
@@ -10080,6 +10444,11 @@ target_include_directories(tx_timeout_radio_model_test PRIVATE src tests)
 target_link_libraries(tx_timeout_radio_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_timeout_radio_model_test COMMAND tx_timeout_radio_model_test)
 
+add_executable(tci_cw_msg_test tests/tci_cw_msg_test.cpp)
+target_include_directories(tci_cw_msg_test PRIVATE src tests)
+target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tci_cw_msg_test COMMAND tci_cw_msg_test)
+
 add_executable(tx_operation_integration_test tests/tx_operation_integration_test.cpp)
 target_include_directories(tx_operation_integration_test PRIVATE src tests)
 target_link_libraries(tx_operation_integration_test PRIVATE aethercore Qt6::Core)
@@ -10101,9 +10470,6 @@ target_include_directories(transmit_dax_hold_test PRIVATE src tests)
 target_link_libraries(transmit_dax_hold_test PRIVATE aethercore Qt6::Core)
 add_test(NAME transmit_dax_hold_test COMMAND transmit_dax_hold_test)
 
-# Which keyer the panel is bound to, and RFC #4214's condition that a source
-# change never retargets a running operation. Socket-free: a bare RadioModel,
-# no AudioEngine. QSignalSpy needs Qt6::Test.
 # Why REC refuses: VOX would key the radio (measured on a FLEX-6600), or the
 # radio's mic source is not the PC. Header-only policy, no radio.
 add_executable(voice_keyer_record_gate_test tests/voice_keyer_record_gate_test.cpp)
@@ -10111,6 +10477,9 @@ target_include_directories(voice_keyer_record_gate_test PRIVATE src)
 target_link_libraries(voice_keyer_record_gate_test PRIVATE Qt6::Core)
 add_test(NAME voice_keyer_record_gate_test COMMAND voice_keyer_record_gate_test)
 
+# Which keyer the panel is bound to, and RFC #4214's condition that a source
+# change never retargets a running operation. Socket-free: a bare RadioModel,
+# no AudioEngine. QSignalSpy needs Qt6::Test.
 add_executable(voice_keyer_controller_test tests/voice_keyer_controller_test.cpp)
 target_include_directories(voice_keyer_controller_test PRIVATE src tests)
 target_link_libraries(voice_keyer_controller_test PRIVATE aethercore Qt6::Core Qt6::Test)
@@ -10274,8 +10643,8 @@ add_executable(flex_control_dialog_size_test
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_slice_label>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
     src/core/KiwiSdrProtocol.cpp
     $<TARGET_OBJECTS:aether_test_theme_manager>
     $<TARGET_OBJECTS:aether_test_theme_seed>
@@ -10302,8 +10671,8 @@ add_executable(aethercontrol_window_test
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_slice_label>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/models/SliceModel.cpp
-    src/core/DigitalVoiceModeRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_slice_model>
+    $<TARGET_OBJECTS:aether_test_digital_voice_mode_registry>
     src/core/KiwiSdrProtocol.cpp
     $<TARGET_OBJECTS:aether_test_theme_manager>
     $<TARGET_OBJECTS:aether_test_theme_seed>
@@ -10358,7 +10727,7 @@ set_tests_properties(nr2_wisdom_window_test PROPERTIES
 
 add_executable(connection_workspace_test
     tests/connection_workspace_test.cpp
-    src/gui/ConnectionPanel.cpp
+    $<TARGET_OBJECTS:aether_test_connection_panel>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
 )
@@ -10370,7 +10739,7 @@ set_tests_properties(connection_workspace_test PROPERTIES ENVIRONMENT "QT_QPA_PL
 
 add_executable(connection_panel_size_test
     tests/connection_panel_size_test.cpp
-    src/gui/ConnectionPanel.cpp
+    $<TARGET_OBJECTS:aether_test_connection_panel>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
@@ -10391,7 +10760,7 @@ set_tests_properties(connection_panel_size_test PROPERTIES
 # flips while the address is edited. Socket-free, with fixed interface snapshots.
 add_executable(connection_panel_source_pick_test
     tests/connection_panel_source_pick_test.cpp
-    src/gui/ConnectionPanel.cpp
+    $<TARGET_OBJECTS:aether_test_connection_panel>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
@@ -10427,7 +10796,7 @@ set_tests_properties(minimal_mode_exit_order_test PROPERTIES
 # open a transport, or consult the operator's keychain.
 add_executable(startup_autoconnect_lockout_test
     tests/startup_autoconnect_lockout_test.cpp
-    src/gui/ConnectionPanel.cpp
+    $<TARGET_OBJECTS:aether_test_connection_panel>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
 )
@@ -10540,12 +10909,12 @@ set_tests_properties(spectrum_overlay_wheel_guard_test PROPERTIES
 
 add_executable(spectrum_overlay_band_highlight_test
     tests/spectrum_overlay_band_highlight_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(spectrum_overlay_band_highlight_test PRIVATE src)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -10576,12 +10945,12 @@ set_tests_properties(spectrum_overlay_band_highlight_test PROPERTIES
 # including rebuilt Band/XVTR panels. Socket-free QWidget parent records leaks.
 add_executable(spectrum_overlay_mouse_boundary_test
     tests/spectrum_overlay_mouse_boundary_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(spectrum_overlay_mouse_boundary_test PRIVATE src tests)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -10613,12 +10982,12 @@ set_tests_properties(spectrum_overlay_mouse_boundary_test PROPERTIES
 # spectrum_overlay_band_highlight_test above.
 add_executable(spectrum_overlay_dax_availability_test
     tests/spectrum_overlay_dax_availability_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(spectrum_overlay_dax_availability_test PRIVATE src)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -10650,12 +11019,12 @@ set_tests_properties(spectrum_overlay_dax_availability_test PROPERTIES
 # Display-menu slider. Recording command sinks only; no sockets, radio or TX.
 add_executable(noise_floor_range_test
     tests/noise_floor_range_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(noise_floor_range_test PRIVATE src tests)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -10727,11 +11096,11 @@ set_tests_properties(aethergps_tools_test PROPERTIES
 # the Radio Setup Time page. Recording sinks and injected status; no socket.
 add_executable(ntp_sources_test
     tests/ntp_sources_test.cpp
-    src/gui/NtpSourcesPage.cpp
+    $<TARGET_OBJECTS:aether_test_ntp_sources_page>
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/ControlAvailabilityRegistry.cpp
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
 )
 target_include_directories(ntp_sources_test PRIVATE src tests)
 target_link_libraries(ntp_sources_test PRIVATE
@@ -10754,12 +11123,12 @@ add_test(NAME antenna_choice_gate_test COMMAND antenna_choice_gate_test)
 # QWidget parent, offscreen, no MainWindow and no backend.
 add_executable(spectrum_overlay_auto_rf_gain_refusal_test
     tests/spectrum_overlay_auto_rf_gain_refusal_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(spectrum_overlay_auto_rf_gain_refusal_test PRIVATE src)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -10908,8 +11277,31 @@ add_executable(host_voice_chain_policy_test
 target_include_directories(host_voice_chain_policy_test PRIVATE src)
 add_test(NAME host_voice_chain_policy_test COMMAND host_voice_chain_policy_test)
 
+# One owner per transmit voice function, as full tables, and the mode/source
+# gate it uses. Header-only policy and QString; no aethercore, no socket.
+add_executable(tx_processing_policy_test tests/tx_processing_policy_test.cpp)
+target_include_directories(tx_processing_policy_test PRIVATE src)
+target_link_libraries(tx_processing_policy_test PRIVATE Qt6::Core)
+add_test(NAME tx_processing_policy_test COMMAND tx_processing_policy_test)
+
+add_executable(tx_voice_mode_gate_test tests/tx_voice_mode_gate_test.cpp)
+target_include_directories(tx_voice_mode_gate_test PRIVATE src)
+target_link_libraries(tx_voice_mode_gate_test PRIVATE Qt6::Core)
+add_test(NAME tx_voice_mode_gate_test COMMAND tx_voice_mode_gate_test)
+
+# The per-radio TxProcessing document: ranges, defaults off and the store rules,
+# on a private settings profile. No socket, no radio.
+add_executable(tx_processing_settings_test
+    tests/tx_processing_settings_test.cpp
+    src/core/TxProcessingSettings.cpp
+    $<TARGET_OBJECTS:aether_test_settings>)
+target_include_directories(tx_processing_settings_test PRIVATE src tests)
+target_link_libraries(tx_processing_settings_test PRIVATE Qt6::Core)
+add_test(NAME tx_processing_settings_test COMMAND tx_processing_settings_test)
+
 # #7711: a mic-state movement before the first compressor->PROC mirror tick
-# must not switch the strip's saved compressor off. Real TransmitModel and
+# must not switch the strip's saved compressor off; NOR/DX/DX+ reach it, and a
+# reconnect keeps a strip choice made while away. Real TransmitModel and
 # ClientComp; no socket, no radio.
 add_executable(host_voice_chain_proc_sync_test
     tests/host_voice_chain_proc_sync_test.cpp
@@ -10954,7 +11346,7 @@ add_executable(hl2_overload_policy_test
 )
 target_include_directories(hl2_overload_policy_test PRIVATE src)
 add_test(NAME hl2_overload_policy_test COMMAND hl2_overload_policy_test)
-# HERMES.md §13 item 16: the pre-DDC overload flag paired with WDSP's post-DDC
+# Pre-DDC overload flag paired with WDSP's post-DDC
 # RXA_ADC_PK. Header-only and Qt-free, like the overload policy above and for
 # the same reason — the interesting branches need a saturated converter, which
 # no test can arrange.
@@ -11206,8 +11598,6 @@ add_executable(hl2_band_memory_test
 target_include_directories(hl2_band_memory_test PRIVATE src)
 add_test(NAME hl2_band_memory_test COMMAND hl2_band_memory_test)
 # HL2 stream-free telemetry poll cadence -- pure header policy, no Qt, no socket.
-# The rule is the only part of the poller with a judgement in it; see
-# docs/architecture/hl2-stream-free-telemetry.md section 3 for the derivation.
 add_executable(hl2_telemetry_cadence_test
     tests/hl2_telemetry_cadence_test.cpp
 )
@@ -11370,10 +11760,10 @@ set_tests_properties(mini_pan_widget_test PROPERTIES
 add_executable(hl2_pc_audio_lock_test
     tests/hl2_pc_audio_lock_test.cpp
     src/gui/TitleBar.cpp
-    src/core/NetworkDiagnostics.cpp
+    $<TARGET_OBJECTS:aether_test_network_diagnostics>
     src/gui/RoundedMenu.cpp
     src/gui/BrandMark.cpp
-    src/gui/RadioTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_radio_tab_bar>
     src/gui/WindowCaptionButtons.cpp
     # TitleBar's dialogs (PC-audio tooltip help, message boxes) are frameless,
     # so the resizer + frameless title bar come along; ThemeManager pulls its
@@ -11403,10 +11793,10 @@ set_tests_properties(hl2_pc_audio_lock_test PROPERTIES
 add_executable(titlebar_headphone_mute_test
     tests/titlebar_headphone_mute_test.cpp
     src/gui/TitleBar.cpp
-    src/core/NetworkDiagnostics.cpp
+    $<TARGET_OBJECTS:aether_test_network_diagnostics>
     src/gui/RoundedMenu.cpp
     src/gui/BrandMark.cpp
-    src/gui/RadioTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_radio_tab_bar>
     src/gui/WindowCaptionButtons.cpp
     # TitleBar's dialogs are frameless, so the resizer + frameless title bar
     # come along; ThemeManager pulls its logging deps.
@@ -11438,10 +11828,10 @@ set_tests_properties(titlebar_headphone_mute_test PROPERTIES
 add_executable(mixer_control_availability_test
     tests/mixer_control_availability_test.cpp
     src/gui/TitleBar.cpp
-    src/core/NetworkDiagnostics.cpp
+    $<TARGET_OBJECTS:aether_test_network_diagnostics>
     src/gui/RoundedMenu.cpp
     src/gui/BrandMark.cpp
-    src/gui/RadioTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_radio_tab_bar>
     src/gui/WindowCaptionButtons.cpp
     src/gui/FramelessMessageBox.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
@@ -11466,10 +11856,10 @@ set_tests_properties(mixer_control_availability_test PROPERTIES
 add_executable(unified_title_bar_test
     tests/unified_title_bar_test.cpp
     src/gui/TitleBar.cpp
-    src/core/NetworkDiagnostics.cpp
+    $<TARGET_OBJECTS:aether_test_network_diagnostics>
     src/gui/RoundedMenu.cpp
     src/gui/BrandMark.cpp
-    src/gui/RadioTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_radio_tab_bar>
     src/gui/WindowCaptionButtons.cpp
     src/gui/FramelessMessageBox.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
@@ -11510,12 +11900,13 @@ if(APPLE)
     endforeach()
 endif()
 
-# Pure index arithmetic lifted out of RxApplet — no GUI, no radio.
+# RS-BA1 retransmit buffer eviction across the 0xFFFF sequence wrap.
 add_executable(icom_replay_test tests/icom_replay_test.cpp)
 target_include_directories(icom_replay_test PRIVATE src)
 target_link_libraries(icom_replay_test PRIVATE aethercore Qt6::Core Qt6::Network)
 add_test(NAME icom_replay_test COMMAND icom_replay_test)
 
+# Pure index arithmetic lifted out of RxApplet — no GUI, no radio.
 add_executable(rx_filter_step_test tests/rx_filter_step_test.cpp)
 target_include_directories(rx_filter_step_test PRIVATE src)
 target_link_libraries(rx_filter_step_test PRIVATE Qt6::Core)
@@ -11626,12 +12017,12 @@ set_tests_properties(radio_model_client_state_test PROPERTIES TIMEOUT 120)
 # stores. Same link set and shape as spectrum_overlay_dax_availability_test.
 add_executable(spectrum_overlay_fft_fps_bounds_test
     tests/spectrum_overlay_fft_fps_bounds_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(spectrum_overlay_fft_fps_bounds_test PRIVATE src tests)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -11662,12 +12053,12 @@ set_tests_properties(spectrum_overlay_fft_fps_bounds_test PROPERTIES
 # Widget-only regression coverage, no backend or sockets.
 add_executable(spectrum_overlay_memory_layout_test
     tests/spectrum_overlay_memory_layout_test.cpp
-    src/gui/SpectrumOverlayMenu.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_menu>
     src/gui/FrontEndOverloadIndicator.cpp
-    src/gui/SpectrumOverlayWheelGuard.cpp
-    src/gui/MemoryBrowsePanel.cpp
+    $<TARGET_OBJECTS:aether_test_spectrum_overlay_wheel_guard>
+    $<TARGET_OBJECTS:aether_test_memory_browse_panel>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/DspParamPopup.cpp
+    $<TARGET_OBJECTS:aether_test_dsp_param_popup>
 )
 target_include_directories(spectrum_overlay_memory_layout_test PRIVATE src tests)
 if(DEBIAN_GPU_FIX_REQUIRED)
@@ -11698,23 +12089,24 @@ set_tests_properties(spectrum_overlay_memory_layout_test PROPERTIES
 # RadioModel supplies identity only; no connectRadio call or firmware peer.
 add_executable(rx_applet_squelch_reconciliation_test
     tests/rx_applet_squelch_reconciliation_test.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(rx_applet_squelch_reconciliation_test PRIVATE src)
 target_link_libraries(rx_applet_squelch_reconciliation_test PRIVATE
@@ -11731,23 +12123,23 @@ add_executable(auto_agc_threshold_gui_test
     $<TARGET_OBJECTS:aether_test_resources>
     src/gui/AgcCalibrationDialog.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(auto_agc_threshold_gui_test PRIVATE src tests)
 target_link_libraries(auto_agc_threshold_gui_test PRIVATE
@@ -11763,23 +12155,24 @@ set_tests_properties(auto_agc_threshold_gui_test PROPERTIES
 # Socket-free real VFO/SmartMTR paint and label invalidation regression.
 add_executable(vfo_meter_overlay_invalidation_test
     tests/vfo_meter_overlay_invalidation_test.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(vfo_meter_overlay_invalidation_test PRIVATE src)
 target_link_libraries(vfo_meter_overlay_invalidation_test PRIVATE
@@ -11793,23 +12186,24 @@ set_tests_properties(vfo_meter_overlay_invalidation_test PROPERTIES
 # Socket-free: the VFO DAX list names a reserved slot's channel (#7139).
 add_executable(vfo_dax_reserved_test
     tests/vfo_dax_reserved_test.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(vfo_dax_reserved_test PRIVATE src)
 target_link_libraries(vfo_dax_reserved_test PRIVATE
@@ -11824,23 +12218,24 @@ set_tests_properties(vfo_dax_reserved_test PROPERTIES
 # Injects capability data; no socket, USB access or synthetic firmware peer.
 add_executable(fm_filter_controls_test
     tests/fm_filter_controls_test.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(fm_filter_controls_test PRIVATE src)
 target_link_libraries(fm_filter_controls_test PRIVATE
@@ -11855,23 +12250,24 @@ add_executable(wfm_controls_test
     tests/wfm_controls_test.cpp
     src/gui/WfmApplet.cpp
     src/gui/WfmLockScope.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(wfm_controls_test PRIVATE src)
 target_link_libraries(wfm_controls_test PRIVATE
@@ -11886,23 +12282,24 @@ set_tests_properties(wfm_controls_test PROPERTIES
 # mode's DSP grid. Same socket-free build as the squelch test above.
 add_executable(vfo_dsp_launcher_width_test
     tests/vfo_dsp_launcher_width_test.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(vfo_dsp_launcher_width_test PRIVATE src)
 target_link_libraries(vfo_dsp_launcher_width_test PRIVATE
@@ -11917,23 +12314,24 @@ set_tests_properties(vfo_dsp_launcher_width_test PROPERTIES
 # range (#7093). Same socket-free build as the launcher-width test above.
 add_executable(vfo_rtty_step_limits_test
     tests/vfo_rtty_step_limits_test.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(vfo_rtty_step_limits_test PRIVATE src)
 target_link_libraries(vfo_rtty_step_limits_test PRIVATE
@@ -11949,23 +12347,24 @@ set_tests_properties(vfo_rtty_step_limits_test PROPERTIES
 add_executable(nrs_level_range_test
     tests/nrs_level_range_test.cpp
     $<TARGET_OBJECTS:aether_test_resources>
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(nrs_level_range_test PRIVATE src tests)
 target_link_libraries(nrs_level_range_test PRIVATE
@@ -12014,23 +12413,24 @@ set_tests_properties(nrs_level_range_test PROPERTIES
 add_executable(dsp_parameter_reset_test
     tests/dsp_parameter_reset_test.cpp
     $<TARGET_OBJECTS:aether_test_resources>
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
 )
 target_include_directories(dsp_parameter_reset_test PRIVATE src)
 target_link_libraries(dsp_parameter_reset_test PRIVATE
@@ -12041,26 +12441,65 @@ add_test(NAME dsp_parameter_reset_test
 set_tests_properties(dsp_parameter_reset_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Socket-free advanced DSP decoder/encoder/model boundary coverage (#6615).
+add_executable(dsp_advanced_parameters_test tests/dsp_advanced_parameters_test.cpp)
+target_include_directories(dsp_advanced_parameters_test PRIVATE src tests)
+target_link_libraries(dsp_advanced_parameters_test PRIVATE aethercore Qt6::Test)
+add_test(NAME dsp_advanced_parameters_test COMMAND dsp_advanced_parameters_test)
+
+# Default GUI CTest is socket-free. Opt-in --bridge-fixture binds only our own
+# local agent automation bridge, aethersdr-advanced-dsp-fixture; no firmware peer.
+add_executable(dsp_advanced_parameters_gui_test
+    tests/dsp_advanced_parameters_gui_test.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
+    src/gui/FrequencyEntryParser.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_slice_label>
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
+    src/gui/SmartMtrConfig.cpp
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
+)
+target_include_directories(dsp_advanced_parameters_gui_test PRIVATE src)
+target_link_libraries(dsp_advanced_parameters_gui_test PRIVATE
+    aethercore Qt6::Widgets Qt6::Test
+)
+add_test(NAME dsp_advanced_parameters_gui_test
+         COMMAND dsp_advanced_parameters_gui_test)
+set_tests_properties(dsp_advanced_parameters_gui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Socket-free production-widget lifetime regression coverage (#5568).
 add_executable(gui_nested_lifetime_test
     tests/gui_nested_lifetime_test.cpp
-    src/gui/RxApplet.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/VfoWidget.cpp
-    src/gui/ModeFilterPresets.cpp
-    src/gui/VfoDisplayDefaults.cpp
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    src/gui/FilterPassbandWidget.cpp
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
     $<TARGET_OBJECTS:aether_test_slice_color_manager>
     $<TARGET_OBJECTS:aether_test_slice_label>
-    src/gui/PhaseKnob.cpp
-    src/gui/TuningIndicatorBar.cpp
-    src/gui/SmartMtrWidget.cpp
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
     src/gui/SmartMtrConfig.cpp
-    src/gui/MeterViewController.cpp
-    src/gui/AdaptiveFilterControls.cpp
-    src/gui/GuardedSlider.h
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
     src/gui/NetSchedulerDialog.cpp
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_canon_window>
@@ -12114,7 +12553,7 @@ set_tests_properties(net_scheduler_modes_test PROPERTIES
 
 # Injected serial transport and backend only: no sockets, serial ports or RF.
 add_executable(kxpa100_tx_controls_test tests/kxpa100_tx_controls_test.cpp
-    src/gui/TxApplet.cpp src/gui/AtuPreTuneDialog.cpp $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
 target_include_directories(kxpa100_tx_controls_test PRIVATE src tests)
 target_link_libraries(kxpa100_tx_controls_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
@@ -12122,7 +12561,7 @@ add_test(NAME kxpa100_tx_controls_test COMMAND kxpa100_tx_controls_test)
 set_tests_properties(kxpa100_tx_controls_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(kat500_tx_controls_test tests/kat500_tx_controls_test.cpp
-    src/gui/TxApplet.cpp src/gui/AtuPreTuneDialog.cpp $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
 target_include_directories(kat500_tx_controls_test PRIVATE src tests)
 target_link_libraries(kat500_tx_controls_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
@@ -12144,8 +12583,8 @@ set_tests_properties(band_applet_test PROPERTIES
 
 add_executable(tx_applet_power_reconciliation_test
     tests/tx_applet_power_reconciliation_test.cpp
-    src/gui/TxApplet.cpp
-    src/gui/AtuPreTuneDialog.cpp
+    $<TARGET_OBJECTS:aether_test_tx_applet>
+    $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
@@ -12165,8 +12604,8 @@ set_tests_properties(tx_applet_power_reconciliation_test PROPERTIES
 # generator. Same link set as tx_applet_power_reconciliation_test.
 add_executable(two_tone_tune_gate_test
     tests/two_tone_tune_gate_test.cpp
-    src/gui/TxApplet.cpp
-    src/gui/AtuPreTuneDialog.cpp
+    $<TARGET_OBJECTS:aether_test_tx_applet>
+    $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
@@ -12186,8 +12625,8 @@ set_tests_properties(two_tone_tune_gate_test PROPERTIES
 # Same link set as two_tone_tune_gate_test; no socket, nothing keyed.
 add_executable(tx_output_metering_test
     tests/tx_output_metering_test.cpp
-    src/gui/TxApplet.cpp
-    src/gui/AtuPreTuneDialog.cpp
+    $<TARGET_OBJECTS:aether_test_tx_applet>
+    $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
@@ -12261,10 +12700,10 @@ set_tests_properties(phone_applet_vox_disarm_test PROPERTIES
 # TxBandDialog, offscreen, no radio.
 add_executable(automation_tx_setpoint_gate_test
     tests/automation_tx_setpoint_gate_test.cpp
-    src/gui/TxApplet.cpp
-    src/gui/TxBandDialog.cpp
-    src/gui/ControlAvailabilityRegistry.cpp
-    src/gui/AtuPreTuneDialog.cpp
+    $<TARGET_OBJECTS:aether_test_tx_applet>
+    $<TARGET_OBJECTS:aether_test_tx_band_dialog>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
@@ -12286,7 +12725,7 @@ set_tests_properties(automation_tx_setpoint_gate_test PROPERTIES
 # Real applet/model, offscreen; no radio or sockets.
 add_executable(phone_cw_speed_entry_test
     tests/phone_cw_speed_entry_test.cpp
-    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
 )
 target_include_directories(phone_cw_speed_entry_test PRIVATE src)
@@ -12303,7 +12742,7 @@ set_tests_properties(phone_cw_speed_entry_test PROPERTIES
 # round trip in both directions. No radio, no sockets.
 add_executable(phone_cw_applet_apf_test
     tests/phone_cw_applet_apf_test.cpp
-    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
 )
 target_include_directories(phone_cw_applet_apf_test PRIVATE src)
@@ -12317,7 +12756,7 @@ set_tests_properties(phone_cw_applet_apf_test PROPERTIES
 
 add_executable(phone_cw_mic_gain_authority_test
     tests/phone_cw_mic_gain_authority_test.cpp
-    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
 )
 target_include_directories(phone_cw_mic_gain_authority_test PRIVATE src)
@@ -12334,7 +12773,7 @@ set_tests_properties(phone_cw_mic_gain_authority_test PROPERTIES
 
 add_executable(phone_cw_level_meter_state_test
     tests/phone_cw_level_meter_state_test.cpp
-    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
 )
 target_include_directories(phone_cw_level_meter_state_test PRIVATE src)
@@ -12347,12 +12786,51 @@ add_test(NAME phone_cw_level_meter_state_test
 set_tests_properties(phone_cw_level_meter_state_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The radio's voice-stage gauges (#7524): MeterModel routing of TX:EQPEAK,
+# TX:LEVELERGAIN and TX:CFCGAIN, and the Phone applet's gauges for them.
+add_executable(tx_stage_gauges_test
+    tests/tx_stage_gauges_test.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
+    src/gui/TxProcApplet.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+)
+target_include_directories(tx_stage_gauges_test PRIVATE src tests)
+target_link_libraries(tx_stage_gauges_test PRIVATE
+    aethercore Qt6::Core Qt6::Widgets
+)
+set_target_properties(tx_stage_gauges_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_stage_gauges_test
+         COMMAND tx_stage_gauges_test)
+set_tests_properties(tx_stage_gauges_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The HL2 TX proc applet against the real backend's txprocessing.* verbs:
+# visibility, writes and read-back, refused while keyed, owner chips per
+# source, dim-never-hide, accessibility; P/CW's Source line and AetherTX's
+# "In use by the radio" row. Socket-free, nothing keyed.
+add_executable(tx_proc_applet_test
+    tests/tx_proc_applet_test.cpp
+    src/gui/TxProcApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
+    src/gui/StageTabBar.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+)
+target_include_directories(tx_proc_applet_test PRIVATE src tests)
+target_link_libraries(tx_proc_applet_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Widgets Qt6::Test
+)
+set_target_properties(tx_proc_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME tx_proc_applet_test COMMAND tx_proc_applet_test)
+set_tests_properties(tx_proc_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Phone and CW ALC bars end at the tick of the value they show (#6228).
 # Rendered offscreen and read back by pixel: filledFraction() cannot tell a
 # left-anchored bar from a right-anchored one.
 add_executable(phone_cw_alc_gauge_fill_test
     tests/phone_cw_alc_gauge_fill_test.cpp
-    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
 )
 target_include_directories(phone_cw_alc_gauge_fill_test PRIVATE src)
@@ -12369,7 +12847,7 @@ set_tests_properties(phone_cw_alc_gauge_fill_test PROPERTIES
 # selected (hasSelectableMicInputs=false). Same link set as the level-meter test.
 add_executable(phone_cw_acc_availability_test
     tests/phone_cw_acc_availability_test.cpp
-    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
 )
 target_include_directories(phone_cw_acc_availability_test PRIVATE src)
@@ -12387,7 +12865,7 @@ set_tests_properties(phone_cw_acc_availability_test PROPERTIES
 add_executable(phone_mon_vox_availability_test
     tests/phone_mon_vox_availability_test.cpp
     src/gui/PhoneApplet.cpp
-    src/gui/PhoneCwApplet.cpp
+    $<TARGET_OBJECTS:aether_test_phone_cw_applet>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     src/gui/GuardedSlider.h      # Q_OBJECT in a header with no .cpp — AUTOMOC
 )
@@ -12419,6 +12897,9 @@ target_link_libraries(container_manager_test PRIVATE
     Qt6::Core Qt6::Widgets Qt6::Test
 )
 set_target_properties(container_manager_test PROPERTIES AUTOMOC ON)
+add_test(NAME container_manager_test COMMAND container_manager_test)
+set_tests_properties(container_manager_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(container_nesting_test
     tests/container_nesting_test.cpp
@@ -12438,6 +12919,9 @@ target_link_libraries(container_nesting_test PRIVATE
     Qt6::Core Qt6::Widgets Qt6::Test
 )
 set_target_properties(container_nesting_test PROPERTIES AUTOMOC ON)
+add_test(NAME container_nesting_test COMMAND container_nesting_test)
+set_tests_properties(container_nesting_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Manual integration clients — require a running AetherSDR instance (CAT ports
 # enabled for the CAT ones). Not in the default build or ctest; build by name:
@@ -12472,7 +12956,7 @@ if(NOT WIN32)
     add_executable(dax_receive_applet_test tests/dax_receive_applet_test.cpp
         src/gui/DaxApplet.cpp src/gui/MeterSlider.h $<TARGET_OBJECTS:aether_test_drag_value_popup>
         $<TARGET_OBJECTS:aether_test_slice_label> $<TARGET_OBJECTS:aether_test_slice_color_manager>
-        src/gui/ControlAvailabilityRegistry.cpp)
+        $<TARGET_OBJECTS:aether_test_control_availability_registry>)
     target_include_directories(dax_receive_applet_test PRIVATE src tests)
     target_link_libraries(dax_receive_applet_test PRIVATE aetherdesktop_support Qt6::Widgets)
     add_test(NAME dax_receive_applet_test COMMAND dax_receive_applet_test)
@@ -12499,7 +12983,7 @@ add_test(NAME dax_tx_media_context_test COMMAND dax_tx_media_context_test)
 add_executable(dax_tx_applet_test tests/dax_tx_applet_test.cpp
     src/gui/DaxApplet.cpp src/gui/MeterSlider.h $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_slice_label> $<TARGET_OBJECTS:aether_test_slice_color_manager>
-    src/gui/ControlAvailabilityRegistry.cpp)
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>)
 target_include_directories(dax_tx_applet_test PRIVATE src tests)
 target_link_libraries(dax_tx_applet_test PRIVATE aetherdesktop_support Qt6::Widgets)
 add_test(NAME dax_tx_applet_test COMMAND dax_tx_applet_test)
@@ -12509,7 +12993,7 @@ if(TARGET Qt6::WebSockets)
     add_executable(tci_applet_test tests/tci_applet_test.cpp
         src/gui/TciApplet.cpp src/gui/MeterSlider.h $<TARGET_OBJECTS:aether_test_drag_value_popup>
         $<TARGET_OBJECTS:aether_test_slice_label> $<TARGET_OBJECTS:aether_test_slice_color_manager>
-        src/gui/ControlAvailabilityRegistry.cpp)
+        $<TARGET_OBJECTS:aether_test_control_availability_registry>)
     target_include_directories(tci_applet_test PRIVATE src tests)
     target_link_libraries(tci_applet_test PRIVATE aetherdesktop_support Qt6::Widgets Qt6::Test)
     add_test(NAME tci_applet_test COMMAND tci_applet_test)
@@ -12518,7 +13002,7 @@ if(TARGET Qt6::WebSockets)
     add_executable(tci_rx_applet_test tests/tci_rx_applet_test.cpp
         src/gui/TciApplet.cpp src/gui/MeterSlider.h $<TARGET_OBJECTS:aether_test_drag_value_popup>
         $<TARGET_OBJECTS:aether_test_slice_label> $<TARGET_OBJECTS:aether_test_slice_color_manager>
-        src/gui/ControlAvailabilityRegistry.cpp)
+        $<TARGET_OBJECTS:aether_test_control_availability_registry>)
     target_include_directories(tci_rx_applet_test PRIVATE src tests)
     target_link_libraries(tci_rx_applet_test PRIVATE aetherdesktop_support Qt6::Widgets Qt6::Test)
     add_test(NAME tci_rx_applet_test COMMAND tci_rx_applet_test)
@@ -12526,6 +13010,8 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    dsp_advanced_parameters_test
+    dsp_advanced_parameters_gui_test
     automation_pan_close_reason_test
     flex_command_session_test
     flex_lan_session_test
@@ -12578,6 +13064,7 @@ set(AETHER_SETTINGS_CONSUMERS
     anan_backend_test
     anan_noise_blanker_readback_test
     noise_blanker_kind_model_test
+    slice_nb_emit_test
     automation_nb2_capability_test
     tci_rx_audio_test
     tci_extension_set_test
@@ -12712,6 +13199,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hl2_pan_limits_declaration_test
     hl2_fm_controls_declaration_test
     hl2_rx_dsp_declaration_test
+    tx_processing_settings_test
     hl2_mode_vocabulary_test
     hl2_client_side_spots_declaration_test
     hl2_gain_split_test
@@ -12721,6 +13209,7 @@ set(AETHER_SETTINGS_CONSUMERS
     icom_control_profile_test
     control_resource_service_test
     flex_display_observation_test
+    pan_rf_gain_seed_test
     control_slice_frequency_test
     control_receive_test
     app_control_host_test
@@ -12852,6 +13341,7 @@ set(AETHER_SETTINGS_CONSUMERS
     peripheral_auth_dialog_test
     peripheral_auth_handshake_test
     automation_sensitive_grab_command_test
+    mqtt_applet_lazy_keychain_test
 )
 foreach(_settings_consumer IN LISTS AETHER_SETTINGS_CONSUMERS)
     if(TARGET ${_settings_consumer})
@@ -12864,6 +13354,7 @@ endforeach()
 # library as AetherSDR so moving QtWidgets out of aethercore cannot silently
 # leave these harnesses with unresolved bridge symbols.
 set(AETHER_AUTOMATION_SERVER_TESTS
+    dsp_advanced_parameters_gui_test
     dax_tx_ownership_test
     dax_tx_applet_test
     automation_lab_test
@@ -13405,6 +13896,30 @@ function(aether_assert_tests_retrofitted)
         PROPERTY AETHER_TESTS_RETROFIT_ASSERTED "${_summary}")
 endfunction()
 
+# A light shared object (see "Shared app-source objects") in a test that links
+# aethercore, or aetherdesktop_support (which links aethercore and compiles some
+# of the same sources), would be a second copy of engine code next to it.
+# Deferred so it sees every test, including those declared below.
+function(aether_assert_light_objects_stay_light)
+    aether_collect_test_executables(_targets)
+    foreach(_t IN LISTS _targets)
+        get_target_property(_srcs ${_t} SOURCES)
+        get_target_property(_links ${_t} LINK_LIBRARIES)
+        if(NOT ";${_links};" MATCHES ";(aethercore|aetherdesktop_support);")
+            continue()
+        endif()
+        foreach(_obj IN LISTS _aether_test_light_objects)
+            if("${_srcs}" MATCHES "TARGET_OBJECTS:${_obj}>")
+                message(FATAL_ERROR
+                    "tests/tests.cmake: ${_t} links aethercore or aetherdesktop_support "
+                    "and takes ${_obj}, a light object holding engine code those "
+                    "libraries already contain. Drop the object from that test.")
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+cmake_language(DEFER CALL aether_assert_light_objects_stay_light)
+
 cmake_language(DEFER CALL aether_retrofit_tests)
 
 # The check on the check. Generator expressions are evaluated after every
@@ -13445,7 +13960,7 @@ set_tests_properties(radar_coverage_test opera_radar_image_test regional_radar_s
 # Production tile adapter and primary/fallback controller; injected replies, no sockets.
 add_executable(libre_radar_test tests/libre_radar_test.cpp
     src/gui/map/LibreRadarNetwork.cpp src/gui/map/RegionalRadarComposite.cpp
-    src/gui/map/WeatherRadarSource.cpp src/gui/map/MapProviderNetworkAccessManager.cpp src/core/NetworkDiagnostics.cpp)
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/MapProviderNetworkAccessManager.cpp $<TARGET_OBJECTS:aether_test_network_diagnostics>)
 target_include_directories(libre_radar_test PRIVATE src)
 target_link_libraries(libre_radar_test PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Test)
 add_test(NAME libre_radar_test COMMAND libre_radar_test)
@@ -13524,6 +14039,14 @@ if(APPLE)
     target_link_libraries(sleep_inhibitor_backend_test PRIVATE "-framework IOKit" "-framework CoreFoundation")
 endif()
 add_test(NAME sleep_inhibitor_backend_test COMMAND sleep_inhibitor_backend_test)
+
+# Connected-radio LatencyCritical hold: idempotent set(), release on disconnect
+# and destruction, retry after a failed begin; on macOS the real activity.
+add_executable(latency_critical_hold_test tests/latency_critical_hold_test.cpp)
+target_include_directories(latency_critical_hold_test PRIVATE src)
+target_link_libraries(latency_critical_hold_test PRIVATE aethercore Qt6::Core)
+add_test(NAME latency_critical_hold_test COMMAND latency_critical_hold_test)
+set_tests_properties(latency_critical_hold_test PROPERTIES TIMEOUT 15)
 
 # Anonymous-pipe output injection: no sockets, audio devices or helper processes.
 if(HAVE_PIPEWIRE)

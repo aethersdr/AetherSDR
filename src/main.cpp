@@ -4,6 +4,7 @@
 #include "gui/SliceColorManager.h"
 #include "core/UpdateInstaller.h"
 #include "core/LinuxInstall.h"
+#include "core/BundledRuntime.h"
 #include "core/AppSettings.h"
 #include "core/SystemInfo.h"
 #include "core/SettingsBootstrap.h"
@@ -357,6 +358,14 @@ int main(int argc, char* argv[])
         return 127;
     }
 #endif
+
+    // The C++ runtime AppRun may have put on LD_LIBRARY_PATH is for this
+    // tree's own binaries, not for every program this one starts (a browser,
+    // pactl). Taken out of the environment here, after the aetherd hand-off,
+    // which keeps it, and before anything can start a process; this process
+    // still finds it, since the loader read LD_LIBRARY_PATH at exec. Children
+    // that ship in this tree get it back through BundledRuntime::forOwnChild.
+    AetherSDR::BundledRuntime::detachFromEnvironment();
 
     // ── Pre-QApplication environment setup ────────────────────────────────
 

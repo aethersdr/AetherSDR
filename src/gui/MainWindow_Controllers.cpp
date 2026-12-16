@@ -38,6 +38,7 @@
 #include "SpectrumWidget.h"
 #include "PanadapterMessageOverlay.h"
 #include "TitleBar.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "FirmwareInstallDialog.h"
 #include "Ctr2AudioSpectrumFeeder.h"
@@ -216,6 +217,14 @@ static bool isCwMomentaryActionId(const QString& id)
     return id == QLatin1String(kCwStraightKeyActionId)
         || id == QLatin1String(kCwLeftPaddleActionId)
         || id == QLatin1String(kCwRightPaddleActionId);
+}
+
+// The APF control actions' rule, for the controller paths outside the registry.
+static bool apfActionAvailable(const RadioModel& radio, const SliceModel& slice)
+{
+    return radio.isConnected()
+        && receiveDspActionAvailable(radio.backendCapabilities(),
+                                     ReceiveDspControl::Feature::Apf, slice.mode());
 }
 
 
@@ -533,7 +542,12 @@ void MainWindow::handleFlexControlButton(int button, int action,
     } else if (actionName == "ClearXit") {
         if (auto* s = activeSlice()) s->setXit(s->xitOn(), 0);
     } else if (actionName == "ToggleApf") {
-        if (auto* s = activeSlice()) s->setApf(!s->apfOn());
+        if (auto* s = activeSlice()) {
+            if (apfActionAvailable(m_radioModel, *s))
+                s->setApf(!s->apfOn());
+            else
+                refuseControlAction(QStringLiteral("APF"), false);
+        }
     } else if (actionName == "BandZoom") {
         // Radio-authoritative per-pan toggle shared by all entry points (#4057).
         togglePanZoomMode(/*segmentZoom=*/false);
@@ -1131,6 +1145,10 @@ void MainWindow::dispatchHidAction(const QString& actionName,
         }
     } else if (actionName == "ToggleApf") {
         if (auto* s = activeSlice()) {
+            if (!apfActionAvailable(m_radioModel, *s)) {
+                refuseControlAction(QStringLiteral("APF"), false);
+                return;
+            }
             const bool next = !s->apfOn();
             s->setApf(next);
 #ifdef HAVE_HIDAPI
@@ -1624,9 +1642,9 @@ void MainWindow::applyFlexControlWheelAction(const QString& actionId, int steps)
             // off this is a no-op plus a notice explaining why, shown as a
             // transient card on the slice's pan (status bar only if there is no
             // pan; its temporary messages hide the permanent widgets, #4649).
-            // TMate 2 also shows it on its display. APF is CW-only, so stay
-            // silent in other modes.
-            if (!isCwMode(s->mode()))
+            // TMate 2 also shows it on its display. Where APF is unavailable
+            // (outside CW, or a radio without it), stay silent.
+            if (!apfActionAvailable(m_radioModel, *s))
                 return;
             if (!s->apfOn()) {
                 // One notice per window, not one per detent: a timed card is
@@ -2664,6 +2682,15 @@ void MainWindow::setupCtr2Proxy()
     // radios here never retargets a running relay.
     m_ctr2ProxyModel = new Ctr2ProxyModel(this);
     const auto pushRadio = [this] {
+        // USB controllers carrying TCI work with any radio (RFC #7720).
+        QString connectedLabel;
+        if (m_radioModel.isConnected()) {
+            connectedLabel = m_radioModel.model();
+            if (!m_radioModel.name().isEmpty() && m_radioModel.name() != connectedLabel) {
+                connectedLabel += QStringLiteral(" \"%1\"").arg(m_radioModel.name());
+            }
+        }
+        m_ctr2ProxyModel->setAetherConnected(m_radioModel.isConnected(), connectedLabel.trimmed());
         if (!m_radioModel.isConnected()) {
             m_ctr2ProxyModel->setAetherRadio({}, 0, {}, tr("Connect AetherSDR to a radio first"));
             return;
@@ -2692,6 +2719,19 @@ void MainWindow::setupCtr2Proxy()
             [pushRadio](bool) { pushRadio(); });
     connect(&m_radioModel, &RadioModel::infoChanged, m_ctr2ProxyModel, pushRadio);
     pushRadio();
+#ifdef HAVE_WEBSOCKETS
+    // A controller whose link carries TCI becomes a client of this server.
+    m_ctr2ProxyModel->setTciClientFactory(
+        [this](const QString& label, QString* whyNot) -> TciLocalClient* {
+            TciServer* server = tciServer();
+            if (!server) {
+                if (whyNot)
+                    *whyNot = tr("AetherSDR's TCI server is not available");
+                return nullptr;
+            }
+            return server->attachLocalClient(label, whyNot);
+        });
+#endif
     // Controllers that negotiate it get the audio spectrum: the TX audio over
     // the TX filter while transmitting, else the RX audio over the active
     // slice's passband (in CW, centered on the pitch to show zero beat).

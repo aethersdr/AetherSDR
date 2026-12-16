@@ -19,25 +19,13 @@
 
 namespace AetherSDR::icom {
 
-// The RS-BA1 handshake is a multi-step chain with no error packet for most of
-// its failure modes — a radio that refuses at any step simply stops answering.
-// Without these lines the whole sequence is a black box that either works or
-// silently does not, which is exactly what happened on first contact with real
-// hardware. Off by default; enable with QT_LOGGING_RULES="aether.icom*=true".
 Q_LOGGING_CATEGORY(lcIcom, "aether.icom.session")
 
 namespace {
 
-// The radio consumes one 20 ms frame at a time; this timer is the wire clock.
-// Drain by ELAPSED TIME, bounded by kTxPumpMaxFramesPerTick: a late tick sends
-// the frames it owes so backlog can't ratchet into TxPacketizer's 250 ms
-// drop-oldest cap, while the modem's lead buffer never leaves as a burst.
 constexpr int kTxPumpMs = 20;
 constexpr qint64 kTxPumpMaxFramesPerTick = 3;
 
-// A partial CI-V frame older than this is abandoned. Without it, one truncated
-// frame swallows every subsequent byte and the radio appears to stop answering
-// while the link is demonstrably fine.
 constexpr int kCivFrameTimeoutMs = 100;
 // Re-send the CI-V data-stream open until a non-scope CI-V frame arrives
 // (~10 s total budget at 250 ms x 40 attempts).
@@ -117,7 +105,7 @@ bool waitTempControlReply(QUdpSocket& sock, quint32 localSid, quint32 remoteSid,
     return false;
 }
 
-}  // namespace
+}
 
 IcomSession::IcomSession(QObject* parent) : QObject(parent)
 {
@@ -235,9 +223,6 @@ bool IcomSession::start(const Params& params)
     m_rx = RxAssembler(params.codec);
 
     if (!codecSupported(params.codec)) {
-        // Refusing here rather than at decode time is deliberate: a codec we
-        // cannot decode, fed through the LPCM path, is full-scale noise into
-        // the operator's headphones.
         fail(QStringLiteral("audio codec %1 is not supported by this client")
                  .arg(static_cast<int>(params.codec)));
         return false;
@@ -262,9 +247,6 @@ bool IcomSession::start(const Params& params)
         return false;
     }
 
-    // Bind the media sockets FIRST, without handshaking. The control stream's
-    // request has to announce their local ports, and it is sent before either
-    // may start — so we have to know the ports by then.
     auto* serial = new IcomStream(this);
     auto* audio  = new IcomStream(this);
     {
@@ -292,8 +274,6 @@ bool IcomSession::start(const Params& params)
         updateLinkHealth();
         fail(reason.isEmpty() ? QStringLiteral("the audio stream failed") : reason);
     });
-    // Mono retains its legacy estimate. Stereo fills only proven media gaps
-    // below: outer gaps can be idles and are not an audio duration.
     connect(m_audio, &IcomStream::packetsLost, this, [this](int packets) {
         emit audioLost(packets);
         if (packets <= 0) {
@@ -620,7 +600,7 @@ void IcomSession::stop()
 void IcomSession::fail(const QString& reason)
 {
     if (m_failing || m_stopping) {
-        return;   // a teardown can make several streams fail at once
+        return;
     }
     if (!m_connected.load(std::memory_order_acquire) && reason.isEmpty()) {
         return;
@@ -632,17 +612,9 @@ void IcomSession::fail(const QString& reason)
     const QPointer<IcomSession> alive(this);
     emit disconnected(reason);
     if (!alive) {
-        return;  // The session destructor already stopped the streams.
+        return;
     }
 
-    // ACTUALLY TEAR DOWN. Emitting disconnected() and leaving the streams
-    // running left three UDP sockets open to the radio after a failed connect
-    // — and because an Icom serves ONE client, that held the radio's session
-    // slot so every later attempt timed out with "no answer". The operator sees
-    // a radio that worked once and then refuses to talk to anything.
-    //
-    // Deferred to the event loop because fail() is usually reached FROM a
-    // stream's own signal, and stop() deletes those streams.
     QTimer::singleShot(0, this, [this] {
         stop();
         m_failing = false;
@@ -700,14 +672,11 @@ void IcomSession::onControlReady()
 
 void IcomSession::onControlPayload(const QByteArray& packet)
 {
-    // Failure is terminal even while its deferred stream teardown is pending.
     if (m_failing || m_stopping) {
         return;
     }
     const auto pkt = asSpan(packet);
 
-    // Dispatch on LENGTH, not on type: every one of these rides packet type
-    // 0x00, and the length is the only thing that distinguishes them.
     switch (packet.size()) {
     case static_cast<qsizetype>(kLenLoginReply): {
         qCInfo(lcIcom) << "got login reply";
@@ -734,10 +703,6 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         }
         m_authId = id;
         qCInfo(lcIcom) << "login accepted — sending first auth + token request";
-        // Two auths, in this order. The first establishes the session and the
-        // second requests the token that actually gates the media streams;
-        // sending only one leaves a session that looks logged in and never
-        // opens audio.
         m_control->sendTracked(buildAuth(m_control->localSessionId(),
                                          m_control->remoteSessionId(), m_innerSeq++, m_authId,
                                          AuthKind::First));
@@ -806,11 +771,6 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         }
 
         if (reply.result == AuthReplyResult::Nonzero) {
-            // wfview follows this exact reconnect path: the radio can answer
-            // the first post-login token request with 0xffffffff while
-            // returning the token that must be used for the stream request.
-            // The same response on an established lease is a real rejection,
-            // handled above. Context, not packet shape, is the discriminator.
             m_authId = reply.authId;
             {
                 QMutexLocker lock(&m_stateMutex);
@@ -838,18 +798,12 @@ void IcomSession::onControlPayload(const QByteArray& packet)
             m_lastAuthOkMonoMs = monotonicNowMs();
             m_renewUnacked = false;
             m_renewRetries = 0;
-            // A live immediate reconnect received a media grant that went silent
-            // around 45 s even though the ordinary 60 s renewal was later accepted.
-            // Renew once at 30 s after initial authentication, then use the normal
-            // reference cadence for the rest of the session.
             m_initialMaintenancePending = initialToken;
         }
         m_authOk.store(true, std::memory_order_release);
         if (!m_tokenTimer) {
             m_tokenTimer = new QTimer(this);
             connect(m_tokenTimer, &QTimer::timeout, this, &IcomSession::onTokenRenew);
-            // This timer is both the 60 s renewal scheduler and the watchdog
-            // for a missing acknowledgement.
             m_tokenTimer->start(m_params.tokenAckGraceMs);
         }
         updateLinkHealth();
@@ -879,14 +833,6 @@ void IcomSession::onControlPayload(const QByteArray& packet)
             fail(QStringLiteral("the radio is currently in use by another client"));
             return;
         case StatusKind::AuthFailed:
-            // There are two distinguishable late-teardown shapes. A previous
-            // session can carry its old header IDs, but the IC-7300MK2 also
-            // sends 0x50/ffffffff on the NEW control association after that
-            // association's stream grant. wfview applies the same lifecycle
-            // discriminator: the sentinel is fatal before streamOpened and is
-            // ignored afterwards. Keep the header check as stronger evidence,
-            // then preserve the proven post-grant exception even if the radio
-            // stamped the status with this session's IDs.
             if (!isCurrentControlPacket(pkt)) {
                 {
                     QMutexLocker lock(&m_stateMutex);
@@ -968,10 +914,6 @@ void IcomSession::onControlPayload(const QByteArray& packet)
                 return;
             }
         }
-        // THE diagnostic that matters most on first contact: a control payload
-        // whose length we do not recognise means the radio answered with
-        // something this client does not model, and silently ignoring it is
-        // indistinguishable from the radio saying nothing at all.
         qCWarning(lcIcom) << "UNHANDLED control payload, length" << packet.size()
                           << "first bytes" << packet.left(24).toHex(' ');
         return;
@@ -1018,8 +960,6 @@ void IcomSession::requestStreamsIfReady()
     req.rxCodec   = rxCodec;
     req.txCodec   = m_params.codec;
     req.sampleRateHz = m_params.sampleRateHz;
-    // The ports we ACTUALLY bound, not the defaults. This is why the media
-    // sockets are bound before the handshake runs.
     req.civLocalPort   = m_serial->localPort();
     req.audioLocalPort = m_audio->localPort();
 
@@ -1057,11 +997,6 @@ void IcomSession::requestStreamsIfReady()
 
 void IcomSession::openMediaStreams()
 {
-    // The runtime rate check. IcomProtocol.h's static_assert only sees the
-    // compile-time kAudioRateHz; any other sampleRateHz here would still produce
-    // 1920-byte frames (60 ms at 16 kHz) and a transmitter that keys with zero
-    // forward power. Clamped rather than refused. Supporting another rate requires
-    // re-deriving the 1364/556 split.
     if (m_params.sampleRateHz != kAudioRateHz) {
         qCWarning(lcIcom) << "audio sample rate" << m_params.sampleRateHz
                           << "Hz cannot be honoured — the packet split is sized for"
@@ -1092,11 +1027,6 @@ void IcomSession::openMediaStreams()
     m_audio->beginHandshake();
 }
 
-// Token ticker and renewal watchdog in one timer. The radio stops media
-// silently after the last accepted token (no disconnect packet; untokened idle
-// keepalives keep the transport and isConnected() alive). Observed on an
-// IC-7300MK2: ~90 s after an established token, ~45 s after a reconnect grant.
-// So: renew once at 30 s, then every 60 s, retry within 3 s, fail at 80 s.
 void IcomSession::onTokenRenew()
 {
     onTokenRenewAt(monotonicNowMs());
@@ -1114,9 +1044,6 @@ void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
 
     const qint64 sinceAck = std::max<qint64>(0, nowMonoMs - *m_lastAuthOkMonoMs);
 
-    // Nothing has been acknowledged for most of the contract. Report it while
-    // it is still true — a session that dies here used to be discovered minutes
-    // later as "the meters stopped".
     if (sinceAck > m_params.tokenDeadMs) {
         fail(QStringLiteral(
                  "the radio stopped renewing our session token (no acknowledgement "
@@ -1126,8 +1053,6 @@ void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
         return;
     }
 
-    // A renewal is outstanding: resend it rather than waiting for the next
-    // interval, because the next interval may be past the expiry.
     if (m_renewUnacked) {
         if (m_renewRetries < kTokenRenewMaxRetries) {
             ++m_renewRetries;
@@ -1138,15 +1063,10 @@ void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
                             .arg(m_renewRetries));
             return;
         }
-        // Release the latch: retries for THIS renewal are exhausted, but the token
-        // lives until tokenDeadMs, so fall through and let the cadence start a fresh
-        // renewal with a fresh budget — effectively continuous retry until the deadline.
         m_renewUnacked = false;
         m_renewRetries = 0;
     }
 
-    // A reconnect grant can have a shorter first window than an established
-    // lease. Cover it once, then return to the wfview/kappanhang 60 s cadence.
     const int cadenceMs = m_initialMaintenancePending
         ? std::min(m_params.tokenRenewalMs, m_params.initialMaintenanceMs)
         : m_params.tokenRenewalMs;
@@ -1234,14 +1154,9 @@ void IcomSession::confirmCivReady()
 void IcomSession::onSerialReady()
 {
     qCInfo(lcIcom) << "serial stream ready — opening the CI-V pipe";
-    // Opening the CI-V pipe is a separate step from the stream handshake. A
-    // serial stream that handshakes and never opens carries keepalives forever
-    // and no commands.
     m_serial->sendTracked(buildSerialOpen(m_serial->localSessionId(),
                                           m_serial->remoteSessionId(), m_serialSendSeq++, true));
 
-    // One open is not enough: an IC-9700 can accept the CI-V open, report ready,
-    // and stream nothing (then the model never resolves and scope/TX stay off).
     // Re-send the open on a timer until non-scope CI-V data flows.
     m_civDataSeen.store(false, std::memory_order_release);
     m_civOpenAttempts = 0;
@@ -1252,11 +1167,6 @@ void IcomSession::onSerialReady()
                 m_civOpenRetry->stop();
                 return;
             }
-            // Bounded. The reference retries indefinitely, but it is a headless
-            // bridge; here an unbounded 10 Hz stream of opens at a radio that is
-            // never going to answer is just noise that hides the real fault. Say
-            // so once and stop — a silent forever-retry is how "it just does not
-            // work" becomes unreportable.
             if (++m_civOpenAttempts > kCivOpenMaxAttempts) {
                 m_civOpenRetry->stop();
                 qCWarning(lcIcom)
@@ -1290,7 +1200,7 @@ void IcomSession::onSerialPayload(const QByteArray& packet)
 {
     const auto payload = serialPayload(asSpan(packet));
     if (payload.empty()) {
-        return;   // a keepalive idle, or the serial open/close echo
+        return;
     }
 
     for (const auto& raw : m_civ.feed(payload)) {
@@ -1298,12 +1208,6 @@ void IcomSession::onSerialPayload(const QByteArray& packet)
         if (!frame) {
             continue;
         }
-        // Drop our OWN commands: the radio echoes every frame on the CI-V bus, and an
-        // echo is never radio state. `from` ALONE is the test — `to` isn't reliable
-        // because setCivAddress() can move our target mid-session, and a 0x19 0x00
-        // query to broadcast 0x00 echoes as to=0x00, from=0xE0 (the echo arrives before
-        // the real reply). A radio's transceive to 0x00 still passes: its `from` is the
-        // radio's address.
         if (frame->from == kControllerAddress) {
             continue;
         }
@@ -1385,8 +1289,6 @@ void IcomSession::onTxPump()
             return;
         }
         if (m_tx.pendingBytes() < kAudioFrameBytes) {
-            // Idle. Forget the reference clock so the gap between transmissions
-            // is not counted as frames owed to the next one.
             m_txPumpClock.invalidate();
             m_txFramesSent = 0;
             return;
@@ -1397,10 +1299,6 @@ void IcomSession::onTxPump()
             (void)m_tx.trimOldestFramesTo(TxPacketizer::kLiveVoiceTrimTargetBytes);
         }
 
-        // Frames due since this stream started flowing: one on the first tick,
-        // then one per kTxPumpMs of wall clock. AudioEngine and AetherModem may
-        // submit larger blocks to build a jitter cushion; that queue depth changes
-        // nothing here while ticks arrive on time, and only lateness is paid back.
         qint64 due = 1;
         qint64 shouldHaveSent = 1;
         if (!m_txPumpClock.isValid()) {
@@ -1425,9 +1323,6 @@ void IcomSession::onTxPump()
         }
         m_txFramesSent += sent;
         if (sent < due) {
-            // The queue ran short of what the clock says is owed: the producer,
-            // not this pump, is behind. Forgive the difference rather than burst
-            // it later when the producer catches up.
             m_txFramesSent = shouldHaveSent;
         }
     }
@@ -1447,9 +1342,6 @@ int IcomSession::txAudioDrainMs() const
     if (!m_params.enableTx) {
         return 0;
     }
-    // Every codec's frame is 20 ms of audio, so pending bytes convert through
-    // the frame size regardless of sample width. The last partial or whole
-    // frame leaves on the next tick; then the radio plays out its own buffer.
     QMutexLocker txLock(&m_txMutex);
     const std::size_t pendingFrames =
         (m_tx.pendingBytes() + kAudioFrameBytes - 1) / kAudioFrameBytes;
@@ -1672,4 +1564,4 @@ QVariantMap IcomSession::transportDiagnostics() const
     return out;
 }
 
-}  // namespace AetherSDR::icom
+}
