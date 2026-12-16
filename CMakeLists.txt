@@ -2683,7 +2683,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_vita_packet_validator.c
-        ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/discovery_client.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_mode_registry.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_slice_ownership.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/digital_voice_tx_gate.c
@@ -2711,18 +2710,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/main.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/resampler.c
     )
-
-    # ThumbDV is vendored C code and is also compiled directly by its queue
-    # test, so suppress platform deprecation warnings at the source boundary.
-    if(MSVC)
-        set_source_files_properties(
-            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
-            PROPERTIES COMPILE_FLAGS "/w")
-    else()
-        set_source_files_properties(
-            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
-            PROPERTIES COMPILE_FLAGS "-w")
-    endif()
 
     add_executable(aether-dv-waveform ${DIGITAL_VOICE_WAVEFORM_SOURCES})
     set_target_properties(aether-dv-waveform PROPERTIES
@@ -2770,7 +2757,9 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         RUNTIME_OUTPUT_DIRECTORY "${DIGITAL_VOICE_WAVEFORM_RUNTIME_DIR}"
     )
     if(NOT MSVC)
-        target_compile_options(aether-dv-waveform PRIVATE -w)
+        # The vendor command and thread callbacks have fixed signatures.
+        target_compile_options(aether-dv-waveform PRIVATE
+            -Wall -Wextra -Wno-unused-parameter)
     endif()
     add_custom_command(TARGET aether-dv-waveform POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${DIGITAL_VOICE_WAVEFORM_CONFIG_DIR}"

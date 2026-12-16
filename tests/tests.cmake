@@ -471,7 +471,7 @@ foreach(_case IN ITEMS rateMatrix bandwidthAndMono negotiatedSpeakerOutput
         transitionsAndRejection queueBudgetsAndDeviceTransitions lineOutDrainCatchUp
         effects-bypass effects-EQ
         effects-NR2 effects-RN2 effects-NR4 effects-DFNR effects-MNR kiwiDeviceRateMatrix
-        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
+        processingStateReset legacyReplacementAndKiwiReset fixedProcessingDomains overflowPreservesDspHistory kiwiOverflowPreservesDspHistory revokedDelayReduction steadyOutputOverflowFade rawOverflowFade boundedNrTrim delayedOverflowBounded)
     add_test(NAME audio_engine_rates_${_case}_test
         COMMAND audio_engine_rates_test --case=${_case})
     set_tests_properties(audio_engine_rates_${_case}_test PROPERTIES TIMEOUT 120)
@@ -1318,6 +1318,29 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
             -DCRDV_DIR=${CRDV_DIR}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_crdv_manifest.cmake)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Wrap D2XX transport calls without opening a serial device.
+        add_executable(thumbdv_init_reply_test
+            tests/thumbdv_init_reply_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(thumbdv_init_reply_test PRIVATE
+            _DEFAULT_SOURCE AETHER_DSTAR_TESTING)
+        target_include_directories(thumbdv_init_reply_test BEFORE PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(thumbdv_init_reply_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_init_reply_test PRIVATE
+            LINKER:--wrap=FT_GetStatus LINKER:--wrap=FT_Read LINKER:--wrap=FT_Write)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_init_reply_test)
+        add_test(NAME thumbdv_init_reply_test COMMAND thumbdv_init_reply_test)
+    endif()
+
     add_executable(digital_voice_protocol_test
         tests/digital_voice_protocol_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_ipv4_source_filter.c
@@ -1331,6 +1354,40 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(digital_voice_protocol_test)
     add_test(NAME digital_voice_protocol_test COMMAND digital_voice_protocol_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Exercise the real helper entry point with transport startup replaced.
+        add_executable(dstar_helper_shutdown_test
+            tests/dstar_helper_shutdown_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/main.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/smartsdr_dsp_api.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(dstar_helper_shutdown_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(dstar_helper_shutdown_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV
+            ${CMAKE_SOURCE_DIR}/third_party/crdv/include)
+        target_link_libraries(dstar_helper_shutdown_test PRIVATE Threads::Threads)
+        target_link_options(dstar_helper_shutdown_test PRIVATE
+            LINKER:--wrap=tc_Init LINKER:--wrap=pause LINKER:--wrap=sigwait)
+        aether_enable_digital_voice_test_sanitizers(dstar_helper_shutdown_test)
+        set(DSTAR_SHUTDOWN_ARGS --host 127.0.0.1 --mode DSTR --underlying-mode DFM
+            --waveform-name AetherDStar --mycall N0CALL)
+        add_test(NAME dstar_helper_shutdown_test COMMAND dstar_helper_shutdown_test
+            ${DSTAR_SHUTDOWN_ARGS})
+        add_test(NAME dstar_helper_shutdown_pending_signal_test COMMAND dstar_helper_shutdown_test
+            ${DSTAR_SHUTDOWN_ARGS})
+        set_tests_properties(dstar_helper_shutdown_test dstar_helper_shutdown_pending_signal_test
+            PROPERTIES TIMEOUT 4)
+        set_tests_properties(dstar_helper_shutdown_pending_signal_test
+            PROPERTIES ENVIRONMENT "DSTAR_TEST_SIGNAL_DURING_STARTUP=1")
+    endif()
 
     add_executable(digital_voice_buffer_queue_test
         tests/digital_voice_buffer_queue_test.c
@@ -1350,6 +1407,29 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(digital_voice_buffer_queue_test)
     add_test(NAME digital_voice_buffer_queue_test COMMAND digital_voice_buffer_queue_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Wrap D2XX reads without opening a serial device.
+        add_executable(thumbdv_media_reply_test
+            tests/thumbdv_media_reply_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(thumbdv_media_reply_test PRIVATE
+            _DEFAULT_SOURCE AETHER_DSTAR_TESTING)
+        target_include_directories(thumbdv_media_reply_test BEFORE PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(thumbdv_media_reply_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_media_reply_test PRIVATE
+            LINKER:--wrap=FT_GetStatus LINKER:--wrap=FT_Read)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_media_reply_test)
+        add_test(NAME thumbdv_media_reply_test COMMAND thumbdv_media_reply_test)
+    endif()
 
     add_executable(digital_voice_slice_ownership_test
         tests/digital_voice_slice_ownership_test.c
@@ -1384,6 +1464,30 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(dstar_modem_test)
     add_test(NAME dstar_modem_test COMMAND dstar_modem_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Exercise serial request admission with injected D2XX I/O and read wakes.
+        add_executable(thumbdv_request_order_test
+            tests/thumbdv_request_order_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(thumbdv_request_order_test PRIVATE
+            _DEFAULT_SOURCE AETHER_DSTAR_TESTING)
+        target_include_directories(thumbdv_request_order_test BEFORE PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(thumbdv_request_order_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_request_order_test PRIVATE
+            LINKER:--wrap=FT_GetStatus LINKER:--wrap=FT_Read
+            LINKER:--wrap=FT_Write LINKER:--wrap=sem_post)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_request_order_test)
+        add_test(NAME thumbdv_request_order_test COMMAND thumbdv_request_order_test)
+    endif()
 
     add_executable(dstar_transmit_state_test
         tests/dstar_transmit_state_test.c
@@ -1429,6 +1533,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_output.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/gmsk_modem.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/circular_buffer.c)
+    target_compile_features(dstar_tx_path_test PRIVATE c_std_11)
     target_compile_definitions(dstar_tx_path_test PRIVATE _DEFAULT_SOURCE)
     target_include_directories(dstar_tx_path_test BEFORE PRIVATE
         $<$<BOOL:${WIN32}>:${DIGITAL_VOICE_WAVEFORM_DIR}/compat/windows>
@@ -1452,6 +1557,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         tests/vita_packet_count_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_packet_sequence.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_output.c)
+    target_compile_features(vita_packet_count_test PRIVATE c_std_11)
     target_compile_definitions(vita_packet_count_test PRIVATE _DEFAULT_SOURCE)
     target_include_directories(vita_packet_count_test BEFORE PRIVATE
         $<$<BOOL:${WIN32}>:${DIGITAL_VOICE_WAVEFORM_DIR}/compat/windows>
@@ -1465,6 +1571,29 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     add_test(NAME vita_packet_count_test COMMAND vita_packet_count_test)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Inject the serial reads and elapsed time without opening a device.
+        add_executable(thumbdv_response_deadline_test
+            tests/thumbdv_response_deadline_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c)
+        target_compile_definitions(thumbdv_response_deadline_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(thumbdv_response_deadline_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV)
+        target_link_libraries(thumbdv_response_deadline_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_response_deadline_test PRIVATE
+            LINKER:--wrap=clock_gettime LINKER:--wrap=usleep
+            LINKER:--wrap=FT_GetStatus LINKER:--wrap=FT_Read)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_response_deadline_test)
+        add_test(NAME thumbdv_response_deadline_test COMMAND thumbdv_response_deadline_test)
+    endif()
+
     add_executable(dstar_waveform_metrics_test
         tests/dstar_waveform_metrics_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/dstar_waveform_metrics.c)
@@ -1476,6 +1605,28 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(dstar_waveform_metrics_test)
     add_test(NAME dstar_waveform_metrics_test COMMAND dstar_waveform_metrics_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Inject wait-state and transport outcomes without opening a socket.
+        add_executable(digital_voice_command_admission_test
+            tests/digital_voice_command_admission_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(digital_voice_command_admission_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(digital_voice_command_admission_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(digital_voice_command_admission_test PRIVATE Threads::Threads)
+        target_link_options(digital_voice_command_admission_test PRIVATE
+            LINKER:--wrap=safe_malloc LINKER:--wrap=sem_init LINKER:--wrap=sem_destroy
+            LINKER:--wrap=send)
+        aether_enable_digital_voice_test_sanitizers(digital_voice_command_admission_test)
+        add_test(NAME digital_voice_command_admission_test COMMAND digital_voice_command_admission_test)
+    endif()
 
     add_executable(digital_voice_mode_registry_test
         tests/digital_voice_mode_registry_test.c
@@ -1497,6 +1648,38 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(digital_voice_mode_registry_test)
     add_test(NAME digital_voice_mode_registry_test COMMAND digital_voice_mode_registry_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Linker wrappers inject transport and time without opening a socket.
+        add_executable(digital_voice_command_deadline_test
+            tests/digital_voice_command_deadline_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(digital_voice_command_deadline_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(digital_voice_command_deadline_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(digital_voice_command_deadline_test PRIVATE Threads::Threads)
+        target_link_options(digital_voice_command_deadline_test PRIVATE
+            LINKER:--wrap=clock_gettime LINKER:--wrap=time
+            LINKER:--wrap=sem_timedwait LINKER:--wrap=send)
+        aether_enable_digital_voice_test_sanitizers(digital_voice_command_deadline_test)
+        add_test(NAME digital_voice_command_deadline_test COMMAND digital_voice_command_deadline_test)
+    endif()
+
+    if(UNIX)
+        add_executable(thumbdv_serial_write_test tests/thumbdv_serial_write_test.c)
+        target_compile_definitions(thumbdv_serial_write_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(thumbdv_serial_write_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_serial_write_test)
+        add_test(NAME thumbdv_serial_write_test COMMAND thumbdv_serial_write_test)
+    endif()
 
     add_executable(thumbdv_queue_test
         tests/thumbdv_queue_test.c
@@ -1527,6 +1710,22 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(thumbdv_queue_test)
     add_test(NAME thumbdv_queue_test COMMAND thumbdv_queue_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Exercise the Darwin shim with injected terminal operations and no device.
+        add_executable(thumbdv_darwin_baud_test
+            tests/thumbdv_darwin_baud_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c)
+        target_compile_definitions(thumbdv_darwin_baud_test PRIVATE _DEFAULT_SOURCE __APPLE__)
+        target_include_directories(thumbdv_darwin_baud_test PRIVATE
+            tests/fixtures/darwin-serial
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include)
+        target_link_options(thumbdv_darwin_baud_test PRIVATE
+            LINKER:--wrap=open LINKER:--wrap=close LINKER:--wrap=tcgetattr
+            LINKER:--wrap=tcsetattr LINKER:--wrap=tcflush LINKER:--wrap=ioctl)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_darwin_baud_test)
+        add_test(NAME thumbdv_darwin_baud_test COMMAND thumbdv_darwin_baud_test)
+    endif()
 endif()
 
 
@@ -7228,6 +7427,21 @@ set_tests_properties(range_slider_a11y_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     SKIP_RETURN_CODE 77)
 
+# RangeSlider minimum gap (#5745): with a gap set, a handle moved into it
+# pushes the other one; without one a handle stops at the other. Socket-free.
+add_executable(range_slider_gap_test
+    tests/range_slider_gap_test.cpp
+    src/gui/RangeSlider.cpp
+)
+target_include_directories(range_slider_gap_test PRIVATE src)
+target_link_libraries(range_slider_gap_test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets
+)
+set_target_properties(range_slider_gap_test PROPERTIES AUTOMOC ON)
+add_test(NAME range_slider_gap_test COMMAND range_slider_gap_test)
+set_tests_properties(range_slider_gap_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # RelayBar accessibility announcements (#4565): an ATU sweep debounces to one
 # settled position, and the last-published value is forgotten on focus loss so
 # a position that moved while unfocused is still announced when it returns.
@@ -10172,6 +10386,15 @@ if(UNIX)
 endif()
 set_target_properties(log_manager_file_test PROPERTIES AUTOMOC ON)
 add_test(NAME log_manager_file_test COMMAND log_manager_file_test)
+
+# Audio summaries reach the log one record per detail line, so the writer's
+# CR/LF fold never runs them together.
+add_executable(audio_summary_logger_test
+    tests/audio_summary_logger_test.cpp
+)
+target_include_directories(audio_summary_logger_test PRIVATE src)
+target_link_libraries(audio_summary_logger_test PRIVATE aethercore Qt6::Core)
+add_test(NAME audio_summary_logger_test COMMAND audio_summary_logger_test)
 
 # Windows Firewall verdicts and Fix command, and failed external-request
 # logging (aether.network). Pure logic; the COM inspection compiles on Windows

@@ -154,7 +154,7 @@ the site link to, to the PDF on the release.
 checks a log or support bundle in the browser against
 `src/components/LogAnalyzer/rules.json`. Each rule cites the source line that
 writes the message it matches and links the fix: `/<page>#<heading>` on
-Stable, or `/next/<page>#<heading>` for a page only Next has.
+Stable, or `/next/<page>#<heading>` for a page or heading only Next has.
 `snapshot_stable.py` turns each `/next/` link whose page is in the new Stable
 snapshot into a Stable link, so users of the release land on its docs. Test the
 rules with:
