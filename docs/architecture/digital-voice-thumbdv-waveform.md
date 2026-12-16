@@ -483,6 +483,12 @@ provides the small D2XX call surface that the ThumbDV code uses on top of
 normal OS serial ports. Unix-like builds use POSIX `termios`; Windows builds
 use native Win32 COM-port APIs.
 
+After identification, the helper requires each serial setup reply to match the
+command. Setting commands must report success, version readback must contain a
+bounded terminated string, and configuration readback must contain all three
+pin bytes. A rejected reply fails the initialization attempt before the helper
+publishes the device as connected.
+
 ## Historical Radio USB Diagnostic
 
 The radio-installed D-STAR rewrite originally included a clean-room legacy

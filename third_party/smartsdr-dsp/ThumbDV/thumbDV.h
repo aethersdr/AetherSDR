@@ -65,6 +65,7 @@ BOOL thumbDV_getDecodeListBuffering(void);
 int thumbDV_unlinkAudio(short * speech_out);
 
 #ifdef AETHER_DSTAR_TESTING
+BOOL thumbDV_testInitializeSerial( FT_HANDLE handle );
 void thumbDV_testReportSerialFault(const char * detail);
 BOOL thumbDV_testTakeSerialFault(char * detail, uint32 detail_size);
 void thumbDV_testInitializeQueues(void);

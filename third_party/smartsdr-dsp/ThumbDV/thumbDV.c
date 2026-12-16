@@ -783,7 +783,54 @@ int thumbDV_probeConfiguredSerial( void )
     return 0;
 }
 
-int thumbDV_processSerial( FT_HANDLE handle )
+static int _thumbDVCheckInitReply( unsigned char command,
+                                   const unsigned char * packet,
+                                   unsigned int length )
+{
+    const unsigned char * payload = packet + AMBE3000_HEADER_LEN;
+    if ( packet[3] != AMBE3000_CTRL_PKT_TYPE || length == 0U ) {
+        _thumbDVSetLastError( "Expected a DV3000 initialization response for command 0x%02X",
+                              command );
+        return FT_OTHER_ERROR;
+    }
+    if ( payload[0] != command ) {
+        _thumbDVSetLastError( "DV3000 initialization response field 0x%02X did not match command 0x%02X",
+                              payload[0], command );
+        return FT_OTHER_ERROR;
+    }
+
+    // DVSI AMBE-3000F v4.0, tables 46–97. Setup replies after disabling
+    // parity carry either a readback value or a zero command result.
+    switch ( command ) {
+    case 0x31U:
+        if ( length >= 3U && length <= 49U && payload[1] != '\0'
+             && memchr( payload + 1, '\0', length - 1U ) == payload + length - 1U ) {
+            return FT_OK;
+        }
+        break;
+    case 0x37U:
+        if ( length == 4U ) {
+            return FT_OK;
+        }
+        break;
+    default:
+        if ( length == 2U ) {
+            if ( payload[1] == 0U ) {
+                return FT_OK;
+            }
+            _thumbDVSetLastError( "DV3000 initialization response for command 0x%02X returned status 0x%02X",
+                                  command, payload[1] );
+            return FT_OTHER_ERROR;
+        }
+        break;
+    }
+
+    _thumbDVSetLastError( "Malformed DV3000 initialization response for command 0x%02X (%u payload bytes)",
+                          command, length );
+    return FT_OTHER_ERROR;
+}
+
+static int _thumbDVProcessSerial( FT_HANDLE handle, const unsigned char * init_command )
 {
     unsigned char buffer[BUFFER_LENGTH] = {0};
     unsigned int respLen;
@@ -900,6 +947,15 @@ int thumbDV_processSerial( FT_HANDLE handle )
         return FT_OTHER_ERROR;
     }
 
+    if ( init_command != NULL ) {
+        const int result = _thumbDVCheckInitReply( *init_command, buffer, respLen );
+        if ( result == FT_OK ) {
+            thumbDV_dump( ANSI_YELLOW "Serial data" ANSI_WHITE, buffer,
+                          respLen + AMBE3000_HEADER_LEN );
+        }
+        return result;
+    }
+
     respLen += AMBE3000_HEADER_LEN;
 
     packet_type = buffer[3];
@@ -944,6 +1000,11 @@ int thumbDV_processSerial( FT_HANDLE handle )
 
 
     return FT_OK;
+}
+
+int thumbDV_processSerial( FT_HANDLE handle )
+{
+    return _thumbDVProcessSerial( handle, NULL );
 }
 
 int thumbDV_unlinkAudio(short * speech_out)
@@ -1205,17 +1266,25 @@ static BOOL _initializeSerial( FT_HANDLE handle )
     };
     const uint32 lengths[] = { 6U, 5U, 5U, 17U, 6U, 7U, 6U, 7U };
     for ( uint32 i = 0U; i < sizeof( lengths ) / sizeof( lengths[0] ); i++ ) {
+        const unsigned char * command = &commands[i][AMBE3000_HEADER_LEN];
         if ( thumbDV_writeSerial( handle, commands[i], lengths[i] ) != FT_OK
-             || thumbDV_processSerial( handle ) != FT_OK ) {
+             || _thumbDVProcessSerial( handle, command ) != FT_OK ) {
             char detail[sizeof( _thumbDV_last_error )];
             snprintf( detail, sizeof( detail ), "%s", thumbDV_lastError() );
-            _thumbDVSetLastError( "ThumbDV initialization command %lu failed: %s",
-                                  (unsigned long)i, detail );
+            _thumbDVSetLastError( "ThumbDV initialization command 0x%02X failed: %s",
+                                  *command, detail );
             return FALSE;
         }
     }
     return TRUE;
 }
+
+#ifdef AETHER_DSTAR_TESTING
+BOOL thumbDV_testInitializeSerial( FT_HANDLE handle )
+{
+    return _initializeSerial( handle );
+}
+#endif
 
 static BOOL _failFastPolicy( BOOL initial_connection, const char * value )
 {
