@@ -1466,6 +1466,30 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     aether_enable_digital_voice_test_sanitizers(dstar_modem_test)
     add_test(NAME dstar_modem_test COMMAND dstar_modem_test)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Exercise serial request admission with injected D2XX I/O and read wakes.
+        add_executable(thumbdv_request_order_test
+            tests/thumbdv_request_order_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(thumbdv_request_order_test PRIVATE
+            _DEFAULT_SOURCE AETHER_DSTAR_TESTING)
+        target_include_directories(thumbdv_request_order_test BEFORE PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(thumbdv_request_order_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_request_order_test PRIVATE
+            LINKER:--wrap=FT_GetStatus LINKER:--wrap=FT_Read
+            LINKER:--wrap=FT_Write LINKER:--wrap=sem_post)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_request_order_test)
+        add_test(NAME thumbdv_request_order_test COMMAND thumbdv_request_order_test)
+    endif()
+
     add_executable(dstar_transmit_state_test
         tests/dstar_transmit_state_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/dstar_transmit_state.c

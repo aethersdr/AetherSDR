@@ -80,6 +80,7 @@ BOOL thumbDV_testConsumeDecodedResponse(void);
 BOOL thumbDV_testQueueEncodedResponse(void);
 BOOL thumbDV_testQueueDecodedResponse(void);
 uint64 thumbDV_testEncodedHeadCorrelation(void);
+uint64 thumbDV_testRefusedDecodes(void);
 uint32 thumbDV_testPendingEncodedRequests(void);
 uint32 thumbDV_testEncodeOutstanding(void);
 uint32 thumbDV_testEncodedFrameCount(void);

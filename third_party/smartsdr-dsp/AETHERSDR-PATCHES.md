@@ -138,6 +138,8 @@ Local changes:
 - Finite-checked and saturated the 24-to-8 kHz ThumbDV encoder input to signed
   16-bit PCM, and surfaced waveform VITA send failures instead of discarding
   the listener-send result.
+- Refused new serial requests at capacity and retained the generation captured
+  before the write for requests already submitted.
 - Made ThumbDV queue purging bypass playback buffering gates, tagged pending
   vocoder requests by generation to reject stale responses across TX/RX
   transitions, made response validation/insertion atomic with queue flushing,

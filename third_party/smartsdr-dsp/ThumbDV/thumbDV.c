@@ -110,6 +110,8 @@ typedef struct _thumbdv_request_generation_queue {
 } thumbdv_request_generation_queue;
 
 static pthread_mutex_t _request_generation_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t _request_submit_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64 _refused_decodes = 0U;
 static pthread_mutex_t _read_state_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t _serial_fault_lock = PTHREAD_MUTEX_INITIALIZER;
 static thumbdv_request_generation_queue _encoded_requests;
@@ -186,20 +188,14 @@ static BOOL _thumbDVTakeSerialFault( char * detail, size_t detail_size )
     return pending;
 }
 
-static void _thumbDVRequestGenerationEnqueue(
+static void _thumbDVAppendRequestLocked(
     thumbdv_request_generation_queue * queue,
+    uint32 generation,
     uint64 correlation_id ) {
-    pthread_mutex_lock( &_request_generation_lock );
-    if ( queue->count == THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH ) {
-        queue->head = ( queue->head + 1U ) % THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH;
-        queue->count--;
-        output( ANSI_YELLOW "ThumbDV: request generation queue overflow\n" ANSI_WHITE );
-    }
     const uint32 tail = ( queue->head + queue->count ) % THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH;
-    queue->values[tail].generation = queue->current;
+    queue->values[tail].generation = generation;
     queue->values[tail].correlation_id = correlation_id;
     queue->count++;
-    pthread_mutex_unlock( &_request_generation_lock );
 }
 
 static BOOL _thumbDVConsumeResponse(
@@ -1124,6 +1120,41 @@ int thumbDV_unlinkAudio(short * speech_out)
     return samples_returned;
 }
 
+static BOOL _thumbDVSubmitRequest( thumbdv_request_generation_queue * queue,
+                                  FT_HANDLE handle, unsigned char * packet,
+                                  uint32 length, uint64 correlation_id )
+{
+    // Serialize submissions while allowing replies and queue flushes during I/O.
+    pthread_mutex_lock( &_request_submit_lock );
+    pthread_mutex_lock( &_request_generation_lock );
+    const BOOL has_space = queue->count < THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH;
+    const uint32 generation = queue->current;
+    pthread_mutex_unlock( &_request_generation_lock );
+
+    if ( !has_space ) {
+        const uint64 refused = queue == &_decoded_requests ? ++_refused_decodes : 0U;
+        pthread_mutex_unlock( &_request_submit_lock );
+        if ( refused == 1U || ( refused != 0U && refused % 100U == 0U ) ) {
+            output( "AETHER_DSTAR_DIAG thumbdv_decode_queue_full count=%llu limit=%u\n",
+                    (unsigned long long)refused, (unsigned int)THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH );
+        }
+        _thumbDVSetLastError( "ThumbDV request queue is full" );
+        return FALSE;
+    }
+    if ( thumbDV_writeSerial( handle, packet, length ) != FT_OK ) {
+        pthread_mutex_unlock( &_request_submit_lock );
+        return FALSE;
+    }
+
+    // A flush during the write invalidates this reply without removing its slot.
+    pthread_mutex_lock( &_request_generation_lock );
+    _thumbDVAppendRequestLocked( queue, generation, correlation_id );
+    pthread_mutex_unlock( &_request_generation_lock );
+    sem_post( &_read_sem );
+    pthread_mutex_unlock( &_request_submit_lock );
+    return TRUE;
+}
+
 void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in_packet ) {
     unsigned char full_packet[15] = {0};
 
@@ -1138,10 +1169,8 @@ void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in
 
 //        thumbDV_dump("Just AMBE", packet_in, 9);
 //        thumbDV_dump("Encoded packet:", full_packet, 15);
-        if ( thumbDV_writeSerial( handle, full_packet, 15 ) == FT_OK ) {
-            _thumbDVRequestGenerationEnqueue( &_decoded_requests, 0U );
-            sem_post(&_read_sem);
-        }
+        ( void )_thumbDVSubmitRequest( &_decoded_requests, handle, full_packet,
+                                       sizeof( full_packet ), 0U );
     }
 }
 
@@ -1203,13 +1232,8 @@ BOOL thumbDV_submitEncode( FT_HANDLE handle,
         idx[1] = ( speech_in[i] & 0x00FF ) ;
     }
 
-    if ( thumbDV_writeSerial( handle, packet,
-                             length + AMBE3000_HEADER_LEN ) != FT_OK ) {
-        return FALSE;
-    }
-    _thumbDVRequestGenerationEnqueue( &_encoded_requests, correlation_id );
-    sem_post(&_read_sem);
-    return TRUE;
+    return _thumbDVSubmitRequest( &_encoded_requests, handle, packet,
+                                  length + AMBE3000_HEADER_LEN, correlation_id );
 }
 
 int thumbDV_takeEncoded( unsigned char * packet_out,
@@ -1585,19 +1609,31 @@ void thumbDV_testQueueDecodedFrames(uint32 count)
     }
 }
 
+static void _thumbDVEnqueueTestRequest( thumbdv_request_generation_queue * queue,
+                                       uint64 correlation_id )
+{
+    pthread_mutex_lock( &_request_submit_lock );
+    pthread_mutex_lock( &_request_generation_lock );
+    if ( queue->count < THUMBDV_REQUEST_GENERATION_QUEUE_LENGTH ) {
+        _thumbDVAppendRequestLocked( queue, queue->current, correlation_id );
+    }
+    pthread_mutex_unlock( &_request_generation_lock );
+    pthread_mutex_unlock( &_request_submit_lock );
+}
+
 void thumbDV_testEnqueueEncodedRequest(void)
 {
-    _thumbDVRequestGenerationEnqueue( &_encoded_requests, 0U );
+    _thumbDVEnqueueTestRequest( &_encoded_requests, 0U );
 }
 
 void thumbDV_testEnqueueEncodedRequestWithCorrelation(uint64 correlation_id)
 {
-    _thumbDVRequestGenerationEnqueue( &_encoded_requests, correlation_id );
+    _thumbDVEnqueueTestRequest( &_encoded_requests, correlation_id );
 }
 
 void thumbDV_testEnqueueDecodedRequest(void)
 {
-    _thumbDVRequestGenerationEnqueue( &_decoded_requests, 0U );
+    _thumbDVEnqueueTestRequest( &_decoded_requests, 0U );
 }
 
 BOOL thumbDV_testConsumeEncodedResponse(void)
@@ -1648,6 +1684,14 @@ uint64 thumbDV_testEncodedHeadCorrelation(void)
         : 0U;
     pthread_rwlock_unlock( &_encoded_list_lock );
     return correlation_id;
+}
+
+uint64 thumbDV_testRefusedDecodes(void)
+{
+    pthread_mutex_lock( &_request_submit_lock );
+    const uint64 refused = _refused_decodes;
+    pthread_mutex_unlock( &_request_submit_lock );
+    return refused;
 }
 
 uint32 thumbDV_testPendingEncodedRequests(void)
