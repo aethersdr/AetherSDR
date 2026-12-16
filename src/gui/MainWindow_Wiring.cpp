@@ -6926,13 +6926,16 @@ void MainWindow::applyZeroBeatAvailability()
     SliceModel* s = activeSlice();
     SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
     VfoWidget* target = sw ? sw->vfoWidget(s->sliceId()) : nullptr;
+    // A reconnect can reclaim the same flag without another sliceAdded.
+    // Keep its reason while the slice is temporarily outside the live map.
+    if (!target) {
+        return;
+    }
     if (m_zeroBeatFlag && m_zeroBeatFlag != target) {
         m_zeroBeatFlag->setZeroBeatUnavailableReason({});
     }
     m_zeroBeatFlag = target;
-    if (target) {
-        target->setZeroBeatUnavailableReason(reason);
-    }
+    target->setZeroBeatUnavailableReason(reason);
 }
 
 // wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently
