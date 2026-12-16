@@ -744,12 +744,7 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     m_pitchMinHz = minPitchHz;
     m_pitchMaxHz = maxPitchHz;
     m_pitchStepHz = pitchStepHz;
-    const PitchSliderSpan sliderSpan = pitchSliderSpan(minPitchHz, maxPitchHz);
-    const QSignalBlocker pitchBlocker(m_pitchSlider);
-    m_pitchSlider->setRange(sliderSpan.minHz, sliderSpan.maxHz);
-    if (m_model) {
-        m_pitchSlider->setValue(m_model->cwPitch());
-    }
+    syncPitchSlider(m_model ? m_model->cwPitch() : m_pitchSlider->value());
     m_pitchSlider->setSingleStep(pitchStepHz);
     m_pitchSlider->setPageStep(pitchStepHz * 10);
     auto* pitchValidator = qobject_cast<QIntValidator*>(
@@ -764,8 +759,26 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_pitchEdit->setAccessibleDescription(
         tr("CW sidetone pitch in Hz, %1 to %2").arg(minPitchHz).arg(maxPitchHz));
+}
+
+void PhoneCwApplet::syncPitchSlider(int pitchHz)
+{
+    const QSignalBlocker blocker(m_pitchSlider);
+    PitchSliderSpan span = pitchSliderSpan(m_pitchMinHz, m_pitchMaxHz);
+    // Include the actual pitch so the accessible value and the next wheel
+    // or arrow step start there, even outside the usual CW band.
+    const int pitch = qBound(m_pitchMinHz, pitchHz, m_pitchMaxHz);
+    span.minHz = std::min(span.minHz, pitch);
+    span.maxHz = std::max(span.maxHz, pitch);
+    // Shrinking under a moving pointer would change the drag scale mid-gesture.
+    if (m_pitchSlider->isSliderDown()) {
+        span.minHz = std::max(m_pitchMinHz, std::min(span.minHz, m_pitchSlider->minimum()));
+        span.maxHz = std::min(m_pitchMaxHz, std::max(span.maxHz, m_pitchSlider->maximum()));
+    }
+    m_pitchSlider->setRange(span.minHz, span.maxHz);
+    m_pitchSlider->setValue(pitch);
     m_pitchSlider->setAccessibleDescription(
-        pitchSliderDescription(sliderSpan, minPitchHz, maxPitchHz));
+        pitchSliderDescription(span, m_pitchMinHz, m_pitchMaxHz));
 }
 
 void PhoneCwApplet::commitCwPitch(int value)
@@ -784,7 +797,7 @@ void PhoneCwApplet::commitCwPitch(int value)
     }
     const int displayedHz = m_model && m_model->confirmsReceiveCwPitch()
         ? m_model->cwPitch() : hz;
-    m_pitchSlider->setValue(displayedHz);
+    syncPitchSlider(displayedHz);
     m_pitchEdit->setText(QString::number(displayedHz));
 }
 
@@ -915,15 +928,14 @@ void PhoneCwApplet::buildCwPanel()
         row->addWidget(lbl);
         row->addSpacing(kGap);
 
-        const PitchSliderSpan sliderSpan = pitchSliderSpan(m_pitchMinHz, m_pitchMaxHz);
         m_pitchSlider = new GuardedSlider(Qt::Horizontal);
-        m_pitchSlider->setRange(sliderSpan.minHz, sliderSpan.maxHz);
         m_pitchSlider->setSingleStep(m_pitchStepHz);
         m_pitchSlider->setPageStep(m_pitchStepHz * 10);
-        m_pitchSlider->setValue(600);
+        syncPitchSlider(600);
         m_pitchSlider->setAccessibleName(tr("CW pitch"));
-        m_pitchSlider->setAccessibleDescription(
-            pitchSliderDescription(sliderSpan, m_pitchMinHz, m_pitchMaxHz));
+        connect(m_pitchSlider, &QSlider::sliderReleased, this, [this] {
+            syncPitchSlider(m_pitchSlider->value());
+        });
         applyPrimarySliderStyle(m_pitchSlider);
         row->addWidget(m_pitchSlider, 1);
 
@@ -1522,7 +1534,7 @@ void PhoneCwApplet::syncCwFromModel()
     m_holdDelayBtn->setChecked(m_model->holdBreakInDelay());
     updateHoldDelayAffordance();
 
-    m_pitchSlider->setValue(m_model->cwPitch());
+    syncPitchSlider(m_model->cwPitch());
     if (!m_pitchEdit->hasFocus() || m_model->confirmsReceiveCwPitch())
         m_pitchEdit->setText(QString::number(m_model->cwPitch()));
 
