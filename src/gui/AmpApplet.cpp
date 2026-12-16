@@ -272,7 +272,7 @@ void AmpApplet::buildUI()
     // ── PWR row ──────────────────────────────────────────────────────────────
     m_pwrLabel = makeValueLabel(this);
     m_pwrLabel->setText("PWR");
-    m_fwdGauge = new HGauge(0.0f, 2000.0f, 1500.0f, "", "",
+    m_fwdGauge = new HGauge(0.0f, 2000.0f, 1500.0f, "", tr("watts"),
         {{0, "0"}, {500, "500"}, {1000, "1K"}, {1500, "1.5K"}, {2000, "2K"}},
         this, 1000.0f);
     m_fwdGauge->setWindowPeakEnabled(true);
@@ -297,7 +297,7 @@ void AmpApplet::buildUI()
     // not a target; yellow from 50 W, red from 75 W.
     m_drvLabel = makeValueLabel(this);
     m_drvLabel->setText("DRV");
-    m_drvGauge = new HGauge(0.0f, 100.0f, 75.0f, "", "",
+    m_drvGauge = new HGauge(0.0f, 100.0f, 75.0f, "", tr("watts"),
         {{0, "0"}, {25, "25"}, {50, "50"}, {75, "75"}, {100, "100"}},
         this, 50.0f);
     m_drvGauge->setAccessibleName(tr("Drive power"));
@@ -325,7 +325,7 @@ void AmpApplet::buildUI()
     // ── Id row ───────────────────────────────────────────────────────────────
     m_idLabel = makeValueLabel(this);
     m_idLabel->setText("Id");
-    m_idGauge = new HGauge(0.0f, 70.0f, 60.0f, "", "",
+    m_idGauge = new HGauge(0.0f, 70.0f, 60.0f, "", tr("amperes"),
         {{0, "0"}, {10, "10"}, {20, "20"}, {30, "30"}, {40, "40"}, {50, "50"}, {60, "60"}, {70, "70"}},
         this, 50.0f);
     m_idGauge->setAccessibleName(tr("Drain current"));

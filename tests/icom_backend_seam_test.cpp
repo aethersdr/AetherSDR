@@ -2,6 +2,7 @@
 // for the transport: setters enqueue on the production CI-V scheduler, the
 // dispatched frames are captured through the recording serial writer or the
 // backend's trace, and radio replies enter onCivFrame directly.
+#include "core/backends/RadioDelta.h"
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomModels.h"
@@ -13,9 +14,14 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
+#include <QObject>
 #include <QEvent>
+#include <QHostAddress>
+#include <QHostInfo>
 #include <QLoggingCategory>
+#include <QObject>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QString>
@@ -34,6 +40,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace AetherSDR;
@@ -89,6 +96,24 @@ struct IcomCivBackendTestAccess {
         b.onCivFrame(frame, generation);
     }
     static IcomSession* session(const IcomCivBackend& b) { return b.m_session.get(); }
+    static void setPeer(IcomCivBackend& b, const QHostAddress& address)
+    {
+        b.m_session->m_params.host = address;
+    }
+    struct Resolver {
+        QStringList names;
+        std::vector<IcomCivBackend::HostReply> replies;
+        std::vector<int> canceled;
+    };
+    static void injectResolver(IcomCivBackend& b, Resolver& resolver)
+    {
+        b.m_lookupHost = [&resolver](const QString& name, IcomCivBackend::HostReply reply) {
+            resolver.names.append(name);
+            resolver.replies.push_back(std::move(reply));
+            return static_cast<int>(resolver.replies.size());
+        };
+        b.m_abortHostLookup = [&resolver](int id) { resolver.canceled.push_back(id); };
+    }
     static void expectPttConfirmation(IcomCivBackend& b, bool keyed)
     {
         b.m_keyed = !keyed;
@@ -200,6 +225,14 @@ struct IcomCivBackendTestAccess {
         b.m_mode = mode;
         b.m_dataMode = data;
     }
+    static void prepareUnidentified(IcomCivBackend& b, std::uint8_t address)
+    {
+        prepare(b, "IC-705");
+        forgetIdentity(b);
+        b.m_model = &unknownModel();
+        b.m_session->setCivAddress(address);
+    }
+    static void publishDefinitions(IcomCivBackend& b) { b.publishMeterDefs(); }
     static void forgetIdentity(IcomCivBackend& b) { b.m_civReported = 0; b.m_civModelId = 0; }
     static void publishControls(IcomCivBackend& b) { b.publishModelControls(); }
     static std::uint64_t frequency(const IcomCivBackend& b) { return b.m_frequencyHz; }
@@ -318,6 +351,92 @@ std::optional<CivFrame> scopeSweep(std::uint64_t centreHz, std::uint64_t spanHz)
     body.push_back(0x00);
     body.insert(body.end(), static_cast<std::size_t>(kScopePointsIc705), 0x20);
     return parseFrame(buildFrameSub(0xA4, cmd::kScope, scope::kWaveData, body));
+}
+
+void testScopeBeforeIdentification()
+{
+    IcomCivBackend backend;
+    const auto sweep = scopeSweep(14'100'000, 100'000);
+    check(sweep.has_value(), "scope fixture parses");
+    if (!sweep) {
+        return;
+    }
+    CivFrame wide = *sweep;
+    wide.data.resize(wide.data.size() - kScopePointsIc705);
+    wide.data.insert(wide.data.end(), kScopePointsIc7851, 100);
+    wide.data.back() = 200;
+    QSignalSpy spectra(&backend, &IRadioBackend::spectrumFrameReady);
+    const auto checkWide = [&] {
+        spectra.clear();
+        Access::deliver(backend, wide);
+        const QByteArray bins = spectra.isEmpty() ? QByteArray{} : spectra.front().at(1).toByteArray();
+        check(bins.size() == kScopePointsIc7851 * static_cast<int>(sizeof(float)),
+              "pre-identity scope accepts a canonical wide sweep");
+        if (bins.size() >= static_cast<int>(sizeof(float))) {
+            float first = 0.0f;
+            float last = 0.0f;
+            std::memcpy(&first, bins.constData(), sizeof(first));
+            std::memcpy(&last, bins.constData() + bins.size() - sizeof(last), sizeof(last));
+            check(std::abs(first + 68.0f) < 0.01f && std::abs(last - 4.0f) < 0.01f,
+                  "pre-identity conversion uses the adopted 200-unit, 144 dB geometry");
+        }
+    };
+    Access::prepareUnidentified(backend, 0x8E);
+    checkWide();
+    backend.disconnectRadio();
+    Access::prepareUnidentified(backend, 0xA4);
+    Access::deliver(backend, frame(cmd::kReadId, 0, {0xA4}));
+    spectra.clear();
+    Access::deliver(backend, wide);
+    check(spectra.isEmpty(), "an identified IC-705 rejects a 689-bin sweep");
+    backend.disconnectRadio();
+    Access::prepareUnidentified(backend, 0x8E);
+    checkWide();
+}
+
+void testNativeRecallAndMeterRanges()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-705");
+    Access::setMode(backend, CivMode::Fm);
+    MemoryRecallDetails details;
+    details.sliceId = 0;
+    details.filterPreset = 2;
+    details.toneMode = QStringLiteral("off");
+    details.direction = QStringLiteral("down");
+    details.offsetHz = 600'000;
+    check(backend.applyMemoryRecallDetails(details), "first memory sets a nonzero duplex shift");
+    Access::forget(backend);
+    details.offsetHz = 0;
+    check(backend.applyMemoryRecallDetails(details)
+              && any(Access::issued(backend), [](const CivFrame& f) {
+                  return f.cmd == cmd::kSetRepeaterOffset && f.data == std::vector<std::uint8_t>{0, 0, 0};
+              }),
+          "a zero-offset duplex channel explicitly clears the previous shift");
+
+    for (const char* model : {"IC-7300MK2", "IC-7851"}) {
+        IcomCivBackend basic;
+        Access::prepare(basic, model);
+        Access::setMode(basic, CivMode::Fm);
+        basic.setSliceFmToneMode(0, QStringLiteral("ctcss_tx"));
+        const auto sent = Access::issued(basic);
+        check(!writes(sent, 0x16, 0x42).empty() && writes(sent, 0x16, 0x5D).empty(),
+              "Basic tone selection writes 16 42 without Extended 16 5D");
+    }
+
+    IcomCivBackend wide;
+    Access::prepare(wide, "IC-7851");
+    double volts = 0;
+    double comp = 0;
+    QObject::connect(&wide, &IRadioBackend::meterDefined, [&](const MeterDef& def) {
+        if (def.name == QStringLiteral("+13.8A")) {
+            volts = def.high;
+        } else if (def.name == QStringLiteral("COMPPEAK")) {
+            comp = def.high;
+        }
+    });
+    Access::publishDefinitions(wide);
+    check(volts == 52.0 && comp == 30.0, "published IC-7851 scales cover both calibrated ranges");
 }
 
 void testDisconnectRetiresSession()
@@ -982,7 +1101,15 @@ void testPassbandDecomposition()
     IcomCivBackend backend;
     Access::prepare(backend, "IC-705");
     QSignalSpy slice(&backend, &IRadioBackend::sliceChanged);
-    backend.setSliceFilter(0, 600, 2600);
+    Access::forget(backend);
+    for (const int high : {1700, 1900, 2100}) {
+        backend.requestSliceFilter(0, {400, high, SliceFilterRequest::Origin::Adaptive});
+    }
+    check(Access::issued(backend).empty() && slice.isEmpty(),
+          "adaptive filter requests leave the single receiver's saved width and published passband alone");
+    Access::forget(backend);
+    slice.clear();
+    backend.requestSliceFilter(0, {600, 2600, SliceFilterRequest::Origin::Operator});
     const auto sent = Access::issued(backend);
     const auto width = writes(sent, cmd::kSetting, settingSub::kFilterWidth);
     const auto inner = writes(sent, cmd::kLevel, level::kPbtInner);
@@ -2894,6 +3021,86 @@ void testRadioModelStandbyConsent()
     IcomSettings::reset();
 }
 
+void testConnectedPeerAddress()
+{
+    using Access = IcomCivBackendTestAccess;
+    QHostAddress published;
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-705");
+    const QHostAddress address(QStringLiteral("192.0.2.99"));
+    Access::setPeer(backend, address);
+    QObject::connect(&backend, &IRadioBackend::radioChanged, &backend, [&](const RadioDelta& delta) {
+        if (delta.peerAddress) { published = *delta.peerAddress; }
+    });
+    Access::sessionConnected(backend);
+    check(published == address, "connected identity reports the peer selected for this session");
+}
+
+void testHostnameValidationAndLookupCancel()
+{
+    using Access = IcomCivBackendTestAccess;
+    Access::Resolver resolver;
+    IcomCivBackend backend;
+    Access::injectResolver(backend, resolver);
+    QSignalSpy errors(&backend, &IRadioBackend::connectionError);
+
+    RadioConnectRequest req;
+    req.host = QStringLiteral("   ");
+    backend.connectRadio(req);
+    check(errors.size() == 1 && !Access::session(backend),
+          "empty Icom host emits connectionError without creating a session");
+
+    errors.clear();
+    req.host = QStringLiteral("bad\nhost");
+    backend.connectRadio(req);
+    check(errors.size() == 1 && !Access::session(backend),
+          "invalid control-character Icom host emits connectionError");
+
+    errors.clear();
+    req.host = QStringLiteral("::1");
+    backend.connectRadio(req);
+    check(errors.size() == 1 && errors.last().at(0).toString().contains(QStringLiteral("IPv4"))
+              && !Access::session(backend),
+          "IPv6 literal emits clear RS-BA1 IPv4-only connectionError");
+
+    errors.clear();
+    check(resolver.names.isEmpty(), "invalid and literal targets bypass the resolver");
+    req.host = QStringLiteral("Radio.Example.");
+    backend.connectRadio(req);
+    backend.connectRadio(req);
+    check(resolver.names == QStringList{QStringLiteral("radio.example"), QStringLiteral("radio.example")}
+              && resolver.canceled == std::vector<int>{1},
+          "a replacement attempt cancels the previous normalized lookup");
+    if (resolver.replies.size() != 2) { return; }
+    QHostInfo failure;
+    failure.setError(QHostInfo::HostNotFound);
+    resolver.replies[0](failure);
+    check(errors.isEmpty(), "late failure cannot retire the replacement lookup");
+    backend.disconnectRadio();
+    resolver.replies[1](failure);
+    check(resolver.canceled == std::vector<int>({1, 2}) && !Access::session(backend) && errors.isEmpty(),
+          "disconnect aborts the active lookup and rejects a late reply");
+
+    backend.connectRadio(req);
+    if (resolver.replies.size() != 3) { check(false, "lookup after disconnect"); return; }
+    QHostInfo ipv6;
+    ipv6.setAddresses({QHostAddress(QStringLiteral("2001:db8::1"))});
+    resolver.replies.back()(ipv6);
+    check(errors.size() == 1 && errors.first().first().toString().contains(QStringLiteral("IPv6"))
+              && !Access::session(backend), "IPv6-only resolution is refused before session startup");
+    errors.clear();
+    backend.connectRadio(req);
+    if (resolver.replies.size() != 4) { check(false, "lookup after IPv6 refusal"); return; }
+    resolver.replies.back()(QHostInfo{});
+    check(errors.size() == 1 && errors.first().first().toString().contains(QStringLiteral("No addresses"))
+              && !Access::session(backend), "empty resolution is distinguished from IPv6-only");
+    errors.clear();
+    backend.connectRadio(req);
+    if (resolver.replies.size() != 5) { check(false, "lookup after empty result"); return; }
+    resolver.replies.back()(failure);
+    check(errors.size() == 1 && !Access::session(backend), "current resolver errors are reported");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("icom-backend-seam-test"));
@@ -2905,6 +3112,8 @@ int main(int argc, char** argv)
     qRegisterMetaType<SliceDelta>("SliceDelta");
     qRegisterMetaType<MeterDef>("MeterDef");
 
+    testScopeBeforeIdentification();
+    testNativeRecallAndMeterRanges();
     testDisconnectRetiresSession();
     testStaleGenerationDropped();
     testStandbyDisconnectGuards();
@@ -2965,6 +3174,8 @@ int main(int argc, char** argv)
     testLeaseKeys();
     testFrequencyScrub();
     testScrubReasserts();
+    testConnectedPeerAddress();
+    testHostnameValidationAndLookupCancel();
 
     if (g_failures == 0) {
         std::printf("icom_backend_seam_test: all checks passed\n");

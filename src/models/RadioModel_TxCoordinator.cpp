@@ -289,18 +289,14 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
     if (m_txInputsStopping) {
         return false;
     }
-    if (m_txTimeout.latched()) {
-        m_txTimeout.refreshLatch();
-        publishTxTimeoutLatch(true);
-        if (m_txTimeout.latched()) {
-            if (request) {
-                noteTxTimeoutRefused(*request);
-            }
-            emitInterlockNotification(
-                tr("Transmit is held after a time-out: release every PTT input, then key again."),
-                QStringLiteral("tx-timeout-latched"));
-            return false;
+    if (refreshTxTimeoutLatch()) {
+        if (request) {
+            noteTxTimeoutRefused(*request);
         }
+        emitInterlockNotification(
+            tr("Transmit is held after a time-out: release every PTT input, then key again."),
+            QStringLiteral("tx-timeout-latched"));
+        return false;
     }
     // Fail closed: an input whose release the latch could not track is not
     // admitted. CWX is sent text and never holds (below).

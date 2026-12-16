@@ -731,7 +731,7 @@ int main(int argc, char** argv)
                                              station).value("connections").toArray();
         };
         const QJsonArray otherBefore = connections(other);
-        reconnect.setConnected(true);
+        reconnect.setConnected(true, QStringLiteral("icom:192.0.2.42"));
         const QJsonArray saved = connections(home);
         const QJsonObject entry = ConnectionWorkspace::find(saved, "frozen-manual");
         check("saved Icom reconnect updates one path in the original Location",

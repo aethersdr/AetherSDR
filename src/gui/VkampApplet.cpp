@@ -136,7 +136,7 @@ VkampApplet::VkampApplet(QWidget* parent)
     m_pwrLabel = makeValueLabel(this);
     m_pwrLabel->setText("PWR");
     m_pwrGauge = new HGauge(0.0f, Vkamp::meterFullScaleWatts(m_variant), Vkamp::ratedWatts(m_variant),
-        "", "", evenTicks(Vkamp::meterFullScaleWatts(m_variant)), this);
+        "", "W", evenTicks(Vkamp::meterFullScaleWatts(m_variant)), this);
     m_pwrGauge->setWindowPeakEnabled(true);
     m_pwrGauge->setAccessibleName(tr("Forward power"));
     auto* pwrRow = new QHBoxLayout;
@@ -153,7 +153,7 @@ VkampApplet::VkampApplet(QWidget* parent)
     // and never leaves the first sixth of the bar. kReflectedScaleFraction
     // keeps the W2000 axis at exactly the 300W this shipped with.
     m_refGauge = new HGauge(0.0f, reflectedFullScale(m_variant), reflectedFullScale(m_variant) / 2.0f,
-        "", "", evenTicks(reflectedFullScale(m_variant)), this);
+        "", "W", evenTicks(reflectedFullScale(m_variant)), this);
     m_refGauge->setAccessibleName(tr("Reflected power"));
     auto* refRow = new QHBoxLayout;
     refRow->setSpacing(4);

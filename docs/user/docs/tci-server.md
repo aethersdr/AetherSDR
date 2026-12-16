@@ -96,6 +96,11 @@ On a radio without transmit-monitor control, `mon_enable` ON and
 `mon_enable` OFF remains accepted, including to clear a monitor state left by a
 previous radio. Radios that expose monitor control keep their normal behavior.
 
+`rx_apf_enable` ON works in CW modes on radios that provide an audio peaking
+filter for the slice. Anywhere else it leaves the slice unchanged and notifies
+other clients of the slice's current APF state. `rx_apf_enable` OFF is always
+accepted.
+
 ### WSJT-X
 
 Use a WSJT-X build with TCI support (WSJT-X Improved, or WSJT-X 3.x).

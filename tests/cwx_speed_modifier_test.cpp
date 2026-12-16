@@ -136,6 +136,9 @@ int main(int argc, char** argv)
     check("tab is a word boundary — modifier after tab is recognized",
           CwxModel::expandSpeedModifiers(QStringLiteral("A\t+B"), 20, 3),
           Segs{{"A ", 20}, {"B", 23}});
+    check("a whitespace run keeps one space per character",
+          CwxModel::expandSpeedModifiers(QStringLiteral("A \t\nB"), 20, 3),
+          Segs{{"A   B", 20}});
 
     std::printf("\n%s\n",
                 g_failed == 0

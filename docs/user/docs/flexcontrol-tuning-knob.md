@@ -102,6 +102,8 @@ Radio Setup lists actions by their internal names:
 | WheelCwSpeed | Knob adjusts keyer speed |
 | WheelPower | Knob adjusts RF power |
 
+**ToggleApf** and **WheelApf** work in CW modes on radios that provide an audio peaking filter for the active slice.
+
 ## Known issues
 
 - Pressing the knob always returns it to tuning, even when the knob button is bound to another action such as MOX ([#2350](https://github.com/aethersdr/AetherSDR/issues/2350)).
