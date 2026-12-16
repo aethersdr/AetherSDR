@@ -18,7 +18,7 @@ enum class ToggleTribe { Accent, Success, Warning };
 | Tribe | Semantic | Root-scope checked-bg | Per-applet override? |
 |---|---|---|---|
 | **Accent**  | Generic on / off, mode selectors | `color.accent.dim`         | yes — TX red / RX green / comp amber |
-| **Success** | Enable, activate, connect        | `color.background.success` | no  — semantic colour is the point |
+| **Success** | Enable, activate, connect        | `color.background.success` (Default Dark: `#004a33`) | no  — semantic colour is the point |
 | **Warning** | Caution, armed, high-stakes      | `color.background.warning` | no  — semantic colour is the point |
 
 Pick a tribe by what the toggled state *means*, not by what colour it
@@ -40,14 +40,21 @@ color.toggle.accent.background.checked    ← color.accent.dim
 color.toggle.accent.foreground.checked    ← color.accent
 color.toggle.accent.border.checked        ← color.accent
 
-color.toggle.success.background.checked   ← color.background.success
-color.toggle.success.foreground.checked   ← color.accent.success
+color.toggle.success.background.checked   ← color.background.success (Default Dark: literal #004a33, #7322)
+color.toggle.success.foreground.checked   ← color.accent.success (Default Light: literal #146634, #7322)
 color.toggle.success.border.checked       ← color.accent.success
 
 color.toggle.warning.background.checked   ← color.background.warning
 color.toggle.warning.foreground.checked   ← color.accent.warning
 color.toggle.warning.border.checked       ← color.accent.warning
 ```
+
+The arrows show each token's origin. Two Success tokens are bundled as
+literals so the checked label meets WCAG AA 4.5:1 against its fill
+(#7322): Default Dark's `success.background.checked` is `#004a33`, a
+deeper green than `color.background.success`, and Default Light's
+`success.foreground.checked` is `#146634`, darker than
+`color.accent.success`. `tests/theme_manager_test.cpp` guards the ratio.
 
 The `color.background.warning` primitive is **new in this PR** —
 introduced for tribe symmetry with the existing

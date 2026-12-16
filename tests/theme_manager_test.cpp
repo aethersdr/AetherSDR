@@ -413,7 +413,7 @@ int main(int argc, char** argv)
         EXPECT_EQ(tm.color("color.toggle.accent.background.checked").name().toLower(),
                   QString("#0070c0"));   // {color.blue.700}
         EXPECT_EQ(tm.color("color.toggle.success.background.checked").name().toLower(),
-                  QString("#006040"));   // color.background.success
+                  QString("#004a33"));   // literal, deeper than color.background.success (#7322)
         EXPECT_EQ(tm.color("color.toggle.warning.background.checked").name().toLower(),
                   QString("#5a3a0a"));   // color.background.warning (new primitive)
     }
@@ -442,7 +442,7 @@ int main(int argc, char** argv)
         EXPECT_TRUE(tm.isOverriddenAt("applet/comp", "color.toggle.accent.background.checked"));
         // Success + Warning tribes — semantic, no per-applet shift.
         EXPECT_EQ(tm.colorAt("applet/tx",  "color.toggle.success.background.checked").name().toLower(),
-                  QString("#006040"));
+                  QString("#004a33"));
         EXPECT_EQ(tm.colorAt("applet/tx",  "color.toggle.warning.background.checked").name().toLower(),
                   QString("#5a3a0a"));
         EXPECT_TRUE(!tm.isOverriddenAt("applet/tx", "color.toggle.success.background.checked"));
@@ -1886,6 +1886,40 @@ int main(int argc, char** argv)
                     EXPECT_TRUE(contrast(theme.color(QStringLiteral("color.text.primary")), fill) >= 4.5);
                 }
             }
+        }
+        EXPECT_TRUE(theme.setActiveTheme(originalTheme));
+    }
+
+    // Checked Success toggles (WNB, CAT enable, KiwiDX, ...) carry text, so
+    // their label must meet WCAG AA 4.5:1 against the checked fill in both
+    // bundled themes (#7322). The border is non-text and needs only 3:1.
+    {
+        auto& theme = ThemeManager::instance();
+        const QString originalTheme = theme.activeTheme();
+        const auto luminance = [](const QColor& color) {
+            const auto linear = [](double value) {
+                return value <= 0.04045 ? value / 12.92
+                    : std::pow((value + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+                + 0.0722 * linear(color.blueF());
+        };
+        const auto contrast = [&](const QColor& a, const QColor& b) {
+            const double first = luminance(a);
+            const double second = luminance(b);
+            return (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
+        };
+        for (const QString& name : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+            EXPECT_TRUE(theme.setActiveTheme(name));
+            const QColor fill = theme.color(QStringLiteral("color.toggle.success.background.checked"));
+            const QColor text = theme.color(QStringLiteral("color.toggle.success.foreground.checked"));
+            const QColor border = theme.color(QStringLiteral("color.toggle.success.border.checked"));
+            EXPECT_TRUE(fill.isValid() && fill.alpha() == 255);
+            EXPECT_TRUE(text.isValid() && text.alpha() == 255);
+            EXPECT_TRUE(contrast(text, fill) >= 4.5);
+            EXPECT_TRUE(contrast(border, fill) >= 3.0);
+            // Some dialogs draw canon ink on the same fill.
+            EXPECT_TRUE(contrast(theme.color(QStringLiteral("color.canon.ink")), fill) >= 4.5);
         }
         EXPECT_TRUE(theme.setActiveTheme(originalTheme));
     }
