@@ -232,6 +232,7 @@ class UlanziDialBackend;
 #endif
 class CwxPanel;
 class DvkPanel;
+class MicInputLevelController;
 class VoiceKeyerController;
 #ifdef HAVE_RADE
 class RADEEngine;
@@ -769,6 +770,13 @@ private:
     void refreshTxMicReadyIndicators(); // MainWindow_DspApplets.cpp
     void noticeVoiceKeyWithoutInput(); // MainWindow_DspApplets.cpp
     NoInputVoiceKeyNotice m_noInputVoiceKeyNotice;
+    void wireMicInputLevel();          // MainWindow_DspApplets.cpp
+    bool computerMicVoiceKeyed() const; // MainWindow_DspApplets.cpp
+    void showMicInputNotice(const QString& message, bool canRaise,
+                            const QByteArray& deviceId); // MainWindow_DspApplets.cpp
+    void openRaiseInputLevel(const QByteArray& forDevice = {}); // MainWindow_DspApplets.cpp
+    void openSystemSoundSettings();    // MainWindow_DspApplets.cpp
+    MicInputLevelController* m_micInputLevel{nullptr};
     // Binds the Flex-shaped voice controls — PROC and its NOR/DX/DX+ level — to
     // the client-side compressor on a backend that modulates on this host, and
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.

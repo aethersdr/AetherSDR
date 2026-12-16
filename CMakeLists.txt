@@ -1051,6 +1051,7 @@ set(CORE_SOURCES
     src/core/AudioEngine.cpp
     src/core/TxCaptureBuffer.cpp
     src/core/TxMicChannelNormalizer.cpp
+    src/core/OsInputVolume.cpp
     src/core/TxVoiceProcessor.cpp
     src/core/ChannelStripPresets.cpp
     src/core/AetherRxProfiles.cpp
@@ -1579,6 +1580,7 @@ set(GUI_SOURCES
     src/gui/CanonSurface.cpp
     src/gui/PanadapterHeader.cpp
     src/gui/FramelessMessageBox.cpp
+    src/gui/MicInputLevelController.cpp
     src/gui/ProfileManagerDialog.cpp
     src/gui/SettingsBrowserDialog.cpp
     src/gui/ProfileImportExportDialog.cpp
