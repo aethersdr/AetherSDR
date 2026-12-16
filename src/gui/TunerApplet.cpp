@@ -11,7 +11,6 @@
 
 #include <QAccessible>
 #include <QActionGroup>
-#include <QApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
@@ -790,34 +789,6 @@ void TunerApplet::setDirectFailureReason(const QString& reason)
     updateSourceIndicator(m_directConnected);
 }
 
-void TunerApplet::announceDirectConnectionLost()
-{
-    constexpr int kRepeatedDirectLossIntervalMs = 10000;
-    if (!QAccessible::isActive()) {
-        return;
-    }
-    const bool radioRelay = hasRadioRelay();
-    // A flapping direct link can reconnect while the same fallback is in use.
-    if (radioRelay == m_lastDirectLossHadRelay && m_directLossAnnouncement.isValid()
-        && !m_directLossAnnouncement.hasExpired(kRepeatedDirectLossIntervalMs)) {
-        return;
-    }
-    m_lastDirectLossHadRelay = radioRelay;
-    m_directLossAnnouncement.start();
-
-    QWidget* target = window();
-    if (!target->isVisible() && QApplication::activeWindow()) {
-        target = QApplication::activeWindow();
-    }
-    const QString message = radioRelay
-        ? tr("Tuner Genius XL direct connection lost. Control is available through the radio.")
-        : tr("Tuner Genius XL connection lost");
-    QAccessibleAnnouncementEvent event(target, message);
-    using Politeness = QAccessible::AnnouncementPoliteness;
-    event.setPoliteness(radioRelay ? Politeness::Polite : Politeness::Assertive);
-    QAccessible::updateAccessibility(&event);
-}
-
 void TunerApplet::setRadioModelName(const QString& model)
 {
     if (m_radioModelName == model) return;
@@ -1124,7 +1095,15 @@ void TunerApplet::setTunerModel(TunerModel* model)
 {
     if (m_model == model) return;
     m_model = model;
+    m_lossAnnouncement.reset();
     if (!m_model) return;
+
+    connect(m_model, &TunerModel::directConnectionLost, this, [this]() {
+        const bool relay = hasRadioRelay();
+        m_lossAnnouncement.report(this, relay, relay
+            ? tr("Tuner Genius XL direct connection lost. Control is available through the radio.")
+            : tr("Tuner Genius XL connection lost."));
+    });
 
     // State changes → refresh UI
     connect(m_model, &TunerModel::stateChanged, this, &TunerApplet::syncFromModel);
@@ -1153,8 +1132,6 @@ void TunerApplet::setTunerModel(TunerModel* model)
 
     connect(m_model, &TunerModel::directConnectionChanged,
             this, &TunerApplet::updateSourceIndicator);
-    connect(m_model, &TunerModel::directConnectionLost,
-            this, &TunerApplet::announceDirectConnectionLost);
     updateSourceIndicator(m_model->hasDirectConnection());
 
     // The direct info response identifies the 3-way antenna switch.

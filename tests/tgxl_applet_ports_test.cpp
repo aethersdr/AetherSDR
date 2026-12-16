@@ -156,11 +156,19 @@ void testDirectLossAnnouncement()
     CHECK(announcementTarget == &window);
     if (!lossAnnouncements.isEmpty()) {
         CHECK(lossAnnouncements.constLast() ==
-              qMakePair(QStringLiteral("Tuner Genius XL connection lost"), Politeness::Assertive));
+              qMakePair(QStringLiteral("Tuner Genius XL connection lost."), Politeness::Assertive));
     }
     connect();
     PeripheralConnectionTestAccess::close(connection);
     CHECK(lossAnnouncements.size() == 1);
+
+    // A hidden top-level panel falls back to the active application window.
+    QWidget alternate;
+    alternate.show();
+    window.hide();
+    alternate.activateWindow();
+    settle();
+    CHECK(QApplication::activeWindow() == &alternate);
 
     // A surviving radio relay remains usable and changes urgency.
     model.setHandle(QStringLiteral("0x2000"));
@@ -168,6 +176,7 @@ void testDirectLossAnnouncement()
     connect();
     PeripheralConnectionTestAccess::close(connection);
     CHECK(lossAnnouncements.size() == 2);
+    CHECK(announcementTarget == &alternate);
     if (!lossAnnouncements.isEmpty()) {
         CHECK(lossAnnouncements.constLast() ==
               qMakePair(QStringLiteral("Tuner Genius XL direct connection lost. Control is available through the radio."),

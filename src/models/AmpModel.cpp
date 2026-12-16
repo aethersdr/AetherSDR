@@ -50,6 +50,7 @@ void AmpModel::setDirectConnection(PgxlConnection* conn)
         emit alertChanged(m_alert);
     });
 
+    connect(m_directConn, &PgxlConnection::connectionLost, this, &AmpModel::directConnectionLost);
     connect(m_directConn, &PgxlConnection::disconnected, this, [this]() {
         // Everything below came from a device we can no longer see. A frozen
         // band or bias claims the amplifier is set up a way we have stopped

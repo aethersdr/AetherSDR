@@ -20,6 +20,8 @@
 #include "core/backends/AmpDelta.h"
 
 #include <QApplication>
+#include <QAccessible>
+#include <QScopeGuard>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QFontMetrics>
@@ -753,7 +755,23 @@ int main(int argc, char** argv)
     //
     // The strips stop being refreshed, so they are emptied rather than left
     // claiming a band the amplifier may have moved off.
+    using Politeness = QAccessible::AnnouncementPoliteness;
+    static QList<QPair<QString, Politeness>> notices;
+    const bool wasActive = QAccessible::isActive();
+    const auto oldHandler = QAccessible::installUpdateHandler([](QAccessibleEvent* event) {
+        if (event->type() == QAccessible::Announcement) {
+            const auto* notice = static_cast<const QAccessibleAnnouncementEvent*>(event);
+            notices.append({notice->message(), notice->politeness()});
+        }
+    });
+    const auto restore = qScopeGuard([=]() {
+        QAccessible::installUpdateHandler(oldHandler);
+        QAccessible::setActive(wasActive);
+    });
+    QAccessible::setActive(true);
     PeripheralConnectionTestAccess::tcpClosed(conn);
+    CHECK(notices.size() == 1 && notices.first() ==
+          qMakePair(QStringLiteral("Power Genius XL connection lost."), Politeness::Assertive));
     CHECK(!model.hasPortInfo());
     QCoreApplication::processEvents();
     CHECK(!rowShows(portA, QStringLiteral("40")));
@@ -769,7 +787,25 @@ int main(int argc, char** argv)
             CHECK(!k->isVisible());
     }
 
+    const auto reconnect = [&] {
+        conn.connectToPgxl(QStringLiteral("127.0.0.1"));
+        receive("V3.8.9\n");
+        CHECK(conn.isConnected());
+    };
+    applet.setRadioConnected(true);
+    reconnect();
+    PeripheralConnectionTestAccess::tcpClosed(conn);
+    CHECK(notices.size() == 2 && notices.last() ==
+          qMakePair(QStringLiteral("Power Genius XL direct connection lost. Control is available through the radio."),
+                    Politeness::Polite));
+    reconnect();
+    PeripheralConnectionTestAccess::tcpClosed(conn);
+    CHECK(notices.size() == 2);
+    applet.setRadioConnected(false);
+    reconnect();
     conn.disconnect();
+    PeripheralConnectionTestAccess::tcpClosed(conn);
+    CHECK(notices.size() == 2);
 
     if (g_failures == 0) {
         std::printf("pgxl_panel_test: all checks passed\n");

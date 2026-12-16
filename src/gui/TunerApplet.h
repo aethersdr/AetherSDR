@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralLossAnnouncement.h"
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QString>
@@ -111,7 +113,6 @@ private:
     void applyDensity();
     void applyDensityAtScale(qreal scale);
     void updateSourceIndicator(bool direct);
-    void announceDirectConnectionLost();
     void applySourceIndicatorStyle(qreal scale);
     bool hasRadioRelay() const;
     // One uniform scale for every metric, from how much room the panel has.
@@ -212,8 +213,7 @@ private:
     QLabel*      m_sourceLabel{nullptr}; // "● DIRECT", "● RADIO", or "● OFFLINE"
     bool         m_directConnected{false};
     QString      m_directFailureReason;
-    QElapsedTimer m_directLossAnnouncement;
-    bool          m_lastDirectLossHadRelay{false};
+    PeripheralLossAnnouncement m_lossAnnouncement;
     // Tuner alerts ("LOW RF POWER", "Tuned SWR: 1.13:1") cover the whole applet in
     // both presentations; a child raised over it, not in any layout. The tuner sends
     // the text and later an empty frame, so duration is the device's (~1.9 s after

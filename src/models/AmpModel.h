@@ -126,6 +126,7 @@ public:
     void setOperate(bool on);
 
 signals:
+    void directConnectionLost();
     void presenceChanged(bool present);                       // amp detected / lost
     void stateChanged();                                      // operate changed
     void telemetryUpdated(const QMap<QString, QString>& kvs); // raw amp KVS for the GUI
