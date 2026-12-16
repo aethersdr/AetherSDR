@@ -266,7 +266,7 @@ constexpr std::array<FeatureEvidence, 18> kIc705Evidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-705 CI-V Reference Guide 2020, command 17"},
     {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
-     "IC-705 CI-V Reference Guide p.5, commands 14 09, 14 0C, 16 47"},
+     "IC-705 CI-V Reference Guide p.4, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-705 CI-V Reference Guide 2020; live tone/level/offset/XFC proof"},
     {IcomFeature::FmRepeaterExtended, EvidenceKind::OfficialGuide,
@@ -338,7 +338,7 @@ constexpr std::array<FeatureEvidence, 16> kIc9700Evidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-9700 CI-V A7508-3EX-4 pp.4-5,13, commands 14 0C and 17"},
     {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
-     "IC-9700 CI-V A7508-3EX-4 pp.5-6, commands 14 09, 14 0C, 16 47"},
+     "IC-9700 CI-V A7508-3EX-4 pp.4-5, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-9700 CI-V Reference Guide 2019; PR #5149 live trace"},
     {IcomFeature::FmRepeaterExtended, EvidenceKind::OfficialGuideAndLiveHardware,
@@ -367,14 +367,14 @@ constexpr std::array<FeatureEvidence, 3> kIc7300Evidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-7300 Full Manual A7292-4EX-12 pp.19-3,19-4,19-13, commands 14 0C and 17"},
     {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
-     "IC-7300 Full Manual A7292-4EX-12, commands 14 09, 14 0C, 16 47"},
+     "IC-7300 Full Manual A7292-4EX-12 p.19-3, commands 14 09, 14 0C, 16 47"},
 }};
 
 constexpr std::array<FeatureEvidence, 2> kIc905Evidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-905 CI-V A7711-9EX-2 pp.4-5,17, commands 14 0C and 17"},
     {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
-     "IC-905 CI-V A7711-9EX-2 p.5, commands 14 09, 14 0C, 16 47"},
+     "IC-905 CI-V A7711-9EX-2 p.4, commands 14 09, 14 0C, 16 47"},
 }};
 
 }
