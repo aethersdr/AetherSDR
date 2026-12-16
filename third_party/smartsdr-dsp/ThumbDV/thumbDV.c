@@ -1006,8 +1006,6 @@ int thumbDV_unlinkAudio(short * speech_out)
 }
 
 void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in_packet ) {
-    uint32 i = 0;
-
     unsigned char full_packet[15] = {0};
 
     if ( packet_in != NULL && bytes_in_packet >= THUMBDV_DSTAR_AMBE_BYTES && handle != NULL ) {
@@ -1017,11 +1015,7 @@ void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in
         full_packet[3] = 0x01;
         full_packet[4] = 0x01;
         full_packet[5] = 0x48;
-        uint32 j = 0;
-
-        for ( i = 0, j = 8  ; i < 9 ; i++ , j-- ) {
-            full_packet[i + 6] = packet_in[i];
-        }
+        memcpy( full_packet + 6U, packet_in, THUMBDV_DSTAR_AMBE_BYTES );
 
 //        thumbDV_dump("Just AMBE", packet_in, 9);
 //        thumbDV_dump("Encoded packet:", full_packet, 15);
