@@ -1502,6 +1502,28 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     aether_enable_digital_voice_test_sanitizers(digital_voice_mode_registry_test)
     add_test(NAME digital_voice_mode_registry_test COMMAND digital_voice_mode_registry_test)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Linker wrappers inject transport and time without opening a socket.
+        add_executable(digital_voice_command_deadline_test
+            tests/digital_voice_command_deadline_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(digital_voice_command_deadline_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(digital_voice_command_deadline_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(digital_voice_command_deadline_test PRIVATE Threads::Threads)
+        target_link_options(digital_voice_command_deadline_test PRIVATE
+            LINKER:--wrap=clock_gettime LINKER:--wrap=time
+            LINKER:--wrap=sem_timedwait LINKER:--wrap=send)
+        aether_enable_digital_voice_test_sanitizers(digital_voice_command_deadline_test)
+        add_test(NAME digital_voice_command_deadline_test COMMAND digital_voice_command_deadline_test)
+    endif()
+
     add_executable(thumbdv_queue_test
         tests/thumbdv_queue_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
