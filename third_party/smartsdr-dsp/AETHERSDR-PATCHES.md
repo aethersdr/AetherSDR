@@ -51,6 +51,9 @@ Local changes:
 - Removed unused Linux packet-socket and TCP includes and their compatibility
   headers. The radio API socket uses standard TCP socket interfaces. The VITA
   listeners still use the Ethernet frame size to bound UDP receive buffers.
+- On Linux, the helper sets `no_new_privs` and clears effective, permitted,
+  and inheritable capabilities before serial or network access. It exits
+  with `AETHER_DV_ERROR` if it cannot apply these restrictions.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
 - Added an Apple-only shim for unnamed POSIX semaphores. The helper resolves
