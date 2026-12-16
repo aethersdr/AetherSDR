@@ -145,6 +145,9 @@ registration is harmless because the following create transaction remains the
 authority.
 
 The `waveform create` response supplies named input and output stream IDs.
+The helper holds all four IDs until the radio accepts the filter settings and
+the bound UDP port. The listener and scheduler read the completed map as a
+single snapshot. If a setup command fails, the map stays empty.
 Current FlexRadio `waveform-sdk` source records all four IDs but explicitly notes
 that packets cannot be sent successfully on the advertised output IDs; its VITA
 sender replies on the corresponding input stream ID. The maintained FreeDV Flex
