@@ -1761,8 +1761,15 @@ void RadioModel::wireBackendReceiverState()
                                     << sliceId << "from previous session";
                 m_slices.append(s);
                 s->setControlPolicy(m_backend->receiveControlPolicy());
-                s->setNrsLevelMaximum(backendCapabilities().nrsLevelControl
+                const RadioCapabilities caps = backendCapabilities();
+                s->setNrsLevelMaximum(caps.nrsLevelControl
                     .value_or(RadioCapabilities::NrsLevelControl{}).levelMaximum);
+                const QPointer<RadioModel> owner(this);
+                const QPointer<SliceModel> source(s);
+                s->setAdaptiveFilterAvailable(caps.filterControlForSlice(sliceId).presets.isEmpty());
+                if (!owner || !source || generation != m_backendReceiverGeneration || slice(sliceId) != s) {
+                    return;
+                }
                 s->applyChanges(mapped);
                 m_meterModel.setActiveTxSlice(activeTxSliceNum());
                 refreshTxPowerLimit();
@@ -2278,11 +2285,11 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<SliceAgcRequest>();
     qRegisterMetaType<AgcThresholdMode>();
     connect(this, &RadioModel::infoChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::licenseFeaturesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::capabilitiesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::infoChanged,
             this, &RadioModel::panNoiseFloorRangeAvailabilityChanged);
     connect(this, &RadioModel::licenseFeaturesChanged,
@@ -10293,12 +10300,8 @@ bool RadioModel::recallCachedMemory(int index)
     if (memory.step > 0)
         target->applyRecalledStepHz(memory.step);
 
-    // Tune BEFORE applying the repeater configuration.  The IC-705 has a
-    // documented frequency-change quirk that can clear repeater tone, so a
-    // recall that enabled tone and tuned afterwards looked correct in the UI
-    // while the radio had silently disabled it.  The grouped seam verb below
-    // writes tone enable last and always re-applies the complete memory, even
-    // when its values happen to equal the previous channel's model snapshot.
+    // Tuning can clear the IC-705 tone enable. Reapply the active repeater
+    // settings after tuning, with tone enable last even for unchanged values.
     if (memory.freq > 0.0)
         target->setFrequency(memory.freq);
 
@@ -10330,12 +10333,20 @@ bool RadioModel::recallCachedMemory(int index)
                     << index;
                 return false;
             }
-            // Publish the optimistic repeater state only after the backend has
-            // accepted and queued the complete command plan.
+            // A native recall writes only the active registers. Preserve the
+            // other values until the radio reports a change.
+            const QString access = toneMode.trimmed().toLower();
+            const bool txTone = access == "ctcss_tx" || access == "ctcss_txrx"
+                || access == "ctcss_tx_dtcs_rx";
+            const bool rxTone = access == "ctcss_rx" || access == "ctcss_txrx"
+                || access == "dtcs_tx_ctcss_rx";
+            const bool dtcs = access == "dtcs_tx" || access == "dtcs_txrx"
+                || access == "ctcss_tx_dtcs_rx" || access == "dtcs_tx_ctcss_rx";
             target->applyRecalledFmRepeaterState(
-                direction, offsetMhz, toneMode, memory.toneValue,
-                memory.rxToneValue, memory.dtcsCode,
-                memory.dtcsTxReverse, memory.dtcsRxReverse);
+                direction, direction == "simplex" ? target->fmRepeaterOffsetFreq() : offsetMhz,
+                toneMode, txTone ? details.txToneHz : target->fmToneValue().toDouble(),
+                rxTone ? details.rxToneHz : 0.0, dtcs ? details.dtcsCode : -1,
+                details.dtcsTxReverse, details.dtcsRxReverse);
         } else {
             target->applyRecalledFmRepeater(direction, offsetMhz, toneMode, toneHz);
         }
@@ -11001,7 +11012,12 @@ void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
     }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> source(s);
-    s->m_autoAgcThresholdSupported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const RadioCapabilities caps = backendCapabilities();
+    s->m_autoAgcThresholdSupported = caps.autoAgcThresholdControl.has_value();
+    s->setAdaptiveFilterAvailable(caps.filterControlForSlice(s->sliceId()).presets.isEmpty());
+    if (!owner || !source) {
+        return;
+    }
     s->m_agcCalibrationAuthority = [owner, source] {
         return owner && source && owner->isConnected() && !owner->m_stagingReceiveModels
             && owner->slice(source->sliceId()) == source.data();
@@ -11147,9 +11163,11 @@ QString RadioModel::panNoiseFloorRangeUnavailableReason() const
     return {};
 }
 
-void RadioModel::refreshAutoAgcThresholdAvailability()
+void RadioModel::refreshSliceReceiveAvailability()
 {
-    const bool supported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const QPointer<RadioModel> alive(this);
+    const RadioCapabilities caps = backendCapabilities();
+    const bool supported = caps.autoAgcThresholdControl.has_value();
     QList<QPointer<SliceModel>> sources;
     sources.reserve(m_slices.size());
     for (SliceModel* source : m_slices) {
@@ -11159,6 +11177,11 @@ void RadioModel::refreshAutoAgcThresholdAvailability()
         if (source && source->m_autoAgcThresholdSupported != supported) {
             source->m_autoAgcThresholdSupported = supported;
             emit source->agcThresholdModeChanged();
+            if (!alive) { return; }
+        }
+        if (source) {
+            source->setAdaptiveFilterAvailable(caps.filterControlForSlice(source->sliceId()).presets.isEmpty());
+            if (!alive) { return; }
         }
     }
     emit autoAgcThresholdAvailabilityChanged();

@@ -161,6 +161,12 @@ constexpr std::array<std::string_view, 2> kIc9700PreampLabels{
     "OFF", "P.AMP INT"};
 constexpr std::array<AttenStep, 2> kHfAttenuatorSteps{{
     {"OFF", 0}, {"20 dB", 20}}};
+constexpr std::array<AttenStep, 8> kIc7851AttenuatorSteps{{
+    {"OFF", 0}, {"3 dB", 3}, {"6 dB", 6}, {"9 dB", 9},
+    {"12 dB", 12}, {"15 dB", 15}, {"18 dB", 18}, {"21 dB", 21},
+}};
+constexpr std::array<std::string_view, 9> kIc7300Mk2Modes{
+    "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
 constexpr std::array<std::string_view, 10> kIc705Modes{
     "USB", "LSB", "CW", "CWL", "AM", "FM", "DFM", "WFM", "DIGU", "DIGL"};
 constexpr std::array<std::string_view, 1> kIc705ReceiveOnlyModes{"WFM"};
@@ -205,8 +211,10 @@ constexpr std::array<FeatureEvidence, 7> kDualReceiverEvidence{{
      "IC-7610 A7380-7EX-4 and IC-7760 A7788-8EX-2, commands 12/29 and antenna TYPE SET"},
 }};
 constexpr std::array<std::string_view, 9> kDualReceiverModes{
-    "LSB", "USB", "CW", "CWR", "AM", "FM", "DIGL", "DIGU", "DFM"};
-constexpr std::array<FeatureEvidence, 7> kIc785xEvidence{{
+    "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
+constexpr std::array<FeatureEvidence, 13> kIc785xEvidence{{
+    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 A7205H-1EX-3 pp.18-3,18-4,18-13, commands 14 0C and 17"},
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual edition 3, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -215,12 +223,22 @@ constexpr std::array<FeatureEvidence, 7> kIc785xEvidence{{
      "IC-7850/7851 edition 3, 26 MAIN/SUB DATA OFF/D1/D2/D3 and FIL1/FIL2/FIL3"},
     {IcomFeature::ModulationInput, EvidenceKind::OfficialGuide,
      "IC-7850/7851 SET 0062-0066; LAN output 0056"},
-    {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
-     "IC-7850/7851 A7205H-1EX-3 pp.18-3,18-4,18-13, commands 14 0C and 17"},
+    {IcomFeature::TxBandwidth, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 instruction manual edition 3, 16 58 and SET 0019-0021, 0320"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual edition 3, commands 12/29 and SET 0306-0308"},
+    {IcomFeature::DialLock, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 instruction manual edition 3, 16 50 / 29 rr 16 50"},
+    {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 instruction manual edition 3, 16 42 and 1B 00"},
+    {IcomFeature::FmRepeaterCtcssRx, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 instruction manual edition 3, 16 42/43 and 1B 00/01"},
+    {IcomFeature::TxFrequencyCheck, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 instruction manual edition 3, 1C 02/03"},
+    {IcomFeature::MemoryChannels, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 instruction manual edition 3, command 1A 00 single-VFO memory records"},
 }};
 constexpr std::array<ModulationInputChoice, 6> kIc7610LanChoice{{
     {0x00, "MIC", ModSourceMic}, {0x01, "ACC", ModSourceAccessory},
@@ -303,8 +321,8 @@ constexpr std::array<FeatureEvidence, 15> kIc7300Mk2Evidence{{
      "DTCS and mixed tone access not documented for IC-7300MK2"},
     {IcomFeature::FmRepeaterExtendedReadback, EvidenceKind::None,
      "extended repeater readback is not attested"},
-    {IcomFeature::FmRepeaterCtcssRx, EvidenceKind::None,
-     "not activated: preserve the proven IC-7300MK2 basic repeater path"},
+    {IcomFeature::FmRepeaterCtcssRx, EvidenceKind::OfficialGuide,
+     "IC-7300MK2 CI-V Reference Guide, 16 42/43 and 1B 00/01"},
     {IcomFeature::TxFrequencyCheck, EvidenceKind::OfficialGuide,
      "IC-7300MK2 CI-V Reference Guide, 1C 02/03"},
     {IcomFeature::DialLock, EvidenceKind::OfficialGuide,
@@ -637,6 +655,8 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .attenuatorUpperExclusiveHz = 74'800'000,
         .modes = kIc705Modes,
         .receiveOnlyModes = kIc705ReceiveOnlyModes,
+        .hasCompositeSquelch = true,
+        .needsDelayedRepeaterReadback = true,
     };
     static const IcomModelProfile kIc7110Profile{
         .supportedBringup = true,
@@ -716,6 +736,9 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .networkConfiguration = NetworkConfigurationProfile{102, 103, 104, 107},
         .preampLabels = kHfPreampLabels,
         .attenuatorSteps = kHfAttenuatorSteps,
+        .modes = kIc7300Mk2Modes,
+        .hasCompositeSquelch = true,
+        .useMk2CwSpeedTable = true,
     };
     static const IcomModelProfile kIc7610Profile{
         .supportedBringup = true,
@@ -741,14 +764,33 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
     };
     static const IcomModelProfile kIc785xProfile{
         .supportedBringup = true,
-        .guideRevision = "IC-7850/7851 edition 3 and 1.40 supplement; modern scope profile",
+        .cwPitchStepHz = 5,
+        .speechProcessorLevelMaximum = 10,
+        .speechProcessorLabel = "COMP",
+        .guideRevision = "IC-7850/7851 edition 3 and 1.40/1.41 supplements; modern scope profile",
         .features = kIc785xEvidence,
         .modulation = ModulationProfile{61, -1, 62, 63, 64, 0x09, 0, kIc785xModChoices},
         .dualReceiver = DualReceiverProfile{56, {64, 65, 66}, 144.0, -20.0, 20.0, false},
+        .txBandwidth = TxBandwidthProfile{kTbwLowIc705, kTbwHigh, 19, 20, 21, 320},
+        .fmRepeater = FmRepeaterProfile{FmRepeaterDialect::Basic,
+                                        kToneSquelchFmAccessModes,
+                                        false, true, true, false, true, true},
         .cwTextKeyer = CwTextKeyerProfile{},
         .antennaRouting = AntennaRoutingProfile{4, {306, 307, 308}, -1, true},
+        .setMenu = SetMenuProfile{309, 155},
         .scope = ScopeCommandProfile{true, true, true, true, true, 0, ScopeEdgeTable::Hf60, true},
+        .meters = MeterCalibrationProfile{
+            .calibration = MeterCalibration::Ic7851,
+            .currentFullScaleAmps = 15.0,
+            .hasPaCurrentTelemetry = true,
+            .voltageFullScaleVolts = 52.0,
+        },
+        .memory = MemoryProfile{MemoryDialect::Ic7851, -1, -1, 1, 99, false, "Group"},
+        .networkConfiguration = NetworkConfigurationProfile{170, 171, 172, 175},
+        .preampLabels = kHfPreampLabels,
+        .attenuatorSteps = kIc7851AttenuatorSteps,
         .modes = kDualReceiverModes,
+        .hasCompositeSquelch = true,
     };
     static const IcomModelProfile kUnprofiled{};
     static const IcomModelProfile kIc7300Profile{

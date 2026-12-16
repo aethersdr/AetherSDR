@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -184,11 +185,29 @@ const FmRepeaterProfile* ctcssRxProfileFor(const IcomModel* model) noexcept
         return nullptr;
     }
     const IcomModelProfile& profile = profileFor(*model);
+    // Only the Extended dialect encodes receive access in 16 5D.
     if (!profile.supports(IcomFeature::FmRepeaterCtcssRx) || !profile.fmRepeater
+        || profile.fmRepeater->dialect != FmRepeaterDialect::Extended
         || !profile.fmRepeater->hasTxCtcss || !profile.fmRepeater->hasRxCtcss) {
         return nullptr;
     }
     return &*profile.fmRepeater;
+}
+
+const MemoryProfile* recallableMemoryProfile(const IcomModel* model) noexcept
+{
+    if (!model) {
+        return nullptr;
+    }
+    const auto& memory = profileFor(*model).memory;
+    // IC-7851 import requires native D1/D2/D3 recall. The current
+    // MemoryRecallDetails carries only a boolean DATA flag.
+    return memory && memory->dialect != MemoryDialect::Ic7851 ? &*memory : nullptr;
+}
+
+bool hasThirtyDbCompression(MeterCalibration calibration) noexcept
+{
+    return calibration == MeterCalibration::Ic7300Mk2 || calibration == MeterCalibration::Ic7851;
 }
 
 bool supportsTransmitFrequencyCheck(const IcomModel* model) noexcept
@@ -476,7 +495,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
 
     c.hasDownwardExpander = false;
     c.alcMeterUnit = QStringLiteral("Percent");
-    c.compressionMaximumDb = profile.meters.calibration == MeterCalibration::Ic7300Mk2
+    c.compressionMaximumDb = hasThirtyDbCompression(profile.meters.calibration)
         ? 30.0f : 25.0f;
     c.hasAgcThreshold = false;
     c.agcModes = profile.selectedBandDualwatch ? QStringList{}
@@ -556,8 +575,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.hasMultiClientSessions = false;
     c.alwaysUseClientSideSpots = true;
     c.hasRadioSideWaterfallAutoBlack = false;
-    const MemoryProfile* memory = m_model && profileFor(*m_model).memory
-        ? &*profileFor(*m_model).memory : nullptr;
+    const MemoryProfile* memory = recallableMemoryProfile(m_model);
     c.persistsMemories = false;
     c.canWriteMemories = false;
     c.canApplyMemories = false;
@@ -990,7 +1008,8 @@ void IcomCivBackend::disconnectRadio()
         m_session.release()->deleteLater();
     }
     m_rxResampler.reset();
-    m_scope.reset();
+    m_scope = ScopeDecoder{};
+    m_scopeCal = ScopeCalibration{};
     m_receivers = {};
     m_antennaConnectorModes = {1, -1, -1, -1};
     m_rxAntennaConnectorMode = -1;
@@ -1233,11 +1252,11 @@ int IcomCivBackend::queueMemorySnapshot(const MemoryProfile& profile, int select
 
 void IcomCivBackend::refreshMemories(const QString& groupName)
 {
-    if (m_memoryRefreshActive || !m_session || !m_model
-        || !profileFor(*m_model).memory) {
+    const MemoryProfile* supported = recallableMemoryProfile(m_model);
+    if (m_memoryRefreshActive || !m_session || !supported) {
         return;
     }
-    const MemoryProfile& memory = *profileFor(*m_model).memory;
+    const MemoryProfile& memory = *supported;
     if (m_memoryImportSource.isEmpty()) {
         qCWarning(lcIcomCiv)
             << "memory sync refused: RS-BA1 supplied no stable radio identity";
@@ -1369,6 +1388,7 @@ bool IcomCivBackend::adoptCivIdentity(std::uint8_t address, std::uint8_t modelId
     geometry.maxAmplitude = m_model->scopeMaxAmplitude > 0
         ? m_model->scopeMaxAmplitude : kScopeMaxAmplitude;
     m_scope = ScopeDecoder(geometry);
+    m_scopeCal.spanDb = ScopeCalibration::forGeometry(geometry).spanDb;
     if (hasDualReceivers()) {
         initializeDualReceivers();
     } else {
@@ -2418,10 +2438,12 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     const auto sweep = m_scope.feed(frame);
     warnScopeRejection(m_scope);
     if (sweep) {
-        ScopeGeometry geom;
-        geom.points = m_model->scopePoints ? m_model->scopePoints : kScopePointsIc705;
-        geom.maxAmplitude = m_model->scopeMaxAmplitude ? m_model->scopeMaxAmplitude
-                                                       : kScopeMaxAmplitude;
+        // Before identity the decoder can recognize a canonical sweep.
+        // Keep the radio's current reference level when the geometry changes.
+        const ScopeGeometry& geom = m_scope.geometry();
+        if (!m_scope.geometryLocked()) {
+            m_scopeCal.spanDb = ScopeCalibration::forGeometry(geom).spanDb;
+        }
         if (profileFor(*m_model).scope.mainSubSelector && sweep->selector != m_scopeSelector) {
             if (m_scopeSelectorSeenAtMs
                 && nowMs() - *m_scopeSelectorSeenAtMs < kScopeSelectorSwitchMs) {
@@ -3324,10 +3346,11 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         if (!frame.hasSub)
             return;
         if (frame.sub == 0x00) {
-            if (!m_model || !profileFor(*m_model).memory) {
+            const MemoryProfile* supported = recallableMemoryProfile(m_model);
+            if (!supported) {
                 return;
             }
-            const MemoryProfile& profile = *profileFor(*m_model).memory;
+            const MemoryProfile& profile = *supported;
             const std::optional<IcomMemoryChannel> memory =
                 decodeMemory(profile.dialect, frame.data);
             if (!memory) {
@@ -4771,7 +4794,9 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
 
 void IcomCivBackend::requestSliceFilter(int receiver, const SliceFilterRequest& request)
 {
-    if (hasDualReceivers() && request.origin == SliceFilterRequest::Origin::ModeNormalization) {
+    // The width command edits the saved FIL slot on both single and dual receivers.
+    if (request.origin == SliceFilterRequest::Origin::Adaptive
+        || (hasDualReceivers() && request.origin == SliceFilterRequest::Origin::ModeNormalization)) {
         return;
     }
     setSliceFilter(receiver, request.lowHz, request.highHz);
@@ -5780,8 +5805,7 @@ void IcomCivBackend::setSliceFmRepeaterOffset(int receiver, double hz)
 
 bool IcomCivBackend::applyMemoryRecallDetails(const MemoryRecallDetails& details)
 {
-    const MemoryProfile* memory = m_model && profileFor(*m_model).memory
-        ? &*profileFor(*m_model).memory : nullptr;
+    const MemoryProfile* memory = recallableMemoryProfile(m_model);
     if (!memory || !m_session) {
         return false;
     }
@@ -5843,7 +5867,9 @@ bool IcomCivBackend::applyMemoryRecallDetails(const MemoryRecallDetails& details
     }
     m_filter = details.filterPreset;
     m_dataMode = details.dataMode;
-    m_repeaterOffsetHz = static_cast<int>(std::lround(details.offsetHz / 100.0) * 100.0);
+    if (wireDirection != RepeaterOffsetDirection::Simplex) {
+        m_repeaterOffsetHz = static_cast<int>(std::lround(details.offsetHz / 100.0) * 100.0);
+    }
     m_repeaterOffsetDirection = wireDirection;
     m_repeaterAccess = access->second;
     for (const std::vector<std::uint8_t>& frame : *frames) {
@@ -6283,13 +6309,16 @@ QVariantList IcomCivBackend::controlMap() const
         m.insert(QStringLiteral("rawRange"),
                  QStringLiteral("%1..%2").arg(c.rawLow).arg(c.rawHigh));
         const icom::NeutralRange neutral = icom::publishedNeutralRange(*m_model, c);
+        const bool compressor = c.id == "comp.level";
+        const std::int64_t neutralHigh = compressor ? profile.speechProcessorLevelMaximum : neutral.high;
+        const QString unit = compressor && neutralHigh == 100 ? QStringLiteral("%") : sv(c.neutralUnit);
         m.insert(QStringLiteral("neutralRange"),
-                 c.neutralUnit.empty()
+                 unit.isEmpty()
                      ? QString()
                      : QStringLiteral("%1..%2 %3")
                            .arg(static_cast<qlonglong>(neutral.low))
-                           .arg(static_cast<qlonglong>(neutral.high))
-                           .arg(sv(c.neutralUnit)));
+                           .arg(static_cast<qlonglong>(neutralHigh))
+                           .arg(unit));
         m.insert(QStringLiteral("seamVerb"), sv(c.seamVerb));
         m.insert(QStringLiteral("uiTarget"), sv(c.uiTarget));
         m.insert(QStringLiteral("readAtConnect"), c.readAtConnect);
@@ -6550,6 +6579,10 @@ QVariantList IcomCivBackend::meterMap() const
                 r.insert(QStringLiteral("basis"),
                          QStringLiteral("derived: relative Po percent x active-band rated watts"));
             }
+        } else if (m.id == MeterId::Comp && hasThirtyDbCompression(profile.meters.calibration)) {
+            high = 30.0;
+        } else if (m.id == MeterId::Vd) {
+            high = profile.meters.voltageFullScaleVolts;
         } else if (m.id == MeterId::Id) {
             high = profile.meters.currentFullScaleAmps;
         }
@@ -7539,9 +7572,10 @@ void IcomCivBackend::publishMeterDefs()
             } else {
                 d.high = curve.back().value;
             }
-        } else if (s.id == MeterId::Comp
-                   && profileFor(*m_model).meters.calibration == MeterCalibration::Ic7300Mk2) {
+        } else if (s.id == MeterId::Comp && hasThirtyDbCompression(calibration)) {
             d.high = 30.0;
+        } else if (s.id == MeterId::Vd) {
+            d.high = profileFor(*m_model).meters.voltageFullScaleVolts;
         } else if (s.id == MeterId::Id) {
             d.high = profileFor(*m_model).meters.currentFullScaleAmps;
         }
@@ -7604,6 +7638,7 @@ void IcomCivBackend::onLinkTick()
     out.rxPackets = rxPackets;
     out.rxPacketsLost = s.serial.rxLost + s.audio.rxLost;
     out.rttMs = s.control.rttMs;
+    out.jitterMs = s.control.jitterMs;
 
     m_link = out;
     emit linkStatsUpdated(out);

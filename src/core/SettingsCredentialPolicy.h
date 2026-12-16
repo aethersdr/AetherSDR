@@ -6,10 +6,8 @@
 namespace AetherSDR {
 
 // The single source of truth for which settings names are credentials (RFC
-// #4603: QtKeychain is the only persistent credential store). Consumers:
-//   - AppSettings: the XML-import exodus and the setValue() guard
-//   - SettingsSanitizer: exact-name redaction alongside the shape regex
-//   - the --config CLI: refuses to create a credential row
+// #4603: QtKeychain is the only persistent credential store). The code that
+// enforces it is listed in docs/agents/settings.md.
 namespace SettingsCredentialPolicy {
 
 // Legacy flat settings keys that hold a credential. Keychain service for all

@@ -1,4 +1,5 @@
 #include "core/backends/icom/IcomControls.h"
+#include "core/backends/icom/CivCodec.h"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +31,28 @@ int speechProcessorLevelFromRaw(int maximum, int raw) noexcept
         return step;
     }
     return step <= 4 ? 0 : (step <= 7 ? 1 : 2);
+}
+
+static_assert(kNoiseReductionMaxStep == kNrStepMax);
+
+int noiseReductionStepFromRaw(int raw) noexcept
+{
+    return rawToNrStep(raw);
+}
+
+int noiseReductionRawFromStep(int step) noexcept
+{
+    return nrStepToRaw(step);
+}
+
+int noiseReductionPercentFromRaw(int raw) noexcept
+{
+    return nrRawToPercent(raw);
+}
+
+int noiseReductionRawFromPercent(int percent) noexcept
+{
+    return nrPercentToRaw(percent);
 }
 
 namespace {
@@ -188,8 +211,7 @@ constexpr std::array kSpecs = {
                 Plane::Slice, Encoding::Level255, Wiring::Both,
                 0, 255, "%", 0, 100,
                 "setSliceNoiseReduction", "dspNRBtn", true,
-                "Only pushed while NR is enabled: the register survives the "
-                "function being switched off."},
+                "The slice exposes percent. Sent only while noise reduction is enabled."},
     ControlSpec{"cw.pitch", 0x14, 0x09, true, "CW pitch",
                 Plane::Transmit, Encoding::Level255, Wiring::Both,
                 0, 255, "Hz", 300, 900,
@@ -219,10 +241,11 @@ constexpr std::array kSpecs = {
                 "the notch is off, so the marker and the notch agree on enable."},
     ControlSpec{"comp.level", 0x14, 0x0E, true, "Speech compressor level",
                 Plane::Transmit, Encoding::Level255, Wiring::Both,
-                0, 255, "%", 0, 100,
+                0, 255, "step", 0, 10,
                 "setSpeechProcessor", "txProcBtn", true,
-                "Two registers make one operator control: 16 44 is the enable, "
-                "this is how hard."},
+                "11 hardware steps (0..10) on IC-705/IC-7300MK2/IC-7851 returning "
+                "bucket midpoints 11..244 (continuous 0..100% on IC-9700). "
+                "16 44 is the enable; this is the compression level."},
     ControlSpec{"nb.level", 0x14, 0x12, true, "Noise blanker level",
                 Plane::Slice, Encoding::Level255, Wiring::Both,
                 0, 255, "%", 0, 100,
@@ -265,9 +288,15 @@ constexpr std::array kSpecs = {
                 Plane::Slice, Encoding::OnOff, Wiring::Both,
                 0, 1, "on/off", 0, 1,
                 "setSliceFmToneMode", "vfoFmToneContainer", true,
-                "CTCSS transmit tone only. Written last during memory recall "
-                "because an IC-705 frequency change can clear the enable.",
+                "CTCSS transmit tone only. Mutually exclusive with 16 43 TSQL "
+                "on Basic-dialect radios.",
                 IcomFeature::FmRepeaterBasic},
+    ControlSpec{"repeater.tsql", 0x16, 0x43, true, "Tone squelch enable",
+                Plane::Slice, Encoding::OnOff, Wiring::Declared,
+                0, 1, "on/off", 0, 1,
+                "", "", false,
+                "Basic-dialect tone squelch needs a separate 16 43 switch.",
+                IcomFeature::FmRepeaterCtcssRx},
     ControlSpec{"repeater.access", 0x16, 0x5D, true,
                 "FM repeater access selector",
                 Plane::Slice, Encoding::Enum, Wiring::DecodeOnly,
@@ -519,6 +548,12 @@ constexpr std::array kSpecs = {
                 "00 not accessed/accessing, 01 succeeded, 02 failed.",
                 IcomFeature::GpsTimeConfiguration},
 
+    // ---- Identity / power ------------------------------------------------
+    ControlSpec{"squelch.composite", 0x15, 0x05, true, "Composite squelch status",
+                Plane::Meter, Encoding::OnOff, Wiring::Declared,
+                0, 1, "on/off", 0, 1,
+                "", "", false,
+                "Composite squelch includes the active tone or digital squelch."},
     ControlSpec{"id", 0x19, 0x00, true, "Transceiver ID",
                 Plane::Radio, Encoding::None, Wiring::Both,
                 0, 255, "civ-addr", 0, 255,
@@ -617,6 +652,21 @@ NeutralRange publishedNeutralRange(const IcomModel& model, const ControlSpec& sp
 bool controlSupported(const IcomModel& model, const IcomModelProfile& profile,
                       const ControlSpec& spec) noexcept
 {
+    if (spec.id == "squelch.composite") {
+        return profile.hasCompositeSquelch;
+    }
+    if (spec.id == "repeater.tsql") {
+        return profile.supports(IcomFeature::FmRepeaterCtcssRx)
+            && profile.fmRepeater
+            && profile.fmRepeater->dialect == FmRepeaterDialect::Basic;
+    }
+    if (spec.id == "repeater.access.ctcss"
+        || (spec.id == "repeater.tone.rx"
+            && spec.requiredFeature == IcomFeature::FmRepeaterCtcssRx)) {
+        return profile.supports(IcomFeature::FmRepeaterCtcssRx)
+            && profile.fmRepeater
+            && profile.fmRepeater->dialect == FmRepeaterDialect::Extended;
+    }
     if (spec.requiredFeature == IcomFeature::Scope) {
         return model.hasScope;
     }

@@ -4,8 +4,8 @@
 //
 // Log line format (src/core/AsyncLogWriter.cpp formatLine):
 //   [HH:mm:ss.zzz] LVL category: message
-// LVL is DBG, INF, WRN, CRT or FTL. A message can span several lines; the
-// continuation lines have no prefix and belong to the line above.
+// LVL is DBG, INF, WRN, CRT or FTL. Older logs may contain continuation lines
+// without a prefix.
 
 export const SEVERITIES = ['problem', 'warning', 'info'];
 

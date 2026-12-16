@@ -548,6 +548,21 @@ appears exactly once, as a **root**, never nested under its `QObject` parent
 even when it has one. Walk `roots` to find them; do not expect to reach a
 floated pan (or a parented context menu) by descending from `MainWindow`.
 
+For a read-only audit of accessible names, run `python3 tools/audit_a11y_tree.py`
+or `python3 tools/automation_validate.py --a11y`. Open the panel or dialog to
+inspect before running the command. The audit checks visible focusable widgets
+and buttons exposed by Qt accessibility, including controls created when a
+device becomes available. Qt can derive a name from button text or an associated
+label. The report lists missing names and identifies disabled controls. Pass
+`--json FILE` to save the report for comparison.
+
+The scripts request `{"cmd":"dumpTree","action":"accessibility"}`. That mode
+adds `accessibilityAudit` to the reply and `accessibilityNamed` to each widget
+that was checked. Both fields are Boolean. Use the JSON request or the
+audit scripts. The positional `dumpTree` command returns the ordinary tree.
+A name derived from button text counts as present, even for a symbol. Review
+symbol-only names manually for clarity.
+
 Each `<node>`:
 
 ```jsonc
@@ -1350,6 +1365,16 @@ remains available in supported modes.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate
 
+The bridge refuses `radiocert tx` and `radiocert all` without TX permission.
+When the backend reports it cannot transmit, the transmit block attempts no key:
+it skips the transmit dial setup (`control-plane`) and `preconditions`, and
+`dsp-liveness`, `rf`, `carrier-suppression`, `sideband` and `lifecycle` each
+report `status: "skipped"` with the reason in `observation` and an empty
+`measured`. `keyRefusals` stays 0. In `radiocert all` the tune block then files
+`control-plane` itself. On a transmit-capable radio, a key the radio declines (a
+band limit, an interlock, or permission revoked mid-run) is still counted in
+`keyRefusals`.
+
 The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
 `tone=<dBFS>` (−60 to −3) sets that level for both, and every other keyed stage
 keeps −20. The run never raises the level or the drive by itself, and the
@@ -1389,9 +1414,27 @@ verification on a separate receiver.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
-`radiocert meters [freqMhz] [sql=<MHz>]` runs three non-keying stages before its
-keyed ones. With bridge TX permission off, every key is refused and counted in
-`keyRefusals`, and these three still run:
+`radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below, then
+`meter-scale` and `control-effect`, then the meter inventory. `meter-scale` and
+the mic-gain half of `control-effect` key; the RF gain and AGC-T half of
+`control-effect` only receives. When the radio is disconnected, the backend is
+receive-only, or the run has no transmit authorization (bridge TX permission
+off), the run skips the keyed work and the transmit dial setup and
+`preconditions` stages that prepare it:
+
+- `meter-scale` reports `status: "skipped"` with the reason in `observation` and
+  an empty `measured`.
+- `control-effect` still runs its RF gain probe and reports
+  `micGainExercised: false` with the reason in `micGainNotExercised`. It writes
+  no mic gain.
+- The inventory names the reason for any transmit meter it could not judge.
+
+A run that skips its keyed work from the start (this, or a `tx` or `all` run on
+a receive-only backend) applies no RF power clamp, so
+`rfPowerClampedFromPercent` is null, and `radio.frequencyMhz` and `radio.mode`
+name the dial the keyed work would have used. The check repeats before
+`meter-scale` and before the mic-gain half, so `radiocert all` skips them for the
+same reasons, for example on a receive-only backend.
 
 | Stage | What it does | Concern when |
 |---|---|---|
@@ -5676,7 +5719,7 @@ audio devices require separate hardware validation.
 | `agentActivity` | — | Report operator-visible activity on a held connection (JSON text, empty to release) |
 | `ping` | — | liveness check → app + version + build identity + whether a token is required |
 | `verbs` | — | list every bridge verb with aliases and help (this table) |
-| `dumpTree` | — | serialize the full widget tree as JSON |
+| `dumpTree` | — | serialize the full widget tree as JSON (action accessibility adds audit fields) |
 | `repaintScheduling` | — | repaintScheduling <on\|off> — compare display-paced window repaint delivery; does not change radio state |
 | `floors` | — | per-pan measured noise + display floor (dBm) |
 | `gauge` | `gauges` | gauge [<target>] — value, peak and painted fraction of one gauge, or every gauge when no target is given |

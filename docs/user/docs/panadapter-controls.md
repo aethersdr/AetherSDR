@@ -239,6 +239,8 @@ radio status. Enabling full duplex does not start a transmission.
 ## Using the applet panel
 
 The applet panel holds the radio controls (S-Meter, RX, TX, Phone, P/CW, EQ and many more).
+Screen readers identify the scrollable area as **Applet panel**. In **EQ**,
+**Reset equalizer bands** sets all bands in the selected RX or TX view to 0 dB.
 
 ### Showing, hiding and moving the panel
 
