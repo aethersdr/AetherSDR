@@ -282,11 +282,14 @@ void AmpModel::applyChanges(const AmpDelta& d)
     if (d.removed) {
         // Clear only if it's our amp (matches the original removal semantics —
         // leaves m_ip/m_operate untouched; consumers gate on present()).
-        if (d.handle == m_handle) {
+        if (!m_handle.isEmpty() && d.handle == m_handle) {
             m_handle.clear();
             m_present = false;
             m_model.clear();
             emit presenceChanged(false);
+            if (!hasDirectConnection()) {
+                emit relayConnectionLost();
+            }
         }
         return;
     }

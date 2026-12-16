@@ -667,6 +667,11 @@ void AmpApplet::setAmpModel(AmpModel* model)
     m_lossAnnouncement.reset();
     if (!m_model) return;
 
+    connect(m_model, &AmpModel::relayConnectionLost, this, [this]() {
+        if (m_radioConnected) {
+            m_lossAnnouncement.report(this, false, tr("Power Genius XL connection lost."));
+        }
+    });
     connect(m_model, &AmpModel::directConnectionLost, this, [this]() {
         const bool relay = hasRadioRelay();
         m_lossAnnouncement.report(this, relay, relay
@@ -1649,6 +1654,9 @@ void AmpApplet::setRadioConnected(bool connected)
 
 void AmpApplet::updateSourceIndicator()
 {
+    m_lossAnnouncement.observe(this, m_directConnected, hasRadioRelay(), m_directConnected
+        ? tr("Power Genius XL direct connection restored.")
+        : tr("Power Genius XL control restored through the radio."));
     using PeripheralConnectionSource::Source;
     const Source source = m_directConnected ? Source::Direct
         : hasRadioRelay() ? Source::Radio : Source::Offline;

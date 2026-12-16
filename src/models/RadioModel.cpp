@@ -1258,7 +1258,7 @@ void RadioModel::setupBackend(const QString& family)
             [this](const AmpDelta& delta) {
         // A TGXL's removal also arrives on the amplifier wire.
         if (delta.removed && !delta.handle.isEmpty() && delta.handle == m_tunerModel.handle()) {
-            m_tunerModel.setHandle({});
+            m_tunerModel.removeRadioRelay();
         }
         m_amplifier.applyChanges(delta);
         // AMP meters reach the amplifier by matching its handle.

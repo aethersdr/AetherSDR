@@ -182,6 +182,26 @@ void testDirectLossAnnouncement()
               qMakePair(QStringLiteral("Tuner Genius XL direct connection lost. Control is available through the radio."),
                         Politeness::Polite));
     }
+
+    model.removeRadioRelay();
+    CHECK(lossAnnouncements.size() == 3 && lossAnnouncements.last().second == Politeness::Assertive);
+    model.setHandle(QStringLiteral("0x2000"));
+    settle(1150);
+    CHECK(lossAnnouncements.size() == 4 && lossAnnouncements.last() ==
+          qMakePair(QStringLiteral("Tuner Genius XL control restored through the radio."), Politeness::Polite));
+    model.removeRadioRelay();
+    CHECK(lossAnnouncements.size() == 5 && lossAnnouncements.last().second == Politeness::Assertive);
+    connect();
+    settle(1150);
+    CHECK(lossAnnouncements.size() == 6 && lossAnnouncements.last() ==
+          qMakePair(QStringLiteral("Tuner Genius XL direct connection restored."), Politeness::Polite));
+    PeripheralConnectionTestAccess::close(connection);
+    CHECK(lossAnnouncements.size() == 7 && lossAnnouncements.last().second == Politeness::Assertive);
+    model.setHandle(QStringLiteral("0x2000"));
+    model.setHandle({});
+    applet.setRadioConnected(false);
+    settle(1150);
+    CHECK(lossAnnouncements.size() == 7);
 }
 
 }  // namespace

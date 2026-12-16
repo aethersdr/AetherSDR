@@ -801,11 +801,22 @@ int main(int argc, char** argv)
     reconnect();
     PeripheralConnectionTestAccess::tcpClosed(conn);
     CHECK(notices.size() == 2);
+    AmpDelta removed;
+    removed.handle = d.handle;
+    removed.removed = true;
+    model.applyChanges(removed);
+    CHECK(notices.size() == 3 && notices.last().second == Politeness::Assertive);
+    model.applyChanges(d);
+    CHECK(spin([&] { return notices.size() == 4; }));
+    CHECK(notices.size() == 4 && notices.last() ==
+          qMakePair(QStringLiteral("Power Genius XL control restored through the radio."), Politeness::Polite));
+    model.applyChanges(removed);
+    CHECK(notices.size() == 5 && notices.last().second == Politeness::Assertive);
     applet.setRadioConnected(false);
     reconnect();
     conn.disconnect();
     PeripheralConnectionTestAccess::tcpClosed(conn);
-    CHECK(notices.size() == 2);
+    CHECK(notices.size() == 5);
 
     if (g_failures == 0) {
         std::printf("pgxl_panel_test: all checks passed\n");
