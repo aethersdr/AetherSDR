@@ -96,7 +96,11 @@ Docked in the applet panel, the TUN applet (title "TGXL") shows:
 Messages from the tuner appear across the applet for as long as the tuner
 shows them: after a successful tune it shows the SWR it settled on
 (`Tuned SWR: 1.15:1`), and a tune that could not run says why.
-Screen readers announce mode changes and successful tune results without
+Through the radio relay, **Measured SWR** reports only a fresh reading
+from that tune. The relay does not report whether tuning succeeded. Pressing
+**STOP** or losing the tuner cancels the reading.
+
+Screen readers announce mode changes, measurements and successful direct tune results without
 interrupting speech. Tuner warnings interrupt speech, even when the applet is
 hidden or focus is elsewhere.
 

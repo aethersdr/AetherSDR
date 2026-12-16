@@ -15,6 +15,7 @@
 #include "gui/HGauge.h"
 #include "gui/TunerApplet.h"
 #include "models/TunerModel.h"
+#include "models/MeterModel.h"
 #include "core/TgxlConnection.h"
 #include "core/backends/TunerDelta.h"
 
@@ -112,12 +113,36 @@ void recordAnnouncement(QAccessibleEvent* event)
     }
 }
 
+void attachMeter(MeterModel& meter, TunerApplet& applet)
+{
+    meter.setTgxlHandle(0x2000);
+    MeterDef def;
+    def.source = "AMP";
+    def.sourceIndex = 0x2000;
+    def.index = 17;
+    def.name = "FWD";
+    def.unit = "dBm";
+    meter.defineMeter(def);
+    def.index = 18;
+    def.name = "RL";
+    def.unit = "dB";
+    meter.defineMeter(def);
+    applet.setMeterModel(&meter);
+    QObject::connect(&meter, &MeterModel::tgxlMetersChanged, &applet, &TunerApplet::setRadioMeters);
+}
+
+void poweredSample(MeterModel& meter)
+{
+    settle(5);
+    meter.updateValues({17, 18}, {47 * 128, 20 * 128});
+}
+
 class RelayTranslator final : public QTranslator {
 public:
     bool isEmpty() const override { return false; }
     QString translate(const char*, const char* source, const char*, int) const override
     {
-        if (QLatin1String(source) == QLatin1String("Tuned SWR: %1:1")) {
+        if (QLatin1String(source) == QLatin1String("Measured SWR: %1:1")) {
             return QStringLiteral("ROS mesuré : %1:1");
         }
         return {};
@@ -141,6 +166,7 @@ void testTunerAnnouncements()
     QPushButton other(QStringLiteral("Other control"), &window);
     TgxlConnection connection;
     TunerModel model;
+    MeterModel meter;
     PeripheralConnectionTestAccess::injectTransport(connection);
     TunerDelta initial;
     initial.handle = QStringLiteral("0x2000");
@@ -149,6 +175,7 @@ void testTunerAnnouncements()
     model.applyChanges(initial);
     model.setDirectConnection(&connection);
     TunerApplet applet(&window);
+    attachMeter(meter, applet);
     applet.setTunerModel(&model);
     layout.addWidget(&other);
     layout.addWidget(&applet);
@@ -219,7 +246,7 @@ void testTunerAnnouncements()
         delta.tuning = active;
         model.applyChanges(delta);
         if (active) {
-            applet.setRadioMeters(60.0f, 1.42f);
+            poweredSample(meter);
         }
     };
     tune(true);
@@ -261,7 +288,22 @@ void testTunerAnnouncements()
     tune(true);
     tune(false);
     settle(650);
-    checkLatest(1, QStringLiteral("ROS mesuré : 1.42:1"), Politeness::Polite);
+    checkLatest(1, QStringLiteral("ROS mesuré : 1.22:1"), Politeness::Polite);
+    announcements.clear();
+    TunerDelta edge;
+    edge.tuning = true;
+    model.applyChanges(edge);
+    settle(5);
+    meter.updateValues({17}, {47 * 128});
+    edge.tuning = false;
+    model.applyChanges(edge);
+    settle(650);
+    CHECK(announcements.isEmpty());
+    tune(true);
+    settle(1550);
+    tune(false);
+    settle(650);
+    CHECK(announcements.isEmpty());
     QCoreApplication::removeTranslator(&translator);
 }
 
@@ -275,9 +317,11 @@ int main(int argc, char** argv)
     testTunerAnnouncements();
 
     TunerModel model;
+    MeterModel meter;
     model.setHandle(QStringLiteral("0x2000"));
 
     TunerApplet applet;                 // starts docked — the rail's default
+    attachMeter(meter, applet);
     applet.setTunerModel(&model);
     applet.resize(300, 150);
     applet.show();
@@ -336,15 +380,14 @@ int main(int argc, char** argv)
     }
     CHECK(aVisibleKeyReads(&applet, QStringLiteral("TUNE")));
 
-    // Ending a tune on this model raises the relay-path completion notice
-    // (asserted properly further down). Drain it — waiting only for "not
-    // visible" would return instantly, before the notice has even been
-    // raised, and it would then appear in the middle of the next section.
+    // No meter sample arrived for this tune, so even the delayed notice stays quiet.
     QLabel* overlay = alertOverlay(&applet);
     CHECK(overlay != nullptr);
-    if (!overlay) return 1;
-    CHECK(spin([&] { return overlay->isVisible(); }, 3000));
-    CHECK(spin([&] { return !overlay->isVisible(); }, 5000));
+    if (!overlay) {
+        return 1;
+    }
+    settle(650);
+    CHECK(!overlay->isVisible());
 
     // ── Every state word fits the rail's button, at every rail width ─────
     //
@@ -532,26 +575,14 @@ int main(int argc, char** argv)
         CHECK(!overlay->isVisible());
     }
 
-    // ── A relay-only station still gets the tune result ──────────────────
-    //
-    // The tuner's alert channel exists only on the direct connection: the
-    // relayed object carries no message, result or SWR field, and the radio's
-    // own atu status stays TUNE_MANUAL_BYPASS through a TGXL tune because the
-    // TGXL is the one tuning. Reporting the result only through that channel
-    // would leave every relay-only station with nothing after a tune, where
-    // before it had the figure on the key.
-    //
-    // This model has no direct connection, which is exactly that station.
+    // The relay has no verdict. Only a fresh reading from this tune is shown.
     {
-        // Through the relay entry point, not the blind one: updateMeters is
-        // private now precisely so the wiring cannot reach it, and this
-        // relay-only station is the case setRadioMeters names.
-        applet.setRadioMeters(60.0f, 1.42f);    // a settled reading
         {
             TunerDelta d; d.tuning = true;
             model.applyChanges(d);
             settle();
         }
+        poweredSample(meter);
         // Nothing yet — the tune is still running.
         CHECK(!overlay->isVisible());
         {
@@ -561,10 +592,8 @@ int main(int argc, char** argv)
         // The notice waits for the settled SWR rather than reading the meters
         // at the instant the tune ended.
         CHECK(spin([&] { return overlay->isVisible(); }, 3000));
-        CHECK(overlay->text().startsWith(QLatin1String("Tuned SWR:")));
-        CHECK(overlay->text().contains(QLatin1String("1.42")));
-        // Worded like the tuner's own notice so the severity rule reads it the
-        // same way — a result is a result wherever it came from.
+        CHECK(overlay->text().startsWith(QLatin1String("Measured SWR:")));
+        CHECK(overlay->text().contains(QLatin1String("1.22")));
         CHECK(overlay->geometry() == applet.rect());
 
         // And it takes itself down: there is no device clear on this path.

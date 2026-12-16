@@ -7,6 +7,7 @@
 #include "models/MeterModel.h"
 #include "models/BandSettings.h"
 #include "core/AppSettings.h"
+#include <QDateTime>
 #include <QElapsedTimer>
 
 #include <QAccessible>
@@ -25,6 +26,7 @@
 #include <QSpacerItem>
 #include <QTimer>
 
+#include <cmath>
 #include <utility>
 #include "core/ThemeManager.h"
 namespace AetherSDR {
@@ -178,7 +180,11 @@ TunerApplet::TunerApplet(QWidget* parent)
         if (!m_model || !m_model->isPresent() || m_model->hasDirectConnection()) {
             return;
         }
-        showAlert(tr("Tuned SWR: %1:1").arg(m_swr, 0, 'f', 2), true);
+        const qint64 age = QDateTime::currentMSecsSinceEpoch() - m_readingAtMs;
+        if (!m_readingAtMs || age < 0 || age >= kRelayMeterFreshnessMs) {
+            return;
+        }
+        showAlert(tr("Measured SWR: %1:1").arg(m_relaySwr, 0, 'f', 2), Notice::Reading);
         m_relayDwellTimer->start();
     });
     m_relayDwellTimer = new QTimer(this);
@@ -959,8 +965,9 @@ void TunerApplet::applyAlertStyle()
     // shown as good news is worse than the reverse.
     if (!m_alertOverlay) return;
     auto& theme = AetherSDR::ThemeManager::instance();
-    const QString tone = m_alertIsGood ? QStringLiteral("{{color.accent.success}}")
-                                       : QStringLiteral("{{color.accent.danger}}");
+    const QString tone = m_notice == Notice::Reading ? QStringLiteral("{{color.text.primary}}")
+        : m_notice == Notice::Success ? QStringLiteral("{{color.accent.success}}")
+                                      : QStringLiteral("{{color.accent.danger}}");
     // Opaque ground: the overlay has to obscure the readings under it, not
     // tint them. The applet's own darkest ground rather than a literal black,
     // so it still reads correctly under a light theme.
@@ -975,17 +982,18 @@ void TunerApplet::applyAlertStyle()
 void TunerApplet::setAlertText(const QString& text)
 {
     const QString shown = text.trimmed();
-    showAlert(shown, shown.startsWith(QLatin1String("Tuned"), Qt::CaseInsensitive));
+    showAlert(shown, shown.startsWith(QLatin1String("Tuned"), Qt::CaseInsensitive)
+        ? Notice::Success : Notice::Warning);
 }
 
-void TunerApplet::showAlert(const QString& shown, bool success)
+void TunerApplet::showAlert(const QString& shown, Notice kind)
 {
-    if (m_alertOverlay->text() == shown && m_alertIsGood == success) {
+    if (m_alertOverlay->text() == shown && m_notice == kind) {
         return;
     }
     m_alertOverlay->setText(shown);
     m_alertOverlay->setAccessibleDescription(shown);
-    m_alertIsGood = success;
+    m_notice = kind;
     applyAlertStyle();
 
     // The tuner raises the alert and later clears it with an empty frame; the
@@ -1000,7 +1008,7 @@ void TunerApplet::showAlert(const QString& shown, bool success)
     m_alertOverlay->show();
 
     if (QAccessible::isActive()) {
-        if (!success) {
+        if (kind == Notice::Warning) {
             if (shown == m_lastAnnouncedFault
                 && !m_faultAnnouncementElapsed.hasExpired(kRepeatedFaultIntervalMs)) {
                 return;
@@ -1008,7 +1016,7 @@ void TunerApplet::showAlert(const QString& shown, bool success)
             m_lastAnnouncedFault = shown;
             m_faultAnnouncementElapsed.start();
         }
-        announce(shown, !success);
+        announce(shown, kind == Notice::Warning);
     }
 }
 
@@ -1265,6 +1273,8 @@ void TunerApplet::setTunerModel(TunerModel* model)
         m_relayDwellTimer->stop();
         if (tuning) {
             m_composeTuneResult = !m_model->hasDirectConnection();
+            m_tuneStartedMs = QDateTime::currentMSecsSinceEpoch();
+            m_readingAtMs = 0;
             setAlertText(QString());
             applyTuneButtonStyle(kTuneBusyStyle);
             // The key is the abort while a tune is running, so it says what
@@ -1405,6 +1415,16 @@ void TunerApplet::setRadioMeters(float fwdPower, float swr)
     if (m_deviceMeters.isValid()
             && m_deviceMeters.elapsed() < kRelayMeterFreshnessMs) {
         return;
+    }
+    // Either meter can emit the pair with the other value cached. Require
+    // both timestamps from this cycle and retain the last powered sample.
+    if (m_meter && (m_composeTuneResult || m_relayResultTimer->isActive())
+        && std::isfinite(fwdPower) && fwdPower >= 5.0f && std::isfinite(swr) && swr >= 1.0f) {
+        const qint64 stamp = qMin(m_meter->tgxlSwrUpdatedAtMs(), m_meter->tgxlFwdPowerUpdatedAtMs());
+        if (stamp > m_tuneStartedMs) {
+            m_readingAtMs = stamp;
+            m_relaySwr = swr;
+        }
     }
     updateMeters(fwdPower, swr);
 }

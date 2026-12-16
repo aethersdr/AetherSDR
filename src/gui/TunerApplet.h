@@ -129,7 +129,8 @@ private:
     // not yet knowable. Never both: only one port can be transmitting.
     void updateActivePort();
     void setAlertText(const QString& text);
-    void showAlert(const QString& text, bool success);
+    enum class Notice { Warning, Success, Reading };
+    void showAlert(const QString& text, Notice kind);
     void announce(const QString& message, bool assertive);
     void announceMode();
     // The tuner sends no severity with an alert, so it is read off the text.
@@ -229,7 +230,10 @@ private:
     // population losing the result entirely.
     QTimer*      m_relayResultTimer{nullptr};
     QTimer*      m_relayDwellTimer{nullptr};
-    bool         m_alertIsGood{false};
+    Notice       m_notice{Notice::Warning};
+    qint64       m_tuneStartedMs{0};
+    qint64       m_readingAtMs{0};
+    float        m_relaySwr{0};
     QTimer*      m_modeAnnouncementTimer{nullptr};
     QString      m_lastMode;
     QString      m_lastAnnouncedFault;
