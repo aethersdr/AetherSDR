@@ -41,6 +41,10 @@ Local changes:
   of waiting for a matching discovery packet.
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
+
+- On Linux, the helper sets `no_new_privs` and clears effective, permitted,
+  and inheritable capabilities before serial or network access. It exits
+  with `AETHER_DV_ERROR` if it cannot apply these restrictions.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
 - Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`

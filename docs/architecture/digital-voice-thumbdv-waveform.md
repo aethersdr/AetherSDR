@@ -40,6 +40,12 @@ The helper still runs with the caller's user and group IDs. Files, serial
 devices, and network endpoints remain accessible according to those IDs and
 any restrictions imposed by the surrounding package or service.
 
+The waveform and ThumbDV reader threads request `SCHED_FIFO` priority 30
+after the helper drops `CAP_SYS_NICE`. For a launch at normal priority, the
+[Linux scheduler](https://man7.org/linux/man-pages/man7/sched.7.html)
+requires a soft `RLIMIT_RTPRIO` of at least 30 for that request. If the
+request fails, the threads continue at their inherited priority.
+
 ### Device discovery and access
 
 `DStarModel` is the single serial-device authority for both AetherModem and the
