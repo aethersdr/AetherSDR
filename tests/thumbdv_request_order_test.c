@@ -122,14 +122,21 @@ static void check_decoder_capacity(void)
     unsigned char ambe[AmbeBytes] = {0};
     short pcm[PcmSamples] = {0};
     reset_fixture();
-    for (unsigned int i = 0; i <= RequestCapacity; ++i) {
+    assert(thumbDV_testRefusedDecodes() == 0);
+    for (unsigned int i = 0; i < RequestCapacity; ++i) {
         thumbDV_decode(&fake_serial, ambe, sizeof(ambe));
     }
+    assert(thumbDV_testRefusedDecodes() == 0);
+    for (unsigned int i = 0; i < 101; ++i) {
+        thumbDV_decode(&fake_serial, ambe, sizeof(ambe));
+    }
+    assert(thumbDV_testRefusedDecodes() == 101);
     assert(writes == RequestCapacity && wakes == RequestCapacity);
     deliver_reply(TRUE);
     assert(thumbDV_unlinkAudio(pcm) == PcmSamples);
     thumbDV_decode(&fake_serial, ambe, sizeof(ambe));
     assert(writes == RequestCapacity + 1 && wakes == writes);
+    assert(thumbDV_testRefusedDecodes() == 101);
     thumbDV_testDestroyQueues();
 }
 
