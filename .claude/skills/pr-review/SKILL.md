@@ -335,8 +335,8 @@ Read the diff against each of these; cite the specific rule when flagging:
   Settings Migration (one-shot claim-and-freeze; no perpetual legacy
   fallbacks), credentials (never in the store — `SettingsCredentialPolicy.h`
   is THE table; QtKeychain only), capability declarations
-  (`RadioCapabilities` + caps-map doc + gating test, per that file's
-  ADDING-A-FIELD contract).
+  (`RadioCapabilities` + gating test, per that file's ADDING-A-FIELD
+  contract).
 - **CMake contract** — a test needing `AppSettings` without `aethercore` takes
   `$<TARGET_OBJECTS:aether_test_settings>` and joins
   `AETHER_SETTINGS_CONSUMERS`; tests

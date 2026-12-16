@@ -110,11 +110,19 @@ A downloaded file is not the one this version of AetherSDR expects: it was alter
 
 ### The download finishes but BNR is not installed
 
-AetherSDR could not unpack the files, or the unpacked pack is incomplete. The log shows `NvidiaAfxPack: install failed:` followed by `extract failed`, `assembled pack missing`, `could not install into` or `install verification failed`.
+AetherSDR could not unpack the files or finish installing the pack. The log shows `NvidiaAfxPack: install failed:` followed by `extract failed`, `could not install into` or `install verification failed`.
 
-1. On Linux, install `unzip` and `zstd`: AetherSDR unpacks the pack with `unzip` and `tar --zstd`.
+1. For extraction errors on Linux, check that `unzip` and `zstd` are installed.
 2. Make sure about 1 GB of disk space is free.
 3. Click the **Download** button again.
+
+### The download fails with a missing wheel or "assembled pack missing"
+
+A file the pack needs is not where AetherSDR expects it. `no … wheel for …` means PyPI returned no download for your platform at the version this release pins. `assembled pack missing` means every file downloaded and unpacked, but the NVIDIA runtime library is not in the unpacked pack.
+
+1. For `no … wheel`, try again from a different network: a proxy that answers PyPI with its own page produces the same message.
+2. For `assembled pack missing`, close AetherSDR and delete the `.staging` folder next to `current` in the cache folder listed under Setup. Then start AetherSDR and click the **Download** button again. Without this, a retry reuses the staged files and stops at the same point.
+3. If it still fails, file a bug report with your log.
 
 ### BNR turns off when you change mode
 

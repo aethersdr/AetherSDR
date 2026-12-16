@@ -1,6 +1,7 @@
 #include "core/backends/rtl/RtlReceivePipeline.h"
 #include "core/backends/rtl/RtlReceiveRecipe.h"
 #include "core/backends/rtl/RtlDcBlocker.h"
+#include "RtlPipelineTestFeed.h"
 #include <QCoreApplication>
 #include <QThreadPool>
 #include <algorithm>
@@ -93,7 +94,12 @@ Run feed(Pipeline& pipeline, std::uint64_t& position, double seconds, const Sign
             }
         }
         position += kChunk;
-        std::this_thread::sleep_for(6ms);
+        // Wait for the real WDSP worker to publish this chunk's output; burst
+        // feeding would test its ring underrun rather than its demodulation.
+        if (!AetherSDR::test::settleRtlDsp(pipeline)) {
+            check(false, "AM capture waits for actual WDSP output publication");
+            break;
+        }
     }
     check(!pipeline.needsRepair(), "AM workload has no receiver withdrawal");
     return result;

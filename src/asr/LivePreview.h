@@ -16,7 +16,7 @@ namespace AetherSDR {
 // Positions are 16 kHz sample indices on AsrEngine's timeline. LivePreviewFeeder
 // owns the object and calls it from its own thread; results arrive through
 // LivePreviewCallbacks on any thread (sherpa-onnx delivers them from inside
-// feed() and finalizeThrough(), Apple from its own tasks).
+// feed() and finalizeThrough()).
 
 struct LivePreviewResult {
     qint64 startSample = 0;
@@ -59,20 +59,13 @@ public:
 using LivePreviewFactory =
     std::function<std::unique_ptr<ILivePreview>(LivePreviewCallbacks callbacks)>;
 
-// Apple SpeechTranscriber (macOS 26+). appleLivePreviewSupported() is false on
-// every other platform/OS and when the build has no Swift bridge; the factory
-// then returns nullptr.
-bool appleLivePreviewSupported();
+// sherpa-onnx streaming (online) transducer from a model directory holding
+// encoder/decoder/joiner*.onnx and tokens.txt; the live-preview recogniser on
+// every platform with a sherpa-onnx build. The factory reports Failed with the
+// reason and returns nullptr when the model is missing or will not load.
+bool sherpaLivePreviewSupported();
 // Why the preview is unavailable here, for a disabled control's description.
 // Empty when it is supported.
-QString appleLivePreviewUnavailableReason();
-LivePreviewFactory appleLivePreviewFactory(const QString& language);
-
-// sherpa-onnx streaming (online) transducer from a model directory holding
-// encoder/decoder/joiner*.onnx and tokens.txt; the default recogniser, on every
-// platform with a sherpa-onnx build. The factory reports Failed with the reason
-// and returns nullptr when the model is missing or will not load.
-bool sherpaLivePreviewSupported();
 QString sherpaLivePreviewUnavailableReason();
 LivePreviewFactory sherpaLivePreviewFactory(const QString& modelDir, int numThreads = 1);
 

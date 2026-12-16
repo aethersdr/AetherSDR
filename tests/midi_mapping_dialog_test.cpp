@@ -306,8 +306,6 @@ void workerOwnedManagerCancelsOnItsThread()
     registerParams(manager);
     manager.moveToThread(&worker);
     worker.start();
-    // Recorded before the spy sees the signal: the spy's wait() can wake this
-    // thread as soon as it records the emission.
     std::atomic<QThread*> cancellationThread{nullptr};
     QObject::connect(&manager, &MidiControlManager::learnCancelled, &manager, [&] {
         cancellationThread.store(QThread::currentThread());
@@ -321,16 +319,15 @@ void workerOwnedManagerCancelsOnItsThread()
         dialog.show();
         QTest::qWaitForWindowExposed(&dialog);
         dialog.hide();
-        if (cancelled.isEmpty()) {
-            cancelled.wait(1000);
-        }
+        // hide() queues cancellation on the manager. Returning the manager to
+        // the GUI thread drains that same queue before inspecting the signal.
+        QThread* const guiThread = QThread::currentThread();
+        QMetaObject::invokeMethod(&manager, [&] {
+            manager.moveToThread(guiThread);
+        }, Qt::BlockingQueuedConnection);
         check(cancelled.count() == 1 && cancellationThread.load() == &worker,
               "closing dispatches Learn cancellation on the manager's owning thread");
     }
-    QThread* guiThread = QThread::currentThread();
-    QMetaObject::invokeMethod(&manager, [&] {
-        manager.moveToThread(guiThread);
-    }, Qt::BlockingQueuedConnection);
     worker.quit();
     worker.wait();
 }

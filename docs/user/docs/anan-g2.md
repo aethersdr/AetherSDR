@@ -152,4 +152,3 @@ If AetherSDR closed without disconnecting, or the network cable was pulled, whil
 - [Supported Radios](./supported-radios.md)
 - [Manual Connection](./manual-connection.md)
 - [Panadapter Controls](./panadapter-controls.md)
-- [`docs/architecture/anan-p2-backend-design.md`](https://github.com/aethersdr/AetherSDR/blob/main/docs/architecture/anan-p2-backend-design.md): background for developers

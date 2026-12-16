@@ -85,6 +85,34 @@ On a FlexRadio, memories are grouped by global profile. Use the **Profile**
 filter to see one profile's memories; manage the profiles themselves in
 **Profiles → Profile Manager...** (see [Profile Management](./profile-management.md)).
 
+### Manage channels with an assistant
+
+Ask your MCP-connected assistant to find repeaters for a city, show their
+operator sources and confirmed input/output settings, and add the channels you
+select. The assistant can inspect the destination bank first, create entries
+with explicit frequencies and tones, and verify each write without tuning the
+radio. For a group rename, it can list the group, show the affected channels,
+and patch each selected entry by its ID and revision. If another operator has
+edited a row, the assistant should reread it before proposing a new patch.
+Each change is saved independently. Ask for a summary of which channels were
+added, skipped, changed, or still need checking before repeating a group edit.
+
+New channels use the mode’s receive filter unless you specify filter edges.
+For example, an FM channel starts at −8000 to 8000 Hz. Enter tones in tenths
+of a hertz. Editing one field leaves the other settings alone.
+
+If the assistant cannot verify a write, check the list on the original radio
+or computer before trying again. Wait for any sync to finish and compare the
+channel name, group and frequency. A FlexRadio can save an edit without
+sending the new values back. If the assistant reports a stale list, reconnect
+to the same radio when convenient and check the channel again before editing
+or deleting it. A reconnect clears the record of earlier
+requests, so repeating a create can leave two copies.
+
+Flex memories belong to the connected radio. For a local bank, including
+imported Icom channels, the edits are stored in AetherSDR. [Connect an MCP
+assistant](./automation-bridge-and-mcp.md).
+
 ## Reference
 
 ### Table columns

@@ -153,6 +153,7 @@ Any program that implements the [TCI protocol](https://github.com/ExpertSDR3/TCI
 - **TCI-Hamlib Adapter** (DL3NEY) — bridges TCI to Hamlib for programs that only support rigctld
 - **eesdr-tci** — a Python TCI client library for scripting
 - **AH-4-style tuner interfaces** and band-pass switch controllers that watch `tune:` (for example HB9DUT's TCI_ICOM_Tuner_Interface)
+- **CTR2 controllers over USB**: a CTR2 whose firmware carries TCI over its USB cable connects through the [CTR2 window](./ctr2-proxy.md#usb-tci), with no network connection of its own. It is listed under **Network Diagnostics → TCI Clients** as **USB:** and its name, and gets no audio.
 
 ## Using several clients at once
 
@@ -162,6 +163,8 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 - An externally selected TX slice only wins when split was requested, or when VFO B set up a route for that exact receiver, so satellite and cross-band split still work.
 - A receiver that cannot be resolved is **declined**, never keyed on slice A instead.
 - **Every refused PTT is answered with `trx:<n>,false;`**, including a second client trying to key while another holds TCI PTT. WSJT-X shows this as "TCI failed to set ptt".
+- A client that keys again while the radio is still unkeying from its own `trx:<n>,false;` (VOX, a voice keyer) is answered once the radio is back in receive: the new key-up is carried out then and confirmed with `trx:<n>,true;`. The `trx:<n>,false;` for the finished over arrives first; it reports the unkey and is not the answer to the new key-up. If the radio does not get back to receive within about 1.25 s of the first key-up, the key-up is refused with `trx:<n>,false;`; repeating it does not extend that time. A key-up for a different receiver from a client whose key-up is held refuses both, each with `trx:<n>,false;`. If the session ends first (the transmitting client disconnects or its TX slice closes), the held key-up is refused with `trx:<n>,false;`. A radio disconnect answers with `trx:<n>,false;` every key-up still waiting, held or queued, and one the radio has not yet confirmed; a key-up sent while transmit is moving to another slice can go unanswered.
+- On Icom, AetherSDR waits for CI-V to confirm receive after an unkey. A key-up sent within about 0.5 s of the release, by the client that released or by another, is held the same way, under the same 1.25 s deadline. Within that 0.5 s, a key-up from another client takes its place, and the earlier one is refused with `trx:<n>,false;`. After that 0.5 s, while receive is still unconfirmed, a key-up from a client with nothing held is answered at once and is not carried out: the transmitting client gets `trx:<n>,true;`, the state AetherSDR last reported, and any other client gets `trx:<n>,false;`. If the radio disconnects while receive is still unconfirmed, AetherSDR reports `trx:<n>,false;` itself. A late confirmation cannot restart an expired transmission request.
 - After a refusal, a new request uses its own microphone or transmit-audio source. On FlexRadio, a TCI transmit-audio request also requires AetherSDR’s **TX stream** to be **Selected** in **DAX Audio** (see [DAX Virtual Audio](./dax-virtual-audio.md#the-dax-audio-applet)).
 - **Receiver numbers are stable.** If a slice closes mid-session, the other slices keep their receiver numbers, and the freed number goes to the next new slice.
 - A VFO B request from one client does not retune another client's slice.
@@ -354,6 +357,7 @@ reading from the radio, which means it cannot measure SWR, is reported as 10.0.
 
 ```
 cw_macros:0,CQ CQ CQ DE N0CALL;   # send text
+cw_msg:0,_,VU2CPL$2,5NN 22;       # send a message: prefix, callsign, suffix
 cw_macros_stop;                   # stop
 cw_keyer_speed:25;                # speed
 keyer:0,true;                     # key down
@@ -361,6 +365,21 @@ keyer:0,false;                    # key up
 ```
 
 A `keyer:` key-up releases only the key that same client pressed. It never releases the operator's own key or another client's. A client that disconnects with its key down releases it. The operator's own key-up still takes the key up. While a client's key counts as held, a second `keyer:` key-down from that client does nothing; when something else lifted the key, the client sends its key-up before its next key-down keys again.
+
+TCI 2.1 defines two forms of `cw_msg`.
+
+- The long form `cw_msg:<trx>,<prefix>,<callsign>,<suffix>;` keys the prefix, callsign and suffix with one space between them. Use `_` for an empty prefix. A single `$N` at the end of a nonempty callsign repeats it 1 to 9 times. For example, `CALL$2` keys `CALL CALL`. Any other repeat syntax, including two repeat markers, rejects the whole message.
+- The short form `cw_msg:<callsign>;` never starts a transmission. RUMlogNG sends it on every keystroke in the call field. AetherSDR ignores these corrections because it hands the entire message to the keyer at once. The callsign goes out as first sent.
+
+In `cw_msg` and `cw_macros` text, `^`, `~` and `*` stand for `:`, `,` and `;` respectively. On a FLEX radio, `*` keys `;`. Use `=` for BT. On an Icom radio, `^` reaches the keyer as `:`. AetherSDR does not support the `<` and `>` speed steps, `|SK|` prosigns in the text or the `callsign_send` notification.
+
+#### Replacing and cancelling messages on FLEX
+
+A new message replaces only the same client's outstanding CWX text, including during gaps between characters. It leaves the operator's text, another client's text and macros expanded by the radio alone. In those cases the radio can queue or refuse the message as it would for `cw_macros`.
+
+If the client's own `cw_macros_stop` or replacement clear is still finishing, AetherSDR can wait for it. A stop by the operator, another client or a safety mechanism prevents this wait, even if the sender follows it with its own stop. **A message still waiting 2 seconds after receipt is discarded.**
+
+Pressing **Esc** in the CWX panel, a `cw_macros_stop` from any client, Stop, emergency stop or a TX timeout cancels a pending message. The sender disconnecting, releasing its input or sending a newer message also cancels it.
 
 ### AetherSDR extension set
 

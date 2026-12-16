@@ -118,7 +118,8 @@ release is `"version": "26.7.4.1"`).
           "sha256": "…", "size": 157145703},
  "files": [ {"path": "AetherSDR.exe", "type": "file", "size": 151234567,
              "sha256": "…", "executable": false},
-            {"path": "AppRun", "type": "symlink", "target": "usr/bin/AetherSDR"} ],
+            {"path": "AetherSDR.desktop", "type": "symlink",
+             "target": "usr/share/applications/AetherSDR.desktop"} ],
  "patches": [ … ]
 }
 ```
@@ -149,6 +150,10 @@ release is `"version": "26.7.4.1"`).
 - `files`: the complete new tree. Paths use `/`, are relative and never contain
   `..`. Directories are implied. A symlink's `target` is relative and resolves
   inside the tree: the builder refuses any other link, and the client must too.
+  A path may change type between releases: Linux's `AppRun` was a link to
+  `usr/bin/AetherSDR` up to v26.12.3 and is a script since (it chooses the C++
+  runtime, `packaging/linux/AppRun`), which a patch writes as an `add` over the
+  old link.
 
 ## Patch
 
@@ -164,7 +169,7 @@ release is `"version": "26.7.4.1"`).
   {"op": "add", "path": "plugins/new.dll", "member": "000001.zst",
    "window_log": 13, "sha256": "…", "size": 5000, "executable": false},
   {"op": "remove", "path": "old.dll"},
-  {"op": "symlink", "path": "AppRun", "target": "usr/bin/AetherSDR"}
+  {"op": "symlink", "path": "AetherSDR.desktop", "target": "usr/share/applications/AetherSDR.desktop"}
  ]
 }
 ```

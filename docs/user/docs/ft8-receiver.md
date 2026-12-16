@@ -75,6 +75,7 @@ The receiver keeps decoding on the radio whether or not AetherSDR is reading it.
 
 - Its audio never leaves the radio. Its slice stays muted, and if any program unmutes it, the receiver mutes it again. It records from DAX, which the mute doesn't affect.
 - AetherSDR leaves the receiver's slice alone: its letter shows as taken, labeled **FT8 receiver**, and AetherSDR opens a slice of its own. Other programs, SmartSDR among them, may still show it as theirs. Don't tune it there, because the receiver moves it back.
+- If the radio restores a panadapter centered on the receiver and you have no slice of your own, AetherSDR opens yours on that panadapter at your last saved frequency. After a dropped connection, it first tries the frequency you were using on that radio and panadapter. If neither is available, your slice opens at the panadapter center.
 - If another program makes the receiver's slice the transmit slice, or takes it out of DIGU, the receiver sets it back. It doesn't choose another transmit slice for you, so pick one again.
 - The score in the decode list and in a spot's comment is the decoder's own measure of signal strength. It isn't an SNR in dB.
 
