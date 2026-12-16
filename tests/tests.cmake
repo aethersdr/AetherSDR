@@ -1649,6 +1649,16 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         add_test(NAME digital_voice_command_deadline_test COMMAND digital_voice_command_deadline_test)
     endif()
 
+    if(UNIX)
+        add_executable(thumbdv_serial_write_test tests/thumbdv_serial_write_test.c)
+        target_compile_definitions(thumbdv_serial_write_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(thumbdv_serial_write_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_serial_write_test)
+        add_test(NAME thumbdv_serial_write_test COMMAND thumbdv_serial_write_test)
+    endif()
+
     add_executable(thumbdv_queue_test
         tests/thumbdv_queue_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c

@@ -540,8 +540,9 @@ static int thumbDV_writeSerial( FT_HANDLE handle , unsigned char * buffer, uint3
                     "ThumbDV serial write was incomplete (%lu of %lu bytes)",
                     (unsigned long)written, (unsigned long)bytes );
             } else {
-                _thumbDVSetLastError( "ThumbDV serial write failed (status %lu): %s",
+                _thumbDVSetLastError( "ThumbDV serial write failed (status %lu, %lu of %lu bytes): %s",
                                       (unsigned long)effective_status,
+                                      (unsigned long)written, (unsigned long)bytes,
                                       AetherSerial_GetLastError() );
             }
             return effective_status;

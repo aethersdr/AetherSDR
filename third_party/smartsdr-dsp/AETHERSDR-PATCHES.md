@@ -69,6 +69,8 @@ Local changes:
   waveform payload copies to the fixed HAL receive buffer capacity, clamped
   command token counts before argv termination, and made serial `FT_Write` retry
   partial/non-blocking writes instead of silently dropping vocoder frame bytes.
+  POSIX writes report the accepted byte count on failure and time out after
+  one second without progress.
 - Removed unused API version and handle storage, terminal echo helpers, and
   general utilities from the helper's control code (#3963, 2026-12-15).
 - Changed the D-STAR TX scheduler to insert legal null AMBE voice frames when
