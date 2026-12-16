@@ -47,8 +47,8 @@ public:
         int rxChannels = 0;
         std::uint8_t modelHint = 0;
         bool enableTx = true;
-        quint16 txBufferMs = kDefaultTxBufferMs;
-        bool adaptiveTxBuffer = true;
+        std::optional<quint16> txBufferMs;
+        bool adaptiveTxBuffer = false;
         int tokenRenewalMs = 60000;
         int tokenAckGraceMs = 3000;
         int tokenDeadMs = 80000;
@@ -76,7 +76,7 @@ public:
         return m_advertisedCivAddress.load(std::memory_order_acquire);
     }
     [[nodiscard]] QString deviceName() const;
-    [[nodiscard]] const RadioId& radioId() const noexcept { return m_radioId; }
+    [[nodiscard]] RadioId radioId() const;
     [[nodiscard]] std::uint8_t civAddress() const noexcept
     {
         return m_civAddress.load(std::memory_order_acquire);
@@ -84,7 +84,6 @@ public:
 
     void setCivAddress(std::uint8_t address) noexcept
     {
-        m_params.civAddress = address;
         m_civAddress.store(address, std::memory_order_release);
     }
 
@@ -141,10 +140,7 @@ private:
     [[nodiscard]] qint64 monotonicNowMs() const;
     void onTokenRenewAt(qint64 nowMonoMs);
     void onSleepWatchTickAt(qint64 nowMonoMs, qint64 nowWallMs);
-    void sendDeadMediaDisconnect(const QHostAddress& host, quint16 remotePort,
-                                 quint32 localSid, quint32 remoteSid);
-    void cleanupDeadControlAssociation(const QHostAddress& host, quint16 controlPort,
-                                       bool releaseLease);
+    [[nodiscard]] quint16 nextInnerSequence();
     [[nodiscard]] bool isCurrentControlPacket(std::span<const std::uint8_t> packet) const;
     void recordHandshakeRttSample(int sampleMs) noexcept;
     void applyTxLowLatencyConfigLocked() noexcept;
@@ -177,7 +173,7 @@ private:
     std::uint16_t m_innerSeq = 0;
     std::uint16_t m_tokenRequestId = 0;
     std::atomic<bool> m_authOk{false};
-    mutable QElapsedTimer m_leaseClock;
+    QElapsedTimer m_leaseClock;
     std::optional<qint64> m_lastAuthOkMonoMs;
     qint64 m_lastWatchWallMs = -1;
     qint64 m_lastWatchMonoMs = -1;
@@ -188,7 +184,6 @@ private:
     int    m_renewRetries = 0;
     static constexpr int kTokenRenewMaxRetries = 4;
     static constexpr qint64 kSleepJumpThresholdMs = 5000;
-    static constexpr qint64 kWakeProbeTimeoutMs = 4000;
     QSet<quint16> m_pendingRenewals;
     quint16 m_lastRenewalSeq = 0;
     QString m_lastRenewalResult = QStringLiteral("not sent");
@@ -204,6 +199,7 @@ private:
     std::atomic<bool> m_audioReady{false};
     std::atomic<bool> m_connected{false};
     std::atomic<bool> m_linkHealthy{false};
+    quint64 m_sessionGeneration = 0;
     bool m_failing = false;
     bool m_stopping = false;
 

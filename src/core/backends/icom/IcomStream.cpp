@@ -28,7 +28,7 @@ constexpr int kReorderTickMs = 20;
 constexpr int kMaxReorderPackets = 64;
 constexpr int kMaxDatagramsPerLap = 64;
 constexpr int kMinReceiveBufferBytes = 256 * 1024;
-constexpr quint16 kRestartFarBehindThreshold = 64;
+constexpr std::size_t kRememberedGaps = 64;
 
 std::span<const std::uint8_t> asSpan(const QByteArray& b)
 {
@@ -46,47 +46,16 @@ const char* roleName(IcomStream::Role r)
     return "?";
 }
 
-bool isFatalNetworkSocketError(QAbstractSocket::SocketError error) noexcept
-{
-    switch (error) {
-    case QAbstractSocket::NetworkError:
-    case QAbstractSocket::SocketAddressNotAvailableError:
-    case QAbstractSocket::HostNotFoundError:
-    case QAbstractSocket::SocketAccessError:
-        return true;
-    default:
-        return false;
-    }
-}
-
-bool isFatalNetworkErrno(int err) noexcept
+bool addressUnavailable(QAbstractSocket::SocketError error, int nativeError) noexcept
 {
 #ifdef EADDRNOTAVAIL
-    if (err == EADDRNOTAVAIL) {
+    if (nativeError == EADDRNOTAVAIL) {
         return true;
     }
+#else
+    Q_UNUSED(nativeError)
 #endif
-#ifdef ENETUNREACH
-    if (err == ENETUNREACH) {
-        return true;
-    }
-#endif
-#ifdef EHOSTUNREACH
-    if (err == EHOSTUNREACH) {
-        return true;
-    }
-#endif
-#ifdef ENETDOWN
-    if (err == ENETDOWN) {
-        return true;
-    }
-#endif
-#ifdef EHOSTDOWN
-    if (err == EHOSTDOWN) {
-        return true;
-    }
-#endif
-    return false;
+    return error == QAbstractSocket::SocketAddressNotAvailableError;
 }
 
 void configureUdpSocketOptions(QUdpSocket& socket)
@@ -148,7 +117,6 @@ bool IcomStream::bindOnly(const Config& config)
     m_hasLocalAddressFailure.store(false, std::memory_order_release);
     m_failedEmitted = false;
     m_inWrite = false;
-    m_inControlOpWait = false;
     m_lastWriteSocketError = QAbstractSocket::UnknownSocketError;
     m_sendFailureStreak = 0;
     m_sendFailureFirstMs = -1;
@@ -215,6 +183,8 @@ bool IcomStream::bindOnly(const Config& config)
     m_jitterEwmaMs = -1.0;
     m_prevRttSampleMs = -1;
     m_haveDelivered = false;
+    m_lastLivenessTickMs = 0;
+    m_resumeDeadlineMs = -1;
     m_restartCandidate.reset();
     m_gapPending = false;
     m_replay.clear();
@@ -298,11 +268,11 @@ void IcomStream::stop()
         m_socket->deleteLater();
         m_socket = nullptr;
     }
-    m_inControlOpWait = false;
     m_ready.store(false, std::memory_order_release);
     m_linkHealthy.store(false, std::memory_order_release);
     m_gotRemoteSid = false;
     m_restartCandidate.reset();
+    m_expiredGaps.clear();
     m_retxState.clear();
     m_reorder.clear();
     m_reorderArrivals.clear();
@@ -339,9 +309,9 @@ void IcomStream::sendRaw(std::span<const std::uint8_t> packet)
         const QAbstractSocket::SocketError sockErr = m_lastWriteSocketError != QAbstractSocket::UnknownSocketError
             ? m_lastWriteSocketError
             : (m_socket ? m_socket->error() : QAbstractSocket::UnknownSocketError);
-        const bool fatalNet = isFatalNetworkErrno(savedErrno) || isFatalNetworkSocketError(sockErr);
+        const bool addressLost = addressUnavailable(sockErr, savedErrno);
         const QString detail = m_socket ? m_socket->errorString() : QStringLiteral("UDP write failed");
-        recordSendFailureAt(nowMs, fatalNet, detail);
+        recordSendFailureAt(nowMs, addressLost, detail);
     }
 }
 
@@ -378,8 +348,6 @@ void IcomStream::setFallbackRtt(int rttMs, int jitterMs) noexcept
 
 void IcomStream::handleSocketError(QAbstractSocket::SocketError error)
 {
-    // waitForReadyRead() emits SocketTimeoutError on every poll timeout; UDP
-    // has no kernel read-timeout fault, so suppress it here.
     if (error == QAbstractSocket::SocketTimeoutError) {
         return;
     }
@@ -395,8 +363,6 @@ void IcomStream::handleSocketError(QAbstractSocket::SocketError error)
                             << roleName(m_config.role) << "stream:" << errStr;
     if (m_inWrite) {
         m_lastWriteSocketError = error;
-    } else if (isFatalNetworkSocketError(error)) {
-        recordSendFailureAt(clockElapsedMs(), true, errStr);
     }
 }
 
@@ -412,7 +378,7 @@ qint64 IcomStream::clockElapsedMs() const noexcept
     return m_activityClock.isValid() ? m_activityClock.elapsed() : 0;
 }
 
-void IcomStream::inspectControlOpWaitDatagram(const QByteArray& buf, std::uint8_t expectedOp,
+void IcomStream::inspectControlReply(const QByteArray& buf, std::uint8_t expectedOp,
                                               quint16 expectedInnerSeq, bool& matched,
                                               bool& succeeded)
 {
@@ -450,93 +416,80 @@ void IcomStream::inspectControlOpWaitDatagram(const QByteArray& buf, std::uint8_
     }
 }
 
-bool IcomStream::waitForControlOpReply(AuthKind expectedKind, quint16 expectedInnerSeq, int timeoutMs)
+// A lost local address invalidates the bound socket. On disconnect,
+// send best-effort cleanup with the original session IDs on a fresh
+// socket, respecting the original interface selection.
+bool IcomStream::prepareDisconnect()
 {
-    if (!hasControlOpWaitTransport() || !m_ready.load(std::memory_order_acquire)
-        || m_hasLocalAddressFailure.load(std::memory_order_acquire) || timeoutMs <= 0) {
+    if (!hasLocalAddressFailure()) {
+        return true;
+    }
+    if (!m_socket || !m_gotRemoteSid || m_config.host.isNull() || !m_config.remotePort) {
         return false;
     }
-    // Suppress onReadyRead() while waiting synchronously so waitForReadyRead()'s
-    // synchronous readyRead signal cannot steal replies or forward teardown
-    // notifications to IcomSession::onControlPayload().
-    m_inControlOpWait = true;
-    const auto resetWait = qScopeGuard([this] { m_inControlOpWait = false; });
+    const QHostAddress local = m_config.localBindAddress;
+    if (m_config.requireExplicitLocalBind && (local.isNull() || local == QHostAddress::AnyIPv4)) {
+        return false;
+    }
+    m_socket->disconnect(this);
+    m_socket->close();
+    if (!m_socket->bind(local.isNull() ? QHostAddress(QHostAddress::AnyIPv4) : local, 0)) {
+        qCWarning(lcIcomStream) << "cannot rebind the" << roleName(m_config.role)
+                                << "stream for disconnect:" << m_socket->errorString();
+        return false;
+    }
+    m_socket->connectToHost(m_config.host, m_config.remotePort);
+    m_hasLocalAddressFailure.store(false, std::memory_order_release);
+    return true;
+}
 
-    QElapsedTimer deadline;
-    deadline.start();
-    const std::uint8_t expectedOp = static_cast<std::uint8_t>(expectedKind);
-
-    if (m_testReader) {
-        while (deadline.elapsed() < timeoutMs) {
-            const int remaining = std::max(1, timeoutMs - static_cast<int>(deadline.elapsed()));
-            const auto next = m_testReader(std::min(remaining, 50));
-            if (!next.has_value()) {
+// Default disconnect must drain before returning. Consume only replies
+// already queued and bound the work even under continuous traffic.
+bool IcomStream::takeControlReply(AuthKind expectedKind, quint16 expectedInnerSeq,
+                                  const QDeadlineTimer& deadline)
+{
+    for (int i = 0; i < kMaxDatagramsPerLap && !deadline.hasExpired(); ++i) {
+        QByteArray buf;
+        if (m_testReader) {
+            const auto packet = m_testReader(0);
+            if (!packet || packet->isEmpty()) {
                 return false;
             }
-            if (next->isEmpty()) {
-                continue;
+            buf = *packet;
+        } else {
+            if (!m_socket || !m_socket->hasPendingDatagrams()) {
+                return false;
             }
-            bool matched = false;
-            bool succeeded = false;
-            inspectControlOpWaitDatagram(*next, expectedOp, expectedInnerSeq, matched, succeeded);
-            if (matched) {
-                return succeeded;
+            const qint64 size = m_socket->pendingDatagramSize();
+            if (size < 0) {
+                return false;
             }
-        }
-        return false;
-    }
-
-    int rttMs = 0;
-    int jitterMs = 0;
-    effectiveRttJitter(rttMs, jitterMs);
-    const int probeAtMs = std::max(100, rttMs + 40);
-    bool sentProbeIdle = false;
-
-    const auto drainPending = [&](bool& matched, bool& succeeded) {
-        int drained = 0;
-        while (m_socket && m_socket->hasPendingDatagrams() && drained < kMaxDatagramsPerLap) {
-            ++drained;
-            QByteArray buf;
-            buf.resize(static_cast<qsizetype>(m_socket->pendingDatagramSize()));
-            const qint64 n = m_socket->readDatagram(buf.data(), buf.size());
+            buf.resize(static_cast<qsizetype>(size));
+            const qint64 n = m_socket->readDatagram(buf.data(), size);
             if (n <= 0) {
                 continue;
             }
             buf.resize(static_cast<qsizetype>(n));
-            inspectControlOpWaitDatagram(buf, expectedOp, expectedInnerSeq, matched, succeeded);
-            if (matched) {
-                return;
-            }
         }
-    };
-
-    while (m_socket && deadline.elapsed() < timeoutMs) {
         bool matched = false;
         bool succeeded = false;
-        if (m_socket->hasPendingDatagrams()) {
-            drainPending(matched, succeeded);
-            if (matched) {
-                return succeeded;
-            }
-        }
-        const int remaining = std::max(1, timeoutMs - static_cast<int>(deadline.elapsed()));
-        if (m_socket->waitForReadyRead(std::min(remaining, 50))) {
-            drainPending(matched, succeeded);
-            if (matched) {
-                return succeeded;
-            }
-        } else if (!sentProbeIdle && deadline.elapsed() >= probeAtMs) {
-            sentProbeIdle = true;
-            sendTrackedImpl(buildIdle(m_localSid, m_remoteSid, 0), false);
-            flush();
+        inspectControlReply(buf, static_cast<std::uint8_t>(expectedKind),
+                                     expectedInnerSeq, matched, succeeded);
+        if (matched) {
+            return succeeded;
         }
     }
     return false;
 }
 
-void IcomStream::recordSendFailureAt(qint64 nowMs, bool isFatalNetworkError, const QString& detail)
+void IcomStream::recordSendFailureAt(qint64 nowMs, bool addressLost, const QString& detail)
 {
-    if (!m_ready.load(std::memory_order_acquire) || !isFatalNetworkError || m_failedEmitted) {
+    if (!addressLost) {
+        m_sendFailureStreak = 0;
+        m_sendFailureFirstMs = -1;
+        return;
+    }
+    if (!m_ready.load(std::memory_order_acquire) || m_failedEmitted) {
         return;
     }
     if (m_sendFailureStreak == 0) {
@@ -649,9 +602,6 @@ void IcomStream::sendTrackedImpl(std::vector<std::uint8_t> packet, bool isPayloa
 
 void IcomStream::onReadyRead()
 {
-    if (m_inControlOpWait) {
-        return;
-    }
     int drained = 0;
     while (m_socket && m_socket->hasPendingDatagrams() && drained < kMaxDatagramsPerLap) {
         ++drained;
@@ -890,7 +840,12 @@ void IcomStream::queueForReorderAt(quint16 seq, const QByteArray& packet, qint64
     if (compareSeq(seq, m_lastDelivered) <= 0) {
         const quint16 expected = static_cast<quint16>(m_lastDelivered + 1);
         const quint16 behind = static_cast<quint16>(expected - seq);
-        if (behind > kRestartFarBehindThreshold) {
+        // Consecutive repairs often arrive together. A restart must be
+        // outside the replay window and outside every recently skipped gap.
+        const bool expired = behind > kReplayDepth && std::ranges::any_of(m_expiredGaps, [seq](const SeqRange& gap) {
+            return static_cast<quint16>(seq - gap.first) <= static_cast<quint16>(gap.last - gap.first);
+        });
+        if (behind > kReplayDepth && !expired) {
             if (m_restartCandidate.has_value()
                 && static_cast<quint16>(*m_restartCandidate + 1) == seq) {
                 qCInfo(lcIcomStream) << roleName(m_config.role)
@@ -902,6 +857,7 @@ void IcomStream::queueForReorderAt(quint16 seq, const QByteArray& packet, qint64
                 m_gapPending = false;
                 m_headSinceMs = -1;
                 m_restartCandidate.reset();
+                m_expiredGaps.clear();
                 m_lastDelivered = seq;
                 deliver(packet);
                 return;
@@ -1029,14 +985,13 @@ void IcomStream::requestDueRetransmits(qint64 nowMs)
     quint16 cursor = next;
     int scanned = 0;
 
-    // Ask for each missing sequence in a bounded gap (1..kMaxRetransmitRun)
-    // using 16-byte single-seq type-1 packets sent twice on initial detection,
-    // matching Icom radios' client->radio ARQ expectations, then retry once
-    // after retryInterval if still missing.
+    // Large audio jumps are discontinuities. A CI-V gap can contain
+    // command replies, so request its bounded prefix even on long runs.
     for (const quint16 held : heldKeys) {
         const int holeLen = static_cast<int>(static_cast<quint16>(held - cursor));
-        if (holeLen > 0 && holeLen <= kMaxRetransmitRun) {
-            for (int i = 0; i < holeLen && scanned < kMaxRetransmitSequences; ++i, ++scanned) {
+        if (holeLen > 0 && (holeLen <= kMaxRetransmitRun || m_config.role == Role::Serial)) {
+            const int count = std::min(holeLen, kMaxRetransmitRun);
+            for (int i = 0; i < count && scanned < kMaxRetransmitSequences; ++i, ++scanned) {
                 const quint16 missingSeq = static_cast<quint16>(cursor + i);
                 auto it = m_retxState.find(missingSeq);
                 if (it == m_retxState.end()) {
@@ -1049,6 +1004,7 @@ void IcomStream::requestDueRetransmits(qint64 nowMs)
                     }
                     QMutexLocker lock(&m_countersMutex);
                     ++m_counters.retransmitsAsked;
+                    m_counters.retransmitDatagrams += m_config.role == Role::Control ? 1 : 2;
                 } else if (it->retries < maxRetries
                            && (nowMs - it->lastSentAtMs) >= retryInterval) {
                     it->lastSentAtMs = nowMs;
@@ -1056,6 +1012,7 @@ void IcomStream::requestDueRetransmits(qint64 nowMs)
                     sendRaw(buildRetransmitRequest(m_localSid, m_remoteSid, missingSeq));
                     QMutexLocker lock(&m_countersMutex);
                     ++m_counters.retransmitsAsked;
+                    ++m_counters.retransmitDatagrams;
                 }
             }
         }
@@ -1095,10 +1052,12 @@ void IcomStream::onReorderTickAt(qint64 nowMs, bool force)
         }
     }
     const int gap = static_cast<int>(bestDistance);
+    m_expiredGaps.push_back({missing, static_cast<quint16>(haveUpTo - 1)});
+    if (m_expiredGaps.size() > kRememberedGaps) {
+        m_expiredGaps.pop_front();
+    }
 
-    // appears to have stopped answering. Expire only the oldest hole and let
-    // drainReorder deliver its contiguous successors while preserving younger
-    // holes' full replay deadlines.
+    // Expire only the oldest gap. Later gaps keep their original arrival times.
     for (int i = 0; i < gap; ++i) {
         m_retxState.remove(static_cast<quint16>(missing + i));
     }
@@ -1163,6 +1122,17 @@ void IcomStream::checkLivenessAt(qint64 nowMs)
     if (lastAccepted < 0) {
         return;
     }
+    // The ping timer can fire before the session's wake timer. Give the
+    // probe one reply window without refreshing the accepted-packet clock.
+    const qint64 tickGap = nowMs - m_lastLivenessTickMs;
+    m_lastLivenessTickMs = nowMs;
+    if (m_resumeDeadlineMs < 0 && tickGap > kDelayedTimerMs) {
+        m_resumeDeadlineMs = nowMs + kWakeProbeTimeoutMs;
+    }
+    if (nowMs < m_resumeDeadlineMs) {
+        return;
+    }
+    m_resumeDeadlineMs = -1;
     const qint64 silentMs = nowMs - lastAccepted;
     if (silentMs >= livenessTimeoutMs()) {
         m_failedEmitted = true;

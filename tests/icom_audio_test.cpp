@@ -123,7 +123,10 @@ static void testTxOverflowAndFlush()
     // boundaries so 16-bit PCM samples are never byte-shifted.
     TxPacketizer aligned;
     std::vector<float> wave(12001, 0.5f);  // 24002 bytes > 24000 cap
+    std::fill_n(wave.begin(), kAudioFrameBytes / sizeof(std::int16_t), -0.25f);
     aligned.submit(wave);
+    check(aligned.droppedBytes() == kAudioFrameBytes && aligned.pendingBytes() == 24002 - kAudioFrameBytes,
+          "two bytes of overflow evict exactly the oldest complete frame");
     check(aligned.pendingBytes() <= TxPacketizer::kMaxPendingBytes
               && (aligned.pendingBytes() % 2) == 0,
           "overflow preserves 16-bit sample alignment");
@@ -252,7 +255,12 @@ static void testTxLowLatencyCapAndTrim()
               "40 ms trim preserves the newest two frames cleanly");
 
         // Odd-sample-count burst exceeding 80 ms still preserves 16-bit alignment and >= 1 frame.
-        lowLat.submit(std::vector<float>(4 * 960 + 5, 0.25f));
+        std::vector<float> burst(4 * 960 + 5, 0.25f);
+        std::fill_n(burst.begin(), 3 * 960, -0.5f);
+        lowLat.submit(burst);
+        check(lowLat.pendingBytes() == kAudioFrameBytes + 10
+                  && lowLat.droppedBytes() == 6 * kAudioFrameBytes,
+              "partial frame at trim target rounds up to three complete frame drops");
         check(lowLat.pendingBytes() >= kAudioFrameBytes
                   && lowLat.pendingBytes() <= TxPacketizer::kLiveVoiceTrimTargetBytes
                   && (lowLat.pendingBytes() % 2) == 0,

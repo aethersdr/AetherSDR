@@ -3,6 +3,7 @@
 
 #include <QAbstractSocket>
 #include <QByteArray>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QHostAddress>
 #include <QMap>
@@ -64,13 +65,11 @@ public:
 
     void sendPingNow();
     void setFallbackRtt(int rttMs, int jitterMs = 0) noexcept;
-    [[nodiscard]] bool hasControlOpWaitTransport() const noexcept
-    {
-        return hasLiveSocket() || static_cast<bool>(m_testReader);
-    }
+    bool prepareDisconnect();
     [[nodiscard]] qint64 lastAcceptedRxAtMs() const noexcept;
     [[nodiscard]] qint64 clockElapsedMs() const noexcept;
-    [[nodiscard]] bool waitForControlOpReply(AuthKind expectedKind, quint16 expectedInnerSeq, int timeoutMs);
+    [[nodiscard]] bool takeControlReply(AuthKind expectedKind, quint16 expectedInnerSeq,
+                                        const QDeadlineTimer& deadline);
 
     void sendTracked(std::vector<std::uint8_t> packet, std::function<bool()> replayAllowed = {});
     void sendTrackedTxAudio(std::vector<std::uint8_t> packet, const TxCoordinator::Context& context);
@@ -87,6 +86,7 @@ public:
         quint64 txPackets = 0;
         quint64 rxLost = 0;
         quint64 retransmitsAsked = 0;
+        quint64 retransmitDatagrams = 0;
         quint64 retransmitsServed = 0;
         int rttMs = -1;
         int jitterMs = -1;
@@ -117,7 +117,7 @@ private:
     std::function<void(std::span<const std::uint8_t>)> m_testWriter;
     std::function<std::optional<QByteArray>(int timeoutMs)> m_testReader;
     void handleSocketError(QAbstractSocket::SocketError error);
-    void inspectControlOpWaitDatagram(const QByteArray& buf, std::uint8_t expectedOp,
+    void inspectControlReply(const QByteArray& buf, std::uint8_t expectedOp,
                                       quint16 expectedInnerSeq, bool& matched, bool& succeeded);
     void handleDatagram(const QByteArray& datagram);
     void handleDatagramAt(const QByteArray& datagram, qint64 nowMs);
@@ -129,7 +129,7 @@ private:
     [[nodiscard]] int reorderDeadlineMs() const noexcept;
     [[nodiscard]] int retxRetryIntervalMs() const noexcept;
     [[nodiscard]] int maxRetxRetries() const noexcept;
-    void recordSendFailureAt(qint64 nowMs, bool isFatalNetworkError, const QString& detail);
+    void recordSendFailureAt(qint64 nowMs, bool addressLost, const QString& detail);
     void handleRetransmitRequest(std::span<const std::uint8_t> pkt);
     void deliver(const QByteArray& packet);
     void queueForReorder(quint16 seq, const QByteArray& packet);
@@ -172,7 +172,6 @@ private:
     std::atomic<bool> m_hasLocalAddressFailure{false};
     bool m_failedEmitted = false;
     bool m_inWrite = false;
-    bool m_inControlOpWait = false;
     QAbstractSocket::SocketError m_lastWriteSocketError = QAbstractSocket::UnknownSocketError;
     int m_sendFailureStreak = 0;
     qint64 m_sendFailureFirstMs = -1;
@@ -211,6 +210,7 @@ private:
     quint16 m_lastDelivered = 0;
     bool m_haveDelivered = false;
     std::optional<quint16> m_restartCandidate;
+    std::deque<SeqRange> m_expiredGaps;
     qint64 m_headSinceMs = -1;
     quint16 m_waitingFor = 0;
     bool m_gapPending = false;
@@ -235,6 +235,8 @@ private:
     mutable QMutex m_countersMutex;
     qint64 m_lastRxAtMs = -1;
     qint64 m_lastAcceptedRxAtMs = -1;
+    qint64 m_lastLivenessTickMs = 0;
+    qint64 m_resumeDeadlineMs = -1;
     qint64 m_lastTxAtMs = -1;
     qint64 m_lastPayloadAtMs = -1;
     qint64 m_lastPingReplyAtMs = -1;

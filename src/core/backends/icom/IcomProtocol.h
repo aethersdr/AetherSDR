@@ -24,6 +24,8 @@ inline constexpr int kStaleAfterMs   = 15'000;
 inline constexpr int kReorderHoldMs = 100;
 
 inline constexpr int kMaxRetransmitRun = 10;
+inline constexpr int kWakeProbeTimeoutMs = 4000;
+inline constexpr int kDelayedTimerMs = 6000;
 inline constexpr int kMaxRetransmitSequences = 64;
 
 enum class PacketType : std::uint16_t {

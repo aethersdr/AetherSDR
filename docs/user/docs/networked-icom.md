@@ -300,6 +300,21 @@ radio never reported as transmitting.
 
 ## Troubleshooting
 
+### The radio is currently in use by another client
+
+The radio reported a busy session during login.
+
+1. Disconnect the other control application from the radio.
+2. If a previous connection ended unexpectedly, give the radio time to release it.
+3. Select the radio and click **Connect** again. If the radio rejects the login, check **Icom user** and **Icom password** against the network account on the radio.
+
+### The session drops after the computer wakes up
+
+After a long pause, AetherSDR probes the radio and allows four seconds for a response. If the network is still reconnecting, you may see a message that the radio did not respond after sleep or that a stream stopped responding.
+
+1. Wait for Wi-Fi or Ethernet to reconnect. If you use a VPN, confirm the tunnel is connected.
+2. If AetherSDR has not reconnected, open **File → Connect to Radio...**, select the radio and click **Connect**.
+
 ### Connected, but no frequency, panadapter, audio or transmit
 
 Check the **Icom CI-V:** address. Receive audio and transmit eligibility wait for the radio's model identification.

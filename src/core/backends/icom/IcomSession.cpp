@@ -3,6 +3,7 @@
 
 #include <QAbstractSocket>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QLoggingCategory>
 #include <QMetaObject>
 #include <QMutexLocker>
@@ -11,7 +12,6 @@
 #include <QScopeGuard>
 #include <QThread>
 #include <QTimer>
-#include <QUdpSocket>
 
 #include <algorithm>
 #include <cstdlib>
@@ -27,13 +27,11 @@ constexpr int kTxPumpMs = 20;
 constexpr qint64 kTxPumpMaxFramesPerTick = 3;
 
 constexpr int kCivFrameTimeoutMs = 100;
-// Re-send the CI-V data-stream open until a non-scope CI-V frame arrives
-// (~10 s total budget at 250 ms x 40 attempts).
+// Allow ten seconds for the first directed CI-V reply.
 constexpr int kCivOpenRetryMs = 250;
 constexpr int kCivOpenMaxAttempts = 40;
 constexpr int kSleepWatchIntervalMs = 1000;
-constexpr int kTempCleanupHandshakeTimeoutMs = 1500;
-constexpr int kTempCleanupOpTimeoutMs = 1500;
+constexpr int kCleanupPollBudgetMs = 20;
 
 std::span<const std::uint8_t> asSpan(const QByteArray& b)
 {
@@ -41,74 +39,11 @@ std::span<const std::uint8_t> asSpan(const QByteArray& b)
             static_cast<std::size_t>(b.size())};
 }
 
-bool waitTempControlReply(QUdpSocket& sock, quint32 localSid, quint32 remoteSid,
-                          AuthKind expectedKind, quint16 expectedInnerSeq,
-                          const std::vector<std::uint8_t>& sentPacket, quint16 outerSeq,
-                          int timeoutMs)
-{
-    QElapsedTimer deadline;
-    deadline.start();
-    const std::uint8_t expectedOp = static_cast<std::uint8_t>(expectedKind);
-
-    while (deadline.elapsed() < timeoutMs) {
-        const int remaining = std::max(1, timeoutMs - static_cast<int>(deadline.elapsed()));
-        if (!sock.hasPendingDatagrams() && !sock.waitForReadyRead(std::min(remaining, 50))) {
-            continue;
-        }
-        while (sock.hasPendingDatagrams()) {
-            QByteArray buf;
-            buf.resize(static_cast<qsizetype>(sock.pendingDatagramSize()));
-            const qint64 n = sock.readDatagram(buf.data(), buf.size());
-            if (n <= 0) {
-                continue;
-            }
-            buf.resize(static_cast<qsizetype>(n));
-            const auto pkt = asSpan(buf);
-            if (pkt.size() < kHeaderSize) {
-                continue;
-            }
-            const Header h = parseHeader(pkt);
-            if (h.sentId != remoteSid || h.rcvdId != localSid) {
-                continue;
-            }
-            if (isPing(pkt)) {
-                if (auto p = parsePing(pkt); p && !p->isReply) {
-                    const auto reply = buildPingReply(localSid, remoteSid, *p);
-                    sock.write(reinterpret_cast<const char*>(reply.data()),
-                               static_cast<qint64>(reply.size()));
-                }
-                continue;
-            }
-            if (h.type == static_cast<quint16>(PacketType::Retransmit)) {
-                for (const SeqRange& r : parseRetransmitRequest(pkt)) {
-                    quint16 s = r.first;
-                    for (int i = 0; i < r.count() && i < kMaxRetransmitSequences; ++i, ++s) {
-                        if (s == outerSeq) {
-                            sock.write(reinterpret_cast<const char*>(sentPacket.data()),
-                                       static_cast<qint64>(sentPacket.size()));
-                        } else {
-                            const auto idle = buildIdle(localSid, remoteSid, s);
-                            sock.write(reinterpret_cast<const char*>(idle.data()),
-                                       static_cast<qint64>(idle.size()));
-                        }
-                    }
-                }
-                sock.flush();
-                continue;
-            }
-            const ControlOpReply reply = parseControlOpReply(pkt);
-            if (reply.valid && reply.op == expectedOp && reply.innerSeq == expectedInnerSeq) {
-                return reply.status == 0;
-            }
-        }
-    }
-    return false;
-}
-
 }
 
 IcomSession::IcomSession(QObject* parent) : QObject(parent)
 {
+    m_leaseClock.start();
     qRegisterMetaType<AetherSDR::icom::IcomSession::Params>();
     qRegisterMetaType<AetherSDR::icom::CivFrame>();
     qRegisterMetaType<std::vector<float>>();
@@ -153,9 +88,6 @@ void IcomSession::applyTxLowLatencyConfigLocked() noexcept
 
 qint64 IcomSession::monotonicNowMs() const
 {
-    if (!m_leaseClock.isValid()) {
-        m_leaseClock.start();
-    }
     return m_leaseClock.elapsed();
 }
 
@@ -179,20 +111,25 @@ QString IcomSession::deviceName() const
 bool IcomSession::start(const Params& params)
 {
     stop();
-    m_params = params;
+    m_failing = false;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        QMutexLocker txLock(&m_txMutex);
+        m_params = params;
+    }
     m_civAddress.store(params.civAddress, std::memory_order_release);
-    m_negotiatedTxBufferMs.store(static_cast<int>(params.txBufferMs),
+    m_negotiatedTxBufferMs.store(params.txBufferMs.value_or(kDefaultTxBufferMs),
                                  std::memory_order_release);
     m_loginSentMonoMs.reset();
     m_initialRenewSentMonoMs.reset();
     m_handshakeRttMs = -1;
     m_handshakeJitterMs = 0;
-    m_leaseClock.start();
-    m_tokenRequestId = params.tokenRequestId != 0
-        ? params.tokenRequestId
-        : static_cast<quint16>(QRandomGenerator::global()->bounded(1, 0x10000));
     {
         QMutexLocker lock(&m_stateMutex);
+        m_leaseClock.start();
+        m_tokenRequestId = params.tokenRequestId != 0
+            ? params.tokenRequestId
+            : static_cast<quint16>(QRandomGenerator::global()->bounded(1, 0x10000));
         m_lastAuthOkMonoMs.reset();
         m_lastWatchWallMs = QDateTime::currentMSecsSinceEpoch();
         m_lastWatchMonoMs = m_leaseClock.elapsed();
@@ -312,143 +249,16 @@ bool IcomSession::start(const Params& params)
     return true;
 }
 
-void IcomSession::sendDeadMediaDisconnect(const QHostAddress& host, quint16 remotePort,
-                                          quint32 localSid, quint32 remoteSid)
+RadioId IcomSession::radioId() const
 {
-    if (host.isNull() || remotePort == 0 || remoteSid == 0) {
-        return;
-    }
-    QUdpSocket rebound;
-    if (!rebound.bind(QHostAddress::AnyIPv4, 0)) {
-        qCWarning(lcIcom) << "failed to bind temporary UDP socket for dead-media disconnect to port"
-                          << remotePort;
-        return;
-    }
-    rebound.connectToHost(host, remotePort);
-    const auto bye = buildDisconnect(localSid, remoteSid);
-    rebound.write(reinterpret_cast<const char*>(bye.data()), static_cast<qint64>(bye.size()));
-    rebound.write(reinterpret_cast<const char*>(bye.data()), static_cast<qint64>(bye.size()));
-    rebound.flush();
-    rebound.close();
-    qCInfo(lcIcom) << "sent old-SID disconnect twice from fresh UDP socket to port" << remotePort;
+    QMutexLocker lock(&m_stateMutex);
+    return m_radioId;
 }
 
-void IcomSession::cleanupDeadControlAssociation(const QHostAddress& host, quint16 controlPort,
-                                                bool releaseLease)
+quint16 IcomSession::nextInnerSequence()
 {
-    if (host.isNull() || controlPort == 0) {
-        return;
-    }
-    QUdpSocket rebound;
-    if (!rebound.bind(QHostAddress::AnyIPv4, 0)) {
-        qCWarning(lcIcom) << "failed to bind temporary UDP socket for control cleanup";
-        return;
-    }
-    const quint32 tempLocalSid = deriveLocalSessionId(
-        QRandomGenerator::global()->generate() & 0xffff, rebound.localPort());
-    rebound.connectToHost(host, controlPort);
-
-    // Discovery/sync handshake only — never send login or claim media on the temporary socket.
-    const auto ayt = buildAreYouThere(tempLocalSid);
-    rebound.write(reinterpret_cast<const char*>(ayt.data()), static_cast<qint64>(ayt.size()));
-    rebound.write(reinterpret_cast<const char*>(ayt.data()), static_cast<qint64>(ayt.size()));
-    rebound.flush();
-
-    QElapsedTimer deadline;
-    deadline.start();
-    quint32 tempRemoteSid = 0;
-    bool gotHere = false;
-    bool gotReady = false;
-    qint64 lastRetryMs = 0;
-
-    while (!gotReady && deadline.elapsed() < kTempCleanupHandshakeTimeoutMs) {
-        const int remaining = std::max(
-            1, kTempCleanupHandshakeTimeoutMs - static_cast<int>(deadline.elapsed()));
-        if (!rebound.hasPendingDatagrams() && !rebound.waitForReadyRead(std::min(remaining, 100))) {
-            if (deadline.elapsed() - lastRetryMs >= 200) {
-                lastRetryMs = deadline.elapsed();
-                if (!gotHere) {
-                    rebound.write(reinterpret_cast<const char*>(ayt.data()),
-                                  static_cast<qint64>(ayt.size()));
-                } else {
-                    const auto ayr = buildAreYouReady(tempLocalSid, tempRemoteSid);
-                    rebound.write(reinterpret_cast<const char*>(ayr.data()),
-                                  static_cast<qint64>(ayr.size()));
-                }
-                rebound.flush();
-            }
-            continue;
-        }
-        while (rebound.hasPendingDatagrams()) {
-            QByteArray buf;
-            buf.resize(static_cast<qsizetype>(rebound.pendingDatagramSize()));
-            const qint64 n = rebound.readDatagram(buf.data(), buf.size());
-            if (n <= 0) {
-                continue;
-            }
-            buf.resize(static_cast<qsizetype>(n));
-            const auto pkt = asSpan(buf);
-            if (!gotHere) {
-                if (parseIAmHere(pkt, tempRemoteSid)) {
-                    gotHere = true;
-                    const auto ayr = buildAreYouReady(tempLocalSid, tempRemoteSid);
-                    rebound.write(reinterpret_cast<const char*>(ayr.data()),
-                                  static_cast<qint64>(ayr.size()));
-                    rebound.write(reinterpret_cast<const char*>(ayr.data()),
-                                  static_cast<qint64>(ayr.size()));
-                    rebound.flush();
-                }
-            } else if (isIAmReady(pkt)) {
-                const Header h = parseHeader(pkt);
-                if (h.sentId == tempRemoteSid && h.rcvdId == tempLocalSid) {
-                    gotReady = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    if (!gotReady) {
-        qCWarning(lcIcom) << "temporary control handshake for dead-socket cleanup timed out";
-        rebound.close();
-        return;
-    }
-
-    quint16 tempTxSeq = 1;
-    if (releaseLease) {
-        const quint16 releaseInnerSeq = m_innerSeq++;
-        auto rel = buildAuthRelease(tempLocalSid, tempRemoteSid, releaseInnerSeq,
-                                    m_authId, m_radioId);
-        const quint16 outerSeq = tempTxSeq++;
-        rel[0x06] = static_cast<std::uint8_t>(outerSeq & 0xff);
-        rel[0x07] = static_cast<std::uint8_t>((outerSeq >> 8) & 0xff);
-        rebound.write(reinterpret_cast<const char*>(rel.data()), static_cast<qint64>(rel.size()));
-        rebound.flush();
-        const bool confirmed = waitTempControlReply(
-            rebound, tempLocalSid, tempRemoteSid, AuthKind::Release, releaseInnerSeq,
-            rel, outerSeq, kTempCleanupOpTimeoutMs);
-        qCInfo(lcIcom) << "dead-socket temporary control Release (0x04) confirmed =" << confirmed;
-    }
-
-    {
-        const quint16 deauthInnerSeq = m_innerSeq++;
-        auto bye = buildAuth(tempLocalSid, tempRemoteSid, deauthInnerSeq, m_authId, AuthKind::Deauth);
-        const quint16 outerSeq = tempTxSeq++;
-        bye[0x06] = static_cast<std::uint8_t>(outerSeq & 0xff);
-        bye[0x07] = static_cast<std::uint8_t>((outerSeq >> 8) & 0xff);
-        rebound.write(reinterpret_cast<const char*>(bye.data()), static_cast<qint64>(bye.size()));
-        rebound.flush();
-        const bool confirmed = waitTempControlReply(
-            rebound, tempLocalSid, tempRemoteSid, AuthKind::Deauth, deauthInnerSeq,
-            bye, outerSeq, kTempCleanupOpTimeoutMs);
-        qCInfo(lcIcom) << "dead-socket temporary control Deauth (0x01) confirmed =" << confirmed;
-    }
-
-    const auto disc = buildDisconnect(tempLocalSid, tempRemoteSid);
-    rebound.write(reinterpret_cast<const char*>(disc.data()), static_cast<qint64>(disc.size()));
-    rebound.write(reinterpret_cast<const char*>(disc.data()), static_cast<qint64>(disc.size()));
-    rebound.flush();
-    rebound.close();
+    QMutexLocker lock(&m_stateMutex);
+    return m_innerSeq++;
 }
 
 void IcomSession::stop()
@@ -457,6 +267,7 @@ void IcomSession::stop()
         return;
     }
     m_stopping = true;
+    ++m_sessionGeneration;
     const auto clearStopping = qScopeGuard([this] { m_stopping = false; });
     m_connected.store(false, std::memory_order_release);
     m_linkHealthy.store(false, std::memory_order_release);
@@ -469,129 +280,90 @@ void IcomSession::stop()
             *t = nullptr;
         }
     }
-    const bool serialLocalAddrLost = m_serial && m_serial->hasLocalAddressFailure();
-    const bool audioLocalAddrLost = m_audio && m_audio->hasLocalAddressFailure();
-    const bool controlLocalAddrLost = m_control && m_control->hasLocalAddressFailure();
-    const bool shouldRelease = (m_streamsRequested || m_streamGranted.load(std::memory_order_acquire))
-        && m_haveRadioId.load(std::memory_order_acquire);
-
-    // 1. Send CI-V close (C0 01 00 ... 00) on healthy serial stream before disconnecting media.
-    if (m_serial && m_serial->isReady() && !serialLocalAddrLost) {
-        m_serial->sendTracked(buildSerialOpen(m_serial->localSessionId(),
-                                              m_serial->remoteSessionId(),
-                                              m_serialSendSeq++, false));
-        m_serial->flush();
+    // Retire deliveries before any cleanup write can synchronously signal.
+    IcomStream* control = nullptr;
+    IcomStream* audio = nullptr;
+    IcomStream* serial = nullptr;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        control = std::exchange(m_control, nullptr);
+        audio = std::exchange(m_audio, nullptr);
+        serial = std::exchange(m_serial, nullptr);
+    }
+    for (IcomStream* stream : {control, serial, audio}) {
+        if (stream) {
+            stream->disconnect(this);
+        }
     }
 
-    // 2. Send type 5 Disconnect on audio + serial FIRST (using fresh temp UDP socket if dead).
-    if (m_audio) {
-        if (audioLocalAddrLost && m_audio->remoteSessionId() != 0) {
-            sendDeadMediaDisconnect(m_audio->remoteHost(), m_audio->remotePort(),
-                                    m_audio->localSessionId(), m_audio->remoteSessionId());
-        }
-        IcomStream* audio = nullptr;
-        {
-            QMutexLocker lock(&m_stateMutex);
-            audio = m_audio;
-            m_audio = nullptr;
-        }
-        audio->disconnect(this);
-        audio->stop();
-        audio->deleteLater();
+    // Close CI-V and both media streams before releasing the control lease.
+    if (serial && serial->isReady() && !serial->hasLocalAddressFailure()) {
+        serial->sendTracked(buildSerialOpen(serial->localSessionId(),
+                                            serial->remoteSessionId(), m_serialSendSeq++, false));
+        serial->flush();
     }
-    if (m_serial) {
-        if (serialLocalAddrLost && m_serial->remoteSessionId() != 0) {
-            sendDeadMediaDisconnect(m_serial->remoteHost(), m_serial->remotePort(),
-                                    m_serial->localSessionId(), m_serial->remoteSessionId());
+    for (IcomStream* stream : {audio, serial}) {
+        if (stream) {
+            stream->prepareDisconnect();
+            stream->stop();
+            stream->deleteLater();
         }
-        IcomStream* serial = nullptr;
-        {
-            QMutexLocker lock(&m_stateMutex);
-            serial = m_serial;
-            m_serial = nullptr;
-        }
-        serial->disconnect(this);
-        serial->stop();
-        serial->deleteLater();
     }
 
-    // 3. Send AuthKind::Release (0x04), then AuthKind::Deauth (0x01), then type 5 on control.
-    if (m_control) {
-        m_control->disconnect(this);
-        if (controlLocalAddrLost && (m_authOk.load(std::memory_order_acquire) || shouldRelease)) {
-            cleanupDeadControlAssociation(m_control->remoteHost(), m_control->remotePort(),
-                                          shouldRelease);
-        } else if (m_control->isReady() && !controlLocalAddrLost) {
-            const bool waitForReplies = m_control->hasControlOpWaitTransport()
-                && m_control->isLinkHealthy();
-            const int rttMs = std::max(0, m_control->counters().rttMs);
-            const int opWaitMs = std::clamp(std::max(250, 2 * rttMs + 100), 250, 600);
-
-            if (shouldRelease) {
-                const quint16 releaseSeq = m_innerSeq++;
-                const auto releasePkt = buildAuthRelease(m_control->localSessionId(),
-                                                         m_control->remoteSessionId(),
-                                                         releaseSeq, m_authId, m_radioId);
-                m_control->sendTracked(releasePkt);
-                m_control->flush();
-                if (waitForReplies) {
-                    (void)m_control->waitForControlOpReply(AuthKind::Release, releaseSeq, opWaitMs);
-                }
+    if (control) {
+        if (control->isReady() && control->prepareDisconnect()) {
+            const QDeadlineTimer deadline(kCleanupPollBudgetMs, Qt::PreciseTimer);
+            const quint32 local = control->localSessionId();
+            const quint32 remote = control->remoteSessionId();
+            if ((m_streamsRequested || m_streamGranted.load(std::memory_order_acquire))
+                && m_haveRadioId.load(std::memory_order_acquire)) {
+                const quint16 seq = nextInnerSequence();
+                control->sendTracked(buildAuthRelease(local, remote, seq, m_authId, m_radioId));
+                control->flush();
+                (void)control->takeControlReply(AuthKind::Release, seq, deadline);
             }
-
-            const quint16 deauthSeq = m_innerSeq++;
-            const auto bye = buildAuth(m_control->localSessionId(),
-                                       m_control->remoteSessionId(), deauthSeq, m_authId,
-                                       AuthKind::Deauth);
-            m_control->sendTracked(bye);
-            if (waitForReplies) {
-                m_control->flush();
-                if (!m_control->waitForControlOpReply(AuthKind::Deauth, deauthSeq, opWaitMs)) {
-                    m_control->sendTracked(bye);
-                    m_control->flush();
-                }
-            } else {
-                m_control->sendTracked(bye);
-                m_control->flush();
+            const quint16 seq = nextInnerSequence();
+            const auto bye = buildAuth(local, remote, seq, m_authId, AuthKind::Deauth);
+            control->sendTracked(bye);
+            control->flush();
+            if (!control->takeControlReply(AuthKind::Deauth, seq, deadline)) {
+                control->sendTracked(bye);
+                control->flush();
             }
-        }
-
-        IcomStream* control = nullptr;
-        {
-            QMutexLocker lock(&m_stateMutex);
-            control = m_control;
-            m_control = nullptr;
         }
         control->stop();
         control->deleteLater();
     }
 
-    m_authOk.store(false, std::memory_order_release);
-    m_renewUnacked = false;
-    m_initialMaintenancePending = false;
-    m_renewRetries = 0;
-    m_pendingRenewals.clear();
-    m_haveRadioId.store(false, std::memory_order_release);
-    m_advertisedCivAddress.store(0, std::memory_order_release);
-    m_streamsRequested = false;
-    m_streamGranted.store(false, std::memory_order_release);
-    m_audioReady.store(false, std::memory_order_release);
-    m_connected.store(false, std::memory_order_release);
-    m_linkHealthy.store(false, std::memory_order_release);
-    m_civDataSeen.store(false, std::memory_order_release);
-    m_lastAuthOkMonoMs.reset();
-    m_lastWatchWallMs = -1;
-    m_lastWatchMonoMs = -1;
-    m_wakeProbeDeadlineMs = -1;
-    m_wakeProbeBaselineRxMs = -1;
-    m_innerSeq = 0;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_authOk.store(false, std::memory_order_release);
+        m_renewUnacked = false;
+        m_initialMaintenancePending = false;
+        m_renewRetries = 0;
+        m_pendingRenewals.clear();
+        m_haveRadioId.store(false, std::memory_order_release);
+        m_advertisedCivAddress.store(0, std::memory_order_release);
+        m_streamsRequested = false;
+        m_streamGranted.store(false, std::memory_order_release);
+        m_audioReady.store(false, std::memory_order_release);
+        m_connected.store(false, std::memory_order_release);
+        m_linkHealthy.store(false, std::memory_order_release);
+        m_civDataSeen.store(false, std::memory_order_release);
+        m_lastAuthOkMonoMs.reset();
+        m_lastWatchWallMs = -1;
+        m_lastWatchMonoMs = -1;
+        m_wakeProbeDeadlineMs = -1;
+        m_wakeProbeBaselineRxMs = -1;
+        m_innerSeq = 0;
+    }
     m_serialSendSeq = 0;
     m_audioSendSeq = 1;
     m_loginSentMonoMs.reset();
     m_initialRenewSentMonoMs.reset();
     m_handshakeRttMs = -1;
     m_handshakeJitterMs = 0;
-    m_negotiatedTxBufferMs.store(static_cast<int>(m_params.txBufferMs),
+    m_negotiatedTxBufferMs.store(m_params.txBufferMs.value_or(kDefaultTxBufferMs),
                                  std::memory_order_release);
     m_civ.reset();
     flushTxAudio();
@@ -609,13 +381,17 @@ void IcomSession::fail(const QString& reason)
     qCWarning(lcIcom) << "session failed:" << reason;
     m_connected.store(false, std::memory_order_release);
     m_linkHealthy.store(false, std::memory_order_release);
+    const quint64 generation = m_sessionGeneration;
     const QPointer<IcomSession> alive(this);
     emit disconnected(reason);
     if (!alive) {
         return;
     }
 
-    QTimer::singleShot(0, this, [this] {
+    QTimer::singleShot(0, this, [this, generation] {
+        if (generation != m_sessionGeneration) {
+            return;
+        }
         stop();
         m_failing = false;
     });
@@ -626,7 +402,7 @@ void IcomSession::sendRenewal(const QString& reason)
     if (!m_control || !m_control->isReady()) {
         return;
     }
-    const quint16 seq = m_innerSeq++;
+    const quint16 seq = nextInnerSequence();
     if (!m_authOk.load(std::memory_order_acquire) && !m_initialRenewSentMonoMs.has_value()) {
         m_initialRenewSentMonoMs = monotonicNowMs();
     }
@@ -658,21 +434,17 @@ bool IcomSession::isCurrentControlPacket(std::span<const std::uint8_t> packet) c
 
 void IcomSession::onControlReady()
 {
-    qCInfo(lcIcom) << "control stream ready — sending login for user"
-                   << m_params.username << "(password"
-                   << (m_params.password.isEmpty() ? "EMPTY)" : "supplied)")
-                   << "token request"
-                   << QStringLiteral("0x%1").arg(m_tokenRequestId, 4, 16, QLatin1Char('0'));
+    qCInfo(lcIcom) << "control stream ready — sending login";
     m_loginSentMonoMs = monotonicNowMs();
     m_control->sendTracked(buildLogin(m_control->localSessionId(), m_control->remoteSessionId(),
-                                      m_innerSeq++, m_tokenRequestId,
+                                      nextInnerSequence(), m_tokenRequestId,
                                       m_params.username.toStdString(),
                                       m_params.password.toStdString()));
 }
 
 void IcomSession::onControlPayload(const QByteArray& packet)
 {
-    if (m_failing || m_stopping) {
+    if (m_failing || m_stopping || !m_control) {
         return;
     }
     const auto pkt = asSpan(packet);
@@ -704,7 +476,7 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         m_authId = id;
         qCInfo(lcIcom) << "login accepted — sending first auth + token request";
         m_control->sendTracked(buildAuth(m_control->localSessionId(),
-                                         m_control->remoteSessionId(), m_innerSeq++, m_authId,
+                                         m_control->remoteSessionId(), nextInnerSequence(), m_authId,
                                          AuthKind::First));
         sendRenewal(QStringLiteral("initial token request"));
         return;
@@ -811,9 +583,14 @@ void IcomSession::onControlPayload(const QByteArray& packet)
         return;
     }
 
-    case static_cast<qsizetype>(kLenCapabilities):
+    case static_cast<qsizetype>(kLenCapabilities): {
         qCInfo(lcIcom) << "got capabilities packet";
-        if (parseCapabilities(pkt, m_radioId)) {
+        RadioId id{};
+        if (parseCapabilities(pkt, id)) {
+            {
+                QMutexLocker lock(&m_stateMutex);
+                m_radioId = id;
+            }
             m_haveRadioId.store(true, std::memory_order_release);
             m_advertisedCivAddress.store(parseCapabilitiesCivAddress(pkt),
                                          std::memory_order_release);
@@ -821,11 +598,14 @@ void IcomSession::onControlPayload(const QByteArray& packet)
             requestStreamsIfReady();
         }
         return;
+    }
 
     case static_cast<qsizetype>(kLenStatus):
         switch (parseStatus(pkt)) {
         case StatusKind::Busy:
-            if (!isCurrentControlPacket(pkt)) {
+            // A delayed login status cannot revoke an established stream grant.
+            if (!isCurrentControlPacket(pkt) || (m_streamGranted.load(std::memory_order_acquire)
+                                                 && m_authOk.load(std::memory_order_acquire))) {
                 QMutexLocker lock(&m_stateMutex);
                 ++m_ignoredControlPackets;
                 return;
@@ -933,12 +713,15 @@ void IcomSession::requestStreamsIfReady()
     qCInfo(lcIcom) << "requesting serial + audio streams; radio name =" << m_radioName
                    << "civ port =" << m_serial->localPort()
                    << "audio port =" << m_audio->localPort();
-    m_streamsRequested = true;
+    {
+        QMutexLocker lock(&m_stateMutex);
+        m_streamsRequested = true;
+    }
 
     StreamRequest req;
     req.localSid  = m_control->localSessionId();
     req.remoteSid = m_control->remoteSessionId();
-    req.innerSeq  = m_innerSeq++;
+    req.innerSeq  = nextInnerSequence();
     req.authId    = m_authId;
     req.radioId   = m_radioId;
     req.radioName = m_radioName.toStdString();
@@ -949,6 +732,7 @@ void IcomSession::requestStreamsIfReady()
     const IcomModel* mediaModel = modelForId(hint);
     const bool receiveOnly = mediaModel && !mediaModel->hasTransmit;
     if (receiveOnly) {
+        QMutexLocker txLock(&m_txMutex);
         m_params.enableTx = false;
     }
     const bool stereoRx = !receiveOnly && (m_params.rxChannels == 2
@@ -976,8 +760,8 @@ void IcomSession::requestStreamsIfReady()
             rttSource = "unknown";
         }
     }
-    quint16 effectiveTxBufferMs = m_params.txBufferMs;
-    if (m_params.adaptiveTxBuffer && m_params.txBufferMs == kDefaultTxBufferMs) {
+    quint16 effectiveTxBufferMs = m_params.txBufferMs.value_or(kDefaultTxBufferMs);
+    if (m_params.adaptiveTxBuffer && !m_params.txBufferMs) {
         effectiveTxBufferMs = static_cast<quint16>(
             computeAdaptiveTxBufferMs(measuredRttMs, measuredJitterMs));
     }
@@ -985,7 +769,7 @@ void IcomSession::requestStreamsIfReady()
                                  std::memory_order_release);
     qCInfo(lcIcom) << "negotiated txBufferMs=" << effectiveTxBufferMs
                    << "(adaptive=" << m_params.adaptiveTxBuffer
-                   << "configured=" << m_params.txBufferMs
+                   << "configured=" << m_params.txBufferMs.value_or(kDefaultTxBufferMs)
                    << "rttMs=" << measuredRttMs
                    << "jitterMs=" << measuredJitterMs
                    << "source=" << rttSource << ")";
@@ -1002,6 +786,7 @@ void IcomSession::openMediaStreams()
                           << "Hz cannot be honoured — the packet split is sized for"
                           << kAudioRateHz << "Hz; clamping. Changing the rate "
                              "requires re-deriving kAudioSplitLarge/Small.";
+        QMutexLocker lock(&m_stateMutex);
         m_params.sampleRateHz = kAudioRateHz;
     }
 
@@ -1029,7 +814,14 @@ void IcomSession::openMediaStreams()
 
 void IcomSession::onTokenRenew()
 {
-    onTokenRenewAt(monotonicNowMs());
+    // A token tick can be the first callback after a suspended event loop.
+    const qint64 now = monotonicNowMs();
+    if (m_lastWatchMonoMs >= 0 && now - m_lastWatchMonoMs > kDelayedTimerMs) {
+        onSleepWatchTickAt(now, QDateTime::currentMSecsSinceEpoch());
+    }
+    if (!m_failing && m_wakeProbeDeadlineMs < 0) {
+        onTokenRenewAt(now);
+    }
 }
 
 void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
@@ -1038,6 +830,7 @@ void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
         return;
     }
 
+    QMutexLocker lock(&m_stateMutex);
     if (!m_lastAuthOkMonoMs.has_value()) {
         m_lastAuthOkMonoMs = nowMonoMs;
     }
@@ -1045,6 +838,7 @@ void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
     const qint64 sinceAck = std::max<qint64>(0, nowMonoMs - *m_lastAuthOkMonoMs);
 
     if (sinceAck > m_params.tokenDeadMs) {
+        lock.unlock();
         fail(QStringLiteral(
                  "the radio stopped renewing our session token (no acknowledgement "
                  "for %1 s). The link is up but the session has expired — this is "
@@ -1056,6 +850,7 @@ void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
     if (m_renewUnacked) {
         if (m_renewRetries < kTokenRenewMaxRetries) {
             ++m_renewRetries;
+            lock.unlock();
             qCWarning(lcIcom) << "token renewal unacknowledged after"
                               << m_params.tokenAckGraceMs << "ms — resend" << m_renewRetries
                               << "of" << kTokenRenewMaxRetries;
@@ -1074,6 +869,7 @@ void IcomSession::onTokenRenewAt(qint64 nowMonoMs)
         return;
     }
     m_renewRetries = 0;
+    lock.unlock();
     sendRenewal(QStringLiteral("scheduled"));
 }
 
@@ -1095,7 +891,7 @@ void IcomSession::onSleepWatchTickAt(qint64 nowMonoMs, qint64 nowWallMs)
         const qint64 monoDelta = nowMonoMs - m_lastWatchMonoMs;
         const qint64 sleepJump = wallDelta - monoDelta;
         const bool wallAheadJump = sleepJump > kSleepJumpThresholdMs;
-        const bool bothJumped = monoDelta > (kSleepJumpThresholdMs + kSleepWatchIntervalMs)
+        const bool bothJumped = monoDelta > kDelayedTimerMs
             && wallDelta > kSleepJumpThresholdMs;
 
         if (wallAheadJump || bothJumped) {
@@ -1157,7 +953,6 @@ void IcomSession::onSerialReady()
     m_serial->sendTracked(buildSerialOpen(m_serial->localSessionId(),
                                           m_serial->remoteSessionId(), m_serialSendSeq++, true));
 
-    // Re-send the open on a timer until non-scope CI-V data flows.
     m_civDataSeen.store(false, std::memory_order_release);
     m_civOpenAttempts = 0;
     if (!m_civOpenRetry) {
@@ -1211,10 +1006,10 @@ void IcomSession::onSerialPayload(const QByteArray& packet)
         if (frame->from == kControllerAddress) {
             continue;
         }
-        // Scope sweeps (0x27) can stream on a stale lease while commands are ignored,
-        // and bare FB/FA carries no command identity; confirm CI-V open only on a
-        // real non-scope command reply (or via confirmCivReady() from IcomCivBackend).
+        // Broadcasts and scope sweeps can continue on a stale lease.
+        // Bare FB/FA acknowledgements carry no command identity.
         if (!m_civDataSeen.load(std::memory_order_acquire)
+            && frame->to == kControllerAddress
             && frame->cmd != cmd::kScope
             && !frame->isOk()
             && !frame->isNg()) {
@@ -1339,10 +1134,10 @@ void IcomSession::onTxPump()
 
 int IcomSession::txAudioDrainMs() const
 {
+    QMutexLocker txLock(&m_txMutex);
     if (!m_params.enableTx) {
         return 0;
     }
-    QMutexLocker txLock(&m_txMutex);
     const std::size_t pendingFrames =
         (m_tx.pendingBytes() + kAudioFrameBytes - 1) / kAudioFrameBytes;
     return static_cast<int>(pendingFrames) * kTxPumpMs + kTxPumpMs
@@ -1417,10 +1212,10 @@ bool IcomSession::reopenCivPipe()
 
 void IcomSession::sendAudio(std::span<const float> mono, const TxCoordinator::Context& context)
 {
+    QMutexLocker txLock(&m_txMutex);
     if (!m_params.enableTx || !context.permitsDispatch(TxCoordinator::monotonicMs())) {
         return;
     }
-    QMutexLocker txLock(&m_txMutex);
     if (!m_txContext.sameContext(context)) {
         m_tx.flush();
         m_txContext = context;
@@ -1432,10 +1227,10 @@ void IcomSession::sendAudio(std::span<const float> mono, const TxCoordinator::Co
 
 std::size_t IcomSession::padTxAudioToFrame(const TxCoordinator::Context& context)
 {
+    QMutexLocker txLock(&m_txMutex);
     if (!m_params.enableTx) {
         return 0;
     }
-    QMutexLocker txLock(&m_txMutex);
     return context.sameContext(m_txContext)
         && context.permitsDispatch(TxCoordinator::monotonicMs()) ? m_tx.padToFrame() : 0;
 }
@@ -1522,6 +1317,8 @@ QVariantMap IcomSession::transportDiagnostics() const
                    QVariant::fromValue<qulonglong>(counters.rxLost));
         out.insert(QStringLiteral("retransmitsAsked"),
                    QVariant::fromValue<qulonglong>(counters.retransmitsAsked));
+        out.insert(QStringLiteral("retransmitDatagrams"),
+                   QVariant::fromValue<qulonglong>(counters.retransmitDatagrams));
         out.insert(QStringLiteral("retransmitsServed"),
                    QVariant::fromValue<qulonglong>(counters.retransmitsServed));
         out.insert(QStringLiteral("rttMs"), counters.rttMs);
@@ -1535,12 +1332,14 @@ QVariantMap IcomSession::transportDiagnostics() const
         out.insert(QStringLiteral("lastSocketError"), counters.lastSocketError);
         return out;
     };
+    quint32 sampleRateHz = 0;
     quint64 rxPackets = 0;
     quint64 rxFrames = 0;
     quint64 rxConcealedFrames = 0;
     quint64 rxConcealmentBlocks = 0;
     {
         QMutexLocker lock(&m_stateMutex);
+        sampleRateHz = m_params.sampleRateHz;
         rxPackets = m_rxReceivedPackets;
         rxFrames = m_rxReceivedFrames;
         rxConcealedFrames = m_rxConcealedFrames;
@@ -1554,7 +1353,7 @@ QVariantMap IcomSession::transportDiagnostics() const
     out.insert(QStringLiteral("audio"), streamMap(snapshot.audio));
     out.insert(QStringLiteral("media"), QVariantMap{
         {QStringLiteral("rxChannels"), rxChannels()},
-        {QStringLiteral("sampleRateHz"), m_params.sampleRateHz},
+        {QStringLiteral("sampleRateHz"), sampleRateHz},
         {QStringLiteral("txBufferMs"), negotiatedTxBufferMs()},
         {QStringLiteral("txLowLatencyMode"), txLowLatencyMode()},
         {QStringLiteral("receivedPackets"), QVariant::fromValue<qulonglong>(rxPackets)},

@@ -243,9 +243,8 @@ std::vector<std::uint8_t> buildRetransmitRequest(std::uint32_t localSid, std::ui
 std::vector<std::uint8_t> buildRetransmitRanges(std::uint32_t localSid, std::uint32_t remoteSid,
                                                 std::span<const SeqRange> ranges)
 {
-    // Multi-range retransmit request (header + N x 4-byte [first, last] pairs,
-    // minimum 24 bytes / 2 ranges). IcomStream prefers the 16-byte single-seq
-    // form on high-RTT audio links and uses ranges where batching fits.
+    // Only the single-sequence form is used on the wire. The range encoder
+    // is for codec tests until multi-range requests are verified on hardware.
     constexpr std::size_t kMaxEncodedRanges = 16;
     const std::size_t n = std::min<std::size_t>(ranges.size(), kMaxEncodedRanges);
     const std::size_t len = std::max<std::size_t>(kLenRetransmitSet, kHeaderSize + n * 4);
