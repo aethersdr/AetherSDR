@@ -41,6 +41,8 @@ Local changes:
   of waiting for a matching discovery packet.
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
+- On macOS, restore a custom ThumbDV baud rate after each update to serial
+  framing, timeouts or flow control.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
 - Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`

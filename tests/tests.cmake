@@ -1529,6 +1529,22 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(thumbdv_queue_test)
     add_test(NAME thumbdv_queue_test COMMAND thumbdv_queue_test)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Exercise the Darwin shim with injected terminal operations and no device.
+        add_executable(thumbdv_darwin_baud_test
+            tests/thumbdv_darwin_baud_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/aether_serial_compat.c)
+        target_compile_definitions(thumbdv_darwin_baud_test PRIVATE _DEFAULT_SOURCE __APPLE__)
+        target_include_directories(thumbdv_darwin_baud_test PRIVATE
+            tests/fixtures/darwin-serial
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include)
+        target_link_options(thumbdv_darwin_baud_test PRIVATE
+            LINKER:--wrap=open LINKER:--wrap=close LINKER:--wrap=tcgetattr
+            LINKER:--wrap=tcsetattr LINKER:--wrap=tcflush LINKER:--wrap=ioctl)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_darwin_baud_test)
+        add_test(NAME thumbdv_darwin_baud_test COMMAND thumbdv_darwin_baud_test)
+    endif()
 endif()
 
 
