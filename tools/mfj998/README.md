@@ -1,0 +1,30 @@
+# MFJ-998 test tools
+
+Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty).
+
+- `mock_tuner.py`: a pty that behaves like the MFJ-998 (wake/sleep, reads,
+  W9MDB's writes, SSB records with a stale key-down record).
+  `python3 -I mock_tuner.py $PWD/tty0 rx.log <mode>`; modes: idle, ssb,
+  rfawake, ffzero, badC, mute30. It runs for 12 s.
+- `conn_harness.cpp`: drives `Mfj998Connection` against the mock.
+  Cases: idle, ssb, bypass, tel, setL, all, busy, tx, txhot, txhigh,
+  txnopow, txant, store, txstore, badC, awakeL, off. Pass absolute pty paths.
+- `analyze_diag_log.py`: fits the tuner's DIAG records against the RF-KIT's
+  readings for each power-telemetry setting.
+  `python3 -I analyze_diag_log.py aethersdr.log`
+
+Building the harness by hand (Qt 6 Core and SerialPort):
+
+```bash
+moc src/core/Mfj998Connection.h -o /tmp/moc_mfj998.cpp
+g++ -std=c++20 -fPIC -DHAVE_SERIALPORT -Isrc -Isrc/core tools/mfj998/conn_harness.cpp \
+    src/core/Mfj998Connection.cpp src/core/Mfj998Protocol.cpp /tmp/moc_mfj998.cpp \
+    $(pkg-config --cflags --libs Qt6Core Qt6SerialPort) -o /tmp/mfj998_harness
+```
+
+Then, for one case:
+
+```bash
+python3 -I tools/mfj998/mock_tuner.py $PWD/tty0 rx.log idle & sleep 0.5
+QT_LOGGING_RULES="aether.mfj998.info=true" /tmp/mfj998_harness $PWD/tty0 bypass
+```
