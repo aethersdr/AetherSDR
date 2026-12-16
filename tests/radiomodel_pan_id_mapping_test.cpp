@@ -74,6 +74,13 @@ void RadioModelPanIdMappingTest::opaqueIdsRoundTripAndReuseRetiredSlot()
     QCOMPARE(model.receiveControlPanId(neutralIds[3]).value_or(QString{}), backendIds[3]);
     QCOMPARE(model.panadapters().size(), qsizetype{4});
 
+    const QString fifth = QStringLiteral("0xe1000004");
+    backend.panCenterBandwidthChanged(backendIds[1], 21.0, 0.048);
+    QVERIFY(model.panadapter(fifth));
+    QCOMPARE(model.receiveControlPanId(fifth).value_or(QString{}), backendIds[1]);
+    QCOMPARE(model.panadapter(neutralIds[1])->centerMhz(), 20.0);
+    QCOMPARE(model.receiveControlPanId(neutralIds[1]).value_or(QString{}), replacement);
+
     for (const QString& unknown : {QString{}, QStringLiteral("0x40000000"),
                                   QStringLiteral("0xe1000009"), QStringLiteral("unmapped")}) {
         QCOMPARE(model.backendPanIdForTest(unknown), unknown);
@@ -98,6 +105,13 @@ void RadioModelPanIdMappingTest::replacingBackendClearsBothDirections()
     const PanadapterModel* pan = model.panadapter(first);
     QVERIFY(pan);
     QCOMPARE(pan->centerMhz(), 7.074);
+    QCOMPARE(model.receiveControlPanId(first).value_or(QString{}), replacement);
+
+    const QString second = QStringLiteral("0xe1000001");
+    model.backend()->panCenterBandwidthChanged(previous, 10.1, 0.048);
+    QVERIFY(model.panadapter(second));
+    QCOMPARE(model.receiveControlPanId(second).value_or(QString{}), previous);
+    QCOMPARE(model.panadapter(first)->centerMhz(), 7.074);
     QCOMPARE(model.receiveControlPanId(first).value_or(QString{}), replacement);
 }
 
