@@ -12442,12 +12442,14 @@ set_tests_properties(gui_nested_lifetime_test PROPERTIES
 # editor. Socket-free; it never touches a radio.
 add_executable(net_scheduler_dialog_test
     tests/net_scheduler_dialog_test.cpp
+    src/gui/NetReminderBanner.cpp
     src/gui/NetSchedulerDialog.cpp
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
 )
+target_compile_definitions(net_scheduler_dialog_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(net_scheduler_dialog_test PRIVATE src tests)
 target_link_libraries(net_scheduler_dialog_test PRIVATE
     aethercore Qt6::Widgets Qt6::Test

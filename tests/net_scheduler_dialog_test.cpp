@@ -12,6 +12,9 @@
 #include <QAccessible>
 #include <QLabel>
 #include <QAbstractSpinBox>
+#include "gui/NetReminderBanner.h"
+#include <QAccessible>
+#include <QFontDatabase>
 #include <QApplication>
 #include <QComboBox>
 #include <QImage>
@@ -422,6 +425,48 @@ private slots:
         QCOMPARE(dlg.entries().size(), 3);
         QCOMPARE(dlg.entries().at(0).name, QStringLiteral("Tuesday 20 m Net"));
         QCOMPARE(dlg.entries().at(2).id, QStringLiteral("net-new"));
+    }
+
+    void enabledColumnSpeaksBothStates()
+    {
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        auto* table = dlg.findChild<QTableWidget*>();
+        auto* iface = QAccessible::queryAccessibleInterface(table);
+        QVERIFY(iface && iface->tableInterface());
+        for (int row : {0, 1}) {
+            auto* cell = iface->tableInterface()->cellAt(row, 0);
+            QVERIFY(cell);
+            QCOMPARE(cell->text(QAccessible::Name), row == 0 ? QStringLiteral("Yes") : QStringLiteral("No"));
+        }
+    }
+
+    void reminderGlyphFollowsFont_data()
+    {
+        QTest::addColumn<QString>("path");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("missing") << QStringLiteral("/third_party/inter/Inter-Regular.ttf") << QStringLiteral("Net");
+        QTest::newRow("available") << QStringLiteral("/tools/docs/pdf/fonts/NotoSansSymbols2-Regular.ttf") << QStringLiteral("📻");
+    }
+
+    void reminderGlyphFollowsFont()
+    {
+        QFETCH(QString, path);
+        QFETCH(QString, expected);
+        const int id = QFontDatabase::addApplicationFont(QStringLiteral(AETHER_SOURCE_DIR) + path);
+        QVERIFY(id >= 0);
+        const QFont saved = QApplication::font();
+        const auto restore = qScopeGuard([&] {
+            QApplication::setFont(saved);
+            QFontDatabase::removeApplicationFont(id);
+        });
+        QFont font(QFontDatabase::applicationFontFamilies(id).first());
+        font.setStyleStrategy(QFont::NoFontMerging);
+        QApplication::setFont(font);
+        NetReminderBanner banner;
+        auto* label = banner.findChild<QLabel*>(QStringLiteral("netReminderGlyph"));
+        QVERIFY(label);
+        QCOMPARE(label->text(), expected);
     }
 
     // A disabled net's muted ink follows a theme change.

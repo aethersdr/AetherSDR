@@ -20,7 +20,6 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
-#include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
@@ -702,14 +701,12 @@ int NetSchedulerDialog::selectedRow() const
 void NetSchedulerDialog::populateTable()
 {
     const QColor muted = ModemChrome::colour("{{color.canon.muted}}", this);
-    m_table->ensurePolished();
-    const QString enabledMark = m_table->fontMetrics().inFontUcs4(U'✓')
-        ? QStringLiteral("✓") : tr("Yes");
     m_table->setRowCount(m_service.entries().size());
     for (int row = 0; row < m_service.entries().size(); ++row) {
         const NetEntry& e = m_service.entries().at(row);
 
-        auto* onItem = new QTableWidgetItem(e.enabled ? enabledMark : QString());
+        auto* onItem = new QTableWidgetItem(e.enabled ? QStringLiteral("✓") : QString());
+        onItem->setData(Qt::AccessibleTextRole, e.enabled ? tr("Yes") : tr("No"));
         onItem->setTextAlignment(Qt::AlignCenter);
         onItem->setData(Qt::UserRole, e.id);
         m_table->setItem(row, 0, onItem);

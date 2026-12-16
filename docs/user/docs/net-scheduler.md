@@ -162,7 +162,7 @@ radio.
 Reminders are switched off for that net.
 
 1. Select the net and press **Enable**. Its **On** column shows that reminders
-   are on with a check mark or **Yes**, depending on the installed fonts.
+   are on. Screen readers announce **Yes** for enabled reminders and **No** for disabled reminders.
 
 ## See also
 

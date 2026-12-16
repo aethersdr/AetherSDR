@@ -23,6 +23,7 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
     root->setSpacing(12);
 
     auto* glyph = new QLabel(this);
+    glyph->setObjectName(QStringLiteral("netReminderGlyph"));
     glyph->setStyleSheet("font-size: 22px;");
     glyph->ensurePolished();
     glyph->setText(glyph->fontMetrics().inFontUcs4(U'📻') ? QStringLiteral("📻") : tr("Net"));
