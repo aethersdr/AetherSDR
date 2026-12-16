@@ -101,10 +101,14 @@ The build has no `aether-dv-waveform` helper, or the connected radio has no wave
 
 ### The D-STAR service will not start
 
-You are connected over SmartLink, which the helper does not support, or MYCALL is missing or invalid.
+Check your connection and **MYCALL** first.
 
 1. Connect to the radio directly on your network instead of through SmartLink.
 2. Check **MYCALL**: 3–8 letters and digits, with at least one of each.
+
+If the service reports a ThumbDV initialization error, the device did not
+confirm its setup. Unplug and reconnect the ThumbDV, then try starting the
+service again.
 
 ### The ThumbDV is "in use"
 

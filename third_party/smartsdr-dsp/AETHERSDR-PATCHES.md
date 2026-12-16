@@ -142,6 +142,8 @@ Local changes:
   message indices and malformed header chunk lengths, rejected undersized RX
   AMBE output buffers, rejected short/non-128-sample waveform VITA input, and
   stopped parsing short/partial ThumbDV serial reads.
+- Require a matching, well-formed response to each ThumbDV initialization
+  command before publishing the serial device as connected.
 - Changed waveform output from a zero-valued sample-count timestamp to current
   UTC plus real-time fractional picoseconds, matching current Flex waveform
   clients and the radio's waveform input timestamp mode.
