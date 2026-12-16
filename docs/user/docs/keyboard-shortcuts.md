@@ -37,6 +37,8 @@ Close the editor with **Close**, the round button in its top-right corner, Esc, 
 
 The editor works one key at a time, so it is easiest for single-key bindings. Cleared bindings stay cleared after a restart.
 
+The keyboard map announces the two **WIN** keys as **Left Super** and **Right Super**. These names also appear in saved shortcuts and CSV files. If a WIN shortcut shows garbled text, assign it again. Windows can intercept the key before AetherSDR receives it.
+
 ### Backing up and copying shortcuts
 
 **Export...** saves your whole shortcut setup as a CSV file (`AetherSDR_Shortcuts_<timestamp>_v<version>.csv`); **Import...** applies one, for example on another computer.
