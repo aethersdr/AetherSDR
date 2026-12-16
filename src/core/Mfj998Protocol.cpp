@@ -1,0 +1,580 @@
+#include "Mfj998Protocol.h"
+
+#include <QJsonValue>
+#include <cmath>
+
+namespace AetherSDR {
+namespace Mfj998 {
+
+namespace {
+constexpr int kMaxFrame = 40;  // FE FE ... FD longer than this is garbage
+
+double swrFromRatio(double refOverFwd)
+{
+    if (refOverFwd <= 0) {
+        return 1.0;
+    }
+    const double g = std::sqrt(refOverFwd);
+    return g < 1.0 ? (1.0 + g) / (1.0 - g) : 0.0;
+}
+}  // namespace
+
+QVector<Event> Decoder::feed(const QByteArray& data)
+{
+    buf_.append(data);
+    QVector<Event> out;
+    int i = 0;
+    const int n = buf_.size();
+    while (i < n) {
+        const quint8 b = quint8(buf_[i]);
+        if (b == 0xFA || b == 0xFB) {
+            Event e;
+            e.kind = b == 0xFA ? EventKind::Wake : EventKind::Sleep;
+            e.bytes = buf_.mid(i, 1);
+            out.append(e);
+            ++i;
+        } else if (b == 0xFF) {
+            if (n - i < 6) {
+                break;  // wait for the rest
+            }
+            Event e;
+            e.kind = EventKind::Record;
+            e.bytes = buf_.mid(i, 6);
+            e.fwd = quint16(quint8(buf_[i + 1]) << 8 | quint8(buf_[i + 2]));
+            e.ref = quint16(quint8(buf_[i + 3]) << 8 | quint8(buf_[i + 4]));
+            e.flags = quint8(buf_[i + 5]);
+            out.append(e);
+            i += 6;
+        } else if (b == 0xFE) {
+            if (n - i < 2) {
+                break;
+            }
+            if (quint8(buf_[i + 1]) != 0xFE) {
+                Event e;
+                e.kind = EventKind::Stray;
+                e.bytes = buf_.mid(i, 1);
+                out.append(e);
+                ++i;
+                continue;
+            }
+            // The checksum byte can be FD itself: take the first FD at which
+            // the checksum holds.
+            int end = -1, firstFd = -1;
+            for (int j = i + 2; j < n && j - i <= kMaxFrame; ++j) {
+                if (quint8(buf_[j]) != 0xFD) {
+                    continue;
+                }
+                if (firstFd < 0) {
+                    firstFd = j;
+                }
+                if (frameChecksumOk(buf_.mid(i, j - i + 1))) {
+                    end = j;
+                    break;
+                }
+            }
+            if (end >= 0) {
+                Event e;
+                e.kind = EventKind::Frame;
+                e.bytes = buf_.mid(i, end - i + 1);
+                out.append(e);
+                i = end + 1;
+            } else if (n - i > kMaxFrame) {
+                const int stop = firstFd >= 0 ? firstFd : i + 1;
+                Event e;
+                e.kind = EventKind::BadFrame;
+                e.bytes = buf_.mid(i, stop - i + 1);
+                out.append(e);
+                i = stop + 1;
+            } else {
+                break;  // incomplete: wait
+            }
+        } else {
+            Event e;
+            e.kind = EventKind::Stray;
+            e.bytes = buf_.mid(i, 1);
+            out.append(e);
+            ++i;
+        }
+    }
+    buf_.remove(0, i);
+    return out;
+}
+
+int bcd2(quint8 hi, quint8 lo)
+{
+    const int d[4] = { hi >> 4, hi & 0x0F, lo >> 4, lo & 0x0F };
+    int v = 0;
+    for (int x : d) {
+        if (x > 9) {
+            return -1;
+        }
+        v = v * 10 + x;
+    }
+    return v;
+}
+
+double watts(quint16 raw)
+{
+    const int v = bcd2(quint8(raw >> 8), quint8(raw & 0xFF));
+    return v < 0 ? -1.0 : v / 10.0;
+}
+
+double swrFromWatts(double fwdW, double refW)
+{
+    if (fwdW <= 0.2 || refW < 0) {
+        return 0.0;
+    }
+    return swrFromRatio(refW / fwdW);
+}
+
+double swr(quint16 fwd, quint16 ref)
+{
+    return swrFromWatts(watts(fwd), watts(ref));
+}
+
+bool frameChecksumOk(const QByteArray& frame)
+{
+    if (frame.size() < 5 || quint8(frame[0]) != 0xFE || quint8(frame[1]) != 0xFE
+        || quint8(frame[frame.size() - 1]) != 0xFD) {
+        return false;
+    }
+    int sum = 0;
+    for (int k = 2; k < frame.size() - 1; ++k) {
+        sum += quint8(frame[k]);
+    }
+    return (sum & 0xFF) == 0;
+}
+
+QString frameName(const QByteArray& f)
+{
+    if (f.size() != 8) {
+        return QString();
+    }
+    const QByteArray body = f.mid(2, 4).toHex().toUpper();
+    if (body == "06010100") {
+        return QStringLiteral("tune started by AUTO");
+    }
+    if (body == "06010000") {
+        return QStringLiteral("tune started by command/button");
+    }
+    if (quint8(f[2]) == 0x06 && quint8(f[3]) == 0x00) {
+        const int v = bcd2(quint8(f[4]), quint8(f[5]));
+        return v > 0 ? QStringLiteral("tune finished, SWR %1").arg(v / 10.0, 0, 'f', 1)
+                     : QStringLiteral("tune finished");
+    }
+    if (quint8(f[2]) == 0x06 && quint8(f[3]) == 0x01 && quint8(f[4]) >= 0x80) {
+        return quint8(f[4]) == 0x80 ? QStringLiteral("tune failed: increase power")
+            : quint8(f[4]) == 0x81  ? QStringLiteral("tune failed: decrease power")
+                                    : QStringLiteral("tune failed: overload");
+    }
+    if (body == "01000000") {
+        return QStringLiteral("function 01 ack");
+    }
+    if (quint8(f[2]) == 0x10 && quint8(f[3]) == 0x41) {
+        const int v = bcd2(quint8(f[4]), quint8(f[5]));
+        return v >= 0 ? QStringLiteral("C %1 pF").arg(v) : QStringLiteral("C (not BCD)");
+    }
+    if (quint8(f[2]) == 0x10 && quint8(f[3]) == 0x42) {
+        const int v = bcd2(quint8(f[4]), quint8(f[5]));
+        return v >= 0 ? QStringLiteral("L %1 uH").arg(v / 100.0, 0, 'f', 2) : QStringLiteral("L (not BCD)");
+    }
+    if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x03) {
+        return QStringLiteral("antenna %1").arg(quint8(f[4]) == 0 ? 1 : 2);
+    }
+    if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x06) {
+        return QStringLiteral("amp relay %1").arg(quint8(f[4]) ? "on" : "off");
+    }
+    if (quint8(f[2]) == 0x11 && quint8(f[3]) == 0x14) {
+        return QStringLiteral("tuning mode %1").arg(QString::number(quint8(f[4]), 16).rightJustified(2, QLatin1Char('0')).toUpper());
+    }
+    if ((quint8(f[2]) == 0x11 || quint8(f[2]) == 0x21) && quint8(f[3]) == 0x16) {
+        return QStringLiteral("auto-status %1%2 %3").arg(quint8(f[2]) == 0x21 ? QStringLiteral("set ") : QString(), QString::number(quint8(f[4]), 16).rightJustified(2, QLatin1Char('0')).toUpper(), QString::number(quint8(f[5]), 16).rightJustified(2, QLatin1Char('0')).toUpper());
+    }
+    if (body == "30000000") {
+        return QStringLiteral("store memory");
+    }
+    if (quint8(f[2]) == 0x21 || quint8(f[2]) == 0x22 || quint8(f[2]) == 0x02) {
+        return QStringLiteral("write %1 %2").arg(QString::number(quint8(f[2]), 16).rightJustified(2, QLatin1Char('0')), QString::number(quint8(f[3]), 16).rightJustified(2, QLatin1Char('0'))).toUpper();
+    }
+    if (quint8(f[2]) == 0x00 && quint8(f[3]) == 0x01 && quint8(f[5]) == 0x00) {
+        return QStringLiteral("error %1").arg(QString::number(int(quint8(f[4])), 16).rightJustified(2, QLatin1Char('0')).toUpper());
+    }
+    return QString();
+}
+
+QByteArray tuneCommand()
+{
+    return QByteArray::fromHex("FEFE06010100F8FD");
+}
+
+namespace {
+void queryCode(Query q, quint8& fn, quint8& sub)
+{
+    switch (q) {
+    case Query::Capacitance:
+        fn = 0x10;
+        sub = 0x41;
+        break;
+    case Query::Inductance:
+        fn = 0x10;
+        sub = 0x42;
+        break;
+    case Query::Antenna:
+        fn = 0x11;
+        sub = 0x03;
+        break;
+    case Query::AmpRelay:
+        fn = 0x11;
+        sub = 0x06;
+        break;
+    case Query::TuningMode:
+        fn = 0x11;
+        sub = 0x14;
+        break;
+    case Query::AutoStatus:
+        fn = 0x11;
+        sub = 0x16;
+        break;
+    }
+}
+
+bool toBcd4(int v, quint8& hi, quint8& lo)
+{
+    if (v < 0 || v > 9999) {
+        return false;
+    }
+    hi = quint8((v / 1000) << 4 | (v / 100) % 10);
+    lo = quint8(((v / 10) % 10) << 4 | v % 10);
+    return true;
+}
+}  // namespace
+
+QByteArray frame4(quint8 b1, quint8 b2, quint8 b3, quint8 b4)
+{
+    QByteArray f = QByteArray::fromHex("FEFE");
+    f.append(char(b1));
+    f.append(char(b2));
+    f.append(char(b3));
+    f.append(char(b4));
+    f.append(char(quint8(-(b1 + b2 + b3 + b4))));
+    f.append(char(0xFD));
+    return f;
+}
+
+QByteArray queryCommand(Query q)
+{
+    quint8 fn = 0, sub = 0;
+    queryCode(q, fn, sub);
+    return frame4(fn, sub, 0, 0);
+}
+
+QByteArray autoStatusCommand(quint8 b3, quint8 b4)
+{
+    return frame4(0x21, 0x16, b3, b4);
+}
+
+QByteArray controlCommand(Control c, int value)
+{
+    quint8 hi = 0, lo = 0;
+    switch (c) {
+    case Control::SetC:
+        if (value > 3999 || !toBcd4(value, hi, lo)) {
+            return QByteArray();
+        }
+        return frame4(0x21, 0x00, hi, lo);
+    case Control::SetL:
+        if (value < 0 || lSteps(value) > kLStepMax || !toBcd4(lSteps(value), hi, lo)) {
+            return QByteArray();
+        }
+        return frame4(0x21, 0x01, hi, lo);
+    case Control::CUp: return frame4(0x02, 0x00, 0x00, 0x01);
+    case Control::CDown: return frame4(0x02, 0x01, 0x00, 0x01);
+    case Control::Antenna:
+        if (value != 1 && value != 2) {
+            return QByteArray();
+        }
+        return frame4(0x21, 0x03, quint8(value - 1), 0x00);
+    case Control::AmpRelay:
+        if (value != 0 && value != 1) {
+            return QByteArray();
+        }
+        return frame4(0x21, 0x06, quint8(value), 0x00);
+    case Control::TuningMode:
+        if (value != 0 && value != 1) {
+            return QByteArray();
+        }
+        return frame4(0x21, 0x14, quint8(value), 0x00);
+    case Control::StoreMemory: return frame4(0x30, 0x00, 0x00, 0x00);
+    }
+    return QByteArray();
+}
+
+bool readbackFor(Control c, Query* q)
+{
+    switch (c) {
+    case Control::SetC:
+    case Control::CUp:
+    case Control::CDown: *q = Query::Capacitance; return true;
+    case Control::SetL: *q = Query::Inductance; return true;
+    case Control::Antenna: *q = Query::Antenna; return true;
+    case Control::AmpRelay: *q = Query::AmpRelay; return true;
+    case Control::TuningMode: *q = Query::TuningMode; return true;
+    case Control::StoreMemory: return false;
+    }
+    return false;
+}
+
+int replyValue(const QByteArray& f, Query q)
+{
+    quint8 fn = 0, sub = 0;
+    queryCode(q, fn, sub);
+    if (f.size() != 8 || quint8(f[2]) != fn || quint8(f[3]) != sub) {
+        return -1;
+    }
+    const quint8 b3 = quint8(f[4]), b4 = quint8(f[5]);
+    switch (q) {
+    case Query::Capacitance:
+    case Query::Inductance: return bcd2(b3, b4);
+    case Query::Antenna: return b3 == 0 ? 1 : 2;
+    case Query::AmpRelay: return b3 ? 1 : 0;
+    case Query::TuningMode: return b3;
+    case Query::AutoStatus: return b3 << 8 | b4;
+    }
+    return -1;
+}
+
+bool isReplyTo(const QByteArray& f, Query q)
+{
+    if (f.size() != 8) {
+        return false;
+    }
+    quint8 fn = 0, sub = 0;
+    queryCode(q, fn, sub);
+    const quint8 b1 = quint8(f[2]), b2 = quint8(f[3]);
+    return (b1 == fn && b2 == sub) || (b1 == 0x00 && b2 == 0x01 && quint8(f[5]) == 0x00);
+}
+
+void Tracker::apply(const Event& e, qint64 nowMs)
+{
+    switch (e.kind) {
+    case EventKind::Wake:
+        if (polling_) {
+            break;  // our own wake byte, not RF
+        }
+        st_.awake = true;
+        expectKeydown_ = true;
+        st_.live = Reading();
+        break;
+    case EventKind::Sleep:
+        st_.awake = false;
+        expectKeydown_ = false;
+        if (st_.tuning) {  // RF went before "tune finished"
+            st_.tuning = false;
+            st_.lastTuneResult = QStringLiteral("interrupted");
+            st_.lastTuneMs = nowMs - st_.tuneStartMs;
+            st_.lastTuneEndMs = nowMs;
+        }
+        break;
+    case EventKind::Record: {
+        // A no-power record during our own exchange is not an over: keep
+        // the last one shown.
+        if (polling_ && !st_.awake && watts(e.fwd) <= 0.2 && e.ref == 0) {
+            break;
+        }
+        if (polling_ && !st_.awake) {  // RF arrived during a read
+            st_.awake = true;
+            expectKeydown_ = true;
+        }
+        Reading r;
+        r.valid = true;
+        r.fwd = e.fwd;
+        r.ref = e.ref;
+        r.flags = e.flags;
+        r.atMs = nowMs;
+        r.noValue = watts(e.fwd) <= 0.2 && e.ref == 0;
+        st_.flagsKnown = true;
+        st_.flags = e.flags;
+        st_.keydownRecord = expectKeydown_;
+        if (expectKeydown_) {  // first record after FA: the previous over
+            expectKeydown_ = false;
+            st_.lastOver = r;
+        } else if (e.fwd == 0 && e.ref == 0) {
+            // RF off. With auto-status on, the over's last reading is the
+            // last streamed one (the key-down record comes next wake).
+            if (st_.live.valid && !st_.live.noValue) {
+                st_.lastOver = st_.live;
+            }
+            st_.live = Reading();
+        } else {
+            st_.live = r;  // flag change mid-over: this carrier
+        }
+        break;
+    }
+    case EventKind::Frame: {
+        st_.lastFrame = QString::fromLatin1(e.bytes.toHex(' ').toUpper());
+        // An error is shown until the tuner's next ordinary frame.
+        if (e.bytes.size() == 8 && !(quint8(e.bytes[2]) == 0x00 && quint8(e.bytes[3]) == 0x01)) {
+            st_.lastError = -1;
+        }
+        if (e.bytes.size() != 8) {
+            break;
+        }
+        const quint8 b1 = quint8(e.bytes[2]), b2 = quint8(e.bytes[3]),
+                     b3 = quint8(e.bytes[4]), b4 = quint8(e.bytes[5]);
+        if (b1 == 0x06 && b2 == 0x01 && b4 == 0x00 && b3 >= 0x80) {
+            // W9MDB: 80 QRO (more power), 81 QRP (less power), 82 QRT (overload)
+            if (st_.tuning) {
+                st_.lastTuneMs = nowMs - st_.tuneStartMs;
+            }
+            st_.tuning = false;
+            st_.lastTuneResult = b3 == 0x80 ? QStringLiteral("failed: increase power")
+                : b3 == 0x81                ? QStringLiteral("failed: decrease power")
+                : b3 == 0x82                ? QStringLiteral("failed: overload")
+                                            : QStringLiteral("failed");
+            st_.lastTuneSwr = 0;
+            st_.lastTuneEndMs = nowMs;
+        } else if (b1 == 0x06 && b2 == 0x01 && b4 == 0x00) {
+            st_.tuning = true;
+            // 00 command / button, 01 AUTO (SWR over threshold), 02 StickyTune
+            st_.tuneBy = b3 == 0x01 ? QStringLiteral("auto")
+                : b3 == 0x02        ? QStringLiteral("sticky")
+                                    : QStringLiteral("command");
+            st_.tuneStartMs = nowMs;
+        } else if (b1 == 0x06 && b2 == 0x00) {
+            if (st_.tuning) {
+                st_.lastTuneMs = nowMs - st_.tuneStartMs;
+            }
+            st_.tuning = false;
+            st_.lastTuneResult = QStringLiteral("finished");
+            const int v = bcd2(b3, b4);
+            st_.lastTuneSwr = v > 0 ? v / 10.0 : 0;
+            st_.lastTuneEndMs = nowMs;
+            ++st_.tunesCompleted;
+        } else if (b1 == 0x00 && b2 == 0x01 && b4 == 0x00) {
+            st_.lastError = b3;
+        } else if (b1 == 0x10 && (b2 == 0x41 || b2 == 0x42)) {
+            const int v = bcd2(b3, b4);
+            if (v >= 0) {
+                if (b2 == 0x41) {
+                    st_.capPf = v;
+                } else {
+                    st_.indUh = v / 100.0;
+                }
+                st_.lcAtMs = nowMs;
+            }
+        } else if (b1 == 0x11 && b2 == 0x03) {
+            st_.antennaSel = b3 == 0 ? 1 : 2;
+            st_.lcAtMs = nowMs;
+        } else if (b1 == 0x11 && b2 == 0x06) {
+            st_.ampRelay = b3 ? 1 : 0;
+        } else if (b1 == 0x11 && b2 == 0x14) {
+            st_.tuningMode = b3;
+        } else if (b1 == 0x11 && b2 == 0x16) {
+            st_.autoStatus = b3 << 8 | b4;
+        }
+        break;
+    }
+    case EventKind::BadFrame:
+    case EventKind::Stray:
+        break;
+    }
+}
+
+namespace {
+QJsonObject readingJson(const Reading& r)
+{
+    QJsonObject o;
+    o["fwd"] = r.fwd;
+    o["ref"] = r.ref;
+    o["flags"] = QString::number(r.flags, 16).rightJustified(2, QLatin1Char('0')).toUpper();
+    o["noValue"] = r.noValue;
+    const double fw = watts(r.fwd), rw = watts(r.ref);
+    if (fw >= 0) {
+        o["watts"] = fw;
+    }
+    if (rw >= 0) {
+        o["refWatts"] = rw;
+    }
+    if (!r.noValue) {
+        const double s = swrFromWatts(fw, rw);
+        if (s > 0) {
+            o["swr"] = std::round(s * 100.0) / 100.0;
+        }
+    }
+    return o;
+}
+}  // namespace
+
+QJsonObject toJson(const Status& st, qint64 nowMs)
+{
+    QJsonObject o;
+    o["type"] = "tuner";
+    o["model"] = "MFJ-998";
+    o["awake"] = st.awake;
+    o["tuning"] = st.tuning;
+    if (st.tuning) {
+        o["tuneBy"] = st.tuneBy;
+        o["tuneElapsedMs"] = double(nowMs - st.tuneStartMs);
+    }
+    if (st.flagsKnown) {
+        o["antenna"] = st.antennaSel ? st.antennaSel : (flagAntenna2(st.flags) ? 2 : 1);
+        o["network"] = flagNetworkIn(st.flags) ? "in" : "bypass";
+        // SWR OK means something only while RF is present.
+        if (st.awake) {
+            o["swrOk"] = flagSwrOk(st.flags);
+        }
+    }
+    if (st.live.valid) {
+        o["live"] = readingJson(st.live);
+    }
+    if (st.lastOver.valid) {
+        o["lastOver"] = readingJson(st.lastOver);
+    }
+    if (!st.lastTuneResult.isEmpty()) {
+        QJsonObject t;
+        t["result"] = st.lastTuneResult;
+        t["durationMs"] = double(st.lastTuneMs);
+        if (st.lastTuneSwr > 0) {
+            t["swr"] = st.lastTuneSwr;
+        }
+        t["agoMs"] = double(nowMs - st.lastTuneEndMs);
+        o["lastTune"] = t;
+    }
+    o["tunesCompleted"] = st.tunesCompleted;
+    if (st.capPf >= 0 || st.indUh >= 0 || st.antennaSel) {
+        QJsonObject n;
+        if (st.capPf >= 0) {
+            n["cPf"] = st.capPf;
+        }
+        if (st.indUh >= 0) {
+            n["lUh"] = st.indUh;
+        }
+        if (st.antennaSel) {
+            n["antenna"] = st.antennaSel;
+        }
+        if (st.ampRelay >= 0) {
+            n["ampRelay"] = st.ampRelay == 1;
+        }
+        if (st.tuningMode >= 0) {
+            n["mode"] = st.tuningMode == 1 ? QStringLiteral("semi")
+                : st.tuningMode == 0       ? QStringLiteral("auto")
+                                           : QString::number(st.tuningMode, 16).toUpper();
+        }
+        n["agoMs"] = double(nowMs - st.lcAtMs);
+        if (!o.contains("antenna") && st.antennaSel) {
+            o["antenna"] = st.antennaSel;
+        }
+        o["lc"] = n;
+    }
+    if (st.lastError >= 0) {
+        o["lastError"] = st.lastError;
+    }
+    if (st.autoStatus >= 0) {
+        o["telemetryMs"] = (st.autoStatus & 0xFF) * 100;  // 0 = off
+    }
+    o["provisional"] = false;  // BCD watts as the tuner reports them (its own calibration)
+    return o;
+}
+
+}  // namespace Mfj998
+}  // namespace AetherSDR
