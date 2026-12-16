@@ -235,6 +235,9 @@ been purged. The scheduler reads pending plus available encode work atomically,
 preventing a final response from moving between those states while EOT overtakes
 it. Device reconnect waits for the old read thread, purges queued frames, and
 resets the old device's pending request generations.
+The serial reader applies one monotonic 100 ms deadline from the start of a
+response read through the final payload byte. A timeout uses the same device
+recovery path as other serial read failures.
 
 VITA packet counters are maintained per output stream ID and wrap modulo 16, as
 required by the four-bit VITA packet-count field. RX and TX stream traffic no
