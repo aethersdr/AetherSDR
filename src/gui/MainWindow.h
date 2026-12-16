@@ -1012,6 +1012,7 @@ private:
     // Feeds the tuning indicator's reading to the active slice's VFO flag and
     // blanks the bar it was on before (#1494).
     void applyTuningIndicator();
+    void applyZeroBeatAvailability();
     // Show a decoder panel on exactly one applet — the current decoder target —
     // and hide it on every other pan, so a moved target can't leave a stale
     // dock (#4409). `setter` is setCwPanelVisible or setRttyPanelVisible.
@@ -1525,6 +1526,7 @@ private:
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
     QPointer<TuningIndicatorBar> m_tuningBarShown;
+    QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;

@@ -1735,6 +1735,11 @@ MainWindow::MainWindow(QWidget* parent)
     connect(&m_radioModel.transmitModel(), &TransmitModel::phoneStateChanged,
             this, [this]() { refreshCwDecodeState(); });
 
+    // Every pitch the receive decoder publishes, including the 0 it publishes
+    // on stop, reset and a decoder switch, decides whether Zero Beat can act.
+    connect(&m_cwDecoder, &CwRxModel::statsUpdated,
+            this, [this](float, float) { applyZeroBeatAvailability(); });
+
     // The receive decoder's pitch range follows the CW pitch: a range that
     // contains the pitch is kept, one that misses it is re-centred on it
     // (CwDecodeSettings::pitchRangeFor). cwPitchReported also carries a
@@ -10074,6 +10079,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
         m_cwDecoder.stop();
+    applyZeroBeatAvailability();
 
     // TX decoder runs whenever TX-decode is enabled — the worker
     // sleeps on its ring buffer between transmissions, so leaving it
