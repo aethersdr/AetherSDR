@@ -43,6 +43,9 @@ Local changes:
   includes so the helper builds on macOS, Linux, and Windows.
 - On macOS, restore a custom ThumbDV baud rate after each update to serial
   framing, timeouts or flow control.
+- Removed unused Linux packet-socket and TCP includes and their compatibility
+  headers. The radio API socket uses standard TCP socket interfaces. The VITA
+  listeners still use the Ethernet frame size to bound UDP receive buffers.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
 - Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`

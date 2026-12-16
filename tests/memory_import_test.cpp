@@ -12,6 +12,8 @@
 #include <QJsonObject>
 #include <algorithm>
 #include <cstdio>
+#include <memory>
+#include <utility>
 
 using namespace AetherSDR;
 
@@ -24,6 +26,10 @@ struct IcomCivBackendTestAccess {
         backend.m_model = modelForId(modelId);
         // Never start the session: command construction only, no sockets.
         backend.m_session = std::make_unique<IcomSession>();
+    }
+    static void setConnected(IcomCivBackend& backend, bool connected)
+    {
+        backend.m_connected = connected;
     }
     static bool dataMode(const IcomCivBackend& backend) { return backend.m_dataMode; }
     static void setImportSource(IcomCivBackend& backend)
@@ -201,6 +207,64 @@ void testDisconnectedRecall()
     check(result > 0, "disconnected native recall returns a refusal");
     check(slice->frequency() == 14.25 && slice->mode() == "USB",
           "disconnected native recall refuses before changing the slice");
+}
+
+void testNativeRecallKeepsInactiveRegisters()
+{
+    seedBank();
+    RadioModel model;
+    auto owned = std::make_unique<icom::IcomCivBackend>();
+    auto* backend = owned.get();
+    using Access = icom::IcomCivBackendTestAccess;
+    Access::prepare(*backend, 0xA4);
+    model.setBackendForTest(std::move(owned), QStringLiteral("icom"));
+    check(model.automationApplySliceFixture(0, QStringLiteral("A"), nullptr),
+          "native recall has an offline slice fixture");
+    SliceModel* slice = model.slice(0);
+    if (!slice) {
+        check(false, "native recall needs a slice");
+        return;
+    }
+    slice->applyRecalledFmRepeaterState("down", 0.6, "ctcss_txrx", 100.0, 88.5, 23, false, true);
+    MemoryDelta imported;
+    imported.index = 0;
+    imported.importSource = QStringLiteral("icom:inactive-registers");
+    imported.importKey = QStringLiteral("0:1");
+    imported.mode = QStringLiteral("FM");
+    imported.freq = 145.25;
+    imported.nativeFilter = 2;
+    imported.offsetDir = QStringLiteral("simplex");
+    imported.repeaterOffset = 5.0;
+    imported.toneMode = QStringLiteral("off");
+    imported.toneValue = 141.3;
+    imported.rxToneValue = 123.0;
+    imported.dtcsCode = 47;
+    const auto recall = [&] {
+        backend->memoryChanged(imported);
+        bool accepted = false;
+        Access::setConnected(*backend, true);
+        model.requestMemory({MemoryRequest::Action::Recall, 0}, &model,
+            [&](const RadioControlReply& reply) {
+                accepted = reply.kind == RadioControlReply::Kind::Accepted;
+            });
+        QCoreApplication::processEvents();
+        Access::setConnected(*backend, false);
+        check(accepted, "native recall reaches the unstarted IC-705 session");
+    };
+    recall();
+    check(slice->repeaterOffsetDir() == "simplex" && slice->fmToneMode() == "off"
+              && slice->fmRepeaterOffsetFreq() == 0.6 && slice->fmToneValue() == "100.0"
+              && slice->fmToneRxValue() == "88.5" && slice->fmDtcsCode() == 23
+              && slice->fmDtcsRxReverse(),
+          "simplex with tone off preserves the inactive offset, CTCSS and DTCS registers");
+    imported.offsetDir = QStringLiteral("up");
+    imported.repeaterOffset = 0.0;
+    imported.toneMode = QStringLiteral("ctcss_tx_dtcs_rx");
+    recall();
+    check(slice->repeaterOffsetDir() == "up" && slice->fmRepeaterOffsetFreq() == 0.0
+              && slice->fmToneValue() == "141.3" && slice->fmToneRxValue() == "88.5"
+              && slice->fmDtcsCode() == 47 && !slice->fmDtcsRxReverse(),
+          "active zero shift and mixed tone recall update only the registers sent");
 }
 
 void testIcomMemoryCapabilities()
@@ -392,6 +456,7 @@ int main(int argc, char** argv)
     testModeEdits();
     testRefreshResults();
     testDisconnectedRecall();
+    testNativeRecallKeepsInactiveRegisters();
     testIcomMemoryCapabilities();
     testFinalReplyOrdering();
     testRefreshGuards();

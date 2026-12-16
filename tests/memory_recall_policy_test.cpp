@@ -11,6 +11,7 @@ int main()
         if (!condition) { std::cerr << "FAIL: " << message << '\n'; ++failures; }
     };
     MemoryEntry entry;
+    expect(!entry.hasSquelch, "fresh memory entry defaults hasSquelch to false");
     expect(SlicePresetRequest::repeaterFixup(entry).empty(), "an absent preset changes no repeater fields");
     entry.toneValue = 123.0;
     SlicePresetRequest request = SlicePresetRequest::repeaterFixup(entry);
