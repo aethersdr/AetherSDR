@@ -1085,6 +1085,12 @@ target_include_directories(model_control_routing_test PRIVATE src tests)
 target_link_libraries(model_control_routing_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME model_control_routing_test COMMAND model_control_routing_test)
 
+# #5443: use cold backend signals to exercise pan lookup and slot reuse.
+add_executable(radiomodel_pan_id_mapping_test tests/radiomodel_pan_id_mapping_test.cpp)
+target_include_directories(radiomodel_pan_id_mapping_test PRIVATE src tests)
+target_link_libraries(radiomodel_pan_id_mapping_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME radiomodel_pan_id_mapping_test COMMAND radiomodel_pan_id_mapping_test)
+
 # Production encoders, model sequencing and in-memory transport injection;
 # no listener, bind, connect or synthetic firmware peer.
 add_executable(session_control_test tests/session_control_test.cpp)
@@ -13349,6 +13355,7 @@ set(AETHER_SETTINGS_CONSUMERS
     client_transverter_seam_test
     transmit_seam_drop_notice_test
     model_control_routing_test
+    radiomodel_pan_id_mapping_test
     radio_nickname_test
     radio_setup_control_routing_test
     desktop_utility_routing_test
