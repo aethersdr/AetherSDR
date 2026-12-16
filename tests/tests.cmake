@@ -13589,12 +13589,8 @@ target_compile_definitions(aether_test_wisdom_isolation PRIVATE
 
 # ── Default test timeout — every test gets a ceiling ────────────────────────
 #
-# No suite-wide timeout existed before this: `enable_testing()` without
-# `include(CTest)` configures none, so a hung test blocked its CI gate
-# indefinitely — the original map_live_update_test ran 35 minutes
-# producing nothing before it was killed by hand (#5271). A timeout turns a hang into a fast, LOGGED
-# failure: ctest counts it as failed, so --output-on-failure finally prints
-# the captured output that a hang withholds.
+# A timeout bounds a stalled test and makes CTest emit its captured output
+# under --output-on-failure (#5271).
 #
 # 300s is data-derived, not a guess: across the last 10 gate-lane runs and
 # the 4 most recent full-suite sanitizer runs, 90% of tests average under

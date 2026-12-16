@@ -39,7 +39,20 @@ public:
     {
         return item.m_cacheCancelled;
     }
+    static qint64 overviewKey(const MapMarkerBatchItem& item) { return item.m_overviewCache.cacheKey(); }
+    static qint64 overviewKey(const MapPathBatchItem& item) { return item.m_overviewCache.cacheKey(); }
+    static std::shared_ptr<std::atomic_bool> overviewCancellation(const MapMarkerBatchItem& item)
+    {
+        return item.m_overviewCancelled;
+    }
+    static std::shared_ptr<std::atomic_bool> overviewCancellation(const MapPathBatchItem& item)
+    {
+        return item.m_overviewCancelled;
+    }
+    static void rebuildMarkerDetail(MapMarkerBatchItem& item) { item.rebuildCache(); }
     static void rebuildPathDetail(MapPathBatchItem& item) { item.rebuildCache(); }
+    static void rebuildOverview(MapMarkerBatchItem& item) { item.rebuildOverviewCache(); }
+    static void rebuildOverview(MapPathBatchItem& item) { item.rebuildOverviewCache(); }
 };
 } // namespace AetherSDR
 
@@ -72,6 +85,27 @@ void finishRenders(QObject& owner)
     }
 }
 
+// Starts a render, lets it finish unpublished, starts its replacement, then
+// delivers the finished stale result: the visible image must survive it.
+template <typename Item, typename Start, typename Flag, typename Key>
+void checkSupersededRender(Item& item, Start start, Flag flag, Key key)
+{
+    const qint64 shown = key(item);
+    start(item);
+    QCOMPARE(jobs(item).size(), qsizetype{1});
+    QFutureWatcherBase* stale = jobs(item).first();
+    const auto cancelled = flag(item);
+    QVERIFY(cancelled);
+    stale->waitForFinished();
+    start(item);
+    QVERIFY(cancelled->load());
+    deliver(*stale);
+    QCOMPARE(key(item), shown);
+    finishRenders(item);
+    QVERIFY(jobs(item).isEmpty());
+    QVERIFY(key(item) != 0 && key(item) != shown);
+}
+
 MapView::Marker marker(double latitude, double longitude)
 {
     MapView::Marker result;
@@ -89,6 +123,7 @@ class MapLiveUpdateTest : public QObject
 
 private slots:
     void lateResultsKeepLastFrameUntilLatestIsReady();
+    void hidingPathsRetiresFinishedRenders();
     void hoverShowsRequestedPaths();
 };
 
@@ -170,20 +205,52 @@ void MapLiveUpdateTest::lateResultsKeepLastFrameUntilLatestIsReady()
     QCOMPARE(map.countItems(), itemCount);
     QVERIFY(Access::overviewPending(markers) && Access::overviewPending(paths));
 
-    const qint64 latestPathFrame = Access::key(paths);
-    Access::rebuildPathDetail(paths);
-    QCOMPARE(jobs(paths).size(), qsizetype{1});
-    QFutureWatcherBase* oldPathDetail = jobs(paths).first();
-    const auto detailCancelled = Access::pathDetailCancellation(paths);
-    QVERIFY(detailCancelled);
-    oldPathDetail->waitForFinished();
-    Access::rebuildPathDetail(paths);
-    QVERIFY(detailCancelled->load());
-    deliver(*oldPathDetail);
-    QCOMPARE(Access::key(paths), latestPathFrame);
+    const auto markerKey = [](const MapMarkerBatchItem& item) { return Access::key(item); };
+    const auto pathKey = [](const MapPathBatchItem& item) { return Access::key(item); };
+    checkSupersededRender(markers, &Access::rebuildMarkerDetail,
+        [](const MapMarkerBatchItem& item) { return Access::cancellation(item); }, markerKey);
+    if (QTest::currentTestFailed()) { return; }
+    checkSupersededRender(paths, &Access::rebuildPathDetail, &Access::pathDetailCancellation, pathKey);
+    if (QTest::currentTestFailed()) { return; }
+    checkSupersededRender(markers, [](MapMarkerBatchItem& item) { Access::rebuildOverview(item); },
+        [](const MapMarkerBatchItem& item) { return Access::overviewCancellation(item); },
+        [](const MapMarkerBatchItem& item) { return Access::overviewKey(item); });
+    if (QTest::currentTestFailed()) { return; }
+    checkSupersededRender(paths, [](MapPathBatchItem& item) { Access::rebuildOverview(item); },
+        [](const MapPathBatchItem& item) { return Access::overviewCancellation(item); },
+        [](const MapPathBatchItem& item) { return Access::overviewKey(item); });
+}
+
+void MapLiveUpdateTest::hidingPathsRetiresFinishedRenders()
+{
+    QGVMap map;
+    map.resize(480, 320);
+    map.layout()->activate();
+    map.cameraTo(QGVCameraActions(&map).scaleTo(map.getProjection()->boundaryProjRect()), false);
+    const QVector<MapView::Marker> spots{marker(51.5, -0.1), marker(-33.9, 151.2)};
+    auto pathItem = std::make_unique<MapPathBatchItem>(spots, true, 35.0, -78.0);
+    MapPathBatchItem& paths = *pathItem;
+    map.addItem(pathItem.release());
     finishRenders(paths);
     QVERIFY(jobs(paths).isEmpty());
-    QVERIFY(Access::key(paths) != 0 && Access::key(paths) != latestPathFrame);
+    const qint64 shown = Access::key(paths);
+    QVERIFY(shown != 0);
+
+    Access::rebuildPathDetail(paths);
+    QCOMPARE(jobs(paths).size(), qsizetype{1});
+    QFutureWatcherBase* hiddenJob = jobs(paths).first();
+    const auto cancelled = Access::pathDetailCancellation(paths);
+    hiddenJob->waitForFinished();
+    paths.setDisplayVisible(false);
+    QVERIFY(cancelled && cancelled->load());
+    deliver(*hiddenJob);
+    QCOMPARE(Access::key(paths), shown);
+
+    paths.setDisplayVisible(true);
+    QCOMPARE(jobs(paths).size(), qsizetype{1});
+    finishRenders(paths);
+    QVERIFY(jobs(paths).isEmpty());
+    QVERIFY(Access::key(paths) != 0 && Access::key(paths) != shown);
 }
 
 void MapLiveUpdateTest::hoverShowsRequestedPaths()
