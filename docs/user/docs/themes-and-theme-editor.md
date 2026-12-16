@@ -20,6 +20,8 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 The change applies immediately across the whole application.
 
+In both built-in themes, checked green toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
+
 ## Using the Theme Editor
 
 **View → Theme Editor…** opens the editor for the active theme. It is a window of its own, so you can keep it open while you look at the result, and choosing **Theme Editor…** again brings it to the front. Close it with the round **✕** in its top-right corner, **Esc**, or **⌘W** (**Ctrl+W** on Windows and Linux). The controls are listed under [Reference](#reference).
