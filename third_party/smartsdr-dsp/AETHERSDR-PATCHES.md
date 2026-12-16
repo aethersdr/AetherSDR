@@ -42,8 +42,8 @@ Local changes:
   service start and reconnect.
 - Replaced the original embedded-radio `main.c` with a small command-line entry
   point that accepts AetherSDR's `--host` and `--serial` arguments.
-- Changed startup to connect directly to the supplied radio IP address instead
-  of waiting for a matching discovery packet.
+- Startup requires a radio address and connects to it directly. The unused
+  broadcast discovery client was removed (#3963, 2026-12-15).
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
 - Removed unused Linux packet-socket and TCP includes and their compatibility
