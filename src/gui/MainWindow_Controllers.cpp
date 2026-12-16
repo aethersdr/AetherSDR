@@ -21,6 +21,7 @@
 #include "core/KiwiSdrProtocol.h"
 #include "core/LogManager.h"
 #include "core/MidiSettings.h"
+#include "core/PeripheralSettings.h"
 #include "core/SerialOpenError.h"
 #include "core/UlanziDialBackend.h"
 #include "core/UlanziDialMappings.h"
@@ -2783,6 +2784,15 @@ void MainWindow::wireExternalControllers()
     // never competes with paintEvent. Signals auto-queue to main thread.
     m_extCtrlThread = new QThread(this);
     m_extCtrlThread->setObjectName("ExtControllers");
+
+    // The LP-500 / LP-700 meter's HID I/O shares this thread with the other
+    // HID controllers (#5488). Its signals are wired in wireMeters(); the
+    // saved-connection trigger waits until the thread exists. The open is
+    // queued and runs once the thread starts below.
+    m_lp500Conn.setIoThread(m_extCtrlThread);
+    if (PeripheralSettings::deviceInt("Lp500", "Enabled", 0) != 0) {
+        m_lp500Conn.connectDevice(PeripheralSettings::deviceString("Lp500", "UsbSerial"));
+    }
 
     // Shared FlexControl coalescing for the USB device and the virtual
     // FlexControl dialog. The timer stays on the main thread because it

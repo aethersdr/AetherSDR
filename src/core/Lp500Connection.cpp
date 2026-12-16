@@ -2,7 +2,6 @@
 
 #include "LogManager.h"
 
-#include <QDeadlineTimer>
 #include <QSignalBlocker>
 #include <QThread>
 
@@ -19,7 +18,7 @@ namespace AetherSDR {
 #ifdef HAVE_HIDAPI
 namespace {
 
-// Lives on the port's I/O thread: every hidapi call on the handle is made here.
+// Lives on the shared I/O thread: every hidapi call on the handle is made there.
 class Lp500HidWorker final : public QObject {
     Q_OBJECT
 public:
@@ -74,7 +73,6 @@ public:
             m_handle = nullptr;
         }
         emit closed();
-        QThread::currentThread()->quit();
     }
 
 signals:
@@ -126,19 +124,19 @@ private:
     bool m_failed{false};
 };
 
+// Runs its worker on the shared I/O thread it is given (MainWindow's
+// ExtControllers thread, with the other HID controllers): the port starts no
+// thread of its own. Every hidapi call on the handle is made on that thread.
 class HidapiLp500Port final : public Lp500HidPort {
     Q_OBJECT
 public:
-    using Lp500HidPort::Lp500HidPort;
-
-    ~HidapiLp500Port() override
+    HidapiLp500Port(QThread* ioThread, QObject* parent)
+        : Lp500HidPort(parent)
+        , m_ioThread(ioThread)
     {
-        close();
-        // Bounded: the worker only has to close the handle.
-        if (m_thread) {
-            m_thread->wait(QDeadlineTimer(500));
-        }
     }
+
+    ~HidapiLp500Port() override { close(); }
 
     void open(const QString& path) override
     {
@@ -146,18 +144,14 @@ public:
             return;
         }
         m_started = true;
-        auto* ioThread = new QThread;
-        ioThread->setObjectName(QStringLiteral("Lp500Hid"));
-        m_thread = ioThread;
+        if (!m_ioThread || m_ioThread->isFinished()) {
+            m_closing = true;
+            emit failed(QStringLiteral("The USB I/O thread is not running"));
+            return;
+        }
         auto* worker = new Lp500HidWorker;
-        worker->moveToThread(ioThread);
-        connect(ioThread, &QThread::started, worker, [worker, path] { worker->open(path); });
-        connect(ioThread, &QThread::finished, worker, &QObject::deleteLater);
-        connect(ioThread, &QThread::finished, ioThread, &QObject::deleteLater);
-        connect(this, &HidapiLp500Port::writeRequested, worker, &Lp500HidWorker::write,
-                Qt::QueuedConnection);
-        connect(this, &HidapiLp500Port::closeRequested, worker, &Lp500HidWorker::close,
-                Qt::QueuedConnection);
+        worker->moveToThread(m_ioThread);
+        m_worker = worker;
         connect(worker, &Lp500HidWorker::opened, this, &Lp500HidPort::opened);
         connect(worker, &Lp500HidWorker::reportReceived, this, &Lp500HidPort::reportReceived);
         connect(worker, &Lp500HidWorker::failed, this, [this](const QString& error) {
@@ -168,31 +162,46 @@ public:
             m_closing = true;
             emit closed();
         });
-        ioThread->start();
+        // Delivered once the thread's event loop runs, so a saved meter can be
+        // opened before the thread has started.
+        QMetaObject::invokeMethod(worker, [worker, path] { worker->open(path); },
+                                  Qt::QueuedConnection);
     }
 
     void write(const QByteArray& report) override
     {
-        if (m_started && !m_closing) {
-            emit writeRequested(report);
+        if (m_worker && !m_closing) {
+            Lp500HidWorker* worker = m_worker;
+            QMetaObject::invokeMethod(worker, [worker, report] { worker->write(report); },
+                                      Qt::QueuedConnection);
         }
     }
 
+    // Closes the handle and deletes the worker on the I/O thread, behind any
+    // write already queued. The shared thread keeps running.
     void close() override
     {
-        if (!m_started || m_closing) {
+        Lp500HidWorker* worker = std::exchange(m_worker, nullptr);
+        if (!worker) {
             return;
         }
         m_closing = true;
-        emit closeRequested();
+        if (m_ioThread && !m_ioThread->isFinished()) {
+            QMetaObject::invokeMethod(worker, [worker] {
+                worker->close();
+                worker->deleteLater();
+            }, Qt::QueuedConnection);
+            return;
+        }
+        // The thread has stopped, so nothing else can touch the worker.
+        QObject::disconnect(worker, nullptr, this, nullptr);
+        worker->close();
+        delete worker;
     }
 
-signals:
-    void writeRequested(const QByteArray& report);
-    void closeRequested();
-
 private:
-    QPointer<QThread> m_thread;
+    QPointer<QThread> m_ioThread;
+    Lp500HidWorker* m_worker{nullptr};
     bool m_started{false};
     bool m_closing{false};
 };
@@ -238,7 +247,9 @@ Lp500Connection::Lp500Connection(QObject* parent)
     , m_source(&Lp500Connection::enumerateUsb)
 {
 #ifdef HAVE_HIDAPI
-    m_factory = [](QObject* owner) -> Lp500HidPort* { return new HidapiLp500Port(owner); };
+    m_factory = [this](QObject* owner) -> Lp500HidPort* {
+        return new HidapiLp500Port(m_ioThread, owner);
+    };
 #endif
     m_pollTimer.setInterval(kPollIntervalMs);
     connect(&m_pollTimer, &QTimer::timeout, this, [this] { send(Lp500::Command::Poll); });
@@ -264,6 +275,11 @@ Lp500Connection::~Lp500Connection()
 void Lp500Connection::setDeviceSource(DeviceSource source)
 {
     m_source = std::move(source);
+}
+
+void Lp500Connection::setIoThread(QThread* thread)
+{
+    m_ioThread = thread;
 }
 
 void Lp500Connection::setPortFactory(PortFactory factory)

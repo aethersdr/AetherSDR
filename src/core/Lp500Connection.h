@@ -12,6 +12,8 @@
 
 #include <functional>
 
+class QThread;
+
 namespace AetherSDR {
 
 struct Lp500UsbDevice {
@@ -21,7 +23,8 @@ struct Lp500UsbDevice {
 };
 
 // Injection boundary: one opened HID device. The production port does its USB
-// I/O on its own thread; signals arrive on the owner's thread.
+// I/O on the thread given to Lp500Connection::setIoThread(); signals arrive on
+// the owner's thread.
 class Lp500HidPort : public QObject {
     Q_OBJECT
 public:
@@ -66,6 +69,11 @@ public:
     static bool hidAvailable();
     // Meters on USB now, by VID/PID and TelePost's product string.
     static QList<Lp500UsbDevice> enumerateUsb();
+
+    // The thread the hidapi port does its USB I/O on: MainWindow's shared
+    // ExtControllers thread. Set before the first connectDevice(); the port
+    // starts no thread of its own.
+    void setIoThread(QThread* thread);
 
     // Test seams. The defaults are enumerateUsb() and the hidapi port.
     void setDeviceSource(DeviceSource source);
@@ -113,6 +121,7 @@ private:
 
     DeviceSource m_source;
     PortFactory m_factory;
+    QPointer<QThread> m_ioThread;
     QPointer<Lp500HidPort> m_port;
     QTimer m_pollTimer;
     QTimer m_watchdog;

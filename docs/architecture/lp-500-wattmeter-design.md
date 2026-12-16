@@ -36,7 +36,7 @@ Lp500Protocol   (src/core/Lp500Protocol.h/.cpp)    pure, Qt6::Core only
   commandReport()  64-byte output report, report ID prepended
   decode()         input report -> Reading, or nullopt
 Lp500Connection (src/core/Lp500Connection.h/.cpp)
-  Lp500HidPort     injection boundary; production port runs hidapi on its own thread
+  Lp500HidPort     injection boundary; production port runs hidapi on ExtControllers
   poll at 100 ms, stall watchdog, retry while unplugged
 Lp500MeterApplet (src/gui/Lp500MeterApplet.h/.cpp)
   power bar (avg, peak marker), SWR bar, mode/peak/range/channel, CH and RANGE steps
@@ -168,10 +168,15 @@ The power bar itself is always the average.
 
 ## 4. Transport and threading
 
-The production `Lp500HidPort` follows `RigExpertHidTransport`: one `QThread`
-per open meter, every hidapi call on the handle made on that thread, a
-nonblocking `hid_read` every 10 ms, and a bounded 500 ms wait in the
-destructor for the worker to close the handle. Discovery and open go through
+The production `Lp500HidPort` starts no thread. Its worker runs on
+MainWindow's shared **ExtControllers** thread, alongside `HidEncoderManager`
+(RC-28, TMate 2, PowerMate) and the Ulanzi dial, and `Lp500Connection` is
+given that thread with `setIoThread()`. Every hidapi call on the handle is made
+there: open, a nonblocking `hid_read` every 10 ms, the 100 ms poll writes, and
+close. A stalled `hid_write` (Windows waits up to about a second for one to
+finish) therefore never blocks the GUI. Closing the port queues the handle's
+close and the worker's deletion on that thread, behind any queued write; at
+shutdown the close runs before the thread stops. Discovery and open go through
 `HidDiscovery`, which serialises them with the other HID users in the
 process. No other device in the tree uses `04D8:0001`, so
 `HidEncoderManager` never claims the meter.

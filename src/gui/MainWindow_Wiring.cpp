@@ -8258,9 +8258,8 @@ void MainWindow::wireMeters()
             &m_lp500Conn, &Lp500Connection::stepChannel);
     connect(m_appletPanel->lp500MeterApplet(), &Lp500MeterApplet::stepRangeRequested,
             &m_lp500Conn, &Lp500Connection::stepRange);
-    if (PeripheralSettings::deviceInt("Lp500", "Enabled", 0) != 0) {
-        m_lp500Conn.connectDevice(PeripheralSettings::deviceString("Lp500", "UsbSerial"));
-    }
+    // The saved-connection trigger is in wireExternalControllers(): the meter's
+    // USB I/O runs on the ExtControllers thread, which is created there.
 
     // ── Elecraft KPA500 amplifier — serial or raw TCP, no FlexRadio relay ──────────
     // See docs/architecture/elecraft-kpa500-kat500-design.md. Wire ALL signals

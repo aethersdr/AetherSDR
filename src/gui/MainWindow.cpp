@@ -2901,6 +2901,10 @@ MainWindow::~MainWindow()
         }
 #endif
 #ifdef HAVE_HIDAPI
+        // closeEvent() already queued the LP-500 handle's close on this thread;
+        // queue it again in case a reconnect followed. The blocking close
+        // below runs after it, so the handle is closed before the thread stops.
+        m_lp500Conn.disconnect();
         if (m_hidEncoder) {
             ShutdownTrace trace("controllers.hid.close");
             QMetaObject::invokeMethod(m_hidEncoder, [this] {
