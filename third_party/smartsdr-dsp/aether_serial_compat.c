@@ -521,7 +521,7 @@ static FT_STATUS configure_baud(AetherSerialHandle* h, ULONG baud)
     if (status != FT_OK) {
         return status;
     }
-    if (speed != (speed_t)baud) {
+    if (speed == B9600) {
         h->custom_baud = (speed_t)baud;
     }
 #endif
