@@ -144,6 +144,8 @@ Local changes:
   vocoder requests by generation to reject stale responses across TX/RX
   transitions, made response validation/insertion atomic with queue flushing,
   and reset old request state after a serial-device reconnect.
+- Removed an unused combined ThumbDV encode wrapper and two unused queue
+  queries from the helper and private vocoder interface.
 - Apply one monotonic 100 ms deadline to the ThumbDV packet header and payload.
 - Maintained VITA packet counts per output stream, rejected malformed slow-data
   message indices and malformed header chunk lengths, rejected undersized RX

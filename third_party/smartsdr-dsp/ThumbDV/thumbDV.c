@@ -449,11 +449,6 @@ static void _thumbDVDecodedList_LinkTail( BufferDescriptor buf_desc ) {
     pthread_rwlock_unlock( &_decoded_list_lock );
 }
 
-BOOL thumbDV_getDecodeListBuffering(void)
-{
-    return _decoded_buffering;
-}
-
 static void delay( unsigned int delay ) {
     struct timespec tim, tim2;
     tim.tv_sec = 0;
@@ -1285,14 +1280,6 @@ uint32 thumbDV_pendingEncodeRequests( void )
     return _thumbDVCurrentRequestCount( &_encoded_requests );
 }
 
-uint32 thumbDV_availableEncodedResponses( void )
-{
-    pthread_rwlock_rdlock( &_encoded_list_lock );
-    const uint32 count = _encoded_count;
-    pthread_rwlock_unlock( &_encoded_list_lock );
-    return count;
-}
-
 uint32 thumbDV_encodeOutstanding( void )
 {
     uint32 pending = 0U;
@@ -1312,17 +1299,6 @@ uint32 thumbDV_encodeOutstanding( void )
     return UINT32_MAX - pending < available
         ? UINT32_MAX
         : pending + available;
-}
-
-int thumbDV_encode( FT_HANDLE handle, short * speech_in,
-                    unsigned char * packet_out, uint8 num_of_samples )
-{
-    if ( speech_in == NULL || packet_out == NULL || num_of_samples == 0U ) {
-        return 0;
-    }
-    ( void )thumbDV_submitEncode( handle, speech_in, num_of_samples, 0U );
-    return thumbDV_takeEncoded( packet_out, num_of_samples, NULL );
-
 }
 
 static BOOL _initializeSerial( FT_HANDLE handle )
