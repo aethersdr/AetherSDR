@@ -13,7 +13,9 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
+#include <QObject>
 #include <QEvent>
 #include <QLoggingCategory>
 #include <QPointer>
@@ -200,6 +202,14 @@ struct IcomCivBackendTestAccess {
         b.m_mode = mode;
         b.m_dataMode = data;
     }
+    static void prepareUnidentified(IcomCivBackend& b, std::uint8_t address)
+    {
+        prepare(b, "IC-705");
+        forgetIdentity(b);
+        b.m_model = &unknownModel();
+        b.m_session->setCivAddress(address);
+    }
+    static void publishDefinitions(IcomCivBackend& b) { b.publishMeterDefs(); }
     static void forgetIdentity(IcomCivBackend& b) { b.m_civReported = 0; b.m_civModelId = 0; }
     static void publishControls(IcomCivBackend& b) { b.publishModelControls(); }
     static std::uint64_t frequency(const IcomCivBackend& b) { return b.m_frequencyHz; }
@@ -318,6 +328,92 @@ std::optional<CivFrame> scopeSweep(std::uint64_t centreHz, std::uint64_t spanHz)
     body.push_back(0x00);
     body.insert(body.end(), static_cast<std::size_t>(kScopePointsIc705), 0x20);
     return parseFrame(buildFrameSub(0xA4, cmd::kScope, scope::kWaveData, body));
+}
+
+void testScopeBeforeIdentification()
+{
+    IcomCivBackend backend;
+    const auto sweep = scopeSweep(14'100'000, 100'000);
+    check(sweep.has_value(), "scope fixture parses");
+    if (!sweep) {
+        return;
+    }
+    CivFrame wide = *sweep;
+    wide.data.resize(wide.data.size() - kScopePointsIc705);
+    wide.data.insert(wide.data.end(), kScopePointsIc7851, 100);
+    wide.data.back() = 200;
+    QSignalSpy spectra(&backend, &IRadioBackend::spectrumFrameReady);
+    const auto checkWide = [&] {
+        spectra.clear();
+        Access::deliver(backend, wide);
+        const QByteArray bins = spectra.isEmpty() ? QByteArray{} : spectra.front().at(1).toByteArray();
+        check(bins.size() == kScopePointsIc7851 * static_cast<int>(sizeof(float)),
+              "pre-identity scope accepts a canonical wide sweep");
+        if (bins.size() >= static_cast<int>(sizeof(float))) {
+            float first = 0.0f;
+            float last = 0.0f;
+            std::memcpy(&first, bins.constData(), sizeof(first));
+            std::memcpy(&last, bins.constData() + bins.size() - sizeof(last), sizeof(last));
+            check(std::abs(first + 68.0f) < 0.01f && std::abs(last - 4.0f) < 0.01f,
+                  "pre-identity conversion uses the adopted 200-unit, 144 dB geometry");
+        }
+    };
+    Access::prepareUnidentified(backend, 0x8E);
+    checkWide();
+    backend.disconnectRadio();
+    Access::prepareUnidentified(backend, 0xA4);
+    Access::deliver(backend, frame(cmd::kReadId, 0, {0xA4}));
+    spectra.clear();
+    Access::deliver(backend, wide);
+    check(spectra.isEmpty(), "an identified IC-705 rejects a 689-bin sweep");
+    backend.disconnectRadio();
+    Access::prepareUnidentified(backend, 0x8E);
+    checkWide();
+}
+
+void testNativeRecallAndMeterRanges()
+{
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-705");
+    Access::setMode(backend, CivMode::Fm);
+    MemoryRecallDetails details;
+    details.sliceId = 0;
+    details.filterPreset = 2;
+    details.toneMode = QStringLiteral("off");
+    details.direction = QStringLiteral("down");
+    details.offsetHz = 600'000;
+    check(backend.applyMemoryRecallDetails(details), "first memory sets a nonzero duplex shift");
+    Access::forget(backend);
+    details.offsetHz = 0;
+    check(backend.applyMemoryRecallDetails(details)
+              && any(Access::issued(backend), [](const CivFrame& f) {
+                  return f.cmd == cmd::kSetRepeaterOffset && f.data == std::vector<std::uint8_t>{0, 0, 0};
+              }),
+          "a zero-offset duplex channel explicitly clears the previous shift");
+
+    for (const char* model : {"IC-7300MK2", "IC-7851"}) {
+        IcomCivBackend basic;
+        Access::prepare(basic, model);
+        Access::setMode(basic, CivMode::Fm);
+        basic.setSliceFmToneMode(0, QStringLiteral("ctcss_tx"));
+        const auto sent = Access::issued(basic);
+        check(!writes(sent, 0x16, 0x42).empty() && writes(sent, 0x16, 0x5D).empty(),
+              "Basic tone selection writes 16 42 without Extended 16 5D");
+    }
+
+    IcomCivBackend wide;
+    Access::prepare(wide, "IC-7851");
+    double volts = 0;
+    double comp = 0;
+    QObject::connect(&wide, &IRadioBackend::meterDefined, [&](const MeterDef& def) {
+        if (def.name == QStringLiteral("+13.8A")) {
+            volts = def.high;
+        } else if (def.name == QStringLiteral("COMPPEAK")) {
+            comp = def.high;
+        }
+    });
+    Access::publishDefinitions(wide);
+    check(volts == 52.0 && comp == 30.0, "published IC-7851 scales cover both calibrated ranges");
 }
 
 void testDisconnectRetiresSession()
@@ -2868,6 +2964,8 @@ int main(int argc, char** argv)
     qRegisterMetaType<SliceDelta>("SliceDelta");
     qRegisterMetaType<MeterDef>("MeterDef");
 
+    testScopeBeforeIdentification();
+    testNativeRecallAndMeterRanges();
     testDisconnectRetiresSession();
     testStaleGenerationDropped();
     testStandbyDisconnectGuards();

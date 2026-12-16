@@ -178,6 +178,15 @@ void MeterApplet::setMeterModel(MeterModel* model)
 {
     m_model = model;
 
+    const auto updateSupplyScale = [this](int index) {
+        const MeterDef* def = m_model->meterDef(index);
+        if (def && def->source == QStringLiteral("RAD") && def->name == QStringLiteral("+13.8A")) {
+            setHighVoltageScale(def->high == 52.0);
+        }
+    };
+    connect(model, &MeterModel::meterDefinitionChanged, this, updateSupplyScale);
+    updateSupplyScale(model->findMeter(QStringLiteral("RAD"), QStringLiteral("+13.8A")));
+
     connect(model, &MeterModel::hwTelemetryChanged,
             this, [this](float paTemp, float supplyV) {
         if (m_paTemperatureAvailable && m_model->hasPaTemp()) {
@@ -287,8 +296,27 @@ void MeterApplet::setSupplyVoltageTelemetryState(bool connected, bool available)
     // MeterModel::clear() and removeMeter() drop the sample-validity sentinel
     // without a telemetry update, so restore the neutral label when the shared
     // capability lifecycle reports either transition.
+    const MeterDef* def = connected && available && m_model
+        ? m_model->meterDef(m_model->findMeter(QStringLiteral("RAD"), QStringLiteral("+13.8A")))
+        : nullptr;
+    setHighVoltageScale(def && def->high == 52.0);
     if (!connected || !available || !m_model || !m_model->hasSupplyVoltage()) {
         resetSupplyVoltageDisplay();
+    }
+}
+
+void MeterApplet::setHighVoltageScale(bool highVoltage)
+{
+    if (m_highVoltageScale == highVoltage) {
+        return;
+    }
+    m_highVoltageScale = highVoltage;
+    // The low-voltage warning thresholds do not apply to the 48 V rail.
+    if (highVoltage) {
+        m_supplyGauge->setRange(40.0f, 52.0f, 52.0f, {{44, "44"}, {48, "48"}, {52, "52"}});
+    } else {
+        m_supplyGauge->setRange(10.0f, 16.0f, 15.0f,
+                                {{10.5f, "10.5"}, {12, "12"}, {13.8f, "13.8"}, {15, "15"}}, 14.1f);
     }
 }
 
