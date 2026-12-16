@@ -7068,6 +7068,14 @@ target_include_directories(rfkit_protocol_test PRIVATE src)
 target_link_libraries(rfkit_protocol_test PRIVATE Qt6::Core)
 add_test(NAME rfkit_protocol_test COMMAND rfkit_protocol_test)
 
+add_executable(mfj998_protocol_test
+    tests/mfj998_protocol_test.cpp
+    src/core/Mfj998Protocol.cpp
+)
+target_include_directories(mfj998_protocol_test PRIVATE src)
+target_link_libraries(mfj998_protocol_test PRIVATE Qt6::Core)
+add_test(NAME mfj998_protocol_test COMMAND mfj998_protocol_test)
+
 # VkampConnection against a stub amp on loopback -- the transport behaviour
 # the pure-codec test above can't reach: the bypass/voltage safety interlock,
 # the reset hold's exclusive claim on the wire, the command rate limiter,
