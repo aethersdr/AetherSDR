@@ -1332,6 +1332,40 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     aether_enable_digital_voice_test_sanitizers(digital_voice_protocol_test)
     add_test(NAME digital_voice_protocol_test COMMAND digital_voice_protocol_test)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Exercise the real helper entry point with transport startup replaced.
+        add_executable(dstar_helper_shutdown_test
+            tests/dstar_helper_shutdown_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/main.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/smartsdr_dsp_api.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(dstar_helper_shutdown_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(dstar_helper_shutdown_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV
+            ${CMAKE_SOURCE_DIR}/third_party/crdv/include)
+        target_link_libraries(dstar_helper_shutdown_test PRIVATE Threads::Threads)
+        target_link_options(dstar_helper_shutdown_test PRIVATE
+            LINKER:--wrap=tc_Init LINKER:--wrap=pause LINKER:--wrap=sigwait)
+        aether_enable_digital_voice_test_sanitizers(dstar_helper_shutdown_test)
+        set(DSTAR_SHUTDOWN_ARGS --host 127.0.0.1 --mode DSTR --underlying-mode DFM
+            --waveform-name AetherDStar --mycall N0CALL)
+        add_test(NAME dstar_helper_shutdown_test COMMAND dstar_helper_shutdown_test
+            ${DSTAR_SHUTDOWN_ARGS})
+        add_test(NAME dstar_helper_shutdown_pending_signal_test COMMAND dstar_helper_shutdown_test
+            ${DSTAR_SHUTDOWN_ARGS})
+        set_tests_properties(dstar_helper_shutdown_test dstar_helper_shutdown_pending_signal_test
+            PROPERTIES TIMEOUT 4)
+        set_tests_properties(dstar_helper_shutdown_pending_signal_test
+            PROPERTIES ENVIRONMENT "DSTAR_TEST_SIGNAL_DURING_STARTUP=1")
+    endif()
+
     add_executable(digital_voice_buffer_queue_test
         tests/digital_voice_buffer_queue_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_buffer_queue.c

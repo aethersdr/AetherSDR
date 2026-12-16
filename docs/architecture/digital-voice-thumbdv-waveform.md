@@ -66,6 +66,11 @@ device, and the validated D-STAR station/routing fields:
   --rpt1 <RPT1> --rpt2 <RPT2> --message <20-character-message>
 ```
 
+On POSIX, the helper blocks SIGINT and SIGTERM before spawning workers.
+The main thread waits for a pending stop request, then exits successfully.
+Process exit closes the helper's serial and network handles even while
+registration or serial recovery is pending.
+
 AetherSDR runs the helper from its executable directory and sets the equivalent
 environment variables:
 

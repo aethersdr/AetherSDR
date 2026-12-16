@@ -33,6 +33,7 @@
 
 #include <semaphore.h>
 #include <unistd.h>
+#include <stdlib.h>
 
 #include <sys/prctl.h>
 
@@ -80,7 +81,8 @@ uint32 api_getHandle(void)
 
 void SmartSDR_API_Shutdown(void)
 {
-    tc_abort();
+    // This helper process owns the serial device and all waveform sockets.
+    exit(EXIT_SUCCESS);
 }
 
 void* _console_thread(void* param)
