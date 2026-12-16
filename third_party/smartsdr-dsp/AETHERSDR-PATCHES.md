@@ -51,6 +51,8 @@ Local changes:
   helper: widened command argument loops, promoted buffer byte-count
   multiplication before allocation/copy, matched printf format types, and opened
   the waveform config directly instead of checking it with `stat()` first.
+- Reserve a command's reply state and semaphore before sending it, and
+  return a local error if either reservation fails.
 - Applied additional runtime hardening to compiled helper code: clamped VITA
   waveform payload copies to the fixed HAL receive buffer capacity, clamped
   command token counts before argv termination, and made serial `FT_Write` retry

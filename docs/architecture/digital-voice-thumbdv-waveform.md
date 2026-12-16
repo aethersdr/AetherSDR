@@ -130,7 +130,9 @@ name. The helper contains no `ThumbDV` registration fallback or old-name cleanup
 path. `AetherDV.cfg` is a bundled informational manifest; registration behavior
 is owned by the validated mode registry rather than an executable command script.
 
-The TCP receive loop starts before registration. Every command has a bounded
+The TCP receive loop starts before registration. The helper reserves a reply
+record and its semaphore before writing a command that needs a response.
+Every registration command has a bounded
 response wait, every non-removal command must return code zero, and the app does
 not report the service as Running until the helper emits a verified ready record.
 The remove response must be received and parsed, but an absent current
