@@ -2,6 +2,7 @@
 // for the transport: setters enqueue on the production CI-V scheduler, the
 // dispatched frames are read back from the backend's own trace, and radio
 // replies enter onCivFrame directly. No socket, peer, or event-loop wait.
+#include "core/backends/RadioDelta.h"
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomModels.h"
@@ -18,6 +19,7 @@
 #include <QHostAddress>
 #include <QHostInfo>
 #include <QLoggingCategory>
+#include <QObject>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QString>
@@ -92,6 +94,10 @@ struct IcomCivBackendTestAccess {
         b.onCivFrame(frame, generation);
     }
     static IcomSession* session(const IcomCivBackend& b) { return b.m_session.get(); }
+    static void setPeer(IcomCivBackend& b, const QHostAddress& address)
+    {
+        b.m_session->m_params.host = address;
+    }
     struct Resolver {
         QStringList names;
         std::vector<IcomCivBackend::HostReply> replies;
@@ -2866,6 +2872,21 @@ void testRadioModelStandbyConsent()
     IcomSettings::reset();
 }
 
+void testConnectedPeerAddress()
+{
+    using Access = IcomCivBackendTestAccess;
+    QHostAddress published;
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-705");
+    const QHostAddress address(QStringLiteral("192.0.2.99"));
+    Access::setPeer(backend, address);
+    QObject::connect(&backend, &IRadioBackend::radioChanged, &backend, [&](const RadioDelta& delta) {
+        if (delta.peerAddress) { published = *delta.peerAddress; }
+    });
+    Access::sessionConnected(backend);
+    check(published == address, "connected identity reports the peer selected for this session");
+}
+
 void testHostnameValidationAndLookupCancel()
 {
     using Access = IcomCivBackendTestAccess;
@@ -3001,6 +3022,7 @@ int main(int argc, char** argv)
     testLeaseKeys();
     testFrequencyScrub();
     testScrubReasserts();
+    testConnectedPeerAddress();
     testHostnameValidationAndLookupCancel();
 
     if (g_failures == 0) {

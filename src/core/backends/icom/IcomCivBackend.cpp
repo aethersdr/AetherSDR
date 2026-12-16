@@ -7682,6 +7682,7 @@ void IcomCivBackend::onLinkTick()
     out.rxPackets = rxPackets;
     out.rxPacketsLost = s.serial.rxLost + s.audio.rxLost;
     out.rttMs = s.control.rttMs;
+    out.jitterMs = s.control.jitterMs;
 
     m_link = out;
     emit linkStatsUpdated(out);
