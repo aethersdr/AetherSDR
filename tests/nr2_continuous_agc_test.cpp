@@ -87,7 +87,10 @@ void gradualGainRise()
         input[i] *= static_cast<float>(0.030 * (1.0 + 0.35 * small) * (1.0 + 0.48 * large));
     }
 
-    const double inputRise = levelDbfs(input, 10.0, 10.5, 0) - levelDbfs(input, 2.0, 2.5, 0);
+    const double inputBaseline = levelDbfs(input, 2.0, 2.5, 0);
+    const double smallRise = levelDbfs(input, 5.0, 5.5, 0) - inputBaseline;
+    const double inputRise = levelDbfs(input, 10.0, 10.5, 0) - inputBaseline;
+    check(smallRise > 2.0 && smallRise < 2.5, "fixture", "the first input rise exceeds 2 dB");
     check(inputRise > 5.5 && inputRise < 6.5, "fixture", "input noise rises by roughly 6 dB");
     for (const int estimator : {0, 1}) {
         const auto output = process(input, estimator, 0.90f);
@@ -95,10 +98,10 @@ void gradualGainRise()
         const double small = levelDbfs(output, 5.0, 5.5) - baseline;
         const double large = levelDbfs(output, 10.0, 10.5) - baseline;
         const char* method = kEstimators[estimator];
-        std::printf("%s gradual gain rise: input %+.2f dB, residual %+.2f / %+.2f dB\n",
-                    method, inputRise, small, large);
-        check(std::isfinite(small) && small < 2.5, method,
-              "the first gradual rise keeps the residual increase below 2.5 dB");
+        std::printf("%s gradual gain rise: input %+.2f / %+.2f dB, residual %+.2f / %+.2f dB\n",
+                    method, smallRise, inputRise, small, large);
+        check(std::isfinite(small) && small < 1.0, method,
+              "the first gradual rise keeps the residual increase below 1 dB");
         check(std::isfinite(large) && large < 3.0, method,
               "the 6 dB rise keeps the residual increase below 3 dB");
     }
@@ -123,7 +126,7 @@ void returnToInitialGain()
         const char* method = kEstimators[estimator];
         std::printf("%s return to initial gain: residual %+.3f / %+.3f dB\n", method, first, second);
         check(std::isfinite(first) && std::isfinite(second) && first < 0.25 && second < 0.25, method,
-              "repeated returns to the initial gain keep residual increases below 0.25 dB");
+              "repeated returns to the initial gain keep settled residual increases below 0.25 dB");
     }
 }
 
