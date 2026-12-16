@@ -152,9 +152,18 @@ static void _vita_formatWaveformPacket(Complex* buffer, uint32 samples, uint32 s
 	memcpy(waveform_packet.payload, buffer, samples * sizeof(Complex));
 }
 
+static void vita_encodeSampleInPlace(float* sample)
+{
+	_Static_assert(sizeof(float) == sizeof(uint32), "VITA samples require 32-bit floats");
+	uint32 bits;
+	memcpy(&bits, sample, sizeof(bits));
+	bits = htonl(bits);
+	memcpy(sample, &bits, sizeof(bits));
+}
+
 BOOL emit_waveform_output(BufferDescriptor buf_desc_out)
 {
-	int samples_sent, samples_to_send;
+	uint32 samples_sent, samples_to_send;
 	Complex * buf_pointer;
 	BOOL success = TRUE;
 
@@ -174,11 +183,10 @@ BOOL emit_waveform_output(BufferDescriptor buf_desc_out)
 
 
 	// convert to big endian for network
-	int i;
-	for(i=0; i<buf_size; i++)
+	for (uint32 i = 0U; i < buf_size; i++)
 	{
-		*(uint32*)&out_buffer[i].real = htonl(*(uint32*)&out_buffer[i].real);
-		*(uint32*)&out_buffer[i].imag = htonl(*(uint32*)&out_buffer[i].imag);
+		vita_encodeSampleInPlace(&out_buffer[i].real);
+		vita_encodeSampleInPlace(&out_buffer[i].imag);
 	}
 
 	samples_sent = 0;
