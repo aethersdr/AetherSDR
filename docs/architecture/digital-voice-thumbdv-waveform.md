@@ -35,6 +35,8 @@ selection requires a DV3000 reset acknowledgement and a product-ID reply
 containing a terminated AMBE-3000 family identifier. On Linux,
 `/dev/serial/by-id/...` is preferred over a renumberable `/dev/ttyUSB*` alias
 for the same device. Generic serial ports can be selected manually.
+The helper repeats both checks on every open, including manual selection at
+startup and automatic reconnect after a disconnect.
 [DVSI AMBE-3000R User Manual, Table 67](https://www.dvsinc.com/manuals/AMBE-3000R_manual.pdf#page=79)
 
 Official Linux packages install
