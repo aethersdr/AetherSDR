@@ -38,6 +38,8 @@ Local changes:
 - Removed the bundled FTDI D2XX static library and replaced the D2XX API surface
   used by ThumbDV with `aether_serial_compat.c`, using POSIX `termios` on
   Unix-like systems and native Win32 COM-port APIs on Windows.
+- Validate the AMBE-3000 family product ID on every ThumbDV serial probe,
+  service start and reconnect.
 - Replaced the original embedded-radio `main.c` with a small command-line entry
   point that accepts AetherSDR's `--host` and `--serial` arguments.
 - Changed startup to connect directly to the supplied radio IP address instead

@@ -67,6 +67,7 @@ int thumbDV_unlinkAudio(short * speech_out);
 #ifdef AETHER_DSTAR_TESTING
 void thumbDV_testReportSerialFault(const char * detail);
 BOOL thumbDV_testTakeSerialFault(char * detail, uint32 detail_size);
+BOOL thumbDV_testHasAmbe3000ProductId(const unsigned char *data, uint32 length);
 void thumbDV_testInitializeQueues(void);
 void thumbDV_testQueueEncodedFrames(uint32 count);
 void thumbDV_testQueueDecodedFrames(uint32 count);

@@ -30,11 +30,14 @@ enabled only in builds that include the helper.
 ### Device discovery and access
 
 `DStarModel` is the single serial-device authority for both AetherModem and the
-Waveforms window. It ranks USB metadata and stable device names, but it does not
-save a candidate automatically until the helper receives valid DV3000 reset and
-product-ID responses. On Linux, `/dev/serial/by-id/...` is preferred over a
-renumberable `/dev/ttyUSB*` alias for the same device. Generic serial devices
-remain manual candidates and are never auto-selected.
+Waveforms window. It ranks USB metadata and stable device names. Automatic
+selection requires a DV3000 reset acknowledgement and a product-ID reply
+containing a terminated AMBE-3000 family identifier. On Linux,
+`/dev/serial/by-id/...` is preferred over a renumberable `/dev/ttyUSB*` alias
+for the same device. Generic serial ports can be selected manually.
+The helper repeats both checks on every open, including manual selection at
+startup and automatic reconnect after a disconnect.
+[DVSI AMBE-3000R User Manual, Table 67](https://www.dvsinc.com/manuals/AMBE-3000R_manual.pdf#page=79)
 
 Official Linux packages install
 `packaging/linux/70-aethersdr-thumbdv.rules`, which tags FTDI `0403:6015` tty
@@ -45,6 +48,10 @@ the distribution's serial-device group, commonly `dialout` or `uucp`, then log
 out and back in. A helper open failure preserves the operating-system reason so
 the UI can distinguish a missing device from denied access or another process
 holding the port.
+
+FTDI uses `0403:6015` as a factory USB identity on its generic FT231X bridge.
+That USB metadata makes a port a probe candidate. The serial product-ID reply
+identifies the vocoder family. [FTDI FT231X datasheet, Table 8.1](https://ftdichip.com/wp-content/uploads/2024/05/DS_FT231X.pdf#page=29)
 
 Windows discovery uses Qt serial metadata and accepts both `COMn` and extended
 `\\.\COMn` names. The helper opens the selected port exclusively so another

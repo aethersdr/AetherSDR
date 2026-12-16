@@ -558,6 +558,30 @@ static int thumbDV_writeSerial( FT_HANDLE handle , unsigned char * buffer, uint3
     return status;
 }
 
+static BOOL _thumbDVHasAmbe3000ProductId(const unsigned char* data, size_t length)
+{
+    static const char family[] = "AMBE3000";
+    const size_t family_length = sizeof(family) - 1U;
+    const size_t max_product_id_bytes = 16U;
+    if (length <= family_length || memcmp(data, family, family_length) != 0) {
+        return FALSE;
+    }
+
+    // DVSI bounds the NUL-terminated product ID to 16 bytes. A variant
+    // suffix may follow the family name before the terminator.
+    const size_t limit = length < max_product_id_bytes ? length : max_product_id_bytes;
+    for (size_t i = family_length; i < limit; ++i) {
+        const unsigned char ch = data[i];
+        if (ch == '\0') {
+            return TRUE;
+        }
+        if (!(ch >= 'A' && ch <= 'Z') && !(ch >= '0' && ch <= '9')) {
+            return FALSE;
+        }
+    }
+    return FALSE;
+}
+
 static int _check_serial( FT_HANDLE handle )
 {
 	int ret  = 0;
@@ -637,6 +661,42 @@ static BOOL _configure_serial( FT_HANDLE handle, ULONG baud, USHORT flow_control
     return TRUE;
 }
 
+static FT_HANDLE _thumbDVOpenFallback( FT_DEVICE_LIST_INFO_NODE device )
+{
+    FT_HANDLE handle = NULL;
+    FT_STATUS status = FT_OpenEx(device.SerialNumber, FT_OPEN_BY_SERIAL_NUMBER, &handle);
+
+    if ( status != FT_OK || handle == NULL )
+    {
+        if ( device.SerialNumber[0] != '\0' )
+            output("Error opening device %s - error 0x%X\n", device.SerialNumber, status);
+        else
+            output("Error opening device - error 0x%X\n", status);
+
+        _thumbDVSetLastError( "Unable to reopen ThumbDV device %s (status %lu): %s",
+                              device.SerialNumber,
+                              (unsigned long)status,
+                              AetherSerial_GetLastError() );
+
+        return NULL;
+    }
+
+    if ( !_configure_serial( handle, FT_BAUD_230400, FT_FLOW_NONE ) ) {
+        output( "Could not configure ThumbDV at 230400 Baud\n" );
+        FT_Close( handle );
+        return NULL;
+    }
+
+    if ( _check_serial( handle ) != 0 ) {
+        output( "Could not detect ThumbDV at 230400 Baud\n" );
+        FT_Close(handle);
+        handle = NULL;
+        return NULL;
+    }
+
+    return handle;
+}
+
 FT_HANDLE thumbDV_openSerial( FT_DEVICE_LIST_INFO_NODE device )
 {
     //struct termios tty;
@@ -699,36 +759,14 @@ FT_HANDLE thumbDV_openSerial( FT_DEVICE_LIST_INFO_NODE device )
         handle = (FT_HANDLE)NULL;
     }
 
-    status = FT_OpenEx(device.SerialNumber, FT_OPEN_BY_SERIAL_NUMBER, &handle);
-
-    if ( status != FT_OK || handle == NULL )
-    {
-        if ( device.SerialNumber[0] != '\0' )
-            output("Error opening device %s - error 0x%X\n", device.SerialNumber, status);
-        else
-            output("Error opening device - error 0x%X\n", status);
-
-        _thumbDVSetLastError( "Unable to reopen ThumbDV device %s (status %lu): %s",
-                              device.SerialNumber,
-                              (unsigned long)status,
-                              AetherSerial_GetLastError() );
-
-        return NULL;
+    char first_error[sizeof(_thumbDV_last_error)];
+    snprintf(first_error, sizeof(first_error), "%s", thumbDV_lastError());
+    handle = _thumbDVOpenFallback(device);
+    if (handle == NULL) {
+        char fallback_error[sizeof(_thumbDV_last_error)];
+        snprintf(fallback_error, sizeof(fallback_error), "%s", thumbDV_lastError());
+        _thumbDVSetLastError("460800 baud: %.230s; 230400 baud: %.230s", first_error, fallback_error);
     }
-
-    if ( !_configure_serial( handle, FT_BAUD_230400, FT_FLOW_NONE ) ) {
-        output( "Could not configure ThumbDV at 230400 Baud\n" );
-        FT_Close( handle );
-        return NULL;
-    }
-
-    if ( _check_serial( handle ) != 0 ) {
-        output( "Could not detect ThumbDV at 230400 Baud\n" );
-        FT_Close(handle);
-        handle = NULL;
-        return NULL;
-    }
-
     return handle;
 }
 
@@ -917,6 +955,11 @@ int thumbDV_processSerial( FT_HANDLE handle )
     if ( packet_type == AMBE3000_CTRL_PKT_TYPE ) {
         if ( respLen >= AMBE3000_HEADER_LEN + 1U ) {
             _last_control_field = buffer[AMBE3000_HEADER_LEN];
+            if (_last_control_field == 0x30U
+                    && !_thumbDVHasAmbe3000ProductId(buffer + AMBE3000_HEADER_LEN + 1U,
+                                                     respLen - AMBE3000_HEADER_LEN - 1U)) {
+                _last_control_field = 0xffU;
+            }
         }
         thumbDV_dump( ANSI_YELLOW "Serial data" ANSI_WHITE, buffer, respLen );
     } else if ( packet_type == AMBE3000_CHAN_PKT_TYPE ) {
@@ -1411,6 +1454,11 @@ void thumbDV_init( FT_HANDLE * handle ) {
 }
 
 #ifdef AETHER_DSTAR_TESTING
+BOOL thumbDV_testHasAmbe3000ProductId(const unsigned char *data, uint32 length)
+{
+    return _thumbDVHasAmbe3000ProductId(data, length);
+}
+
 void thumbDV_testReportSerialFault(const char * detail)
 {
     _thumbDVReportSerialFault( detail );
