@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QHostAddress>
 #include <QHostInfo>
 #include <QJsonDocument>
 #include <QLoggingCategory>
@@ -633,7 +634,7 @@ void IcomCivBackend::publishCapabilities()
 void IcomCivBackend::publishIdentity(const QHostAddress& peer)
 {
     RadioDelta r;
-    if (!peer.isNull()) { r.peerAddress = peer; }
+    if (!peer.isNull()) { r.peerAddress = peer.toString(); }
     const QString modelName = QString::fromUtf8(m_model->name.data(),
                                                 static_cast<int>(m_model->name.size()));
     r.model = modelName;

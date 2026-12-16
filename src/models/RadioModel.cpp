@@ -59,6 +59,7 @@
 #include "ModeVocabulary.h"
 #include <QCoreApplication>
 #include <QDebug>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12513,10 +12514,13 @@ void RadioModel::applyRadioChanges(const RadioDelta& d, const std::function<bool
         changed = true;
     }
     if (d.radioOptions) { m_radioOptions = *d.radioOptions; changed = true; }
-    if (d.peerAddress && !d.peerAddress->isNull() && !m_lastInfo.hostname.isEmpty()) {
-        m_lastInfo.address = *d.peerAddress;
-        m_ip = d.peerAddress->toString();
-        changed = true;
+    if (d.peerAddress && !m_lastInfo.hostname.isEmpty()) {
+        QHostAddress peer;
+        if (peer.setAddress(*d.peerAddress)) {
+            m_lastInfo.address = peer;
+            m_ip = peer.toString();
+            changed = true;
+        }
     }
     if (d.ip) { m_ip = *d.ip; changed = true; }
     if (d.netmask) { m_netmask = *d.netmask; changed = true; }
