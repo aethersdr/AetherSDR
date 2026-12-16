@@ -40,6 +40,9 @@ struct Ax25DemodConfig {
     // model read it through effectiveTxPreambleFlags(), so T1 tracks it
     // automatically. See docs/HFMODEM.md §6, item 11.
     int txPreambleFlags{0};
+    // FCS bit-error repair effort: 0 = exact CRC only, 1 = single raw-NRZI bit
+    // flip, 2 = single + adjacent pair + confidence-gated 2-bit pair.
+    int fcsFixLevel{2};
 };
 
 struct Ax25DecoderDiagnostics {
@@ -172,6 +175,11 @@ public:
 
     Ax25DecoderDiagnostics diagnosticsSnapshot() const;
     QString demodDescription() const;
+
+    // Lock-free carrier-sense / DCD indicator for half-duplex CSMA.
+    // Forced false while TX blanking is active.
+    bool channelBusy() const noexcept;
+    void setTxBlanking(bool active) noexcept;
 
 public slots:
     void feedAudio(const QByteArray& monoFloat32Pcm, int sampleRate);

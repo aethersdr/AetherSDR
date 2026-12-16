@@ -537,6 +537,44 @@ void inputRetirement(QCoreApplication& app)
     feed(fixture, producer, test::ax25rx::afsk(24000), 1);
     check(waitFor([&] { return frames == 1; }), "fresh audio recovers after selection retirement");
 }
+void channelBusyAndTxBlanking(QCoreApplication& app)
+{
+    Q_UNUSED(app);
+    Fixture fixture;
+    Ax25ReceiveModel model(fixture.radio);
+    bind(model, fixture);
+
+    check(!model.channelBusy(), "channelBusy starts false on idle receiver");
+
+    PcmProducer producer;
+    producer.start(PcmPurpose::Slice, 3, {24000, PcmLayout::Mono});
+    const QVector<float> pkt = test::ax25rx::afsk(24000);
+    // Feed the first half of a Bell202 packet (preamble + header) so DCD asserts.
+    bool sawBusy = false;
+    const qsizetype half = pkt.size() / 2;
+    const qsizetype step = 480; // 20 ms blocks at 24 kHz
+    for (qsizetype off = 0; off < half; off += step) {
+        const qsizetype n = std::min(step, half - off);
+        emit fixture.source->sliceAudioFrameReady(3, *producer.produce(pkt.mid(off, n)));
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+        if (model.channelBusy()) {
+            sawBusy = true;
+            break;
+        }
+    }
+    if (!sawBusy) {
+        sawBusy = waitFor([&] { return model.channelBusy(); }, 1000);
+    }
+    check(sawBusy, "channelBusy asserts while AFSK packet preamble/frame is arriving");
+
+    model.setTxBlanking(true);
+    check(!model.channelBusy(), "TX blanking immediately forces channelBusy false");
+    model.setTxBlanking(false);
+
+    model.setEnabled(false);
+    check(!model.channelBusy(), "disabling receiver clears channelBusy");
+}
 } // namespace
 int main(int argc, char** argv)
 {
@@ -557,6 +595,7 @@ int main(int argc, char** argv)
     boundedInput(app, true);
     boundedOutput(app);
     inputRetirement(app);
+    channelBusyAndTxBlanking(app);
     std::fprintf(stdout, "%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

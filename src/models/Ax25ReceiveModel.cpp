@@ -72,6 +72,16 @@ struct Ax25ReceiveModel::Impl {
                 });
         }
 
+        void setTxBlanking(bool active) noexcept
+        {
+            m_shim.setTxBlanking(active);
+        }
+
+        bool channelBusy() const noexcept
+        {
+            return m_shim.channelBusy();
+        }
+
         void drain()
         {
             // Yield regularly to shutdown/configuration work. The owner and
@@ -167,6 +177,8 @@ struct Ax25ReceiveModel::Impl {
     std::shared_ptr<State> state = std::make_shared<State>();
     QThread thread;
     bool enabled = false;
+    std::atomic<bool> enabledAtomic{false};
+    std::atomic<bool> txBlanking{false};
 
     // Caller holds State::mutex, fencing invocation against owner destruction.
     static void scheduleOutput(const std::shared_ptr<State>& state)
@@ -329,6 +341,7 @@ void Ax25ReceiveModel::setEnabled(bool enabled)
         return;
     }
     m_impl->enabled = enabled;
+    m_impl->enabledAtomic.store(enabled, std::memory_order_release);
     m_impl->audio->setEnabled(enabled);
 }
 
@@ -391,6 +404,25 @@ bool Ax25ReceiveModel::isEnabled() const
 DecoderAudioModel::RouteStatus Ax25ReceiveModel::routeStatus() const
 {
     return m_impl->audio->routeStatus();
+}
+
+bool Ax25ReceiveModel::channelBusy() const noexcept
+{
+    if (!m_impl->enabledAtomic.load(std::memory_order_acquire)
+        || m_impl->txBlanking.load(std::memory_order_acquire)) {
+        return false;
+    }
+    auto* worker = static_cast<Impl::Worker*>(m_impl->state->worker);
+    return worker != nullptr && worker->channelBusy();
+}
+
+void Ax25ReceiveModel::setTxBlanking(bool active) noexcept
+{
+    m_impl->txBlanking.store(active, std::memory_order_release);
+    auto* worker = static_cast<Impl::Worker*>(m_impl->state->worker);
+    if (worker != nullptr) {
+        worker->setTxBlanking(active);
+    }
 }
 
 } // namespace AetherSDR

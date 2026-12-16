@@ -14,11 +14,37 @@ constexpr quint8 kCtrlSABME = 0x6F; // AX.25 v2.2 mod-128 connect; decoded, neve
 constexpr quint8 kCtrlDISC = 0x43;
 constexpr quint8 kCtrlUA = 0x63;
 constexpr quint8 kCtrlFRMR = 0x87;
+constexpr quint8 kCtrlXID = 0xAF;
+constexpr quint8 kCtrlTEST = 0xE3;
 
 // S-frame supervisory bits (bits 2-3).
 constexpr quint8 kSupRR = 0x00;
 constexpr quint8 kSupRNR = 0x04;
 constexpr quint8 kSupREJ = 0x08;
+constexpr quint8 kSupSREJ = 0x0C;
+
+// AX.25 v2.2 XID constants (Format ID 0x82, Group ID 0x80).
+constexpr quint8 kXidFormatId = 0x82;
+constexpr quint8 kXidGroupId = 0x80;
+constexpr quint8 kXidPiClasses = 2;
+constexpr quint8 kXidPiHdlcOpts = 3;
+constexpr quint8 kXidPiRxIfield = 6;
+constexpr quint8 kXidPiRxWindow = 8;
+constexpr quint8 kXidPiAckTimer = 9;
+constexpr quint8 kXidPiRetries = 10;
+
+// HDLC Optional Functions bits (AX.25 v2.2 §4.3.3.7, 3-byte field).
+constexpr quint32 kXidOptRej = 0x000002;
+constexpr quint32 kXidOptSrej = 0x000004;
+constexpr quint32 kXidOptMod8 = 0x000400;
+constexpr quint32 kXidOptMod128 = 0x000800;
+constexpr quint32 kXidOptFcs16 = 0x000080;
+constexpr quint32 kXidOptSyncTx = 0x020000;
+
+// Classes of Procedures bits (2-byte field).
+constexpr quint16 kXidClassBalancedAbm = 0x0001;
+constexpr quint16 kXidClassHalfDuplex = 0x0020;
+constexpr quint16 kXidClassFullDuplex = 0x0040;
 
 // Reserved SSID-octet bits 5-6, conventionally set to 1.
 constexpr quint8 kSsidReserved = 0x60;
@@ -99,6 +125,7 @@ QString frameTypeName(FrameType type)
     case FrameType::RR: return QStringLiteral("RR");
     case FrameType::RNR: return QStringLiteral("RNR");
     case FrameType::REJ: return QStringLiteral("REJ");
+    case FrameType::SREJ: return QStringLiteral("SREJ");
     case FrameType::SABM: return QStringLiteral("SABM");
     case FrameType::SABME: return QStringLiteral("SABME");
     case FrameType::DISC: return QStringLiteral("DISC");
@@ -106,6 +133,8 @@ QString frameTypeName(FrameType type)
     case FrameType::UA: return QStringLiteral("UA");
     case FrameType::FRMR: return QStringLiteral("FRMR");
     case FrameType::UI: return QStringLiteral("UI");
+    case FrameType::XID: return QStringLiteral("XID");
+    case FrameType::TEST: return QStringLiteral("TEST");
     case FrameType::Unknown: break;
     }
     return QStringLiteral("?");
@@ -137,9 +166,11 @@ QByteArray Frame::encode() const
         break;
     case FrameType::RR:
     case FrameType::RNR:
-    case FrameType::REJ: {
+    case FrameType::REJ:
+    case FrameType::SREJ: {
         const quint8 sup = (type == FrameType::RR) ? kSupRR
-            : (type == FrameType::RNR) ? kSupRNR : kSupREJ;
+            : (type == FrameType::RNR) ? kSupRNR
+            : (type == FrameType::REJ) ? kSupREJ : kSupSREJ;
         control = static_cast<quint8>((nr & 0x07) << 5)
             | (pollFinal ? kPollFinalBit : 0) | sup | 0x01;
         break;
@@ -156,6 +187,8 @@ QByteArray Frame::encode() const
     case FrameType::DM:   control = kCtrlDM | (pollFinal ? kPollFinalBit : 0); break;
     case FrameType::UA:   control = kCtrlUA | (pollFinal ? kPollFinalBit : 0); break;
     case FrameType::FRMR: control = kCtrlFRMR | (pollFinal ? kPollFinalBit : 0); break;
+    case FrameType::XID:  control = kCtrlXID | (pollFinal ? kPollFinalBit : 0); break;
+    case FrameType::TEST: control = kCtrlTEST | (pollFinal ? kPollFinalBit : 0); break;
     case FrameType::Unknown: control = kCtrlUI; carriesPid = true; break;
     }
     out.append(static_cast<char>(control));
@@ -163,8 +196,8 @@ QByteArray Frame::encode() const
     if (carriesPid) {
         out.append(static_cast<char>(pid));
         out.append(info);
-    } else if (type == FrameType::FRMR) {
-        out.append(info); // FRMR carries a 3-byte reason field
+    } else if (type == FrameType::FRMR || type == FrameType::XID || type == FrameType::TEST) {
+        out.append(info); // FRMR reason / XID parameters / TEST echo payload
     }
     return out;
 }
@@ -198,18 +231,25 @@ std::optional<Frame> Frame::decode(const QByteArray& rawNoFcs)
     int guard = 0;
     while (!last && guard < 8) {
         auto via = readAddress(rawNoFcs, offset, last);
-        if (!via)
+        if (!via) {
             return std::nullopt;
+        }
         frame.via.append(*via);
         offset += 7;
         ++guard;
     }
+    if (!last) {
+        return std::nullopt; // more than 8 digipeaters / unterminated address block
+    }
 
-    if (offset >= rawNoFcs.size())
+    if (offset >= rawNoFcs.size()) {
         return std::nullopt;
+    }
     const quint8 control = static_cast<quint8>(rawNoFcs.at(offset++));
 
     // AX.25 v2.x command/response: command frame has dest C=1, src C=0.
+    // Equal C-bits indicate an AX.25 v1.x frame with no wire C/R sense.
+    frame.isV1 = (destC == srcC);
     frame.command = destC && !srcC ? true : (!destC && srcC ? false : true);
     frame.pollFinal = (control & kPollFinalBit) != 0;
 
@@ -224,7 +264,8 @@ std::optional<Frame> Frame::decode(const QByteArray& rawNoFcs)
         const quint8 sup = control & 0x0C;
         frame.type = (sup == kSupRR) ? FrameType::RR
             : (sup == kSupRNR) ? FrameType::RNR
-            : (sup == kSupREJ) ? FrameType::REJ : FrameType::Unknown;
+            : (sup == kSupREJ) ? FrameType::REJ
+            : (sup == kSupSREJ) ? FrameType::SREJ : FrameType::Unknown;
     } else { // U frame
         const quint8 modifier = control & ~kPollFinalBit;
         switch (modifier) {
@@ -236,6 +277,14 @@ std::optional<Frame> Frame::decode(const QByteArray& rawNoFcs)
         case kCtrlUA: frame.type = FrameType::UA; break;
         case kCtrlFRMR:
             frame.type = FrameType::FRMR;
+            frame.info = rawNoFcs.mid(offset);
+            break;
+        case kCtrlXID:
+            frame.type = FrameType::XID;
+            frame.info = rawNoFcs.mid(offset);
+            break;
+        case kCtrlTEST:
+            frame.type = FrameType::TEST;
             frame.info = rawNoFcs.mid(offset);
             break;
         default: frame.type = FrameType::Unknown; break;
@@ -305,6 +354,120 @@ Frame Frame::makeUI(const Address& dest, const Address& src,
     f.pid = pid;
     f.info = info;
     return f;
+}
+
+QByteArray encodeXidInfo(const XidParams& params)
+{
+    QByteArray body;
+    auto appendParam = [&](quint8 pi, quint32 val, int width) {
+        body.append(static_cast<char>(pi));
+        body.append(static_cast<char>(width));
+        for (int shift = (width - 1) * 8; shift >= 0; shift -= 8) {
+            body.append(static_cast<char>((val >> shift) & 0xFF));
+        }
+    };
+
+    const quint16 classes = kXidClassBalancedAbm
+        | (params.halfDuplex ? kXidClassHalfDuplex : kXidClassFullDuplex);
+    appendParam(kXidPiClasses, classes, 2);
+
+    quint32 opts = kXidOptFcs16 | kXidOptSyncTx;
+    if (params.rejSupported) {
+        opts |= kXidOptRej;
+    }
+    if (params.srejSupported) {
+        opts |= kXidOptSrej;
+    }
+    if (params.mod8) {
+        opts |= kXidOptMod8;
+    }
+    if (params.mod128) {
+        opts |= kXidOptMod128;
+    }
+    appendParam(kXidPiHdlcOpts, opts, 3);
+
+    if (params.rxPaclenBytes > 0) {
+        appendParam(kXidPiRxIfield, static_cast<quint32>(params.rxPaclenBytes * 8), 2);
+    }
+    if (params.rxWindow > 0) {
+        appendParam(kXidPiRxWindow, static_cast<quint32>(params.rxWindow), 1);
+    }
+    if (params.t1Ms > 0) {
+        appendParam(kXidPiAckTimer, static_cast<quint32>(params.t1Ms), 2);
+    }
+    if (params.n2Retries > 0) {
+        appendParam(kXidPiRetries, static_cast<quint32>(params.n2Retries), 1);
+    }
+
+    QByteArray out;
+    out.reserve(4 + body.size());
+    out.append(static_cast<char>(kXidFormatId));
+    out.append(static_cast<char>(kXidGroupId));
+    out.append(static_cast<char>((body.size() >> 8) & 0xFF));
+    out.append(static_cast<char>(body.size() & 0xFF));
+    out.append(body);
+    return out;
+}
+
+std::optional<XidParams> decodeXidInfo(const QByteArray& info)
+{
+    if (info.size() < 4) {
+        return std::nullopt;
+    }
+    if (static_cast<quint8>(info.at(0)) != kXidFormatId
+        || static_cast<quint8>(info.at(1)) != kXidGroupId) {
+        return std::nullopt;
+    }
+    const int groupLen = (static_cast<quint8>(info.at(2)) << 8)
+        | static_cast<quint8>(info.at(3));
+    if (4 + groupLen > info.size()) {
+        return std::nullopt;
+    }
+
+    XidParams params;
+    int pos = 4;
+    const int end = 4 + groupLen;
+    while (pos + 2 <= end) {
+        const quint8 pi = static_cast<quint8>(info.at(pos));
+        const int pl = static_cast<quint8>(info.at(pos + 1));
+        pos += 2;
+        if (pos + pl > end) {
+            return std::nullopt;
+        }
+        quint32 val = 0;
+        const int readLen = std::min(pl, 4);
+        for (int i = 0; i < readLen; ++i) {
+            val = (val << 8) | static_cast<quint8>(info.at(pos + i));
+        }
+        pos += pl;
+
+        switch (pi) {
+        case kXidPiClasses:
+            params.halfDuplex = (val & kXidClassFullDuplex) == 0;
+            break;
+        case kXidPiHdlcOpts:
+            params.rejSupported = (val & kXidOptRej) != 0;
+            params.srejSupported = (val & kXidOptSrej) != 0;
+            params.mod8 = (val & kXidOptMod8) != 0;
+            params.mod128 = (val & kXidOptMod128) != 0;
+            break;
+        case kXidPiRxIfield:
+            params.rxPaclenBytes = static_cast<int>(val / 8);
+            break;
+        case kXidPiRxWindow:
+            params.rxWindow = static_cast<int>(val);
+            break;
+        case kXidPiAckTimer:
+            params.t1Ms = static_cast<int>(val);
+            break;
+        case kXidPiRetries:
+            params.n2Retries = static_cast<int>(val);
+            break;
+        default:
+            break;
+        }
+    }
+    return params;
 }
 
 } // namespace AetherSDR::ax25

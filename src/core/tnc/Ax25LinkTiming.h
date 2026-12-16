@@ -21,6 +21,8 @@ namespace AetherSDR::ax25 {
 // far end's AGC/PLL, so don't shorten it unilaterally.
 inline constexpr int kAx25Hf300PreambleFlags = 80;   // ~2.13 s at 300 baud
 inline constexpr int kAx25Vhf1200PreambleFlags = 64; // ~0.43 s at 1200 baud
+// 8 trailing flags (~53 ms at 1200 baud, ~213 ms at 300 baud) protect the
+// closing flag and FCS against radio/LAN PTT-release clipping.
 inline constexpr int kAx25TxPostambleFlags = 8;
 
 // Fixed on-air overhead of an AX.25 frame, in bytes.
@@ -56,6 +58,9 @@ struct LinkTimingProfile {
     // We cannot measure this before the first exchange, so it is an allowance;
     // the RTT instrumentation in Ax25Connection reports what it really was.
     int peerTurnaroundMs{500};
+    // Per-digipeater store-and-forward turnaround (DWAIT + CSMA + PTT settle)
+    // paid on each hop in both directions.
+    int digiTurnaroundMs{350};
 
     // Defaults matching the modem profile that runs at this baud rate.
     static LinkTimingProfile forBaud(int baud)
@@ -101,16 +106,23 @@ inline int frameAirtimeMs(const LinkTimingProfile& profile, int infoBytes)
 }
 
 // The modelled minimum round trip for one polled I-frame: our frame out, the
-// peer's turnaround, its supervisory reply back.
+// peer's turnaround, its supervisory reply back, plus full store-and-forward
+// retransmission on both forward and return legs for every digipeater hop.
 inline int roundTripMs(const LinkTimingProfile& profile, int paclen)
 {
-    const int ourFrameMs = frameAirtimeMs(profile, std::max(0, paclen)) + profile.localTxOverheadMs;
+    const int infoLen = std::max(0, paclen);
+    const int iFrameAirMs = frameAirtimeMs(profile, infoLen);
+    const int replyAirMs = frameAirtimeMs(profile, -1);
+    const int ourFrameMs = iFrameAirMs + profile.localTxOverheadMs;
     // We have no way to know the peer's preamble, so assume it is framing its
     // reply the way we frame ours. On a symmetric AetherSDR-to-AetherSDR link
     // that is exact; against a hardware TNC with a shorter TXDELAY it is
     // conservative, which is the safe direction for a timeout.
-    const int peerReplyMs = frameAirtimeMs(profile, -1) + profile.peerTurnaroundMs;
-    return ourFrameMs + peerReplyMs;
+    const int peerReplyMs = replyAirMs + profile.peerTurnaroundMs;
+    const int hops = std::max(0, profile.digiHops);
+    const int digiForwardAndReturnMs =
+        hops * (iFrameAirMs + replyAirMs + 2 * std::max(0, profile.digiTurnaroundMs));
+    return ourFrameMs + peerReplyMs + digiForwardAndReturnMs;
 }
 
 // Retransmission timer T1. AX.25 wants roughly twice the time to send a
@@ -144,8 +156,17 @@ inline int recommendedT3Ms(int t1Ms)
 }
 
 // Deferred-acknowledgement timer T2 (the half-duplex burst guard). Must be
-// shorter than T1 or we would retransmit before ever sending the ack; a third
-// of T1 leaves room for the peer to finish a burst without stalling it.
+// shorter than T1 (at most T1 / 2) yet long enough for a peer's full max-size
+// I-frame (e.g. 256-byte BPQ frame ~1.9 s at 1200 baud) to finish arriving
+// before we emit an intermediate RR.
+inline int recommendedT2Ms(int t1Ms, int baud)
+{
+    const int minBurstGuardMs = (baud > 0 && baud <= 300) ? 4500 : 2200;
+    const int halfT1 = std::max(500, t1Ms / 2);
+    const int target = std::max(t1Ms / 3, minBurstGuardMs);
+    return std::clamp(std::min(target, halfT1), 500, 10000);
+}
+
 inline int recommendedT2Ms(int t1Ms)
 {
     return std::clamp(t1Ms / 3, 500, 10000);
@@ -159,6 +180,27 @@ inline int recommendedT2Ms(int t1Ms)
 inline int recommendedPaclen(int baud)
 {
     return baud > 0 && baud <= 300 ? 64 : 128;
+}
+
+// Recommended N2 max-retry budget: 10 on VHF (AX.25 v2.2 default), 12 on HF
+// to bridge QSB fades without dropping active sessions prematurely.
+inline constexpr int kAx25DefaultRetries = 10;
+
+inline int recommendedRetries(int baud)
+{
+    return baud > 0 && baud <= 300 ? 12 : kAx25DefaultRetries;
+}
+
+// Retry backoff with bounded jitter for T1: scales 1.0x, 1.5x, 2.0x, 2.5x,
+// capped at 3.0x, with +/-10% jitter (`jitterUnit` in [-1.0, +1.0]) to break
+// synchronized half-duplex collisions and span 30-120 s QSB fades.
+inline int backoffT1Ms(int baseT1Ms, int retryCount, double jitterUnit = 0.0)
+{
+    const int clampedBase = std::clamp(baseT1Ms, kAx25MinT1Ms, kAx25MaxT1Ms);
+    const double scale = std::min(3.0, 1.0 + 0.5 * static_cast<double>(std::max(0, retryCount)));
+    const double jitter = 1.0 + 0.10 * std::clamp(jitterUnit, -1.0, 1.0);
+    const int backedOff = static_cast<int>(std::lround(clampedBase * scale * jitter));
+    return std::clamp(backedOff, kAx25MinT1Ms, kAx25MaxT1Ms);
 }
 
 } // namespace AetherSDR::ax25
