@@ -3711,6 +3711,12 @@ target_include_directories(nr2_tx_rx_reset_test PRIVATE src tests)
 target_link_libraries(nr2_tx_rx_reset_test PRIVATE aethercore Qt6::Core)
 add_test(NAME nr2_tx_rx_reset_test COMMAND nr2_tx_rx_reset_test)
 
+# #5443: residual level during a continuous receiver gain change, with no reset.
+add_executable(nr2_continuous_agc_test tests/nr2_continuous_agc_test.cpp)
+target_link_libraries(nr2_continuous_agc_test PRIVATE aethercore Qt6::Core)
+add_test(NAME nr2_continuous_agc_test COMMAND nr2_continuous_agc_test)
+set_tests_properties(nr2_continuous_agc_test PROPERTIES TIMEOUT 40)
+
 add_executable(rn2_settings_model_test
     tests/rn2_settings_model_test.cpp
     src/models/Rn2SettingsModel.cpp
