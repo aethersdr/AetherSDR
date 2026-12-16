@@ -25,6 +25,11 @@ Imported source:
 
 Local changes:
 
+- Removed the unused standalone GMSK file-output diagnostic and its bulk,
+  conversion and bit-pattern matching helpers, along with an unused ThumbDV
+  delay helper (#3963, 2026-12-15). The queue fixtures are compiled only
+  for tests.
+
 - Removed the imported OpenDV-derived D-STAR framing/state implementation and
   its GPL-2.0-only definitions. The helper now links the independently authored
   GPL-3.0-or-later `third_party/crdv` protocol core; its clean-room provenance,

@@ -216,10 +216,6 @@ static BOOL _thumbDVConsumeResponse(
     return current;
 }
 
-static BOOL _thumbDVResponseIsCurrent( thumbdv_request_generation_queue * queue ) {
-    return _thumbDVConsumeResponse( queue, NULL );
-}
-
 static uint32 _thumbDVCurrentRequestCount(
     thumbdv_request_generation_queue * queue ) {
     uint32 current_count = 0U;
@@ -383,17 +379,6 @@ static BufferDescriptor _thumbDVEncodedList_UnlinkHead(void ) {
     return buf_desc;
 }
 
-static void _thumbDVEncodedList_LinkTail( BufferDescriptor buf_desc ) {
-    pthread_rwlock_wrlock( &_encoded_list_lock );
-    _thumbDVListLinkTailLocked( _encoded_root,
-                                buf_desc,
-                                &_encoded_count,
-                                &_encoded_buffering,
-                                _encode_buffering_target,
-                                TRUE );
-    pthread_rwlock_unlock( &_encoded_list_lock );
-}
-
 static BufferDescriptor _thumbDVDecodedList_UnlinkHead( void ) {
     BufferDescriptor buf_desc = NULL;
     pthread_rwlock_wrlock( &_decoded_list_lock );
@@ -437,24 +422,6 @@ static BufferDescriptor _thumbDVDecodedList_UnlinkHead( void ) {
     pthread_rwlock_unlock( &_decoded_list_lock );
     return buf_desc;
 }
-
-static void _thumbDVDecodedList_LinkTail( BufferDescriptor buf_desc ) {
-    pthread_rwlock_wrlock( &_decoded_list_lock );
-    _thumbDVListLinkTailLocked( _decoded_root,
-                                buf_desc,
-                                &_decoded_count,
-                                &_decoded_buffering,
-                                _buffering_target,
-                                FALSE );
-    pthread_rwlock_unlock( &_decoded_list_lock );
-}
-
-static void delay( unsigned int delay ) {
-    struct timespec tim, tim2;
-    tim.tv_sec = 0;
-    tim.tv_nsec = delay * 1000UL;
-    nanosleep( &tim, &tim2 );
-};
 
 void thumbDV_flushLists(void)
 {
@@ -1529,6 +1496,32 @@ void thumbDV_init( FT_HANDLE * handle ) {
 }
 
 #ifdef AETHER_DSTAR_TESTING
+static BOOL _thumbDVResponseIsCurrent( thumbdv_request_generation_queue * queue ) {
+    return _thumbDVConsumeResponse( queue, NULL );
+}
+
+static void _thumbDVEncodedList_LinkTail( BufferDescriptor buf_desc ) {
+    pthread_rwlock_wrlock( &_encoded_list_lock );
+    _thumbDVListLinkTailLocked( _encoded_root,
+                                buf_desc,
+                                &_encoded_count,
+                                &_encoded_buffering,
+                                _encode_buffering_target,
+                                TRUE );
+    pthread_rwlock_unlock( &_encoded_list_lock );
+}
+
+static void _thumbDVDecodedList_LinkTail( BufferDescriptor buf_desc ) {
+    pthread_rwlock_wrlock( &_decoded_list_lock );
+    _thumbDVListLinkTailLocked( _decoded_root,
+                                buf_desc,
+                                &_decoded_count,
+                                &_decoded_buffering,
+                                _buffering_target,
+                                FALSE );
+    pthread_rwlock_unlock( &_decoded_list_lock );
+}
+
 BOOL thumbDV_testHasAmbe3000ProductId(const unsigned char *data, uint32 length)
 {
     return _thumbDVHasAmbe3000ProductId(data, length);

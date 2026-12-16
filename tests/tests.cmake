@@ -1446,7 +1446,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_dstar_protocol.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c
-        ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/bit_pattern_matcher.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/gmsk_modem.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/circular_buffer.c
     )
@@ -1532,7 +1531,6 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/dstar_tx_stream.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_output.c
-        ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/bit_pattern_matcher.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/gmsk_modem.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/circular_buffer.c)
     target_compile_features(dstar_tx_path_test PRIVATE c_std_11)
