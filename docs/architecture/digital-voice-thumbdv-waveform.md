@@ -222,6 +222,11 @@ completed end-of-transmission tail. Active, draining, and end-pattern phases are
 distinct. The tail is sent in 128-sample packets paced at the 24 kHz stream rate
 instead of being dumped into UDP in a tight loop.
 
+The serial writer checks pending-request capacity before submitting a new
+encode or decode. Replies to already submitted requests retain their FIFO
+positions during overload. The writer snapshots the request generation before
+I/O so a flush during the write invalidates that reply.
+
 ThumbDV encoded and decoded queues are purged independently of their playback
 buffering gates. Every serial vocoder request is tagged with a generation and a
 monotonic TX audio-frame sequence. A response from before a TX/RX queue flush is

@@ -75,6 +75,10 @@ The footer shows the **MODEM** state, the **ROUTE** and recent **ACTIVITY**.
 - D-STAR is sent **only when you key the DSTR slice** (MOX, PTT or VOX). AetherSDR never keys the radio to start the service.
 - A **TUNE** carrier stays a plain tune carrier; the helper does not send D-STAR data during TUNE.
 
+If the ThumbDV falls behind and its request queue fills, D-STAR skips new
+voice frames until the vocoder catches up. Frames already submitted retain
+their order.
+
 ### Controllers and shortcuts
 
 DSTR is available as a mode shortcut and as a MIDI mode action. While the D-STAR helper is not running, **Mode Up / Mode Down** on MIDI controllers skip over DSTR instead of stopping on it.
