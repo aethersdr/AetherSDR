@@ -98,7 +98,7 @@ signals:
     void connected();
     void disconnected();
     void statusChanged(const QJsonObject& snapshot);
-    void portError(const QString& message);
+    void connectionFailed(const QString& errorString);
 
 private:
     void onReadyRead();

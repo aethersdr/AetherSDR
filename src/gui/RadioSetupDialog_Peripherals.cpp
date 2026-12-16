@@ -36,6 +36,7 @@
 #include "core/PgxlConnection.h"
 #include "core/MicrohamTrioSettings.h"
 #include "core/RfkitConnection.h"
+#include "core/Mfj998Settings.h"
 #include "core/SpeConnection.h"
 #include "core/TgxlConnection.h"
 #include "core/ThemeManager.h"
@@ -115,6 +116,7 @@ struct PeripheralDeviceUi {
     Kind kind{Kind::AuthNetwork};
     int defaultPort{0};
     bool radioRelay{false};        // TGXL and PGXL can also be reached through the radio
+    bool serialOnly{false};        // a serial row with no Network choice (MFJ-998)
     bool isShackSwitch{false};     // shares the Antenna Genius model
     bool sharedAgModel{false};     // Antenna Genius and ShackSwitch
 
@@ -1075,7 +1077,9 @@ void RadioSetupDialog::buildSerialNetworkDevice(PeripheralDeviceUi& ui, QWidget*
 #ifdef HAVE_SERIALPORT
     ui.modeCombo->addItem("Serial", "Serial");
 #endif
-    ui.modeCombo->addItem("Network", "Network");
+    if (!ui.serialOnly) {
+        ui.modeCombo->addItem("Network", "Network");
+    }
     if (ui.connectRadioCable) {
         ui.modeCombo->addItem(tr("Radio USB"), "Radio");
     }
@@ -1580,6 +1584,74 @@ void RadioSetupDialog::revealKpa500AdvancedSettings()
             }
         }
     });
+}
+
+// The MFJ-998's own choices, below its serial row. Written at once and applied
+// to the open connection; tune and control writes stay off until ticked.
+void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
+{
+    auto* box = new QGroupBox(tr("MFJ-998 options"), ui.page);
+    box->setObjectName(QStringLiteral("peripheralMfj998Options"));
+    auto* form = new QVBoxLayout(box);
+    const Mfj998Settings saved = Mfj998Settings::load();
+    auto addCheck = [this, box, form](const QString& text, const QString& help, bool checked,
+                                      const std::function<void(Mfj998Settings&, bool)>& set) {
+        auto* check = new QCheckBox(text, box);
+        check->setChecked(checked);
+        check->setToolTip(help);
+        check->setAccessibleDescription(help);
+        form->addWidget(check);
+        connect(check, &QCheckBox::toggled, this, [this, set](bool on) {
+            Mfj998Settings s = Mfj998Settings::load();
+            set(s, on);
+            s.save();
+            if (m_mfj998) {
+                s.applyTo(*m_mfj998);
+            }
+        });
+        return check;
+    };
+    auto* reads = addCheck(tr("Read L, C, antenna and relay"),
+        tr("Reads the tuner's settings while it is idle and the radio is receiving. Read-only."),
+        saved.reads, [](Mfj998Settings& s, bool on) { s.reads = on; });
+    reads->setObjectName(QStringLiteral("mfj998Reads"));
+    auto* tune = addCheck(tr("Allow TUNE"),
+        tr("Lets the applet ask the tuner to tune. It needs RF on the line; AetherSDR never keys the radio for it."),
+        saved.allowTune, [](Mfj998Settings& s, bool on) { s.allowTune = on; });
+    tune->setObjectName(QStringLiteral("mfj998AllowTune"));
+    auto* control = addCheck(tr("Allow control writes"),
+        tr("L, C, antenna, amplifier relay, AUTO / SEMI, store and bypass. Receive only, except L and C "
+           "at 20 W or less and store."),
+        saved.allowControl, [](Mfj998Settings& s, bool on) { s.allowControl = on; });
+    control->setObjectName(QStringLiteral("mfj998AllowControl"));
+
+    auto* telRow = new QHBoxLayout;
+    auto* telLabel = new QLabel(tr("Power telemetry"), box);
+    auto* tel = new QComboBox(box);
+    tel->setObjectName(QStringLiteral("mfj998Telemetry"));
+    tel->setAccessibleName(tr("MFJ-998 power telemetry"));
+    tel->setToolTip(tr("How often the tuner reports power while keyed. Only these three settings have been tried on the tuner."));
+    tel->addItem(tr("A: every 200 ms (00 02)"), 0x0002);
+    tel->addItem(tr("B: every 100 ms (10 01)"), 0x1001);
+    tel->addItem(tr("C: every 500 ms (30 05)"), 0x3005);
+    tel->setCurrentIndex(std::max(0, tel->findData(saved.telemetry)));
+    connect(tel, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, tel](int) {
+        const int config = tel->currentData().toInt();
+        Mfj998Settings s = Mfj998Settings::load();
+        s.telemetry = config;
+        s.save();
+        if (m_mfj998) {
+            m_mfj998->setTelemetryTarget(config);
+        }
+    });
+    telRow->addWidget(telLabel);
+    telRow->addWidget(tel, 1);
+    form->addLayout(telRow);
+
+    auto* layout = qobject_cast<QVBoxLayout*>(ui.page->layout());
+    if (layout) {
+        layout->insertWidget(layout->count() - 1, box);
+    }
 }
 
 void RadioSetupDialog::buildKat500Device(PeripheralDeviceUi& ui, QWidget* stackParent,
@@ -2902,6 +2974,26 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
         ui->afterRemoval = [this]() { m_rfkit->disconnect(); };
         buildRfkitDevice(*ui, detailStack, refresh);
     }
+#ifdef HAVE_SERIALPORT
+    if (m_mfj998) {
+        // MFJ-998 IntelliTuner: serial only, 4800 8N1, independent of any amplifier.
+        auto ui = serialDevice(QString::fromLatin1(Mfj998Settings::kAutoConnectId), tr("MFJ-998 IntelliTuner"),
+            QStringLiteral("MFJ-998 tuner"), QString::fromLatin1(Mfj998Settings::kGroup), 0,
+            QStringLiteral("4800 8N1"), QString(), QString(), QString());
+        ui->serialOnly = true;
+        ui->isConnected = [this]() { return m_mfj998->isOpen(); };
+        ui->disconnectNow = [this]() { m_mfj998->close(); };
+        ui->connectNetwork = [](const QString&, quint16) {};
+        ui->connectSerial = [this](const QString& port) {
+            Mfj998Settings::load().applyTo(*m_mfj998);
+            m_mfj998->open(port);
+        };
+        ui->description = [this]() { return m_mfj998->description(); };
+        ui->afterRemoval = [this]() { m_mfj998->close(); };
+        buildSerialNetworkDevice(*ui, detailStack, refresh, serialReseeds);
+        buildMfj998Options(*ui);
+    }
+#endif
     if (m_trio) {
         // microHAM Trio antenna switch: read-only, changes nothing on it
         // (docs/peripherals-settings-ui.md).
@@ -3954,6 +4046,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     }
     if (m_rfkit) {
         wireLinkDevice(QStringLiteral("rfkit"), m_rfkit);
+    }
+    if (m_mfj998) {
+        wireLinkDevice(QString::fromLatin1(Mfj998Settings::kAutoConnectId), m_mfj998);
     }
     if (m_trio) {
         wireLinkDevice(QLatin1String(MicrohamTrioSettings::kPeripheralId), m_trio);
