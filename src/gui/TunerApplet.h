@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralLossAnnouncement.h"
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QString>
@@ -216,6 +218,7 @@ private:
     QLabel*      m_sourceLabel{nullptr}; // "● DIRECT", "● RADIO", or "● OFFLINE"
     bool         m_directConnected{false};
     QString      m_directFailureReason;
+    PeripheralLossAnnouncement m_lossAnnouncement;
     // Tuner alerts ("LOW RF POWER", "Tuned SWR: 1.13:1") cover the whole applet in
     // both presentations; a child raised over it, not in any layout. The tuner sends
     // the text and later an empty frame, so duration is the device's (~1.9 s after

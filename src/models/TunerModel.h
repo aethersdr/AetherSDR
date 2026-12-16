@@ -80,6 +80,7 @@ public:
 
     // Set the tuner handle (extracted from the status object name).
     void setHandle(const QString& handle);
+    void removeRadioRelay();
 
     // Direct TGXL connection for manual relay control (#469)
     void setDirectConnection(TgxlConnection* conn);
@@ -144,6 +145,8 @@ signals:
     void pttChanged(bool pttA, bool pttB);  // either port's PTT line moved
     void presenceChanged(bool present); // tuner detected / lost
     void directConnectionChanged(bool connected);
+    void directConnectionLost();
+    void relayConnectionLost();
     // Custom antenna names from the TGXL 3-way model (v1.2.41+).
     void antennaNamesChanged(const QString& name1, const QString& name2, const QString& name3);
     // Neutral relay intents. RadioModel translates each to the Flex TGXL wire

@@ -773,6 +773,9 @@ bool TunerApplet::hasRadioRelay() const
 
 void TunerApplet::updateSourceIndicator(bool direct)
 {
+    m_lossAnnouncement.observe(this, direct, hasRadioRelay(), direct
+        ? tr("Tuner Genius XL direct connection restored.")
+        : tr("Tuner Genius XL control restored through the radio."));
     if (direct) {
         m_directFailureReason.clear();
     }
@@ -1160,7 +1163,20 @@ void TunerApplet::setTunerModel(TunerModel* model)
     m_lastMode.clear();
     m_lastAnnouncedFault.clear();
     m_model = model;
+    m_lossAnnouncement.reset();
     if (!m_model) return;
+
+    connect(m_model, &TunerModel::relayConnectionLost, this, [this]() {
+        if (m_radioConnected) {
+            m_lossAnnouncement.report(this, false, tr("Tuner Genius XL connection lost."));
+        }
+    });
+    connect(m_model, &TunerModel::directConnectionLost, this, [this]() {
+        const bool relay = hasRadioRelay();
+        m_lossAnnouncement.report(this, relay, relay
+            ? tr("Tuner Genius XL direct connection lost. Control is available through the radio.")
+            : tr("Tuner Genius XL connection lost."));
+    });
 
     // State changes → refresh UI
     connect(m_model, &TunerModel::stateChanged, this, &TunerApplet::syncFromModel);

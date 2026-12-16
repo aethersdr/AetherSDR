@@ -38,6 +38,13 @@ The direct connection is what adds port detail, the antenna buttons and
 manual relay control. Without it the applet still works from what the radio
 relays.
 
+If an established direct connection drops, the screen reader says whether
+tuner control is still available through the radio. If there is no radio relay
+at the time of the drop, the announcement interrupts speech, even with the
+applet hidden. If the radio later reports that the last relay has gone away,
+that loss also interrupts speech. The screen reader announces recovery after
+one second of stable control.
+
 **OPERATE, STANDBY and BYPASS use the FlexRadio relay when the radio reports the tuner,**
 even if a direct connection is also available.
 For a TGXL added by IP alone, without a FlexRadio relay, these commands use

@@ -37,6 +37,19 @@ void TunerModel::setHandle(const QString& handle)
     emit stateChanged();
 }
 
+// Only a device removal reported by the connected radio is a relay loss.
+// Radio teardown clears the same handle without signalling a device fault.
+void TunerModel::removeRadioRelay()
+{
+    if (m_handle.isEmpty()) {
+        return;
+    }
+    setHandle({});
+    if (!hasDirectConnection()) {
+        emit relayConnectionLost();
+    }
+}
+
 void TunerModel::applyChanges(const TunerDelta& d)
 {
     // Apply only the present fields, change-gated — faithful to the prior
@@ -376,6 +389,7 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
             }
             emit directConnectionChanged(false);
         });
+        connect(m_directConn, &TgxlConnection::connectionLost, this, &TunerModel::directConnectionLost);
         // Alerts are pushed to every client, so this arrives whether or not
         // it was this client that asked for the tune.
         connect(m_directConn, &TgxlConnection::alertChanged, this,
