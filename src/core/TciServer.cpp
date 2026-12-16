@@ -3386,7 +3386,14 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         if (m_tciPttClient == client) {
             replyText(client, QStringLiteral("trx:%1,true;").arg(request.trx));
         } else {
-            retireTrxRequest(client, txRequest);
+            // Keyed by something other than this client's TCI PTT: operator
+            // MOX, VOX, tune, hardware PTT or another station. TCI does not
+            // take over that over, so the key-up is refused, and answered like
+            // every other refusal (#7970) rather than left without a reply.
+            qCWarning(lcCat) << "TCI PTT: trx" << request.trx
+                             << "declined - the radio is already transmitting and TCI PTT is not keying it"
+                             << "peer=" << client->peerAddress().toString();
+            refuse();
         }
         return;
     }

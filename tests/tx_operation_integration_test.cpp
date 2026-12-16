@@ -5793,6 +5793,56 @@ void tciOtherReceiverAfterTheReleaseRefusesBoth()
     drain();
 }
 
+// A TCI key-up while the radio is keyed by something else (operator MOX here;
+// VOX, tune, hardware PTT and another station reach the same branch) is
+// refused with trx:false (#7970). The operator's over carries on: nothing is
+// sent to the radio, and the refused key-up is not replayed when it ends.
+void tciKeyUpWhileOperatorMoxIsKeyedIsRefused()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    f.backend->caps.hasRadioPttReadback = true;
+    TciClient socket;
+    QStringList replies;
+    socket.textSink = [&replies](const QString& message) -> qint64 {
+        replies.append(message.trimmed());
+        return message.size();
+    };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    TransmitModel& tx = f.radio.transmitModel();
+    tx.setMox(true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    replies.clear();
+    f.commands.clear();
+
+    A::tciRequest(server, socket, true);
+    drain();
+    check(replies == QStringList{QStringLiteral("trx:0,false;")},
+          "keyed elsewhere: a TCI key-up is answered with exactly one trx:0,false;");
+    check(f.commands.isEmpty(),
+          "keyed elsewhere: a refused TCI key-up sends nothing to the radio");
+    check(!A::hasDeferredTciRequest(server),
+          "keyed elsewhere: a refused TCI key-up is not kept for later");
+
+    tx.setMox(false);
+    drain();
+    A::radioKeyedEdge(f.radio, false);
+    drain();
+    AetherTest::pumpFor(1500);
+    drain();
+    check(f.commands.count(QStringLiteral("mox:on")) == 0,
+          "keyed elsewhere: the refused key-up is not replayed when the operator's over ends");
+}
+
 void tciProducerLifetimes()
 {
     // Drive the production server handler with disconnected WebSocket
@@ -6528,6 +6578,7 @@ int main(int argc, char** argv)
     tciNewOverSupersedesItsHeldKeyUp();
     tciRadioEndedOverDoesNotReplayItsHeldKeyUp();
     tciOtherReceiverAfterTheReleaseRefusesBoth();
+    tciKeyUpWhileOperatorMoxIsKeyedIsRefused();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
     tciTuneStopsOnlyWhatItMayStop();
