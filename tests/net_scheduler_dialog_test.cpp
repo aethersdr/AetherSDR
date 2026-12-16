@@ -7,13 +7,13 @@
 #include "gui/CanonMessageBox.h"
 #include "gui/CanonWindow.h"
 #include "gui/NetSchedulerDialog.h"
+#include "gui/NetReminderBanner.h"
 #include "gui/ScopedChildWidget.h"
 
 #include <QAccessible>
 #include <QLabel>
 #include <QAbstractSpinBox>
-#include "gui/NetReminderBanner.h"
-#include <QAccessible>
+#include <QToolButton>
 #include <QFontDatabase>
 #include <QApplication>
 #include <QComboBox>
@@ -467,6 +467,31 @@ private slots:
         auto* label = banner.findChild<QLabel*>(QStringLiteral("netReminderGlyph"));
         QVERIFY(label);
         QCOMPARE(label->text(), expected);
+        auto* close = makeCanonCloseButton(&banner);
+        QCOMPARE(close->accessibleName(), QStringLiteral("Close"));
+        QCOMPARE(close->text(), expected == QStringLiteral("Net") ? QStringLiteral("×") : QStringLiteral("✕"));
+    }
+
+    void reminderUsesThemeAndExplainsDisabledTune()
+    {
+        NetReminderBanner banner;
+        banner.showReminder("net", "Reminder", "Detail", false);
+        auto* tune = banner.findChild<QPushButton*>(QStringLiteral("NetReminderTune"));
+        QVERIFY(tune);
+        QCOMPARE(tune->accessibleDescription(), QStringLiteral("Connect a radio to tune to this net"));
+        auto& theme = ThemeManager::instance();
+        bool sawHeadline = false;
+        for (auto* label : banner.findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("Reminder")) {
+                label->ensurePolished();
+                QCOMPARE(label->palette().color(QPalette::WindowText),
+                         theme.color(label, QStringLiteral("color.text.primary")));
+                sawHeadline = true;
+            }
+        }
+        QVERIFY(sawHeadline);
+        banner.showReminder("net", "Reminder", "Detail", true);
+        QVERIFY(tune->accessibleDescription().isEmpty());
     }
 
     // A disabled net's muted ink follows a theme change.

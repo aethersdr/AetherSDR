@@ -1,4 +1,5 @@
 #include "NetReminderBanner.h"
+#include "core/ThemeManager.h"
 
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -31,12 +32,16 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
 
     auto* textCol = new QVBoxLayout();
     textCol->setSpacing(2);
+    auto& theme = ThemeManager::instance();
+    connect(&theme, &ThemeManager::themeChanged, this, [this] { update(); });
     m_headline = new QLabel(this);
     m_headline->setTextFormat(Qt::PlainText);
-    m_headline->setStyleSheet("font-weight: 600; font-size: 13px; color: palette(text);");
+    theme.applyStyleSheet(m_headline, QStringLiteral(
+        "QLabel { font-weight: 600; font-size: 13px; color: {{color.text.primary}}; }"));
     m_headline->setWordWrap(true);
     m_detail = new QLabel(this);
-    m_detail->setStyleSheet("color: palette(mid); font-size: 11px;");
+    theme.applyStyleSheet(m_detail, QStringLiteral(
+        "QLabel { color: {{color.text.secondary}}; font-size: 11px; }"));
     textCol->addWidget(m_headline);
     textCol->addWidget(m_detail);
     root->addLayout(textCol, 1);
@@ -79,8 +84,9 @@ void NetReminderBanner::showReminder(const QString& netId, const QString& headli
     m_detail->setText(detail);
     if (m_tuneButton) {
         m_tuneButton->setEnabled(canTune);
-        m_tuneButton->setToolTip(canTune ? QString()
-                                         : QStringLiteral("Connect a radio to tune to this net"));
+        const QString reason = canTune ? QString() : tr("Connect a radio to tune to this net");
+        m_tuneButton->setToolTip(reason);
+        m_tuneButton->setAccessibleDescription(reason);
     }
     adjustSize();
     anchorToParent();
@@ -102,10 +108,11 @@ void NetReminderBanner::paintEvent(QPaintEvent* event)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    QColor bg = palette().color(QPalette::Window);
+    const auto& theme = ThemeManager::instance();
+    QColor bg = theme.color(this, QStringLiteral("color.background.app"));
     bg.setAlpha(248);
     p.setBrush(bg);
-    p.setPen(QPen(palette().color(QPalette::Mid), 1));
+    p.setPen(QPen(theme.color(this, QStringLiteral("color.border.strong")), 1));
     p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 10, 10);
     QFrame::paintEvent(event);
 }

@@ -59,6 +59,8 @@ At reminder time a banner appears in the main window with:
 
 AetherSDR also tries to show a desktop notification.
 If the installed fonts lack the radio symbol, the banner reads **Net**.
+If the close symbol is missing, the window uses **×**. When **Tune Now**
+is unavailable, screen readers explain that a radio connection is needed.
 
 On a supported radio, a captured preset also reapplies its tuning step and any
 saved repeater offset or tone fields. Fields absent from the preset are left
