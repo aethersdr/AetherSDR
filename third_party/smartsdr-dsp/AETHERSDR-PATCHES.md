@@ -41,12 +41,17 @@ Local changes:
   of waiting for a matching discovery packet.
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
+- Removed unused Linux packet-socket and TCP includes and their compatibility
+  headers. The radio API socket uses standard TCP socket interfaces. The VITA
+  listeners still use the Ethernet frame size to bound UDP receive buffers.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
 - Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`
   but does not provide usable unnamed POSIX semaphores.
 - Added `aether_vocoder_backend.*` as a thin ThumbDV-only wrapper for the
   vocoder calls used by the local helper.
+- Removed two unused scheduler vocoder sample buffers and unused circular
+  buffer and HAL buffer routines.
 - Applied CodeQL hardening to vendored runtime code that is compiled into the
   helper: widened command argument loops, promoted buffer byte-count
   multiplication before allocation/copy, matched printf format types, and opened
@@ -57,6 +62,8 @@ Local changes:
   partial/non-blocking writes instead of silently dropping vocoder frame bytes.
   POSIX writes report the accepted byte count on failure and time out after
   one second without progress.
+- Removed unused API version and handle storage, terminal echo helpers, and
+  general utilities from the helper's control code (#3963, 2026-12-15).
 - Changed the D-STAR TX scheduler to insert legal null AMBE voice frames when
   the ThumbDV encoder has not produced a frame for a consumed 20 ms speech
   block, keeping the RF frame stream continuous during serial/vocoder underruns.
@@ -126,6 +133,8 @@ Local changes:
 - Changed waveform output from a zero-valued sample-count timestamp to current
   UTC plus real-time fractional picoseconds, matching current Flex waveform
   clients and the radio's waveform input timestamp mode.
+- Serialize VITA waveform I/Q using byte copies for the IEEE 754 sample bits
+  before converting to network byte order.
 - Send waveform output through the same UDP socket and source port used for
   waveform input. The adopted helper announced port 5000 for input but replied
   from a separate unbound socket; current FlexRadio and FreeDV waveform clients
@@ -150,3 +159,6 @@ Local changes:
   waveform commands with radio responses and assigned stream IDs.
 - Build only the local helper executable; the historical Windows GUI,
   `.ssdr_waveform` package, IDE metadata, and binary artifacts are not vendored.
+- Removed the dormant HAL stream report from `hal_listener.c` and
+  `hal_listener.h`, including its uncalled stream type formatter and the
+  commented counter hooks in the listener and `vita_output.c`.

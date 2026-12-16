@@ -1431,6 +1431,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/bit_pattern_matcher.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/gmsk_modem.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/circular_buffer.c)
+    target_compile_features(dstar_tx_path_test PRIVATE c_std_11)
     target_compile_definitions(dstar_tx_path_test PRIVATE _DEFAULT_SOURCE)
     target_include_directories(dstar_tx_path_test BEFORE PRIVATE
         $<$<BOOL:${WIN32}>:${DIGITAL_VOICE_WAVEFORM_DIR}/compat/windows>
@@ -1454,6 +1455,7 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
         tests/vita_packet_count_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_packet_sequence.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/vita_output.c)
+    target_compile_features(vita_packet_count_test PRIVATE c_std_11)
     target_compile_definitions(vita_packet_count_test PRIVATE _DEFAULT_SOURCE)
     target_include_directories(vita_packet_count_test BEFORE PRIVATE
         $<$<BOOL:${WIN32}>:${DIGITAL_VOICE_WAVEFORM_DIR}/compat/windows>
@@ -1499,6 +1501,16 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     endif()
     aether_enable_digital_voice_test_sanitizers(digital_voice_mode_registry_test)
     add_test(NAME digital_voice_mode_registry_test COMMAND digital_voice_mode_registry_test)
+
+    if(UNIX)
+        add_executable(thumbdv_serial_write_test tests/thumbdv_serial_write_test.c)
+        target_compile_definitions(thumbdv_serial_write_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(thumbdv_serial_write_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_serial_write_test)
+        add_test(NAME thumbdv_serial_write_test COMMAND thumbdv_serial_write_test)
+    endif()
 
     add_executable(thumbdv_queue_test
         tests/thumbdv_queue_test.c

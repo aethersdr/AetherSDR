@@ -185,8 +185,6 @@ short RX3_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// RX3 Vocoder output buffer
 float RX4_buff[( DV_PACKET_SAMPLES * 12 * 40 ) + 1];		// RX4 Packet output Buffer
 
 float TX1_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// TX1 Packet Input Buffer
-short TX2_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// TX2 Vocoder input buffer
-short TX3_buff[( DV_PACKET_SAMPLES * 12 ) + 1];		// TX3 Vocoder output buffer
 float TX4_buff[( DV_PACKET_SAMPLES * 12 * 40 ) + 1];		// TX4 Packet output Buffer
 
 circular_short_buffer rx3_cb;
@@ -196,10 +194,6 @@ Circular_Float_Buffer RX4_cb = &rx4_cb;
 
 circular_float_buffer tx1_cb;
 Circular_Float_Buffer TX1_cb = &tx1_cb;
-circular_short_buffer tx2_cb;
-Circular_Short_Buffer TX2_cb = &tx2_cb;
-circular_short_buffer tx3_cb;
-Circular_Short_Buffer TX3_cb = &tx3_cb;
 circular_float_buffer tx4_cb;
 Circular_Float_Buffer TX4_cb = &tx4_cb;
 
@@ -1069,18 +1063,6 @@ static void * _sched_waveform_thread( void * param ) {
     TX1_cb->elems = TX1_buff;
     strncpy( TX1_cb->name, "TX1", 4 );
 
-    TX2_cb->size  = DV_PACKET_SAMPLES * 12 + 1;		// size = no.elements in array+1
-    TX2_cb->start = 0;
-    TX2_cb->end	  = 0;
-    TX2_cb->elems = TX2_buff;
-    strncpy( TX2_cb->name, "TX2", 4 );
-
-    TX3_cb->size  = DV_PACKET_SAMPLES * 12 + 1;		// size = no.elements in array+1
-    TX3_cb->start = 0;
-    TX3_cb->end	  = 0;
-    TX3_cb->elems = TX3_buff;
-    strncpy( TX3_cb->name, "TX3", 4 );
-
     TX4_cb->size  = DV_PACKET_SAMPLES * ( 12 * 40 ) + 1;		// size = no.elements in array+1
     TX4_cb->start = 0;
     TX4_cb->end	  = 0;
@@ -1162,8 +1144,6 @@ static void * _sched_waveform_thread( void * param ) {
                 aether_vocoder_flush_lists();
                 dstar_tx_stream_reset( &tx_stream, TX4_cb );
                 TX1_cb->start = TX1_cb->end = 0U;
-                TX2_cb->start = TX2_cb->end = 0U;
-                TX3_cb->start = TX3_cb->end = 0U;
                 gmsk_resetMODFilter( _gmsk_mod );
                 dstar_tx_drain_started_ns = 0U;
                 dstar_tx_partial_flushed = FALSE;
@@ -1192,8 +1172,6 @@ static void * _sched_waveform_thread( void * param ) {
                 }
                 aether_vocoder_flush_lists();
                 TX1_cb->start = TX1_cb->end = 0U;
-                TX2_cb->start = TX2_cb->end = 0U;
-                TX3_cb->start = TX3_cb->end = 0U;
                 gmsk_resetMODFilter( _gmsk_mod );
                 dstar_tx_drain_started_ns = 0U;
                 dstar_tx_partial_flushed = FALSE;
@@ -1494,8 +1472,6 @@ static void * _sched_waveform_thread( void * param ) {
                             initial_rx = FALSE;
                             if ( tx_stream.phase != DSTAR_TX_STREAM_IDLE ) {
                                 TX1_cb->start = TX1_cb->end = 0U;
-                                TX2_cb->start = TX2_cb->end = 0U;
-                                TX3_cb->start = TX3_cb->end = 0U;
                                 dstar_tx_stream_reset( &tx_stream, TX4_cb );
                                 gmsk_resetMODFilter( _gmsk_mod );
                             }
@@ -1726,8 +1702,6 @@ static void * _sched_waveform_thread( void * param ) {
 
                         if ( !transmit_enabled ) {
                             TX1_cb->start = TX1_cb->end = 0U;
-                            TX2_cb->start = TX2_cb->end = 0U;
-                            TX3_cb->start = TX3_cb->end = 0U;
                             if ( tx_stream.phase != DSTAR_TX_STREAM_IDLE ) {
                                 aether_vocoder_flush_lists();
                                 dstar_tx_stream_reset( &tx_stream, TX4_cb );
@@ -1737,8 +1711,6 @@ static void * _sched_waveform_thread( void * param ) {
                             if ( tx_stream.phase == DSTAR_TX_STREAM_IDLE
                                  && transmit_phase == DSTAR_TRANSMIT_ACTIVE ) {
                                 TX1_cb->start = TX1_cb->end = 0U;
-                                TX2_cb->start = TX2_cb->end = 0U;
-                                TX3_cb->start = TX3_cb->end = 0U;
                                 memset( tx_float_in_24k, 0,
                                         MEM_24 * sizeof( float ) );
                                 aether_vocoder_flush_lists();
@@ -1973,8 +1945,6 @@ static void * _sched_waveform_thread( void * param ) {
                                     dstar_tx_stream_reset(
                                         &tx_stream, TX4_cb );
                                     TX1_cb->start = TX1_cb->end = 0U;
-                                    TX2_cb->start = TX2_cb->end = 0U;
-                                    TX3_cb->start = TX3_cb->end = 0U;
                                     dstar_tx_tail_deadline_valid = FALSE;
                                 } else {
                                     _dstar_set_deadline_after_usec(

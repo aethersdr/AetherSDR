@@ -24,6 +24,9 @@ inline constexpr int kStaleAfterMs   = 15'000;
 inline constexpr int kReorderHoldMs = 100;
 
 inline constexpr int kMaxRetransmitRun = 10;
+inline constexpr int kWakeProbeTimeoutMs = 4000;
+inline constexpr int kDelayedTimerMs = 6000;
+inline constexpr int kMaxRetransmitSequences = 64;
 
 enum class PacketType : std::uint16_t {
     Idle        = 0x0000,
@@ -117,6 +120,7 @@ struct SeqRange {
 enum class AuthKind : std::uint8_t {
     Deauth   = 0x01,
     First    = 0x02,
+    Release  = 0x04,
     Renew    = 0x05,
 };
 
@@ -131,7 +135,7 @@ using RadioId = std::array<std::uint8_t, 16>;
                                                     std::string_view username,
                                                     std::string_view password);
 
-enum class LoginResult { Ok, BadCredentials, NotALoginReply };
+enum class LoginResult { Ok, BadCredentials, Busy, Error, NotALoginReply };
 [[nodiscard]] LoginResult parseLoginReply(std::span<const std::uint8_t> pkt, AuthId& authId);
 
 [[nodiscard]] std::vector<std::uint8_t> buildAuth(std::uint32_t localSid,
@@ -139,6 +143,23 @@ enum class LoginResult { Ok, BadCredentials, NotALoginReply };
                                                    std::uint16_t innerSeq,
                                                    const AuthId& authId,
                                                    AuthKind kind);
+
+[[nodiscard]] std::vector<std::uint8_t> buildAuthRelease(std::uint32_t localSid,
+                                                          std::uint32_t remoteSid,
+                                                          std::uint16_t innerSeq,
+                                                          const AuthId& authId,
+                                                          const RadioId& radioId);
+
+struct ControlOpReply {
+    bool valid = false;
+    std::uint8_t op = 0;
+    std::uint16_t innerSeq = 0;
+    std::uint32_t status = 0;
+    AuthId authId{};
+};
+[[nodiscard]] ControlOpReply parseControlOpReply(std::span<const std::uint8_t> pkt);
+
+[[nodiscard]] std::vector<std::uint8_t> redactControlPacketForLog(std::span<const std::uint8_t> pkt);
 
 enum class AuthReplyResult { NotRenewal, Accepted, Nonzero };
 struct AuthReply {
@@ -156,7 +177,7 @@ struct AuthReply {
 [[nodiscard]] std::string parseCapabilitiesName(std::span<const std::uint8_t> pkt);
 [[nodiscard]] std::uint8_t parseCapabilitiesCivAddress(std::span<const std::uint8_t> pkt);
 
-enum class StatusKind { None, AuthFailed, Disconnected, Ok };
+enum class StatusKind { None, AuthFailed, Busy, Disconnected, Ok };
 [[nodiscard]] StatusKind parseStatus(std::span<const std::uint8_t> pkt);
 
 enum class AudioCodec : std::uint8_t {
