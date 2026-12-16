@@ -1794,6 +1794,34 @@ add_executable(nnr_controls_test tests/nnr_controls_test.cpp)
 target_link_libraries(nnr_controls_test PRIVATE aethercore)
 add_test(NAME nnr_controls_test COMMAND nnr_controls_test)
 
+# SpectralNR (NR2) regression coverage on the production processor (#5443).
+# Deterministic synthetic audio only: no device, socket or settings store.
+# spectral_nr_stream_test is the fast math, settings and callback-size set.
+# The other three run seconds of audio per scenario, so they are split by cost
+# and carry their own ceilings, which sanitizer builds scale again.
+add_executable(spectral_nr_stream_test tests/spectral_nr_stream_test.cpp)
+target_include_directories(spectral_nr_stream_test PRIVATE src)
+target_link_libraries(spectral_nr_stream_test PRIVATE aethercore Qt6::Test)
+add_test(NAME spectral_nr_stream_test COMMAND spectral_nr_stream_test)
+
+add_executable(spectral_nr_quality_test tests/spectral_nr_quality_test.cpp)
+target_include_directories(spectral_nr_quality_test PRIVATE src tests)
+target_link_libraries(spectral_nr_quality_test PRIVATE aethercore)
+add_test(NAME spectral_nr_quality_test COMMAND spectral_nr_quality_test)
+set_tests_properties(spectral_nr_quality_test PROPERTIES TIMEOUT 90)
+
+add_executable(nr2_agc_release_test tests/nr2_agc_release_test.cpp)
+target_include_directories(nr2_agc_release_test PRIVATE src tests)
+target_link_libraries(nr2_agc_release_test PRIVATE aethercore)
+add_test(NAME nr2_agc_release_test COMMAND nr2_agc_release_test)
+set_tests_properties(nr2_agc_release_test PROPERTIES TIMEOUT 90)
+
+add_executable(nr2_agc_common_mode_test tests/nr2_agc_common_mode_test.cpp)
+target_include_directories(nr2_agc_common_mode_test PRIVATE src tests)
+target_link_libraries(nr2_agc_common_mode_test PRIVATE aethercore)
+add_test(NAME nr2_agc_common_mode_test COMMAND nr2_agc_common_mode_test)
+set_tests_properties(nr2_agc_common_mode_test PROPERTIES TIMEOUT 90)
+
 # WDSP's post2 psychoacoustic stage as ported into SpectralNR. Pins the two
 # parts that could not be copied verbatim: the band limit is a frequency
 # derived from the live FFT geometry rather than WDSP's bin fraction, and the
