@@ -1,3 +1,4 @@
+#include <QInputMethodEvent>
 #include "gui/TncTerminalWidget.h"
 
 #include "TestSettingsProfile.h"
@@ -46,6 +47,8 @@ class TncTerminalWidgetTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void leavingConverseDropsStagedText();
+    void inputMethodStagesLatinText();
     void commandModePasteDoesNotSubmitWithoutEnter();
     void converseModePasteRequiresEnterAndConfirmsLargeSend();
     void converseModePasteStopsLoopOnEscapeLine();
@@ -106,7 +109,7 @@ void TncTerminalWidgetTest::converseModePasteRequiresEnterAndConfirmsLargeSend()
     QSignalSpy submitted(&widget, &TncTerminalWidget::lineSubmitted);
 
     // Small 2-line paste: no submit on paste, submits on Enter without prompting.
-    QApplication::clipboard()->setText(QStringLiteral("Line one\nLine two"));
+    QApplication::clipboard()->setText(QStringLiteral("Line one\nLine two\r\n"));
     widget.pasteClipboard();
     QCOMPARE(submitted.count(), 0);
     QCOMPARE(confirmCalls, 0);
@@ -288,6 +291,41 @@ void TncTerminalWidgetTest::fixedEightyColumnWrapOnWideViewport()
     QCOMPARE(lines.size(), 2);
     QCOMPARE(lines.at(0).size(), 80);
     QCOMPARE(lines.at(1).size(), 80);
+}
+
+void TncTerminalWidgetTest::leavingConverseDropsStagedText()
+{
+    TncTerminalWidget widget;
+    widget.resize(800, 480);
+    widget.setMode(TncTerminal::Mode::Converse);
+    widget.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&widget));
+
+    QSignalSpy submitted(&widget, &TncTerminalWidget::lineSubmitted);
+    QApplication::clipboard()->setText(QStringLiteral("C N0CALL\nsee you"));
+    widget.pasteClipboard();
+    widget.setMode(TncTerminal::Mode::Command); // the link dropped
+    QVERIFY(widget.inputText().isEmpty());
+
+    QTest::keyClick(&widget, Qt::Key_Return);
+    for (const QList<QVariant>& args : submitted) {
+        QVERIFY(args.at(0).toString().isEmpty());
+    }
+}
+
+void TncTerminalWidgetTest::inputMethodStagesLatinText()
+{
+    TncTerminalWidget widget;
+    QSignalSpy submitted(&widget, &TncTerminalWidget::lineSubmitted);
+    QInputMethodEvent commit;
+    commit.setCommitString(QStringLiteral("été\r\nLOG ON"));
+    QApplication::sendEvent(&widget, &commit);
+    QCOMPARE(widget.inputText(), QStringLiteral("été LOG ON"));
+    QCOMPARE(submitted.count(), 0);
+    QInputMethodQueryEvent query(Qt::ImCursorRectangle | Qt::ImCursorPosition);
+    QApplication::sendEvent(&widget, &query);
+    QCOMPARE(query.value(Qt::ImCursorPosition).toInt(), widget.inputText().size());
+    QVERIFY(query.value(Qt::ImCursorRectangle).toRect().isValid());
 }
 
 int main(int argc, char** argv)

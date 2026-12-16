@@ -34,7 +34,7 @@ A second press at the same zoom does nothing; Icom zoom is not a toggle. FlexRad
 - **View → Single-Click to Tune** (off by default) makes a single click tune instead of a double-click.
 - Clicking an empty part of a panadapter that has no slice on it adds a new slice there.
 - Dragging a slice to the edge of the pan keeps panning the display, unless [Lock view](#lock-view) is on. While it is on, dragging the display or the frequency scale and Ctrl+scroll do nothing.
-- On a trackpad, vertical scrolling tunes, sideways swipes are ignored, and pinch-to-zoom changes the span where the system delivers a zoom gesture.
+- On a trackpad, scroll vertically to tune. Sideways swipes are ignored. If your system supports pinch-to-zoom, point at a signal in the spectrum or waterfall and pinch to change the span. The frequency under the pointer stays in place.
 - If the wheel tunes the wrong way for your mouse or trackball, turn on **Radio Setup → Appearance & Behavior → Reverse mouse-wheel tuning direction**.
 - Dragging any slider shows its value in a small popup.
 
@@ -46,7 +46,7 @@ On a touchscreen the panadapter and the rest of the app are fully operable by to
 |--------|------|
 | **Tap** | Same as a click — double-tap to tune (or single-tap with **Single-Click to Tune** on) |
 | **Drag** on the spectrum / waterfall | Pan the display |
-| **Two-finger pinch** | Zoom the span, anchored under your fingers |
+| **Two-finger pinch** | Zoom the span while keeping the frequency midway between your fingers in place |
 | **Press and hold** (about ⅔ of a second) | Acts as a right-click — opens the context menu |
 | **Drag** in a list or menu | Flick-scroll it, with momentum; a tap still selects the item |
 

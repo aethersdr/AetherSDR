@@ -16,6 +16,7 @@
 #include <QFontMetrics>
 #include <QFrame>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMenu>
@@ -349,6 +350,12 @@ void TncTerminalWidget::setMode(TncTerminal::Mode mode)
 {
     if (m_mode == mode) {
         return;
+    }
+    if (m_mode == TncTerminal::Mode::Converse) {
+        // A peer disconnect must never turn staged text into a command.
+        m_input.clear();
+        m_inputCursor = 0;
+        m_ghostSuffix.clear();
     }
     m_mode = mode;
     if (m_mode == TncTerminal::Mode::Command) {
@@ -696,9 +703,52 @@ void TncTerminalWidget::pasteClipboard()
         return;
     }
     QString text = cb->text();
-    if (text.isEmpty()) {
-        return;
+    if (m_mode == TncTerminal::Mode::Converse) {
+        // Enter terminates the final pasted line.
+        if (text.endsWith(QLatin1String("\r\n"))) {
+            text.chop(2);
+        } else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r'))) {
+            text.chop(1);
+        }
     }
+    stageText(text);
+}
+
+void TncTerminalWidget::inputMethodEvent(QInputMethodEvent* event)
+{
+    const int size = static_cast<int>(m_input.size());
+    const int start = std::clamp(m_inputCursor + event->replacementStart(), 0, size);
+    const int count = std::clamp(event->replacementLength(), 0, size - start);
+    if (count > 0 || !event->commitString().isEmpty()) {
+        m_input.remove(start, count);
+        m_inputCursor = start;
+        stageText(event->commitString());
+    }
+    event->accept();
+}
+
+QVariant TncTerminalWidget::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+    switch (query) {
+    case Qt::ImCursorRectangle: {
+        const int prompt = m_mode == TncTerminal::Mode::Command ? QStringLiteral("cmd: ").size() : 0;
+        const CellPos caret = liveCellForIndex(prompt + m_inputCursor);
+        const int row = caret.virtualRow - verticalScrollBar()->value();
+        const QPoint pos(m_originX + caret.col * m_cellW, m_originY + row * m_cellH);
+        return QRect(viewport()->mapTo(this, pos), QSize(m_cellW, m_cellH));
+    }
+    case Qt::ImAnchorPosition:
+    case Qt::ImCursorPosition:
+        return m_inputCursor;
+    case Qt::ImSurroundingText:
+        return m_input;
+    default:
+        return QAbstractScrollArea::inputMethodQuery(query);
+    }
+}
+
+void TncTerminalWidget::stageText(QString text)
+{
     text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
     text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
 
@@ -714,9 +764,6 @@ void TncTerminalWidget::pasteClipboard()
         } else if (ch.unicode() >= 0x20 && ch.unicode() != 0x7F) {
             sanitized.append(ch);
         }
-    }
-    if (sanitized.isEmpty()) {
-        return;
     }
 
     clearSelection();

@@ -84,6 +84,8 @@ protected:
     bool event(QEvent* ev) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void inputMethodEvent(QInputMethodEvent* event) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     void keyPressEvent(QKeyEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -100,6 +102,7 @@ private:
         int col{0};
     };
 
+    void stageText(QString text);
     void updateFontAndMetrics();
     void syncEvictions(bool pinned);
     int liveBaseVirtualRow() const;

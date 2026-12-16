@@ -3755,7 +3755,14 @@ QString Ax25HfPacketDecodeDialog::formatMonitorLine(const Ax25DecodedFrame& fram
         ? QStringLiteral("[%1]").arg(frame.payloadHex)
         : frame.payloadText;
 
-    return QStringLiteral("%1  RX  %2  %3").arg(time, route, payload);
+    // MONITOR is local text. Never let a remote address introduce ANSI escapes.
+    QString line = QStringLiteral("%1  RX  %2  %3").arg(time, route, payload);
+    for (QChar& ch : line) {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) {
+            ch = QLatin1Char('?');
+        }
+    }
+    return line;
 }
 
 QWidget* Ax25HfPacketDecodeDialog::buildKissTncPage()
@@ -4182,6 +4189,7 @@ void Ax25HfPacketDecodeDialog::submitTerminalLine(const QString& line)
         }
     }
     m_terminal->submitLine(line);
+    disarmTerminalTxProgramIfIdle();
 }
 
 void Ax25HfPacketDecodeDialog::disarmTerminalTxProgramIfIdle()

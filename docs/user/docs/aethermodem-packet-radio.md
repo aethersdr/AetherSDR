@@ -103,11 +103,14 @@ Turns AetherModem into a KISS-over-TCP TNC so other packet and APRS programs can
 
 ### Terminal
 
-A connected-mode AX.25 client for calling a packet BBS or another station's mailbox.
+Use the 80-column **Terminal** to connect to a packet BBS or another station's mailbox. Click inside the terminal and type at the `cmd:` prompt. Press **Enter** to submit a line. Use **Tab** for completion, the up and down arrows for command history, and `HELP` for the command list.
 
-- **MY CALLSIGN** and **CONNECT TO**, with **Connect**, **Cmd Mode** and **MHeard**.
-- **LINK PARAMETERS:** **Retry s**, **Tries**, **Paclen**, **TXD flags** and **TX Tail ms**. Retry, Paclen and TXD default to **Auto**, worked out from the current baud rate; set a number to override.
-- **Log session to file** records the session.
+- Set your callsign with `MYCALL <call>`, then use `CONNECT <call>` to call a station. In Converse mode, **Enter** sends the line to the peer. Press **Ctrl+C** to return to the command prompt without disconnecting. Use `CONV` to resume or `BYE` to disconnect.
+- Pasting stages text for review. Command mode turns line breaks into spaces. Converse mode keeps separate lines and asks for confirmation with an airtime estimate before a large send. Leaving Converse discards unsent text.
+- Incoming connections are off by default. `CONOK ON` allows the terminal to answer and transmit automatically when called. Use a callsign distinct from the enabled Mailbox callsign and alias. Check for **LISTENING (CONOK)** and use `CONOK OFF` to stop listening. Disconnecting or switching radios disarms listening.
+- Use `CHARSET CP437` for BBS graphics, `CHARSET LATIN1` for Latin-1 or `CHARSET UTF8` for UTF-8. `ANSI OFF` disables ANSI rendering.
+- `MONITOR ON` shows decoded frames at the prompt. `LOG ON` records the session. `MHEARD` lists heard stations and `STATUS` shows link counters.
+- `DISP` shows the link settings. Use `FRACK`, `RETRY`, `PACLEN`, `TXDELAY` and `TXTAIL` to adjust them. `FRACK`, `PACLEN` and `TXDELAY` accept `AUTO` for baud-dependent values.
 - Each session's measured round-trip time is logged (the **AX.25 Link** log category), which tells a mis-sized timeout from a poor channel.
 - Asking to disconnect a second time ends a disconnect that is still retrying. Turning the modem off stops transmitting and drops the session.
 
@@ -191,7 +194,7 @@ Arming the digipeater is never restored at startup; only its configuration is sa
 
 A transverter's T/R switching is cutting into the preamble, which is shorter at 1200 baud than on HF.
 
-1. On the **Terminal** tab, under **LINK PARAMETERS**, set **TXD flags** (the preamble, in HDLC flags before every frame) to a number higher than **Auto** gives.
+1. On the **Terminal** tab, enter `TXDELAY <flags>` at the command prompt. Choose a preamble length in HDLC flags higher than `AUTO` gives.
 
 ## See also
 

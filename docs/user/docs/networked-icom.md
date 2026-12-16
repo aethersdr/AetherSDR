@@ -87,7 +87,7 @@ What you can do:
 
 - **Panadapter** from the radio's own scope. A recognized model with scope support has **one panadapter**, and the dual-receiver IC-7610, IC-7760 and IC-7851 have **two**, one for MAIN and one for SUB (see [below](#ic-7610-ic-7760-and-ic-7851)). Until the model is identified, or if it has no supported scope, its capacity is zero: **Tools → Add Panadapter...** is unavailable, and the status-bar **Add Panadapter** shortcut reports the capacity limit without opening the layout chooser.
 - **Receive and transmit:** RX audio, transmit, RF gain, preamp and attenuator (each separate from the display's RF gain), AF gain, TX monitor, VOX, RIT/XIT, manual notch and the ATU on models that have one. TUNE power changes made during a tune are kept. The RX noise blanker works at slice level. The ANT panel dims WNB on Icom radios that lack a panadapter-wide blanker.
-- **Filters:** the radio's real IF width is read back, the filter buttons are ordered narrow to wide for the mode, twin PBT is supported, and TX low/high cut follow what the model supports.
+- **Filters:** the radio's real IF width is read back, the filter buttons are ordered narrow to wide for the mode, twin PBT is supported, and TX low/high cut follow what the model supports. On receivers with saved FIL slots, dragging a passband edge, a CAT or TCI width change, and a memory recall that sets a passband can update the saved width. On single-receiver models such as the IC-705, pressing a **FIL** button can also restore the factory width for that slot. Adaptive RX fitting is unavailable on those receivers to protect their stored widths.
 - **Status bar:** the radio's **Network Radio Name** (the name set in its network settings) is shown, separate from model and callsign.
 - **Radio Health** (**Tools → Radio Health...**) shows the radio's modulation inputs and levels.
 - **Decoders:** the CW, RTTY and AetherClock decoders work. The CW decoder opens in CW.
@@ -135,7 +135,9 @@ On MAIN/SUB radios, wait for the **TX** receiver, frequency and CW mode to be co
 
 ### FM repeaters and XFC
 
-The FM controls set tone, duplex and offset where the model supports them. On an Icom, the FM **REV** button becomes **XFC**, a momentary transmit-frequency check; it always releases when hidden or on disconnect. The IC-705 and IC-9700 support the extended tone registers (including DTCS); the IC-7300MK2 supports tone and tone squelch, and its offset controls are disabled.
+The FM controls set tone, duplex and offset where the model supports them. On an Icom, the FM **REV** button becomes **XFC**, a momentary transmit-frequency check; it always releases when hidden or on disconnect. The IC-705 and IC-9700 support the extended tone registers, including DTCS. When you recall a duplex memory on these radios, a stored offset of zero clears the previous offset. A simplex recall keeps the current offset. Recall changes only the tone registers used by the selected access mode.
+
+The IC-7300MK2 and IC-7851 support transmit tone only. Receive tone squelch is unavailable in AetherSDR on these models. The IC-7300MK2 offset controls are disabled.
 
 On the IC-705, IC-9700 and IC-7300MK2, the automation bridge can report
 `freq` as `NOT-TESTED` during `controls scrub`. This protects your repeater
@@ -260,7 +262,8 @@ the source warning checks that variant, so D1 on USB does not imply D2 is also
 on USB. **IC-7760 transmit is enabled from its CI-V guide using the shared
 IC-7610 transmit path; it is not yet confirmed on hardware.** The IC-7851
 receive and TX-selection checks do not establish RF transmit qualification
-for any of these models.
+for any of these models. The IC-7851 transmit bandwidth and **XFC** controls
+follow the CI-V guide and have not been confirmed on hardware.
 
 Use the VFO card's antenna picker to change the selected connector while
 receiving. MAIN and SUB each display the radio's confirmed antenna. The TX
@@ -277,8 +280,15 @@ change also cancels a pending TX picker selection for the former TX receiver.
 Antenna routing follows Icom's CI-V guides and is not yet hardware-confirmed
 on the IC-7610 or IC-7760.
 
-Diversity, receiver-specific DSP, calibrated meters and other model
-differences are outside this initial support.
+On the IC-7851, the attenuator offers **OFF** and 3 dB steps through 21 dB.
+The meters use the radio's 200 W power scale, 30 dB compression scale and
+15 A drain current scale. The supply gauge shows the 48 V rail with marks
+at 44, 48 and 52 V. A reading below the first calibration point shows
+zero. ALC stops at 100% at the documented maximum.
+
+Import and recall of the IC-7851's own memory channels are unavailable.
+AetherSDR cannot yet restore the radio's D1, D2 and D3 data selections
+from those records. Diversity and receiver-specific DSP are also unavailable.
 
 When a local control client tunes a networked Icom after PTT release, AetherSDR
 waits for the key-up command to finish and for the radio to confirm receive.
@@ -299,6 +309,21 @@ radio never reported as transmitting.
 - In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
 
 ## Troubleshooting
+
+### The radio is currently in use by another client
+
+The radio reported a busy session during login.
+
+1. Disconnect the other control application from the radio.
+2. If a previous connection ended unexpectedly, give the radio time to release it.
+3. Select the radio and click **Connect** again. If the radio rejects the login, check **Icom user** and **Icom password** against the network account on the radio.
+
+### The session drops after the computer wakes up
+
+After a long pause, AetherSDR probes the radio and allows four seconds for a response. If the network is still reconnecting, you may see a message that the radio did not respond after sleep or that a stream stopped responding.
+
+1. Wait for Wi-Fi or Ethernet to reconnect. If you use a VPN, confirm the tunnel is connected.
+2. If AetherSDR has not reconnected, open **File → Connect to Radio...**, select the radio and click **Connect**.
 
 ### Connected, but no frequency, panadapter, audio or transmit
 

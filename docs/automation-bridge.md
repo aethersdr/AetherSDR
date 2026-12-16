@@ -548,6 +548,21 @@ appears exactly once, as a **root**, never nested under its `QObject` parent
 even when it has one. Walk `roots` to find them; do not expect to reach a
 floated pan (or a parented context menu) by descending from `MainWindow`.
 
+For a read-only audit of accessible names, run `python3 tools/audit_a11y_tree.py`
+or `python3 tools/automation_validate.py --a11y`. Open the panel or dialog to
+inspect before running the command. The audit checks visible focusable widgets
+and buttons exposed by Qt accessibility, including controls created when a
+device becomes available. Qt can derive a name from button text or an associated
+label. The report lists missing names and identifies disabled controls. Pass
+`--json FILE` to save the report for comparison.
+
+The scripts request `{"cmd":"dumpTree","action":"accessibility"}`. That mode
+adds `accessibilityAudit` to the reply and `accessibilityNamed` to each widget
+that was checked. Both fields are Boolean. Use the JSON request or the
+audit scripts. The positional `dumpTree` command returns the ordinary tree.
+A name derived from button text counts as present, even for a symbol. Review
+symbol-only names manually for clarity.
+
 Each `<node>`:
 
 ```jsonc
@@ -1350,6 +1365,16 @@ remains available in supported modes.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate
 
+The bridge refuses `radiocert tx` and `radiocert all` without TX permission.
+When the backend reports it cannot transmit, the transmit block attempts no key:
+it skips the transmit dial setup (`control-plane`) and `preconditions`, and
+`dsp-liveness`, `rf`, `carrier-suppression`, `sideband` and `lifecycle` each
+report `status: "skipped"` with the reason in `observation` and an empty
+`measured`. `keyRefusals` stays 0. In `radiocert all` the tune block then files
+`control-plane` itself. On a transmit-capable radio, a key the radio declines (a
+band limit, an interlock, or permission revoked mid-run) is still counted in
+`keyRefusals`.
+
 The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
 `tone=<dBFS>` (−60 to −3) sets that level for both, and every other keyed stage
 keeps −20. The run never raises the level or the drive by itself, and the
@@ -1389,9 +1414,27 @@ verification on a separate receiver.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
-`radiocert meters [freqMhz] [sql=<MHz>]` runs three non-keying stages before its
-keyed ones. With bridge TX permission off, every key is refused and counted in
-`keyRefusals`, and these three still run:
+`radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below, then
+`meter-scale` and `control-effect`, then the meter inventory. `meter-scale` and
+the mic-gain half of `control-effect` key; the RF gain and AGC-T half of
+`control-effect` only receives. When the radio is disconnected, the backend is
+receive-only, or the run has no transmit authorization (bridge TX permission
+off), the run skips the keyed work and the transmit dial setup and
+`preconditions` stages that prepare it:
+
+- `meter-scale` reports `status: "skipped"` with the reason in `observation` and
+  an empty `measured`.
+- `control-effect` still runs its RF gain probe and reports
+  `micGainExercised: false` with the reason in `micGainNotExercised`. It writes
+  no mic gain.
+- The inventory names the reason for any transmit meter it could not judge.
+
+A run that skips its keyed work from the start (this, or a `tx` or `all` run on
+a receive-only backend) applies no RF power clamp, so
+`rfPowerClampedFromPercent` is null, and `radio.frequencyMhz` and `radio.mode`
+name the dial the keyed work would have used. The check repeats before
+`meter-scale` and before the mic-gain half, so `radiocert all` skips them for the
+same reasons, for example on a receive-only backend.
 
 | Stage | What it does | Concern when |
 |---|---|---|
@@ -3669,7 +3712,7 @@ When this client has no stream and another client holds the selected one, the
 
 `feed` holds those counters: blocks in on the DAX path, packets sent
 (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
-dropped inside the audio engine by reason (`wspr_active`,
+dropped inside the audio engine by reason (`wspr_active`, `rade_active`, `dax_tx_mode_off`,
 `stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
 `mic_voice_active`, `input_rejected`). Final stream-permit refusals count packets
 in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
@@ -3678,8 +3721,15 @@ refusals enter `blocks_dropped`. The snapshot includes
 `last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
 beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
 means the packet left the audio engine: one refused at the very end of an over
-is still counted. On Linux and macOS, bridge audio stopped before the engine
-(RADE active, or the engine's DAX TX mode off) is not counted by either layer. `feed.tci` is the TCI layer's count
+is still counted. On Linux and macOS, AetherSDR checks the DAX bridge when
+a block arrives and again when the audio engine handles it. If RADE owns audio
+at either check, the block counts as `rade_active`. Otherwise, DAX TX mode off
+at either check counts as `dax_tx_mode_off`. These drops are ordered by arrival.
+A queued drop from before key-up still increments the totals but cannot set
+the current verdict or replace a newer outcome. The engine's DAX TX mode is reported as
+`audio_devices.dax_tx_mode` in the Slice Troubleshooting report. A `rade_active` drop does not set
+`last_drop` or `last_outcome`: RADE's own modem audio decides the over, so a
+program left playing into the bridge does not fail it. `feed.tci` is the TCI layer's count
 of frames that never got that far (`not_tx_client`, `tx_context_closed`,
 `malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
 is null only when the app has no TCI server object. A new drop reason is
@@ -5649,7 +5699,7 @@ audio devices require separate hardware validation.
 | `agentActivity` | — | Report operator-visible activity on a held connection (JSON text, empty to release) |
 | `ping` | — | liveness check → app + version + build identity + whether a token is required |
 | `verbs` | — | list every bridge verb with aliases and help (this table) |
-| `dumpTree` | — | serialize the full widget tree as JSON |
+| `dumpTree` | — | serialize the full widget tree as JSON (action accessibility adds audit fields) |
 | `repaintScheduling` | — | repaintScheduling <on\|off> — compare display-paced window repaint delivery; does not change radio state |
 | `floors` | — | per-pan measured noise + display floor (dBm) |
 | `gauge` | `gauges` | gauge [<target>] — value, peak and painted fraction of one gauge, or every gauge when no target is given |
@@ -5761,6 +5811,20 @@ waterfall rate still follow their existing radio-publication paths; this change
 does not establish whether their setters echo on every firmware version.
 The aetherd panadapter resource exposes the same Average/FPS request provenance
 and last radio publications as the bridge, including same-value confirmations.
+
+### Advanced radio DSP observations
+
+`get slice <id>` includes `advancedDsp`, with 17 neutral parameter names
+(`nrDelay`, `nrWindow`, `nrIsdft`, `nrAdapt`, corresponding `anf*`,
+`nrlDelay`/`nrlTaps`/`nrlLeakage`, corresponding `anfl*`, `anftMinDb`,
+`anftToneDiff`, `nrfWindow`). Unobserved values are JSON null. Mode choices are
+canonical strings; numbers are validated radio reports. Requests do not update
+these observations. Open the DSP tab and click `advancedDspButton` to show
+`advancedDspControls`. Select an algorithm by its tab label on `advancedDspAlgorithm`.
+For each parameter, `nrDelayConfirmed`, `nrDelayEditor`, `nrDelayApply` and
+`nrDelayError` illustrate the naming pattern. Editing alone sends no command.
+Apply requests one field on the current owned slice. The radio, mode, session
+and entitlement checks still apply.
 
 ### VOX shortcut admission probe
 

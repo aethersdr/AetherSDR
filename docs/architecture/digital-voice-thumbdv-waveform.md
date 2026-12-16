@@ -27,14 +27,36 @@ citations, the integration contract, tests, and a source manifest ship with
 `crdv`. The local D-STAR controls and client-side DSTR mode affordances are
 enabled only in builds that include the helper.
 
+### Linux helper privileges
+
+Before opening a serial device or connecting to the radio, the bundled Linux
+helper sets `no_new_privs` and clears its effective, permitted, and inheritable
+capability sets. Clearing those sets also clears ambient capabilities.
+`no_new_privs` prevents a later program invocation from granting the helper
+additional privileges. The helper exits with `AETHER_DV_ERROR` if it cannot
+apply these restrictions.
+
+The helper still runs with the caller's user and group IDs. Files, serial
+devices, and network endpoints remain accessible according to those IDs and
+any restrictions imposed by the surrounding package or service.
+
+The waveform and ThumbDV reader threads request `SCHED_FIFO` priority 30
+after the helper drops `CAP_SYS_NICE`. For a launch at normal priority, the
+[Linux scheduler](https://man7.org/linux/man-pages/man7/sched.7.html)
+requires a soft `RLIMIT_RTPRIO` of at least 30 for that request. If the
+request fails, the threads continue at their inherited priority.
+
 ### Device discovery and access
 
 `DStarModel` is the single serial-device authority for both AetherModem and the
-Waveforms window. It ranks USB metadata and stable device names, but it does not
-save a candidate automatically until the helper receives valid DV3000 reset and
-product-ID responses. On Linux, `/dev/serial/by-id/...` is preferred over a
-renumberable `/dev/ttyUSB*` alias for the same device. Generic serial devices
-remain manual candidates and are never auto-selected.
+Waveforms window. It ranks USB metadata and stable device names. Automatic
+selection requires a DV3000 reset acknowledgement and a product-ID reply
+containing a terminated AMBE-3000 family identifier. On Linux,
+`/dev/serial/by-id/...` is preferred over a renumberable `/dev/ttyUSB*` alias
+for the same device. Generic serial ports can be selected manually.
+The helper repeats both checks on every open, including manual selection at
+startup and automatic reconnect after a disconnect.
+[DVSI AMBE-3000R User Manual, Table 67](https://www.dvsinc.com/manuals/AMBE-3000R_manual.pdf#page=79)
 
 Official Linux packages install
 `packaging/linux/70-aethersdr-thumbdv.rules`, which tags FTDI `0403:6015` tty
@@ -45,6 +67,10 @@ the distribution's serial-device group, commonly `dialout` or `uucp`, then log
 out and back in. A helper open failure preserves the operating-system reason so
 the UI can distinguish a missing device from denied access or another process
 holding the port.
+
+FTDI uses `0403:6015` as a factory USB identity on its generic FT231X bridge.
+That USB metadata makes a port a probe candidate. The serial product-ID reply
+identifies the vocoder family. [FTDI FT231X datasheet, Table 8.1](https://ftdichip.com/wp-content/uploads/2024/05/DS_FT231X.pdf#page=29)
 
 Windows discovery uses Qt serial metadata and accepts both `COMn` and extended
 `\\.\COMn` names. The helper opens the selected port exclusively so another
@@ -65,6 +91,11 @@ device, and the validated D-STAR station/routing fields:
   --mycall <MYCALL> --mycall-suffix <suffix> --urcall <URCALL> \
   --rpt1 <RPT1> --rpt2 <RPT2> --message <20-character-message>
 ```
+
+On POSIX, the helper blocks SIGINT and SIGTERM before spawning workers.
+The main thread waits for a pending stop request, then exits successfully.
+Process exit closes the helper's serial and network handles even while
+registration or serial recovery is pending.
 
 AetherSDR runs the helper from its executable directory and sets the equivalent
 environment variables:
@@ -130,7 +161,9 @@ name. The helper contains no `ThumbDV` registration fallback or old-name cleanup
 path. `AetherDV.cfg` is a bundled informational manifest; registration behavior
 is owned by the validated mode registry rather than an executable command script.
 
-The TCP receive loop starts before registration. Every command has a bounded
+The TCP receive loop starts before registration. The helper reserves a reply
+record and its semaphore before writing a command that needs a response.
+Every registration command has a bounded
 response wait, every non-removal command must return code zero, and the app does
 not report the service as Running until the helper emits a verified ready record.
 The remove response must be received and parsed, but an absent current
@@ -138,6 +171,9 @@ registration is harmless because the following create transaction remains the
 authority.
 
 The `waveform create` response supplies named input and output stream IDs.
+The helper holds all four IDs until the radio accepts the filter settings and
+the bound UDP port. The listener and scheduler read the completed map as a
+single snapshot. If a setup command fails, the map stays empty.
 Current FlexRadio `waveform-sdk` source records all four IDs but explicitly notes
 that packets cannot be sent successfully on the advertised output IDs; its VITA
 sender replies on the corresponding input stream ID. The maintained FreeDV Flex
@@ -222,6 +258,13 @@ completed end-of-transmission tail. Active, draining, and end-pattern phases are
 distinct. The tail is sent in 128-sample packets paced at the 24 kHz stream rate
 instead of being dumped into UDP in a tight loop.
 
+The serial writer checks pending-request capacity before submitting a new
+encode or decode. Replies to already submitted requests retain their FIFO
+positions during overload. The writer snapshots the request generation before
+I/O so a flush during the write invalidates that reply. When the decode queue
+is full, the helper counts refused frames for its process lifetime and logs
+`thumbdv_decode_queue_full` on the first refusal and every hundredth refusal.
+
 ThumbDV encoded and decoded queues are purged independently of their playback
 buffering gates. Every serial vocoder request is tagged with a generation and a
 monotonic TX audio-frame sequence. A response from before a TX/RX queue flush is
@@ -233,6 +276,14 @@ been purged. The scheduler reads pending plus available encode work atomically,
 preventing a final response from moving between those states while EOT overtakes
 it. Device reconnect waits for the old read thread, purges queued frames, and
 resets the old device's pending request generations.
+The serial reader applies one monotonic 100 ms deadline from the start of a
+response read through the final payload byte. A timeout uses the same device
+recovery path as other serial read failures.
+
+The reader validates CHAND and SPEECHD before crediting a reply to a request.
+D-STAR CHAND contains 72 bits and SPEECHD carries 160 signed 16-bit samples
+with a one-byte count. A complete optional DCMODE field may follow SPEECHD.
+A malformed reply starts serial recovery before any media is queued.
 
 VITA packet counters are maintained per output stream ID and wrap modulo 16, as
 required by the four-bit VITA packet-count field. RX and TX stream traffic no
@@ -482,6 +533,12 @@ static library; those are intentionally not bundled. `aether_serial_compat.c`
 provides the small D2XX call surface that the ThumbDV code uses on top of
 normal OS serial ports. Unix-like builds use POSIX `termios`; Windows builds
 use native Win32 COM-port APIs.
+
+After identification, the helper requires each serial setup reply to match the
+command. Setting commands must report success, version readback must contain a
+bounded terminated string, and configuration readback must contain all three
+pin bytes. A rejected reply fails the initialization attempt before the helper
+publishes the device as connected.
 
 ## Historical Radio USB Diagnostic
 

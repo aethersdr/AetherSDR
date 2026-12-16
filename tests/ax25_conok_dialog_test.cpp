@@ -3,6 +3,7 @@
 #include "TestSettingsProfile.h"
 #include "core/pms/PmsMailbox.h"
 #include "core/tnc/Ax25.h"
+#include "core/tnc/Ax25DecodedFrame.h"
 #include "core/tnc/Ax25Connection.h"
 #include "core/tnc/TncTerminal.h"
 #include "gui/TncTerminalWidget.h"
@@ -18,12 +19,22 @@
 namespace AetherSDR {
 
 struct Ax25DialogTestAccess {
+    static QString formatMonitor(Ax25HfPacketDecodeDialog& dlg, const Ax25DecodedFrame& f)
+    {
+        return dlg.formatMonitorLine(f);
+    }
+
     static TncTerminal* terminal(Ax25HfPacketDecodeDialog& dlg) { return dlg.m_terminal; }
     static TncTerminalWidget* widget(Ax25HfPacketDecodeDialog& dlg) { return dlg.m_terminalWidget; }
     static PmsMailbox* pms(Ax25HfPacketDecodeDialog& dlg) { return dlg.m_pms; }
     static QCheckBox* decodeBox(Ax25HfPacketDecodeDialog& dlg) { return dlg.m_enableDecode; }
     static QLineEdit* pmsListenEdit(Ax25HfPacketDecodeDialog& dlg) { return dlg.m_pmsListenCall; }
     static QLineEdit* pmsAliasEdit(Ax25HfPacketDecodeDialog& dlg) { return dlg.m_pmsAliasCall; }
+
+    static bool armTerminal(Ax25HfPacketDecodeDialog& dlg)
+    {
+        return dlg.setTxProgram(Ax25HfPacketDecodeDialog::TxProgram::Terminal, true);
+    }
 
     static bool terminalTxProgramValid(const Ax25HfPacketDecodeDialog& dlg)
     {
@@ -82,6 +93,9 @@ class Ax25ConokDialogTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void radioDisconnectClearsStaleTerminalArm();
+    void radioDisconnectResetsLiveOutboundSession();
+    void monitorLineIsPlainText();
     void pmsListenAndAliasEditsWhileEnabledDisarmConok();
     void enablingPmsOnMatchingCallDisarmsConok();
     void radioDisconnectAndSwapDisarmConokAndClearTxProgram();
@@ -265,6 +279,78 @@ void Ax25ConokDialogTest::endToEndConversePasteEscapeDoesNotExecuteConok()
     QTest::keyClick(widget, Qt::Key_Return);
     QCOMPARE(term->mode(), TncTerminal::Mode::Command);
     QVERIFY(!term->isConokEnabled());
+}
+
+void Ax25ConokDialogTest::radioDisconnectClearsStaleTerminalArm()
+{
+    RadioModel radio;
+    Access::setRadioSerial(radio, QStringLiteral("RAD-A"));
+    Ax25HfPacketDecodeDialog dlg(nullptr, &radio, nullptr);
+    TncTerminal* term = Access::terminal(dlg);
+    int txCount = 0;
+    QObject::connect(term, &TncTerminal::transmitFrame,
+                     [&](const QByteArray&, const TxCoordinator::Request& r) {
+        if (r.valid()) {
+            ++txCount;
+        }
+    });
+    Access::emitConnectionState(radio, true);
+    Access::submitLine(dlg, QStringLiteral("MYCALL KI6BCJ-7"));
+    Access::submitLine(dlg, QStringLiteral("BYE"));
+    QVERIFY(!Access::terminalTxProgramValid(dlg));
+    QVERIFY(Access::armTerminal(dlg));
+    QVERIFY(Access::terminalTxProgramValid(dlg));
+    QCoreApplication::processEvents();
+    const QByteArray sabm = ax25::Frame::makeU(parseCall("KI6BCJ-7"), parseCall("W7CALL-1"),
+                                               ax25::FrameType::SABM, true, true).encode();
+    term->onAirFrame(sabm);
+    QCOMPARE(txCount, 0);
+    Access::emitConnectionState(radio, false);
+    QCoreApplication::processEvents();
+    QVERIFY(!Access::terminalTxProgramValid(dlg));
+}
+
+void Ax25ConokDialogTest::radioDisconnectResetsLiveOutboundSession()
+{
+    RadioModel radio;
+    Access::setRadioSerial(radio, QStringLiteral("RAD-A"));
+    Ax25HfPacketDecodeDialog dlg(nullptr, &radio, nullptr);
+    TncTerminal* term = Access::terminal(dlg);
+    Ax25Connection peer;
+    peer.setLocalAddress(parseCall("N0BBB-1"));
+    QObject::connect(term, &TncTerminal::transmitFrame,
+                     [&](const QByteArray& raw, const TxCoordinator::Request&) {
+        if (auto f = ax25::Frame::decode(raw)) {
+            peer.onFrameReceived(*f);
+        }
+    });
+    QObject::connect(&peer, &Ax25Connection::sendFrame, [&](const QByteArray& raw) {
+        term->onAirFrame(raw);
+    });
+    Access::emitConnectionState(radio, true);
+    Access::submitLine(dlg, QStringLiteral("MYCALL KI6BCJ-7"));
+    Access::submitLine(dlg, QStringLiteral("C N0BBB-1"));
+    QVERIFY(term->isConnected());
+    QVERIFY(!term->isConokEnabled());
+    Access::emitConnectionState(radio, false);
+    QCoreApplication::processEvents();
+    QVERIFY(!term->isConnected());
+    QVERIFY(!Access::terminalTxProgramValid(dlg));
+}
+
+void Ax25ConokDialogTest::monitorLineIsPlainText()
+{
+    RadioModel radio;
+    Ax25HfPacketDecodeDialog dlg(nullptr, &radio, nullptr);
+    Ax25DecodedFrame f;
+    f.timestampUtc = QDateTime(QDate(2026, 12, 13), QTime(12, 34, 56), QTimeZone::UTC);
+    f.source = QStringLiteral("N0CALL-1");
+    f.destination = QStringLiteral("APRS");
+    f.payloadText = QStringLiteral("a<b> & c");
+    const QString line = Access::formatMonitor(dlg, f);
+    QCOMPARE(line, QStringLiteral("12:34:56  RX  N0CALL-1 > APRS  a<b> & c"));
+    f.source = QStringLiteral("\033[31m");
+    QVERIFY(!Access::formatMonitor(dlg, f).contains(QChar(0x1b)));
 }
 
 int main(int argc, char** argv)

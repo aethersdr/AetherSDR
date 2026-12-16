@@ -916,7 +916,7 @@ void MainWindow::wireDiscovery()
             if (!m_radioModel.isWan()) {
                 settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
                 const RadioInfo info = m_radioModel.lastRadioInfo();
-                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.address.toString()); }
+                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
                 else { settings.remove("LastRoutedRadioIp"); }
             }
             settings.save();
@@ -1695,6 +1695,16 @@ void MainWindow::wireRadioModel()
     });
     connect(&m_radioModel, &RadioModel::sliceAdded,
             this, &MainWindow::onSliceAdded);
+    connect(&m_radioModel, &RadioModel::defaultSliceReclaimed, this, [this](SliceModel* slice) {
+        if (m_shuttingDown || m_applyingLayout || !slice
+            || m_bandRecallSelection.isActive(slice->panId(), QDateTime::currentMSecsSinceEpoch())) {
+            return;
+        }
+        const SliceModel* selected = activeSlice();
+        if (selected && selected != slice) { return; }
+        revealFrequencyIfNeeded(slice, slice->reportedFrequency(), TuneIntent::RevealOffscreen,
+                                "default-slice-reclaimed");
+    });
     connect(&m_radioModel, &RadioModel::sliceRemoved,
             this, &MainWindow::onSliceRemoved);
     // A removed TX slice hands a radio-wide span control to the fallback

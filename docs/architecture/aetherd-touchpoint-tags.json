@@ -1799,6 +1799,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/ReceiveDspActionPolicy.h": {
+  "tag": "universal",
+  "note": "Pure availability rule for receive-DSP control actions: capability snapshot plus the slice mode in canonical spelling. Radio-family-neutral, no QObject, no I/O, no wire commands.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/VoiceKeyerController.h": {
   "tag": "universal",
   "note": "Owns the client-side voice keyer and everything it needs to run (RFC #4214): the keyer, its transmit route, the on-air transmitter, the preview player and the persisted source choice. Resolves which keyer the panel drives - radio DVK or local - so the UI needs only the VoiceKeyer interface. This is where the radio enters; LocalVoiceKeyer itself stays free of RadioModel/AudioEngine so it unit-tests on its own. Engine feature state, no vendor wire.",
@@ -1832,6 +1838,12 @@
  "core/LinuxInstall.h": {
   "tag": "ui-support",
   "note": "App self-update on Linux: the install --install makes and the switch to a staged release after its self-test; pure client plumbing, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/BundledRuntime.h": {
+  "tag": "ui-support",
+  "note": "Process environment on Linux: keeps the C++ runtime AppRun put on LD_LIBRARY_PATH away from programs the app starts and gives it back to the tree's own binaries; pure client plumbing, no radio state.",
   "split": "",
   "confidence": "high"
  },

@@ -69,6 +69,7 @@ struct SmartLinkClientTestAccess {
             && client.m_refreshToken.isEmpty() && client.m_readBuffer.isEmpty();
     }
     static quint64 generation(const SmartLinkClient& client) { return client.m_authGeneration; }
+    static quint64 autoLoginAttempts(const SmartLinkClient& client) { return client.m_autoLoginAttempts; }
     static bool retained(const SmartLinkClient& client) { return client.m_sessionCredentials.value("legacy") == "test-legacy"; }
     static void finishRefresh(SmartLinkClient& client, QNetworkReply* reply, quint64 generation)
     {
@@ -730,7 +731,7 @@ int main(int argc, char** argv)
                                              station).value("connections").toArray();
         };
         const QJsonArray otherBefore = connections(other);
-        reconnect.setConnected(true);
+        reconnect.setConnected(true, QStringLiteral("icom:192.0.2.42"));
         const QJsonArray saved = connections(home);
         const QJsonObject entry = ConnectionWorkspace::find(saved, "frozen-manual");
         check("saved Icom reconnect updates one path in the original Location",
@@ -1051,6 +1052,40 @@ int main(int argc, char** argv)
             check("a bound Icom radio reads its own saved password before AETHER_ICOM_PASSWORD",
                   connects.isEmpty() && readingSaved);
         }
+    }
+    {
+        // A fresh profile with no SmartLink account must not probe the OS
+        // keychain on startup; a profile with a saved account still auto-logs in.
+        const QJsonObject savedState = ConnectionWorkspace::load();
+        QJsonObject freshState = savedState;
+        freshState["accounts"] = QJsonArray{};
+        freshState["selectedAccount"] = QString();
+        ConnectionWorkspace::save(freshState);
+
+        ConnectionPanel freshPanel;
+        SmartLinkClient freshClient;
+        freshPanel.setSmartLinkClient(&freshClient);
+        check("fresh profile without SmartLink accounts does not call tryAutoLogin",
+              SmartLinkClientTestAccess::autoLoginAttempts(freshClient) == 0);
+        freshPanel.setSmartLinkClient(nullptr);
+
+        const QString savedAccountId(64, QLatin1Char('c'));
+        QJsonObject withAccount = freshState;
+        withAccount["accounts"] = QJsonArray{
+            QJsonObject{{"id", savedAccountId}, {"name", "Saved op"}, {"email", "op@example.invalid"}}
+        };
+        withAccount["selectedAccount"] = savedAccountId;
+        ConnectionWorkspace::save(withAccount);
+
+        ConnectionPanel savedPanel;
+        SmartLinkClient savedClient;
+        savedPanel.setSmartLinkClient(&savedClient);
+        check("profile with a saved SmartLink account selects it and attempts auto-login",
+              savedClient.accountId() == savedAccountId
+              && SmartLinkClientTestAccess::autoLoginAttempts(savedClient) == 1);
+        savedPanel.setSmartLinkClient(nullptr);
+
+        ConnectionWorkspace::save(savedState);
     }
 #ifdef HAVE_WEBSOCKETS
     {

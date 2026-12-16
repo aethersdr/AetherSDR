@@ -253,6 +253,9 @@ public:
     bool transmitFrequencyCheck() const { return m_transmitFrequencyCheck; }
     void setTransmitFrequencyCheck(bool on);
     bool  isRadioTransmitting() const { return m_radioTransmitting; }
+    // True from a session's teardown until the next connect: transmit
+    // admission is closed for that whole span.
+    bool  isTxSessionClosing() const { return m_txSessionClosing; }
     // True when the interlock's tx_client_handle is this client (or has
     // never been reported) — false only when another client provably owns
     // the transmitter. See the interlock status parse.
@@ -1167,6 +1170,8 @@ public:
     bool setTxTimeoutSettings(const TxTimeoutSettings& settings);
     // True after an expiry until every input has released and the radio is idle.
     bool txTimeoutLatched() const { return m_txTimeout.latched(); }
+    // Prune released producers before a transmit preflight uses the latch.
+    bool refreshTxTimeoutLatch();
     // An input's explicit off (TCI trx false, CAT RX, rigctl T 0, a footswitch
     // edge): always that producer letting go of the time-out latch, whatever
     // became of its request. Any request of the producer will do. Keys nothing.
@@ -1549,6 +1554,8 @@ signals:
     // for CWX, which drive the sidetone gate themselves.
     void cwKeyDownChanged(bool down);
     void sliceAdded(SliceModel* slice);
+    // A default create reused a staged model. Its UI is already wired.
+    void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
@@ -1911,8 +1918,15 @@ public:
     // Capture when binding an operator control; never refresh a stale intent at dispatch.
     quint64 receiveControlSession() const { return m_receiveControlGeneration; }
     QString dspParameterResetUnavailableReason(const SliceModel* source, quint64 session,
-                                               DspParameterResetTarget target) const;
-    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target);
+                                               DspParameterResetTarget target,
+                                               const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameterReset(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                  const RadioControlCompletion& completion = {});
+    QString dspParameterUnavailableReason(const SliceModel* source, quint64 session,
+                                          std::optional<DspParameter> parameter = std::nullopt,
+                                          const RadioCapabilities* snapshot = nullptr) const;
+    bool requestDspParameter(SliceModel* source, quint64 session, const DspParameterRequest& request,
+                             const RadioControlCompletion& completion = {});
     // SmartSDR protocol version from the V line (e.g. "1.4.0.0"), empty until connected
     QString protocolVersion() const { return m_protocolVersion; }
 
@@ -1930,6 +1944,10 @@ private slots:
                                 const SpectrumCoverage& coverage);
 
 private:
+    RadioControlFence dspCommandFence(SliceModel* source, quint64 session, DspParameterResetTarget target,
+                                       std::optional<DspParameter> parameter,
+                                       const SessionCommandGuard& editGuard = {});
+
     std::optional<bool> m_reportedRadioSpeaker;
     void resetAudioControls();
     void applyAudioStreamDelta(const AudioStreamDelta& delta);
@@ -2511,7 +2529,7 @@ private:
     void dispatchSliceFilter(const SliceFilterRequest& request);
     void dispatchSliceAgc(const SliceAgcRequest& request);
     void dispatchSliceAgcThresholdMode(AgcThresholdMode mode);
-    void refreshAutoAgcThresholdAvailability();
+    void refreshSliceReceiveAvailability();
     void dispatchSliceDsp(const SliceDspRequest& request);
     void dispatchSliceAudio(const SliceAudioRequest& request);
     void dispatchSliceWfmForceMono(bool forceMono);
@@ -3276,7 +3294,12 @@ private:
     quint16  m_wanUdpPort{4991};
     QSet<int>          m_ownedSliceIds;   // slice IDs that belong to our client
     QHash<int, quint32> m_foreignSliceOwners;  // slot id → owning client handle
-    QHash<int, QString> m_reservedSlices;      // slot id → on-radio program (reserveSlice)
+    struct ReservedSlice {
+        QString label;
+        QString panId;
+        double frequencyMhz{0.0};
+    };
+    QHash<int, ReservedSlice> m_reservedSlices;
     QHash<int, int>    m_reservedDax;         // reserved slot id → its DAX channel, as the radio reports
     RegistrationGate   m_registrationGate;
     QSet<int>          m_automationSliceFixtures; // disconnected bridge fixtures

@@ -281,9 +281,26 @@ void SliceModel::setFilterWidth(int low, int high)
 // send no command (cf. setQsk). The engine drives the actual passband via
 // applyAdaptiveFilter(); the filter edges themselves remain radio-authoritative.
 
+void SliceModel::setAdaptiveFilterAvailable(bool available)
+{
+    if (m_adaptiveFilterAvailable == available) {
+        return;
+    }
+    m_adaptiveFilterAvailable = available;
+    const QPointer<SliceModel> alive(this);
+    if (!available) {
+        setAdaptiveFilterEnabled(false);
+    }
+    if (alive) {
+        emit adaptiveFilterAvailabilityChanged();
+    }
+}
+
 void SliceModel::setAdaptiveFilterEnabled(bool on)
 {
-    if (m_adaptiveFilterEnabled == on) return;
+    if ((on && !m_adaptiveFilterAvailable) || m_adaptiveFilterEnabled == on) {
+        return;
+    }
     m_adaptiveFilterEnabled = on;
     // Disabling drops any live-fit indication; the engine restores the
     // operator's selected filter separately.
@@ -345,7 +362,7 @@ void SliceModel::setAdaptiveActive(bool on)
 
 void SliceModel::applyAdaptiveFilter(int low, int high)
 {
-    if (refuseOffThread(__func__)) { return; }
+    if (refuseOffThread(__func__) || !m_adaptiveFilterAvailable) { return; }
     if (confirmsControls()) {
         const QPointer<SliceModel> alive(this);
         const quint64 revision = ++m_filterIntentRevision;
@@ -1847,6 +1864,17 @@ void SliceModel::applyChanges(const SliceDelta& d)
         m_chainMode = *d.chainMode;
     }
     const ReceiveObservation previousObservation = m_receiveObservation;
+    bool dspParametersReported = false;
+    for (auto it = d.dspParameters.cbegin(); it != d.dspParameters.cend(); ++it) {
+        if (validDspParameterValue(it.key(), it.value())) {
+            m_dspParameters.insert(it.key(), it.value());
+            m_dspParameterRevisions.insert(it.key(), m_dspParametersRevision + 1);
+            dspParametersReported = true;
+        }
+    }
+    if (dspParametersReported) {
+        ++m_dspParametersRevision;
+    }
     if (d.mode) {
         m_squelchRecoveryAwaitingModeReport = false;
         // A mode change invalidates the old mode's passband. Partial filter
@@ -2578,14 +2606,22 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (chainChanged && m_chainMode == *d.chainMode) {
         emit chainModeChanged(m_chainMode);
     }
+    if (alive && dspParametersReported) {
+        emit dspParametersChanged();
+    }
 }
 
 void SliceModel::invalidateFrequencyObservation()
 {
+    const QPointer<SliceModel> alive(this);
     ++m_receiveSessionGeneration;
+    m_dspParameters.clear();
+    m_dspParameterRevisions.clear();
+    ++m_dspParametersRevision;
     m_agcThresholdMode.reset();
     m_automaticAgcThresholdPending = false;
     emit agcThresholdModeChanged();
+    if (!alive) { return; }
     for (auto& feature : m_dspIntentRevisions) {
         for (quint64& revision : feature) {
             ++revision;
@@ -2608,12 +2644,15 @@ void SliceModel::invalidateFrequencyObservation()
     if (m_receiveObservation != ReceiveObservation{}) {
         m_receiveObservation = {};
         emit receiveObservationChanged();
+        if (!alive) { return; }
     }
     if (m_frequencyReportedKnown) {
         m_frequencyReportedKnown = false;
         m_reportedFrequency = 0.0;
         emit frequencyReported();
+        if (!alive) { return; }
     }
+    emit dspParametersChanged();
 }
 
 void SliceModel::applyRecalledStepHz(int hz)

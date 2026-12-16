@@ -81,15 +81,6 @@ extern "C" void aether_vocoder_flush_lists(void)
     thumbDV_flushLists();
 }
 
-extern "C" unsigned int aether_vocoder_encode(FT_HANDLE handle,
-                                              short* speech_in,
-                                              unsigned char* packet_out,
-                                              unsigned int num_samples)
-{
-    return static_cast<unsigned int>(
-        thumbDV_encode(handle, speech_in, packet_out, static_cast<uint8>(num_samples)));
-}
-
 extern "C" int aether_vocoder_submit_encode(FT_HANDLE handle,
                                               const short* speech_in,
                                               unsigned int num_samples,
@@ -126,11 +117,6 @@ extern "C" unsigned int aether_vocoder_pending_encode_requests(void)
     return thumbDV_pendingEncodeRequests();
 }
 
-extern "C" unsigned int aether_vocoder_available_encoded_responses(void)
-{
-    return thumbDV_availableEncodedResponses();
-}
-
 extern "C" unsigned int aether_vocoder_encode_outstanding(void)
 {
     return thumbDV_encodeOutstanding();
@@ -141,11 +127,6 @@ extern "C" void aether_vocoder_decode(FT_HANDLE handle,
                                       unsigned int bytes_in_packet)
 {
     thumbDV_decode(handle, packet_in, static_cast<uint8>(bytes_in_packet));
-}
-
-extern "C" int aether_vocoder_get_decode_list_buffering(void)
-{
-    return thumbDV_getDecodeListBuffering();
 }
 
 extern "C" int aether_vocoder_unlink_audio(short* speech_out)

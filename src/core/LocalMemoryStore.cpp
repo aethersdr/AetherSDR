@@ -41,6 +41,7 @@ QJsonObject entryToJson(const MemoryEntry& m)
     o["dtcsTxReverse"] = m.dtcsTxReverse;
     o["dtcsRxReverse"] = m.dtcsRxReverse;
     o["recallable"] = m.recallable;
+    if (m.hasSquelch) { o["hasSquelch"] = true; }
     o["squelch"] = m.squelch;
     o["squelchLevel"] = m.squelchLevel;
     o["rxFilterLow"] = m.rxFilterLow;
@@ -76,6 +77,7 @@ MemoryEntry entryFromJson(const QJsonObject& o)
     m.dtcsTxReverse = o.value("dtcsTxReverse").toBool(m.dtcsTxReverse);
     m.dtcsRxReverse = o.value("dtcsRxReverse").toBool(m.dtcsRxReverse);
     m.recallable = o.value("recallable").toBool(m.recallable);
+    m.hasSquelch = o.value("hasSquelch").toBool(false);
     m.squelch = o.value("squelch").toBool(m.squelch);
     m.squelchLevel = o.value("squelchLevel").toInt(m.squelchLevel);
     m.rxFilterLow = o.value("rxFilterLow").toInt(m.rxFilterLow);

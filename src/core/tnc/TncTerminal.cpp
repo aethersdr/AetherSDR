@@ -1586,29 +1586,4 @@ void TncTerminal::setLogging(bool on)
     emit stateChanged();
 }
 
-QString charsetName(AnsiTerminalBuffer::Charset charset)
-{
-    switch (charset) {
-    case AnsiTerminalBuffer::Charset::Cp437:
-        return QStringLiteral("CP437");
-    case AnsiTerminalBuffer::Charset::Utf8:
-        return QStringLiteral("UTF8");
-    case AnsiTerminalBuffer::Charset::Latin1:
-        return QStringLiteral("LATIN1");
-    }
-    return QStringLiteral("CP437");
-}
-
-QString sanitizeCallForCompletion(const QString& raw)
-{
-    QString out;
-    out.reserve(raw.size());
-    for (QChar ch : raw) {
-        if (ch.unicode() >= 0x20 && ch.unicode() < 0x7F) {
-            out.append(ch);
-        }
-    }
-    return out;
-}
-
 } // namespace AetherSDR

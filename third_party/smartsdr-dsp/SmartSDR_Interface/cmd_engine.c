@@ -60,12 +60,11 @@ static struct termios old, new;		// For Terminal IO
 //#include "client_manager.h"
 //#include "radio.h"
 
-char *CMD_UNRECOGNIZED	= "Unrecognized command \"%s\".\r\n";
-
 // Command Function Pointer called by the interpreter.
 typedef uint32 handler(int, int, char**);
 
 static char PrevLine[80];
+static char aether_getch(void);
 
 typedef struct _command_def
 {
@@ -313,57 +312,40 @@ void get_line(char * line, int maxlen)
 
 
 /* *****************************************************************************
- *  getch() and getche() functionality for UNIX,
+ *  getch() functionality for UNIX,
  * 	based on termios (terminal handling functions)
  *
  *  This code snippet was written by Wesley Stessens (wesley@ubuntu.com)
  *  It is released in the Public Domain.
  */
 
-/* Initialize new terminal i/o settings */
 #ifdef _WIN32
-void initTermios(int echo) {
-    (void)echo;
-}
-
-void resetTermios(void) {
-}
-
-char aether_getch_impl(int echo) {
-    return (char)(echo ? _getche() : _getch());
+static char aether_getch(void) {
+    return (char)_getch();
 }
 #else
-void initTermios(int echo) {
+/* Initialize new terminal i/o settings */
+static void initTermios(void) {
     int n = tcgetattr(0, &old); /* grab old terminal i/o settings */
 	if (n == -1) return;
 
     new = old; /* make new settings same as old settings */
     new.c_lflag &= ~ICANON; /* disable buffered i/o */
-    new.c_lflag &= echo ? ECHO : ~ECHO; /* set echo mode */
+    new.c_lflag &= ~ECHO; /* disable terminal echo */
     tcsetattr(0, TCSANOW, &new); /* use these new terminal i/o settings now */
 }
 
 /* Restore old terminal i/o settings */
-void resetTermios(void) {
+static void resetTermios(void) {
 	tcsetattr(0, TCSANOW, &old);
 }
 
-/* Read 1 character - echo defines echo mode */
-char aether_getch_impl(int echo) {
+/* Read 1 character without echo */
+static char aether_getch(void) {
     char ch;
-    initTermios(echo);
+    initTermios();
     ch = (char)getchar();
     resetTermios();
     return ch;
 }
 #endif
-
-/* Read 1 character without echo */
-char aether_getch(void) {
-    return aether_getch_impl(0);
-}
-
-/* Read 1 character with echo */
-char aether_getche(void) {
-    return aether_getch_impl(1);
-}

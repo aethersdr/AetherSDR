@@ -218,6 +218,8 @@ void AdaptiveFilterControls::setSlice(SliceModel* slice)
         if (m_slice) savePrefs(m_slice);
         updateVisibility();
     });
+    connect(slice, &SliceModel::adaptiveFilterAvailabilityChanged,
+            this, &AdaptiveFilterControls::updateVisibility);
     if (m_minLow) connect(slice, &SliceModel::adaptiveMinLowCutChanged, this, [this](int hz) {
         QSignalBlocker b(m_minLow); m_minLow->setCurrentIndex(std::max(0, m_minLow->findData(hz)));
     });
@@ -242,6 +244,14 @@ void AdaptiveFilterControls::setSlice(SliceModel* slice)
 
 void AdaptiveFilterControls::updateVisibility()
 {
+    if (m_chk) {
+        const bool available = !m_slice || m_slice->adaptiveFilterAvailable();
+        const QString reason = available ? QString() : tr("Automatic fitting would change a saved filter slot on this radio.");
+        m_chk->setEnabled(available);
+        m_chk->setToolTip(reason);
+        m_chk->setAccessibleDescription(available
+            ? tr("Automatically fit the SSB RX passband to the received signal width") : reason);
+    }
     // Bounds/presets are only meaningful when the feature is on. Driven from the
     // slice (source of truth) so it stays correct even when enabled is toggled
     // programmatically (e.g. the engine disabling adaptive on a manual edit).
