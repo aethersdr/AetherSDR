@@ -692,6 +692,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
             .hasPaCurrentTelemetry = true,
         },
         .powerOn = PowerOnProfile{150, 0xE1, 10000},
+        .remoteStandbyItem = 146,
         .civRecovery = CivRecoveryProfile{1000, 3},
         .memory = MemoryProfile{MemoryDialect::Ic9700, 1, 3, 1, 99, false, "Band"},
         .networkConfiguration = NetworkConfigurationProfile{139, 140, 141, 144},

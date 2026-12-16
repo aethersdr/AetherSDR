@@ -893,8 +893,13 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
 
 void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+    if (!request.requestStandby || !m_connected) {
+        disconnectRadio();
+        return;
+    }
     const auto standbyItem = profileFor(*m_model).remoteStandbyItem;
-    if (!request.requestStandby || !m_connected || !standbyItem) {
+    if (!standbyItem) {
+        emit disconnectStatus(tr("Icom standby skipped. Remote standby is not supported on this model."));
         disconnectRadio();
         return;
     }
