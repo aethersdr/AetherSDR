@@ -126,6 +126,8 @@ Local changes:
   An unkey before the default 250 ms preamble completes is explicitly aborted:
   firmware returns to READY too soon to finish the protected header, so no stale
   vocoder or framing data is allowed into the next transmission.
+- Validated the AMBE and PCM reply fields and sizes before queueing incoming
+  ThumbDV media.
 - Finite-checked and saturated the 24-to-8 kHz ThumbDV encoder input to signed
   16-bit PCM, and surfaced waveform VITA send failures instead of discarding
   the listener-send result.

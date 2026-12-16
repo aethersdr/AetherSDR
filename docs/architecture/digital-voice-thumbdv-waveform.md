@@ -254,6 +254,11 @@ The serial reader applies one monotonic 100 ms deadline from the start of a
 response read through the final payload byte. A timeout uses the same device
 recovery path as other serial read failures.
 
+The reader validates CHAND and SPEECHD before crediting a reply to a request.
+D-STAR CHAND contains 72 bits and SPEECHD carries 160 signed 16-bit samples
+with a one-byte count. A complete optional DCMODE field may follow SPEECHD.
+A malformed reply starts serial recovery before any media is queued.
+
 VITA packet counters are maintained per output stream ID and wrap modulo 16, as
 required by the four-bit VITA packet-count field. RX and TX stream traffic no
 longer consume one shared sequence. The UDP listener rejects packets shorter
