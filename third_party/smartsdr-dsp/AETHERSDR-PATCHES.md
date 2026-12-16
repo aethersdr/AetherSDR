@@ -46,8 +46,8 @@ Local changes:
   listeners still use the Ethernet frame size to bound UDP receive buffers.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
-- Added an Apple-only unnamed semaphore shim because Darwin exposes `sem_init`
-  but does not provide usable unnamed POSIX semaphores.
+- Added an Apple-only shim for unnamed POSIX semaphores. The helper resolves
+  these operations through the shim's private symbols.
 - Added `aether_vocoder_backend.*` as a thin ThumbDV-only wrapper for the
   vocoder calls used by the local helper.
 - Removed two unused scheduler vocoder sample buffers and unused circular
@@ -56,6 +56,8 @@ Local changes:
   helper: widened command argument loops, promoted buffer byte-count
   multiplication before allocation/copy, matched printf format types, and opened
   the waveform config directly instead of checking it with `stat()` first.
+- Reserve a command's reply state and semaphore before sending it, and
+  return a local error if either reservation fails.
 - Applied additional runtime hardening to compiled helper code: clamped VITA
   waveform payload copies to the fixed HAL receive buffer capacity, clamped
   command token counts before argv termination, and made serial `FT_Write` retry
@@ -82,6 +84,8 @@ Local changes:
   D-STAR startup, TX voice/output, end-pattern, tail-flush, RX reset, and
   AMBE/audio activity diagnostics. Set `AETHER_DSTAR_VERBOSE_RX_IDLE_DIAG=1`
   when the raw idle RX buffer cadence is needed.
+- Wait for POSIX shutdown signals on the main thread and exit with success on
+  a deliberate stop.
 - Fixed the local helper's end-of-transmission setter so key-up can clear a
   prior unkey request instead of leaving the global end flag stuck true.
 - Fixed the local helper scheduler so RX buffers delivered during an active TX
@@ -126,6 +130,7 @@ Local changes:
   vocoder requests by generation to reject stale responses across TX/RX
   transitions, made response validation/insertion atomic with queue flushing,
   and reset old request state after a serial-device reconnect.
+- Apply one monotonic 100 ms deadline to the ThumbDV packet header and payload.
 - Maintained VITA packet counts per output stream, rejected malformed slow-data
   message indices and malformed header chunk lengths, rejected undersized RX
   AMBE output buffers, rejected short/non-128-sample waveform VITA input, and
@@ -157,6 +162,8 @@ Local changes:
 - Trimmed config-file line endings so blank lines are not transmitted as
   malformed API commands, and added an opt-in setup trace for correlating
   waveform commands with radio responses and assigned stream IDs.
+- Preserve the subsecond part of the clock when starting a SmartSDR command
+  response wait, and reuse the same deadline after a signal interruption.
 - Build only the local helper executable; the historical Windows GUI,
   `.ssdr_waveform` package, IDE metadata, and binary artifacts are not vendored.
 - Removed the dormant HAL stream report from `hal_listener.c` and

@@ -31,12 +31,13 @@
  *
  * ************************************************************************** */
 
-#include <semaphore.h>
 #include <unistd.h>
+#include <stdlib.h>
 
 #include <sys/prctl.h>
 
 #include "common.h"
+#include "aether_sem_compat.h"
 #include "digital_voice_mode_registry.h"
 #include "discovery_client.h"
 #include "hal_listener.h"
@@ -66,7 +67,8 @@ void api_setHandle(uint32 handle)
 
 void SmartSDR_API_Shutdown(void)
 {
-    tc_abort();
+    // This helper process owns the serial device and all waveform sockets.
+    exit(EXIT_SUCCESS);
 }
 
 void* _console_thread(void* param)

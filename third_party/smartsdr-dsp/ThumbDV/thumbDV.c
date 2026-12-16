@@ -54,6 +54,7 @@
 #include <netinet/in.h>
 
 #include "common.h"
+#include "aether_sem_compat.h"
 #include "datatypes.h"
 #include "hal_buffer.h"
 
@@ -784,49 +785,72 @@ int thumbDV_probeConfiguredSerial( void )
     return 0;
 }
 
-int thumbDV_processSerial( FT_HANDLE handle )
+static FT_STATUS _thumbDVCheckResponseDeadline( const struct timespec* deadline,
+                                                const char* timeout_message )
 {
-    unsigned char buffer[BUFFER_LENGTH] = {0};
-    unsigned int respLen;
+    struct timespec now;
+    if ( clock_gettime( CLOCK_MONOTONIC, &now ) != 0 ) {
+        _thumbDVSetLastError( "Unable to read the DV3000 response clock: %s",
+                              strerror( errno ) );
+        return FT_OTHER_ERROR;
+    }
+    if ( now.tv_sec > deadline->tv_sec
+         || ( now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec ) ) {
+        output( "%s\n", timeout_message );
+        _thumbDVSetLastError( "%s", timeout_message );
+        return FT_OTHER_ERROR;
+    }
+    return FT_OK;
+}
 
-    unsigned char packet_type;
-    FT_STATUS status = FT_OK;
-    DWORD rx_bytes = 0;
-    DWORD tx_bytes = 0 ;
-    DWORD event_word = 0;
-    uint32 max_us_sleep = 100000; // 100 ms
-    uint32 us_slept = 0;
+static FT_STATUS _thumbDVWaitForSerialBytes( FT_HANDLE handle, DWORD needed,
+                                            const struct timespec* deadline,
+                                            const char* timeout_message )
+{
 #ifdef _WIN32
     const uint32 poll_sleep_us = 1000U;
 #else
     const uint32 poll_sleep_us = 100U;
 #endif
-    do
-    {
-        status = FT_GetStatus(handle, &rx_bytes, &tx_bytes, &event_word);
-
-        if ( rx_bytes >= AMBE3000_HEADER_LEN )
-            break;
-
-        usleep(poll_sleep_us);
-
-        us_slept += poll_sleep_us;
-
-        if ( us_slept > max_us_sleep )
-        {
-            output("TimeOut #1\n");
-            _thumbDVSetLastError( "Timed out waiting for a DV3000 packet header" );
-            return FT_OTHER_ERROR;
+    for ( ;; ) {
+        DWORD available = 0;
+        const FT_STATUS status = FT_GetStatus( handle, &available, NULL, NULL );
+        if ( status != FT_OK ) {
+            _thumbDVSetLastError( "Unable to query the ThumbDV receive queue (status %lu): %s",
+                                  (unsigned long)status, AetherSerial_GetLastError() );
+            return status;
         }
+        const FT_STATUS deadline_status = _thumbDVCheckResponseDeadline( deadline, timeout_message );
+        if ( deadline_status != FT_OK || available >= needed ) {
+            return deadline_status;
+        }
+        usleep( poll_sleep_us );
+    }
+}
 
-    } while (rx_bytes < AMBE3000_HEADER_LEN && status == FT_OK );
-
+int thumbDV_processSerial( FT_HANDLE handle )
+{
+    unsigned char buffer[BUFFER_LENGTH] = {0};
+    DWORD rx_bytes = 0;
+    struct timespec deadline;
+    if ( clock_gettime( CLOCK_MONOTONIC, &deadline ) != 0 ) {
+        _thumbDVSetLastError( "Unable to read the DV3000 response clock: %s",
+                              strerror( errno ) );
+        return FT_OTHER_ERROR;
+    }
+    const long response_timeout_ns = 100000000L;
+    deadline.tv_nsec += response_timeout_ns;
+    if ( deadline.tv_nsec >= 1000000000L ) {
+        ++deadline.tv_sec;
+        deadline.tv_nsec -= 1000000000L;
+    }
+    const char* header_timeout = "Timed out waiting for a DV3000 packet header";
+    const char* payload_timeout = "Timed out waiting for a complete DV3000 packet";
+    FT_STATUS status = _thumbDVWaitForSerialBytes( handle, AMBE3000_HEADER_LEN,
+                                                  &deadline, header_timeout );
     if ( status != FT_OK ) {
-        _thumbDVSetLastError( "Unable to query the ThumbDV receive queue (status %lu): %s",
-                              (unsigned long)status, AetherSerial_GetLastError() );
         return status;
     }
-
     status = FT_Read(handle, buffer, AMBE3000_HEADER_LEN, &rx_bytes);
 
     if ( status != FT_OK || rx_bytes != AMBE3000_HEADER_LEN)
@@ -842,6 +866,10 @@ int thumbDV_processSerial( FT_HANDLE handle )
         }
         return 1;
     }
+    status = _thumbDVCheckResponseDeadline( &deadline, header_timeout );
+    if ( status != FT_OK ) {
+        return status;
+    }
 
     if ( buffer[0U] != AMBE3000_START_BYTE ) {
         output( ANSI_RED "ThumbDV: unknown byte from the DV3000, 0x%02X\n" ANSI_WHITE, buffer[0U] );
@@ -850,7 +878,7 @@ int thumbDV_processSerial( FT_HANDLE handle )
         return FT_OTHER_ERROR;
     }
 
-    respLen = buffer[1U] * 256U + buffer[2U];
+    unsigned int respLen = buffer[1U] * 256U + buffer[2U];
     if ( respLen > BUFFER_LENGTH - AMBE3000_HEADER_LEN ) {
         output( ANSI_RED "ThumbDV: serial packet too large, len=%u max=%u\n" ANSI_WHITE,
                 respLen, BUFFER_LENGTH - AMBE3000_HEADER_LEN );
@@ -858,33 +886,10 @@ int thumbDV_processSerial( FT_HANDLE handle )
         return FT_OTHER_ERROR;
     }
 
-    us_slept = 0;
-    do
-    {
-        status = FT_GetStatus(handle, &rx_bytes, &tx_bytes, &event_word);
-
-        if ( rx_bytes >= respLen )
-            break;
-
-        usleep(poll_sleep_us);
-
-        us_slept += poll_sleep_us ;
-
-        if ( us_slept > max_us_sleep )
-        {
-            output("TimeOut #2 \n");
-            _thumbDVSetLastError( "Timed out waiting for a complete DV3000 packet" );
-            return FT_OTHER_ERROR;
-        }
-
-    } while (rx_bytes < respLen && status == FT_OK);
-
+    status = _thumbDVWaitForSerialBytes( handle, respLen, &deadline, payload_timeout );
     if ( status != FT_OK ) {
-        _thumbDVSetLastError( "Unable to query the ThumbDV receive queue (status %lu): %s",
-                              (unsigned long)status, AetherSerial_GetLastError() );
         return status;
     }
-
     status = FT_Read(handle, buffer + AMBE3000_HEADER_LEN , respLen, &rx_bytes);
 
     if ( status != FT_OK || rx_bytes != respLen )
@@ -900,10 +905,14 @@ int thumbDV_processSerial( FT_HANDLE handle )
         }
         return FT_OTHER_ERROR;
     }
+    status = _thumbDVCheckResponseDeadline( &deadline, payload_timeout );
+    if ( status != FT_OK ) {
+        return status;
+    }
 
     respLen += AMBE3000_HEADER_LEN;
 
-    packet_type = buffer[3];
+    const unsigned char packet_type = buffer[3];
 
     //thumbDV_dump("Serial data", buffer, respLen);
     if ( packet_type == AMBE3000_CTRL_PKT_TYPE ) {
@@ -1007,8 +1016,6 @@ int thumbDV_unlinkAudio(short * speech_out)
 }
 
 void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in_packet ) {
-    uint32 i = 0;
-
     unsigned char full_packet[15] = {0};
 
     if ( packet_in != NULL && bytes_in_packet >= THUMBDV_DSTAR_AMBE_BYTES && handle != NULL ) {
@@ -1018,11 +1025,7 @@ void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in
         full_packet[3] = 0x01;
         full_packet[4] = 0x01;
         full_packet[5] = 0x48;
-        uint32 j = 0;
-
-        for ( i = 0, j = 8  ; i < 9 ; i++ , j-- ) {
-            full_packet[i + 6] = packet_in[i];
-        }
+        memcpy( full_packet + 6U, packet_in, THUMBDV_DSTAR_AMBE_BYTES );
 
 //        thumbDV_dump("Just AMBE", packet_in, 9);
 //        thumbDV_dump("Encoded packet:", full_packet, 15);

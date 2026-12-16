@@ -34,7 +34,6 @@
 
 #include <stdlib.h>
 #include <pthread.h>
-#include <semaphore.h>
 #include <string.h>		// for memset
 #include <unistd.h>
 #include <fcntl.h>
@@ -47,6 +46,7 @@
 #include "common.h"
 #include "aether_buffer_queue.h"
 #include "aether_dstar_protocol.h"
+#include "aether_sem_compat.h"
 #include "aether_smartsdr_command.h"
 #include "datatypes.h"
 #include "hal_buffer.h"
@@ -94,15 +94,19 @@ enum {
 };
 
 static void _dsp_convertBufEndian( BufferDescriptor buf_desc ) {
-    int i;
-
-    if ( buf_desc->sample_size != 8 ) {
-        //TODO: horrendous error here
+    if ( buf_desc->sample_size != 2U * sizeof( uint32 ) ) {
         return;
     }
 
-    for ( i = 0; i < buf_desc->num_samples * 2; i++ )
-        ( ( int32 * )buf_desc->buf_ptr )[i] = htonl( ( ( int32 * )buf_desc->buf_ptr )[i] );
+    unsigned char* bytes = buf_desc->buf_ptr;
+    const size_t word_count = (size_t)buf_desc->num_samples * 2U;
+    for ( size_t i = 0U; i < word_count; i++ ) {
+        uint32 bits;
+        memcpy( &bits, bytes, sizeof( bits ) );
+        bits = ntohl( bits );
+        memcpy( bytes, &bits, sizeof( bits ) );
+        bytes += sizeof( bits );
+    }
 }
 
 static BufferDescriptor _WaveformList_UnlinkHead( void ) {
@@ -1081,7 +1085,6 @@ static void * _sched_waveform_thread( void * param ) {
     uint32 dstar_rx_zero_output_buffer_count = 0;
     uint32 dstar_tx_input_buffer_count = 0;
     uint32 dstar_tx_output_buffer_count = 0;
-    uint32 dstar_tx_zero_output_buffer_count = 0;
     uint32 dstar_tx_voice_frame_count = 0;
     uint32 dstar_tx_null_voice_frame_count = 0;
     uint32 dstar_tx_pcm_clip_count = 0U;
@@ -1858,8 +1861,6 @@ static void * _sched_waveform_thread( void * param ) {
                                             _tx_sample_gain,
                                             cfbContains( TX4_cb ) );
                                 }
-                            } else {
-                                dstar_tx_zero_output_buffer_count++;
                             }
 
                             dstar_tx_null_voice_frame_count =
