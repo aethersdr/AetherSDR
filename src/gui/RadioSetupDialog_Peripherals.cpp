@@ -1647,6 +1647,18 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
     telRow->addWidget(telLabel);
     telRow->addWidget(tel, 1);
     form->addLayout(telRow);
+    // Setting telemetry writes 21 16 to the tuner, so it follows control
+    // writes: dimmed with the reason while they are off.
+    const QString telTip = tel->toolTip();
+    auto syncTel = [tel, telLabel, telTip](bool on) {
+        tel->setEnabled(on);
+        telLabel->setEnabled(on);
+        tel->setToolTip(on ? telTip
+                           : RadioSetupDialog::tr("Setting telemetry writes to the tuner, so it needs Allow control writes. "
+                                "With control writes off the tuner's own setting is used."));
+    };
+    syncTel(saved.allowControl);
+    connect(control, &QCheckBox::toggled, this, syncTel);
 
     auto* layout = qobject_cast<QVBoxLayout*>(ui.page->layout());
     if (layout) {
