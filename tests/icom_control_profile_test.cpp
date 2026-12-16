@@ -2,6 +2,7 @@
 // broader radio_capability_gating_test retirement (#5452, recovery #5443).
 // No connectRadio(), event-loop waits, sockets or firmware peer: the session
 // is unstarted and frames/state are injected through the existing test seam.
+#include "core/backends/ModelControlRequest.h"
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomScope.h"
 #include "core/backends/icom/IcomSession.h"
@@ -43,6 +44,8 @@ struct IcomCivBackendTestAccess {
         backend.m_connected = true;
         backend.m_sessionGeneration = 1;
         CivFrame frame;
+        frame.from = backend.m_model->civAddress;
+        frame.to = kControllerAddress;
         frame.cmd = 0x14;
         frame.hasSub = true;
         frame.sub = 0x09;
@@ -415,6 +418,16 @@ static void check(bool ok, const char* what)
     }
 }
 
+class IcomWithoutTextKeying final : public icom::IcomCivBackend {
+public:
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps = IcomCivBackend::capabilities();
+        caps.hasRadioSideCwKeyer = false;
+        return caps;
+    }
+};
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile settings(QStringLiteral("icom_control_profile_test"));
@@ -423,6 +436,99 @@ int main(int argc, char** argv)
     }
     QCoreApplication app(argc, argv);
     using namespace AetherSDR::icom;
+    {
+        using Field = TransmitControlRequest::Field;
+        struct Setting {
+            TransmitControlRequest request;
+            const char* frame;
+        };
+        const Setting commands[] = {
+            {{Field::CwSpeed, 28}, "14 0c 01 34"},
+            {{Field::CwPitch, 600}, "14 09 01 28"},
+            {{Field::CwBreakIn, true}, "16 47 01"},
+        };
+        const IcomModel* model = modelForName("IC-9700");
+        check(model != nullptr, "the IC-9700 resolves for physical CW settings");
+        if (model) {
+            for (const Setting& setting : commands) {
+                IcomWithoutTextKeying backend;
+                IcomCivBackendTestAccess::prepareSession(backend, *model);
+                check(backend.requestTransmitControl(setting.request, TunePowerContext::Deferred)
+                          == ReceiveDispatch::Dispatched,
+                      "physical CW settings are dispatched when text keying is unavailable");
+                IcomCivBackendTestAccess::dispatchReady(backend);
+                check(IcomCivBackendTestAccess::lastOutboundCiv(backend)
+                          == QString::fromLatin1(setting.frame),
+                      "physical CW settings send the documented CI-V command");
+            }
+        }
+
+        for (const char* name : {"IC-705", "IC-9700", "IC-7610", "IC-7760",
+                                 "IC-7851", "IC-7300", "IC-7300MK2", "IC-905"}) {
+            const IcomModel* supported = modelForName(name);
+            check(supported != nullptr, "documented physical CW model resolves");
+            if (!supported) { continue; }
+            IcomCivBackend backend;
+            IcomCivBackendTestAccess::selectModel(backend, *supported);
+            const RadioCapabilities caps = backend.capabilities();
+            const auto limits = caps.cwControlLimits();
+            check(caps.cwKeyerControl && caps.receiveCwPitchControl
+                      && caps.hasRadioSideCwKeyer && limits.minimumWpm == 6
+                      && limits.maximumWpm == 48 && limits.minimumPitchHz == 300
+                      && limits.maximumPitchHz == 900,
+                  "documented models declare the physical CW limits independently of CWK");
+        }
+
+        const IcomModel* receiveOnly = modelForName("IC-7110");
+        check(receiveOnly != nullptr, "the IC-7110 resolves for receive pitch");
+        if (receiveOnly) {
+            for (const Setting& setting : commands) {
+                IcomCivBackend backend;
+                IcomCivBackendTestAccess::prepareSession(backend, *receiveOnly);
+                const bool receivePitch = setting.request.field == Field::CwPitch;
+                const auto expected = receivePitch ? ReceiveDispatch::Dispatched
+                                                   : ReceiveDispatch::Unsupported;
+                check(backend.requestTransmitControl(setting.request, TunePowerContext::Deferred)
+                          == expected,
+                      "the receive-only IC-7110 accepts CW pitch alone");
+                IcomCivBackendTestAccess::dispatchReady(backend);
+                const auto frame = receivePitch ? QString::fromLatin1(setting.frame) : QString{};
+                check(IcomCivBackendTestAccess::lastOutboundCiv(backend) == frame,
+                      "the receive-only profile writes only the CI-V pitch setting");
+            }
+
+            IcomCivBackend backend;
+            IcomCivBackendTestAccess::prepareSession(backend, *receiveOnly);
+            const RadioCapabilities caps = backend.capabilities();
+            check(!caps.cwKeyerControl && !caps.hasRadioSideCwKeyer && !caps.canTransmit
+                      && caps.receiveCwPitchControl
+                      && caps.receiveCwPitchControl->stepHz == 5,
+                  "the IC-7110 declares receive pitch without TX keyer controls");
+            int pitch = -1;
+            QObject::connect(&backend, &IRadioBackend::transmitChanged,
+                             [&pitch](const TransmitDelta& delta) {
+                if (delta.cwPitch) { pitch = *delta.cwPitch; }
+            });
+            check(backend.requestTransmitControl({Field::CwPitch, 605}, TunePowerContext::Deferred)
+                      == ReceiveDispatch::Dispatched,
+                  "the IC-7110 accepts a 5 Hz pitch detent");
+            IcomCivBackendTestAccess::dispatchReady(backend);
+            check(IcomCivBackendTestAccess::lastOutboundCiv(backend) == QStringLiteral("14 09 01 30"),
+                  "IC-7110 pitch is encoded on the documented register");
+            const auto pitchRead = cmdReadLevel(receiveOnly->civAddress, level::kCwPitch);
+            check(IcomCivBackendTestAccess::queuedFrame(backend, pitchRead),
+                  "the IC-7110 pitch write schedules a readback");
+            IcomCivBackendTestAccess::deliverCwPitch(backend, 130);
+            check(pitch == 605, "IC-7110 pitch readback preserves the 5 Hz detent");
+            IcomCivBackendTestAccess::deliverCwPitch(backend, 256);
+            check(pitch == 605, "IC-7110 ignores pitch readback outside the documented range");
+            IcomCivBackend startup;
+            IcomCivBackendTestAccess::prepareSession(startup, *receiveOnly);
+            IcomCivBackendTestAccess::triggerConnectBurst(startup);
+            check(IcomCivBackendTestAccess::queuedFrame(startup, pitchRead),
+                  "the IC-7110 startup reads the radio's current CW pitch");
+        }
+    }
     {
         FlexBackend flex;
         const RadioCapabilities caps = flex.capabilities();

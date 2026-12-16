@@ -131,6 +131,8 @@ Click **CWK** in the status bar to open the [CWX Panel](./cwx-panel.md). The rad
 
 The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental and follows Icom's CI-V guides. It is **not hardware-confirmed** on those models. The receive-only IC-7110 has no CWK.
 
+The **Pitch**, **Speed**, and **Breakin** controls on the **P/CW** applet use the radio's CW settings. On the receive-only IC-7110, **Pitch** adjusts the receive tone from 300 to 900 Hz in 5 Hz steps.
+
 On MAIN/SUB radios, wait for the **TX** receiver, frequency and CW mode to be confirmed before sending. Changing the transmit receiver cancels text still waiting in AetherSDR. Press **Escape** to stop the radio's keyer.
 
 ### FM repeaters and XFC
@@ -294,7 +296,6 @@ radio never reported as transmitting.
 ## Known issues
 
 - On the IC-7300MK2, transmit audio drops out for about a third of a second roughly every 1.2 seconds while the radio stays keyed ([#6169](https://github.com/aethersdr/AetherSDR/issues/6169)).
-- On the receive-only IC-7110, the CW pitch control has no effect ([#6110](https://github.com/aethersdr/AetherSDR/issues/6110)).
 - On the IC-9700, the panadapter trace can sit on the bottom line and look blank on a quiet band with the preamp off ([#4814](https://github.com/aethersdr/AetherSDR/issues/4814)).
 - In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
 

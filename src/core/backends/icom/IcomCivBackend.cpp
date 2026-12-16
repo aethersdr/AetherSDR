@@ -61,6 +61,10 @@ Q_LOGGING_CATEGORY(lcIcomCiv, "aether.icom.civ")
 constexpr int kMeterTickMs = 10;
 constexpr int kLinkTickMs = 1000;
 constexpr qint64 kStateFreshMs = 5000;
+constexpr RadioCapabilities::CwKeyerControl kIcomCwLimits{
+    .minimumWpm = 6, .maximumWpm = 48, .minimumPitchHz = 300, .maximumPitchHz = 900};
+constexpr int kIcomCwSpeedSpan = kIcomCwLimits.maximumWpm - kIcomCwLimits.minimumWpm;
+constexpr int kIcomCwPitchSpan = kIcomCwLimits.maximumPitchHz - kIcomCwLimits.minimumPitchHz;
 constexpr int kTunerRetrySlots = 20;
 constexpr double kPanDragDeadZoneFraction = 0.01;
 constexpr int kScopeEdgeHoldMs = 1000;
@@ -350,11 +354,23 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.cwTextKeyerName = QStringLiteral("CWK");
     c.cwTextMinWpm = profile.cwTextKeyer ? profile.cwTextKeyer->minWpm : 6;
     c.cwTextMaxWpm = profile.cwTextKeyer ? profile.cwTextKeyer->maxWpm : 48;
-    c.cwSpeedMinWpm = 6;
-    c.cwSpeedMaxWpm = 48;
-    c.cwPitchMinHz = 300;
-    c.cwPitchMaxHz = 900;
-    c.cwPitchStepHz = profile.cwPitchStepHz > 1 ? profile.cwPitchStepHz : 10;
+    RadioCapabilities::CwKeyerControl cw = kIcomCwLimits;
+    if (profile.cwPitchStepHz > 1) {
+        cw.pitchStepHz = profile.cwPitchStepHz;
+    }
+    c.cwSpeedMinWpm = cw.minimumWpm;
+    c.cwSpeedMaxWpm = cw.maximumWpm;
+    c.cwPitchMinHz = cw.minimumPitchHz;
+    c.cwPitchMaxHz = cw.maximumPitchHz;
+    c.cwPitchStepHz = cw.pitchStepHz;
+    if (profile.supports(IcomFeature::CwKeyerControls)) {
+        c.receiveCwPitchControl = ReceiveCwPitchControl{
+            SliceFrequencyControl::Authority::Unknown, cw.minimumPitchHz,
+            cw.maximumPitchHz, cw.pitchStepHz};
+        if (c.canTransmit) {
+            c.cwKeyerControl = cw;
+        }
+    }
     c.cwTextMaxMessageChars = profile.cwTextKeyer
         ? profile.cwTextKeyer->maxMessageChars : 30;
     c.cwTextAllowedCharacters =
@@ -3005,14 +3021,15 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         case level::kCwPitch: {
             TransmitDelta t;
             const int step = profileFor(*m_model).cwPitchStepHz;
-            t.cwPitch = 300 + step * std::lround(
-                static_cast<double>(*raw) * 600.0 / (255.0 * step));
+            t.cwPitch = kIcomCwLimits.minimumPitchHz + step * std::lround(
+                static_cast<double>(*raw) * kIcomCwPitchSpan / (255.0 * step));
             emit transmitChanged(t);
             return;
         }
         case level::kKeySpeed: {
             TransmitDelta t;
-            t.cwSpeed = 6 + std::lround(static_cast<double>(*raw) * 42.0 / 255.0);
+            t.cwSpeed = kIcomCwLimits.minimumWpm
+                + std::lround(static_cast<double>(*raw) * kIcomCwSpeedSpan / 255.0);
             emit transmitChanged(t);
             return;
         }
@@ -5294,11 +5311,17 @@ ReceiveDispatch IcomCivBackend::requestTransmitControl(const TransmitControlRequ
         }
         setTunePower(std::get<int>(request.value)); break;
     case Field::MicGain: setMicGain(std::get<int>(request.value)); break;
-    case Field::CwPitch: case Field::CwSpeed: case Field::CwBreakIn:
-        if (!caps.hasRadioSideCwKeyer) { return ReceiveDispatch::Unsupported; }
-        if (request.field == Field::CwPitch) { setCwPitch(std::get<int>(request.value)); }
-        else if (request.field == Field::CwSpeed) { setCwSpeed(std::get<int>(request.value)); }
-        else { setCwBreakIn(std::get<bool>(request.value)); }
+    case Field::CwPitch:
+        if (!caps.receiveCwPitchControl) { return ReceiveDispatch::Unsupported; }
+        setCwPitch(std::get<int>(request.value));
+        break;
+    case Field::CwSpeed:
+        if (!caps.cwKeyerControl) { return ReceiveDispatch::Unsupported; }
+        setCwSpeed(std::get<int>(request.value));
+        break;
+    case Field::CwBreakIn:
+        if (!caps.cwKeyerControl) { return ReceiveDispatch::Unsupported; }
+        setCwBreakIn(std::get<bool>(request.value));
         break;
     case Field::Filter: {
         if (!caps.hasTxFilterControls || activeTxBandwidthItem() < 0) {
@@ -6170,8 +6193,9 @@ void IcomCivBackend::abortCwText(const TxCoordinator::Operation& operation, cons
 
 void IcomCivBackend::setCwSpeed(int wpm)
 {
-    const int clamped = std::clamp(wpm, 6, 48);
-    const int raw = std::lround(static_cast<double>(clamped - 6) * 255.0 / 42.0);
+    const int clamped = std::clamp(wpm, kIcomCwLimits.minimumWpm, kIcomCwLimits.maximumWpm);
+    const int raw = std::lround(static_cast<double>(clamped - kIcomCwLimits.minimumWpm)
+                                * 255.0 / kIcomCwSpeedSpan);
     sendUserCommand(cmdSetLevel(m_session ? m_session->civAddress() : 0xA4,
                                 level::kKeySpeed, raw));
 }
@@ -6179,9 +6203,10 @@ void IcomCivBackend::setCwSpeed(int wpm)
 void IcomCivBackend::setCwPitch(int hz)
 {
     const int step = profileFor(*m_model).cwPitchStepHz;
-    const int clamped = std::clamp(hz, 300, 900);
-    const int snapped = 300 + step * std::lround(static_cast<double>(clamped - 300) / step);
-    const double scaled = static_cast<double>(snapped - 300) * 255.0 / 600.0;
+    const int clamped = std::clamp(hz, kIcomCwLimits.minimumPitchHz, kIcomCwLimits.maximumPitchHz);
+    const int offset = clamped - kIcomCwLimits.minimumPitchHz;
+    const int snapped = step * std::lround(static_cast<double>(offset) / step);
+    const double scaled = static_cast<double>(snapped) * 255.0 / kIcomCwPitchSpan;
     const int raw = step > 1 ? static_cast<int>(std::ceil(scaled)) : std::lround(scaled);
     sendUserCommand(cmdSetLevel(m_session ? m_session->civAddress() : 0xA4,
                                 level::kCwPitch, raw));

@@ -161,6 +161,7 @@ enum class IcomFeature : std::uint8_t {
     ModulationInput,
     TxBandwidth,
     CwTextKeyer,
+    CwKeyerControls,
     RxAntenna,
     FmRepeaterBasic,
     FmRepeaterExtended,

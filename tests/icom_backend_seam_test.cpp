@@ -2328,14 +2328,22 @@ void testCwProfileQualification()
               (name + " CWK availability and limits").c_str());
         const auto expected = enabled ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
         check(backend.requestTransmitControl({Field::CwSpeed, 28}) == expected
-                  && backend.requestTransmitControl({Field::CwPitch, 600}) == expected
                   && backend.requestTransmitControl({Field::CwBreakIn, true}) == expected,
-              (name + " CW controls follow the TX-qualified profile").c_str());
+              (name + " CW speed and break-in follow the TX-qualified profile").c_str());
+        check(backend.requestTransmitControl({Field::CwPitch, 600}) == ReceiveDispatch::Dispatched,
+              (name + " accepts the documented CW pitch control").c_str());
         if (!enabled) {
+            const auto issued = Access::issued(backend);
+            check(issued.size() == 2 && writes(issued, cmd::kLevel, level::kCwPitch).size() == 1
+                      && std::ranges::all_of(issued, [](const CivFrame& frame) {
+                          return frame.cmd == cmd::kLevel && frame.hasSub && frame.sub == level::kCwPitch;
+                      }),
+                  "the receive-only IC-7110 emits only the pitch write and readback");
+            Access::forget(backend);
             TxTestAuthority authority;
             check(!backend.sendCwText(QStringLiteral("CQ"), authority.operation).isEmpty()
                       && Access::issued(backend).empty(),
-                  "the receive-only IC-7110 refuses text and emits no CW writes");
+                  "the receive-only IC-7110 refuses CW text and emits no text command");
         }
         Access::forget(backend);
         Access::deliver(backend, frame(cmd::kReadId, 0, {0x01}));
