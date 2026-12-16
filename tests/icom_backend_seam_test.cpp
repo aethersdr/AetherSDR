@@ -2971,7 +2971,7 @@ void testRadioModelStandbyConsent()
 void testConnectedPeerAddress()
 {
     using Access = IcomCivBackendTestAccess;
-    QHostAddress published;
+    QString published;
     IcomCivBackend backend;
     Access::prepare(backend, "IC-705");
     const QHostAddress address(QStringLiteral("192.0.2.99"));
@@ -2980,7 +2980,7 @@ void testConnectedPeerAddress()
         if (delta.peerAddress) { published = *delta.peerAddress; }
     });
     Access::sessionConnected(backend);
-    check(published == address, "connected identity reports the peer selected for this session");
+    check(published == address.toString(), "connected identity reports the peer selected for this session");
 }
 
 void testHostnameValidationAndLookupCancel()

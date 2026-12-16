@@ -9,6 +9,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QEventLoop>
@@ -1061,16 +1062,21 @@ void hostnameConnectAndReconnect()
               && backend->reconnectFlags == QList<bool>({false, true}),
           "connectToRadio and auto-reconnect preserve hostname over cached IP");
 
+    const QHostAddress connectedPeer(QStringLiteral("192.0.2.99"));
     RadioDelta peer;
-    peer.peerAddress = QHostAddress(QStringLiteral("192.0.2.99"));
+    peer.peerAddress = connectedPeer.toString();
     backend->radioChanged(peer);
-    check(model.radioAddress() == *peer.peerAddress && model.ip() == peer.peerAddress->toString()
+    check(model.radioAddress() == connectedPeer && model.ip() == connectedPeer.toString()
               && model.lastRadioInfo().connectHost() == byName.hostname,
           "a new peer updates the transport address while retaining the hostname");
+    peer.peerAddress = QStringLiteral("not-an-address");
+    backend->radioChanged(peer);
+    check(model.radioAddress() == connectedPeer && model.ip() == connectedPeer.toString(),
+          "invalid peer text cannot replace the last valid address");
     RadioDelta network;
     network.ip = QStringLiteral("10.0.0.5");
     backend->radioChanged(network);
-    check(model.radioAddress() == *peer.peerAddress && model.ip() == *network.ip,
+    check(model.radioAddress() == connectedPeer && model.ip() == *network.ip,
           "a radio-reported LAN address does not replace a routed transport peer");
 
     // Empty hostname preserves exact IP-only behavior for Flex and other radios.
