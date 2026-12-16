@@ -36,6 +36,7 @@
 #include <QNetworkReply>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace AetherSDR {
 struct ConnectionPanelWorkspaceTestAccess {
@@ -226,7 +227,8 @@ int main(int argc, char** argv)
         check("one operator uses a name instead of an empty selector", panel.findChild<QComboBox*>("connectionOperatorProfile")->isHidden()
             && !panel.findChild<QLabel*>("connectionSingleOperator")->isHidden()
             && panel.findChild<QPushButton*>("connectionManageProfiles")->text() == "Operators…");
-        auto* touchDevice = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
+        const std::unique_ptr<QPointingDevice> touchDevice(
+            QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen));
         auto* ipField = panel.findChild<QLineEdit*>("connectionManualIp");
         QFocusEvent focusEvent(QEvent::FocusIn);
         QApplication::sendEvent(ipField, &focusEvent);
