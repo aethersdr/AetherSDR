@@ -185,8 +185,8 @@ struct IcomCivBackendTestAccess {
         backend.setAtu(start, authority.operation);
         dispatchReady(backend);
         IcomCivScheduler& scheduler = backend.m_civScheduler;
-        if (!scheduler.m_inFlight
-            || scheduler.m_inFlight->request.frame != cmdSetTuner(addr, start ? 2 : 0)) {
+        if (scheduler.m_inFlight.size() != 1
+            || scheduler.m_inFlight.front().request.frame != cmdSetTuner(addr, start ? 2 : 0)) {
             return false;
         }
         acknowledge(backend, scenario == TunerCase::InProgress ? kCivOk : kCivNg);
@@ -544,6 +544,10 @@ int main(int argc, char** argv)
                   "unsupported Icom AGC Off never writes Fast to the radio");
             check(caps.hasModeIndependentSquelch,
                   "IC-7300MK2 allows its native squelch in data and CW modes");
+            check(!caps.hasPaTemperatureTelemetry,
+                  "IC-7300MK2 does not declare PA temperature telemetry");
+            check(caps.fmToneModes.isEmpty() && caps.fmTonePresentation == FmTonePresentation::Legacy,
+                  "IC-7300MK2 uses the Basic tone switch without Extended 16 5D access");
             check(!caps.hasFmRepeaterOffset, "MK2 does not advertise absent duplex commands");
             check(!caps.hasCwTune, "MK2 does not advertise an unimplemented CW tune carrier");
             check(!caps.twoToneGenerator,
@@ -587,6 +591,27 @@ int main(int argc, char** argv)
             check(pitch == 300, "IC-7300MK2 pitch minimum is 300 Hz");
             IcomCivBackendTestAccess::deliverCwPitch(backend, 255);
             check(pitch == 900, "IC-7300MK2 pitch maximum is 900 Hz");
+        }
+
+        const IcomModel* ic7851 = modelForName("IC-7851");
+        check(ic7851 != nullptr, "the IC-7851 resolves from the Icom model table");
+        if (ic7851) {
+            IcomCivBackend backend;
+            IcomCivBackendTestAccess::selectModel(backend, *ic7851);
+            const RadioCapabilities caps = backend.capabilities();
+            check(caps.hasSupplyVoltageTelemetry && caps.hasPaCurrentTelemetry
+                      && caps.hasRadioDialLock && caps.txPowerMaxWatts == 200.0,
+                  "IC-7851 publishes calibrated Vd/Id telemetry, dial lock, and 200 W max power");
+            check(caps.cwPitchStepHz == 5 && caps.speechProcessorControl
+                      && caps.speechProcessorControl->levelMaximum == 10
+                      && caps.speechProcessorControl->label == QStringLiteral("COMP"),
+                  "IC-7851 publishes 5 Hz CW pitch steps and 0..10 COMP");
+            check(caps.fmToneModes.isEmpty() && caps.fmTonePresentation == FmTonePresentation::Legacy,
+                  "IC-7851 uses the Basic tone switch without Extended 16 5D access");
+            check(!caps.canRefreshMemories && caps.compressionMaximumDb == 30.0f,
+                  "IC-7851 requires native DATA recall before memory sync and reports 30 dB COMP");
+            check(preampLabelsFor(*ic7851).size() == 3 && attenStepsFor(*ic7851).size() == 8,
+                  "IC-7851 exposes 3 preamp labels and 8 attenuator steps");
         }
 
         // Official diagrams: the upper nibble is HIGH, the lower is LOW.

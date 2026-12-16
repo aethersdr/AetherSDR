@@ -78,6 +78,26 @@ int main(int argc, char** argv)
               == QStringLiteral("+13.50V"),
           "a live sample survives a mid-session capability republish");
 
+    supply.high = 52.0;
+    model.defineMeter(supply);
+    model.updateValues({2}, {static_cast<qint16>(48 * 256)});
+    check(supplyGauge->property("gaugeMax").toFloat() == 52.0f
+              && supplyGauge->property("gaugeRedStart").toFloat() > 48.0f
+              && supplyGauge->property("gaugeYellowStart").toFloat() > 48.0f
+              && supplyGauge->property("gaugeLabel").toString() == QStringLiteral("+48.00V"),
+          "a 48 V supply uses its own scale and clears 13.8 V alarm thresholds");
+    applet.setSupplyVoltageTelemetryState(true, false);
+    check(supplyGauge->property("gaugeMax").toFloat() == 16.0f,
+          "losing telemetry resets the supply gauge");
+    applet.setSupplyVoltageTelemetryState(true, true);
+    check(supplyGauge->property("gaugeMax").toFloat() == 52.0f,
+          "telemetry recovery reuses the extant high-voltage definition");
+    supply.high = 16.0;
+    model.defineMeter(supply);
+    check(supplyGauge->property("gaugeMax").toFloat() == 16.0f
+              && supplyGauge->property("gaugeRedStart").toFloat() == 15.0f,
+          "redefining the supply restores the 13.8 V scale and redline");
+
     model.removeMeter(2);
     applet.setSupplyVoltageTelemetryState(true, true);
     check(supplyGauge->property("gaugeLabel").toString()
