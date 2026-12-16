@@ -52,6 +52,7 @@ Only one digital-voice slice can be active at a time.
 ### The D-STAR tab in AetherModem
 
 Open **Tools → AetherModem...** and select the **D-STAR** tab. The header shows the service state, which slice is in DSTR (or **No DSTR slice**), and a **Start / Stop** button for the service.
+The helper begins processing D-STAR audio after the radio accepts the waveform setup and the helper's UDP port.
 
 **Station & Route**
 

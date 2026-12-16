@@ -32,6 +32,9 @@ Local changes:
   library. The retained Flex GPLv3 symbol clock/modulator and ThumbDV transport
   contain no dependency on the removed definitions.
 
+- Publish all four waveform stream IDs together after the radio accepts the
+  full setup, including the UDP listener port. The listener and scheduler
+  each read a synchronized snapshot.
 - Removed the bundled FTDI D2XX static library and replaced the D2XX API surface
   used by ThumbDV with `aether_serial_compat.c`, using POSIX `termios` on
   Unix-like systems and native Win32 COM-port APIs on Windows.

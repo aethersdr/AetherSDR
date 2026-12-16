@@ -1327,19 +1327,19 @@ static void * _sched_waveform_thread( void * param ) {
                      && ( current_phase == DSTAR_TRANSMIT_DRAINING
                           || dstar_tx_stream_pendingSamples(
                                  &tx_stream, TX4_cb ) > 0U ) ) {
-                    const digital_voice_stream_map * streams =
+                    const digital_voice_stream_map streams =
                         digital_voice_mode_registry_streams();
-                    if ( streams->valid ) {
+                    if ( streams.valid ) {
                         buf_desc = hal_BufferRequest(
                             PACKET_SAMPLES, sizeof( Complex ) );
                         if ( buf_desc != NULL ) {
-                            buf_desc->stream_id = streams->tx_stream_in_id;
+                            buf_desc->stream_id = streams.tx_stream_in_id;
                             synthetic_tx_buffer = TRUE;
                         }
                     }
                     if ( buf_desc == NULL ) {
                         output( "AETHER_DV_ERROR tx_drain_buffer_unavailable streams_valid=%d\n",
-                                streams->valid );
+                                streams.valid );
                         aether_vocoder_flush_lists();
                         dstar_tx_stream_reset( &tx_stream, TX4_cb );
                         sched_waveform_cancelTransmit();
