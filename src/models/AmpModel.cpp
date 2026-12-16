@@ -285,6 +285,7 @@ void AmpModel::applyChanges(const AmpDelta& d)
             m_handle.clear();
             m_present = false;
             m_model.clear();
+            applyStateWord({});
             emit presenceChanged(false);
         }
         return;

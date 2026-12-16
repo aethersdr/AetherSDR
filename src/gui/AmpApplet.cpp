@@ -556,7 +556,8 @@ void AmpApplet::buildUI()
     m_labelTimer.start();
 
     m_announcementTimer.setSingleShot(true);
-    m_announcementTimer.setInterval(100);
+    constexpr int kAccessibilityAnnouncementIntervalMs = 100;
+    m_announcementTimer.setInterval(kAccessibilityAnnouncementIntervalMs);
     connect(&m_announcementTimer, &QTimer::timeout, this, &AmpApplet::announceState);
 
 
@@ -678,7 +679,12 @@ void AmpApplet::setAmpModel(AmpModel* model)
     connect(m_model, &AmpModel::antennaMapChanged, this, &AmpApplet::updateActivePort);
     connect(m_model, &AmpModel::ampStateChanged, this, &AmpApplet::setState);
     connect(m_model, &AmpModel::alertChanged, this, &AmpApplet::setAlertText);
-    connect(m_model, &AmpModel::presenceChanged, this, [this](bool) {
+    connect(m_model, &AmpModel::presenceChanged, this, [this](bool present) {
+        if (!present) {
+            m_announcementTimer.stop();
+            m_lastAnnouncement.clear();
+            m_announcedFault = false;
+        }
         updateSourceIndicator();
     });
     // MEffA rides the model rather than the wiring layer, like every other
@@ -1024,7 +1030,13 @@ void AmpApplet::setAlertText(const QString& text)
     m_alertOverlay->setText(shown);
     m_alertOverlay->setAccessibleDescription(shown);
     applyAlertStyle();
-    scheduleStateAnnouncement();
+    // A clear can be a disconnect, not evidence that the amplifier recovered.
+    // State changes have their own announcement path.
+    if (!shown.isEmpty()) {
+        scheduleStateAnnouncement();
+    } else if (m_stateWord != QLatin1String("FAULT")) {
+        m_announcementTimer.stop();
+    }
 
     // The amplifier raises the alert and later clears it with an empty frame;
     // the overlay simply follows those two, so its dwell time is whatever the
@@ -1078,6 +1090,9 @@ void AmpApplet::announceState()
     m_lastAnnouncement = message;
     if (!message.isEmpty()) {
         QWidget* target = window();
+        while (!target->isVisible() && target->parentWidget()) {
+            target = target->parentWidget()->window();
+        }
         if (!target->isVisible() && QApplication::activeWindow()) {
             target = QApplication::activeWindow();
         }
