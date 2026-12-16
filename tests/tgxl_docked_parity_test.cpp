@@ -27,10 +27,27 @@
 #include <QImage>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QTranslator>
 #include <QVBoxLayout>
 
 #include <cstdio>
 #include <functional>
+
+namespace AetherSDR {
+struct PeripheralConnectionTestAccess {
+    static void injectTransport(TgxlConnection& connection)
+    {
+        connection.m_connectTransport = [](const QString&, quint16) {};
+        connection.m_commandWriter = [](const QByteArray&) {};
+    }
+    static void finishHandshake(TgxlConnection& connection)
+    {
+        connection.onConnected();
+        connection.processBytes("V1.2.17\n");
+    }
+    static void close(TgxlConnection& connection) { connection.onDisconnected(); }
+};
+}
 
 using namespace AetherSDR;
 
@@ -95,6 +112,18 @@ void recordAnnouncement(QAccessibleEvent* event)
     }
 }
 
+class RelayTranslator final : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char*, const char* source, const char*, int) const override
+    {
+        if (QLatin1String(source) == QLatin1String("Tuned SWR: %1:1")) {
+            return QStringLiteral("ROS mesuré : %1:1");
+        }
+        return {};
+    }
+};
+
 void testTunerAnnouncements()
 {
     const bool wasActive = QAccessible::isActive();
@@ -112,7 +141,12 @@ void testTunerAnnouncements()
     QPushButton other(QStringLiteral("Other control"), &window);
     TgxlConnection connection;
     TunerModel model;
-    model.setHandle(QStringLiteral("0x2000"));
+    PeripheralConnectionTestAccess::injectTransport(connection);
+    TunerDelta initial;
+    initial.handle = QStringLiteral("0x2000");
+    initial.operate = false;
+    initial.bypass = false;
+    model.applyChanges(initial);
     model.setDirectConnection(&connection);
     TunerApplet applet(&window);
     applet.setTunerModel(&model);
@@ -168,6 +202,67 @@ void testTunerAnnouncements()
     checkLatest(5, QStringLiteral("Tuned SWR: 1.14:1"), Politeness::Polite);
     deviceMessage(QStringLiteral("M|"));
     CHECK(announcements.size() == 5);
+    settle(1100);
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    checkLatest(6, QStringLiteral("SWR PROTECTION"), Politeness::Assertive);
+    deviceMessage(QStringLiteral("M|"));
+
+    mode.bypass = false;
+    model.applyChanges(mode);
+    settle(170);
+    model.setOperateAndBypass(true, true, true);
+    settle(170);
+    checkLatest(7, QStringLiteral("Tuner bypass"), Politeness::Polite);
+
+    const auto tune = [&](bool active) {
+        TunerDelta delta;
+        delta.tuning = active;
+        model.applyChanges(delta);
+        if (active) {
+            applet.setRadioMeters(60.0f, 1.42f);
+        }
+    };
+    tune(true);
+    bool stopped = false;
+    for (auto* key : applet.findChildren<QPushButton*>()) {
+        if (key->text() == QStringLiteral("STOP")) {
+            CHECK(key->accessibleName() == QStringLiteral("Tuner auto-tune"));
+            key->click();
+            stopped = true;
+            break;
+        }
+    }
+    CHECK(stopped);
+    tune(false);
+    settle(650);
+    CHECK(announcements.size() == 7);
+    tune(true);
+    model.setHandle({});
+    settle(650);
+    CHECK(announcements.size() == 7);
+
+    connection.connectToTgxl(QStringLiteral("192.0.2.2"), 9010);
+    PeripheralConnectionTestAccess::finishHandshake(connection);
+    settle(170);
+    deviceMessage(QStringLiteral("S0|state state=1 bypass=0 tuning=1"));
+    settle(170);
+    CHECK(announcements.size() == 7);
+    PeripheralConnectionTestAccess::close(connection);
+    // A separate link-loss notice is allowed. No delayed tune result may follow.
+    const auto atClose = announcements.size();
+    settle(650);
+    CHECK(announcements.size() == atClose);
+
+    RelayTranslator translator;
+    CHECK(QCoreApplication::installTranslator(&translator));
+    model.applyChanges(initial);
+    settle(170);
+    announcements.clear();
+    tune(true);
+    tune(false);
+    settle(650);
+    checkLatest(1, QStringLiteral("ROS mesuré : 1.42:1"), Politeness::Polite);
+    QCoreApplication::removeTranslator(&translator);
 }
 
 }  // namespace

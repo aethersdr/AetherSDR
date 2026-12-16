@@ -21,6 +21,9 @@ void TunerModel::setHandle(const QString& handle)
     bool wasPres = isPresent();
     m_handle = handle;
     bool nowPres = isPresent();
+    if (!nowPres) {
+        m_modeReported = false;
+    }
     qCDebug(lcTuner) << "TunerModel: handle set to" << m_handle;
     // An empty handle means the relayed side lost the tuner; a tune reported before
     // that would stay latched and let abortTune() start a tune on an idle tuner, so
@@ -77,6 +80,11 @@ void TunerModel::applyChanges(const TunerDelta& d)
     if (d.pttB && m_pttB != *d.pttB) { m_pttB = *d.pttB; changed = true; pttMoved = true; }
 
     const bool nowPresent = isPresent();
+    const bool reported = nowPresent && (m_modeReported || d.operate || d.bypass);
+    if (reported != m_modeReported) {
+        m_modeReported = reported;
+        changed = true;
+    }
     if (wasPresent != nowPresent) {
         emit presenceChanged(nowPresent);
     }
@@ -362,8 +370,10 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
                 m_antennaA = -1;
                 emit antennaAChanged(m_antennaA);
             }
-            if (!isPresent())
+            if (!isPresent()) {
+                m_modeReported = false;
                 emit presenceChanged(false);
+            }
             emit directConnectionChanged(false);
         });
         // Alerts are pushed to every client, so this arrives whether or not

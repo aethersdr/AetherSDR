@@ -165,6 +165,7 @@ private:
     // True only while the tuner is actually matching. It drives what the TUNE
     // key says and what pressing it does, so the label and the action can
     // never disagree about which one the operator is looking at.
+    bool     m_composeTuneResult{false};
     bool     m_tuning{false};
 
     // Relay bars

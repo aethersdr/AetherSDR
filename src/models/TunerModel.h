@@ -59,6 +59,7 @@ public:
     QString portBAnt()  const { return m_portBAnt; }
     bool    pttA()      const { return m_pttA; }      // port A keyed
     bool    pttB()      const { return m_pttB; }      // port B keyed
+    bool    hasReportedMode() const { return m_modeReported; }
     bool    isOperate() const { return m_operate; }
     bool    isBypass()  const { return m_bypass; }
     bool    isTuning()  const { return m_tuning; }
@@ -176,6 +177,7 @@ private:
     bool          m_havePortInfo{false};
     bool    m_pttA{false};
     bool    m_pttB{false};
+    bool    m_modeReported{false};
     bool    m_operate{false};
     bool    m_bypass{false};
     bool    m_tuning{false};
