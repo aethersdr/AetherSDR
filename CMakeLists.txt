@@ -1581,6 +1581,7 @@ set(GUI_SOURCES
     src/gui/VkampApplet.cpp
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
+    src/gui/Mfj998Applet.cpp
     src/gui/LpMeterApplet.cpp
     src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp

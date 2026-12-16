@@ -7332,6 +7332,26 @@ target_include_directories(mfj998_protocol_test PRIVATE src)
 target_link_libraries(mfj998_protocol_test PRIVATE Qt6::Core)
 add_test(NAME mfj998_protocol_test COMMAND mfj998_protocol_test)
 
+# Mfj998Applet resolves its colours through ThemeManager, so it takes the same
+# theming stack as modem_chrome_test. MFJ998_RENDER_DIR saves each state as PNG.
+add_executable(mfj998_applet_test
+    tests/mfj998_applet_test.cpp
+    src/gui/Mfj998Applet.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(mfj998_applet_test PRIVATE src src/gui)
+target_link_libraries(mfj998_applet_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+set_target_properties(mfj998_applet_test PROPERTIES AUTOMOC ON)
+add_test(NAME mfj998_applet_test COMMAND mfj998_applet_test)
+set_tests_properties(mfj998_applet_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # VkampConnection against a stub amp on loopback -- the transport behaviour
 # the pure-codec test above can't reach: the bypass/voltage safety interlock,
 # the reset hold's exclusive claim on the wire, the command rate limiter,
@@ -13909,6 +13929,7 @@ set(AETHER_SETTINGS_CONSUMERS
     split_qsy_settings_test
     ulanzi_mapping_migration_test
     modem_chrome_test
+    mfj998_applet_test
     comp_makeup_fader_test
     stage_tab_bar_drag_test
     aether_tx_profiles_test
