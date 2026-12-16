@@ -69,8 +69,12 @@ FT_STATUS __wrap_FT_GetStatus(FT_HANDLE handle, DWORD *rx, DWORD *tx, DWORD *eve
 {
     assert(handle == &fake_handle && read_offset <= reply_length);
     *rx = reply_length - read_offset;
-    *tx = 0;
-    *events = 0;
+    if (tx != NULL) {
+        *tx = 0;
+    }
+    if (events != NULL) {
+        *events = 0;
+    }
     return FT_OK;
 }
 
