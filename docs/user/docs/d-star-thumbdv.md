@@ -26,6 +26,10 @@ AetherSDR can operate D-STAR digital voice on a FlexRadio using a **ThumbDV** or
   - **Windows:** the ThumbDV appears as a `COMn` port. The helper opens it exclusively, so close any other program using it. The installer adds the helper's firewall rule.
   - **macOS:** the ThumbDV appears as `/dev/cu.usbserial-*`.
 
+The helper configures the serial port automatically. It tries 460,800 baud
+with RTS/CTS first, then 230,400 baud without hardware flow control for early
+ThumbDV units.
+
 ## Setup
 
 Open **Tools → Waveforms...** and find the **D-STAR** card under **Local Digital Voice**.

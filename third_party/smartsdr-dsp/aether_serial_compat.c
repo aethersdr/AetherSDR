@@ -401,6 +401,9 @@ FT_STATUS FT_GetStatus(FT_HANDLE handle, DWORD* rxBytes, DWORD* txBytes, DWORD* 
 typedef struct AetherSerialHandle {
     int fd;
     char path[256];
+#ifdef __APPLE__
+    speed_t custom_baud;
+#endif
 } AetherSerialHandle;
 
 static FT_STATUS posix_error(const char* operation, int error)
@@ -454,6 +457,37 @@ static FT_STATUS baud_constant(ULONG baud, speed_t* speed)
     }
 }
 
+#ifdef __APPLE__
+static FT_STATUS set_darwin_baud(int fd, speed_t baud)
+{
+    if (ioctl(fd, IOSSIOSPEED, &baud) == -1) {
+        return posix_error("IOSSIOSPEED", errno);
+    }
+    return FT_OK;
+}
+#endif
+
+static FT_STATUS apply_terminal_settings(AetherSerialHandle* h, struct termios* tty)
+{
+#ifdef __APPLE__
+    // A termios write can replace the custom rate. Use a standard placeholder
+    // with tcsetattr, then reapply the requested rate with IOSSIOSPEED.
+    if (h->custom_baud != 0
+        && (cfsetispeed(tty, B9600) != 0 || cfsetospeed(tty, B9600) != 0)) {
+        return posix_error("cfsetspeed", errno);
+    }
+#endif
+    if (tcsetattr(h->fd, TCSANOW, tty) != 0) {
+        return posix_error("tcsetattr", errno);
+    }
+#ifdef __APPLE__
+    if (h->custom_baud != 0) {
+        return set_darwin_baud(h->fd, h->custom_baud);
+    }
+#endif
+    return FT_OK;
+}
+
 static FT_STATUS configure_baud(AetherSerialHandle* h, ULONG baud)
 {
     struct termios tty;
@@ -482,9 +516,13 @@ static FT_STATUS configure_baud(AetherSerialHandle* h, ULONG baud)
         return posix_error("tcsetattr", errno);
     }
 #ifdef __APPLE__
-    speed_t custom = (speed_t)baud;
-    if (ioctl(h->fd, IOSSIOSPEED, &custom) == -1) {
-        return posix_error("IOSSIOSPEED", errno);
+    h->custom_baud = 0;
+    const FT_STATUS status = set_darwin_baud(h->fd, (speed_t)baud);
+    if (status != FT_OK) {
+        return status;
+    }
+    if (speed == B9600) {
+        h->custom_baud = (speed_t)baud;
     }
 #endif
     if (tcflush(h->fd, TCIOFLUSH) != 0) {
@@ -668,10 +706,7 @@ FT_STATUS FT_SetDataCharacteristics(FT_HANDLE handle, UCHAR wordLength, UCHAR st
     }
     tty.c_cflag = (tty.c_cflag & ~CSIZE) | CS8;
     tty.c_cflag &= ~(PARENB | CSTOPB);
-    if (tcsetattr(h->fd, TCSANOW, &tty) != 0) {
-        return posix_error("tcsetattr", errno);
-    }
-    return FT_OK;
+    return apply_terminal_settings(h, &tty);
 }
 
 FT_STATUS FT_SetTimeouts(FT_HANDLE handle, ULONG readTimeout, ULONG writeTimeout)
@@ -691,10 +726,7 @@ FT_STATUS FT_SetTimeouts(FT_HANDLE handle, ULONG readTimeout, ULONG writeTimeout
         : (cc_t)((readTimeout + 99U) / 100U > 255U
                      ? 255U
                      : (readTimeout + 99U) / 100U);
-    if (tcsetattr(h->fd, TCSANOW, &tty) != 0) {
-        return posix_error("tcsetattr", errno);
-    }
-    return FT_OK;
+    return apply_terminal_settings(h, &tty);
 }
 
 FT_STATUS FT_SetFlowControl(FT_HANDLE handle, USHORT flowControl, UCHAR xon, UCHAR xoff)
@@ -718,17 +750,15 @@ FT_STATUS FT_SetFlowControl(FT_HANDLE handle, USHORT flowControl, UCHAR xon, UCH
     } else {
         tty.c_cflag &= ~CRTSCTS;
     }
-    if (tcsetattr(h->fd, TCSANOW, &tty) != 0) {
-        return posix_error("tcsetattr", errno);
-    }
+    return apply_terminal_settings(h, &tty);
 #else
     if (flowControl == FT_FLOW_RTS_CTS) {
         return aether_serial_error(
             FT_NOT_SUPPORTED,
             "RTS/CTS flow control is unavailable through this POSIX tty API");
     }
-#endif
     return FT_OK;
+#endif
 }
 
 FT_STATUS FT_SetLatencyTimer(FT_HANDLE handle, UCHAR timer)

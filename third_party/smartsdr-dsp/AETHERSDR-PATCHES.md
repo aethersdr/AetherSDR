@@ -46,6 +46,8 @@ Local changes:
   broadcast discovery client was removed (#3963, 2026-12-15).
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
+- On macOS, restore a custom ThumbDV baud rate after each update to serial
+  framing, timeouts or flow control.
 - Removed unused Linux packet-socket and TCP includes and their compatibility
   headers. The radio API socket uses standard TCP socket interfaces. The VITA
   listeners still use the Ethernet frame size to bound UDP receive buffers.
