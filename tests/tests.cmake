@@ -1481,6 +1481,28 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     aether_enable_digital_voice_test_sanitizers(dstar_waveform_metrics_test)
     add_test(NAME dstar_waveform_metrics_test COMMAND dstar_waveform_metrics_test)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Inject wait-state and transport outcomes without opening a socket.
+        add_executable(digital_voice_command_admission_test
+            tests/digital_voice_command_admission_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_tcp_frame_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/traffic_cop.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(digital_voice_command_admission_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(digital_voice_command_admission_test PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface)
+        target_link_libraries(digital_voice_command_admission_test PRIVATE Threads::Threads)
+        target_link_options(digital_voice_command_admission_test PRIVATE
+            LINKER:--wrap=safe_malloc LINKER:--wrap=sem_init LINKER:--wrap=sem_destroy
+            LINKER:--wrap=send)
+        aether_enable_digital_voice_test_sanitizers(digital_voice_command_admission_test)
+        add_test(NAME digital_voice_command_admission_test COMMAND digital_voice_command_admission_test)
+    endif()
+
     add_executable(digital_voice_mode_registry_test
         tests/digital_voice_mode_registry_test.c
         ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/aether_smartsdr_command.c

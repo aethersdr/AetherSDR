@@ -439,13 +439,24 @@ char* _tc_commandList_getResponse(uint32 sequence)
     return NULL;
 }
 
-static void _tc_commandList_add(uint32 sequence)
+static uint32 _tc_commandList_add(uint32 sequence)
 {
     Command cmd = safe_malloc(sizeof(command_type));
+    if (cmd == NULL) {
+        output("Traffic Cop: unable to allocate command response state\n");
+        return SL_OUT_OF_MEMORY;
+    }
     memset(cmd, 0, sizeof(command_type));
-    sem_init(&cmd->semaphore,0,0);
+    if (sem_init(&cmd->semaphore, 0, 0) != 0) {
+        const int error = errno;
+        free(cmd);
+        output("Traffic Cop: unable to initialize command response semaphore (errno=%d)\n",
+               error);
+        return SL_ERROR_BASE;
+    }
     cmd->sequence = sequence;
     _commandList_LinkTail(cmd);
+    return SUCCESS;
 }
 
 static uint32 _sendAPIcommand(char* command, uint32* sequence, BOOL block)
@@ -469,6 +480,15 @@ static uint32 _sendAPIcommand(char* command, uint32* sequence, BOOL block)
         return SL_BAD_COMMAND;
     }
 
+    // Reserve the reply before send so even an immediate response has a waiter.
+    if (block) {
+        const uint32 result = _tc_commandList_add(*sequence);
+        if (result != SUCCESS) {
+            pthread_mutex_unlock(&_send_mutex);
+            return result;
+        }
+    }
+
     if (_setup_diagnostics_enabled)
     {
         const size_t command_len = strcspn(command, "\r\n");
@@ -477,8 +497,6 @@ static uint32 _sendAPIcommand(char* command, uint32* sequence, BOOL block)
                (int)command_len,
                command);
     }
-
-    if (block) _tc_commandList_add(*sequence);
 
     size_t sent_total = 0U;
     while (sent_total < (size_t)length) {
