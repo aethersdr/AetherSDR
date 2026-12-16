@@ -39,6 +39,37 @@ int IcomCivScheduler::pipelinedReadGapMs(Priority priority) const noexcept
     return pipelinedReadGapMs();
 }
 
+IcomCivScheduler::QueuePriorities
+IcomCivScheduler::queuePriorities(std::int64_t nowMs) const noexcept
+{
+    bool meterOverdue = false;
+    bool backgroundStarved = false;
+    std::optional<Priority> bestReadyWritePriority;
+    for (const Queued& queued : m_queue) {
+        if (queued.request.notBeforeMs > nowMs || isPausedBackgroundRead(queued.request, nowMs)) {
+            continue;
+        }
+        if (isWriteRequest(queued.request)) {
+            if (!bestReadyWritePriority || queued.request.priority < *bestReadyWritePriority) {
+                bestReadyWritePriority = queued.request.priority;
+            }
+        }
+        if (queued.request.priority == Priority::ActiveMeter) {
+            if (nowMs - queued.enqueuedAtMs >= kMeterQueueBudgetMs) {
+                meterOverdue = true;
+            }
+        } else if (queued.request.priority > Priority::ActiveMeter) {
+            const std::int64_t since = nowMs - std::max(queued.enqueuedAtMs,
+                                                        m_lastBackgroundDispatchMs);
+            if (since >= kBackgroundStarvationCeilingMs) {
+                backgroundStarved = true;
+            }
+        }
+    }
+    const bool yieldToMeters = (m_backgroundSinceMeter || meterOverdue) && !backgroundStarved;
+    return {bestReadyWritePriority, yieldToMeters};
+}
+
 std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noexcept
 {
     if (m_queue.empty()) {
@@ -47,15 +78,7 @@ std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noe
     const bool writeInFlight = hasWriteInFlight();
     const bool slotClearByReply = m_maxReadInFlight > 1 && m_lastReplyAtMs >= m_lastDispatchMs;
     std::int64_t minDelay = -1;
-    const auto consider = [&minDelay](std::int64_t delay) {
-        if (delay <= 0) {
-            return;
-        }
-        if (minDelay < 0 || delay < minDelay) {
-            minDelay = delay;
-        }
-    };
-
+    const auto [bestReadyWritePriority, yieldToMeters] = queuePriorities(nowMs);
     for (const Queued& queued : m_queue) {
         const bool emergency = queued.request.priority == Priority::Emergency;
         const bool candidateWrite = isWriteRequest(queued.request);
@@ -83,6 +106,10 @@ std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noe
                     continue;
                 }
                 if (!m_inFlight.empty()) {
+                    if (bestReadyWritePriority
+                        && *bestReadyWritePriority <= effectivePriority(queued, nowMs, yieldToMeters)) {
+                        continue;
+                    }
                     if (m_lastDispatchMs >= 0) {
                         wait = std::max(wait,
                             m_lastDispatchMs + pipelinedReadGapMs(queued.request.priority) - nowMs);
@@ -92,7 +119,12 @@ std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noe
                 }
             }
         }
-        consider(wait);
+        if (wait == 0) {
+            return 0;
+        }
+        if (minDelay < 0 || wait < minDelay) {
+            minDelay = wait;
+        }
     }
     return minDelay;
 }
@@ -424,31 +456,7 @@ std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_
         return std::nullopt;
     }
 
-    bool meterOverdue = false;
-    bool backgroundStarved = false;
-    std::optional<Priority> bestReadyWritePriority;
-    for (const Queued& queued : m_queue) {
-        if (queued.request.notBeforeMs > nowMs || isPausedBackgroundRead(queued.request, nowMs)) {
-            continue;
-        }
-        if (isWriteRequest(queued.request)) {
-            if (!bestReadyWritePriority || queued.request.priority < *bestReadyWritePriority) {
-                bestReadyWritePriority = queued.request.priority;
-            }
-        }
-        if (queued.request.priority == Priority::ActiveMeter) {
-            if (nowMs - queued.enqueuedAtMs >= kMeterQueueBudgetMs) {
-                meterOverdue = true;
-            }
-        } else if (queued.request.priority > Priority::ActiveMeter) {
-            const std::int64_t since = nowMs - std::max(queued.enqueuedAtMs,
-                                                        m_lastBackgroundDispatchMs);
-            if (since >= kBackgroundStarvationCeilingMs) {
-                backgroundStarved = true;
-            }
-        }
-    }
-    const bool yieldToMeters = (m_backgroundSinceMeter || meterOverdue) && !backgroundStarved;
+    const auto [bestReadyWritePriority, yieldToMeters] = queuePriorities(nowMs);
     const bool writeInFlight = hasWriteInFlight();
     const bool slotClearByReply = m_maxReadInFlight > 1 && m_lastReplyAtMs >= m_lastDispatchMs;
 

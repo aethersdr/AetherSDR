@@ -134,6 +134,7 @@ public:
     [[nodiscard]] int readTimeoutMs() const noexcept { return m_readTimeoutMs; }
     [[nodiscard]] int pipelinedReadGapMs() const noexcept;
     [[nodiscard]] int pipelinedReadGapMs(Priority priority) const noexcept;
+    // Zero means ready now. -1 means there is no timed wakeup until state changes.
     [[nodiscard]] std::int64_t nextDispatchDelayMs(std::int64_t nowMs) const noexcept;
     void setMaxReadInFlight(std::size_t maxReads) noexcept;
     [[nodiscard]] std::size_t maxReadInFlight() const noexcept { return m_maxReadInFlight; }
@@ -197,6 +198,11 @@ private:
         std::int64_t forgetAtMs = 0;
     };
 
+    struct QueuePriorities {
+        std::optional<Priority> bestReadyWrite;
+        bool yieldToMeters;
+    };
+    [[nodiscard]] QueuePriorities queuePriorities(std::int64_t nowMs) const noexcept;
     [[nodiscard]] static bool isWriteRequest(const Request& request) noexcept;
     [[nodiscard]] static bool sameReplyShape(const Request& a, const Request& b) noexcept;
     [[nodiscard]] bool isPausedBackgroundRead(const Request& request,

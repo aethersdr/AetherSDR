@@ -64,6 +64,17 @@ int main()
 
     {
         IcomCivScheduler scheduler;
+        check(scheduler.nextDispatchDelayMs(0) == -1, "empty queue has no dispatch timer");
+        auto future = read("later", 0x15, 0x12, Priority::ActiveMeter);
+        future.notBeforeMs = 100;
+        scheduler.enqueue(std::move(future), 0);
+        scheduler.enqueue(read("now", 0x15, 0x11, Priority::ActiveMeter), 0);
+        check(scheduler.nextDispatchDelayMs(0) == 0,
+              "a ready request wins over another request's future deadline");
+    }
+
+    {
+        IcomCivScheduler scheduler;
         const auto antenna = write("receiver.0.antenna", 0x29, 0, 1, Priority::Operator);
         scheduler.enqueue(antenna, 0);
         const auto first = scheduler.takeNext(0);
@@ -619,6 +630,8 @@ int main()
             req.replyDataPrefix = {0x00, ch};
             scheduler.enqueue(std::move(req), 1000);
         }
+        check(scheduler.nextDispatchDelayMs(1000) == 0,
+              "a ready read reports zero delay");
         const auto d1 = scheduler.takeNext(1000);
         check(d1 && d1->key == "memory.1", "first pipelined read dispatches immediately");
         check(!scheduler.takeNext(1000),
@@ -657,7 +670,7 @@ int main()
         // Enqueue an Operator write while memory.3 is in flight: write waits, and
         // memory.4 does NOT fill behind the waiting Operator write.
         scheduler.enqueue(write("level.rf", 0x14, 0x02, 120, Priority::Operator), 1050);
-        check(!scheduler.takeNext(1050),
+        check(scheduler.nextDispatchDelayMs(1050) == -1 && !scheduler.takeNext(1050),
               "write waits for in-flight reads and blocks lower-priority reads from refilling");
 
         // Finish memory.3 -> Operator write dispatches immediately.
@@ -857,7 +870,7 @@ int main()
 
         // Emergency unkey preempts immediately at 0 ms even when all 3 TX meter slots are in flight.
         scheduler.enqueue(write("ptt", 0x1C, 0x00, 0, Priority::Emergency), 1024);
-        check(scheduler.nextDispatchDelayMs(1024) == -1,
+        check(scheduler.nextDispatchDelayMs(1024) == 0,
               "Emergency unkey needs no wait timer (ready immediately) with 3 TX meter reads in flight");
         const auto unkey = scheduler.takeNext(1024);
         check(unkey && unkey->key == "ptt" && unkey->priority == Priority::Emergency
