@@ -1440,6 +1440,7 @@ set(GUI_SOURCES
     src/gui/MainWindow_DigitalModes.cpp
     src/gui/MainWindow_Spots.cpp
     src/gui/MainWindow_SwrSweep.cpp
+    src/gui/MainWindow_Mfj998.cpp
     src/gui/MainWindow_AetherClock.cpp
     src/gui/MainWindow_Wiring.cpp
     src/gui/MainWindow_Workspace.cpp

@@ -121,6 +121,7 @@ const sidebars = {
         "amplifiers",
         "tgxl-tuner-control",
         "kat500-tuner-control",
+        "mfj998-tuner-control",
         "kxpa100-amplifier-control",
         "shackswitch",
         "green-heron-everyware",

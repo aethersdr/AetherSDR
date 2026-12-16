@@ -139,7 +139,7 @@ void Mfj998Connection::tryOpen()
             qCWarning(lcMfj998).noquote() << "MFJ-998: cannot open" << m_portName << "-" << why;
         }
         m_lastError = why;
-        emit portError(why);
+        emit connectionFailed(why);
         m_port->deleteLater();
         m_port = nullptr;
         publish();
@@ -182,7 +182,7 @@ void Mfj998Connection::tryOpen()
         qCWarning(lcMfj998).noquote() << "MFJ-998: cannot open" << m_portName << "-" << why;
     }
     m_lastError = why;
-    emit portError(why);
+    emit connectionFailed(why);
     publish();
     return;
 #endif
