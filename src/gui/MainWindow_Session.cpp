@@ -1794,14 +1794,10 @@ void MainWindow::wireRadioModel()
         setKiwiSdrVirtualAntennaForSliceInternal(s->sliceId(), profileId,
                                                  /*selectSlice=*/false);
     });
-    // The slice a band recall re-created: send the typed frequency that was
-    // waiting for it (#7664). Queued, so every sliceAdded handler has run and
-    // the slice's widgets exist before the tune and its reveal.
-    // It is found by its pan, not its number: with a second slice on the pan
-    // the radio hands the numbers back the other way round (#7760). A slot
-    // that belongs to a radio program never gets it, and neither does a slice
-    // on another band than the one typed. GEN covers everything outside the
-    // named bands, so it cannot tell two slices apart and is not used to.
+    // Send a typed frequency held for a band recall to the slice re-created on
+    // its pan (#7664, #7760). Queued, so every sliceAdded handler has run and
+    // the slice's widgets exist first. GEN on either side passes the band check.
+    // The foreign-slot check is belt-and-braces: such slots never reach here.
     connect(&m_radioModel, &RadioModel::sliceAdded, this, [this](SliceModel* s) {
         if (!s || m_radioModel.isSlotForeign(s->sliceId())) {
             return;
