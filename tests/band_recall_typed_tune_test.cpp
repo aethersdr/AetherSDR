@@ -313,6 +313,20 @@ int main()
               "a new slice on the pan before the held slice has gone is not the re-created one");
     }
 
+    // Once the held slice has gone, a slice on another pan does not take the
+    // tune, even on the typed band (or GEN, which the band check lets through).
+    {
+        auto policy = makePolicy();
+        policy.request(kPan, 1, 144.260, 14.100, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(1, 75);
+        check(!policy.sliceAdded(0, kOtherPan, anyBand) && policy.pending(kPan),
+              "a slice on another pan does not take the typed frequency, whatever its band");
+        const auto tune = policy.sliceAdded(2, kPan, anyBand);
+        check(tune && tune->sliceId == 2 && tune->mhz == 144.260,
+              "the held pan's own slice still gets it");
+    }
+
     // A band write arms the tune once: a second one does not restart the wait
     // or forget that the slice was removed.
     {
