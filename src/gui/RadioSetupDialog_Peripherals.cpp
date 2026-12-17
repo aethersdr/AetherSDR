@@ -1644,11 +1644,13 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
     // writes: dimmed with the reason while they are off.
     const QString telTip = tel->toolTip();
     auto syncTel = [tel, telLabel, telTip](bool on) {
+        const QString reason = on ? telTip
+            : RadioSetupDialog::tr("Setting telemetry writes to the tuner, so it needs Allow control writes. "
+                                   "With control writes off the tuner's own setting is used.");
         tel->setEnabled(on);
         telLabel->setEnabled(on);
-        tel->setToolTip(on ? telTip
-                           : RadioSetupDialog::tr("Setting telemetry writes to the tuner, so it needs Allow control writes. "
-                                "With control writes off the tuner's own setting is used."));
+        tel->setToolTip(reason);
+        tel->setAccessibleDescription(reason);
     };
     syncTel(saved.allowControl);
     connect(control, &QCheckBox::toggled, this, syncTel);
