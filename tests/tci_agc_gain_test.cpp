@@ -8,7 +8,8 @@
 // word the spec does not define is ignored.
 //
 // Socket-free: an injected stub backend and TciProtocol driven by command
-// text. Nothing is keyed.
+// text. The change broadcast is read from a TciServer with one client
+// attached and no socket; nothing listens. Nothing is keyed.
 
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -16,11 +17,49 @@
 #include "core/backends/IRadioBackend.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+#ifdef HAVE_WEBSOCKETS
+#include "core/TciClient.h"
+#include "core/TciServer.h"
+#endif
 
 #include <QCoreApplication>
 
 #include <cstdio>
+#include <functional>
 #include <memory>
+
+#ifdef HAVE_WEBSOCKETS
+namespace AetherSDR {
+
+// The existing friend accessor; this TU's own definition, as in
+// dax_iq_rate_limits_test.cpp. One client is attached with no socket, and
+// every line the server sends it is recorded.
+class TciServerReviewTest {
+public:
+    static QStringList sentDuring(RadioModel& model, SliceModel* slice,
+                                  const std::function<void()>& change)
+    {
+        TciServer server(&model);
+        TciClient client;
+        QStringList sent;
+        client.textSink = [&sent](const QString& text) {
+            sent.append(text);
+            return qint64(text.size());
+        };
+        TciProtocol protocol(&model, &server.m_routingState, &server.m_trxMap);
+        TciServer::ClientState cs;
+        cs.socket = &client;
+        cs.protocol = &protocol;
+        server.m_clients.append(cs);
+        server.wireSlice(0, slice);
+        change();
+        server.m_clients.clear();
+        return sent;
+    }
+};
+
+} // namespace AetherSDR
+#endif
 
 using namespace AetherSDR;
 
@@ -320,6 +359,23 @@ void testAgcModeKiwiReplacement()
           "and reads it back as normal");
 }
 
+#ifdef HAVE_WEBSOCKETS
+void testAgcModeChangeBroadcastUsesTciWords()
+{
+    Fixture f;
+    f.setRadioAgcMode(QStringLiteral("fast"));
+    const QStringList sent = TciServerReviewTest::sentDuring(f.radio, f.slice, [&f] {
+        f.setRadioAgcMode(QStringLiteral("slow"));
+        f.setRadioAgcMode(QStringLiteral("med"));
+        f.setRadioAgcMode(QStringLiteral("off"));
+    });
+    const QStringList agc = sent.filter(QStringLiteral("agc_mode:"));
+    check(agc == QStringList{QStringLiteral("agc_mode:0,normal;"),
+                             QStringLiteral("agc_mode:0,off;")},
+          "a change made in AetherSDR is broadcast in the TCI words; slow to med sends nothing");
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -339,6 +395,9 @@ int main(int argc, char** argv)
     testAgcModeRepliesUseTciWords();
     testAgcModeSetTakesTciWords();
     testAgcModeKiwiReplacement();
+#ifdef HAVE_WEBSOCKETS
+    testAgcModeChangeBroadcastUsesTciWords();
+#endif
 
     std::printf("%s: %d failure(s)\n", g_failed ? "FAIL" : "PASS", g_failed);
     return g_failed ? 1 : 0;
