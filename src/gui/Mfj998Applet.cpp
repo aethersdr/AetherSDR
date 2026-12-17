@@ -4,12 +4,10 @@
 
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QLabel>
 #include <QPushButton>
-#include <QSignalBlocker>
 #include <QStyle>
 #include <QVBoxLayout>
 
@@ -185,20 +183,21 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     }
     vbox->addLayout(tiles);
 
-    // L and C: tap the value to type one, arrows to step
+    // L and C: read-only values with step keys. The 998 ignores a typed set
+    // L / set C with no RF, so there is no value entry.
     auto* lc = new QGridLayout;
     lc->setHorizontalSpacing(3);
     m_lDown = makeKey(QString::fromUtf8("L\xe2\x96\xbc"), tr("Inductance down one step"), this);
-    m_lBtn = makeKey(QStringLiteral("L —"), tr("Inductance, press to type a value"), this);
+    m_lValue = makeTile(tr("Inductance"), this);
     m_lUp = makeKey(QString::fromUtf8("L\xe2\x96\xb2"), tr("Inductance up one step"), this);
     m_cDown = makeKey(QString::fromUtf8("C\xe2\x96\xbc"), tr("Capacitance down one step"), this);
-    m_cBtn = makeKey(QStringLiteral("C —"), tr("Capacitance, press to type a value"), this);
+    m_cValue = makeTile(tr("Capacitance"), this);
     m_cUp = makeKey(QString::fromUtf8("C\xe2\x96\xb2"), tr("Capacitance up one step"), this);
     lc->addWidget(m_lDown, 0, 0);
-    lc->addWidget(m_lBtn, 0, 1);
+    lc->addWidget(m_lValue, 0, 1);
     lc->addWidget(m_lUp, 0, 2);
     lc->addWidget(m_cDown, 1, 0);
-    lc->addWidget(m_cBtn, 1, 1);
+    lc->addWidget(m_cValue, 1, 1);
     lc->addWidget(m_cUp, 1, 2);
     lc->setColumnStretch(1, 2);
     vbox->addLayout(lc);
@@ -217,30 +216,12 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     }
     vbox->addLayout(keys1);
     m_store = makeKey(QStringLiteral("STORE"), tr("Store L and C for this frequency"), this);
-    m_bypass = makeKey(QStringLiteral("BYPASS"), tr("Bypass or restore the matching network"), this);
     m_tune = makeKey(QStringLiteral("TUNE"), tr("Ask the tuner to tune"), this);
     auto* keys2 = new QHBoxLayout;
-    for (QPushButton* b : {m_store, m_bypass, m_tune}) {
+    for (QPushButton* b : {m_store, m_tune}) {
         keys2->addWidget(b);
     }
     vbox->addLayout(keys2);
-
-    // Power telemetry and DIAG
-    auto* telLabel = new QLabel(tr("TEL"), this);
-    theme.applyStyleSheet(telLabel, "QLabel { color: {{color.text.label}}; font-size: 9px; font-weight: bold; }");
-    m_telA = makeKey(QStringLiteral("A 200ms"), tr("Power telemetry A, 200 ms"), this);
-    m_telB = makeKey(QStringLiteral("B 100ms"), tr("Power telemetry B, 100 ms"), this);
-    m_telC = makeKey(QStringLiteral("C 500ms"), tr("Power telemetry C, 500 ms"), this);
-    m_diag = makeKey(QStringLiteral("DIAG"), tr("Diagnostic logging of raw readings"), this);
-    for (QPushButton* b : {m_telA, m_telB, m_telC, m_diag}) {
-        b->setCheckable(true);
-    }
-    auto* keys3 = new QHBoxLayout;
-    keys3->addWidget(telLabel);
-    for (QPushButton* b : {m_telA, m_telB, m_telC, m_diag}) {
-        keys3->addWidget(b);
-    }
-    vbox->addLayout(keys3);
 
     m_lastCommand = new QLabel(this);
     m_lastCommand->setWordWrap(true);
@@ -258,22 +239,12 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
 
     // Commands
     connect(m_tune, &QPushButton::clicked, this, &Mfj998Applet::tuneRequested);
-    connect(m_lBtn, &QPushButton::clicked, this, [this]() { askValue(true); });
-    connect(m_cBtn, &QPushButton::clicked, this, [this]() { askValue(false); });
     connect(m_cUp, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("cUp"), 0); });
     connect(m_cDown, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("cDown"), 0); });
-    // L has no step command: one 0.095 uH step either way, as set L.
-    auto stepL = [this](int dir) {
-        const double l = m_snap.value("lc").toObject().value("lUh").toDouble(-1);
-        if (l < 0) {
-            showRefusal(QStringLiteral("lcunknown"));
-            return;
-        }
-        const int steps = std::max(0, int(l * 100.0 / 9.5 + 0.5) + dir);
-        emit controlRequested(QStringLiteral("setL"), int(steps * 9.5) / 100.0);
-    };
-    connect(m_lUp, &QPushButton::clicked, this, [stepL]() { stepL(1); });
-    connect(m_lDown, &QPushButton::clicked, this, [stepL]() { stepL(-1); });
+    // L has no step command: the connection sends one 0.095 uH coil step as
+    // set L, on the air only.
+    connect(m_lUp, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("lUp"), 0); });
+    connect(m_lDown, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("lDown"), 0); });
     connect(m_ant1, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("antenna"), 1); refresh(); });
     connect(m_ant2, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("antenna"), 2); refresh(); });
     connect(m_ampRelay, &QPushButton::clicked, this, [this]() {
@@ -286,13 +257,6 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         emit controlRequested(QStringLiteral("mode"), semi ? 0 : 1);
     });
     connect(m_store, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("store"), 0); });
-    connect(m_bypass, &QPushButton::clicked, this, [this]() {
-        emit bypassRequested(!m_snap.contains(QStringLiteral("bypassSaved")));
-    });
-    connect(m_telA, &QPushButton::clicked, this, [this]() { emit telemetryRequested(0x0002); refresh(); });
-    connect(m_telB, &QPushButton::clicked, this, [this]() { emit telemetryRequested(0x1001); refresh(); });
-    connect(m_telC, &QPushButton::clicked, this, [this]() { emit telemetryRequested(0x3005); refresh(); });
-    connect(m_diag, &QPushButton::toggled, this, &Mfj998Applet::diagnosticToggled);
 
     m_refusalTimer.setSingleShot(true);
     m_refusalTimer.setInterval(6000);
@@ -324,7 +288,7 @@ QString Mfj998Applet::refusalText(const QString& reason)
         return tr("Over 20 W on the line: L and C change on the air only at 20 W or less.");
     }
     if (reason == QLatin1String("powerunknown")) {
-        return tr("Power on the line is not known: turn on power telemetry (A, B or C).");
+        return tr("Power on the line is not known: the tuner has not reported power in the last second.");
     }
     if (reason == QLatin1String("busy")) {
         return tr("Another tuner command is in progress.");
@@ -335,14 +299,11 @@ QString Mfj998Applet::refusalText(const QString& reason)
     if (reason == QLatin1String("lcunknown")) {
         return tr("L and C have not been read yet.");
     }
-    if (reason == QLatin1String("nosaved")) {
-        return tr("There is no saved L and C to restore.");
+    if (reason == QLatin1String("lneedsrf")) {
+        return tr("L steps work only with RF on the line (20 W or less): key a carrier first.");
     }
     if (reason == QLatin1String("norf")) {
         return tr("TUNE needs RF on the line: key a low-power carrier first.");
-    }
-    if (reason == QLatin1String("untested")) {
-        return tr("Only telemetry settings A, B and C are allowed.");
     }
     return reason;
 }
@@ -351,23 +312,6 @@ void Mfj998Applet::showRefusal(const QString& reason)
 {
     m_refusal->setText(refusalText(reason));
     m_refusalTimer.start();
-}
-
-void Mfj998Applet::askValue(bool inductance)
-{
-    const QJsonObject lc = m_snap.value("lc").toObject();
-    bool ok = false;
-    double v = 0;
-    if (inductance) {
-        v = QInputDialog::getDouble(this, tr("MFJ-998 inductance"), tr("L in uH (0.095 uH steps):"),
-                                    lc.value("lUh").toDouble(0), 0.0, 24.22, 2, &ok);
-    } else {
-        v = QInputDialog::getInt(this, tr("MFJ-998 capacitance"), tr("C in pF:"),
-                                 lc.value("cPf").toInt(0), 0, 3999, 1, &ok);
-    }
-    if (ok) {
-        emit controlRequested(inductance ? QStringLiteral("setL") : QStringLiteral("setC"), v);
-    }
 }
 
 void Mfj998Applet::setSnapshot(const QJsonObject& snapshot)
@@ -464,9 +408,9 @@ void Mfj998Applet::refresh()
     }
 
     // L / C values
-    m_lBtn->setText(lc.contains("lUh") ? QString::fromUtf8("L %1 \xc2\xb5H").arg(lc.value("lUh").toDouble(), 0, 'f', 2)
-                                       : QStringLiteral("L —"));
-    m_cBtn->setText(lc.contains("cPf") ? QStringLiteral("C %1 pF").arg(lc.value("cPf").toInt()) : QStringLiteral("C —"));
+    m_lValue->setText(lc.contains("lUh") ? QString::fromUtf8("L %1 \xc2\xb5H").arg(lc.value("lUh").toDouble(), 0, 'f', 2)
+                                         : QStringLiteral("L —"));
+    m_cValue->setText(lc.contains("cPf") ? QStringLiteral("C %1 pF").arg(lc.value("cPf").toInt()) : QStringLiteral("C —"));
 
     // Why a key cannot be used now. The connection still decides; this only
     // dims what it would refuse anyway.
@@ -478,14 +422,15 @@ void Mfj998Applet::refresh()
     }
     const QString ctl = !common.isEmpty() ? common : !control ? refusalText(QStringLiteral("nocontrol")) : QString();
     const QString rx = !ctl.isEmpty() ? ctl : (awake || held) ? refusalText(QStringLiteral("rf")) : QString();
-    const QString lcKnown = lc.contains("lUh") && lc.contains("cPf") ? QString() : refusalText(QStringLiteral("lcunknown"));
 
-    enableWithReason(m_lBtn, ctl, tr("Press to type a value. On the air only at 20 W or less."));
-    enableWithReason(m_cBtn, ctl, tr("Press to type a value. On the air only at 20 W or less."));
-    enableWithReason(m_lDown, !ctl.isEmpty() ? ctl : lcKnown, tr("L down one step (0.095 uH)."));
-    enableWithReason(m_lUp, !ctl.isEmpty() ? ctl : lcKnown, tr("L up one step (0.095 uH)."));
-    enableWithReason(m_cDown, ctl, tr("C down one step."));
-    enableWithReason(m_cUp, ctl, tr("C up one step."));
+    // L steps: the tuner carries out set L only with RF on the line.
+    const QString lWhy = !ctl.isEmpty() ? ctl
+        : !(awake || held) ? refusalText(QStringLiteral("lneedsrf"))
+        : lc.contains("lUh") ? QString() : refusalText(QStringLiteral("lcunknown"));
+    enableWithReason(m_lDown, lWhy, tr("L down one coil step (0.095 uH), sent as set L. On the air only, 20 W or less."));
+    enableWithReason(m_lUp, lWhy, tr("L up one coil step (0.095 uH), sent as set L. On the air only, 20 W or less."));
+    enableWithReason(m_cDown, ctl, tr("C down one step (15.5 pF), with or without RF; on the air only at 20 W or less."));
+    enableWithReason(m_cUp, ctl, tr("C up one step (15.5 pF), with or without RF; on the air only at 20 W or less."));
     enableWithReason(m_ant1, rx, tr("Select antenna 1. Receive only."));
     enableWithReason(m_ant2, rx, tr("Select antenna 2. Receive only."));
     m_ant1->setChecked(ant == 1);
@@ -498,11 +443,6 @@ void Mfj998Applet::refresh()
     m_mode->setText(mode == QLatin1String("semi") ? tr("SEMI") : mode == QLatin1String("auto") ? tr("AUTO") : tr("MODE —"));
     enableWithReason(m_mode, rx, tr("Switch between AUTO and SEMI tuning. Receive only."));
     enableWithReason(m_store, ctl, tr("Store L and C in the tuner's memory for this frequency."));
-    const bool saved = s.contains("bypassSaved");
-    m_bypass->setText(saved ? tr("RESTORE") : tr("BYPASS"));
-    enableWithReason(m_bypass, !rx.isEmpty() ? rx : (!saved ? lcKnown : QString()),
-                     saved ? tr("Put the saved L and C back. Receive only.")
-                           : tr("Set L 0 and C 0 (bypass), keeping L and C for RESTORE. Receive only. In AUTO the tuner may retune at the next key-down."));
     QString tuneWhy = common;
     if (tuneWhy.isEmpty() && !s.value("tuneAllowed").toBool()) {
         tuneWhy = refusalText(QStringLiteral("disabled"));
@@ -510,20 +450,6 @@ void Mfj998Applet::refresh()
         tuneWhy = refusalText(QStringLiteral("norf"));
     }
     enableWithReason(m_tune, tuneWhy, tr("Ask the tuner to tune. Needs RF on the line; nothing here keys the radio."));
-
-    const QString target = s.value("telemetryTarget").toString();
-    m_telA->setChecked(target == QLatin1String("0002"));
-    m_telB->setChecked(target == QLatin1String("1001"));
-    m_telC->setChecked(target == QLatin1String("3005"));
-    for (QPushButton* b : {m_telA, m_telB, m_telC}) {
-        enableWithReason(b, rx, tr("Power readings while keyed. Receive only."));
-    }
-    {
-        const QSignalBlocker block(m_diag);
-        m_diag->setChecked(s.value("diag").toBool());
-    }
-    enableWithReason(m_diag, connected ? QString() : refusalText(QStringLiteral("offline")),
-                     tr("Log every raw power record (aether.mfj998)."));
 
     const QJsonObject cmd = s.value("lastCommand").toObject();
     if (cmd.isEmpty()) {

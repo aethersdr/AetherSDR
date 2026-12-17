@@ -49,12 +49,12 @@ public:
     bool controlAllowed() const { return m_controlAllowed; }
     // Queues one write and its read-back. Returns false with a reason
     // ("nocontrol", "offline", "rf", "transmitting", "tuning", "busy",
-    // "range") when it does not.
+    // "range", "power", "powerunknown") when it does not. LUp / LDown are one
+    // coil step from the last read, sent as set L, and only with RF on the
+    // line (the 998 has no L step command and ignores set L with no RF):
+    // extra reasons "lneedsrf" and "lcunknown" (L not read yet). There is no
+    // serial bypass: bypass is the tuner's front-panel TUNE tap with no RF.
     bool requestControl(Mfj998::Control c, int value, QString* reason);
-    // BYPASS (on): save the L / C in use, set L 0 and C 0. RESTORE (off): set
-    // the saved L / C back. Receive only. Extra reasons: "lcunknown" (L / C
-    // not read yet), "nosaved" (nothing to restore).
-    bool requestBypass(bool on, QString* reason);
     // The rig's TX status: no read is started while it transmits.
     void setTransmitting(bool on) { m_transmitting = on; }
     // Forward power on the line in watts (the RF-KIT's reading, the amp being
@@ -64,25 +64,12 @@ public:
     static constexpr double kHotMaxWatts = 20.0;  // MFJ-998 manual: manual tuning under 20 W
     static constexpr qint64 kHotPowerFreshMs = 1000;
 
-    // Power telemetry (auto-status, 21 16 b3 b4). Only the three settings
-    // tested on the tuner (2026-12-15) are accepted: 0x0002 (A, 200 ms),
-    // 0x1001 (B, 100 ms), 0x3005 (C, 500 ms). b4 is the interval in 100 ms
-    // steps; b3 is not known. Written in receive only, read back; kept until
-    // changed (0x0002 again after a restart). Reasons as requestControl, plus
-    // "untested" for any other value.
-    bool requestTelemetry(int config, QString* reason);
-    static bool telemetryTested(int config) { return config == 0x0002 || config == 0x1001 || config == 0x3005; }
-    // The setting kept on the tuner, before the port opens (the saved choice).
-    // Untested values are ignored. With control writes allowed, the read
-    // cycle writes it when the tuner reads otherwise; with them off nothing
-    // is written and the tuner's own setting is used as found.
-    void setTelemetryTarget(int config)
-    {
-        if (telemetryTested(config)) {
-            m_telemetryTarget = config;
-        }
-    }
-    int telemetryTarget() const { return m_telemetryTarget; }
+    // Power telemetry (auto-status, 21 16 00 02): a power record every
+    // 200 ms while keyed. Fixed at 00 02, one of the three settings tried on
+    // the tuner (2026-12-15). With control writes allowed, the read cycle
+    // writes it when the tuner reads otherwise; with them off nothing is
+    // written and the tuner's own setting is used as found.
+    static constexpr int kTelemetry = 0x0002;
     // Diagnostic: every raw FF record logged with the RF-KIT's readings over
     // the same window, and every amp reading while the tuner is awake; the
     // applet shows the raw reading (no smoothing).
@@ -127,7 +114,6 @@ private:
     bool m_transmitting = false;
     int m_telemetryTries = 0;  // auto-status writes this connection (at most 3)
     bool m_telemetryBlockLogged = false;  // "not written, control off" logged once per connection
-    int m_telemetryTarget = 0x0002;  // the auto-status setting kept on the tuner
     bool m_diag = false;
     struct AmpWindow {
         int n = 0;
@@ -169,6 +155,7 @@ private:
         bool write = false;
         bool readback = false;  // the read that checks the write before it
         bool sent = false;  // the frame has gone out
+        bool resent = false;  // sent a second time after no reply (on the air)
         bool hot = false;  // L / C on the air (20 W or less): no wake byte while the tuner is awake
         int expect = -1;  // readback: the value the write asked for (-1 = report only)
         int before = -1;  // readback: the value before the write
@@ -178,7 +165,6 @@ private:
     QVector<Op> m_pollQueue;
     QVector<Op> controlOps(Mfj998::Control c, int value, bool hot) const;
     void enqueue(const QVector<Op>& ops);
-    int m_bypassL = -1, m_bypassC = -1;  // L (0.01 uH) / C (pF) saved by BYPASS
     bool m_controlAllowed = false;
     QJsonObject m_lastCommand;
     void commandResult(const QString& label, const QString& result, bool ok);
@@ -186,6 +172,8 @@ private:
     qint64 m_lastRxMs = -100000;
     int m_pollFailures = 0;
     qint64 m_lastTuneRequestMs = 0;
+    bool m_tuneAnswered = false;  // a 06 frame since the last tune request
+    bool m_rfRecordLogged = false;  // "record during a command" logged for the op on the line
     QElapsedTimer m_clock;
     Mfj998::Decoder m_decoder;
     Mfj998::Tracker m_tracker;

@@ -1613,47 +1613,10 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         saved.allowTune, [](Mfj998Settings& s, bool on) { s.allowTune = on; });
     tune->setObjectName(QStringLiteral("mfj998AllowTune"));
     auto* control = addCheck(tr("Allow control writes"),
-        tr("L, C, antenna, amplifier relay, AUTO / SEMI, store and bypass. Receive only, except L and C "
-           "at 20 W or less and store."),
+        tr("L / C steps, antenna, amplifier relay, AUTO / SEMI, store and the tuner's 200 ms power reports. "
+           "Receive only, except store and the L / C steps at 20 W or less; the L steps work only on the air."),
         saved.allowControl, [](Mfj998Settings& s, bool on) { s.allowControl = on; });
     control->setObjectName(QStringLiteral("mfj998AllowControl"));
-
-    auto* telRow = new QHBoxLayout;
-    auto* telLabel = new QLabel(tr("Power telemetry"), box);
-    auto* tel = new QComboBox(box);
-    tel->setObjectName(QStringLiteral("mfj998Telemetry"));
-    tel->setAccessibleName(tr("MFJ-998 power telemetry"));
-    tel->setToolTip(tr("How often the tuner reports power while keyed. Only these three settings have been tried on the tuner."));
-    tel->addItem(tr("A: every 200 ms (00 02)"), 0x0002);
-    tel->addItem(tr("B: every 100 ms (10 01)"), 0x1001);
-    tel->addItem(tr("C: every 500 ms (30 05)"), 0x3005);
-    tel->setCurrentIndex(std::max(0, tel->findData(saved.telemetry)));
-    connect(tel, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, tel](int) {
-        const int config = tel->currentData().toInt();
-        Mfj998Settings s = Mfj998Settings::load();
-        s.telemetry = config;
-        s.save();
-        if (m_mfj998) {
-            m_mfj998->setTelemetryTarget(config);
-        }
-    });
-    telRow->addWidget(telLabel);
-    telRow->addWidget(tel, 1);
-    form->addLayout(telRow);
-    // Setting telemetry writes 21 16 to the tuner, so it follows control
-    // writes: dimmed with the reason while they are off.
-    const QString telTip = tel->toolTip();
-    auto syncTel = [tel, telLabel, telTip](bool on) {
-        const QString reason = on ? telTip
-            : RadioSetupDialog::tr("Setting telemetry writes to the tuner, so it needs Allow control writes. "
-                                   "With control writes off the tuner's own setting is used.");
-        tel->setEnabled(on);
-        telLabel->setEnabled(on);
-        tel->setToolTip(reason);
-        tel->setAccessibleDescription(reason);
-    };
-    syncTel(saved.allowControl);
-    connect(control, &QCheckBox::toggled, this, syncTel);
 
     auto* layout = qobject_cast<QVBoxLayout*>(ui.page->layout());
     if (layout) {

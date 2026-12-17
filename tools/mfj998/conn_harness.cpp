@@ -19,7 +19,6 @@ int main(int argc, char **argv)
                 + " live=" + (o.contains("live") ? QJsonDocument(o["live"].toObject()).toJson(QJsonDocument::Compact) : "-");
             if (k != lastSsb) { lastSsb = k; std::printf("%s\n", k.constData()); std::fflush(stdout); }
         }
-        if (QByteArray(argv[2]) == "bypass" && o.contains("bypassSaved")) { static QByteArray lb; QByteArray k = QJsonDocument(o["bypassSaved"].toObject()).toJson(QJsonDocument::Compact); if (k != lb) { lb = k; std::printf("saved %s\n", k.constData()); } }
         if (o.contains("lastCommand"))
             std::printf("CMD %s | lc %s\n", QJsonDocument(o["lastCommand"].toObject()).toJson(QJsonDocument::Compact).constData(),
                         QJsonDocument(o["lc"].toObject()).toJson(QJsonDocument::Compact).constData());
@@ -36,12 +35,12 @@ int main(int argc, char **argv)
             QTimer::singleShot(4500, [&]() { QString w; c.requestControl(C::Antenna, 2, &w); });
         } else if (which == "badC") ok = c.requestControl(C::SetC, 200, &why);
         else if (which == "idle") { ok = true; }
-        else if (which == "bypass") {
-            ok = c.requestBypass(true, &why);
-            QTimer::singleShot(4000, [&]() { QString w; bool b = c.requestBypass(true, &w); std::printf("bypass again: %s %s\n", b ? "accepted" : "refused", qPrintable(w)); });
-            QTimer::singleShot(6000, [&]() { QString w; bool b = c.requestBypass(false, &w); std::printf("restore: %s %s\n", b ? "accepted" : "refused", qPrintable(w)); });
-            QTimer::singleShot(8000, [&]() { QString w; bool b = c.requestBypass(false, &w); std::printf("restore again: %s %s\n", b ? "accepted" : "refused", qPrintable(w)); std::fflush(stdout); });
-        }
+        else if (which == "lidle") ok = c.requestControl(C::LUp, 0, &why);            // no RF: refused
+        else if (which == "lup") { c.setTransmitting(true); c.setLinePower(10); ok = c.requestControl(C::LUp, 0, &why); }
+        else if (which == "ldown") { c.setTransmitting(true); c.setLinePower(10); ok = c.requestControl(C::LDown, 0, &why); }
+        else if (which == "lmute") { c.setTransmitting(true); c.setLinePower(10); ok = c.requestControl(C::LUp, 0, &why); }
+        else if (which == "lhigh") { c.setTransmitting(true); c.setLinePower(900); ok = c.requestControl(C::LUp, 0, &why); }
+        else if (which == "tune") { c.setTuneAllowed(true); ok = c.requestTune(&why); }
         else if (which == "ssb") {
             c.setDiagnostic(true);
             // amp readings every 25 ms: a voice-like envelope
@@ -50,8 +49,6 @@ int main(int argc, char **argv)
             QObject::connect(t, &QTimer::timeout, [&c]() { ++k; c.setLinePower((k % 8) < 3 ? 600 - 50 * (k % 3) : 40, 5); });
             t->start(); ok = true;
         }
-        else if (which == "tel") { ok = c.requestTelemetry(0x1001, &why);
-            QString w2; bool b2 = c.requestTelemetry(0x2002, &w2); std::printf("untested 20 02: %s %s\n", b2 ? "accepted" : "refused", qPrintable(w2)); }
         else if (which == "txstore") { c.setTransmitting(true); c.setLinePower(900); ok = c.requestControl(C::StoreMemory, 0, &why); }
         else if (which == "store") ok = c.requestControl(C::StoreMemory, 0, &why);
         else if (which == "tx") { c.setTransmitting(true); ok = c.requestControl(C::SetC, 200, &why); }

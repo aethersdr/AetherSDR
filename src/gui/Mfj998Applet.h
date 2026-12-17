@@ -28,17 +28,15 @@ public:
 
 signals:
     void tuneRequested();
-    // action: setL (uH), setC (pF), cUp, cDown, antenna (1 / 2),
-    // ampRelay (0 / 1), mode (0 auto, 1 semi), store.
+    // action: lUp, lDown (one coil step, on the air only), cUp, cDown,
+    // antenna (1 / 2), ampRelay (0 / 1), mode (0 auto, 1 semi), store.
+    // No typed L / C and no bypass: the 998 ignores set L / set C with no RF,
+    // and its bypass is the front panel's.
     void controlRequested(const QString& action, double value);
-    void bypassRequested(bool on);
-    void telemetryRequested(int config);
-    void diagnosticToggled(bool on);
 
 private:
     void refresh();
     void updatePower();
-    void askValue(bool inductance);
 
     HGauge* m_pwrGauge{nullptr};
     HGauge* m_swrGauge{nullptr};
@@ -50,8 +48,8 @@ private:
     QLabel* m_netTile{nullptr};
     QLabel* m_matchTile{nullptr};
     QLabel* m_tuneTile{nullptr};
-    QPushButton* m_lBtn{nullptr};
-    QPushButton* m_cBtn{nullptr};
+    QLabel* m_lValue{nullptr};  // read only
+    QLabel* m_cValue{nullptr};  // read only
     QPushButton* m_lDown{nullptr};
     QPushButton* m_lUp{nullptr};
     QPushButton* m_cDown{nullptr};
@@ -61,12 +59,7 @@ private:
     QPushButton* m_ampRelay{nullptr};
     QPushButton* m_mode{nullptr};
     QPushButton* m_store{nullptr};
-    QPushButton* m_bypass{nullptr};
     QPushButton* m_tune{nullptr};
-    QPushButton* m_telA{nullptr};
-    QPushButton* m_telB{nullptr};
-    QPushButton* m_telC{nullptr};
-    QPushButton* m_diag{nullptr};
     QLabel* m_lastCommand{nullptr};
     QLabel* m_refusal{nullptr};
 
