@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QElapsedTimer>
 #include <QJsonObject>
 #include <QTimer>
 #include <QWidget>
@@ -38,7 +37,7 @@ signals:
 
 private:
     void refresh();
-    void tickMeter();
+    void updatePower();
     void askValue(bool inductance);
 
     HGauge* m_pwrGauge{nullptr};
@@ -72,14 +71,6 @@ private:
     QLabel* m_refusal{nullptr};
 
     QJsonObject m_snap;
-    // PWR: instant attack, kHoldMs hold, then an exponential fall (kFallMs).
-    static constexpr int kHoldMs = 1500;
-    static constexpr double kFallMs = 500.0;
-    QTimer m_meterTimer;
-    QElapsedTimer m_clock;
-    double m_peakW{0.0};
-    qint64 m_holdUntilMs{0};
-    qint64 m_lastTickMs{0};
     QTimer m_refusalTimer;
 };
 

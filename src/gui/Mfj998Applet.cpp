@@ -107,6 +107,8 @@ void enableWithReason(QWidget* w, const QString& reason, const QString& help)
 {
     w->setEnabled(reason.isEmpty());
     w->setToolTip(reason.isEmpty() ? help : help + QStringLiteral("\n") + reason);
+    // The reason reaches screen readers too, not only the tooltip.
+    w->setAccessibleDescription(reason.isEmpty() ? help : reason);
 }
 
 }  // namespace
@@ -144,6 +146,9 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     m_pwrName = makeName(QStringLiteral("PWR"));
     m_pwrGauge = new HGauge(0.0f, float(kPwrMaxWatts), kPwrRedWatts, QString(), QStringLiteral("W"), pwrTicks, this);
     m_pwrGauge->setAccessibleName(tr("Tuner forward power"));
+    // The bar follows the shared MeterSmoother ballistics; the marker holds
+    // the recent peak, as the TX applet's forward-power gauge does.
+    m_pwrGauge->setWindowPeakEnabled(true);
     auto* pwrRow = new QHBoxLayout;
     pwrRow->addWidget(m_pwrName);
     pwrRow->addWidget(m_pwrGauge, 1);
@@ -289,9 +294,6 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     connect(m_telC, &QPushButton::clicked, this, [this]() { emit telemetryRequested(0x3005); refresh(); });
     connect(m_diag, &QPushButton::toggled, this, &Mfj998Applet::diagnosticToggled);
 
-    m_clock.start();
-    m_meterTimer.setInterval(50);
-    connect(&m_meterTimer, &QTimer::timeout, this, &Mfj998Applet::tickMeter);
     m_refusalTimer.setSingleShot(true);
     m_refusalTimer.setInterval(6000);
     connect(&m_refusalTimer, &QTimer::timeout, m_refusal, &QLabel::clear);
@@ -371,45 +373,28 @@ void Mfj998Applet::askValue(bool inductance)
 void Mfj998Applet::setSnapshot(const QJsonObject& snapshot)
 {
     m_snap = snapshot;
-    const bool keyed = snapshot.value("awake").toBool() || snapshot.value("rfHeld").toBool();
-    if (keyed && !m_meterTimer.isActive()) {
-        m_peakW = 0;
-        m_holdUntilMs = 0;
-        m_lastTickMs = m_clock.elapsed();
-        m_meterTimer.start();
-    }
-    tickMeter();
+    updatePower();
     refresh();
 }
 
-void Mfj998Applet::tickMeter()
+void Mfj998Applet::updatePower()
 {
-    const qint64 now = m_clock.elapsed();
     const bool keyed = m_snap.value("awake").toBool() || m_snap.value("rfHeld").toBool();
-    const QJsonObject live = m_snap.value("live").toObject();
     if (keyed) {
+        const QJsonObject live = m_snap.value("live").toObject();
         const double w = live.value("noValue").toBool() ? 0.0 : std::max(0.0, live.value("watts").toDouble(0));
-        if (w >= m_peakW) {
-            m_peakW = w;
-            m_holdUntilMs = now + kHoldMs;
-        } else if (now > m_holdUntilMs) {
-            const double dt = double(now - m_lastTickMs);
-            m_peakW = std::max(w, m_peakW * std::exp(-dt / kFallMs));
-        }
-        m_lastTickMs = now;
         m_pwrName->setText(QStringLiteral("PWR"));
-        m_pwrGauge->setValueImmediate(float(m_peakW));
+        m_pwrGauge->setValue(float(w));
         const QJsonObject over = m_snap.value("over").toObject();
         m_pwrSub->setText(over.isEmpty() ? QString()
             : tr("sampled peak %1 W  avg %2 W").arg(over.value("max").toDouble(), 0, 'f', 0)
                                                .arg(over.value("avg").toDouble(), 0, 'f', 0));
         return;
     }
-    m_meterTimer.stop();
     // After unkey: the over's highest reading (S.PK), with its average.
     const QJsonObject done = m_snap.value("overDone").toObject();
     m_pwrName->setText(done.isEmpty() ? QStringLiteral("PWR") : QStringLiteral("S.PK"));
-    m_pwrGauge->setValueImmediate(float(done.value("max").toDouble(0)));
+    m_pwrGauge->setValue(float(done.value("max").toDouble(0)));
     m_pwrSub->setText(done.isEmpty() ? QString()
         : tr("last over: sampled peak %1 W  avg %2 W").arg(done.value("max").toDouble(), 0, 'f', 0)
                                                        .arg(done.value("avg").toDouble(), 0, 'f', 0));
@@ -444,7 +429,7 @@ void Mfj998Applet::refresh()
     // SWR: the live reading while keyed, else the last over's
     const QJsonObject swrFrom = (awake || held) ? live : s.value("lastOver").toObject();
     const double swr = swrFrom.value("swr").toDouble(0);
-    m_swrGauge->setValueImmediate(swrGaugePosition(swr));
+    m_swrGauge->setValue(swrGaugePosition(swr));
     m_swrGauge->setAccessibleReadout(swr > 0 ? QStringLiteral("%1:1").arg(swr, 0, 'f', 2) : QStringLiteral("—"));
 
     // Tiles

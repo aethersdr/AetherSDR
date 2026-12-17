@@ -37,7 +37,7 @@ AetherSDR never keys the radio for the tuner. **TUNE** asks the tuner to tune on
 
 ## Using the applet
 
-**PWR** shows the tuner's forward power. It rises at once, holds the highest reading for 1.5 s, then falls. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading. **SWR** comes from the tuner's forward and reflected readings.
+**PWR** shows the tuner's forward power, moving like AetherSDR's other meters, and a white marker holds the highest reading of the last few seconds. After you unkey it shows **S.PK**, the highest reading of that over, with the average beneath. The tuner reports a smoothed value a few times a second, so **S.PK** is a sampled peak, not a PEP reading. **SWR** comes from the tuner's forward and reflected readings.
 
 The tiles show **ANT 1** or **ANT 2**, **NET IN** or **NET BYP** (the matching network in circuit or bypassed), **MATCH OK** or **MATCH HIGH** (the tuner's own SWR flag while keyed), and the last tune: its final SWR, **TUNE FAIL** or **TUNE INT** (interrupted).
 
