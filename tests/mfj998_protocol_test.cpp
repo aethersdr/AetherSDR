@@ -236,6 +236,7 @@ void testControls()
     report("L steps <-> reads", lSteps(313) == 33 && lHundredths(33) == 313 && lHundredths(25) == 237 && lHundredths(9) == 85 && lHundredths(7) == 66 && lSteps(lHundredths(255)) == 255);
     report("over 255 steps is empty", controlCommand(Control::SetL, 2440).isEmpty() && !controlCommand(Control::SetL, lHundredths(255)).isEmpty());
     report("C up / down", controlCommand(Control::CUp, 0) == hex("FE FE 02 00 00 01 FD FD") && controlCommand(Control::CDown, 0) == hex("FE FE 02 01 00 01 FC FD"));
+    report("no L step frame", controlCommand(Control::LUp, 0).isEmpty() && controlCommand(Control::LDown, 0).isEmpty());
     report("antenna 2", controlCommand(Control::Antenna, 2) == hex("FE FE 21 03 01 00 DB FD"));
     report("amp relay on", controlCommand(Control::AmpRelay, 1) == hex("FE FE 21 06 01 00 D8 FD"));
     report("semi-auto", controlCommand(Control::TuningMode, 1) == hex("FE FE 21 14 01 00 CA FD"));

@@ -11,8 +11,6 @@
 #include "models/RadioModel.h"
 #include "models/TransmitModel.h"
 
-#include <cmath>
-
 namespace AetherSDR {
 
 void MainWindow::wireMfj998()
@@ -43,12 +41,13 @@ void MainWindow::wireMfj998()
         using C = Mfj998::Control;
         C c = C::CUp;
         int v = 0;
-        if (action == QLatin1String("setL")) {
-            c = C::SetL;
-            v = int(std::lround(value * 100.0));
-        } else if (action == QLatin1String("setC")) {
-            c = C::SetC;
-            v = int(std::lround(value));
+        // No typed L / C and no bypass: the 998 ignores set L / set C with no
+        // RF, and its bypass is the front panel's. L keys are one coil step
+        // as set L, on the air only (the connection refuses them otherwise).
+        if (action == QLatin1String("lUp")) {
+            c = C::LUp;
+        } else if (action == QLatin1String("lDown")) {
+            c = C::LDown;
         } else if (action == QLatin1String("cUp")) {
             c = C::CUp;
         } else if (action == QLatin1String("cDown")) {
@@ -73,23 +72,6 @@ void MainWindow::wireMfj998()
             applet->showRefusal(why);
         }
     });
-    connect(applet, &Mfj998Applet::bypassRequested, this, [this, applet](bool on) {
-        QString why;
-        if (!m_mfj998Conn.requestBypass(on, &why)) {
-            applet->showRefusal(why);
-        }
-    });
-    connect(applet, &Mfj998Applet::telemetryRequested, this, [this, applet](int config) {
-        QString why;
-        if (!m_mfj998Conn.requestTelemetry(config, &why)) {
-            applet->showRefusal(why);
-            return;
-        }
-        Mfj998Settings s = Mfj998Settings::load();
-        s.telemetry = config;
-        s.save();
-    });
-    connect(applet, &Mfj998Applet::diagnosticToggled, &m_mfj998Conn, &Mfj998Connection::setDiagnostic);
 
     const Mfj998Settings settings = Mfj998Settings::load();
     settings.applyTo(m_mfj998Conn);

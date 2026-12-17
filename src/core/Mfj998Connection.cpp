@@ -214,7 +214,7 @@ void Mfj998Connection::onReadyRead()
             const AmpWindow& a = m_ampWin;
             qCInfo(lcMfj998).noquote() << QStringLiteral(
                 "MFJ-998 diag: rec cfg=%1 t=%2 dt=%3 raw=%4 fwd=%5 ref=%6 flags=%7 awake=%8 | amp n=%9 mean=%10 vmean2=%11 max=%12 last=%13 lastAge=%14")
-                                              .arg(cfgHex(m_telemetryTarget).remove(' '))
+                                              .arg(cfgHex(kTelemetry).remove(' '))
                                               .arg(now)
                                               .arg(m_diagPrevRecMs < 0 ? -1 : now - m_diagPrevRecMs)
                                               .arg(QString(e.bytes.toHex(' ').toUpper()))
@@ -254,10 +254,6 @@ void Mfj998Connection::onReadyRead()
                 m_heldLive = lv;
             }
         }
-        if (!before.tuning && m_tracker.status().tuning) {
-            m_bypassL = -1;
-            m_bypassC = -1;
-        }
         if (!before.awake && m_tracker.status().awake) {
             m_overEndTimer->stop();
             if (!m_overOpen) {  // a new over, not the next word of this one
@@ -280,9 +276,12 @@ void Mfj998Connection::onReadyRead()
                 const bool power = !(Mfj998::watts(e.fwd) <= 0.2 && e.ref == 0);
                 // With auto-status on, our own wake brings a no-power record
                 // every 200 ms: only a record with power is worth the log.
-                if (power) {
+                // With RF the tuner sends a record every 100 ms: one line per
+                // command, not one per record (2026-12-16 log).
+                if (power && !m_rfRecordLogged) {
                     qCInfo(lcMfj998).noquote() << "MFJ-998: record during a command"
-                                               << e.bytes.toHex(' ').toUpper() << (power ? "- RF" : "- no power, ignored");
+                                               << e.bytes.toHex(' ').toUpper() << "- RF";
+                    m_rfRecordLogged = true;
                 }
                 if (power && !m_pollQueue.isEmpty() && m_pollQueue.first().hot) {
                     if (m_pollQueue.first().fn != 0x30 && Mfj998::watts(e.fwd) > kHotMaxWatts) {
@@ -301,6 +300,7 @@ void Mfj998Connection::onReadyRead()
                     }
                     Op& op = m_pollQueue.first();
                     op.sent = true;
+                    m_rfRecordLogged = false;
                     if (op.write) {
                         qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "-" << op.frame.toHex(' ').toUpper();
                     }
@@ -357,7 +357,7 @@ void Mfj998Connection::onReadyRead()
                 // Only with control writes allowed: with them off nothing is
                 // ever written, and the tuner's own setting is used as found.
                 if (!op.write && !op.readback && !refused && op.query == Mfj998::Query::AutoStatus) {
-                    const int want = m_telemetryTarget;
+                    const int want = kTelemetry;
                     const int v = Mfj998::replyValue(e.bytes, op.query);
                     if (!m_controlAllowed && v >= 0 && v != want && !m_telemetryBlockLogged) {
                         m_telemetryBlockLogged = true;
@@ -397,10 +397,19 @@ void Mfj998Connection::onReadyRead()
                 m_pollState = PollState::Gap;  // let it settle before the next wake
                 m_stepTimer->start(300);
             } else if (e.kind == K::Frame || e.kind == K::BadFrame || e.kind == K::Stray) {
+                qCInfo(lcMfj998).noquote() << "MFJ-998: unexpected during a command:"
+                                           << e.bytes.toHex(' ').toUpper() << Mfj998::frameName(e.bytes);
                 endPoll("unexpected bytes");
             }
         } else if (e.kind == Mfj998::EventKind::Sleep && before.awake && m_readsEnabled) {
-            schedulePoll(3000);  // an over or a tune ended: L/C may have moved
+            // An over, a tune or a front-panel key ended: L / C may have moved.
+            // Read half a second after the tuner sleeps (it was 3 s, and a
+            // front-panel L press showed 3.5 s late, 2026-12-17); the read
+            // stops by itself if RF comes back.
+            schedulePoll(500);
+        }
+        if (e.kind == Mfj998::EventKind::Frame && e.bytes.size() == 8 && quint8(e.bytes[2]) == 0x06) {
+            m_tuneAnswered = true;  // tune started / finished
         }
         if (e.kind == Mfj998::EventKind::Frame) {
             const Mfj998::Status& st = m_tracker.status();
@@ -413,7 +422,10 @@ void Mfj998Connection::onReadyRead()
                                            << (name.isEmpty() ? QStringLiteral("(unknown frame)") : name);
             }
         } else if (e.kind == Mfj998::EventKind::BadFrame || e.kind == Mfj998::EventKind::Stray) {
-            qCDebug(lcMfj998).noquote() << "MFJ-998: unexpected bytes" << e.bytes.toHex(' ').toUpper();
+            // Info, not debug: what the tuner says to an unexpected command
+            // (a tune request with no RF, 2026-12-17) was not in the log.
+            qCInfo(lcMfj998).noquote() << "MFJ-998: unexpected bytes" << e.bytes.toHex(' ').toUpper()
+                                       << (e.kind == Mfj998::EventKind::BadFrame ? "(bad frame)" : "(stray)");
         }
     }
     if (m_tracker.status().tuning && !m_tickTimer->isActive()) {
@@ -453,8 +465,8 @@ void Mfj998Connection::startPoll()
     }
     const Mfj998::Status& st = m_tracker.status();
     const qint64 quiet = m_clock.elapsed() - m_lastRxMs;
-    if (st.awake || st.tuning || m_transmitting || quiet < 1500) {
-        schedulePoll(3000);  // try again when it is quiet
+    if (st.awake || st.tuning || m_transmitting || quiet < 400) {
+        schedulePoll(1000);  // try again when it is quiet
         return;
     }
     m_pollQueue = { readOp(Mfj998::Query::Capacitance), readOp(Mfj998::Query::Inductance),
@@ -560,9 +572,29 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     // refuses a setting over SWR 3.0, so it needs RF; W9MDB stores right after
     // a tune): any power. Antenna, amp relay and mode stay receive-only.
     const bool lc = c == Mfj998::Control::SetL || c == Mfj998::Control::SetC
-        || c == Mfj998::Control::CUp || c == Mfj998::Control::CDown;
+        || c == Mfj998::Control::CUp || c == Mfj998::Control::CDown
+        || c == Mfj998::Control::LUp || c == Mfj998::Control::LDown;
     const bool store = c == Mfj998::Control::StoreMemory;
     const bool hot = m_transmitting || st.awake;
+    // L up / down: one coil step (0.095 uH) from the last read, sent as set L.
+    // The 998 has no L step command (02 02 / 02 03 answer error 02,
+    // 2026-12-17) and carries out set L only with RF on the line (every one
+    // on the air 2026-12-16; none with no RF on 2026-12-17).
+    if (c == Mfj998::Control::LUp || c == Mfj998::Control::LDown) {
+        if (!hot) {
+            return refuse("lneedsrf");
+        }
+        if (st.indUh < 0) {
+            return refuse("lcunknown");
+        }
+        const int steps = Mfj998::lSteps(int(std::lround(st.indUh * 100)))
+            + (c == Mfj998::Control::LUp ? 1 : -1);
+        if (steps < 0 || steps > Mfj998::kLStepMax) {
+            return refuse("range");
+        }
+        value = Mfj998::lHundredths(steps);
+        c = Mfj998::Control::SetL;
+    }
     if (hot && store) {
         // no power limit
     } else if (hot) {
@@ -613,6 +645,8 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
         break;
     case Mfj998::Control::CUp: w.label = QStringLiteral("C up"); break;
     case Mfj998::Control::CDown: w.label = QStringLiteral("C down"); break;
+    case Mfj998::Control::LUp: w.label = QStringLiteral("L up"); break;
+    case Mfj998::Control::LDown: w.label = QStringLiteral("L down"); break;
     case Mfj998::Control::Antenna: w.label = QStringLiteral("antenna %1").arg(value); break;
     case Mfj998::Control::AmpRelay: w.label = QStringLiteral("amp relay %1").arg(value ? "on" : "off"); break;
     case Mfj998::Control::TuningMode: w.label = QStringLiteral("tuning mode %1").arg(value ? "semi-auto" : "auto"); break;
@@ -625,7 +659,8 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
         r.readback = true;
         r.hot = hot;
         r.label = w.label;
-        const bool step = c == Mfj998::Control::CUp || c == Mfj998::Control::CDown;
+        const bool step = c == Mfj998::Control::CUp || c == Mfj998::Control::CDown
+            || c == Mfj998::Control::LUp || c == Mfj998::Control::LDown;
         r.expect = step ? -1 : c == Mfj998::Control::SetL ? Mfj998::lHundredths(Mfj998::lSteps(value))
                                                           : value;
         r.before = q == Mfj998::Query::Capacitance ? st.capPf
@@ -654,71 +689,6 @@ void Mfj998Connection::enqueue(const QVector<Op>& ops)
             m_pollQueue.insert(at + i, ops[i]);
         }
     }
-}
-
-// BYPASS: the matching network out - L 0 and C 0, which the tuner itself
-// reports as bypass (flag bit 4 clear, 2026-12-16), the L / C in use kept
-// for RESTORE. Receive only: two relay banks switch. A tune clears the
-// saved values (the tuner found a new match).
-bool Mfj998Connection::requestBypass(bool on, QString* reason)
-{
-    auto refuse = [reason](const char* r) { if (reason){ *reason = QString::fromLatin1(r);
-} return false; };
-    if (!m_controlAllowed) {
-        return refuse("nocontrol");
-    }
-    if (!isOpen()) {
-        return refuse("offline");
-    }
-    const Mfj998::Status& st = m_tracker.status();
-    if (st.tuning) {
-        return refuse("tuning");
-    }
-    if (m_transmitting) {
-        return refuse("transmitting");
-    }
-    if (st.awake) {
-        return refuse("rf");
-    }
-    for (const Op& op : m_pollQueue) {
-        if (op.write) {
-            return refuse("busy");
-        }
-    }
-    int lH = -1, cPf = -1;
-    if (on) {
-        if (st.indUh < 0 || st.capPf < 0) {
-            return refuse("lcunknown");
-        }
-        const int nowL = int(std::lround(st.indUh * 100));
-        if (nowL != 0 || st.capPf != 0) {
-            m_bypassL = nowL;
-            m_bypassC = st.capPf;
-        }
-        lH = 0;
-        cPf = 0;
-    } else {
-        if (m_bypassL < 0 || m_bypassC < 0) {
-            return refuse("nosaved");
-        }
-        lH = m_bypassL;
-        cPf = m_bypassC;
-    }
-    QVector<Op> ops = controlOps(Mfj998::Control::SetL, lH, false);
-    ops += controlOps(Mfj998::Control::SetC, cPf, false);
-    if (ops.size() < 4) {
-        return refuse("range");
-    }
-    const QString what = on ? QStringLiteral("bypass (L 0, C 0)")
-                            : QStringLiteral("restore L %1 uH, C %2 pF").arg(lH / 100.0, 0, 'f', 2).arg(cPf);
-    qCInfo(lcMfj998).noquote() << "MFJ-998:" << what << "requested";
-    if (!on) {
-        m_bypassL = -1;
-        m_bypassC = -1;
-    }
-    commandResult(what, QStringLiteral("sending"), true);
-    enqueue(ops);
-    return true;
 }
 
 void Mfj998Connection::commandResult(const QString& label, const QString& result, bool ok)
@@ -762,6 +732,7 @@ void Mfj998Connection::pollStep()
             op.sent = true;
             qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << (op.write ? "(on the air) -" : "read-back (on the air) -")
                                        << op.frame.toHex(' ').toUpper();
+            m_rfRecordLogged = false;
             m_port->write(op.frame);
             m_stepTimer->start(op.write ? 600 : 400);
             return;
@@ -783,6 +754,20 @@ void Mfj998Connection::pollTimeout()
         endPoll("no FA after the wake byte");
         break;
     case PollState::WaitReply:
+        if (!m_pollQueue.isEmpty() && m_pollQueue.first().write && m_pollQueue.first().hot
+            && !m_pollQueue.first().resent && m_tracker.status().awake && m_port) {
+            // On the air about one command in ten got no reply and was not
+            // carried out (2026-12-16: a C up, a C down and a set L; the
+            // user's next press worked): send it once more.
+            Op& op = m_pollQueue.first();
+            op.resent = true;
+            qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "- no reply, sent again"
+                                       << op.frame.toHex(' ').toUpper();
+            m_rfRecordLogged = false;
+            m_port->write(op.frame);
+            m_stepTimer->start(600);
+            break;
+        }
         if (!m_pollQueue.isEmpty() && m_pollQueue.first().write) {
             // A write may not answer: its read-back says what it did.
             const Op op = m_pollQueue.takeFirst();
@@ -856,55 +841,18 @@ bool Mfj998Connection::requestTune(QString* reason)
     const QByteArray cmd = Mfj998::tuneCommand();
     qCInfo(lcMfj998).noquote() << "MFJ-998: tune request" << cmd.toHex(' ').toUpper();
     m_port->write(cmd);
-    return true;
-}
-
-bool Mfj998Connection::requestTelemetry(int config, QString* reason)
-{
-    auto refuse = [reason](const char* r) { if (reason){ *reason = QString::fromLatin1(r);
-} return false; };
-    if (!m_controlAllowed) {
-        return refuse("nocontrol");
-    }
-    if (!telemetryTested(config)) {
-        return refuse("untested");
-    }
-    if (!isOpen()) {
-        return refuse("offline");
-    }
-    const Mfj998::Status& st = m_tracker.status();
-    if (st.tuning) {
-        return refuse("tuning");
-    }
-    if (m_transmitting || st.awake) {
-        return refuse(m_transmitting ? "transmitting" : "rf");
-    }
-    for (const Op& op : m_pollQueue) {
-        if (op.write) {
-            return refuse("busy");
+    // 2026-12-17: twice the first request of a carrier got no answer and the
+    // user's second, 6-9 s later, started the tune at once. No "tune
+    // started" within 0.8 s with RF still on: send it once more.
+    m_tuneAnswered = false;
+    QTimer::singleShot(800, this, [this, cmd]() {
+        const Mfj998::Status& s = m_tracker.status();
+        if (m_tuneAnswered || s.tuning || !s.awake || !isOpen() || m_pollState != PollState::Idle) {
+            return;
         }
-    }
-    m_telemetryTarget = config;
-    m_telemetryTries = 0;
-    const QString label = QStringLiteral("power telemetry %1").arg(cfgHex(config));
-    qCInfo(lcMfj998).noquote() << "MFJ-998:" << label << QStringLiteral("requested (%1 ms between readings)").arg((config & 0xFF) * 100);
-    if (st.autoStatus == config) {
-        commandResult(label, QStringLiteral("no change: already set"), true);
-        publish();
-        return true;
-    }
-    // A read of 11 16: the read cycle writes the target and reads it back.
-    commandResult(label, QStringLiteral("sending"), true);
-    const QVector<Op> ops { readOp(Mfj998::Query::AutoStatus) };
-    if (m_pollState == PollState::Idle) {
-        m_pollTimer->stop();
-        m_pollQueue = ops;
-        m_tracker.setPolling(true);
-        pollStep();
-    } else {
-        const bool inFlight = m_pollState == PollState::WaitWake || m_pollState == PollState::WaitReply;
-        m_pollQueue.insert(inFlight && !m_pollQueue.isEmpty() ? 1 : 0, ops.first());
-    }
+        qCInfo(lcMfj998).noquote() << "MFJ-998: tune request not answered in 0.8 s - sent again";
+        m_port->write(cmd);
+    });
     return true;
 }
 
@@ -917,7 +865,7 @@ void Mfj998Connection::setDiagnostic(bool on)
     m_ampWin = AmpWindow();
     m_diagPrevRecMs = -1;
     qCInfo(lcMfj998).noquote() << "MFJ-998 diag:" << (on ? "on" : "off")
-                               << QStringLiteral("(auto-status %1)").arg(cfgHex(m_telemetryTarget));
+                               << QStringLiteral("(auto-status %1)").arg(cfgHex(kTelemetry));
     publish();
 }
 
@@ -951,13 +899,7 @@ QJsonObject Mfj998Connection::snapshot() const
     if (m_lastOverStats.n > 0) {
         o["overDone"] = overJson(m_lastOverStats);
     }
-    if (m_bypassL >= 0 && m_bypassC >= 0) {
-        QJsonObject b;
-        b["lUh"] = m_bypassL / 100.0;
-        b["cPf"] = m_bypassC;
-        o["bypassSaved"] = b;
-    }
-    o["telemetryTarget"] = QString::number(m_telemetryTarget, 16).rightJustified(4, QLatin1Char('0'));
+    o["telemetryTarget"] = QString::number(kTelemetry, 16).rightJustified(4, QLatin1Char('0'));
     if (m_diag) {
         o["diag"] = true;
     }

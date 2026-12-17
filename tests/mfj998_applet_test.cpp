@@ -71,7 +71,7 @@ const char* kIdle = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awa
  "lastTune":{"result":"finished","durationMs":38516,"swr":1.0,"agoMs":120000},
  "lastOver":{"fwd":848,"ref":14,"flags":"1C","noValue":false,"watts":84.8,"refWatts":1.4,"swr":1.30},
  "lc":{"cPf":186,"lUh":0.85,"antenna":1,"ampRelay":true,"mode":"auto","agoMs":2000},
- "telemetryTarget":"1001","telemetryMs":100,"controlAllowed":true,"tuneAllowed":true,"readsEnabled":true,
+ "telemetryTarget":"0002","telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,"readsEnabled":true,
  "port":"COM12","lastCommand":{"what":"C up","result":"ok: 186 pF -> 201 pF","ok":true,"agoMs":900},
  "overDone":{"n":214,"max":393.0,"avg":67.5,"refMax":14.5}})js";
 
@@ -80,16 +80,15 @@ const char* kKeyed = R"js({"type":"tuner","model":"MFJ-998","connected":true,"aw
  "antenna":1,"network":"in","swrOk":true,
  "live":{"fwd":3930,"ref":40,"flags":"1C","noValue":false,"watts":393.0,"refWatts":4.0,"swr":1.22},
  "lc":{"cPf":186,"lUh":0.85,"antenna":1,"ampRelay":true,"mode":"auto","agoMs":9000},
- "telemetryTarget":"1001","telemetryMs":100,"controlAllowed":true,"tuneAllowed":true,
+ "telemetryTarget":"0002","telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,
  "over":{"n":120,"max":393.0,"avg":67.5,"refMax":4.0}})js";
 
-// Network bypassed (L 0, C 0) in SEMI, the L / C in use saved for RESTORE.
+// Bypassed from the tuner's front panel (TUNE tap with no RF), in SEMI:
+// L and C read 0 / 0.
 const char* kBypass = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":false,"tuning":false,
  "antenna":1,"network":"bypass",
  "lc":{"cPf":0,"lUh":0.0,"antenna":1,"ampRelay":true,"mode":"semi","agoMs":500},
- "bypassSaved":{"lUh":0.85,"cPf":186},
- "telemetryTarget":"0002","telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,
- "lastCommand":{"what":"bypass (L 0, C 0)","result":"ok: 186 pF -> 0 pF","ok":true,"agoMs":300}})js";
+ "telemetryTarget":"0002","telemetryMs":200,"controlAllowed":true,"tuneAllowed":true})js";
 
 // Control writes off (the default): reads only.
 const char* kReadOnly = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":false,"tuning":false,
@@ -118,31 +117,41 @@ int main(int argc, char** argv)
     frame.setFixedWidth(300);
     frame.show();
 
-    QStringList refused;
+    QStringList requested;
     QObject::connect(applet, &Mfj998Applet::controlRequested, &frame,
-                     [&refused](const QString& action, double) { refused << action; });
+                     [&requested](const QString& action, double) { requested << action; });
+
+    report("no BYPASS, TEL or DIAG keys, L / C not typed",
+           !key(applet, "Bypass or restore the matching network") && !key(applet, "Power telemetry A, 200 ms")
+           && !key(applet, "Diagnostic logging of raw readings") && !key(applet, "Inductance")
+           && label(applet, "Inductance") && label(applet, "Capacitance"));
 
     applet->setSnapshot(json(kIdle));
-    report("idle: L / C shown", key(applet, "Inductance, press to type a value")->text().contains("0.85")
-                                && key(applet, "Capacitance, press to type a value")->text() == "C 186 pF");
+    report("idle: L / C shown read only", label(applet, "Inductance")->text().contains("0.85")
+                                          && label(applet, "Capacitance")->text() == "C 186 pF");
     report("idle: TUNE dimmed, needs RF", !key(applet, "Ask the tuner to tune")->isEnabled()
                                           && key(applet, "Ask the tuner to tune")->toolTip().contains("RF on the line"));
-    report("idle: antenna and BYPASS usable", key(applet, "Antenna 2")->isEnabled()
-                                              && key(applet, "Bypass or restore the matching network")->text() == "BYPASS");
-    report("idle: telemetry B checked", key(applet, "Power telemetry B, 100 ms")->isChecked());
+    report("idle: L keys dimmed, need RF", !key(applet, "Inductance up one step")->isEnabled()
+                                           && key(applet, "Inductance up one step")->toolTip().contains("key a carrier"));
+    report("idle: C keys and antenna usable", key(applet, "Capacitance up one step")->isEnabled()
+                                              && key(applet, "Antenna 2")->isEnabled());
     report("idle: last tune tile", label(applet, "Last tune")->text() == "TUNE 1.0");
     save(&frame, "mfj998-idle");
 
     applet->setSnapshot(json(kKeyed));
     report("keyed: pill RF", label(applet, "Tuner state")->text() == "RF");
     report("keyed: antenna dimmed (receive only)", !key(applet, "Antenna 2")->isEnabled());
-    report("keyed: L / C still usable (20 W rule judged by the connection)",
-           key(applet, "Capacitance up one step")->isEnabled());
+    report("keyed: L / C steps usable (20 W rule judged by the connection)",
+           key(applet, "Capacitance up one step")->isEnabled() && key(applet, "Inductance up one step")->isEnabled());
+    key(applet, "Inductance up one step")->click();
+    key(applet, "Inductance down one step")->click();
+    report("keyed: L keys ask for lUp / lDown", requested == QStringList{"lUp", "lDown"});
     report("keyed: TUNE usable", key(applet, "Ask the tuner to tune")->isEnabled());
     save(&frame, "mfj998-keyed");
 
     applet->setSnapshot(json(kBypass));
-    report("bypass: RESTORE offered", key(applet, "Bypass or restore the matching network")->text() == "RESTORE");
+    report("bypass: L / C read 0", label(applet, "Inductance")->text().contains("0.00")
+                                   && label(applet, "Capacitance")->text() == "C 0 pF");
     report("bypass: NET BYP", label(applet, "Matching network")->text() == "NET BYP");
     report("bypass: SEMI", key(applet, "Tuning mode")->text() == "SEMI");
     save(&frame, "mfj998-bypass");

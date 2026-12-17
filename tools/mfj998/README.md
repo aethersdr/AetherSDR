@@ -5,12 +5,17 @@ Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty)
 - `mock_tuner.py`: a pty that behaves like the MFJ-998 (wake/sleep, reads,
   W9MDB's writes, SSB records with a stale key-down record).
   `python3 -I mock_tuner.py $PWD/tty0 rx.log <mode>`; modes: idle, ssb,
-  rfawake, ffzero, badC, mute30. It runs for 12 s.
+  rfawake (RF from the start), rflate (RF at 3 s, after the first reads),
+  rflatemute (as rflate; the first write on the air gets no reply), ffzero,
+  badC, mute30. Set L / set C are carried out only with RF, and 02 02 /
+  02 03 answer error 02, as on the 998. It runs for 12 s.
 - `conn_harness.cpp`: drives `Mfj998Connection` against the mock.
-  Cases: idle, ssb, bypass, tel, setL, all, busy, tx, txhot, txhigh,
-  txnopow, txant, store, txstore, badC, awakeL, off. Pass absolute pty paths.
+  Cases: idle, ssb, setL, all, busy, tx, txhot, txhigh, txnopow, txant,
+  store, txstore, badC, awakeL, off, lidle, lup, ldown, lhigh, lmute, tune. Pass
+  absolute pty paths.
 - `analyze_diag_log.py`: fits the tuner's DIAG records against the RF-KIT's
-  readings for each power-telemetry setting.
+  readings for each power-telemetry setting. AetherSDR has no DIAG key: the
+  records come from the harness (`Mfj998Connection::setDiagnostic`).
   `python3 -I analyze_diag_log.py aethersdr.log`
 
 Building the harness by hand (Qt 6 Core and SerialPort):
@@ -26,5 +31,5 @@ Then, for one case:
 
 ```bash
 python3 -I tools/mfj998/mock_tuner.py $PWD/tty0 rx.log idle & sleep 0.5
-QT_LOGGING_RULES="aether.mfj998.info=true" /tmp/mfj998_harness $PWD/tty0 bypass
+QT_LOGGING_RULES="aether.mfj998.info=true" /tmp/mfj998_harness $PWD/tty0 idle
 ```

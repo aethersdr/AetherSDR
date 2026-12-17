@@ -38,14 +38,30 @@
 //                            11 / 21 pairs as for 03 and 06 - not W9MDB's)
 // Writes, every one W9MDB's MFJ-928 driver sends (the 998 is the same
 // tuner for more power):
-//   21 00 hh ll  set C, BCD pF high byte first (as the 10 41 reply); not
-//                yet seen on this tuner
+//   21 00 hh ll  set C, BCD pF high byte first (as the 10 41 reply). Echoed
+//                and NOT carried out with no RF (2026-12-17); never tried
+//                on the air, so its units are unconfirmed: not offered.
 //   21 01 hh ll  set L, BCD count of 0.095 uH steps, high byte first (see
 //                lSteps). His 2021 22 01 gets error 01 (unknown function)
-//                from the 998 (firmware 1208): never sent.
+//                from the 998 (firmware 1208): never sent. Carried out only
+//                with RF on the line (every set L on the air, 2026-12-16)
+//                and echoed but ignored with no RF (2026-12-17).
 //   02 00 00 01  C up one step      02 01 00 01  C down one step
-//                (on the 998: 15 pF, 155 -> 170 -> 155; replies 02 00 00 11
-//                and 02 01 00 10, 2026-12-15)
+//                (on the 998: 15.5 pF a step; the reply carries the step
+//                count in BCD, 02 01 00 45 = 45 steps = 697 pF), with or
+//                without RF.
+//   02 02 / 02 03 (L up / down by analogy with C) answer error 02: the 998
+//                has no L step command (2026-12-17). The L keys send one coil
+//                step as set L, on the air only. Never sent.
+// No bypass command: set L 0 + set C 0 with no RF is ignored, and the tune
+// request with no RF toggles nothing (2026-12-17). Bypass is the front
+// panel's TUNE tap with no RF; L and C read 0 / 0 in bypass.
+// Flags: bit 0 ANT 2, bit 2 SWR OK, bit 3 always set, bit 5 SEMI mode (set
+// by 21 14 01, cleared by 21 14 00); bit 4 is not simply "network in" (it
+// set on a SEMI change with L and C at 0).
+// Front-panel keys (TUNE, L / C up / down) send only status records, never
+// frames. About one command in ten on the air gets no reply and is not
+// carried out: it is sent once more.
 //   21 03 aa 00  antenna (aa = antenna - 1)
 //   21 06 rr 00  amp relay (rr 1 = on)
 //   21 14 mm 00  tuning mode (mm 1 = semi-auto, W9MDB; 0 = auto, inferred)
@@ -162,12 +178,16 @@ inline int lHundredths(int steps)
 }
 
 // The writes (see the header comment). value: pF for SetC, 0.01 uH for
-// SetL (sent as the nearest step count), 1 / 2 for Antenna, 0 / 1 for AmpRelay and TuningMode (1 = semi),
+// SetL (sent as the nearest step count), 1 / 2 for Antenna. LUp / LDown
+// have no frame (the 998 has no L step command): the connection sends them
+// as SetL. 0 / 1 for AmpRelay and TuningMode (1 = semi),
 // unused otherwise. Empty when value is out of range.
 enum class Control { SetC,
     SetL,
     CUp,
     CDown,
+    LUp,
+    LDown,
     Antenna,
     AmpRelay,
     TuningMode,
