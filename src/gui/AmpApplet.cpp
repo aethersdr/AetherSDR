@@ -1542,11 +1542,13 @@ void AmpApplet::setState(const QString& state)
     updatePortRows();
 }
 
-void AmpApplet::toggleOperate()
+bool AmpApplet::toggleOperate()
 {
-    if (!m_stateWord.isEmpty()) {
-        emit operateToggled(wantsOperate());
+    if (m_stateWord.isEmpty()) {
+        return false;
     }
+    emit operateToggled(wantsOperate());
+    return true;
 }
 
 bool AmpApplet::wantsOperate() const

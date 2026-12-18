@@ -36,6 +36,7 @@ public:
 
     // Attach to a TunerModel (connects signals/slots).
     void setTunerModel(TunerModel* model);
+    bool cycleOperateFromShortcut();
     void cycleOperateState();
 
     // Store MeterModel pointer for reading SWR at tune completion.

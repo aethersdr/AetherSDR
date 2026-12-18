@@ -33,9 +33,9 @@ public:
 
     enum class Discovery { Start, Skip };
     void setModel(AntennaGeniusModel* model, Discovery discovery = Discovery::Start);
-    void selectAntennaFromShortcut(int portId, int antennaId);
-    void cycleAntennaFromShortcut(int portId);
-    void toggleAutoFromShortcut(int portId);
+    bool selectAntennaFromShortcut(int portId, int antennaId);
+    bool cycleAntennaFromShortcut(int portId);
+    bool toggleAutoFromShortcut(int portId);
 
 private:
     bool hasShortcutPort(int portId) const;

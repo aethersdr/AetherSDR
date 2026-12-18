@@ -88,6 +88,7 @@ int main(int argc, char** argv)
     seed(model, true, false);
 
     TunerApplet applet;
+    CHECK(!applet.cycleOperateFromShortcut());
     applet.setTunerModel(&model);
     applet.setFloating(true);           // the port strips are the expanded panel's
     applet.resize(420, 360);

@@ -2390,7 +2390,10 @@ bool checkAgAntennaSelectionMode()
             == QStringList{QStringLiteral("Antenna can't change while transmitting.")};
 
     commands.clear();
-    applet.toggleAutoFromShortcut(1);
+    if (applet.toggleAutoFromShortcut(1) || applet.selectAntennaFromShortcut(1, 99)
+        || applet.cycleAntennaFromShortcut(3)) {
+        return false;
+    }
     applet.selectAntennaFromShortcut(1, 3);
     if (!commands.isEmpty()) {
         return false;
@@ -2399,8 +2402,9 @@ bool checkAgAntennaSelectionMode()
         model, QStringLiteral("port 2 auto=1 source=MANUAL band=5 rxant=1 txant=1 tx=0"));
     AntennaGeniusModelTestAccess::processStatus(
         model, QStringLiteral("port 1 auto=1 source=MANUAL band=5 rxant=3 txant=2 tx=0"));
-    applet.selectAntennaFromShortcut(1, 3);
-    applet.cycleAntennaFromShortcut(1);
+    if (!applet.selectAntennaFromShortcut(1, 3) || !applet.cycleAntennaFromShortcut(1)) {
+        return false;
+    }
     if (commands.size() != 1 || !commands.constLast().contains("port set 1 rxant=2 txant=2")) {
         return false;
     }

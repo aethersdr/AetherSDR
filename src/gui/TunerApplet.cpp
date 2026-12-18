@@ -1302,6 +1302,15 @@ void TunerApplet::applyTunerStateToPorts(bool operate, bool bypass)
     }
 }
 
+bool TunerApplet::cycleOperateFromShortcut()
+{
+    if (!m_model || !m_model->isPresent()) {
+        return false;
+    }
+    cycleOperateState();
+    return true;
+}
+
 void TunerApplet::cycleOperateState()
 {
     if (!m_model) return;

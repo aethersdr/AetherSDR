@@ -82,6 +82,7 @@ void testDefaultPlaceholder()
 
     AmpApplet applet;
     auto* button = tempButton(applet);
+    report("no operate shortcut before status", !applet.toggleOperate());
     report("temperature button exists", button != nullptr);
     if (!button) return;
 

@@ -1994,9 +1994,12 @@ void MainWindow::registerShortcutActions()
     const auto agApplet = [this]() {
         return m_appletPanel ? m_appletPanel->agApplet() : nullptr;
     };
-    const auto selectAgAntenna = [agApplet](int portId, int antennaId) {
-        if (auto* applet = agApplet()) {
-            applet->selectAntennaFromShortcut(portId, antennaId);
+    const auto selectAgAntenna = [this, agApplet](int portId, int antennaId) {
+        auto* applet = agApplet();
+        if (!applet || !applet->selectAntennaFromShortcut(portId, antennaId)) {
+            refuseControlAction(tr("Antenna Genius Port %1 Antenna %2")
+                                    .arg(portId == 1 ? QStringLiteral("A") : QStringLiteral("B"))
+                                    .arg(antennaId));
         }
     };
     m_shortcutManager.registerAction("ag_a_antenna_1", "Antenna Genius Port A Antenna 1", "Antenna",
@@ -2016,15 +2019,17 @@ void MainWindow::registerShortcutActions()
     m_shortcutManager.registerAction("ag_a_antenna_8", "Antenna Genius Port A Antenna 8", "Antenna",
         QKeySequence(), [selectAgAntenna]() { selectAgAntenna(1, 8); });
     m_shortcutManager.registerAction("ag_a_cycle", "Antenna Genius Port A Cycle Antenna", "Antenna",
-        QKeySequence(), [agApplet]() {
-            if (auto* applet = agApplet()) {
-                applet->cycleAntennaFromShortcut(1);
+        QKeySequence(), [this, agApplet]() {
+            auto* applet = agApplet();
+            if (!applet || !applet->cycleAntennaFromShortcut(1)) {
+                refuseControlAction(tr("Antenna Genius Port A Cycle Antenna"));
             }
         });
     m_shortcutManager.registerAction("ag_a_auto_toggle", "Antenna Genius Port A Toggle AUTO", "Antenna",
-        QKeySequence(), [agApplet]() {
-            if (auto* applet = agApplet()) {
-                applet->toggleAutoFromShortcut(1);
+        QKeySequence(), [this, agApplet]() {
+            auto* applet = agApplet();
+            if (!applet || !applet->toggleAutoFromShortcut(1)) {
+                refuseControlAction(tr("Antenna Genius Port A Toggle AUTO"));
             }
         });
 
@@ -2045,28 +2050,32 @@ void MainWindow::registerShortcutActions()
     m_shortcutManager.registerAction("ag_b_antenna_8", "Antenna Genius Port B Antenna 8", "Antenna",
         QKeySequence(), [selectAgAntenna]() { selectAgAntenna(2, 8); });
     m_shortcutManager.registerAction("ag_b_cycle", "Antenna Genius Port B Cycle Antenna", "Antenna",
-        QKeySequence(), [agApplet]() {
-            if (auto* applet = agApplet()) {
-                applet->cycleAntennaFromShortcut(2);
+        QKeySequence(), [this, agApplet]() {
+            auto* applet = agApplet();
+            if (!applet || !applet->cycleAntennaFromShortcut(2)) {
+                refuseControlAction(tr("Antenna Genius Port B Cycle Antenna"));
             }
         });
     m_shortcutManager.registerAction("ag_b_auto_toggle", "Antenna Genius Port B Toggle AUTO", "Antenna",
-        QKeySequence(), [agApplet]() {
-            if (auto* applet = agApplet()) {
-                applet->toggleAutoFromShortcut(2);
+        QKeySequence(), [this, agApplet]() {
+            auto* applet = agApplet();
+            if (!applet || !applet->toggleAutoFromShortcut(2)) {
+                refuseControlAction(tr("Antenna Genius Port B Toggle AUTO"));
             }
         });
 
     m_shortcutManager.registerAction("pgxl_operate_toggle", "Power Genius XL Toggle OPERATE / STANDBY", "Amplifier",
         QKeySequence(), [this]() {
-            if (m_appletPanel && m_appletPanel->ampApplet()) {
-                m_appletPanel->ampApplet()->toggleOperate();
+            auto* applet = m_appletPanel ? m_appletPanel->ampApplet() : nullptr;
+            if (!applet || !applet->toggleOperate()) {
+                refuseControlAction(tr("Power Genius XL Toggle OPERATE / STANDBY"));
             }
         });
     m_shortcutManager.registerAction("tgxl_operate_cycle", "Tuner Genius XL Cycle OPERATE / BYPASS / STANDBY", "Tuner",
         QKeySequence(), [this]() {
-            if (m_appletPanel && m_appletPanel->tunerApplet()) {
-                m_appletPanel->tunerApplet()->cycleOperateState();
+            auto* applet = m_appletPanel ? m_appletPanel->tunerApplet() : nullptr;
+            if (!applet || !applet->cycleOperateFromShortcut()) {
+                refuseControlAction(tr("Tuner Genius XL Cycle OPERATE / BYPASS / STANDBY"));
             }
         });
 

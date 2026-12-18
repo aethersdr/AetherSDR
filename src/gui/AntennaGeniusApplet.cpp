@@ -577,27 +577,32 @@ bool AntennaGeniusApplet::hasShortcutPort(int portId) const
         && (portId == 1 || (portId == 2 && m_model->connectedDevice().radioPorts >= 2));
 }
 
-void AntennaGeniusApplet::selectAntennaFromShortcut(int portId, int antennaId)
+bool AntennaGeniusApplet::selectAntennaFromShortcut(int portId, int antennaId)
 {
     if (!hasShortcutPort(portId)) {
-        return;
+        return false;
     }
     const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
     const auto antennas = m_model->antennas();
     for (qsizetype i = 0; i < buttons.size() && i < antennas.size(); ++i) {
         if (antennas[i].id == antennaId) {
-            if (buttons[i]->isEnabled() && !buttons[i]->isChecked()) {
-                buttons[i]->click();
+            if (buttons[i]->isChecked()) {
+                return true;
             }
-            return;
+            if (!buttons[i]->isEnabled()) {
+                return false;
+            }
+            buttons[i]->click();
+            return true;
         }
     }
+    return false;
 }
 
-void AntennaGeniusApplet::cycleAntennaFromShortcut(int portId)
+bool AntennaGeniusApplet::cycleAntennaFromShortcut(int portId)
 {
     if (!hasShortcutPort(portId)) {
-        return;
+        return false;
     }
     const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
     const auto current = std::find_if(buttons.cbegin(), buttons.cend(),
@@ -610,21 +615,25 @@ void AntennaGeniusApplet::cycleAntennaFromShortcut(int portId)
     if (next == buttons.cend()) {
         next = std::find_if(buttons.cbegin(), start, enabled);
         if (next == start) {
-            return;
+            return false;
         }
     }
     (*next)->click();
+    return true;
 }
 
-void AntennaGeniusApplet::toggleAutoFromShortcut(int portId)
+bool AntennaGeniusApplet::toggleAutoFromShortcut(int portId)
 {
     if (!hasShortcutPort(portId)) {
-        return;
+        return false;
     }
     const AgPortStatus status = portId == 1 ? m_model->portA() : m_model->portB();
-    if (!status.transmitting) {
-        (portId == 1 ? m_portAAutoBtn : m_portBAutoBtn)->click();
+    auto* button = portId == 1 ? m_portAAutoBtn : m_portBAutoBtn;
+    if (status.transmitting || !button || !button->isEnabled()) {
+        return false;
     }
+    button->click();
+    return true;
 }
 
 void AntennaGeniusApplet::rebuildAntennaButtons()
