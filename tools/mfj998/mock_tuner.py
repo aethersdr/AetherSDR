@@ -7,10 +7,14 @@
 #    = the new step count; 04 00 toggles the capacitor side (reply = new
 #    side); 05 00 bypasses (C 0, L 0, flags 1C -> 0C, echoed); 11 00 / 11 01
 #    / 11 02 read C steps, L steps and side. C 15.5 pF and L 0.095 uH a step.
+#  - 2026-12-18 (update 3): on the air a frame is answered only after a 00
+#    (answered FA while awake); without it the frame is lost. Tune 06 01 is
+#    answered 06 01 00 00, then 06 00 00 10 (finished, SWR 1.0) 1.5 s later.
 # Modes: rfawake (RF from 0.3 s), rflate / rflatemute (RF from 3 s; the
 # latter drops the first on-air write, not carried out), mutestep (the first
 # step's reply is lost but the step is carried out), bypassed (starts at C 0
-# / L 0, side antenna), ssb, ffzero, mute30, badC.
+# / L 0, side antenna), chainmiss (the first 10 42 after a 05 00 is lost), ssb,
+# ffzero, mute30, badC.
 import os, pty, sys, time, select, tty
 m, s = pty.openpty(); tty.setraw(s)
 os.symlink(os.ttyname(s), sys.argv[1])
@@ -35,6 +39,8 @@ rf = False
 muted = False
 sentk=-1
 inword=False   # ssb: a word is on the air
+pre00=False    # on the air: a 00 came before this frame
+tune_end=None  # time to send 06 00 (tune finished)
 while time.time()-t0 < runfor:
     r,_,_ = select.select([m],[],[],0.01); now=time.time()
     if mode=="ssb":
@@ -51,6 +57,8 @@ while time.time()-t0 < runfor:
                 os.write(m,bytes.fromhex("FF000000001C")); time.sleep(0.1); os.write(m,b"\xFB"); awake=False
     if rf_at is not None and not sentrf and now-t0>rf_at:
         os.write(m,bytes.fromhex("FA")+bytes.fromhex("FF0100000014")); awake=True; sentrf=True; rf=True
+    if tune_end is not None and now >= tune_end:
+        os.write(m,fr(bytes([6,0,0,0x10]))); tune_end=None; last=now
     if r:
         d=os.read(m,100); last=now
         for b in d:
@@ -60,10 +68,22 @@ while time.time()-t0 < runfor:
                 time.sleep(0.0045); os.write(m,b"\xFA"+bytes([0xFF,0,0,0,0,flags()])); awake=True; buf=b""
                 if mode=="ffzero": time.sleep(0.009); os.write(m,bytes.fromhex("FF0001000018"))
                 continue
+            if awake and rf and b==0 and not buf:
+                # on the air: the 00 is answered FA, and lets the next frame in
+                time.sleep(0.002); os.write(m,b"\xFA"); pre00=True
+                continue
             buf+=bytes([b])
             if len(buf)>=8 and buf[-1]==0xFD and (sum(buf[-6:-1])&255)==0:
                 f=buf[-8:]; buf=b""; b1,b2=f[2],f[3]; x=f[4:6]; rep=None
                 log.write(f"{now-t0:.3f} FRAME {f.hex(' ').upper()}\n"); log.flush()
+                if rf and not pre00:
+                    log.write(f"{now-t0:.3f} LOST (no 00 first)\n"); log.flush(); continue
+                pre00=False
+                if mode=="chainmiss" and b1==0x05: st["armed"]=True
+                if mode=="chainmiss" and b1==0x10 and b2==0x42 and st.get("armed") and not muted:
+                    muted=True; continue      # one chained read lost
+                if b1==0x06 and b2==0x01 and rf:
+                    time.sleep(0.005); os.write(m,fr(bytes([6,1,0,0]))); tune_end=time.time()+1.5; continue
                 if mode=="rflatemute" and rf and not muted and b1 in (0x02,0x03,0x21,0x30):
                     muted=True; continue      # on the air ~1 in 10: no reply, not carried out
                 if b1==0x10 and b2==0x41: rep=fr(bytes([0x10,0x41])+bcd(cpf()))

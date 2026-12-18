@@ -75,7 +75,11 @@
 // The reads and writes are from W9MDB's AmpAutoTunerUtil; functions 02, 10
 // and 11 exist on the 998 (error 02 to an invalid byte 2), 34 does not.
 // Every frame goes the same way: a 00 byte wakes the tuner (FA ~4.5 ms
-// later), the frame 5 ms after FA, then its reply.
+// later), the frame 5 ms after FA, then its reply. On the air too: the
+// tuner is already awake, but without the 00 the first command of every
+// transmission got no reply and was not carried out (2026-12-18, three of
+// three; every later one answered). There the frame goes 10 ms after the
+// 00, and an FA while awake is the answer to that 00, not a new over.
 //
 // Pure codec: Qt Core only, so tests/mfj998_protocol_test.cpp links it alone.
 

@@ -57,7 +57,10 @@ int main(int argc, char **argv)
         else if (which == "restorein") { c.setSavedMatch(41, 5, 0); ok = c.requestRestore(&why); }   // not bypassed
         else if (which == "restorenone") ok = c.requestRestore(&why);
         else if (which == "bypasstx") { c.setTransmitting(true); ok = c.requestBypass(&why); }
-        else if (which == "side") ok = c.requestControl(C::CSideToggle, 0, &why);    // only inside RESTORE
+        else if (which == "side") ok = c.requestControl(C::CSideToggle, 0, &why);    // C TX / C ANT key: 04 00
+        else if (which == "sidetx") { c.setTransmitting(true); ok = c.requestControl(C::CSideToggle, 0, &why); } // receive only
+        else if (which == "chainmiss") ok = c.requestBypass(&why);                   // one chained read resent
+        else if (which == "tuneforget") { c.setSavedMatch(41, 5, 0); c.setTuneAllowed(true); ok = c.requestTune(&why); }
         else if (which == "lup") { c.setTransmitting(true); c.setLinePower(10); ok = c.requestControl(C::LUp, 0, &why); }
         else if (which == "ldown") { c.setTransmitting(true); c.setLinePower(10); ok = c.requestControl(C::LDown, 0, &why); }
         else if (which == "lmute") { c.setTransmitting(true); c.setLinePower(10); ok = c.requestControl(C::LUp, 0, &why); }

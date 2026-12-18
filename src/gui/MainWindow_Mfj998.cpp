@@ -64,6 +64,8 @@ void MainWindow::wireMfj998()
             c = C::CUp;
         } else if (action == QLatin1String("cDown")) {
             c = C::CDown;
+        } else if (action == QLatin1String("cSide")) {
+            c = C::CSideToggle;  // 04 00: receive only, checked in the connection
         } else if (action == QLatin1String("antenna")) {
             c = C::Antenna;
             v = int(value);

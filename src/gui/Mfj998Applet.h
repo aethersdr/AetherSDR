@@ -28,8 +28,9 @@ public:
 
 signals:
     void tuneRequested();
-    // action: lUp, lDown, cUp, cDown (one step), antenna (1 / 2),
-    // ampRelay (0 / 1), mode (0 auto, 1 semi), store, bypass, restore.
+    // action: lUp, lDown, cUp, cDown (one step), cSide (toggle the
+    // capacitor side), antenna (1 / 2), ampRelay (0 / 1), mode (0 auto,
+    // 1 semi), store, bypass, restore.
     // No typed L / C: the 998 ignores set L / set C with no RF.
     void controlRequested(const QString& action, double value);
 
@@ -57,8 +58,8 @@ private:
     QPushButton* m_ant2{nullptr};
     QPushButton* m_ampRelay{nullptr};
     QPushButton* m_mode{nullptr};
-    QPushButton* m_bypass{nullptr};
-    QPushButton* m_restore{nullptr};
+    QPushButton* m_cSide{nullptr};  // C TX / C ANT: shows and toggles the capacitor side
+    QPushButton* m_bypassRestore{nullptr};  // BYPASS while engaged, RESTORE at L 0 / C 0
     QLabel* m_saved{nullptr};  // the match RESTORE would put back
     QPushButton* m_store{nullptr};
     QPushButton* m_tune{nullptr};

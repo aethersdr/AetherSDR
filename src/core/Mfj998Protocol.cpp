@@ -400,8 +400,10 @@ void Tracker::apply(const Event& e, qint64 nowMs)
 {
     switch (e.kind) {
     case EventKind::Wake:
-        if (polling_) {
-            break;  // our own wake byte, not RF
+        // Our own wake byte (a read, or the 00 sent before a frame on the
+        // air while RF already has the tuner awake), not a new over.
+        if (polling_ || st_.awake) {
+            break;
         }
         st_.awake = true;
         expectKeydown_ = true;
@@ -572,7 +574,10 @@ QJsonObject toJson(const Status& st, qint64 nowMs)
     }
     if (st.flagsKnown) {
         o["antenna"] = st.antennaSel ? st.antennaSel : (flagAntenna2(st.flags) ? 2 : 1);
-        o["network"] = flagNetworkIn(st.flags) ? "in" : "bypass";
+        // 05 00 sends no status record: L and C at 0 / 0 is bypass whatever
+        // the last record's bit 4 said.
+        const bool zero = st.capPf == 0 && st.indUh == 0.0;
+        o["network"] = (zero || !flagNetworkIn(st.flags)) ? "bypass" : "in";
         o["stickyTune"] = flagStickyTuneOn(st.flags);
     }
     if (st.live.valid) {

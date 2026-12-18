@@ -70,7 +70,7 @@ const char* kIdle = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awa
  "antenna":1,"network":"in","stickyTune":false,"tunesCompleted":1,
  "lastTune":{"result":"finished","durationMs":38516,"swr":1.0,"agoMs":120000},
  "lastOver":{"fwd":848,"ref":14,"flags":"1C","noValue":false,"watts":84.8,"refWatts":1.4,"swr":1.30},
- "lc":{"cPf":186,"lUh":0.85,"antenna":1,"ampRelay":true,"mode":"auto","agoMs":2000},
+ "lc":{"cPf":186,"lUh":0.85,"cSteps":12,"lSteps":9,"cSide":"transmitter","antenna":1,"ampRelay":true,"mode":"auto","agoMs":2000},
  "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,"readsEnabled":true,
  "port":"COM12","lastCommand":{"what":"C up","result":"ok: 186 pF -> 201 pF","ok":true,"agoMs":900},
  "overDone":{"n":214,"max":393.0,"avg":67.5,"refMax":14.5}})js";
@@ -88,9 +88,15 @@ const char* kKeyed = R"js({"type":"tuner","model":"MFJ-998","connected":true,"aw
 const char* kBypass = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":false,"tuning":false,
  "antenna":1,"network":"bypass","stickyTune":false,
  "saved":{"cSteps":12,"lSteps":9,"cPf":186,"lUh":0.85,"cSide":"transmitter"},
- "lc":{"cPf":0,"lUh":0.0,"antenna":1,"ampRelay":true,"mode":"semi","agoMs":500},
+ "lc":{"cPf":0,"lUh":0.0,"cSteps":0,"lSteps":0,"cSide":"transmitter","antenna":1,"ampRelay":true,"mode":"semi","agoMs":500},
  "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true,
  "lastCommand":{"what":"bypass","result":"ok: bypassed, C 0 / L 0; saved C 186 pF (12 steps), L 0.85 uH (9 steps), transmitter side","ok":true,"agoMs":1500}})js";
+
+// Bypassed from the front panel: L and C read 0 / 0, nothing saved here.
+const char* kPanelBypass = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":false,"tuning":false,
+ "antenna":1,"network":"bypass",
+ "lc":{"cPf":0,"lUh":0.0,"cSteps":0,"lSteps":0,"cSide":"antenna","antenna":1,"ampRelay":true,"mode":"auto","agoMs":500},
+ "telemetryMs":200,"controlAllowed":true,"tuneAllowed":true})js";
 
 // Control writes off (the default): reads only.
 const char* kReadOnly = R"js({"type":"tuner","model":"MFJ-998","connected":true,"awake":false,"tuning":false,
@@ -123,8 +129,8 @@ int main(int argc, char** argv)
     QObject::connect(applet, &Mfj998Applet::controlRequested, &frame,
                      [&requested](const QString& action, double) { requested << action; });
 
-    report("BYPASS and RESTORE keys; no TEL or DIAG keys, L / C not typed",
-           key(applet, "Bypass the tuner") && key(applet, "Restore the saved match")
+    report("one BYPASS / RESTORE key, a C side key; no TEL or DIAG keys, L / C not typed",
+           key(applet, "Bypass the tuner") && !key(applet, "Restore the saved match") && key(applet, "Capacitor side")
            && !key(applet, "Power telemetry A, 200 ms") && !key(applet, "Diagnostic logging of raw readings")
            && !key(applet, "Inductance") && label(applet, "Inductance") && label(applet, "Capacitance"));
     report("no MATCH tile; StickyTune tile", !label(applet, "Match") && label(applet, "StickyTune"));
@@ -137,10 +143,13 @@ int main(int argc, char** argv)
     report("idle: L / C keys and antenna usable (03 / 02 steps work with no RF)",
            key(applet, "Inductance up one step")->isEnabled() && key(applet, "Capacitance up one step")->isEnabled()
            && key(applet, "Antenna 2")->isEnabled());
-    report("idle: BYPASS usable, RESTORE dimmed (none saved)", key(applet, "Bypass the tuner")->isEnabled()
-           && !key(applet, "Restore the saved match")->isEnabled()
-           && key(applet, "Restore the saved match")->toolTip().contains("No saved match")
+    report("idle: the key reads BYPASS and is usable", key(applet, "Bypass the tuner")->isEnabled()
+           && key(applet, "Bypass the tuner")->text() == "BYPASS"
            && label(applet, "Saved match")->text() == "Saved match: none");
+    report("idle: C side key shows C TX, usable", key(applet, "Capacitor side")->text() == "C TX"
+           && key(applet, "Capacitor side")->isEnabled());
+    report("idle: step counts in the L / C tooltips", label(applet, "Inductance")->toolTip().contains("9 steps")
+           && label(applet, "Capacitance")->toolTip().contains("12 steps"));
     report("idle: StickyTune off (bit 2 set)", label(applet, "StickyTune")->text() == "STICKY OFF");
     report("idle: last tune tile", label(applet, "Last tune")->text() == "TUNE 1.0");
     save(&frame, "mfj998-idle");
@@ -154,8 +163,8 @@ int main(int argc, char** argv)
     key(applet, "Inductance down one step")->click();
     report("keyed: L keys ask for lUp / lDown", requested == QStringList{"lUp", "lDown"});
     report("keyed: TUNE usable", key(applet, "Ask the tuner to tune")->isEnabled());
-    report("keyed: BYPASS / RESTORE dimmed (receive only)", !key(applet, "Bypass the tuner")->isEnabled()
-           && !key(applet, "Restore the saved match")->isEnabled());
+    report("keyed: BYPASS and C side dimmed (receive only)", !key(applet, "Bypass the tuner")->isEnabled()
+           && !key(applet, "Capacitor side")->isEnabled());
     save(&frame, "mfj998-keyed");
 
     applet->setSnapshot(json(kBypass));
@@ -163,14 +172,23 @@ int main(int argc, char** argv)
                                    && label(applet, "Capacitance")->text() == "C 0 pF");
     report("bypass: NET BYP", label(applet, "Matching network")->text() == "NET BYP");
     report("bypass: SEMI", key(applet, "Tuning mode")->text() == "SEMI");
-    report("bypass: RESTORE usable, BYPASS dimmed", key(applet, "Restore the saved match")->isEnabled()
-           && !key(applet, "Bypass the tuner")->isEnabled()
-           && key(applet, "Bypass the tuner")->toolTip().contains("nothing to save"));
+    report("bypass: the key reads RESTORE and is usable", key(applet, "Restore the saved match")
+           && !key(applet, "Bypass the tuner") && key(applet, "Restore the saved match")->text() == "RESTORE"
+           && key(applet, "Restore the saved match")->isEnabled()
+           && key(applet, "Restore the saved match")->toolTip().contains("Saved: C 186 pF (12 steps)"));
     report("bypass: saved match shown", label(applet, "Saved match")->text().contains("186 pF")
            && label(applet, "Saved match")->text().contains(QString::fromUtf8("0.85 \xc2\xb5H \xc2\xb7 TX side")));
     key(applet, "Restore the saved match")->click();
     report("bypass: RESTORE asks for restore", requested.last() == "restore");
+    key(applet, "Capacitor side")->click();
+    report("C side key asks for cSide", requested.last() == "cSide");
     save(&frame, "mfj998-bypass");
+
+    applet->setSnapshot(json(kPanelBypass));
+    report("front-panel bypass: RESTORE dimmed, none saved", key(applet, "Restore the saved match")
+           && !key(applet, "Restore the saved match")->isEnabled()
+           && key(applet, "Restore the saved match")->toolTip().contains("No saved match")
+           && key(applet, "Capacitor side")->text() == "C ANT");
 
     applet->setSnapshot(json(kReadOnly));
     report("read-only: control keys dimmed with the reason",

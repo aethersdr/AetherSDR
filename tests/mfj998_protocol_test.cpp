@@ -227,6 +227,27 @@ void testReads()
     for (const Event& e : d4.feed(hex("FF 00 00 00 00 1C FB"))) {
         s.apply(e, 1300);
     }
+    // Update 3: on the air the 00 before a frame is answered FA. While
+    // awake that FA is ours, not a new over: the live reading stays.
+    Tracker o;
+    Decoder d5;
+    for (const Event& e : d5.feed(hex("FA FF 00 01 00 00 1C FF 00 77 00 00 1C"))) {
+        o.apply(e, 10);
+    }
+    const bool liveBefore = o.status().live.valid;
+    for (const Event& e : d5.feed(hex("FA"))) {
+        o.apply(e, 20);
+    }
+    report("FA while awake is not a new over", liveBefore && o.status().awake && o.status().live.valid
+           && near(watts(o.status().live.fwd), 7.7, 0.01));
+    // 05 00 sends no record: the flags still say "in", but C 0 / L 0 is bypass.
+    Tracker b;
+    Decoder d6;
+    for (const Event& e : d6.feed(hex("FA FF 00 00 00 00 1C FB FE FE 10 41 00 00 AF FD FE FE 10 42 00 00 AE FD"))) {
+        b.apply(e, 30);
+    }
+    report("network bypass at C 0 / L 0 with stale flags", flagNetworkIn(b.status().flags)
+           && toJson(b.status(), 40)["network"].toString() == "bypass");
     report("streamed over: live, then last over", liveOk && !s.status().live.valid && !s.status().awake && near(watts(s.status().lastOver.fwd), 7.7, 0.01));
 }
 

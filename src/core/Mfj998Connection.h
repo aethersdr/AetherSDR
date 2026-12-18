@@ -52,13 +52,14 @@ public:
     // Queues one write and its read-back. Returns false with a reason
     // ("nocontrol", "offline", "rf", "transmitting", "tuning", "busy",
     // "range", "power", "powerunknown") when it does not. The step controls
-    // move one step (value is ignored). CSideToggle and Bypass are refused
-    // here ("range"): they are part of requestBypass / requestRestore.
+    // move one step (value is ignored). CSideToggle (04 00) is receive only.
+    // Bypass is refused here ("range"): see requestBypass.
     bool requestControl(Mfj998::Control c, int value, QString* reason);
 
     // BYPASS (receive only): reads C steps, L steps and the capacitor side,
     // saves them (savedMatchChanged), sends 05 00 00 00 and checks C 0 / L 0
-    // and flag bit 4 clear. Refused ("nothingtosave") when C and L already
+    // and flag bit 4 clear, all in one wake. A finished tune forgets the
+    // saved match (savedMatchChanged with -1). Refused ("nothingtosave") when C and L already
     // read 0, so a good saved match is never overwritten with zeros.
     bool requestBypass(QString* reason);
     // RESTORE (receive only, only from C 0 / L 0): steps C and L up by the
@@ -177,6 +178,13 @@ private:
         int replyMs = 600;  // how long a write waits for its reply
         int seq = 0;  // part of BYPASS (1) or RESTORE (2): seqRead decides what follows
         int stage = 0;
+        // BYPASS: follows the previous reply in the same wake, 5 ms after it
+        // (one wake for all six frames: ~150 ms, against ~2 s one wake each).
+        // Only reads and 05 00, so a frame with no answer in 200 ms may go
+        // once more (chainRetried).
+        bool chain = false;
+        bool chainRetried = false;
+        bool afterNoReply = false;  // read-back of a write that got no reply
         bool hot = false;  // L / C on the air (20 W or less): no wake byte while the tuner is awake
         int expect = -1;  // readback: the value the write asked for (-1 = report only)
         int before = -1;  // readback: the value before the write
@@ -191,7 +199,11 @@ private:
     SeqState m_seq;  // what the sequence has read so far
     int m_savedC = -1, m_savedL = -1, m_savedSide = -1;
     bool seqActive() const;
-    Op seqRead(Mfj998::Query q, int seq, int stage) const;
+    Op seqRead(Mfj998::Query q, int seq, int stage, bool chain = false) const;
+    void sendOnAir(const QByteArray& frame);  // 00, then the frame 10 ms later
+    void sendChained();  // the head op, in the wake the previous reply came in
+    bool m_pollAwake = false;  // during a round: FA seen since the last FB
+    int m_tunesSeen = 0;  // tunes completed: a new tune forgets the saved match
     Op seqWrite(Mfj998::Control c, int value, int seq, int stage) const;
     void seqReply(const Op& op, int value);  // a sequence read's value
     void seqFail(const Op& op, const QString& why);

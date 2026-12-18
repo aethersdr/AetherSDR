@@ -218,12 +218,13 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         keys1->addWidget(b);
     }
     vbox->addLayout(keys1);
-    m_bypass = makeKey(QStringLiteral("BYPASS"), tr("Bypass the tuner"), this);
-    m_restore = makeKey(QStringLiteral("RESTORE"), tr("Restore the saved match"), this);
+    m_cSide = makeKey(QStringLiteral("C —"), tr("Capacitor side"), this);
+    // One key, as on the FlexWeb panel: its name follows what it will do.
+    m_bypassRestore = makeKey(QStringLiteral("BYPASS"), tr("Bypass the tuner"), this);
     m_store = makeKey(QStringLiteral("STORE"), tr("Store L and C for this frequency"), this);
     m_tune = makeKey(QStringLiteral("TUNE"), tr("Ask the tuner to tune"), this);
     auto* keys2 = new QHBoxLayout;
-    for (QPushButton* b : {m_bypass, m_restore, m_store, m_tune}) {
+    for (QPushButton* b : {m_cSide, m_bypassRestore, m_store, m_tune}) {
         keys2->addWidget(b);
     }
     vbox->addLayout(keys2);
@@ -265,8 +266,12 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         emit controlRequested(QStringLiteral("mode"), semi ? 0 : 1);
     });
     connect(m_store, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("store"), 0); });
-    connect(m_bypass, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("bypass"), 0); });
-    connect(m_restore, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("restore"), 0); });
+    connect(m_bypassRestore, &QPushButton::clicked, this, [this]() {
+        // The connection checks the tuner again before it acts.
+        emit controlRequested(m_bypassRestore->property("restore").toBool() ? QStringLiteral("restore")
+                                                                            : QStringLiteral("bypass"), 0);
+    });
+    connect(m_cSide, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("cSide"), 0); });
 
     m_refusalTimer.setSingleShot(true);
     m_refusalTimer.setInterval(6000);
@@ -314,6 +319,9 @@ QString Mfj998Applet::refusalText(const QString& reason)
     }
     if (reason == QLatin1String("notbypassed")) {
         return tr("RESTORE works only from bypass (C 0 and L 0).");
+    }
+    if (reason == QLatin1String("lcunknown")) {
+        return tr("Not read from the tuner yet.");
     }
     if (reason == QLatin1String("norf")) {
         return tr("TUNE needs RF on the line: key a low-power carrier first.");
@@ -415,10 +423,12 @@ void Mfj998Applet::refresh()
         setTone(m_tuneTile, finished ? QStringLiteral("good") : QStringLiteral("bad"));
     }
 
-    // L / C values
+    // L / C values, with the step counts in the tooltips
     m_lValue->setText(lc.contains("lUh") ? QString::fromUtf8("L %1 \xc2\xb5H").arg(lc.value("lUh").toDouble(), 0, 'f', 2)
                                          : QStringLiteral("L —"));
     m_cValue->setText(lc.contains("cPf") ? QStringLiteral("C %1 pF").arg(lc.value("cPf").toInt()) : QStringLiteral("C —"));
+    m_lValue->setToolTip(lc.contains("lSteps") ? tr("L: %1 steps of 0.095 uH").arg(lc.value("lSteps").toInt()) : QString());
+    m_cValue->setToolTip(lc.contains("cSteps") ? tr("C: %1 steps of 15.5 pF").arg(lc.value("cSteps").toInt()) : QString());
 
     // Why a key cannot be used now. The connection still decides; this only
     // dims what it would refuse anyway.
@@ -448,16 +458,32 @@ void Mfj998Applet::refresh()
     enableWithReason(m_mode, rx, tr("Switch between AUTO and SEMI tuning. Receive only."));
     enableWithReason(m_store, ctl, tr("Store L and C in the tuner's memory for this frequency."));
 
-    // BYPASS / RESTORE: receive only. Bypassed = C and L both read 0.
+    // Capacitor side: shown on its key; a press toggles it (04 00). Receive only.
+    const QString side = lc.value("cSide").toString();
+    m_cSide->setText(side == QLatin1String("antenna") ? tr("C ANT") : side == QLatin1String("transmitter") ? tr("C TX") : tr("C —"));
+    enableWithReason(m_cSide, !rx.isEmpty() ? rx : side.isEmpty() ? refusalText(QStringLiteral("lcunknown")) : QString(),
+        tr("The capacitor bank's side: transmitter (C TX) or antenna (C ANT). Press to switch. Receive only."));
+
+    // BYPASS / RESTORE: one key, receive only. Bypassed = C and L both read 0.
     const bool lcKnown = lc.contains("cPf") && lc.contains("lUh");
     const bool bypassed = lcKnown && lc.value("cPf").toInt() == 0 && lc.value("lUh").toDouble() == 0.0;
-    const bool lcIn = (lc.contains("cPf") && lc.value("cPf").toInt() > 0) || (lc.contains("lUh") && lc.value("lUh").toDouble() > 0.0);
     const QJsonObject saved = s.value("saved").toObject();
-    enableWithReason(m_bypass, !rx.isEmpty() ? rx : bypassed ? refusalText(QStringLiteral("nothingtosave")) : QString(),
-        tr("Save the match in use (C, L and capacitor side), then bypass the tuner (C 0, L 0). Receive only."));
-    enableWithReason(m_restore, !rx.isEmpty() ? rx : saved.isEmpty() ? refusalText(QStringLiteral("nosaved"))
-                                    : lcIn ? refusalText(QStringLiteral("notbypassed")) : QString(),
-        tr("Put the saved match back from bypass: C and L stepped up from 0, and the capacitor side. Receive only."));
+    const QString savedText = saved.isEmpty() ? QString()
+        : QString::fromUtf8("C %1 pF (%2 steps) \xc2\xb7 L %3 \xc2\xb5H (%4 steps) \xc2\xb7 %5 side")
+              .arg(saved.value("cPf").toInt()).arg(saved.value("cSteps").toInt())
+              .arg(saved.value("lUh").toDouble(), 0, 'f', 2).arg(saved.value("lSteps").toInt())
+              .arg(saved.value("cSide").toString() == QLatin1String("antenna") ? tr("antenna") : tr("transmitter"));
+    m_bypassRestore->setProperty("restore", bypassed);
+    m_bypassRestore->setText(bypassed ? QStringLiteral("RESTORE") : QStringLiteral("BYPASS"));
+    m_bypassRestore->setAccessibleName(bypassed ? tr("Restore the saved match") : tr("Bypass the tuner"));
+    if (bypassed) {
+        enableWithReason(m_bypassRestore, !rx.isEmpty() ? rx : saved.isEmpty() ? refusalText(QStringLiteral("nosaved")) : QString(),
+            tr("Put the saved match back from bypass: C and L stepped up from 0, and the capacitor side. Receive only.")
+                + (savedText.isEmpty() ? QString() : QStringLiteral("\n") + tr("Saved: %1").arg(savedText)));
+    } else {
+        enableWithReason(m_bypassRestore, !rx.isEmpty() ? rx : !lcKnown ? refusalText(QStringLiteral("lcunknown")) : QString(),
+            tr("Save the match in use (C, L and capacitor side), then bypass the tuner (C 0, L 0). Receive only."));
+    }
     if (saved.isEmpty()) {
         m_saved->setText(tr("Saved match: none"));
     } else {
