@@ -123,6 +123,23 @@ There is no checksum. `decode()` rejects a report unless:
 An all-zero report fails the full-scale check. A rejected report is dropped;
 a steady stream of them reads as `NO DATA` (§5).
 
+### Channel and range steps
+
+The LP-100A design note (§4) sets three rules for blind-increment writes: show
+only what the next poll reports, send the command in place of a poll tick, and
+confirm in the next reading that the field changed. They were weighed here:
+
+- **Only the next report is shown.** Followed. The labels change when a report
+  says so, never on the button press.
+- **No interleave hazard.** The LP-100A rule exists because its serial line
+  carries a byte stream, so a command can collide with a poll mid-record. Here
+  every poll and every step is its own 64-byte HID output report, so the two
+  cannot corrupt each other, and the step is sent at once.
+- **Dropped writes are not silent.** A failed `hid_write` is caught and
+  reported. A step the meter accepts but ignores leaves the applet showing the
+  real channel or range, so it reads as "nothing happened". No separate
+  confirm check is added.
+
 ### Not yet established
 
 - **Power units on the kW ranges.** A third session (a KPA500 on 10 m,
@@ -174,7 +191,11 @@ MainWindow's shared **ExtControllers** thread, alongside `HidEncoderManager`
 given that thread with `setIoThread()`. Every hidapi call on the handle is made
 there: open, a nonblocking `hid_read` every 10 ms, the 100 ms poll writes, and
 close. A stalled `hid_write` (Windows waits up to about a second for one to
-finish) therefore never blocks the GUI. Closing the port queues the handle's
+finish) therefore never blocks the GUI. The cost of sharing the thread: if a meter stays
+enumerated but stops taking output reports, each 10 Hz poll write could hold
+the thread for that long, which would stall RC-28, TMate 2 and Ulanzi input
+(not the GUI). This is reasoned from hidapi, not measured, and an RC-28 has
+not been tried alongside the meter. Closing the port queues the handle's
 close and the worker's deletion on that thread, behind any queued write; at
 shutdown the close runs before the thread stops. Discovery and open go through
 `HidDiscovery`, which serialises them with the other HID users in the

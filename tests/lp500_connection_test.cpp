@@ -258,6 +258,9 @@ void testDeviceMatching()
                                   QStringLiteral("Simple HID Device Demo")));
     check("other vendor's product on the shared PID rejected",
           !Lp500::isTelePostMeter(QStringLiteral("Example Corp"), QStringLiteral("USB Relay")));
+    check("LP- product under another readable manufacturer rejected",
+          !Lp500::isTelePostMeter(QStringLiteral("Microchip Technology Inc."),
+                                  QStringLiteral("LP-700")));
     check("no strings at all rejected", !Lp500::isTelePostMeter(QString(), QString()));
 }
 

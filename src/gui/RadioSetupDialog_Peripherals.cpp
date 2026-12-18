@@ -3104,7 +3104,7 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     reconnectCheck->setObjectName(QStringLiteral("peripheralAutoReconnect"));
     reconnectCheck->setAccessibleDescription(tr("Reconnect peripherals after a connection drops."));
     reconnectCheck->setChecked(PeripheralSettings::autoReconnect());
-    connect(reconnectCheck, &QCheckBox::toggled, this, [this](bool on) {
+    connect(reconnectCheck, &QCheckBox::toggled, this, [this, refresh](bool on) {
         PeripheralSettings::setAutoReconnect(on);
         // Propagate immediately to live connection objects. Each network device
         // also checks its own "Connect automatically" when it decides to retry.
@@ -3148,6 +3148,9 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             m_kxpa100->setAutoReconnect(on && PeripheralSettings::autoConnect("kxpa100"));
         }
         // VK3AMP takes this setting only at startup (#4919).
+        // Turning it off can end a pending retry wait (LP-500/LP-700), so the
+        // page must re-read each device's state.
+        refresh();
     });
 
     auto* listGroup = new QGroupBox(tr("Devices"), content);
