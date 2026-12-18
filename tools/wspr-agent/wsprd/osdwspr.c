@@ -78,13 +78,16 @@ static void indexx(const float *arr, int n, int *indx)
     }
 }
 
-/* g2 is the transposed generator, g2[n][k] for n=1..N, k=1..K. */
-static void mrbencode(const i1 *me, i1 *codeword, i1 g2[N + 1][K + 1])
+/* Each changed message bit toggles one contiguous generator row. */
+static void xor_generator_rows(const i1 *bits, i1 *codeword, const i1 rows[K + 1][N + 1])
 {
-    for (int n = 1; n <= N; n++) codeword[n] = 0;
-    for (int i = 1; i <= K; i++)
-        if (me[i] == 1)
-            for (int n = 1; n <= N; n++) codeword[n] ^= g2[n][i];
+    for (int i = 1; i <= K; i++) {
+        if (bits[i] == 1) {
+            for (int n = 1; n <= N; n++) {
+                codeword[n] ^= rows[i][n];
+            }
+        }
+    }
 }
 
 static void nextpat(i1 *mi, int k, int iorder, int *iflag)
@@ -176,10 +179,10 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
                               0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1};
     static int first = 1;
     static i1 gen[K + 1][N + 1];
-    static i1 genmrb[K + 1][N + 1], g2[N + 1][K + 1];
-    i1 temp[K + 1], m0[K + 1], me[K + 1], mi[K + 1], misub[K + 1];
+    static i1 genmrb[K + 1][N + 1];
+    i1 temp[K + 1], m0[K + 1], mi[K + 1], misub[K + 1];
     i1 e2sub[N - K + 1], e2[N - K + 1], ui[N - K + 1], r2pat[N - K + 1];
-    i1 apmaskr[N + 1], cw[N + 1], ce[N + 1], c0[N + 1], hdec[N + 1], nxor[N + 1], t[N + 1];
+    i1 apmaskr[N + 1], cw[N + 1], ce[N + 1], hdec[N + 1], nxor[N + 1], t[N + 1];
     int indices[N + 1], indx[N + 1], ti[N + 1];
     float rx[N + 1], absrx[N + 1], tf[N + 1];
     int i, id, icol, ii, iflag, itmp;
@@ -226,8 +229,6 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
             }
         }
     }
-    for (int n = 1; n <= N; n++)
-        for (int k = 1; k <= K; k++) g2[n][k] = genmrb[k][n];
 
     /* Permute into MRB order (each right-hand side read before writing). */
     for (i = 1; i <= N; i++) t[i] = hdec[indices[i]];
@@ -240,7 +241,9 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
     for (i = 1; i <= N; i++) t[i] = apmaskr[indices[i]];
     memcpy(apmaskr, t, sizeof apmaskr);
 
-    mrbencode(m0, c0, g2);
+    /* Linearity lets every trial reuse this base codeword. */
+    i1 c0[N + 1] = {0};
+    xor_generator_rows(m0, c0, genmrb);
     int nh = 0;
     float dd, d1;
     *dmin = 0.0f;
@@ -279,9 +282,9 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
                     if ((apmaskr[i] & mi[i]) == 1) { skip = 1; break; }
                 if (skip) continue;
                 ntotal++;
-                for (i = 1; i <= K; i++) me[i] = m0[i] ^ mi[i];
                 if (n1 == iflag) {
-                    mrbencode(me, ce, g2);
+                    memcpy(ce, c0, sizeof ce);
+                    xor_generator_rows(mi, ce, genmrb);
                     nd1Kpt = 1;
                     for (i = 1; i <= N - K; i++) {
                         e2sub[i] = ce[K + i] ^ hdec[K + i];
@@ -289,14 +292,17 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
                     }
                     for (i = 1; i <= nt; i++) nd1Kpt += e2sub[i];
                     d1 = 0.0f;
-                    for (i = 1; i <= K; i++) d1 += (me[i] ^ hdec[i]) * absrx[i];
+                    for (i = 1; i <= K; i++) d1 += (m0[i] ^ mi[i] ^ hdec[i]) * absrx[i];
                 } else {
                     nd1Kpt = 2;
-                    for (i = 1; i <= N - K; i++) e2[i] = e2sub[i] ^ g2[K + i][n1];
+                    for (i = 1; i <= N - K; i++) e2[i] = e2sub[i] ^ genmrb[n1][K + i];
                     for (i = 1; i <= nt; i++) nd1Kpt += e2[i];
                 }
                 if (nd1Kpt <= ntheta) {
-                    mrbencode(me, ce, g2);
+                    if (n1 != iflag) {
+                        memcpy(ce, c0, sizeof ce);
+                        xor_generator_rows(mi, ce, genmrb);
+                    }
                     for (i = 1; i <= N; i++) nxor[i] = ce[i] ^ hdec[i];
                     float s = 0.0f;
                     if (n1 == iflag) {
@@ -325,7 +331,7 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
         for (int a = K; a >= 1; a--)
             for (int b = a - 1; b >= 1; b--) {
                 ntotal++;
-                for (i = 1; i <= ntau; i++) mi[i] = g2[K + i][a] ^ g2[K + i][b];
+                for (i = 1; i <= ntau; i++) mi[i] = genmrb[a][K + i] ^ genmrb[b][K + i];
                 boxit(&reset, mi, ntau, ntotal, a, b);
             }
         reset = 1;
@@ -333,8 +339,8 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
         for (i = K - nord + 1; i <= K; i++) misub[i] = 1;
         iflag = K - nord + 1;
         while (iflag >= 0) {
-            for (i = 1; i <= K; i++) me[i] = m0[i] ^ misub[i];
-            mrbencode(me, ce, g2);
+            memcpy(ce, c0, sizeof ce);
+            xor_generator_rows(misub, ce, genmrb);
             for (i = 1; i <= N - K; i++) e2sub[i] = ce[K + i] ^ hdec[K + i];
             for (int i2 = 0; i2 <= ntau; i2++) {
                 memset(ui, 0, sizeof ui);
@@ -355,8 +361,8 @@ void osdwspr_(float ss_[], unsigned char apmask_[], int *ndeep, unsigned char cw
                     /* The Fortran's `cycle` here leaves the 778 loop and
                      * moves on to the next i2. */
                     if (s < nord + npre1 + npre2 || masked) break;
-                    for (i = 1; i <= K; i++) me[i] = m0[i] ^ mi[i];
-                    mrbencode(me, ce, g2);
+                    memcpy(ce, c0, sizeof ce);
+                    xor_generator_rows(mi, ce, genmrb);
                     float dsum = 0.0f;
                     for (i = 1; i <= N; i++) nxor[i] = ce[i] ^ hdec[i];
                     for (i = 1; i <= N; i++) dsum += nxor[i] * absrx[i];
