@@ -15,9 +15,9 @@ REPO = Path(__file__).resolve().parent.parent
 SOURCE = REPO / "src"
 BACKENDS = SOURCE / "core" / "backends"
 SOURCE_SUFFIXES = {".h", ".hh", ".hpp", ".inl", ".cpp", ".cc", ".cxx", ".mm"}
-RADIO_TAGS = {"flex", "icom", "hl2", "anan", "sim", "rtl"}
+RADIO_TAGS = {"flex", "icom", "hl2", "anan", "sim", "rtl", "aetherd"}
 
-# Each file may keep its existing expressions and reduce their counts.
+# Receiver names are part of the expression, so a rename requires review.
 # Keep routing exceptions visible until the corresponding code moves.
 BASELINE = {
     # Discovery target validation and certification routing still name radio families.
@@ -108,6 +108,7 @@ BASELINE = {
     ),
     # Existing backend selection, settings identity and vendor object wiring.
     "src/models/RadioModel.cpp": (
+        'family.compare(QLatin1String("aetherd"),Qt::CaseInsensitive)',
         'family.compare(QLatin1String("anan"),Qt::CaseInsensitive)',
         'family.compare(QLatin1String("icom"),Qt::CaseInsensitive)',
         'family.compare(QLatin1String("hl2"),Qt::CaseInsensitive)',
@@ -213,6 +214,13 @@ def findings(text, backend_casts):
             yield code.count("\n", 0, match.start()) + 1, re.sub(r"\s+", "", match.group())
 
 
+def unused_slots(baseline, observed):
+    for file, expressions in baseline.items():
+        unused = Counter(expressions) - Counter(observed.get(file, ()))
+        for expression in unused.elements():
+            yield file, expression
+
+
 def main():
     try:
         backend_casts = concrete_backend_casts(BACKENDS.rglob("*.h"))
@@ -226,15 +234,19 @@ def main():
         if missing:
             raise ValueError("above-seam source directories missing or empty: " + ", ".join(sorted(missing)))
         errors = 0
+        observed = {}
         for path in paths:
             file = path.relative_to(REPO).as_posix()
             allowed = Counter(BASELINE.get(file, ()))
             for line, expression in findings(path.read_text(encoding="utf-8"), backend_casts):
+                observed.setdefault(file, []).append(expression)
                 known = allowed[expression] > 0
                 allowed[expression] -= 1
                 errors += not known
                 severity = "warning" if known else "error"
                 print(f"::{severity} file={file},line={line},title=Radio family gating::{expression}")
+        for file, expression in unused_slots(BASELINE, observed):
+            print(f"::notice file={file},title=Unused family baseline::Remove unused entry: {expression}")
     except (OSError, ValueError) as exc:
         print(f"::error title=Radio family gating::{exc}")
         return 1
