@@ -1,6 +1,7 @@
 #include "SettingsSanitizer.h"
 
 #include "AppSettings.h"
+#include "AsyncLogWriter.h"  // redactPii
 #include "SettingsCredentialPolicy.h"
 
 #include <QJsonArray>
@@ -8,6 +9,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QRegularExpression>
+#include <QStringList>
 
 namespace AetherSDR {
 namespace SettingsSanitizer {
@@ -300,7 +302,14 @@ QString dump()
                    + QLatin1Char('\t') + sanitizedDocument(row.feature, row.value) + QLatin1Char('\n');
         }
     }
-    return out;
+
+    // Every line is then scrubbed as a log line is: path settings name the
+    // home directory, and radio feature rows are keyed by serial.
+    QStringList lines = out.split(QLatin1Char('\n'));
+    for (QString& line : lines) {
+        line = redactPii(line);
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 } // namespace SettingsSanitizer

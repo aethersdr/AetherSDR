@@ -122,11 +122,13 @@ Diverted values also land in the in-memory **session vault**
 same session even if a keychain write fails. Builds without keychain support
 hold credentials session-only — there is no plaintext-to-store fallback path
 anymore (MQTT dialog/applet, automation bridge, and CopyAssist were all
-converted). The support bundle and `--config export` apply **recursive**
-redaction (`SettingsSanitizer`): a secret-shaped *field* inside a JSON
-document value is redacted, not just secret-named rows, and a value that
-should be JSON but does not parse is withheld whole when any word in it is
-secret-shaped.
+converted). The support bundle, the Settings Browser's Export Sanitized and
+`--config export` share one dump (`SettingsSanitizer::dump()`). It applies
+**recursive** redaction, so a secret-shaped *field* inside a JSON document
+value is redacted, not just secret-named rows. It then runs every line
+through `redactPii()`, as the logs do, so home paths and radio serials are
+scrubbed.
+If a damaged JSON document names a credential, the dump withholds the whole value.
 
 ## Integrity, backups, recovery
 

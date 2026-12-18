@@ -1114,6 +1114,45 @@ void testBrowserApi()
                && bundle.contains(QStringLiteral("Home account")),
            "the settings dump masks account emails and user names, keeping labels");
 
+    // The dump feeds the support bundle, Export Sanitized and --config export.
+    // Plant an OS account name in every path-valued setting, in a nested JSON
+    // field and in a serial-keyed radio feature row.
+    const QString accountName = QStringLiteral("dump-test-op");
+    const QStringList pathKeys{
+        QStringLiteral("AsrCustomModelPath"), QStringLiteral("AsrLogFilePath"),
+        QStringLiteral("AsrSherpaModelDir"), QStringLiteral("AsrSpeakerModelPath"),
+        QStringLiteral("AsrVadModelPath"), QStringLiteral("DxccAdifFilePath"),
+        QStringLiteral("KiwiSdrImportExportPath"), QStringLiteral("MidiImportExportPath"),
+        QStringLiteral("ProfileImportExportPath"), QStringLiteral("QsoRecordingDir"),
+        QStringLiteral("ShortcutImportExportPath"),
+    };
+    const QStringList homeRoots{
+        QStringLiteral("/home/%1/").arg(accountName),
+        QStringLiteral("/Users/%1/").arg(accountName),
+        QStringLiteral("C:\\Users\\%1\\").arg(accountName),
+        QDir::homePath() + QLatin1Char('/'),
+    };
+    for (qsizetype i = 0; i < pathKeys.size(); ++i) {
+        settings.setValue(pathKeys[i], homeRoots[i % homeRoots.size()] + pathKeys[i]);
+    }
+    settings.setValue(QStringLiteral("MqttSettings"),
+        QStringLiteral("{\"caFile\":\"/home/%1/certs/ca.pem\"}").arg(accountName));
+    const QString radioSerial = QStringLiteral("4424-1213-8600-7836");
+    expect(settings.setRadioFeature(QStringLiteral("flex"), radioSerial, QStringLiteral("DumpRedaction"), 1,
+               QJsonObject{{QStringLiteral("exportDir"), QStringLiteral("/Users/%1/exports").arg(accountName)}}),
+           "a serial-keyed radio feature row can be staged");
+    const QString scrubbed = SettingsSanitizer::dump();
+    bool everyRow = scrubbed.contains(QStringLiteral("MqttSettings"))
+        && scrubbed.contains(QStringLiteral("DumpRedaction"));
+    for (const QString& key : pathKeys) {
+        everyRow = everyRow && scrubbed.contains(key);
+    }
+    expect(everyRow, "the settings dump keeps every planted row");
+    expect(!scrubbed.contains(accountName) && !scrubbed.contains(QDir::homePath() + QLatin1Char('/')),
+           "the settings dump carries no account name or home path");
+    expect(!scrubbed.contains(radioSerial) && scrubbed.contains(QStringLiteral("****-****-****-7836")),
+           "the settings dump masks radio serials as radio-info.json does");
+
     // Cache-vs-disk verification (PR #4631 review, NF0T): a failed save()
     // deliberately KEEPS the change in memory for retry, so a cache re-read
     // is not evidence of persistence. The browser's verification therefore

@@ -87,7 +87,7 @@ It opens in a window of its own that remembers its size and position; choosing *
 - Credential-shaped values are masked and read-only. A damaged value or feature document that names a credential is hidden whole.
 - **Add Key...**, editing a value and **Save** in the document viewer refuse anything that would be masked.
 - A masked setting can't be deleted here. To remove one, quit AetherSDR and run `AetherSDR --config unset <key>`. A masked feature document can still be deleted with **Delete**.
-- **Export Sanitized...** writes a secret-redacted dump for diagnosis. It is not a restorable backup.
+- **Export Sanitized...** writes a redacted dump for diagnosis: secrets are removed, your home directory reads as `~`, and radio serials keep only their last group. It is not a restorable backup.
 
 > Edits in the Settings Browser apply immediately and bypass each feature's own validation. Prefer the feature's normal controls when one exists.
 
@@ -139,7 +139,7 @@ The settings store holds **this computer's** preferences. FlexRadio global, TX a
 | `get <key>` | Print one value (exit code 2 if the key does not exist) |
 | `set <key> <value>` | Create or change a setting |
 | `unset <key>` | Delete a setting, from the app settings and from the current station's settings |
-| `export` | Sanitized dump of the whole store, secrets redacted (diagnostic output, not a backup) |
+| `export` | Sanitized dump of the whole store, with secrets, home-directory paths and full radio serials redacted (diagnostic output, not a backup) |
 | `features [family]` | List radio-scoped feature documents (sanitized) |
 | `path` | Print the database path |
 

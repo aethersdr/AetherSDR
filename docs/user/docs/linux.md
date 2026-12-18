@@ -200,6 +200,8 @@ In hands-free mode (HFP/HSP, the profile that also carries the headset's microph
 
 If receive audio could not open on an output, it opens without a restart once you choose another output, or, if AetherSDR follows the system default, once the system default changes.
 
+If the headset's link fails and its output stops taking audio, see [When an output stops playing](./audio-settings.md#when-an-output-stops-playing).
+
 ### A USB knob, dial or Stream Deck is not found
 
 Your user cannot open the device until a udev rule or group grants access.

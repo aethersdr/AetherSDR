@@ -1,12 +1,14 @@
 // ax25_replay — offline AX.25 decode diagnostic.
 //
-// Loads a mono float32 WAV (e.g. an AetherModem "Capture 3m" recording) and
+// Loads a mono float32 WAV (e.g. an AetherModem "Capture 3m" RX recording) and
 // replays it through the AetherAx25LibmodemShim decoder, printing every decoded
 // frame plus the final reject diagnostics. This lets us debug an on-air decode
 // failure from a captured .wav with no radio in the loop.
 //
 // Usage: ax25_replay <capture.wav> [baud]
+//   capture.wav: 24 kHz mono float32, the decoder's only rate.
 //   baud: 300 (HF) or 1200 (VHF). Default 1200.
+// Exit: 0 frames decoded, 1 load or sample-rate error, 2 usage, 3 no frames.
 
 #include "core/tnc/AetherAx25LibmodemShim.h"
 #include "Ax25ReplayWav.h"
@@ -37,7 +39,16 @@ int main(int argc, char** argv)
         return 2;
     }
     const QString path = QString::fromLocal8Bit(argv[1]);
-    const int baud = (argc >= 3) ? QString::fromLocal8Bit(argv[2]).toInt() : 1200;
+    int baud = 1200;
+    if (argc >= 3) {
+        bool ok = false;
+        baud = QString::fromLocal8Bit(argv[2]).toInt(&ok);
+        if (!ok || (baud != 300 && baud != 1200)) {
+            std::fprintf(stderr, "unsupported baud: %s (expected 300 or 1200)\n"
+                                 "usage: %s <capture.wav> [baud=1200]\n", argv[2], argv[0]);
+            return 2;
+        }
+    }
 
     std::vector<float> samples;
     int sampleRate = 0;
@@ -46,12 +57,17 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "load failed: %s\n", err.toLocal8Bit().constData());
         return 1;
     }
-    std::printf("Loaded %zu samples @ %d Hz (%.1f s)\n",
-                samples.size(), sampleRate,
-                sampleRate > 0 ? double(samples.size()) / sampleRate : 0.0);
-
     const Ax25ModemProfile profile =
         (baud == 300) ? Ax25ModemProfile::Hf300 : Ax25ModemProfile::Vhf1200;
+    Ax25DemodConfig config = ax25DemodConfigForProfile(profile);
+    if (sampleRate != config.sampleRate) {
+        std::fprintf(stderr, "unsupported WAV sample rate: %d Hz (decoder requires %d Hz)\n",
+                     sampleRate, config.sampleRate);
+        return 1;
+    }
+
+    std::printf("Loaded %zu samples @ %d Hz (%.1f s)\n",
+                samples.size(), sampleRate, double(samples.size()) / sampleRate);
 
     // Sweep both tone polarities so a mark/space inversion (common between
     // different radios/TNCs) shows up immediately.
@@ -59,7 +75,8 @@ int main(int argc, char** argv)
     for (Ax25TonePolarity polarity : {Ax25TonePolarity::Normal, Ax25TonePolarity::Inverted}) {
     AetherAx25LibmodemShim shim;  // NOLINT — block intentionally indented one level
 
-    shim.configure(ax25DemodConfigForProfile(profile, polarity));
+    config.polarity = polarity;
+    shim.configure(config);
     std::printf("\n##### Decoder: %s #####\n", shim.demodDescription().toLocal8Bit().constData());
 
     int decoded = 0;
