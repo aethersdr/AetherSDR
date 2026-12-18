@@ -4559,17 +4559,17 @@ void AudioEngine::closeRxSink()
     m_rxDeviceChannels.store(2);
     m_rxPlaybackQueuedMs.store(0, std::memory_order_relaxed);
     if (m_audioSink) {
-        // Null out m_audioSink BEFORE stopping so that the stateChanged
-        // handler's generation/sink guard prevents a cascading
-        // restart loop.  Without this, stop() emits stateChanged(StoppedState)
-        // synchronously while m_audioSink is still non-null, causing the
-        // handler to queue another stopRx+startRx — which repeats
-        // indefinitely and prevents audio from ever playing. (#1441)
+        // reset() emits stateChanged(StoppedState) synchronously. Null
+        // m_audioSink first so the stateChanged handler reads it as an
+        // intentional stop and does not queue another stopRx+startRx (#1441).
         auto* sink = m_audioSink;
         m_audioSink   = nullptr;
         // Guard: same stale-device-handle crash can occur on the RX side (#1059).
         if (sink->state() != QAudio::StoppedState) {
-            sink->stop();
+            // Every close discards the queued tail. stop() keeps the backend
+            // stream until its queue drains, which a stalled output never
+            // does, so each watchdog reopen would leave one stream behind.
+            sink->reset();
         }
         delete sink;
     }
