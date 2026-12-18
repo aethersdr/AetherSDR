@@ -3653,6 +3653,11 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         }
         return tciServer()->routingSnapshot();
     });
+#ifdef HAVE_WEBSOCKETS
+    m_automation->setTciMonitorProvider([this] {
+        return tciServer() ? tciServer()->textMonitor() : std::shared_ptr<TciTextTrace>{};
+    });
+#endif
     m_automation->setLabHandler([this](const QString& action, const QString& value) {
         return antennaAnalyzerModel()->automation(action, value);
     });

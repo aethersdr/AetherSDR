@@ -111,6 +111,7 @@ public:
     void stop();
 
     bool isRunning() const;
+    std::shared_ptr<TciTextTrace> textMonitor() const { return m_io->textMonitor(); }
     quint16 port() const;
     int clientCount() const { return m_clientCount.load(std::memory_order_acquire); }
 
