@@ -38,6 +38,8 @@ public:
 
     // Attach to a TunerModel (connects signals/slots).
     void setTunerModel(TunerModel* model);
+    bool cycleOperateFromShortcut();
+    void cycleOperateState();
 
     // Store MeterModel pointer for reading SWR at tune completion.
     void setMeterModel(MeterModel* meter) { m_meter = meter; }
@@ -105,7 +107,6 @@ private:
     void buildUI();
     void buildExpandedUI(QVBoxLayout* vbox);
     void syncFromModel();
-    void cycleOperateState();
     void updateAntennaButtons(int antA);
     void updateValueLabels();
     // Re-applies every presentation-dependent metric and swaps which control

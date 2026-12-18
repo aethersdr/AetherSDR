@@ -23,6 +23,8 @@
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
 
+#include <algorithm>
+
 namespace AetherSDR {
 
 
@@ -566,6 +568,72 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discover
     if (discovery == Discovery::Start) {
         m_model->startDiscovery();
     }
+}
+
+bool AntennaGeniusApplet::hasShortcutPort(int portId) const
+{
+    return !m_updatingFromModel && m_model && m_model->isConnected()
+        && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())
+        && (portId == 1 || (portId == 2 && m_model->connectedDevice().radioPorts >= 2));
+}
+
+bool AntennaGeniusApplet::selectAntennaFromShortcut(int portId, int antennaId)
+{
+    if (!hasShortcutPort(portId)) {
+        return false;
+    }
+    const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
+    const auto antennas = m_model->antennas();
+    for (qsizetype i = 0; i < buttons.size() && i < antennas.size(); ++i) {
+        if (antennas[i].id == antennaId) {
+            if (buttons[i]->isChecked()) {
+                return true;
+            }
+            if (!buttons[i]->isEnabled()) {
+                return false;
+            }
+            buttons[i]->click();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AntennaGeniusApplet::cycleAntennaFromShortcut(int portId)
+{
+    if (!hasShortcutPort(portId)) {
+        return false;
+    }
+    const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
+    const auto current = std::find_if(buttons.cbegin(), buttons.cend(),
+        [](const QPushButton* button) { return button->isChecked(); });
+    const auto start = current == buttons.cend() ? buttons.cbegin() : current + 1;
+    const auto enabled = [](const QPushButton* button) {
+        return button->isEnabled() && !button->isChecked();
+    };
+    auto next = std::find_if(start, buttons.cend(), enabled);
+    if (next == buttons.cend()) {
+        next = std::find_if(buttons.cbegin(), start, enabled);
+        if (next == start) {
+            return false;
+        }
+    }
+    (*next)->click();
+    return true;
+}
+
+bool AntennaGeniusApplet::toggleAutoFromShortcut(int portId)
+{
+    if (!hasShortcutPort(portId)) {
+        return false;
+    }
+    const AgPortStatus status = portId == 1 ? m_model->portA() : m_model->portB();
+    auto* button = portId == 1 ? m_portAAutoBtn : m_portBAutoBtn;
+    if (status.transmitting || !button || !button->isEnabled()) {
+        return false;
+    }
+    button->click();
+    return true;
 }
 
 void AntennaGeniusApplet::rebuildAntennaButtons()

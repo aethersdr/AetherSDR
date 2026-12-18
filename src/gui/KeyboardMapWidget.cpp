@@ -34,6 +34,15 @@ QColor KeyboardMapWidget::categoryColor(const QString& cat) const
     if (cat == "Filter")    return QColor(0x00, 0x40, 0x80);
     if (cat == "Band")      return AetherSDR::ThemeManager::instance().color(this, "color.accent.dim");
     if (cat == "RIT/XIT")   return QColor(0x00, 0x60, 0x60);
+    if (cat == "Antenna") {
+        return AetherSDR::ThemeManager::instance().color(this, "color.accent.dim");
+    }
+    if (cat == "Amplifier") {
+        return AetherSDR::ThemeManager::instance().color(this, "color.accent.success");
+    }
+    if (cat == "Tuner") {
+        return AetherSDR::ThemeManager::instance().color(this, "color.accent.warning");
+    }
     return kUnboundFill(this);
 }
 

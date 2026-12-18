@@ -37,6 +37,7 @@ class AmpApplet : public QWidget {
     Q_OBJECT
 public:
     explicit AmpApplet(QWidget* parent = nullptr);
+    bool toggleOperate();
 
     // Attach to an AmpModel (connects signals/slots). Supplies the per-port
     // block, the state word, the antenna map and the alert channel.
