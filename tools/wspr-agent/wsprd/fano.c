@@ -161,7 +161,7 @@ int fano(
     ngamma = np->gamma + np->tm[np->i];
     if(ngamma >= t) {
       if (np->gamma < t + delta && ngamma >= t + delta) {
-        // The common one-step advance needs no quotient on ARMv7.
+        // AetherSDR (2026-12): guard the first threshold step to avoid division on ARMv7.
         t += delta;
         while (ngamma >= t + delta) {
           t += delta;
