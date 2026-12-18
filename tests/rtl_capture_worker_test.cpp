@@ -767,6 +767,23 @@ int main(int argc, char** argv)
         check(health.values.contains("rtlMixerLateFrames") && health.values.contains("rtlMixerRejectedBlocks")
             && health.values.value("rtlMixerConfigurationFailures").toULongLong() == 0,
             "observed mixer diagnostics have explicit values without an invariant failure");
+        // Receiver repairs after the burst need a callback to adopt the new
+        // bank. Only a frame delivered after repair has the current epoch.
+        const auto settled = [&] {
+            const auto* worker = rtl::RtlCaptureBackendTestAccess::worker(multiple);
+            return worker && !rtl::RtlCaptureBackendTestAccess::busy(multiple) && !worker->needsRepair();
+        };
+        check(waitFor([&] {
+            if (settled()) { return true; }
+            pump();
+            return false;
+        }), "receiver repairs settle after saturation");
+        frames.remove(0);
+        check(waitFor([&] {
+            if (settled() && frames.contains(0) && frames[0].current()) { return true; }
+            pump();
+            return false;
+        }), "a current primary frame arrives before invalidation");
         const PcmFrame beforeInvalidation = frames[0];
         bool invalidationObserved = false;
         bool reentrantCreate = true;
