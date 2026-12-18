@@ -50,6 +50,7 @@ void AmpModel::setDirectConnection(PgxlConnection* conn)
         emit alertChanged(m_alert);
     });
 
+    connect(m_directConn, &PgxlConnection::connectionLost, this, &AmpModel::directConnectionLost);
     connect(m_directConn, &PgxlConnection::disconnected, this, [this]() {
         // Everything below came from a device we can no longer see. A frozen
         // band or bias claims the amplifier is set up a way we have stopped
@@ -281,11 +282,14 @@ void AmpModel::applyChanges(const AmpDelta& d)
     if (d.removed) {
         // Clear only if it's our amp (matches the original removal semantics —
         // leaves m_ip/m_operate untouched; consumers gate on present()).
-        if (d.handle == m_handle) {
+        if (!m_handle.isEmpty() && d.handle == m_handle) {
             m_handle.clear();
             m_present = false;
             m_model.clear();
             emit presenceChanged(false);
+            if (!hasDirectConnection()) {
+                emit relayConnectionLost();
+            }
         }
         return;
     }

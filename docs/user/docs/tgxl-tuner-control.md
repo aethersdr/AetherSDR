@@ -38,6 +38,13 @@ The direct connection is what adds port detail, the antenna buttons and
 manual relay control. Without it the applet still works from what the radio
 relays.
 
+If an established direct connection drops, the screen reader says whether
+tuner control is still available through the radio. If there is no radio relay
+at the time of the drop, the announcement interrupts speech, even with the
+applet hidden. If the radio later reports that the last relay has gone away,
+that loss also interrupts speech. The screen reader announces recovery after
+one second of stable control.
+
 **OPERATE, STANDBY and BYPASS use the FlexRadio relay when the radio reports the tuner,**
 even if a direct connection is also available.
 For a TGXL added by IP alone, without a FlexRadio relay, these commands use
@@ -96,6 +103,13 @@ Docked in the applet panel, the TUN applet (title "TGXL") shows:
 Messages from the tuner appear across the applet for as long as the tuner
 shows them: after a successful tune it shows the SWR it settled on
 (`Tuned SWR: 1.15:1`), and a tune that could not run says why.
+Through the radio relay, **Measured SWR** reports only a fresh reading
+from that tune. The relay does not report whether tuning succeeded. Pressing
+**STOP** or losing the tuner cancels the reading.
+
+Screen readers announce mode changes, measurements and successful direct tune results without
+interrupting speech. Tuner warnings interrupt speech, even when the applet is
+hidden or focus is elsewhere.
 
 Meters update at about 60 Hz while transmitting and 4 Hz while receiving.
 

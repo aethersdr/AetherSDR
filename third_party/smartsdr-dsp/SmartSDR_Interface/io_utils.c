@@ -47,7 +47,7 @@
 uint32 net_get_ip()
 {
 #ifdef _WIN32
-    /* Only used for the inherited banner and an unreachable discovery branch. */
+    /* Only used for the inherited banner. */
     return 0;
 #else
     struct ifaddrs* ifAddrStruct = NULL;

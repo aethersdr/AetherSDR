@@ -31,21 +31,54 @@ RangeSlider::RangeSlider(int min, int max, int low, int high,
 
 void RangeSlider::setLow(int v)
 {
-    v = std::clamp(v, m_min, m_high);
-    if (v == m_low) return;
-    m_low = v;
-    update();
-    scheduleAccessibleAnnouncement(tr("Low %1%2").arg(m_low).arg(m_unit));
-    emit rangeChanged(m_low, m_high);
+    setHandle(Handle::Low, v);
 }
 
 void RangeSlider::setHigh(int v)
 {
-    v = std::clamp(v, m_low, m_max);
-    if (v == m_high) return;
-    m_high = v;
+    setHandle(Handle::High, v);
+}
+
+void RangeSlider::setMinimumGap(int gap)
+{
+    m_minimumGap = std::clamp(gap, 0, m_max - m_min);
+    setHandle(Handle::Low, m_low);
+}
+
+void RangeSlider::moveHandle(Handle handle, int v)
+{
+    if (handle == Handle::Low) {
+        if (m_minimumGap > 0) {
+            m_low  = std::clamp(v, m_min, m_max - m_minimumGap);
+            m_high = std::max(m_high, m_low + m_minimumGap);
+        } else {
+            m_low  = std::clamp(v, m_min, m_high);
+        }
+    } else if (handle == Handle::High) {
+        if (m_minimumGap > 0) {
+            m_high = std::clamp(v, m_min + m_minimumGap, m_max);
+            m_low  = std::min(m_low, m_high - m_minimumGap);
+        } else {
+            m_high = std::clamp(v, m_low, m_max);
+        }
+    }
+}
+
+void RangeSlider::setHandle(Handle handle, int v)
+{
+    const int oldLow = m_low;
+    const int oldHigh = m_high;
+    moveHandle(handle, v);
+    if (m_low == oldLow && m_high == oldHigh) return;
     update();
-    scheduleAccessibleAnnouncement(tr("High %1%2").arg(m_high).arg(m_unit));
+    if (m_low != oldLow && m_high != oldHigh) {
+        scheduleAccessibleAnnouncement(
+            tr("Low %1%2, high %3%2").arg(m_low).arg(m_unit).arg(m_high));
+    } else if (m_low != oldLow) {
+        scheduleAccessibleAnnouncement(tr("Low %1%2").arg(m_low).arg(m_unit));
+    } else {
+        scheduleAccessibleAnnouncement(tr("High %1%2").arg(m_high).arg(m_unit));
+    }
     emit rangeChanged(m_low, m_high);
 }
 
@@ -298,11 +331,7 @@ void RangeSlider::focusOutEvent(QFocusEvent* e)
 void RangeSlider::mouseMoveEvent(QMouseEvent* e)
 {
     if (m_dragging == Handle::None) return;
-    const int v = xToValue(e->pos().x());
-    if (m_dragging == Handle::Low)
-        m_low  = std::clamp(v, m_min, m_high);
-    else
-        m_high = std::clamp(v, m_low, m_max);
+    moveHandle(m_dragging, xToValue(e->pos().x()));
     update();
     emit rangeChanged(m_low, m_high);
 }

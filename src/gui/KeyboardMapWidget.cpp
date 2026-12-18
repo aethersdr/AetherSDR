@@ -489,8 +489,10 @@ void KeyboardMapWidget::announceKey(int idx)
     const KeyCap& k = m_keys[idx];
     QKeySequence seq(k.qtKey);
     const auto* act = m_mgr->actionForKey(seq);
-    // The cap reads "CTRL" on both sides; say which one.
-    const QString name = isShortcutSidedKey(k.qtKey) ? shortcutKeyText(seq) : k.label;
+    // The CTRL, SHIFT, ALT and WIN caps read the same on both sides; say which one.
+    const QString name = shortcutKeyName(k.qtKey, QKeySequence::PortableText)
+                             ? shortcutKeyText(seq)
+                             : k.label;
     QString desc = act
         ? tr("%1: %2").arg(name, act->displayName)
         : tr("%1: unbound").arg(name);

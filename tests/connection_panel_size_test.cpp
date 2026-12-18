@@ -275,7 +275,7 @@ void checkIcomCustomNatPorts()
     }
     report("IC-7110 region follows the selected control port",
            market && market->currentData().toString().isEmpty());
-    panel.setConnected(true);
+    panel.setConnected(true, requested.serial);
     const QJsonObject profiles = QJsonDocument::fromJson(
         settings.value(QStringLiteral("RoutedProfilesJson"), QStringLiteral("{}"))
             .toString().toUtf8()).object();

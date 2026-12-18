@@ -23,8 +23,7 @@ uint32 digital_voice_mode_registry_init(const char* mode,
                                         const char* underlying_mode,
                                         const char* waveform_name);
 uint32 digital_voice_mode_registry_register(void);
-BOOL digital_voice_mode_registry_apply_create_response(const char* message);
-const digital_voice_stream_map* digital_voice_mode_registry_streams(void);
+digital_voice_stream_map digital_voice_mode_registry_streams(void);
 digital_voice_stream_direction digital_voice_mode_registry_stream_direction(
     uint32 stream_id);
 const char* digital_voice_mode_registry_mode(void);
