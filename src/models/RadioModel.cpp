@@ -13422,6 +13422,7 @@ void RadioModel::resetTransmitDaxSessionState()
     m_transmitDaxHolders = 0;
     m_transmitDaxBaseline = false;
     m_transmitDaxRestorePending = false;
+    m_transmitDaxOwnWriteMark = 0;
     m_interlockState.clear();
     m_radioTransmitting = false;
     m_transmitModel.resetDaxSessionState();
@@ -13438,6 +13439,7 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     m_transmitDaxHolders |= transmitDaxHolderBit(who);
     if (!transmitDaxEffective()) {
         m_transmitModel.setDax(true);
+        m_transmitDaxOwnWriteMark = m_transmitModel.daxWrites();
     }
 }
 
@@ -13488,11 +13490,16 @@ void RadioModel::finishTransmitDaxRelease()
         return;
     }
     m_transmitDaxRestorePending = false;
-    // Holds only ever set the flag to 1, so there is something to hand back
-    // only when it was off before and is still on now. Off now means the
-    // operator or another client already chose; on before means nothing
-    // changed. Either way no command goes out (#2315).
+    // Hand back the 0 only if the flag was off before, is on now, and the
+    // hold's own write is still the last setDax(). Any later call, same-value
+    // included (a mode change into DIGU writes 1 over our 1), is a newer
+    // choice and stands (#7822). Off now or on before: nothing to send (#2315).
     if (!m_transmitDaxBaseline && transmitDaxEffective()) {
+        if (m_transmitModel.daxWrites() != m_transmitDaxOwnWriteMark) {
+            qCInfo(lcDax) << "RadioModel: transmit dax left on at release:"
+                          << "written after the hold took it";
+            return;
+        }
         m_transmitModel.setDax(false);
     }
 }
