@@ -11079,6 +11079,7 @@ add_executable(connection_workspace_test
     $<TARGET_OBJECTS:aether_test_connection_panel>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(connection_workspace_test PRIVATE src tests)
 target_link_libraries(connection_workspace_test PRIVATE aethercore Qt6::Widgets Qt6::Test)

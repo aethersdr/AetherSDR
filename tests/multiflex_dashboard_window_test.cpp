@@ -17,7 +17,7 @@
 //   4. in the station table, the PTT tick is drawn in color.accent.success
 //      (a glyph the UI font carries, so no color-emoji fallback grays it), our own
 //      station is color.canon.cyan with no Disconnect button, and another
-//      station's Disconnect button is drawn in color.accent.danger and asks
+//      station's Disconnect button is drawn in color.canon.danger and asks
 //      once, then disables;
 //   5. Return or Enter on a station row does not click the Enabled /
 //      Disabled toggle, the dialog's default button
@@ -565,7 +565,7 @@ private slots:
             QCOMPARE(table->rowCount(), 2);
             const QColor success = tm.color(table, QStringLiteral("color.accent.success"));
             const QColor cyan = tm.color(table, QStringLiteral("color.canon.cyan"));
-            const QColor danger = tm.color(table, QStringLiteral("color.accent.danger"));
+            const QColor danger = tm.color(table, QStringLiteral("color.canon.danger"));
             if (qEnvironmentVariableIsSet("MULTIFLEX_TEST_GRAB_DIR"))
                 window.grab().save(qEnvironmentVariable("MULTIFLEX_TEST_GRAB_DIR")
                                    + QStringLiteral("/rows-%1.png").arg(QLatin1String(theme)));
@@ -608,6 +608,11 @@ private slots:
                 if (red <= 0)
                     failures << QStringLiteral("%1: Disconnect is not drawn in the danger token")
                                     .arg(QLatin1String(theme));
+                // The text too, not only the border.
+                if (button->palette().color(QPalette::ButtonText) != danger)
+                    failures << QStringLiteral("%1: Disconnect's text is %2, not the danger token")
+                                    .arg(QLatin1String(theme),
+                                         button->palette().color(QPalette::ButtonText).name());
                 QTest::mouseClick(button, Qt::LeftButton);
                 if (disconnects.count() != 1 || button->isEnabled())
                     failures << QStringLiteral("%1: Disconnect did not request once and disable")
