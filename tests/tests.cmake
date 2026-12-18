@@ -1754,6 +1754,30 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     add_test(NAME thumbdv_queue_test COMMAND thumbdv_queue_test)
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(thumbdv_worker_start_test
+            tests/thumbdv_worker_start_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(thumbdv_worker_start_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(thumbdv_worker_start_test BEFORE PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV)
+        target_link_libraries(thumbdv_worker_start_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_worker_start_test PRIVATE
+            LINKER:--wrap=sem_init
+            LINKER:--wrap=pthread_create
+            LINKER:--wrap=pthread_join
+            LINKER:--wrap=pthread_setschedparam
+            LINKER:--wrap=usleep
+            LINKER:--wrap=output
+            LINKER:--wrap=exit)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_worker_start_test)
+        add_test(NAME thumbdv_worker_start_test COMMAND thumbdv_worker_start_test)
+
         # Exercise the Darwin shim with injected terminal operations and no device.
         add_executable(thumbdv_darwin_baud_test
             tests/thumbdv_darwin_baud_test.c
