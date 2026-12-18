@@ -42,28 +42,36 @@ Rules that come with the store:
   exodus, the export sanitizer, the `setValue()` seam guard, the `--config`
   CLI, and the Settings Browser. Add new credential names there. Follow the
   patterns in `MqttSettings`/`AutomationBridgeSettings`/`CopyAssistSettings`.
-  In each Settings Browser view the same check decides both masking and
-  editability, so anything shown masked is read-only. Flat rows are masked
-  when `SettingsSanitizer::isSecretKey()` matches the key or
-  `SettingsSanitizer::containsSecretField()` finds a matching field in a JSON
-  value; the document viewer uses `containsSecretField()`. `isSecretKey()`
-  matches the policy's credential key and field names plus a name pattern
-  (`token`, `refresh`, `credential`, …), so an ordinary name such as
-  `credentialId` masks its row or document too; `--config set` refuses the
-  same names. Masked flat rows cannot be edited or deleted, and the document
-  viewer disables **Edit Raw JSON…** for masked documents. A whole document
-  stays deletable, which is how a legacy document holding a credential is
-  removed. Editing a masked value would save the placeholder over the stored
-  value. `setRadioFeature()` and `setStationValue()` do not have the
-  credential guard that `setValue()` has, so their callers must keep
-  credentials out of what they save.
+  What is masked is decided by one predicate pair in `SettingsSanitizer`:
+  `hidesSecret()` with `redactedValue()` for flat rows, and
+  `documentHidesSecret()` with `redactedDocument()` for radio documents. A
+  row is masked when its key or feature name matches `isSecretKey()`, when a
+  JSON value holds a matching field at any depth (`containsSecretField()`),
+  or when a value that should be JSON does not parse and any word in it
+  matches; then the whole text is withheld. `isSecretKey()` matches the
+  policy's credential key and field names plus a name pattern (`token`,
+  `refresh`, `credential`, …), so an ordinary name such as `credentialId`
+  masks its row or document too. The Settings Browser's table, document
+  preview and viewer, `--config features`, `--config export` and the support
+  bundle all mask with this pair; `--config list` and `get` print stored
+  values as they are, for the store's owner to repair it. Anything masked is
+  read-only, because editing it would save the placeholder over the stored
+  value. Every operator write refuses what would be masked: `--config set`,
+  the browser's **Add Key…**, its inline edit, and the viewer's **Save**.
+  Masked flat rows cannot be deleted in the browser; `--config unset <key>`
+  removes them, from the app settings and the current station's settings. A
+  whole document stays deletable in the browser even when masked, which is
+  how a legacy document holding a credential is removed. `setValue()` diverts
+  only the policy's exact credential names, and `setRadioFeature()` and
+  `setStationValue()` have no credential guard, so the app's own writers must
+  keep credentials out of what they save.
 - The legacy XML file (`AetherSDR.settings`) is a **frozen snapshot** from the
   one-time import — never write to it, never delete it outside Reset Settings.
 - Pre-`QApplication` code reads via `SettingsBootstrap::readValue()` and paths
   come from `SettingsPaths` — never hand-build a config path.
 - The `AetherSDR --config <list|get|set|unset|export|features|path>` CLI
-  inspects and repairs the store without starting the GUI (the recovery path
-  when a stored value breaks startup).
+  (`src/core/SettingsCli.cpp`) inspects and repairs the store without
+  starting the GUI (the recovery path when a stored value breaks startup).
 
 ## Radio-Scoped Feature Documents (`radio_settings`)
 

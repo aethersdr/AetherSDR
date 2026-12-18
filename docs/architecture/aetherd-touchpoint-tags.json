@@ -1355,6 +1355,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/SettingsCli.h": {
+  "tag": "ui-support",
+  "note": "The `AetherSDR --config` command line (RFC #4603): reads, changes, deletes and exports the client settings store without the GUI. Client recovery plumbing.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/SettingsCredentialPolicy.h": {
   "tag": "ui-support",
   "note": "The single source of truth for which settings names are credentials (RFC #4603 proposal E \u2014 credentials live only in QtKeychain, never in the settings store). Client security plumbing.",

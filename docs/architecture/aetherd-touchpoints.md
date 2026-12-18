@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 316 touchpoint headers (254 core, 62 models) — 316/316 tagged, 0/316 converted.
+**Totals:** 315 touchpoint headers (253 core, 62 models) — 315/315 tagged, 0/315 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -158,11 +158,10 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/SerialOpenError.h` | 1 | ui-support — Serial PTT/CW port failure classification and its operator wording (open failure vs. device lost while open, advice text); pure logic beside SerialPortController, no radio state. | unconverted |
 | `core/SerialPortController.h` | 2 | ui-support — USB-serial DTR/RTS PTT + CTS/DSR/DCD key/paddle input; local hardware I/O device, emits intent only | unconverted |
 | `core/SettingsBootstrap.h` | 1 | ui-support — Pre-QApplication settings access (RFC #4603) for the two consumers that need a value before the app object exists: the UiScale bootstrap and the RHI backend choice. Client startup plumbing. | unconverted |
-| `core/SettingsCredentialPolicy.h` | 2 | ui-support — The single source of truth for which settings names are credentials (RFC #4603 proposal E — credentials live only in QtKeychain, never in the settings store). Client security plumbing. | unconverted |
-| `core/SettingsDatabase.h` | 1 | ui-support — RAII wrapper around the vendored SQLite amalgamation backing the client settings store (RFC #4603); the only TU permitted to include sqlite3.h. Client persistence plumbing. | unconverted |
+| `core/SettingsCli.h` | 1 | ui-support — The `AetherSDR --config` command line (RFC #4603): reads, changes, deletes and exports the client settings store without the GUI. Client recovery plumbing. | unconverted |
 | `core/SettingsHelpers.h` | 2 | ui-support — QSlider live/persist debounce wiring for AppSettings saves; pure Qt client plumbing, no radio state. | unconverted |
 | `core/SettingsPaths.h` | 2 | ui-support — Single source of truth for every path in the client settings store (RFC #4603), replacing three drifted hand-copies of the config-dir logic. Client persistence plumbing. | unconverted |
-| `core/SettingsSanitizer.h` | 2 | ui-support — Recursive secret-safe rendering of the settings store for the support bundle and `--config export` (RFC #4603). Diagnostics plumbing. | unconverted |
+| `core/SettingsSanitizer.h` | 1 | ui-support — Recursive secret-safe rendering of the settings store for the support bundle and `--config export` (RFC #4603). Diagnostics plumbing. | unconverted |
 | `core/ShortcutManager.h` | 7 | ui-support — Keyboard shortcut registry: QShortcut bindings, persistence, conflict checks — client input plumbing, no radio state. | unconverted |
 | `core/ShutdownTrace.h` | 2 | ui-support — Process-local shutdown diagnostics and support-log breadcrumbs; lifecycle plumbing, not radio state. | unconverted |
 | `core/ShuttleRateIntegrator.h` | 1 | ui-support — pure shuttle-ring rate arithmetic for the desktop HID surface, no radio state | unconverted |

@@ -3,6 +3,7 @@
 #include "SettingsCredentialPolicy.h"
 #include "SettingsDatabase.h"
 #include "SettingsPaths.h"
+#include "SettingsSanitizer.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -1068,12 +1069,8 @@ QList<QPair<QString, QString>> AppSettings::radioFeaturesForDiagnostics() const
     QList<QPair<QString, QString>> out;
     const QList<RadioFeatureEntry> rows = radioFeatureEntriesForDiagnostics();
     for (const auto& row : rows) {
-        out.append({QStringLiteral("%1/%2/%3@v%4")
-                        .arg(row.family,
-                             row.radioId.isEmpty() ? QStringLiteral("<family>")
-                                                   : row.radioId,
-                             row.feature)
-                        .arg(row.schemaVersion),
+        out.append({SettingsSanitizer::documentLabel(row.family, row.radioId, row.feature,
+                                                     row.schemaVersion),
                     row.value});
     }
     return out;

@@ -65,6 +65,60 @@ bool valueContainsSecretField(const QJsonValue& value)
     return false;
 }
 
+bool looksLikeJson(const QString& value)
+{
+    const QString trimmed = value.trimmed();
+    return trimmed.startsWith(QLatin1Char('{')) || trimmed.startsWith(QLatin1Char('['));
+}
+
+// Null when `text` is not a JSON object or array.
+QJsonDocument parseJson(const QString& text)
+{
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8().trimmed(), &parseError);
+    return parseError.error == QJsonParseError::NoError ? doc : QJsonDocument();
+}
+
+QString compact(const QJsonDocument& doc)
+{
+    return QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
+}
+
+// Text that does not parse has no field names to judge, so every run of word
+// characters in it is judged as if it were one.
+bool anyWord(const QString& text, bool (*isName)(const QString&))
+{
+    static const QRegularExpression word(QStringLiteral("\\w+"));
+    QRegularExpressionMatchIterator it = word.globalMatch(text);
+    while (it.hasNext()) {
+        if (isName(it.next().captured(0))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// `alwaysJson`: the text is a feature document, so damage is judged even when
+// it no longer starts like JSON.
+bool textHidesSecret(const QString& text, bool alwaysJson)
+{
+    if (!alwaysJson && !looksLikeJson(text)) {
+        return false;
+    }
+    const QJsonDocument doc = parseJson(text);
+    if (doc.isNull()) {
+        return anyWord(text, isSecretKey);
+    }
+    return doc.isObject() ? containsSecretField(doc.object())
+                          : valueContainsSecretField(doc.array());
+}
+
+QJsonDocument redactedJson(const QJsonDocument& doc)
+{
+    return doc.isArray() ? QJsonDocument(redactJsonValue(doc.array()).toArray())
+                         : QJsonDocument(redactJsonObject(doc.object()));
+}
+
 // Account identities are not secrets, but a support bundle is attached to
 // public issues, so the dump masks them as well.
 bool isPersonalKey(const QString& key)
@@ -98,21 +152,29 @@ QJsonValue maskPersonal(const QJsonValue& value)
         for (const QJsonValue& element : value.toArray()) { out.append(maskPersonal(element)); }
         return out;
     }
+    // SmartLink also stores the account email as its display name.
+    if (value.isString()) {
+        const QString label = value.toString();
+        const qsizetype at = label.indexOf(QLatin1Char('@'));
+        if (at > 0 && at + 1 < label.size()) { return kRedacted; }
+    }
     return value;
+}
+
+// Masks account identities in text that redaction has already passed.
+QString maskPersonalText(const QString& text, bool alwaysJson)
+{
+    if (!alwaysJson && !looksLikeJson(text)) { return text; }
+    const QJsonDocument doc = parseJson(text);
+    if (doc.isNull()) { return anyWord(text, isPersonalKey) ? kRedacted : text; }
+    const QJsonValue masked = maskPersonal(doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object()));
+    return compact(masked.isArray() ? QJsonDocument(masked.toArray()) : QJsonDocument(masked.toObject()));
 }
 
 QString dumpValue(const QString& key, const QString& value)
 {
     if (isPersonalKey(key) && !value.isEmpty()) { return kRedacted; }
-    const QString redacted = redactedValue(key, value);
-    const QByteArray raw = redacted.toUtf8().trimmed();
-    if (!raw.startsWith('{') && !raw.startsWith('[')) { return redacted; }
-    QJsonParseError parseError{};
-    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
-    if (parseError.error != QJsonParseError::NoError || doc.isNull()) { return redacted; }
-    const QJsonValue masked = maskPersonal(doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object()));
-    return QString::fromUtf8((masked.isArray() ? QJsonDocument(masked.toArray()) : QJsonDocument(masked.toObject()))
-        .toJson(QJsonDocument::Compact));
+    return maskPersonalText(redactedValue(key, value), false);
 }
 
 } // namespace
@@ -148,27 +210,55 @@ bool isSecretKey(const QString& key)
     return secretPattern.match(key).hasMatch();
 }
 
+bool hidesSecret(const QString& key, const QString& value)
+{
+    return isSecretKey(key) || textHidesSecret(value, false);
+}
+
 QString redactedValue(const QString& key, const QString& value)
 {
     if (isSecretKey(key)) {
         return kRedacted;
     }
-    // Recursive redaction inside JSON document values: a secret-shaped FIELD
-    // inside an innocuously-named row must not survive (e.g. an api key field
-    // inside a feature config object).
-    const QByteArray raw = value.toUtf8().trimmed();
-    if (raw.startsWith('{') || raw.startsWith('[')) {
-        QJsonParseError parseError{};
-        const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
-        if (parseError.error == QJsonParseError::NoError && !doc.isNull()) {
-            const QJsonDocument redacted =
-                doc.isArray()
-                    ? QJsonDocument(redactJsonValue(doc.array()).toArray())
-                    : QJsonDocument(redactJsonObject(doc.object()));
-            return QString::fromUtf8(redacted.toJson(QJsonDocument::Compact));
-        }
+    if (!looksLikeJson(value)) {
+        return value;
     }
-    return value;
+    // A secret-shaped FIELD inside an innocuously-named row is masked too.
+    const QJsonDocument doc = parseJson(value);
+    if (doc.isNull()) {
+        return anyWord(value, isSecretKey) ? kRedacted : value;
+    }
+    return compact(redactedJson(doc));
+}
+
+bool documentHidesSecret(const QString& feature, const QString& stored)
+{
+    return isSecretKey(feature) || textHidesSecret(stored, true);
+}
+
+QString redactedDocument(const QString& feature, const QString& stored)
+{
+    if (!documentHidesSecret(feature, stored)) {
+        return stored;
+    }
+    const QJsonDocument doc = parseJson(stored);
+    return isSecretKey(feature) || doc.isNull() ? kRedacted : compact(redactedJson(doc));
+}
+
+QString sanitizedDocument(const QString& feature, const QString& stored)
+{
+    if (isPersonalKey(feature) && !stored.isEmpty()) {
+        return kRedacted;
+    }
+    return maskPersonalText(redactedDocument(feature, stored), true);
+}
+
+QString documentLabel(const QString& family, const QString& radioId,
+                      const QString& feature, int schemaVersion)
+{
+    return QStringLiteral("%1/%2/%3@v%4")
+        .arg(family, radioId.isEmpty() ? QStringLiteral("<family>") : radioId, feature)
+        .arg(schemaVersion);
 }
 
 QString dump()
@@ -204,14 +294,12 @@ QString dump()
         }
     }
 
-    // The radio-scoped feature documents are part of "the whole store" too
-    // (PR #4614 review) — same recursive redaction over each document.
-    const auto radioRows = s.radioFeaturesForDiagnostics();
+    const QList<AppSettings::RadioFeatureEntry> radioRows = s.radioFeatureEntriesForDiagnostics();
     if (!radioRows.isEmpty()) {
         out += QStringLiteral("## radio_settings\n");
         for (const auto& row : radioRows) {
-            out += row.first + QLatin1Char('\t')
-                   + dumpValue(row.first, row.second) + QLatin1Char('\n');
+            out += documentLabel(row.family, row.radioId, row.feature, row.schemaVersion)
+                   + QLatin1Char('\t') + sanitizedDocument(row.feature, row.value) + QLatin1Char('\n');
         }
     }
 
