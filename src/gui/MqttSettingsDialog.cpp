@@ -207,6 +207,7 @@ void MqttSettingsDialog::buildUi()
     m_passEdit->setEchoMode(QLineEdit::Password);
     m_passEdit->setObjectName(QStringLiteral("mqttPassword"));
     m_passEdit->setAccessibleName(tr("MQTT broker password"));
+    connect(m_passEdit, &QLineEdit::textChanged, this, [this] { m_passwordEdited = true; });
     form->addRow(tr("Password:"), m_passEdit);
 
     m_tlsCheck = new QCheckBox(tr("Use TLS"));
@@ -401,8 +402,13 @@ void MqttSettingsDialog::saveSettings()
     saveMqttTopicConfig(topicRows());
     saveMqttButtonConfig(buttonRows());
     AppSettings::instance().save();
-    savePasswordToKeychain(m_passEdit->text());
-    emit settingsSaved(m_passEdit->text());
+    // Until the keychain read has filled the field, or the operator has
+    // edited it, an empty field says nothing about the stored password.
+    if (m_passwordEdited || (m_passwordLoaded && !m_passEdit->text().isEmpty())) {
+        savePasswordToKeychain(m_passEdit->text());
+        emit passwordSaved(m_passEdit->text());
+    }
+    emit settingsSaved();
 }
 
 void MqttSettingsDialog::addTopicRow(const MqttTopicDef& def)
@@ -498,6 +504,7 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
         legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
     if (!legacy.isEmpty()) {
         m_passEdit->setText(legacy);
+        m_passwordLoaded = true;
         auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
         job->setAutoDelete(true);
         job->setKey(mqttKeychainKey());
@@ -524,9 +531,18 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
         if (!m_passEdit)
             return;
         if (j->error() == QKeychain::NoError) {
-            auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
-            m_passEdit->setText(read->textData());
-        } else if (j->error() != QKeychain::EntryNotFound) {
+            // A password the operator already typed is never replaced.
+            if (!m_passwordEdited) {
+                auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
+                m_passEdit->setText(read->textData());
+                m_passwordEdited = false;
+            }
+            m_passwordLoaded = true;
+        } else if (j->error() == QKeychain::EntryNotFound) {
+            m_passwordLoaded = true;
+        } else {
+            // The field still says nothing about the stored password, so
+            // Save leaves it alone unless the operator edits the field.
             qCWarning(lcMqtt) << "MqttSettingsDialog: keychain read failed:"
                               << j->errorString();
         }
@@ -545,6 +561,7 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
                              "password is session-only";
         m_passEdit->setText(legacy);
     }
+    m_passwordLoaded = true;
 #endif
 }
 

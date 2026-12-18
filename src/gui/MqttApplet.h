@@ -45,7 +45,8 @@ private:
     void onMessageReceived(const QString& topic, const QByteArray& payload);
     void rebuildButtons();
     void requestConnectFromSettings();
-    void finishPasswordLoad();
+    void finishPasswordLoad(bool loaded = true);
+    void showEnabled(bool on);
 
     // MQTT broker password lives in QKeychain rather than AppSettings
     // (GHSA-mmqp-cm4w-cvpp). Keychain reads are deferred until MQTT actually

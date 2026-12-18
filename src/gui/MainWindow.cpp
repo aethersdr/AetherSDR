@@ -3556,12 +3556,15 @@ void MainWindow::showMqttSettingsDialog()
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         m_mqttSettingsDialog = dlg;
 
-        connect(dlg, &MqttSettingsDialog::settingsSaved,
+        connect(dlg, &MqttSettingsDialog::passwordSaved,
                 this, [this](const QString& password) {
+            if (m_appletPanel && m_appletPanel->mqttApplet())
+                m_appletPanel->mqttApplet()->setCachedPassword(password);
+        });
+        connect(dlg, &MqttSettingsDialog::settingsSaved, this, [this] {
             if (!m_appletPanel || !m_appletPanel->mqttApplet())
                 return;
             auto* mqttApplet = m_appletPanel->mqttApplet();
-            mqttApplet->setCachedPassword(password);
             mqttApplet->refreshSettings();
             if (m_mqttClient) {
                 m_mqttClient->setSubscriptions(mqttSubscriptionTopics(mqttApplet->topicConfig()));
