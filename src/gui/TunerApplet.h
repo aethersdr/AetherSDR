@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralLossAnnouncement.h"
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QString>
@@ -129,6 +131,10 @@ private:
     // not yet knowable. Never both: only one port can be transmitting.
     void updateActivePort();
     void setAlertText(const QString& text);
+    enum class Notice { Warning, Success, Reading };
+    void showAlert(const QString& text, Notice kind);
+    void announce(const QString& message, bool assertive);
+    void announceMode();
     // The tuner sends no severity with an alert, so it is read off the text.
     void applyAlertStyle();
     void layOutAlertOverlay();
@@ -162,6 +168,7 @@ private:
     // True only while the tuner is actually matching. It drives what the TUNE
     // key says and what pressing it does, so the label and the action can
     // never disagree about which one the operator is looking at.
+    bool     m_composeTuneResult{false};
     bool     m_tuning{false};
 
     // Relay bars
@@ -211,6 +218,7 @@ private:
     QLabel*      m_sourceLabel{nullptr}; // "● DIRECT", "● RADIO", or "● OFFLINE"
     bool         m_directConnected{false};
     QString      m_directFailureReason;
+    PeripheralLossAnnouncement m_lossAnnouncement;
     // Tuner alerts ("LOW RF POWER", "Tuned SWR: 1.13:1") cover the whole applet in
     // both presentations; a child raised over it, not in any layout. The tuner sends
     // the text and later an empty frame, so duration is the device's (~1.9 s after
@@ -225,7 +233,14 @@ private:
     // population losing the result entirely.
     QTimer*      m_relayResultTimer{nullptr};
     QTimer*      m_relayDwellTimer{nullptr};
-    bool         m_alertIsGood{false};
+    Notice       m_notice{Notice::Warning};
+    qint64       m_tuneStartedMs{0};
+    qint64       m_readingAtMs{0};
+    float        m_relaySwr{0};
+    QTimer*      m_modeAnnouncementTimer{nullptr};
+    QString      m_lastMode;
+    QString      m_lastAnnouncedFault;
+    QElapsedTimer m_faultAnnouncementElapsed;
     RelayDial*   m_c1Dial{nullptr};
     RelayDial*   m_lDial{nullptr};
     RelayDial*   m_c2Dial{nullptr};

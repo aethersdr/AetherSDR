@@ -25,6 +25,11 @@ Imported source:
 
 Local changes:
 
+- Removed the unused standalone GMSK file-output diagnostic and its bulk,
+  conversion and bit-pattern matching helpers, along with an unused ThumbDV
+  delay helper (#3963, 2026-12-15). The queue fixtures are compiled only
+  for tests.
+
 - Removed the imported OpenDV-derived D-STAR framing/state implementation and
   its GPL-2.0-only definitions. The helper now links the independently authored
   GPL-3.0-or-later `third_party/crdv` protocol core; its clean-room provenance,
@@ -32,18 +37,28 @@ Local changes:
   library. The retained Flex GPLv3 symbol clock/modulator and ThumbDV transport
   contain no dependency on the removed definitions.
 
+- Publish all four waveform stream IDs together after the radio accepts the
+  full setup, including the UDP listener port. The listener and scheduler
+  each read a synchronized snapshot.
 - Removed the bundled FTDI D2XX static library and replaced the D2XX API surface
   used by ThumbDV with `aether_serial_compat.c`, using POSIX `termios` on
   Unix-like systems and native Win32 COM-port APIs on Windows.
+- Validate the AMBE-3000 family product ID on every ThumbDV serial probe,
+  service start and reconnect.
 - Replaced the original embedded-radio `main.c` with a small command-line entry
   point that accepts AetherSDR's `--host` and `--serial` arguments.
-- Changed startup to connect directly to the supplied radio IP address instead
-  of waiting for a matching discovery packet.
+- Startup requires a radio address and connects to it directly. The unused
+  broadcast discovery client was removed (#3963, 2026-12-15).
 - Added compatibility headers for Linux-only `sys/prctl.h` and `linux/*`
   includes so the helper builds on macOS, Linux, and Windows.
+- On macOS, restore a custom ThumbDV baud rate after each update to serial
+  framing, timeouts or flow control.
 - Removed unused Linux packet-socket and TCP includes and their compatibility
   headers. The radio API socket uses standard TCP socket interfaces. The VITA
   listeners still use the Ethernet frame size to bound UDP receive buffers.
+- On Linux, the helper sets `no_new_privs` and clears effective, permitted,
+  and inheritable capabilities before serial or network access. It exits
+  with `AETHER_DV_ERROR` if it cannot apply these restrictions.
 - Added Windows compatibility headers for the POSIX threading, semaphore,
   socket, and sleep APIs used by the ThumbDV helper.
 - Added an Apple-only shim for unnamed POSIX semaphores. The helper resolves
@@ -62,6 +77,8 @@ Local changes:
   waveform payload copies to the fixed HAL receive buffer capacity, clamped
   command token counts before argv termination, and made serial `FT_Write` retry
   partial/non-blocking writes instead of silently dropping vocoder frame bytes.
+  POSIX writes report the accepted byte count on failure and time out after
+  one second without progress.
 - Removed unused API version and handle storage, terminal echo helpers, and
   general utilities from the helper's control code (#3963, 2026-12-15).
 - Changed the D-STAR TX scheduler to insert legal null AMBE voice frames when
@@ -121,18 +138,26 @@ Local changes:
   An unkey before the default 250 ms preamble completes is explicitly aborted:
   firmware returns to READY too soon to finish the protected header, so no stale
   vocoder or framing data is allowed into the next transmission.
+- Validated the AMBE and PCM reply fields and sizes before queueing incoming
+  ThumbDV media.
 - Finite-checked and saturated the 24-to-8 kHz ThumbDV encoder input to signed
   16-bit PCM, and surfaced waveform VITA send failures instead of discarding
   the listener-send result.
+- Refused new serial requests at capacity and retained the generation captured
+  before the write for requests already submitted.
 - Made ThumbDV queue purging bypass playback buffering gates, tagged pending
   vocoder requests by generation to reject stale responses across TX/RX
   transitions, made response validation/insertion atomic with queue flushing,
   and reset old request state after a serial-device reconnect.
+- Removed an unused combined ThumbDV encode wrapper and two unused queue
+  queries from the helper and private vocoder interface.
 - Apply one monotonic 100 ms deadline to the ThumbDV packet header and payload.
 - Maintained VITA packet counts per output stream, rejected malformed slow-data
   message indices and malformed header chunk lengths, rejected undersized RX
   AMBE output buffers, rejected short/non-128-sample waveform VITA input, and
   stopped parsing short/partial ThumbDV serial reads.
+- Require a matching, well-formed response to each ThumbDV initialization
+  command before publishing the serial device as connected.
 - Changed waveform output from a zero-valued sample-count timestamp to current
   UTC plus real-time fractional picoseconds, matching current Flex waveform
   clients and the radio's waveform input timestamp mode.
@@ -142,9 +167,14 @@ Local changes:
   waveform input. The adopted helper announced port 5000 for input but replied
   from a separate unbound socket; current FlexRadio and FreeDV waveform clients
   use one announced socket bidirectionally.
+- Receive waveform datagrams into typed VITA storage while retaining the
+  Ethernet-frame read limit and the actual datagram length used for admission.
 - Added persisted, validated MYCALL/suffix/URCALL/RPT1/RPT2/message launch
   configuration and focused sanitizer-backed modem, lifecycle, queue, VITA, and
   process tests.
+- Removed unused field-by-field station setters (#3963, 2026-12-15). Startup,
+  live configuration and modem fixtures apply a complete station configuration
+  after validation.
 - Added constant-space waveform delivery telemetry: the helper aggregates 188
   RX or TX timestamp intervals before emitting one directional metric line.
   RX reports effective rate, VITA gaps, inferred 128-sample source deficits,

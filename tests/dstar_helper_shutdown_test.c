@@ -5,7 +5,6 @@
 #include "aether_vocoder_backend.h"
 #include "SmartSDR_Interface/cmd.h"
 #include "SmartSDR_Interface/digital_voice_mode_registry.h"
-#include "SmartSDR_Interface/discovery_client.h"
 #include "SmartSDR_Interface/hal_listener.h"
 #include "SmartSDR_Interface/sched_waveform.h"
 #include "SmartSDR_Interface/status_processor.h"
@@ -67,12 +66,6 @@ uint32 cmd_banner(void)
 
 uint32 command(void)
 {
-    abort();
-}
-
-void dc_Init(const char* ip)
-{
-    (void)ip;
     abort();
 }
 

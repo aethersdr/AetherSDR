@@ -49,6 +49,12 @@ needs you (a rejected code, a failed connection, a keychain problem) also
 shows **Needs attention**. The detail page repeats the state in a status line
 that is always visible.
 
+If a direct PGXL or TGXL connection drops, a screen reader announces whether
+control remains available through the radio. The announcement interrupts
+speech only when the device is offline. A radio report that the last relay
+has gone away also interrupts speech. Once control returns and stays available
+for one second, the screen reader announces the restored connection.
+
 **Connection Help** at the bottom of the list explains local and remote
 (VPN, SmartLink) connections in a few lines.
 

@@ -841,79 +841,6 @@ void sched_waveform_sendStatus( uint32 slice ) {
     }
 }
 
-static void _dstar_report_invalid_setting( const char * name ) {
-    output( "AETHER_DSTAR_ERROR invalid %s configuration value\n", name );
-}
-
-void sched_waveform_setDestinationRptr( uint32 slice,
-                                        const char * destination_rptr ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_rpt2(
-        _dstar, destination_rptr );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "RPT2" );
-    }
-}
-
-void sched_waveform_setDepartureRptr( uint32 slice,
-                                      const char * departure_rptr ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_rpt1(
-        _dstar, departure_rptr );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "RPT1" );
-    }
-}
-
-void sched_waveform_setCompanionCall( uint32 slice,
-                                      const char * companion_call ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_urcall(
-        _dstar, companion_call );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "URCALL" );
-    }
-}
-
-void sched_waveform_setOwnCall1( uint32 slice, const char * owncall1 ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_mycall(
-        _dstar, owncall1 );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "MYCALL" );
-    }
-}
-
-void sched_waveform_setOwnCall2( uint32 slice, const char * owncall2 ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_suffix(
-        _dstar, owncall2 );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "MYCALL suffix" );
-    }
-}
-
-void sched_waveform_setMessage( uint32 slice, const char * message ) {
-    pthread_rwlock_wrlock( &_dstar_config_lock );
-    aether_dstar_protocol_set_slice( _dstar, slice );
-    const BOOL accepted = aether_dstar_protocol_set_message(
-        _dstar, message );
-    pthread_rwlock_unlock( &_dstar_config_lock );
-    if ( !accepted ) {
-        _dstar_report_invalid_setting( "message" );
-    }
-}
-
 BOOL sched_waveform_configureDStar( uint32 slice,
                                     const char * mycall,
                                     const char * suffix,
@@ -1308,19 +1235,19 @@ static void * _sched_waveform_thread( void * param ) {
                      && ( current_phase == DSTAR_TRANSMIT_DRAINING
                           || dstar_tx_stream_pendingSamples(
                                  &tx_stream, TX4_cb ) > 0U ) ) {
-                    const digital_voice_stream_map * streams =
+                    const digital_voice_stream_map streams =
                         digital_voice_mode_registry_streams();
-                    if ( streams->valid ) {
+                    if ( streams.valid ) {
                         buf_desc = hal_BufferRequest(
                             PACKET_SAMPLES, sizeof( Complex ) );
                         if ( buf_desc != NULL ) {
-                            buf_desc->stream_id = streams->tx_stream_in_id;
+                            buf_desc->stream_id = streams.tx_stream_in_id;
                             synthetic_tx_buffer = TRUE;
                         }
                     }
                     if ( buf_desc == NULL ) {
                         output( "AETHER_DV_ERROR tx_drain_buffer_unavailable streams_valid=%d\n",
-                                streams->valid );
+                                streams.valid );
                         aether_vocoder_flush_lists();
                         dstar_tx_stream_reset( &tx_stream, TX4_cb );
                         sched_waveform_cancelTransmit();
