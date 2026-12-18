@@ -3,16 +3,20 @@
 Developer tools for `src/core/Mfj998Connection` (Linux or macOS; they use a pty).
 
 - `mock_tuner.py`: a pty that behaves like the MFJ-998 (wake/sleep, reads,
-  W9MDB's writes, SSB records with a stale key-down record).
-  `python3 -I mock_tuner.py $PWD/tty0 rx.log <mode>`; modes: idle, ssb,
-  rfawake (RF from the start), rflate (RF at 3 s, after the first reads),
-  rflatemute (as rflate; the first write on the air gets no reply), ffzero,
-  badC, mute30. Set L / set C are carried out only with RF, and 02 02 /
-  02 03 answer error 02, as on the 998. It runs for 12 s.
+  step, toggle and bypass writes, SSB records with a stale key-down record).
+  `python3 -I mock_tuner.py $PWD/tty0 rx.log <mode> [seconds]`; modes: idle,
+  ssb, rfawake (RF from the start), rflate (RF at 3 s, after the first
+  reads), rflatemute (as rflate; the first write on the air gets no reply
+  and is not carried out), mutestep (the first step is carried out but its
+  reply is lost), bypassed (starts at C 0 / L 0, antenna side), ffzero,
+  mute30. As on the 998: 02 / 03 0d nn step C / L by nn, 04 00 toggles the
+  capacitor side, 05 00 bypasses, set L / set C are not carried out with no
+  RF. It runs for 12 s unless told otherwise.
 - `conn_harness.cpp`: drives `Mfj998Connection` against the mock.
-  Cases: idle, ssb, setL, all, busy, tx, txhot, txhigh, txnopow, txant,
-  store, txstore, badC, awakeL, off, lidle, lup, ldown, lhigh, lmute, tune. Pass
-  absolute pty paths.
+  `mfj998_harness <pty> <case> [seconds]`. Cases: idle, ssb, all, busy, tx,
+  txhot, txhigh, txnopow, txant, store, txstore, off, lidle, lup, ldown,
+  lhigh, lmute, mutestep, tune, bypass, bypassrestore (20 s), bypassed,
+  restorein, restorenone, bypasstx, side. Pass absolute pty paths.
 - `analyze_diag_log.py`: fits the tuner's DIAG records against the RF-KIT's
   readings for each power-telemetry setting. AetherSDR has no DIAG key: the
   records come from the harness (`Mfj998Connection::setDiagnostic`).

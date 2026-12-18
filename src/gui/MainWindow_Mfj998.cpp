@@ -41,9 +41,21 @@ void MainWindow::wireMfj998()
         using C = Mfj998::Control;
         C c = C::CUp;
         int v = 0;
-        // No typed L / C and no bypass: the 998 ignores set L / set C with no
-        // RF, and its bypass is the front panel's. L keys are one coil step
-        // as set L, on the air only (the connection refuses them otherwise).
+        // L / C keys are one step each (02 / 03 0d 00 01). BYPASS and
+        // RESTORE are sequences of their own in the connection.
+        QString why;
+        if (action == QLatin1String("bypass")) {
+            if (!m_mfj998Conn.requestBypass(&why)) {
+                applet->showRefusal(why);
+            }
+            return;
+        }
+        if (action == QLatin1String("restore")) {
+            if (!m_mfj998Conn.requestRestore(&why)) {
+                applet->showRefusal(why);
+            }
+            return;
+        }
         if (action == QLatin1String("lUp")) {
             c = C::LUp;
         } else if (action == QLatin1String("lDown")) {
@@ -67,10 +79,18 @@ void MainWindow::wireMfj998()
             applet->showRefusal(QStringLiteral("range"));
             return;
         }
-        QString why;
         if (!m_mfj998Conn.requestControl(c, v, &why)) {
             applet->showRefusal(why);
         }
+    });
+
+    // BYPASS saved a match: keep it for RESTORE after a restart.
+    connect(&m_mfj998Conn, &Mfj998Connection::savedMatchChanged, this, [](int c, int l, int side) {
+        Mfj998Settings s = Mfj998Settings::load();
+        s.savedCSteps = c;
+        s.savedLSteps = l;
+        s.savedCSide = side;
+        s.save();
     });
 
     const Mfj998Settings settings = Mfj998Settings::load();

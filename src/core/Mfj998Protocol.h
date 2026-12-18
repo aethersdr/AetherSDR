@@ -22,8 +22,10 @@
 // 00 01 cc 00 error cc (01 unknown function, 02 bad byte 2, 03 bad data,
 // 05 bad checksum).
 //
-// Flags: bit 0 antenna 2, bit 2 SWR OK (clears above the AUTO threshold),
-// bit 3 always set, bit 4 tuning network in circuit (clear = bypass).
+// Flags: bit 0 antenna 2, bit 2 StickyTune, active low (not SWR OK, as it
+// was first read: owner's tests 2026-12-18), bit 3 always set, bit 4 tuning
+// network in circuit (clear = bypass: 1C in, 0C after 05 00), bit 5 SEMI
+// mode (set by 21 14 01, cleared by 21 14 00).
 //
 // Commands this code can build, and nothing else:
 //   FE FE 06 01 01 00 F8 FD  tune request (confirmed twice, 2026-12-15)
@@ -36,32 +38,33 @@
 //   FE FE 11 06 00 00 E9 FD  read amp relay: reply 11 06 rr 00, rr 1 = on
 //   FE FE 11 14 00 00 DB FD  read tuning mode (read-back after a set only;
 //                            11 / 21 pairs as for 03 and 06 - not W9MDB's)
-// Writes, every one W9MDB's MFJ-928 driver sends (the 998 is the same
-// tuner for more power):
-//   21 00 hh ll  set C, BCD pF high byte first (as the 10 41 reply). Echoed
-//                and NOT carried out with no RF (2026-12-17); never tried
-//                on the air, so its units are unconfirmed: not offered.
-//   21 01 hh ll  set L, BCD count of 0.095 uH steps, high byte first (see
-//                lSteps). His 2021 22 01 gets error 01 (unknown function)
-//                from the 998 (firmware 1208): never sent. Carried out only
-//                with RF on the line (every set L on the air, 2026-12-16)
-//                and echoed but ignored with no RF (2026-12-17).
-//   02 00 00 01  C up one step      02 01 00 01  C down one step
-//                (on the 998: 15.5 pF a step; the reply carries the step
-//                count in BCD, 02 01 00 45 = 45 steps = 697 pF), with or
-//                without RF.
-//   02 02 / 02 03 (L up / down by analogy with C) answer error 02: the 998
-//                has no L step command (2026-12-17). The L keys send one coil
-//                step as set L, on the air only. Never sent.
-// No bypass command: set L 0 + set C 0 with no RF is ignored, and the tune
-// request with no RF toggles nothing (2026-12-17). Bypass is the front
-// panel's TUNE tap with no RF; L and C read 0 / 0 in bypass.
-// Flags: bit 0 ANT 2, bit 2 SWR OK, bit 3 always set, bit 5 SEMI mode (set
-// by 21 14 01, cleared by 21 14 00); bit 4 is not simply "network in" (it
-// set on a SEMI change with L and C at 0).
+//   FE FE 11 00 00 00 EF FD  read C steps: reply 11 00 hh ll, BCD count of
+//                            15.5 pF steps (41 = 635 pF)
+//   FE FE 11 01 00 00 EE FD  read L steps: reply 11 01 hh ll, BCD count of
+//                            0.095 uH steps (5 = 0.47 uH)
+//   FE FE 11 02 00 00 ED FD  read capacitor side: reply 11 02 ss 00,
+//                            00 transmitter side, 01 antenna side
+//                            (these three: owner's tests, 2026-12-18)
+// Writes. All work with no RF unless noted; on the air the connection sends
+// the relay moves only at 20 W or less.
+//   02 00 hh ll  C up by hhll steps (BCD), relative   02 01 hh ll  C down
+//                reply 02 0d hh ll = the new C step count. 15.5 pF a step.
+//   03 00 hh ll  L up by hhll steps (BCD), relative   03 01 hh ll  L down
+//                reply 03 0d hh ll = the new L step count. 0.095 uH a step.
+//   04 00 00 00  toggles the capacitor side (transmitter <-> antenna); reply
+//                04 00 ss 00 = the new side
+//   05 00 00 00  BYPASS: C and L to 0, flags 1C -> 0C. Echoed. There is no
+//                "un-bypass": RESTORE is C and L stepped up from 0 to saved
+//                step counts, and 04 00 once if the side differs.
+//   (02, 03, 04, 05: owner's tests 2026-12-18. They are relative or
+//   toggles: never sent twice for one request - a lost reply and a second
+//   send would move twice. The position is read back instead.)
+// Not built: 21 00 / 21 01 (set C / set L: echoed and not carried out with
+// no RF), 22 01 (error 01), 05 01, 07 00, 07 01 (answer, do nothing seen),
+// 21 0D (bank recall: depends on frequency), 06 00 00 00, and function 33
+// (bootloader) never.
 // Front-panel keys (TUNE, L / C up / down) send only status records, never
-// frames. About one command in ten on the air gets no reply and is not
-// carried out: it is sent once more.
+// frames. On the air about one command in ten got no reply (2026-12-16).
 //   21 03 aa 00  antenna (aa = antenna - 1)
 //   21 06 rr 00  amp relay (rr 1 = on)
 //   21 14 mm 00  tuning mode (mm 1 = semi-auto, W9MDB; 0 = auto, inferred)
@@ -69,8 +72,6 @@
 //                a tune that ends under SWR 2.0)
 //   21 16 b3 b4  auto-status (power telemetry); only 00 02, 10 01 and
 //                30 05 have been tried, see autoStatusCommand
-// Not built: 06 00 00 00 (W9MDB's "GetAmpStatus" is the tune-finished
-// frame; 11 06 is the amp relay read), and function 33 (bootloader) never.
 // The reads and writes are from W9MDB's AmpAutoTunerUtil; functions 02, 10
 // and 11 exist on the 998 (error 02 to an invalid byte 2), 34 does not.
 // Every frame goes the same way: a 00 byte wakes the tuner (FA ~4.5 ms
@@ -116,9 +117,10 @@ inline bool flagAntenna2(quint8 f)
 {
     return f & 0x01;
 }
-inline bool flagSwrOk(quint8 f)
+// Bit 2 is StickyTune, active low (2026-12-18).
+inline bool flagStickyTuneOn(quint8 f)
 {
-    return f & 0x04;
+    return !(f & 0x04);
 }
 inline bool flagNetworkIn(quint8 f)
 {
@@ -148,7 +150,10 @@ enum class Query { Capacitance,
     Antenna,
     AmpRelay,
     TuningMode,
-    AutoStatus };
+    AutoStatus,
+    CSteps,
+    LSteps,
+    CSide };
 
 // Auto-status (power telemetry), 21 16 b3 b4 / read 11 16. Tested on this
 // 998 (firmware 1208) 2026-12-15, probe r5: each setting was echoed and read
@@ -160,6 +165,10 @@ inline constexpr quint8 kTelemetryB3 = 0x00, kTelemetryB4 = 0x02;
 QByteArray autoStatusCommand(quint8 b3, quint8 b4);
 QByteArray queryCommand(Query q);
 
+// Step counts the step commands and RESTORE accept (BCD on the wire). 255:
+// set L over 255 steps got error 03, and 255 C steps is 3950 pF.
+inline constexpr int kStepMax = 255;
+
 // L is a count of 0.095 uH steps (the smallest coil on the schematic:
 // .095 .095 .19 .38 .76 1.52 3.04 6.08 12.16 uH). Every L read so far is
 // steps x 9.5 hundredths, truncated (0.85 = 9, 0.95 = 10, 2.37 = 25,
@@ -167,7 +176,6 @@ QByteArray queryCommand(Query q);
 // 21 01 01 05 (105 steps) was answered 21 01 00 33 and L read 3.13 uH
 // (33 steps - clamped, probably by the LC limit), 21 01 03 03 and 03 23
 // (over 255 steps) got error 03.
-inline constexpr int kLStepMax = 255;
 inline int lSteps(int hundredths)
 {
     return int(hundredths / 9.5 + 0.5);
@@ -177,26 +185,27 @@ inline int lHundredths(int steps)
     return int(steps * 9.5);
 }
 
-// The writes (see the header comment). value: pF for SetC, 0.01 uH for
-// SetL (sent as the nearest step count), 1 / 2 for Antenna. LUp / LDown
-// have no frame (the 998 has no L step command): the connection sends them
-// as SetL. 0 / 1 for AmpRelay and TuningMode (1 = semi),
-// unused otherwise. Empty when value is out of range.
-enum class Control { SetC,
-    SetL,
-    CUp,
+// The writes (see the header comment). value: a step count (1 to
+// kStepMax) for the step controls, 1 / 2 for Antenna, 0 / 1 for AmpRelay and
+// TuningMode (1 = semi), unused otherwise. Empty when value is out of range.
+// CSideToggle and Bypass are part of BYPASS / RESTORE (the connection).
+enum class Control { CUp,
     CDown,
     LUp,
     LDown,
+    CSideToggle,
+    Bypass,
     Antenna,
     AmpRelay,
     TuningMode,
     StoreMemory };
+// True for the relative moves and toggles: never resent.
+bool isRelative(Control c);
 QByteArray controlCommand(Control c, int value);
-// The read that shows what a write did; false for StoreMemory.
+// The read that shows what a write did; false for StoreMemory and Bypass.
 bool readbackFor(Control c, Query* q);
 // The value a read reply carries (pF, 0.01 uH, antenna 1/2, relay 0/1,
-// mode byte); -1 when it is not that reply or not BCD.
+// mode byte, step count, side 0/1); -1 when it is not that reply or not BCD.
 int replyValue(const QByteArray& frame, Query q);
 QByteArray frame4(quint8 b1, quint8 b2, quint8 b3, quint8 b4);
 // True when frame is the reply to q: its function / sub-function, or an
@@ -233,6 +242,9 @@ struct Status {
     int ampRelay = -1;  // read with 11 06 (1 on, 0 off, -1 not read)
     int tuningMode = -1;  // read with 11 14 (raw byte, -1 not read)
     int autoStatus = -1;  // read with 11 16: b3 << 8 | b4 (-1 not read)
+    int cSteps = -1;  // read with 11 00, or the reply to a C step
+    int lSteps = -1;  // read with 11 01, or the reply to an L step
+    int cSide = -1;  // read with 11 02, or the reply to 04 00 (0 TX, 1 ANT)
     qint64 lcAtMs = 0;  // when the last of these replies came
     QString lastFrame;  // hex of the last frame of any kind
 };

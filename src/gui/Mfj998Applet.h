@@ -28,10 +28,9 @@ public:
 
 signals:
     void tuneRequested();
-    // action: lUp, lDown (one coil step, on the air only), cUp, cDown,
-    // antenna (1 / 2), ampRelay (0 / 1), mode (0 auto, 1 semi), store.
-    // No typed L / C and no bypass: the 998 ignores set L / set C with no RF,
-    // and its bypass is the front panel's.
+    // action: lUp, lDown, cUp, cDown (one step), antenna (1 / 2),
+    // ampRelay (0 / 1), mode (0 auto, 1 semi), store, bypass, restore.
+    // No typed L / C: the 998 ignores set L / set C with no RF.
     void controlRequested(const QString& action, double value);
 
 private:
@@ -46,7 +45,7 @@ private:
     QLabel* m_statusPill{nullptr};
     QLabel* m_antTile{nullptr};
     QLabel* m_netTile{nullptr};
-    QLabel* m_matchTile{nullptr};
+    QLabel* m_stickyTile{nullptr};  // flag bit 2 (StickyTune, active low)
     QLabel* m_tuneTile{nullptr};
     QLabel* m_lValue{nullptr};  // read only
     QLabel* m_cValue{nullptr};  // read only
@@ -58,6 +57,9 @@ private:
     QPushButton* m_ant2{nullptr};
     QPushButton* m_ampRelay{nullptr};
     QPushButton* m_mode{nullptr};
+    QPushButton* m_bypass{nullptr};
+    QPushButton* m_restore{nullptr};
+    QLabel* m_saved{nullptr};  // the match RESTORE would put back
     QPushButton* m_store{nullptr};
     QPushButton* m_tune{nullptr};
     QLabel* m_lastCommand{nullptr};

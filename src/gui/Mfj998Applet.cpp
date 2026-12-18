@@ -172,19 +172,22 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     swrRow->addWidget(m_swrGauge, 1);
     vbox->addLayout(swrRow);
 
-    // Tiles: ANT / NET / MATCH / TUNE
+    // Tiles: ANT / NET / STICKY / TUNE
     m_antTile = makeTile(tr("Antenna"), this);
     m_netTile = makeTile(tr("Matching network"), this);
-    m_matchTile = makeTile(tr("Match"), this);
+    m_netTile->setToolTip(tr("Matching network in circuit, or bypassed (status flag bit 4)."));
+    m_stickyTile = makeTile(tr("StickyTune"), this);
+    m_stickyTile->setToolTip(tr("The tuner's StickyTune setting (status flag bit 2, active low)."));
     m_tuneTile = makeTile(tr("Last tune"), this);
     auto* tiles = new QHBoxLayout;
-    for (QLabel* t : {m_antTile, m_netTile, m_matchTile, m_tuneTile}) {
+    for (QLabel* t : {m_antTile, m_netTile, m_stickyTile, m_tuneTile}) {
         tiles->addWidget(t, 1);
     }
     vbox->addLayout(tiles);
 
-    // L and C: read-only values with step keys. The 998 ignores a typed set
-    // L / set C with no RF, so there is no value entry.
+    // L and C: read-only values with step keys (02 / 03 0d 00 01, with or
+    // without RF). The 998 ignores a typed set L / set C with no RF, so there
+    // is no value entry.
     auto* lc = new QGridLayout;
     lc->setHorizontalSpacing(3);
     m_lDown = makeKey(QString::fromUtf8("L\xe2\x96\xbc"), tr("Inductance down one step"), this);
@@ -215,13 +218,20 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         keys1->addWidget(b);
     }
     vbox->addLayout(keys1);
+    m_bypass = makeKey(QStringLiteral("BYPASS"), tr("Bypass the tuner"), this);
+    m_restore = makeKey(QStringLiteral("RESTORE"), tr("Restore the saved match"), this);
     m_store = makeKey(QStringLiteral("STORE"), tr("Store L and C for this frequency"), this);
     m_tune = makeKey(QStringLiteral("TUNE"), tr("Ask the tuner to tune"), this);
     auto* keys2 = new QHBoxLayout;
-    for (QPushButton* b : {m_store, m_tune}) {
+    for (QPushButton* b : {m_bypass, m_restore, m_store, m_tune}) {
         keys2->addWidget(b);
     }
     vbox->addLayout(keys2);
+    m_saved = new QLabel(this);
+    m_saved->setWordWrap(true);
+    m_saved->setAccessibleName(tr("Saved match"));
+    theme.applyStyleSheet(m_saved, "QLabel { color: {{color.text.label}}; font-size: 9px; }");
+    vbox->addWidget(m_saved);
 
     m_lastCommand = new QLabel(this);
     m_lastCommand->setWordWrap(true);
@@ -241,8 +251,6 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
     connect(m_tune, &QPushButton::clicked, this, &Mfj998Applet::tuneRequested);
     connect(m_cUp, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("cUp"), 0); });
     connect(m_cDown, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("cDown"), 0); });
-    // L has no step command: the connection sends one 0.095 uH coil step as
-    // set L, on the air only.
     connect(m_lUp, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("lUp"), 0); });
     connect(m_lDown, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("lDown"), 0); });
     connect(m_ant1, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("antenna"), 1); refresh(); });
@@ -257,6 +265,8 @@ Mfj998Applet::Mfj998Applet(QWidget* parent)
         emit controlRequested(QStringLiteral("mode"), semi ? 0 : 1);
     });
     connect(m_store, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("store"), 0); });
+    connect(m_bypass, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("bypass"), 0); });
+    connect(m_restore, &QPushButton::clicked, this, [this]() { emit controlRequested(QStringLiteral("restore"), 0); });
 
     m_refusalTimer.setSingleShot(true);
     m_refusalTimer.setInterval(6000);
@@ -296,11 +306,14 @@ QString Mfj998Applet::refusalText(const QString& reason)
     if (reason == QLatin1String("range")) {
         return tr("That value is out of range.");
     }
-    if (reason == QLatin1String("lcunknown")) {
-        return tr("L and C have not been read yet.");
+    if (reason == QLatin1String("nothingtosave")) {
+        return tr("Already bypassed: C and L read 0, so there is nothing to save.");
     }
-    if (reason == QLatin1String("lneedsrf")) {
-        return tr("L steps work only with RF on the line (20 W or less): key a carrier first.");
+    if (reason == QLatin1String("nosaved")) {
+        return tr("No saved match: BYPASS saves the match in use.");
+    }
+    if (reason == QLatin1String("notbypassed")) {
+        return tr("RESTORE works only from bypass (C 0 and L 0).");
     }
     if (reason == QLatin1String("norf")) {
         return tr("TUNE needs RF on the line: key a low-power carrier first.");
@@ -382,14 +395,9 @@ void Mfj998Applet::refresh()
     const QString net = s.value("network").toString();
     m_netTile->setText(net == QLatin1String("in") ? tr("NET IN") : net == QLatin1String("bypass") ? tr("NET BYP") : tr("NET —"));
     setTone(m_netTile, net == QLatin1String("bypass") ? QStringLiteral("warn") : QString());
-    if (s.contains("swrOk")) {
-        const bool ok = s.value("swrOk").toBool();
-        m_matchTile->setText(ok ? tr("MATCH OK") : tr("MATCH HIGH"));
-        setTone(m_matchTile, ok ? QStringLiteral("good") : QStringLiteral("bad"));
-    } else {
-        m_matchTile->setText(tr("MATCH —"));
-        setTone(m_matchTile, QString());
-    }
+    m_stickyTile->setText(!s.contains("stickyTune") ? tr("STICKY —")
+        : s.value("stickyTune").toBool()               ? tr("STICKY ON")
+                                                       : tr("STICKY OFF"));
     const QJsonObject lastTune = s.value("lastTune").toObject();
     if (tuning) {
         m_tuneTile->setText(tr("TUNING"));
@@ -423,12 +431,8 @@ void Mfj998Applet::refresh()
     const QString ctl = !common.isEmpty() ? common : !control ? refusalText(QStringLiteral("nocontrol")) : QString();
     const QString rx = !ctl.isEmpty() ? ctl : (awake || held) ? refusalText(QStringLiteral("rf")) : QString();
 
-    // L steps: the tuner carries out set L only with RF on the line.
-    const QString lWhy = !ctl.isEmpty() ? ctl
-        : !(awake || held) ? refusalText(QStringLiteral("lneedsrf"))
-        : lc.contains("lUh") ? QString() : refusalText(QStringLiteral("lcunknown"));
-    enableWithReason(m_lDown, lWhy, tr("L down one coil step (0.095 uH), sent as set L. On the air only, 20 W or less."));
-    enableWithReason(m_lUp, lWhy, tr("L up one coil step (0.095 uH), sent as set L. On the air only, 20 W or less."));
+    enableWithReason(m_lDown, ctl, tr("L down one step (0.095 uH), with or without RF; on the air only at 20 W or less."));
+    enableWithReason(m_lUp, ctl, tr("L up one step (0.095 uH), with or without RF; on the air only at 20 W or less."));
     enableWithReason(m_cDown, ctl, tr("C down one step (15.5 pF), with or without RF; on the air only at 20 W or less."));
     enableWithReason(m_cUp, ctl, tr("C up one step (15.5 pF), with or without RF; on the air only at 20 W or less."));
     enableWithReason(m_ant1, rx, tr("Select antenna 1. Receive only."));
@@ -443,6 +447,25 @@ void Mfj998Applet::refresh()
     m_mode->setText(mode == QLatin1String("semi") ? tr("SEMI") : mode == QLatin1String("auto") ? tr("AUTO") : tr("MODE —"));
     enableWithReason(m_mode, rx, tr("Switch between AUTO and SEMI tuning. Receive only."));
     enableWithReason(m_store, ctl, tr("Store L and C in the tuner's memory for this frequency."));
+
+    // BYPASS / RESTORE: receive only. Bypassed = C and L both read 0.
+    const bool lcKnown = lc.contains("cPf") && lc.contains("lUh");
+    const bool bypassed = lcKnown && lc.value("cPf").toInt() == 0 && lc.value("lUh").toDouble() == 0.0;
+    const bool lcIn = (lc.contains("cPf") && lc.value("cPf").toInt() > 0) || (lc.contains("lUh") && lc.value("lUh").toDouble() > 0.0);
+    const QJsonObject saved = s.value("saved").toObject();
+    enableWithReason(m_bypass, !rx.isEmpty() ? rx : bypassed ? refusalText(QStringLiteral("nothingtosave")) : QString(),
+        tr("Save the match in use (C, L and capacitor side), then bypass the tuner (C 0, L 0). Receive only."));
+    enableWithReason(m_restore, !rx.isEmpty() ? rx : saved.isEmpty() ? refusalText(QStringLiteral("nosaved"))
+                                    : lcIn ? refusalText(QStringLiteral("notbypassed")) : QString(),
+        tr("Put the saved match back from bypass: C and L stepped up from 0, and the capacitor side. Receive only."));
+    if (saved.isEmpty()) {
+        m_saved->setText(tr("Saved match: none"));
+    } else {
+        m_saved->setText(QString::fromUtf8("Saved match: C %1 pF \xc2\xb7 L %2 \xc2\xb5H \xc2\xb7 %3 side")
+                             .arg(saved.value("cPf").toInt())
+                             .arg(saved.value("lUh").toDouble(), 0, 'f', 2)
+                             .arg(saved.value("cSide").toString() == QLatin1String("antenna") ? tr("ANT") : tr("TX")));
+    }
     QString tuneWhy = common;
     if (tuneWhy.isEmpty() && !s.value("tuneAllowed").toBool()) {
         tuneWhy = refusalText(QStringLiteral("disabled"));
