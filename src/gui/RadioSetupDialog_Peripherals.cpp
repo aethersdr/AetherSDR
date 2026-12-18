@@ -1620,8 +1620,8 @@ void RadioSetupDialog::buildMfj998Options(PeripheralDeviceUi& ui)
         saved.allowTune, [](Mfj998Settings& s, bool on) { s.allowTune = on; });
     tune->setObjectName(QStringLiteral("mfj998AllowTune"));
     auto* control = addCheck(tr("Allow control writes"),
-        tr("L / C steps, antenna, amplifier relay, AUTO / SEMI, store and the tuner's 200 ms power reports. "
-           "Receive only, except store and the L / C steps at 20 W or less; the L steps work only on the air."),
+        tr("L / C steps, BYPASS / RESTORE, antenna, amplifier relay, AUTO / SEMI, store and the tuner's 200 ms "
+           "power reports. Receive only, except store and the L / C steps at 20 W or less."),
         saved.allowControl, [](Mfj998Settings& s, bool on) { s.allowControl = on; });
     control->setObjectName(QStringLiteral("mfj998AllowControl"));
 

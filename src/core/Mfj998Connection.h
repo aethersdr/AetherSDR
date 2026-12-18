@@ -13,7 +13,9 @@
 //    later, reply, FB); anything unexpected ends the round;
 //  - the writes (Mfj998::controlCommand) when control is allowed, each
 //    followed by the read that shows what it did. Receive only, except L / C
-//    at 20 W or less and store memory; never while tuning.
+//    steps at 20 W or less and store memory; never while tuning. Step,
+//    toggle and bypass writes are relative: never sent twice;
+//  - BYPASS and RESTORE (receive only): see requestBypass / requestRestore.
 // See Mfj998Protocol.h.
 
 #include "Mfj998Protocol.h"
@@ -49,12 +51,25 @@ public:
     bool controlAllowed() const { return m_controlAllowed; }
     // Queues one write and its read-back. Returns false with a reason
     // ("nocontrol", "offline", "rf", "transmitting", "tuning", "busy",
-    // "range", "power", "powerunknown") when it does not. LUp / LDown are one
-    // coil step from the last read, sent as set L, and only with RF on the
-    // line (the 998 has no L step command and ignores set L with no RF):
-    // extra reasons "lneedsrf" and "lcunknown" (L not read yet). There is no
-    // serial bypass: bypass is the tuner's front-panel TUNE tap with no RF.
+    // "range", "power", "powerunknown") when it does not. The step controls
+    // move one step (value is ignored). CSideToggle and Bypass are refused
+    // here ("range"): they are part of requestBypass / requestRestore.
     bool requestControl(Mfj998::Control c, int value, QString* reason);
+
+    // BYPASS (receive only): reads C steps, L steps and the capacitor side,
+    // saves them (savedMatchChanged), sends 05 00 00 00 and checks C 0 / L 0
+    // and flag bit 4 clear. Refused ("nothingtosave") when C and L already
+    // read 0, so a good saved match is never overwritten with zeros.
+    bool requestBypass(QString* reason);
+    // RESTORE (receive only, only from C 0 / L 0): steps C and L up by the
+    // saved counts, toggles the side once if it differs, and checks all
+    // three. Refused with "nosaved" or "notbypassed" (relative steps from
+    // anywhere but 0 would land in the wrong place).
+    bool requestRestore(QString* reason);
+    // The match BYPASS saved, kept in the settings across restarts: step
+    // counts and side (0 transmitter, 1 antenna); -1 = none.
+    void setSavedMatch(int cSteps, int lSteps, int side);
+    bool hasSavedMatch() const { return m_savedC >= 0 && m_savedL >= 0 && m_savedSide >= 0 && (m_savedC > 0 || m_savedL > 0); }
     // The rig's TX status: no read is started while it transmits.
     void setTransmitting(bool on) { m_transmitting = on; }
     // Forward power on the line in watts (the RF-KIT's reading, the amp being
@@ -87,6 +102,8 @@ signals:
     void disconnected();
     void statusChanged(const QJsonObject& snapshot);
     void connectionFailed(const QString& errorString);
+    // BYPASS saved a match; the owner keeps it in the settings.
+    void savedMatchChanged(int cSteps, int lSteps, int side);
 
 private:
     void onReadyRead();
@@ -155,7 +172,11 @@ private:
         bool write = false;
         bool readback = false;  // the read that checks the write before it
         bool sent = false;  // the frame has gone out
-        bool resent = false;  // sent a second time after no reply (on the air)
+        bool resent = false;  // sent a second time after no reply (on the air, store only)
+        bool relative = false;  // a step, toggle or bypass: never sent twice
+        int replyMs = 600;  // how long a write waits for its reply
+        int seq = 0;  // part of BYPASS (1) or RESTORE (2): seqRead decides what follows
+        int stage = 0;
         bool hot = false;  // L / C on the air (20 W or less): no wake byte while the tuner is awake
         int expect = -1;  // readback: the value the write asked for (-1 = report only)
         int before = -1;  // readback: the value before the write
@@ -163,6 +184,19 @@ private:
         QString label;
     };
     QVector<Op> m_pollQueue;
+    enum { kSeqBypass = 1, kSeqRestore = 2 };
+    struct SeqState {
+        int c = -1, l = -1, side = -1, cPf = -1, lHund = -1;
+    };
+    SeqState m_seq;  // what the sequence has read so far
+    int m_savedC = -1, m_savedL = -1, m_savedSide = -1;
+    bool seqActive() const;
+    Op seqRead(Mfj998::Query q, int seq, int stage) const;
+    Op seqWrite(Mfj998::Control c, int value, int seq, int stage) const;
+    void seqReply(const Op& op, int value);  // a sequence read's value
+    void seqFail(const Op& op, const QString& why);
+    static QString seqLabel(int seq);
+    static QString matchText(int c, int l, int side);
     QVector<Op> controlOps(Mfj998::Control c, int value, bool hot) const;
     void enqueue(const QVector<Op>& ops);
     bool m_controlAllowed = false;

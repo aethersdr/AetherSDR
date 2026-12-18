@@ -102,12 +102,13 @@ void testTracker()
     run("FF 03 27 00 73 18", 100953);
     const Status& s = t.status();
     report("live reading kept apart from key-down", s.live.valid && s.live.fwd == 807 && s.live.ref == 115 && s.lastOver.fwd == 368);
-    report("bit 2 clear: SWR not OK", !flagSwrOk(s.flags) && flagNetworkIn(s.flags) && !flagAntenna2(s.flags));
+    // Bit 2 is StickyTune, active low (owner's tests 2026-12-18), not SWR OK.
+    report("bit 2 clear: StickyTune on", flagStickyTuneOn(s.flags) && flagNetworkIn(s.flags) && !flagAntenna2(s.flags));
     QJsonObject j = toJson(s, 101000);
     // BCD: 03 27 = 32.7 W, 00 73 = 7.3 W -> SWR 2.79 (the tuner's own SWR-OK bit is clear)
     report("json: live 32.7 W", near(j["live"].toObject()["watts"].toDouble(), 32.7, 0.001));
     report("json: live SWR 2.79", near(j["live"].toObject()["swr"].toDouble(), 2.79, 0.01));
-    report("json: swrOk false while awake", j.contains("swrOk") && !j["swrOk"].toBool());
+    report("json: stickyTune, no swrOk", j["stickyTune"].toBool() && !j.contains("swrOk") && j["network"].toString() == "in");
 
     // RF drops while tuning: interrupted.
     run("FE FE 06 01 01 00 F8 FD", 101600);
@@ -188,6 +189,11 @@ void testReads()
         k.apply(e, 2);  // our wake, no power
     }
     report("no-power record while polling ignored", !k.status().awake && near(watts(k.status().lastOver.fwd), 920.0, 0.01));
+    // ... but its flags are current: 0C after a bypass (2026-12-18).
+    for (const Event& e : d3.feed(hex("FB FA FF 00 00 00 00 0C"))) {
+        k.apply(e, 3);
+    }
+    report("polled record's flags kept", !flagNetworkIn(k.status().flags) && !k.status().awake && near(watts(k.status().lastOver.fwd), 920.0, 0.01));
     // An error is cleared by the next ordinary frame.
     for (const Event& e : d3.feed(hex("FE FE 00 01 01 00 FE FD"))) {
         k.apply(e, 3);
@@ -226,34 +232,60 @@ void testReads()
 
 void testControls()
 {
-    // W9MDB's MFJ-928 frames (TunerMFJ928.cs), with his checksum
-    // (1024 - b1 - b2 - b3 - b4) & 0xFF, for the values read on 2026-12-15.
-    report("set C 186 pF", controlCommand(Control::SetC, 186) == hex("FE FE 21 00 01 86 58 FD"));
-    // 22 01 got error 01 from the 998; 21 01 in the 998's own read format.
-    // 21 01 takes 0.095 uH steps in BCD (21 01 00 33 answered with L 3.13 uH).
-    report("set L 0.85 uH = 9 steps", controlCommand(Control::SetL, 85) == hex("FE FE 21 01 00 09 D5 FD"));
-    report("set L 2.28 uH = 24 steps", controlCommand(Control::SetL, 228) == hex("FE FE 21 01 00 24 BA FD"));
-    report("L steps <-> reads", lSteps(313) == 33 && lHundredths(33) == 313 && lHundredths(25) == 237 && lHundredths(9) == 85 && lHundredths(7) == 66 && lSteps(lHundredths(255)) == 255);
-    report("over 255 steps is empty", controlCommand(Control::SetL, 2440).isEmpty() && !controlCommand(Control::SetL, lHundredths(255)).isEmpty());
-    report("C up / down", controlCommand(Control::CUp, 0) == hex("FE FE 02 00 00 01 FD FD") && controlCommand(Control::CDown, 0) == hex("FE FE 02 01 00 01 FC FD"));
-    report("no L step frame", controlCommand(Control::LUp, 0).isEmpty() && controlCommand(Control::LDown, 0).isEmpty());
+    // Step commands (owner's tests on the 998, 2026-12-18): BCD step counts,
+    // relative. 03 0d is L (02 02 / 02 03 answer error 02).
+    report("C up / down one step", controlCommand(Control::CUp, 1) == hex("FE FE 02 00 00 01 FD FD") && controlCommand(Control::CDown, 1) == hex("FE FE 02 01 00 01 FC FD"));
+    report("L up / down one step", controlCommand(Control::LUp, 1) == hex("FE FE 03 00 00 01 FC FD") && controlCommand(Control::LDown, 1) == hex("FE FE 03 01 00 01 FB FD"));
+    report("C up 41 steps (restore run)", controlCommand(Control::CUp, 41) == hex("FE FE 02 00 00 41 BD FD"));
+    report("L up 5 steps (restore run)", controlCommand(Control::LUp, 5) == hex("FE FE 03 00 00 05 F8 FD"));
+    report("steps 0 / over 255 are empty", controlCommand(Control::CUp, 0).isEmpty() && controlCommand(Control::LUp, 256).isEmpty() && !controlCommand(Control::LUp, 255).isEmpty());
+    report("capacitor side toggle", controlCommand(Control::CSideToggle, 0) == hex("FE FE 04 00 00 00 FC FD"));
+    report("bypass", controlCommand(Control::Bypass, 0) == hex("FE FE 05 00 00 00 FB FD"));
+    report("relative writes", isRelative(Control::CUp) && isRelative(Control::LDown) && isRelative(Control::CSideToggle) && isRelative(Control::Bypass) && !isRelative(Control::StoreMemory) && !isRelative(Control::Antenna));
+    report("L steps <-> reads", lSteps(313) == 33 && lHundredths(33) == 313 && lHundredths(25) == 237 && lHundredths(9) == 85 && lHundredths(5) == 47 && lSteps(lHundredths(255)) == 255);
     report("antenna 2", controlCommand(Control::Antenna, 2) == hex("FE FE 21 03 01 00 DB FD"));
     report("amp relay on", controlCommand(Control::AmpRelay, 1) == hex("FE FE 21 06 01 00 D8 FD"));
     report("semi-auto", controlCommand(Control::TuningMode, 1) == hex("FE FE 21 14 01 00 CA FD"));
     report("store memory", controlCommand(Control::StoreMemory, 0) == hex("FE FE 30 00 00 00 D0 FD"));
-    report("set C 3926 pF", controlCommand(Control::SetC, 3926) == hex("FE FE 21 00 39 26 80 FD"));
-    report("out of range is empty", controlCommand(Control::SetC, 4000).isEmpty() && controlCommand(Control::SetL, 2500).isEmpty() && controlCommand(Control::SetC, -1).isEmpty() && controlCommand(Control::Antenna, 3).isEmpty());
+    report("out of range is empty", controlCommand(Control::Antenna, 3).isEmpty() && controlCommand(Control::AmpRelay, 2).isEmpty());
     bool allOk = true;
-    for (Control c : { Control::SetC, Control::SetL, Control::CUp, Control::CDown, Control::Antenna,
-             Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
-        const QByteArray f = controlCommand(c, c == Control::Antenna ? 1 : 0);
-        allOk = allOk && frameChecksumOk(f);
+    for (Control c : { Control::CUp, Control::CDown, Control::LUp, Control::LDown, Control::CSideToggle,
+             Control::Bypass, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
+        const QByteArray f = controlCommand(c, 1);
+        allOk = allOk && !f.isEmpty() && frameChecksumOk(f);
     }
     report("every write checksums", allOk);
+    // Nothing else can be built: no set C / set L (21 00 / 21 01), no 05 01,
+    // no 07, no 33.
+    bool onlyKnown = true;
+    for (Control c : { Control::CUp, Control::CDown, Control::LUp, Control::LDown, Control::CSideToggle,
+             Control::Bypass, Control::Antenna, Control::AmpRelay, Control::TuningMode, Control::StoreMemory }) {
+        const QByteArray f = controlCommand(c, 1);
+        const quint8 b1 = quint8(f[2]), b2 = quint8(f[3]);
+        onlyKnown = onlyKnown && b1 != 0x33 && b1 != 0x07 && !(b1 == 0x05 && b2 != 0x00) && !(b1 == 0x21 && b2 <= 0x01);
+    }
+    report("only the confirmed frames", onlyKnown);
     report("amp relay read bytes", queryCommand(Query::AmpRelay) == hex("FE FE 11 06 00 00 E9 FD"));
+    report("step and side reads", queryCommand(Query::CSteps) == hex("FE FE 11 00 00 00 EF FD") && queryCommand(Query::LSteps) == hex("FE FE 11 01 00 00 EE FD") && queryCommand(Query::CSide) == hex("FE FE 11 02 00 00 ED FD"));
     Query q;
-    report("read-backs", readbackFor(Control::CUp, &q) && q == Query::Capacitance && readbackFor(Control::SetL, &q) && q == Query::Inductance && !readbackFor(Control::StoreMemory, &q));
+    report("read-backs", readbackFor(Control::CUp, &q) && q == Query::Capacitance && readbackFor(Control::LUp, &q) && q == Query::Inductance && readbackFor(Control::CSideToggle, &q) && q == Query::CSide && !readbackFor(Control::StoreMemory, &q) && !readbackFor(Control::Bypass, &q));
     report("reply values", replyValue(hex("FE FE 10 41 01 86 28 FD"), Query::Capacitance) == 186 && replyValue(hex("FE FE 10 42 00 85 29 FD"), Query::Inductance) == 85 && replyValue(hex("FE FE 11 06 01 00 E8 FD"), Query::AmpRelay) == 1 && replyValue(hex("FE FE 10 41 01 86 28 FD"), Query::Inductance) == -1);
+    report("step and side reply values", replyValue(hex("FE FE 11 00 00 41 AE FD"), Query::CSteps) == 41 && replyValue(hex("FE FE 11 01 00 05 E9 FD"), Query::LSteps) == 5 && replyValue(hex("FE FE 11 02 01 00 EC FD"), Query::CSide) == 1);
+
+    // The tracker keeps step counts and side from reads and step replies.
+    Tracker t;
+    Decoder d;
+    for (const Event& e : d.feed(hex("FE FE 11 00 00 41 AE FD FE FE 11 01 00 05 E9 FD FE FE 11 02 01 00 EC FD"))) {
+        t.apply(e, 1);
+    }
+    const bool readOk = t.status().cSteps == 41 && t.status().lSteps == 5 && t.status().cSide == 1;
+    for (const Event& e : d.feed(hex("FE FE 02 00 00 42 BC FD FE FE 04 00 00 00 FC FD"))) {
+        t.apply(e, 2);
+    }
+    report("tracker: steps and side", readOk && t.status().cSteps == 42 && t.status().cSide == 0);
+    const QJsonObject lc = toJson(t.status(), 3)["lc"].toObject();
+    report("json: steps and side", lc["cSteps"].toInt() == 42 && lc["lSteps"].toInt() == 5 && lc["cSide"].toString() == "transmitter");
+    report("frame names", frameName(hex("FE FE 05 00 00 00 FB FD")) == "bypass" && frameName(hex("FE FE 11 00 00 41 AE FD")) == "C steps 41" && frameName(hex("FE FE 02 00 00 42 BC FD")) == "C up: 42 steps" && frameName(hex("FE FE 04 00 01 00 FB FD")) == "capacitor side toggled: antenna");
 }
 
 }  // namespace

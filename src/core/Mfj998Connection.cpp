@@ -305,7 +305,7 @@ void Mfj998Connection::onReadyRead()
                         qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "-" << op.frame.toHex(' ').toUpper();
                     }
                     m_port->write(op.frame);
-                    m_stepTimer->start(op.write ? 600 : 400);
+                    m_stepTimer->start(op.write ? op.replyMs : 400);
                 });
             } else if (e.kind == K::Frame && m_pollState == PollState::WaitReply && !m_pollQueue.isEmpty()
                 && e.bytes.size() == 8
@@ -318,15 +318,21 @@ void Mfj998Connection::onReadyRead()
                 if (op.write) {
                     qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "reply"
                                                << e.bytes.toHex(' ').toUpper() << Mfj998::frameName(e.bytes);
-                    if (refused) {
+                    if (refused && op.seq) {
+                        seqFail(op, QStringLiteral("refused: ") + Mfj998::frameName(e.bytes));
+                    } else if (refused) {
                         // Error = not executed: drop its read-back.
                         if (!m_pollQueue.isEmpty() && m_pollQueue.first().readback) {
                             m_pollQueue.removeFirst();
                         }
                         commandResult(op.label, QStringLiteral("refused: ") + Mfj998::frameName(e.bytes), false);
-                    } else if (m_pollQueue.isEmpty() || !m_pollQueue.first().readback) {
+                    } else if (!op.seq && (m_pollQueue.isEmpty() || !m_pollQueue.first().readback)) {
                         commandResult(op.label, QStringLiteral("done (reply %1)").arg(QString::fromLatin1(e.bytes.toHex(' ').toUpper())), true);
                     }
+                } else if (refused && op.seq) {
+                    seqFail(op, QStringLiteral("read refused: ") + Mfj998::frameName(e.bytes));
+                } else if (op.seq) {
+                    seqReply(op, Mfj998::replyValue(e.bytes, op.query));
                 } else if (refused) {
                     qCInfo(lcMfj998).noquote() << "MFJ-998: read refused -" << Mfj998::frameName(e.bytes);
                     if (op.readback) {
@@ -340,6 +346,7 @@ void Mfj998Connection::onReadyRead()
                             : op.query == Mfj998::Query::AmpRelay    ? QString(x ? "on" : "off")
                             : op.query == Mfj998::Query::Antenna     ? QStringLiteral("ANT %1").arg(x)
                             : op.query == Mfj998::Query::AutoStatus  ? QString::number(x, 16).rightJustified(4, QLatin1Char('0')).toUpper()
+                            : op.query == Mfj998::Query::CSide       ? QString(x ? "antenna side" : "transmitter side")
                                                                      : QString::number(x, 16).toUpper();
                     };
                     const QString now = v < 0 ? QStringLiteral("?") : show(v);
@@ -571,30 +578,16 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
     // watts"). Store moves no relay and is the manual's own on-air step (it
     // refuses a setting over SWR 3.0, so it needs RF; W9MDB stores right after
     // a tune): any power. Antenna, amp relay and mode stay receive-only.
-    const bool lc = c == Mfj998::Control::SetL || c == Mfj998::Control::SetC
-        || c == Mfj998::Control::CUp || c == Mfj998::Control::CDown
+    if (c == Mfj998::Control::CSideToggle || c == Mfj998::Control::Bypass) {
+        return refuse("range");  // BYPASS / RESTORE only
+    }
+    const bool lc = c == Mfj998::Control::CUp || c == Mfj998::Control::CDown
         || c == Mfj998::Control::LUp || c == Mfj998::Control::LDown;
+    if (lc) {
+        value = 1;  // one step a press (03 0d 00 01 for L since 2026-12-18)
+    }
     const bool store = c == Mfj998::Control::StoreMemory;
     const bool hot = m_transmitting || st.awake;
-    // L up / down: one coil step (0.095 uH) from the last read, sent as set L.
-    // The 998 has no L step command (02 02 / 02 03 answer error 02,
-    // 2026-12-17) and carries out set L only with RF on the line (every one
-    // on the air 2026-12-16; none with no RF on 2026-12-17).
-    if (c == Mfj998::Control::LUp || c == Mfj998::Control::LDown) {
-        if (!hot) {
-            return refuse("lneedsrf");
-        }
-        if (st.indUh < 0) {
-            return refuse("lcunknown");
-        }
-        const int steps = Mfj998::lSteps(int(std::lround(st.indUh * 100)))
-            + (c == Mfj998::Control::LUp ? 1 : -1);
-        if (steps < 0 || steps > Mfj998::kLStepMax) {
-            return refuse("range");
-        }
-        value = Mfj998::lHundredths(steps);
-        c = Mfj998::Control::SetL;
-    }
     if (hot && store) {
         // no power limit
     } else if (hot) {
@@ -608,6 +601,9 @@ bool Mfj998Connection::requestControl(Mfj998::Control c, int value, QString* rea
         if (w > kHotMaxWatts) {
             return refuse("power");
         }
+    }
+    if (seqActive()) {
+        return refuse("busy");
     }
     for (const Op& op : m_pollQueue) {
         if (op.write) {
@@ -636,17 +632,17 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
     w.sub = quint8(w.frame[3]);
     w.write = true;
     w.hot = hot;
+    w.relative = Mfj998::isRelative(c);
+    // Large step counts take longer; one L reply came ~3 s late (2026-12-18).
+    w.replyMs = w.relative ? 3000 : 600;
+    const QString n = value > 1 ? QStringLiteral(" %1 steps").arg(value) : QString();
     switch (c) {
-    case Mfj998::Control::SetC: w.label = QStringLiteral("set C %1 pF").arg(value); break;
-    case Mfj998::Control::SetL:
-        w.label = QStringLiteral("set L %1 uH (%2 steps)")
-                      .arg(Mfj998::lHundredths(Mfj998::lSteps(value)) / 100.0, 0, 'f', 2)
-                      .arg(Mfj998::lSteps(value));
-        break;
-    case Mfj998::Control::CUp: w.label = QStringLiteral("C up"); break;
-    case Mfj998::Control::CDown: w.label = QStringLiteral("C down"); break;
-    case Mfj998::Control::LUp: w.label = QStringLiteral("L up"); break;
-    case Mfj998::Control::LDown: w.label = QStringLiteral("L down"); break;
+    case Mfj998::Control::CUp: w.label = QStringLiteral("C up") + n; break;
+    case Mfj998::Control::CDown: w.label = QStringLiteral("C down") + n; break;
+    case Mfj998::Control::LUp: w.label = QStringLiteral("L up") + n; break;
+    case Mfj998::Control::LDown: w.label = QStringLiteral("L down") + n; break;
+    case Mfj998::Control::CSideToggle: w.label = QStringLiteral("capacitor side toggle"); break;
+    case Mfj998::Control::Bypass: w.label = QStringLiteral("bypass"); break;
     case Mfj998::Control::Antenna: w.label = QStringLiteral("antenna %1").arg(value); break;
     case Mfj998::Control::AmpRelay: w.label = QStringLiteral("amp relay %1").arg(value ? "on" : "off"); break;
     case Mfj998::Control::TuningMode: w.label = QStringLiteral("tuning mode %1").arg(value ? "semi-auto" : "auto"); break;
@@ -659,14 +655,12 @@ QVector<Mfj998Connection::Op> Mfj998Connection::controlOps(Mfj998::Control c, in
         r.readback = true;
         r.hot = hot;
         r.label = w.label;
-        const bool step = c == Mfj998::Control::CUp || c == Mfj998::Control::CDown
-            || c == Mfj998::Control::LUp || c == Mfj998::Control::LDown;
-        r.expect = step ? -1 : c == Mfj998::Control::SetL ? Mfj998::lHundredths(Mfj998::lSteps(value))
-                                                          : value;
+        r.expect = w.relative ? -1 : value;
         r.before = q == Mfj998::Query::Capacitance ? st.capPf
             : q == Mfj998::Query::Inductance       ? (st.indUh < 0 ? -1 : int(std::lround(st.indUh * 100)))
             : q == Mfj998::Query::Antenna          ? (st.antennaSel ? st.antennaSel : -1)
             : q == Mfj998::Query::AmpRelay         ? st.ampRelay
+            : q == Mfj998::Query::CSide            ? st.cSide
                                                    : st.tuningMode;
         ops.append(r);
     }
@@ -734,7 +728,7 @@ void Mfj998Connection::pollStep()
                                        << op.frame.toHex(' ').toUpper();
             m_rfRecordLogged = false;
             m_port->write(op.frame);
-            m_stepTimer->start(op.write ? 600 : 400);
+            m_stepTimer->start(op.write ? op.replyMs : 400);
             return;
         }
     } else if (m_transmitting || awake) {
@@ -755,10 +749,12 @@ void Mfj998Connection::pollTimeout()
         break;
     case PollState::WaitReply:
         if (!m_pollQueue.isEmpty() && m_pollQueue.first().write && m_pollQueue.first().hot
-            && !m_pollQueue.first().resent && m_tracker.status().awake && m_port) {
-            // On the air about one command in ten got no reply and was not
-            // carried out (2026-12-16: a C up, a C down and a set L; the
-            // user's next press worked): send it once more.
+            && !m_pollQueue.first().relative && !m_pollQueue.first().resent
+            && m_tracker.status().awake && m_port) {
+            // On the air about one command in ten got no reply (2026-12-16).
+            // Only an absolute write (store) is sent once more: a step,
+            // toggle or bypass may have been carried out with its reply lost,
+            // and a second send would move twice. Its read-back tells.
             Op& op = m_pollQueue.first();
             op.resent = true;
             qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "- no reply, sent again"
@@ -771,8 +767,9 @@ void Mfj998Connection::pollTimeout()
         if (!m_pollQueue.isEmpty() && m_pollQueue.first().write) {
             // A write may not answer: its read-back says what it did.
             const Op op = m_pollQueue.takeFirst();
-            qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "- no reply";
-            if (m_pollQueue.isEmpty() || !m_pollQueue.first().readback) {
+            qCInfo(lcMfj998).noquote() << "MFJ-998:" << op.label << "- no reply"
+                                       << (op.relative ? "(not sent again: relative; read back instead)" : "");
+            if (!op.seq && (m_pollQueue.isEmpty() || !m_pollQueue.first().readback)) {
                 commandResult(op.label, QStringLiteral("sent, no reply"), true);
             }
             m_pollState = PollState::WaitSleep;
@@ -802,6 +799,7 @@ void Mfj998Connection::endPoll(const char* why)
     m_stepTimer->stop();
     m_pollState = PollState::Idle;
     m_pollQueue.clear();
+    m_seq = SeqState();
     m_tracker.setPolling(false);
     if (why) {
         if (++m_pollFailures == 1 || m_pollFailures % 10 == 0) {
@@ -811,6 +809,236 @@ void Mfj998Connection::endPoll(const char* why)
     } else {
         m_pollFailures = 0;
     }
+    publish();
+}
+
+// ---- BYPASS / RESTORE (owner's tests on the 998, 2026-12-18) -------------
+// Both are receive only and run as one queue of reads and writes; a read's
+// value decides what is queued next (seqReply). Every write in them is
+// relative or a toggle: sent once, never again on a lost reply - the reads
+// that follow show where the tuner is.
+
+bool Mfj998Connection::seqActive() const
+{
+    for (const Op& op : m_pollQueue) {
+        if (op.seq || op.write) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString Mfj998Connection::seqLabel(int seq)
+{
+    return seq == kSeqBypass ? QStringLiteral("bypass") : QStringLiteral("restore");
+}
+
+QString Mfj998Connection::matchText(int c, int l, int side)
+{
+    return QStringLiteral("C %1 pF (%2 steps), L %3 uH (%4 steps), %5 side")
+        .arg(int(c * 15.5))
+        .arg(c)
+        .arg(Mfj998::lHundredths(l) / 100.0, 0, 'f', 2)
+        .arg(l)
+        .arg(side == 1 ? QStringLiteral("antenna") : QStringLiteral("transmitter"));
+}
+
+Mfj998Connection::Op Mfj998Connection::seqRead(Mfj998::Query q, int seq, int stage) const
+{
+    Op op = readOp(q);
+    op.readback = true;  // endPoll reports it; RF stops it (pollStep)
+    op.seq = seq;
+    op.stage = stage;
+    op.label = seqLabel(seq);
+    return op;
+}
+
+Mfj998Connection::Op Mfj998Connection::seqWrite(Mfj998::Control c, int value, int seq, int stage) const
+{
+    QVector<Op> ops = controlOps(c, value, false);
+    Op w = ops.isEmpty() ? Op() : ops.first();
+    w.seq = seq;
+    w.stage = stage;
+    w.label = seqLabel(seq) + QStringLiteral(": ") + w.label;
+    return w;
+}
+
+void Mfj998Connection::seqFail(const Op& op, const QString& why)
+{
+    for (int i = m_pollQueue.size() - 1; i >= 0; --i) {
+        if (m_pollQueue[i].seq) {
+            m_pollQueue.removeAt(i);
+        }
+    }
+    m_seq = SeqState();
+    commandResult(seqLabel(op.seq), why, false);
+}
+
+void Mfj998Connection::seqReply(const Op& op, int v)
+{
+    using Q = Mfj998::Query;
+    using C = Mfj998::Control;
+    if (v < 0) {
+        seqFail(op, QStringLiteral("stopped: a read was not BCD"));
+        return;
+    }
+    switch (op.query) {
+    case Q::CSteps: m_seq.c = v; break;
+    case Q::LSteps: m_seq.l = v; break;
+    case Q::CSide: m_seq.side = v; break;
+    case Q::Capacitance: m_seq.cPf = v; break;
+    case Q::Inductance: m_seq.lHund = v; break;
+    default: break;
+    }
+    QVector<Op> next;
+    if (op.seq == kSeqBypass) {
+        if (op.stage == 3) {  // C steps, L steps and side read
+            if (m_seq.c == 0 && m_seq.l == 0) {
+                seqFail(op, QStringLiteral("refused: C and L already read 0 - nothing to save; the saved match is kept"));
+                return;
+            }
+            setSavedMatch(m_seq.c, m_seq.l, m_seq.side);
+            emit savedMatchChanged(m_seq.c, m_seq.l, m_seq.side);
+            qCInfo(lcMfj998).noquote() << "MFJ-998: bypass - saved" << matchText(m_seq.c, m_seq.l, m_seq.side);
+            next = { seqWrite(C::Bypass, 0, kSeqBypass, 4), seqRead(Q::Capacitance, kSeqBypass, 5),
+                seqRead(Q::Inductance, kSeqBypass, 6) };
+        } else if (op.stage == 6) {
+            const Mfj998::Status& st = m_tracker.status();
+            const bool netIn = st.flagsKnown && Mfj998::flagNetworkIn(st.flags);
+            const QString saved = QStringLiteral("saved %1").arg(matchText(m_savedC, m_savedL, m_savedSide));
+            if (m_seq.cPf == 0 && m_seq.lHund == 0 && !netIn) {
+                commandResult(seqLabel(op.seq), QStringLiteral("ok: bypassed, C 0 / L 0; ") + saved, true);
+            } else {
+                commandResult(seqLabel(op.seq), QStringLiteral("asked bypass, reads C %1 pF, L %2 uH%3; %4")
+                    .arg(m_seq.cPf).arg(m_seq.lHund / 100.0, 0, 'f', 2)
+                    .arg(netIn ? QStringLiteral(", network in") : QString()).arg(saved), false);
+            }
+            m_seq = SeqState();
+        }
+    } else if (op.seq == kSeqRestore) {
+        if (op.stage == 2) {  // C steps and L steps read
+            if (m_seq.c != 0 || m_seq.l != 0) {
+                seqFail(op, QStringLiteral("refused: not bypassed (C %1 / L %2 steps) - RESTORE steps up from C 0 / L 0 only")
+                    .arg(m_seq.c).arg(m_seq.l));
+                return;
+            }
+            if (m_savedC > 0) {
+                next.append(seqWrite(C::CUp, m_savedC, kSeqRestore, 3));
+            }
+            if (m_savedL > 0) {
+                next.append(seqWrite(C::LUp, m_savedL, kSeqRestore, 4));
+            }
+            next.append(seqRead(Q::CSide, kSeqRestore, 5));
+        } else if (op.stage == 5) {
+            if (m_seq.side != m_savedSide) {
+                next.append(seqWrite(C::CSideToggle, 0, kSeqRestore, 6));
+            }
+            next += { seqRead(Q::CSteps, kSeqRestore, 7), seqRead(Q::LSteps, kSeqRestore, 8),
+                seqRead(Q::CSide, kSeqRestore, 9), seqRead(Q::Capacitance, kSeqRestore, 10),
+                seqRead(Q::Inductance, kSeqRestore, 11) };
+        } else if (op.stage == 11) {
+            const bool ok = m_seq.c == m_savedC && m_seq.l == m_savedL && m_seq.side == m_savedSide;
+            const QString now = QStringLiteral("C %1 pF (%2 steps), L %3 uH (%4 steps), %5 side")
+                                    .arg(m_seq.cPf).arg(m_seq.c).arg(m_seq.lHund / 100.0, 0, 'f', 2).arg(m_seq.l)
+                                    .arg(m_seq.side == 1 ? QStringLiteral("antenna") : QStringLiteral("transmitter"));
+            commandResult(seqLabel(op.seq), ok ? QStringLiteral("ok: ") + now
+                                               : QStringLiteral("asked %1, reads %2").arg(matchText(m_savedC, m_savedL, m_savedSide), now),
+                ok);
+            m_seq = SeqState();
+        }
+    }
+    for (int i = 0; i < next.size(); ++i) {
+        if (next[i].frame.isEmpty()) {
+            seqFail(op, QStringLiteral("stopped: saved value out of range"));
+            return;
+        }
+        m_pollQueue.insert(i, next[i]);
+    }
+}
+
+bool Mfj998Connection::requestBypass(QString* reason)
+{
+    auto refuse = [reason](const char* r) {
+        if (reason) {
+            *reason = QString::fromLatin1(r);
+        }
+        return false;
+    };
+    if (!m_controlAllowed) {
+        return refuse("nocontrol");
+    }
+    if (!isOpen()) {
+        return refuse("offline");
+    }
+    const Mfj998::Status& st = m_tracker.status();
+    if (st.tuning) {
+        return refuse("tuning");
+    }
+    if (m_transmitting) {
+        return refuse("transmitting");
+    }
+    if (st.awake) {
+        return refuse("rf");
+    }
+    if (st.capPf == 0 && st.indUh == 0) {
+        return refuse("nothingtosave");
+    }
+    if (seqActive()) {
+        return refuse("busy");
+    }
+    m_seq = SeqState();
+    commandResult(seqLabel(kSeqBypass), QStringLiteral("sending"), true);
+    enqueue({ seqRead(Mfj998::Query::CSteps, kSeqBypass, 1), seqRead(Mfj998::Query::LSteps, kSeqBypass, 2),
+        seqRead(Mfj998::Query::CSide, kSeqBypass, 3) });
+    return true;
+}
+
+bool Mfj998Connection::requestRestore(QString* reason)
+{
+    auto refuse = [reason](const char* r) {
+        if (reason) {
+            *reason = QString::fromLatin1(r);
+        }
+        return false;
+    };
+    if (!m_controlAllowed) {
+        return refuse("nocontrol");
+    }
+    if (!isOpen()) {
+        return refuse("offline");
+    }
+    const Mfj998::Status& st = m_tracker.status();
+    if (st.tuning) {
+        return refuse("tuning");
+    }
+    if (m_transmitting) {
+        return refuse("transmitting");
+    }
+    if (st.awake) {
+        return refuse("rf");
+    }
+    if (!hasSavedMatch()) {
+        return refuse("nosaved");
+    }
+    if ((st.capPf > 0) || (st.indUh > 0)) {
+        return refuse("notbypassed");
+    }
+    if (seqActive()) {
+        return refuse("busy");
+    }
+    m_seq = SeqState();
+    commandResult(seqLabel(kSeqRestore), QStringLiteral("sending"), true);
+    enqueue({ seqRead(Mfj998::Query::CSteps, kSeqRestore, 1), seqRead(Mfj998::Query::LSteps, kSeqRestore, 2) });
+    return true;
+}
+
+void Mfj998Connection::setSavedMatch(int cSteps, int lSteps, int side)
+{
+    const bool valid = cSteps >= 0 && cSteps <= Mfj998::kStepMax && lSteps >= 0 && lSteps <= Mfj998::kStepMax
+        && (side == 0 || side == 1);
+    m_savedC = valid ? cSteps : -1;
+    m_savedL = valid ? lSteps : -1;
+    m_savedSide = valid ? side : -1;
     publish();
 }
 
@@ -899,7 +1127,15 @@ QJsonObject Mfj998Connection::snapshot() const
     if (m_lastOverStats.n > 0) {
         o["overDone"] = overJson(m_lastOverStats);
     }
-    o["telemetryTarget"] = QString::number(kTelemetry, 16).rightJustified(4, QLatin1Char('0'));
+    if (hasSavedMatch()) {
+        QJsonObject m;
+        m["cSteps"] = m_savedC;
+        m["lSteps"] = m_savedL;
+        m["cPf"] = int(m_savedC * 15.5);
+        m["lUh"] = Mfj998::lHundredths(m_savedL) / 100.0;
+        m["cSide"] = m_savedSide == 1 ? QStringLiteral("antenna") : QStringLiteral("transmitter");
+        o["saved"] = m;
+    }
     if (m_diag) {
         o["diag"] = true;
     }
