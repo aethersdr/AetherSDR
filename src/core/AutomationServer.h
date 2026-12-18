@@ -11,6 +11,7 @@
 #include <QString>
 
 #ifdef HAVE_WEBSOCKETS
+#include "TciTextTrace.h"
 class QWebSocket;
 #endif
 
@@ -312,6 +313,12 @@ public:
     {
         m_tciRouteSnapshotHandler = std::move(handler);
     }
+#ifdef HAVE_WEBSOCKETS
+    void setTciMonitorProvider(std::function<std::shared_ptr<TciTextTrace>()> provider)
+    {
+        m_tciMonitorProvider = std::move(provider);
+    }
+#endif
     void setLabHandler(std::function<QJsonObject(const QString&, const QString&)> handler)
     {
         m_labHandler = std::move(handler);
@@ -569,13 +576,11 @@ private:
         QString closeReason;
         QElapsedTimer timer;
     };
-    void appendTciTrace(const QString& direction, const QString& client,
-                        const QString& text);
     void sendTciSimText(TciSimClient* sim, const QString& text);
     TciSimClient* tciSimById(const QString& id) const;
     void tciSimTeardown(TciSimClient* sim, bool abrupt);
     QJsonObject tciSimStatus(const TciSimClient* sim) const;
-    QJsonObject tciTraceSnapshot(int limit = 100) const;
+    void clearTciMonitor();
 #endif
     QJsonObject doAudioCapture(const QString& action,
                                const QString& arg,
@@ -843,18 +848,9 @@ private:
     // Insertion-ordered so `tci status` lists clients the way they were started.
     QList<TciSimClient*> m_tciSims;
     static constexpr const char* kTciSimDefaultId = "a";
-    struct TciTraceEntry {
-        quint64 seq{0};
-        qint64 elapsedMs{0};
-        QString direction;
-        QString client;     // which simulated client, so a 2-client transcript reads
-        QString text;
-    };
-    std::deque<TciTraceEntry> m_tciTrace;
-    bool m_tciTraceEnabled{false};
-    quint64 m_tciTraceSeq{0};
-    QElapsedTimer m_tciTraceClock;
-    static constexpr size_t kTciTraceMax = 512;
+    TciTextTrace m_tciTrace;
+    std::function<std::shared_ptr<TciTextTrace>()> m_tciMonitorProvider;
+    std::weak_ptr<TciTextTrace> m_activeTciMonitor;
 #endif
 
     // TX safety rails. The timer runs while automation TX is allowed, but the

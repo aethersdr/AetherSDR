@@ -181,6 +181,7 @@ enum class MemoryDialect : std::uint8_t {
     Ic705,
     Ic7300Mk2,
     Ic9700,
+    Ic7851,
 };
 
 struct MemoryProfile {
@@ -263,6 +264,7 @@ struct MeterCalibrationProfile {
     bool hasPaCurrentTelemetry = false;
     bool holdIsolatedTxMinimums = false;
     bool hasPaTemperatureTelemetry = false;
+    double voltageFullScaleVolts = 16.0;
 };
 
 struct PowerOnProfile {
@@ -336,6 +338,10 @@ struct IcomModelProfile {
     std::span<const std::string_view> receiveOnlyModes{};
     bool selectedBandDualwatch = false;
     std::optional<int> networkAfIfItem{};
+    bool hasCompositeSquelch = false;
+    bool useMk2CwSpeedTable = false;
+    bool needsDelayedRepeaterReadback = false;
+    int delayedRepeaterReadbackMs = 250;
 
     [[nodiscard]] const FeatureEvidence* evidenceFor(IcomFeature feature) const noexcept;
     [[nodiscard]] bool supports(IcomFeature feature) const noexcept;

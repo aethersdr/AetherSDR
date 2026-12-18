@@ -2,8 +2,11 @@
 #include "TciIoWorker.h"
 #include "TciAudioHeader.h"
 #include "TciProtocol.h"
+#include "TciTextTrace.h"
 #include "Resampler.h"
 #include "LogManager.h"
+#include <QAbstractSocket>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <QMutexLocker>
 #include <QScopeGuard>
@@ -27,10 +30,21 @@ constexpr qsizetype kMailboxItems = 256;
 constexpr qsizetype kStreamMailboxBytes = 1024 * 1024;   // beside the control budget
 constexpr qsizetype kStreamMailboxItems = 64;
 constexpr qsizetype kTextBytes = 64 * 1024;
+
+QString textPeer(const QWebSocket& socket)
+{
+    const QHostAddress address = socket.peerAddress();
+    return (address.protocol() == QAbstractSocket::IPv6Protocol
+        ? QStringLiteral("[%1]:%2") : QStringLiteral("%1:%2"))
+        .arg(address.toString()).arg(socket.peerPort());
+}
 }
 
 TciIoWorker::TciIoWorker(QObject* parent)
-    : QObject(parent), m_keepAliveTimer(this), m_txChronoTimer(this)
+    : QObject(parent)
+    , m_textMonitor(std::make_shared<TciTextTrace>(TciTextTrace::kMonitorTextLimit))
+    , m_keepAliveTimer(this)
+    , m_txChronoTimer(this)
 {
     m_keepAliveNow = [] { return TxCoordinator::monotonicMs(); };
     m_keepAlivePing = [this](quint64 id) {
@@ -52,7 +66,10 @@ TciIoWorker::TciIoWorker(QObject* parent)
             closeClient(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("TCI output backlog"));
             return;
         }
-        it->socket->sendTextMessage(message);
+        const QString peer = m_textMonitor->capturing() ? textPeer(*it->socket) : QString();
+        if (it->socket->sendTextMessage(message) >= 0 && !peer.isEmpty()) {
+            m_textMonitor->append(QStringLiteral("server->client"), peer, message);
+        }
     };
     m_rxSend = [this](quint64 id, const QByteArray& data) { return sendBinary(id, data); };
     m_rxBacklog = [this](quint64 id) {
@@ -397,6 +414,9 @@ void TciIoWorker::receiveText(quint64 id, const QString& text)
     if (it->texts.size() + commands.size() > 64) {
         closeClient(id, QWebSocketProtocol::CloseCodeTooMuchData, QStringLiteral("TCI command backlog"));
         return;
+    }
+    if (m_textMonitor->capturing() && it->socket) {
+        m_textMonitor->append(QStringLiteral("client->server"), textPeer(*it->socket), text);
     }
     // One snapshot per frame, before any wait for activation or acknowledgment.
     const TciCwIngress cwIngress{{m_cwClears ? m_cwClears->load() : 0,

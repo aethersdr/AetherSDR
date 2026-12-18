@@ -66,18 +66,6 @@ typedef struct aether_dstar_protocol {
 void aether_dstar_protocol_init(aether_dstar_protocol *protocol);
 void aether_dstar_protocol_reset_rx(aether_dstar_protocol *protocol);
 
-bool aether_dstar_protocol_set_mycall(aether_dstar_protocol *protocol,
-                                      const char *value);
-bool aether_dstar_protocol_set_suffix(aether_dstar_protocol *protocol,
-                                      const char *value);
-bool aether_dstar_protocol_set_urcall(aether_dstar_protocol *protocol,
-                                      const char *value);
-bool aether_dstar_protocol_set_rpt1(aether_dstar_protocol *protocol,
-                                    const char *value);
-bool aether_dstar_protocol_set_rpt2(aether_dstar_protocol *protocol,
-                                    const char *value);
-bool aether_dstar_protocol_set_message(aether_dstar_protocol *protocol,
-                                       const char *value);
 crdv_result aether_dstar_protocol_configure(
     aether_dstar_protocol *protocol,
     const char *mycall,

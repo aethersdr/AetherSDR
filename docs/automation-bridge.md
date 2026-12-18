@@ -472,7 +472,7 @@ transmit-gated verbs (refused unless `AETHER_AUTOMATION_ALLOW_TX=1` — see
 | | [`streams [radio\|resync\|reset]`](#streams) | Radio-side display-stream leak detector. |
 | | [`txwaterfall on\|off`](#txwaterfall) | Toggle "show TX in waterfall". |
 | **DAX / TCI** | [`daxTx take\|release\|status`](#daxtx) | Request this client's DAX TX stream selection or yield; never keys TX. |
-| | [`tci start\|status\|stop\|send\|trace\|routes`](#tci) | TCI client simulator (multi-client via `@id` / `rx=N`) plus ordered protocol and route diagnostics. |
+| | [`tci start\|status\|stop\|send\|trace\|monitor\|routes`](#tci) | TCI client simulator (multi-client via `@id` / `rx=N`) plus ordered protocol and route diagnostics. |
 | **Observability** | [`log <action>`](#log) | Runtime log-category control + ring-buffer tail/subscribe. |
 | | [`mark <text>`](#mark) | Drop a sequenced timeline marker. |
 | | [`audioCapture <action>`](#audiocapture) | Bounded PCM capture for sync diagnostics. |
@@ -3822,19 +3822,21 @@ connected and never keys.
 ```
 
 Fields: `open` (the port is actually open), `device` (full system path of the
-last open/close), `error` (summary of the last failed open, empty after a
-successful open or a close), `errorCode` (errno, or the Win32 error; 0 when not
-known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4 other),
-`group` (the group whose membership would grant access; set only for a Linux
-permission failure where that is the remedy), `errorDialogVisible` (the "Serial
-Port Open Failed" dialog is showing), `openRequested` (the session's
-`SerialPortOpen` request; a failed open withdraws it), `autoOpen` (the startup
-preference). `available` is false in builds without Qt SerialPort. A trailing
-property narrows it: `get serial open` → `{"value":false}`. To prove the failure
-path without transmitting, select a port the user cannot open (or one that is
-not present), run `invoke serialOpenButton click`, then assert `open=false`,
-`error` non-empty and `errorDialogVisible=true`. Use `serialCloseButton` for
-the serial PTT/CW **Close** control.
+last open/close), `error` (summary of a failed open, or of a device lost while
+open, which reads `<device> was disconnected: <OS error> (errno N)`; empty after
+a successful open or normal close), `errorCode` (errno, or the Win32 error; 0
+when not known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4
+other), `group` (the group whose membership would grant access; set only for a
+Linux permission failure where that is the remedy), `errorDialogVisible` (the
+"Serial Port Open Failed" dialog, or "Serial Device Disconnected" after a loss,
+is showing), `openRequested` (the session's `SerialPortOpen` request; a failed
+open or a device loss withdraws it), `autoOpen` (the startup preference).
+`available` is false in builds without Qt SerialPort. A trailing property
+narrows it: `get serial open` → `{"value":false}`. To prove the failure path
+without transmitting, select a port the user cannot open (or one that is not
+present), run `invoke serialOpenButton click`, then assert `open=false`, `error`
+non-empty and `errorDialogVisible=true`. Use `serialCloseButton` for the serial
+PTT/CW **Close** control.
 
 ### `get titlebar`
 Read the unified 52 px title bar — the single strip that owns the brand mark,
@@ -4100,6 +4102,28 @@ tci trace clear
 tci trace export /tmp/tci-trace.json
 tci routes
 ```
+
+Use `tci monitor` to diagnose a TCI client connected to AetherSDR's WebSocket
+listener. It captures admitted incoming commands and outgoing text accepted
+by the WebSocket, including the initial handshake and replies to one peer.
+The capture starts only on request. Each entry has a sequence number,
+monotonic elapsed time, direction and the peer's address and port. The listener
+capture has its own buffer alongside the simulator's `tci trace`.
+
+```text
+tci monitor start
+tci monitor status 50
+tci monitor stop
+tci monitor export /tmp/tci-monitor.json
+tci monitor clear
+```
+
+The listener keeps the most recent 512 commands, including up to 1,024 UTF-16
+code units per command plus its terminator. A shortened command includes
+`"truncated":true`. `stop` keeps the captured entries available for export.
+Closing the bridge, rotating its token or switching it to observe-only mode
+clears the listener capture. Exports contain peer addresses and protocol text.
+On Linux and macOS the export uses owner-only file permissions.
 
 The `ptt` counters and ages are payload-free and remain available without TCI
 wire tracing. If `onRequestCount` advances but `acceptedOnCount` does not, the
@@ -5756,7 +5780,7 @@ audio devices require separate hardware validation.
 | `modem` | `aethermodem` | modem <status\|profile hf300\|profile vhf1200\|on\|off\|preamble <flags\|auto>\|digi [status\|on\|off\|beacon]> — AetherModem demod profile, TXDELAY, RX tap, WIDE1-1 fill-in digipeater, and decoder health |
 | `link` | `ax25` | link <status\|connect <call> [via <digi>]\|disconnect\|mycall <call>\|listen <call>\|alias <call>\|pms on\|off> — connected-mode AX.25 terminal + mailbox, with measured RTT vs configured T1 |
 | `memprofile` | — | memprofile <snapshot\|start\|sample\|status\|report\|samples\|stop\|reset> [intervalMs maxSamples] |
-| `tci` | — | tci start\|status\|stop\|send\|trace\|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics |
+| `tci` | — | tci start\|status\|stop\|send\|trace\|monitor\|routes [@id] [rx=N] — TCI simulator (multi-client: @id names a client, rx=N its audio_start receiver) and protocol diagnostics |
 | `audioCapture` | — | audioCapture <start\|stop\|status\|read\|probeNr2Stereo\|probeDspStereo> [args] — RN2 probe accepts rate=Legacy24k\|Native48k output=PreserveRxStereo\|ProcessedMono blocks=<frames,...> |
 | `txwaterfall` | — | txwaterfall <on\|off> — show keyed TX in the waterfall |
 | `liveness` | — | liveness — per-class data ages and the producer->consumer meter join |

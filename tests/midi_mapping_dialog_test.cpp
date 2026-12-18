@@ -176,7 +176,7 @@ void canonWorkspace()
         auto* table = dialog.findChild<QTableWidget*>("midiBindingTable");
         auto* remove = table ? qobject_cast<QPushButton*>(table->cellWidget(0, 6)) : nullptr;
         check(remove && remove->palette().color(QPalette::ButtonText)
-                            == tm.color(remove, QStringLiteral("color.accent.danger")),
+                            == tm.color(remove, QStringLiteral("color.canon.danger")),
               "the binding delete glyph uses the destructive danger ink in each theme");
         dialog.hide();
         auto* status = dialog.findChild<QLabel*>("midiPortStatus");

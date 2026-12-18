@@ -130,9 +130,13 @@ Diverted values also land in the in-memory **session vault**
 same session even if a keychain write fails. Builds without keychain support
 hold credentials session-only — there is no plaintext-to-store fallback path
 anymore (MQTT dialog/applet, automation bridge, and CopyAssist were all
-converted). The support bundle and `--config export` apply **recursive**
-redaction (`SettingsSanitizer`): a secret-shaped *field* inside a JSON
-document value is redacted, not just secret-named rows.
+converted). The support bundle, the Settings Browser's Export Sanitized and
+`--config export` share one dump (`SettingsSanitizer::dump()`). It applies
+**recursive** redaction, so a secret-shaped *field* inside a JSON document
+value is redacted, not just secret-named rows. It then runs every line
+through `redactPii()`, as the logs do, so home paths and radio serials are
+scrubbed.
+If a damaged JSON document names a credential, the dump withholds the whole value.
 
 ## Integrity, backups, recovery
 
@@ -175,10 +179,11 @@ worker-thread event-loop code is fine — that is precisely the #4602 case.
 
 ## Tooling
 
-- `AetherSDR --config <list|get|set|unset|export|path>` — inspect/repair the
-  store with no GUI (RFC proposal D MVO). `set`/`unset` verify persistence by
-  reading the row back from the file. `export` is sanitized diagnostic output,
-  not a backup.
+- `AetherSDR --config <list|get|set|unset|export|features|path>` — inspect/repair
+  the store with no GUI (RFC proposal D MVO). `set`/`unset` verify persistence
+  by reading the row back from the file; `unset` removes the key from the app
+  settings and the current station's settings. `export` is sanitized
+  diagnostic output, not a backup.
 - The support bundle's `settings.txt` is the same sanitized dump plus the
   current load notice and migration stamps.
 
@@ -189,7 +194,7 @@ worker-thread event-loop code is fine — that is precisely the #4602 case.
   shape regex, recursive over JSON values), the `setValue()` seam guard
   (flat keys divert to the session vault; document fields are stripped), the
   CLI's `set` refusal, and the Settings Browser (it cannot edit a masked row
-  or document).
+  or document, and refuses to write anything it would mask).
 - **Busy is not corrupt**: `SQLITE_BUSY/LOCKED` anywhere in the open sequence
   fails the session instead of quarantining (POSIX `rename()` succeeds on
   open files — quarantining a live store split-brains a concurrent writer);

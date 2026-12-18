@@ -640,6 +640,49 @@ int main(int argc, char** argv)
                          == QKeySequence(Qt::ControlModifier | Qt::Key_T),
                      "ordinary shortcut text is unchanged");
 
+        // The WIN keys (#7466): Qt cannot name Key_Super_L/R either.
+        for (const Qt::Key superKey : {Qt::Key_Super_L, Qt::Key_Super_R}) {
+            const QString portable = superKey == Qt::Key_Super_L
+                                         ? QStringLiteral("Left Super")
+                                         : QStringLiteral("Right Super");
+            const QKeySequence bare(superKey);
+            const QKeySequence ctrlSuper(Qt::ControlModifier | superKey);
+            ok &= expect(shortcutKeyText(bare) == portable,
+                         qPrintable(portable + QStringLiteral(" renders as portable text")));
+            ok &= expect(shortcutKeyFromText(portable, QKeySequence::PortableText) == bare,
+                         qPrintable(portable + QStringLiteral(" parses back")));
+            ok &= expect(shortcutKeyText(ctrlSuper) == QStringLiteral("Ctrl+") + portable,
+                         qPrintable(QStringLiteral("Ctrl+") + portable + QStringLiteral(" renders")));
+            for (const auto format : {QKeySequence::PortableText, QKeySequence::NativeText}) {
+                ok &= expect(shortcutKeyFromText(shortcutKeyText(bare, format), format) == bare,
+                             qPrintable(portable + QStringLiteral(" round-trips")));
+                ok &= expect(shortcutKeyFromText(shortcutKeyText(ctrlSuper, format), format)
+                                 == ctrlSuper,
+                             qPrintable(QStringLiteral("Ctrl+") + portable
+                                        + QStringLiteral(" round-trips")));
+            }
+            ok &= expect(!isShortcutSidedKey(superKey),
+                         "a Super key is not a sided key");
+        }
+        // Either spelling parses on every platform, so a Windows label typed
+        // or imported anywhere still resolves.
+        ok &= expect(shortcutKeyFromText(QStringLiteral("Left Win"), QKeySequence::PortableText)
+                         == QKeySequence(Qt::Key_Super_L),
+                     "Left Win parses back");
+        ok &= expect(shortcutKeyFromText(QStringLiteral("Ctrl+Right Win"),
+                                         QKeySequence::PortableText)
+                         == QKeySequence(Qt::ControlModifier | Qt::Key_Super_R),
+                     "Ctrl+Right Win parses back");
+#ifdef Q_OS_WIN
+        ok &= expect(shortcutKeyText(QKeySequence(Qt::Key_Super_L), QKeySequence::NativeText)
+                         == QLatin1String("Left Win"),
+                     "Windows native text names the WIN key");
+#else
+        ok &= expect(shortcutKeyText(QKeySequence(Qt::Key_Super_L), QKeySequence::NativeText)
+                         == QLatin1String("Left Super"),
+                     "native text off Windows keeps the portable name");
+#endif
+
         // Persisted bindings survive save/load.
         sided.saveBindings();
         ShortcutManager reloaded;
@@ -663,6 +706,35 @@ int main(int argc, char** argv)
         ok &= expect(imported.action(QStringLiteral("cwdah"))->currentKey
                          == QKeySequence(kShortcutKeyRightCtrl),
                      "Right Ctrl binding survives CSV round-trip");
+
+        // The WIN keys persist and export by name too (#7466).
+        ShortcutManager win;
+        registerCwActions(win);
+        win.setBinding(QStringLiteral("cwdit"), QKeySequence(Qt::Key_Super_L));
+        win.setBinding(QStringLiteral("cwdah"), QKeySequence(Qt::Key_Super_R));
+        win.saveBindings();
+        ShortcutManager winReloaded;
+        registerCwActions(winReloaded);
+        winReloaded.loadBindings();
+        ok &= expect(winReloaded.action(QStringLiteral("cwdit"))->currentKey
+                         == QKeySequence(Qt::Key_Super_L),
+                     "Left Super binding survives save/load");
+        ok &= expect(winReloaded.action(QStringLiteral("cwdah"))->currentKey
+                         == QKeySequence(Qt::Key_Super_R),
+                     "Right Super binding survives save/load");
+        const QByteArray winCsv = win.exportBindingsCsv();
+        ok &= expect(winCsv.contains("Left Super") && winCsv.contains("Right Super"),
+                     "CSV export names the Super keys");
+        ShortcutManager winImported;
+        registerCwActions(winImported);
+        const ShortcutImportResult winImp = winImported.importBindingsCsv(winCsv);
+        ok &= expect(winImp.ok(), "CSV with Super keys imports");
+        ok &= expect(winImported.action(QStringLiteral("cwdit"))->currentKey
+                         == QKeySequence(Qt::Key_Super_L),
+                     "Left Super binding survives CSV round-trip");
+        ok &= expect(winImported.action(QStringLiteral("cwdah"))->currentKey
+                         == QKeySequence(Qt::Key_Super_R),
+                     "Right Super binding survives CSV round-trip");
     }
 
     // #7354: per-side edges from what each platform actually delivers.

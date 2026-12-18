@@ -43,12 +43,13 @@ gate is fine: run the script with `--update` and commit the shorter list.
 Growing it is a hand edit to the maintainer-owned file, with the reason in the
 PR body.
 
-Every unconditional `add_executable(<name>_test …)` must have a matching
-`add_test`, or carry a `# not registered: <reason>` marker the registration
-checker recognizes (option-gated and manual targets qualify). A test that
-compiles but is never registered reads as coverage while running in no job.
-This is convention until the `check_test_registration.py` extension from
-#5254 lands.
+Every locally declared `add_executable(<name>_test …)` needs an
+`add_test` command that runs it, or a `# not registered: <reason>` marker
+on the declaration or in the adjacent comment block. Use a marker for manual,
+external-fixture, and opt-in tools that have no standalone CTest entry.
+`tools/check_test_registration.py --strict` checks this in **Static checks**.
+CTest scenario names may differ from their executable, and wrappers can refer
+to an executable with `$<TARGET_FILE:…>`.
 
 A test for a fixed bug should be mutation-checked before the PR goes up:
 break the guard on purpose, watch the test fail, restore it, and say so in the

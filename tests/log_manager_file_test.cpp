@@ -1,5 +1,8 @@
 #include "core/AppSettings.h"
+#include "core/AsyncLogWriter.h"
+#include "core/DeviceDiagnostics.h"
 #include "core/LogManager.h"
+#include "core/SettingsPaths.h"
 #include "core/SupportBundle.h"
 #include "core/ZipArchive.h"
 #include "TestSettingsProfile.h"
@@ -11,6 +14,9 @@
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -156,7 +162,23 @@ int main(int argc, char** argv)
         return 1;
     }
     QCoreApplication app(argc, argv);
+    // A legacy settings file changed after migration leaves a load notice
+    // naming its absolute path, which sits under the profile's HOME.
+    const QString legacyXml = SettingsPaths::legacyXmlPath();
+    const auto writeLegacyXml = [&legacyXml](const QByteArray& value) {
+        QDir().mkpath(QFileInfo(legacyXml).absolutePath());
+        QFile xml(legacyXml);
+        const QByteArray doc = "<?xml version=\"1.0\"?>\n<Settings><Key000>" + value + "</Key000></Settings>\n";
+        return xml.open(QIODevice::WriteOnly | QIODevice::Truncate) && xml.write(doc) == doc.size();
+    };
+    check(writeLegacyXml("original"), "seed a legacy settings file");
     AppSettings::instance().load();
+    check(writeLegacyXml("downgraded"), "change the legacy settings file after migration");
+    AppSettings::instance().reset();
+    AppSettings::instance().load();
+    check(AppSettings::instance().loadNotice().contains(legacyXml),
+          "the settings load notice names the legacy file's absolute path");
+
     LogManager& manager = LogManager::instance();
     testRetention(profile.path(), manager);
     AppSettings::instance().setValue(QStringLiteral("LogRetention"),
@@ -215,12 +237,60 @@ int main(int argc, char** argv)
         check(staleAlias.open(QIODevice::WriteOnly), "seed a stale shortcut newer than the real logs");
         staleAlias.write(shellLink);
     }
-    const QString bundlePath = SupportBundle::createBundle({});
+    const QString privateAddress = QStringLiteral("192.0.2.80");
+    const QJsonObject radioSnapshot{
+        {QStringLiteral("transmit"), QJsonObject{
+            {QStringLiteral("mic"), QJsonObject{{QStringLiteral("selection"), QStringLiteral("PC")}}}
+        }},
+        {QStringLiteral("slices"), QJsonArray{QJsonObject{
+            {QStringLiteral("slice_id"), 3},
+            {QStringLiteral("mode"), QStringLiteral("DIGU")},
+            {QStringLiteral("tx_slice"), true},
+            {QStringLiteral("digital"), QJsonObject{{QStringLiteral("dax_channel"), 2}}},
+        }}},
+        {QStringLiteral("dax_tx"), QJsonObject{
+            {QStringLiteral("applicable"), true},
+            {QStringLiteral("connected"), true},
+            {QStringLiteral("foreign_owner"), privateAddress},
+        }},
+    };
+    const QJsonObject diagnostics = DeviceDiagnostics::buildAudioDevicesSnapshot(nullptr, radioSnapshot);
+    const QString bundlePath = SupportBundle::createBundle({}, radioSnapshot);
     QFile bundle(bundlePath);
     check(bundle.open(QIODevice::ReadOnly), "create readable support bundle");
     QString zipError;
     const QMap<QString, QByteArray> entries = readZipEntries(bundle.readAll(), &zipError);
     check(zipError.isEmpty(), "support bundle ZIP is valid");
+    const QByteArray audioEntry = entries.value(QStringLiteral("audio-devices.json"));
+    const QJsonObject audio = QJsonDocument::fromJson(audioEntry).object();
+    const QJsonObject txRoute = audio.value(QStringLiteral("tx_route")).toObject();
+    const QJsonObject txChain = audio.value(QStringLiteral("tx_chain")).toObject();
+    // selected_input_device is this host's default input name. The bundle
+    // passes it through redactPii() and the builder does not.
+    QJsonObject wantedRoute = diagnostics.value(QStringLiteral("tx_route")).toObject();
+    wantedRoute.insert(QStringLiteral("selected_input_device"),
+        redactPii(wantedRoute.value(QStringLiteral("selected_input_device")).toString()));
+    check(txRoute == wantedRoute
+              && txRoute.value(QStringLiteral("input")).toString() == QStringLiteral("PC audio input")
+              && txRoute.value(QStringLiteral("tx_slice_dax_channel")).toInt() == 2,
+          "bundle TX route matches Slice Troubleshooting and identifies the TX slice audio");
+    const QJsonObject wantedChain = diagnostics.value(QStringLiteral("tx_chain")).toObject();
+    check(txChain.value(QStringLiteral("applicable")).toBool()
+              && txChain.value(QStringLiteral("first_missing")) == wantedChain.value(QStringLiteral("first_missing"))
+              && txChain.value(QStringLiteral("first_missing")).toString() == QStringLiteral("stream_created")
+              && txChain.value(QStringLiteral("stages")).toArray().size() == 5,
+          "bundle carries the DAX TX chain verdict from Slice Troubleshooting");
+    check(!txChain.value(QStringLiteral("foreign_owner")).toString().isEmpty()
+              && !audioEntry.contains(privateAddress.toUtf8()),
+          "bundle scrubs identifying strings from the DAX TX verdict and stage details");
+    const QByteArray settingsEntry = entries.value(QStringLiteral("settings.txt"));
+    const bool legacyUnderHome = legacyXml.startsWith(QDir::homePath() + QLatin1Char('/'));
+#ifdef Q_OS_UNIX
+    check(legacyUnderHome, "the legacy settings file sits under the profile's HOME");
+#endif
+    check(settingsEntry.contains("## load notice") && settingsEntry.contains("AetherSDR.settings")
+              && (!legacyUnderHome || !settingsEntry.contains(legacyXml.toUtf8())),
+          "bundle scrubs the home path from the settings load notice");
     int bundledLogs = 0;
     bool hasRotatedMarker = false;
     for (auto entry = entries.cbegin(); entry != entries.cend(); ++entry) {

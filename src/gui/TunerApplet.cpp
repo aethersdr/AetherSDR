@@ -7,10 +7,12 @@
 #include "models/MeterModel.h"
 #include "models/BandSettings.h"
 #include "core/AppSettings.h"
+#include <QDateTime>
 #include <QElapsedTimer>
 
 #include <QAccessible>
 #include <QActionGroup>
+#include <QApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
@@ -23,12 +25,17 @@
 #include <QSignalBlocker>
 #include <QSpacerItem>
 #include <QTimer>
+
+#include <cmath>
+#include <utility>
 #include "core/ThemeManager.h"
 namespace AetherSDR {
 
 namespace {
 
 constexpr const char* kTunerAppletSettingsKey = "TunerApplet";
+constexpr int kModeAnnouncementDelayMs = 100;
+constexpr int kRepeatedFaultIntervalMs = 1000;
 
 QJsonObject readTunerAppletSettings()
 {
@@ -156,6 +163,11 @@ TunerApplet::TunerApplet(QWidget* parent)
         }
     });
 
+    m_modeAnnouncementTimer = new QTimer(this);
+    m_modeAnnouncementTimer->setSingleShot(true);
+    m_modeAnnouncementTimer->setInterval(kModeAnnouncementDelayMs);
+    connect(m_modeAnnouncementTimer, &QTimer::timeout, this, &TunerApplet::announceMode);
+
     // Relay-only completion notice. The first timer waits for the settled SWR
     // to arrive after the tune ends — the meters lag the tuning edge — and the
     // second takes the banner down again, because on this path there is no
@@ -165,12 +177,14 @@ TunerApplet::TunerApplet(QWidget* parent)
     m_relayResultTimer->setSingleShot(true);
     m_relayResultTimer->setInterval(500);
     connect(m_relayResultTimer, &QTimer::timeout, this, [this]() {
-        if (m_model && m_model->hasDirectConnection()) return;
-        // Same wording as the tuner's own notice, so the severity rule reads
-        // it the same way and a tune result looks the same wherever it came
-        // from. It is our sentence, not a quotation: nothing on this path
-        // reported it.
-        setAlertText(tr("Tuned SWR: %1:1").arg(m_swr, 0, 'f', 2));
+        if (!m_model || !m_model->isPresent() || m_model->hasDirectConnection()) {
+            return;
+        }
+        const qint64 age = QDateTime::currentMSecsSinceEpoch() - m_readingAtMs;
+        if (!m_readingAtMs || age < 0 || age >= kRelayMeterFreshnessMs) {
+            return;
+        }
+        showAlert(tr("Measured SWR: %1:1").arg(m_relaySwr, 0, 'f', 2), Notice::Reading);
         m_relayDwellTimer->start();
     });
     m_relayDwellTimer = new QTimer(this);
@@ -354,6 +368,7 @@ void TunerApplet::buildUI()
     btnCol->addWidget(m_tuneBtn);
 
     m_operateBtn = new QPushButton(tr("OPERATE"));
+    m_operateBtn->setAccessibleName(tr("Tuner mode"));
     m_operateBtn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     // No font-size here: applyRailStyle owns it. One left behind in a sheet
     // is invisible until a caption grows long enough to need shrinking, and
@@ -479,9 +494,12 @@ void TunerApplet::buildUI()
     // key can never say STOP and start a tune.
     for (QPushButton* tune : {static_cast<QPushButton*>(m_tuneBtn),
                               static_cast<QPushButton*>(m_panelTuneBtn)}) {
+        tune->setAccessibleName(tr("Tuner auto-tune"));
+        tune->setAccessibleDescription(tr("Start an auto-tune cycle"));
         connect(tune, &QPushButton::clicked, this, [this]() {
             if (!m_model) return;
             if (m_tuning) {
+                m_composeTuneResult = false;
                 m_model->abortTune();
                 return;
             }
@@ -755,6 +773,9 @@ bool TunerApplet::hasRadioRelay() const
 
 void TunerApplet::updateSourceIndicator(bool direct)
 {
+    m_lossAnnouncement.observe(this, direct, hasRadioRelay(), direct
+        ? tr("Tuner Genius XL direct connection restored.")
+        : tr("Tuner Genius XL control restored through the radio."));
     if (direct) {
         m_directFailureReason.clear();
     }
@@ -947,8 +968,9 @@ void TunerApplet::applyAlertStyle()
     // shown as good news is worse than the reverse.
     if (!m_alertOverlay) return;
     auto& theme = AetherSDR::ThemeManager::instance();
-    const QString tone = m_alertIsGood ? QStringLiteral("{{color.accent.success}}")
-                                       : QStringLiteral("{{color.accent.danger}}");
+    const QString tone = m_notice == Notice::Reading ? QStringLiteral("{{color.text.primary}}")
+        : m_notice == Notice::Success ? QStringLiteral("{{color.accent.success}}")
+                                      : QStringLiteral("{{color.accent.danger}}");
     // Opaque ground: the overlay has to obscure the readings under it, not
     // tint them. The applet's own darkest ground rather than a literal black,
     // so it still reads correctly under a light theme.
@@ -963,10 +985,18 @@ void TunerApplet::applyAlertStyle()
 void TunerApplet::setAlertText(const QString& text)
 {
     const QString shown = text.trimmed();
-    if (m_alertOverlay->text() == shown) return;
-    m_alertOverlay->setText(shown);
+    showAlert(shown, shown.startsWith(QLatin1String("Tuned"), Qt::CaseInsensitive)
+        ? Notice::Success : Notice::Warning);
+}
 
-    m_alertIsGood = shown.startsWith(QLatin1String("Tuned"), Qt::CaseInsensitive);
+void TunerApplet::showAlert(const QString& shown, Notice kind)
+{
+    if (m_alertOverlay->text() == shown && m_notice == kind) {
+        return;
+    }
+    m_alertOverlay->setText(shown);
+    m_alertOverlay->setAccessibleDescription(shown);
+    m_notice = kind;
     applyAlertStyle();
 
     // The tuner raises the alert and later clears it with an empty frame; the
@@ -974,22 +1004,52 @@ void TunerApplet::setAlertText(const QString& text)
     // device chose.
     if (shown.isEmpty()) {
         m_alertOverlay->hide();
-    } else {
-        layOutAlertOverlay();
-        m_alertOverlay->raise();
-        m_alertOverlay->show();
+        return;
     }
+    layOutAlertOverlay();
+    m_alertOverlay->raise();
+    m_alertOverlay->show();
 
-    // Announce it: the strip appears and disappears on the tuner's schedule,
-    // and a reader that is not looking at it would otherwise never learn a
-    // tune had refused to run.
-    if (!shown.isEmpty()) {
-        m_alertOverlay->setAccessibleDescription(shown);
-        if (QAccessible::isActive()) {
-            QAccessibleEvent event(m_alertOverlay, QAccessible::Alert);
-            QAccessible::updateAccessibility(&event);
+    if (QAccessible::isActive()) {
+        if (kind == Notice::Warning) {
+            if (shown == m_lastAnnouncedFault
+                && !m_faultAnnouncementElapsed.hasExpired(kRepeatedFaultIntervalMs)) {
+                return;
+            }
+            m_lastAnnouncedFault = shown;
+            m_faultAnnouncementElapsed.start();
         }
+        announce(shown, kind == Notice::Warning);
     }
+}
+
+void TunerApplet::announce(const QString& message, bool assertive)
+{
+    QWidget* target = window();
+    while (!target->isVisible() && target->parentWidget()) {
+        target = target->parentWidget()->window();
+    }
+    if (!target->isVisible() && QApplication::activeWindow()) {
+        target = QApplication::activeWindow();
+    }
+    QAccessibleAnnouncementEvent event(target, message);
+    using Politeness = QAccessible::AnnouncementPoliteness;
+    event.setPoliteness(assertive ? Politeness::Assertive : Politeness::Polite);
+    QAccessible::updateAccessibility(&event);
+}
+
+void TunerApplet::announceMode()
+{
+    if (!m_model || !m_model->isPresent() || !m_model->hasReportedMode()) {
+        m_lastMode.clear();
+        return;
+    }
+    const QString mode = !m_model->isOperate() ? tr("Tuner standby")
+        : m_model->isBypass() ? tr("Tuner bypass") : tr("Tuner operating");
+    if (!m_lastMode.isEmpty() && m_lastMode != mode && QAccessible::isActive()) {
+        announce(mode, false);
+    }
+    m_lastMode = mode;
 }
 
 void TunerApplet::updatePortRows()
@@ -1094,11 +1154,39 @@ void TunerApplet::setTxAntenna(const QString& antenna)
 void TunerApplet::setTunerModel(TunerModel* model)
 {
     if (m_model == model) return;
+    if (m_model) {
+        disconnect(m_model, nullptr, this, nullptr);
+    }
+    m_relayResultTimer->stop();
+    m_composeTuneResult = false;
+    m_modeAnnouncementTimer->stop();
+    m_lastMode.clear();
+    m_lastAnnouncedFault.clear();
     m_model = model;
+    m_lossAnnouncement.reset();
     if (!m_model) return;
+
+    connect(m_model, &TunerModel::relayConnectionLost, this, [this]() {
+        if (m_radioConnected) {
+            m_lossAnnouncement.report(this, false, tr("Tuner Genius XL connection lost."));
+        }
+    });
+    connect(m_model, &TunerModel::directConnectionLost, this, [this]() {
+        const bool relay = hasRadioRelay();
+        m_lossAnnouncement.report(this, relay, relay
+            ? tr("Tuner Genius XL direct connection lost. Control is available through the radio.")
+            : tr("Tuner Genius XL connection lost."));
+    });
 
     // State changes → refresh UI
     connect(m_model, &TunerModel::stateChanged, this, &TunerApplet::syncFromModel);
+    connect(m_model, &TunerModel::presenceChanged, this, [this](bool present) {
+        if (!present) {
+            m_composeTuneResult = false;
+            m_relayResultTimer->stop();
+        }
+        announceMode();
+    });
     connect(m_model, &TunerModel::stateChanged, this, [this]() {
         updateSourceIndicator(m_directConnected);
     });
@@ -1200,6 +1288,9 @@ void TunerApplet::setTunerModel(TunerModel* model)
         m_relayResultTimer->stop();
         m_relayDwellTimer->stop();
         if (tuning) {
+            m_composeTuneResult = !m_model->hasDirectConnection();
+            m_tuneStartedMs = QDateTime::currentMSecsSinceEpoch();
+            m_readingAtMs = 0;
             setAlertText(QString());
             applyTuneButtonStyle(kTuneBusyStyle);
             // The key is the abort while a tune is running, so it says what
@@ -1212,13 +1303,15 @@ void TunerApplet::setTunerModel(TunerModel* model)
             // Only where the tuner cannot tell us itself. With the direct
             // connection up its own M| notice is on its way, and composing a
             // second one would put two results on screen for one tune.
-            if (m_model && !m_model->hasDirectConnection()) {
+            if (std::exchange(m_composeTuneResult, false) && m_model->isPresent()
+                && !m_model->hasDirectConnection()) {
                 m_relayResultTimer->start();
             }
         }
     });
 
     syncFromModel();
+    announceMode();
 }
 
 void TunerApplet::syncFromModel()
@@ -1253,20 +1346,26 @@ void TunerApplet::syncFromModel()
     // arrives, which makes this a no-op — and a latent bug the day the applet
     // is rebuilt against a model already mid-tune.
     m_tuning = m_model->isTuning();
+    const QString action = m_tuning ? tr("Stop the auto-tune cycle") : tr("Start an auto-tune cycle");
+    m_panelTuneBtn->setAccessibleDescription(action);
+    m_tuneBtn->setAccessibleDescription(action);
 
     if (operate && !bypass) {
+        m_operateBtn->setAccessibleDescription(tr("Operating. Activate for bypass."));
         m_operateBtn->setText(tr("OPERATE"));
         applyRailStyle(m_operateBtn, QStringLiteral(
             "QPushButton { background: #006030; border: 1px solid #008040; "
             "border-radius: 3px; color: {{color.text.primary}}; font-weight: bold; }"
             "QPushButton:hover { background: #007040; }"));
     } else if (operate && bypass) {
+        m_operateBtn->setAccessibleDescription(tr("Bypass. Activate for standby."));
         m_operateBtn->setText(tr("BYPASS"));
         applyRailStyle(m_operateBtn, QStringLiteral(
             "QPushButton { background: #8a6000; border: 1px solid #a07000; "
             "border-radius: 3px; color: {{color.text.primary}}; font-weight: bold; }"
             "QPushButton:hover { background: #9a7000; }"));
     } else {
+        m_operateBtn->setAccessibleDescription(tr("Standby. Activate to operate."));
         m_operateBtn->setText(tr("STANDBY"));
         applyRailStyle(m_operateBtn, kStandbyActiveStyle);
     }
@@ -1280,6 +1379,11 @@ void TunerApplet::syncFromModel()
     applyTunerStateToPorts(operate, bypass);
 
     updatePortRows();
+
+    // The displayed mode has two fields that can change during one transition.
+    if (!m_modeAnnouncementTimer->isActive()) {
+        m_modeAnnouncementTimer->start();
+    }
 }
 
 void TunerApplet::applyTunerStateToPorts(bool operate, bool bypass)
@@ -1327,6 +1431,16 @@ void TunerApplet::setRadioMeters(float fwdPower, float swr)
     if (m_deviceMeters.isValid()
             && m_deviceMeters.elapsed() < kRelayMeterFreshnessMs) {
         return;
+    }
+    // Either meter can emit the pair with the other value cached. Require
+    // both timestamps from this cycle and retain the last powered sample.
+    if (m_meter && (m_composeTuneResult || m_relayResultTimer->isActive())
+        && std::isfinite(fwdPower) && fwdPower >= 5.0f && std::isfinite(swr) && swr >= 1.0f) {
+        const qint64 stamp = qMin(m_meter->tgxlSwrUpdatedAtMs(), m_meter->tgxlFwdPowerUpdatedAtMs());
+        if (stamp > m_tuneStartedMs) {
+            m_readingAtMs = stamp;
+            m_relaySwr = swr;
+        }
     }
     updateMeters(fwdPower, swr);
 }

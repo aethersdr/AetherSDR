@@ -369,10 +369,12 @@ QString PropDashboardDialog::kpColor(double kp)
     return "#66d19e";
 }
 
-PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* parent)
+PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* parent,
+                                         FetchOnOpen fetchOnOpen)
     : PersistentDialog(QStringLiteral("HF Propagation Dashboard"),
                        QStringLiteral("PropDashboardDialogGeometry"), parent),
-      m_client(client)
+      m_client(client),
+      m_fetchOnOpen(fetchOnOpen)
 {
     theme::setContainer(this, QStringLiteral("dialog/propDashboard"));
     setStyleSheet(kDialogStyle);
@@ -806,6 +808,11 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
     root->addWidget(buttons);
 
+    // Precise: a coarse timer may fire up to 5% early and undercut the margin
+    // that kDetailRefreshMs leaves over half the HamQSL limit.
+    m_refreshTimer.setTimerType(Qt::PreciseTimer);
+    m_refreshTimer.setInterval(PropForecastClient::kDetailRefreshMs);
+
     connect(m_client, &PropForecastClient::detailUpdated,
             this, &PropDashboardDialog::onDetailUpdated);
     connect(m_client, &PropForecastClient::forecastUpdated,
@@ -814,10 +821,13 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
     refresh();
     updateLearningNotes();
     updateVhfLearningNotes();
+
+    if (m_fetchOnOpen == FetchOnOpen::No)
+        return;
+
     m_client->fetchDetail();
     fetchImages();
 
-    m_refreshTimer.setInterval(30 * 60 * 1000);
     connect(&m_refreshTimer, &QTimer::timeout, this, [this]() {
         m_client->fetchDetail();
         fetchImages();
@@ -942,78 +952,66 @@ void PropDashboardDialog::refresh()
 
 void PropDashboardDialog::onDetailUpdated(const PropForecastDetail& det)
 {
-    for (int d = 0; d < 3; ++d)
-        m_dayHeaders[d]->setText(det.dayLabels[d]);
+    // The forecast tables come only from NOAA's 3-day forecast; without it they
+    // keep what they show, while the other sources still update below.
+    if (det.valid) {
+        for (int d = 0; d < 3; ++d)
+            m_dayHeaders[d]->setText(det.dayLabels[d]);
 
-    for (int d = 0; d < 3; ++d) {
-        for (int p = 0; p < 8; ++p) {
-            double kp = det.kpForecast[d][p];
-            m_kpCells[d][p]->setText(QString::number(kp, 'f', 2));
-            m_kpCells[d][p]->setStyleSheet(forecastCellStyle(kpColor(kp)));
+        for (int d = 0; d < 3; ++d) {
+            for (int p = 0; p < 8; ++p) {
+                double kp = det.kpForecast[d][p];
+                m_kpCells[d][p]->setText(QString::number(kp, 'f', 2));
+                m_kpCells[d][p]->setStyleSheet(forecastCellStyle(kpColor(kp)));
+            }
+            m_maxKpLabels[d]->setText(QString::number(det.maxKp[d], 'f', 2));
+            m_maxKpLabels[d]->setStyleSheet(pillStyle(kpColor(det.maxKp[d])));
         }
-        m_maxKpLabels[d]->setText(QString::number(det.maxKp[d], 'f', 2));
-        m_maxKpLabels[d]->setStyleSheet(pillStyle(kpColor(det.maxKp[d])));
+
+        for (int d = 0; d < 3; ++d) {
+            m_r1r2Labels[d]->setText(QString("%1%").arg(det.blackoutR1R2[d]));
+            m_r1r2Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.blackoutR1R2[d])));
+            m_r3Labels[d]->setText(QString("%1%").arg(det.blackoutR3[d]));
+            m_r3Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.blackoutR3[d])));
+            m_s1Labels[d]->setText(QString("%1%").arg(det.radiationS1[d]));
+            m_s1Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.radiationS1[d])));
+        }
+
+        QString rat;
+        if (!det.geomagRationale.isEmpty())
+            rat += det.geomagRationale;
+        if (!det.blackoutRationale.isEmpty()) {
+            if (!rat.isEmpty()) rat += " ";
+            rat += det.blackoutRationale;
+        }
+        m_rationale->setText(rat.isEmpty()
+            ? QStringLiteral("Forecast rationale will appear when NOAA publishes the current discussion.")
+            : rat);
     }
 
-    for (int d = 0; d < 3; ++d) {
-        m_r1r2Labels[d]->setText(QString("%1%").arg(det.blackoutR1R2[d]));
-        m_r1r2Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.blackoutR1R2[d])));
-        m_r3Labels[d]->setText(QString("%1%").arg(det.blackoutR3[d]));
-        m_r3Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.blackoutR3[d])));
-        m_s1Labels[d]->setText(QString("%1%").arg(det.radiationS1[d]));
-        m_s1Labels[d]->setStyleSheet(pillStyle(probabilityColor(det.radiationS1[d])));
-    }
-
-    QString rat;
-    if (!det.geomagRationale.isEmpty())
-        rat += det.geomagRationale;
-    if (!det.blackoutRationale.isEmpty()) {
-        if (!rat.isEmpty()) rat += " ";
-        rat += det.blackoutRationale;
-    }
-    m_rationale->setText(rat.isEmpty()
-        ? QStringLiteral("Forecast rationale will appear when NOAA publishes the current discussion.")
-        : rat);
-
+    // One HamQSL feed supplies the band, wind, geomagnetic, noise and VHF pills:
+    // a field the current feed omits shows the placeholder, not an older value.
+    const auto showHamQsl = [](QLabel* label, const QString& text, const QString& accent) {
+        label->setText(text.isEmpty() ? QStringLiteral("\u2014") : text);
+        label->setStyleSheet(pillStyle(accent));
+    };
     for (int i = 0; i < 4; ++i) {
-        if (!det.bandDay[i].isEmpty()) {
-            m_bandDayLabels[i]->setText(det.bandDay[i]);
-            m_bandDayLabels[i]->setStyleSheet(pillStyle(bandColor(det.bandDay[i])));
-        }
-        if (!det.bandNight[i].isEmpty()) {
-            m_bandNightLabels[i]->setText(det.bandNight[i]);
-            m_bandNightLabels[i]->setStyleSheet(pillStyle(bandColor(det.bandNight[i])));
-        }
+        showHamQsl(m_bandDayLabels[i], det.bandDay[i], bandColor(det.bandDay[i]));
+        showHamQsl(m_bandNightLabels[i], det.bandNight[i], bandColor(det.bandNight[i]));
     }
 
     if (!det.xrayClass.isEmpty()) {
         m_xrayLabel->setText(det.xrayClass);
         m_xrayLabel->setStyleSheet(pillStyle(xrayColor(det.xrayClass)));
     }
-    if (det.solarWind > 0) {
-        m_windLabel->setText(QString("%1 km/s").arg(det.solarWind, 0, 'f', 1));
-        m_windLabel->setStyleSheet(pillStyle(solarWindColor(det.solarWind)));
-    }
-    if (!det.geomagField.isEmpty()) {
-        m_geoFieldLabel->setText(det.geomagField);
-        m_geoFieldLabel->setStyleSheet(pillStyle(geomagFieldColor(det.geomagField)));
-    }
-    if (!det.signalNoise.isEmpty()) {
-        m_noiseLabel->setText(det.signalNoise);
-        m_noiseLabel->setStyleSheet(pillStyle(noiseColor(det.signalNoise)));
-    }
-    if (!det.vhfAurora.isEmpty()) {
-        m_auroraLabel->setText(det.vhfAurora);
-        m_auroraLabel->setStyleSheet(pillStyle(vhfColor(det.vhfAurora)));
-    }
-    if (!det.esNorthAmerica.isEmpty()) {
-        m_esNaLabel->setText(det.esNorthAmerica);
-        m_esNaLabel->setStyleSheet(pillStyle(vhfColor(det.esNorthAmerica)));
-    }
-    if (!det.esEurope.isEmpty()) {
-        m_esEuLabel->setText(det.esEurope);
-        m_esEuLabel->setStyleSheet(pillStyle(vhfColor(det.esEurope)));
-    }
+    showHamQsl(m_windLabel,
+               det.solarWind > 0 ? QString("%1 km/s").arg(det.solarWind, 0, 'f', 1) : QString(),
+               solarWindColor(det.solarWind));
+    showHamQsl(m_geoFieldLabel, det.geomagField, geomagFieldColor(det.geomagField));
+    showHamQsl(m_noiseLabel, det.signalNoise, noiseColor(det.signalNoise));
+    showHamQsl(m_auroraLabel, det.vhfAurora, vhfColor(det.vhfAurora));
+    showHamQsl(m_esNaLabel, det.esNorthAmerica, vhfColor(det.esNorthAmerica));
+    showHamQsl(m_esEuLabel, det.esEurope, vhfColor(det.esEurope));
 
     refresh();
     updateVhfLearningNotes();

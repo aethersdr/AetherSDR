@@ -13,6 +13,7 @@
 #include "models/CwDecodeSettings.h"
 #include "RttyDecodeSettings.h"
 #include "ScopedChildWidget.h"
+#include "CanonMessageBox.h"
 #include "GuardedSlider.h"
 #include "MixerControlAvailability.h"
 #include "ComboStyle.h"
@@ -1005,11 +1006,15 @@ QPushButton[rsButton="select"]:checked {
     background: {{color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
-QPushButton[rsButton="mute"]:checked,
-QPushButton[rsButton="danger"] {
+QPushButton[rsButton="mute"]:checked {
     color: {{color.accent.danger}};
     background: {{color.toggle.footer.danger.background.checked}};
     border-color: {{color.accent.danger}};
+}
+QPushButton[rsButton="danger"] {
+    color: {{color.canon.danger}};
+    background: {{color.toggle.footer.danger.background.checked}};
+    border-color: {{color.canon.danger}};
 }
 QPushButton[rsButton="danger"]:hover {
     background: {{color.toggle.footer.danger.background.hover}};
@@ -1900,7 +1905,6 @@ QWidget* RadioSetupDialog::buildRadioTab()
         grid->addWidget(m_multiFlexInfoField, 3, 1);
 
         auto* rebootBtn = new QPushButton(QStringLiteral("Reboot Radio"));
-        setButtonRole(rebootBtn, ButtonRole::Danger);
         // Only enable when actually connected; subscribe so disconnect/reconnect
         // disables/re-enables the button without the user having to reopen the
         // dialog. rebootRadio() also early-returns on disconnected, but the
@@ -1926,13 +1930,16 @@ QWidget* RadioSetupDialog::buildRadioTab()
                                  "once the radio finishes booting.");
             const QPointer<RadioSetupDialog> self(this);
             const QPointer<RadioModel> model(m_model);
-            ScopedChildWidget<QMessageBox> boxOwner(
-                QMessageBox::Warning, QStringLiteral("Reboot Radio"), body,
-                QMessageBox::Ok | QMessageBox::Cancel, this);
-            boxOwner.get()->setDefaultButton(QMessageBox::Cancel);
-            const int ret = boxOwner.get()->exec();
+            ScopedChildWidget<CanonMessageBox> boxOwner(QStringLiteral("Reboot Radio"), body, this);
+            boxOwner.get()->setObjectName(QStringLiteral("rebootRadioConfirmation"));
+            QPushButton* cancel =
+                boxOwner.get()->addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject);
+            QPushButton* go =
+                boxOwner.get()->addButton(QStringLiteral("OK"), CanonMessageBox::Role::Destructive);
+            boxOwner.get()->setDefaultButton(cancel);
+            boxOwner.get()->exec();
             if (!self || !boxOwner || !model || self->m_model != model.data()
-                || ret != QMessageBox::Ok) {
+                || boxOwner.get()->clickedButton() != go) {
                 return;
             }
             if (model->rebootRadio(rebootSession)) { self->close(); }
@@ -5759,6 +5766,19 @@ void repopulateAudioDeviceCombo(QComboBox* combo,
 
 } // namespace
 
+void RadioSetupDialog::setInputLevelSource(InputLevelSource source)
+{
+    m_inputLevelSource = std::move(source);
+    refreshInputLevel();
+}
+
+void RadioSetupDialog::refreshInputLevel()
+{
+    if (m_inputLevelRefresh) {
+        m_inputLevelRefresh();
+    }
+}
+
 QWidget* RadioSetupDialog::buildAudioTab()
 {
     auto* page = new QWidget;
@@ -6055,6 +6075,66 @@ QWidget* RadioSetupDialog::buildAudioTab()
     outRow->addWidget(outLabel);
     outRow->addWidget(outCombo, 1);
     pcLayout->addLayout(outRow);
+
+    // System input level of the microphone above. Hidden where the platform
+    // cannot report it, and until the owner supplies a source.
+    {
+        auto* levelRow = new QWidget;
+        levelRow->setObjectName(QStringLiteral("micInputLevelRow"));
+        auto* levelLayout = new QHBoxLayout(levelRow);
+        levelLayout->setContentsMargins(0, 0, 0, 0);
+        auto* levelLabel = new QLabel("Input Level:");
+        applyLabelStyle(levelLabel);
+        levelLabel->setFixedWidth(90);
+        auto* levelValue = new QLabel;
+        levelValue->setObjectName(QStringLiteral("micInputLevelValue"));
+        setTone(levelValue, Tone::Value);
+        auto* soundBtn = new QPushButton("Open sound settings");
+        soundBtn->setToolTip("Open the system's sound settings for the microphone.");
+        setButtonRole(soundBtn, ButtonRole::Select);
+        auto* raiseBtn = new QPushButton("Raise input level...");
+        raiseBtn->setObjectName(QStringLiteral("micInputLevelRaise"));
+        setButtonRole(raiseBtn, ButtonRole::Select);
+        levelLayout->addWidget(levelLabel);
+        levelLayout->addWidget(levelValue);
+        levelLayout->addStretch(1);
+        levelLayout->addWidget(soundBtn);
+        levelLayout->addWidget(raiseBtn);
+        pcLayout->addWidget(levelRow);
+        connect(soundBtn, &QPushButton::clicked, this, &RadioSetupDialog::soundSettingsRequested);
+        connect(raiseBtn, &QPushButton::clicked, this, &RadioSetupDialog::raiseInputLevelRequested);
+
+        m_inputLevelRefresh = [this, levelRow, levelValue, raiseBtn] {
+            levelRow->setVisible(m_inputLevelSource.supported);
+            if (!m_inputLevelSource.supported) {
+                return;
+            }
+            QString text = m_inputLevelSource.levelText();
+            if (text.isEmpty()) {
+                text = tr("not reported by this device");
+            }
+            levelValue->setText(text);
+            levelValue->setAccessibleName(tr("System input level %1").arg(text));
+            const bool canRaise = m_inputLevelSource.canRaise();
+            raiseBtn->setEnabled(canRaise);
+            const QString why = canRaise
+                ? tr("Set a higher system input level, after you confirm it.")
+                : tr("Raise is unavailable if the microphone was silent or the device cannot "
+                     "raise its input level.");
+            raiseBtn->setToolTip(why);
+            raiseBtn->setAccessibleDescription(why);
+        };
+        // The system can change the level at any time; re-read while it is shown.
+        auto* levelTimer = new QTimer(levelRow);
+        levelTimer->setInterval(1000);
+        connect(levelTimer, &QTimer::timeout, levelRow, [this, levelRow] {
+            if (levelRow->isVisible()) {
+                m_inputLevelRefresh();
+            }
+        });
+        levelTimer->start();
+        m_inputLevelRefresh();
+    }
 
     auto* promptCheck = new QCheckBox("Prompt on Audio Device Changes");
     promptCheck->setToolTip("Show the Audio Device Detected dialog when a new PC audio device appears.");

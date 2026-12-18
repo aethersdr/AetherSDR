@@ -336,11 +336,22 @@ void ClientPuduMonitor::startPlayback()
 
 void ClientPuduMonitor::stopPlayback()
 {
+    endPlayback(false);
+}
+
+void ClientPuduMonitor::endPlayback(bool playedToEnd)
+{
     if (!m_playing) return;
     m_playing = false;
 
     if (m_playSink) {
-        m_playSink->stop();
+        // A capture that played to its end stops normally. Any other stop
+        // discards the queue: stop() keeps the backend stream until it drains,
+        // which a stalled output never does.
+        if (playedToEnd)
+            m_playSink->stop();
+        else
+            m_playSink->reset();
         m_playSink->disconnect(this);
         m_playSink->deleteLater();
         m_playSink = nullptr;
@@ -358,7 +369,7 @@ void ClientPuduMonitor::onPlaybackSinkState(QAudio::State state)
     // stops returning data — i.e. the full capture has been drained.
     // StoppedState also arrives on explicit stop() or device error.
     if (state == QAudio::IdleState || state == QAudio::StoppedState) {
-        stopPlayback();
+        endPlayback(state == QAudio::IdleState);
     }
 }
 

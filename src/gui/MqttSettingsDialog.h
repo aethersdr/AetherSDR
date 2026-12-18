@@ -22,7 +22,11 @@ public:
     explicit MqttSettingsDialog(QWidget* parent = nullptr);
 
 signals:
-    void settingsSaved(const QString& password);
+    // Emitted by Save only when the password field holds the stored password
+    // (its keychain read finished) or the operator edited it; otherwise Save
+    // leaves the stored password alone and only settingsSaved() follows.
+    void passwordSaved(const QString& password);
+    void settingsSaved();
 
 private:
     void buildUi();
@@ -44,6 +48,8 @@ private:
     QSpinBox*  m_portSpin{nullptr};
     QLineEdit* m_userEdit{nullptr};
     QLineEdit* m_passEdit{nullptr};
+    bool       m_passwordLoaded{false};
+    bool       m_passwordEdited{false};
     QCheckBox* m_tlsCheck{nullptr};
     QLineEdit* m_caFileEdit{nullptr};
     QTableWidget* m_topicsTable{nullptr};

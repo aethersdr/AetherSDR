@@ -233,7 +233,8 @@ private:
     bool preparePlaybackPcm(const QAudioFormat& sinkFormat, QString& error);
     void startPlaybackWithFormat(const QAudioDevice& device, const QAudioFormat& format);
     QAudio::Error startPlaybackSink(const QAudioDevice& device, const QAudioFormat& format);
-    void releasePlaybackSink(bool stop);
+    void releasePlaybackSink(bool stop, bool playedToEnd);
+    void endPlayback(bool playedToEnd);
 
     enum class PcmSource { None, TypedRx, LegacyRx, Voice, Cw };
     void feedFixedPcm(const QByteArray& pcm, PcmSource source);
@@ -302,7 +303,7 @@ private:
     // Tests replace only sink operations after production format negotiation.
     // File preparation, buffer lifetime, state and mute signals remain real.
     std::function<QAudio::Error(QIODevice&, const QAudioFormat&)> m_startPlaybackSinkForTest;
-    std::function<void(bool)> m_releasePlaybackSinkForTest;
+    std::function<void(bool stop, bool playedToEnd)> m_releasePlaybackSinkForTest;
 
     // Thread safety for audio feed paths
     mutable std::mutex  m_writeMutex;

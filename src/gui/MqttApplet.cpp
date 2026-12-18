@@ -112,22 +112,29 @@ void MqttApplet::buildUI()
             saveMqttConnectionEnabled(false);
             m_restoreConnectPending = false;
             emit disconnectRequested();
-            m_enableBtn->setText("Off");
-            m_enableBtn->setStyleSheet(kBtnOff);
+            showEnabled(false);
             return;
         }
 
         saveMqttConnectionEnabled(true);
         if (!m_passwordLoaded) {
             m_restoreConnectPending = true;
-            m_enableBtn->setText("On");
-            m_enableBtn->setStyleSheet(kBtnOn);
+            showEnabled(true);
             updateStatus("Waiting for keychain", false);
             loadPasswordFromKeychain();
             return;
         }
         requestConnectFromSettings();
     });
+}
+
+void MqttApplet::showEnabled(bool on)
+{
+    if (!m_enableBtn) {
+        return;
+    }
+    m_enableBtn->setText(on ? QStringLiteral("On") : QStringLiteral("Off"));
+    m_enableBtn->setStyleSheet(on ? kBtnOn : kBtnOff);
 }
 
 void MqttApplet::setMqttClient(MqttClient* client)
@@ -140,8 +147,7 @@ void MqttApplet::setMqttClient(MqttClient* client)
     });
     connect(client, &MqttClient::disconnected, this, [this] {
         updateStatus("Disconnected", false);
-        m_enableBtn->setText("Off");
-        m_enableBtn->setStyleSheet(kBtnOff);
+        showEnabled(false);
         emit displayCleared();
     });
     connect(client, &MqttClient::connectionError, this, [this](const QString& err) {
@@ -191,10 +197,7 @@ void MqttApplet::restoreConnectionState()
 
     if (!m_passwordLoaded) {
         m_restoreConnectPending = true;
-        if (m_enableBtn) {
-            m_enableBtn->setText("On");
-            m_enableBtn->setStyleSheet(kBtnOn);
-        }
+        showEnabled(true);
         updateStatus("Waiting for keychain", false);
         loadPasswordFromKeychain();
         return;
@@ -272,17 +275,14 @@ void MqttApplet::requestConnectFromSettings()
                           config.useTls,
                           config.caFile);
 
-    if (m_enableBtn) {
-        m_enableBtn->setText("On");
-        m_enableBtn->setStyleSheet(kBtnOn);
-    }
+    showEnabled(true);
     updateStatus("Connecting", false);
 }
 
-void MqttApplet::finishPasswordLoad()
+void MqttApplet::finishPasswordLoad(bool loaded)
 {
     m_passwordLoadInFlight = false;
-    m_passwordLoaded = true;
+    m_passwordLoaded = loaded;
     if (!m_restoreConnectPending) {
         return;
     }
@@ -344,11 +344,33 @@ void MqttApplet::loadPasswordFromKeychain()
     job->setAutoDelete(true);
     job->setKey(mqttKeychainKey());
     connect(job, &QKeychain::Job::finished, this, [this](QKeychain::Job* j) {
+        // setCachedPassword() clears the in-flight flag: a password the
+        // operator just saved wins over this older read, whatever its result.
+        if (!m_passwordLoadInFlight) {
+            finishPasswordLoad();
+            return;
+        }
         if (j->error() == QKeychain::NoError) {
             auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
             m_password = read->textData();
         } else if (j->error() != QKeychain::EntryNotFound) {
             qCWarning(lcMqtt) << "MqttApplet: keychain read failed:" << j->errorString();
+            // Without a User the password is never sent (MqttClient), so an
+            // unauthenticated broker still connects.
+            if (loadMqttConnectionConfig().username.isEmpty()) {
+                // Retry the read on the next enable if a User is added.
+                finishPasswordLoad(false);
+                return;
+            }
+            // With a User, the keychain could not be read, which is not "no
+            // password stored": never connect with an empty password. MQTT
+            // stays enabled in settings, so the next launch retries, and the
+            // password stays unloaded, so Enable reads again.
+            m_passwordLoadInFlight = false;
+            m_restoreConnectPending = false;
+            showEnabled(false);
+            updateStatus("Keychain unavailable: password not loaded", false);
+            return;
         }
         finishPasswordLoad();
     });
