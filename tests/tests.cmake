@@ -12899,8 +12899,8 @@ set_tests_properties(gui_nested_lifetime_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Net Scheduler on CanonWindow (RFC #6226): the workspace shape and canon scope,
-# the saved-geometry carry-over, the Remove box's Cancel default, and the
-# editor. Socket-free; it never touches a radio.
+# the saved-geometry carry-over, the Remove box's Cancel default, the editor
+# and the reminder banner. Socket-free; it never touches a radio.
 add_executable(net_scheduler_dialog_test
     tests/net_scheduler_dialog_test.cpp
     src/gui/NetReminderBanner.cpp
