@@ -627,7 +627,7 @@ void moxKeysFlexDigitalMode()
 }
 
 // A TCI client's over owns the DAX TX stream: DAX bridge audio that arrives
-// meanwhile is dropped as tci_active, not packetised between the TCI frames,
+// meanwhile is dropped as tci_active, not packetized between the TCI frames,
 // and the bridge gets the stream back once TCI audio stops (#7827).
 void tciAudioOwnsTheStream()
 {
@@ -1232,6 +1232,70 @@ void bridgeGateDropLogsAtInfo(bool rade)
                : "a dax_tx_mode_off bridge drop logs one info line and no warning");
 }
 
+// A tci_active drop is expected while a TCI client transmits: it logs at info,
+// like rade_active and dax_tx_mode_off, never as a warning (#7827).
+void bridgeGateTciActiveLogsAtInfo()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer tci = coordinator.registerProducer();
+    const TxCoordinator::Producer bridge = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context tciContext = coordinator.mediaContext(tci, operation);
+    const TxCoordinator::Context bridgeContext = coordinator.mediaContext(bridge, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(true);
+    // Keyed, so the TCI block itself is sent rather than logged as a drop
+    // whose line would rate-limit the tci_active one.
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.setTransmitting(true);
+    f.audio.feedTciTxAudio(pcm, tciContext);
+    bridgeGateInfos = 0;
+    bridgeGateWarnings = 0;
+    QLoggingCategory::setFilterRules(QStringLiteral("aether.dax.info=true"));
+    const QtMessageHandler previous = qInstallMessageHandler(
+        [](QtMsgType type, const QMessageLogContext&, const QString& message) {
+            if (!message.contains(QLatin1String("reason=tci_active"))) {
+                return;
+            }
+            bridgeGateInfos += type == QtInfoMsg;
+            bridgeGateWarnings += type == QtWarningMsg || type == QtCriticalMsg;
+        });
+    f.audio.feedDaxBridgeTxAudio(pcm, bridgeContext);
+    qInstallMessageHandler(previous);
+    QLoggingCategory::setFilterRules(QString());
+    f.audio.setTransmitting(false);
+    f.audio.setRadioTransmitting(false, false);
+    std::printf("    tci_active lines: %d info, %d warning\n", bridgeGateInfos, bridgeGateWarnings);
+    check(bridgeGateInfos == 1 && bridgeGateWarnings == 0,
+          "a tci_active bridge drop logs one info line and no warning");
+}
+
+// Only a TCI frame its over admits holds the bridge off. A frame that arrives
+// with no live context (its over already closed) is dropped downstream as
+// no_tx_context and must not open the tci_active window (#7827).
+void tciFrameWithoutAnOverDoesNotHoldTheBridge()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer bridge = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context bridgeContext = coordinator.mediaContext(bridge, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setDaxTxMode(true);
+    f.audio.feedTciTxAudio(pcm, TxCoordinator::Context{});
+    f.audio.feedDaxBridgeTxAudio(pcm, bridgeContext);
+    const int tciActive = f.audio.daxTxFeedDiagnostics().value("dropped").toObject().value("tci_active").toInt();
+    std::printf("    TCI frame with no over, then a bridge block: tci_active %d\n", tciActive);
+    check(tciActive == 0, "a TCI frame its over did not admit does not hold the bridge off");
+}
+
 // The counts run from app start. One good over must not hide a failing one:
 // the audio stage is judged on the most recent block (#4640).
 void chainJudgesTheLatestAudio()
@@ -1549,6 +1613,7 @@ int main(int argc, char** argv)
     chainNamesFirstMissingStage(); chainNamesTheBridgeGate(); chainIgnoresBridgeAudioUnderRade(); chainIgnoresBridgeAudioDuringTciOver();
     queuedBridgeGates(); chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
     bridgeGateDropLogsAtInfo(true); bridgeGateDropLogsAtInfo(false);
+    bridgeGateTciActiveLogsAtInfo(); tciFrameWithoutAnOverDoesNotHoldTheBridge();
     chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }

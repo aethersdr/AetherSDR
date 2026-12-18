@@ -823,7 +823,9 @@ speaker buffer and clamps the result.
 
 ```mermaid
 flowchart TD
-    A["VirtualAudioBridge / PipeWire / TCI<br/>DAX TX audio"] --> B["AudioEngine::feedDaxTxAudio()<br/>float32 PCM"]
+    A["VirtualAudioBridge / PipeWire<br/>DAX TX audio"] --> B["AudioEngine::feedDaxTxAudio()<br/>float32 PCM"]
+    T["TciServer<br/>TCI TX audio"] --> U["AudioEngine::feedTciTxAudio()<br/>float32 PCM"]
+    U --> C
     B --> C["Client voice DSP bypassed"]
     C --> D["DAX/TCI pcMicLevelChanged<br/>all float samples"]
     D --> E{"Route"}
@@ -840,8 +842,9 @@ TCI audio must not be modified by those voice effects.
 
 ### Input format assumptions
 
-The DAX TX bridge and TCI path feed `AudioEngine::feedDaxTxAudio()` with float32
-PCM:
+The DAX TX bridge feeds `AudioEngine::feedDaxTxAudio()` and the TCI path feeds
+`AudioEngine::feedTciTxAudio()`, both with float32 PCM. Both run the same body;
+while TCI frames arrive, bridge blocks are dropped as `tci_active` (#7827):
 
 - macOS `VirtualAudioBridge` shared memory uses 24 kHz stereo float32 rings for
   RX and TX.

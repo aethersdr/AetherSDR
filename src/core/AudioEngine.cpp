@@ -10649,7 +10649,11 @@ void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordina
 
 void AudioEngine::feedTciTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
-    if (!inPcm.isEmpty() && !(m_wsprBeacon && m_wsprBeacon->isActive())) {
+    // Only a frame its over admits opens the window, the same rule as
+    // m_tciAudioTimer: a frame still queued after its over closed is dropped
+    // downstream as no_tx_context and must not hold the bridge off.
+    if (!inPcm.isEmpty() && !(m_wsprBeacon && m_wsprBeacon->isActive())
+        && context.permitsDispatch(TxCoordinator::monotonicMs())) {
         m_tciTxSourceTimer.start();
     }
     feedExternalTxAudio(inPcm, context);
@@ -10659,7 +10663,7 @@ void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::C
 {
     // A TCI client feeding this over owns the TX stream. Audio from the DAX
     // bridge meanwhile (on Linux, AetherSDR's own receive audio when its RX
-    // output is the aethersdr-tx device) would otherwise be packetised in
+    // output is the aethersdr-tx device) would otherwise be packetized in
     // between the TCI frames, and the radio plays both in turn (#7827).
     if (m_tciTxSourceTimer.isValid() && m_tciTxSourceTimer.elapsed() < kTciAudioActiveWindowMs) {
         if (!inPcm.isEmpty()) {

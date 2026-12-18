@@ -5968,11 +5968,11 @@ void TciServer::prepareTxAudio()
     // network instead of its mic jack. A host-modulating backend (HL2) has no
     // such stream and no such command set: its modulator is AudioEngine's, so
     // arranging a radio-side route here would send Flex text at a radio that
-    // does not speak it. AudioEngine::feedDaxTxAudio routes to the local
+    // does not speak it. AudioEngine::feedTciTxAudio routes to the local
     // modulator on that backend and never reaches the VITA-49 packetizers.
     if (m_model && !hostModulatingBackend()) {
         // Always dax=1 for TCI TX. The DaxTxLowLatency flag only controls
-        // VITA-49 packet format (PCC 0x03E3 vs 0x0123 in feedDaxTxAudio);
+        // VITA-49 packet format (PCC 0x03E3 vs 0x0123 in feedTciTxAudio);
         // both formats require dax=1 so the radio routes the dax_tx stream
         // to the modulator. Sending dax=0 keeps the radio on the physical
         // mic and silently discards every dax_tx packet. — fw v1.4.0.0

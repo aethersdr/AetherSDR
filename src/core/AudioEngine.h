@@ -848,6 +848,7 @@ signals:
     // (QsoRecorder::feedTxAudio, #3556). Emitted on the audio thread. `source` is the
     // origin (contract in TxAudioSource.h):
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
+    //   feedTciTxAudio,
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
     //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
     //   startWsprPump    -> EngineGenerated (unattended)
@@ -1595,7 +1596,8 @@ private:
     QElapsedTimer m_lastAudioFeedTime;
     static constexpr qint64 kAudioLivenessTimeoutMs = 15000;
 
-    // TCI client active-audio gate: started on every feedDaxTxAudio() frame
+    // TCI client active-audio gate: started on every admitted feedTciTxAudio()
+    // or feedDaxTxAudio() frame
     // so onTxAudioReady() can step the local mic capture aside while a TCI
     // client is feeding TX audio. Otherwise both paths emit txPacketReady
     // concurrently and the higher-rate mic stream drowns out the TCI tone
@@ -1605,8 +1607,8 @@ private:
     static constexpr qint64 kTciAudioActiveWindowMs = 200;
     // Started only by TCI frames (feedTciTxAudio), unlike m_tciAudioTimer,
     // which the DAX bridge starts too. Same window: TCI frames arrive in
-    // clumps up to ~55 ms apart, and the radio is unkeyed well within 200 ms
-    // of a TCI client's last frame. (#7827)
+    // clumps up to ~55 ms apart, so 200 ms does not reopen the stream to the
+    // bridge between clumps of one over. (#7827)
     QElapsedTimer m_tciTxSourceTimer;
     QTimer* m_wsprPumpTimer{nullptr};
     QElapsedTimer m_wsprPumpClock;
