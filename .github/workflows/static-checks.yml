@@ -194,6 +194,18 @@ jobs:
       - name: Engine/UI dependency direction
         run: python tools/check_engine_boundary.py --strict
 
+      - name: TX wire boundary and producer manifest
+        env:
+          TX_REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python tools/test_check_tx_wire.py
+          python tools/test_gen_tx_producers.py
+          python tools/check_tx_wire.py
+          if [ -n "$TX_REVIEW_BASE" ]; then
+            python tools/check_tx_wire.py --base "$TX_REVIEW_BASE"
+          fi
+          python tools/gen_tx_producers.py --check
+
       # The aetherd burndown table is generated from live gui→engine includes
       # plus its tag/status sidecars. Keep the committed catalogue synchronized
       # and require every live touchpoint to carry a valid semantic tag so the
