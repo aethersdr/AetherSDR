@@ -18,7 +18,11 @@ class PropDashboardDialog : public PersistentDialog {
     Q_OBJECT
 
 public:
-    explicit PropDashboardDialog(PropForecastClient* client, QWidget* parent = nullptr);
+    // No builds the dialog without touching the network, for tests.
+    enum class FetchOnOpen { Yes, No };
+
+    explicit PropDashboardDialog(PropForecastClient* client, QWidget* parent = nullptr,
+                                 FetchOnOpen fetchOnOpen = FetchOnOpen::Yes);
 
 private:
     bool eventFilter(QObject* obj, QEvent* ev) override;
@@ -30,6 +34,7 @@ private:
     static QString kpColor(double kp);
 
     PropForecastClient* m_client;
+    FetchOnOpen m_fetchOnOpen{FetchOnOpen::Yes};
     QNetworkAccessManager* m_nam{nullptr};
     QTimer m_refreshTimer;
 
@@ -74,6 +79,10 @@ private:
     QLabel* m_auroraLabel{nullptr};
     QLabel* m_esNaLabel{nullptr};
     QLabel* m_esEuLabel{nullptr};
+
+public:
+    // prop_dashboard_refresh_test: the timer that refreshes an open dashboard.
+    const QTimer& refreshTimerForTest() const { return m_refreshTimer; }
 };
 
 } // namespace AetherSDR
