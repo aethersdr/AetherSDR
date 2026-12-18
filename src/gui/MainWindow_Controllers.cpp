@@ -21,6 +21,7 @@
 #include "core/KiwiSdrProtocol.h"
 #include "core/LogManager.h"
 #include "core/MidiSettings.h"
+#include "core/SerialOpenError.h"
 #include "core/UlanziDialBackend.h"
 #include "core/UlanziDialMappings.h"
 #include "AppletPanel.h"
@@ -3545,6 +3546,9 @@ void MainWindow::handleSerialConnectionState(bool open, const QString& device,
                                              int failureKind, const QString& group)
 {
     const auto kind = static_cast<SerialOpenFailureKind>(failureKind);
+    // A failed open() always follows the close of any open port, so a failure
+    // arriving while the port shows open is a device loss.
+    const bool wasOpen = m_serialPortOpen;
     m_serialPortOpen = open;
     m_serialPortDevice = device;
     if (open || kind == SerialOpenFailureKind::None) {
@@ -3562,19 +3566,21 @@ void MainWindow::handleSerialConnectionState(bool open, const QString& device,
         failure.error = error;
         failure.nativeCode = nativeCode;
         failure.group = group;
-        m_serialPortError = serialOpenFailureSummary(failure);
+        const SerialFailureText text = serialFailureText(failure, wasOpen);
+        m_serialPortError = text.summary;
         m_serialPortErrorCode = nativeCode;
         m_serialPortFailureKind = failureKind;
         m_serialPortGroup = group;
 
         if (!device.isEmpty())
-            showSerialOpenError(failure);
+            showSerialOpenError(failure, text.title, text.summary);
     }
     if (m_radioSetupDialog)
         m_radioSetupDialog->setSerialPortConnectionStatus(open, device, m_serialPortError);
 }
 
-void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
+void MainWindow::showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                                     const QString& summary)
 {
     // Replace, never stack: two queued loadSettings() can both fail before
     // the withdrawn request reaches the worker.
@@ -3583,7 +3589,6 @@ void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
 
     QWidget* parent = (m_radioSetupDialog && m_radioSetupDialog->isVisible())
         ? static_cast<QWidget*>(m_radioSetupDialog.data()) : this;
-    const QString title = QStringLiteral("Serial Port Open Failed");
     auto* box = new FramelessMessageBox(parent);
     box->setObjectName(QStringLiteral("serialOpenErrorDialog"));
     box->setAttribute(Qt::WA_DeleteOnClose);
@@ -3591,12 +3596,11 @@ void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
     box->setWindowTitle(title);
     // Plain text: the error and device path come from the OS, not from us.
     box->setTextFormat(Qt::PlainText);
-    box->setText(serialOpenFailureSummary(failure) + QStringLiteral("\n\n")
-                 + serialOpenFailureAdvice(failure));
+    box->setText(summary + QStringLiteral("\n\n") + serialOpenFailureAdvice(failure));
     // Selectable so the commands can be copied. They are only shown, never run.
     box->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     box->setAccessibleName(title);
-    box->setAccessibleDescription(serialOpenFailureSummary(failure));
+    box->setAccessibleDescription(summary);
     box->setStandardButtons(QMessageBox::Ok);
     box->setDefaultButton(QMessageBox::Ok);
     m_serialOpenErrorBox = box;

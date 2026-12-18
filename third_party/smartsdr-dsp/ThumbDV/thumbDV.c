@@ -128,8 +128,6 @@ static _Thread_local char _thumbDV_last_error[512] = "Unknown ThumbDV error";
 #endif
 static BOOL _latency_timer_notice_emitted = FALSE;
 
-//static void * _thumbDV_readThread( void * param );
-
 BOOL allowedToRead = TRUE;
 
 static void _thumbDVSetReadAllowed( BOOL allowed )
@@ -1328,13 +1326,38 @@ static BOOL _drainReadSemaphore( void )
     }
 }
 
+static void * _thumbDV_readThread( void * param );
+
+static BOOL _startReadThread( FT_HANDLE handle )
+{
+    _thumbDVSetReadAllowed( TRUE );
+    const int status = pthread_create( &_read_thread, NULL, &_thumbDV_readThread, handle );
+    if ( status != 0 ) {
+        _thumbDVSetReadAllowed( FALSE );
+        _thumbDVSetLastError( "Unable to start the ThumbDV reader: %s", strerror( status ) );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void _stopReadThread( void )
+{
+    _thumbDVSetReadAllowed( FALSE );
+    sem_post( &_read_sem );
+    const int status = pthread_join( _read_thread, NULL );
+    if ( status != 0 ) {
+        output( "AETHER_DV_ERROR Unable to stop the ThumbDV reader: %s\n", strerror( status ) );
+        exit( 3 );
+    }
+}
+
 static void _connectSerial( FT_HANDLE * ftHandle, BOOL initial_connection )
 {
     output("ConnectSerial\n");
 
     do {
-        if ( _openSerialOnce( ftHandle ) && _initializeSerial( *ftHandle ) ) {
-            output( "AETHER_DV_DEVICE state=connected\n" );
+        if ( _openSerialOnce( ftHandle ) && _initializeSerial( *ftHandle ) &&
+             _startReadThread( *ftHandle ) ) {
             return;
         }
 
@@ -1356,7 +1379,7 @@ static void _connectSerial( FT_HANDLE * ftHandle, BOOL initial_connection )
 
 static void * _thumbDV_readThread( void * param )
 {
-    FT_HANDLE handle = *(FT_HANDLE *) param;
+    FT_HANDLE handle = param;
 
     prctl(PR_SET_NAME, "DV-Read");
 
@@ -1385,6 +1408,12 @@ static void * _thumbDV_readThread( void * param )
     return 0;
 }
 
+static void _publishConnected( FT_HANDLE * handle )
+{
+    sched_waveform_setHandle( handle );
+    output( "AETHER_DV_DEVICE state=connected\n" );
+}
+
 static void * _thumbDV_connectThread( void * param )
 {
     int ret;
@@ -1394,6 +1423,7 @@ static void * _thumbDV_connectThread( void * param )
 
     FT_HANDLE * sharedHandle = (FT_HANDLE *)param;
     FT_HANDLE handle = *sharedHandle;
+    _publishConnected( &handle );
 
     while ( !_connectThreadAbort ) {
 
@@ -1420,10 +1450,7 @@ static void * _thumbDV_connectThread( void * param )
             *sharedHandle = NULL;
             sched_waveform_setHandle(&handle);
 
-            //clear out read buffer and stop read thread
-            _thumbDVSetReadAllowed( FALSE );
-            sem_post(&_read_sem);
-            pthread_join( _read_thread, NULL );
+            _stopReadThread();
 
             thumbDV_flushLists();
             if ( !_drainReadSemaphore() ) {
@@ -1444,11 +1471,7 @@ static void * _thumbDV_connectThread( void * param )
             _connectSerial(&handle, FALSE);
             _thumbDVResetRequestGenerations();
             *sharedHandle = handle;
-            sched_waveform_setHandle(&handle);
-
-            //Start read thread again
-            _thumbDVSetReadAllowed( TRUE );
-            pthread_create( &_read_thread, NULL, &_thumbDV_readThread, sharedHandle );
+            _publishConnected( &handle );
         }
     }
     return NULL;
@@ -1458,7 +1481,11 @@ void thumbDV_init( FT_HANDLE * handle ) {
     pthread_rwlock_init( &_encoded_list_lock, NULL );
     pthread_rwlock_init( &_decoded_list_lock, NULL );
 
-    sem_init(&_read_sem, 0, 0);
+    if ( sem_init( &_read_sem, 0, 0 ) != 0 ) {
+        output( "AETHER_DV_ERROR Unable to initialize the ThumbDV read queue: %s\n",
+                strerror( errno ) );
+        exit( 3 );
+    }
 
     pthread_mutex_lock( &_request_generation_lock );
     memset( &_encoded_requests, 0, sizeof( _encoded_requests ) );
@@ -1484,15 +1511,19 @@ void thumbDV_init( FT_HANDLE * handle ) {
     pthread_rwlock_unlock( &_decoded_list_lock );
 
     _connectSerial(handle, TRUE);
-    sched_waveform_setHandle(handle);
-
-    pthread_create( &_connect_thread, NULL, &_thumbDV_connectThread, handle );
-    pthread_create( &_read_thread, NULL, &_thumbDV_readThread, handle );
-
     struct sched_param fifo_param;
     fifo_param.sched_priority = 30;
     pthread_setschedparam( _read_thread, SCHED_FIFO, &fifo_param );
 
+    const int status = pthread_create( &_connect_thread, NULL, &_thumbDV_connectThread, handle );
+    if ( status != 0 ) {
+        _stopReadThread();
+        FT_Close( *handle );
+        *handle = NULL;
+        output( "AETHER_DV_ERROR Unable to start the ThumbDV connection monitor: %s\n",
+                strerror( status ) );
+        exit( 3 );
+    }
 }
 
 #ifdef AETHER_DSTAR_TESTING

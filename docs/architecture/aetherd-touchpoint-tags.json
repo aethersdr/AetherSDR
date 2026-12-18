@@ -779,6 +779,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/SerialOpenError.h": {
+  "tag": "ui-support",
+  "note": "Serial PTT/CW port failure classification and its operator wording (open failure vs. device lost while open, advice text); pure logic beside SerialPortController, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/SerialPortController.h": {
   "tag": "ui-support",
   "note": "USB-serial DTR/RTS PTT + CTS/DSR/DCD key/paddle input; local hardware I/O device, emits intent only",

@@ -1754,6 +1754,30 @@ if((UNIX OR WIN32) AND ENABLE_DSTAR)
     add_test(NAME thumbdv_queue_test COMMAND thumbdv_queue_test)
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(thumbdv_worker_start_test
+            tests/thumbdv_worker_start_test.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV/thumbDV.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/hal_buffer.c
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface/utils.c)
+        target_compile_definitions(thumbdv_worker_start_test PRIVATE _DEFAULT_SOURCE)
+        target_include_directories(thumbdv_worker_start_test BEFORE PRIVATE
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/compat
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/include
+            ${DIGITAL_VOICE_WAVEFORM_DIR}
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/SmartSDR_Interface
+            ${DIGITAL_VOICE_WAVEFORM_DIR}/ThumbDV)
+        target_link_libraries(thumbdv_worker_start_test PRIVATE Threads::Threads)
+        target_link_options(thumbdv_worker_start_test PRIVATE
+            LINKER:--wrap=sem_init
+            LINKER:--wrap=pthread_create
+            LINKER:--wrap=pthread_join
+            LINKER:--wrap=pthread_setschedparam
+            LINKER:--wrap=usleep
+            LINKER:--wrap=output
+            LINKER:--wrap=exit)
+        aether_enable_digital_voice_test_sanitizers(thumbdv_worker_start_test)
+        add_test(NAME thumbdv_worker_start_test COMMAND thumbdv_worker_start_test)
+
         # Exercise the Darwin shim with injected terminal operations and no device.
         add_executable(thumbdv_darwin_baud_test
             tests/thumbdv_darwin_baud_test.c
@@ -6200,8 +6224,9 @@ add_test(NAME serial_port_combo_test COMMAND serial_port_combo_test)
 set_tests_properties(serial_port_combo_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# Serial PTT/CW open-failure classification and advice (#6972): pure logic
-# with an injected device probe, so the permission case runs under root CI.
+# Serial PTT/CW open-failure classification and advice (#6972), and the wording
+# of a device lost while open (#7581): pure logic with an injected device
+# probe, so the permission case runs under root CI.
 add_executable(serial_open_error_test
     tests/serial_open_error_test.cpp
     src/core/SerialOpenError.cpp
@@ -6211,7 +6236,9 @@ target_link_libraries(serial_open_error_test PRIVATE Qt6::Core)
 add_test(NAME serial_open_error_test COMMAND serial_open_error_test)
 
 # Serial PTT/CW controller state and session intent (#6972). A missing path
-# in a private temporary directory exercises the failure without opening a port.
+# in a private temporary directory exercises a failed open. On Linux a kernel
+# pseudo-terminal, hung up by closing its master, stands in for an unplugged
+# adapter (#7581); no socket, peer process or serial hardware.
 if(TARGET Qt6::SerialPort)
     add_executable(serial_open_state_test tests/serial_open_state_test.cpp)
     target_include_directories(serial_open_state_test PRIVATE src tests)
@@ -11086,6 +11113,7 @@ add_executable(connection_workspace_test
     $<TARGET_OBJECTS:aether_test_connection_panel>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(connection_workspace_test PRIVATE src tests)
 target_link_libraries(connection_workspace_test PRIVATE aethercore Qt6::Widgets Qt6::Test)

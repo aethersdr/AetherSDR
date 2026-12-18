@@ -84,6 +84,7 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.canon.category.violet", QString("#c4a1ff"));
     m_tokens.insert("color.canon.control", QString("#12233a"));
     m_tokens.insert("color.canon.cyan", QString("#5de3ff"));
+    m_tokens.insert("color.canon.danger", QString("#ff4d4d"));
     m_tokens.insert("color.canon.grid", QString("#0978aad2"));
     m_tokens.insert("color.canon.ground", QString("#060b13"));
     m_tokens.insert("color.canon.ink", QString("#eaf2fb"));
