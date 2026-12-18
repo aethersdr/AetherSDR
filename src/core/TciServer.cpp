@@ -6489,6 +6489,9 @@ void TciServer::onRadioTransmittingChanged(bool transmitting)
     const bool changed = transmitting != m_lastRadioTx;
     m_lastRadioTx = transmitting;
 
+    if (changed) {
+        m_io->post([io = m_io.get()] { io->resetStreamPacketCounts(); });
+    }
     if (changed && !transmitting) {
         // Same as the S-meter on un-key: the next over starts from rest, not
         // from the last over's held reading.
@@ -7253,8 +7256,9 @@ void TciServer::onWaterfallRowReady(quint32 streamId, const QVector<float>& bins
     }
 
     // TciAudioHeader (64 bytes) + float32 dBm bins.
-    // type=4 (SPECTRUM, AetherSDR extension — not in TCI spec v2.0).
-    // reserved[0] = low edge in Hz, reserved[1] = high edge in Hz.
+    // type=4 (SPECTRUM, frozen AetherSDR extension; TCI 2.1 assigns 4 to LINEOUT_STREAM, #7474).
+    // The legacy spectrum extension carries its edges in words 8 and 9.
+    // Word 8 serves as the packet counter only in RX_AUDIO and TX_CHRONO.
     QByteArray frame(static_cast<int>(sizeof(TciAudioHeader)) + nBins * static_cast<int>(sizeof(float)),
                      Qt::Uninitialized);
 
@@ -7264,8 +7268,8 @@ void TciServer::onWaterfallRowReady(quint32 streamId, const QVector<float>& bins
     hdr.length      = static_cast<quint32>(nBins);
     hdr.type        = 4;      // SPECTRUM (AetherSDR extension)
     hdr.channels    = 1;
-    hdr.reserved[0] = static_cast<quint32>(lowMhz  * 1'000'000.0);
-    hdr.reserved[1] = static_cast<quint32>(highMhz * 1'000'000.0);
+    hdr.count       = static_cast<quint32>(lowMhz  * 1'000'000.0);
+    hdr.reserved[0] = static_cast<quint32>(highMhz * 1'000'000.0);
     std::memcpy(frame.data(), &hdr, sizeof(hdr));
 
     auto* dst = reinterpret_cast<float*>(frame.data() + sizeof(hdr));
