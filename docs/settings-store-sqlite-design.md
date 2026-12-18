@@ -86,7 +86,7 @@ refuses, the user sees a notice. It never "repairs" the file downward.
 ## Upgrade migration (XML → SQLite)
 
 Automatic and silent on first launch, inside `AppSettings::load()`. Governing
-rules: the XML is never modified or deleted; the DB is never trusted until the
+rules: the XML is preserved except for credential cleanup; the DB is never trusted until the
 import transaction commits.
 
 1. The XML-era recovery ladder runs first (promote a validated `.tmp`, fall

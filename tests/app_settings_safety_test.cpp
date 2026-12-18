@@ -540,6 +540,18 @@ void testAlreadyMigratedCredentialCleanup()
     expect(settings.loadNotice().isEmpty() && readFile(xmlPath()) == scrubbed,
            "the resumed scrub recognizes its own previous replacement");
 
+    settings.reset();
+    const QDir backups(SettingsPaths::backupsDir());
+    const QStringList cleaned = backups.entryList({QStringLiteral("*-postscrub.db")}, QDir::Files);
+    expect(!cleaned.isEmpty() && SettingsDatabase::verifyBackupFile(backups.filePath(cleaned.first())),
+           "a verified backup carries the finalized scrub hash");
+    expect(writeFile(dbPath(), QByteArray("not a database")), "corrupt the database after cleanup");
+    settings.load();
+    expect(settings.loadNotice().contains(QStringLiteral("restored from"))
+               && !settings.loadNotice().contains(QStringLiteral("older AetherSDR"))
+               && settings.value(QStringLiteral("Theme")).toString() == QStringLiteral("Light"),
+           "recovery restores the current settings and reports the restore instead of a downgrade");
+
     const QByteArray downgrade =
         "<Settings><Theme>Sepia</Theme><MqttPass>DOWNGRADE-SECRET</MqttPass></Settings>";
     expect(writeFile(xmlPath(), downgrade), "an older version changes the legacy snapshot");

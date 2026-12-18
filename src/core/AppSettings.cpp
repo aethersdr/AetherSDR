@@ -576,7 +576,13 @@ void AppSettings::load()
             return;
         }
 
+        const QString previousHash = m_db->metaValue(kSourceHash);
         scrubLegacyXmlArtifacts();
+        // Recovery must pair the cleaned snapshot with its finalized digest.
+        if (m_db->metaValue(kSourceHash) != previousHash
+            && !writeRollingBackup(QStringLiteral("postscrub")).isEmpty()) {
+            pruneBackups(QStringLiteral("postscrub"), 1);
+        }
 
         // Snapshot-only downgrade contract: if an older binary modified the
         // frozen XML after migration, tell the user once that those changes
@@ -599,7 +605,7 @@ void AppSettings::load()
                 QString error;
                 legacyEdited = readSettingsFile(xmlPath, ignoredApp, ignoredStation, ignoredName, error);
             }
-            if (legacyEdited) {
+            if (legacyEdited && loadNotice().isEmpty()) {
                 QWriteLocker locker(&m_lock);
                 m_loadNotice = QStringLiteral(
                     "Settings changed by an older AetherSDR version were not "
