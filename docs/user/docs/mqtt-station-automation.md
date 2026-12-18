@@ -171,12 +171,18 @@ The build has no keychain support, so the password is kept for the current sessi
 
 ### The applet shows "Keychain unavailable: password not loaded"
 
-AetherSDR could not read the broker password from the OS keychain. Access was denied, or the keychain is locked or unavailable. MQTT turns off instead of connecting without the password. It stays enabled in your settings, so the next launch tries again.
+The OS keychain reported an error while reading the broker password. MQTT turns off instead of connecting without the password. It stays enabled in your settings, so the next launch tries again.
 
 This only happens when a **User** is set. Without one, no password is sent, so MQTT connects to a broker that needs no login even when the keychain can't be read.
 
 1. Unlock the keychain, or allow AetherSDR access when your system asks.
 2. Click the MQTT applet's button, which reads **Off**, to turn MQTT back on. AetherSDR reads the keychain again and connects.
+
+On GNOME Keyring, dismissing the unlock prompt can look like a missing
+password. In that case MQTT can attempt to connect without a password.
+Unlock the keyring and reopen **Settings → MQTT...** to load the password,
+then click **Apply**. Leaving an empty password field untouched does not
+delete the stored password.
 
 ## See also
 

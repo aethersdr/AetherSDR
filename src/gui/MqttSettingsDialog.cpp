@@ -207,7 +207,7 @@ void MqttSettingsDialog::buildUi()
     m_passEdit->setEchoMode(QLineEdit::Password);
     m_passEdit->setObjectName(QStringLiteral("mqttPassword"));
     m_passEdit->setAccessibleName(tr("MQTT broker password"));
-    connect(m_passEdit, &QLineEdit::textEdited, this, [this] { m_passwordEdited = true; });
+    connect(m_passEdit, &QLineEdit::textChanged, this, [this] { m_passwordEdited = true; });
     form->addRow(tr("Password:"), m_passEdit);
 
     m_tlsCheck = new QCheckBox(tr("Use TLS"));
@@ -404,7 +404,7 @@ void MqttSettingsDialog::saveSettings()
     AppSettings::instance().save();
     // Until the keychain read has filled the field, or the operator has
     // edited it, an empty field says nothing about the stored password.
-    if (m_passwordLoaded || m_passwordEdited) {
+    if (m_passwordEdited || (m_passwordLoaded && !m_passEdit->text().isEmpty())) {
         savePasswordToKeychain(m_passEdit->text());
         emit passwordSaved(m_passEdit->text());
     }
@@ -535,6 +535,7 @@ void MqttSettingsDialog::loadPasswordFromKeychain()
             if (!m_passwordEdited) {
                 auto* read = static_cast<QKeychain::ReadPasswordJob*>(j);
                 m_passEdit->setText(read->textData());
+                m_passwordEdited = false;
             }
             m_passwordLoaded = true;
         } else if (j->error() == QKeychain::EntryNotFound) {

@@ -293,6 +293,22 @@ int main(int argc, char** argv)
               "a failed keychain read turned MQTT without a User Off");
         check(!showsStatus(applet, QStringLiteral("Keychain unavailable: password not loaded")),
               "a failed keychain read said the password was not loaded for MQTT without a User");
+        if (enableBtn) {
+            enableBtn->click();
+            MqttConnectionConfig withUser = defaultConfig;
+            withUser.username = QStringLiteral("operator");
+            saveMqttConnectionConfig(withUser);
+            enableBtn->click();
+            check(connectSpy.count() == 1 && QKeychain::TestControl::readStartCount == 2,
+                  "a later authenticated connection must retry the failed anonymous read");
+            if (QKeychain::TestControl::pendingRead) {
+                completePendingRead(QStringLiteral("stored"));
+                QCoreApplication::processEvents();
+                check(connectSpy.count() == 2 && connectSpy.last().at(3).toString() == QStringLiteral("stored"),
+                      "retry must use the recovered password");
+            }
+            saveMqttConnectionConfig(defaultConfig);
+        }
     }
     saveMqttConnectionEnabled(false);
 
@@ -369,6 +385,31 @@ int main(int argc, char** argv)
                       && passwordSpy.first().at(0).toString() == QStringLiteral("typed"),
                   "MQTT Settings did not save the password the operator typed");
         }
+    }
+
+    QKeychain::TestControl::reset();
+    {
+        MqttSettingsDialog dialog;
+        auto* field = dialog.findChild<QLineEdit*>(QStringLiteral("mqttPassword"));
+        if (field && QKeychain::TestControl::pendingRead) {
+            field->setText(QStringLiteral("replacement"));
+            completePendingRead(QStringLiteral("old"));
+            QCoreApplication::processEvents();
+            clickApply(dialog);
+            check(wroteStoredPassword(QStringLiteral("replacement")),
+                  "a late read replaced a password set without a key event");
+        } else {
+            check(false, "expected a pending dialog read");
+        }
+    }
+
+    QKeychain::TestControl::reset();
+    {
+        MqttSettingsDialog dialog;
+        failPendingRead(QKeychain::EntryNotFound);
+        QCoreApplication::processEvents();
+        clickApply(dialog);
+        check(storedPasswordUntouched(), "an untouched missing entry must not cause a delete");
     }
 
     // 11. After a failed keychain read the field says nothing about the

@@ -279,10 +279,10 @@ void MqttApplet::requestConnectFromSettings()
     updateStatus("Connecting", false);
 }
 
-void MqttApplet::finishPasswordLoad()
+void MqttApplet::finishPasswordLoad(bool loaded)
 {
     m_passwordLoadInFlight = false;
-    m_passwordLoaded = true;
+    m_passwordLoaded = loaded;
     if (!m_restoreConnectPending) {
         return;
     }
@@ -362,7 +362,8 @@ void MqttApplet::loadPasswordFromKeychain()
             // Without a User the password is never sent (MqttClient), so an
             // unauthenticated broker still connects.
             if (loadMqttConnectionConfig().username.isEmpty()) {
-                finishPasswordLoad();
+                // Retry the read on the next enable if a User is added.
+                finishPasswordLoad(false);
                 return;
             }
             // With a User, the keychain could not be read, which is not "no
