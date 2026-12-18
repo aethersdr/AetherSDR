@@ -68,6 +68,10 @@ struct RadioInfo {
     QString nickname;
     QString callsign;
     QHostAddress address;
+    // Optional unresolved hostname (e.g. "ic-705.local") preserved alongside
+    // `address` so reconnects can re-resolve DNS instead of retrying a stale IP.
+    // Empty for IP-only and LAN-discovered radios.
+    QString hostname;
     quint16 port{4992};
     QString status;         // "Available" | "In_Use" | etc.
     int maxLicensedVersion{0};
@@ -98,6 +102,17 @@ struct RadioInfo {
     QStringList guiClientPrograms;
     QStringList guiClientIps;
     QStringList guiClientHosts;
+
+    QString connectHost() const {
+        if (!hostname.isEmpty()) {
+            return hostname;
+        }
+        return address.isNull() ? QString() : address.toString();
+    }
+
+    bool hasConnectTarget() const {
+        return !hostname.isEmpty() || !address.isNull();
+    }
 
     QString displayName() const {
         QString suffix;

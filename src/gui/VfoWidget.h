@@ -61,6 +61,8 @@ public:
 #ifdef HAVE_CW_RX_BACKENDS
     void refreshCwDecoderControls();
 #endif
+    // Why Zero Beat cannot act on this slice now; empty when it can.
+    void setZeroBeatUnavailableReason(const QString& reason);
 
     void setSlice(SliceModel* slice);
     int boundSliceId() const;
@@ -848,6 +850,8 @@ private:
     QPushButton* m_autotuneOnceBtn{nullptr};
     QPushButton* m_autotuneLoopBtn{nullptr};
     QPushButton* m_zeroBeatBtn{nullptr};
+    QString      m_zeroBeatUnavailableReason;
+    void applyZeroBeatState();
     bool         m_cwAutotuneLicensed{false};
     bool         m_hasExtendedDsp{false};
     // Whether the RADIO runs its own NR/NB/ANF (RadioCapabilities::

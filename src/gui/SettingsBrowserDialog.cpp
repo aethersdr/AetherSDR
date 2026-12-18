@@ -971,7 +971,10 @@ void SettingsBrowserDialog::addKey()
     }
     auto& s = AppSettings::instance();
     // A row the browser would mask is a credential, by its name or its value.
-    if (SettingsSanitizer::hidesSecret(key, valueEdit->text())) {
+    const QString previousValue = scope.kind == ScopeKind::App
+                               ? s.value(key).toString() : s.stationValue(key).toString();
+    if (SettingsSanitizer::hidesSecret(key, previousValue)
+        || SettingsSanitizer::hidesSecret(key, valueEdit->text())) {
         showNotice(this, "Credential Refused", QString::fromUtf8(kCredentialRefusedText));
         return;
     }

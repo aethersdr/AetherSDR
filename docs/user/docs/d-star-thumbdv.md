@@ -26,6 +26,10 @@ AetherSDR can operate D-STAR digital voice on a FlexRadio using a **ThumbDV** or
   - **Windows:** the ThumbDV appears as a `COMn` port. The helper opens it exclusively, so close any other program using it. The installer adds the helper's firewall rule.
   - **macOS:** the ThumbDV appears as `/dev/cu.usbserial-*`.
 
+The helper configures the serial port automatically. It tries 460,800 baud
+with RTS/CTS first, then 230,400 baud without hardware flow control for early
+ThumbDV units.
+
 ## Setup
 
 Open **Tools → Waveforms...** and find the **D-STAR** card under **Local Digital Voice**.
@@ -37,7 +41,7 @@ Open **Tools → Waveforms...** and find the **D-STAR** card under **Local Digit
 | **Station and routing** | **MYCALL**, **Suffix**, **URCALL**, **RPT1**, **RPT2** and a 20-character **Message**. |
 | **Advanced** | The helper's executable path. Leave it blank to use the bundled helper. |
 
-- A ThumbDV is only saved once it has answered with a valid DV3000 reply, so a wrong serial port is never remembered by mistake.
+- AetherSDR automatically selects a ThumbDV after it acknowledges reset and reports an AMBE-3000 product ID. USB information helps AetherSDR find ports to check. The same reset and product-ID checks apply when you start D-STAR with a manually selected port and when the helper reconnects.
 - **MYCALL** defaults to the radio's callsign. It must be 3–8 letters and digits, containing at least one of each. Suffix, routing and message fields are checked before the helper starts, so a malformed header is never transmitted.
 - The default route is **CQCQCQ / DIRECT / DIRECT** (URCALL / RPT1 / RPT2).
 
@@ -52,6 +56,7 @@ Only one digital-voice slice can be active at a time.
 ### The D-STAR tab in AetherModem
 
 Open **Tools → AetherModem...** and select the **D-STAR** tab. The header shows the service state, which slice is in DSTR (or **No DSTR slice**), and a **Start / Stop** button for the service.
+The helper begins processing D-STAR audio after the radio accepts the waveform setup and the helper's UDP port.
 
 **Station & Route**
 
@@ -65,6 +70,7 @@ Open **Tools → AetherModem...** and select the **D-STAR** tab. The header show
 | **Advanced route details** | The raw **URCALL**, **RPT1** and **RPT2** fields, plus the helper executable. |
 
 **Voice Service** shows the vocoder (**ThumbDV / DV3000**), the **ThumbDV device** with **Refresh**, and **Autostart at launch**.
+Use **Stop** to end the local service while it is starting or running.
 
 **D-STAR Traffic** logs D-STAR activity (station, destination, URCALL / RPT1 / RPT2 and slice). Use the search box to filter it, or clear it. Below the log, type a **TX MESSAGE** of up to 20 characters and click **Set TX Message**; the **ACTIVE** line shows the message currently being sent.
 
@@ -74,6 +80,10 @@ The footer shows the **MODEM** state, the **ROUTE** and recent **ACTIVITY**.
 
 - D-STAR is sent **only when you key the DSTR slice** (MOX, PTT or VOX). AetherSDR never keys the radio to start the service.
 - A **TUNE** carrier stays a plain tune carrier; the helper does not send D-STAR data during TUNE.
+
+If the ThumbDV falls behind and its request queue fills, D-STAR skips new
+voice frames until the vocoder catches up. Frames already submitted retain
+their order.
 
 ### Controllers and shortcuts
 
@@ -95,10 +105,14 @@ The build has no `aether-dv-waveform` helper, or the connected radio has no wave
 
 ### The D-STAR service will not start
 
-You are connected over SmartLink, which the helper does not support, or MYCALL is missing or invalid.
+Check your connection and **MYCALL** first.
 
 1. Connect to the radio directly on your network instead of through SmartLink.
 2. Check **MYCALL**: 3–8 letters and digits, with at least one of each.
+
+If the service reports a ThumbDV initialization error, the device did not
+confirm its setup. Unplug and reconnect the ThumbDV, then try starting the
+service again.
 
 ### The ThumbDV is "in use"
 
@@ -114,6 +128,11 @@ Your user has no permission on the serial device.
 1. Install the official package, which adds the udev rule `70-aethersdr-thumbdv.rules`.
 2. Unplug and replug the ThumbDV.
 3. On systems without systemd-logind, add yourself to `dialout` or `uucp`, then log out and back in.
+
+### A ThumbDV voice reply error appears during operation
+
+The helper reconnects the vocoder automatically. If the error keeps recurring,
+unplug and reconnect the ThumbDV, then start the D-STAR service again.
 
 ## See also
 

@@ -6885,6 +6885,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     w->setAntennaList(m_radioModel.antennaList());
     w->setTransmitModel(&m_radioModel.transmitModel());
     applyTuningIndicator(); // a new or moved flag of the active slice gets the bar
+    applyZeroBeatAvailability();
 }
 
 void MainWindow::applyTuningIndicator()
@@ -6905,6 +6906,36 @@ void MainWindow::applyTuningIndicator()
     if (target) {
         target->setReading(m_tuningIndicator->reading());
     }
+}
+
+void MainWindow::applyZeroBeatAvailability()
+{
+    // Same test as the zeroBeatRequested handler: no decoder pitch, no retune.
+    QString reason;
+    if (m_cwDecoder.estimatedPitch() <= 0.0f) {
+        if (!CwDecodeSettings::rxEnabled()) {
+            reason = tr("Zero Beat needs the CW decoder: Decode RX is off in Radio Setup → Phone & CW");
+        } else if (!m_cwDecoder.isRunning()) {
+            reason = tr("Zero Beat needs the CW decoder, which is closed; "
+                        "change the mode away from CW and back to reopen it");
+        } else {
+            reason = tr("Zero Beat needs a CW tone; the decoder has not measured one yet");
+        }
+    }
+    // Zero Beat acts on the active slice only, so only that flag is told.
+    SliceModel* s = activeSlice();
+    SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
+    VfoWidget* target = sw ? sw->vfoWidget(s->sliceId()) : nullptr;
+    // A reconnect can reclaim the same flag without another sliceAdded.
+    // Keep its reason while the slice is temporarily outside the live map.
+    if (!target) {
+        return;
+    }
+    if (m_zeroBeatFlag && m_zeroBeatFlag != target) {
+        m_zeroBeatFlag->setZeroBeatUnavailableReason({});
+    }
+    m_zeroBeatFlag = target;
+    target->setZeroBeatUnavailableReason(reason);
 }
 
 // wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently

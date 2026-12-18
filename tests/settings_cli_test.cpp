@@ -99,6 +99,8 @@ void seedStore()
                                QStringLiteral("{\"frequencyHz\":710000"));
         raw.upsertRadioFeature(kHl2, kRadio, QStringLiteral("DamagedIdentityDoc"), 1,
                                QStringLiteral("{\"email\":\"op@example.invalid\""));
+        raw.upsertRadioFeature(kHl2, kRadio, QStringLiteral("ConnectionWorkspace"), 1,
+                               QStringLiteral(R"({"accounts":[{"id":"public-id","name":"alias@example.invalid","email":"alias@example.invalid"}]})"));
         raw.close();
     }
     s.reset();
@@ -179,6 +181,11 @@ void testFeaturesAndExportWithholdDamagedSecrets()
 
     const Result exported = cli({QStringLiteral("export")});
     expect(exported.code == 0, "export runs");
+    for (const QString& output : {features.out, exported.out}) {
+        expect(output.contains(QStringLiteral("public-id"))
+                   && !output.contains(QStringLiteral("alias@example.invalid")),
+               "account labels containing an email are withheld without hiding the whole document");
+    }
     for (const char* secret : {"tok-DAMAGED-PROBE", "tok-HEADLESS-PROBE", "tok-FLAT-PROBE",
                                "tok-STATION-PROBE", "USB-PROBE", "op@example.invalid"}) {
         if (exported.out.contains(QLatin1String(secret))) {
@@ -289,6 +296,16 @@ int main(int argc, char** argv)
     testSetRefusesCredentialValues();
     testUnsetReachesBothScopes();
     testFeaturesAndExportWithholdDamagedSecrets();
+    {
+        const QString missing = SettingsPaths::databasePath() + QStringLiteral("/missing");
+        QString value;
+        bool readOk = true;
+        expect(!SettingsDatabase::readAppValueFromFile(missing, "key", value, &readOk) && !readOk,
+               "a failed app reader distinguishes an unreadable file from a missing key");
+        readOk = true;
+        expect(!SettingsDatabase::readStationValueFromFile(missing, "station", "key", value, &readOk) && !readOk,
+               "a failed station reader distinguishes an unreadable file from a missing key");
+    }
     testPredicatePair();
     testPathAndUsage();
     testUnwritableStoreIsNotOk();

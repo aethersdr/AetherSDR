@@ -99,7 +99,7 @@ It opens in a window of its own that remembers its size and position; choosing *
 - `set` and `unset` confirm the change by reading it back from the file, and report an error if it did not stick (for example when the store is read-only).
 - `set` refuses a credential: a credential-shaped key, or a value whose JSON names a credential-shaped field. Enter credentials in the app, which stores them in the keychain.
 - `unset` removes the key from the app settings and from the current station's settings.
-- `list` and `get` print values exactly as stored. Share `export` or `features` output instead, which hide credentials and account names.
+- `list` and `get` print values exactly as stored. Use `export` or `features` for diagnostics. They mask recognized credentials and email addresses in settings documents. Review the output for other identifying details before sharing it.
 - An AetherSDR that is already running keeps its own copy of the settings in memory and will not see command-line changes until it is restarted. Quit AetherSDR before editing.
 - Advanced: the `AETHER_SETTINGS_DIR` environment variable points AetherSDR (and `--config`) at a different configuration folder.
 

@@ -14,6 +14,7 @@
 #include <QFocusEvent>
 #include <QAbstractItemModel>
 #include <QJsonDocument>
+#include <QList>
 #include <QListWidget>
 #include <QSignalBlocker>
 #include <QSignalSpy>
@@ -35,6 +36,7 @@
 #include <QNetworkReply>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace AetherSDR {
 struct ConnectionPanelWorkspaceTestAccess {
@@ -225,7 +227,8 @@ int main(int argc, char** argv)
         check("one operator uses a name instead of an empty selector", panel.findChild<QComboBox*>("connectionOperatorProfile")->isHidden()
             && !panel.findChild<QLabel*>("connectionSingleOperator")->isHidden()
             && panel.findChild<QPushButton*>("connectionManageProfiles")->text() == "Operators…");
-        auto* touchDevice = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
+        const std::unique_ptr<QPointingDevice> touchDevice(
+            QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen));
         auto* ipField = panel.findChild<QLineEdit*>("connectionManualIp");
         QFocusEvent focusEvent(QEvent::FocusIn);
         QApplication::sendEvent(ipField, &focusEvent);
@@ -487,13 +490,18 @@ int main(int argc, char** argv)
         check("Selected radio heading is outside and above the card", group->title().isEmpty()
             && heading->mapTo(&panel, QPoint(0, heading->height())).y() <= group->mapTo(&panel, QPoint()).y());
         panel.findChild<QToolButton*>("connectionPreferencesToggle")->click();
-        QTest::qWait(50);
         auto* preferences = panel.findChild<QWidget*>("connectionPreferencesBody");
         auto* scroll = panel.findChild<QScrollArea*>();
-        bool allVisible = true;
-        for (QCheckBox* box : preferences->findChildren<QCheckBox*>()) {
-            allVisible = allVisible && scroll->viewport()->rect().contains(QRect(box->mapTo(scroll->viewport(), QPoint()), box->size()));
-        }
+        const QList<QCheckBox*> boxes = preferences->findChildren<QCheckBox*>();
+        const bool allVisible = QTest::qWaitFor([&] {
+            for (const QCheckBox* box : boxes) {
+                if (!box->isVisible()
+                    || !scroll->viewport()->rect().contains(QRect(box->mapTo(scroll->viewport(), QPoint()), box->size()))) {
+                    return false;
+                }
+            }
+            return !boxes.isEmpty();
+        });
         check("expanding preferences exposes every checkbox without manual scrolling", allVisible);
         auto* locations = panel.findChild<QListWidget*>("connectionStationList");
         const QJsonObject beforeReorder = panel.workspaceSnapshot();
@@ -731,7 +739,7 @@ int main(int argc, char** argv)
                                              station).value("connections").toArray();
         };
         const QJsonArray otherBefore = connections(other);
-        reconnect.setConnected(true);
+        reconnect.setConnected(true, QStringLiteral("icom:192.0.2.42"));
         const QJsonArray saved = connections(home);
         const QJsonObject entry = ConnectionWorkspace::find(saved, "frozen-manual");
         check("saved Icom reconnect updates one path in the original Location",

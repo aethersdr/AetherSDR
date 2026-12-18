@@ -1179,6 +1179,25 @@ void testOperatorWritesRefuseMaskedValues()
                "and nothing reaches the store");
     }
 
+    {
+        const QString key = QStringLiteral("DamagedFlatCfg");
+        const QString before = s.value(key).toString();
+        Driver<CanonWindow> overwrite([](CanonWindow* w) { return w->objectName() == "settingsAddKeyDialog"; },
+            [&](CanonWindow* w) {
+                for (QLineEdit* field : w->findChildren<QLineEdit*>()) {
+                    if (field->accessibleName() == "New key name") { field->setText(key); }
+                    if (field->accessibleName() == "New key value") { field->setText("clean"); }
+                }
+                w->accept();
+            });
+        Driver<CanonMessageBox> refused([](CanonMessageBox* b) { return b->windowTitle() == "Credential Refused"; },
+                                        clickText<CanonMessageBox>("OK"));
+        add->click();
+        settle();
+        expect(overwrite.seen && refused.seen && !before.isEmpty() && s.value(key).toString() == before,
+               "Add Key cannot replace an existing masked value with clean text");
+    }
+
     const int row = rowForKey(table, QStringLiteral("InlineProbeCfg"));
     if (row < 0) {
         expect(false, "the inline-edit probe row is listed");

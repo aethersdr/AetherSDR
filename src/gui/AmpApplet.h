@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralLossAnnouncement.h"
+
 #include <QElapsedTimer>
 #include <QWidget>
 #include <QPushButton>
@@ -210,6 +212,7 @@ private:
     QLabel*  m_sourceLabel{nullptr}; // bottom-right connection source
     bool     m_directConnected{false};
     QString  m_directFailureReason;
+    PeripheralLossAnnouncement m_lossAnnouncement;
     bool     m_radioConnected{false};
 
     QWidget*     m_telemetryBox{nullptr};

@@ -109,11 +109,13 @@ int main(void)
     digital_voice_tx_gate gate = DIGITAL_VOICE_TX_GATE_INITIALIZER;
     aether_dstar_protocol protocol;
     aether_dstar_protocol_init(&protocol);
-    aether_dstar_protocol_set_mycall(&protocol, "N0SPEC");
-    aether_dstar_protocol_set_message(&protocol, "TX PATH TEST");
+    expect_true("TX fixture accepts complete station configuration",
+                aether_dstar_protocol_configure(
+                    &protocol, "N0SPEC", NULL, NULL, NULL, NULL,
+                    "TX PATH TEST") == CRDV_OK);
     aether_dstar_protocol_set_preamble(
         &protocol, AETHER_DSTAR_MIN_PREAMBLE_BITS);
-    aether_dstar_tx_snapshot snapshot;
+    aether_dstar_tx_snapshot snapshot = {0};
     expect_true("TX fixture produces a clean protocol snapshot",
                 aether_dstar_protocol_tx_snapshot(&protocol, &snapshot)
                     == CRDV_OK);

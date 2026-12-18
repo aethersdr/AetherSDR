@@ -184,6 +184,40 @@ bool savedRangesStayInsideTheSliders()
     return kept;
 }
 
+// A saved pitch range narrower than the slider's 50 Hz minimum is widened to
+// 50 Hz around its center, once; other settings in the blob are kept.
+bool narrowSavedPitchRangeMigratesOnce()
+{
+    auto& s = AppSettings::instance();
+    auto store = [&](const char* json) { s.setValue("CwDecoder", QString::fromLatin1(json)); };
+    auto migrated = [&](const char* json) {
+        store(json);
+        CwDecodeSettings::migratePitchRangeGap();
+        return CwDecodeSettings::pitchRange();
+    };
+    // CONSTRUCTED blobs: zero width, under 50 Hz, both span edges, and valid.
+    if (!require(sameRange(migrated(R"({"pitchLow":600,"pitchHigh":600})"), 575, 625)
+                 && sameRange(migrated(R"({"pitchLow":600,"pitchHigh":620})"), 585, 635)
+                 && sameRange(migrated(R"({"pitchLow":300,"pitchHigh":300})"), 300, 350)
+                 && sameRange(migrated(R"({"pitchLow":1200,"pitchHigh":1200})"), 1150, 1200)
+                 && sameRange(migrated(R"({"pitchLow":1180,"pitchHigh":1200})"), 1150, 1200)
+                 && sameRange(migrated(R"({"pitchLow":600,"pitchHigh":650})"), 600, 650)
+                 && sameRange(migrated(R"({"pitchLow":500,"pitchHigh":700})"), 500, 700),
+                 "A saved pitch range was not widened to 50 Hz around its center")) { return false; }
+    migrated(R"({"rx":"False","tx":"True","pitchLow":800,"pitchHigh":800,"speedLow":20,"speedHigh":30})");
+    if (!require(sameRange(CwDecodeSettings::pitchRange(), 775, 825)
+                 && sameRange(CwDecodeSettings::speedRange(), 20, 30)
+                 && !CwDecodeSettings::rxEnabled() && CwDecodeSettings::txEnabled(),
+                 "Migrating the pitch range lost another CW decoder setting")) { return false; }
+    // The migration's marker stops a second pass from touching the range again.
+    CwDecodeSettings::setPitchRange(700, 700);
+    CwDecodeSettings::migratePitchRangeGap();
+    const bool once = require(sameRange(CwDecodeSettings::pitchRange(), 700, 700),
+                              "The pitch range migration ran a second time");
+    store(R"({"rx":"True","tx":"False"})");
+    return once;
+}
+
 // What the pane shows of neural text at a Sens threshold: a hidden DeepCW
 // chunk that held a space leaves one, so the words either side stay apart
 // (maintainer ruling on #7210, 2026-11-14).
@@ -337,6 +371,7 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     AppSettings::instance().load();
     if (!savedRangesStayInsideTheSliders()) { return 1; }
+    if (!narrowSavedPitchRangeMigratesOnce()) { return 1; }
     if (!neuralSensIsSavedPerDecoder()) { return 1; }
     if (!hiddenNeuralTextKeepsOneSpace()) { return 1; }
     if (!pitchRangeFollowsTheRadioPitch()) { return 1; }

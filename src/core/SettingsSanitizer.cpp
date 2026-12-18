@@ -150,6 +150,12 @@ QJsonValue maskPersonal(const QJsonValue& value)
         for (const QJsonValue& element : value.toArray()) { out.append(maskPersonal(element)); }
         return out;
     }
+    // SmartLink also stores the account email as its display name.
+    if (value.isString()) {
+        const QString label = value.toString();
+        const qsizetype at = label.indexOf(QLatin1Char('@'));
+        if (at > 0 && at + 1 < label.size()) { return kRedacted; }
+    }
     return value;
 }
 

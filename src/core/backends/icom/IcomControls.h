@@ -75,6 +75,12 @@ struct ControlSpec {
 [[nodiscard]] int speechProcessorRawLevel(int maximum, int level) noexcept;
 [[nodiscard]] int speechProcessorLevelFromRaw(int maximum, int raw) noexcept;
 
+inline constexpr int kNoiseReductionMaxStep = 15;
+[[nodiscard]] int noiseReductionStepFromRaw(int raw) noexcept;
+[[nodiscard]] int noiseReductionRawFromStep(int step) noexcept;
+[[nodiscard]] int noiseReductionPercentFromRaw(int raw) noexcept;
+[[nodiscard]] int noiseReductionRawFromPercent(int percent) noexcept;
+
 [[nodiscard]] std::string_view encodingName(Encoding e);
 [[nodiscard]] std::string_view planeName(Plane p);
 [[nodiscard]] std::string_view wiringName(Wiring w);
