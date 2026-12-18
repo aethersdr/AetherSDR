@@ -93,7 +93,7 @@ Other errors get their own advice instead of group advice:
 
 - **Menus** are behind the **☰** button at the left of the title bar. Alt+letter mnemonics (Alt+F, Alt+S, …) still open each menu. See [Menu Reference](./menu-reference.md).
 - **Radio Setup** is **Settings → Radio Setup...**.
-- **Window frame:** AetherSDR draws a frameless window with a 6 px resize band on the sides and bottom. **View → Frameless Window** (Ctrl+Shift+F) turns it off if your compositor mishandles it.
+- **Window frame:** AetherSDR draws a frameless window with a 6 px resize band on the sides and bottom. In Sway, float the main window before dragging its title bar. Tiled and fullscreen windows stay in place. Under XWayland, AetherSDR needs access to the session’s `SWAYSOCK` for this drag. **View → Frameless Window** (Ctrl+Shift+F) turns it off if your compositor mishandles it.
 - **DAX virtual audio** is built in through PipeWire. Receive channels are native PipeWire streams, and they also appear through PipeWire's PulseAudio and JACK layers. DAX IQ channels appear as capture devices named **AetherSDR DAX IQ n**. See [DAX Virtual Audio](./dax-virtual-audio.md) and [DAX IQ Streaming](./dax-iq-streaming.md).
 - **CAT virtual serial ports** (PTY) are available as well as TCP ports, at `$XDG_RUNTIME_DIR/aethersdr/cat-A` … `cat-H`. See [CAT Control](./cat-control.md).
 - **Noise reduction:** **BNR** (NVIDIA Maxine, on an NVIDIA RTX/GeForce GPU) is available on Linux. **MNR** is macOS only and is grayed out. See [DSP Noise Mitigation](./dsp-noise-mitigation.md) and [BNR GPU Noise Removal](./bnr-gpu-noise-removal.md).
