@@ -77,7 +77,7 @@ void SerialPortController::reportOpenFailure(const SerialOpenFailure& failure)
     emit errorOccurred(summary);
     emit connectionStateChanged(false, failure.device, failure.error,
                                 failure.nativeCode, static_cast<int>(failure.kind),
-                                failure.group);
+                                failure.group, failure.origin);
 }
 
 void SerialPortController::retireTxInputs()
@@ -110,7 +110,7 @@ void SerialPortController::releaseHeldTxInputs()
 #ifdef Q_OS_WIN
 
 bool SerialPortController::open(const QString& portName, int baudRate,
-                                 int dataBits, int parity, int stopBits)
+                                 int dataBits, int parity, int stopBits, SerialOpenOrigin origin)
 {
     if (isOpen()) close();
 
@@ -137,6 +137,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
         failure.device = portName;
         failure.error = qt_error_string(static_cast<int>(err)).trimmed();
         failure.nativeCode = static_cast<int>(err);
+        failure.origin = origin;
         reportOpenFailure(failure);
         return false;
     }
@@ -153,6 +154,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
         failure.error = QStringLiteral("Failed to read port state: %1")
                             .arg(qt_error_string(static_cast<int>(err)).trimmed());
         failure.nativeCode = static_cast<int>(err);
+        failure.origin = origin;
         reportOpenFailure(failure);
         return false;
     }
@@ -177,6 +179,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
         failure.error = QStringLiteral("Failed to configure baud/framing: %1")
                             .arg(qt_error_string(static_cast<int>(err)).trimmed());
         failure.nativeCode = static_cast<int>(err);
+        failure.origin = origin;
         reportOpenFailure(failure);
         return false;
     }
@@ -358,7 +361,7 @@ static QString systemLocationFor(const QString& name)
 #endif
 
 bool SerialPortController::open(const QString& portName, int baudRate,
-                                 int dataBits, int parity, int stopBits)
+                                 int dataBits, int parity, int stopBits, SerialOpenOrigin origin)
 {
 #ifdef HAVE_SERIALPORT
     if (m_port.isOpen()) close();
@@ -403,6 +406,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
                    && failure.nativeCode == 0) {
             failure.nativeCode = probe.statErrno;
         }
+        failure.origin = origin;
         reportOpenFailure(failure);
         return false;
     }
@@ -447,6 +451,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
 #else
     Q_UNUSED(portName); Q_UNUSED(baudRate);
     Q_UNUSED(dataBits); Q_UNUSED(parity); Q_UNUSED(stopBits);
+    Q_UNUSED(origin);
     return false;
 #endif
 }
@@ -791,7 +796,7 @@ void SerialPortController::seedStartupSettings()
     s.save();
 }
 
-bool SerialPortController::loadSettings()
+bool SerialPortController::loadSettings(SerialOpenOrigin origin)
 {
     auto& s = AppSettings::instance();
     QString port = s.value("SerialPortName", "").toString();
@@ -881,7 +886,7 @@ bool SerialPortController::loadSettings()
 #  endif
 #endif
         } else {
-            return open(port, baud, data, par, stop);
+            return open(port, baud, data, par, stop, origin);
         }
     } else if (!shouldOpen && isOpen()) {
         close();

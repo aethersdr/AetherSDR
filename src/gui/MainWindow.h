@@ -1676,10 +1676,10 @@ private:
     QString               m_serialPortGroup;
     QPointer<QMessageBox> m_serialOpenErrorBox;   // one at a time, never stacked
     quint64               m_serialSettingsRevision{0};
-    void queueSerialPortSettings();
+    void queueSerialPortSettings(SerialOpenOrigin origin = SerialOpenOrigin::Requested);
     void handleSerialConnectionState(bool open, const QString& device,
                                      const QString& error, int nativeCode,
-                                     int failureKind, const QString& group);
+                                     int failureKind, const QString& group, SerialOpenOrigin origin);
     void showSerialOpenError(const SerialOpenFailure& failure);
 #endif
     QTimer               m_flexCoalesceTimer;

@@ -46,7 +46,8 @@ public:
     void setTxProducer(const TxCoordinator::Producer& producer) { m_txProducer = producer; }
 
     bool open(const QString& portName, int baudRate = 9600,
-              int dataBits = 8, int parity = 0, int stopBits = 1);
+              int dataBits = 8, int parity = 0, int stopBits = 1,
+              SerialOpenOrigin origin = SerialOpenOrigin::Requested);
     void close();
     bool isOpen() const;
     QString portName() const;
@@ -85,7 +86,7 @@ public:
     // SerialPortOpen is "True" (the operator's request for this session);
     // SerialAutoOpen is consumed once at startup by MainWindow (#6972).
     // Returns false if applying the settings could not open the requested port.
-    bool loadSettings();
+    bool loadSettings(SerialOpenOrigin origin = SerialOpenOrigin::Requested);
 
     // Startup, GUI thread, before the first loadSettings(). Legacy releases
     // reopened the port when either SerialAutoOpen or SerialPortOpen was true,
@@ -109,10 +110,11 @@ signals:
     // The observed result of every open() and close() (#6972). On failure,
     // open is false and error/nativeCode/failureKind (SerialOpenFailureKind)
     // describe it; group is set only when joining it is the remedy. device is
-    // the full system path (/dev/ttyUSB0, COM3).
+    // the full system path (/dev/ttyUSB0, COM3). The origin tags open failures.
     void connectionStateChanged(bool open, const QString& device,
                                 const QString& error, int nativeCode,
-                                int failureKind, const QString& group);
+                                int failureKind, const QString& group,
+                                SerialOpenOrigin origin = SerialOpenOrigin::Requested);
 
 private:
     friend class TxOperationIntegrationTestAccess;
