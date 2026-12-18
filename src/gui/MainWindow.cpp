@@ -8041,7 +8041,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
     m_pendingMemoryRevealSliceId = sliceId;
     m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
-    m_bandRecallTypedTune.cancelSlice(sliceId);
+    m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8966,7 +8966,7 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     const double oldFreqMhz = slice->frequency();
     // Any newer tune of this slice replaces a typed tune still waiting for a
     // band recall (#7664).
-    m_bandRecallTypedTune.cancelSlice(slice->sliceId());
+    m_bandRecallTypedTune.cancelSlice(slice->sliceId(), slice->panId());
 
     // Absolute-target intents (typed VFO entry, spectrum click, spot recall,
     // bandstack recall) must invalidate any in-flight encoder accumulator.
@@ -9055,6 +9055,11 @@ void MainWindow::applyTypedTuneAfterBandRecall(const BandRecallTypedTune::Tune& 
     SliceModel* slice = m_radioModel.slice(tune.sliceId);
     if (!slice) {
         reportTypedTuneLost(tune, "the slice is gone");
+        return;
+    }
+    if (m_radioModel.isSlotForeign(tune.sliceId)) {
+        // Never tune a slice that belongs to a program on the radio (#7760).
+        reportTypedTuneLost(tune, "the slice belongs to a program on the radio");
         return;
     }
     if (slice->isLocked()) {
