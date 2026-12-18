@@ -85,7 +85,7 @@ It opens in a window of its own that remembers its size and position; choosing *
 - **Add Key...**, **Delete**, **Refresh** and **Export Sanitized...** sit below the table.
 - Values stored as `True`/`False` get a True/False picker instead of free text. Feature documents open in a viewer; **Edit Raw JSON...** validates the JSON before saving.
 - Credential-shaped values are masked and read-only.
-- **Export Sanitized...** writes a secret-redacted dump for diagnosis. It is not a restorable backup.
+- **Export Sanitized...** writes a redacted dump for diagnosis: secrets are removed, your home directory reads as `~`, and radio serials keep only their last group. It is not a restorable backup.
 
 > Edits in the Settings Browser apply immediately and bypass each feature's own validation. Prefer the feature's normal controls when one exists.
 
@@ -135,7 +135,7 @@ The settings store holds **this computer's** preferences. FlexRadio global, TX a
 | `get <key>` | Print one value (exit code 2 if the key does not exist) |
 | `set <key> <value>` | Create or change a setting |
 | `unset <key>` | Delete a setting |
-| `export` | Sanitized dump of the whole store, secrets redacted (diagnostic output, not a backup) |
+| `export` | Sanitized dump of the whole store, with secrets, home-directory paths and full radio serials redacted (diagnostic output, not a backup) |
 | `features [family]` | List radio-scoped feature documents (sanitized) |
 | `path` | Print the database path |
 

@@ -9,6 +9,7 @@ class QLabel;
 
 namespace AetherSDR {
 
+class AudioEngine;
 class RadioModel;
 
 // Help → Support & Diagnostics: per-module diagnostic logging and the log
@@ -24,7 +25,7 @@ public:
 
     // Standalone entry points so the Help menu can offer these actions
     // directly, without routing the user through the Support dialog.
-    static void fileIssue(QWidget* parent, RadioModel* radioModel);
+    static void fileIssue(QWidget* parent, RadioModel* radioModel, const AudioEngine* audio);
     static void resetSettings(QWidget* parent);
 
 private slots:
