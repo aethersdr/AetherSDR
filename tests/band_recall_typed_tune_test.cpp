@@ -198,11 +198,24 @@ int main()
 
         policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.dispatched(kPan, 0);
-        policy.cancelSlice(1);
+        policy.cancelSlice(1, kPan);
         check(policy.pending(kPan), "a tune of another slice does not cancel it");
-        policy.cancelSlice(0);
+        policy.cancelSlice(0, kPan);
         check(!policy.pending(kPan) && !policy.sliceAdded(0, kPan, anyBand),
               "a later tune of the same slice supersedes the held one");
+
+        // Once the held slice is gone, a tune of the slice re-created on the
+        // pan under another number supersedes the held tune (#7760).
+        policy.request(kPan, 1, 144.260, 14.100, QStringLiteral("typed"), 0);
+        policy.dispatched(kPan, 0);
+        policy.sliceRemoved(1, 75);
+        const auto refused = policy.sliceAdded(0, kPan, [](const auto&) { return false; });
+        policy.cancelSlice(0, kOtherPan);
+        check(!refused && policy.pending(kPan),
+              "a tune of a slice on another pan leaves the held tune after its slice is gone");
+        policy.cancelSlice(0, kPan);
+        check(!policy.pending(kPan) && !policy.sliceAdded(2, kPan, anyBand),
+              "a tune of the re-created slice drops the held tune, so a later slice does not get it");
 
         policy.request(kPan, 0, 144.200, 14.100, QStringLiteral("typed"), 0);
         policy.clear();

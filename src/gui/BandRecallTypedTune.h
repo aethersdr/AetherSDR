@@ -108,10 +108,14 @@ public:
     void cancelPan(const QString& panId) { m_pending.remove(panId); }
 
     // The operator tuned this slice again: the newer tune is the one that counts.
-    void cancelSlice(int sliceId)
+    // Once the held slice is gone its number may not come back, so a tune of
+    // any slice on the held pan also drops the held tune (#7760).
+    void cancelSlice(int sliceId, const QString& panId)
     {
         for (auto it = m_pending.begin(); it != m_pending.end();) {
-            it = (it->tune.sliceId == sliceId) ? m_pending.erase(it) : ++it;
+            const bool superseded = it->tune.sliceId == sliceId
+                || (it->removed && it.key() == panId);
+            it = superseded ? m_pending.erase(it) : ++it;
         }
     }
 

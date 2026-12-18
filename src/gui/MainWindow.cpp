@@ -8007,7 +8007,7 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
     m_pendingMemoryRevealSliceId = sliceId;
     m_pendingMemoryRevealTargetMhz = hasMemoryFrequency ? memoryFreqMhz : 0.0;
     // The recall retunes this slice whether or not it preselected a band.
-    m_bandRecallTypedTune.cancelSlice(sliceId);
+    m_bandRecallTypedTune.cancelSlice(sliceId, slicePanId);
     if (m_radioModel.recallMemory(memoryIndex, sliceId) == ReceiveDispatch::Unsupported) {
         m_pendingMemoryRevealSliceId = -1;
         m_pendingMemoryRevealTargetMhz = 0.0;
@@ -8926,7 +8926,7 @@ void MainWindow::applyTuneRequest(SliceModel* slice, double mhz,
     const double oldFreqMhz = slice->frequency();
     // Any newer tune of this slice replaces a typed tune still waiting for a
     // band recall (#7664).
-    m_bandRecallTypedTune.cancelSlice(slice->sliceId());
+    m_bandRecallTypedTune.cancelSlice(slice->sliceId(), slice->panId());
 
     // Absolute-target intents (typed VFO entry, spectrum click, spot recall,
     // bandstack recall) must invalidate any in-flight encoder accumulator.
