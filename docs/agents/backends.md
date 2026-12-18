@@ -249,6 +249,14 @@ baseline warn; a new violation or a grown baseline errors.
   `docs/architecture/aetherd-touchpoint-tags.json`. Accessory transports are
   `peripheral(...)`, USB input surfaces `ui-support`, and generic models fused
   with vendor relay (e.g. `TunerModel`) `mixed(flex)`; none are EB3-gated.
+- **Family-gating freeze** (#5443, `tools/check_family_gating.py`). Literal
+  radio-family comparisons on recognized family names, concrete radio backend casts and calls to
+  `usesFlexCommandPlane()` in `src/` outside `src/core/backends/` may only
+  shrink. The baseline records the expressions and their counts per file.
+  Remove unused baseline entries reported by notices in the same PR. Review
+  spare slots, renamed locals, named constants (such as ConnectionPanel's
+  `kFamilyIcom`), `SimBackend::familyName()`, aliases and runtime values by
+  hand. Use declared capabilities to select a radio control.
 - **Capability-boolean freeze** (#5262 M2, `tools/check_capability_records.py`).
   `RadioCapabilities`' boolean population may only shrink. **A new capability
   lands as a per-feature record** — `std::optional<FeatureRecord>`, engaged =
