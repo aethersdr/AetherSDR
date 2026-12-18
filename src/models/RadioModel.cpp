@@ -13243,18 +13243,11 @@ void RadioModel::finishTransmitDaxRelease()
         return;
     }
     m_transmitDaxRestorePending = false;
-    // Holds only ever set the flag to 1, so there is something to hand back
-    // only when it was off before and is still on now. Off now means the
-    // operator or another client already chose; on before means nothing
-    // changed. Either way no command goes out (#2315).
+    // Hand back the 0 only if the flag was off before, is on now, and the
+    // hold's own write is still the last setDax(). Any later call, same-value
+    // included (a mode change into DIGU writes 1 over our 1), is a newer
+    // choice and stands (#7822). Off now or on before: nothing to send (#2315).
     if (!m_transmitDaxBaseline && transmitDaxEffective()) {
-        // On now is not proof the 1 is ours: a TX-slice change into a digital
-        // mode during the over writes dax=1 too, and handing back the USB-era
-        // 0 would leave a DIGU slice transmitting the mic (#7822). Only a hold
-        // whose own write was the last one has something to hand back.
-        // Any setDax() call counts, a same-value one too: a controller
-        // re-sending "on" mid-over leaves the flag on afterwards. That is the
-        // operator's last word, so it stands.
         if (m_transmitModel.daxWrites() != m_transmitDaxOwnWriteMark) {
             qCInfo(lcDax) << "RadioModel: transmit dax left on at release:"
                           << "written after the hold took it";

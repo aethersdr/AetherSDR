@@ -133,9 +133,10 @@ public:
     // newest command asked for (#6593 review).
     bool    daxSettled()            const { return m_pendingDaxAnswers.isEmpty(); }
     bool    daxRequested()          const { return m_daxRequested; }
-    // Every setDax() call, from any caller, in this process. RadioModel's
-    // transmit-dax hold compares it to tell its own write from a newer one
-    // made during the hold (a TX-slice mode change, the DAX button) (#7822).
+    // Every accepted setDax() call, from any caller, in this process.
+    // RadioModel's transmit-dax hold compares it to tell its own write from a
+    // newer one made during the hold (a TX-slice mode change, the DAX button)
+    // (#7822).
     quint64 daxWrites()             const { return m_daxWrites; }
     bool    sbMonitor()             const { return m_sbMonitor; }
     int     monGainSb()             const { return m_monGainSb; }
