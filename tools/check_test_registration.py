@@ -43,13 +43,13 @@ CANONICAL = Path("tests/tests.cmake")
 # without this pass a bracket-commented add_executable/add_test elsewhere would
 # be reported as a live stray declaration.
 BRACKET_COMMENT = re.compile(r"#\[(=*)\[.*?\]\1\]", re.S)
-QUOTED_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|\[(=*)\[.*?\]\1\]|(#[^\n]*)', re.S)
+QUOTED_OR_COMMENT = re.compile(r'\\.|"(?:\\.|[^"\\])*"|\[(=*)\[.*?\]\1\]|(#[^\n]*)', re.S)
 TEST_TARGET = re.compile(r'^[ \t]*add_executable\s*\(\s*"?([A-Za-z0-9_-]+_test)"?(?=\s|\))',
-                         re.M)
-TEST_REGISTER = re.compile(r"^[ \t]*add_test\s*\(", re.M)
+                         re.M | re.I)
+TEST_REGISTER = re.compile(r"^[ \t]*add_test\s*\(", re.M | re.I)
 PARENTHESES = re.compile(r'"(?:\\.|[^"\\])*"|\[(=*)\[.*?\]\1\]|\\.|[()]', re.S)
-TEST_NAME = r'(?:"[^"]+"|\S+)'
-TEST_COMMAND = re.compile(rf'^\s*(?:NAME\s+{TEST_NAME}\s+COMMAND\s+|{TEST_NAME}\s+)'
+TEST_NAME = r'(?:"[^"]+"|[^"\s]+)'
+TEST_COMMAND = re.compile(rf'^\s*(?:NAME\s+{TEST_NAME}\s+(?:{TEST_NAME}\s+)*?COMMAND\s+|(?!NAME\s){TEST_NAME}\s+)'
                           r'(?:"([^"]+)"|([^\s)]+))')
 TARGET_FILE = re.compile(r"\$<TARGET_FILE:([A-Za-z0-9_-]+)>")
 EXCLUSION = re.compile(r"#\s*not registered:\s*\S", re.I)
