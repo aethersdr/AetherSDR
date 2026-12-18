@@ -175,6 +175,8 @@ void MqttClient::disconnect()
         mosquitto_loop_stop(m_mosq, false);
 #endif
     }
+    // The loop can queue one last message while stopping.
+    ++m_transportGeneration;
 #endif
     m_connected = false;
 }

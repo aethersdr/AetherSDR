@@ -112,13 +112,14 @@ int main(int argc, char** argv)
     transport.connectCallback(&transport, transport.context, 0);
     expect(client.isConnected() && connected.count() == 1, "plaintext session reported connected");
 
-    std::thread pending([] {
+    const auto queueCallbacks = [] {
         char topic[] = "station/test";
         char payload[] = "sample";
         const mosquitto_message message{1, topic, payload, 6, 0, false};
         transport.connectCallback(&transport, transport.context, 0);
         transport.messageCallback(&transport, transport.context, &message);
-    });
+    };
+    std::thread pending(queueCallbacks);
     pending.join();
     client.connectToBroker(host, 8883, user, password, true);
     QCoreApplication::sendPostedEvents(&client, QEvent::MetaCall);
@@ -128,6 +129,14 @@ int main(int argc, char** argv)
            "queued callbacks from the retired transport cannot restore old state");
     expect(errors.count() == 2 && errors.last().value(0).toString() == unavailable,
            "TLS refusal reports one error during a transport replacement");
+
+    client.connectToBroker(host, 1883, user, password);
+    std::thread beforeOff(queueCallbacks);
+    beforeOff.join();
+    client.disconnect();
+    QCoreApplication::sendPostedEvents(&client, QEvent::MetaCall);
+    expect(!client.isConnected() && connected.count() == 1 && messages.isEmpty(),
+           "Off retires queued connection and message callbacks");
 
     return failures == 0 ? 0 : 1;
 }

@@ -291,7 +291,8 @@ void MqttApplet::requestConnectFromSettings()
 {
     refreshSettings();
     const MqttConnectionConfig config = loadMqttConnectionConfig();
-    updatePlaintextWarning(mqttPlaintextPasswordWarning(config.host, config.useTls, !m_password.isEmpty()));
+    updatePlaintextWarning(mqttPlaintextPasswordWarning(
+        config.host, config.useTls, !config.username.isEmpty() && !m_password.isEmpty()));
 
     emit connectRequested(config.host,
                           config.port,

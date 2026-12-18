@@ -118,12 +118,14 @@ For any MQTT-connected antenna switch (Node-RED, ESP32, Raspberry Pi, …):
 | **TLS**: **Use TLS** | Require encryption when connecting to the broker |
 | **CA cert** | Optional CA certificate file (**Browse...**); blank uses the system CA bundle |
 
-When a password is configured for a non-loopback broker with **Use TLS** off,
+When both **User** and **Password** are configured for a non-loopback broker with **Use TLS** off,
 the **Broker** tab warns that the password can be sent without encryption.
 The **MQTT** applet shows the same warning when it attempts that connection.
-If the applet says **MQTT TLS is unavailable in this build**, the connection
-was refused because **Use TLS** is checked. Connect with a build that includes
-MQTT TLS support.
+
+The Linux AppImage, macOS DMG and Windows installer ship without MQTT TLS.
+If **Use TLS** is checked, including in saved settings, these builds show
+**MQTT TLS is unavailable in this build** and refuse the connection.
+To use an encrypted connection, choose a build with MQTT TLS support.
 
 **Subscriptions**: a table of **Topic** and **Display** with **Add** / **Remove**. Ticking **Display** shows that topic's latest value on the panadapter. Below it, **Internal AetherSDR Topics** lists the built-in subscribe topics with an enable for each.
 

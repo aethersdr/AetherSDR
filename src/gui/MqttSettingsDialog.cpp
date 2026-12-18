@@ -245,6 +245,7 @@ void MqttSettingsDialog::buildUi()
     });
     connect(m_tlsCheck, &QCheckBox::toggled, this, &MqttSettingsDialog::updatePlaintextWarning);
     connect(m_hostEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
+    connect(m_userEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
     connect(m_passEdit, &QLineEdit::textChanged, this, &MqttSettingsDialog::updatePlaintextWarning);
     connect(browseCa, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(
@@ -352,8 +353,13 @@ void MqttSettingsDialog::buildUi()
 
 void MqttSettingsDialog::updatePlaintextWarning()
 {
-    const QString warning = mqttPlaintextPasswordWarning(
-        m_hostEdit->text(), m_tlsCheck->isChecked(), !m_passEdit->text().isEmpty());
+    const bool sendsPassword = !m_userEdit->text().trimmed().isEmpty() && !m_passEdit->text().isEmpty();
+    QString warning = mqttPlaintextPasswordWarning(m_hostEdit->text(), m_tlsCheck->isChecked(), sendsPassword);
+#ifndef HAVE_MQTT_TLS
+    if (m_tlsCheck->isChecked()) {
+        warning = tr("MQTT TLS is unavailable in this build");
+    }
+#endif
     if (m_plaintextWarning->text() == warning) {
         return;
     }
