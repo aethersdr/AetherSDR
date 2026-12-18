@@ -3822,19 +3822,21 @@ connected and never keys.
 ```
 
 Fields: `open` (the port is actually open), `device` (full system path of the
-last open/close), `error` (summary of the last failed open, empty after a
-successful open or a close), `errorCode` (errno, or the Win32 error; 0 when not
-known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4 other),
-`group` (the group whose membership would grant access; set only for a Linux
-permission failure where that is the remedy), `errorDialogVisible` (the "Serial
-Port Open Failed" dialog is showing), `openRequested` (the session's
-`SerialPortOpen` request; a failed open withdraws it), `autoOpen` (the startup
-preference). `available` is false in builds without Qt SerialPort. A trailing
-property narrows it: `get serial open` → `{"value":false}`. To prove the failure
-path without transmitting, select a port the user cannot open (or one that is
-not present), run `invoke serialOpenButton click`, then assert `open=false`,
-`error` non-empty and `errorDialogVisible=true`. Use `serialCloseButton` for
-the serial PTT/CW **Close** control.
+last open/close), `error` (summary of a failed open, or of a device lost while
+open, which reads `<device> was disconnected: <OS error> (errno N)`; empty after
+a successful open or normal close), `errorCode` (errno, or the Win32 error; 0
+when not known), `failureKind` (0 none, 1 permission, 2 not found, 3 in use, 4
+other), `group` (the group whose membership would grant access; set only for a
+Linux permission failure where that is the remedy), `errorDialogVisible` (the
+"Serial Port Open Failed" dialog, or "Serial Device Disconnected" after a loss,
+is showing), `openRequested` (the session's `SerialPortOpen` request; a failed
+open or a device loss withdraws it), `autoOpen` (the startup preference).
+`available` is false in builds without Qt SerialPort. A trailing property
+narrows it: `get serial open` → `{"value":false}`. To prove the failure path
+without transmitting, select a port the user cannot open (or one that is not
+present), run `invoke serialOpenButton click`, then assert `open=false`, `error`
+non-empty and `errorDialogVisible=true`. Use `serialCloseButton` for the serial
+PTT/CW **Close** control.
 
 ### `get titlebar`
 Read the unified 52 px title bar — the single strip that owns the brand mark,

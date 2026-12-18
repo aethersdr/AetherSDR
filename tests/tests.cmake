@@ -6217,8 +6217,9 @@ add_test(NAME serial_port_combo_test COMMAND serial_port_combo_test)
 set_tests_properties(serial_port_combo_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# Serial PTT/CW open-failure classification and advice (#6972): pure logic
-# with an injected device probe, so the permission case runs under root CI.
+# Serial PTT/CW open-failure classification and advice (#6972), and the wording
+# of a device lost while open (#7581): pure logic with an injected device
+# probe, so the permission case runs under root CI.
 add_executable(serial_open_error_test
     tests/serial_open_error_test.cpp
     src/core/SerialOpenError.cpp
@@ -6228,7 +6229,9 @@ target_link_libraries(serial_open_error_test PRIVATE Qt6::Core)
 add_test(NAME serial_open_error_test COMMAND serial_open_error_test)
 
 # Serial PTT/CW controller state and session intent (#6972). A missing path
-# in a private temporary directory exercises the failure without opening a port.
+# in a private temporary directory exercises a failed open. On Linux a kernel
+# pseudo-terminal, hung up by closing its master, stands in for an unplugged
+# adapter (#7581); no socket, peer process or serial hardware.
 if(TARGET Qt6::SerialPort)
     add_executable(serial_open_state_test tests/serial_open_state_test.cpp)
     target_include_directories(serial_open_state_test PRIVATE src tests)
