@@ -53,26 +53,19 @@ typedef struct {
  *  Prototype Declarations
  */
 
-//  Returns TRUE if buffer is full
-bool cfbIsFull(Circular_Float_Buffer cb);
-bool csbIsFull(Circular_Short_Buffer cb);
-
 //  Returns TRUE if buffer is empty
 bool cfbIsEmpty(Circular_Float_Buffer cb);
-bool csbIsEmpty(Circular_Short_Buffer cb);
 
 //  Write an element, overwriting oldest element if buffer is full.
-//  App can choose to avoid the overwrite by checking cbIsFull().
 void cbWriteFloat(Circular_Float_Buffer cb, float sample);
 void cbWriteShort(Circular_Short_Buffer cb, short sample);
 
-//Read oldest element. App must ensure !cbIsEmpty() first.
+// Read the oldest element when the buffer contains one.
 float cbReadFloat(Circular_Float_Buffer cb);
 short cbReadShort(Circular_Short_Buffer cb);
 
 // Clear buffer
 void zero_cfb(Circular_Float_Buffer cb);
-void zero_csb(Circular_Short_Buffer cb);
 
 // Returns number of samples in buffer
 int cfbContains(Circular_Float_Buffer cb);

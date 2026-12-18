@@ -281,9 +281,26 @@ void SliceModel::setFilterWidth(int low, int high)
 // send no command (cf. setQsk). The engine drives the actual passband via
 // applyAdaptiveFilter(); the filter edges themselves remain radio-authoritative.
 
+void SliceModel::setAdaptiveFilterAvailable(bool available)
+{
+    if (m_adaptiveFilterAvailable == available) {
+        return;
+    }
+    m_adaptiveFilterAvailable = available;
+    const QPointer<SliceModel> alive(this);
+    if (!available) {
+        setAdaptiveFilterEnabled(false);
+    }
+    if (alive) {
+        emit adaptiveFilterAvailabilityChanged();
+    }
+}
+
 void SliceModel::setAdaptiveFilterEnabled(bool on)
 {
-    if (m_adaptiveFilterEnabled == on) return;
+    if ((on && !m_adaptiveFilterAvailable) || m_adaptiveFilterEnabled == on) {
+        return;
+    }
     m_adaptiveFilterEnabled = on;
     // Disabling drops any live-fit indication; the engine restores the
     // operator's selected filter separately.
@@ -345,7 +362,7 @@ void SliceModel::setAdaptiveActive(bool on)
 
 void SliceModel::applyAdaptiveFilter(int low, int high)
 {
-    if (refuseOffThread(__func__)) { return; }
+    if (refuseOffThread(__func__) || !m_adaptiveFilterAvailable) { return; }
     if (confirmsControls()) {
         const QPointer<SliceModel> alive(this);
         const quint64 revision = ++m_filterIntentRevision;

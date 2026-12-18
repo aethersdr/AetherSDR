@@ -124,6 +124,7 @@
 #include "AntennaGeniusApplet.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
+#include "MicInputLevelController.h"
 #include "AgcCalibrationDialog.h"
 #include "AudioDeviceChangeDialog.h"
 #include "NetworkDiagnosticsDialog.h"
@@ -1190,6 +1191,7 @@ MainWindow::MainWindow(QWidget* parent)
         // legacy key only encoded RX-side decode; the new blob also holds
         // the independent TX-side toggle.
         CwDecodeSettings::migrateLegacy();
+        CwDecodeSettings::migratePitchRangeGap();
 
         // One-shot migration: remove persisted per-slice audio mute state.
         // The radio does not persist audio_mute, so restoring it from
@@ -1732,6 +1734,11 @@ MainWindow::MainWindow(QWidget* parent)
     // TX-decode is on, so calling it on every phoneStateChanged is cheap.
     connect(&m_radioModel.transmitModel(), &TransmitModel::phoneStateChanged,
             this, [this]() { refreshCwDecodeState(); });
+
+    // Every pitch the receive decoder publishes, including the 0 it publishes
+    // on stop, reset and a decoder switch, decides whether Zero Beat can act.
+    connect(&m_cwDecoder, &CwRxModel::statsUpdated,
+            this, [this](float, float) { applyZeroBeatAvailability(); });
 
     // The receive decoder's pitch range follows the CW pitch: a range that
     // contains the pitch is kept, one that misses it is re-centred on it
@@ -3705,6 +3712,17 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
     });
     connect(dlg, &RadioSetupDialog::txBandSettingsRequested,
             m_txBandAction, &QAction::trigger);
+    connect(dlg, &RadioSetupDialog::raiseInputLevelRequested,
+            this, [this] { openRaiseInputLevel(); });
+    connect(dlg, &RadioSetupDialog::soundSettingsRequested,
+            this, &MainWindow::openSystemSoundSettings);
+    if (m_micInputLevel) {
+        dlg->setInputLevelSource({m_micInputLevel->supported(),
+                                  [this] { return m_micInputLevel->currentLevelText(); },
+                                  [this] { return m_micInputLevel->proposal().has_value(); }});
+        connect(m_micInputLevel, &MicInputLevelController::raiseFinished,
+                dlg, &RadioSetupDialog::refreshInputLevel);
+    }
     // Agent automation bridge toggle (#3646). The dialog persists the click as
     // the operator's intent; the async bind outcome then corrects it (#4181,
     // AutomationBridgeSettings::recordStartOutcome()). AETHER_AUTOMATION
@@ -6311,6 +6329,7 @@ void MainWindow::buildUI()
     // applyFirmwareCurrencyToVersionLabel() drops the tab stop it does not need.
     m_radioVersionLabel->installEventFilter(this);
     keyboardOperable(m_radioVersionLabel);
+    m_radioVersionLabel->setFocusPolicy(Qt::NoFocus);
     radioVbox->addWidget(m_radioInfoLabel);
     radioVbox->addWidget(m_radioVersionLabel);
     hbox->addWidget(radioStack);
@@ -8397,7 +8416,7 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // NOT hasRadioSideDsp: Icom declares that true for NR/NB/notch and has no
     // APF register. The row's only effect is Flex `slice set <n> apf=`, so it
     // rides hasAudioPeakingFilter (permissive while disconnected, like LMS).
-    // The DSP-tab APF button is still ungated — pre-existing, left alone.
+    // The VFO's DSP-tab APF button follows receiveDspActionAvailable() instead.
     if (m_appletPanel && m_appletPanel->phoneCwApplet()) {
         const RadioCapabilities cwCaps = connected ? caps : RadioCapabilities{};
         m_appletPanel->phoneCwApplet()->setCompressionMaximumDb(cwCaps.compressionMaximumDb);
@@ -10060,6 +10079,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
         m_cwDecoder.stop();
+    applyZeroBeatAvailability();
 
     // TX decoder runs whenever TX-decode is enabled — the worker
     // sleeps on its ring buffer between transmissions, so leaving it

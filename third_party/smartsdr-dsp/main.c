@@ -10,6 +10,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
+
+#if defined(__linux__)
+#include <errno.h>
+#include <linux/capability.h>
+#include <linux/prctl.h>
+#include <sys/syscall.h>
+#endif
 
 #include "smartsdr_dsp_api.h"
 #include "digital_voice_mode_registry.h"
@@ -17,6 +27,34 @@
 #include "common.h"
 
 static volatile sig_atomic_t shutdown_requested = 0;
+
+#if defined(__linux__)
+static const char* restrict_helper_privileges(void)
+{
+    // Use the kernel ABI because the vendor prctl shim only names threads.
+    if (syscall(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL) != 0) {
+        return "enable no_new_privs";
+    }
+
+    struct __user_cap_header_struct header = { .version = _LINUX_CAPABILITY_VERSION_3 };
+    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3];
+    if (syscall(SYS_capget, &header, caps) != 0) {
+        return "read helper capabilities";
+    }
+
+    uint32 current_caps = 0U;
+    for (size_t i = 0U; i < _LINUX_CAPABILITY_U32S_3; ++i) {
+        current_caps |= caps[i].effective | caps[i].permitted | caps[i].inheritable;
+    }
+    if (current_caps != 0U) {
+        const struct __user_cap_data_struct empty_caps[_LINUX_CAPABILITY_U32S_3] = {0};
+        if (syscall(SYS_capset, &header, empty_caps) != 0) {
+            return "drop helper capabilities";
+        }
+    }
+    return NULL;
+}
+#endif
 
 static void on_signal(int signo)
 {
@@ -156,6 +194,14 @@ static const char* dstar_configuration_error(void)
 
 int main(int argc, char* argv[])
 {
+#if defined(__linux__)
+    const char* restriction_error = restrict_helper_privileges();
+    if (restriction_error != NULL) {
+        fprintf(stdout, "AETHER_DV_ERROR Unable to %s: %s\n", restriction_error, strerror(errno));
+        return 4;
+    }
+#endif
+
     BOOL enable_console = FALSE;
     const char* radio_ip = NULL;
     const char* vocoder = NULL;
@@ -263,13 +309,40 @@ int main(int argc, char* argv[])
         output("%s\n", configuration_error);
         return 2;
     }
+#ifndef _WIN32
+    // Threads created during startup inherit this mask. The main thread
+    // consumes a pending stop even if it arrives before the wait starts.
+    sigset_t stop_signals;
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGINT);
+    sigaddset(&stop_signals, SIGTERM);
+    const int mask_result = pthread_sigmask(SIG_BLOCK, &stop_signals, NULL);
+    if (mask_result != 0) {
+        output("AETHER_DV_ERROR unable to block shutdown signals: %s\n",
+               strerror(mask_result));
+        return 4;
+    }
+#endif
+    if (shutdown_requested) {
+        return EXIT_SUCCESS;
+    }
     output("Digital voice vocoder backend: %s\n", aether_vocoder_name());
     if (!SmartSDR_API_Init(enable_console, radio_ip)) {
         return 4;
     }
+#ifdef _WIN32
     while (!shutdown_requested) {
         pause();
     }
+#else
+    int stop_signal;
+    const int wait_result = sigwait(&stop_signals, &stop_signal);
+    if (wait_result != 0) {
+        output("AETHER_DV_ERROR unable to wait for shutdown: %s\n",
+               strerror(wait_result));
+        return 4;
+    }
+#endif
     SmartSDR_API_Shutdown();
-    return 0;
+    return EXIT_SUCCESS;
 }

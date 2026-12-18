@@ -35,6 +35,7 @@
 #include "IConnectionAutomation.h" // gui-free connect/disconnect/dialog hook
 #include "MemoryTelemetry.h"
 
+#include <QAccessible>
 #include <QAction>
 #include <QLocalServer>
 #include <QScopeGuard>
@@ -373,7 +374,7 @@ const char* cursorShapeName(Qt::CursorShape shape)
     }
 }
 
-QJsonObject describeWidget(const QWidget* w)
+QJsonObject describeWidget(QWidget* w, bool accessibilityAudit)
 {
     QJsonObject o;
     o[QStringLiteral("class")] = QString::fromUtf8(w->metaObject()->className());
@@ -391,6 +392,17 @@ QJsonObject describeWidget(const QWidget* w)
         o[QStringLiteral("toolTip")] = w->toolTip();
     o[QStringLiteral("enabled")] = w->isEnabled();
     o[QStringLiteral("visible")] = w->isVisible();
+
+    if (accessibilityAudit && w->isVisible()
+        && (w->focusPolicy() != Qt::NoFocus || qobject_cast<QAbstractButton*>(w))) {
+        const QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(w);
+        const QAccessibleInterface* parent = iface ? iface->parent() : nullptr;
+        // Composite controls can hide their internal editors from the accessible tree.
+        if (!parent || parent->indexOfChild(iface) >= 0) {
+            o[QStringLiteral("accessibilityNamed")] =
+                iface && !iface->text(QAccessible::Name).trimmed().isEmpty();
+        }
+    }
 
     // Explicitly-set mouse cursor shape — only reported when this widget owns a
     // cursor (WA_SetCursor), so a driver can prove hover affordance (clickable
@@ -649,8 +661,8 @@ QJsonObject describeWidget(const QWidget* w)
 
     QJsonArray kids;
     const QObjectList children = w->children();
-    for (const QObject* child : children) {
-        if (auto* cw = qobject_cast<const QWidget*>(child)) {
+    for (QObject* child : children) {
+        if (auto* cw = qobject_cast<QWidget*>(child)) {
             // Any child that is itself a window is already enumerated by
             // doDumpTree()'s topLevelWidgets() loop — in Qt 6 that list is
             // exactly the isWindow() set, so skipping here drops a duplicate
@@ -662,7 +674,7 @@ QJsonObject describeWidget(const QWidget* w)
             // duplicate — two VfoWidgets for one slice.
             if (cw->isWindow())
                 continue;
-            kids.append(describeWidget(cw));
+            kids.append(describeWidget(cw, accessibilityAudit));
         }
     }
 
@@ -3182,9 +3194,11 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
                                    {QStringLiteral("verbs"), arr}};
             });
 
-        add("dumpTree", {}, "serialize the full widget tree as JSON",
+        add("dumpTree", {}, "serialize the full widget tree as JSON (action accessibility adds audit fields)",
             parseTargetPath,
-            [](AutomationServer& s, A&, QLocalSocket*) { return s.doDumpTree(); });
+            [](AutomationServer& s, A& a, QLocalSocket*) {
+                return s.doDumpTree(a.action == QLatin1String("accessibility"));
+            });
 
         add("repaintScheduling", {}, "repaintScheduling <on|off> — compare display-paced window repaint delivery; does not change radio state",
             parseValueOnly,
@@ -4322,7 +4336,7 @@ QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* s
     return spec->dispatch(*this, a, sock);
 }
 
-QJsonObject AutomationServer::doDumpTree() const
+QJsonObject AutomationServer::doDumpTree(bool accessibilityAudit) const
 {
     QJsonArray roots;
     const QWidgetList tops = QApplication::topLevelWidgets();
@@ -4331,12 +4345,16 @@ QJsonObject AutomationServer::doDumpTree() const
         // snapshot stays focused on real UI.
         if (w->objectName() == QLatin1String("qt_scrollarea_viewport"))
             continue;
-        roots.append(describeWidget(w));
+        roots.append(describeWidget(w, accessibilityAudit));
     }
-    return QJsonObject{
+    QJsonObject reply{
         {QStringLiteral("ok"), true},
         {QStringLiteral("roots"), roots},
     };
+    if (accessibilityAudit) {
+        reply[QStringLiteral("accessibilityAudit")] = true;
+    }
+    return reply;
 }
 
 // Lightweight read of every spectrum's measured noise floors, keyed by
@@ -9582,11 +9600,8 @@ QJsonObject AutomationServer::doRadioCert(const QString& phaseArg, const QString
             "Refusing to default to 'all', which keys the transmitter")
             .arg(phaseArg.trimmed()));
 
-    // tune and rx do not key; tx and all do, and are gated. `meters` is not gated:
-    // its inventory stage only reads MeterModel, and only stageMeterScale and
-    // stageControlEffect transmit, failing safe via the key-refusal path counted in
-    // `keyRefusals`. So a `meters` run without TX still reports whether meters are
-    // wired at all.
+    // TX and all require authorization. Meters can still report its receive
+    // checks and inventory when the runner skips the keyed stages.
     const bool keys = opts.phase == RadioCertification::Phase::Tx
                    || opts.phase == RadioCertification::Phase::All;
     if (keys && !m_txAllowed)

@@ -89,6 +89,7 @@ public:
     // recognise a genuine manual filter edit without value-guessing. RFC #3878.
     quint64 userFilterEpoch() const { return m_userFilterEpoch; }
     // Getters — Adaptive RX filter (client-side ESSB auto-fit; RFC #3878)
+    bool    adaptiveFilterAvailable() const { return m_adaptiveFilterAvailable; }
     bool    adaptiveFilterEnabled() const { return m_adaptiveFilterEnabled; }
     int     adaptiveMinLowCut()     const { return m_adaptiveMinLowCut; }  // Hz
     int     adaptiveMaxHighCut()    const { return m_adaptiveMaxHighCut; } // Hz
@@ -512,6 +513,7 @@ signals:
     void chainModeChanged(const QString& chainMode);
     void filterChanged(int low, int high);
     void adaptiveFilterEnabledChanged(bool on);
+    void adaptiveFilterAvailabilityChanged();
     void adaptiveMinLowCutChanged(int hz);
     void adaptiveMaxHighCutChanged(int hz);
     void adaptiveMinSnrChanged(int level);
@@ -644,6 +646,7 @@ private:
         for (quint64& revision : m_controlIntentRevisions) { ++revision; }
     }
     friend class RadioModel;
+    void setAdaptiveFilterAvailable(bool available);
     bool refuseOffThread(const char* setter) const;
     void setNrsLevelMaximum(int maximum);
     int m_nrsLevelMaximum = 100;
@@ -724,6 +727,7 @@ private:
     // The filter edges themselves stay radio-authoritative (never persisted);
     // only enabled + the two bounds are persisted by the GUI.
     bool    m_adaptiveFilterEnabled{false};
+    bool    m_adaptiveFilterAvailable{true};
     int     m_adaptiveMinLowCut{0};      // Hz, one of {0,50,100,200}
     int     m_adaptiveMaxHighCut{4000};  // Hz, one of {3000,3500,4000,6000}
     int     m_adaptiveMinSnr{1};         // 0=Sensitive,1=Normal,2=Strong

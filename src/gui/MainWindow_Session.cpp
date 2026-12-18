@@ -916,7 +916,7 @@ void MainWindow::wireDiscovery()
             if (!m_radioModel.isWan()) {
                 settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
                 const RadioInfo info = m_radioModel.lastRadioInfo();
-                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.address.toString()); }
+                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
                 else { settings.remove("LastRoutedRadioIp"); }
             }
             settings.save();

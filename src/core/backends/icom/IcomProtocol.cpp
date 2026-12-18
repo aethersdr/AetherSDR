@@ -186,7 +186,8 @@ bool isIAmReady(std::span<const std::uint8_t> pkt)
 
 bool isPing(std::span<const std::uint8_t> pkt)
 {
-    return pkt.size() == kLenPing && pkt[1] == 0x00 && pkt[2] == 0x00 && pkt[3] == 0x00
+    return pkt.size() == kLenPing && (pkt[0] == 0x00 || pkt[0] == kLenPing)
+        && pkt[1] == 0x00 && pkt[2] == 0x00 && pkt[3] == 0x00
         && pkt[4] == 0x07 && pkt[5] == 0x00;
 }
 
@@ -242,8 +243,12 @@ std::vector<std::uint8_t> buildRetransmitRequest(std::uint32_t localSid, std::ui
 std::vector<std::uint8_t> buildRetransmitRanges(std::uint32_t localSid, std::uint32_t remoteSid,
                                                 std::span<const SeqRange> ranges)
 {
-    auto p = framed(kLenRetransmitSet, PacketType::Retransmit, 0, localSid, remoteSid);
-    const std::size_t n = std::min<std::size_t>(ranges.size(), 2);
+    // Only the single-sequence form is used on the wire. The range encoder
+    // is for codec tests until multi-range requests are verified on hardware.
+    constexpr std::size_t kMaxEncodedRanges = 16;
+    const std::size_t n = std::min<std::size_t>(ranges.size(), kMaxEncodedRanges);
+    const std::size_t len = std::max<std::size_t>(kLenRetransmitSet, kHeaderSize + n * 4);
+    auto p = framed(len, PacketType::Retransmit, 0, localSid, remoteSid);
     for (std::size_t i = 0; i < n; ++i) {
         putLe16(p, 0x10 + i * 4, ranges[i].first);
         putLe16(p, 0x12 + i * 4, ranges[i].last);
@@ -310,10 +315,28 @@ std::vector<std::uint8_t> buildLogin(std::uint32_t localSid, std::uint32_t remot
 
 LoginResult parseLoginReply(std::span<const std::uint8_t> pkt, AuthId& authId)
 {
-    if (!startsWith(pkt, kLenLoginReply, 0x60))
+    if (pkt.size() < 0x34 || getLe32(pkt, 0x00) != pkt.size()
+        || getLe16(pkt, 0x04) != static_cast<std::uint16_t>(PacketType::Idle)) {
         return LoginResult::NotALoginReply;
-    if (pkt[0x30] == 0xff && pkt[0x31] == 0xff && pkt[0x32] == 0xff && pkt[0x33] == 0xfe)
+    }
+    const bool isExplicitLoginReply = (pkt[0x14] == 0x02 && pkt[0x15] == 0x00);
+    if (pkt.size() != kLenLoginReply && !isExplicitLoginReply) {
+        return LoginResult::NotALoginReply;
+    }
+    // Decode BE32 status at 0x30 before validating the full success length.
+    const std::uint32_t status = getBe32(pkt, 0x30);
+    if (status == 0xfffffffeu) {
         return LoginResult::BadCredentials;
+    }
+    if (status == 0xfffffffdu) {
+        return LoginResult::Busy;
+    }
+    if (status != 0) {
+        return LoginResult::Error;
+    }
+    if (pkt.size() < kLenLoginReply) {
+        return LoginResult::NotALoginReply;
+    }
     std::copy_n(pkt.begin() + 0x1a, authId.size(), authId.begin());
     return LoginResult::Ok;
 }
@@ -325,6 +348,47 @@ std::vector<std::uint8_t> buildAuth(std::uint32_t localSid, std::uint32_t remote
     writeInner(p, kLenToken - kHeaderSize, 0x01, static_cast<std::uint8_t>(kind), innerSeq);
     std::copy(authId.begin(), authId.end(), p.begin() + 0x1a);
     return p;
+}
+
+std::vector<std::uint8_t> buildAuthRelease(std::uint32_t localSid, std::uint32_t remoteSid,
+                                           std::uint16_t innerSeq, const AuthId& authId,
+                                           const RadioId& radioId)
+{
+    auto p = buildAuth(localSid, remoteSid, innerSeq, authId, AuthKind::Release);
+    std::copy(radioId.begin(), radioId.end(), p.begin() + 0x20);
+    return p;
+}
+
+ControlOpReply parseControlOpReply(std::span<const std::uint8_t> pkt)
+{
+    ControlOpReply out;
+    if (pkt.size() < 0x34 || getLe32(pkt, 0x00) != pkt.size()
+        || getLe16(pkt, 0x04) != static_cast<std::uint16_t>(PacketType::Idle)) {
+        return out;
+    }
+    if (pkt[0x14] != 0x02) {
+        return out;
+    }
+    out.valid = true;
+    out.op = pkt[0x15];
+    out.innerSeq = getBe16(pkt, 0x16);
+    out.status = getBe32(pkt, 0x30);
+    std::copy_n(pkt.begin() + 0x1a, out.authId.size(), out.authId.begin());
+    return out;
+}
+
+std::vector<std::uint8_t> redactControlPacketForLog(std::span<const std::uint8_t> pkt)
+{
+    std::vector<std::uint8_t> out(pkt.begin(), pkt.end());
+    if (out.size() >= 0x20) {
+        std::fill(out.begin() + 0x1a, out.begin() + 0x20, std::uint8_t{0});
+    }
+    if (out.size() == kLenLogin && out[0x14] == 0x01 && out[0x15] == 0x00) {
+        std::fill(out.begin() + 0x40, out.begin() + 0x60, std::uint8_t{0});
+    } else if (out.size() == kLenConnInfo && out[0x14] == 0x01 && out[0x15] == 0x03) {
+        std::fill(out.begin() + 0x60, out.begin() + 0x70, std::uint8_t{0});
+    }
+    return out;
 }
 
 AuthReply parseAuthReply(std::span<const std::uint8_t> pkt)
@@ -386,12 +450,27 @@ std::uint8_t parseCapabilitiesCivAddress(std::span<const std::uint8_t> pkt)
 
 StatusKind parseStatus(std::span<const std::uint8_t> pkt)
 {
-    if (!startsWith(pkt, kLenStatus, 0x50))
+    if (pkt.size() < 0x34 || getLe32(pkt, 0x00) != pkt.size()
+        || getLe16(pkt, 0x04) != static_cast<std::uint16_t>(PacketType::Idle)) {
         return StatusKind::None;
-    if (pkt[0x30] == 0xff && pkt[0x31] == 0xff && pkt[0x32] == 0xff)
+    }
+    const bool isStatusSized = (pkt.size() == kLenStatus);
+    if (!isStatusSized && pkt[0x14] != 0x02) {
+        return StatusKind::None;
+    }
+    const std::uint32_t status = getBe32(pkt, 0x30);
+    if (status == 0xfffffffdu) {
+        return StatusKind::Busy;
+    }
+    if ((status & 0xffffff00u) == 0xffffff00u) {
         return StatusKind::AuthFailed;
-    if (pkt[0x30] == 0x00 && pkt[0x31] == 0x00 && pkt[0x32] == 0x00 && pkt[0x40] == 0x01)
+    }
+    if (!isStatusSized) {
+        return StatusKind::None;
+    }
+    if (status == 0 && pkt[0x40] == 0x01) {
         return StatusKind::Disconnected;
+    }
     return StatusKind::Ok;
 }
 

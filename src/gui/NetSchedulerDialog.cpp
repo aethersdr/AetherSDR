@@ -736,6 +736,7 @@ void NetSchedulerDialog::populateTable()
         const NetEntry& e = m_service.entries().at(row);
 
         auto* onItem = new QTableWidgetItem(e.enabled ? QStringLiteral("✓") : QString());
+        onItem->setData(Qt::AccessibleTextRole, e.enabled ? tr("Yes") : tr("No"));
         onItem->setTextAlignment(Qt::AlignCenter);
         onItem->setData(Qt::UserRole, e.id);
         m_table->setItem(row, 0, onItem);

@@ -112,6 +112,15 @@ QString RadioModel::txTimeoutKeyingSource() const
     return QStringLiteral("unknown");
 }
 
+bool RadioModel::refreshTxTimeoutLatch()
+{
+    if (m_txTimeout.latched()) {
+        m_txTimeout.refreshLatch();
+        publishTxTimeoutLatch(true);
+    }
+    return m_txTimeout.latched();
+}
+
 void RadioModel::publishTxTimeoutLatch(bool before)
 {
     if (m_txTimeout.latched() != before) {

@@ -38,6 +38,7 @@
 #include "core/KiwiSdrProtocol.h"
 #include "core/MemoryFieldValues.h"
 #include "models/RadioModel.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 #include "Theme.h"
@@ -6580,10 +6581,9 @@ void VfoWidget::rebuildFilterButtons()
         } else {
             m_zeroBeatBtn = new QPushButton("Zero Beat");
             m_zeroBeatBtn->setFixedHeight(26);
-#ifdef HAVE_CW_RX_BACKENDS
-            refreshCwDecoderControls();
-#endif
-            m_zeroBeatBtn->setStyleSheet(btnStyle);
+            applyZeroBeatState();
+            ThemeManager::instance().applyStyleSheet(m_zeroBeatBtn, btnStyle
+                + QStringLiteral("QPushButton:disabled { color: {{color.control.unavailable}}; }"));
             connect(m_zeroBeatBtn, &QPushButton::clicked, this, [this]() {
                 emit zeroBeatRequested();
             });
@@ -6604,15 +6604,32 @@ void VfoWidget::rebuildFilterButtons()
 #ifdef HAVE_CW_RX_BACKENDS
 void VfoWidget::refreshCwDecoderControls()
 {
+    applyZeroBeatState();
+}
+#endif
+
+void VfoWidget::setZeroBeatUnavailableReason(const QString& reason)
+{
+    if (reason == m_zeroBeatUnavailableReason) { return; }
+    m_zeroBeatUnavailableReason = reason;
+    applyZeroBeatState();
+}
+
+// A dimmed button carries its reason as tooltip and screen-reader text.
+// A neural decoder gives Zero Beat no pitch at all, so its reason wins.
+void VfoWidget::applyZeroBeatState()
+{
     if (!m_zeroBeatBtn) { return; }
-    const bool selected = CwDecodeSettings::neuralSelected();
-    m_zeroBeatBtn->setEnabled(!selected);
-    const QString reason = selected
-        ? tr("Zero Beat uses ggmorse's pitch estimate; neural decoder pitch is not used") : QString{};
+    QString reason = m_zeroBeatUnavailableReason;
+#ifdef HAVE_CW_RX_BACKENDS
+    if (CwDecodeSettings::neuralSelected()) {
+        reason = tr("Zero Beat uses ggmorse's pitch estimate; neural decoder pitch is not used");
+    }
+#endif
+    m_zeroBeatBtn->setEnabled(reason.isEmpty());
     m_zeroBeatBtn->setToolTip(reason);
     m_zeroBeatBtn->setAccessibleDescription(reason);
 }
-#endif
 
 void VfoWidget::updateFilterHighlight()
 {
@@ -7250,8 +7267,15 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nrBtn, Feature::Nr);
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
-        registerSignalControl(m_apfBtn, Feature::Apf);
-        registerSignalControl(m_apfSlider, Feature::Apf);
+        // APF follows the control actions' rule: the radio's peaking filter and
+        // a CW slice, then any declared record.
+        const auto apfAvailable = [this](bool connected, const RadioCapabilities& caps) {
+            return !connected
+                || (m_slice && receiveDspActionAvailable(caps, Feature::Apf, m_slice->mode()));
+        };
+        const QString apfReason = tr("This receive control is unavailable for this radio or mode");
+        m_filterAvailability->registerRestriction(m_apfBtn, apfReason, apfAvailable);
+        m_filterAvailability->registerRestriction(m_apfSlider, apfReason, apfAvailable);
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
             tr("This DSP level is unavailable for the current radio or receive mode"),
