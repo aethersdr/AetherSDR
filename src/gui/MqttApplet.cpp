@@ -5,6 +5,7 @@
 #include "core/MqttAntennaAlias.h"
 #include "core/MqttClient.h"
 
+#include <QAccessible>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -79,6 +80,7 @@ void MqttApplet::buildUI()
     ctrlRow->addWidget(m_enableBtn);
 
     m_statusLabel = new QLabel("Disconnected");
+    m_statusLabel->setObjectName(QStringLiteral("mqttConnectionStatus"));
     // Broker error text is unbounded, and an unwrapped QLabel's minimum width
     // is its full single line — which would propagate out and become the whole
     // rail's minimum. Ignored lets the row shrink; wrapping grows the height.
@@ -87,6 +89,13 @@ void MqttApplet::buildUI()
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_statusLabel, "QLabel { color: {{color.text.secondary}}; font-size: 10px; }");
     ctrlRow->addWidget(m_statusLabel, 1);
     vbox->addLayout(ctrlRow);
+    m_plaintextWarning = new QLabel(this);
+    m_plaintextWarning->setObjectName(QStringLiteral("mqttAppletPlaintextWarning"));
+    m_plaintextWarning->setWordWrap(true);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_plaintextWarning,
+        QStringLiteral("color: {{color.accent.warning}};"));
+    m_plaintextWarning->hide();
+    vbox->addWidget(m_plaintextWarning);
 
     auto* pubLbl = new QLabel("Publish");
     AetherSDR::ThemeManager::instance().applyStyleSheet(pubLbl, "QLabel { color: {{color.text.secondary}}; font-size: 10px; font-weight: bold; }");
@@ -126,6 +135,9 @@ void MqttApplet::buildUI()
         }
         requestConnectFromSettings();
     });
+    connect(this, &MqttApplet::disconnectRequested, this, [this] {
+        updatePlaintextWarning({});
+    });
 }
 
 void MqttApplet::showEnabled(bool on)
@@ -150,9 +162,10 @@ void MqttApplet::setMqttClient(MqttClient* client)
         showEnabled(false);
         emit displayCleared();
     });
+    // A synchronous connection refusal must replace the pending status.
     connect(client, &MqttClient::connectionError, this, [this](const QString& err) {
         updateStatus(err, false);
-    });
+    }, Qt::QueuedConnection);
     connect(client, &MqttClient::messageReceived,  this, &MqttApplet::onMessageReceived);
     connect(client, &MqttClient::messagePublished, this, [this](const QString& topic, const QByteArray& payload) {
         QString shortTopic = topic.section('/', -1);
@@ -217,6 +230,20 @@ void MqttApplet::updateStatus(const QString& text, bool ok)
            : "QLabel { color: #8aa8c0; font-size: 10px; }");
 }
 
+void MqttApplet::updatePlaintextWarning(const QString& warning)
+{
+    if (m_plaintextWarning->text() == warning) {
+        return;
+    }
+    m_plaintextWarning->setText(warning);
+    m_plaintextWarning->setVisible(!warning.isEmpty());
+    m_enableBtn->setAccessibleDescription(warning);
+    if (m_plaintextWarning->isVisible() && QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent event(m_plaintextWarning, warning);
+        QAccessible::updateAccessibility(&event);
+    }
+}
+
 void MqttApplet::onMessageReceived(const QString& topic, const QByteArray& payload)
 {
     QString shortTopic = topic.section('/', -1);
@@ -267,6 +294,9 @@ void MqttApplet::requestConnectFromSettings()
 {
     refreshSettings();
     const MqttConnectionConfig config = loadMqttConnectionConfig();
+    updatePlaintextWarning(mqttPlaintextPasswordWarning(
+        config.host, config.useTls, !config.username.isEmpty() && !m_password.isEmpty()));
+
     emit connectRequested(config.host,
                           config.port,
                           config.username,

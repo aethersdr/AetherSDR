@@ -3,11 +3,31 @@
 #include "AppSettings.h"
 #include "MqttAntennaAlias.h"
 
+#include <QCoreApplication>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
 namespace AetherSDR {
+
+QString mqttPlaintextPasswordWarning(const QString& host, bool useTls, bool hasPassword)
+{
+    if (useTls || !hasPassword) {
+        return {};
+    }
+    QString address = host.trimmed();
+    if (address.startsWith(QLatin1Char('[')) && address.endsWith(QLatin1Char(']'))) {
+        address = address.mid(1, address.size() - 2);
+    }
+    if (address.isEmpty() || address.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0
+        || address.compare(QLatin1String("localhost."), Qt::CaseInsensitive) == 0
+        || QHostAddress(address).isLoopback()) {
+        return {};
+    }
+    return QCoreApplication::translate(
+        "MqttSettings", "TLS is off. This broker's password can be sent without encryption.");
+}
 
 namespace {
 

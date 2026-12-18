@@ -31,6 +31,7 @@ signals:
 private:
     void buildUi();
     void loadSettings();
+    void updatePlaintextWarning();
     void saveSettings();
     void loadPasswordFromKeychain();
     void savePasswordToKeychain(const QString& password);
@@ -51,6 +52,7 @@ private:
     bool       m_passwordLoaded{false};
     bool       m_passwordEdited{false};
     QCheckBox* m_tlsCheck{nullptr};
+    QLabel*    m_plaintextWarning{nullptr};
     QLineEdit* m_caFileEdit{nullptr};
     QTableWidget* m_topicsTable{nullptr};
     QTableWidget* m_buttonsTable{nullptr};
