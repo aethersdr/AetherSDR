@@ -1410,6 +1410,7 @@ int main(int argc, char** argv)
               }, "scopes": {
                 "child": { "tokens": {
                   "color.accent": "unknown-color",
+                  "color.test.gradient": { "type": "linear-gradient", "stops": [] },
                   "font.family.ui": { "family": "", "size": 13 }
                 } }
               } }
@@ -1438,6 +1439,26 @@ int main(int argc, char** argv)
         label.ensurePolished();
         EXPECT_EQ(label.palette().color(label.foregroundRole()), QColor("#112244"));
         EXPECT_EQ(label.font().family(), QString("Noto Sans"));
+
+        // A gradient without stops is invalid: the parent scope's gradient is
+        // used and the token is logged.
+        static int s_gradientWarnings = 0;
+        static QtMessageHandler s_gradientPrev = nullptr;
+        s_gradientWarnings = 0;
+        s_gradientPrev = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+                if (type == QtWarningMsg && msg.contains("ignoring invalid stylesheet token")
+                    && msg.contains("color.test.gradient")) {
+                    ++s_gradientWarnings;
+                }
+                if (s_gradientPrev) {
+                    s_gradientPrev(type, ctx, msg);
+                }
+            });
+        EXPECT_EQ(tm.cssFragment(&applet, "color.test.gradient"),
+                  tm.cssFragment("color.test.gradient"));
+        EXPECT_EQ(s_gradientWarnings, 1);
+        qInstallMessageHandler(s_gradientPrev);
         EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
     }
 

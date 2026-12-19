@@ -28,8 +28,8 @@ namespace {
 //     "stops": [ { "at": 0.0, "color": "#aabbcc" }, ... ] }
 //   { "type": "radial-gradient", "center": [0.5, 0.5], "radius": 0.7,
 //     "stops": [ ... ] }
-// Unknown types become Linear with no stops, which brush()/cssFragment()
-// render as transparent black.
+// Unknown types become Linear. With no stops, brush() renders transparent
+// black and cssFragment() treats the token as invalid.
 ThemeGradient parseGradient(const QJsonObject& obj)
 {
     ThemeGradient g;
@@ -194,9 +194,13 @@ void linearAngleToEndpoints(qreal angleDeg,
     y2 = 0.5 + dy * kHalfDiagonal;
 }
 
-// Emit a Qt stylesheet gradient fragment for the given gradient.
+// Emit a Qt stylesheet gradient fragment for the given gradient, or an empty
+// string when it has no stops or a stop's color is invalid.
 QString gradientCssFragment(const ThemeGradient& g)
 {
+    if (g.stops.isEmpty()) {
+        return {};
+    }
     QString out;
     if (g.type == ThemeGradient::Linear) {
         qreal x1, y1, x2, y2;
