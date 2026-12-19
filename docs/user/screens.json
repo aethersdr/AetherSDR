@@ -1,5 +1,5 @@
 {
-  "description": "Scripted documentation screenshots; see the docstring of tools/docs/capture_screenshots.py for how to run them. Shots tagged \"radio\": \"demo\" (the pages that teach the simulator) run against the built-in DEMO simulator (serial DEMO-0001) in a private network namespace; every other shot runs against a real FlexRadio given with --radio-serial and --no-netns, on 20 m. Shots tagged \"offscreen\" are popup menus and run in a separate --platform offscreen pass. Each shot sits under its anchor_heading on its page (\"intro\" means before the first section). Crop boxes and redact boxes are in logical pixels; device_pixel_ratio is the capture display's scale, used to size the embedded images. Steps are raw automation-bridge requests (docs/automation-bridge.md) plus a few script helpers: click_text, wait_visible, wait_floors, wait_slice, close_windows, sleep.",
+  "description": "Scripted documentation screenshots; see the docstring of tools/docs/capture_screenshots.py for how to run them. Shots tagged \"radio\": \"demo\" run against the built-in DEMO simulator (serial DEMO-0001) in a private network namespace; every other shot runs against a real FlexRadio given with --radio-serial and --no-netns, on 20 m. Shots tagged \"offscreen\" run in a separate --platform offscreen pass. Each shot sits under its anchor_heading on its page (\"intro\" means before the first section). Crop boxes and redact boxes are in logical pixels; device_pixel_ratio is the capture display's scale, used to size the embedded images. Steps are raw automation-bridge requests (docs/automation-bridge.md) plus a few script helpers: click_text, wait_visible, wait_floors, wait_slice, close_windows, sleep.",
   "device_pixel_ratio": 1.6667,
   "hostname": "aethersdr-demo",
   "settle": 0.8,
@@ -3894,6 +3894,8 @@
       "id": "fftw-wisdom-window",
       "page": "nr2-noise-reduction",
       "anchor_heading": "FFTW wisdom (first use)",
+      "radio": "demo",
+      "offscreen": true,
       "settle": 2,
       "steps": [
         {
@@ -3920,17 +3922,14 @@
       },
       "cleanup": [
         {
-          "sleep": 60
-        },
-        {
           "cmd": "invoke",
-          "target": "dspMethodBtnNR2",
+          "target": "nr2WisdomCancelButton",
           "action": "click",
           "_sleep": 1.0
         }
       ],
       "caption": "The FFTW Wisdom window, shown the first time NR2 starts on a computer.",
-      "alt": "FFTW Wisdom window. It reads Computing COMPLEX FORWARD FFT size 2048... and This window will automatically close when wisdom generation is complete, above a progress bar at 38%, Working..., an elapsed time of 0:09 and a Cancel button."
+      "alt": "FFTW Wisdom window with a round close button. It names the FFT plan it is computing and says the window closes automatically when generation completes. Below a part-filled gradient progress bar showing its percentage are the working indicator, the elapsed time and a Cancel button."
     },
     {
       "id": "aethermap-source-credits",
