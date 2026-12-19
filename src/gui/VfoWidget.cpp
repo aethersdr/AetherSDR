@@ -925,9 +925,11 @@ void VfoWidget::buildUI()
         if (!m_slice) {
             return;
         }
-        m_slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
-        m_slice->setTxOffsetFreq(SliceModel::txOffsetForDirection(
-            QStringLiteral("simplex"), m_slice->fmRepeaterOffsetFreq()));
+        const QPointer<SliceModel> slice(m_slice);
+        slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
+        if (slice && slice->repeaterOffsetDir() == QLatin1String("simplex")) {
+            slice->setTxOffsetFreq(0.0);
+        }
     });
     // Placed in the frequency row below: the header has no width to spare.
 
@@ -5544,6 +5546,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         QSignalBlocker sb(m_xitBtn);
         m_xitBtn->setChecked(on);
         m_xitLabel->setText(QString("%1%2 Hz").arg(hz >= 0 ? "+" : "").arg(hz));
+        updateDuplexBadge();
         m_updatingFromModel = false;
     });
     // FM controls
@@ -5673,9 +5676,9 @@ void VfoWidget::updateDuplexBadge()
     m_duplexBadge->setToolTip(offsetMhz != 0.0
         ? tr("Repeater duplex is still on at the radio: it transmits on %1 MHz, "
              "not on this frequency. Click to set simplex.")
-              .arg(m_slice->frequency() + offsetMhz, 0, 'f', 6)
-        : tr("Repeater duplex is still on at the radio, so it will not transmit "
-             "on this frequency. Click to set simplex."));
+              .arg(m_slice->frequency() + offsetMhz
+                   + (m_slice->xitOn() ? m_slice->xitFreq() / 1.0e6 : 0.0), 0, 'f', 6)
+        : tr("Repeater duplex is on. No offset is reported. Click to set simplex."));
     m_duplexBadge->show();
 }
 

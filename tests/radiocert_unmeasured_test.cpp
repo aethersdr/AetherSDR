@@ -24,6 +24,7 @@
 #include <QTimer>
 #include <QVector>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -102,6 +103,85 @@ QJsonObject stageNamed(const RadioCertification& cert, const QString& id)
             return v.toObject();
     }
     return {};
+}
+
+class RfPowerProbeBackend final : public hl2::Hl2Backend {
+public:
+    explicit RfPowerProbeBackend(bool txCapable) : m_txCapable(txCapable) {}
+    bool linked{true};
+    bool isConnected() const override { return linked; }
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities result = Hl2Backend::capabilities();
+        result.canTransmit = m_txCapable;
+        return result;
+    }
+
+private:
+    bool m_txCapable;
+};
+
+void testRunRfPowerOwnership()
+{
+    using Phase = RadioCertification::Phase;
+    const auto run = [](Phase phase, bool canTransmit, bool replaceBackend, int operatorPower) {
+        QList<int> writes;
+        RadioModel radio;
+        radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(canTransmit), QStringLiteral("hl2"));
+        auto& tx = radio.transmitModel();
+        tx.setRfPower(80);
+
+        QObject::connect(&tx, &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int power) { writes.append(power); });
+        if (replaceBackend || operatorPower >= 0) {
+            QTimer::singleShot(0, &radio, [&] {
+                if (replaceBackend) {
+                    radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(true), QStringLiteral("hl2"));
+                }
+                if (operatorPower >= 0) { tx.setRfPower(operatorPower); }
+            });
+        }
+        RadioCertification cert(&radio, nullptr);
+        RadioCertification::Options options;
+        options.phase = phase;
+        options.maxRfPowerPercent = 25;
+        cert.run(options);
+        return writes;
+    };
+
+    check(run(Phase::Tune, true, false, -1).isEmpty(), "tune never writes RF power");
+    check(run(Phase::Rx, true, false, -1).isEmpty(), "rx never writes RF power");
+    check(run(Phase::Meters, false, false, -1).isEmpty(), "RX-only meters never writes RF power");
+    check(run(Phase::Tx, true, false, -1) == QList<int>{25, 80},
+          "tx clamps and restores its own RF power");
+    check(run(Phase::Tx, true, false, 25) == QList<int>{25, 25},
+          "a same-value operator command supersedes the clamp");
+    check(run(Phase::Tx, true, false, 55) == QList<int>{25, 55},
+          "tx leaves a newer operator RF power intact");
+    check(run(Phase::Tx, true, true, -1) == QList<int>{25},
+          "tx does not restore old RF power into a replacement backend");
+}
+
+void testSidebandRfPowerOwnership()
+{
+    for (const bool canTransmit : {false, true}) {
+        QList<int> writes;
+        RadioModel radio;
+        radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(canTransmit), QStringLiteral("hl2"));
+        auto& tx = radio.transmitModel();
+        tx.setRfPower(80);
+        QObject::connect(&tx, &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int power) { writes.append(power); });
+        if (canTransmit) {
+            QTimer::singleShot(0, &radio, [&] { tx.setRfPower(55); });
+        }
+        AudioEngine audio;
+        RadioCertification cert(&radio, &audio);
+        RadioCertificationTestAccess::sideband(cert, {});
+        check(canTransmit ? writes == QList<int>{5, 55} : writes.isEmpty(),
+              canTransmit ? "sideband cleanup leaves a newer RF power intact"
+                          : "RX-only sideband never writes RF power");
+    }
 }
 
 void defineMeter(MeterModel& meters, int idx, const char* src, const char* name,
@@ -507,9 +587,9 @@ struct AudioStages {
 AudioStages runAudioStages(bool feedAudio = false)
 {
     RadioModel radio;
-    auto* backend = new IdleBackend();
+    auto owned = std::make_unique<RfPowerProbeBackend>(true);
+    RfPowerProbeBackend* backend = owned.get();
     backend->linked = false;
-    std::unique_ptr<IRadioBackend> owned(static_cast<IRadioBackend*>(backend));
     radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
     const bool fixture = radio.automationApplySliceFixture(0, QStringLiteral("A"));
     backend->linked = true;
@@ -661,15 +741,205 @@ void testLifecycleKeyRefusedWithAudio()
           "refused key: lifecycle reports keyConfirmed false");
 }
 
+class SliceOwnershipBackend final : public hl2::Hl2Backend {
+public:
+    bool linked = true;
+    bool isConnected() const override { return linked; }
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+};
+
+void testRunLeavesOperatorRetuneIntact()
+{
+    RadioModel radio;
+    auto owned = std::make_unique<SliceOwnershipBackend>();
+    SliceOwnershipBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+    SliceDelta initial;
+    initial.frequency = 7.05;
+    initial.mode = QStringLiteral("LSB");
+    emit backend->sliceChanged(0, initial);
+    SliceModel* slice = radio.slice(0);
+    if (!slice) {
+        check(false, "retune fixture created slice 0");
+        return;
+    }
+
+    bool interrupted = false;
+    QObject::connect(slice, &SliceModel::frequencyCommandIssued, &radio, [&] {
+        if (interrupted) { return; }
+        interrupted = true;
+        QTimer::singleShot(0, &radio, [&] {
+            SliceDelta operatorTune;
+            operatorTune.frequency = 14.31;
+            emit backend->sliceChanged(0, operatorTune);
+            slice->setMode(QStringLiteral("AM"));
+        });
+    });
+    RadioCertification cert(&radio, nullptr);
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tune;
+    cert.run(options);
+    check(interrupted && std::abs(slice->frequency() - 14.31) < 1e-6,
+          "tune leaves an external radio frequency intact");
+    check(slice->mode() == QStringLiteral("AM"), "tune leaves a newer operator mode intact");
+    const QJsonObject restored = stageNamed(cert, QStringLiteral("restore"));
+    check(restored.value(QStringLiteral("concern")).toString().contains(QStringLiteral("operator")),
+          "tune reports why cleanup skipped the operator's frequency and mode");
+}
+
+void testRunLeavesReplacementSliceIntact()
+{
+    for (const int replacementKind : {0, 1, 2}) {
+        int newSliceWrites = 0;
+        RadioModel radio;
+        auto owned = std::make_unique<SliceOwnershipBackend>();
+        SliceOwnershipBackend* backend = owned.get();
+        radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+        SliceDelta initial;
+        initial.frequency = 7.05;
+        initial.mode = QStringLiteral("LSB");
+        emit backend->sliceChanged(0, initial);
+        SliceModel* slice = radio.slice(0);
+        if (!slice) {
+            check(false, "replacement fixture created slice 0");
+            return;
+        }
+
+        bool replaced = false;
+        QObject::connect(slice, &SliceModel::modeChangeRequested, &radio, [&](const QString& mode) {
+            if (mode != QStringLiteral("USB") || replaced) { return; }
+            replaced = true;
+            QTimer::singleShot(0, &radio, [&] {
+                if (replacementKind == 2) {
+                    backend->linked = false;
+                    QObject::connect(slice, &SliceModel::frequencyCommandIssued, &radio,
+                                     [&] { ++newSliceWrites; });
+                    QObject::connect(slice, &SliceModel::modeChangeRequested, &radio,
+                                     [&] { ++newSliceWrites; });
+                    return;
+                }
+                if (replacementKind == 1) {
+                    auto replacement = std::make_unique<SliceOwnershipBackend>();
+                    backend = replacement.get();
+                    radio.setBackendForTest(std::move(replacement), QStringLiteral("hl2"));
+                } else {
+                    emit backend->sliceRemoved(0);
+                }
+                SliceDelta other;
+                other.frequency = 14.19;
+                other.mode = QStringLiteral("DIGL");
+                emit backend->sliceChanged(0, other);
+                if (const SliceModel* newSlice = radio.slice(0)) {
+                    QObject::connect(newSlice, &SliceModel::frequencyCommandIssued, &radio,
+                                     [&] { ++newSliceWrites; });
+                    QObject::connect(newSlice, &SliceModel::modeChangeRequested, &radio,
+                                     [&] { ++newSliceWrites; });
+                }
+            });
+        });
+
+        RadioCertification cert(&radio, nullptr);
+        RadioCertification::Options options;
+        options.phase = RadioCertification::Phase::Rx;
+        cert.run(options);
+        if (replacementKind == 2) {
+            check(replaced && newSliceWrites == 0 && radio.slice(0) == slice,
+                  "disconnect leaves a retained slice untouched");
+            continue;
+        }
+        check(replaced && newSliceWrites == 0 && radio.slice(0)
+                  && std::abs(radio.slice(0)->frequency() - 14.19) < 1e-6
+                  && radio.slice(0)->mode() == QStringLiteral("DIGL"),
+              replacementKind == 1 ? "rx leaves slice 0 in the replacement session intact"
+                             : "rx leaves the replacement slice intact");
+    }
+}
+
+void testRunRestoresItsOwnSliceState()
+{
+    RadioModel radio;
+    auto owned = std::make_unique<SliceOwnershipBackend>();
+    SliceOwnershipBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+    SliceDelta initial;
+    initial.frequency = 7.05;
+    initial.mode = QStringLiteral("LSB");
+    emit backend->sliceChanged(0, initial);
+    RadioCertification cert(&radio, nullptr);
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tx;
+    cert.run(options);
+    check(radio.slice(0) && std::abs(radio.slice(0)->frequency() - 7.05) < 1e-6
+              && radio.slice(0)->mode() == QStringLiteral("LSB"),
+          "cleanup restores diagnostic-owned frequency and mode");
+    const QJsonObject report = stageNamed(cert, QStringLiteral("restore"))
+        .value(QStringLiteral("measured")).toObject();
+    check(report.value(QStringLiteral("frequency")).toString() == QStringLiteral("restore requested")
+              && report.value(QStringLiteral("mode")).toString() == QStringLiteral("restore requested"),
+          "the report records both restore requests");
+}
+
+class RefusingTuneBackend final : public hl2::Hl2Backend {
+public:
+    bool isConnected() const override { return true; }
+    void setSliceFrequency(int, double hz) override
+    {
+        if (hz < 100.0e6) {
+            QTimer::singleShot(0, this, [this] {
+                SliceDelta d;
+                d.frequency = acceptedHz / 1.0e6;
+                emit sliceChanged(0, d);
+            });
+            return;
+        }
+        acceptedHz = hz;
+    }
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    double acceptedHz = 145.5e6;
+};
+
+void testRefusedTuneIsNotAnOperatorRetune()
+{
+    RadioModel radio;
+    auto owned = std::make_unique<RefusingTuneBackend>();
+    RefusingTuneBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+    SliceDelta initial;
+    initial.frequency = 145.5;
+    initial.mode = QStringLiteral("FM");
+    emit backend->sliceChanged(0, initial);
+    SliceModel* slice = radio.slice(0);
+    if (!slice) { check(false, "refused-tune fixture created slice 0"); return; }
+    RadioCertification cert(&radio, nullptr);
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tune;
+    options.frequencyMhz = 145.0;
+    cert.run(options);
+    check(std::abs(slice->frequency() - 145.5) < 1e-6,
+          "a refused tuning probe does not strand the dial on a diagnostic frequency");
+    check(stageNamed(cert, QStringLiteral("tuning")).value(QStringLiteral("measured")).toObject()
+              .contains(QStringLiteral("step3_3.7000MHz")),
+          "a refused tuning probe does not end the tuning stage");
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("radiocert-unmeasured-test"));
     QCoreApplication app(argc, argv);
+    testRefusedTuneIsNotAnOperatorRetune();
     check(profile.isValid(), "settings are isolated");
 
+    testRunLeavesOperatorRetuneIntact();
+    testRunLeavesReplacementSliceIntact();
+    testRunRestoresItsOwnSliceState();
     testCaptureRefused();
+    testRunRfPowerOwnership();
+    testSidebandRfPowerOwnership();
     testCaptureArmedButSilent();
     testLifecycleKeyRefusedWithAudio();
     testMeterScaleJudgement();

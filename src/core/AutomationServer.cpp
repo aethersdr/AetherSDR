@@ -12,6 +12,7 @@
 #include "DigitalVoiceWaveformSettings.h"
 #include "TxKeyingMarker.h"       // kTxKeyingProperty — authoritative TX-guard marker
 #include "AudioEngine.h"
+#include "ClientQuindarTone.h"
 #include "DaxTxChain.h"
 #include "NvidiaBnrSettings.h"
 #include "NnrSettings.h"   // BNR intensity (in-process AFX, #3902)
@@ -1996,6 +1997,18 @@ QString atuStatusName(ATUStatus s)
     return QStringLiteral("unknown");
 }
 
+QString quindarPhaseName(ClientQuindarTone::Phase phase)
+{
+    using Phase = ClientQuindarTone::Phase;
+    switch (phase) {
+    case Phase::Idle:        return QStringLiteral("idle");
+    case Phase::Engaging:    return QStringLiteral("engaging");
+    case Phase::Live:        return QStringLiteral("live");
+    case Phase::Disengaging: return QStringLiteral("disengaging");
+    }
+    return QStringLiteral("unknown");
+}
+
 QJsonObject transmitSnapshot(const TransmitModel* t,
                              bool hasDownwardExpander,
                              bool hasTxFilterControls)
@@ -2053,6 +2066,11 @@ QJsonObject transmitSnapshot(const TransmitModel* t,
         {QStringLiteral("apdEnabled"),      t->apdEnabled()},
         {QStringLiteral("showTxInWaterfall"), t->showTxInWaterfall()},
     };
+    if (const ClientQuindarTone* tone = t->quindarTone()) {
+        const ClientQuindarTone::Phase phase = tone->phase();
+        snapshot.insert(QStringLiteral("quindarPhase"), quindarPhaseName(phase));
+        snapshot.insert(QStringLiteral("quindarActive"), t->isQuindarActive());
+    }
     if (hasDownwardExpander) {
         snapshot.insert(QStringLiteral("dexp"), t->dexpOn());
         snapshot.insert(QStringLiteral("dexpLevel"), t->dexpLevel());

@@ -1568,7 +1568,8 @@ double SliceModel::effectiveTxOffsetMhz(const QString& mode, const QString& repe
         || (repeaterDir != QLatin1String("up") && repeaterDir != QLatin1String("down"))) {
         return 0.0;
     }
-    return txOffsetMhz;
+    // Direction arrives before the signed offset in a radio update.
+    return txOffsetForDirection(repeaterDir, txOffsetMhz);
 }
 
 void SliceModel::setTxOffsetFreq(double mhz)
@@ -2609,6 +2610,11 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (filterChanged_) emit filterChanged(m_filterLow, m_filterHigh);
     if (previousObservation != m_receiveObservation) {
         emit receiveObservationChanged();
+    }
+    if (!alive) { return; }
+    if (d.repeaterOffsetDir) {
+        emit repeaterOffsetDirReported(*d.repeaterOffsetDir);
+        if (!alive) { return; }
     }
     if (d.mode) {
         emit receiveModeReported();

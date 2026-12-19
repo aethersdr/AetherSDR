@@ -7,6 +7,7 @@
 
 #include <qt6keychain/keychain.h>
 
+#include <QEvent>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
@@ -32,6 +33,32 @@ void check(bool condition, const char* message)
         std::fprintf(stderr, "FAIL: %s\n", message);
         ++g_failures;
     }
+}
+
+void verifySessionPasswordSurvivesKeychainFailure()
+{
+    QKeychain::TestControl::reset();
+    auto& settings = AppSettings::instance();
+    const QString password = QStringLiteral("synthetic-imported-credential");
+    settings.setSessionCredential(mqttKeychainKey(), password);
+    saveMqttConnectionEnabled(true);
+    MqttApplet applet;
+    QSignalSpy connectSpy(&applet, &MqttApplet::connectRequested);
+    applet.restoreConnectionState();
+    check(connectSpy.count() == 1 && connectSpy.first().at(3).toString() == password,
+          "the imported session password is available to the broker connection");
+    auto* pendingWrite = QKeychain::TestControl::pendingWrite;
+    check(pendingWrite && !pendingWrite->insecureFallback(),
+          "a keychain retry must forbid plaintext fallback");
+    if (pendingWrite) {
+        QKeychain::TestControl::pendingWrite = nullptr;
+        pendingWrite->finish(QKeychain::NoBackendAvailable);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    check(settings.takeSessionCredential(mqttKeychainKey()) == password
+              && !settings.contains(QStringLiteral("MqttPass")),
+          "MQTT Settings can still obtain the imported password from the session vault");
+    saveMqttConnectionEnabled(false);
 }
 
 QPushButton* findEnableButton(MqttApplet& applet)
@@ -107,6 +134,7 @@ int main(int argc, char** argv)
     }
     QApplication app(argc, argv);
     AppSettings::instance().load();
+    verifySessionPasswordSurvivesKeychainFailure();
 
     // 1. Fresh/disabled profile: constructing MqttApplet and restoring state
     //    must not touch the OS keychain.
@@ -399,6 +427,8 @@ int main(int argc, char** argv)
             check(wroteStoredPassword(QStringLiteral("stored")) && passwordSpy.count() == 1
                       && passwordSpy.first().at(0).toString() == QStringLiteral("stored"),
                   "MQTT Settings did not save the password its keychain read loaded");
+            check(AppSettings::instance().takeSessionCredential(mqttKeychainKey()) == QStringLiteral("stored"),
+                  "Apply must retain the current password for this session");
         }
     }
 
@@ -419,6 +449,8 @@ int main(int argc, char** argv)
             check(wroteStoredPassword(QStringLiteral("typed")) && passwordSpy.count() == 1
                       && passwordSpy.first().at(0).toString() == QStringLiteral("typed"),
                   "MQTT Settings did not save the password the operator typed");
+            check(AppSettings::instance().takeSessionCredential(mqttKeychainKey()) == QStringLiteral("typed"),
+                  "Apply must retain the current password for this session");
         }
     }
 
@@ -433,6 +465,8 @@ int main(int argc, char** argv)
             clickApply(dialog);
             check(wroteStoredPassword(QStringLiteral("replacement")),
                   "a late read replaced a password set without a key event");
+            check(AppSettings::instance().takeSessionCredential(mqttKeychainKey()) == QStringLiteral("replacement"),
+                  "Apply must retain the current password for this session");
         } else {
             check(false, "expected a pending dialog read");
         }
@@ -463,7 +497,7 @@ int main(int argc, char** argv)
     }
 
     // 12. The applet's read is in flight when MQTT Settings saves an untouched
-    //     field (wired the way MainWindow wires it): MQTT connects with the
+    //     field with passwordSaved connected to the applet: MQTT connects with the
     //     stored password, and the keychain entry stays.
     QKeychain::TestControl::reset();
     saveMqttConnectionEnabled(false);

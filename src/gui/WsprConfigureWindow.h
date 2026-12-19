@@ -19,6 +19,7 @@ class QTimer;
 namespace AetherSDR {
 
 class RadioModel;
+class ReceiverDaxCombo;
 class WsprAgentClient;
 
 // Configures the WSPR receiver running on the radio (tools/wspr-agent):
@@ -45,7 +46,13 @@ signals:
     void reinstallRequested();
 
 private:
+    friend struct ReceiverConfigureWindowTestAccess;
+
     void load();
+    // Rebuild DAX CHANNEL from the radio's channel count and the saved
+    // channel, keeping the selection where it is still offered.
+    void fillDaxChannels();
+    void closeIfSessionEnded();
     void updateReceiver();
     void endUpdate(const QString& message, const QString& tone);
     void showConfig(const WsprConfig& config, bool claimed);
@@ -64,6 +71,7 @@ private:
     QString m_token;
     bool m_claimed{false};
     bool m_busy{false};
+    bool m_tokenSaving{false};            // a new admin token is being stored
     std::optional<WsprConfig> m_loaded;   // as the receiver last reported it
     QString m_installedVersion;           // as the receiver last reported it
     // Through an Update: the settings to give the new receiver, and whether
@@ -79,7 +87,7 @@ private:
     QComboBox* m_bandCombo{nullptr};
     QComboBox* m_antennaCombo{nullptr};
     QComboBox* m_depthCombo{nullptr};
-    QComboBox* m_daxCombo{nullptr};
+    ReceiverDaxCombo* m_daxCombo{nullptr};
     QCheckBox* m_hopCheck{nullptr};
     QSpinBox* m_graySpin{nullptr};
     QTableWidget* m_hopTable{nullptr};

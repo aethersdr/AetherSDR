@@ -1,7 +1,7 @@
 // Socket-free IcomCivBackend seam policy. An unstarted IcomSession stands in
 // for the transport: setters enqueue on the production CI-V scheduler, the
-// dispatched frames are read back from the backend's own trace, and radio
-// replies enter onCivFrame directly. No socket, peer, or event-loop wait.
+// dispatched frames are captured through the recording serial writer or the
+// backend's trace, and radio replies enter onCivFrame directly.
 #include "core/backends/RadioDelta.h"
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
@@ -10,6 +10,7 @@
 #include "core/backends/icom/IcomProtocol.h"
 #include "core/backends/icom/IcomSettings.h"
 #include "models/RadioModel.h"
+#include "models/SliceModel.h"
 #include "TxTestAuthority.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -249,6 +250,13 @@ struct IcomCivBackendTestAccess {
     {
         const auto frame = cmdReadMeter(b.m_session->civAddress(), meter::kSMeter);
         b.queueRead(frame, b.semanticKey(frame), IcomCivScheduler::Priority::ActiveMeter);
+    }
+    static void enqueueWithStalePumpTime(IcomCivBackend& b)
+    {
+        const qint64 beforeEnqueue = b.nowMs() - 1;
+        const auto wire = cmdSetFunction(b.m_session->civAddress(), func::kDialLock, 1);
+        b.queueWrite(wire, b.semanticKey(wire), IcomCivScheduler::Priority::Operator);
+        b.pumpCiv(beforeEnqueue);
     }
     static void pumpNextSlot(IcomCivBackend& b)
     {
@@ -724,6 +732,94 @@ void testCapabilityFlags()
     check(mk2Result.count() == 1
               && !mk2Result.first().at(1).toMap().contains(QStringLiteral("gps")),
           "profile.show has no GPS block for a model without GPS");
+}
+
+void testDialLockWireAndReadback()
+{
+    {
+        IcomStreamTestAccess::Frames sent;
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-705");
+        Access::ownStream(backend, &sent);
+        Access::enqueueWithStalePumpTime(backend);
+        check(sent.size() == 1, "a pre-enqueue pump timestamp cannot defer an eligible write");
+    }
+    constexpr struct {
+        const char* name;
+        std::uint8_t address;
+    } models[] = {{"IC-705", 0xA4}, {"IC-7300MK2", 0xB6}, {"IC-9700", 0xA2}};
+    for (const auto& model : models) {
+        for (const bool locked : {true, false}) {
+            IcomStreamTestAccess::Frames sent;
+            IcomCivBackend backend;
+            Access::prepare(backend, model.name);
+            Access::ownStream(backend, &sent);
+            QSignalSpy changes(&backend, &IRadioBackend::radioDialLockChanged);
+            check(backend.requestSliceLock(0, locked) == ReceiveDispatch::Dispatched,
+                  "profiled Icom accepts the primary slice's dial-lock intent");
+            const std::vector<std::uint8_t> expected{
+                0xFE, 0xFE, model.address, 0xE0, 0x16, 0x50,
+                static_cast<std::uint8_t>(locked), 0xFD};
+            check(sent.size() == 1 && sent.front() == expected,
+                  (QByteArray(model.name) + (locked ? " sends 16 50 01 to its CI-V address"
+                                                   : " sends 16 50 00 to its CI-V address")).constData());
+            Access::settle(backend);
+            const std::vector<std::uint8_t> confirmation{0xFE, 0xFE, model.address, 0xE0, 0x16, 0x50, 0xFD};
+            check(sent.size() == 2 && sent.back() == confirmation,
+                  "one dial-lock write is followed by one confirmation read");
+            check(changes.isEmpty(), "a dial-lock request does not publish radio state");
+
+            CivFrame reply;
+            reply.cmd = 0x16;
+            reply.hasSub = true;
+            reply.sub = 0x50;
+            reply.data = {static_cast<std::uint8_t>(locked)};
+            Access::deliver(backend, reply);
+            check(changes.count() == 1 && changes.first().at(0).toBool() == locked,
+                  "radio dial-lock readback publishes the reported state");
+            Access::deliver(backend, reply);
+            check(changes.count() == 1, "repeated dial-lock readback leaves state alone");
+            reply.data = {static_cast<std::uint8_t>(!locked)};
+            Access::deliver(backend, reply);
+            check(changes.count() == 2 && changes.last().at(0).toBool() == !locked,
+                  "an independent front-panel change updates the reported lock");
+            reply.data = {2};
+            Access::deliver(backend, reply);
+            check(changes.count() == 2, "invalid lock readback is ignored");
+        }
+    }
+
+    IcomStreamTestAccess::Frames sent;
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-7610");
+    Access::ownStream(backend, &sent);
+    check(backend.requestSliceLock(0, true) == ReceiveDispatch::LocalOnly,
+          "an unprofiled Icom keeps its slice lock local");
+    backend.setRadioDialLock(true);
+    Access::settle(backend);
+    check(sent.empty() && Access::issued(backend).empty(),
+          "an unprofiled Icom emits no radio dial-lock write");
+    QSignalSpy changes(&backend, &IRadioBackend::radioDialLockChanged);
+    Access::deliver(backend, frame(cmd::kFunction, func::kDialLock, {1}));
+    check(changes.isEmpty(), "an unprofiled Icom ignores dial-lock reports");
+}
+
+void testDialLockReachesEverySlice()
+{
+    RadioModel radio;
+    const bool ready = radio.rebuildBackendForTest(QStringLiteral("icom"))
+        && radio.automationApplySliceFixture(0, QString())
+        && radio.automationApplySliceFixture(1, QString());
+    check(ready && radio.slice(0) && radio.slice(1), "two slices on an Icom backend");
+    if (!ready || !radio.slice(0) || !radio.slice(1)) {
+        return;
+    }
+    auto* backend = static_cast<IcomCivBackend*>(radio.backend());
+    Access::prepare(*backend, "IC-705");
+    Access::deliver(*backend, frame(cmd::kFunction, func::kDialLock, {1}));
+    check(radio.slice(0)->isLocked() && radio.slice(1)->isLocked(), "radio lock reaches both slices");
+    Access::deliver(*backend, frame(cmd::kFunction, func::kDialLock, {0}));
+    check(!radio.slice(0)->isLocked() && !radio.slice(1)->isLocked(), "front-panel unlock clears both slices");
 }
 
 // Client transverters are declared only for a model that shows one receiver
@@ -2447,14 +2543,22 @@ void testCwProfileQualification()
               (name + " CWK availability and limits").c_str());
         const auto expected = enabled ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
         check(backend.requestTransmitControl({Field::CwSpeed, 28}) == expected
-                  && backend.requestTransmitControl({Field::CwPitch, 600}) == expected
                   && backend.requestTransmitControl({Field::CwBreakIn, true}) == expected,
-              (name + " CW controls follow the TX-qualified profile").c_str());
+              (name + " CW speed and break-in follow the TX-qualified profile").c_str());
+        check(backend.requestTransmitControl({Field::CwPitch, 600}) == ReceiveDispatch::Dispatched,
+              (name + " accepts the documented CW pitch control").c_str());
         if (!enabled) {
+            const auto issued = Access::issued(backend);
+            check(issued.size() == 2 && writes(issued, cmd::kLevel, level::kCwPitch).size() == 1
+                      && std::ranges::all_of(issued, [](const CivFrame& frame) {
+                          return frame.cmd == cmd::kLevel && frame.hasSub && frame.sub == level::kCwPitch;
+                      }),
+                  "the receive-only IC-7110 emits only the pitch write and readback");
+            Access::forget(backend);
             TxTestAuthority authority;
             check(!backend.sendCwText(QStringLiteral("CQ"), authority.operation).isEmpty()
                       && Access::issued(backend).empty(),
-                  "the receive-only IC-7110 refuses text and emits no CW writes");
+                  "the receive-only IC-7110 refuses CW text and emits no text command");
         }
         Access::forget(backend);
         Access::deliver(backend, frame(cmd::kReadId, 0, {0x01}));
@@ -3074,6 +3178,8 @@ int main(int argc, char** argv)
     testIc9700PreampWireState();
     testWaiterLifetime(app);
     testCapabilityFlags();
+    testDialLockWireAndReadback();
+    testDialLockReachesEverySlice();
     testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();

@@ -1818,15 +1818,40 @@ void quindarNormalRelease()
     tone.setDurationMs(100);
     Fixture f;
     TransmitModel& tx = f.radio.transmitModel();
-    tx.setQuindarTone(&tone);
+    bool running = false;
+    tx.setQuindarTone(&tone, [&] { return running; });
+    for (auto source : {TransmitModel::PttSource::Mox, TransmitModel::PttSource::Cat,
+                        TransmitModel::PttSource::Dax}) {
+        running = source == TransmitModel::PttSource::Dax;
+        tx.requestPttOn(source);
+        check(!tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Idle,
+              "voice bypass skips intro");
+        tx.requestPttOff(source);
+        check(f.commands == QStringList({"mox:on", "mox:off"}), "bypass releases immediately");
+        f.commands.clear();
+    }
+    running = true;
+    tone.startOutro();
     tx.requestPttOn(TransmitModel::PttSource::Mox);
+    check(tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Engaging,
+          "stale outro cannot absorb a new key");
+    QEventLoop shortOver;
+    QTimer::singleShot(60, &shortOver, &QEventLoop::quit);
+    shortOver.exec();
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     check(f.commands == QStringList({"mox:on"}), "duplicate PTT-off does not truncate Quindar outro");
     QEventLoop loop;
-    QTimer::singleShot(180, &loop, &QEventLoop::quit);
+    QTimer::singleShot(65, &loop, &QEventLoop::quit);
     loop.exec();
-    check(f.commands == QStringList({"mox:on", "mox:off"}), "Quindar normal tail releases exactly once");
+    check(tx.isQuindarActive(), "intro timeout cannot extinguish an active outro");
+    tx.setPttPreflight([](auto) { return QStringLiteral("blocked"); });
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.setPttPreflight({});
+    QTimer::singleShot(115, &loop, &QEventLoop::quit);
+    loop.exec();
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.isQuindarActive(),
+          "Quindar normal tail releases exactly once");
 
     tx.requestPttOn(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);

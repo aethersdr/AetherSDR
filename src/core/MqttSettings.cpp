@@ -44,7 +44,7 @@ namespace {
 //   }
 // Loading falls back to the eight legacy flat keys when absent; the first save
 // removes them. The password lives in the keychain (mqttKeychainService /
-// mqttKeychainKey), legacy fallback kLegacyPasswordKey.
+// mqttKeychainKey) or the session vault.
 constexpr const char* kMqttSettingsKey = "MqttSettings";
 
 // Legacy flat keys (pre-#3051 schema).  Read for one-shot migration on
@@ -61,7 +61,6 @@ constexpr const char* kMqttEnabledKey = "MqttEnabled";
 
 constexpr const char* kKeychainService = "AetherSDR";
 constexpr const char* kKeychainKey = "mqtt_password";
-constexpr const char* kLegacyPasswordKey = "MqttPass";
 
 QString trimmed(const QString& value)
 {
@@ -182,11 +181,6 @@ QString mqttKeychainService()
 QString mqttKeychainKey()
 {
     return QString::fromLatin1(kKeychainKey);
-}
-
-QString legacyMqttPasswordSettingKey()
-{
-    return QString::fromLatin1(kLegacyPasswordKey);
 }
 
 bool mqttConnectionEnabled()

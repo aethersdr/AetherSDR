@@ -9523,8 +9523,15 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
     return true;
 }
 
+bool AudioEngine::voiceProcessorRunning() const
+{
+    return !isDaxTxMode() && !isRadeMode()
+        && TxCoordinator::monotonicMs() < m_voiceActiveUntil.load();
+}
+
 void AudioEngine::stopTxStream()
 {
+    m_voiceActiveUntil.store(0);
     if (m_audioSource) {
         logTxCaptureHealthSummary(QStringLiteral("source lifecycle ended"), false);
     }
@@ -9769,6 +9776,7 @@ void AudioEngine::onTxAudioReady()
             observeTxCaptureState(m_audioSource->state(), bufferedBeforeDrain);
         }
         // TCI owns TX audio: the voice processor is not on the path.
+        m_voiceActiveUntil.store(0);
         TxChainLatency::publishVoiceProcessorFrames(-1);
         return;
     }
@@ -9941,6 +9949,7 @@ void AudioEngine::onTxAudioReady()
     if (m_daxTxMode) {
         // The voice processor is not on the transmit path now, so its latency
         // is not part of the key-down budget. See TxChainLatency.h.
+        m_voiceActiveUntil.store(0);
         TxChainLatency::publishVoiceProcessorFrames(-1);
         return;
     }
@@ -9969,6 +9978,9 @@ void AudioEngine::onTxAudioReady()
         : m_txVoiceProcessor->processCapturedInt16(data);
     // Per block: RNNoise and the gate can be toggled mid-over. See
     // TxChainLatency.h.
+    // Publish per engine. A disconnected or stalled input must age out
+    // even when no further callbacks arrive to announce a bypass.
+    m_voiceActiveUntil.store(voiceProcessed ? TxCoordinator::monotonicMs() + kTciAudioActiveWindowMs : 0);
     TxChainLatency::publishVoiceProcessorFrames(m_txVoiceProcessor->latencyFrames());
     if (m_txVoiceProcessor->egressRecoveryPending()
         && !m_txVoiceEgressRecoveryQueued) {
@@ -10678,6 +10690,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     // onTxAudioReady() suppresses the local mic capture path so the two
     // packet producers don't collide on the same UDP path to the radio.
     if (markExternalSource && context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        m_voiceActiveUntil.store(0);
         m_tciAudioTimer.start();
     }
 

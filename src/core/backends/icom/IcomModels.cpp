@@ -181,7 +181,7 @@ constexpr std::array<std::string_view, 8> kExtendedFmAccessModes{
 constexpr std::array<std::string_view, 4> kToneSquelchFmAccessModes{
     "off", "ctcss_tx", "ctcss_rx", "ctcss_txrx"};
 
-constexpr std::array<FeatureEvidence, 5> kIc7110Evidence{{
+constexpr std::array<FeatureEvidence, 6> kIc7110Evidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J, CI-V identity 19 00 and MAIN/SUB operating band 07 D2"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -190,11 +190,13 @@ constexpr std::array<FeatureEvidence, 5> kIc7110Evidence{{
      "IC-7110 A7894-4J pp.16,29: 25/26 select MAIN-band VFOs, DATA 00/01"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J pp.6-7,18, commands 14 0C and 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-7110 A7894-4J pp.6-7, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::SelectedBandDualwatch, EvidenceKind::OfficialGuide,
      "IC-7110 A7894-4J: 16 59 reads or sets Dualwatch"},
 }};
 
-constexpr std::array<FeatureEvidence, 7> kDualReceiverEvidence{{
+constexpr std::array<FeatureEvidence, 8> kDualReceiverEvidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4; IC-7760 A7788-8EX-2, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -205,6 +207,8 @@ constexpr std::array<FeatureEvidence, 7> kDualReceiverEvidence{{
      "IC-7610 SET 0090-0094; IC-7760 SET 0128-0132"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-7610 A7380-7EX-4 pp.3-4,10 and IC-7760 A7788-8EX-2 pp.4-5,17, commands 14 0C and 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-7610 A7380-7EX-4 pp.3-4 and IC-7760 A7788-8EX-2 p.4, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7610 and IC-7760 model CI-V guides, 1C 01"},
     {IcomFeature::AntennaRouting, EvidenceKind::OfficialGuide,
@@ -212,9 +216,11 @@ constexpr std::array<FeatureEvidence, 7> kDualReceiverEvidence{{
 }};
 constexpr std::array<std::string_view, 9> kDualReceiverModes{
     "LSB", "USB", "CW", "CWL", "AM", "FM", "DIGL", "DIGU", "DFM"};
-constexpr std::array<FeatureEvidence, 13> kIc785xEvidence{{
+constexpr std::array<FeatureEvidence, 14> kIc785xEvidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-7850/7851 A7205H-1EX-3 pp.18-3,18-4,18-13, commands 14 0C and 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-7850/7851 A7205H-1EX-3 pp.18-3,18-4, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::Core, EvidenceKind::OfficialGuide,
      "IC-7850/7851 instruction manual edition 3, 25/26/29 and 1C 00/03"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -264,7 +270,7 @@ constexpr std::array<ModulationInputChoice, 11> kIc785xModChoices{{
     {0x07, "S/P DIF", ModSourceNone}, {0x08, "USB", ModSourceUsb},
     {0x09, "LAN", ModSourceNetwork}, {0x10, "MIC/USB", ModSourceMic | ModSourceUsb}}};
 
-constexpr std::array<FeatureEvidence, 17> kIc705Evidence{{
+constexpr std::array<FeatureEvidence, 18> kIc705Evidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-705 CI-V Reference Guide 2020; live IC-705 bring-up"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuideAndLiveHardware,
@@ -277,6 +283,8 @@ constexpr std::array<FeatureEvidence, 17> kIc705Evidence{{
      "IC-705 CI-V Reference Guide 2020, SET 0019-0022"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-705 CI-V Reference Guide 2020, command 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-705 CI-V Reference Guide p.4, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-705 CI-V Reference Guide 2020; live tone/level/offset/XFC proof"},
     {IcomFeature::FmRepeaterExtended, EvidenceKind::OfficialGuide,
@@ -300,7 +308,7 @@ constexpr std::array<FeatureEvidence, 17> kIc705Evidence{{
      "IC-705 CI-V Reference Guide 2020, command 1C 01"},
 }};
 
-constexpr std::array<FeatureEvidence, 15> kIc7300Mk2Evidence{{
+constexpr std::array<FeatureEvidence, 16> kIc7300Mk2Evidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-7300MK2 CI-V Reference Guide; live IC-7300MK2 bring-up"},
     {IcomFeature::Scope, EvidenceKind::OfficialGuide,
@@ -313,6 +321,8 @@ constexpr std::array<FeatureEvidence, 15> kIc7300Mk2Evidence{{
      "IC-7300MK2 CI-V Reference Guide, SET 0014-0017"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-7300MK2 CI-V Reference Guide, command 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-7300MK2 CI-V Reference Guide pp.5-6, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::RxAntenna, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-7300MK2 CI-V Reference Guide, 12 00; live readback returned FB"},
     {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuide,
@@ -333,7 +343,7 @@ constexpr std::array<FeatureEvidence, 15> kIc7300Mk2Evidence{{
      "IC-7300MK2 CI-V Reference Guide, command 1C 01"},
 }};
 
-constexpr std::array<FeatureEvidence, 15> kIc9700Evidence{{
+constexpr std::array<FeatureEvidence, 16> kIc9700Evidence{{
     {IcomFeature::Core, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-9700 CI-V Reference Guide 2019; live IC-9700 trace"},
     {IcomFeature::Scope, EvidenceKind::LiveHardware,
@@ -345,6 +355,8 @@ constexpr std::array<FeatureEvidence, 15> kIc9700Evidence{{
      "live IC-9700 LAN MOD read/write proof"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-9700 CI-V A7508-3EX-4 pp.4-5,13, commands 14 0C and 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-9700 CI-V A7508-3EX-4 pp.4-5, commands 14 09, 14 0C, 16 47"},
     {IcomFeature::FmRepeaterBasic, EvidenceKind::OfficialGuideAndLiveHardware,
      "IC-9700 CI-V Reference Guide 2019; PR #5149 live trace"},
     {IcomFeature::FmRepeaterExtended, EvidenceKind::OfficialGuideAndLiveHardware,
@@ -367,16 +379,20 @@ constexpr std::array<FeatureEvidence, 15> kIc9700Evidence{{
      "IC-9700 CI-V Reference Guide does not declare an antenna tuner"},
 }};
 
-constexpr std::array<FeatureEvidence, 2> kIc7300Evidence{{
+constexpr std::array<FeatureEvidence, 3> kIc7300Evidence{{
     {IcomFeature::AntennaTuner, EvidenceKind::OfficialGuide,
      "IC-7300 Full Manual A7292-4EX-12 p.19-7, command 1C 01"},
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-7300 Full Manual A7292-4EX-12 pp.19-3,19-4,19-13, commands 14 0C and 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-7300 Full Manual A7292-4EX-12 p.19-3, commands 14 09, 14 0C, 16 47"},
 }};
 
-constexpr std::array<FeatureEvidence, 1> kIc905Evidence{{
+constexpr std::array<FeatureEvidence, 2> kIc905Evidence{{
     {IcomFeature::CwTextKeyer, EvidenceKind::OfficialGuide,
      "IC-905 CI-V A7711-9EX-2 pp.4-5,17, commands 14 0C and 17"},
+    {IcomFeature::CwKeyerControls, EvidenceKind::OfficialGuide,
+     "IC-905 CI-V A7711-9EX-2 p.4, commands 14 09, 14 0C, 16 47"},
 }};
 
 }
@@ -660,6 +676,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
     };
     static const IcomModelProfile kIc7110Profile{
         .supportedBringup = true,
+        .cwPitchStepHz = 5,
         .hasCwTune = false,
         .guideRevision = "IC-7110 CI-V A7894-4J (November 2026), receive bring-up",
         .features = kIc7110Evidence,
@@ -849,6 +866,7 @@ std::string_view featureName(IcomFeature feature) noexcept
     case IcomFeature::ModulationInput:     return "modulation-input";
     case IcomFeature::TxBandwidth:         return "tx-bandwidth";
     case IcomFeature::CwTextKeyer:         return "cw-text-keyer";
+    case IcomFeature::CwKeyerControls:     return "cw-keyer-controls";
     case IcomFeature::RxAntenna:           return "rx-antenna";
     case IcomFeature::AntennaRouting:      return "antenna-routing";
     case IcomFeature::FmRepeaterBasic:     return "fm-repeater-basic";

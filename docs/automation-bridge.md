@@ -900,7 +900,7 @@ connects).
 | `dsp` | — | client-side AetherDSP noise-reduction state, **plus a `backend` object** carrying the backend-owned DSP read-back (`family` and a `chains` list, each entry naming its `chain` and its `level`) when the active backend reports one — see [`get dsp`](#get-dsp) |
 | `radio` | — | radio snapshot (name, model, version, connected, **connectState**, fullDuplex, transmitting, txPower, paTemp, slice/pan counts) — see [`connectState`](#connectstate). `txPower` (measured forward power, Watts, **display-smoothed** — the same number as `get meters`.`fwdPower`; `get meters`.`fwdPowerInstant` is the unsmoothed sample, which is what a gate reading back a drive change wants) and `paTemp` are **null** unless a live sample says otherwise; neither reports a fabricated zero. The operator's requested drive is `get transmit`.`rfPower`, which is a different quantity. |
 | `gps` | — | GPS status, normalized `fixState` (`3D`, `2D`, `TIME_ONLY`, `NO_FIX`, `Unknown`), backend-normalized `positionValid`, `timeValid` and `source`, tracked/visible counts, grid, radio-format coordinates, altitude, speed, course, UTC time and date, frequency error, the Flex-hosted `ntpServerAddress`, the radio-owned NTP client state (`ntpClientEnabled`, `ntpClientServer`, `gpsTimeCorrection`, `ntpSyncStatus` — IC-705), and oscillator-reference state. This authenticated diagnostic response contains precise location data; the compact status bar and tooltip do not. |
-| `transmit` | — | TX-chain snapshot: RF/tune power, mic/processor/monitor, VOX/AM/DEXP, TX filter, CW (speed/pitch/break-in/delay/sidetone/iambic mode/paddle swap/CWL/monitor gain+pan), ATU, APD. Validate that a TX/Phone/CW applet control reached the radio model. |
+| `transmit` | — | TX-chain snapshot: RF/tune power, mic/processor/monitor, VOX/AM/DEXP, TX filter, CW (speed/pitch/break-in/delay/sidetone/iambic mode/paddle swap/CWL/monitor gain+pan), ATU, APD, Quindar phase and QUIN indicator. Validate that a TX/Phone/CW applet control reached the radio model. |
 | `cwx` | — | CWX keyer + queue-drain watch — see [`get cwx`](#get-cwx) |
 | `equalizer` (or `eq`) | — | 8-band RX+TX graphic EQ: `rxEnabled`/`txEnabled` and `rx`/`tx` band maps keyed by label (`63`…`8k`). Validate EQ-applet slider changes. |
 | `meters` | — | `{all:[…]}` — every radio meter with `name`, `value`, `unit`, `low`/`high`, `description`, and **`age_ms`** (staleness): a meter that updates has small `age_ms` and a tracking `value`. The reply also carries a few scalars beside `all`. **`sLevel`** (S-meter, dBm) is **null** in three distinct cases and a client cannot tell them apart from the value: no receiver declares a LEVEL meter; **two or more do**, in which case the scalar has no single answer and `all` is where you name the receiver you mean; or the newest sample is older than the vitals window, which is **1500 ms** and is NOT the 2000 ms window `txMetersFresh` two keys away reports on. If you need a specific receiver's S-meter, read `all` — the scalar is a convenience for the single-receiver case and declines rather than guessing. |
@@ -934,6 +934,14 @@ uses `radio.iaru_region` and `slices[].chain_mode` for the same observations.
 
 Add a trailing **property** name to any single-object form to get just that
 field: `get slice active mode` → `{"value":"LSB"}`.
+
+`get transmit` reports `quindarPhase` as `idle`, `engaging`, `live`, or
+`disengaging` when the transmit model has a Quindar generator. `quindarActive`
+tracks the QUIN indicator, whose timer can finish independently of the audio
+samples. The generator advances as the voice processor consumes frames. If
+capture stalls, the phase can hold until processing resumes or the coordinator
+clears it. Bypassed audio skips both tones. Local auditions leave the generator
+and indicator alone. Use `transmitting` to read the radio's keying state.
 
 For `get audio`, `receivePresentationOutputSignalEmitCount` counts output
 chunks dispatched to Receive Presentation Sync analysis, while
@@ -1380,8 +1388,11 @@ The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
 keeps −20. The run never raises the level or the drive by itself, and the
 `AETHER_AUTOMATION_TX_MAX_POWER` ceiling still clamps drive; the report's
 `radio.txPowerCeilingPercent` is that ceiling, `rfPowerClampedFromPercent` the
-operator setting it lowered. Where a backend withholds SWR below its own forward
-gate (the health keys `forwardPowerSwrGateCounts` and `forwardPowerSwrGateClears`), `rf`
+operator setting it lowered. The ceiling applies to phases that can transmit on
+the connected backend. Cleanup restores the previous RF power only while the
+same session still holds the diagnostic's setpoint. Where a backend withholds
+SWR below its own forward gate (the health keys `forwardPowerSwrGateCounts`
+and `forwardPowerSwrGateClears`), `rf`
 reports `swrResult: gate-not-reached` with the gate, the key's forward peak, the
 tone and the drive, instead of "no SWR reading".
 `meter-scale` publishes `swr` and `micPeakDbfs` only from a confirmed key and a
@@ -1410,7 +1421,28 @@ key. Missing readings are reported as `null`. The lifecycle stage records the
 peak sample amplitude across the output channels during transmit, including
 zero for a continuing stream of digital silence. Icom MONI returns transmitter
 monitor audio. The sideband stage on Icom leaves MONI alone and requests
-verification on a separate receiver.
+verification on a separate receiver. Receive-only backends cannot establish
+TX/RX agreement and report an inconclusive result when the probe runs.
+
+RadioCert treats the initial dial and each frequency it requests as possible
+radio echoes. A radio-side return to one of those frequencies can therefore
+look like a delayed reply. An independent local tuning command, an unrelated
+dial report, a superseding mode change or loss of the original slice or session
+blocks subsequent keys. Each key also checks the current RF power setpoint.
+Above the automation ceiling the diagnostic refuses to key and reports
+`diagnosticKeyRefusal`. Cleanup respects newer operator power commands,
+including commands that select the ceiling again.
+
+On Icom profiles with VFO-wide duplex, a keyed run requests simplex if
+a repeater shift is active. The control-plane stage waits up to about 14
+seconds for the radio to report simplex. A local request alone cannot
+authorize keying. A missing confirmation or a later duplex change prevents
+keying and sets `diagnosticKeyRefusal`. The report's
+`radio.duplexClearedForRun` gives the direction that prompted the request
+or `null` if no change was requested. Cleanup requests the original direction
+only after confirmed simplex, on the original slice and session with the
+original dial and mode, and without a superseding operator change. Check the
+radio's duplex setting after an interrupted run.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
@@ -1454,6 +1486,13 @@ Together the three stages add about 1.5–2 minutes of nested event loops to eve
 and the noise gate is searched too. A two-minute `meters` run is not a hang. Use a steady
 groundwave carrier below S9, or the attenuator in front of a strong one. Each stage
 restores the slice, squelch, processor and front end it changed.
+
+### Slice state during `radiocert`
+
+The diagnostic restores frequency and mode independently on the original slice
+and session. Operator changes take priority over the diagnostic's remaining
+tuning and mode probes. The `restore` stage reports the controls it requested
+back to their original values and gives a reason for any skipped writes.
 
 ### `radiocert persist`
 
@@ -5169,6 +5208,26 @@ at once.
 **`controls map`** — every CI-V message the backend names, with its wire address,
 raw and seam ranges, the seam verb it maps to, the UI control that drives it, and
 what it has actually done this session. Read-only; works with no radio attached.
+
+The `freq` row's `neutralRange` is the identified model's tuning envelope from
+the model table: the span of that model's published receive ranges across every
+version, gaps included. It reads `0..0 Hz` until the radio identifies itself as
+one of these models, and stays there for a CI-V model ID the table doesn't know.
+
+| Model | `freq` range |
+|---|---|
+| IC-705 | 30 kHz–470 MHz |
+| IC-7110 | 30 kHz–450 MHz (readback envelope across all regions) |
+| IC-7300, IC-7300MK2 | 30 kHz–74.8 MHz |
+| IC-7610, IC-7760, IC-7850/7851 | 30 kHz–60 MHz |
+| IC-9700 | 144 MHz–1.3 GHz |
+| IC-905 | 144 MHz–10.5 GHz (10 GHz needs the CX-10G) |
+
+The IC-7110's 450 MHz top comes from its US profile and is not
+hardware-confirmed. On the IC-7110, the selected region's profile limits tuning.
+Other rows, including the transmit frequency readback, keep their declared
+ranges.
+
 For Icom, `supported`, `profileFeature`, `profileEvidence`, and `profileSource`
 describe the effective active-model row; an unsupported row is declaration
 inventory, not a claim that the radio accepts it. Core controls and scope on a

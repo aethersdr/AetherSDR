@@ -108,6 +108,11 @@ struct Ft8Status {
     // alone (#7139).
     int sliceIndex{-1};
     bool audio{false};
+    // The DAX channel the receiver's audio comes from, -1 while unknown. It
+    // differs from Ft8Config::daxChannel when the radio refused that one and
+    // the receiver stepped down (#7657), or briefly while a changed channel
+    // is applied.
+    int daxChannelBound{-1};
     // Cycles the receiver never captured because an earlier cycle's decode
     // was still running when their first second passed. -1 from a receiver
     // older than 0.1.8, which doesn't count them.
@@ -194,9 +199,8 @@ bool reachableRadio(bool overWan, const QHostAddress& address);
 // receiver on such an antenna isn't moved to the radio's default by a
 // rebuild of the list.
 QStringList antennaChoices(const QStringList& radioAntennas, const QString& selected);
-// Its DAX CHANNEL entries: 1 to 4, then the receiver's saved channel when
-// that is one of the 5 to 8 it also accepts, so Apply doesn't rewrite it.
-QList<int> daxChoices(int savedChannel);
+// Its DAX CHANNEL entries, shared with the WSPR window.
+using wspr::daxChoices;
 
 // Write the bundled package to `dir` and return its path, or empty with
 // `error` set when the shipped bytes do not match the pin. Mirrors

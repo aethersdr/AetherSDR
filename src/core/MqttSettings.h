@@ -27,7 +27,6 @@ struct MqttButtonDef {
 
 QString mqttKeychainService();
 QString mqttKeychainKey();
-QString legacyMqttPasswordSettingKey();
 
 bool mqttConnectionEnabled();
 void saveMqttConnectionEnabled(bool enabled);

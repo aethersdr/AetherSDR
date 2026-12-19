@@ -611,6 +611,7 @@ signals:
     void fmToneRxValueChanged(const QString& value);
     void fmDtcsChanged(int code, bool txReverse, bool rxReverse);
     void repeaterOffsetDirChanged(const QString& dir);
+    void repeaterOffsetDirReported(const QString& dir); // radio reports only, including unchanged values
     void fmRepeaterOffsetFreqChanged(double mhz);
     void txOffsetFreqChanged(double mhz);
     void fmDeviationChanged(int hz);

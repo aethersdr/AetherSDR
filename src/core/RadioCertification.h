@@ -137,6 +137,12 @@ private:
     // ---- control-plane stages (no DSP, no meters) ----
     void stageModeMap();
     void stageTuning(const Options& o);
+    QString interruption() const;
+    void setDiagnosticPower(int percent);
+    SliceModel* diagnosticSlice() const;
+    bool setDiagnosticFrequency(double mhz);
+    bool setDiagnosticMode(const QString& mode);
+    void restoreDiagnosticSlice();
 
     // ---- meter stages, LAST ----
     void stageMeterInventory();
@@ -177,6 +183,7 @@ private:
     // refuse keying (band limits, interlocks) and requestPttOn returns void.
     bool keyViaOperatorPath(bool on);
     bool keyedNow() const;
+    void restoreRfPower(const RadioControlSession& session, int probePower, int originalPower);
 
     // The backend's own SWR gate as its health snapshot publishes it right now
     // (#7063): the forward counts it requires, how many windows of the current
@@ -284,6 +291,9 @@ private:
     KeyObserver m_onKey;
     int m_keyRefusals = 0;   // keys the radio refused; reported, never ignored
     QJsonArray m_stages;
+
+    struct SliceRunState;
+    SliceRunState* m_sliceRun = nullptr;
 
     // ---- keyed-RF evidence, accumulated across every stage that keys ----
     //

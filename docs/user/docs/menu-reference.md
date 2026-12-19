@@ -242,6 +242,12 @@ The footer links to the propagation and AetherMap data providers. In the HF Prop
 
 Drag anywhere in the window to move it. **Esc** or **Ctrl+W** (Cmd+W) closes it, and choosing About again raises the open window. Its animations stop when the operating system asks for reduced motion.
 
+## HF Propagation Dashboard
+
+With **View → Propagation Conditions** on, click the K, A and solar flux readout on a panadapter to open the HF Propagation Dashboard. It shows current conditions, a 3-day forecast, HF and VHF band conditions, and the latest solar and lunar images. It follows the active theme.
+
+Click the solar image, or focus it and press Space, to step through the five solar views. The line under the image's wavelength label reads “Courtesy of NASA/SDO and the AIA, EVE, and HMI science teams.”
+
 ## Known issues
 
 - **View → Pan Follows VFO** has no visible effect for most tuning; it does not keep the slice centered the way Center Lock does ([#5622](https://github.com/aethersdr/AetherSDR/issues/5622)).

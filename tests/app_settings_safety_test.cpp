@@ -20,6 +20,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -299,6 +300,10 @@ void testImportFallsBackToBackup()
            "a corrupt live XML imports from its valid backup");
     expect(readFile(xmlPath()) == corruptLive,
            "the corrupt live XML is preserved for inspection");
+    settings.reset();
+    settings.load();
+    expect(settings.loadNotice().isEmpty(),
+           "a damaged primary left behind by recovery does not raise a downgrade notice");
 }
 
 void testUnusableArtifactsFailClosed()
@@ -390,15 +395,33 @@ void testCredentialExodus()
         xml.writeTextElement(QStringLiteral("AutomationBridgeToken"),
                              QStringLiteral("SECRET-TOKEN"));
         xml.writeTextElement(QStringLiteral("MqttPass"), QStringLiteral("hunter2"));
+        xml.writeTextElement(QStringLiteral("Icom"), QStringLiteral("ordinary-legacy-text"));
         xml.writeTextElement(
             QStringLiteral("CopyAssist"),
             QStringLiteral("{\"AsrLanguage\":\"en\","
                            "\"AsrRemoteApiKey\":\"sk-SECRET\","
                            "\"AsrRemoteUrl\":\"https://api.example\"}"));
+        xml.writeTextElement(QStringLiteral("StationName"), QStringLiteral("TestShack"));
+        xml.writeStartElement(QStringLiteral("TestShack"));
+        xml.writeTextElement(QStringLiteral("MeterSel"), QStringLiteral("S-Meter"));
+        xml.writeTextElement(QStringLiteral("MqttPass"), QStringLiteral("STATION-SECRET"));
+        xml.writeEndElement();
         xml.writeEndElement();
         xml.writeEndDocument();
     }
     expect(writeFile(xmlPath(), doc), "credential fixture is written");
+    expect(writeFile(xmlPath() + QStringLiteral(".bak"), doc), "credential backup is written");
+    expect(writeFile(xmlPath() + QStringLiteral(".tmp"), doc), "credential temp file is written");
+    const QString corrupt = xmlPath() + QStringLiteral(".corrupt");
+    expect(writeFile(corrupt,
+                     "<Settings><Scene>before&amp;after</Scene>"
+                     "<CopyAssist>{&quot;AsrRemoteApiKey&quot;:&quot;BROKEN-DOC"
+                     "<MqttPass>PARTIAL-PASSWORD"),
+           "truncated credential copy is written");
+#ifndef Q_OS_WIN
+    expect(::chmod(QFile::encodeName(xmlPath()).constData(), 0644) == 0,
+           "legacy settings start readable by other users");
+#endif
 
     AppSettings& settings = AppSettings::instance();
     settings.load();
@@ -416,9 +439,29 @@ void testCredentialExodus()
     expect(settings.takeSessionCredential(QStringLiteral("mqtt_password"))
                == QStringLiteral("hunter2"),
            "a diverted credential is available from the session vault");
-    expect(readFile(xmlPath()) == doc,
-           "the exodus never modifies the frozen XML (it keeps the user's "
-           "only remaining plaintext copy)");
+    expect(settings.stationValue(QStringLiteral("MeterSel")).toString() == QStringLiteral("S-Meter")
+               && !settings.stationValue(QStringLiteral("MqttPass")).isValid(),
+           "station settings survive without importing a station credential");
+    for (const QString& suffix : {QString(), QStringLiteral(".bak"), QStringLiteral(".tmp")}) {
+        const QByteArray cleaned = readFile(xmlPath() + suffix);
+        expect(!cleaned.contains("MqttPass") && !cleaned.contains("hunter2")
+                   && !cleaned.contains("SECRET-TOKEN") && !cleaned.contains("sk-SECRET")
+                   && !cleaned.contains("STATION-SECRET") && !cleaned.contains("AsrRemoteApiKey")
+                   && cleaned.contains("AutoConnect") && cleaned.contains("api.example")
+                   && cleaned.contains("MeterSel") && cleaned.contains("ordinary-legacy-text"),
+               "the snapshot and valid sidecars retain ordinary settings without plaintext");
+    }
+    const QByteArray cleanedCorrupt = readFile(corrupt);
+    expect(!cleanedCorrupt.contains("BROKEN-DOC") && !cleanedCorrupt.contains("PARTIAL-PASSWORD")
+               && cleanedCorrupt.contains("<Scene>before&amp;after</Scene>")
+               && !cleanedCorrupt.endsWith("</Settings>"),
+           "the damaged copy keeps ordinary text and stays ineligible for recovery");
+#ifndef Q_OS_WIN
+    struct stat fileStat{};
+    expect(::stat(QFile::encodeName(xmlPath()).constData(), &fileStat) == 0
+               && (fileStat.st_mode & 0777) == 0600,
+           "the cleaned legacy file permits owner access only");
+#endif
 
     // The seam guard (PR #4612 review): a credential key can never be written
     // into the store post-migration either — setValue diverts to the vault.
@@ -451,6 +494,75 @@ void testCredentialExodus()
         expect(!dbHas(key) && SettingsSanitizer::isSecretKey(key),
                "peripheral authorization codes cannot enter or leave settings");
     }
+}
+
+void testAlreadyMigratedCredentialCleanup()
+{
+    const QByteArray ordinary = "<Settings><Theme>Dark</Theme></Settings>";
+    const QByteArray old = "<Settings><Theme>Dark</Theme><MqttPass>OLD-SECRET</MqttPass></Settings>";
+    expect(writeFile(xmlPath(), ordinary), "ordinary source is written");
+    AppSettings& settings = AppSettings::instance();
+    settings.load();
+    settings.setValue(QStringLiteral("Theme"), QStringLiteral("Light"));
+    settings.save();
+    settings.reset();
+
+    const auto hash = [](const QByteArray& bytes) {
+        return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    };
+    {
+        SettingsDatabase db;
+        expect(db.open(dbPath()) && db.setMetaValue(QStringLiteral("source_sha256"), hash(old)),
+               "simulate the source hash recorded by the old migrator");
+    }
+    expect(writeFile(xmlPath(), old), "restore the previously imported plaintext snapshot");
+    expect(writeFile(xmlPath() + QStringLiteral(".tmp"), old), "restore a historical sidecar");
+    settings.load();
+    const QByteArray scrubbed = readFile(xmlPath());
+    expect(scrubbed.contains("<Theme>Dark</Theme>") && !scrubbed.contains("OLD-SECRET")
+               && !readFile(xmlPath() + QStringLiteral(".tmp")).contains("OLD-SECRET"),
+           "startup scrubs the previously imported set");
+    expect(settings.value(QStringLiteral("Theme")).toString() == QStringLiteral("Light")
+               && settings.loadNotice().isEmpty()
+               && settings.takeSessionCredential(QStringLiteral("mqtt_password")).isEmpty(),
+           "the current database and credentials stay authoritative");
+
+    settings.reset();
+    {
+        SettingsDatabase db;
+        expect(db.open(dbPath())
+                   && db.metaValue(QStringLiteral("source_sha256")) == hash(scrubbed)
+                   && db.setMetaValue(QStringLiteral("source_sha256"), hash(old))
+                   && db.setMetaValue(QStringLiteral("source_scrub_pending_sha256"), hash(scrubbed)),
+               "simulate interruption after replacing XML and before finalizing the hash");
+    }
+    settings.load();
+    expect(settings.loadNotice().isEmpty() && readFile(xmlPath()) == scrubbed,
+           "the resumed scrub recognizes its own previous replacement");
+
+    settings.reset();
+    const QDir backups(SettingsPaths::backupsDir());
+    const QStringList cleaned = backups.entryList({QStringLiteral("*-postscrub.db")}, QDir::Files);
+    expect(!cleaned.isEmpty() && SettingsDatabase::verifyBackupFile(backups.filePath(cleaned.first())),
+           "a verified backup carries the finalized scrub hash");
+    expect(writeFile(dbPath(), QByteArray("not a database")), "corrupt the database after cleanup");
+    settings.load();
+    expect(settings.loadNotice().contains(QStringLiteral("restored from"))
+               && !settings.loadNotice().contains(QStringLiteral("older AetherSDR"))
+               && settings.value(QStringLiteral("Theme")).toString() == QStringLiteral("Light"),
+           "recovery restores the current settings and reports the restore instead of a downgrade");
+
+    const QByteArray downgrade =
+        "<Settings><Theme>Sepia</Theme><MqttPass>DOWNGRADE-SECRET</MqttPass></Settings>";
+    expect(writeFile(xmlPath(), downgrade), "an older version changes the legacy snapshot");
+    settings.reset();
+    settings.load();
+    expect(settings.loadNotice().contains(QStringLiteral("Settings changed by an older"))
+               && settings.value(QStringLiteral("Theme")).toString() == QStringLiteral("Light")
+               && readFile(xmlPath()).contains("<Theme>Sepia</Theme>")
+               && !readFile(xmlPath()).contains("DOWNGRADE-SECRET")
+               && settings.takeSessionCredential(QStringLiteral("mqtt_password")).isEmpty(),
+           "a genuine downgrade still shows a notice and its credentials are scrubbed");
 }
 
 void testCorruptDbRestoresFromBackup()
@@ -1283,6 +1395,8 @@ int main(int argc, char** argv)
         testXmlChangedNoticeShownOnce();
     } else if (scenario == QStringLiteral("credential-exodus")) {
         testCredentialExodus();
+    } else if (scenario == QStringLiteral("credential-scrub-migrated")) {
+        testAlreadyMigratedCredentialCleanup();
     } else if (scenario == QStringLiteral("corrupt-db-restore-backup")) {
         testCorruptDbRestoresFromBackup();
     } else if (scenario == QStringLiteral("corrupt-db-reimport-xml")) {

@@ -52,6 +52,8 @@ void effectiveOffsetTable()
           "Flex FM with +600 kHz transmits 600 kHz up");
     check(near(SliceModel::effectiveTxOffsetMhz("USB", "up", 0.6, false), 0.0),
           "Flex USB ignores a repeater offset left on the slice");
+    check(near(SliceModel::effectiveTxOffsetMhz("USB", "down", 0.6, true), -0.6),
+          "a direction reversal takes effect before the signed offset arrives");
     // Icom shape: duplex is VFO-wide and applies in every mode.
     check(near(SliceModel::effectiveTxOffsetMhz("USB", "up", 0.5, true), 0.5),
           "Icom USB with DUP+ left on transmits 500 kHz up (14.200 -> 14.700)");
