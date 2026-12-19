@@ -381,6 +381,7 @@ private:
     void applyFreqCalPpb(int ppb, bool persist);
     bool normalizeCl1Calibration(const char* why);
     std::optional<std::pair<bool, std::uint32_t>> pendingCl1ReferenceForTest() const;
+    std::optional<int> pendingCwHangTimeMsForTest() const;
 
     int m_freqCalPpb = 0;
     double m_freqCalScale = 1.0;
@@ -472,6 +473,7 @@ private:
     int m_cwPitchHz = 600;
     bool m_cwSidetoneOn = true;
     int m_cwMonitorGainPct = 50;
+    int m_cwBreakInDelayMs = 500;
     void pushGatewareSidetone();
     hl2::CwKeyerSettings m_cwKeyer;
     void pushGatewareKeyer();
