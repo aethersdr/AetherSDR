@@ -10,6 +10,7 @@
 #include "core/AutomationServer.h"
 
 #include <QApplication>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -32,6 +33,29 @@ public:
     }
 };
 } // namespace AetherSDR
+
+namespace FlagFixture {
+
+class SpectrumWidget final : public QWidget
+{
+    Q_OBJECT
+public:
+    using QWidget::QWidget;
+    QHash<int, int> partners;
+    Q_INVOKABLE int automationSplitPartnerId(int sliceId) const
+    {
+        return partners.value(sliceId, -1);
+    }
+};
+
+class VfoWidget final : public QWidget
+{
+    Q_OBJECT
+public:
+    using QWidget::QWidget;
+};
+
+} // namespace FlagFixture
 
 using namespace AetherSDR;
 
@@ -146,6 +170,41 @@ int countNodes(const QJsonObject& node, const QString& name)
     return n;
 }
 
+void splitFlagReadback()
+{
+    RadioModel radio;
+    AutomationServer server;
+    server.setRadioModel(&radio);
+    FlagFixture::SpectrumWidget pan;
+    FlagFixture::VfoWidget rx(&pan);
+    rx.setProperty("sliceId", 4);
+    FlagFixture::VfoWidget tx(&pan);
+    tx.setProperty("sliceId", 7);
+    FlagFixture::VfoWidget detached;
+    detached.setProperty("sliceId", 9);
+    const auto flags = [&](const QByteArray& line) {
+        const auto reply = AutomationServerTestAccess::request(server, line);
+        return reply.value(QStringLiteral("flags")).toArray();
+    };
+    const auto partner = [](const QJsonArray& result) {
+        return result.at(0).toObject().value(QStringLiteral("splitPartnerId"));
+    };
+
+    const QJsonArray unpaired = flags("get flags 4");
+    check(unpaired.size() == 1 && partner(unpaired).toInt(-2) == -1,
+          QStringLiteral("an unpaired spectrum overlay reports -1"));
+    pan.partners = {{4, 7}, {7, 4}};
+    check(partner(flags("get flags 4")).toInt(-2) == 7
+              && partner(flags("get flags 7")).toInt(-2) == 4,
+          QStringLiteral("each flag reports the overlay's partner slice"));
+    pan.partners.clear();
+    check(partner(flags("get flags 4")).toInt(-2) == -1,
+          QStringLiteral("a cleared split does not leave a stale partner"));
+    const QJsonArray orphan = flags("get flags 9");
+    check(orphan.size() == 1 && partner(orphan).isUndefined(),
+          QStringLiteral("a detached flag has no spectrum partner readback"));
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -156,6 +215,7 @@ int main(int argc, char** argv)
         return 1;
     }
     QApplication app(argc, argv);
+    splitFlagReadback();
     AutomationServer server; // Never start(): no listener.
     const auto send = [&](const QByteArray& line) {
         const QJsonObject reply = AutomationServerTestAccess::request(server, line);
@@ -394,3 +454,5 @@ int main(int argc, char** argv)
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }
+
+#include "automation_boundary_widgets_test.moc"

@@ -953,6 +953,7 @@ public:
 
     // Mark two slices as a split pair (RX + TX). Pass -1 to clear.
     void setSplitPair(int rxSliceId, int txSliceId);
+    Q_INVOKABLE int automationSplitPartnerId(int sliceId) const;
 
     // ── TNF overlay ─────────────────────────────────────────────────────
     struct TnfMarker {

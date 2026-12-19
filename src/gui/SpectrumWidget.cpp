@@ -9016,6 +9016,12 @@ void SpectrumWidget::setSplitPair(int rxSliceId, int txSliceId)
     markOverlayDirty();
 }
 
+int SpectrumWidget::automationSplitPartnerId(int sliceId) const
+{
+    const int index = overlayIndex(sliceId);
+    return index >= 0 ? m_sliceOverlays.at(index).splitPartnerId : -1;
+}
+
 // ─── Legacy single-slice convenience wrappers ────────────────────────────────
 
 void SpectrumWidget::setVfoFrequency(double freqMhz)
