@@ -700,7 +700,14 @@ void quindarSnapshot()
     };
     checkPhase("idle", false);
     tone.startIntro();
-    checkPhase("engaging", true);
+    checkPhase("engaging", false);
+    const QJsonObject chip = Access::request(server, QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("get")},
+        {QStringLiteral("model"), QStringLiteral("transmit")},
+        {QStringLiteral("property"), QStringLiteral("quindarActive")},
+    });
+    check(ok(chip) && chip.value(QStringLiteral("value")) == QJsonValue(false),
+          QStringLiteral("Quindar indicator property preserves false during a raw intro"), chip);
     const QJsonObject property = Access::request(server, QJsonObject{
         {QStringLiteral("cmd"), QStringLiteral("get")},
         {QStringLiteral("model"), QStringLiteral("transmit")},
@@ -713,11 +720,24 @@ void quindarSnapshot()
     tone.process(audio.data(), static_cast<int>(audio.size()), 1);
     checkPhase("live", false);
     tone.startOutro();
-    checkPhase("disengaging", true);
+    checkPhase("disengaging", false);
     tone.process(audio.data(), static_cast<int>(audio.size()), 1);
     checkPhase("idle", false);
     check(!radio.transmitModel().isMox() && !radio.transmitModel().isTransmitting(),
           QStringLiteral("reading Quindar keeps the transmitter idle"));
+    auto& tx = radio.transmitModel();
+    tx.setTxModeGetter([] { return QStringLiteral("USB"); });
+    // Drive only the coordinator. The disconnected fixture has no producer
+    // or backend and the injected engage callback sends no command.
+    tx.setPttPreflight({});
+    tx.requestPttOn(TransmitModel::PttSource::Mox,
+                    [] { return TransmitModel::KeyingPermit([] { return true; }); }, [] {});
+    checkPhase("engaging", true);
+    tone.process(audio.data(), static_cast<int>(audio.size()), 1);
+    checkPhase("live", true);
+    tx.cancelPttRelease();
+    checkPhase("idle", false);
+    tx.setQuindarTone(nullptr);
 }
 
 void dexpOmittedOnSim()

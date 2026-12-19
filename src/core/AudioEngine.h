@@ -211,6 +211,7 @@ public:
     bool isMuted() const       { return m_muted.load(); }
     void setMuted(bool m);
     bool isRxStreaming() const { return m_audioSink != nullptr; }
+    bool voiceProcessorRunning() const;
     bool isTxStreaming() const { return m_audioSource != nullptr; }
     // The last TX capture start found no audio input device at all (#7078).
     // Refreshed by every startTxStream(); a format failure leaves it false.
@@ -1596,6 +1597,7 @@ private:
     // concurrently and the higher-rate mic stream drowns out the TCI tone
     // — most visible on macOS, where the default CoreAudio input is a real
     // webcam mic that produces continuous ambient packets.
+    std::atomic<qint64> m_voiceActiveUntil{0};
     QElapsedTimer m_tciAudioTimer;
     static constexpr qint64 kTciAudioActiveWindowMs = 200;
     QTimer* m_wsprPumpTimer{nullptr};

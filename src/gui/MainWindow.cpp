@@ -1379,7 +1379,8 @@ MainWindow::MainWindow(QWidget* parent)
     // the DSP module (to drive intro/outro phases) and a TX-mode
     // getter for the phone-mode gate.  The getter indirection keeps
     // TransmitModel decoupled from RadioModel for test-build purposes.
-    m_radioModel.transmitModel().setQuindarTone(m_audio->clientQuindarTone());
+    m_radioModel.transmitModel().setQuindarTone(m_audio->clientQuindarTone(),
+        [this] { return m_audio && m_audio->voiceProcessorRunning(); });
     m_radioModel.transmitModel().setTxModeGetter([this]() -> QString {
         for (auto* s : m_radioModel.slices()) {
             if (s && s->isTxSlice()) return s->mode();
@@ -2691,6 +2692,8 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // Session teardown can cancel a PTT release after the audio worker exits.
+    m_radioModel.transmitModel().setQuindarTone(nullptr);
 #ifdef HAVE_CW_RX_BACKENDS
     m_cwDecoder.stop();
 #endif

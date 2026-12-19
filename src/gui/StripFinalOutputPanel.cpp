@@ -1153,10 +1153,10 @@ void StripFinalOutputPanel::showQuindarEditor()
     // device whenever the engine has an RX stream open, so the
     // audition is audible immediately regardless of TX state.
     connect(testIntroBtn, &QPushButton::clicked, dlg, [this]() {
-        if (auto* qt = m_audio->clientQuindarTone()) qt->startIntro();
+        if (auto* qt = m_audio->clientQuindarTone()) { qt->audition(true); }
     });
     connect(testOutroBtn, &QPushButton::clicked, dlg, [this]() {
-        if (auto* qt = m_audio->clientQuindarTone()) qt->startOutro();
+        if (auto* qt = m_audio->clientQuindarTone()) { qt->audition(false); }
     });
 
     connect(doneBtn, &QPushButton::clicked, dlg, &QDialog::accept);

@@ -2055,11 +2055,9 @@ QJsonObject transmitSnapshot(const TransmitModel* t,
         {QStringLiteral("showTxInWaterfall"), t->showTxInWaterfall()},
     };
     if (const ClientQuindarTone* tone = t->quindarTone()) {
-        using Phase = ClientQuindarTone::Phase;
-        const Phase phase = tone->phase();
+        const ClientQuindarTone::Phase phase = tone->phase();
         snapshot.insert(QStringLiteral("quindarPhase"), quindarPhaseName(phase));
-        snapshot.insert(QStringLiteral("quindarActive"),
-                        phase == Phase::Engaging || phase == Phase::Disengaging);
+        snapshot.insert(QStringLiteral("quindarActive"), t->isQuindarActive());
     }
     if (hasDownwardExpander) {
         snapshot.insert(QStringLiteral("dexp"), t->dexpOn());

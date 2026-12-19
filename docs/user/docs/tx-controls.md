@@ -383,6 +383,10 @@ See [Aetherial Audio](./aetherial-audio.md) for the stage reference and profiles
 
 The AetherTX Final Output stage has a **QUIN** button that plays the
 Apollo-era chirp when you key and unkey: a 2525 Hz intro and a 2475 Hz outro.
+The tones require an active transmit voice processor in a phone mode. DAX
+and external audio that bypass the processor skip both tones and release
+without waiting for an outro. The QUIN indicator stays lit through the outro
+even if you release PTT during the intro.
 
 Right-click it to open the editor:
 
