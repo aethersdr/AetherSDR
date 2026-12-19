@@ -1422,7 +1422,7 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     standbyOnDisconnect->setObjectName(QStringLiteral("connectionStandbyOnDisconnect"));
     standbyOnDisconnect->setAccessibleName(standbyOnDisconnect->text());
     const QString standbyHelp = tr(
-        "Requests standby when you disconnect an idle IC-705 or IC-7300MK2 "
+        "Requests standby when you disconnect an idle IC-705, IC-7300MK2, or IC-9700 "
         "with its Power OFF Setting (for Remote Control) set to Standby/Shutdown.");
     standbyOnDisconnect->setAccessibleDescription(standbyHelp);
     standbyOnDisconnect->setToolTip(standbyHelp);

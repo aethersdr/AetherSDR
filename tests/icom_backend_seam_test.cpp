@@ -2867,7 +2867,8 @@ void testScrubReasserts()
 void testStandbyDisconnectGuards()
 {
     using Access = IcomCivBackendTestAccess;
-    for (const auto& [model, item] : {std::pair{"IC-705", 73}, std::pair{"IC-7300MK2", 109}}) {
+    for (const auto& [model, item] : {std::pair{"IC-705", 73}, std::pair{"IC-7300MK2", 109},
+                                     std::pair{"IC-9700", 146}}) {
         IcomCivBackend b;
         Access::prepare(b, model);
         check(profileFor(b.model()).remoteStandbyItem == item, "standby uses the model's own SET item");
@@ -2881,7 +2882,17 @@ void testStandbyDisconnectGuards()
             return frame.cmd == cmd::kPower;
         }), "standby without ownership does not send power-off");
     }
-    check(!profileFor(*modelForId(0xA2)).remoteStandbyItem, "IC-9700 keeps its wake-only profile");
+
+    IcomStreamTestAccess::Frames unsupportedFrames;
+    IcomCivBackend unsupported;
+    Access::prepare(unsupported, "IC-7610");
+    Access::ownStream(unsupported, &unsupportedFrames);
+    QSignalSpy status(&unsupported, &IRadioBackend::disconnectStatus);
+    QSignalSpy disconnected(&unsupported, &IRadioBackend::disconnected);
+    unsupported.disconnectRadio({.requestStandby = true});
+    check(status.count() == 1 && status.first().first().toString().contains(QStringLiteral("not supported"))
+              && disconnected.count() == 1 && std::ranges::count(unsupportedFrames, cmdPowerOff(0x98)) == 0,
+          "an unsupported Icom reports why standby was skipped and disconnects without power-off");
 
     const auto runPreflight = [](bool standbyAllowed, bool radioTransmits) {
         IcomStreamTestAccess::Frames sent;
@@ -3016,6 +3027,36 @@ void testOwnedStandbyDisconnect()
     QCoreApplication::processEvents();
     check(sentCount(ic705, cmd::kPower, 0, {}) == 0 && ic705Disconnected.count() == 1,
           "IC-705 Shutdown only skips power-off and disconnects once");
+}
+
+void testIc9700StandbyDisconnect()
+{
+    // IC-9700 CI-V Reference Guide, p. 9: SET 0146, 00 Shutdown only, 01 Standby/Shutdown.
+    for (const bool standbyAllowed : {false, true}) {
+        IcomStreamTestAccess::Frames sent;
+        IcomCivBackend radio;
+        Access::prepare(radio, "IC-9700");
+        Access::ownStream(radio, &sent);
+        QSignalSpy disconnected(&radio, &IRadioBackend::disconnected);
+        radio.disconnectRadio({.requestStandby = true});
+        check(radio.isConnected() && std::ranges::count(sent, cmdReadSetting(0xA2, 146)) == 1,
+              "IC-9700 reads its remote power setting on Disconnect");
+        if (!radio.isConnected()) {
+            continue;
+        }
+        Access::deliver(radio, frame(cmd::kSetting, settingSub::kMenu,
+                                     {0x01, 0x46, static_cast<std::uint8_t>(standbyAllowed)}));
+        if (standbyAllowed) {
+            Access::deliver(radio, frame(cmd::kControl, control::kPtt, {0x00}));
+            check(std::ranges::count(sent, cmdPowerOff(0xA2)) == 0,
+                  "IC-9700 waits for the second directed RX reply");
+            Access::deliver(radio, frame(cmd::kControl, control::kPtt, {0x00}));
+            Access::deliver(radio, frame(kCivOk, std::nullopt, {}));
+        }
+        QCoreApplication::processEvents();
+        check(disconnected.count() == 1 && std::ranges::count(sent, cmdPowerOff(0xA2)) == (standbyAllowed ? 1 : 0),
+              "IC-9700 disconnects once and sends power-off only for Standby/Shutdown");
+    }
 }
 
 void testInterruptedStandbyOutcome()
@@ -3169,6 +3210,7 @@ int main(int argc, char** argv)
     testStaleGenerationDropped();
     testStandbyDisconnectGuards();
     testOwnedStandbyDisconnect();
+    testIc9700StandbyDisconnect();
     testInterruptedStandbyOutcome();
     testRadioModelStandbyConsent();
     testSwrMinimumHold();
