@@ -292,7 +292,7 @@ jobs:
       # action's `brew install ccache` would build them all from source there.
       - name: Set up ccache
         if: matrix.label != 'intel'
-        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af
         with:
           key: ccache-macos-${{ matrix.label }}
           max-size: 500M
