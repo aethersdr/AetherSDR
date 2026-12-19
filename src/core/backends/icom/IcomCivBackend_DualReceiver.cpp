@@ -642,9 +642,17 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         if (!sweep || sweep->bandwidthHz() <= 0) { return true; }
         ++state.scopeFrames;
         state.lastScopeAtMs = nowMs();
+        if (state.scopeMode != sweep->mode) { state.edgesOnWire.clear(); }
+        noteSweepOnWire(state.edgesOnWire, sweep->startHz, sweep->endHz, 0, nowMs());
         if (state.windowTarget) {
             const auto target = *state.windowTarget;
-            const bool matched = sweep->startHz == static_cast<std::int64_t>(target.lowerHz)
+            // A matching sweep can predate a different write, queued or on the
+            // wire, that can still move the radio after it.
+            const auto written = m_dualWrittenPresets.find({state.windowRange, state.borrowedSlot});
+            const bool otherWrite = written != m_dualWrittenPresets.end()
+                && (written->second.lowerHz != target.lowerHz || written->second.upperHz != target.upperHz);
+            const bool matched = !otherWrite && !earlierWriteOnWire(state.edgesOnWire, target)
+                && sweep->startHz == static_cast<std::int64_t>(target.lowerHz)
                 && sweep->endHz == static_cast<std::int64_t>(target.upperHz);
             if (!matched && nowMs() < state.windowHoldUntilMs) { return true; }
             if (matched || nowMs() >= state.windowHoldUntilMs) { state.windowTarget.reset(); }
@@ -662,6 +670,8 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         }
         settleDualPanLifecycle();
         if (!state.visible) { return true; }
+        // The deferred center request owns the displayed geometry until it runs.
+        if (state.pendingCenterHz && state.scopeMode != ScopeMode::Centre) { return true; }
         const std::vector<float> bins = toDbm(*sweep, state.scope.geometry(), state.calibration);
         emit panCenterBandwidthChanged(QString::number(receiver), sweep->centreHz() / 1e6,
                                        sweep->bandwidthHz() / 1e6);
@@ -783,6 +793,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         for (int receiver = 0; receiver < 2; ++receiver) { flushDualScopeWindow(receiver); }
     } else if (scopeState && frame.sub == scope::kMode && frame.data.size() == 2 && frame.data[1] <= 3) {
         auto& state = m_receivers[frame.data[0]];
+        if (state.scopeMode != static_cast<ScopeMode>(frame.data[1])) { state.edgesOnWire.clear(); }
         state.scopeMode = static_cast<ScopeMode>(frame.data[1]);
         if (state.visible) {
             emit panZoomPlacementChanged(QString::number(frame.data[0]), state.scopeMode == ScopeMode::Centre
