@@ -5316,6 +5316,8 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     // global active pan. This ensures display settings work independently.
     connect(menu, &SpectrumOverlayMenu::fftAverageChanged,
             this, [this, applet, sw](int v) {
+        // As for the rates below: this pan's own edit replaces a held value.
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::Average);
         sw->setFftAverage(v);
         if (m_radioModel.requestPanAverage(applet->panId(), v)) {
             scheduleClientFftAverageSave(sw->panIndex(), v, sw->fftWeightedAvg());
@@ -5357,6 +5359,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     menu->syncLinkPanDisplayRates(m_linkPanDisplayRates);
     connect(menu, &SpectrumOverlayMenu::fftWeightedAverageChanged,
             this, [this, applet, sw](bool on) {
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WeightedAverage);
         sw->setFftWeightedAvg(on);
         if (!m_radioModel.requestLocalPanWeightedAverage(applet->panId(), on)) {
             m_radioModel.requestPanDisplay(m_radioModel.panadapter(applet->panId()),
@@ -5388,6 +5391,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         if (kiwiSdrPanDisplaysKiwi(applet->panId())) {
             return;
         }
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallColorGain);
         sw->setWfColorGain(v);
         m_radioModel.setWaterfallColorGainFor(applet->panId(), v, sw->wfAutoBlack());
     });
@@ -5396,6 +5400,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         if (kiwiSdrPanDisplaysKiwi(applet->panId())) {
             return;
         }
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallBlackLevel);
         sw->setWfBlackLevel(v);
         m_radioModel.setWaterfallBlackLevelFor(applet->panId(), v);
     });
@@ -5643,9 +5648,13 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         sw->setWfLineDuration(100);
         scheduleClientWaterfallRateSave(sw->panIndex(), 100);
         scheduleClientFftFpsSave(sw->panIndex(), 25);
-        // The reset replaces rates held for this pan, throttled or not.
+        // The reset replaces every value held for this pan, sent or not.
         m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::FrameRate);
         m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallRate);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::Average);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WeightedAverage);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallColorGain);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallBlackLevel);
         sw->setWfBlankerEnabled(false);
         sw->setWfBlankerThreshold(1.15f);
         sw->setWfBlankerMode(0);

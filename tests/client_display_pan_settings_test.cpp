@@ -642,11 +642,30 @@ int main(int argc, char** argv)
               "the held writes go out under the profile-load, throttle and Kiwi rules");
         const QString reset = blockAt(wiring, wiring.indexOf(QLatin1String(
             "connect(menu, &SpectrumOverlayMenu::displaySettingsReset,")));
-        check(reset.contains(QLatin1String(
-                  "m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::FrameRate);"))
-                  && reset.contains(QLatin1String(
-                      "m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallRate);")),
-              "Reset to Defaults supersedes the rates held for its pan");
+        for (const char* field : {"FrameRate", "WaterfallRate", "Average", "WeightedAverage",
+                                  "WaterfallColorGain", "WaterfallBlackLevel"}) {
+            check(reset.contains(QStringLiteral("m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), "
+                                                "PanDisplayField::%1);").arg(QLatin1String(field))),
+                  "Reset to Defaults supersedes every value held for its pan");
+        }
+        // A direct edit of Clone's other held fields supersedes before the
+        // widget takes it, so a refused request cannot leave the held value.
+        const auto supersedesFirst = [&wiring](const char* signal, const char* field, const char* widget) {
+            const QString handler = blockAt(wiring, wiring.indexOf(
+                QStringLiteral("connect(menu, &SpectrumOverlayMenu::%1,").arg(QLatin1String(signal))));
+            const qsizetype supersede = handler.indexOf(QStringLiteral(
+                "m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::%1);")
+                    .arg(QLatin1String(field)));
+            return supersede > 0 && supersede < handler.indexOf(QLatin1String(widget));
+        };
+        check(supersedesFirst("fftAverageChanged", "Average", "sw->setFftAverage(v);"),
+              "an FFT averaging edit supersedes the value held for its pan");
+        check(supersedesFirst("fftWeightedAverageChanged", "WeightedAverage", "sw->setFftWeightedAvg(on);"),
+              "a weighted average edit supersedes the value held for its pan");
+        check(supersedesFirst("wfColorGainChanged", "WaterfallColorGain", "sw->setWfColorGain(v);"),
+              "a waterfall gain edit supersedes the value held for its pan");
+        check(supersedesFirst("wfBlackLevelChanged", "WaterfallBlackLevel", "sw->setWfBlackLevel(v);"),
+              "a black level edit supersedes the value held for its pan");
 
         // The dBm range: both operator gestures adopt, both primes restore.
         check(wiring.count(QStringLiteral("adoptClientOwnedDbmRange(applet->panId()")) >= 3,
