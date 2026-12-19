@@ -5978,6 +5978,31 @@ else()
 endif()
 add_test(NAME ft8_agent_test COMMAND ft8_agent_test)
 
+# The FT8 and WSPR receivers' Configure windows and their DAX CHANNEL chooser:
+# capacity-limited list, an unoffered saved channel kept through Apply, held
+# channels labeled, the FT8 bound-channel line, closing with the session.
+# Socket-free: the demo radio connects in process and has no address.
+add_executable(receiver_configure_window_test
+    tests/receiver_configure_window_test.cpp
+    src/gui/Ft8ConfigureWindow.cpp
+    src/gui/WsprConfigureWindow.cpp
+    src/gui/ReceiverDaxCombo.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(receiver_configure_window_test PRIVATE src tests)
+target_link_libraries(receiver_configure_window_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
+set_target_properties(receiver_configure_window_test PROPERTIES AUTOMOC ON)
+add_test(NAME receiver_configure_window_test COMMAND receiver_configure_window_test)
+set_tests_properties(receiver_configure_window_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
+
 # The Remote Access sign-in QR code: encodes the URL scannably (quiet zone,
 # finder patterns, theme-invariant colors), socket-free.
 add_executable(qr_code_image_test
