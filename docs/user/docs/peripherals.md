@@ -10,8 +10,9 @@ description: "the station accessories it talks to directly, over the network or 
 the station accessories it talks to directly, over the network or a serial
 port, rather than through the radio. It covers the 4O3A Tuner Genius XL
 (TGXL), Power Genius XL (PGXL) and Antenna Genius (AG), the ShackSwitch, ACOM,
-SPE Expert, VK3AMP, Elecraft KPA1500 and RF-KIT amplifiers, the Elecraft KAT500 tuner, and the TelePost LP-100A
-wattmeter.
+SPE Expert, VK3AMP, Elecraft KPA1500, RF-KIT and Elecraft KPA500 amplifiers, the
+Elecraft KXPA100 amplifier and tuner, the Elecraft KAT500 tuner, the microHAM
+Trio, and the TelePost LP-100A wattmeter.
 
 Each device has its own applet once it is connected. Those are described on
 [TGXL Tuner Control](./tgxl-tuner-control.md), [Amplifiers](./amplifiers.md) and [ShackSwitch](./shackswitch.md); the PGXL and
@@ -33,7 +34,7 @@ coming from:
 
 *Radio Setup, Peripherals page, before any device is added.*
 
-<img src="/img/screens/radio-setup-peripherals-add.png" width="180" alt="Peripherals Add menu: Tuner Genius XL, Power Genius XL, Antenna Genius, ShackSwitch, ACOM Amplifier, SPE Expert Amplifier, VK3AMP Amplifier, Elecraft KPA1500 and LP-100A Meter." />
+<img src="/img/screens/radio-setup-peripherals-add.png" width="180" alt="Peripherals Add menu: Tuner Genius XL, Power Genius XL, Antenna Genius, ShackSwitch, ACOM Amplifier, SPE Expert Amplifier, VK3AMP Amplifier, Elecraft KPA1500, RF-KIT Amplifier, microHAM Trio, Elecraft KPA500, Elecraft KAT500, Elecraft KXPA100 and LP-100A Meter." />
 
 *The Add menu on the Peripherals page: every device type AetherSDR can configure.*
 
@@ -252,6 +253,10 @@ device. All of these shortcuts ship without bindings.
 | VK3AMP Amplifier | TCP control, UDP telemetry | 5005 (UDP 5010) |
 | Elecraft KPA1500 | TCP or UDP | 1500 |
 | RF-KIT Amplifier | HTTP (REST/JSON) | 8080 |
+| microHAM Trio | TCP to its web interface; the address is entered, never discovered | 80 |
+| Elecraft KPA500 | Serial (4800, 9600, 19200 or 38400 baud, 8N1) or a raw TCP serial bridge | 2000 |
+| Elecraft KAT500 | Serial (4800, 9600, 19200 or 38400 baud, 8N1) or a raw TCP serial bridge | 2000 |
+| Elecraft KXPA100 | Serial (4800, 9600, 19200 or 38400 baud, 8N1) or a raw TCP serial bridge | 2000 |
 | LP-100A Meter | Serial (115200 8N1), a ser2net host in raw mode, or the radio's USB port (Radio USB) | 2000 |
 
 ### LP-100A diagnostics
@@ -274,8 +279,8 @@ The TGXL, PGXL, Antenna Genius and ShackSwitch addresses keep their own keys
 (`TGXL_ManualIp`, `PGXL_ManualIp`, `AG_ManualIp`, `SS_ManualIp` and the
 matching port keys). The device list, **Reconnect automatically**, the
 per-device toggles (`Peripherals.<id>.AutoConnect`, ids `tgxl`, `pgxl`, `ag`,
-`shackswitch`) and the ACOM, SPE, VK3AMP, KPA1500, RF-KIT and LP-100A connection
-settings live in the `Peripherals` document in `AetherSDR.db`. Access codes
+`shackswitch`) and the ACOM, SPE, VK3AMP, KPA1500, RF-KIT, microHAM Trio,
+KPA500, KAT500, KXPA100 and LP-100A connection settings live in the `Peripherals` document in `AetherSDR.db`. Access codes
 live only in the OS keychain. See [Settings and Backups](./settings-and-backups.md).
 
 ## Known issues

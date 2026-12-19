@@ -177,7 +177,7 @@ The demo keeps its memories on this computer. A FlexRadio keeps them on the radi
 
 ## Step 10: Disconnect
 
-<img src="/img/screens/first-session-file-menu.png" width="177" alt="File menu: Connect to Radio..., Disconnect and Quit." />
+<img src="/img/screens/first-session-file-menu.png" width="177" alt="File menu: Connect to Radio..., Disconnect, Update... and Quit." />
 
 *The File menu.*
 

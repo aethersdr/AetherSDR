@@ -1,5 +1,5 @@
 {
-  "description": "Scripted documentation screenshots; see the docstring of tools/docs/capture_screenshots.py for how to run them. Shots tagged \"radio\": \"demo\" (the pages that teach the simulator) run against the built-in DEMO simulator (serial DEMO-0001) in a private network namespace; every other shot runs against a real FlexRadio given with --radio-serial and --no-netns, on 20 m. Shots tagged \"offscreen\" are popup menus and run in a separate --platform offscreen pass. Each shot sits under its anchor_heading on its page (\"intro\" means before the first section). Crop boxes and redact boxes are in logical pixels; device_pixel_ratio is the capture display's scale, used to size the embedded images. Steps are raw automation-bridge requests (docs/automation-bridge.md) plus a few script helpers: click_text, wait_visible, wait_floors, wait_slice, close_windows, sleep.",
+  "description": "Scripted documentation screenshots; see the docstring of tools/docs/capture_screenshots.py for how to run them. Shots tagged \"radio\": \"demo\" run against the built-in DEMO simulator (serial DEMO-0001) in a private network namespace; every other shot runs against a real FlexRadio given with --radio-serial and --no-netns, on 20 m. Shots tagged \"offscreen\" run in a separate --platform offscreen pass. Each shot sits under its anchor_heading on its page (\"intro\" means before the first section). Crop boxes and redact boxes are in logical pixels; device_pixel_ratio is the capture display's scale, used to size the embedded images. Steps are raw automation-bridge requests (docs/automation-bridge.md) plus a few script helpers: click_text, wait_visible, wait_floors, wait_slice, close_windows, seed_memories (demo only), sleep.",
   "device_pixel_ratio": 1.6667,
   "hostname": "aethersdr-demo",
   "settle": 0.8,
@@ -388,7 +388,7 @@
         }
       ],
       "caption": "The Display panel, opened from the Display button on the panadapter overlay menu.",
-      "alt": "The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg off, FFT averaging, FPS, line and fill colours and floor), Waterfall (NB blanker, black level, gain and rate), Background (Choose, Clear, Off, opacity and colour), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom."
+      "alt": "The Display panel open beside the overlay menu, with the Display button lit. It has sections Panadapter (Heat Map and Grid on, Wt Avg off, FFT averaging, FPS, line and fill colors and floor), Waterfall (NB blanker, black level, gain and rate), Background (Choose, Clear, Off, opacity and color), Appearance (grid, scale text and scheme), 3D View (Spectrum set to 2D Waterfall, 3D floor, gain and span), and System (GPU set to Auto (system default)), with Clone to all Pans and Reset to Defaults buttons at the bottom."
     },
     {
       "id": "pan-band-panel",
@@ -515,7 +515,7 @@
       "grab": {
         "target": "FavoritesPickerDialog"
       },
-      "caption": "Customize Button Bar: choose which applet buttons are favourites and which go in the drawer.",
+      "caption": "Customize Button Bar: choose which applet buttons are favorites and which go in the drawer.",
       "alt": "Customize Button Bar dialog. A note explains that the top five active buttons fill the row and the rest live in the drawer, while hidden buttons and their applets are disabled. The Active list holds VU, PWR, RX, TX and P/CW, a Favorites divider, then LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, SS, MQTT and CTR2. The Hidden list is empty, with arrow buttons between the lists and OK and Cancel at the bottom."
     },
     {
@@ -642,7 +642,7 @@
         }
       ],
       "caption": "The Power & SWR cross-needle meter.",
-      "alt": "Power & SWR applet: an analogue cross-needle meter face in amber, with a FORWARD power scale on the left, a REFLECTED power scale on the right and curved SWR lines where the needles cross, labelled SWR at the bottom. Both needles rest at zero."
+      "alt": "Power & SWR applet: an analogue cross-needle meter face in amber, with a FORWARD power scale on the left, a REFLECTED power scale on the right and curved SWR lines where the needles cross, labeled SWR at the bottom. Both needles rest at zero."
     },
     {
       "id": "mini-pan-applet",
@@ -774,7 +774,7 @@
         }
       ],
       "caption": "The Antenna Health applet on receive: the trend lines fill in when you transmit.",
-      "alt": "Antenna Health applet. A green OK badge, SRC TUN and a score of 100 sit at the top. Below, a chart has three flat trend lanes labelled SWR, RL and PWR, and a footer reads SWR 1.00, RL 45dB, PWR 1.00 W and VAR 0.00."
+      "alt": "Antenna Health applet. A green OK badge, SRC TUN and a score of 100 sit at the top. Below, a chart has three flat trend lanes labeled SWR, RL and PWR, and a footer reads SWR 1.00, RL 45dB, PWR 1.00 W and VAR 0.00."
     },
     {
       "id": "aetherclock-applet",
@@ -875,7 +875,7 @@
         }
       ],
       "caption": "The docked Aetherial Audio applet (button VUDU) on the TX side: the chain strip, with the first stage tile below it.",
-      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabelled green input stage, GATE, EQ, DESS, COMP, TUBE, EVO, VERB and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial TX Gate tile with its transfer curve and knobs for Thresh, Ratio, Return, Release and Floor."
+      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabeled green input stage, GATE, EQ, DESS, COMP, TUBE, EVO, VERB and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial TX Gate tile with its transfer curve and knobs for Thresh, Ratio, Return, Release and Floor."
     },
     {
       "id": "cat-applet",
@@ -1073,45 +1073,40 @@
       "id": "ctr2-applet",
       "page": "ctr2-proxy",
       "anchor_heading": "Setup",
+      "radio": "demo",
+      "offscreen": true,
       "settle": 1.5,
       "steps": [
         {
-          "click_text": "▼",
-          "scope": "appletPanel",
-          "optional": true
+          "cmd": "invoke",
+          "target": "CTR2...",
+          "action": "trigger"
         },
         {
-          "click_text": "CTR2",
-          "scope": "appletPanel",
-          "checked": true
-        },
-        {
-          "wait_visible": "CTR2"
+          "wait_visible": "firmwareInstallDialog"
         }
       ],
       "grab": {
-        "target": "CTR2"
+        "target": "firmwareInstallDialog"
+      },
+      "crop": {
+        "union": [
+          "canonHeader",
+          "ctr2ProxyPanel"
+        ],
+        "scope": "firmwareInstallDialog",
+        "pad": 15
       },
       "cleanup": [
         {
-          "click_text": "▼",
-          "scope": "appletPanel",
-          "optional": true
-        },
-        {
-          "click_text": "CTR2",
-          "scope": "appletPanel",
-          "checked": false,
-          "optional": true
-        },
-        {
-          "click_text": "▲",
-          "scope": "appletPanel",
-          "optional": true
+          "cmd": "close",
+          "target": "firmwareInstallDialog",
+          "_allow_fail": true,
+          "_sleep": 0.5
         }
       ],
-      "caption": "The CTR2 Proxy applet before a CTR2 is selected. The radio's address is blacked out.",
-      "alt": "CTR2 Proxy applet. Mode is set to USB with a Rescan button, the USB selector reads Select CTR2 USB device, and the Radio row (blacked out here) sits beside a dimmed Start button. An amber hint reads Select the CTR2 USB device, followed by State: Stopped and traffic counters of 0 B to the radio and to the CTR2."
+      "caption": "The relay part of the CTR2 window before a controller is selected, here connected to the demo radio, which offers USB TCI only.",
+      "alt": "The CTR2 Relay part of the CTR2 window, with a round close button. Mode is set to USB with a Rescan button, above an empty USB device list. The Radio row reads AetherSDR Demo \"FLEX-6700\" (USB TCI only), above an unticked checkbox, Start automatically when AetherSDR connects to a radio. An amber hint reads Select the CTR2 USB device, followed by State: Stopped and a traffic table whose Bytes, Queued, UDP and Dropped rows read 0 toward the radio and toward the CTR2."
     },
     {
       "id": "ghe-applet",
@@ -1629,6 +1624,8 @@
       "id": "radio-setup-appearance",
       "page": "slice-colors",
       "anchor_heading": "Using custom slice colours",
+      "radio": "demo",
+      "offscreen": true,
       "steps": [
         {
           "cmd": "invoke",
@@ -1677,13 +1674,15 @@
           "_allow_fail": true
         }
       ],
-      "caption": "Radio Setup, Appearance & Behavior page with Custom colors chosen, so each slice letter's colour can be changed.",
-      "alt": "Appearance & Behavior page. Slice Letter Display offers Global slot index (selected) or Radio-assigned letter with global subscript. Slice Colors offers Use Aether defaults or Custom colors (selected), with eight colour buttons A to H in cyan, magenta, green, yellow, orange, teal, pink and purple and a Reset All to Defaults button. Further down, Single-click delay is 400 ms with a Reset button, and Mouse wheel has a Reverse mouse-wheel tuning direction checkbox."
+      "caption": "Radio Setup, Appearance & Behavior page with Custom colors chosen, so each slice letter's color can be changed.",
+      "alt": "Appearance & Behavior page. Slice Letter Display offers Global slot index (selected) or Radio-assigned letter with global subscript. Slice Colors offers Use Aether defaults or Custom colors (selected), with eight color buttons A to H in cyan, magenta, green, yellow, orange, teal, pink and purple and a Reset All to Defaults button. Further down, Single-Click Delay is 400 ms with a Reset button, and Mouse Wheel has a Reverse mouse-wheel tuning direction checkbox."
     },
     {
       "id": "radio-setup-kiwi",
       "page": "kiwisdr-and-web-888",
       "anchor_heading": "Adding a receiver",
+      "radio": "demo",
+      "offscreen": true,
       "steps": [
         {
           "cmd": "invoke",
@@ -1715,7 +1714,7 @@
           "cmd": "invoke",
           "target": "New KiwiSDR server",
           "action": "setText",
-          "value": "kiwi.example.org:8073",
+          "value": "rx.example.org:8073",
           "_sleep": 0.5
         }
       ],
@@ -1746,7 +1745,7 @@
         }
       ],
       "caption": "The KiwiSDR RX Antennas group on the Antennas page, with a receiver typed in but not yet added.",
-      "alt": "KiwiSDR RX Antennas group. A note says passwords are kept only for the current session. Configured Receivers reads No KiwiSDR receivers configured. Under Add Receiver, the Name field holds Example Kiwi, the Server field kiwi.example.org:8073, the Password field is empty and Type is KiwiSDR, with an Auto-connect checkbox and Browse public… and Add receiver buttons. Import… and Export… buttons sit at the bottom right."
+      "alt": "KiwiSDR RX Antennas group. A note says passwords are kept only for the current session. Configured Receivers reads No KiwiSDR receivers configured. Under Add Receiver, the Name field holds Example Kiwi, the Server field rx.example.org:8073, the Password field is empty and Type is KiwiSDR, with an Auto-connect checkbox and Browse Public… and Add Receiver buttons. Import… and Export… buttons sit at the bottom right."
     },
     {
       "id": "aetherrx",
@@ -1872,7 +1871,7 @@
         "target": "AetherialAudioStrip"
       },
       "caption": "AetherTX with the Compressor stage selected.",
-      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the centre, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
+      "alt": "AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's transfer curve fills the center, between an input meter with a threshold marker on the left and gain-reduction and output meters on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase."
     },
     {
       "id": "aethertx-eq",
@@ -1920,7 +1919,7 @@
         "target": "DxClusterDialog"
       },
       "caption": "SpotHub, open on the Cluster tab. Each tab is one spot source.",
-      "alt": "SpotHub window with tabs Cluster, RBN, WSJT-X, SpotCollector, POTA, EiBi, N1MM, FreeDV and Spot List, with Cluster selected. The Connection group has Server dxc.nc7j.com, Port 7300, an empty Callsign field, Auto-Connect: OFF, Startup Commands… and Hide Unverified: OFF buttons, a Disconnected status and a Connect button. Below is an empty Cluster Console with a spot colour swatch, and a command field with Send and Clear buttons."
+      "alt": "SpotHub window with tabs Cluster, RBN, WSJT-X, SpotCollector, POTA, EiBi, N1MM, FreeDV and Spot List, with Cluster selected. The Connection group has Server dxc.nc7j.com, Port 7300, an empty Callsign field, Auto-Connect: OFF, Startup Commands… and Hide Unverified: OFF buttons, a Disconnected status and a Connect button. Below is an empty Cluster Console with a spot color swatch, and a command field with Send and Clear buttons."
     },
     {
       "id": "spothub-display-tab",
@@ -2013,7 +2012,7 @@
         "target": "ThemeEditorDialog"
       },
       "caption": "The Theme Editor, editing the built-in Default Dark theme.",
-      "alt": "Theme Editor window for Profile: Default Dark, with a round close button in its top-right corner. A colour picker with Flat color and Gradient types, a hue strip, RGB and hex fields and recent colours fills the top, beside a gradient stops preview. Font controls sit below, then a Scope selector with Inspect and Reset to default, a token filter, and a list of colour tokens with their values, such as color.accent #00b4d8. Theme actions and Save As… buttons run along the bottom."
+      "alt": "Theme Editor window for Profile: Default Dark, with a round close button in its top-right corner. A color picker with Flat color and Gradient types, a hue strip, RGB and hex fields and recent colors fills the top, beside a gradient stops preview. Font controls sit below, then a Scope selector with Inspect and Reset to default, a token filter, and a list of color tokens with their values, such as color.accent #00b4d8. Theme actions and Save As… buttons run along the bottom."
     },
     {
       "id": "support-diagnostics-dialog",
@@ -2111,7 +2110,7 @@
         "target": "UlanziDialMapperDialog"
       },
       "caption": "The Ulanzi Dial mapping window with no dial connected.",
-      "alt": "Ulanzi Dial Control Mapping window. A picture of the dial sits in the centre with a label beside each of its controls: three top buttons (unassigned, RIT/XIT toggle, unassigned), two side buttons on each side (unassigned and Next Slice), the Tuning knob set to Frequency Tune Slice and its Single tap set to Audio Mute Toggle. The status at the bottom left reads Disconnected, beside Last event, Reset to Defaults and Close."
+      "alt": "Ulanzi Dial Control Mapping window. A picture of the dial sits in the center with a label beside each of its controls: three top buttons (unassigned, RIT/XIT toggle, unassigned), two side buttons on each side (unassigned and Next Slice), the Tuning knob set to Frequency Tune Slice and its Single tap set to Audio Mute Toggle. The status at the bottom left reads Disconnected, beside Last event, Reset to Defaults and Close."
     },
     {
       "id": "midi-mapping-dialog",
@@ -2138,6 +2137,8 @@
       "id": "mqtt-settings-dialog",
       "page": "mqtt-station-automation",
       "anchor_heading": "MQTT Settings dialog",
+      "radio": "demo",
+      "offscreen": true,
       "settle": 1.5,
       "steps": [
         {
@@ -3598,7 +3599,7 @@
           "remove_extra_slices": true
         }
       ],
-      "caption": "Two slices on one panadapter, each with its own coloured VFO flag.",
+      "caption": "Two slices on one panadapter, each with its own colored VFO flag.",
       "alt": "Panadapter with two VFO flags. Slice B in magenta sits on an SSB signal near 14.2185 MHz, and slice A in cyan at 14.250.000 carries the TX badge. Each has its own passband marker in the spectrum."
     },
     {
@@ -3821,6 +3822,9 @@
       "anchor_heading": "Memory browse panel",
       "steps": [
         {
+          "seed_memories": 14
+        },
+        {
           "cmd": "invoke",
           "target": "pan 0/panMenuMemoryBtn",
           "action": "click",
@@ -3850,8 +3854,7 @@
       "caption": "The Memory panel with Search memories expanded below Add Memory.",
       "alt": "Memory panel with Add Memory and a Search memories icon at the top. The Search memory names field is expanded above the Frequency and Name list, populated with synthetic Memory 1 through Memory 14 entries.",
       "radio": "demo",
-      "offscreen": true,
-      "device_pixel_ratio": 1.0
+      "offscreen": true
     },
     {
       "id": "copy-assist-panel",
@@ -3894,6 +3897,8 @@
       "id": "fftw-wisdom-window",
       "page": "nr2-noise-reduction",
       "anchor_heading": "FFTW wisdom (first use)",
+      "radio": "demo",
+      "offscreen": true,
       "settle": 2,
       "steps": [
         {
@@ -3920,17 +3925,14 @@
       },
       "cleanup": [
         {
-          "sleep": 60
-        },
-        {
           "cmd": "invoke",
-          "target": "dspMethodBtnNR2",
+          "target": "nr2WisdomCancelButton",
           "action": "click",
           "_sleep": 1.0
         }
       ],
       "caption": "The FFTW Wisdom window, shown the first time NR2 starts on a computer.",
-      "alt": "FFTW Wisdom window. It reads Computing COMPLEX FORWARD FFT size 2048... and This window will automatically close when wisdom generation is complete, above a progress bar at 38%, Working..., an elapsed time of 0:09 and a Cancel button."
+      "alt": "FFTW Wisdom window with a round close button. It names the FFT plan it is computing and says the window closes automatically when generation completes. Below a part-filled gradient progress bar showing its percentage are the working indicator, the elapsed time and a Cancel button."
     },
     {
       "id": "aethermap-source-credits",
@@ -4319,6 +4321,7 @@
       "id": "radio-setup-peripherals-add",
       "page": "peripherals",
       "anchor_heading": "Layout",
+      "radio": "demo",
       "offscreen": true,
       "settle": 1.0,
       "steps": [
@@ -4363,7 +4366,7 @@
         }
       ],
       "caption": "The Add menu on the Peripherals page: every device type AetherSDR can configure.",
-      "alt": "Peripherals Add menu: Tuner Genius XL, Power Genius XL, Antenna Genius, ShackSwitch, ACOM Amplifier, SPE Expert Amplifier, VK3AMP Amplifier, RF-KIT Amplifier, Elecraft KPA1500 and LP-100A Meter."
+      "alt": "Peripherals Add menu: Tuner Genius XL, Power Genius XL, Antenna Genius, ShackSwitch, ACOM Amplifier, SPE Expert Amplifier, VK3AMP Amplifier, Elecraft KPA1500, RF-KIT Amplifier, microHAM Trio, Elecraft KPA500, Elecraft KAT500, Elecraft KXPA100 and LP-100A Meter."
     },
     {
       "id": "spothub-add-spot",
@@ -4509,7 +4512,7 @@
         "target": "PanLayoutDialog"
       },
       "caption": "The Panadapter Layout window. The demo can show up to four panadapters, so larger layouts are dimmed.",
-      "alt": "Panadapter Layout window headed Choose panadapter layout. A grid of layout thumbnails, each labelled with its arrangement and pan count: A / B (2 pans), A | B (2 pans), A|B / C (3 pans), A / B|C (3 pans), A / B / C (3 pans), A|B / C|D (4 pans), A/B/C/D (4 pans) and Single (1 pan), highlighted. Layouts for five to eight pans are dimmed. A Cancel button sits at the bottom."
+      "alt": "Panadapter Layout window headed Choose panadapter layout. A grid of layout thumbnails, each labeled with its arrangement and pan count: A / B (2 pans), A | B (2 pans), A|B / C (3 pans), A / B|C (3 pans), A / B / C (3 pans), A|B / C|D (4 pans), A/B/C/D (4 pans) and Single (1 pan), highlighted. Layouts for five to eight pans are dimmed. A Cancel button sits at the bottom."
     },
     {
       "id": "first-session-demo-noise-noisy",
@@ -4675,7 +4678,7 @@
         }
       ],
       "caption": "The File menu.",
-      "alt": "File menu: Connect to Radio..., Disconnect and Quit."
+      "alt": "File menu: Connect to Radio..., Disconnect, Update... and Quit."
     },
     {
       "id": "first-session-two-pans",
@@ -4747,6 +4750,7 @@
       "page": "your-first-session",
       "anchor_heading": "Step 9: Save and recall a memory",
       "radio": "demo",
+      "offscreen": true,
       "settle": 0.3,
       "steps": [
         {
@@ -5024,7 +5028,8 @@
           "cmd": "invoke",
           "target": "connectionStationList",
           "action": "selectRow",
-          "value": "0"
+          "value": "0",
+          "_allow_fail": true
         },
         {
           "cmd": "invoke",
@@ -5078,7 +5083,7 @@
         }
       ],
       "caption": "Each radio tab has a context menu. Unavailable actions remain visible with a reason.",
-      "alt": "A saved radio tab context menu with Connect or Switch, Disconnect, Rename, Connection settings and Remove from tabs actions."
+      "alt": "A saved radio tab context menu with Switch to this radio…, a dimmed Disconnect, Rename…, Connection settings… (highlighted), a dimmed Move left, Move right and Remove from tabs."
     },
     {
       "id": "radio-tab-switch-confirmation",
@@ -5244,7 +5249,8 @@
           "cmd": "invoke",
           "target": "connectionStationList",
           "action": "selectRow",
-          "value": "0"
+          "value": "0",
+          "_allow_fail": true
         },
         {
           "cmd": "invoke",
@@ -5308,7 +5314,7 @@
         }
       ],
       "caption": "Highlighted menu text uses the matching canon foreground and selection surface in the light theme.",
-      "alt": "Light-theme radio tab context menu with Rename highlighted and readable dark text on a light selection surface."
+      "alt": "Light-theme radio tab context menu with Connection settings… highlighted and readable dark text on a light selection surface."
     },
     {
       "id": "radio-recent-drawer",
