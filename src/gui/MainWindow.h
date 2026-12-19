@@ -172,6 +172,7 @@ class WorkspaceCanvas;
 class WorkspaceController;
 class WorkspaceWindow;
 class AdaptiveFilterEngine;
+class VoiceSignalDetector;
 class AppletPanel;
 class BandPlanManager;
 class NetworkDiagnosticsHistory;
@@ -1617,6 +1618,7 @@ private:
         qint64 suppressUntilMs{0};
         qint64 lastFrameMs{0};
         float  fpsEwma{25.0f};  // EWMA of observed frames/sec; starts at 25 fps
+        std::shared_ptr<VoiceSignalDetector> detector;
     };
     QHash<QString, QVector<SHistoryEntry>> m_sHistoryData;  // panId → entries
     QHash<QString, SHistoryPanState> m_sHistoryPanState;

@@ -42,8 +42,8 @@ struct OccupiedRegionParams {
 };
 
 // measureOccupiedRegion: single-signal occupied-bandwidth edge finder (RFC
-// #3878). Not VoiceSignalDetector::detectVoiceSignals(), which chunks wide
-// regions (~2.7 kHz) and would fragment ESSB. Anchors on the carrier and fits the
+// #3878). Not VoiceSignalDetector::detect(), which splits voice-width regions
+// at deep valleys and would fragment ESSB. Anchors on the carrier and fits the
 // contiguous energy on the signal's side. Edges are relative, never calibrated:
 //   * INNER (low-cut): first bin clearing floorCurve + kEnvGateDb; must stay
 //     floor-relative (peak-relative floats with syllable level).
