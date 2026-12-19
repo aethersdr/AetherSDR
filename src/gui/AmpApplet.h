@@ -186,6 +186,8 @@ private:
     void updateDriveLabel();
 
     void setAlertText(const QString& text);
+    void scheduleStateAnnouncement();
+    void announceState();
     void applyAlertStyle();
     void layOutAlertOverlay();
 
@@ -304,6 +306,9 @@ private:
 
     // 100 ms timer — updates label text independently of gauge fill rate
     QTimer   m_labelTimer;
+    QTimer   m_announcementTimer;
+    QString  m_lastAnnouncement;
+    bool     m_announcedFault{false};
 
     // When the radio relay last delivered a power/SWR sample. See
     // setDeviceMeters() for the rule it decides. Monotonic on purpose: an
