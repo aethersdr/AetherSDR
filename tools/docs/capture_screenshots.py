@@ -43,8 +43,7 @@ that the XDG config, data, cache and state directories all point into,
 the script refuses transmit verbs and never presses a keying control. Steps
 that change the radio undo themselves (``remove_extra_slices``,
 ``notch_snapshot``/``notch_remove_new``, which never touches a notch that was
-there before), and ``seed_memories`` refuses to run against a real radio. On
-exit it disconnects and kills only the PID it launched.
+there before). On exit it disconnects and kills only the PID it launched.
 
 Redaction. After the crop, every visible widget in the grab whose text holds
 an IP or MAC address, the serial, a tailnet name, a GPS position, the bridge
@@ -564,9 +563,6 @@ class Capture:
         if "remove_extra_slices" in step:
             self.remove_extra_slices()
             return
-        if "seed_memories" in step:
-            self.seed_memories(step)
-            return
         if "notch_snapshot" in step:
             self.notches_before = {n["id"] for n in self.notches()}
             return
@@ -574,22 +570,6 @@ class Capture:
             self.remove_new_notches()
             return
         raise BridgeError("unknown step %r" % step)
-
-    def seed_memories(self, step):
-        """Create step["seed_memories"] channels named "Memory 1" up, from
-        start_hz in step_hz steps. Demo only: there they go into the launch's
-        scratch memory bank, while on a real radio they would be written to
-        the radio's own memories."""
-        if not self.demo:
-            raise BridgeError("seed_memories runs only against the demo")
-        listing = self.bridge.request({"cmd": "memory", "action": "list", "params": {}})
-        store = listing["store"]["id"]
-        start, step_hz = step.get("start_hz", 14000000), step.get("step_hz", 10000)
-        for i in range(step["seed_memories"]):
-            self.bridge.request({"cmd": "memory", "action": "create", "params": {
-                "store": store, "requestId": "docs-seed-%d" % (i + 1),
-                "fields": {"name": "Memory %d" % (i + 1), "group": "",
-                           "frequencyHz": start + i * step_hz, "mode": "USB"}}})
 
     def remove_extra_slices(self):
         """Undo a shot's extra slices (split, +RX): keep the lowest-numbered

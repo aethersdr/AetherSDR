@@ -177,11 +177,11 @@ The **UPDATE** badge appears when a newer AetherSDR release is available; click 
 
 *More radios keeps all saved and nearby radios available beyond the two title-bar shortcuts.*
 
-<img src="/img/screens/radio-tab-context-menu-light.png" width="180" alt="Light-theme radio tab context menu with Connection settings… highlighted and readable dark text on a light selection surface." />
+<img src="/img/screens/radio-tab-context-menu-light.png" width="216" alt="Light-theme radio tab context menu with Rename highlighted and readable dark text on a light selection surface." />
 
 *Highlighted menu text uses the matching canon foreground and selection surface in the light theme.*
 
-<img src="/img/screens/radio-tab-context-menu.png" width="180" alt="A saved radio tab context menu with Switch to this radio…, a dimmed Disconnect, Rename…, Connection settings… (highlighted), a dimmed Move left, Move right and Remove from tabs." />
+<img src="/img/screens/radio-tab-context-menu.png" width="216" alt="A saved radio tab context menu with Connect or Switch, Disconnect, Rename, Connection settings and Remove from tabs actions." />
 
 *Each radio tab has a context menu. Unavailable actions remain visible with a reason.*
 

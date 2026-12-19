@@ -59,9 +59,9 @@ the same time, a CTR2 and an AetherKnob for example, each with its own
 
 The **Mode** selector offers **Wi-Fi** and **USB**.
 
-<img src="/img/screens/ctr2-applet.png" width="540" alt="The CTR2 Relay part of the CTR2 window, with a round close button. Mode is set to USB with a Rescan button, above an empty USB device list. The Radio row reads AetherSDR Demo &quot;FLEX-6700&quot; (USB TCI only), above an unticked checkbox, Start automatically when AetherSDR connects to a radio. An amber hint reads Select the CTR2 USB device, followed by State: Stopped and a traffic table whose Bytes, Queued, UDP and Dropped rows read 0 toward the radio and toward the CTR2." />
+<img src="/img/screens/ctr2-applet.png" width="248" alt="CTR2 Proxy applet. Mode is set to USB with a Rescan button, the USB selector reads Select CTR2 USB device, and the Radio row (blacked out here) sits beside a dimmed Start button. An amber hint reads Select the CTR2 USB device, followed by State: Stopped and traffic counters of 0 B to the radio and to the CTR2." />
 
-*The relay part of the CTR2 window before a controller is selected, here connected to the demo radio, which offers USB TCI only.*
+*The CTR2 relay controls before a CTR2 is selected, from before they moved into the CTR2 window and before USB mode listed each controller in its own row. The radio's address is blacked out.*
 
 > **Check the mode the first time.** On builds with USB support, USB is the
 > default until the relay has been started once. Lynovation's M5Dial-based
