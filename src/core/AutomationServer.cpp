@@ -1834,10 +1834,14 @@ QJsonObject vfoFlagSnapshot(QWidget* vfo, RadioModel* radio)
     }
     if (spectrum) {
         flag[QStringLiteral("spectrumObjectName")] = spectrum->objectName();
-        int splitPartnerId = -1;
-        if (QMetaObject::invokeMethod(spectrum, "automationSplitPartnerId", Qt::DirectConnection,
-                                      Q_RETURN_ARG(int, splitPartnerId), Q_ARG(int, sliceId))) {
-            flag[QStringLiteral("splitPartnerId")] = splitPartnerId;
+        QVariantMap overlay;
+        if (QMetaObject::invokeMethod(spectrum, "automationSliceOverlay", Qt::DirectConnection,
+                                      Q_RETURN_ARG(QVariantMap, overlay), Q_ARG(int, sliceId))) {
+            // Attached but with no overlay for the slice: no partner presented.
+            flag[QStringLiteral("splitPartnerId")] = -1;
+            for (auto it = overlay.cbegin(); it != overlay.cend(); ++it) {
+                flag.insert(it.key(), QJsonValue::fromVariant(it.value()));
+            }
         }
         const QVariant panIndex = spectrum->property("panIndex");
         if (panIndex.isValid()) {

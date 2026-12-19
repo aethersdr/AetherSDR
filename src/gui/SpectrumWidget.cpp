@@ -8900,10 +8900,20 @@ void SpectrumWidget::setSplitPair(int rxSliceId, int txSliceId)
     markOverlayDirty();
 }
 
-int SpectrumWidget::automationSplitPartnerId(int sliceId) const
+QVariantMap SpectrumWidget::automationSliceOverlay(int sliceId) const
 {
     const int index = overlayIndex(sliceId);
-    return index >= 0 ? m_sliceOverlays.at(index).splitPartnerId : -1;
+    if (index < 0) {
+        return {};
+    }
+    const SliceOverlay& overlay = m_sliceOverlays.at(index);
+    return {
+        {QStringLiteral("splitPartnerId"), overlay.splitPartnerId},
+        {QStringLiteral("markerWidth"), overlay.markerWidth},
+        {QStringLiteral("filterEdgesHidden"), overlay.filterEdgesHidden},
+        {QStringLiteral("adaptiveEnabled"), overlay.adaptiveEnabled},
+        {QStringLiteral("adaptiveActive"), overlay.adaptiveActive},
+    };
 }
 
 // ─── Legacy single-slice convenience wrappers ────────────────────────────────
