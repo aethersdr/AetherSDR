@@ -929,7 +929,7 @@ void VfoWidget::buildUI()
         m_slice->setTxOffsetFreq(SliceModel::txOffsetForDirection(
             QStringLiteral("simplex"), m_slice->fmRepeaterOffsetFreq()));
     });
-    hdr->addWidget(m_duplexBadge);
+    // Placed in the frequency row below: the header has no width to spare.
 
     hdr->addStretch(1);
 
@@ -1157,7 +1157,7 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [stretch] [tuning bar] [frequency] ──
+    // ── Frequency row: [RADE badge] [DUP badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
@@ -1171,6 +1171,9 @@ void VfoWidget::buildUI()
         m_radeStatusLabel->hide();
         freqRow->addWidget(m_radeStatusLabel);
 #endif
+        // Left of the readout it describes, in space the row leaves empty;
+        // in the header it squeezed the antenna and filter labels (#7702).
+        freqRow->addWidget(m_duplexBadge, 0, Qt::AlignVCenter);
         freqRow->addStretch(1);
         // Tuning indicator (#1494), left of the readout; blank until fed.
         m_tuningBar = new TuningIndicatorBar(this);
