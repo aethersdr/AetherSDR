@@ -1818,15 +1818,40 @@ void quindarNormalRelease()
     tone.setDurationMs(100);
     Fixture f;
     TransmitModel& tx = f.radio.transmitModel();
-    tx.setQuindarTone(&tone);
+    bool running = false;
+    tx.setQuindarTone(&tone, [&] { return running; });
+    for (auto source : {TransmitModel::PttSource::Mox, TransmitModel::PttSource::Cat,
+                        TransmitModel::PttSource::Dax}) {
+        running = source == TransmitModel::PttSource::Dax;
+        tx.requestPttOn(source);
+        check(!tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Idle,
+              "voice bypass skips intro");
+        tx.requestPttOff(source);
+        check(f.commands == QStringList({"mox:on", "mox:off"}), "bypass releases immediately");
+        f.commands.clear();
+    }
+    running = true;
+    tone.startOutro();
     tx.requestPttOn(TransmitModel::PttSource::Mox);
+    check(tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Engaging,
+          "stale outro cannot absorb a new key");
+    QEventLoop shortOver;
+    QTimer::singleShot(60, &shortOver, &QEventLoop::quit);
+    shortOver.exec();
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     check(f.commands == QStringList({"mox:on"}), "duplicate PTT-off does not truncate Quindar outro");
     QEventLoop loop;
-    QTimer::singleShot(180, &loop, &QEventLoop::quit);
+    QTimer::singleShot(65, &loop, &QEventLoop::quit);
     loop.exec();
-    check(f.commands == QStringList({"mox:on", "mox:off"}), "Quindar normal tail releases exactly once");
+    check(tx.isQuindarActive(), "intro timeout cannot extinguish an active outro");
+    tx.setPttPreflight([](auto) { return QStringLiteral("blocked"); });
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.setPttPreflight({});
+    QTimer::singleShot(115, &loop, &QEventLoop::quit);
+    loop.exec();
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.isQuindarActive(),
+          "Quindar normal tail releases exactly once");
 
     tx.requestPttOn(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);
@@ -5140,6 +5165,45 @@ void tciCwMsgOwnClosureExpires()
     delete sender.data();
 }
 
+// TCI TX audio that arrives through the server's IO worker opens the
+// tci_active window, so a DAX bridge block fed right after it yields (#7827).
+// This pins TciServer::setAudioEngine()'s txPcmReady -> feedTciTxAudio wiring:
+// routed to feedDaxTxAudio instead, the frame never opens the window.
+void tciTxAudioThroughTheServerHoldsOffTheBridge()
+{
+    Fixture f;
+    f.backend->caps.hostModulates = true;
+    f.backend->caps.takesTxAudioOverSeam = true;
+    AudioEngine audio;
+    audio.setHostModulation(true);
+    TciClient client;
+    TciServer server(&f.radio);
+    server.setAudioEngine(&audio);
+    TxOperationIntegrationTestAccess::addNativeTciClient(server, client, f.radio);
+    TxOperationIntegrationTestAccess::wireTciBinary(server, client);
+    TxOperationIntegrationTestAccess::nativeTciText(server, client, QStringLiteral("trx:0,true,tci;"));
+    TciAudioHeader header{};
+    header.type = 2;
+    header.format = 3;
+    header.sampleRate = 48000;
+    header.channels = 1;
+    header.length = 1920;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(1920 * static_cast<int>(sizeof(float)), '\0'));
+    TxOperationIntegrationTestAccess::sendTciBinary(client, frame);
+    for (int i = 0; i < 4; ++i) {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    }
+    const auto tciActive = [&] {
+        return audio.daxTxFeedDiagnostics().value("dropped").toObject().value("tci_active").toInt();
+    };
+    const int before = tciActive();
+    audio.feedDaxTxAudio(QByteArray(128 * 2 * sizeof(float), '\0'),
+                         TxOperationIntegrationTestAccess::tciMedia(server));
+    check(TxOperationIntegrationTestAccess::tciAudioBlocks(server) > 0 && tciActive() == before + 1,
+          "a TCI frame through the server holds the DAX bridge off as tci_active");
+}
+
 void tciHostModulationIgnoresDaxSelection()
 {
     // Exercise the HL2 capability path with the existing injected seam;
@@ -5984,6 +6048,7 @@ int main(int argc, char** argv)
     tciCwMsgLeavesAnUntrackedOperatorMacro();
     tciCwMsgOwnClosureExpires();
     tciHostModulationIgnoresDaxSelection();
+    tciTxAudioThroughTheServerHoldsOffTheBridge();
     tciProducerLifetimes();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();

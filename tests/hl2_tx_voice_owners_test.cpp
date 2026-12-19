@@ -309,7 +309,7 @@ void ownModemTagged(AudioEngine& audio, const TxTestAuthority& authority)
           "T-OWN-3: microphone-tagged audio past the strip (AX.25, QSO playback) gets none");
     r.tx.reset();
 
-    // And AudioEngine tags it so: sendModemTxAudio and feedDaxTxAudio emit
+    // And AudioEngine tags it so: sendModemTxAudio and feedTciTxAudio emit
     // blocks that did not pass the strip.
     std::vector<std::pair<TxAudioSource, TxStripFacts>> seen;
     const auto c = QObject::connect(&audio, &AudioEngine::txTransportPcmReady,
@@ -318,7 +318,7 @@ void ownModemTagged(AudioEngine& audio, const TxTestAuthority& authority)
     audio.setHostModulation(true);
     const QByteArray pcm(64 * 2 * sizeof(float), '\0');
     audio.sendModemTxAudio(pcm, authority.context);
-    audio.feedDaxTxAudio(pcm, authority.context);
+    audio.feedTciTxAudio(pcm, authority.context);
     QObject::disconnect(c);
     check(seen.size() == 2, "T-OWN-3: both blocks reached the transport seam");
     if (seen.size() == 2) {

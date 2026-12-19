@@ -62,7 +62,10 @@ struct MemoryPatch {
         patch.repeaterOffset = std::abs(entry.repeaterOffset);
         patch.toneMode = entry.toneMode.isEmpty() ? QStringLiteral("off") : entry.toneMode;
         patch.toneValue = entry.toneValue;
-        patch.squelch = entry.squelch; patch.squelchLevel = entry.squelchLevel;
+        if (entry.storesSquelch()) {
+            patch.squelch = entry.squelch;
+            patch.squelchLevel = entry.squelchLevel;
+        }
         patch.rxFilterLow = entry.rxFilterLow; patch.rxFilterHigh = entry.rxFilterHigh;
         patch.rttyMark = entry.rttyMark; patch.rttyShift = entry.rttyShift;
         patch.diglOffset = entry.diglOffset; patch.diguOffset = entry.diguOffset;
@@ -87,6 +90,7 @@ struct MemoryPatch {
         if (repeaterOffset) { entry.repeaterOffset = *repeaterOffset; }
         if (toneMode) { entry.toneMode = MemoryFields::toneModeToWire(*toneMode); }
         if (toneValue) { entry.toneValue = *toneValue; }
+        if (squelch || squelchLevel) { entry.hasSquelch = true; }
         if (squelch) { entry.squelch = *squelch; }
         if (squelchLevel) { entry.squelchLevel = *squelchLevel; }
         if (rxFilterLow) { entry.rxFilterLow = *rxFilterLow; }

@@ -27,13 +27,13 @@ struct MqttButtonDef {
 
 QString mqttKeychainService();
 QString mqttKeychainKey();
-QString legacyMqttPasswordSettingKey();
 
 bool mqttConnectionEnabled();
 void saveMqttConnectionEnabled(bool enabled);
 
 MqttConnectionConfig loadMqttConnectionConfig();
 void saveMqttConnectionConfig(const MqttConnectionConfig& config);
+QString mqttPlaintextPasswordWarning(const QString& host, bool useTls, bool hasPassword);
 
 QVector<MqttTopicDef> parseMqttTopicConfig(const QString& value);
 QString serializeMqttTopicConfig(const QVector<MqttTopicDef>& topics);

@@ -916,7 +916,7 @@ void MainWindow::wireDiscovery()
             if (!m_radioModel.isWan()) {
                 settings.setValue("LastConnectedRadioSerial", m_radioModel.serial());
                 const RadioInfo info = m_radioModel.lastRadioInfo();
-                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.address.toString()); }
+                if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.connectHost()); }
                 else { settings.remove("LastRoutedRadioIp"); }
             }
             settings.save();
@@ -3653,6 +3653,11 @@ bool MainWindow::startAutomationBridge(const QString& sockName)
         }
         return tciServer()->routingSnapshot();
     });
+#ifdef HAVE_WEBSOCKETS
+    m_automation->setTciMonitorProvider([this] {
+        return tciServer() ? tciServer()->textMonitor() : std::shared_ptr<TciTextTrace>{};
+    });
+#endif
     m_automation->setLabHandler([this](const QString& action, const QString& value) {
         return antennaAnalyzerModel()->automation(action, value);
     });

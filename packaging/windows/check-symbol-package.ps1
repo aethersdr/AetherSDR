@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-    Verify the Store symbol and upload archive topology.
+    Verify the Store symbol archive and the Windows UI Automation payload.
 
 .DESCRIPTION
     A single-architecture .appxsym must contain only flat PDB entries. The
     .msixupload must contain that exact .appxsym beside the .msix at its root.
+    The embedded MSIX must contain the Qt Windows platform plugin with UI
+    Automation support.
 #>
 
 [CmdletBinding()]
@@ -87,6 +89,56 @@ function Get-EmbeddedEntrySha256 {
     }
 }
 
+function Assert-MsixUiAutomation {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ArchivePath,
+        [Parameter(Mandatory = $true)]
+        [string]$MsixName
+    )
+
+    $upload = [System.IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $msixStream = $upload.GetEntry($MsixName).Open()
+        try {
+            $msix = [System.IO.Compression.ZipArchive]::new(
+                $msixStream, [System.IO.Compression.ZipArchiveMode]::Read, $true)
+            try {
+                $plugins = @($msix.Entries | Where-Object {
+                    $_.FullName.Replace("\", "/") -ieq "platforms/qwindows.dll"
+                })
+                if ($plugins.Count -ne 1) {
+                    throw "The embedded MSIX must contain one platforms/qwindows.dll for Windows UI Automation."
+                }
+                $pluginStream = $plugins[0].Open()
+                $buffer = [System.IO.MemoryStream]::new()
+                try {
+                    $pluginStream.CopyTo($buffer)
+                    $plugin = [System.Text.Encoding]::ASCII.GetString($buffer.ToArray())
+                    if (-not $plugin.StartsWith("MZ", [System.StringComparison]::Ordinal) -or
+                        $plugin.IndexOf("UIAutomationCore.dll`0", [System.StringComparison]::OrdinalIgnoreCase) -lt 0 -or
+                        $plugin.IndexOf("UiaReturnRawElementProvider`0", [System.StringComparison]::Ordinal) -lt 0) {
+                        throw "The embedded MSIX qwindows.dll lacks the Windows UI Automation provider markers."
+                    }
+                }
+                finally {
+                    $buffer.Dispose()
+                    $pluginStream.Dispose()
+                }
+            }
+            finally {
+                $msix.Dispose()
+            }
+        }
+        finally {
+            $msixStream.Dispose()
+        }
+    }
+    finally {
+        $upload.Dispose()
+    }
+}
+
 $resolvedAppxSym = Resolve-RequiredFile -Path $AppxSymPath -Description ".appxsym"
 $resolvedMsixUpload = Resolve-RequiredFile -Path $MsixUploadPath -Description ".msixupload"
 
@@ -126,5 +178,8 @@ if ($standaloneHash -ne $embeddedHash) {
     throw "The .appxsym embedded in .msixupload does not match the verified standalone .appxsym."
 }
 
+Assert-MsixUiAutomation -ArchivePath $resolvedMsixUpload -MsixName $msixEntries[0]
+
 Write-Host "Verified .appxsym: $($symbolEntries.Count) flat PDBs."
 Write-Host "Verified .msixupload: one .msix plus the identical .appxsym at archive root."
+Write-Host "Verified MSIX Windows platform plugin and UI Automation provider markers."

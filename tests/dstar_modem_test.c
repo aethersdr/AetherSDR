@@ -18,23 +18,23 @@ static void report(const char *name, BOOL ok)
     }
 }
 
-static aether_dstar_protocol configured_protocol(void)
+static crdv_result configure_station(aether_dstar_protocol *protocol,
+                                     const char *mycall,
+                                     const char *rpt2,
+                                     const char *message)
 {
-    aether_dstar_protocol protocol;
-    aether_dstar_protocol_init(&protocol);
-    aether_dstar_protocol_set_mycall(&protocol, "N0SPEC");
-    aether_dstar_protocol_set_suffix(&protocol, "A");
-    aether_dstar_protocol_set_urcall(&protocol, "CQCQCQ");
-    aether_dstar_protocol_set_rpt1(&protocol, "DIRECT");
-    aether_dstar_protocol_set_rpt2(&protocol, "DIRECT");
-    aether_dstar_protocol_set_message(&protocol, "ABCDEFGHIJKLMNOPQRST");
-    return protocol;
+    return aether_dstar_protocol_configure(
+        protocol, mycall, "A", "CQCQCQ", "DIRECT", rpt2, message);
 }
 
 static void test_configuration_snapshot(void)
 {
-    aether_dstar_protocol protocol = configured_protocol();
-    aether_dstar_tx_snapshot snapshot;
+    aether_dstar_protocol protocol;
+    aether_dstar_protocol_init(&protocol);
+    report("complete direct station configuration is accepted",
+           configure_station(&protocol, "N0SPEC", "DIRECT",
+                             "ABCDEFGHIJKLMNOPQRST") == CRDV_OK);
+    aether_dstar_tx_snapshot snapshot = {0};
     const crdv_result result = aether_dstar_protocol_tx_snapshot(
         &protocol, &snapshot);
 
@@ -52,21 +52,27 @@ static void test_configuration_snapshot(void)
            memcmp(snapshot.fields.mycall, "N0SPEC  ", 8U) == 0
                && memcmp(snapshot.fields.suffix, "A   ", 4U) == 0);
 
-    aether_dstar_protocol_set_rpt2(&protocol, "W1ABC B");
     report("repeater routing sets the compatibility repeater flag",
-           aether_dstar_protocol_tx_snapshot(&protocol, &snapshot) == CRDV_OK
+           configure_station(&protocol, "N0SPEC", "W1ABC B",
+                             "ABCDEFGHIJKLMNOPQRST") == CRDV_OK
+               && aether_dstar_protocol_tx_snapshot(&protocol, &snapshot)
+                   == CRDV_OK
                && snapshot.fields.flags[0] == 0x40U);
 
-    aether_dstar_protocol_set_mycall(&protocol, "INVALID");
     report("MYCALL without a digit is rejected before TX",
-           aether_dstar_protocol_tx_snapshot(&protocol, &snapshot)
-               == CRDV_E_FORMAT);
+           configure_station(&protocol, "INVALID", "W1ABC B",
+                             "ABCDEFGHIJKLMNOPQRST") == CRDV_E_FORMAT
+               && aether_dstar_protocol_tx_snapshot(&protocol, &snapshot)
+                   == CRDV_OK
+               && memcmp(snapshot.fields.mycall, "N0SPEC  ", 8U) == 0);
 
-    aether_dstar_protocol_set_mycall(&protocol, "N0SPEC");
     report("command token spaces decode without accepting delimiters",
-           aether_dstar_protocol_set_message(&protocol, "HELLO\x7fWORLD")
+           configure_station(&protocol, "N0SPEC", "DIRECT",
+                             "HELLO\x7fWORLD") == CRDV_OK
                && strcmp(protocol.message, "HELLO WORLD") == 0
-               && !aether_dstar_protocol_set_message(&protocol, "BAD|VALUE"));
+               && configure_station(&protocol, "N0SPEC", "DIRECT",
+                                    "BAD|VALUE") == CRDV_E_FORMAT
+               && strcmp(protocol.message, "HELLO WORLD") == 0);
 
     report("complete station updates validate and commit atomically",
            aether_dstar_protocol_configure(
@@ -127,10 +133,14 @@ static void test_receive_session(void)
         1U, 0U, 1U, 1U, 0U, 1U, 0U, 0U,
         0U, 1U, 1U, 0U, 1U, 0U, 0U, 0U
     };
-    aether_dstar_protocol tx = configured_protocol();
+    aether_dstar_protocol tx;
+    aether_dstar_protocol_init(&tx);
+    report("receive fixture station configuration is accepted",
+           configure_station(&tx, "N0SPEC", "DIRECT",
+                             "ABCDEFGHIJKLMNOPQRST") == CRDV_OK);
     aether_dstar_protocol rx;
     aether_dstar_protocol_init(&rx);
-    aether_dstar_tx_snapshot snapshot;
+    aether_dstar_tx_snapshot snapshot = {0};
     uint8_t prefix[AETHER_DSTAR_MIN_PREAMBLE_BITS + 15U
                    + CRDV_PROTECTED_BITS];
     size_t prefix_count = 0U;

@@ -322,6 +322,42 @@ static void test_dv3000(void)
         CHECK(built[7] == (uint8_t)((uint16_t)pcm[0] >> 8u));
     }
     {
+        const size_t speech_length = 2u + 2u * CRDV_PCM_SAMPLES;
+        uint8_t speech_fields[2u + 2u * CRDV_PCM_SAMPLES + 3u] = {0x00u, 0xa0u};
+        int16_t expected[CRDV_PCM_SAMPLES];
+        int16_t decoded[CRDV_PCM_SAMPLES] = {0};
+        crdv_dv_packet_view view = {CRDV_DV_SPEECH, speech_fields, speech_length, false};
+        for (size_t i = 0; i < CRDV_PCM_SAMPLES; ++i) {
+            expected[i] = (int16_t)((int)i * 257 - 20000);
+            const uint16_t sample = (uint16_t)expected[i];
+            speech_fields[2u + i * 2u] = (uint8_t)(sample >> 8u);
+            speech_fields[3u + i * 2u] = (uint8_t)(sample & 0xffu);
+        }
+
+        CHECK(crdv_dv_read_speech(&view, decoded) == CRDV_OK);
+        CHECK(memcmp(decoded, expected, sizeof(decoded)) == 0);
+
+        speech_fields[speech_length] = 0x02u;
+        view.field_length = sizeof(speech_fields);
+        CHECK(crdv_dv_read_speech(&view, decoded) == CRDV_OK);
+        CHECK(memcmp(decoded, expected, sizeof(decoded)) == 0);
+
+        speech_fields[speech_length] = 0x7fu;
+        CHECK(crdv_dv_read_speech(&view, decoded) == CRDV_E_FORMAT);
+        view.field_length = speech_length + 2u;
+        speech_fields[speech_length] = 0x02u;
+        CHECK(crdv_dv_read_speech(&view, decoded) == CRDV_E_FORMAT);
+        view.field_length = speech_length - 2u;
+        CHECK(crdv_dv_read_speech(&view, decoded) == CRDV_E_FORMAT);
+        view.field_length = speech_length;
+        speech_fields[1] = 159u;
+        CHECK(crdv_dv_read_speech(&view, decoded) == CRDV_E_FORMAT);
+        speech_fields[1] = 160u;
+        speech_fields[0] = 0x40u;
+        CHECK(crdv_dv_read_speech(&view, decoded) == CRDV_E_FORMAT);
+        CHECK(memcmp(decoded, expected, sizeof(decoded)) == 0);
+    }
+    {
         crdv_dv_transactions transactions;
         uint8_t channel_fields[11] = {0x01, 0x48};
         crdv_dv_packet_view view = {CRDV_DV_CHANNEL, channel_fields, 11u, false};

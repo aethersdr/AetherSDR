@@ -1,5 +1,6 @@
 #include "CanonMessageBox.h"
 
+#include "CanonDestructiveStyle.h"
 #include "CanonIndicators.h"
 #include "ModemChrome.h"
 
@@ -40,8 +41,8 @@ CanonMessageBox::CanonMessageBox(const QString& title, const QString& text, QWid
                    " border-radius: 5px; min-width: 34px; }"
                    "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
                    "QPushButton { padding: 6px 18px; }"
-                   "QPushButton:default { color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
-                   "QPushButton[role=\"destructive\"] { color: {{color.canon.sparkGold}}; }");
+                   "QPushButton:default { color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }")
+               + canonDestructiveButtonRules();
     });
 
     auto* root = new QVBoxLayout(bodyWidget());
@@ -133,7 +134,7 @@ QPushButton* CanonMessageBox::addButton(const QString& text, Role role)
     auto* button = new QPushButton(text);
     button->setAutoDefault(true);
     if (role == Role::Destructive) {
-        button->setProperty("role", QStringLiteral("destructive"));
+        markCanonDestructive(button);
     }
     connect(button, &QPushButton::clicked, this, [this, button, role] {
         m_clicked = button;

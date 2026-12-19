@@ -527,6 +527,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Lp500Connection.h": {
+  "tag": "peripheral(lp500)",
+  "note": "USB HID client for the TelePost LP-500 / LP-700 station monitor, a standalone instrument with no FlexRadio awareness, same precedent as core/LpMeterConnection.h. Poll-only (the meter answers 0x30 polls), hidapi I/O on the shared ExtControllers thread behind an injectable port. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/lp-500-wattmeter-design.md.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/MacMicPermission.h": {
   "tag": "ui-support",
   "note": "macOS mic permission dialog at app startup; OS permission plumbing, no radio state \u2014 belongs in the client app",
@@ -776,6 +782,12 @@
  "core/RttyDecoder.h": {
   "tag": "universal",
   "note": "Radio-agnostic RTTY (Baudot) DSP decoder over generic 24 kHz PCM; engine-side digital-mode decode feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/SerialOpenError.h": {
+  "tag": "ui-support",
+  "note": "Serial PTT/CW port failure classification and its operator wording (open failure vs. device lost while open, advice text); pure logic beside SerialPortController, no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1349,6 +1361,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/SettingsCli.h": {
+  "tag": "ui-support",
+  "note": "The `AetherSDR --config` command line (RFC #4603): reads, changes, deletes and exports the client settings store without the GUI. Client recovery plumbing.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/SettingsCredentialPolicy.h": {
   "tag": "ui-support",
   "note": "The single source of truth for which settings names are credentials (RFC #4603 proposal E \u2014 credentials live only in QtKeychain, never in the settings store). Client security plumbing.",
@@ -1601,6 +1619,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Lp500Protocol.h": {
+  "tag": "peripheral(lp500)",
+  "note": "TelePost LP-500 / LP-700 USB HID report codec for a standalone external station monitor. Accessory peripheral, not radio-family wire. See docs/architecture/lp-500-wattmeter-design.md.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RtlSdrDiscovery.h": {
   "tag": "vendor(rtl)",
   "note": "RTL-SDR USB device discovery that emits the shared RadioInfo shape. Family-specific discovery belongs below the RTL backend seam.",
@@ -1793,6 +1817,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/ReceiveDspActionPolicy.h": {
+  "tag": "universal",
+  "note": "Pure availability rule for receive-DSP control actions: capability snapshot plus the slice mode in canonical spelling. Radio-family-neutral, no QObject, no I/O, no wire commands.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/VoiceKeyerController.h": {
   "tag": "universal",
   "note": "Owns the client-side voice keyer and everything it needs to run (RFC #4214): the keyer, its transmit route, the on-air transmitter, the preview player and the persisted source choice. Resolves which keyer the panel drives - radio DVK or local - so the UI needs only the VoiceKeyer interface. This is where the radio enters; LocalVoiceKeyer itself stays free of RadioModel/AudioEngine so it unit-tests on its own. Engine feature state, no vendor wire.",
@@ -1978,5 +2008,29 @@
   "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
   "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
   "confidence": "medium"
+ },
+ "core/MicInputLevel.h": {
+  "tag": "universal",
+  "note": "Pure policy over a capture device's system input level: whether it can be read, raised and what to propose. No radio family in it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/OsInputVolume.h": {
+  "tag": "universal",
+  "note": "Reads and raises the operating system input level of a capture device (macOS CoreAudio; other platforms report unsupported). Host audio, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/QuietMicDetector.h": {
+  "tag": "universal",
+  "note": "Judges a captured microphone quiet per transmission from its peak; pure, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/TxAudioSource.h": {
+  "tag": "universal",
+  "note": "The origin tag of a transmit audio block (Microphone, ClientLeveled, EngineGenerated), carried across the radio seam; universal by definition, like IRadioBackend.h.",
+  "split": "",
+  "confidence": "high"
  }
 }

@@ -96,6 +96,11 @@ On a radio without transmit-monitor control, `mon_enable` ON and
 `mon_enable` OFF remains accepted, including to clear a monitor state left by a
 previous radio. Radios that expose monitor control keep their normal behavior.
 
+`rx_apf_enable` ON works in CW modes on radios that provide an audio peaking
+filter for the slice. Anywhere else it leaves the slice unchanged and notifies
+other clients of the slice's current APF state. `rx_apf_enable` OFF is always
+accepted.
+
 ### WSJT-X
 
 Use a WSJT-X build with TCI support (WSJT-X Improved, or WSJT-X 3.x).
@@ -181,6 +186,7 @@ TCI 2.1 clients can use the packet counter in the stream header to detect missin
 - If a client reconnects more than 10 seconds later, its receive audio is re-bound to the right DAX channels automatically.
 - TX audio from a client is resampled from the rate the client declares, so 8, 12 and 24 kHz programs are not mis-pitched.
 - **DAX goes back the way it was after each transmission.** On a FlexRadio, TCI turns on the radio's DAX transmit input while a client transmits, then restores it once the radio is back in receive, so your next microphone transmission is not silent. Disconnecting or switching radios discards the previous session's DAX hold.
+- **While a TCI client sends transmit audio, audio played into the DAX TX device is not sent.** It is sent again about 200 ms after the TCI client's audio stops, and it shows up as `tci_active` in **Help → Slice Troubleshooting…**.
 
 ### Sample rate and format
 
@@ -730,6 +736,12 @@ aethersdr_tx_power_max:0;         # the same, naming the transmitting receiver
 ## Troubleshooting
 
 The **TCI / CAT / rigctld** category in **Help → Support & Diagnostics...** logs the TCI server. See [Support and Logging](./support-and-logging.md).
+
+For a headless capture from the TCI WebSocket listener, an enabled agent
+automation bridge can run `tci monitor start`, inspect recent commands with
+`tci monitor status 50`, and stop and export the capture with
+`tci monitor stop` and `tci monitor export <path>`. The export identifies
+the peer and direction for each captured command and reply.
 
 ### The server won't start because port 50001 is in use
 
