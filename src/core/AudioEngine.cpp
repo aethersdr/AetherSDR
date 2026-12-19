@@ -2971,7 +2971,7 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
     sidetone["state"] = sidetoneRunning ? QStringLiteral("Active") : QStringLiteral("Stopped");
     sidetone["error"] = QStringLiteral("NoError");
     sidetone["sample_rate_hz"] = sidetoneRunning ? QJsonValue(m_sidetoneSink->actualRateHz()) : QJsonValue();
-    sidetone["channel_count"] = sidetoneRunning ? QJsonValue(2) : QJsonValue();
+    sidetone["channel_count"] = sidetoneRunning ? QJsonValue(m_sidetoneSink->channelCount()) : QJsonValue();
     sidetone["sample_format"] = QString();
     sidetone["resampling_active"] = QJsonValue();
     sidetone["note"] = m_sidetoneSink && m_sidetoneSink->fallbackOccurred()
@@ -2992,7 +2992,7 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
     quindar["state"] = quindarRunning ? QStringLiteral("Active") : QStringLiteral("Stopped");
     quindar["error"] = QStringLiteral("NoError");
     quindar["sample_rate_hz"] = quindarRunning ? QJsonValue(m_quindarLocalSink->actualRateHz()) : QJsonValue();
-    quindar["channel_count"] = quindarRunning ? QJsonValue(2) : QJsonValue();
+    quindar["channel_count"] = quindarRunning ? QJsonValue(m_quindarLocalSink->channelCount()) : QJsonValue();
     quindar["sample_format"] = quindarRunning ? QStringLiteral("Float") : QString();
     quindar["resampling_active"] = quindarRunning
         ? QJsonValue(m_quindarLocalSink->actualRateHz() != 48000)
@@ -4669,8 +4669,8 @@ bool AudioEngine::startSidetoneStream()
     bool sidetoneFallbackOccurred = false;
     QStringList sidetoneFallbackReasons;
     QStringList sidetoneAttempts;
-    const QString portAudioAttempt = QStringLiteral("PortAudio 48000Hz 2ch Float, native-rate fallback if needed");
-    const QString qAudioSinkAttempt = QStringLiteral("QAudioSink 48000Hz/44100Hz/24000Hz 2ch Float, then Int16");
+    const QString portAudioAttempt = QStringLiteral("PortAudio 48000Hz Float, native-rate fallback if needed");
+    const QString qAudioSinkAttempt = QStringLiteral("QAudioSink 48000Hz/44100Hz/24000Hz Float, then Int16");
     sidetoneAttempts << (sidetoneOnPortAudio ? portAudioAttempt : qAudioSinkAttempt);
     if (!m_sidetoneSink->start(startDev, 48000, m_cwSidetone.get())) {
         // Backend failed — try the other one before giving up.  Most likely
@@ -4726,6 +4726,7 @@ bool AudioEngine::startSidetoneStream()
     summary.backend = QString::fromLatin1(m_sidetoneSink->name());
     summary.deviceDescription = m_sidetoneSink->deviceDescription();
     summary.sampleRate = m_sidetoneSink->actualRateHz();
+    summary.channelCount = m_sidetoneSink->channelCount();
     // Name the timing consequence, not just the backend: pull = the audio
     // system drains the generator on demand (PortAudio callback), push = the
     // 2 ms-timer block writer QAudioSink uses (#4890's timing-race host).

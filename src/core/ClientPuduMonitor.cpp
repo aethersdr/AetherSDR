@@ -1,6 +1,7 @@
 #include "ClientPuduMonitor.h"
 #include "AudioDeviceNegotiator.h"
 #include "AudioSummaryLogger.h"
+#include "LocalPlaybackPcm.h"
 #include "Resampler.h"
 
 #include <QAudioDevice>
@@ -236,9 +237,10 @@ void ClientPuduMonitor::startPlayback()
         AudioFormatNegotiator::kInternalRate,
         /*bluetoothHfp=*/false, /*preferredRateOverride=*/0,
         AudioFormatNegotiator::FormatPreference::Int16First);
+    const int channels = AudioDeviceNegotiator::localPlaybackChannels(dev);
     for (const QAudioFormat& cand : ladder) {
         QAudioFormat c = cand;
-        c.setChannelCount(kChannels);
+        c.setChannelCount(channels);
         attemptedFormats << QStringLiteral("%1Hz %2ch %3")
             .arg(c.sampleRate()).arg(c.channelCount())
             .arg(AudioSummaryLogger::sampleFormatName(c.sampleFormat()));
@@ -247,12 +249,15 @@ void ClientPuduMonitor::startPlayback()
         // this rung's rate; must run per-rung since the rate varies across
         // the ladder and the sink is opened in pull mode against the result.
         if (!preparePlaybackPcm(c.sampleRate())) continue;
+        if (channels == 1) {
+            LocalPlaybackPcm::foldInt16StereoToMono(m_playPcm);
+        }
         if (c.sampleFormat() == QAudioFormat::Float) {
-            const int frames = m_playPcm.size() / kBytesPerFrame;
-            QByteArray floatPcm(frames * kChannels * static_cast<int>(sizeof(float)), '\0');
+            const qsizetype samples = m_playPcm.size() / sizeof(int16_t);
+            QByteArray floatPcm(samples * sizeof(float), '\0');
             const auto* src16 = reinterpret_cast<const int16_t*>(m_playPcm.constData());
             auto*       dstF  = reinterpret_cast<float*>(floatPcm.data());
-            for (int i = 0; i < frames * kChannels; ++i) {
+            for (qsizetype i = 0; i < samples; ++i) {
                 dstF[i] = src16[i] / 32768.0f;
             }
             m_playPcm = std::move(floatPcm);

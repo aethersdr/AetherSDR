@@ -60,15 +60,13 @@ bool QuindarLocalSink::start(const QAudioDevice& device,
     const QList<QAudioFormat> ladder = AudioDeviceNegotiator::formatLadder(
         dev, AudioFormatNegotiator::Direction::Output,
         AudioFormatNegotiator::ResamplerPolicy::RegenerateAtRate);
+    const int channels = AudioDeviceNegotiator::localPlaybackChannels(dev);
     for (const QAudioFormat& cand : ladder) {
         if (cand.sampleFormat() != QAudioFormat::Float)
             continue;   // the tone is generated in Float
 
-        // onTimerTick() assumes a stereo frame layout, so pin the channel
-        // count here (matches CwSidetoneQAudioSink) rather than trusting
-        // the ladder to keep returning 2ch for every rung.
         QAudioFormat c = cand;
-        c.setChannelCount(2);
+        c.setChannelCount(channels);
         attemptedFormats << QStringLiteral("%1Hz %2ch Float")
             .arg(c.sampleRate()).arg(c.channelCount());
 
@@ -94,7 +92,7 @@ bool QuindarLocalSink::start(const QAudioDevice& device,
         break;
     }
     if (!m_sink) {
-        qCWarning(lcAudio) << "QuindarLocalSink: device supports no Float stereo rate"
+        qCWarning(lcAudio) << "QuindarLocalSink: device supports no Float rate"
                            << dev.description();
         AudioSummaryLogger::OpenFailureSummary failure;
         failure.path = QStringLiteral("Quindar local sink");
@@ -102,13 +100,14 @@ bool QuindarLocalSink::start(const QAudioDevice& device,
         failure.deviceDescription = dev.description();
         failure.attemptedFormats = attemptedFormats.join(QStringLiteral("; "));
         failure.failureReason = lastOpenError.isEmpty()
-            ? QStringLiteral("no Float stereo rung supported in the negotiation ladder")
+            ? QStringLiteral("no Float rung supported in the negotiation ladder")
             : QStringLiteral("QAudioSink::start returned null (error %1)").arg(lastOpenError);
         failure.fallbackReason = fallbackReasons.join(QStringLiteral("; "));
         AudioSummaryLogger::logOpenFailure(failure);
         return false;
     }
     m_actualRate = fmt.sampleRate();
+    m_channels = fmt.channelCount();
     m_tone = tone;
 
     if (!m_timer) {
@@ -140,7 +139,7 @@ void QuindarLocalSink::onTimerTick()
     if (!m_sink || !m_device || !m_tone) return;
     const qsizetype freeBytes = m_sink->bytesFree();
     if (freeBytes <= 0) return;
-    constexpr qsizetype frameBytes = 2 * sizeof(float);
+    const qsizetype frameBytes = qsizetype(m_channels) * qsizetype(sizeof(float));
     const qsizetype byteCount = (freeBytes / frameBytes) * frameBytes;
     if (byteCount == 0) return;
 
@@ -153,7 +152,7 @@ void QuindarLocalSink::onTimerTick()
     // Disengaging, leaves it as zeros otherwise.  Identical waveform
     // to what the TX-stream insertion produces, so the operator hears
     // exactly what the radio is transmitting.
-    m_tone->processSidetone(buf, frames, static_cast<double>(m_actualRate));
+    m_tone->processSidetone(buf, frames, static_cast<double>(m_actualRate), m_channels);
 
     m_device->write(chunk);
 }
