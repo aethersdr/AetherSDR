@@ -174,6 +174,12 @@ int ClientQuindarTone::currentOutroDurationMs() const noexcept
     return wpm > 0 ? (21 * 1200 / wpm) : 560;
 }
 
+void ClientQuindarTone::audition(bool intro) noexcept
+{
+    const unsigned next = (m_audition.load(std::memory_order_relaxed) & ~1u) + 2u;
+    m_audition.store(next | unsigned(intro), std::memory_order_release);
+}
+
 void ClientQuindarTone::startIntro() noexcept
 {
     m_atomics.phase.store(static_cast<uint8_t>(Phase::Engaging),
@@ -301,25 +307,23 @@ void ClientQuindarTone::processSidetone(float* stereoOut, int frames,
 {
     if (!stereoOut || frames <= 0 || sidetoneSampleRate <= 0.0) return;
     recacheIfDirty();
+    const unsigned request = m_audition.load(std::memory_order_acquire);
+    const Phase published = phase();
+    const bool preview = request != m_lastAudition;
+    const bool changed = published != m_lastPublished;
+    m_lastAudition = request;
+    m_lastPublished = published;
     if (!m_cached.enabled) {
         m_localCurrentPhase = Phase::Idle;
-        m_localPhaseFrame   = 0;
-        m_localSinePhase    = 0.0f;
         return;
     }
-
-    const Phase requestedPhase = static_cast<Phase>(
-        m_atomics.phase.load(std::memory_order_acquire));
-
-    // Detect phase transitions on the local side independently of the
-    // TX-path process().  When the TX path advances the atomic phase
-    // (e.g. Engaging → Live), this side picks up the new state on the
-    // next call and resets its local counter so a click-free tone
-    // segment starts at frame 0.
-    if (requestedPhase != m_localCurrentPhase) {
-        m_localCurrentPhase = requestedPhase;
-        m_localPhaseFrame   = 0;
-        m_localSinePhase    = 0.0f;
+    // Local completion cannot restart a stale TX phase. A new TX edge
+    // takes priority over an editor preview.
+    if (changed || preview) {
+        m_localCurrentPhase = changed ? published
+            : (request & 1u) ? Phase::Engaging : Phase::Disengaging;
+        m_localPhaseFrame = 0;
+        m_localSinePhase = 0.0f;
     }
 
     if (m_localCurrentPhase == Phase::Idle

@@ -11,8 +11,11 @@
 namespace AetherSDR {
 
 TransmitModel::TransmitModel(QObject* parent)
-    : QObject(parent)
-{}
+    : QObject(parent), m_introFlash(new QTimer(this))
+{
+    m_introFlash->setSingleShot(true);
+    connect(m_introFlash, &QTimer::timeout, this, [this] { setQuindarActive(false); });
+}
 
 TransmitModel::~TransmitModel()
 {
@@ -1435,9 +1438,21 @@ ATUStatus TransmitModel::parseAtuTuneStatus(const QString& s)
 // PTT request coordinator (#2262 — Quindar tones)
 // ─────────────────────────────────────────────────────────────────────
 
-void TransmitModel::setQuindarTone(ClientQuindarTone* tone)
+void TransmitModel::setQuindarTone(ClientQuindarTone* tone, std::function<bool()> running)
 {
     m_quindarTone = tone;
+    m_voiceRunning = std::move(running);
+    if (!tone) {
+        m_introFlash->stop();
+        setQuindarActive(false);
+    }
+}
+
+void TransmitModel::setQuindarActive(bool active)
+{
+    if (m_quindarActive == active) { return; }
+    m_quindarActive = active;
+    emit quindarActiveChanged(active);
 }
 
 void TransmitModel::setTxModeGetter(TxModeGetter getter)
@@ -1505,7 +1520,7 @@ bool TransmitModel::runPttPreflight(PttSource source, bool resyncMoxOnBlock)
     if (message.isEmpty())
         return true;
 
-    cancelPendingQuindarOff();
+    // A rejected request cannot take over a pending release or its indicator.
     emit pttBlocked(message);
 
     // A checked MOX button has already toggled before requestPttOn() runs.
@@ -1521,6 +1536,7 @@ bool TransmitModel::runPttPreflight(PttSource source, bool resyncMoxOnBlock)
 
 void TransmitModel::cancelPendingQuindarOff()
 {
+    m_introFlash->stop();
     if (m_pendingMoxOffTimer) {
         m_pendingMoxOffTimer->stop();
         m_pendingMoxOffTimer->deleteLater();
@@ -1605,7 +1621,7 @@ void TransmitModel::cancelPttRelease()
     if (m_quindarTone) {
         m_quindarTone->forceIdle();
     }
-    emit quindarActiveChanged(false);
+    setQuindarActive(false);
     if (intentEpoch == m_moxIntentEpoch) {
         emit pttReleaseCancelled();
     }
@@ -1684,14 +1700,21 @@ void TransmitModel::requestPttOn(PttSource source, std::function<KeyingPermit()>
     // Coalesce a re-engage that fires during the outro window — flip
     // phase back to Live, cancel the pending xmit-0 timer, and skip a
     // fresh intro so the user doesn't feel an outro+intro dead zone.
-    if (tone && tone->isEnabled()
+    const bool voice = source != PttSource::Wspr && source != PttSource::Dax
+        && (!m_voiceRunning || m_voiceRunning());
+    if (!voice && tone) {
+        cancelPendingQuindarOff();
+        tone->forceIdle();
+        setQuindarActive(false);
+    }
+    if (voice && m_quindarOutroInFlight && tone && tone->isEnabled()
         && tone->phase() == ClientQuindarTone::Phase::Disengaging) {
         if (tone->coalesceReEngage()) {
             cancelPendingQuindarOff();
             // Outro flash ends — phase is now back in Live, no tone
             // playing locally.  MOX is already true (we never sent
             // xmit 0); just bail.
-            emit quindarActiveChanged(false);
+            setQuindarActive(false);
             if (engage && (!permit || permit())) {
                 engage(); // transfer the backend fence to this admitted producer
             }
@@ -1699,18 +1722,21 @@ void TransmitModel::requestPttOn(PttSource source, std::function<KeyingPermit()>
         }
     }
 
-    if (source != PttSource::Wspr && !resumingHeldRelease
+    if (m_quindarOutroInFlight) {
+        // The audio phase may finish just before the release timer fires.
+        // An admitted new over owns the next edge.
+        cancelPendingQuindarOff();
+        setQuindarActive(false);
+    }
+    if (voice && !resumingHeldRelease
         && tone && tone->isEnabled() && isPhoneModeForQuindar()) {
         tone->startIntro();
         // Flash the QUIN chip for the intro duration; the audio thread
         // auto-transitions Engaging → Live when its frame counter
         // hits the same duration, so we model the visible flash with
         // a single-shot timer here on the GUI thread.
-        emit quindarActiveChanged(true);
-        const int introMs = std::max(50, tone->currentIntroDurationMs());
-        QTimer::singleShot(introMs, this, [this]() {
-            emit quindarActiveChanged(false);
-        });
+        m_introFlash->start(std::max(50, tone->currentIntroDurationMs()));
+        setQuindarActive(true);
     }
     if (!permit || permit()) {
         if (engage) {
@@ -1778,10 +1804,14 @@ void TransmitModel::continuePttOff(const PttRelease& release)
     // No Quindar, no phone mode, or already shutting down → straight
     // through.  The phase check is essential — if MOX was never on
     // (or already off) we shouldn't run an outro.
+    m_introFlash->stop();
     if (!tone || !tone->isEnabled() || !isPhoneModeForQuindar()
+        || (m_voiceRunning && !m_voiceRunning())
         || tone->phase() == ClientQuindarTone::Phase::Idle
         || m_quindarOutroInFlight) {
         cancelPendingQuindarOff();
+        if (tone) { tone->forceIdle(); }
+        setQuindarActive(false);
         dispatchMoxOff(release);
         return;
     }
@@ -1790,7 +1820,7 @@ void TransmitModel::continuePttOff(const PttRelease& release)
     // tone gets transmitted before the radio unkeys.  Outro duration
     // is style-dependent and computed from current settings.
     tone->startOutro();
-    emit quindarActiveChanged(true);
+    setQuindarActive(true);
     if (!release.current()) {
         return;
     }
@@ -1811,7 +1841,8 @@ void TransmitModel::continuePttOff(const PttRelease& release)
         }
         m_pendingMoxOffTimer = nullptr;
         m_quindarOutroInFlight = false;
-        emit quindarActiveChanged(false);
+        if (m_quindarTone) { m_quindarTone->forceIdle(); }
+        setQuindarActive(false);
         dispatchMoxOff(release);
     });
     m_pendingMoxOffTimer->start();
