@@ -52,9 +52,13 @@ public:
         stream.streamStatsForPacketLocked(kRecent);
         stream.streamStatsForPacketLocked(static_cast<quint32>(limit));
         stream.streamStatsForPacketLocked(static_cast<quint32>(limit + 1));
+        // A third eviction separates recency from insertion order: kRecent
+        // was inserted before id 3 but used after it.
+        stream.streamStatsForPacketLocked(static_cast<quint32>(limit + 2));
         // The meter and the idle audio entry were used earliest.
         const bool atCapacity = stream.m_streamStats.size() == limit;
-        const bool recentRetained = stream.m_streamStats.contains(kRecent);
+        const bool recentRetained = stream.m_streamStats.contains(kRecent)
+            && !stream.m_streamStats.contains(kRecent + 1);
         const bool oldestRetired = !stream.m_streamStats.contains(meterId)
             && !stream.m_streamStats.contains(kOld);
         const bool audioReleased = heldBytes > 0 && stream.m_queuedAudioBytes == 0
