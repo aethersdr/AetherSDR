@@ -529,9 +529,13 @@ public:
     // exactly what the constructor built: enabled, no tooltip, no description.
     void setSpanControlPlacement(bool live, bool radioWide, bool spanFixed = false)
     {
+        const bool becameFixed = spanFixed && !m_spanControlFixed;
         m_spanControlLive = live;
         m_spanControlRadioWide = radioWide;
         m_spanControlFixed = spanFixed;
+        if (becameFixed) {
+            discardSpanGesture();
+        }
         QString outTip;
         QString inTip;
         QString desc;
@@ -1372,6 +1376,7 @@ private:
     void beginPanDrag(const QMouseEvent& press);
     void endPanDrag();
     void endBandwidthDrag();
+    void discardSpanGesture();
     void schedulePanDragDeferredUpdate();
     void schedulePanDragSettleUpdate();
     void scheduleFrequencyRangeSettleUpdate(double centerMhz, double bandwidthMhz);

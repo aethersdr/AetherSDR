@@ -2470,6 +2470,9 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
     // Send both bandwidth AND current center to prevent the radio from
     // auto-centering the panadapter (which causes band jumps).
     auto emitZoom = [this](double factor) {
+        if (m_spanControlFixed) {
+            return;
+        }
         // Clamp to limits so the final click always reaches the exact min/max,
         // matching mouse-drag which uses std::clamp (#1458).
         const double newBw = std::clamp(m_bandwidthMhz * factor, m_minBwMhz, m_maxBwMhz);
@@ -8820,14 +8823,12 @@ void SpectrumWidget::setViewLocked(bool locked)
         return;
     }
     if (locked) {
-        // A restore or the bridge can lock mid-gesture. A span drag ends here
-        // and a zoom still settling lands now, so nothing moves the view once
-        // it is locked; a pan drag already goes inert under the lock.
-        if (m_draggingBandwidth) {
-            endBandwidthDrag();
-            m_spotClickConsumed = true;  // the press began a drag, not a click
-        } else {
-            finishFrequencyRangeSettleUpdate();
+        // A restore or the bridge can lock mid-gesture. The span gesture is
+        // dropped, not landed. A pan drag goes inert under the lock, so the
+        // owner re-pushes the radio's range once it is released.
+        discardSpanGesture();
+        if (m_draggingPan && !m_kiwiSdrDisplaySourceKiwi) {
+            deferIncomingRange(m_centerMhz, m_bandwidthMhz);
         }
     }
     m_viewLocked = locked;
@@ -10526,8 +10527,8 @@ void SpectrumWidget::mousePressEvent(QMouseEvent* ev)
             return;
         }
 
-        if (m_viewLocked) {
-            ev->accept();  // frozen range: no span drag
+        if (m_viewLocked || m_spanControlFixed) {
+            ev->accept();
             return;
         }
         m_draggingBandwidth = true;
@@ -11494,6 +11495,51 @@ void SpectrumWidget::endBandwidthDrag()
     finishFrequencyRangeSettleUpdate();
 }
 
+// The range can no longer change (the span became fixed or the view locked),
+// so the span gesture in flight requests nothing more. The owner re-pushes the
+// radio's geometry instead of the preview landing. Pan and VFO drags own the
+// view until their release, so the re-sync waits for them.
+void SpectrumWidget::discardSpanGesture()
+{
+    if (!frequencyRangeGestureActive() && !m_frequencyRangeCommandThrottle.hasPending()) {
+        return;
+    }
+    if (m_draggingBandwidth) {
+        m_draggingBandwidth = false;
+        m_spotClickConsumed = true;  // the press began a drag, not a click
+        setSpectrumCursor(Qt::CrossCursor);
+    }
+    m_frequencyRangeSettlePending = false;
+    m_frequencyRangePendingValid = false;
+    m_frequencyRangeCommandThrottle.clear();
+    for (QTimer* timer : {m_frequencyRangeSettleTimer, m_frequencyRangeCommandTimer}) {
+        if (timer) { timer->stop(); }
+    }
+    // A pane still showing KiwiSDR owns its range, and on leaving KiwiSDR
+    // MainWindow's reconcile brings the radio to this view: no re-sync.
+    const bool resync = !m_kiwiSdrDisplaySourceKiwi;
+    if (m_draggingPan || m_draggingVfo) {
+        // A pan drag shares the zoom's preview and commits it on release; a
+        // VFO drag does not, so the dropped zoom's preview lands here.
+        if (!m_draggingPan) {
+            commitFrequencyPreview();
+        }
+        if (resync) {
+            deferIncomingRange(m_centerMhz, m_bandwidthMhz);
+        }
+        return;
+    }
+    commitFrequencyPreview();
+    if (resync) {
+        emit panGeometryResyncNeeded();
+    }
+    if (m_dssZoomFloorSyncTimer) {
+        m_dssZoomFloorSyncTimer->stop();
+    }
+    armDssZoomFloorSyncAfterSettle();
+    emit frequencyRangeSettled(m_centerMhz, m_bandwidthMhz);
+}
+
 void SpectrumWidget::beginPanDrag(const QMouseEvent& press)
 {
     m_draggingPan = true;
@@ -11931,6 +11977,8 @@ void SpectrumWidget::mouseMoveEvent(QMouseEvent* ev)
         const QRect wfRect(0, wfY, width(), height() - wfY);
         if (waterfallLiveButtonRect(wfRect).contains(ev->position().toPoint())) {
             setSpectrumCursor(Qt::PointingHandCursor);
+        } else if (m_viewLocked || m_spanControlFixed) {
+            setSpectrumCursor(Qt::CrossCursor);  // the span drag is refused here
         } else {
             setSpectrumCursor(Qt::SizeHorCursor);
         }
@@ -12604,8 +12652,8 @@ bool SpectrumWidget::event(QEvent* ev)
 bool SpectrumWidget::applyAnchoredZoom(double bandwidthFactor,
                                        const QPointF& globalPosition)
 {
-    // A locked view's range is frozen, whichever pinch path got here.
-    if (m_viewLocked) {
+    // An anchored center is meaningful only if the span can change too.
+    if (m_viewLocked || m_spanControlFixed) {
         return true;
     }
     // No-op (and NaN/non-positive) factors are consumed but change nothing.
@@ -12760,6 +12808,11 @@ void SpectrumWidget::wheelEvent(QWheelEvent* ev)
     const int mx = static_cast<int>(ev->position().x());
     const int rightStripW = (ev->position().y() >= wfY) ? waterfallStripWidth() : DBM_STRIP_W;
     if (mx >= width() - rightStripW) {
+        ev->accept();
+        return;
+    }
+
+    if ((ev->modifiers() & Qt::ControlModifier) && m_spanControlFixed) {
         ev->accept();
         return;
     }
