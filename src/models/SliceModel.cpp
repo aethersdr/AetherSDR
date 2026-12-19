@@ -1558,6 +1558,20 @@ double SliceModel::txOffsetForDirection(const QString& dir, double magnitudeMhz)
     return 0.0;   // simplex, and anything not a duplex direction
 }
 
+double SliceModel::effectiveTxOffsetMhz(const QString& mode, const QString& repeaterDir,
+                                        double txOffsetMhz, bool duplexAppliesInAllModes)
+{
+    if (mode == QLatin1String("FM") || mode == QLatin1String("NFM")) {
+        return txOffsetMhz;
+    }
+    if (!duplexAppliesInAllModes
+        || (repeaterDir != QLatin1String("up") && repeaterDir != QLatin1String("down"))) {
+        return 0.0;
+    }
+    // Direction arrives before the signed offset in a radio update.
+    return txOffsetForDirection(repeaterDir, txOffsetMhz);
+}
+
 void SliceModel::setTxOffsetFreq(double mhz)
 {
     if (refuseOffThread(__func__)) { return; }
@@ -2596,6 +2610,11 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (filterChanged_) emit filterChanged(m_filterLow, m_filterHigh);
     if (previousObservation != m_receiveObservation) {
         emit receiveObservationChanged();
+    }
+    if (!alive) { return; }
+    if (d.repeaterOffsetDir) {
+        emit repeaterOffsetDirReported(*d.repeaterOffsetDir);
+        if (!alive) { return; }
     }
     if (d.mode) {
         emit receiveModeReported();

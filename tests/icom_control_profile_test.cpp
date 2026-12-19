@@ -629,6 +629,8 @@ int main(int argc, char** argv)
                   "IC-705 retains its existing pitch conversion and step");
             check(!caps.hasModeIndependentSquelch, "IC-705 SQL policy remains unchanged");
             check(caps.hasFmRepeaterOffset, "IC-705 retains native repeater offsets");
+            check(caps.vfoWideRepeaterDuplex.has_value(),
+                  "IC-705 duplex is VFO-wide, so DUP+/DUP- outside FM is shown (#7702)");
             check(caps.hasCwTune, "IC-705 CW Tune policy remains unchanged");
             check(!caps.twoToneGenerator,
                   "no Icom declares a two-tone generator it does not have");
@@ -666,6 +668,8 @@ int main(int argc, char** argv)
             check(caps.fmToneModes.isEmpty() && caps.fmTonePresentation == FmTonePresentation::Legacy,
                   "IC-7300MK2 uses the Basic tone switch without Extended 16 5D access");
             check(!caps.hasFmRepeaterOffset, "MK2 does not advertise absent duplex commands");
+            check(!caps.vfoWideRepeaterDuplex.has_value(),
+                  "MK2 without duplex commands shows no duplex badge");
             check(!caps.hasCwTune, "MK2 does not advertise an unimplemented CW tune carrier");
             check(!caps.twoToneGenerator,
                   "MK2 setTune() is one sine wave and must not claim otherwise");

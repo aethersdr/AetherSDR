@@ -2053,9 +2053,12 @@ void MainWindow::refreshTunerPortFrequency()
         ? m_radioModel.txSlice() : nullptr;
     int kpaBand = -1;
     QString kpaSource;
+    // Repeater duplex left set outside FM still moves the TX frequency (#7702).
+    const bool duplexAllModes = kpaTx
+        && m_radioModel.backendCapabilities().vfoWideRepeaterDuplex.has_value();
     if (kpaTx && m_bandPlanMgr) {
         const double mhz = kpaTx->frequency()
-            + ((kpaTx->mode() == "FM" || kpaTx->mode() == "NFM") ? kpaTx->txOffsetFreq() : 0.0)
+            + kpaTx->effectiveTxOffsetMhz(duplexAllModes)
             + (kpaTx->xitOn() ? kpaTx->xitFreq() / 1.0e6 : 0.0);
         static constexpr double windows[][2] = {
             {1.5, 2.5}, {3.0, 4.5}, {5.0, 5.6}, {6.5, 7.5}, {9.8, 10.4},
@@ -2074,7 +2077,7 @@ void MainWindow::refreshTunerPortFrequency()
     std::optional<int> kpa1500Khz;
     if (kpaTx) {
         const double mhz = kpaTx->frequency()
-            + ((kpaTx->mode() == "FM" || kpaTx->mode() == "NFM") ? kpaTx->txOffsetFreq() : 0.0)
+            + kpaTx->effectiveTxOffsetMhz(duplexAllModes)
             + (kpaTx->xitOn() ? kpaTx->xitFreq() / 1.0e6 : 0.0);
         m_kat500Model.setEffectiveTxFrequencyHz(qRound64(mhz * 1.0e6));
         kpa1500Khz = static_cast<int>(qRound64(mhz * 1.0e3));
@@ -2770,6 +2773,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
             [this](const QString&) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::xitChanged, this, [this](bool, int) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::txOffsetFreqChanged, this, [this](double) { refreshTunerPortFrequency(); });
+    connect(s, &SliceModel::repeaterOffsetDirChanged, this,
+            [this](const QString&) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::modeChanged, this, [this](const QString&) { refreshTunerPortFrequency(); });
     refreshTunerPortFrequency();
 

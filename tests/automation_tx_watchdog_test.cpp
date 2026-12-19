@@ -84,6 +84,7 @@ public:
     QStringList& commands;
     bool connected{false};
     bool canTransmit{true};
+    bool wideDuplex{false};
     std::function<void(bool)> keyingWriter;
     std::function<void(bool)> tuneWriter;
     TxCoordinator::Operation lastKeyOn;
@@ -92,6 +93,10 @@ public:
     {
         RadioCapabilities caps;
         caps.canTransmit = canTransmit;
+        if (wideDuplex) {
+            caps.hasFmRepeaterOffset = true;
+            caps.vfoWideRepeaterDuplex = RadioCapabilities::VfoWideRepeaterDuplex{QStringLiteral("test")};
+        }
         caps.hasRadioSideCwKeyer = true;
         caps.hasTuner = true;
         // #5516 refuses `txtest twotone` before keying unless the backend
@@ -557,6 +562,59 @@ void cleanupCanDestroyBridge()
         check(!bridge && !input.valid(), "unkey callback may destroy bridge during authorization cleanup");
     }
 }
+
+void diagnosticDuplexOwnership()
+{
+    enum class Reply { Missing, Simplex, OperatorChange, Recall };
+    for (const Reply reply : {Reply::Recall, Reply::Missing, Reply::Simplex, Reply::OperatorChange}) {
+        Fixture f;
+        f.backend->wideDuplex = true;
+        SliceModel* slice = f.radio.slice(0);
+        SliceDelta initial;
+        initial.frequency = 14.2;
+        initial.repeaterOffsetDir = QStringLiteral("up");
+        initial.txOffsetFreq = 0.5;
+        slice->applyChanges(initial);
+        QStringList writes;
+        QObject::connect(slice, &SliceModel::repeaterOffsetDirCommandIssued, &f.radio,
+                         [&](const QString& dir) { writes.append(dir); });
+        if (reply != Reply::Missing) {
+            QTimer::singleShot(100, &f.radio, [&] {
+                SliceDelta readback;
+                readback.repeaterOffsetDir = QStringLiteral("simplex");
+                readback.txOffsetFreq = 0.0;
+                emit f.backend->sliceChanged(0, readback);
+                if (reply == Reply::OperatorChange) {
+                    slice->setRepeaterOffsetDir(QStringLiteral("down"));
+                } else if (reply == Reply::Recall) {
+                    slice->applyRecalledFmRepeater(QStringLiteral("simplex"), 0.6,
+                                                   QStringLiteral("off"), 88.5);
+                }
+            });
+        }
+        AudioEngine audio;
+        RadioCertification cert(&f.radio, &audio, AutomationServerTestAccess::controller(f.bridge));
+        RadioCertification::Options options;
+        options.phase = RadioCertification::Phase::Tx;
+        options.frequencyMhz = 14.25;
+        options.settleMs = 30;
+        const auto report = cert.run(options);
+        const bool keyed = f.commands.contains(QStringLiteral("mox:on"));
+        check(report.value("radio").toObject().value("duplexClearedForRun").toString() == "up",
+              "the original duplex direction is recorded");
+        if (reply == Reply::Simplex) {
+            check(keyed && writes == QStringList({"simplex", "up"}) && slice->txOffsetFreq() == 0.5,
+                  "confirmed simplex permits the diagnostic and restores the operator shift");
+        } else {
+            check(!keyed && report.value("diagnosticKeyRefusal").toString().contains("simplex"),
+                  "unconfirmed or superseded simplex refuses keying");
+            check(!writes.contains("up") && (reply != Reply::OperatorChange
+                      || slice->repeaterOffsetDir() == "down"),
+                  "cleanup never overwrites newer or unconfirmed duplex");
+        }
+    }
+}
+
 void diagnosticDoesNotKeyAfterOperatorRetune()
 {
     for (const int scenario : {0, 1, 2, 3}) {
@@ -644,6 +702,7 @@ int main(int argc, char** argv)
         return 1;
     }
     QCoreApplication app(argc, argv);
+    diagnosticDuplexOwnership();
     diagnosticDoesNotKeyAfterOperatorRetune();
     manualTransmitIsNotPoliced();
     actionsCannotAdoptExistingOperation();

@@ -171,6 +171,9 @@ struct RadioCertification::SliceRunState {
     RadioControlSession session{};
     std::vector<double> ownedFrequencies;
     int ceiling = -1;
+    bool requireSimplex = false;
+    bool confirmedSimplex = false;
+    bool duplexSuperseded = false;
     bool writingPower = false;
     bool powerChangedExternally = false;
     QString refusedBecause;
@@ -263,6 +266,11 @@ bool RadioCertification::keyViaOperatorPath(bool on)
         // never fetched anew after one of its nested event-loop waits.
         if (m_sliceRun) {
             QString reason = interruption();
+            if (reason.isEmpty() && m_sliceRun->requireSimplex
+                && (!m_sliceRun->confirmedSimplex || m_sliceRun->duplexSuperseded
+                    || diagnosticSlice()->repeaterOffsetDir() != QLatin1String("simplex"))) {
+                reason = QStringLiteral("radio has not confirmed simplex or duplex changed");
+            }
             if (reason.isEmpty() && m_sliceRun->ceiling >= 0
                 && m_radio->transmitModel().rfPower() > m_sliceRun->ceiling) {
                 reason = QStringLiteral("RF power exceeds the automation ceiling");
@@ -2661,9 +2669,18 @@ void RadioCertification::stageControlPlane(const Options& o)
     const QPointer<SliceModel> slice(diagnosticSlice());
     if (slice) {
         setDiagnosticMode(o.mode);
+        if (m_sliceRun) { m_sliceRun->confirmedSimplex = false; }
         setDiagnosticFrequency(o.frequencyMhz);
     }
     spin(1500);
+    // Outside FM the radio may publish direction only once every twelve
+    // seconds. A local simplex setter is optimistic and cannot admit a key.
+    if (m_sliceRun && m_sliceRun->requireSimplex) {
+        for (int i = 0; i < 125 && !m_sliceRun->confirmedSimplex
+             && !m_sliceRun->duplexSuperseded && interruption().isEmpty(); ++i) {
+            spin(100);
+        }
+    }
 
     const bool current = slice && diagnosticSlice() == slice.data();
     const double readbackMhz = current ? slice->frequency() : 0.0;
@@ -3274,6 +3291,40 @@ void RadioCertification::stageLifecycle(const Options&)
     record(QStringLiteral("lifecycle"), title, m, observation, concern, reference);
 }
 
+std::optional<RadioCertification::LingeringDuplex>
+RadioCertification::clearLingeringDuplex(SliceModel* slice, bool duplexMovesTx)
+{
+    if (!slice || !duplexMovesTx) {
+        return std::nullopt;
+    }
+    const QString direction = slice->repeaterOffsetDir();
+    if (direction != QLatin1String("up") && direction != QLatin1String("down")) {
+        return std::nullopt;
+    }
+    LingeringDuplex held{direction, slice->txOffsetFreq()};
+    const QPointer<SliceModel> current(slice);
+    slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
+    if (current && current->repeaterOffsetDir() == QLatin1String("simplex")) {
+        current->setTxOffsetFreq(0.0);
+    }
+    qCInfo(lcAutomation).noquote()
+        << "radiocert: repeater duplex" << direction
+        << "requested simplex for the run";
+    return held;
+}
+
+void RadioCertification::restoreLingeringDuplex(SliceModel* slice, const LingeringDuplex& held)
+{
+    if (!slice) {
+        return;
+    }
+    const QPointer<SliceModel> current(slice);
+    slice->setRepeaterOffsetDir(held.direction);
+    if (current && current->repeaterOffsetDir() == held.direction) {
+        current->setTxOffsetFreq(held.txOffsetMhz);
+    }
+}
+
 void RadioCertification::setDiagnosticPower(int percent)
 {
     if (m_sliceRun) {
@@ -3397,6 +3448,34 @@ QJsonObject RadioCertification::run(const Options& o)
         });
     }
 
+    std::optional<LingeringDuplex> duplexToRestore;
+    if (useTxSetup && (doTx || doMet) && diagnosticSlice()) {
+        const auto caps = m_radio->backendCapabilities();
+        state.requireSimplex = caps.vfoWideRepeaterDuplex.has_value();
+        const bool fmStage = o.mode == QLatin1String("FM") || o.mode == QLatin1String("NFM");
+        if (state.requireSimplex || (fmStage && caps.hasFmRepeaterOffset)) {
+            QObject::connect(state.slice, &SliceModel::repeaterOffsetDirReported,
+                             &sliceObserver, [&](const QString& direction) {
+                state.confirmedSimplex = direction == QLatin1String("simplex");
+                if (!state.confirmedSimplex) { state.duplexSuperseded = true; }
+            });
+            QObject::connect(state.slice, &SliceModel::fmRepeaterOffsetCommandIssued,
+                             &sliceObserver, [&] { state.duplexSuperseded = true; });
+            QObject::connect(state.slice, &SliceModel::fmRepeaterRecallCommandIssued,
+                             &sliceObserver, [&] { state.duplexSuperseded = true; });
+            const double originalOffset = state.slice->fmRepeaterOffsetFreq();
+            QObject::connect(state.slice, &SliceModel::fmRepeaterOffsetFreqChanged,
+                             &sliceObserver, [&, originalOffset](double mhz) {
+                if (std::abs(originalOffset - mhz) > 1e-6) { state.duplexSuperseded = true; }
+            });
+            duplexToRestore = clearLingeringDuplex(state.slice, true);
+            if (state.slice) {
+                QObject::connect(state.slice, &SliceModel::repeaterOffsetDirCommandIssued,
+                                 &sliceObserver, [&] { state.duplexSuperseded = true; });
+            }
+        }
+    }
+
     // SILENCE QUINDAR FOR THE RUN.
     //
     // Two separate problems, one cause. The outro tone defers the real unkey
@@ -3446,8 +3525,15 @@ QJsonObject RadioCertification::run(const Options& o)
         if (m_audio && quindar)
             quindar->setEnabled(quindarWas);
         restoreDiagnosticSlice();
+        if ((powerToRestore >= 0 || duplexToRestore) && state.requestedFrequency) { spin(600); }
+        if (duplexToRestore && interruption().isEmpty() && !state.duplexSuperseded
+            && (!state.requireSimplex || state.confirmedSimplex)
+            && state.slice->repeaterOffsetDir() == QLatin1String("simplex")
+            && std::abs(state.slice->frequency() - state.originalFrequency) <= 1e-6
+            && state.slice->mode().compare(state.originalMode, Qt::CaseInsensitive) == 0) {
+            restoreLingeringDuplex(state.slice, *duplexToRestore);
+        }
         if (powerToRestore >= 0) {
-            if (state.requestedFrequency) { spin(600); }
             if (!state.requestedFrequency || (diagnosticSlice() && !state.frequencyChangedExternally
                 && std::abs(state.slice->frequency() - state.originalFrequency) <= 1e-6)) {
                 restoreRfPower(session, o.maxRfPowerPercent, powerToRestore);
@@ -3650,6 +3736,9 @@ QJsonObject RadioCertification::run(const Options& o)
             {QStringLiteral("txPowerCeilingPercent"), o.maxRfPowerPercent},
             {QStringLiteral("rfPowerClampedFromPercent"),
              powerToRestore >= 0 ? QJsonValue(powerToRestore) : QJsonValue()},
+            // Original direction when simplex was requested, independent of readback.
+            {QStringLiteral("duplexClearedForRun"),
+             duplexToRestore ? QJsonValue(duplexToRestore->direction) : QJsonValue()},
             {QStringLiteral("rfStimulusDbfs"), o.rfStimulusDbfs}}},
         // KEYS THE RADIO REFUSED. runPttPreflight can block a key (band limits,
         // interlocks) and requestPttOn returns void, so a refusal is otherwise

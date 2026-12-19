@@ -440,6 +440,7 @@ private:
     void setMeterMenuOpen(bool open);  // open/close the S-Meter/SmartMTR selector
     QRect meterBarRect() const;
     void updateTxBadgeStyle(bool isTx);
+    void updateDuplexBadge();
     void showTab(int index);
     void closeActiveTab();  // close any open DSP/Mode/... tab panel
     void updateDspTabAccent();
@@ -518,6 +519,8 @@ private:
     QLabel*      m_filterWidthLbl{nullptr};
     TuningIndicatorBar* m_tuningBar{nullptr};
     QPushButton* m_splitBadge{nullptr};
+    // DUP+/DUP- left on the radio outside FM (#7702); click for simplex.
+    QPushButton* m_duplexBadge{nullptr};
     QPushButton* m_txBadge{nullptr};
     QLabel*      m_sliceBadge{nullptr};
     QPointer<QPushButton> m_lockVfoBtn;

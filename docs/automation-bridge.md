@@ -1433,6 +1433,17 @@ Above the automation ceiling the diagnostic refuses to key and reports
 `diagnosticKeyRefusal`. Cleanup respects newer operator power commands,
 including commands that select the ceiling again.
 
+On Icom profiles with VFO-wide duplex, a keyed run requests simplex if
+a repeater shift is active. The control-plane stage waits up to about 14
+seconds for the radio to report simplex. A local request alone cannot
+authorize keying. A missing confirmation or a later duplex change prevents
+keying and sets `diagnosticKeyRefusal`. The report's
+`radio.duplexClearedForRun` gives the direction that prompted the request
+or `null` if no change was requested. Cleanup requests the original direction
+only after confirmed simplex, on the original slice and session with the
+original dial and mode, and without a superseding operator change. Check the
+radio's duplex setting after an interrupted run.
+
 ### `radiocert meters`: control readback, interlock and the SQL line
 
 `radiocert meters [freqMhz] [sql=<MHz>]` runs the checks below, then

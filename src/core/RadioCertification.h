@@ -113,6 +113,16 @@ public:
 
 private:
     friend class RadioCertificationTestAccess;
+    // Repeater duplex that would move every keyed stage off its frequency (#7702).
+    struct LingeringDuplex {
+        QString direction;        // "up" or "down", as SliceModel holds it
+        double txOffsetMhz = 0.0; // the slice's signed TX offset before the run
+    };
+    // Sets simplex and returns what to restore, or nullopt when nothing moves
+    // the keyed stages: simplex already, or duplex that does not apply here.
+    static std::optional<LingeringDuplex> clearLingeringDuplex(SliceModel* slice,
+                                                               bool duplexMovesTx);
+    static void restoreLingeringDuplex(SliceModel* slice, const LingeringDuplex& held);
     // One measurement, recorded whether healthy or not. `concern` names a
     // suspicion when a value falls outside previously observed behaviour (never a
     // verdict); `reference` carries an optional short label. `meterDependent`
