@@ -354,18 +354,17 @@ private:
     QMap<quint32, WaterfallFrame> m_wfFrames;  // per-stream waterfall frame assembly
 
     // Per-stream packet sequence tracking (4-bit count in VITA-49 word0 bits 19:16)
-    // errorCount/totalCount are cumulative for the life of the process (the
-    // status bar and Network Diagnostics totals). The rest describes the
-    // current instance of the stream and is restarted when the stream is torn
-    // down, because the radio can reuse the id: see restartStreamSequence().
+    // errorCount/totalCount are cumulative while this entry is retained.
+    // Category counters retain lifetime totals when entries are retired.
+    // Sequencing restarts when the radio tears down and reuses a stream id.
     void restartAllStreamSequences();
     struct StreamStats {
         int  lastSeq{-1};
         int  errorCount{0};
-        int  breakCount{0};
         int  category{-1};
         quint16 packetClassCode{0};
-        quint64 generation{1};
+        quint64 generation{0};
+        quint64 lastUse{0};
         VitaRxReorder reorder;
         int  totalCount{0};
         bool started{false};       // this instance has seen its first packet
@@ -375,6 +374,8 @@ private:
     };
     // Restarts one stream instance's ordering state; m_statsMutex must be held.
     void restartStreamLocked(quint32 streamId, StreamStats& stats);
+    // Called on the receive worker with m_statsMutex held.
+    StreamStats& streamStatsForPacketLocked(quint32 streamId);
 
 public:
     // Per-category network statistics
@@ -442,7 +443,10 @@ private:
     QMap<quint32, int> m_yPixels;  // streamId → ypixels for FFT bin scaling
 
     QMap<quint32, FrameAssembler> m_frames;  // per-stream FFT frame assembly; m_streamMutex
-    QMap<quint32, StreamStats> m_streamStats;  // keyed by stream ID
+    // Reorder windows and decoder state are retained for recent stream ids.
+    static constexpr int kMaxTrackedStreams = 256;
+    QMap<quint32, StreamStats> m_streamStats;
+    quint64 m_streamOrdinal{0};  // recency and unique instance ids, m_statsMutex
     QSet<quint32> m_pendingRxStreams; // non-empty reorder windows; m_statsMutex
     mutable QMutex m_statsMutex;
     QElapsedTimer m_seqLossClock;  // time base for StreamStats::lossLog; read only on new streams and errors

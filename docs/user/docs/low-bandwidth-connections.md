@@ -192,6 +192,10 @@ Packets from the radio can be lost or arrive out of order on the way to the comp
 
 **Tools → Network Diagnostics...** reports these missing packets separately from reordered arrivals. The **Session missing packets / DAX breaks** total counts individual absent audio, FFT, waterfall and meter packets, plus DAX sequence breaks. Its network-quality score retains one event per resolved gap, so a burst of several missing packets is one scoring event. Per-stream loss percentages in Network Diagnostics, the status tooltip and performance logs use received plus missing packets as the denominator. DAX remains in arrival order and reports sequence breaks.
 
+The receiver keeps sequence and audio decoder state for up to 256 recently
+used stream IDs. Retiring an entry preserves the cumulative packet and loss
+counts displayed in Network Diagnostics.
+
 The log shows `PanadapterStream: VITA-49 sequence errors on <stream> stream` at most once every 10 seconds per stream, and at most eight of these lines per 10 seconds across all streams. A `VITA-49 sequence error(s) held back` line counts the loss events that were refused a line by that shared limit. One stream can add many, so the number is neither a count of missing log lines nor a packet total. Use Network Diagnostics for packet totals.
 
 The 4-bit counter cannot uniquely identify arbitrary long loss or reordering. A PCM count reused within 30 ms of its last delivery or expiry is indistinguishable from a late copy; losses spanning a complete counter cycle are also ambiguous. Opus timestamps and display frame positions provide additional ordering information. Opus reception resumes after a backward timestamp jump greater than 60 seconds; display loss accounting resumes after a counter restart beyond its eight-frame late-packet window.
