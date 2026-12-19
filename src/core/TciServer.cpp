@@ -3103,6 +3103,9 @@ void TciServer::holdKeyUpForRelease(TciClient* client, const TciProtocol::TrxReq
     // answering trx:true from that state would report a key-up never made.
     queuePendingTrxRequest(PendingTrxRequest { client, request, txRequest, wantsAudio, daxPermit,
                                                false, true, QDeadlineTimer(kTciPttReleaseHoldMs, Qt::PreciseTimer) });
+    qCDebug(lcCat) << "TCI PTT: trx" << request.trx
+                   << "held - the previous over is still unkeying; replayed once it ends,"
+                   << "declined after" << kTciPttReleaseHoldMs << "ms";
     const quint64 generation = ++m_heldKeyUpGeneration;
     QTimer::singleShot(kTciPttReleaseHoldMs, Qt::PreciseTimer, this, [this, generation] {
         if (generation == m_heldKeyUpGeneration && m_pendingTrxRequest
@@ -3316,6 +3319,24 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             drainDeferredRoutingAndPtt();
         }
         return;
+    }
+
+    // The release that held this client's earlier key-up has ended, so this
+    // key-up starts a new over and takes that entry's place: dropped before the
+    // asynchronous promote, so the hold timer cannot decline, nor a drain held
+    // back by an owed route (#7589) replay, the request this over keys with. A
+    // key-up for another receiver refuses both, as it does during the release.
+    if (m_pendingTrxRequest && m_pendingTrxRequest->heldForRelease
+        && m_pendingTrxRequest->client == client) {
+        if (m_pendingTrxRequest->request.trx != request.trx) {
+            const QPointer<TciServer> self(this);
+            declinePendingKeyUp("the client asked for another receiver while it was held");
+            if (self) { refuse(); }
+            return;
+        }
+        qCDebug(lcCat) << "TCI PTT: trx" << request.trx
+                       << "starts a new over - the key-up held during the last unkey is dropped";
+        m_pendingTrxRequest.reset();
     }
 
     if (m_tciPttClient && m_tciPttClient != client) {
