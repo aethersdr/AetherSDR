@@ -10,10 +10,13 @@
 #include <QtEndian>
 #include <QVector>
 #include <algorithm>
+#include <atomic>
+#include <barrier>
 #include <cmath>
 #include <utility>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace AetherSDR {
@@ -119,10 +122,45 @@ Run run(const std::vector<QByteArray>& packets, const std::vector<int>& order,
     }
     return runAt(packets, arrivals, plc);
 }
+
+// ThreadSanitizer catches a GUI-thread PLC map access here; a plain run checks delivery.
+void daxRetirementDuringSpeakerDecode()
+{
+    constexpr int kIterations = 256;
+    constexpr quint32 kDaxStream = 0x81000000u;
+    PanadapterStream stream;
+    int decoded = 0;
+    QObject::connect(&stream, &PanadapterStream::pcmFrameReady,
+        [&decoded](const PcmFrame&) { ++decoded; });
+
+    std::atomic<bool> fed{false};
+    std::barrier start(2);
+    std::thread worker([&] {
+        start.arrive_and_wait();
+        const QByteArray payload = pcm(0, true);
+        for (int i = 0; i < kIterations; ++i) {
+            QByteArray datagram = packet(0, 0x03e3, payload);
+            qToBigEndian<quint32>(kStream + i, reinterpret_cast<uchar*>(datagram.data()) + 4);
+            VitaSequenceLossLogTestAccess::feed(stream, datagram, i);
+        }
+        fed.store(true);
+    });
+    start.arrive_and_wait();
+    // Churn until the worker finishes, so the two threads always overlap.
+    for (int i = 0; i < kIterations || !fed.load(); ++i) {
+        stream.registerDaxStream(kDaxStream, 1);
+        stream.unregisterDaxStream(kDaxStream);
+    }
+    worker.join();
+
+    check(decoded == kIterations, "DAX retirement leaves concurrent speaker decoding intact");
+    check(VitaSequenceLossLogTestAccess::socketFree(stream), "DAX retirement churn uses no socket");
+}
 }
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
+    daxRetirementDuringSpeakerDecode();
     std::vector<int> ordered;
     for (int i = 0; i < 120; ++i) {
         ordered.push_back(i);

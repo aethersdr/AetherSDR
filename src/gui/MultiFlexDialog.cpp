@@ -1,4 +1,5 @@
 #include "MultiFlexDialog.h"
+#include "CanonDestructiveStyle.h"
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
 #include "core/ThemeManager.h"
@@ -18,7 +19,9 @@ namespace AetherSDR {
 
 // Every color is a canon token: the window sits under canon/multiFlex. The
 // Enabled / Disabled button keeps its on/off green and red, through the
-// success and danger tokens.
+// success and danger tokens. Unavailable, it reads the same on or off, in
+// color.control.unavailable as Radio Setup's toggles do
+// (docs/style/theme-style-guide.md).
 static const char* kDialogStyle = R"(
 QLabel {
     background: transparent;
@@ -51,9 +54,14 @@ QPushButton#multiFlexEnableButton[multiFlexOn="true"]:hover,
 QPushButton#multiFlexEnableButton[multiFlexOn="false"]:hover {
     border-color: {{color.canon.aqua}};
 }
+QPushButton#multiFlexEnableButton[multiFlexOn="true"]:disabled,
+QPushButton#multiFlexEnableButton[multiFlexOn="false"]:disabled {
+    color: {{color.control.unavailable}};
+    background: transparent;
+    border-color: {{color.canon.line}};
+}
 QPushButton#disconnectClientButton {
-    color: {{color.accent.danger}};
-    border-color: {{color.accent.danger}};
+    border-color: {{color.canon.danger}};
     padding: 4px 12px;
 }
 QPushButton#disconnectClientButton:hover {
@@ -120,7 +128,7 @@ MultiFlexDialog::MultiFlexDialog(RadioModel* model, QWidget* parent)
     FramelessResizer::install(this);
     ThemeManager::instance().applyStyleSheet(
         bodyWidget(), QString::fromLatin1(kDialogStyle) + canonTableRules()
-                          + QString::fromLatin1(kDialogTableStyle));
+                          + QString::fromLatin1(kDialogTableStyle) + canonDestructiveButtonRules());
 
     auto* root = new QVBoxLayout(bodyWidget());
     root->setContentsMargins(14, 12, 14, 14);
@@ -309,6 +317,7 @@ void MultiFlexDialog::refresh()
             auto* disconnectBtn = new QPushButton(
                 pending ? "Disconnecting" : "Disconnect", m_table);
             disconnectBtn->setObjectName("disconnectClientButton");
+            markCanonDestructive(disconnectBtn);
             disconnectBtn->setCursor(Qt::PointingHandCursor);
             disconnectBtn->setFixedWidth(kDisconnectButtonWidth);
             disconnectBtn->setEnabled(!pending);

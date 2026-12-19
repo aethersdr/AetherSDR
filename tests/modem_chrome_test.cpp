@@ -22,7 +22,10 @@
 #include <QByteArray>
 #include <QCheckBox>
 #include <QColor>
+#include <QComboBox>
 #include <QDebug>
+#include <QDoubleSpinBox>
+#include <QHash>
 #include <QImage>
 #include <QLineEdit>
 #include <QRadioButton>
@@ -34,8 +37,10 @@
 #include <QStyleOptionButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QString>
 #include <QTableWidget>
+#include <QTimeEdit>
 #include <QtTest>
 
 #include <cstdio>
@@ -332,14 +337,16 @@ void ModemChromeTest::canonSelectionIsReadable_data()
 {
     QTest::addColumn<QString>("themeName");
     QTest::addColumn<bool>("compact");
-    QTest::addColumn<bool>("table");
+    QTest::addColumn<QString>("control");
     for (const char* name : {"Default Light", "Default Dark"}) {
         for (bool compact : {false, true}) {
-            for (bool table : {false, true}) {
+            for (const char* control : {"line-edit", "table", "editable-combo",
+                                        "spin", "double-spin", "time"}) {
                 const QByteArray row = QStringLiteral("%1-%2-%3")
                     .arg(QLatin1String(name), compact ? "compact" : "dialog",
-                         table ? "table" : "line-edit").toUtf8();
-                QTest::newRow(row.constData()) << QString::fromLatin1(name) << compact << table;
+                         QLatin1String(control)).toUtf8();
+                QTest::newRow(row.constData()) << QString::fromLatin1(name)
+                                              << compact << QString::fromLatin1(control);
             }
         }
     }
@@ -349,7 +356,7 @@ void ModemChromeTest::canonSelectionIsReadable()
 {
     QFETCH(QString, themeName);
     QFETCH(bool, compact);
-    QFETCH(bool, table);
+    QFETCH(QString, control);
     auto& tm = ThemeManager::instance();
     // Put the theme back however the row ends: a failed check returns early,
     // and the tests after this one expect main()'s Default Dark.
@@ -364,14 +371,34 @@ void ModemChromeTest::canonSelectionIsReadable()
             compact ? ModemChrome::Scale::Compact : ModemChrome::Scale::Dialog,
             ModemChrome::Look::Canon);
     });
-    QLineEdit edit(&surface);
+    QLineEdit edit(QStringLiteral("Selected host"), &surface);
     QTableWidget view(1, 1, &surface);
-    edit.setText(QStringLiteral("Selected host"));
-    edit.selectAll();
     view.setItem(0, 0, new QTableWidgetItem(QStringLiteral("Selected net")));
     view.selectRow(0);
-    QWidget* widget = table ? static_cast<QWidget*>(&view) : &edit;
-    widget->ensurePolished();
+    QComboBox combo(&surface);
+    combo.setEditable(true);
+    combo.addItem(QStringLiteral("Selected zone"));
+    QSpinBox spin(&surface);
+    spin.setValue(12);
+    QDoubleSpinBox doubleSpin(&surface);
+    doubleSpin.setValue(12.5);
+    QTimeEdit time(&surface);
+
+    const QHash<QString, QWidget*> widgets{
+        {QStringLiteral("line-edit"), &edit},
+        {QStringLiteral("table"), &view},
+        {QStringLiteral("editable-combo"), combo.lineEdit()},
+        {QStringLiteral("spin"), spin.findChild<QLineEdit*>()},
+        {QStringLiteral("double-spin"), doubleSpin.findChild<QLineEdit*>()},
+        {QStringLiteral("time"), time.findChild<QLineEdit*>()},
+    };
+    QWidget* widget = widgets.value(control);
+    QVERIFY(widget);
+    surface.ensurePolished();
+    if (auto* line = qobject_cast<QLineEdit*>(widget)) {
+        line->selectAll();
+        QVERIFY(line->hasSelectedText());
+    }
     const auto luminance = [](const QColor& color) {
         const auto channel = [](double value) {
             return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);

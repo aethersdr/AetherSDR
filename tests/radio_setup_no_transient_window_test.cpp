@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QtTest>
 #include <memory>
 
@@ -218,6 +219,44 @@ private slots:
         QLabel* grant = RadioSetupDialogTestAccess::bufferGrant(dialog);
         QVERIFY(grant);
         QCOMPARE(grant->text(), QStringLiteral("granted: — (applies on connect)"));
+    }
+
+    // The system input level line: hidden until a supported source is set, read
+    // only, and its button asks the owner instead of changing anything.
+    void inputLevelRow()
+    {
+        RadioModel model;
+        RadioSetupDialog dialog(&model);
+        dialog.show();
+        dialog.selectTab(QStringLiteral("Audio"));
+        RadioSetupDialogTestAccess::buildPage(dialog, QStringLiteral("Audio"));
+        QWidget* row = dialog.findChild<QWidget*>(QStringLiteral("micInputLevelRow"));
+        auto* value = dialog.findChild<QLabel*>(QStringLiteral("micInputLevelValue"));
+        auto* raise = dialog.findChild<QPushButton*>(QStringLiteral("micInputLevelRaise"));
+        QVERIFY(row && value && raise);
+        QVERIFY(row->isHidden());
+
+        QString level = QStringLiteral("28 % / 37 dB");
+        bool canRaise = true;
+        dialog.setInputLevelSource({false, [&] { return level; }, [&] { return canRaise; }});
+        QVERIFY(row->isHidden());
+        dialog.setInputLevelSource({true, [&] { return level; }, [&] { return canRaise; }});
+        QVERIFY(!row->isHidden());
+        QCOMPARE(value->text(), level);
+        QCOMPARE(value->accessibleName(), QStringLiteral("System input level 28 % / 37 dB"));
+        QVERIFY(raise->isEnabled());
+        QSignalSpy requested(&dialog, &RadioSetupDialog::raiseInputLevelRequested);
+        raise->click();
+        QCOMPARE(requested.count(), 1);
+
+        canRaise = false;
+        level.clear();
+        dialog.refreshInputLevel();
+        QCOMPARE(value->text(), QStringLiteral("not reported by this device"));
+        QVERIFY(!raise->isEnabled());
+        QCOMPARE(raise->accessibleDescription(),
+                 QStringLiteral("Raise is unavailable if the microphone was silent or the "
+                                "device cannot raise its input level."));
     }
 
     void eqReadoutStaysOwned_data()

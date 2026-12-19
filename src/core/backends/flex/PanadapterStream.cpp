@@ -2082,9 +2082,6 @@ void PanadapterStream::unregisterDaxStream(quint32 streamId)
         m_daxPcm.erase(streamId);
         m_daxStreamIds.remove(streamId);
         m_loggedDaxPacketStreams.remove(streamId);
-        // DAX audio streams use the PLC path too; drop the per-stream PLC
-        // entry so it doesn't outlive the stream itself (#2738).
-        m_audioPlc.remove(streamId);
         // Ownership table (#3305): if the radio tore the stream down while
         // consumers still hold the channel (profile load / slice teardown),
         // schedule a re-create. Our own removals erase the entry first, so

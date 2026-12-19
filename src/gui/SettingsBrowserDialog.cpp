@@ -7,7 +7,6 @@
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
 #include "core/AppSettings.h"
-#include "core/SettingsCredentialPolicy.h"
 #include "core/SettingsSanitizer.h"
 #include "core/ThemeManager.h"
 
@@ -18,7 +17,6 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -48,7 +46,7 @@ constexpr int kRoleKind = Qt::UserRole;          // int(ScopeKind)
 constexpr int kRoleFamily = Qt::UserRole + 1;
 constexpr int kRoleRadioId = Qt::UserRole + 2;
 constexpr int kRoleKey = Qt::UserRole + 3;       // app/station key, or feature
-constexpr int kRoleSecret = Qt::UserRole + 4;    // bool: rendered redacted
+constexpr int kRoleSecret = Qt::UserRole + 4;    // bool: rendered masked
 // The document row's stored bytes, so the viewer can tell a CORRUPT document
 // (present, unparseable) from an ABSENT one — both read back as an empty
 // object through the typed API (PR #4631 review, NF0T). Feature rows only;
@@ -189,28 +187,9 @@ const char* kAdvancedBannerText =
     "Advanced — edits apply immediately and bypass each feature's own "
     "validation. Prefer the feature's UI when one exists.";
 
-// True when a stored VALUE is a JSON document holding a credential-shaped
-// field at any depth. Such a row renders partially redacted, so it must be
-// read-only too — otherwise committing an edit writes the "[REDACTED]"
-// placeholder over the real secret (PR #4631 review, both reviewers).
-bool valueHidesSecret(const QString& value)
-{
-    const QByteArray raw = value.toUtf8().trimmed();
-    if (!raw.startsWith('{') && !raw.startsWith('[')) {
-        return false;
-    }
-    QJsonParseError parseError{};
-    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
-    if (parseError.error != QJsonParseError::NoError || doc.isNull()) {
-        return false;
-    }
-    if (doc.isObject()) {
-        return SettingsSanitizer::containsSecretField(doc.object());
-    }
-    // Top-level array: wrap so the recursive object check walks it.
-    return SettingsSanitizer::containsSecretField(
-        QJsonObject{{QStringLiteral("_"), doc.array()}});
-}
+const char* kCredentialRefusedText =
+    "Credentials are never stored in the settings database — they belong in "
+    "the OS keychain, via the owning feature's own UI.";
 
 // Values that are exactly "True"/"False" (the store's boolean convention) get
 // a two-entry combo instead of free text, so a typo can't produce "Ture".
@@ -542,12 +521,9 @@ void SettingsBrowserDialog::populateTable()
                          bool editable) {
         const int row = m_table->rowCount();
         m_table->insertRow(row);
-        // Masked = the display differs from the stored truth, whether the
-        // whole row is credential-shaped or a JSON value hides a secret
-        // field. Either way editing the displayed text would commit
-        // "[REDACTED]" over the real value, so masked rows are read-only.
-        const bool secret =
-            SettingsSanitizer::isSecretKey(key) || valueHidesSecret(value);
+        // Editing a masked value would commit "[REDACTED]" over the real
+        // one, so masked rows are read-only.
+        const bool secret = SettingsSanitizer::hidesSecret(key, value);
 
         auto* keyItem = new QTableWidgetItem(key);
         keyItem->setFlags(keyItem->flags() & ~Qt::ItemIsEditable);
@@ -569,8 +545,11 @@ void SettingsBrowserDialog::populateTable()
         }
         if (secret) {
             valueItem->setToolTip(
-                "Credential-shaped values are masked and read-only here — "
-                "credentials belong in the OS keychain, not this store");
+                QStringLiteral("Credential-shaped values are masked and read-only "
+                               "here — credentials belong in the OS keychain, not "
+                               "this store. To remove this row, quit AetherSDR and "
+                               "run: AetherSDR --config unset %1")
+                    .arg(key));
         }
         m_table->setItem(row, 1, valueItem);
     };
@@ -612,11 +591,8 @@ void SettingsBrowserDialog::populateTable()
             versionItem->setFlags(versionItem->flags() & ~Qt::ItemIsEditable);
             m_table->setItem(row, 1, versionItem);
 
-            // Redacted like every other rendering path — the preview column
-            // is a display of the document, not an exception to the policy
-            // (found while fixing the viewer leak from the #4631 review).
             auto* docItem = new QTableWidgetItem(
-                SettingsSanitizer::redactedValue(entry.feature, entry.value));
+                SettingsSanitizer::redactedDocument(entry.feature, entry.value));
             docItem->setFlags(docItem->flags() & ~Qt::ItemIsEditable);
             docItem->setToolTip("Double-click to view the document");
             m_table->setItem(row, 2, docItem);
@@ -665,8 +641,37 @@ void SettingsBrowserDialog::onTableItemChanged(QTableWidgetItem* item)
     }
     const QString key = keyItem->data(kRoleKey).toString();
     const QString newValue = item->text();
-
     auto& s = AppSettings::instance();
+
+    // Revert IN PLACE rather than repopulating: we are inside this item's own
+    // itemChanged emission (rebuilding would delete the emitting item
+    // mid-signal), and an in-place revert also keeps the filter, selection,
+    // and scroll position.
+    const auto revert = [this, item, &scope, &key, &s] {
+        const QString truth = scope.kind == ScopeKind::App
+                                  ? s.value(key).toString()
+                                  : s.stationValue(key).toString();
+        const bool wasPopulating = m_populating;
+        m_populating = true;   // the revert must not re-enter this handler
+        // Same display rule as addRow(): stored bytes verbatim unless the
+        // row is masked (an editable row's text must equal stored truth).
+        item->setText(item->data(kRoleSecret).toBool()
+                          ? SettingsSanitizer::redactedValue(key, truth)
+                          : truth);
+        m_populating = wasPopulating;
+    };
+
+    // A value the browser would mask is a credential, and is never stored.
+    if (SettingsSanitizer::hidesSecret(key, newValue)) {
+        setStatus(QStringLiteral("%1 was NOT written — the value holds a "
+                                 "credential-shaped field, and credentials "
+                                 "belong in the OS keychain")
+                      .arg(key),
+                  true);
+        revert();
+        return;
+    }
+
     if (scope.kind == ScopeKind::App) {
         s.setValue(key, newValue);
     } else {
@@ -691,21 +696,7 @@ void SettingsBrowserDialog::onTableItemChanged(QTableWidgetItem* item)
                                  "reverted")
                       .arg(key),
                   true);
-        // Revert IN PLACE rather than repopulating: we are inside this
-        // item's own itemChanged emission (rebuilding would delete the
-        // emitting item mid-signal), and an in-place revert also keeps the
-        // filter, selection, and scroll position (PR #4631 review).
-        const QString truth = scope.kind == ScopeKind::App
-                                  ? s.value(key).toString()
-                                  : s.stationValue(key).toString();
-        const bool wasPopulating = m_populating;
-        m_populating = true;   // the revert must not re-enter this handler
-        // Same display rule as addRow(): stored bytes verbatim unless the
-        // row is masked (an editable row's text must equal stored truth).
-        item->setText(item->data(kRoleSecret).toBool()
-                          ? SettingsSanitizer::redactedValue(key, truth)
-                          : truth);
-        m_populating = wasPopulating;
+        revert();
     }
 }
 
@@ -768,16 +759,20 @@ void SettingsBrowserDialog::openDocumentViewer(const QString& family,
                              || storedError.error != QJsonParseError::NoError
                              || !storedDoc.isObject());
 
-    // Same recursive masking as the table and the sanitized dump — the
-    // viewer must not be the one path that renders a credential-shaped
-    // field in cleartext (PR #4631 review, nigelfenton's bench probe).
-    const bool hasSecret = SettingsSanitizer::containsSecretField(doc);
-    QJsonObject displayDoc = doc;
+    // The preview column's predicate, applied to the text shown here: the
+    // stored bytes of a damaged document, else the document just read.
+    const QString shownText =
+        corrupt ? rawValue
+                : QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Compact));
+    const bool hasSecret = SettingsSanitizer::documentHidesSecret(feature, shownText);
+    QString displayText =
+        corrupt ? rawValue : QString::fromUtf8(QJsonDocument(doc).toJson(QJsonDocument::Indented));
     if (hasSecret) {
-        const QString redacted = SettingsSanitizer::redactedValue(
-            feature, QString::fromUtf8(
-                         QJsonDocument(doc).toJson(QJsonDocument::Compact)));
-        displayDoc = QJsonDocument::fromJson(redacted.toUtf8()).object();
+        displayText = SettingsSanitizer::redactedDocument(feature, shownText);
+        const QJsonDocument redacted = QJsonDocument::fromJson(displayText.toUtf8());
+        if (!corrupt && redacted.isObject()) {
+            displayText = QString::fromUtf8(redacted.toJson(QJsonDocument::Indented));
+        }
     }
 
     const QPointer<SettingsBrowserDialog> self(this);
@@ -794,12 +789,10 @@ void SettingsBrowserDialog::openDocumentViewer(const QString& family,
         QStringLiteral("%1 / %2 / %3 — schema v%4%5")
             .arg(family, scopeLabelForRadioId(radioId), feature)
             .arg(schemaVersion)
-            .arg(corrupt
-                     ? QStringLiteral("  ·  DOES NOT PARSE — read-only")
-                     : hasSecret
-                           ? QStringLiteral(
-                                 "  ·  credential fields masked, read-only")
-                           : QString()));
+            .arg(corrupt ? (hasSecret ? QStringLiteral("  ·  DOES NOT PARSE, masked — read-only")
+                                      : QStringLiteral("  ·  DOES NOT PARSE — read-only"))
+                 : hasSecret ? QStringLiteral("  ·  credential-shaped content masked, read-only")
+                             : QString()));
     layout->addWidget(header);
 
     auto* text = new QPlainTextEdit;
@@ -810,9 +803,8 @@ void SettingsBrowserDialog::openDocumentViewer(const QString& family,
                       "overwriting it.\n\nStored bytes:\n\n%3")
                       .arg(storedError.errorString())
                       .arg(storedError.offset)
-                      .arg(SettingsSanitizer::redactedValue(feature, rawValue))
-                : QString::fromUtf8(
-                      QJsonDocument(displayDoc).toJson(QJsonDocument::Indented)));
+                      .arg(displayText)
+                : displayText);
     text->setReadOnly(true);
     text->setAccessibleName(
         QStringLiteral("%1 document contents").arg(feature));
@@ -829,12 +821,12 @@ void SettingsBrowserDialog::openDocumentViewer(const QString& family,
     if (corrupt) {
         editBtn->setToolTip(
             "This document does not parse — editing here would overwrite "
-            "recoverable bytes. Repair it with --config, or delete it to let "
-            "the owning feature start fresh.");
+            "recoverable bytes. Delete it to let the owning feature start "
+            "fresh.");
     } else if (hasSecret) {
         editBtn->setToolTip(
-            "This document contains a credential-shaped field — edit it "
-            "through the owning feature's UI, which keeps the secret in the "
+            "This document holds credential-shaped content — edit it "
+            "through the owning feature's UI, which keeps any secret in the "
             "OS keychain");
     }
     editBtn->setAccessibleDescription(editBtn->toolTip());
@@ -877,6 +869,15 @@ void SettingsBrowserDialog::openDocumentViewer(const QString& family,
                           .arg(parseError.offset)
                     : QStringLiteral(
                           "Not saved — the document must be a JSON object."));
+            return;
+        }
+        // A document this viewer would mask is a credential, never stored.
+        if (SettingsSanitizer::documentHidesSecret(
+                feature, QString::fromUtf8(parsed.toJson(QJsonDocument::Compact)))) {
+            showNotice(&viewer, "Credential Refused",
+                       QStringLiteral("Not saved — the document would hold a "
+                                      "credential-shaped field. %1")
+                           .arg(QString::fromUtf8(kCredentialRefusedText)));
             return;
         }
         // The store changes underneath an open viewer (features write
@@ -969,12 +970,12 @@ void SettingsBrowserDialog::addKey()
         return;
     }
     auto& s = AppSettings::instance();
-    if (SettingsCredentialPolicy::isFlatCredentialKey(key)
-        || SettingsSanitizer::isSecretKey(key)) {
-        showNotice(
-            this, "Credential Key Refused",
-            "Credentials are never stored in the settings database — they "
-            "belong in the OS keychain, via the owning feature's own UI.");
+    // A row the browser would mask is a credential, by its name or its value.
+    const QString previousValue = scope.kind == ScopeKind::App
+                               ? s.value(key).toString() : s.stationValue(key).toString();
+    if (SettingsSanitizer::hidesSecret(key, previousValue)
+        || SettingsSanitizer::hidesSecret(key, valueEdit->text())) {
+        showNotice(this, "Credential Refused", QString::fromUtf8(kCredentialRefusedText));
         return;
     }
     const bool exists = scope.kind == ScopeKind::App
@@ -1129,8 +1130,8 @@ void SettingsBrowserDialog::updateButtonState()
     const int row = m_table->currentRow();
     if (m_storeWritable && row >= 0 && scope.kind != ScopeKind::None) {
         const QTableWidgetItem* valueItem = m_table->item(row, 1);
-        // A masked (credential-shaped) row is fully read-only here — deleting
-        // blind is as unsafe as editing blind.
+        // A masked flat row is fully read-only here; `--config unset`
+        // removes it. A whole document stays deletable even when masked.
         deletable = scope.kind == ScopeKind::RadioScope
                     || valueItem == nullptr
                     || !valueItem->data(kRoleSecret).toBool();

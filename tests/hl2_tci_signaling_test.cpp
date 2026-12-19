@@ -889,7 +889,7 @@ static void testHostModulatedTxAudio()
         QSignalSpy monitor(&audio, &AudioEngine::txFinalMonitorPcmReady);
         QSignalSpy packets(&audio, &AudioEngine::txPacketReady);
         audio.setHostModulation(false);
-        audio.feedDaxTxAudio(in, context);
+        audio.feedTciTxAudio(in, context);
         check(monitor.isEmpty() && packets.isEmpty(),
               "no TX stream and no host modulation: TCI audio is dropped");
     }
@@ -898,7 +898,7 @@ static void testHostModulatedTxAudio()
     QSignalSpy monitor(&audio, &AudioEngine::txFinalMonitorPcmReady);
     QSignalSpy packets(&audio, &AudioEngine::txPacketReady);
     audio.setHostModulation(true);
-    audio.feedDaxTxAudio(in, context);
+    audio.feedTciTxAudio(in, context);
 
     check(monitor.size() == 1,
           "host modulation: TCI audio reaches the final-monitor tap");
@@ -910,7 +910,7 @@ static void testHostModulatedTxAudio()
     // TCI audio must arrive marked client-leveled: the sender owns its level
     // (WSJT-X's Pwr slider is a digital attenuator on this very stream), so
     // the HL2 modulator bypasses its ALC for it (#4796). The mic chain emits
-    // Microphone; feedDaxTxAudio is the external-client path.
+    // Microphone; feedTciTxAudio is the external-client path.
     //
     // COMPARE THE ENUM, NEVER toBool(). This read `at(1).toBool()` while the
     // argument was a bool, and kept compiling when it became TxAudioSource —

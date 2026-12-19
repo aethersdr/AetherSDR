@@ -124,6 +124,7 @@
 #include "AntennaGeniusApplet.h"
 #include "ShackSwitchApplet.h"
 #include "RadioSetupDialog.h"
+#include "MicInputLevelController.h"
 #include "AgcCalibrationDialog.h"
 #include "AudioDeviceChangeDialog.h"
 #include "NetworkDiagnosticsDialog.h"
@@ -207,6 +208,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <functional>
 #include <QApplication>
 #include <QAudioDevice>
@@ -1190,6 +1192,7 @@ MainWindow::MainWindow(QWidget* parent)
         // legacy key only encoded RX-side decode; the new blob also holds
         // the independent TX-side toggle.
         CwDecodeSettings::migrateLegacy();
+        CwDecodeSettings::migratePitchRangeGap();
 
         // One-shot migration: remove persisted per-slice audio mute state.
         // The radio does not persist audio_mute, so restoring it from
@@ -1379,7 +1382,8 @@ MainWindow::MainWindow(QWidget* parent)
     // the DSP module (to drive intro/outro phases) and a TX-mode
     // getter for the phone-mode gate.  The getter indirection keeps
     // TransmitModel decoupled from RadioModel for test-build purposes.
-    m_radioModel.transmitModel().setQuindarTone(m_audio->clientQuindarTone());
+    m_radioModel.transmitModel().setQuindarTone(m_audio->clientQuindarTone(),
+        [this] { return m_audio && m_audio->voiceProcessorRunning(); });
     m_radioModel.transmitModel().setTxModeGetter([this]() -> QString {
         for (auto* s : m_radioModel.slices()) {
             if (s && s->isTxSlice()) return s->mode();
@@ -1732,6 +1736,11 @@ MainWindow::MainWindow(QWidget* parent)
     // TX-decode is on, so calling it on every phoneStateChanged is cheap.
     connect(&m_radioModel.transmitModel(), &TransmitModel::phoneStateChanged,
             this, [this]() { refreshCwDecodeState(); });
+
+    // Every pitch the receive decoder publishes, including the 0 it publishes
+    // on stop, reset and a decoder switch, decides whether Zero Beat can act.
+    connect(&m_cwDecoder, &CwRxModel::statsUpdated,
+            this, [this](float, float) { applyZeroBeatAvailability(); });
 
     // The receive decoder's pitch range follows the CW pitch: a range that
     // contains the pitch is kept, one that misses it is re-centred on it
@@ -2691,6 +2700,8 @@ MainWindow::MainWindow(QWidget* parent)
 
 MainWindow::~MainWindow()
 {
+    // Session teardown can cancel a PTT release after the audio worker exits.
+    m_radioModel.transmitModel().setQuindarTone(nullptr);
 #ifdef HAVE_CW_RX_BACKENDS
     m_cwDecoder.stop();
 #endif
@@ -2894,6 +2905,10 @@ MainWindow::~MainWindow()
         }
 #endif
 #ifdef HAVE_HIDAPI
+        // closeEvent() already queued the LP-500 handle's close on this thread;
+        // queue it again in case a reconnect followed. The blocking close
+        // below runs after it, so the handle is closed before the thread stops.
+        m_lp500Conn.disconnect();
         if (m_hidEncoder) {
             ShutdownTrace trace("controllers.hid.close");
             QMetaObject::invokeMethod(m_hidEncoder, [this] {
@@ -3549,12 +3564,15 @@ void MainWindow::showMqttSettingsDialog()
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         m_mqttSettingsDialog = dlg;
 
-        connect(dlg, &MqttSettingsDialog::settingsSaved,
+        connect(dlg, &MqttSettingsDialog::passwordSaved,
                 this, [this](const QString& password) {
+            if (m_appletPanel && m_appletPanel->mqttApplet())
+                m_appletPanel->mqttApplet()->setCachedPassword(password);
+        });
+        connect(dlg, &MqttSettingsDialog::settingsSaved, this, [this] {
             if (!m_appletPanel || !m_appletPanel->mqttApplet())
                 return;
             auto* mqttApplet = m_appletPanel->mqttApplet();
-            mqttApplet->setCachedPassword(password);
             mqttApplet->refreshSettings();
             if (m_mqttClient) {
                 m_mqttClient->setSubscriptions(mqttSubscriptionTopics(mqttApplet->topicConfig()));
@@ -3674,7 +3692,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel);
+                                    &m_trioModel, &m_lp500Conn);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -3705,6 +3723,17 @@ void MainWindow::wireRadioSetupDialogSignals(RadioSetupDialog* dlg, const QStrin
     });
     connect(dlg, &RadioSetupDialog::txBandSettingsRequested,
             m_txBandAction, &QAction::trigger);
+    connect(dlg, &RadioSetupDialog::raiseInputLevelRequested,
+            this, [this] { openRaiseInputLevel(); });
+    connect(dlg, &RadioSetupDialog::soundSettingsRequested,
+            this, &MainWindow::openSystemSoundSettings);
+    if (m_micInputLevel) {
+        dlg->setInputLevelSource({m_micInputLevel->supported(),
+                                  [this] { return m_micInputLevel->currentLevelText(); },
+                                  [this] { return m_micInputLevel->proposal().has_value(); }});
+        connect(m_micInputLevel, &MicInputLevelController::raiseFinished,
+                dlg, &RadioSetupDialog::refreshInputLevel);
+    }
     // Agent automation bridge toggle (#3646). The dialog persists the click as
     // the operator's intent; the async bind outcome then corrects it (#4181,
     // AutomationBridgeSettings::recordStartOutcome()). AETHER_AUTOMATION
@@ -4378,6 +4407,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // connected through a shared ser2net proxy. Close it explicitly while
     // the event loop is still live instead of relying on member destruction.
     m_lpMeterConn.disconnect();
+    m_lp500Conn.disconnect();
     // The CTR2 proxy's sockets likewise close while the event loop is live.
     if (m_ctr2ProxyModel) {
         m_ctr2ProxyModel->stop();
@@ -6311,6 +6341,7 @@ void MainWindow::buildUI()
     // applyFirmwareCurrencyToVersionLabel() drops the tab stop it does not need.
     m_radioVersionLabel->installEventFilter(this);
     keyboardOperable(m_radioVersionLabel);
+    m_radioVersionLabel->setFocusPolicy(Qt::NoFocus);
     radioVbox->addWidget(m_radioInfoLabel);
     radioVbox->addWidget(m_radioVersionLabel);
     hbox->addWidget(radioStack);
@@ -8397,14 +8428,14 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
     // NOT hasRadioSideDsp: Icom declares that true for NR/NB/notch and has no
     // APF register. The row's only effect is Flex `slice set <n> apf=`, so it
     // rides hasAudioPeakingFilter (permissive while disconnected, like LMS).
-    // The DSP-tab APF button is still ungated — pre-existing, left alone.
+    // The VFO's DSP-tab APF button follows receiveDspActionAvailable() instead.
     if (m_appletPanel && m_appletPanel->phoneCwApplet()) {
         const RadioCapabilities cwCaps = connected ? caps : RadioCapabilities{};
         m_appletPanel->phoneCwApplet()->setCompressionMaximumDb(cwCaps.compressionMaximumDb);
         m_appletPanel->phoneCwApplet()->setAlcMeterUnit(cwCaps.alcMeterUnit);
+        const RadioCapabilities::CwKeyerControl cw = cwCaps.cwControlLimits();
         m_appletPanel->phoneCwApplet()->setCwControlLimits(
-            cwCaps.cwSpeedMinWpm, cwCaps.cwSpeedMaxWpm,
-            cwCaps.cwPitchMinHz, cwCaps.cwPitchMaxHz, cwCaps.cwPitchStepHz);
+            cw.minimumWpm, cw.maximumWpm, cw.minimumPitchHz, cw.maximumPitchHz, cw.pitchStepHz);
         m_appletPanel->phoneCwApplet()->setHasAudioPeakingFilter(
             m_radioModel.hasAudioPeakingFilter());
         // The ALC Gain gauge, on the meter EXISTING rather than on a
@@ -10060,6 +10091,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
         m_cwDecoder.stop();
+    applyZeroBeatAvailability();
 
     // TX decoder runs whenever TX-decode is enabled — the worker
     // sleeps on its ring buffer between transmissions, so leaving it
@@ -12231,7 +12263,10 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         // current band, antenna, and preamp setup automatically.
         auto* panStack = m_panStack;
         SpectrumWidget* sw = panStack ? panStack->spectrum(pan->panId()) : nullptr;
-        const float noiseFloor = sw ? sw->noiseFloorDbm() : -1000.0f;
+        std::optional<float> noiseFloor;
+        if (sw && sw->noiseFloorDbm() > -500.0f) {
+            noiseFloor = sw->noiseFloorDbm();
+        }
 
         // Use the active slice mode so USB pans only show USB markers and
         // LSB pans only show LSB markers — no more double-marking one signal.
@@ -12248,9 +12283,11 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         if (!bufPtr) { bufPtr = std::make_shared<AetherSDR::SpectrogramBuffer>(); }
         bufPtr->push(bins, pan->centerMhz(), pan->bandwidthMhz());
 
-        const auto detected =
-            AetherSDR::detectVoiceSignals(bins, pan->centerMhz(), pan->bandwidthMhz(),
-                                          voiceRanges, noiseFloor, sliceMode);
+        if (!state.detector) {
+            state.detector = std::make_shared<VoiceSignalDetector>();
+        }
+        const auto detected = state.detector->detect(bins, pan->centerMhz(), pan->bandwidthMhz(),
+                                                     voiceRanges, noiseFloor, sliceMode);
         auto& entries = m_sHistoryData[panId];
         for (const auto& sig : detected) {
             bool found = false;

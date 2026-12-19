@@ -113,11 +113,12 @@ item (`syncMenuCheckColumn()`, refreshed before each show).
   border to `color.background.app`, with Frameless Window on or off.
 - **Linux:** Qt's desktop Linux backends do not advertise expanded client
   areas. The fallback uses the shared caption cluster and `FramelessResizer`
-  (6 px edge band; no top-edge resize under the bar, #4886). Title dragging
-  calls `QWindow::startSystemMove()`, except on xcb, where the WM grab is
-  silently dropped under Mutter/XWayland (#4827) and the bar moves the window
-  itself. Disable
-  Frameless Window to use compositor decorations. Compositor decoration-
+  (6 px edge band; no top-edge resize under the bar, #4886). The main title
+  bar requests `QWindow::startSystemMove()` on Wayland and on xcb when
+  `SWAYSOCK` points to an existing path. Sway moves only floating windows.
+  Other xcb sessions keep manual movement because Mutter/XWayland can
+  silently drop the grab (#4827). Dialogs using `FramelessMoveHelper`
+  still use manual movement on xcb. Disable Frameless Window to use compositor decorations. Compositor decoration-
   preference negotiation is not implemented. Wayland/X11 snap and
   fractional-scale resize are native test items.
 
