@@ -70,6 +70,10 @@ public:
 
 signals:
     void waveformsChanged();
+    // Also emitted for repeated snapshots that leave the installed list unchanged.
+    void containerStatusReceived(const QString& name, const QString& version, bool removed);
+    // The radio sent its legacy installed list, whether or not it changed.
+    void installedListReceived();
     // clear() ran: the session ended, so no reply or list is coming for it.
     void cleared();
     // Only the environment of an existing container changed; the list, and any

@@ -354,10 +354,44 @@ void test_coalesceReEngage()
     report("coalesceReEngage is no-op when not Disengaging", !noop);
 }
 
+static void testLocalPlayback()
+{
+    ClientQuindarTone tone;
+    tone.prepare(48000);
+    tone.setEnabled(true);
+    tone.setDurationMs(100);
+    const auto audibleBlocks = [&] {
+        int count = 0;
+        for (int i = 0; i < 300; ++i) {
+            float samples[960]{};
+            tone.processSidetone(samples, 480, 48000);
+            if (std::ranges::any_of(samples, [](float v) { return std::abs(v) > 0.001f; })) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    for (bool intro : {true, true, false}) {
+        tone.audition(intro);
+        report("preview plays once without TX", audibleBlocks() == 10 && tone.phase() == Phase::Idle);
+    }
+    tone.startIntro();
+    report("stalled intro plays once", audibleBlocks() == 10 && tone.phase() == Phase::Engaging);
+    tone.startOutro();
+    report("stalled outro plays once", audibleBlocks() == 10 && tone.phase() == Phase::Disengaging);
+    tone.forceIdle();
+    tone.setEnabled(false);
+    tone.audition(true);
+    report("disabled preview is silent", audibleBlocks() == 0);
+    tone.setEnabled(true);
+    report("disabled preview is discarded", audibleBlocks() == 0);
+}
+
 int main()
 {
     std::printf("Running ClientQuindarTone test harness…\n\n");
 
+    testLocalPlayback();
     test_disabledIsBypass();
     test_phaseTransitionsCorrectly();
     test_introToneFrequency();

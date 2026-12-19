@@ -3,6 +3,7 @@
 #include "CanonIndicators.h"
 #include "CanonMessageBox.h"
 #include "CanonTableStyle.h"
+#include "ReceiverDaxCombo.h"
 #include "ScopedChildWidget.h"
 
 #include "core/TailnetShimTokenStore.h"
@@ -27,6 +28,8 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <initializer_list>
 
 namespace AetherSDR {
 
@@ -256,12 +259,8 @@ WsprConfigureWindow::WsprConfigureWindow(RadioModel* model, QWidget* parent)
         m_depthCombo->addItem(depthLabels.value(i), wspr::depths().at(i));
         m_depthCombo->setItemData(i, depthTips.value(i), Qt::ToolTipRole);
     }
-    m_daxCombo = new QComboBox(body);
-    m_daxCombo->setAccessibleName(tr("DAX channel"));
-    m_daxCombo->setAccessibleDescription(tr("The DAX audio channel the receiver uses for its own slice."));
-    for (int ch = 1; ch <= 4; ++ch) {
-        m_daxCombo->addItem(QString::number(ch), ch);
-    }
+    m_daxCombo = new ReceiverDaxCombo(tr("The DAX audio channel the receiver uses for its own slice."), body);
+    fillDaxChannels();
     addKey(rgrid, 0, 0, tr("BAND"), m_bandCombo);
     addKey(rgrid, 0, 2, tr("ANTENNA"), m_antennaCombo);
     addKey(rgrid, 1, 0, tr("DECODE DEPTH"), m_depthCombo);
@@ -363,8 +362,17 @@ WsprConfigureWindow::WsprConfigureWindow(RadioModel* model, QWidget* parent)
     auto changed = [this] { updateControls(); };
     connect(m_callsignEdit, &QLineEdit::textChanged, this, changed);
     connect(m_gridEdit, &QLineEdit::textChanged, this, changed);
-    for (QComboBox* c : {m_bandCombo, m_antennaCombo, m_depthCombo, m_daxCombo}) {
+    for (QComboBox* c : std::initializer_list<QComboBox*>{m_bandCombo, m_antennaCombo, m_depthCombo, m_daxCombo}) {
         connect(c, &QComboBox::currentIndexChanged, this, changed);
+    }
+    if (m_model) {
+        auto refill = [this] {
+            fillDaxChannels();
+            updateControls();
+        };
+        connect(m_model, &RadioModel::infoChanged, this, refill);
+        connect(m_model, &RadioModel::reservedDaxChanged, this, refill);
+        connect(m_model, &RadioModel::connectionStateChanged, this, [this](bool) { closeIfSessionEnded(); });
     }
     connect(m_hopCheck, &QCheckBox::toggled, this, changed);
     connect(m_graySpin, &QSpinBox::valueChanged, this, changed);
@@ -380,13 +388,17 @@ WsprConfigureWindow::WsprConfigureWindow(RadioModel* model, QWidget* parent)
         if (!newToken.isEmpty()) {
             m_token = newToken;
             m_claimed = true;
+            m_tokenSaving = true;
             TailnetShimTokenStore::save(m_radioSerial, newToken, this,
                                         [this](bool persisted, const QString& error) {
+                m_tokenSaving = false;
                 if (!persisted) {
                     setMessage(tr("Saved. This computer couldn't store the receiver's admin token (%1), "
                                   "so after a restart it can no longer change these settings.").arg(error),
                                QStringLiteral("error"));
+                    return;
                 }
+                closeIfSessionEnded();
             }, TailnetShimTokenStore::Entry::Wspr);
         }
         showConfig(config, true);
@@ -396,6 +408,7 @@ WsprConfigureWindow::WsprConfigureWindow(RadioModel* model, QWidget* parent)
             return;
         }
         setMessage(tr("Saved on the radio."), QStringLiteral("ok"));
+        closeIfSessionEnded();
     });
     connect(m_client, &WsprAgentClient::requestFailed, this,
             [this](const QString& operation, const QString& message, bool unauthorized) {
@@ -483,7 +496,8 @@ void WsprConfigureWindow::showConfig(const WsprConfig& c, bool claimed)
     }
     m_antennaCombo->setCurrentIndex(ant);
     m_depthCombo->setCurrentIndex(qMax(0, m_depthCombo->findData(c.depth)));
-    m_daxCombo->setCurrentIndex(qMax(0, m_daxCombo->findData(c.daxChannel)));
+    fillDaxChannels();
+    m_daxCombo->setCurrentIndex(m_daxCombo->findData(c.daxChannel));
     m_hopCheck->setChecked(c.hopping);
     m_graySpin->setValue(c.grayMinutes);
     for (int p = 0; p < WsprConfig::PeriodCount; ++p) {
@@ -563,7 +577,7 @@ WsprConfig WsprConfigureWindow::collect() const
     c.band = m_bandCombo->currentData().toString();
     c.rxant = m_antennaCombo->currentData().toString();
     c.depth = m_depthCombo->currentData().toString();
-    c.daxChannel = m_daxCombo->currentData().toInt();
+    c.daxChannel = m_daxCombo->channel(c.daxChannel);
     c.hopping = m_hopCheck->isChecked();
     c.grayMinutes = m_graySpin->value();
     for (int p = 0; p < WsprConfig::PeriodCount; ++p) {
@@ -685,6 +699,30 @@ void WsprConfigureWindow::endUpdate(const QString& message, const QString& tone)
     m_busy = false;
     setMessage(message, tone);
     updateControls();
+    if (tone != QLatin1String("error")) {
+        closeIfSessionEnded();   // a failure is left on screen
+    }
+}
+
+void WsprConfigureWindow::closeIfSessionEnded()
+{
+    // The receiver's address and token are this radio's, so the window ends
+    // with its session rather than edit another radio's receiver. closeEvent()
+    // refuses while a save or an Update is in flight, and storing a new admin
+    // token finishes first too; a success runs this again, and a failure is
+    // left on screen.
+    if (m_model && !m_model->isConnected() && !m_tokenSaving) {
+        close();
+    }
+}
+
+void WsprConfigureWindow::fillDaxChannels()
+{
+    // The receiver doesn't step down from a refused channel, so its own is
+    // the saved one.
+    const int saved = m_loaded ? m_loaded->daxChannel : 0;
+    m_daxCombo->fill(wspr::daxChoices(saved, m_model ? m_model->maxSlices() : 0), saved, saved,
+                     [this](int channel) { return m_model ? m_model->daxChannelReservedBy(channel) : QString(); });
 }
 
 }  // namespace AetherSDR

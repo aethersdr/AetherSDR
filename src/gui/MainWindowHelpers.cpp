@@ -179,8 +179,7 @@ QString buildNetworkTooltip(const RadioModel& model,
         "<html><body>"
         // Dark background so the fixed light foreground colors below stay
         // legible regardless of the platform/theme tooltip base color (the
-        // status-bar tooltip has no global QToolTip palette). Matches the
-        // pairing used in PropDashboardDialog.
+        // status-bar tooltip has no global QToolTip palette).
         "<table width='%1' bgcolor='#102131' cellspacing='0' cellpadding='3'>"
         "<tr>"
         "<td colspan='2'>"

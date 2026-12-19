@@ -58,6 +58,7 @@
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
+#include "Lp500MeterApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
 #include "Kxpa100Applet.h"
@@ -133,9 +134,9 @@ void MainWindow::wireStatusBarMessages()
                        " qproperty-activityDotColor: {{color.canon.cyan}}; background: {{color.background.1}}; font-size: 12px;"
                        " border: 1px solid {{color.background.2}}; border-radius: 4px; }"));
     connect(&m_radioModel.transmitModel(), &TransmitModel::atuTuneFailed,
-            this, [this](ATUStatus, const QString& detail) {
-                statusBar()->showMessage(
-                    tr("ATU Tune Failed - %1").arg(detail), 5000);
+            messageOverlay, [messageOverlay](ATUStatus, const QString& detail) {
+                messageOverlay->showFaultMessage(
+                    MainWindow::tr("ATU Tune Failed - %1").arg(detail), 5000);
             });
     // The transmit time-out's warning (RFC #7021): the model raises the
     // panadapter notice; this is its short audible cue on this computer.
@@ -2053,9 +2054,12 @@ void MainWindow::refreshTunerPortFrequency()
         ? m_radioModel.txSlice() : nullptr;
     int kpaBand = -1;
     QString kpaSource;
+    // Repeater duplex left set outside FM still moves the TX frequency (#7702).
+    const bool duplexAllModes = kpaTx
+        && m_radioModel.backendCapabilities().vfoWideRepeaterDuplex.has_value();
     if (kpaTx && m_bandPlanMgr) {
         const double mhz = kpaTx->frequency()
-            + ((kpaTx->mode() == "FM" || kpaTx->mode() == "NFM") ? kpaTx->txOffsetFreq() : 0.0)
+            + kpaTx->effectiveTxOffsetMhz(duplexAllModes)
             + (kpaTx->xitOn() ? kpaTx->xitFreq() / 1.0e6 : 0.0);
         static constexpr double windows[][2] = {
             {1.5, 2.5}, {3.0, 4.5}, {5.0, 5.6}, {6.5, 7.5}, {9.8, 10.4},
@@ -2074,7 +2078,7 @@ void MainWindow::refreshTunerPortFrequency()
     std::optional<int> kpa1500Khz;
     if (kpaTx) {
         const double mhz = kpaTx->frequency()
-            + ((kpaTx->mode() == "FM" || kpaTx->mode() == "NFM") ? kpaTx->txOffsetFreq() : 0.0)
+            + kpaTx->effectiveTxOffsetMhz(duplexAllModes)
             + (kpaTx->xitOn() ? kpaTx->xitFreq() / 1.0e6 : 0.0);
         m_kat500Model.setEffectiveTxFrequencyHz(qRound64(mhz * 1.0e6));
         kpa1500Khz = static_cast<int>(qRound64(mhz * 1.0e3));
@@ -2770,6 +2774,8 @@ void MainWindow::onSliceAdded(SliceModel* s)
             [this](const QString&) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::xitChanged, this, [this](bool, int) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::txOffsetFreqChanged, this, [this](double) { refreshTunerPortFrequency(); });
+    connect(s, &SliceModel::repeaterOffsetDirChanged, this,
+            [this](const QString&) { refreshTunerPortFrequency(); });
     connect(s, &SliceModel::modeChanged, this, [this](const QString&) { refreshTunerPortFrequency(); });
     refreshTunerPortFrequency();
 
@@ -6885,6 +6891,7 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
     w->setAntennaList(m_radioModel.antennaList());
     w->setTransmitModel(&m_radioModel.transmitModel());
     applyTuningIndicator(); // a new or moved flag of the active slice gets the bar
+    applyZeroBeatAvailability();
 }
 
 void MainWindow::applyTuningIndicator()
@@ -6905,6 +6912,36 @@ void MainWindow::applyTuningIndicator()
     if (target) {
         target->setReading(m_tuningIndicator->reading());
     }
+}
+
+void MainWindow::applyZeroBeatAvailability()
+{
+    // Same test as the zeroBeatRequested handler: no decoder pitch, no retune.
+    QString reason;
+    if (m_cwDecoder.estimatedPitch() <= 0.0f) {
+        if (!CwDecodeSettings::rxEnabled()) {
+            reason = tr("Zero Beat needs the CW decoder: Decode RX is off in Radio Setup → Phone & CW");
+        } else if (!m_cwDecoder.isRunning()) {
+            reason = tr("Zero Beat needs the CW decoder, which is closed; "
+                        "change the mode away from CW and back to reopen it");
+        } else {
+            reason = tr("Zero Beat needs a CW tone; the decoder has not measured one yet");
+        }
+    }
+    // Zero Beat acts on the active slice only, so only that flag is told.
+    SliceModel* s = activeSlice();
+    SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
+    VfoWidget* target = sw ? sw->vfoWidget(s->sliceId()) : nullptr;
+    // A reconnect can reclaim the same flag without another sliceAdded.
+    // Keep its reason while the slice is temporarily outside the live map.
+    if (!target) {
+        return;
+    }
+    if (m_zeroBeatFlag && m_zeroBeatFlag != target) {
+        m_zeroBeatFlag->setZeroBeatUnavailableReason({});
+    }
+    m_zeroBeatFlag = target;
+    target->setZeroBeatUnavailableReason(reason);
 }
 
 // wireActiveVfoSignals removed — NR2/RN2/RADE are now wired permanently
@@ -7147,6 +7184,7 @@ void MainWindow::wireMeters()
         m_rfkitConn.setAutoReconnect(ar);
         m_trioModel.setAutoReconnect(ar);
         m_lpMeterConn.setAutoReconnect(ar);
+        m_lp500Conn.setAutoReconnect(ar);
         m_kpa500Conn.setAutoReconnect(
             ar && PeripheralSettings::autoConnect(QStringLiteral("kpa500")));
         m_kat500Model.setAutoReconnect(ar && PeripheralSettings::autoConnect(QStringLiteral("kat500")));
@@ -8199,6 +8237,34 @@ void MainWindow::wireMeters()
         }
 #endif
     }
+
+    // ── LP-500 / LP-700 station monitor — USB HID ─────────────────────────────
+    // See docs/architecture/lp-500-wattmeter-design.md. Signals first, the
+    // saved-connection trigger last, as for the LP-100A above.
+    connect(&m_lp500Conn, &Lp500Connection::connected, this, [this]() {
+        auto* lp = m_appletPanel->lp500MeterApplet();
+        lp->setSource(m_lp500Conn.description());
+        lp->setConnected(true);
+        m_appletPanel->setLp500Visible(true);
+    });
+    connect(&m_lp500Conn, &Lp500Connection::disconnected, this, [this]() {
+        m_appletPanel->lp500MeterApplet()->setConnected(false);
+        m_appletPanel->setLp500Visible(false);
+    });
+    connect(&m_lp500Conn, &Lp500Connection::readingUpdated, this,
+            [this](const AetherSDR::Lp500::Reading& r) {
+        m_appletPanel->lp500MeterApplet()->setReading(r);
+    });
+    // Link up, meter silent: the tile stays and says NO DATA.
+    connect(&m_lp500Conn, &Lp500Connection::dataFlowingChanged, this, [this](bool flowing) {
+        m_appletPanel->lp500MeterApplet()->setDataFlowing(flowing);
+    });
+    connect(m_appletPanel->lp500MeterApplet(), &Lp500MeterApplet::stepChannelRequested,
+            &m_lp500Conn, &Lp500Connection::stepChannel);
+    connect(m_appletPanel->lp500MeterApplet(), &Lp500MeterApplet::stepRangeRequested,
+            &m_lp500Conn, &Lp500Connection::stepRange);
+    // The saved-connection trigger is in wireExternalControllers(): the meter's
+    // USB I/O runs on the ExtControllers thread, which is created there.
 
     // ── Elecraft KPA500 amplifier — serial or raw TCP, no FlexRadio relay ──────────
     // See docs/architecture/elecraft-kpa500-kat500-design.md. Wire ALL signals

@@ -115,8 +115,17 @@ For any MQTT-connected antenna switch (Node-RED, ESP32, Raspberry Pi, …):
 |-------|-------|
 | **Host** / **Port** | Broker address; port defaults to 1883 |
 | **User** / **Password** | Optional; leave blank for unauthenticated brokers |
-| **TLS**: **Use TLS** | Encrypt the connection |
+| **TLS**: **Use TLS** | Require encryption when connecting to the broker |
 | **CA cert** | Optional CA certificate file (**Browse...**); blank uses the system CA bundle |
+
+When both **User** and **Password** are configured for a non-loopback broker with **Use TLS** off,
+the **Broker** tab warns that the password can be sent without encryption.
+The **MQTT** applet shows the same warning when it attempts that connection.
+
+The Linux AppImage, macOS DMG and Windows installer ship without MQTT TLS.
+If **Use TLS** is checked, including in saved settings, these builds show
+**MQTT TLS is unavailable in this build** and refuse the connection.
+To use an encrypted connection, choose a build with MQTT TLS support.
 
 **Subscriptions**: a table of **Topic** and **Display** with **Add** / **Remove**. Ticking **Display** shows that topic's latest value on the panadapter. Below it, **Internal AetherSDR Topics** lists the built-in subscribe topics with an enable for each.
 
@@ -168,6 +177,21 @@ These built-in topics are off by default.
 The build has no keychain support, so the password is kept for the current session only.
 
 1. Enter the password again in **Settings → MQTT...**, or use a build with keychain support.
+
+### The applet shows "Keychain unavailable: password not loaded"
+
+The OS keychain reported an error while reading the broker password. MQTT turns off instead of connecting without the password. It stays enabled in your settings, so the next launch tries again.
+
+This only happens when a **User** is set. Without one, no password is sent, so MQTT connects to a broker that needs no login even when the keychain can't be read.
+
+1. Unlock the keychain, or allow AetherSDR access when your system asks.
+2. Click the MQTT applet's button, which reads **Off**, to turn MQTT back on. AetherSDR reads the keychain again and connects.
+
+On GNOME Keyring, dismissing the unlock prompt can look like a missing
+password. In that case MQTT can attempt to connect without a password.
+Unlock the keyring and reopen **Settings → MQTT...** to load the password,
+then click **Apply**. Leaving an empty password field untouched does not
+delete the stored password.
 
 ## See also
 

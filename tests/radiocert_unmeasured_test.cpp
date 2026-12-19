@@ -1,8 +1,9 @@
 // radiocert must not report a reading it never took (#7083, #7084).
 //
 // Socket-free: the stages run against a RadioModel with a backend installed for
-// test and an AudioEngine that is constructed and never started. No
-// TxController is given, so every key is refused and nothing can transmit.
+// test and an AudioEngine that is constructed and never started. The backend
+// never starts a transport, so every key is refused and nothing can transmit,
+// including in the one case that gives the run a TxController.
 
 #include "core/RadioCertification.h"
 #include "core/AudioEngine.h"
@@ -11,6 +12,7 @@
 #include "core/PcmFrame.h"
 #include "models/MeterModel.h"
 #include "models/RadioModel.h"
+#include "models/TxController.h"
 #include "TestSettingsProfile.h"
 
 #include <QCoreApplication>
@@ -22,6 +24,7 @@
 #include <QTimer>
 #include <QVector>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <optional>
@@ -82,7 +85,15 @@ void check(bool condition, const char* message)
 class IdleBackend final : public hl2::Hl2Backend {
 public:
     bool linked{true};
+    std::optional<bool> transmitCapability;
+
     bool isConnected() const override { return linked; }
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities caps = hl2::Hl2Backend::capabilities();
+        caps.canTransmit = transmitCapability.value_or(caps.canTransmit);
+        return caps;
+    }
 };
 
 QJsonObject stageNamed(const RadioCertification& cert, const QString& id)
@@ -92,6 +103,85 @@ QJsonObject stageNamed(const RadioCertification& cert, const QString& id)
             return v.toObject();
     }
     return {};
+}
+
+class RfPowerProbeBackend final : public hl2::Hl2Backend {
+public:
+    explicit RfPowerProbeBackend(bool txCapable) : m_txCapable(txCapable) {}
+    bool linked{true};
+    bool isConnected() const override { return linked; }
+    RadioCapabilities capabilities() const override
+    {
+        RadioCapabilities result = Hl2Backend::capabilities();
+        result.canTransmit = m_txCapable;
+        return result;
+    }
+
+private:
+    bool m_txCapable;
+};
+
+void testRunRfPowerOwnership()
+{
+    using Phase = RadioCertification::Phase;
+    const auto run = [](Phase phase, bool canTransmit, bool replaceBackend, int operatorPower) {
+        QList<int> writes;
+        RadioModel radio;
+        radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(canTransmit), QStringLiteral("hl2"));
+        auto& tx = radio.transmitModel();
+        tx.setRfPower(80);
+
+        QObject::connect(&tx, &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int power) { writes.append(power); });
+        if (replaceBackend || operatorPower >= 0) {
+            QTimer::singleShot(0, &radio, [&] {
+                if (replaceBackend) {
+                    radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(true), QStringLiteral("hl2"));
+                }
+                if (operatorPower >= 0) { tx.setRfPower(operatorPower); }
+            });
+        }
+        RadioCertification cert(&radio, nullptr);
+        RadioCertification::Options options;
+        options.phase = phase;
+        options.maxRfPowerPercent = 25;
+        cert.run(options);
+        return writes;
+    };
+
+    check(run(Phase::Tune, true, false, -1).isEmpty(), "tune never writes RF power");
+    check(run(Phase::Rx, true, false, -1).isEmpty(), "rx never writes RF power");
+    check(run(Phase::Meters, false, false, -1).isEmpty(), "RX-only meters never writes RF power");
+    check(run(Phase::Tx, true, false, -1) == QList<int>{25, 80},
+          "tx clamps and restores its own RF power");
+    check(run(Phase::Tx, true, false, 25) == QList<int>{25, 25},
+          "a same-value operator command supersedes the clamp");
+    check(run(Phase::Tx, true, false, 55) == QList<int>{25, 55},
+          "tx leaves a newer operator RF power intact");
+    check(run(Phase::Tx, true, true, -1) == QList<int>{25},
+          "tx does not restore old RF power into a replacement backend");
+}
+
+void testSidebandRfPowerOwnership()
+{
+    for (const bool canTransmit : {false, true}) {
+        QList<int> writes;
+        RadioModel radio;
+        radio.setBackendForTest(std::make_unique<RfPowerProbeBackend>(canTransmit), QStringLiteral("hl2"));
+        auto& tx = radio.transmitModel();
+        tx.setRfPower(80);
+        QObject::connect(&tx, &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int power) { writes.append(power); });
+        if (canTransmit) {
+            QTimer::singleShot(0, &radio, [&] { tx.setRfPower(55); });
+        }
+        AudioEngine audio;
+        RadioCertification cert(&radio, &audio);
+        RadioCertificationTestAccess::sideband(cert, {});
+        check(canTransmit ? writes == QList<int>{5, 55} : writes.isEmpty(),
+              canTransmit ? "sideband cleanup leaves a newer RF power intact"
+                          : "RX-only sideband never writes RF power");
+    }
 }
 
 void defineMeter(MeterModel& meters, int idx, const char* src, const char* name,
@@ -187,6 +277,247 @@ void testMeterScaleJudgement()
     }
 }
 
+void testMetersWithoutTransmitPermission()
+{
+    for (bool backendCanTransmit : {false, true}) {
+        RadioModel radio;
+        auto backend = std::make_unique<IdleBackend>();
+        backend->transmitCapability = backendCanTransmit;
+        radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+        check(radio.isConnected() && radio.backendCanTransmit() == backendCanTransmit,
+              "fixture: connected backend has the intended transmit capability");
+
+        // Defined and never fed, so the inventory has to say why it was not exercised.
+        defineMeter(radio.meterModel(), 1, "TX", "MICPEAK", "dBFS");
+
+        constexpr int kPower = 37;
+        constexpr int kMicGain = 27;
+        radio.transmitModel().setRfPower(kPower);
+        AudioEngine audio;
+        audio.setPcMicGain(kMicGain);
+        bool touchedTxSettings = false;
+        QTimer monitor;
+        QObject::connect(&monitor, &QTimer::timeout, &radio, [&] {
+            touchedTxSettings |= audio.pcMicGain() != kMicGain
+                || radio.transmitModel().rfPower() != kPower;
+        });
+        monitor.start(5);
+        // The timer only ticks while the run spins; an RF power write is caught
+        // where it happens.
+        QObject::connect(&radio.transmitModel(), &TransmitModel::rfPowerCommandIssued, &radio,
+                         [&](int) { touchedTxSettings = true; });
+
+        RadioCertification cert(&radio, &audio);
+        bool keyedByRun = false;
+        cert.setKeyObserver([&](bool on, const auto&, bool) { keyedByRun |= on; });
+        RadioCertification::Options options;
+        options.phase = RadioCertification::Phase::Meters;
+        options.settleMs = 30;
+        options.maxRfPowerPercent = 20;
+        const QJsonObject report = cert.run(options);
+        monitor.stop();
+
+        check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0 && !keyedByRun,
+              "meters without transmit permission makes no key attempt");
+        check(!touchedTxSettings && audio.pcMicGain() == kMicGain
+              && radio.transmitModel().rfPower() == kPower,
+              "receive-only meters leaves PC mic gain and RF power alone throughout");
+        check(stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+                  && stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+              "receive-only meters skips the transmit dial setup and preconditions");
+        const QString expectedReason = backendCanTransmit
+            ? QStringLiteral("transmit is not authorized for this run")
+            : QStringLiteral("the backend is receive-only");
+        const QJsonObject meterScale = stageNamed(cert, QStringLiteral("meter-scale"));
+        check(meterScale.value(QStringLiteral("status")).toString() == QStringLiteral("skipped")
+                  && meterScale.value(QStringLiteral("observation")).toString() == expectedReason
+                  && meterScale.value(QStringLiteral("measured")).toObject().isEmpty(),
+              "meter-scale reports skipped with its reason and no measurements");
+        const QJsonObject controlEffect = stageNamed(cert, QStringLiteral("control-effect"));
+        const QJsonObject effect = controlEffect.value(QStringLiteral("measured")).toObject();
+        check(!controlEffect.isEmpty() && !controlEffect.contains(QStringLiteral("status"))
+                  && !controlEffect.contains(QStringLiteral("concern"))
+                  && effect.value(QStringLiteral("micGainExercised")).toBool(true) == false
+                  && effect.value(QStringLiteral("micGainNotExercised")).toString() == expectedReason
+                  && !effect.contains(QStringLiteral("micGain100Dbfs")),
+              "control-effect skips only its keyed mic-gain half, with the reason");
+        check(effect.contains(QStringLiteral("rfGainExercised")),
+              "control-effect still runs its receive-only RF gain probe");
+        check(!stageNamed(cert, QStringLiteral("control-domain")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("front-end-interlock")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("squelch-scale")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("meter-inventory")).isEmpty(),
+              "the non-keying meter stages still report results");
+        const QString inventoryConcern = stageNamed(cert, QStringLiteral("meter-inventory"))
+                                             .value(QStringLiteral("concern")).toString();
+        check(inventoryConcern.contains(QStringLiteral("the keyed meter checks were skipped because ")
+                                        + expectedReason)
+                  && !inventoryConcern.contains(QStringLiteral("Re-run with drive up")),
+              "the inventory names the skip instead of advising more drive");
+    }
+}
+
+void testMetersWithTransmitPermissionKeepsKeyedStages()
+{
+    // Authorized: the keyed stages and their setup run. The backend never starts
+    // a transport, so every key is refused before anything leaves the process.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = true;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    radio.transmitModel().setRfPower(37);
+    AudioEngine audio;
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Meters;
+    options.settleMs = 30;
+    options.maxRfPowerPercent = 20;
+    const QJsonObject report = cert.run(options);
+
+    check(report.value(QStringLiteral("radio")).toObject()
+                  .value(QStringLiteral("rfPowerClampedFromPercent")).toInt(-1) == 37
+              && radio.transmitModel().rfPower() == 37,
+          "authorized meters clamps RF power for the run and restores it");
+    check(!stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+          "authorized meters establishes the transmit dial");
+    for (const QString& id : {QStringLiteral("meter-scale"), QStringLiteral("control-effect")}) {
+        const QJsonObject stage = stageNamed(cert, id);
+        check(!stage.isEmpty() && !stage.contains(QStringLiteral("status")),
+              "authorized meters runs the keyed stage");
+    }
+    const QJsonObject effect = stageNamed(cert, QStringLiteral("control-effect"))
+                                   .value(QStringLiteral("measured")).toObject();
+    check(effect.contains(QStringLiteral("micGain100Dbfs"))
+              && !effect.contains(QStringLiteral("micGainNotExercised")),
+          "authorized meters runs the mic-gain half of control-effect");
+}
+
+const QString kTxKeyedStages[] = {
+    QStringLiteral("dsp-liveness"), QStringLiteral("rf"), QStringLiteral("carrier-suppression"),
+    QStringLiteral("sideband"), QStringLiteral("lifecycle"),
+};
+
+void testTxWithoutTransmitCapability()
+{
+    // Capability, not permission: the run holds a valid controller and still
+    // attempts no key, because the backend reports it cannot transmit.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = false;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    constexpr int kPower = 37;
+    constexpr int kMicGain = 27;
+    radio.transmitModel().setRfPower(kPower);
+    AudioEngine audio;
+    audio.setPcMicGain(kMicGain);
+    bool touchedTxSettings = false;
+    QTimer monitor;
+    QObject::connect(&monitor, &QTimer::timeout, &radio, [&] {
+        touchedTxSettings |= audio.pcMicGain() != kMicGain
+            || radio.transmitModel().rfPower() != kPower;
+    });
+    monitor.start(5);
+    QObject::connect(&radio.transmitModel(), &TransmitModel::rfPowerCommandIssued, &radio,
+                     [&](int) { touchedTxSettings = true; });
+
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    bool keyedByRun = false;
+    cert.setKeyObserver([&](bool on, const auto&, bool) { keyedByRun |= on; });
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tx;
+    options.settleMs = 30;
+    options.maxRfPowerPercent = 20;
+    const QJsonObject report = cert.run(options);
+    monitor.stop();
+
+    check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0 && !keyedByRun,
+          "tx on a receive-only backend makes no key attempt");
+    check(!touchedTxSettings && audio.pcMicGain() == kMicGain
+              && radio.transmitModel().rfPower() == kPower
+              && report.value(QStringLiteral("radio")).toObject()
+                     .value(QStringLiteral("rfPowerClampedFromPercent")).isNull(),
+          "tx on a receive-only backend leaves PC mic gain and RF power alone throughout");
+    check(stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+              && stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+          "tx on a receive-only backend skips the transmit dial setup and preconditions");
+    for (const QString& id : kTxKeyedStages) {
+        const QJsonObject stage = stageNamed(cert, id);
+        check(stage.value(QStringLiteral("status")).toString() == QStringLiteral("skipped")
+                  && stage.value(QStringLiteral("observation")).toString()
+                         == QStringLiteral("the backend is receive-only")
+                  && stage.value(QStringLiteral("measured")).toObject().isEmpty(),
+              "tx keyed stage reports skipped with its reason and no measurements");
+    }
+}
+
+void testAllOnReceiveOnlyBackend()
+{
+    // all on a receive-only backend: tune files control-plane once, and nothing keys.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = false;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    AudioEngine audio;
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    bool keyedByRun = false;
+    cert.setKeyObserver([&](bool on, const auto&, bool) { keyedByRun |= on; });
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::All;
+    options.settleMs = 30;
+    const QJsonObject report = cert.run(options);
+
+    int controlPlanes = 0;
+    for (const QJsonValue& v : RadioCertificationTestAccess::stages(cert)) {
+        controlPlanes += v.toObject().value(QStringLiteral("id")).toString()
+                         == QLatin1String("control-plane");
+    }
+    check(report.value(QStringLiteral("keyRefusals")).toInt(-1) == 0 && !keyedByRun,
+          "all on a receive-only backend makes no key attempt");
+    check(controlPlanes == 1, "all on a receive-only backend files control-plane once");
+    for (const QString& id : kTxKeyedStages) {
+        check(stageNamed(cert, id).value(QStringLiteral("status")).toString()
+                  == QStringLiteral("skipped"),
+              "all on a receive-only backend skips the keyed tx stage");
+    }
+    check(stageNamed(cert, QStringLiteral("meter-scale")).value(QStringLiteral("status")).toString()
+              == QStringLiteral("skipped"),
+          "all on a receive-only backend skips meter-scale");
+}
+
+void testTxWithTransmitCapabilityKeepsKeyedStages()
+{
+    // Transmit-capable and authorized: every stage and its setup run as before.
+    // The fixture never starts a transport, so the keys are refused and counted.
+    RadioModel radio;
+    auto backend = std::make_unique<IdleBackend>();
+    backend->transmitCapability = true;
+    radio.setBackendForTest(std::move(backend), QStringLiteral("hl2"));
+    radio.transmitModel().setRfPower(37);
+    AudioEngine audio;
+    RadioCertification cert(&radio, &audio, std::make_shared<TxController>(&radio));
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tx;
+    options.settleMs = 30;
+    options.maxRfPowerPercent = 20;
+    const QJsonObject report = cert.run(options);
+
+    check(report.value(QStringLiteral("keyRefusals")).toInt(0) > 0,
+          "authorized tx attempts its keys");
+    check(report.value(QStringLiteral("radio")).toObject()
+                  .value(QStringLiteral("rfPowerClampedFromPercent")).toInt(-1) == 37
+              && radio.transmitModel().rfPower() == 37,
+          "authorized tx clamps RF power for the run and restores it");
+    check(!stageNamed(cert, QStringLiteral("control-plane")).isEmpty()
+              && !stageNamed(cert, QStringLiteral("preconditions")).isEmpty(),
+          "authorized tx establishes the transmit dial");
+    for (const QString& id : kTxKeyedStages) {
+        const QJsonObject stage = stageNamed(cert, id);
+        check(!stage.isEmpty() && !stage.contains(QStringLiteral("status")),
+              "authorized tx runs the keyed stage");
+    }
+}
+
 void testMeterScaleStage()
 {
     // The stage end to end: a 255.99 SWR from an earlier key, aged past the
@@ -256,9 +587,9 @@ struct AudioStages {
 AudioStages runAudioStages(bool feedAudio = false)
 {
     RadioModel radio;
-    auto* backend = new IdleBackend();
+    auto owned = std::make_unique<RfPowerProbeBackend>(true);
+    RfPowerProbeBackend* backend = owned.get();
     backend->linked = false;
-    std::unique_ptr<IRadioBackend> owned(static_cast<IRadioBackend*>(backend));
     radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
     const bool fixture = radio.automationApplySliceFixture(0, QStringLiteral("A"));
     backend->linked = true;
@@ -410,19 +741,214 @@ void testLifecycleKeyRefusedWithAudio()
           "refused key: lifecycle reports keyConfirmed false");
 }
 
+class SliceOwnershipBackend final : public hl2::Hl2Backend {
+public:
+    bool linked = true;
+    bool isConnected() const override { return linked; }
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+};
+
+void testRunLeavesOperatorRetuneIntact()
+{
+    RadioModel radio;
+    auto owned = std::make_unique<SliceOwnershipBackend>();
+    SliceOwnershipBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+    SliceDelta initial;
+    initial.frequency = 7.05;
+    initial.mode = QStringLiteral("LSB");
+    emit backend->sliceChanged(0, initial);
+    SliceModel* slice = radio.slice(0);
+    if (!slice) {
+        check(false, "retune fixture created slice 0");
+        return;
+    }
+
+    bool interrupted = false;
+    QObject::connect(slice, &SliceModel::frequencyCommandIssued, &radio, [&] {
+        if (interrupted) { return; }
+        interrupted = true;
+        QTimer::singleShot(0, &radio, [&] {
+            SliceDelta operatorTune;
+            operatorTune.frequency = 14.31;
+            emit backend->sliceChanged(0, operatorTune);
+            slice->setMode(QStringLiteral("AM"));
+        });
+    });
+    RadioCertification cert(&radio, nullptr);
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tune;
+    cert.run(options);
+    check(interrupted && std::abs(slice->frequency() - 14.31) < 1e-6,
+          "tune leaves an external radio frequency intact");
+    check(slice->mode() == QStringLiteral("AM"), "tune leaves a newer operator mode intact");
+    const QJsonObject restored = stageNamed(cert, QStringLiteral("restore"));
+    check(restored.value(QStringLiteral("concern")).toString().contains(QStringLiteral("operator")),
+          "tune reports why cleanup skipped the operator's frequency and mode");
+}
+
+void testRunLeavesReplacementSliceIntact()
+{
+    for (const int replacementKind : {0, 1, 2}) {
+        int newSliceWrites = 0;
+        RadioModel radio;
+        auto owned = std::make_unique<SliceOwnershipBackend>();
+        SliceOwnershipBackend* backend = owned.get();
+        radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+        SliceDelta initial;
+        initial.frequency = 7.05;
+        initial.mode = QStringLiteral("LSB");
+        emit backend->sliceChanged(0, initial);
+        SliceModel* slice = radio.slice(0);
+        if (!slice) {
+            check(false, "replacement fixture created slice 0");
+            return;
+        }
+
+        bool replaced = false;
+        QObject::connect(slice, &SliceModel::modeChangeRequested, &radio, [&](const QString& mode) {
+            if (mode != QStringLiteral("USB") || replaced) { return; }
+            replaced = true;
+            QTimer::singleShot(0, &radio, [&] {
+                if (replacementKind == 2) {
+                    backend->linked = false;
+                    QObject::connect(slice, &SliceModel::frequencyCommandIssued, &radio,
+                                     [&] { ++newSliceWrites; });
+                    QObject::connect(slice, &SliceModel::modeChangeRequested, &radio,
+                                     [&] { ++newSliceWrites; });
+                    return;
+                }
+                if (replacementKind == 1) {
+                    auto replacement = std::make_unique<SliceOwnershipBackend>();
+                    backend = replacement.get();
+                    radio.setBackendForTest(std::move(replacement), QStringLiteral("hl2"));
+                } else {
+                    emit backend->sliceRemoved(0);
+                }
+                SliceDelta other;
+                other.frequency = 14.19;
+                other.mode = QStringLiteral("DIGL");
+                emit backend->sliceChanged(0, other);
+                if (const SliceModel* newSlice = radio.slice(0)) {
+                    QObject::connect(newSlice, &SliceModel::frequencyCommandIssued, &radio,
+                                     [&] { ++newSliceWrites; });
+                    QObject::connect(newSlice, &SliceModel::modeChangeRequested, &radio,
+                                     [&] { ++newSliceWrites; });
+                }
+            });
+        });
+
+        RadioCertification cert(&radio, nullptr);
+        RadioCertification::Options options;
+        options.phase = RadioCertification::Phase::Rx;
+        cert.run(options);
+        if (replacementKind == 2) {
+            check(replaced && newSliceWrites == 0 && radio.slice(0) == slice,
+                  "disconnect leaves a retained slice untouched");
+            continue;
+        }
+        check(replaced && newSliceWrites == 0 && radio.slice(0)
+                  && std::abs(radio.slice(0)->frequency() - 14.19) < 1e-6
+                  && radio.slice(0)->mode() == QStringLiteral("DIGL"),
+              replacementKind == 1 ? "rx leaves slice 0 in the replacement session intact"
+                             : "rx leaves the replacement slice intact");
+    }
+}
+
+void testRunRestoresItsOwnSliceState()
+{
+    RadioModel radio;
+    auto owned = std::make_unique<SliceOwnershipBackend>();
+    SliceOwnershipBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+    SliceDelta initial;
+    initial.frequency = 7.05;
+    initial.mode = QStringLiteral("LSB");
+    emit backend->sliceChanged(0, initial);
+    RadioCertification cert(&radio, nullptr);
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tx;
+    cert.run(options);
+    check(radio.slice(0) && std::abs(radio.slice(0)->frequency() - 7.05) < 1e-6
+              && radio.slice(0)->mode() == QStringLiteral("LSB"),
+          "cleanup restores diagnostic-owned frequency and mode");
+    const QJsonObject report = stageNamed(cert, QStringLiteral("restore"))
+        .value(QStringLiteral("measured")).toObject();
+    check(report.value(QStringLiteral("frequency")).toString() == QStringLiteral("restore requested")
+              && report.value(QStringLiteral("mode")).toString() == QStringLiteral("restore requested"),
+          "the report records both restore requests");
+}
+
+class RefusingTuneBackend final : public hl2::Hl2Backend {
+public:
+    bool isConnected() const override { return true; }
+    void setSliceFrequency(int, double hz) override
+    {
+        if (hz < 100.0e6) {
+            QTimer::singleShot(0, this, [this] {
+                SliceDelta d;
+                d.frequency = acceptedHz / 1.0e6;
+                emit sliceChanged(0, d);
+            });
+            return;
+        }
+        acceptedHz = hz;
+    }
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    double acceptedHz = 145.5e6;
+};
+
+void testRefusedTuneIsNotAnOperatorRetune()
+{
+    RadioModel radio;
+    auto owned = std::make_unique<RefusingTuneBackend>();
+    RefusingTuneBackend* backend = owned.get();
+    radio.setBackendForTest(std::move(owned), QStringLiteral("hl2"));
+    SliceDelta initial;
+    initial.frequency = 145.5;
+    initial.mode = QStringLiteral("FM");
+    emit backend->sliceChanged(0, initial);
+    SliceModel* slice = radio.slice(0);
+    if (!slice) { check(false, "refused-tune fixture created slice 0"); return; }
+    RadioCertification cert(&radio, nullptr);
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tune;
+    options.frequencyMhz = 145.0;
+    cert.run(options);
+    check(std::abs(slice->frequency() - 145.5) < 1e-6,
+          "a refused tuning probe does not strand the dial on a diagnostic frequency");
+    check(stageNamed(cert, QStringLiteral("tuning")).value(QStringLiteral("measured")).toObject()
+              .contains(QStringLiteral("step3_3.7000MHz")),
+          "a refused tuning probe does not end the tuning stage");
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("radiocert-unmeasured-test"));
     QCoreApplication app(argc, argv);
+    testRefusedTuneIsNotAnOperatorRetune();
     check(profile.isValid(), "settings are isolated");
 
+    testRunLeavesOperatorRetuneIntact();
+    testRunLeavesReplacementSliceIntact();
+    testRunRestoresItsOwnSliceState();
     testCaptureRefused();
+    testRunRfPowerOwnership();
+    testSidebandRfPowerOwnership();
     testCaptureArmedButSilent();
     testLifecycleKeyRefusedWithAudio();
     testMeterScaleJudgement();
     testMeterScaleStage();
+    testMetersWithoutTransmitPermission();
+    testMetersWithTransmitPermissionKeepsKeyedStages();
+    testTxWithoutTransmitCapability();
+    testTxWithTransmitCapabilityKeepsKeyedStages();
+    testAllOnReceiveOnlyBackend();
     testDspLivenessRefused();
 
     std::printf("\n%d checks failed\n", failures);

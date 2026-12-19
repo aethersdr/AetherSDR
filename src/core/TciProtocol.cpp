@@ -7,6 +7,7 @@
 #include "core/backends/RadioCapabilities.h"
 #include "models/MeterModel.h"
 #include "models/RadioModel.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "models/PanadapterModel.h"
 #include "models/TransmitModel.h"
@@ -1669,6 +1670,16 @@ QString TciProtocol::cmdRxApfEnable(const QStringList& args, bool isSet)
     if (args.size() < 2) return {};
     bool on = false;
     if (!argToBool(args, 1, on)) return {};
+    // ON needs the radio's peaking filter and a CW slice, the control actions'
+    // rule. A refusal leaves the slice alone and tells peers its real state,
+    // as mon_enable does; OFF is always accepted.
+    if (on && m_model
+        && !receiveDspActionAvailable(m_model->backendCapabilities(),
+                                      ReceiveDspControl::Feature::Apf, s->mode())) {
+        m_pendingNotification = QStringLiteral("rx_apf_enable:%1,%2;")
+                                    .arg(trx).arg(s->apfOn() ? "true" : "false");
+        return {};
+    }
     QMetaObject::invokeMethod(s, [s, on]() { s->setApf(on); },
                               Qt::QueuedConnection);
 

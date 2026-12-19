@@ -782,8 +782,10 @@ void DStarModemPage::refreshService()
         && (active || (m_radio->isConnected() && model.helperAvailable())));
 
     const bool lockServiceFields = active || stopping;
-    m_deviceCombo->setEnabled(!lockServiceFields && m_deviceCombo->count() > 0
-                              && !m_deviceCombo->currentData().toString().isEmpty());
+    // The picker can include one empty placeholder before the serial ports.
+    const bool hasDeviceChoice = m_deviceCombo->count() > 1
+        || !m_deviceCombo->currentData().toString().isEmpty();
+    m_deviceCombo->setEnabled(!lockServiceFields && hasDeviceChoice);
     m_refreshDevicesButton->setEnabled(!lockServiceFields);
     m_executableEdit->setReadOnly(lockServiceFields);
     m_browseButton->setEnabled(!lockServiceFields);

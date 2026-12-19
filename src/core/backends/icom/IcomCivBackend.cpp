@@ -4,6 +4,8 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QHostAddress>
+#include <QHostInfo>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QScopeGuard>
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -61,6 +64,10 @@ Q_LOGGING_CATEGORY(lcIcomCiv, "aether.icom.civ")
 constexpr int kMeterTickMs = 10;
 constexpr int kLinkTickMs = 1000;
 constexpr qint64 kStateFreshMs = 5000;
+constexpr RadioCapabilities::CwKeyerControl kIcomCwLimits{
+    .minimumWpm = 6, .maximumWpm = 48, .minimumPitchHz = 300, .maximumPitchHz = 900};
+constexpr int kIcomCwSpeedSpan = kIcomCwLimits.maximumWpm - kIcomCwLimits.minimumWpm;
+constexpr int kIcomCwPitchSpan = kIcomCwLimits.maximumPitchHz - kIcomCwLimits.minimumPitchHz;
 constexpr int kTunerRetrySlots = 20;
 constexpr double kPanDragDeadZoneFraction = 0.01;
 constexpr int kScopeEdgeHoldMs = 1000;
@@ -184,11 +191,29 @@ const FmRepeaterProfile* ctcssRxProfileFor(const IcomModel* model) noexcept
         return nullptr;
     }
     const IcomModelProfile& profile = profileFor(*model);
+    // Only the Extended dialect encodes receive access in 16 5D.
     if (!profile.supports(IcomFeature::FmRepeaterCtcssRx) || !profile.fmRepeater
+        || profile.fmRepeater->dialect != FmRepeaterDialect::Extended
         || !profile.fmRepeater->hasTxCtcss || !profile.fmRepeater->hasRxCtcss) {
         return nullptr;
     }
     return &*profile.fmRepeater;
+}
+
+const MemoryProfile* recallableMemoryProfile(const IcomModel* model) noexcept
+{
+    if (!model) {
+        return nullptr;
+    }
+    const auto& memory = profileFor(*model).memory;
+    // IC-7851 import requires native D1/D2/D3 recall. The current
+    // MemoryRecallDetails carries only a boolean DATA flag.
+    return memory && memory->dialect != MemoryDialect::Ic7851 ? &*memory : nullptr;
+}
+
+bool hasThirtyDbCompression(MeterCalibration calibration) noexcept
+{
+    return calibration == MeterCalibration::Ic7300Mk2 || calibration == MeterCalibration::Ic7851;
 }
 
 bool supportsTransmitFrequencyCheck(const IcomModel* model) noexcept
@@ -264,6 +289,10 @@ SquelchLevelScale measuredSquelchScale(const SquelchScaleProfile& profile)
 IcomCivBackend::IcomCivBackend(QObject* parent)
     : IRadioBackend(parent), m_model(&unknownModel())
 {
+    m_lookupHost = [this](const QString& host, HostReply reply) {
+        return QHostInfo::lookupHost(host, this, std::move(reply));
+    };
+    m_abortHostLookup = &QHostInfo::abortHostLookup;
     m_clock.start();
     m_diagnosticInstanceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
 
@@ -280,6 +309,7 @@ qint64 IcomCivBackend::nowMs() const
 
 IcomCivBackend::~IcomCivBackend()
 {
+    cancelPendingHostLookup();
     finishAx25PostResampleCapture();
     terminateScheduler(IcomCivScheduler::TerminalOutcome::Cancelled,
                        SchedulerWaiterOutcome::Cancelled);
@@ -350,11 +380,23 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.cwTextKeyerName = QStringLiteral("CWK");
     c.cwTextMinWpm = profile.cwTextKeyer ? profile.cwTextKeyer->minWpm : 6;
     c.cwTextMaxWpm = profile.cwTextKeyer ? profile.cwTextKeyer->maxWpm : 48;
-    c.cwSpeedMinWpm = 6;
-    c.cwSpeedMaxWpm = 48;
-    c.cwPitchMinHz = 300;
-    c.cwPitchMaxHz = 900;
-    c.cwPitchStepHz = profile.cwPitchStepHz > 1 ? profile.cwPitchStepHz : 10;
+    RadioCapabilities::CwKeyerControl cw = kIcomCwLimits;
+    if (profile.cwPitchStepHz > 1) {
+        cw.pitchStepHz = profile.cwPitchStepHz;
+    }
+    c.cwSpeedMinWpm = cw.minimumWpm;
+    c.cwSpeedMaxWpm = cw.maximumWpm;
+    c.cwPitchMinHz = cw.minimumPitchHz;
+    c.cwPitchMaxHz = cw.maximumPitchHz;
+    c.cwPitchStepHz = cw.pitchStepHz;
+    if (profile.supports(IcomFeature::CwKeyerControls)) {
+        c.receiveCwPitchControl = ReceiveCwPitchControl{
+            SliceFrequencyControl::Authority::Unknown, cw.minimumPitchHz,
+            cw.maximumPitchHz, cw.pitchStepHz};
+        if (c.canTransmit) {
+            c.cwKeyerControl = cw;
+        }
+    }
     c.cwTextMaxMessageChars = profile.cwTextKeyer
         ? profile.cwTextKeyer->maxMessageChars : 30;
     c.cwTextAllowedCharacters =
@@ -395,6 +437,11 @@ RadioCapabilities IcomCivBackend::capabilities() const
     }
     const FmRepeaterProfile* repeaterProfile = basicFmProfileFor(m_model);
     c.hasFmRepeaterOffset = repeaterProfile && repeaterProfile->hasDuplex;
+    // CI-V 0F is read in every mode and the radio applies it in every mode (#7702).
+    c.vfoWideRepeaterDuplex = c.hasFmRepeaterOffset
+        ? std::optional<RadioCapabilities::VfoWideRepeaterDuplex>(
+              RadioCapabilities::VfoWideRepeaterDuplex{QStringLiteral("CI-V 0F")})
+        : std::nullopt;
     if (ctcssRxProfileFor(m_model)) {
         c.fmTonePresentation = FmTonePresentation::Ctcss;
         const FmRepeaterProfile* fm = extendedFmReadbackProfileFor(m_model);
@@ -476,7 +523,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
 
     c.hasDownwardExpander = false;
     c.alcMeterUnit = QStringLiteral("Percent");
-    c.compressionMaximumDb = profile.meters.calibration == MeterCalibration::Ic7300Mk2
+    c.compressionMaximumDb = hasThirtyDbCompression(profile.meters.calibration)
         ? 30.0f : 25.0f;
     c.hasAgcThreshold = false;
     c.agcModes = profile.selectedBandDualwatch ? QStringList{}
@@ -556,8 +603,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.hasMultiClientSessions = false;
     c.alwaysUseClientSideSpots = true;
     c.hasRadioSideWaterfallAutoBlack = false;
-    const MemoryProfile* memory = m_model && profileFor(*m_model).memory
-        ? &*profileFor(*m_model).memory : nullptr;
+    const MemoryProfile* memory = recallableMemoryProfile(m_model);
     c.persistsMemories = false;
     c.canWriteMemories = false;
     c.canApplyMemories = false;
@@ -607,9 +653,10 @@ void IcomCivBackend::publishCapabilities()
     emit capabilitiesChanged();
 }
 
-void IcomCivBackend::publishIdentity()
+void IcomCivBackend::publishIdentity(const QHostAddress& peer)
 {
     RadioDelta r;
+    if (!peer.isNull()) { r.peerAddress = peer.toString(); }
     const QString modelName = QString::fromUtf8(m_model->name.data(),
                                                 static_cast<int>(m_model->name.size()));
     r.model = modelName;
@@ -733,6 +780,37 @@ int IcomCivBackend::activeTxBandwidthItem() const
     }
 }
 
+void IcomCivBackend::cancelPendingHostLookup()
+{
+    if (m_pendingHostLookupId >= 0) {
+        m_abortHostLookup(m_pendingHostLookupId);
+        m_pendingHostLookupId = -1;
+    }
+}
+
+void IcomCivBackend::startSession(const IcomSession::Params& params,
+                                  std::uint64_t sessionGeneration)
+{
+    m_session = std::make_unique<IcomSession>();
+    connect(m_session.get(), &IcomSession::connected, this, &IcomCivBackend::onSessionConnected);
+    connect(m_session.get(), &IcomSession::disconnected, this,
+            &IcomCivBackend::onSessionDisconnected);
+    connect(m_session.get(), &IcomSession::civFrameReady, this,
+            [this, sessionGeneration](const CivFrame& frame) {
+                onCivFrame(frame, sessionGeneration);
+            });
+    connect(m_session.get(), &IcomSession::audioReady, this,
+            [this, producer = QPointer<IcomSession>(m_session.get())](const std::vector<float>& pcm) {
+        if (producer && producer.data() == m_session.get()) {
+            onAudio(pcm);
+        }
+    });
+
+    if (!m_session->start(params)) {
+        emit connectionError(QStringLiteral("could not open the Icom session"));
+    }
+}
+
 void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
 {
     if (m_dualRestoring) {
@@ -743,9 +821,14 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
 
     m_memoryImportSource.clear();
 
+    const QString normalizedHost = IcomSettings::normalizeHost(request.host);
+    if (normalizedHost.isEmpty()) {
+        emit connectionError(QStringLiteral("Invalid or empty Icom host address."));
+        return;
+    }
+
     IcomSession::Params p;
     m_ic7110Market = request.params.value(QStringLiteral("icom.ic7110Market")).toString().toStdString();
-    p.host = QHostAddress(request.host);
     p.controlPort = request.port ? request.port : kControlPort;
     p.serialPort  = static_cast<quint16>(
         request.params.value(QStringLiteral("icom.serialPort"), kSerialPort).toUInt());
@@ -775,30 +858,70 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
         preferredRxChannelsForModelHint(m_wakeModelId) == 2 ? 2 : 0).toInt();
     p.modelHint = m_wakeModelId;
 
-    m_session = std::make_unique<IcomSession>();
     const std::uint64_t sessionGeneration = ++m_sessionGeneration;
-    connect(m_session.get(), &IcomSession::connected, this, &IcomCivBackend::onSessionConnected);
-    connect(m_session.get(), &IcomSession::disconnected, this,
-            &IcomCivBackend::onSessionDisconnected);
-    connect(m_session.get(), &IcomSession::civFrameReady, this,
-            [this, sessionGeneration](const CivFrame& frame) {
-                onCivFrame(frame, sessionGeneration);
-            });
-    connect(m_session.get(), &IcomSession::audioReady, this,
-            [this, producer = QPointer<IcomSession>(m_session.get())](const std::vector<float>& pcm) {
-        if (producer && producer.data() == m_session.get()) {
-            onAudio(pcm);
-        }
-    });
 
-    if (!m_session->start(p))
-        emit connectionError(QStringLiteral("could not open the Icom session"));
+    const QHostAddress parsedHost(normalizedHost);
+    if (!parsedHost.isNull()) {
+        if (parsedHost.protocol() != QAbstractSocket::IPv4Protocol) {
+            emit connectionError(QStringLiteral(
+                "Icom RS-BA1 requires an IPv4 address (IPv6 address %1 is not supported).")
+                .arg(normalizedHost));
+            return;
+        }
+        p.host = parsedHost;
+        startSession(p, sessionGeneration);
+        return;
+    }
+
+    // A manual probe has just resolved this endpoint. Retries carry only
+    // the name so a DHCP change cannot pin them to the previous session.
+    const QHostAddress probed = request.params.value(QStringLiteral("icom.probedAddress")).value<QHostAddress>();
+    if (!request.automaticReconnect && probed.protocol() == QAbstractSocket::IPv4Protocol) {
+        p.host = probed;
+        startSession(p, sessionGeneration);
+        return;
+    }
+
+    m_pendingHostLookupId = m_lookupHost(
+        normalizedHost,
+        [this, sessionGeneration, normalizedHost, params = p](const QHostInfo& info) mutable {
+            if (sessionGeneration != m_sessionGeneration) {
+                return;
+            }
+            m_pendingHostLookupId = -1;
+            if (info.error() != QHostInfo::NoError) {
+                emit connectionError(QStringLiteral("Could not resolve Icom host %1: %2")
+                                         .arg(normalizedHost, info.errorString()));
+                return;
+            }
+            QHostAddress ipv4;
+            for (const QHostAddress& candidate : info.addresses()) {
+                if (candidate.protocol() == QAbstractSocket::IPv4Protocol) {
+                    ipv4 = candidate;
+                    break;
+                }
+            }
+            if (ipv4.isNull()) {
+                emit connectionError(info.addresses().isEmpty()
+                    ? QStringLiteral("No addresses found for Icom host %1.").arg(normalizedHost)
+                    : QStringLiteral("Icom host %1 resolved only to IPv6. RS-BA1 requires IPv4.")
+                          .arg(normalizedHost));
+                return;
+            }
+            params.host = ipv4;
+            startSession(params, sessionGeneration);
+        });
 }
 
 void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+    if (!request.requestStandby || !m_connected) {
+        disconnectRadio();
+        return;
+    }
     const auto standbyItem = profileFor(*m_model).remoteStandbyItem;
-    if (!request.requestStandby || !m_connected || !standbyItem) {
+    if (!standbyItem) {
+        emit disconnectStatus(tr("Icom standby skipped. Remote standby is not supported on this model."));
         disconnectRadio();
         return;
     }
@@ -967,6 +1090,7 @@ void IcomCivBackend::disconnectRadio()
     finishMemoryRefresh(false);
     m_tuneTimer->stop();
     ++m_sessionGeneration;
+    cancelPendingHostLookup();
     m_civRecoveryStartedAtMs = 0;
     m_lastCivRecoveryAttemptAtMs = 0;
     m_civRecoveryAttempts = 0;
@@ -990,7 +1114,8 @@ void IcomCivBackend::disconnectRadio()
         m_session.release()->deleteLater();
     }
     m_rxResampler.reset();
-    m_scope.reset();
+    m_scope = ScopeDecoder{};
+    m_scopeCal = ScopeCalibration{};
     m_receivers = {};
     m_antennaConnectorModes = {1, -1, -1, -1};
     m_rxAntennaConnectorMode = -1;
@@ -1233,11 +1358,11 @@ int IcomCivBackend::queueMemorySnapshot(const MemoryProfile& profile, int select
 
 void IcomCivBackend::refreshMemories(const QString& groupName)
 {
-    if (m_memoryRefreshActive || !m_session || !m_model
-        || !profileFor(*m_model).memory) {
+    const MemoryProfile* supported = recallableMemoryProfile(m_model);
+    if (m_memoryRefreshActive || !m_session || !supported) {
         return;
     }
-    const MemoryProfile& memory = *profileFor(*m_model).memory;
+    const MemoryProfile& memory = *supported;
     if (m_memoryImportSource.isEmpty()) {
         qCWarning(lcIcomCiv)
             << "memory sync refused: RS-BA1 supplied no stable radio identity";
@@ -1369,6 +1494,7 @@ bool IcomCivBackend::adoptCivIdentity(std::uint8_t address, std::uint8_t modelId
     geometry.maxAmplitude = m_model->scopeMaxAmplitude > 0
         ? m_model->scopeMaxAmplitude : kScopeMaxAmplitude;
     m_scope = ScopeDecoder(geometry);
+    m_scopeCal.spanDb = ScopeCalibration::forGeometry(geometry).spanDb;
     if (hasDualReceivers()) {
         initializeDualReceivers();
     } else {
@@ -1451,7 +1577,7 @@ void IcomCivBackend::onSessionConnected(const QString& deviceName)
     m_lastOutboundCivAtMs = 0;
 
     m_model = &unknownModel();
-    publishIdentity();
+    publishIdentity(m_session->peerAddress());
 
     m_rxResampler = std::make_unique<Resampler>(
         static_cast<double>(m_audioRateHz), static_cast<double>(kEngineAudioRateHz), 4096);
@@ -2418,10 +2544,12 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     const auto sweep = m_scope.feed(frame);
     warnScopeRejection(m_scope);
     if (sweep) {
-        ScopeGeometry geom;
-        geom.points = m_model->scopePoints ? m_model->scopePoints : kScopePointsIc705;
-        geom.maxAmplitude = m_model->scopeMaxAmplitude ? m_model->scopeMaxAmplitude
-                                                       : kScopeMaxAmplitude;
+        // Before identity the decoder can recognize a canonical sweep.
+        // Keep the radio's current reference level when the geometry changes.
+        const ScopeGeometry& geom = m_scope.geometry();
+        if (!m_scope.geometryLocked()) {
+            m_scopeCal.spanDb = ScopeCalibration::forGeometry(geom).spanDb;
+        }
         if (profileFor(*m_model).scope.mainSubSelector && sweep->selector != m_scopeSelector) {
             if (m_scopeSelectorSeenAtMs
                 && nowMs() - *m_scopeSelectorSeenAtMs < kScopeSelectorSwitchMs) {
@@ -3005,14 +3133,15 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         case level::kCwPitch: {
             TransmitDelta t;
             const int step = profileFor(*m_model).cwPitchStepHz;
-            t.cwPitch = 300 + step * std::lround(
-                static_cast<double>(*raw) * 600.0 / (255.0 * step));
+            t.cwPitch = kIcomCwLimits.minimumPitchHz + step * std::lround(
+                static_cast<double>(*raw) * kIcomCwPitchSpan / (255.0 * step));
             emit transmitChanged(t);
             return;
         }
         case level::kKeySpeed: {
             TransmitDelta t;
-            t.cwSpeed = 6 + std::lround(static_cast<double>(*raw) * 42.0 / 255.0);
+            t.cwSpeed = kIcomCwLimits.minimumWpm
+                + std::lround(static_cast<double>(*raw) * kIcomCwSpeedSpan / 255.0);
             emit transmitChanged(t);
             return;
         }
@@ -3324,10 +3453,11 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         if (!frame.hasSub)
             return;
         if (frame.sub == 0x00) {
-            if (!m_model || !profileFor(*m_model).memory) {
+            const MemoryProfile* supported = recallableMemoryProfile(m_model);
+            if (!supported) {
                 return;
             }
-            const MemoryProfile& profile = *profileFor(*m_model).memory;
+            const MemoryProfile& profile = *supported;
             const std::optional<IcomMemoryChannel> memory =
                 decodeMemory(profile.dialect, frame.data);
             if (!memory) {
@@ -4254,6 +4384,8 @@ void IcomCivBackend::queueEmergencyWriteNoReply(const std::vector<std::uint8_t>&
 
 void IcomCivBackend::pumpCiv(qint64 nowMs)
 {
+    // Enqueue can stamp a later millisecond than the caller sampled.
+    nowMs = std::max(nowMs, this->nowMs());
     if (!m_session || !m_connected) {
         serviceSchedulerWaiters(nowMs);
         return;
@@ -4771,7 +4903,9 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
 
 void IcomCivBackend::requestSliceFilter(int receiver, const SliceFilterRequest& request)
 {
-    if (hasDualReceivers() && request.origin == SliceFilterRequest::Origin::ModeNormalization) {
+    // The width command edits the saved FIL slot on both single and dual receivers.
+    if (request.origin == SliceFilterRequest::Origin::Adaptive
+        || (hasDualReceivers() && request.origin == SliceFilterRequest::Origin::ModeNormalization)) {
         return;
     }
     setSliceFilter(receiver, request.lowHz, request.highHz);
@@ -5292,11 +5426,17 @@ ReceiveDispatch IcomCivBackend::requestTransmitControl(const TransmitControlRequ
         }
         setTunePower(std::get<int>(request.value)); break;
     case Field::MicGain: setMicGain(std::get<int>(request.value)); break;
-    case Field::CwPitch: case Field::CwSpeed: case Field::CwBreakIn:
-        if (!caps.hasRadioSideCwKeyer) { return ReceiveDispatch::Unsupported; }
-        if (request.field == Field::CwPitch) { setCwPitch(std::get<int>(request.value)); }
-        else if (request.field == Field::CwSpeed) { setCwSpeed(std::get<int>(request.value)); }
-        else { setCwBreakIn(std::get<bool>(request.value)); }
+    case Field::CwPitch:
+        if (!caps.receiveCwPitchControl) { return ReceiveDispatch::Unsupported; }
+        setCwPitch(std::get<int>(request.value));
+        break;
+    case Field::CwSpeed:
+        if (!caps.cwKeyerControl) { return ReceiveDispatch::Unsupported; }
+        setCwSpeed(std::get<int>(request.value));
+        break;
+    case Field::CwBreakIn:
+        if (!caps.cwKeyerControl) { return ReceiveDispatch::Unsupported; }
+        setCwBreakIn(std::get<bool>(request.value));
         break;
     case Field::Filter: {
         if (!caps.hasTxFilterControls || activeTxBandwidthItem() < 0) {
@@ -5780,8 +5920,7 @@ void IcomCivBackend::setSliceFmRepeaterOffset(int receiver, double hz)
 
 bool IcomCivBackend::applyMemoryRecallDetails(const MemoryRecallDetails& details)
 {
-    const MemoryProfile* memory = m_model && profileFor(*m_model).memory
-        ? &*profileFor(*m_model).memory : nullptr;
+    const MemoryProfile* memory = recallableMemoryProfile(m_model);
     if (!memory || !m_session) {
         return false;
     }
@@ -5843,7 +5982,9 @@ bool IcomCivBackend::applyMemoryRecallDetails(const MemoryRecallDetails& details
     }
     m_filter = details.filterPreset;
     m_dataMode = details.dataMode;
-    m_repeaterOffsetHz = static_cast<int>(std::lround(details.offsetHz / 100.0) * 100.0);
+    if (wireDirection != RepeaterOffsetDirection::Simplex) {
+        m_repeaterOffsetHz = static_cast<int>(std::lround(details.offsetHz / 100.0) * 100.0);
+    }
     m_repeaterOffsetDirection = wireDirection;
     m_repeaterAccess = access->second;
     for (const std::vector<std::uint8_t>& frame : *frames) {
@@ -6168,8 +6309,9 @@ void IcomCivBackend::abortCwText(const TxCoordinator::Operation& operation, cons
 
 void IcomCivBackend::setCwSpeed(int wpm)
 {
-    const int clamped = std::clamp(wpm, 6, 48);
-    const int raw = std::lround(static_cast<double>(clamped - 6) * 255.0 / 42.0);
+    const int clamped = std::clamp(wpm, kIcomCwLimits.minimumWpm, kIcomCwLimits.maximumWpm);
+    const int raw = std::lround(static_cast<double>(clamped - kIcomCwLimits.minimumWpm)
+                                * 255.0 / kIcomCwSpeedSpan);
     sendUserCommand(cmdSetLevel(m_session ? m_session->civAddress() : 0xA4,
                                 level::kKeySpeed, raw));
 }
@@ -6177,9 +6319,10 @@ void IcomCivBackend::setCwSpeed(int wpm)
 void IcomCivBackend::setCwPitch(int hz)
 {
     const int step = profileFor(*m_model).cwPitchStepHz;
-    const int clamped = std::clamp(hz, 300, 900);
-    const int snapped = 300 + step * std::lround(static_cast<double>(clamped - 300) / step);
-    const double scaled = static_cast<double>(snapped - 300) * 255.0 / 600.0;
+    const int clamped = std::clamp(hz, kIcomCwLimits.minimumPitchHz, kIcomCwLimits.maximumPitchHz);
+    const int offset = clamped - kIcomCwLimits.minimumPitchHz;
+    const int snapped = step * std::lround(static_cast<double>(offset) / step);
+    const double scaled = static_cast<double>(snapped) * 255.0 / kIcomCwPitchSpan;
     const int raw = step > 1 ? static_cast<int>(std::ceil(scaled)) : std::lround(scaled);
     sendUserCommand(cmdSetLevel(m_session ? m_session->civAddress() : 0xA4,
                                 level::kCwPitch, raw));
@@ -6282,11 +6425,17 @@ QVariantList IcomCivBackend::controlMap() const
         m.insert(QStringLiteral("wiring"), sv(icom::wiringName(c.wiring)));
         m.insert(QStringLiteral("rawRange"),
                  QStringLiteral("%1..%2").arg(c.rawLow).arg(c.rawHigh));
+        const icom::NeutralRange neutral = icom::publishedNeutralRange(*m_model, c);
+        const bool compressor = c.id == "comp.level";
+        const std::int64_t neutralHigh = compressor ? profile.speechProcessorLevelMaximum : neutral.high;
+        const QString unit = compressor && neutralHigh == 100 ? QStringLiteral("%") : sv(c.neutralUnit);
         m.insert(QStringLiteral("neutralRange"),
-                 c.neutralUnit.empty()
+                 unit.isEmpty()
                      ? QString()
-                     : QStringLiteral("%1..%2 %3").arg(c.neutralLow).arg(c.neutralHigh)
-                           .arg(sv(c.neutralUnit)));
+                     : QStringLiteral("%1..%2 %3")
+                           .arg(static_cast<qlonglong>(neutral.low))
+                           .arg(static_cast<qlonglong>(neutralHigh))
+                           .arg(unit));
         m.insert(QStringLiteral("seamVerb"), sv(c.seamVerb));
         m.insert(QStringLiteral("uiTarget"), sv(c.uiTarget));
         m.insert(QStringLiteral("readAtConnect"), c.readAtConnect);
@@ -6547,6 +6696,10 @@ QVariantList IcomCivBackend::meterMap() const
                 r.insert(QStringLiteral("basis"),
                          QStringLiteral("derived: relative Po percent x active-band rated watts"));
             }
+        } else if (m.id == MeterId::Comp && hasThirtyDbCompression(profile.meters.calibration)) {
+            high = 30.0;
+        } else if (m.id == MeterId::Vd) {
+            high = profile.meters.voltageFullScaleVolts;
         } else if (m.id == MeterId::Id) {
             high = profile.meters.currentFullScaleAmps;
         }
@@ -7536,9 +7689,10 @@ void IcomCivBackend::publishMeterDefs()
             } else {
                 d.high = curve.back().value;
             }
-        } else if (s.id == MeterId::Comp
-                   && profileFor(*m_model).meters.calibration == MeterCalibration::Ic7300Mk2) {
+        } else if (s.id == MeterId::Comp && hasThirtyDbCompression(calibration)) {
             d.high = 30.0;
+        } else if (s.id == MeterId::Vd) {
+            d.high = profileFor(*m_model).meters.voltageFullScaleVolts;
         } else if (s.id == MeterId::Id) {
             d.high = profileFor(*m_model).meters.currentFullScaleAmps;
         }
@@ -7601,6 +7755,7 @@ void IcomCivBackend::onLinkTick()
     out.rxPackets = rxPackets;
     out.rxPacketsLost = s.serial.rxLost + s.audio.rxLost;
     out.rttMs = s.control.rttMs;
+    out.jitterMs = s.control.jitterMs;
 
     m_link = out;
     emit linkStatsUpdated(out);

@@ -1170,6 +1170,8 @@ public:
     bool setTxTimeoutSettings(const TxTimeoutSettings& settings);
     // True after an expiry until every input has released and the radio is idle.
     bool txTimeoutLatched() const { return m_txTimeout.latched(); }
+    // Prune released producers before a transmit preflight uses the latch.
+    bool refreshTxTimeoutLatch();
     // An input's explicit off (TCI trx false, CAT RX, rigctl T 0, a footswitch
     // edge): always that producer letting go of the time-out latch, whatever
     // became of its request. Any request of the producer will do. Keys nothing.
@@ -2526,7 +2528,7 @@ private:
     void dispatchSliceFilter(const SliceFilterRequest& request);
     void dispatchSliceAgc(const SliceAgcRequest& request);
     void dispatchSliceAgcThresholdMode(AgcThresholdMode mode);
-    void refreshAutoAgcThresholdAvailability();
+    void refreshSliceReceiveAvailability();
     void dispatchSliceDsp(const SliceDspRequest& request);
     void dispatchSliceAudio(const SliceAudioRequest& request);
     void dispatchSliceWfmForceMono(bool forceMono);
@@ -2561,6 +2563,9 @@ private:
     // WDSP-averaged; Icom: a CI-V sweep). Where rows get integrated is open in
     // RFC #5782 — do not add an accumulator here until it lands.
     QHash<int, qint64> m_backendWfLastRowNs;
+    // Backend pan indexes whose latest spectrum frame had a non-finite bin, so
+    // a run of dropped frames logs once.
+    QSet<int> m_backendNonFiniteSpectrumPans;
     // Pre-seed default only; 100 is the top of the 1..100 rate control and
     // matches SpectrumWidget's m_wfLineDuration default (#4606).
     static constexpr int kBackendDefaultWfRate = 100;
@@ -3271,6 +3276,10 @@ private:
     quint8      m_transmitDaxHolders{0};
     bool        m_transmitDaxBaseline{false};
     bool        m_transmitDaxRestorePending{false};
+    // TransmitModel::daxWrites() just after the hold's own last setDax(). Any
+    // other value at release means someone wrote the flag after the hold did,
+    // and that newer choice is not the hold's to undo (#7822).
+    quint64     m_transmitDaxOwnWriteMark{0};
     void        resetTransmitDaxSessionState();
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;

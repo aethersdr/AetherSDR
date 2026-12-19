@@ -25,11 +25,16 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
+#include <QHostAddress>
+#include <QHostInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QSignalBlocker>
 
 #include <cstdio>
+#include <functional>
+#include <utility>
 #include <string>
 
 namespace AetherSDR {
@@ -37,6 +42,22 @@ namespace AetherSDR {
 // Inject only completed probe outcomes/state. No discovery object, transport,
 // keychain job, MainWindow, or radio backend is created by this harness.
 struct ConnectionPanelStartupTestAccess {
+    using Reply = std::function<void(const QHostInfo&)>;
+    static void injectResolver(ConnectionPanel& panel, QString& target, Reply& reply)
+    {
+        panel.m_lookupIcomHost = [&](const QString& host, Reply callback) {
+            target = host;
+            reply = std::move(callback);
+        };
+    }
+    static bool pending(const ConnectionPanel& panel) { return !panel.m_pendingIcomPassword.isEmpty(); }
+    static bool resolving(const ConnectionPanel& panel) { return !panel.m_manualResultLabel->text().isEmpty(); }
+    static bool legacyMatches(ConnectionPanel& panel)
+    {
+        panel.m_allowLegacyIcomCredential = true;
+        panel.m_activeIcomCredentialBinding.clear();
+        return panel.legacyIcomCredentialUsable();
+    }
     static void arm(ConnectionPanel& panel) { panel.m_startupProbe = true; }
     static void noAnswer(ConnectionPanel& panel) {
         panel.handleHl2ProbeResult(ConnectionPanel::Hl2ProbeResult::NoAnswer,
@@ -319,6 +340,87 @@ void checkIcomDispatchDoesNotLeakIntoLaterFailure()
     report("later Icom credential failure does not inherit startup", failures.isEmpty());
 }
 
+void checkIcomHostnameStartup()
+{
+    using Access = ConnectionPanelStartupTestAccess;
+    QString target;
+    Access::Reply reply;
+    ConnectionPanel panel;
+    if (!selectIcomManualFamily(panel)) { return; }
+    Access::injectResolver(panel, target, reply);
+    panel.findChild<QLineEdit*>("connectionManualIcomUser")->setText("fixture");
+    panel.findChild<QLineEdit*>("connectionManualIcomPassword")->setText("fixture-password");
+    IcomCredentials::clearSession();
+    IcomSettings::setLastHost("ic-705.local");
+    int requests = 0;
+    RadioInfo selected;
+    QObject::connect(&panel, &ConnectionPanel::connectRequested, &panel, [&](const RadioInfo& info) {
+        ++requests;
+        selected = info;
+    });
+    QHostInfo result;
+    result.setAddresses({QHostAddress("2001:db8::1"), QHostAddress("192.0.2.50")});
+    panel.probeRadio("IC-705.local");
+    report("a mixed-case legacy Icom host keeps its credential binding", Access::legacyMatches(panel));
+    report("the normalized lookup owns no unproven credential",
+           reply && target == "ic-705.local" && !Access::pending(panel)
+               && IcomCredentials::cachedSessionPassword().isEmpty());
+    if (!reply) { return; }
+    panel.cancelConnectionAttempt();
+    reply(result);
+    report("cancel rejects late DNS and clears the status message",
+           requests == 0 && !Access::pending(panel) && !Access::resolving(panel));
+    IcomSettings::setLastHost("other.local");
+    panel.setConnected(true, "different-radio");
+    report("another connection cannot commit the canceled hostname", IcomSettings::lastHost() == "other.local");
+    panel.setConnected(false);
+
+    reply = {};
+    panel.probeRadio("IC-705.local.");
+    report("a new attempt starts a fresh lookup", bool(reply));
+    if (!reply) { return; }
+    reply(result);
+    report("dual-stack lookup dispatches IPv4 with a normalized name and serial",
+           requests == 1 && selected.address == QHostAddress("192.0.2.50")
+               && selected.serial == "icom:ic-705.local" && selected.connectHost() == "ic-705.local"
+               && selected.isRouted && Access::pending(panel) && !Access::resolving(panel));
+    panel.setConnected(true, "different-radio");
+    report("a mismatched serial cannot commit a dispatched Icom password",
+           IcomSettings::lastHost() == "other.local" && !Access::pending(panel));
+    const QString route = selected.connectHost();
+    if (route != "ic-705.local") { return; }
+
+    Access::Reply startupReply;
+    ConnectionPanel startup;
+    if (!selectIcomManualFamily(startup)) { return; }
+    Access::injectResolver(startup, target, startupReply);
+    startup.findChild<QLineEdit*>("connectionManualIcomUser")->setText("fixture");
+    startup.findChild<QLineEdit*>("connectionManualIcomPassword")->setText("fixture-password");
+    QObject::connect(&startup, &ConnectionPanel::connectRequested, &startup, [&](const RadioInfo& info) {
+        ++requests;
+        selected = info;
+    });
+    startup.probeRadio(route, true);
+    report("the retained route starts a new lookup at startup", startupReply && target == route);
+    if (!startupReply) { return; }
+    result.setAddresses({QHostAddress("192.0.2.99")});
+    startupReply(result);
+    report("startup follows a changed address and keeps the serial",
+           requests == 2 && selected.serial == "icom:ic-705.local"
+               && selected.address == QHostAddress("192.0.2.99"));
+    startup.setConnected(false);
+    QSignalSpy failures(&startup, &ConnectionPanel::startupConnectUnavailable);
+    startupReply = {};
+    startup.probeRadio(route, true);
+    if (!startupReply) { report("IPv6-only lookup starts", false); return; }
+    result.setAddresses({QHostAddress("2001:db8::1")});
+    startupReply(result);
+    report("IPv6-only startup fails without dispatch or staged credentials",
+           failures.size() == 1 && requests == 2 && !Access::pending(startup));
+    IcomCredentials::clearSession();
+    IcomSettings::reset();
+}
+
 // Attaching an already-signed-in client must replace the sign-in hint with the
 // account. The panel tells a hint from an account line by its own record of
 // the tone, never by the label's stylesheet, which holds resolved theme colors.
@@ -364,6 +466,7 @@ int main(int argc, char** argv)
     checkIcomDispatchDoesNotLeakIntoLaterFailure();
     checkSignedInClientReplacesHint();
     checkStartupFailureRestoresSavedLocation();
+    checkIcomHostnameStartup();
 
     std::printf("\n%s\n", g_failed == 0 ? "All checks passed." : "FAILURES PRESENT.");
     return g_failed == 0 ? 0 : 1;

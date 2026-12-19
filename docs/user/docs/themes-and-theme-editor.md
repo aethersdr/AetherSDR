@@ -20,6 +20,8 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 The change applies immediately across the whole application.
 
+In both built-in themes, checked green toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
+
 ## Using the Theme Editor
 
 **View → Theme Editor…** opens the editor for the active theme. It is a window of its own, so you can keep it open while you look at the result, and choosing **Theme Editor…** again brings it to the front. Close it with the round **✕** in its top-right corner, **Esc**, or **⌘W** (**Ctrl+W** on Windows and Linux). The controls are listed under [Reference](#reference).
@@ -48,7 +50,7 @@ Themes cover the whole interface, including:
 - **Slice colors**: the default colors for slices A–H (see [Slice Colors](./slice-colors.md)).
 - **Waterfall color schemes**: the palettes chosen under the panadapter's **Display → Scheme** (see [Panadapter Controls](./panadapter-controls.md)). Switching theme or scheme recolors the waterfall already on screen, including scrollback.
 - **Windows with no title bar** (About, AetherRX, AetherTX and the other windows with rounded corners and a round close button) use the `color.canon.*` tokens. Inside AetherRX and AetherTX, the theme's `canon` scope points the usual background, text, border, accent, knob and slider tokens at them.
-- **Selected text in shared window fields and tables**, such as MQTT Settings and Net Scheduler, uses `color.canon.ink` on `color.canon.nested`, keeping selections readable in Default Light and Default Dark. A few windows, such as Profile Manager, keep their own cyan selection.
+- **Selected text in shared window fields and tables**, including editable drop-downs, number fields and time fields, uses `color.canon.ink` on `color.canon.nested`, keeping selections readable in Default Light and Default Dark. A few windows, such as Profile Manager, keep their own cyan selection.
 - The 7- and 14-segment display fonts used for frequency readouts (the DSEG fonts, under the SIL Open Font License).
 
 Analog meter faces have their own **Face theme** choice on each meter (see [Meters](./meters.md)).
