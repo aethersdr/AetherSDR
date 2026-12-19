@@ -12,6 +12,7 @@
 #include <QTimer>
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+#include "models/TransmitModel.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -556,6 +557,53 @@ void cleanupCanDestroyBridge()
         check(!bridge && !input.valid(), "unkey callback may destroy bridge during authorization cleanup");
     }
 }
+void diagnosticDoesNotKeyAfterOperatorRetune()
+{
+    for (const int scenario : {0, 1, 2, 3}) {
+        Fixture f;
+        SliceModel* slice = f.radio.slice(0);
+        if (!slice) { check(false, "missing test slice"); return; }
+        bool interrupted = false;
+        if (scenario != 0) {
+            QObject::connect(slice, &SliceModel::frequencyCommandIssued, &f.radio, [&] {
+                if (interrupted) { return; }
+                interrupted = true;
+                QTimer::singleShot(0, &f.radio, [&] {
+                    if (scenario == 2) {
+                        f.radio.transmitModel().setRfPower(65);
+                        return;
+                    }
+                    SliceDelta operatorTune;
+                    if (scenario == 3) {
+                        operatorTune.mode = QStringLiteral("AM");
+                    } else {
+                        operatorTune.frequency = 14.31;
+                    }
+                    emit f.backend->sliceChanged(0, operatorTune);
+                });
+            });
+        }
+        AudioEngine audio;
+        RadioCertification cert(&f.radio, &audio, AutomationServerTestAccess::controller(f.bridge));
+        int keyStarts = 0;
+        cert.setKeyObserver([&](bool on, const TxCoordinator::Operation& previous, bool keyedBefore) {
+            AutomationServerTestAccess::observeKey(f.bridge, on, previous, keyedBefore);
+            if (on) { ++keyStarts; }
+        });
+        RadioCertification::Options options;
+        options.phase = RadioCertification::Phase::Tx;
+        options.frequencyMhz = 14.25;
+        options.maxRfPowerPercent = 20;
+        options.settleMs = 30;
+        f.commands.clear();
+        cert.run(options);
+        check(scenario != 0 ? (interrupted && keyStarts == 0 && !f.commands.contains(QStringLiteral("mox:on")))
+                     : keyStarts > 0,
+              scenario != 0 ? "the diagnostic never keys after an operator change or above the ceiling"
+                     : "the diagnostic keys its own dial");
+    }
+}
+
 } // namespace
 
 // The front-end interlock stage waits in the event loop between writes. A
@@ -596,6 +644,7 @@ int main(int argc, char** argv)
         return 1;
     }
     QCoreApplication app(argc, argv);
+    diagnosticDoesNotKeyAfterOperatorRetune();
     manualTransmitIsNotPoliced();
     actionsCannotAdoptExistingOperation();
     deadlineDoesNotRenew();

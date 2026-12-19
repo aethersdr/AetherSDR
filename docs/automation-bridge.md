@@ -1413,7 +1413,17 @@ key. Missing readings are reported as `null`. The lifecycle stage records the
 peak sample amplitude across the output channels during transmit, including
 zero for a continuing stream of digital silence. Icom MONI returns transmitter
 monitor audio. The sideband stage on Icom leaves MONI alone and requests
-verification on a separate receiver.
+verification on a separate receiver. Receive-only backends cannot establish
+TX/RX agreement and report an inconclusive result when the probe runs.
+
+RadioCert treats the initial dial and each frequency it requests as possible
+radio echoes. A radio-side return to one of those frequencies can therefore
+look like a delayed reply. An independent local tuning command, an unrelated
+dial report, a superseding mode change or loss of the original slice or session
+blocks subsequent keys. Each key also checks the current RF power setpoint.
+Above the automation ceiling the diagnostic refuses to key and reports
+`diagnosticKeyRefusal`. Cleanup respects newer operator power commands,
+including commands that select the ceiling again.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 

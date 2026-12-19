@@ -127,6 +127,8 @@ private:
     // ---- control-plane stages (no DSP, no meters) ----
     void stageModeMap();
     void stageTuning(const Options& o);
+    QString interruption() const;
+    void setDiagnosticPower(int percent);
     SliceModel* diagnosticSlice() const;
     bool setDiagnosticFrequency(double mhz);
     bool setDiagnosticMode(const QString& mode);

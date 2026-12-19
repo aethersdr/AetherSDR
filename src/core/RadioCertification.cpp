@@ -169,6 +169,17 @@ constexpr const MeterSpec& kGatedMeter = *[] {
 struct RadioCertification::SliceRunState {
     QPointer<SliceModel> slice;
     RadioControlSession session{};
+    std::vector<double> ownedFrequencies;
+    int ceiling = -1;
+    bool writingPower = false;
+    bool powerChangedExternally = false;
+    QString refusedBecause;
+    bool owns(double mhz) const
+    {
+        return std::ranges::any_of(ownedFrequencies, [mhz](double f) {
+            return std::abs(mhz - f) <= 1e-6;
+        });
+    }
     double originalFrequency = 0.0;
     QString originalMode;
     std::optional<double> requestedFrequency;
@@ -206,8 +217,13 @@ void RadioCertification::record(const QString& id, const QString& title,
     };
     if (meterDependent)
         stage[QStringLiteral("meterDependent")] = true;
-    if (!concern.isEmpty())
+    const QString lost = interruption();
+    if (!lost.isEmpty() && id != QLatin1String("restore") && m_sliceRun
+        && (m_sliceRun->requestedMode || m_sliceRun->requestedFrequency)) {
+        stage[QStringLiteral("concern")] = QStringLiteral("INCONCLUSIVE — ") + lost;
+    } else if (!concern.isEmpty()) {
         stage[QStringLiteral("concern")] = concern;
+    }
     if (!reference.isEmpty())
         stage[QStringLiteral("reference")] = reference;
     m_stages.append(stage);
@@ -226,6 +242,15 @@ bool RadioCertification::keyedNow() const
     return tx.isTransmitting() || tx.isMox() || tx.isTuning();
 }
 
+QString RadioCertification::interruption() const
+{
+    if (!m_sliceRun) { return {}; }
+    if (!diagnosticSlice()) { return QStringLiteral("original slice or session unavailable"); }
+    if (m_sliceRun->frequencyChangedExternally) { return QStringLiteral("operator or radio changed frequency"); }
+    if (m_sliceRun->modeChangedExternally) { return QStringLiteral("operator or radio changed mode"); }
+    return {};
+}
+
 bool RadioCertification::keyViaOperatorPath(bool on)
 {
     if (!m_radio)
@@ -236,9 +261,19 @@ bool RadioCertification::keyViaOperatorPath(bool on)
     if (on) {
         // The authorization controller is captured once for the diagnostic,
         // never fetched anew after one of its nested event-loop waits.
-        if ((m_sliceRun && (!diagnosticSlice() || m_sliceRun->frequencyChangedExternally
-                            || m_sliceRun->modeChangedExternally))
-            || !m_txController || !m_txController->valid()
+        if (m_sliceRun) {
+            QString reason = interruption();
+            if (reason.isEmpty() && m_sliceRun->ceiling >= 0
+                && m_radio->transmitModel().rfPower() > m_sliceRun->ceiling) {
+                reason = QStringLiteral("RF power exceeds the automation ceiling");
+            }
+            if (!reason.isEmpty()) {
+                m_sliceRun->refusedBecause = reason;
+                ++m_keyRefusals;
+                return false;
+            }
+        }
+        if (!m_txController || !m_txController->valid()
             || !m_txController->belongsTo(m_radio)) {
             ++m_keyRefusals;
             return false;
@@ -718,7 +753,7 @@ void RadioCertification::stageControlEffect(const Options& o, const QString& mic
         // agcCeilingDb), so a gain change must leave the operator's 0..100 AGC-T
         // untouched. The derived ceiling isn't on the seam; this certifies only that
         // the operator's number did not move. Expected delta zero.
-        SliceModel* agcSlice = m_radio->slice(0);
+        const QPointer<SliceModel> agcSlice(diagnosticSlice());
         const int agcTBefore = agcSlice ? agcSlice->agcThreshold() : -1;
 
         const double before = settledSLevel();
@@ -974,7 +1009,7 @@ void RadioCertification::stageControlDomain(const Options& o)
     std::optional<bool> autoBefore;
     if (o.autoSquelchEngaged)
         autoBefore = o.autoSquelchEngaged();
-    const QPointer<SliceModel> slice(m_radio ? m_radio->slice(0) : nullptr);
+    const QPointer<SliceModel> slice(diagnosticSlice());
     if (autoBefore.value_or(false)) {
         m[QStringLiteral("squelch")] = QStringLiteral(
             "not exercised: Auto SQL is engaged and would overwrite every probe");
@@ -983,13 +1018,12 @@ void RadioCertification::stageControlDomain(const Options& o)
         const int levelWas = slice->squelchLevel();
         const int manualWas = slice->manualSquelchLevel();
         const auto restore = qScopeGuard([&] {
-            if (!slice)
-                return;
+            if (!slice || diagnosticSlice() != slice.data()) { return; }
             restoreProbedSquelch(slice, onWas, levelWas, manualWas);
             spin(600);
         });
         QJsonObject sql = sweep(QStringLiteral("squelch"), 100,
-                                [slice] { return !slice.isNull(); },
+                                [this, slice] { return slice && diagnosticSlice() == slice.data(); },
                                 [slice](int v) { slice->setManualSquelch(true, v); },
                                 [slice] { return slice->squelchOn() ? slice->squelchLevel() : -1; });
         sql[QStringLiteral("sampleEncoding")] = QStringLiteral("level while on, -1 while off");
@@ -1290,7 +1324,7 @@ void RadioCertification::stageSquelchScale(const Options& o)
     QJsonArray probes;
     auto findGate = [&](double openDb) {
         auto closedAt = [&](int level) {
-            if (!slice) {
+            if (!slice || diagnosticSlice() != slice.data()) {
                 // Ends the search quickly; the result is discarded below.
                 interrupted = true;
                 return true;
@@ -1301,7 +1335,7 @@ void RadioCertification::stageSquelchScale(const Options& o)
             double d = -999.0;
             const certmath::GateProbe p = certmath::probeFromClosedGate(
                 level, 100, certmath::GateProbeTiming{},
-                [&](int l) { if (slice) slice->setSquelch(true, l); },
+                [&](int l) { if (slice && diagnosticSlice() == slice.data()) { slice->setSquelch(true, l); } },
                 [&](int ms) { spin(ms); },
                 [&](int ms) { d = audioDb(ms); return certmath::gateClosed(openDb, d); });
             probes.append(QJsonObject{{QStringLiteral("level"), level},
@@ -1417,7 +1451,10 @@ void RadioCertification::stageSquelchScale(const Options& o)
     if (scale->autoSquelch && inconclusive.isEmpty() && slice) {
         probes = QJsonArray{};
         const double noiseDialMhz = dialMhz + 0.010;   // carrier out of the passband
-        if (!setDiagnosticFrequency(noiseDialMhz)) { return; }
+        if (!setDiagnosticFrequency(noiseDialMhz)) {
+            record(id, title, m, QStringLiteral("Noise measurement interrupted."), interruption(), ref);
+            return;
+        }
         slice->setSquelch(false, levelWas);
         spin(2500);
         const double noiseFloorDb = readPan(noiseDialMhz * 1e6, 2000).second;
@@ -1562,7 +1599,8 @@ void RadioCertification::stageMeterInventory()
         // ones unexercised.
         QString untestedBecause;
         if (spec.needsKey && !anyKeyedWindow) {
-            untestedBecause = m_keyRefusals > 0
+            untestedBecause = m_sliceRun && !m_sliceRun->refusedBecause.isEmpty()
+                ? m_sliceRun->refusedBecause : m_keyRefusals > 0
                 ? QStringLiteral("the radio refused every key this run (%1 refusals), "
                                  "so nothing was ever transmitted for this meter to "
                                  "measure").arg(m_keyRefusals)
@@ -1757,6 +1795,8 @@ void RadioCertification::stageMeterInventory()
         if (keyedStagesSkipped) {
             why = QStringLiteral("the keyed meter checks were skipped because %1")
                       .arg(m_keyedSkipReason);
+        } else if (!anyKeyedWindow && m_sliceRun && !m_sliceRun->refusedBecause.isEmpty()) {
+            why = m_sliceRun->refusedBecause;
         } else if (m_keyRefusals > 0 && !anyKeyedWindow) {
             // A refused action reads as a broken subject. Name the refusal,
             // because it is the actionable fact and the meters are not the
@@ -1997,6 +2037,7 @@ bool RadioCertification::setDiagnosticFrequency(double mhz)
     }
     if (m_sliceRun->frequencyChangedExternally) { return false; }
     m_sliceRun->requestedFrequency = mhz;
+    if (!m_sliceRun->owns(mhz)) { m_sliceRun->ownedFrequencies.push_back(mhz); }
     const QScopedValueRollback writing(m_sliceRun->writingFrequency, true);
     slice->setFrequency(mhz);
     return diagnosticSlice() && !m_sliceRun->frequencyChangedExternally;
@@ -2012,7 +2053,8 @@ bool RadioCertification::setDiagnosticMode(const QString& mode)
     }
     if (m_sliceRun->modeChangedExternally) { return false; }
     m_sliceRun->requestedMode = mode;
-    m_sliceRun->modeConfirmed = false;
+    m_sliceRun->modeConfirmed = !slice->receiveControlsConfirmed()
+        && mode.compare(slice->mode(), Qt::CaseInsensitive) == 0;
     const QScopedValueRollback writing(m_sliceRun->writingMode, true);
     slice->setMode(mode);
     return diagnosticSlice() && !m_sliceRun->modeChangedExternally;
@@ -2027,11 +2069,11 @@ void RadioCertification::restoreDiagnosticSlice()
     QString frequency = QStringLiteral("unchanged");
     QString mode = QStringLiteral("unchanged");
     if (const SliceModel* slice = diagnosticSlice()) {
-        if (state.frequencyChangedExternally) {
+        if (state.requestedFrequency && state.frequencyChangedExternally) {
             frequency = QStringLiteral("skipped");
             reasons.append(QStringLiteral("The operator or radio changed frequency."));
         } else if (state.requestedFrequency && std::abs(slice->frequency() - state.originalFrequency) > 1e-6) {
-            if (state.originalFrequency > 0.0 && std::abs(slice->frequency() - *state.requestedFrequency) <= 1e-6) {
+            if (state.originalFrequency > 0.0 && state.owns(slice->frequency())) {
                 frequency = setDiagnosticFrequency(state.originalFrequency)
                     ? QStringLiteral("restore requested") : QStringLiteral("skipped");
             } else {
@@ -2041,7 +2083,7 @@ void RadioCertification::restoreDiagnosticSlice()
         }
     }
     if (const SliceModel* slice = diagnosticSlice()) {
-        if (state.modeChangedExternally) {
+        if (state.requestedMode && state.modeChangedExternally) {
             mode = QStringLiteral("skipped");
             reasons.append(QStringLiteral("The operator or radio changed mode."));
         } else if (state.requestedMode && slice->mode().compare(state.originalMode, Qt::CaseInsensitive) != 0) {
@@ -2054,8 +2096,8 @@ void RadioCertification::restoreDiagnosticSlice()
             }
         }
     } else {
-        if (frequency != QLatin1String("restore requested")) { frequency = QStringLiteral("skipped"); }
-        mode = QStringLiteral("skipped");
+        if (state.requestedFrequency && frequency != QLatin1String("restore requested")) { frequency = QStringLiteral("skipped"); }
+        if (state.requestedMode) { mode = QStringLiteral("skipped"); }
         reasons.append(QStringLiteral("The original slice or radio session ended."));
     }
 
@@ -2837,9 +2879,10 @@ void RadioCertification::stageSideband(const Options& o)
         ? std::min(o.maxRfPowerPercent, kSidebandProbePowerPercent) : kSidebandProbePowerPercent;
     const int probePower = std::min(restorePower, probeCeiling);
     bool reducedPower = false;
-    const auto restore = qScopeGuard([this, session, restorePower, probePower, &reducedPower] {
+    bool monitorRequested = false;
+    const auto restore = qScopeGuard([this, session, restorePower, probePower, &reducedPower, &monitorRequested] {
         keyViaOperatorPath(false);
-        if (m_radio && m_radio->controlSessionCurrent(session)) {
+        if (monitorRequested && m_radio && m_radio->controlSessionCurrent(session)) {
             m_radio->setTxAudioMonitor(false);
         }
         if (reducedPower) { restoreRfPower(session, probePower, restorePower); }
@@ -2848,11 +2891,20 @@ void RadioCertification::stageSideband(const Options& o)
                 t->setEnabled(false);
         }
     });
+    if (!m_radio || !m_radio->controlSessionCurrent(session) || !interruption().isEmpty()
+        || (m_sliceRun && m_sliceRun->powerChangedExternally)) {
+        record(QStringLiteral("sideband"), QStringLiteral("Transmit/receive sideband agreement"),
+               {{QStringLiteral("keyConfirmed"), false}},
+               QStringLiteral("Monitor and probe power left unchanged."),
+               QStringLiteral("INCONCLUSIVE — slice, session or drive no longer held"));
+        return;
+    }
+    monitorRequested = true;
     m_radio->setTxAudioMonitor(true);
     if (!m_radio || !m_radio->controlSessionCurrent(session)) { return; }
     if (probePower != restorePower) {
         reducedPower = true;
-        m_radio->transmitModel().setRfPower(probePower);
+        setDiagnosticPower(probePower);
     }
     spin(600);
     if (!m_radio || !m_audio || !m_radio->controlSessionCurrent(session)) { return; }
@@ -3222,16 +3274,27 @@ void RadioCertification::stageLifecycle(const Options&)
     record(QStringLiteral("lifecycle"), title, m, observation, concern, reference);
 }
 
+void RadioCertification::setDiagnosticPower(int percent)
+{
+    if (m_sliceRun) {
+        const QScopedValueRollback writing(m_sliceRun->writingPower, true);
+        m_radio->transmitModel().setRfPower(percent);
+    } else {
+        m_radio->transmitModel().setRfPower(percent);
+    }
+}
+
 void RadioCertification::restoreRfPower(const RadioControlSession& session,
                                          int probePower, int originalPower)
 {
     if (originalPower < 0 || originalPower == probePower) { return; }
     if (!m_radio || !m_radio->controlSessionCurrent(session)
+        || (m_sliceRun && m_sliceRun->powerChangedExternally)
         || m_radio->transmitModel().rfPower() != probePower) {
         qCInfo(lcAutomation) << "radiocert: RF power restore skipped because the session or setpoint changed";
         return;
     }
-    m_radio->transmitModel().setRfPower(originalPower);
+    setDiagnosticPower(originalPower);
 }
 
 QJsonObject RadioCertification::run(const Options& o)
@@ -3294,15 +3357,20 @@ QJsonObject RadioCertification::run(const Options& o)
     const QScopedValueRollback trackSlice(m_sliceRun, &state);
     QObject sliceObserver;
     if (m_radio) {
+        state.ceiling = o.maxRfPowerPercent;
+        QObject::connect(&m_radio->transmitModel(), &TransmitModel::rfPowerCommandIssued,
+                         &sliceObserver, [&] {
+            if (!state.writingPower) { state.powerChangedExternally = true; }
+        });
         state.session = m_radio->controlSession();
         state.slice = m_radio->slice(0);
     }
     if (state.slice) {
         state.originalFrequency = state.slice->frequency();
+        state.ownedFrequencies.push_back(state.originalFrequency);
         state.originalMode = state.slice->mode();
         QObject::connect(state.slice, &SliceModel::frequencyChanged, &sliceObserver, [&](double mhz) {
-            const double expected = state.requestedFrequency.value_or(state.originalFrequency);
-            if (std::abs(mhz - expected) > 1e-6) { state.frequencyChangedExternally = true; }
+            if (!state.owns(mhz)) { state.frequencyChangedExternally = true; }
         });
         QObject::connect(state.slice, &SliceModel::frequencyCommandIssued, &sliceObserver, [&](double mhz) {
             if (!state.writingFrequency || std::abs(mhz - *state.requestedFrequency) > 1e-6) {
@@ -3320,9 +3388,11 @@ QJsonObject RadioCertification::run(const Options& o)
             if (state.slice->mode().compare(expected, Qt::CaseInsensitive) == 0) {
                 state.modeConfirmed = true;
             } else if (!state.requestedMode || state.modeConfirmed) {
-                // The first reply to a probe can report a canonical alias.
-                // A later change after the expected mode was seen supersedes it.
                 state.modeChangedExternally = true;
+            } else {
+                // Accept one canonical alias for the requested mode.
+                state.requestedMode = state.slice->mode();
+                state.modeConfirmed = true;
             }
         });
     }
@@ -3355,22 +3425,15 @@ QJsonObject RadioCertification::run(const Options& o)
         if ((doTx || doMet) && current > o.maxRfPowerPercent
             && m_radio->backendCanTransmit() && m_radio->controlSessionCurrent(session)) {
             powerToRestore = current;
-            tx.setRfPower(o.maxRfPowerPercent);
+            setDiagnosticPower(o.maxRfPowerPercent);
             qCInfo(lcAutomation).noquote()
                 << "radiocert: RF power clamped" << current << "->"
                 << o.maxRfPowerPercent << "for the run (automation ceiling)";
         }
     }
 
-    // EVERYTHING ABOVE IS RESTORED BY THIS ONE GUARD, INCLUDING THE UNKEY.
-    //
-    // The unkey/tone cleanup used to be straight-line code at the end of
-    // run(). There is no reachable path past it today, but the failure mode if
-    // one were ever added is uniquely bad on this verb: an early return would
-    // leave the radio KEYED, and the same missed epilogue would leave the
-    // watchdog already disowned by onTxWatchdog() — so the backstop fails in the
-    // same instant the bug is introduced. Cheap insurance on the one verb whose
-    // failure mode is a stuck transmitter.
+    // Always unkey before restoring controls. Allow per-band power recall
+    // to settle on the original dial before checking the clamped setpoint.
     const auto cleanup = [&] {
         if (useTxSetup) {
             keyViaOperatorPath(false);
@@ -3382,8 +3445,14 @@ QJsonObject RadioCertification::run(const Options& o)
         }
         if (m_audio && quindar)
             quindar->setEnabled(quindarWas);
-        restoreRfPower(session, o.maxRfPowerPercent, powerToRestore);
         restoreDiagnosticSlice();
+        if (powerToRestore >= 0) {
+            if (state.requestedFrequency) { spin(600); }
+            if (!state.requestedFrequency || (diagnosticSlice() && !state.frequencyChangedExternally
+                && std::abs(state.slice->frequency() - state.originalFrequency) <= 1e-6)) {
+                restoreRfPower(session, o.maxRfPowerPercent, powerToRestore);
+            }
+        }
     };
     auto epilogue = qScopeGuard(cleanup);
 
@@ -3402,9 +3471,18 @@ QJsonObject RadioCertification::run(const Options& o)
     // handedness is ONE fact that both directions consume, and transmit cannot
     // be reasoned about until it is settled — a transmit result read before the
     // receive convention is known is a result about an unknown quantity.
+    const auto measure = [&](const QString& id, auto stage) {
+        const auto before = m_stages.size();
+        (this->*stage)(o);
+        if (before == m_stages.size() && !interruption().isEmpty()
+            && (state.requestedMode || state.requestedFrequency)) {
+            record(id, id, {}, QStringLiteral("Measurement interrupted."),
+                   QStringLiteral("INCONCLUSIVE — ") + interruption());
+        }
+    };
     if (doTune) {
         stageModeMap();
-        stageTuning(o);
+        measure(QStringLiteral("tuning"), &RadioCertification::stageTuning);
         // In an `all` run the transmit block re-runs this, because by then the
         // receive stages have moved the dial. Running it twice would file two
         // stages with the same id, so tune owns it when that block will not run it.
@@ -3413,10 +3491,10 @@ QJsonObject RadioCertification::run(const Options& o)
     }
 
     if (doRx) {
-        stageZeroShift(o);
-        stageRxSidebands(o);
+        measure(QStringLiteral("zero-shift"), &RadioCertification::stageZeroShift);
+        measure(QStringLiteral("rx-sidebands"), &RadioCertification::stageRxSidebands);
         stageConsumerAgreement(o);
-        stagePassbandAfterModeChange(o);
+        measure(QStringLiteral("passband-after-mode-change"), &RadioCertification::stagePassbandAfterModeChange);
     }
 
     if (doTx && useTxSetup) {
@@ -3452,7 +3530,7 @@ QJsonObject RadioCertification::run(const Options& o)
         // parks the dial on its carrier and puts it back before anything keys.
         stageControlDomain(o);
         stageFrontEndInterlock();
-        stageSquelchScale(o);
+        measure(QStringLiteral("squelch-scale"), &RadioCertification::stageSquelchScale);
 
         // Standalone keyed meter tests need a known dial. The TX phase of
         // an all run has already established it.
@@ -3579,6 +3657,7 @@ QJsonObject RadioCertification::run(const Options& o)
         // non-zero count here invalidates the transmit stages rather than
         // merely annotating them.
         {QStringLiteral("keyRefusals"), m_keyRefusals},
+        {QStringLiteral("diagnosticKeyRefusal"), state.refusedBecause},
         // DID ANY OF IT ACTUALLY RADIATE. Reported at the top level, not only
         // inside the meters phase, because a run that keyed cleanly and put out
         // no RF invalidates every transmit measurement in it in exactly the way
