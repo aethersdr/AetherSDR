@@ -259,6 +259,7 @@ device. All of these shortcuts ship without bindings.
 | Elecraft KPA1500 | TCP or UDP | 1500 |
 | RF-KIT Amplifier | HTTP (REST/JSON) | 8080 |
 | LP-100A Meter | Serial (115200 8N1), a ser2net host in raw mode, or the radio's USB port (Radio USB) | 2000 |
+| LP-500/700 Meter | USB HID on this computer | — |
 
 ### LP-100A diagnostics
 

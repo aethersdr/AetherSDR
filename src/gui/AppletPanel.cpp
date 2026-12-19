@@ -23,6 +23,7 @@
 #include "Kpa1500Applet.h"
 #include "RfkitApplet.h"
 #include "LpMeterApplet.h"
+#include "Lp500MeterApplet.h"
 #include "TxApplet.h"
 #include "PhoneCwApplet.h"
 #include "PhoneApplet.h"
@@ -1016,6 +1017,16 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         m_appletOrder.append(entry);
     }
 
+    // LP-500 / LP-700: same reasoning as LP100; a separate tile because the
+    // instrument and its protocol differ (docs/architecture/lp-500-wattmeter-design.md).
+    m_lp500MeterApplet = new Lp500MeterApplet;
+    {
+        auto entry = makeEntry("LP500", "LP-500/700 Meter", m_lp500MeterApplet, false,
+                               m_drawer, m_drawerLayout);
+        markHardwareConditional("LP500");
+        m_appletOrder.append(entry);
+    }
+
     m_txApplet = new TxApplet;
     m_appletOrder.append(makeEntry("TX", "TX Controls", m_txApplet, true, m_drawer, m_drawerLayout));
 
@@ -1535,6 +1546,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("PWR"),   QStringLiteral("Metering")},
         {QStringLiteral("MTR"),   QStringLiteral("Metering")},
         {QStringLiteral("LP100"), QStringLiteral("Metering")},
+        {QStringLiteral("LP500"), QStringLiteral("Metering")},
         {QStringLiteral("HLTH"),  QStringLiteral("Antennas & Switching")},
         {QStringLiteral("AG"),    QStringLiteral("Antennas & Switching")},
         {QStringLiteral("SS"),    QStringLiteral("Antennas & Switching")},
@@ -2011,6 +2023,12 @@ void AppletPanel::setRfkitVisible(bool visible)
 void AppletPanel::setLpMeterVisible(bool visible)
 {
     updateHardwareAvailability("LP100", "Applet_LP100", visible);
+    applyBarLayout();
+}
+
+void AppletPanel::setLp500Visible(bool visible)
+{
+    updateHardwareAvailability("LP500", "Applet_LP500", visible);
     applyBarLayout();
 }
 

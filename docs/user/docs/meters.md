@@ -13,6 +13,7 @@ AetherSDR has several ways to read signal strength, power, SWR and the radio's h
 | **MTR** | Radio Vitals | PA temperature, supply voltage, fan speed |
 | **HLTH** | Antenna Health | SWR and power trend with a health score (in *Antennas & Switching*) |
 | **LP100** | LP-100A Meter | TelePost LP-100A wattmeter readings (see [Peripherals](./peripherals.md)) |
+| **LP500** | LP-500/700 Meter | TelePost LP-500 or LP-700 station monitor readings (see [Peripherals](./peripherals.md)) |
 
 To add an applet to the bar or move it into the favorites row, right-click the button bar and choose **Customize Button Bar** (see [Panadapter Controls](./panadapter-controls.md)).
 

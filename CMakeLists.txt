@@ -1196,6 +1196,8 @@ set(CORE_SOURCES
     src/core/RfkitConnection.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
+    src/core/Lp500Protocol.cpp
+    src/core/Lp500Connection.cpp
     src/core/FirmwareUploader.cpp
     src/core/WaveformInstaller.cpp
     src/core/TailnetShimClient.cpp    # in-radio tailnet shim provisioning API (prototype)
@@ -1569,6 +1571,7 @@ set(GUI_SOURCES
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
     src/gui/LpMeterApplet.cpp
+    src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp
     src/gui/FirmwareInstallDialog.cpp
     src/gui/MeterApplet.cpp

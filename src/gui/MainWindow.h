@@ -97,6 +97,7 @@
 #include "core/PgxlConnection.h"
 #include "core/AcomConnection.h"
 #include "core/LpMeterConnection.h"
+#include "core/Lp500Connection.h"
 #include "core/SpeConnection.h"
 #include "core/VkampConnection.h"
 #include "core/Kpa500Connection.h"
@@ -1502,6 +1503,7 @@ private:
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
     AcomConnection    m_acomConn;        // ACOM S-series amplifier, serial or ser2net
     LpMeterConnection m_lpMeterConn;    // TelePost LP-100A wattmeter, serial or ser2net
+    Lp500Connection m_lp500Conn;        // TelePost LP-500 / LP-700 station monitor, USB HID
     SpeConnection     m_speConn;         // SPE Expert amplifier, serial or ser2net
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
