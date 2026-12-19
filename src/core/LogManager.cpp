@@ -102,6 +102,7 @@ LogManager::LogManager()
         {"aether.updater",    "App Updates",  "AetherSDR update checks: trigger, result, skipped and store-managed installs"},
         {"aether.tuner",      "Tuner/AGM",    "TGXL tuner, Antenna Genius state"},
         {"aether.kat500", "KAT500 Tuner", "Independent tuner connection, confirmed readbacks, configuration and maintenance diagnostics"},
+        {"aether.mfj998", "MFJ-998 Tuner", "MFJ-998 serial link: reads, write read-backs, refusals, one line per over, and raw records with DIAG on"},
         {"aether.peripheral.auth", "Peripheral Authorization", "Credential store availability and save failures; code values are never logged"},
         {"aether.gui",        "GUI",          "Window, applets, dialogs"},
         {"aether.dxcluster",  "DX Cluster",   "DX cluster telnet connection and spot parsing"},
