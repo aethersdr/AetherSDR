@@ -248,7 +248,7 @@ public:
             const QByteArray& p = f.frames[a].first();
             check(word(p,0) == 0 && word(p,1) == 96000 && word(p,2) == 3
                   && word(p,6) == 0 && word(p,7) == 2 && word(p,5) == 4096
-                  && p.size() == 64 + 4096 * 4,
+                  && word(p,8) == 0 && p.size() == 64 + 4096 * 4,
                   "IQ header: receiver, rate, float32, type IQ, two channels, length");
             check(sample(p,0) == 0.25f && sample(p,1) == -0.5f, "I,Q pass through unchanged");
         }
