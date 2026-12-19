@@ -83,6 +83,22 @@ public:
         selectMessage();
     }
 
+    void showFaultMessage(const QString& message, int timeoutMs)
+    {
+        if (!m_bar || message.isEmpty()) {
+            return;
+        }
+        const bool changed = m_bar->currentMessage() != message;
+        m_bar->showMessage(message, timeoutMs);
+        m_announcementTimer.stop();
+        if (changed && QAccessible::isActive()) {
+            // The window remains accessible when the status bar is hidden.
+            QAccessibleAnnouncementEvent event(window(), message);
+            event.setPoliteness(QAccessible::AnnouncementPoliteness::Assertive);
+            QAccessible::updateAccessibility(&event);
+        }
+    }
+
     // The workspace canvas replaces the pan stack while it is mounted; it is
     // created after the overlay, so it joins here.
     void setAlternateSurface(QWidget* surface)

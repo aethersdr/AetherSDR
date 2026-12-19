@@ -256,10 +256,13 @@ bool GGMorse::setParametersDecode(const ParametersDecode & parameters) {
     // todo : validate parameters
 
     if (m_impl->parametersDecode.frequencyRangeMin_hz != parameters.frequencyRangeMin_hz) {
-        m_impl->filterHighPass.init(Filter::FirstOrderHighPass, m_impl->parametersDecode.frequencyRangeMin_hz, kBaseSampleRate);
+        // A first-order high-pass is unstable at or above the base-rate Nyquist frequency.
+        m_impl->filterHighPass.init(parameters.frequencyRangeMin_hz < 0.5f*kBaseSampleRate
+                                        ? Filter::FirstOrderHighPass : Filter::None,
+                                    parameters.frequencyRangeMin_hz, kBaseSampleRate);
     }
     if (m_impl->parametersDecode.frequencyRangeMax_hz != parameters.frequencyRangeMax_hz) {
-        m_impl->filterLowPass.init(Filter::FirstOrderLowPass, m_impl->parametersDecode.frequencyRangeMax_hz, m_impl->sampleRateInp);
+        m_impl->filterLowPass.init(Filter::FirstOrderLowPass, parameters.frequencyRangeMax_hz, m_impl->sampleRateInp);
     }
 
     m_impl->parametersDecode = parameters;

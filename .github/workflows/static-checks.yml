@@ -206,6 +206,10 @@ jobs:
           fi
           python tools/gen_tx_producers.py --check
 
+      - name: Radio family gating
+        if: ${{ !cancelled() }}
+        run: python tools/check_family_gating.py
+
       # The aetherd burndown table is generated from live gui→engine includes
       # plus its tag/status sidecars. Keep the committed catalogue synchronized
       # and require every live touchpoint to carry a valid semantic tag so the

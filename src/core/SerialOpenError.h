@@ -57,10 +57,29 @@ SerialOpenFailureKind classifyWin32SerialOpenFailure(unsigned long win32Error);
 #ifndef Q_OS_WIN
 // Probe the device node. POSIX only; never opens the device.
 SerialDeviceProbe probeSerialDevice(const QString& systemLocation);
+
+// The kind of a ResourceError or DeviceNotFoundError Qt raised on an open
+// port, from its text, which is qt_error_string() of the errno behind it
+// (#7581). EIO, ENXIO, ENODEV and ENOENT mean the device went away (NotFound,
+// with that errno). Anything else, such as EAGAIN or EBADF, is Other: the port
+// still closes, because Qt stops reading it after a ResourceError.
+struct SerialPortLoss {
+    SerialOpenFailureKind kind{SerialOpenFailureKind::Other};
+    int nativeCode{0};
+};
+SerialPortLoss classifySerialPortError(const QString& qtErrorText);
 #endif
 
 // One-line summary: "<error>: Can't open <device> (errno N)".
 QString serialOpenFailureSummary(const SerialOpenFailure& f);
+// The dialog title and one-line summary the GUI shows for a failure. A port
+// that was open and then closed with an error was lost, not refused (#7581):
+// "Serial Device Disconnected" and "<device> was disconnected: <error>".
+struct SerialFailureText {
+    QString title;
+    QString summary;
+};
+SerialFailureText serialFailureText(const SerialOpenFailure& f, bool wasOpen);
 // Remedy text for the dialog, plain text with the commands on their own lines
 // so they can be selected and copied. Never empty for a failure.
 QString serialOpenFailureAdvice(const SerialOpenFailure& f);

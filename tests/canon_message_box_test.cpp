@@ -57,6 +57,24 @@ void pressKey(CanonMessageBox& box, Qt::Key key)
     QTest::keyClick(target, key);
 }
 
+// Pixels of `color` in the button as it paints now. A sheet's :default and
+// :hover colors apply only when painting, never to palette().
+int inkPixels(QWidget* button, const QColor& color)
+{
+    const QImage image = button->grab().toImage();
+    int n = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor p = image.pixelColor(x, y);
+            if (qAbs(p.red() - color.red()) <= 2 && qAbs(p.green() - color.green()) <= 2
+                && qAbs(p.blue() - color.blue()) <= 2) {
+                ++n;
+            }
+        }
+    }
+    return n;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -165,7 +183,7 @@ int main(int argc, char** argv)
     }
 
     // ---- the further text shows only when there is some; a destructive
-    //      button accepts and is marked for the warning color ----
+    //      button accepts and is marked destructive ----
     {
         CanonMessageBox box(QStringLiteral("Restore the backup?"), QStringLiteral("Restore it?"));
         auto* info = box.findChild<QLabel*>(QStringLiteral("canonMessageInfo"));
@@ -211,6 +229,41 @@ int main(int argc, char** argv)
                                    QStringLiteral("Line 2: invalid ACTION_ID '<b>x</b>'.")));
         b.box.setDetailedText({});
         EXPECT_TRUE(details && details->isHidden());
+    }
+
+    // ---- a destructive button is drawn in color.canon.danger, in both
+    //      themes and while focused (autoDefault makes it :default), and in
+    //      the disabled danger ink while disabled ----
+    {
+        ThemeManager& tm = ThemeManager::instance();
+        const QString before = tm.activeTheme();
+        for (const QString theme : {QStringLiteral("Default Dark"), QStringLiteral("Default Light")}) {
+            EXPECT_TRUE(tm.setActiveTheme(theme));
+            CanonMessageBox box(QStringLiteral("Restore the backup?"), QStringLiteral("Restore it?"));
+            QPushButton* cancel = box.addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject);
+            QPushButton* restore =
+                box.addButton(QStringLiteral("Restore"), CanonMessageBox::Role::Destructive);
+            box.setDefaultButton(cancel);
+            box.show();
+            EXPECT_TRUE(QTest::qWaitForWindowExposed(&box));
+            const QColor danger = tm.color(restore, QStringLiteral("color.canon.danger"));
+            EXPECT_TRUE(restore->palette().color(QPalette::ButtonText) == danger);
+            EXPECT_TRUE(inkPixels(restore, danger) > 0);
+            EXPECT_TRUE(inkPixels(cancel, danger) == 0);
+            restore->setFocus();
+            QApplication::processEvents();
+            EXPECT_TRUE(restore->isDefault());
+            EXPECT_TRUE(inkPixels(restore, danger) > 0);
+            // Disabled, it reads as unavailable, not as a live red action.
+            restore->setEnabled(false);
+            QApplication::processEvents();
+            EXPECT_TRUE(inkPixels(restore, danger) == 0);
+            EXPECT_TRUE(inkPixels(restore, tm.color(restore, QStringLiteral(
+                                                "color.button.danger.foreground.disabled")))
+                        > 0);
+            box.hide();
+        }
+        tm.setActiveTheme(before);
     }
 
     if (g_failures == 0) {

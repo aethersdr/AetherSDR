@@ -193,6 +193,8 @@ The full guide is [docs/debugging-crashes.md](https://github.com/aethersdr/Aethe
 
 If nothing here or on the feature's own page fixes the problem, use **Help → File an Issue...**. It builds a support bundle and opens a pre-filled GitHub bug report. See [Support and Logging](./support-and-logging.md) for which log categories to turn on first.
 
+For transmit-audio problems, the bundle includes `audio-devices.json` with the TX audio route and the DAX TX chain verdict from **Help → Slice Troubleshooting...**.
+
 ## Reference
 
 ### File locations

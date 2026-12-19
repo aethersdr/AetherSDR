@@ -281,9 +281,26 @@ void SliceModel::setFilterWidth(int low, int high)
 // send no command (cf. setQsk). The engine drives the actual passband via
 // applyAdaptiveFilter(); the filter edges themselves remain radio-authoritative.
 
+void SliceModel::setAdaptiveFilterAvailable(bool available)
+{
+    if (m_adaptiveFilterAvailable == available) {
+        return;
+    }
+    m_adaptiveFilterAvailable = available;
+    const QPointer<SliceModel> alive(this);
+    if (!available) {
+        setAdaptiveFilterEnabled(false);
+    }
+    if (alive) {
+        emit adaptiveFilterAvailabilityChanged();
+    }
+}
+
 void SliceModel::setAdaptiveFilterEnabled(bool on)
 {
-    if (m_adaptiveFilterEnabled == on) return;
+    if ((on && !m_adaptiveFilterAvailable) || m_adaptiveFilterEnabled == on) {
+        return;
+    }
     m_adaptiveFilterEnabled = on;
     // Disabling drops any live-fit indication; the engine restores the
     // operator's selected filter separately.
@@ -345,7 +362,7 @@ void SliceModel::setAdaptiveActive(bool on)
 
 void SliceModel::applyAdaptiveFilter(int low, int high)
 {
-    if (refuseOffThread(__func__)) { return; }
+    if (refuseOffThread(__func__) || !m_adaptiveFilterAvailable) { return; }
     if (confirmsControls()) {
         const QPointer<SliceModel> alive(this);
         const quint64 revision = ++m_filterIntentRevision;
@@ -1541,6 +1558,20 @@ double SliceModel::txOffsetForDirection(const QString& dir, double magnitudeMhz)
     return 0.0;   // simplex, and anything not a duplex direction
 }
 
+double SliceModel::effectiveTxOffsetMhz(const QString& mode, const QString& repeaterDir,
+                                        double txOffsetMhz, bool duplexAppliesInAllModes)
+{
+    if (mode == QLatin1String("FM") || mode == QLatin1String("NFM")) {
+        return txOffsetMhz;
+    }
+    if (!duplexAppliesInAllModes
+        || (repeaterDir != QLatin1String("up") && repeaterDir != QLatin1String("down"))) {
+        return 0.0;
+    }
+    // Direction arrives before the signed offset in a radio update.
+    return txOffsetForDirection(repeaterDir, txOffsetMhz);
+}
+
 void SliceModel::setTxOffsetFreq(double mhz)
 {
     if (refuseOffThread(__func__)) { return; }
@@ -2579,6 +2610,11 @@ void SliceModel::applyChanges(const SliceDelta& d)
     if (filterChanged_) emit filterChanged(m_filterLow, m_filterHigh);
     if (previousObservation != m_receiveObservation) {
         emit receiveObservationChanged();
+    }
+    if (!alive) { return; }
+    if (d.repeaterOffsetDir) {
+        emit repeaterOffsetDirReported(*d.repeaterOffsetDir);
+        if (!alive) { return; }
     }
     if (d.mode) {
         emit receiveModeReported();

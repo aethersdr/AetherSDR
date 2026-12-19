@@ -218,21 +218,15 @@ RADE decoded speech is logically mono duplicated to stereo before that point.
   drain-side and enqueue-side bounds.
 - Trimming occurs on both drain and producer paths. `drainRxAudio()` trims
   normal, legacy KiwiSDR, and external Kiwi receive queues, plus RADE speech
-  separately. For the main RX source, `trimMainRxBuffers()` advances overflow
-  input through the existing NR, client strip and output resamplers before
-  dropping oldest speaker-ready output. Byte input uses blocks of at most
-  20 ms, and only the oldest excess plus a 10 ms tail for the quiet-point
-  cut and fade is processed; input held for a presentation delay stays
-  queued. Received samples are never spliced
-  out ahead of those stateful processors. `processRxAudioData()` uses the same
-  combined raw/output bound on enqueue. Legacy and external Kiwi paths retain
-  their independent queue limits. `queueLegacyKiwiAudioData()` and
-  `queueKiwiAudioData()` also enforce producer-side limits, and
-  `setReceivePresentationDelays()` trims queued audio when delays decrease.
-  Producer-side caps also bound backlog when the speaker drain is stopped.
-  Main-source trimming runs synchronously on the engine thread under the DSP
-  mutex. Lowering a presentation delay can process the entire held backlog;
-  20 ms bounds each input block, not the total time spent processing it.
+  separately. The main, legacy KiwiSDR and external Kiwi sources advance
+  excess input through their respective NR, client strip and output resamplers
+  before dropping the oldest speaker-ready output. Trimming processes
+  blocks of at most 20 ms and advances only the overage plus a 10 ms tail for
+  the quiet-point cut and fade. Input held for a presentation delay stays
+  queued. Each source keeps its own queue limit, which is enforced on enqueue
+  even when the speaker drain is stopped and when a presentation delay
+  decreases. Trimming is synchronous on the engine thread under the DSP
+  mutex. A large delay reduction can still process the whole old backlog.
   Presentation feeds, ASR, Receive Sync, scopes and level/EQ taps observe the
   processed excess before the speaker-output cut, including audio the speaker
   will not play. The quiet-point search can retain up to 6 ms less than the
@@ -823,7 +817,9 @@ speaker buffer and clamps the result.
 
 ```mermaid
 flowchart TD
-    A["VirtualAudioBridge / PipeWire / TCI<br/>DAX TX audio"] --> B["AudioEngine::feedDaxTxAudio()<br/>float32 PCM"]
+    A["VirtualAudioBridge / PipeWire<br/>DAX TX audio"] --> B["AudioEngine::feedDaxTxAudio()<br/>float32 PCM"]
+    T["TciServer<br/>TCI TX audio"] --> U["AudioEngine::feedTciTxAudio()<br/>float32 PCM"]
+    U --> C
     B --> C["Client voice DSP bypassed"]
     C --> D["DAX/TCI pcMicLevelChanged<br/>all float samples"]
     D --> E{"Route"}
@@ -840,8 +836,9 @@ TCI audio must not be modified by those voice effects.
 
 ### Input format assumptions
 
-The DAX TX bridge and TCI path feed `AudioEngine::feedDaxTxAudio()` with float32
-PCM:
+The DAX TX bridge feeds `AudioEngine::feedDaxTxAudio()` and the TCI path feeds
+`AudioEngine::feedTciTxAudio()`, both with float32 PCM. Both run the same body;
+while TCI frames arrive, bridge blocks are dropped as `tci_active` (#7827):
 
 - macOS `VirtualAudioBridge` shared memory uses 24 kHz stereo float32 rings for
   RX and TX.

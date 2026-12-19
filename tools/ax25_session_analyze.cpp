@@ -8,6 +8,9 @@
 // machine behave?" — isolating logical protocol bugs from RF/half-duplex timing.
 //
 // Usage: ax25_session_analyze <capture.wav> [baud=1200]
+//   capture.wav: 24 kHz mono float32, the decoder's only rate.
+//   baud: 300 (HF) or 1200 (VHF). Default 1200.
+// Exit: 0 frames analyzed, 1 load or sample-rate error, 2 usage, 3 no frames.
 
 #include "Ax25SessionWav.h"
 
@@ -50,20 +53,36 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     if (argc < 2) { std::fprintf(stderr, "usage: %s <capture.wav> [baud=1200]\n", argv[0]); return 2; }
     const QString path = QString::fromLocal8Bit(argv[1]);
-    const int baud = (argc >= 3) ? QString::fromLocal8Bit(argv[2]).toInt() : 1200;
+    int baud = 1200;
+    if (argc >= 3) {
+        bool ok = false;
+        baud = QString::fromLocal8Bit(argv[2]).toInt(&ok);
+        if (!ok || (baud != 300 && baud != 1200)) {
+            std::fprintf(stderr, "unsupported baud: %s (expected 300 or 1200)\n"
+                                 "usage: %s <capture.wav> [baud=1200]\n", argv[2], argv[0]);
+            return 2;
+        }
+    }
 
     std::vector<float> samples; int sampleRate = 0; QString err;
     if (!Ax25SessionWav::loadWav(path, samples, sampleRate, err)) {
         std::fprintf(stderr, "load failed: %s\n", err.toLocal8Bit().constData()); return 1;
     }
 
-    // 1) Decode the WAV to an ordered list of (time, frame).
     const Ax25ModemProfile profile = (baud == 300) ? Ax25ModemProfile::Hf300 : Ax25ModemProfile::Vhf1200;
+    const Ax25DemodConfig config = ax25DemodConfigForProfile(profile);
+    if (sampleRate != config.sampleRate) {
+        std::fprintf(stderr, "unsupported WAV sample rate: %d Hz (decoder requires %d Hz)\n",
+                     sampleRate, config.sampleRate);
+        return 1;
+    }
+
+    // 1) Decode the WAV to an ordered list of (time, frame).
     struct Rx { double t; Frame frame; };
     QVector<Rx> rx;
     {
         AetherAx25LibmodemShim shim;
-        shim.configure(ax25DemodConfigForProfile(profile, Ax25TonePolarity::Normal));
+        shim.configure(config);
         const int chunk = sampleRate / 10;
         for (size_t off = 0; off < samples.size(); off += chunk) {
             const int n = int(std::min<size_t>(chunk, samples.size() - off));
@@ -77,8 +96,12 @@ int main(int argc, char** argv)
     }
     std::printf("== %s ==\n", path.toLocal8Bit().constData());
     std::printf("decoded %d frame(s) over %.0f s\n", int(rx.size()),
-                samples.size() / double(sampleRate ? sampleRate : 1));
-    if (rx.isEmpty()) { std::printf("(no frames)\n\n"); return 0; }
+                samples.size() / double(sampleRate));
+    if (rx.isEmpty()) {
+        std::printf("(no frames)\n\n");
+        std::fprintf(stderr, "no AX.25 frames decoded\n");
+        return 3;
+    }
 
     // 2) Identify our local address (the dest the far end is talking to) + peer.
     const Address local = rx.first().frame.dest;

@@ -242,6 +242,46 @@ void loadRuleIntoControls(EditorControls& c, const NetEntry& entry)
     }
 }
 
+// A new net's zone: the system zone when the schedule can save it, else Etc/UTC.
+// The system ID can be empty, or a TZ value no zone matches. Another name for
+// UTC, such as "UTC", becomes Etc/UTC so the list shows UTC once.
+QString defaultNetTimeZone()
+{
+    const QByteArray system = QTimeZone::systemTimeZoneId();
+    if (!QTimeZone::isTimeZoneIdAvailable(system)
+        || QTimeZone(system).hasAlternativeName("Etc/UTC")) {
+        return QStringLiteral("Etc/UTC");
+    }
+    return QString::fromUtf8(system);
+}
+
+// The default zone, then Etc/UTC, then every other installed zone, each once.
+QStringList netTimeZoneChoices()
+{
+    // Installed zones are read once per run; the system zone can change while
+    // the app runs, so the default is read on every call.
+    static const QStringList installed = [] {
+        const auto ids = QTimeZone::availableTimeZoneIds();
+        QStringList names;
+        names.reserve(ids.size());
+        for (const QByteArray& id : ids) {
+            names.append(QString::fromUtf8(id));
+        }
+        names.removeDuplicates();
+        return names;
+    }();
+    const QString preferred = defaultNetTimeZone();
+    const QString utc = QStringLiteral("Etc/UTC");
+    QStringList choices = installed;
+    choices.removeAll(preferred);
+    choices.removeAll(utc);
+    choices.prepend(utc);
+    if (preferred != utc) {
+        choices.prepend(preferred);
+    }
+    return choices;
+}
+
 bool editNetEntry(QWidget* parent, NetEntry& entry,
                   const NetSchedulerDialog::CaptureFn& capture, bool isNew)
 {
@@ -344,20 +384,10 @@ bool editNetEntry(QWidget* parent, NetEntry& entry,
     c.time->setTime(QTime(20, 0));
     timeRow->addWidget(c.time);
     c.timezone = new QComboBox(&dlg);
+    c.timezone->setObjectName(QStringLiteral("netEditorTimeZone"));
     c.timezone->setEditable(true);
     c.timezone->setInsertPolicy(QComboBox::NoInsert);
-    {
-        const QByteArray sys = QTimeZone::systemTimeZoneId();
-        c.timezone->addItem(QString::fromUtf8(sys));
-        c.timezone->addItem(QStringLiteral("Etc/UTC"));
-        const auto ids = QTimeZone::availableTimeZoneIds();
-        for (const QByteArray& id : ids) {
-            const QString s = QString::fromUtf8(id);
-            if (c.timezone->findText(s) < 0)
-                c.timezone->addItem(s);
-        }
-        c.timezone->setCurrentIndex(0);
-    }
+    c.timezone->addItems(netTimeZoneChoices());
     timeRow->addWidget(c.timezone, 1);
     form->addRow(QStringLiteral("At"), timeRow);
 
@@ -706,6 +736,7 @@ void NetSchedulerDialog::populateTable()
         const NetEntry& e = m_service.entries().at(row);
 
         auto* onItem = new QTableWidgetItem(e.enabled ? QStringLiteral("✓") : QString());
+        onItem->setData(Qt::AccessibleTextRole, e.enabled ? tr("Yes") : tr("No"));
         onItem->setTextAlignment(Qt::AlignCenter);
         onItem->setData(Qt::UserRole, e.id);
         m_table->setItem(row, 0, onItem);
@@ -785,6 +816,7 @@ bool NetSchedulerDialog::writeEntry(const QString& action, const NetEntry& entry
 void NetSchedulerDialog::onAdd()
 {
     NetEntry e;
+    e.timezone = defaultNetTimeZone();
     const QPointer<NetSchedulerDialog> self(this);
     const CaptureFn capture = m_capture;
     const bool accepted = editNetEntry(this, e, capture, /*isNew=*/true);
