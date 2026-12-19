@@ -397,9 +397,24 @@ jobs:
             };
             // Runs are serialized (the concurrency block), so walk first parents
             // back to the nearest finished run; the commits passed on the way
-            // have none and are suspects too. Bounded, then "no finished run".
+            // have none and are suspects too. A run that failed before CTest
+            // started (a build failure) says nothing about the tests, so a test
+            // failure here walks past it as well. Bounded, then "unknown".
             const MAX_WALK = 25;
             const finished = r => r.status === 'completed' && ['success', 'failure'].includes(r.conclusion);
+            const testsRanHere = !/^none\b/.test(process.env.FAILED || '');
+            const noCtest = new Map();
+            const isBase = async (r, commit) => {
+              if (!finished(r)) return false;
+              if (!testsRanHere || r.conclusion === 'success') return true;
+              const jobs = await github.rest.actions.listJobsForWorkflowRunAttempt({
+                ...repo, run_id: r.id, attempt_number: r.run_attempt,
+              });
+              const ran = jobs.data.jobs.some(j => (j.steps || []).some(s =>
+                s.name === 'Run the full test suite' && ['success', 'failure'].includes(s.conclusion)));
+              if (!ran) noCtest.set(commit, r.html_url);
+              return ran;
+            };
             let parentVerdict = 'unknown';
             const untested = [];
             let walkEnd = ' (a lookup failed here; older commits were not checked)';
@@ -414,14 +429,16 @@ jobs:
                 const runs = await github.rest.actions.listWorkflowRuns({
                   ...repo, workflow_id: 'full-suite.yml', head_sha: parent, per_page: 10,
                 });
-                done = runs.data.workflow_runs.find(finished);
-                // A re-run still going, or cancelled, hides its earlier attempts' verdicts.
+                for (const r of runs.data.workflow_runs) {
+                  if (await isBase(r, parent)) { done = r; break; }
+                }
+                // A re-run without a verdict of its own hides its earlier attempts' verdicts.
                 for (const r of done ? [] : runs.data.workflow_runs) {
                   for (let n = r.run_attempt - 1; !done && n >= 1; n--) {
                     const prior = await github.rest.actions.getWorkflowRunAttempt({
                       ...repo, run_id: r.id, attempt_number: n,
                     });
-                    if (finished(prior.data)) done = prior.data;
+                    if (await isBase(prior.data, parent)) done = prior.data;
                   }
                 }
                 if (done) { base = parent; break; }
@@ -439,9 +456,11 @@ jobs:
                 ? `parent \`${b7}\` (${done.html_url})`
                 : `\`${b7}\` (${done.html_url}), ${gap + 1} commits back`;
               if (!done && gap === 1) {
-                parentVerdict = `no finished run for parent \`${untested[0].substring(0, 7)}\``;
+                parentVerdict = `no test verdict for parent \`${untested[0].substring(0, 7)}\`, ` +
+                  'so where this failure started is unknown';
               } else if (!done && gap > 1) {
-                parentVerdict = `no finished run in the ${gap} commits before this one`;
+                parentVerdict = `no test verdict in the ${gap} commits before this one, ` +
+                  'so where this failure started is unknown';
               } else if (!done) {
                 // No parent at all: leave it "unknown".
               } else if (done.conclusion === 'success') {
@@ -470,24 +489,25 @@ jobs:
               core.warning(`parent verdict lookup failed: ${e.message}`);
             }
 
-            // The commits a burst left without a finished run, each with its
-            // merged PR, since any of them can be the cause. PR numbers only: an
-            // @-mention here would ping every author in the burst.
+            // The commits passed on the walk, each with its merged PR and any run
+            // that failed before CTest, since any of them can be the cause. PR
+            // numbers only: an @-mention here would ping every author in the burst.
             let untestedLine = '';
             if (untested.length) {
               const named = [];
               for (const u of untested) {
-                let pr = '';
+                const notes = [];
                 try {
                   const prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
                     ...repo, commit_sha: u,
                   });
                   const merged = prs.data.find(p => p.merged_at);
-                  pr = merged ? ` (#${merged.number})` : '';
+                  if (merged) notes.push(`#${merged.number}`);
                 } catch (e) {
                   core.warning(`source PR lookup for ${u} failed: ${e.message}`);
                 }
-                named.push(`\`${u.substring(0, 7)}\`${pr}`);
+                if (noCtest.has(u)) notes.push(`[run](${noCtest.get(u)}) failed before CTest`);
+                named.push(`\`${u.substring(0, 7)}\`${notes.length ? ` (${notes.join(', ')})` : ''}`);
               }
               untestedLine = `**Untested before this commit:** ${named.join(', ')}${walkEnd}`;
             }

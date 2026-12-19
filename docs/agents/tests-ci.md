@@ -100,7 +100,8 @@ and failure attribution. It runs one push at a time: never cancel a run in
 progress, and keep manual runs and re-runs out of the shared group, or a re-run
 of an old commit replaces the newest commit's waiting run. A burst of merges
 leaves some commits without a run, so the attribution walks back to the last
-finished run. Windows/macOS main validation remains in `ci.yml`.
+finished run, and for a test failure to the last one that reached CTest.
+Windows/macOS main validation remains in `ci.yml`.
 
 Full Suite publishes `ccache-linux-full-<run_id>` and the Linux DeepFilterNet
 cache only after a successful build on a main push. The compiler cache save

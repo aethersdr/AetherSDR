@@ -68,8 +68,9 @@ After the squash merge, **Full Suite** runs on main: configure, build the
 entire Linux default graph once, then run unfiltered, serial CTest. Full Suite
 is the sole writer of the shared Linux compiler and DeepFilterNet caches. On a
 main push, Full Suite saves the compiler cache immediately after a successful
-build, before CTest starts, so a later test timeout preserves a completed save. It saves a missing DeepFilterNet cache
-after reporting when the build succeeded and the run is still active.
+build, before CTest starts, so a later test timeout preserves a completed save.
+It saves a missing DeepFilterNet cache after reporting when the build succeeded
+and the run is still active.
 Cache cleanup follows Full Suite completion.
 
 The Linux `build` job in CI is PR-only; it is skipped on main. Windows and
@@ -77,14 +78,17 @@ macOS retain their post-merge CI runs. Full Suite runs one push at a time: a
 run in progress is never cancelled, and a newer merge replaces a run still
 waiting. In a burst of merges a commit can therefore be covered only by a later
 commit's run, and a red run's tracking issue names every first-parent commit
-back to the last finished run, up to 25, as a suspect. Manual runs and re-runs
-stay outside that queue.
+back to the last finished run, up to 25, as a suspect. When tests failed, that
+walk also passes runs that failed before CTest started (a build failure).
+Manual runs stay outside that queue, and re-runs are meant to.
 
 GitHub does not guarantee the order of waiting runs, so two merges seconds
 apart can leave `main`'s tip with only a cancelled Full Suite run until the
-next merge. To cover the tip sooner, re-run that cancelled run: a re-run gets a
-group of its own, so it neither waits behind the push queue nor replaces the
-run waiting in it.
+next merge. To cover the tip sooner, re-run that cancelled run. The workflow
+gives a re-run a group of its own, so it should neither wait behind the push
+queue nor replace the run waiting in it. GitHub's docs don't say whether a
+re-run gets its group evaluated again, so afterwards check that `main`'s waiting
+run is still there, and re-run it if it was cancelled.
 
 CodeQL and the system-library canary retain their independent builds. Their
 main-push groups cancel superseded scans, while scheduled/manual groups stay

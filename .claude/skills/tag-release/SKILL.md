@@ -222,12 +222,19 @@ ask" question, so the questions are batched once.
   waited, which is not red. Until this SHA has its own verdict, its Linux
   test verdict is the first finished Full Suite run on a commit that contains
   it. Give the tagged tree its own before tagging: re-run the cancelled run
-  and wait for it. A re-run gets a concurrency group of its own, so it neither
-  waits behind `main`'s queue nor replaces the run waiting in it. A red result
-  is an "Always ask", like a red required job.
+  and wait for it. A red result is an "Always ask", like a red required job.
+
+  The workflow gives a re-run a concurrency group of its own, so it should
+  neither wait behind `main`'s queue nor replace the run waiting in it. GitHub's
+  docs don't say whether a re-run gets its group evaluated again, so confirm
+  it: note `main`'s unfinished Full Suite runs before the re-run, and check
+  afterwards that none of them became `cancelled`. If the waiting one did and no
+  newer push run replaced it, re-run it once the tagged commit's run finishes.
 
   ```sh
   gh run list --workflow full-suite.yml --commit "$SHA" --json databaseId,status,conclusion,url
+  gh run list --workflow full-suite.yml --branch main --event push --limit 10 \
+    --json databaseId,headSha,status,conclusion   # before the re-run, and again after it
   gh run rerun <databaseId>
   ```
 - **Who is cutting, and how they sign.** `gh api user --jq .login`, then
