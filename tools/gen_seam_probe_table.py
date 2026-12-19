@@ -16,8 +16,8 @@ line, and left the mechanism intact. #5868 (G6PWY-Chris) asks for the static
 check this file's --check mode provides; the generation is the extra half.
 
 WHY THE PR COULD NOT SEE IT — the narrow version, because the broad ones are
-false. Detection was not absent: full-suite.yml runs unfiltered ctest on every
-push to main and files a sticky issue, which is how this surfaced. Nor is the
+false. Detection was not absent: full-suite.yml runs unfiltered ctest
+post-merge on main and files a sticky issue, which is how this surfaced. Nor is the
 per-PR lane blind to whole-tree invariants: static-checks.yml runs nine
 build-free whole-tree checkers on every PR. The true statement is narrower —
 this particular invariant was expressed as a ctest rather than as a static
