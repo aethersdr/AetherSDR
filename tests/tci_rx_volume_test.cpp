@@ -15,6 +15,8 @@
 #include "models/SliceModel.h"
 
 #include <QCoreApplication>
+#include <QEvent>
+#include <QStringList>
 
 #include <cstdio>
 #include <memory>
@@ -199,6 +201,56 @@ void testMalformedIsDropped()
           "a receiver that is not a number is refused");
 }
 
+void testReceiverValidation()
+{
+    Fixture f;
+    TciProtocol tci(&f.radio);
+    const auto applyToSlice = [&f, &tci](const QString& command) {
+        const QString response = tci.handleCommand(command);
+        QCoreApplication::sendPostedEvents(f.slice, QEvent::MetaCall);
+        return response;
+    };
+
+    f.slice->setAudioMute(false);
+    applyToSlice(QStringLiteral("rx_mute:0,true"));
+    check(f.slice->audioMute() && tci.pendingNotification() == QStringLiteral("rx_mute:0,true;"),
+          "a valid receiver mute applies to the named slice and notifies");
+
+    applyToSlice(QStringLiteral("modulation:0,lsb"));
+    check(f.slice->mode() == QStringLiteral("LSB")
+              && tci.pendingNotification() == QStringLiteral("modulation:0,lsb;"),
+          "a valid receiver mode applies to the named slice and notifies");
+
+    applyToSlice(QStringLiteral("rx_filter_band:0,-2500,-250"));
+    check(f.slice->filterLow() == -2500 && f.slice->filterHigh() == -250
+              && tci.pendingNotification() == QStringLiteral("rx_filter_band:0,-2500,-250;"),
+          "a valid receiver filter applies both cuts and notifies");
+
+    const QStringList invalidCommands{
+        QStringLiteral("mute"),
+        QStringLiteral("mute:,false"),
+        QStringLiteral("mute:receiver,false"),
+        QStringLiteral("mute:0x1,false"),
+        QStringLiteral("rx_mute"),
+        QStringLiteral("rx_mute:,false"),
+        QStringLiteral("rx_mute:receiver,false"),
+        QStringLiteral("rx_mute:0x1,false"),
+        QStringLiteral("rx_volume"),
+        QStringLiteral("modulation:receiver,usb"),
+        QStringLiteral("rx_filter_band:0,,2800"),
+        QStringLiteral("rx_filter_band:0,-2200,"),
+    };
+    for (const QString& command : invalidCommands) {
+        const QString response = applyToSlice(command);
+        const QString notification = tci.pendingNotification();
+        const QString message = QStringLiteral("%1 leaves the receive state and notifications alone").arg(command);
+        check(response.isEmpty() && notification.isEmpty() && f.slice->audioMute()
+                  && f.slice->mode() == QStringLiteral("LSB")
+                  && f.slice->filterLow() == -2500 && f.slice->filterHigh() == -250,
+              qPrintable(message));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -213,6 +265,7 @@ int main(int argc, char** argv)
     testChannelOneIsTheTxSlice();
     testLegacyPercentStillSets();
     testMalformedIsDropped();
+    testReceiverValidation();
 
     std::printf("%s\n", g_failed == 0 ? "ALL PASSED" : "FAILURES");
     return g_failed == 0 ? 0 : 1;

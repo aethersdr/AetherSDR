@@ -326,6 +326,11 @@ void themeSwitchRetintsTheMarks()
     check(darkTint != lightTint, "the two themes tint a Good pill differently");
     check(good->styleSheet().contains(lightTint) && !good->styleSheet().contains(darkTint),
           "a theme switch re-tints the open dialog's pills");
+    emit client.detailUpdated(PropForecastDetail{});
+    check(good->text() == QStringLiteral("\u2014")
+              && good->property("propMarkToken").toString() == propagationMarkToken(PropagationSeverity::Unknown)
+              && good->property("propTextToken").toString() == propagationTextToken(PropagationSeverity::Unknown),
+          "an omitted band reading clears its old text and severity");
 }
 
 // AetherMap's band pills share these marks inside the canon scope; each status

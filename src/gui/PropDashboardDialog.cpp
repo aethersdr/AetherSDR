@@ -859,6 +859,11 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
     root->addWidget(buttons);
 
+    // Precise: a coarse timer may fire up to 5% early and undercut the margin
+    // that kDetailRefreshMs leaves over half the HamQSL limit.
+    m_refreshTimer.setTimerType(Qt::PreciseTimer);
+    m_refreshTimer.setInterval(PropForecastClient::kDetailRefreshMs);
+
     connect(m_client, &PropForecastClient::detailUpdated,
             this, &PropDashboardDialog::onDetailUpdated);
     connect(m_client, &PropForecastClient::forecastUpdated,
@@ -885,7 +890,6 @@ PropDashboardDialog::PropDashboardDialog(PropForecastClient* client, QWidget* pa
     m_client->fetchDetail();
     fetchImages();
 
-    m_refreshTimer.setInterval(30 * 60 * 1000);
     connect(&m_refreshTimer, &QTimer::timeout, this, [this]() {
         m_client->fetchDetail();
         fetchImages();
@@ -1020,78 +1024,66 @@ void PropDashboardDialog::refresh()
 
 void PropDashboardDialog::onDetailUpdated(const PropForecastDetail& det)
 {
-    for (int d = 0; d < 3; ++d)
-        m_dayHeaders[d]->setText(det.dayLabels[d]);
+    // The forecast tables come only from NOAA's 3-day forecast; without it they
+    // keep what they show, while the other sources still update below.
+    if (det.valid) {
+        for (int d = 0; d < 3; ++d)
+            m_dayHeaders[d]->setText(det.dayLabels[d]);
 
-    for (int d = 0; d < 3; ++d) {
-        for (int p = 0; p < 8; ++p) {
-            double kp = det.kpForecast[d][p];
-            m_kpCells[d][p]->setText(QString::number(kp, 'f', 2));
-            applySeverity(m_kpCells[d][p], MarkShape::Cell, kpSeverity(kp));
+        for (int d = 0; d < 3; ++d) {
+            for (int p = 0; p < 8; ++p) {
+                double kp = det.kpForecast[d][p];
+                m_kpCells[d][p]->setText(QString::number(kp, 'f', 2));
+                applySeverity(m_kpCells[d][p], MarkShape::Cell, kpSeverity(kp));
+            }
+            m_maxKpLabels[d]->setText(QString::number(det.maxKp[d], 'f', 2));
+            applySeverity(m_maxKpLabels[d], MarkShape::Pill, kpSeverity(det.maxKp[d]));
         }
-        m_maxKpLabels[d]->setText(QString::number(det.maxKp[d], 'f', 2));
-        applySeverity(m_maxKpLabels[d], MarkShape::Pill, kpSeverity(det.maxKp[d]));
+
+        for (int d = 0; d < 3; ++d) {
+            m_r1r2Labels[d]->setText(QString("%1%").arg(det.blackoutR1R2[d]));
+            applySeverity(m_r1r2Labels[d], MarkShape::Pill, probabilitySeverity(det.blackoutR1R2[d]));
+            m_r3Labels[d]->setText(QString("%1%").arg(det.blackoutR3[d]));
+            applySeverity(m_r3Labels[d], MarkShape::Pill, probabilitySeverity(det.blackoutR3[d]));
+            m_s1Labels[d]->setText(QString("%1%").arg(det.radiationS1[d]));
+            applySeverity(m_s1Labels[d], MarkShape::Pill, probabilitySeverity(det.radiationS1[d]));
+        }
+
+        QString rat;
+        if (!det.geomagRationale.isEmpty())
+            rat += det.geomagRationale;
+        if (!det.blackoutRationale.isEmpty()) {
+            if (!rat.isEmpty()) rat += " ";
+            rat += det.blackoutRationale;
+        }
+        m_rationale->setText(rat.isEmpty()
+            ? QStringLiteral("Forecast rationale will appear when NOAA publishes the current discussion.")
+            : rat);
     }
 
-    for (int d = 0; d < 3; ++d) {
-        m_r1r2Labels[d]->setText(QString("%1%").arg(det.blackoutR1R2[d]));
-        applySeverity(m_r1r2Labels[d], MarkShape::Pill, probabilitySeverity(det.blackoutR1R2[d]));
-        m_r3Labels[d]->setText(QString("%1%").arg(det.blackoutR3[d]));
-        applySeverity(m_r3Labels[d], MarkShape::Pill, probabilitySeverity(det.blackoutR3[d]));
-        m_s1Labels[d]->setText(QString("%1%").arg(det.radiationS1[d]));
-        applySeverity(m_s1Labels[d], MarkShape::Pill, probabilitySeverity(det.radiationS1[d]));
-    }
-
-    QString rat;
-    if (!det.geomagRationale.isEmpty())
-        rat += det.geomagRationale;
-    if (!det.blackoutRationale.isEmpty()) {
-        if (!rat.isEmpty()) rat += " ";
-        rat += det.blackoutRationale;
-    }
-    m_rationale->setText(rat.isEmpty()
-        ? QStringLiteral("Forecast rationale will appear when NOAA publishes the current discussion.")
-        : rat);
-
+    // One HamQSL feed supplies the band, wind, geomagnetic, noise and VHF pills:
+    // a field the current feed omits shows the placeholder, not an older value.
+    const auto showHamQsl = [](QLabel* label, const QString& text, PropagationSeverity severity) {
+        label->setText(text.isEmpty() ? QStringLiteral("\u2014") : text);
+        applySeverity(label, MarkShape::Pill, text.isEmpty() ? PropagationSeverity::Unknown : severity);
+    };
     for (int i = 0; i < 4; ++i) {
-        if (!det.bandDay[i].isEmpty()) {
-            m_bandDayLabels[i]->setText(det.bandDay[i]);
-            applySeverity(m_bandDayLabels[i], MarkShape::Pill, bandConditionSeverity(det.bandDay[i]));
-        }
-        if (!det.bandNight[i].isEmpty()) {
-            m_bandNightLabels[i]->setText(det.bandNight[i]);
-            applySeverity(m_bandNightLabels[i], MarkShape::Pill, bandConditionSeverity(det.bandNight[i]));
-        }
+        showHamQsl(m_bandDayLabels[i], det.bandDay[i], bandConditionSeverity(det.bandDay[i]));
+        showHamQsl(m_bandNightLabels[i], det.bandNight[i], bandConditionSeverity(det.bandNight[i]));
     }
 
     if (!det.xrayClass.isEmpty()) {
         m_xrayLabel->setText(det.xrayClass);
         applySeverity(m_xrayLabel, MarkShape::Pill, xraySeverity(det.xrayClass));
     }
-    if (det.solarWind > 0) {
-        m_windLabel->setText(QString("%1 km/s").arg(det.solarWind, 0, 'f', 1));
-        applySeverity(m_windLabel, MarkShape::Pill, solarWindSeverity(det.solarWind));
-    }
-    if (!det.geomagField.isEmpty()) {
-        m_geoFieldLabel->setText(det.geomagField);
-        applySeverity(m_geoFieldLabel, MarkShape::Pill, geomagFieldSeverity(det.geomagField));
-    }
-    if (!det.signalNoise.isEmpty()) {
-        m_noiseLabel->setText(det.signalNoise);
-        applySeverity(m_noiseLabel, MarkShape::Pill, noiseSeverity(det.signalNoise));
-    }
-    if (!det.vhfAurora.isEmpty()) {
-        m_auroraLabel->setText(det.vhfAurora);
-        applySeverity(m_auroraLabel, MarkShape::Pill, vhfSeverity(det.vhfAurora));
-    }
-    if (!det.esNorthAmerica.isEmpty()) {
-        m_esNaLabel->setText(det.esNorthAmerica);
-        applySeverity(m_esNaLabel, MarkShape::Pill, vhfSeverity(det.esNorthAmerica));
-    }
-    if (!det.esEurope.isEmpty()) {
-        m_esEuLabel->setText(det.esEurope);
-        applySeverity(m_esEuLabel, MarkShape::Pill, vhfSeverity(det.esEurope));
-    }
+    showHamQsl(m_windLabel,
+               det.solarWind > 0 ? QString("%1 km/s").arg(det.solarWind, 0, 'f', 1) : QString(),
+               solarWindSeverity(det.solarWind));
+    showHamQsl(m_geoFieldLabel, det.geomagField, geomagFieldSeverity(det.geomagField));
+    showHamQsl(m_noiseLabel, det.signalNoise, noiseSeverity(det.signalNoise));
+    showHamQsl(m_auroraLabel, det.vhfAurora, vhfSeverity(det.vhfAurora));
+    showHamQsl(m_esNaLabel, det.esNorthAmerica, vhfSeverity(det.esNorthAmerica));
+    showHamQsl(m_esEuLabel, det.esEurope, vhfSeverity(det.esEurope));
 
     refresh();
     updateVhfLearningNotes();

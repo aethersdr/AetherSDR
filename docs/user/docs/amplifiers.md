@@ -591,7 +591,9 @@ The **LP-100A Meter** applet is in the **Metering** category and is
 - A status pill: `LIVE` (AetherSDR is polling the meter), `SHARED` (another
   program is already polling it; AetherSDR rides along instead of doubling
   the traffic), `NO DATA` (connected but the meter stopped answering) or
-  `OFFLINE`.
+  `OFFLINE`. In both built-in themes, `LIVE` and `SHARED` use the green
+  checked toggle colors and `NO DATA` uses the amber ones. Each of these
+  three labels has at least 4.5:1 contrast against its background.
 - The meter reports which range it is on but not its full-scale value. Right
   click the applet to set each range's full scale, or **Reset to defaults**.
 

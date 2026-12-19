@@ -80,12 +80,17 @@ static void * fake_dv3000_thread(void * opaque)
             continue;
         }
 
-        const unsigned char response[5] = {
+        const unsigned char product[] = {
+            0x61U, 0x00U, 0x0aU, 0x00U, 0x30U,
+            'A', 'M', 'B', 'E', '3', '0', '0', '0', 0
+        };
+        const unsigned char control[5] = {
             0x61U, 0x00U, 0x01U, 0x00U,
             payload[0] == 0x33U ? 0x39U : payload[0]
         };
-        if (write(fake->master_fd, response, sizeof(response))
-            == (ssize_t)sizeof(response)) {
+        const unsigned char *response = payload[0] == 0x30U ? product : control;
+        const size_t length = payload[0] == 0x30U ? sizeof(product) : sizeof(control);
+        if (write(fake->master_fd, response, length) == (ssize_t)length) {
             fake->responses++;
         }
     }
@@ -130,6 +135,28 @@ static int test_serial_probe(void)
 }
 #endif
 
+static int test_product_ids(void)
+{
+    static const unsigned char family[] = "AMBE3000";
+    static const unsigned char variant[] = "AMBE3000SATF\0\x2f\x31";
+    static const unsigned char unrelated[] = "Other UART";
+    static const unsigned char unterminated[] = "AMBE3000\x2f\x00";
+    static const unsigned char longest[] = "AMBE3000ABC1234";
+    static const unsigned char oversized[] = "AMBE3000ABC12345";
+    static const unsigned char invalid[] = "AMBE3000-1";
+    int failed = 0;
+    failed += !thumbDV_testHasAmbe3000ProductId(family, sizeof(family));
+    failed += !thumbDV_testHasAmbe3000ProductId(variant, sizeof(variant) - 1U);
+    failed += !thumbDV_testHasAmbe3000ProductId(longest, sizeof(longest));
+    failed += thumbDV_testHasAmbe3000ProductId(NULL, 0U);
+    failed += thumbDV_testHasAmbe3000ProductId(unrelated, sizeof(unrelated));
+    failed += thumbDV_testHasAmbe3000ProductId(family, sizeof(family) - 1U);
+    failed += thumbDV_testHasAmbe3000ProductId(unterminated, sizeof(unterminated) - 1U);
+    failed += thumbDV_testHasAmbe3000ProductId(oversized, sizeof(oversized));
+    failed += thumbDV_testHasAmbe3000ProductId(invalid, sizeof(invalid));
+    return failed;
+}
+
 static void * queue_encoded_responses(void * unused)
 {
     (void)unused;
@@ -158,6 +185,7 @@ int main(void)
     thumbDV_testInitializeQueues();
 
     int failed = 0;
+    failed += test_product_ids();
     failed += thumbDV_testFailFastPolicy(TRUE, "1") != TRUE;
     failed += thumbDV_testFailFastPolicy(TRUE, "0") != FALSE;
     failed += thumbDV_testFailFastPolicy(FALSE, "1") != FALSE;

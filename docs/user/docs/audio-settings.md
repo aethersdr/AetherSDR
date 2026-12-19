@@ -29,6 +29,13 @@ If the saved device is not connected, AetherSDR uses the system default device a
 
 AetherSDR handles sample-rate conversion itself. The microphone is captured at whatever rate the device offers, processed at 48 kHz, and converted once to the radio's transport rate. The PC microphone is used for transmit when the radio's mic source is **PC** (see [Choosing the mic source](#choosing-the-mic-source)).
 
+### Input Level
+
+On macOS, **Input Level** shows the system's own input level of the chosen microphone, for example **28 % / 37 dB**. It is the level on the Sound page of the system settings; AetherSDR reads it and never changes it by itself. The line is not shown on Windows and Linux.
+
+- **Open sound settings** opens the system's sound settings.
+- **Raise input level...** shows the current level and the new one, and changes it only when you press **Raise**. The new level is 12 dB higher, up to the device's maximum; if the next transmission is still quiet, the notice offers another step. It is dimmed when there is no higher level to set, when the device has no input level in dB that can be set, and after a transmission in which the microphone was silent (a peak of -60 dBFS or lower). The change applies at once, also during a transmission, and to every program that uses the microphone. If the level changed while the question was open, nothing is set and the question is asked again with the new level; if the level cannot be read, nothing is set.
+
 ### When a device is plugged in or removed
 
 When the operating system adds or removes an audio device, an **Audio Device Detected** dialog offers to switch PC audio to the new device or keep the current one, with a **Don't ask me again** option. It does not appear while your selected device is still available. In the dialog, leaving a direction on **System default** while its saved device is not connected uses the default for now and keeps the saved choice. Turn it on or off with **Prompt on Audio Device Changes** (on by default).
@@ -41,7 +48,7 @@ When the operating system adds or removes an audio device, an **Audio Device Det
 
 **Audio Buffer** limits the backlog of received audio waiting for PC playback. It does not make playback wait for the buffer to fill. The default is **100 ms**, adjustable from 50 to 1000 ms. Increase it if audio stutters over a VPN or SmartLink link with a lot of jitter; lower values reduce latency on a clean LAN. The **Audio Health** page in **Tools → Network Diagnostics...** shows the buffer level live. See [Runtime Monitor](./runtime-monitor.md).
 
-When the main RX backlog exceeds the limit, AetherSDR drops the oldest speaker-ready audio while keeping client DSP history continuous. Lowering the backlog limit also releases old queued audio when neural noise reduction is enabled. A long interruption can still cause an audible gap; raising the buffer allows more jitter at the cost of additional queued audio.
+When the main RX or KiwiSDR backlog exceeds its limit, AetherSDR drops the oldest speaker-ready audio while keeping that source’s client DSP history continuous. Lowering the backlog limit also releases old queued audio when neural noise reduction is enabled. A long interruption can still cause an audible gap; raising the buffer allows more jitter at the cost of additional queued audio.
 
 ## Volume and mute
 
@@ -156,6 +163,14 @@ More causes are listed in [Troubleshooting](./troubleshooting.md).
 
 1. Turn **PC Audio** on in the title bar, or
 2. Set **Record Mode** to **Radio Side** on radios that have a radio-side recorder.
+
+### A notice says your microphone is very quiet
+
+The computer's microphone peaked below -24 dBFS in the first three seconds of a voice transmission, measured on the mono signal that is transmitted, before any AetherTX processing or mic gain. Choosing another microphone starts the three seconds again and removes a notice about the previous one. The notice appears once per transmission; the transmission itself goes ahead. TCI, DAX and voice-keyer audio never raise it.
+
+1. Press **Open sound settings** on the notice and raise the microphone's input level. On macOS, **Raise input level...** offers to do it for you when the device allows it.
+2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.
+3. If you were not speaking in those three seconds, ignore the notice. When the microphone was silent, it offers no raise.
 
 ### The Aetherial Audio applet says the mic source is not PC
 

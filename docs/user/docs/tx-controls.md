@@ -96,7 +96,8 @@ the Tuner Genius XL.
 
 - **MEM** shows the tuner's real memory state as the radio reports it, not
   just your last click.
-- ATU tune failures are reported in the status bar.
+- ATU tune failures are reported in the status bar. Screen readers receive an
+  immediate announcement, including when the status bar is hidden.
 - After a successful match, pressing **ATU** again at the same TX frequency
   requests bypass. At a different TX frequency, it starts a new matching cycle.
 - On FlexRadio, selecting **XVTA**, **XVTB** or **XVTR** as the TX antenna dims
@@ -163,7 +164,11 @@ applet switches to keyer controls, including the APF toggle and level.
 press **Enter** or leave the value field to apply it. The field follows the
 radio's supported range.
 **Pitch** sits directly below **Speed**: use its slider or enter a frequency
-in Hz in the value field. Pitch follows the radio's supported range and step.
+in Hz in the value field. The slider normally covers 200 to 1200 Hz within
+the radio's limits. It expands to include the current pitch so the wheel and
+arrow keys step from that value. The scale stays steady during a drag and
+adjusts when you release the handle. The field accepts the radio's full
+range and step.
 Status refreshes preserve an unfinished speed or pitch entry.
 **Breakin**, **Iambic**, and **Hold Delay** share a separate row.
 **Hold Delay** re-sends your break-in delay after CW speed changes made here;

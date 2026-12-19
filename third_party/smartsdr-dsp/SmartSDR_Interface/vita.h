@@ -70,9 +70,6 @@
 
 #pragma pack(4)
 
-// 16 ip header
-#define MAX_TCP_DATA_SIZE (ETH_DATA_LEN-16)
-
 // 16 ip header, 6 udp header
 #define MAX_UDP_DATA_SIZE (2048)
 

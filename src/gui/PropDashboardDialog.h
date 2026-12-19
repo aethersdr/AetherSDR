@@ -80,6 +80,10 @@ private:
     QLabel* m_auroraLabel{nullptr};
     QLabel* m_esNaLabel{nullptr};
     QLabel* m_esEuLabel{nullptr};
+
+public:
+    // prop_dashboard_refresh_test: the timer that refreshes an open dashboard.
+    const QTimer& refreshTimerForTest() const { return m_refreshTimer; }
 };
 
 } // namespace AetherSDR

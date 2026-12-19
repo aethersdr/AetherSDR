@@ -18,7 +18,9 @@ namespace AetherSDR {
 
 // Every color is a canon token: the window sits under canon/multiFlex. The
 // Enabled / Disabled button keeps its on/off green and red, through the
-// success and danger tokens.
+// success and danger tokens. Unavailable, it reads the same on or off, in
+// color.control.unavailable as Radio Setup's toggles do
+// (docs/style/theme-style-guide.md).
 static const char* kDialogStyle = R"(
 QLabel {
     background: transparent;
@@ -50,6 +52,12 @@ QPushButton#multiFlexEnableButton[multiFlexOn="false"] {
 QPushButton#multiFlexEnableButton[multiFlexOn="true"]:hover,
 QPushButton#multiFlexEnableButton[multiFlexOn="false"]:hover {
     border-color: {{color.canon.aqua}};
+}
+QPushButton#multiFlexEnableButton[multiFlexOn="true"]:disabled,
+QPushButton#multiFlexEnableButton[multiFlexOn="false"]:disabled {
+    color: {{color.control.unavailable}};
+    background: transparent;
+    border-color: {{color.canon.line}};
 }
 QPushButton#disconnectClientButton {
     color: {{color.accent.danger}};
