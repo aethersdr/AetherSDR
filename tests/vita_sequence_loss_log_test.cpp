@@ -154,8 +154,57 @@ int main(int argc, char** argv)
         report("budget: the count resets", b.takeSuppressed() == 0);
         report("budget: held-back text",
                formatVitaSequenceLossSuppressed(12)
-                   == QStringLiteral("PanadapterStream: 12 VITA-49 sequence error(s) held back: "
-                                     "more than 8 line(s) in 10 s across all streams"));
+                   == QStringLiteral("PanadapterStream: 12 VITA-49 sequence error(s) held back "
+                                     "by the shared limit of 8 detailed warnings per window"));
+    }
+
+    const auto fillBudget = [](VitaSequenceLossBudget& budget, qint64 nowMs) {
+        for (int i = 0; i < VitaSequenceLossBudget::kLinesPerInterval; ++i) {
+            if (!budget.allow(nowMs)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    {
+        VitaSequenceLossBudget budget;
+        report("backoff: two full windows need no refused requests",
+               fillBudget(budget, 0) && fillBudget(budget, 10000)
+                   && budget.takeSuppressed() == 0);
+        report("backoff: the third window lasts 20 seconds",
+               fillBudget(budget, 20000) && !budget.allow(39999));
+        report("backoff: the fourth window lasts 40 seconds",
+               fillBudget(budget, 40000) && !budget.allow(79999));
+        report("backoff: the fifth window lasts 60 seconds",
+               fillBudget(budget, 80000) && !budget.allow(139999));
+        report("backoff: later windows stay capped at 60 seconds",
+               fillBudget(budget, 140000) && !budget.allow(199999)
+                   && fillBudget(budget, 200000));
+        report("backoff: all refused requests carry forward",
+               budget.takeSuppressed() == 4);
+        report("backoff: a skipped window restores 10 seconds",
+               fillBudget(budget, 320000) && !budget.allow(329999)
+                   && budget.allow(330000));
+    }
+
+    {
+        VitaSequenceLossBudget budget;
+        report("backoff: establish two consecutive full windows",
+               fillBudget(budget, 0) && fillBudget(budget, 10000));
+        report("backoff: the extended window can finish under budget",
+               budget.allow(20000));
+        report("backoff: an under-budget window restores 10 seconds",
+               fillBudget(budget, 40000) && !budget.allow(49999)
+                   && fillBudget(budget, 50000));
+    }
+
+    {
+        VitaSequenceLossBudget budget;
+        report("backoff: an intervening light window breaks the streak",
+               fillBudget(budget, 0) && budget.allow(10000)
+                   && fillBudget(budget, 20000) && fillBudget(budget, 30000)
+                   && fillBudget(budget, 40000) && !budget.allow(49999));
     }
 
     {
