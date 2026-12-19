@@ -69,7 +69,7 @@ If **Open** in **Settings → Radio Setup... → Serial & Controllers** fails, A
 
 > Permission denied: Can't open /dev/ttyUSB0 (errno 13)
 
-The status next to the buttons stays **Closed** and shows the same error, and **Open** stays available so you can retry. The same dialog appears if **Auto-open serial port on startup** fails.
+The status next to the buttons stays **Closed** and shows the same error, and **Open** stays available so you can retry. If **Auto-open serial port on startup** cannot find the device, the error appears in the status and log. Startup failures such as permission denied or a port in use still show their remedy in a dialog.
 
 For a permission error on a device owned by a serial group, the dialog names the group (read from the device, usually `dialout`, or `uucp` on Arch) and the command to run. AetherSDR only shows the commands; it never runs them:
 

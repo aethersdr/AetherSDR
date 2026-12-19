@@ -3459,7 +3459,7 @@ void MainWindow::wireExternalControllers()
     // Init that must happen on the worker thread (serial port open, etc.)
 #ifdef HAVE_SERIALPORT
     SerialPortController::seedStartupSettings();
-    queueSerialPortSettings();
+    queueSerialPortSettings(SerialOpenOrigin::Startup);
     m_flexControl->setInvertDirection(
         AppSettings::instance().value("FlexControlInvertDir", "False").toString() == "True");
     if (AppSettings::instance().value("FlexControlAutoDetect", "True").toString() == "True") {
@@ -3533,11 +3533,11 @@ void MainWindow::wireExternalControllers()
 }
 
 #ifdef HAVE_SERIALPORT
-void MainWindow::queueSerialPortSettings()
+void MainWindow::queueSerialPortSettings(SerialOpenOrigin origin)
 {
     const quint64 revision = ++m_serialSettingsRevision;
-    QMetaObject::invokeMethod(m_serialPort, [this, revision] {
-        if (m_serialPort->loadSettings()) {
+    QMetaObject::invokeMethod(m_serialPort, [this, revision, origin] {
+        if (m_serialPort->loadSettings(origin)) {
             return;
         }
         QMetaObject::invokeMethod(this, [this, revision] {
@@ -3553,7 +3553,8 @@ void MainWindow::queueSerialPortSettings()
 
 void MainWindow::handleSerialConnectionState(bool open, const QString& device,
                                              const QString& error, int nativeCode,
-                                             int failureKind, const QString& group)
+                                             int failureKind, const QString& group,
+                                             SerialOpenOrigin origin)
 {
     const auto kind = static_cast<SerialOpenFailureKind>(failureKind);
     // A failed open() always follows the close of any open port, so a failure
@@ -3582,8 +3583,9 @@ void MainWindow::handleSerialConnectionState(bool open, const QString& device,
         m_serialPortFailureKind = failureKind;
         m_serialPortGroup = group;
 
-        if (!device.isEmpty())
+        if (!device.isEmpty() && serialOpenFailureShowsDialog(kind, origin)) {
             showSerialOpenError(failure, text.title, text.summary);
+        }
     }
     if (m_radioSetupDialog)
         m_radioSetupDialog->setSerialPortConnectionStatus(open, device, m_serialPortError);

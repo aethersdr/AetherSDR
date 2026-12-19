@@ -69,6 +69,7 @@ struct State {
     QString device;
     QString error;
     int kind;
+    SerialOpenOrigin origin;
 };
 
 int failures = 0;
@@ -113,13 +114,13 @@ void testDeviceLoss()
                      [&] { ++cancellations; });
     QObject::connect(&controller, &SerialPortController::connectionStateChanged, &waitForClose,
                      [&](bool open, const QString& path, const QString& error,
-                         int, int kind, const QString&) {
-        observed.push_back({open, path, error, kind});
+                         int, int kind, const QString&, SerialOpenOrigin origin) {
+        observed.push_back({open, path, error, kind, origin});
         if (!open) {
             waitForClose.quit();
         }
     });
-    const bool opened = controller.open(device, 9600, 8, 0, 1);
+    const bool opened = controller.open(device, 9600, 8, 0, 1, SerialOpenOrigin::Startup);
     check(opened && controller.isOpen(), "the pseudo-terminal opens");
     if (!opened) {
         return;
@@ -136,6 +137,9 @@ void testDeviceLoss()
         check(!state.open && state.device == device && !state.error.isEmpty()
               && state.kind == static_cast<int>(SerialOpenFailureKind::NotFound),
               "the closed state retains the lost device path and OS error");
+        check(state.origin == SerialOpenOrigin::Requested
+                  && serialOpenFailureShowsDialog(SerialOpenFailureKind::NotFound, state.origin),
+              "losing a port that startup opened still shows the dialog");
     }
 }
 
@@ -470,9 +474,9 @@ int main(int argc, char** argv)
     SerialPortController controller;
     QObject::connect(&controller, &SerialPortController::connectionStateChanged, &app,
                      [&observed](bool open, const QString& device, const QString& error,
-                                 int, int kind, const QString&) {
-        observed.push_back({open, device, error, kind});
-    });
+                                 int, int kind, const QString&, SerialOpenOrigin origin) {
+        observed.push_back({open, device, error, kind, origin});
+    }, Qt::QueuedConnection);
 
     auto& settings = AppSettings::instance();
     const auto is = [&settings](const char* key, const char* value) {
@@ -510,19 +514,32 @@ int main(int argc, char** argv)
     settings.setValue("SerialAutoOpen", "True");
     settings.setValue("SerialPortOpen", "False");
     check(controller.loadSettings(), "Auto-open alone must not attempt an open");
+    QCoreApplication::processEvents();
     check(observed.empty(), "Auto-open alone must leave the controller closed");
 
     settings.setValue("SerialPortOpen", "True");
-    check(!controller.loadSettings(), "a missing port must fail the session request");
-    check(observed.size() == 1, "one failed open must publish one state update");
-    if (observed.size() == 1) {
-        const State& state = observed.front();
+    check(!controller.loadSettings(SerialOpenOrigin::Startup), "a missing port fails the startup attempt");
+    check(!controller.loadSettings(), "a missing port fails an explicit request too");
+    QCoreApplication::processEvents();
+    check(observed.size() == 2, "each failed open publishes one queued state update");
+    for (const State& state : observed) {
         check(!state.open && !controller.isOpen(), "a failed port must be closed");
         check(state.device == missing, "the failure must identify the full device path");
         check(!state.error.isEmpty(), "the failure must carry the OS error");
         check(state.kind == static_cast<int>(SerialOpenFailureKind::NotFound),
               "a missing device must be classified as NotFound");
     }
+    if (observed.size() == 2) {
+        check(observed[0].origin == SerialOpenOrigin::Startup
+                  && !serialOpenFailureShowsDialog(SerialOpenFailureKind::NotFound, observed[0].origin),
+              "startup NotFound keeps the error state without a dialog");
+        check(observed[1].origin == SerialOpenOrigin::Requested
+                  && serialOpenFailureShowsDialog(SerialOpenFailureKind::NotFound, observed[1].origin),
+              "an explicit NotFound still shows the dialog even after a startup attempt");
+    }
+    check(serialOpenFailureShowsDialog(SerialOpenFailureKind::Permission, SerialOpenOrigin::Startup)
+              && serialOpenFailureShowsDialog(SerialOpenFailureKind::InUse, SerialOpenOrigin::Startup),
+          "startup permission and port-in-use failures still show their remedies");
 
 #ifdef Q_OS_LINUX
     testDeviceLoss();
