@@ -905,6 +905,32 @@ void VfoWidget::buildUI()
                                      "margin: 0; padding: 0; }");
     hdr->addWidget(m_filterWidthLbl);
 
+    // REPEATER DUPLEX THE FM ROW CANNOT SHOW (#7702). On a radio whose duplex
+    // is VFO-wide, DUP+/DUP- survives a move from a repeater to SSB or data and
+    // shifts the transmit frequency there, while the FM row that would show it
+    // is hidden. The radio then keys off frequency (an IC-705 on 14.200 USB
+    // transmits on 14.700 and inhibits RF). Shown, never cleared silently: the
+    // click is the operator's choice of simplex.
+    m_duplexBadge = new QPushButton(QStringLiteral("DUP+"));
+    m_duplexBadge->setFlat(true);
+    m_duplexBadge->setFixedHeight(20);
+    m_duplexBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_duplexBadge->setCursor(Qt::PointingHandCursor);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_duplexBadge,
+        "QPushButton { background: {{color.accent.warning}}; color: {{color.background.0}}; "
+        "border: none; border-radius: 2px; font-size: 11px; font-weight: bold; "
+        "padding: 0px 3px; }");
+    m_duplexBadge->hide();
+    connect(m_duplexBadge, &QPushButton::clicked, this, [this] {
+        if (!m_slice) {
+            return;
+        }
+        m_slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
+        m_slice->setTxOffsetFreq(SliceModel::txOffsetForDirection(
+            QStringLiteral("simplex"), m_slice->fmRepeaterOffsetFreq()));
+    });
+    hdr->addWidget(m_duplexBadge);
+
     hdr->addStretch(1);
 
     m_splitBadge = new QPushButton("SPLIT");
@@ -1550,6 +1576,8 @@ void VfoWidget::buildUI()
     m_filterWidthLbl->setAccessibleName("Filter width");
     m_splitBadge->setAccessibleName("Split mode");
     m_splitBadge->setAccessibleDescription("Toggle split transmit frequency");
+    m_duplexBadge->setAccessibleName("Repeater duplex outside FM");
+    m_duplexBadge->setAccessibleDescription("Set the radio to simplex");
     m_txBadge->setAccessibleName("TX slice selector");
     m_sliceBadge->setAccessibleName("Slice letter");
     m_freqLabel->setAccessibleName("Frequency display");
@@ -5093,7 +5121,10 @@ void VfoWidget::setSlice(SliceModel* slice)
             this, &VfoWidget::updateDspParameterResetControls);
 
     // Frequency
-    connect(m_slice, &SliceModel::frequencyChanged, this, [this](double) { updateFreqLabel(); });
+    connect(m_slice, &SliceModel::frequencyChanged, this, [this](double) {
+        updateFreqLabel();
+        updateDuplexBadge();
+    });
     connect(m_slice, &SliceModel::inCaptureChanged, this, [this](bool) {
         updateCaptureStatus();
     });
@@ -5547,7 +5578,10 @@ void VfoWidget::setSlice(SliceModel* slice)
         m_fmSimplexBtn->setChecked(dir == "simplex");
         m_fmOffsetUp->setChecked(dir == "up");
         m_updatingFromModel = false;
+        updateDuplexBadge();
     });
+    connect(m_slice, &SliceModel::txOffsetFreqChanged, this,
+            [this](double) { updateDuplexBadge(); });
     connect(m_slice, &SliceModel::fmRepeaterOffsetFreqChanged, this, [this](double mhz) {
         m_updatingFromModel = true;
         QSignalBlocker sb(m_fmOffsetSpin);
@@ -5612,6 +5646,34 @@ void VfoWidget::updateTxBadgeStyle(bool isTx)
             "border-radius: 2px; font-size: 12px; font-weight: bold; padding: 0; }"
             "QPushButton:hover { background: #606060; color: #c0c0c0; }");
     }
+}
+
+void VfoWidget::updateDuplexBadge()
+{
+    if (!m_duplexBadge) {
+        return;
+    }
+    const bool connected = m_radioModel && m_radioModel->isConnected();
+    const QString dir = m_slice ? m_slice->repeaterOffsetDir() : QString();
+    const bool show = m_slice && connected
+        && m_radioModel->backendCapabilities().repeaterDuplexAppliesInAllModes
+        && !isFmRfMode(m_slice->mode())
+        && (dir == QLatin1String("up") || dir == QLatin1String("down"));
+    if (!show) {
+        m_duplexBadge->hide();
+        return;
+    }
+    const bool up = dir == QLatin1String("up");
+    m_duplexBadge->setText(up ? QStringLiteral("DUP+")
+                              : QString::fromUtf8("DUP\xe2\x88\x92"));
+    const double offsetMhz = m_slice->effectiveTxOffsetMhz(true);
+    m_duplexBadge->setToolTip(offsetMhz != 0.0
+        ? tr("Repeater duplex is still on at the radio: it transmits on %1 MHz, "
+             "not on this frequency. Click to set simplex.")
+              .arg(m_slice->frequency() + offsetMhz, 0, 'f', 6)
+        : tr("Repeater duplex is still on at the radio, so it will not transmit "
+             "on this frequency. Click to set simplex."));
+    m_duplexBadge->show();
 }
 
 void VfoWidget::updateSplitBadge(bool isTxSlice, bool isRxSplit)
@@ -5849,6 +5911,7 @@ void VfoWidget::syncFromSlice()
     m_digContainer->setVisible(isDig && m_slice->mode() != "NT");
     m_fmContainer->setVisible(isFm);
     m_fmToneContainer->setVisible(hasToneControls);
+    updateDuplexBadge();
     // CW: radio locks squelch on at fixed level; Digital: not meaningful
     const RadioCapabilities sqlCaps = m_radioModel ? m_radioModel->backendCapabilities()
                                                : RadioCapabilities{};
@@ -7394,6 +7457,7 @@ void VfoWidget::configureFmToneControls()
     if (m_fmOffsetSpin) {
         m_fmOffsetSpin->setEnabled(repeaterAvailable);
     }
+    updateDuplexBadge();
     if (m_fmOffsetDown) {
         m_fmOffsetDown->setEnabled(repeaterAvailable);
     }

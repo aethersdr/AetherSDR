@@ -10363,6 +10363,14 @@ set_target_properties(radiocert_unmeasured_test PROPERTIES AUTOMOC ON)
 add_test(NAME radiocert_unmeasured_test COMMAND radiocert_unmeasured_test)
 set_tests_properties(radiocert_unmeasured_test PROPERTIES TIMEOUT 90)
 
+# #7702 — repeater duplex left on a VFO-wide-duplex radio (Icom) moves the TX
+# frequency outside FM: the amp/tuner follow offset, and radiocert's
+# simplex-for-the-run guard. Socket-free, never keys.
+add_executable(repeater_duplex_all_modes_test tests/repeater_duplex_all_modes_test.cpp)
+target_include_directories(repeater_duplex_all_modes_test PRIVATE src tests)
+target_link_libraries(repeater_duplex_all_modes_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME repeater_duplex_all_modes_test COMMAND repeater_duplex_all_modes_test)
+
 # The saved PC mic gain never attenuates a host-modulating radio and comes back
 # on a family that uses it. Socket-free, never keys; radiocert's two gain stages
 # spin for a few seconds.

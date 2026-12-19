@@ -3103,6 +3103,34 @@ void RadioCertification::stageLifecycle(const Options&)
     record(QStringLiteral("lifecycle"), title, m, observation, concern, reference);
 }
 
+std::optional<RadioCertification::LingeringDuplex>
+RadioCertification::clearLingeringDuplex(SliceModel* slice, bool duplexMovesTx)
+{
+    if (!slice || !duplexMovesTx) {
+        return std::nullopt;
+    }
+    const QString direction = slice->repeaterOffsetDir();
+    if (direction != QLatin1String("up") && direction != QLatin1String("down")) {
+        return std::nullopt;
+    }
+    LingeringDuplex held{direction, slice->txOffsetFreq()};
+    slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
+    slice->setTxOffsetFreq(0.0);
+    qCInfo(lcAutomation).noquote()
+        << "radiocert: repeater duplex" << direction
+        << "set to simplex for the run; restored after it";
+    return held;
+}
+
+void RadioCertification::restoreLingeringDuplex(SliceModel* slice, const LingeringDuplex& held)
+{
+    if (!slice) {
+        return;
+    }
+    slice->setRepeaterOffsetDir(held.direction);
+    slice->setTxOffsetFreq(held.txOffsetMhz);
+}
+
 QJsonObject RadioCertification::run(const Options& o)
 {
     m_stages = QJsonArray{};
@@ -3169,6 +3197,23 @@ QJsonObject RadioCertification::run(const Options& o)
         }
     }
 
+    // A REPEATER DUPLEX LEFT ON THE RADIO MOVES EVERY KEYED STAGE (#7702).
+    //
+    // An IC-705 brought from a DUP+ repeater to 14.200 USB keeps DUP+, so the
+    // keyed stages transmit on 14.700; the radio inhibits RF out of band and
+    // every stage reports keyedRf.confirmed false, a false report about the
+    // transmit chain. Simplex for the run, the operator's duplex back after it.
+    std::optional<LingeringDuplex> duplexToRestore;
+    const bool keyedPhase = o.phase == Phase::Tx || o.phase == Phase::Meters
+        || o.phase == Phase::All;
+    if (useTxSetup && keyedPhase && m_radio) {
+        if (auto* slice = m_radio->slice(0)) {
+            const bool fmStage = o.mode == QLatin1String("FM") || o.mode == QLatin1String("NFM");
+            duplexToRestore = clearLingeringDuplex(slice,
+                m_radio->backendCapabilities().repeaterDuplexAppliesInAllModes || fmStage);
+        }
+    }
+
     // SILENCE QUINDAR FOR THE RUN.
     //
     // Two separate problems, one cause. The outro tone defers the real unkey
@@ -3232,6 +3277,8 @@ QJsonObject RadioCertification::run(const Options& o)
                     slice->setFrequency(operatorMhz);
                 if (!operatorMode.isEmpty())
                     slice->setMode(operatorMode);
+                if (duplexToRestore)
+                    restoreLingeringDuplex(slice, *duplexToRestore);
             }
         }
     });
@@ -3426,6 +3473,10 @@ QJsonObject RadioCertification::run(const Options& o)
             {QStringLiteral("txPowerCeilingPercent"), o.maxRfPowerPercent},
             {QStringLiteral("rfPowerClampedFromPercent"),
              powerToRestore >= 0 ? QJsonValue(powerToRestore) : QJsonValue()},
+            // The repeater duplex set to simplex for the run and restored after
+            // it (#7702); null when none was set.
+            {QStringLiteral("duplexClearedForRun"),
+             duplexToRestore ? QJsonValue(duplexToRestore->direction) : QJsonValue()},
             {QStringLiteral("rfStimulusDbfs"), o.rfStimulusDbfs}}},
         // KEYS THE RADIO REFUSED. runPttPreflight can block a key (band limits,
         // interlocks) and requestPttOn returns void, so a refusal is otherwise

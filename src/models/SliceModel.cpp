@@ -1558,6 +1558,19 @@ double SliceModel::txOffsetForDirection(const QString& dir, double magnitudeMhz)
     return 0.0;   // simplex, and anything not a duplex direction
 }
 
+double SliceModel::effectiveTxOffsetMhz(const QString& mode, const QString& repeaterDir,
+                                        double txOffsetMhz, bool duplexAppliesInAllModes)
+{
+    if (mode == QLatin1String("FM") || mode == QLatin1String("NFM")) {
+        return txOffsetMhz;
+    }
+    if (!duplexAppliesInAllModes
+        || (repeaterDir != QLatin1String("up") && repeaterDir != QLatin1String("down"))) {
+        return 0.0;
+    }
+    return txOffsetMhz;
+}
+
 void SliceModel::setTxOffsetFreq(double mhz)
 {
     if (refuseOffThread(__func__)) { return; }

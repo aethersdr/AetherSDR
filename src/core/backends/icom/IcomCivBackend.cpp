@@ -420,6 +420,8 @@ RadioCapabilities IcomCivBackend::capabilities() const
     }
     const FmRepeaterProfile* repeaterProfile = basicFmProfileFor(m_model);
     c.hasFmRepeaterOffset = repeaterProfile && repeaterProfile->hasDuplex;
+    // CI-V 0F is read in every mode and the radio applies it in every mode (#7702).
+    c.repeaterDuplexAppliesInAllModes = c.hasFmRepeaterOffset;
     if (ctcssRxProfileFor(m_model)) {
         c.fmTonePresentation = FmTonePresentation::Ctcss;
         const FmRepeaterProfile* fm = extendedFmReadbackProfileFor(m_model);

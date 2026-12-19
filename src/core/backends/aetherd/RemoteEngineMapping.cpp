@@ -148,6 +148,7 @@ RadioCapabilities capabilitiesFrom(const QJsonObject& radioSession, const QStrin
     c.txPowerMaxWatts = 0.0;
     c.txSliceControl = std::nullopt;
     c.hasFmRepeaterOffset = false;
+    c.repeaterDuplexAppliesInAllModes = false;
     c.hasCwTune = false;
     c.canCreateSlices = false;
     // Empty: the remote engine owns all operating state (rule 1).

@@ -14,7 +14,8 @@ int Kxpa100RadioAssociation::effectiveTxFrequencyKhz(RadioModel* radio)
     const SliceModel* slice = radio && radio->isConnected() ? radio->txSlice() : nullptr;
     if (!slice) { return 0; }
     const double mhz = slice->frequency()
-        + ((slice->mode() == "FM" || slice->mode() == "NFM") ? slice->txOffsetFreq() : 0.0)
+        + slice->effectiveTxOffsetMhz(
+            radio->backendCapabilities().repeaterDuplexAppliesInAllModes)
         + (slice->xitOn() ? slice->xitFreq() / 1.0e6 : 0.0);
     return std::isfinite(mhz) && mhz >= 0.001 && mhz < 100.0
         ? static_cast<int>(std::llround(mhz * 1000.0)) : 0;

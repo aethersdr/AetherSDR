@@ -642,6 +642,13 @@ struct RadioCapabilities {
     // Existing backends retain their offset controls; model-profile backends
     // explicitly decline this when their protocol has no repeater duplex verb.
     bool hasFmRepeaterOffset = true;
+    // Repeater duplex is a VFO-wide radio setting rather than a property of an
+    // FM slice: the radio keeps DUP+/DUP- after a change to SSB, data or CW and
+    // shifts the transmit frequency there too (Icom CI-V 0F on the IC-705, #7702).
+    // The GUI then shows a lingering duplex outside FM and amplifier/tuner
+    // follow adds the offset in every mode. False = the Flex shape, where the
+    // offset applies only in FM.
+    bool repeaterDuplexAppliesInAllModes = false;
     // Some audio-tone tune implementations cannot key a CW carrier.
     bool hasCwTune = true;
 
