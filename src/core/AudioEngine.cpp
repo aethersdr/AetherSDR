@@ -9985,9 +9985,9 @@ void AudioEngine::onTxAudioReady()
     // ── Fixed-rate TX voice processor ───────────────────────────────────
     // Canonical mic input enters this seam at the negotiated device rate,
     // becomes float once, and stays float through RN2, the user-orderable
-    // channel strip, mic gain, Quindar, and the final limiter. A matched
-    // stereo r8brain pair performs the sole 48 -> 24 kHz conversion inside
-    // this voice processor; quantization happens once at its 24 kHz output
+    // channel strip, mic gain, Quindar, and the final limiter. One r8brain
+    // resampler converts the voice from 48 to 24 kHz inside this voice
+    // processor; quantization happens once at its 24 kHz output
     // boundary. That is final for Flex Opus/VITA. Host-modulating backends
     // currently consume the same Int16 seam and may convert onward.
     // Radio-authoritative mode/passband filtering remains downstream.
@@ -10002,22 +10002,6 @@ void AudioEngine::onTxAudioReady()
     // even when no further callbacks arrive to announce a bypass.
     m_voiceActiveUntil.store(voiceProcessed ? TxCoordinator::monotonicMs() + kTciAudioActiveWindowMs : 0);
     TxChainLatency::publishVoiceProcessorFrames(m_txVoiceProcessor->latencyFrames());
-    if (m_txVoiceProcessor->egressRecoveryPending()
-        && !m_txVoiceEgressRecoveryQueued) {
-        m_txVoiceEgressRecoveryQueued = true;
-        const bool queued = QMetaObject::invokeMethod(
-            this,
-            [this]() {
-                m_txVoiceProcessor->recoverEgressAfterMismatch();
-                m_txVoiceEgressRecoveryQueued = false;
-            },
-            Qt::QueuedConnection);
-        if (!queued) {
-            m_txVoiceEgressRecoveryQueued = false;
-            qCWarning(lcAudio)
-                << "AudioEngine: failed to queue TX egress SRC recovery";
-        }
-    }
     if (!voiceProcessed) {
         return;
     }
