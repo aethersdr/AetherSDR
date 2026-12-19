@@ -15,6 +15,8 @@ OUTPUT = "docs/architecture/tx-producers.json"
 RADIO = "src/models/RadioModel.h"
 CONTROLLER = "src/models/TxController.h"
 COORDINATOR = "src/core/TxCoordinator.h"
+# Keying intent whose declaration carries no producer, request or input.
+INTENT_VERBS = {"requestVoxEnable", "setVoxEnable", "beginLocalTxActivity"}
 ROLE = re.compile(r"\bTxCoordinator\s*::\s*(?:Producer|Request|Input|Operation)\b")
 OWNERSHIP_TYPE = re.compile(r"\bTxCoordinator\s*::\s*(?:Producer|Request|Input)\b")
 ACCESS = re.compile(r"(?m)^[ \t]*(public(?:[ \t]+slots)?|protected(?:[ \t]+slots)?|"
@@ -63,7 +65,7 @@ def vocabulary(get_code):
     activities = {name for name in re.findall(r"(?:^|,)\s*([A-Za-z_]\w*)", enum[1])}
 
     creators = set()
-    verbs = {"requestVoxEnable", "setVoxEnable"}
+    verbs = set(INTENT_VERBS)
     for name, result, _ in public_methods(get_code(COORDINATOR), "TxCoordinator"):
         if re.search(r"\b(?:Producer|Request)\b", result):
             creators.add(name)
@@ -80,7 +82,7 @@ def vocabulary(get_code):
     input_verbs = {name for name, _, _ in public_methods(get_code(CONTROLLER), "Input")
                    if name not in {"valid", "belongsTo", "active", "request", "media", "derive"}}
     if (not activities or not creators or not input_verbs
-            or not verbs - {"requestVoxEnable", "setVoxEnable"}):
+            or not verbs - INTENT_VERBS):
         raise ValueError("the transmit source vocabulary is incomplete")
     return activities, creators, verbs, input_verbs
 
@@ -97,6 +99,14 @@ def receiver_calls(code, declarations, methods):
     return {match[1] for match in re.finditer(expression + call_pattern(methods).pattern, code)}
 
 
+def chained_calls(code, factories, methods):
+    """Return methods called directly on a factory's result, as in capture(...).start()."""
+    chained = re.compile(r"\s*\.\s*" + call_pattern(methods).pattern)
+    results = (closing_delimiter(code, match.end() - 1, "(", ")") + 1
+               for match in call_pattern(factories).finditer(code))
+    return {call[1] for end in results if (call := chained.match(code, end))}
+
+
 def make_manifest(paths, get_code):
     activities, creators, verbs, input_verbs = vocabulary(get_code)
     creator_pattern = call_pattern(creators)
@@ -105,7 +115,7 @@ def make_manifest(paths, get_code):
     rows = []
     for path in sorted(path_set - {RADIO, CONTROLLER, COORDINATOR, "src/models/TransmitModel.h"}):
         source = get_code(path)
-        sibling = str(Path(path).with_suffix(".h"))
+        sibling = Path(path).with_suffix(".h").as_posix()
         declaration_code = source + (get_code(sibling) if sibling != path and sibling in path_set else "")
         calls = {match[1] for match in verb_pattern.finditer(source)
                  if not re.search(r"\b(?:RadioModel|TransmitModel)\s*::\s*$", source[max(0, match.start() - 60):match.start()])}
@@ -117,8 +127,11 @@ def make_manifest(paths, get_code):
             captures.add("TxCoordinator::Producer::request")
         if receiver_calls(source, INPUT_DECLARATION.findall(declaration_code), {"derive"}):
             captures.add("derive TX input")
-        calls.update(f"TxController::Input::{verb}" for verb in receiver_calls(
-            source, CONTROLLER_INPUT_DECLARATION.findall(declaration_code), input_verbs))
+        input_calls = receiver_calls(source, CONTROLLER_INPUT_DECLARATION.findall(declaration_code), input_verbs)
+        if re.search(r"\bTxController\b", declaration_code):
+            # current() creates nothing, but its result can be keyed or stopped too.
+            input_calls |= chained_calls(source, creators | {"current"}, input_verbs)
+        calls.update(f"TxController::Input::{verb}" for verb in input_calls)
         if captures or calls:
             rows.append({"path": path, "creates": sorted(captures), "calls": sorted(calls),
                          "activities": sorted(activities.intersection(ACTIVITY_USE.findall(source)))})
@@ -142,7 +155,7 @@ def main():
         expected = json.dumps(make_manifest(codes, codes.__getitem__), indent=2) + "\n"
         output = REPO / OUTPUT
         if not args.check:
-            output.write_text(expected, encoding="utf-8")
+            output.write_text(expected, encoding="utf-8", newline="\n")
         elif not output.is_file() or output.read_text(encoding="utf-8") != expected:
             print(f"{OUTPUT} is stale. Run python tools/gen_tx_producers.py.", file=sys.stderr)
             return 1

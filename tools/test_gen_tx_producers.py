@@ -1,4 +1,6 @@
+from pathlib import PureWindowsPath
 import unittest
+from unittest import mock
 
 from gen_tx_producers import CONTROLLER, COORDINATOR, RADIO, make_manifest
 from tx_review_source import cpp_source
@@ -18,7 +20,11 @@ def generate(files):
                 bool valid() const;
                 bool start() const;
                 void stop() const;
+                bool send(const QString& text) const;
+                bool sendChar(const QString& text) const;
+                bool bypassAtu() const;
             };
+            static Input fromGrantedPtt(RadioModel* radio, const TxCoordinator::Request& request);
             Input capture(Activity activity);
             Input captureProgram(Activity activity);
             Input current(Activity activity) const;
@@ -67,6 +73,26 @@ class TxProducerTest(unittest.TestCase):
         })["producers"]
         self.assertEqual(rows, [{"path": "src/example.cpp", "creates": ["TxCoordinator::Producer::request"],
                                  "calls": ["TxController::Input::start"], "activities": []}])
+
+    def test_header_declarations_are_found_with_windows_paths(self):
+        with mock.patch("gen_tx_producers.Path", PureWindowsPath):
+            self.test_producer_capture_and_controller_actions_use_declared_receivers()
+
+    def test_verbs_chained_onto_an_input_factory_are_recorded(self):
+        for call, verb in (("controller->capture(TxController::Activity::Mox).start()", "start"),
+                           ("controller->capture(pick(a, b))\n    .send(text)", "send"),
+                           ("controller->capture(activity).sendChar(text)", "sendChar"),
+                           ("controller->capture(activity).bypassAtu()", "bypassAtu"),
+                           ("TxController::fromGrantedPtt(m_radio, admission.input).start()", "start"),
+                           ("controller->current(TxController::Activity::Mox).stop()", "stop")):
+            with self.subTest(call=call):
+                row, = generate({"src/example.cpp": f"TxController* controller; {call};"})["producers"]
+                self.assertEqual(row["calls"], [f"TxController::Input::{verb}"])
+
+    def test_local_transmit_activity_is_recorded(self):
+        row, = generate({"src/example.cpp": "void RadioModel::beginLocalTxActivity(TxActivity activity) {}\n"
+                                            "beginLocalTxActivity(TxActivity::VoiceKeyer);"})["producers"]
+        self.assertEqual((row["calls"], row["activities"]), (["beginLocalTxActivity"], ["VoiceKeyer"]))
 
     def test_transmission_intent_from_vox_is_recorded(self):
         row, = generate({"src/example.cpp": "model.transmitModel().requestVoxEnable(on);"})["producers"]

@@ -14,6 +14,7 @@
     "abortProducerCwx",
     "abortProducerPtt",
     "abortTxProducerInputs",
+    "beginLocalTxActivity",
     "canBindGrantedPtt",
     "captureDaxTxMedia",
     "captureTxMedia",
@@ -62,6 +63,9 @@
         "captureProgram"
       ],
       "calls": [
+        "TxController::Input::bypassAtu",
+        "TxController::Input::send",
+        "TxController::Input::start",
         "TxController::Input::stop"
       ],
       "activities": [
@@ -222,7 +226,9 @@
       "creates": [
         "fromGrantedPtt"
       ],
-      "calls": [],
+      "calls": [
+        "TxController::Input::start"
+      ],
       "activities": []
     },
     {
@@ -295,6 +301,7 @@
       ],
       "calls": [
         "TxController::Input::send",
+        "TxController::Input::sendChar",
         "TxController::Input::sendMacro"
       ],
       "activities": [
@@ -400,6 +407,7 @@
         "capture"
       ],
       "calls": [
+        "TxController::Input::bypassAtu",
         "TxController::Input::start",
         "TxController::Input::stop"
       ],
@@ -534,6 +542,7 @@
         "registerTxProducer"
       ],
       "calls": [
+        "beginLocalTxActivity",
         "releaseWsprTransmit",
         "requestProducerCw",
         "setProducerTransmit"
@@ -557,6 +566,17 @@
         "captureTxMedia"
       ],
       "activities": []
+    },
+    {
+      "path": "src/models/RadioModel_TransmitServices.cpp",
+      "creates": [],
+      "calls": [
+        "beginLocalTxActivity"
+      ],
+      "activities": [
+        "Navtex",
+        "VoiceKeyer"
+      ]
     },
     {
       "path": "src/models/RadioModel_TxCoordinator.cpp",

@@ -9,7 +9,8 @@ from check_tx_wire import changed_sources, diff_sources, revision, violations, w
 class TxWireTest(unittest.TestCase):
     def test_recognizes_wire_commands_and_backend_calls(self):
         for command in ('"xmit 1"', '"transmit tune %1"', '"atu start"',
-                        '"cw key immediate %1"', '"cw ptt 0"', r'"cwx send \"%1\" %2"'):
+                        '"cw key immediate %1"', '"cw ptt 0"', r'"cwx send \"%1\" %2"',
+                        '"cwx macro send %1"'):
             with self.subTest(command=command):
                 self.assertEqual(len(wire_operations(f"sendWire(QStringLiteral({command}));")), 1)
         self.assertEqual(len(wire_operations("Metis::withMox(config, true);\nsetCwMox(true);"

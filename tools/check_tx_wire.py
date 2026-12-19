@@ -22,7 +22,7 @@ BASELINE = {}
 
 FLEX_COMMAND = re.compile(
     r"^(?P<command>xmit|transmit[ \t]+tune|cw[ \t]+(?:key|ptt)|"
-    r"cwx[ \t]+send)(?:[ \t]|$)|^(?P<atu>atu[ \t]+start)(?:[ \t]|$)"
+    r"cwx[ \t]+(?:macro[ \t]+)?send)(?:[ \t]|$)|^(?P<atu>atu[ \t]+start)(?:[ \t]|$)"
 )
 HL2_CALL = re.compile(r"\b(?P<name>setCwMox|withMox)\s*\(")
 ICOM_QUALIFIED_CALL = re.compile(r"\b(?:icom|CivCodec)\s*::\s*(?P<name>cmdSetPtt)\s*\(")
