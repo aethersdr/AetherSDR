@@ -3516,6 +3516,18 @@ public:
     // does not hold the new band's rates yet (see PanBandTransitions).
     bool    panBandInFlight(const QString& panId) const
     { return m_panBandTransitions.inFlight(panId); }
+    // True while another pan's display write to this one must wait for its
+    // band change: the change is in flight and the radio owns the values.
+    bool    holdsPanDisplayWrites(const QString& panId) const
+    { return !shapesDisplayRatesLocally() && panBandInFlight(panId); }
+    // Holds a Link Rates or Clone write until the band change settles; false
+    // when the pan takes it now. takeHeldPanDisplayWrites() hands back what is
+    // still held, once, after panBandSettled, in the session that held it.
+    bool    holdPanDisplayWrite(const QString& panId, PanDisplayField field, int value);
+    QHash<PanDisplayField, int> takeHeldPanDisplayWrites(const QString& panId);
+    // A newer write of the field on that pan, sent or not, replaces the held one.
+    void    supersedeHeldPanDisplayWrite(const QString& panId, PanDisplayField field)
+    { m_panBandTransitions.supersede(panId, field); }
     QString networkQuality()   const;
     int     packetLossWindowSeconds() const { return NETWORK_LOSS_WINDOW_SAMPLES; }
     int     packetLossWindowDrops() const { return m_packetLossWindowErrors; }
