@@ -329,7 +329,7 @@ void testEngineNeverScalesDax()
                 out = pcm;
                 tag = source;
             });
-        audio.feedDaxTxAudio(in, TxCoordinator::Context{});
+        audio.feedTciTxAudio(in, TxCoordinator::Context{});
         QObject::disconnect(conn);
         qint16 first = 0;
         if (out.size() >= static_cast<int>(sizeof(qint16))) {

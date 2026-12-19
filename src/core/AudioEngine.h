@@ -358,6 +358,10 @@ public:
     // Call at bridge delivery (Linux and macOS). Captures the gates before
     // queueing the block and its accounting onto the engine thread (#4640).
     void feedDaxBridgeTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
+    // A TCI client's TX audio. While it keeps arriving, other audio on the
+    // DAX path (feedDaxTxAudio: the DAX bridge) is dropped as tci_active, so
+    // the two never interleave on the one TX stream (#7827).
+    void feedTciTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
 
     // Plays RADE decoded speech (int16 stereo 24kHz) bypassing m_radeMode block
     void feedDecodedSpeech(const QByteArray& pcm);
@@ -853,6 +857,7 @@ signals:
     // (QsoRecorder::feedTxAudio, #3556). Emitted on the audio thread. `source` is the
     // origin (contract in TxAudioSource.h):
     //   onTxAudioReady   -> Microphone (full voice TX DSP)
+    //   feedTciTxAudio,
     //   feedDaxTxAudio   -> ClientLeveled (external TCI/DAX owns its level, #4796)
     //   sendModemTxAudio -> Microphone (AX.25 AFSK at its fixed amplitude)
     //   startWsprPump    -> EngineGenerated (unattended)
@@ -1143,6 +1148,7 @@ private:
     // WSPR pump both feed with markExternalSource false, and only one of them is
     // EngineGenerated. Deriving the tag from the flag is what put AX.25 in the
     // beacon's bucket, and a beacon's bucket has no mic slider in it.
+    void feedExternalTxAudio(const QByteArray& float32pcm, const TxCoordinator::Context& context);
     void feedDaxTxAudioInternal(const QByteArray& float32pcm,
                                 bool markExternalSource,
                                 bool forceRadioDaxRoute,
@@ -1620,15 +1626,22 @@ private:
     QElapsedTimer m_lastAudioFeedTime;
     static constexpr qint64 kAudioLivenessTimeoutMs = 15000;
 
-    // TCI client active-audio gate: started on every feedDaxTxAudio() frame
-    // so onTxAudioReady() can step the local mic capture aside while a TCI
-    // client is feeding TX audio. Otherwise both paths emit txPacketReady
-    // concurrently and the higher-rate mic stream drowns out the TCI tone
+    // External TX-audio gate: started by a feedTciTxAudio() or feedDaxTxAudio()
+    // frame that passes the stream permit and that its over admits (a bridge
+    // block dropped as tci_active never gets that far), so onTxAudioReady()
+    // can step the local mic capture aside while TCI or DAX audio is feeding.
+    // Otherwise both paths emit txPacketReady concurrently and the higher-rate
+    // mic stream drowns out the TCI tone
     // — most visible on macOS, where the default CoreAudio input is a real
     // webcam mic that produces continuous ambient packets.
     std::atomic<qint64> m_voiceActiveUntil{0};
     QElapsedTimer m_tciAudioTimer;
     static constexpr qint64 kTciAudioActiveWindowMs = 200;
+    // Started only by TCI frames (feedTciTxAudio), unlike m_tciAudioTimer,
+    // which the DAX bridge starts too. Same window: TCI frames arrive in
+    // clumps up to ~55 ms apart, so 200 ms does not reopen the stream to the
+    // bridge between clumps of one over. (#7827)
+    QElapsedTimer m_tciTxSourceTimer;
     QTimer* m_wsprPumpTimer{nullptr};
     QElapsedTimer m_wsprPumpClock;
     qint64 m_wsprPumpedFrames{0};
