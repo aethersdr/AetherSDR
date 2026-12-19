@@ -92,7 +92,9 @@ If Tailscale runs only on routers at each end (site to site), or you reach the r
 
 The operating-system receive buffer for the radio's data stream. The slider snaps to 256 KB, 512 KB, 1 MB, 2 MB or **4 MB (default)**. A larger buffer absorbs bursts of panadapter and waterfall data so they are not dropped — dropped bursts show up as dips in the network statistics and can trigger the adaptive throttle.
 
-The **granted** label shows what the operating system actually allowed. On Linux the size is capped by `net.core.rmem_max`.
+The **granted** label shows what the operating system allowed, in the same units as the slider. On Linux, AetherSDR removes the bookkeeping factor from the kernel readback and shows a cap when `net.core.rmem_max` limits the request. [Linux socket manual](https://man7.org/linux/man-pages/man7/socket.7.html)
+
+On macOS and Windows, the label adds **(below request)** when the operating system grants less than the slider asks for. On macOS the limit is `kern.ipc.maxsockbuf`.
 
 ### Audio smoothing
 
@@ -173,9 +175,9 @@ Spectrum and waterfall packets are larger than the tunnel's MTU, so they are dro
 
 ### The VITA-49 RX buffer says it was capped
 
-On Linux, the operating system limits the buffer to `net.core.rmem_max`.
+On Linux, the operating system limits the buffer to `net.core.rmem_max`. On macOS the label says **(below request)** instead, and the limit is `kern.ipc.maxsockbuf`.
 
-1. Raise `net.core.rmem_max` to use a larger buffer.
+1. Raise `net.core.rmem_max` on Linux, or `kern.ipc.maxsockbuf` on macOS, to use a larger buffer.
 2. Check the **granted** label again.
 
 ### Audio stutters or clicks on a remote link
