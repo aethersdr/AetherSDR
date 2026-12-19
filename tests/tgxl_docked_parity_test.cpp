@@ -15,9 +15,11 @@
 #include "gui/HGauge.h"
 #include "gui/TunerApplet.h"
 #include "models/TunerModel.h"
+#include "models/MeterModel.h"
 #include "core/TgxlConnection.h"
 #include "core/backends/TunerDelta.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QDeadlineTimer>
 #include <QLabel>
@@ -25,9 +27,28 @@
 #include <QFontMetrics>
 #include <QImage>
 #include <QPushButton>
+#include <QScopeGuard>
+#include <QTranslator>
+#include <QVBoxLayout>
 
 #include <cstdio>
 #include <functional>
+
+namespace AetherSDR {
+struct PeripheralConnectionTestAccess {
+    static void injectTransport(TgxlConnection& connection)
+    {
+        connection.m_connectTransport = [](const QString&, quint16) {};
+        connection.m_commandWriter = [](const QByteArray&) {};
+    }
+    static void finishHandshake(TgxlConnection& connection)
+    {
+        connection.onConnected();
+        connection.processBytes("V1.2.17\n");
+    }
+    static void close(TgxlConnection& connection) { connection.onDisconnected(); }
+};
+}
 
 using namespace AetherSDR;
 
@@ -76,6 +97,216 @@ bool aVisibleKeyReads(QWidget* applet, const QString& caption)
     return false;
 }
 
+using Politeness = QAccessible::AnnouncementPoliteness;
+struct Announcement {
+    QObject* target;
+    QString text;
+    Politeness politeness;
+};
+QList<Announcement> announcements;
+
+void recordAnnouncement(QAccessibleEvent* event)
+{
+    if (event->type() == QAccessible::Announcement) {
+        const auto* notice = static_cast<const QAccessibleAnnouncementEvent*>(event);
+        announcements.append({notice->object(), notice->message(), notice->politeness()});
+    }
+}
+
+void attachMeter(MeterModel& meter, TunerApplet& applet)
+{
+    meter.setTgxlHandle(0x2000);
+    MeterDef def;
+    def.source = "AMP";
+    def.sourceIndex = 0x2000;
+    def.index = 17;
+    def.name = "FWD";
+    def.unit = "dBm";
+    meter.defineMeter(def);
+    def.index = 18;
+    def.name = "RL";
+    def.unit = "dB";
+    meter.defineMeter(def);
+    applet.setMeterModel(&meter);
+    QObject::connect(&meter, &MeterModel::tgxlMetersChanged, &applet, &TunerApplet::setRadioMeters);
+}
+
+void poweredSample(MeterModel& meter)
+{
+    settle(5);
+    meter.updateValues({17, 18}, {47 * 128, 20 * 128});
+}
+
+class RelayTranslator final : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char*, const char* source, const char*, int) const override
+    {
+        if (QLatin1String(source) == QLatin1String("Measured SWR: %1:1")) {
+            return QStringLiteral("ROS mesuré : %1:1");
+        }
+        return {};
+    }
+};
+
+void testTunerAnnouncements()
+{
+    const bool wasActive = QAccessible::isActive();
+    const auto oldHandler = QAccessible::installUpdateHandler(recordAnnouncement);
+    const auto restore = qScopeGuard([=]() {
+        QAccessible::installUpdateHandler(oldHandler);
+        QAccessible::setActive(wasActive);
+        announcements.clear();
+    });
+    QAccessible::setActive(true);
+    announcements.clear();
+
+    QWidget window;
+    QVBoxLayout layout(&window);
+    QPushButton other(QStringLiteral("Other control"), &window);
+    TgxlConnection connection;
+    TunerModel model;
+    MeterModel meter;
+    PeripheralConnectionTestAccess::injectTransport(connection);
+    TunerDelta initial;
+    initial.handle = QStringLiteral("0x2000");
+    initial.operate = false;
+    initial.bypass = false;
+    model.applyChanges(initial);
+    model.setDirectConnection(&connection);
+    TunerApplet applet(&window);
+    attachMeter(meter, applet);
+    applet.setTunerModel(&model);
+    layout.addWidget(&other);
+    layout.addWidget(&applet);
+    applet.hide();
+    window.show();
+    other.setFocus();
+    settle(170);
+    CHECK(announcements.isEmpty());
+    CHECK(!applet.isVisible() && other.hasFocus());
+
+    const auto checkLatest = [&](qsizetype count, const QString& message, Politeness politeness) {
+        CHECK(announcements.size() == count);
+        if (!announcements.isEmpty()) {
+            CHECK(announcements.constLast().target == &window);
+            CHECK(announcements.constLast().text == message);
+            CHECK(announcements.constLast().politeness == politeness);
+        }
+    };
+
+    TunerDelta mode;
+    mode.operate = true;
+    model.applyChanges(mode);
+    settle(170);
+    checkLatest(1, QStringLiteral("Tuner operating"), Politeness::Polite);
+    mode.bypass = true;
+    model.applyChanges(mode);
+    settle(170);
+    checkLatest(2, QStringLiteral("Tuner bypass"), Politeness::Polite);
+    mode.operate = false;
+    model.applyChanges(mode);
+    model.applyChanges(mode);
+    settle(170);
+    checkLatest(3, QStringLiteral("Tuner standby"), Politeness::Polite);
+
+    const auto deviceMessage = [&](const QString& line) {
+        CHECK(QMetaObject::invokeMethod(&connection, "processLine", Qt::DirectConnection,
+                                        Q_ARG(QString, line)));
+    };
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    checkLatest(4, QStringLiteral("SWR PROTECTION"), Politeness::Assertive);
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    deviceMessage(QStringLiteral("M|"));
+    if (const QLabel* overlay = alertOverlay(&applet)) {
+        CHECK(overlay->accessibleDescription().isEmpty());
+    } else {
+        CHECK(false);
+    }
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    CHECK(announcements.size() == 4);
+    deviceMessage(QStringLiteral("M|Tuned SWR: 1.14:1"));
+    checkLatest(5, QStringLiteral("Tuned SWR: 1.14:1"), Politeness::Polite);
+    deviceMessage(QStringLiteral("M|"));
+    CHECK(announcements.size() == 5);
+    settle(1100);
+    deviceMessage(QStringLiteral("M|SWR PROTECTION"));
+    checkLatest(6, QStringLiteral("SWR PROTECTION"), Politeness::Assertive);
+    deviceMessage(QStringLiteral("M|"));
+
+    mode.bypass = false;
+    model.applyChanges(mode);
+    settle(170);
+    model.setOperateAndBypass(true, true, true);
+    settle(170);
+    checkLatest(7, QStringLiteral("Tuner bypass"), Politeness::Polite);
+
+    const auto tune = [&](bool active) {
+        TunerDelta delta;
+        delta.tuning = active;
+        model.applyChanges(delta);
+        if (active) {
+            poweredSample(meter);
+        }
+    };
+    tune(true);
+    bool stopped = false;
+    for (auto* key : applet.findChildren<QPushButton*>()) {
+        if (key->text() == QStringLiteral("STOP")) {
+            CHECK(key->accessibleName() == QStringLiteral("Tuner auto-tune"));
+            key->click();
+            stopped = true;
+            break;
+        }
+    }
+    CHECK(stopped);
+    tune(false);
+    settle(650);
+    CHECK(announcements.size() == 7);
+    tune(true);
+    model.setHandle({});
+    settle(650);
+    CHECK(announcements.size() == 7);
+
+    connection.connectToTgxl(QStringLiteral("192.0.2.2"), 9010);
+    PeripheralConnectionTestAccess::finishHandshake(connection);
+    settle(170);
+    deviceMessage(QStringLiteral("S0|state state=1 bypass=0 tuning=1"));
+    settle(170);
+    CHECK(announcements.size() == 7);
+    PeripheralConnectionTestAccess::close(connection);
+    // A separate link-loss notice is allowed. No delayed tune result may follow.
+    const auto atClose = announcements.size();
+    settle(650);
+    CHECK(announcements.size() == atClose);
+
+    RelayTranslator translator;
+    CHECK(QCoreApplication::installTranslator(&translator));
+    model.applyChanges(initial);
+    settle(170);
+    announcements.clear();
+    tune(true);
+    tune(false);
+    settle(650);
+    checkLatest(1, QStringLiteral("ROS mesuré : 1.22:1"), Politeness::Polite);
+    announcements.clear();
+    TunerDelta edge;
+    edge.tuning = true;
+    model.applyChanges(edge);
+    settle(5);
+    meter.updateValues({17}, {47 * 128});
+    edge.tuning = false;
+    model.applyChanges(edge);
+    settle(650);
+    CHECK(announcements.isEmpty());
+    tune(true);
+    settle(1550);
+    tune(false);
+    settle(650);
+    CHECK(announcements.isEmpty());
+    QCoreApplication::removeTranslator(&translator);
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -83,10 +314,14 @@ int main(int argc, char** argv)
     qputenv("AETHER_AUTOMATION", "1");  // HGauge publishes its range for assertions.
     QApplication app(argc, argv);
 
+    testTunerAnnouncements();
+
     TunerModel model;
+    MeterModel meter;
     model.setHandle(QStringLiteral("0x2000"));
 
     TunerApplet applet;                 // starts docked — the rail's default
+    attachMeter(meter, applet);
     applet.setTunerModel(&model);
     applet.resize(300, 150);
     applet.show();
@@ -145,15 +380,14 @@ int main(int argc, char** argv)
     }
     CHECK(aVisibleKeyReads(&applet, QStringLiteral("TUNE")));
 
-    // Ending a tune on this model raises the relay-path completion notice
-    // (asserted properly further down). Drain it — waiting only for "not
-    // visible" would return instantly, before the notice has even been
-    // raised, and it would then appear in the middle of the next section.
+    // No meter sample arrived for this tune, so even the delayed notice stays quiet.
     QLabel* overlay = alertOverlay(&applet);
     CHECK(overlay != nullptr);
-    if (!overlay) return 1;
-    CHECK(spin([&] { return overlay->isVisible(); }, 3000));
-    CHECK(spin([&] { return !overlay->isVisible(); }, 5000));
+    if (!overlay) {
+        return 1;
+    }
+    settle(650);
+    CHECK(!overlay->isVisible());
 
     // ── Every state word fits the rail's button, at every rail width ─────
     //
@@ -341,26 +575,14 @@ int main(int argc, char** argv)
         CHECK(!overlay->isVisible());
     }
 
-    // ── A relay-only station still gets the tune result ──────────────────
-    //
-    // The tuner's alert channel exists only on the direct connection: the
-    // relayed object carries no message, result or SWR field, and the radio's
-    // own atu status stays TUNE_MANUAL_BYPASS through a TGXL tune because the
-    // TGXL is the one tuning. Reporting the result only through that channel
-    // would leave every relay-only station with nothing after a tune, where
-    // before it had the figure on the key.
-    //
-    // This model has no direct connection, which is exactly that station.
+    // The relay has no verdict. Only a fresh reading from this tune is shown.
     {
-        // Through the relay entry point, not the blind one: updateMeters is
-        // private now precisely so the wiring cannot reach it, and this
-        // relay-only station is the case setRadioMeters names.
-        applet.setRadioMeters(60.0f, 1.42f);    // a settled reading
         {
             TunerDelta d; d.tuning = true;
             model.applyChanges(d);
             settle();
         }
+        poweredSample(meter);
         // Nothing yet — the tune is still running.
         CHECK(!overlay->isVisible());
         {
@@ -370,10 +592,8 @@ int main(int argc, char** argv)
         // The notice waits for the settled SWR rather than reading the meters
         // at the instant the tune ended.
         CHECK(spin([&] { return overlay->isVisible(); }, 3000));
-        CHECK(overlay->text().startsWith(QLatin1String("Tuned SWR:")));
-        CHECK(overlay->text().contains(QLatin1String("1.42")));
-        // Worded like the tuner's own notice so the severity rule reads it the
-        // same way — a result is a result wherever it came from.
+        CHECK(overlay->text().startsWith(QLatin1String("Measured SWR:")));
+        CHECK(overlay->text().contains(QLatin1String("1.22")));
         CHECK(overlay->geometry() == applet.rect());
 
         // And it takes itself down: there is no device clear on this path.

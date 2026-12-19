@@ -919,6 +919,7 @@ bool TransmitModel::applyMicSelectionState(const QString& input)
 void TransmitModel::setDax(bool on)
 {
     if (refuseControlOffThread()) { return; }
+    ++m_daxWrites;
     const auto field = TransmitControlRequest::Field::Dax;
     const auto current = captureControlIntent(field);
     // Optimistic local update mirroring the sibling mic setters; the radio's

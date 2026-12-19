@@ -86,7 +86,7 @@ refuses, the user sees a notice. It never "repairs" the file downward.
 ## Upgrade migration (XML → SQLite)
 
 Automatic and silent on first launch, inside `AppSettings::load()`. Governing
-rules: the XML is never modified or deleted; the DB is never trusted until the
+rules: the XML is preserved except for credential cleanup; the DB is never trusted until the
 import transaction commits.
 
 1. The XML-era recovery ladder runs first (promote a validated `.tmp`, fall
@@ -97,9 +97,9 @@ import transaction commits.
    `migrated_key_count`, `source_path`, `source_mtime`, `source_sha256`),
    commit. Any failure rolls back and the session runs read-only from the
    parsed XML values; the import retries next launch.
-3. **The XML stays in place as a frozen snapshot.** Downgrade contract is
-   snapshot-only: an older release finds its file (settings-as-of-upgrade-day)
-   and runs normally. If it saves into the file, the next new-version launch
+3. **The XML stays in place as a frozen snapshot of ordinary settings.** The
+   downgrade contract is snapshot-only. An older release finds the ordinary
+   settings as of upgrade day. If it saves into the file, the next new-version launch
    detects the changed hash and shows a one-time "changes were not carried
    forward" notice — no silent merging in either direction. A hand-deleted DB
    re-imports the snapshot (restore-to-upgrade-day fallback).
@@ -108,8 +108,16 @@ import transaction commits.
 
 ## Credentials (never in the database)
 
-The store must never contain a credential — QtKeychain (service `"AetherSDR"`)
-is the only persistent credential store. The import performs the **exodus**:
+QtKeychain (service `"AetherSDR"`) is the only persistent credential store.
+
+After importing, startup removes known credentials from the legacy XML and
+its `.bak`, `.tmp` and `.corrupt` siblings. This cleanup also runs against
+already-migrated stores without importing historical credentials again. If the
+keychain write fails, the newly imported credential stays session-only and
+the legacy copy is still removed (#7857). The importer journals the scrubbed
+source hash before replacing the file so a restart can distinguish a completed
+cleanup from a genuine edit by an older release. The import moves credentials
+to these keychain entries.
 
 | Legacy location | Destination |
 |---|---|
@@ -122,9 +130,13 @@ Diverted values also land in the in-memory **session vault**
 same session even if a keychain write fails. Builds without keychain support
 hold credentials session-only — there is no plaintext-to-store fallback path
 anymore (MQTT dialog/applet, automation bridge, and CopyAssist were all
-converted). The support bundle and `--config export` apply **recursive**
-redaction (`SettingsSanitizer`): a secret-shaped *field* inside a JSON
-document value is redacted, not just secret-named rows.
+converted). The support bundle, the Settings Browser's Export Sanitized and
+`--config export` share one dump (`SettingsSanitizer::dump()`). It applies
+**recursive** redaction, so a secret-shaped *field* inside a JSON document
+value is redacted, not just secret-named rows. It then runs every line
+through `redactPii()`, as the logs do, so home paths and radio serials are
+scrubbed.
+If a damaged JSON document names a credential, the dump withholds the whole value.
 
 ## Integrity, backups, recovery
 
@@ -167,10 +179,11 @@ worker-thread event-loop code is fine — that is precisely the #4602 case.
 
 ## Tooling
 
-- `AetherSDR --config <list|get|set|unset|export|path>` — inspect/repair the
-  store with no GUI (RFC proposal D MVO). `set`/`unset` verify persistence by
-  reading the row back from the file. `export` is sanitized diagnostic output,
-  not a backup.
+- `AetherSDR --config <list|get|set|unset|export|features|path>` — inspect/repair
+  the store with no GUI (RFC proposal D MVO). `set`/`unset` verify persistence
+  by reading the row back from the file; `unset` removes the key from the app
+  settings and the current station's settings. `export` is sanitized
+  diagnostic output, not a backup.
 - The support bundle's `settings.txt` is the same sanitized dump plus the
   current load notice and migration stamps.
 
@@ -181,7 +194,7 @@ worker-thread event-loop code is fine — that is precisely the #4602 case.
   shape regex, recursive over JSON values), the `setValue()` seam guard
   (flat keys divert to the session vault; document fields are stripped), the
   CLI's `set` refusal, and the Settings Browser (it cannot edit a masked row
-  or document).
+  or document, and refuses to write anything it would mask).
 - **Busy is not corrupt**: `SQLITE_BUSY/LOCKED` anywhere in the open sequence
   fails the session instead of quarantining (POSIX `rename()` succeeds on
   open files — quarantining a live store split-brains a concurrent writer);

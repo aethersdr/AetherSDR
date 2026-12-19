@@ -1975,6 +1975,8 @@
       "id": "keyboard-shortcuts",
       "page": "keyboard-shortcuts",
       "anchor_heading": "intro",
+      "radio": "demo",
+      "offscreen": true,
       "settle": 1.5,
       "steps": [
         {
@@ -2524,7 +2526,7 @@
         }
       ],
       "caption": "Adding a net: name, repeat pattern, time, reminder and frequency.",
-      "alt": "Add Net dialog with its title in the canon header and a round close button in the top-right corner. Name: Tuesday 20 m Net. Repeats Weekly every 1 week(s), On with day buttons M, T, W, T, F, S, S. At 8:00 PM, Etc/UTC. Remind me 10 minutes before. Frequency 14.250000 MHz, USB, with a Capture current VFO button. Filter 100 Hz to 2800 Hz, an empty Notes field, the next occurrence in blue, and OK and Cancel buttons."
+      "alt": "Add Net dialog with its title in the canon header and a round close button in the top-right corner. Name: Tuesday 20 m Net. Repeats Weekly every 1 week(s), On with day buttons M, T, W, T, F, S, S, with Tuesday selected. At 8:00 PM, Etc/UTC. Remind me 10 minutes before. Frequency 14.250000 MHz, USB, with a Capture current VFO button. Filter 100 Hz to 2900 Hz, an empty Notes field, the next occurrence in blue, and Cancel and OK buttons."
     },
     {
       "id": "connect-dialog",

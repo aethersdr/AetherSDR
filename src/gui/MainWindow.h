@@ -232,6 +232,7 @@ class UlanziDialBackend;
 #endif
 class CwxPanel;
 class DvkPanel;
+class MicInputLevelController;
 class VoiceKeyerController;
 #ifdef HAVE_RADE
 class RADEEngine;
@@ -769,6 +770,13 @@ private:
     void refreshTxMicReadyIndicators(); // MainWindow_DspApplets.cpp
     void noticeVoiceKeyWithoutInput(); // MainWindow_DspApplets.cpp
     NoInputVoiceKeyNotice m_noInputVoiceKeyNotice;
+    void wireMicInputLevel();          // MainWindow_DspApplets.cpp
+    bool computerMicVoiceKeyed() const; // MainWindow_DspApplets.cpp
+    void showMicInputNotice(const QString& message, bool canRaise,
+                            const QByteArray& deviceId); // MainWindow_DspApplets.cpp
+    void openRaiseInputLevel(const QByteArray& forDevice = {}); // MainWindow_DspApplets.cpp
+    void openSystemSoundSettings();    // MainWindow_DspApplets.cpp
+    MicInputLevelController* m_micInputLevel{nullptr};
     // Binds the Flex-shaped voice controls — PROC and its NOR/DX/DX+ level — to
     // the client-side compressor on a backend that modulates on this host, and
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
@@ -1004,6 +1012,7 @@ private:
     // Feeds the tuning indicator's reading to the active slice's VFO flag and
     // blanks the bar it was on before (#1494).
     void applyTuningIndicator();
+    void applyZeroBeatAvailability();
     // Show a decoder panel on exactly one applet — the current decoder target —
     // and hide it on every other pan, so a moved target can't leave a stale
     // dock (#4409). `setter` is setCwPanelVisible or setRttyPanelVisible.
@@ -1517,6 +1526,7 @@ private:
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
     QPointer<TuningIndicatorBar> m_tuningBarShown;
+    QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
@@ -1660,7 +1670,7 @@ private:
     // SerialPortOpen request setting.
     bool                  m_serialPortOpen{false};
     QString               m_serialPortDevice;
-    QString               m_serialPortError;      // empty unless the last open failed
+    QString               m_serialPortError;      // empty unless the last open failed or the device was lost
     int                   m_serialPortErrorCode{0};
     int                   m_serialPortFailureKind{0};  // SerialOpenFailureKind
     QString               m_serialPortGroup;
@@ -1670,7 +1680,8 @@ private:
     void handleSerialConnectionState(bool open, const QString& device,
                                      const QString& error, int nativeCode,
                                      int failureKind, const QString& group);
-    void showSerialOpenError(const SerialOpenFailure& failure);
+    void showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                             const QString& summary);
 #endif
     QTimer               m_flexCoalesceTimer;
     double               m_flexTargetMhz{-1.0};

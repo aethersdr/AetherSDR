@@ -41,11 +41,13 @@ signals:
 private:
     void buildUI();
     void updateStatus(const QString& text, bool ok);
+    void updatePlaintextWarning(const QString& warning);
     void appendMessageLog(const QString& line);
     void onMessageReceived(const QString& topic, const QByteArray& payload);
     void rebuildButtons();
     void requestConnectFromSettings();
-    void finishPasswordLoad();
+    void finishPasswordLoad(bool loaded = true);
+    void showEnabled(bool on);
 
     // MQTT broker password lives in QKeychain rather than AppSettings
     // (GHSA-mmqp-cm4w-cvpp). Keychain reads are deferred until MQTT actually
@@ -57,6 +59,7 @@ private:
     MqttClient* m_client{nullptr};
     QPushButton* m_enableBtn{nullptr};
     QLabel*      m_statusLabel{nullptr};
+    QLabel*      m_plaintextWarning{nullptr};
     QTextEdit*   m_messageLog{nullptr};
     QString      m_password;
     bool         m_passwordLoaded{false};

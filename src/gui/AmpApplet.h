@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralLossAnnouncement.h"
+
 #include <QElapsedTimer>
 #include <QWidget>
 #include <QPushButton>
@@ -35,6 +37,7 @@ class AmpApplet : public QWidget {
     Q_OBJECT
 public:
     explicit AmpApplet(QWidget* parent = nullptr);
+    bool toggleOperate();
 
     // Attach to an AmpModel (connects signals/slots). Supplies the per-port
     // block, the state word, the antenna map and the alert channel.
@@ -210,6 +213,7 @@ private:
     QLabel*  m_sourceLabel{nullptr}; // bottom-right connection source
     bool     m_directConnected{false};
     QString  m_directFailureReason;
+    PeripheralLossAnnouncement m_lossAnnouncement;
     bool     m_radioConnected{false};
 
     QWidget*     m_telemetryBox{nullptr};

@@ -1,4 +1,5 @@
 #include "FlexRadioStatusTestSupport.h"
+#include "IcomReceiveContractTestAccess.h"
 // #5594 (#5262 M1, #5554 §2.4): backends must ANNOUNCE capability revisions.
 //
 // The capability descriptor is what the aetherd control protocol's `welcome`
@@ -79,6 +80,73 @@ static QMap<QString, QString> radioStatus(std::initializer_list<std::pair<const 
     return m;
 }
 
+static void checkFlexDeclarations(const RadioCapabilities& caps)
+{
+    // Fields default to false. Verify the declarations that keep SmartSDR
+    // features available independently of the model-specific capacity table.
+    check(caps.hasProfiles, "Flex declares global, mic and transmit profiles");
+    check(caps.hasDaxStreams, "Flex declares DAX audio and IQ");
+    check(caps.hasRadioSideDsp, "Flex declares the base firmware DSP");
+    check(caps.hasRadioSideWaterfallAutoBlack, "Flex declares the waterfall auto-black control");
+    check(caps.hasWaveforms, "Flex declares installable waveforms");
+    check(caps.hasMultiClientSessions, "Flex declares multiFLEX sessions");
+    check(caps.hasRadioSideCwKeyer, "Flex declares the radio CW text buffer");
+    check(caps.hasVoiceKeyer, "Flex declares the on-radio voice recorder");
+    check(caps.hasFullDuplex, "Flex declares full duplex");
+    check(caps.hasDownwardExpander, "Flex declares the radio-owned downward expander");
+
+    check(caps.canReboot && caps.hasRemoteOnControl && caps.canUpgradeFirmware,
+          "Flex declares reboot, Remote On, and firmware upgrade separately");
+    check(caps.hasSmartLink && caps.hasLicenseInfo && caps.hasClientNetworkConfig,
+          "Flex declares SmartLink, licensing and network configuration");
+    check(caps.hasFlexControlIntegration && caps.hasAudioCompression && caps.hasSharpFilters,
+          "Flex declares FlexControl, audio compression and sharp filters");
+    check(caps.usesVita49Transport && caps.hasNetworkConfigurationReadback
+              && caps.hasPrivateIpConnectionPolicy,
+          "Flex declares its transport and network policy controls");
+
+    check(caps.hasGpsLocation && caps.hasGpsSatelliteTelemetry && caps.hasGpsFrequencyReference,
+          "Flex declares position, satellite telemetry and GPS discipline");
+    check(caps.hasGpsHardware && caps.gpsHardwareRequiresPresence && !caps.hasGpsTimeConfiguration,
+          "Flex gates GPS hardware on presence and has no CI-V time configuration");
+    check(caps.hasSupplyVoltageTelemetry, "Flex declares the +13.8 V rail meter");
+    check(caps.hasPaTemperatureTelemetry, "Flex declares PA temperature");
+    check(caps.hasMainFanTelemetry, "Flex declares the main fan meter");
+
+    check(caps.clientSettingsDomains == RadioCapabilities::ClientSettingsDomains{},
+          "Flex leaves radio-owned operating state out of the client settings domains");
+    check(caps.receiveOnlyModes.isEmpty() && caps.txPowerBands.isEmpty(),
+          "Flex declares no additional mode or per-band power restrictions here");
+}
+
+static void checkIc9700Declarations()
+{
+    using namespace AetherSDR::icom;
+
+    IcomCivBackend backend;
+    const IcomModel* model = modelForId(0xA2);
+    check(model != nullptr, "IC-9700 is a declared model");
+    if (!model) {
+        return;
+    }
+    IcomCivBackendTestAccess::selectModel(backend, *model);
+    const RadioCapabilities caps = backend.capabilities();
+
+    check(caps.canTransmit && caps.hasRadioSideDsp, "IC-9700 declares transmit and firmware DSP");
+    check(caps.hasRadioDialLock && caps.hasNetworkConfigurationReadback,
+          "IC-9700 declares dial lock and network readback");
+    check(caps.hasSupplyVoltageTelemetry && caps.hasPaCurrentTelemetry
+              && !caps.hasPaTemperatureTelemetry && !caps.hasMainFanTelemetry,
+          "IC-9700 declares rail voltage and PA current for the supported meters");
+    check(!caps.hasGpsLocation && !caps.hasGpsSatelliteTelemetry && !caps.hasGpsFrequencyReference,
+          "IC-9700 has no supported positioning or GPSDO readings");
+    check(!caps.hasDaxStreams && !caps.hasProfiles && !caps.hasWaveforms
+              && !caps.hasMultiClientSessions && !caps.hasRadioSideWaterfallAutoBlack,
+          "IC-9700 leaves unsupported Flex-specific surfaces unavailable");
+    check(!caps.hasTuner && !caps.hasTunerMemories,
+          "IC-9700 declares neither an internal tuner nor tuner memories");
+}
+
 int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("backend-capability-revision"));
@@ -148,6 +216,9 @@ int main(int argc, char** argv)
         // and the same radio has to be announced again.
         backend.clearExtensionHandles();
         model.clear();
+        const RadioCapabilities unknown = backend.capabilities();
+        check(!unknown.hasExtendedDsp, "Flex with no model lacks extended DSP");
+        checkFlexDeclarations(unknown);
         observeRadioStatus(backend, radioStatus({{"model", "FLEX-6400"}}));
         check(caps.count() == 3,
               "after a disconnect the same model announces again");
@@ -212,6 +283,8 @@ int main(int argc, char** argv)
               "model table rather than the previous radio's declaration");
     }
 
+    checkIc9700Declarations();
+
     // ---- rtl: a static declaration, asserted rather than assumed ----
     //
     // Optional backend (AETHER_BACKEND_RTL): skipped, not failed, where librtlsdr
@@ -225,6 +298,13 @@ int main(int argc, char** argv)
         const RadioCapabilities a = backend.capabilities();
         const RadioCapabilities b = backend.capabilities();
         check(a.family == QLatin1String("rtl"), "rtl reports its family");
+        check(!a.canTransmit && !a.txSliceControl && !a.hasDaxStreams,
+              "RTL-SDR declares receive-only operation without DAX");
+        check(!a.hasProfiles && !a.hasWaveforms && !a.hasMultiClientSessions,
+              "RTL-SDR leaves the unsupported radio-owned surfaces unavailable");
+        check(!a.hasSupplyVoltageTelemetry && !a.hasPaTemperatureTelemetry
+                  && !a.hasMainFanTelemetry,
+              "RTL-SDR has no PA or fan telemetry");
         check(a.maxSlices == b.maxSlices && a.maxPanadapters == b.maxPanadapters
                   && a.canTransmit == b.canTransmit
                   && a.tuningMinHz == b.tuningMinHz && a.tuningMaxHz == b.tuningMaxHz

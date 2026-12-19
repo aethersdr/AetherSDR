@@ -125,7 +125,9 @@ void WaveOutWriter::close()
         m_timer = nullptr;
     }
     if (m_sink) {
-        m_sink->stop();
+        // reset(), not stop(): stop() keeps the backend stream until its queue
+        // drains, which a stalled output never does.
+        m_sink->reset();
         delete m_sink;
         m_sink = nullptr;
         m_io   = nullptr;

@@ -539,12 +539,8 @@ void AmpApplet::buildUI()
     m_alertOverlay->setVisible(false);
     m_alertOverlay->setAccessibleName(tr("Amplifier alert"));
 
-    // Both operate controls do the same thing: command the state the
-    // amplifier is not in. Routed through one lambda so the rail button and
-    // the panel key can never disagree about which way the toggle goes.
     for (QPushButton* btn : {m_operateBtn, static_cast<QPushButton*>(m_stbyKey)}) {
-        connect(btn, &QPushButton::clicked, this,
-                [this]() { emit operateToggled(wantsOperate()); });
+        connect(btn, &QPushButton::clicked, this, &AmpApplet::toggleOperate);
     }
 
     // Label text throttle — update PWR/SWR/Id text at 10 Hz so the digits
@@ -664,7 +660,20 @@ void AmpApplet::setAmpModel(AmpModel* model)
         disconnect(this, nullptr, m_model, nullptr);
     }
     m_model = model;
+    m_lossAnnouncement.reset();
     if (!m_model) return;
+
+    connect(m_model, &AmpModel::relayConnectionLost, this, [this]() {
+        if (m_radioConnected) {
+            m_lossAnnouncement.report(this, false, tr("Power Genius XL connection lost."));
+        }
+    });
+    connect(m_model, &AmpModel::directConnectionLost, this, [this]() {
+        const bool relay = hasRadioRelay();
+        m_lossAnnouncement.report(this, relay, relay
+            ? tr("Power Genius XL direct connection lost. Control is available through the radio.")
+            : tr("Power Genius XL connection lost."));
+    });
 
     connect(m_model, &AmpModel::portsChanged, this, &AmpApplet::updatePortRows);
     connect(m_model, &AmpModel::antennaMapChanged, this, &AmpApplet::updateActivePort);
@@ -1546,6 +1555,15 @@ void AmpApplet::setState(const QString& state)
     updatePortRows();
 }
 
+bool AmpApplet::toggleOperate()
+{
+    if (m_stateWord.isEmpty()) {
+        return false;
+    }
+    emit operateToggled(wantsOperate());
+    return true;
+}
+
 bool AmpApplet::wantsOperate() const
 {
     // What a press asks for. Not simply "not standby": POWERUP and SELFCHECK
@@ -1641,6 +1659,9 @@ void AmpApplet::setRadioConnected(bool connected)
 
 void AmpApplet::updateSourceIndicator()
 {
+    m_lossAnnouncement.observe(this, m_directConnected, hasRadioRelay(), m_directConnected
+        ? tr("Power Genius XL direct connection restored.")
+        : tr("Power Genius XL control restored through the radio."));
     using PeripheralConnectionSource::Source;
     const Source source = m_directConnected ? Source::Direct
         : hasRadioRelay() ? Source::Radio : Source::Offline;
