@@ -6494,7 +6494,7 @@ void AudioEngine::setTxChainStages(const QVector<TxChainStage>& stages)
     const uint64_t packed = packChain(TxChainLayout::withMissingAppended(
         withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
         defaultChain()));
-    m_txChainPacked.store(packed, std::memory_order_release);
+    m_txVoiceProcessor->setStageOrder(packed);
     QStringList names;
     for (auto s : unpackChain(packed)) {
         const QString n = stageName(s);
@@ -6506,7 +6506,12 @@ void AudioEngine::setTxChainStages(const QVector<TxChainStage>& stages)
 
 QVector<AudioEngine::TxChainStage> AudioEngine::txChainStages() const
 {
-    return unpackChain(m_txChainPacked.load(std::memory_order_acquire));
+    return unpackChain(m_txVoiceProcessor->stageOrder());
+}
+
+uint64_t AudioEngine::txChainPackedForTest() const noexcept
+{
+    return m_txVoiceProcessor->stageOrder();
 }
 
 bool AudioEngine::isTxBypassed() const
@@ -6596,7 +6601,7 @@ void AudioEngine::setTxBypassed(bool on)
         // visible stage is off, which makes BYPASS appear to almost
         // work — voice passes (RN2 was trained on it) but other audio
         // is suppressed.  See #3054.
-        m_txBypassSnapshotRn2 = m_rn2TxEnabled.load();
+        m_txBypassSnapshotRn2 = rn2TxEnabled();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(false);
     } else {
         for (auto s : m_txBypassSnapshot) setStageEnabled(s, true);
@@ -6998,7 +7003,7 @@ void AudioEngine::loadClientCompSettings()
         withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
         defaultChain());
 
-    m_txChainPacked.store(packChain(stages), std::memory_order_release);
+    m_txVoiceProcessor->setStageOrder(packChain(stages));
 }
 
 void AudioEngine::saveClientCompSettings() const
@@ -7085,9 +7090,9 @@ void AudioEngine::migrateRetiredTxStages()
         return;
     }
     const bool gateWasOn = s.value(key, "False").toString() == "True";
-    if (gateWasOn && !m_rn2TxEnabled.load()) {
+    if (gateWasOn && !rn2TxEnabled()) {
         setRn2TxEnabled(true);  // persists through AetherialTubePreampTx
-        if (!m_rn2TxEnabled.load()) {
+        if (!rn2TxEnabled()) {
             qCWarning(lcAudio) << "AudioEngine: the TX gate is retired and RN2 could not "
                                   "start; keeping the gate's setting to try again";
             return;
@@ -7519,7 +7524,7 @@ void AudioEngine::loadAetherialTubePreampTxSettings()
 void AudioEngine::saveAetherialTubePreampTxSettings() const
 {
     QJsonObject obj;
-    obj["rn2"] = m_rn2TxEnabled.load();
+    obj["rn2"] = rn2TxEnabled();
     const QString raw = QString::fromUtf8(
         QJsonDocument(obj).toJson(QJsonDocument::Compact));
     auto& s = AppSettings::instance();
@@ -8507,14 +8512,20 @@ void AudioEngine::setNnrModel(int slot)
 }
 
 // ─── RN2 — TX path (mic pre-amp) ──────────────────────────────────────────────
-// Mirrors the RX RN2 setter above (lazy-alloc under m_dspMutex, atomic guard
-// for the audio-thread read).  No mutual-exclusion with other TX-side NR
-// because there is none — RN2 is the only neural denoiser on the mic path
-// today.  Persistence is via the AetherialTubePreampTx nested-JSON key.
+// The filter is constructed under m_dspMutex on the first enable and kept for
+// the engine's lifetime; TxVoiceProcessor holds the enable flag and the
+// published pointer.  No mutual-exclusion with other TX-side NR because there
+// is none — RN2 is the only neural denoiser on the mic path today.
+// Persistence is via the AetherialTubePreampTx nested-JSON key.
+
+bool AudioEngine::rn2TxEnabled() const
+{
+    return m_txVoiceProcessor->rnnoiseEnabled();
+}
 
 void AudioEngine::setRn2TxEnabled(bool on)
 {
-    if (m_rn2TxEnabled.load() == on) return;
+    if (rn2TxEnabled() == on) return;
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
     if (on) {
         // Construct once and retain for this engine's lifetime. Publishing a
@@ -8538,13 +8549,15 @@ void AudioEngine::setRn2TxEnabled(bool on)
             emit rn2TxEnabledChanged(false);
             return;
         }
-        // A retained filter still holds the previous session's frame
-        // accumulator, so start each enable from a defined state.
-        m_rn2Tx->reset();
+        // Each enable starts from a defined state, but not by resetting the
+        // filter here: after a quick off/on, a block that loaded the pointer
+        // before the disable can still be inside it. The voice processor
+        // clears it on its own thread before the next block uses it.
+        m_txVoiceProcessor->requestRnnoiseReset();
         m_txVoiceProcessor->setRnnoise(m_rn2Tx.get());
-        m_rn2TxEnabled.store(true);
+        m_txVoiceProcessor->setRnnoiseEnabled(true);
     } else {
-        m_rn2TxEnabled.store(false);
+        m_txVoiceProcessor->setRnnoiseEnabled(false);
         // Unpublish only; the filter stays alive. An audio block racing this
         // either sees nullptr and skips RN2, or sees the old pointer and runs
         // through a filter that is still valid. Neither can touch freed memory.
@@ -9716,6 +9729,16 @@ bool AudioEngine::txRadioHoldsCompression() const
     return (m_txVoiceProcessor->radioHeldFunctions() >> txIndex(TxVoiceFunction::Compressor)) & 1u;
 }
 
+void AudioEngine::setPcMicGain(int level)
+{
+    m_txVoiceProcessor->setMicGain(qBound(0, level, 100) / 100.0f);
+}
+
+int AudioEngine::pcMicGain() const
+{
+    return qRound(m_txVoiceProcessor->micGain() * 100.0f);
+}
+
 void AudioEngine::onTxAudioReady()
 {
     // If a TCI client or the DAX bridge is actively feeding TX audio
@@ -9918,7 +9941,7 @@ void AudioEngine::onTxAudioReady()
     // RADE mode: apply client-side gain + meter, then convert int16 → float32
     if (radeMode) {
         // Apply client-side mic gain (same int16 gain path as SSB below)
-        const float gain = m_pcMicGain.load();
+        const float gain = m_txVoiceProcessor->micGain();
         if (gain < 0.999f) {
             auto* pcm = reinterpret_cast<int16_t*>(data.data());
             int sampleCount = data.size() / static_cast<int>(sizeof(int16_t));
@@ -9967,10 +9990,6 @@ void AudioEngine::onTxAudioReady()
     // boundary. That is final for Flex Opus/VITA. Host-modulating backends
     // currently consume the same Int16 seam and may convert onward.
     // Radio-authoritative mode/passband filtering remains downstream.
-    m_txVoiceProcessor->setStageOrder(
-        m_txChainPacked.load(std::memory_order_acquire));
-    m_txVoiceProcessor->setMicGain(m_pcMicGain.load());
-    m_txVoiceProcessor->setRnnoiseEnabled(m_rn2TxEnabled.load());
     // Both routes return the same transport Int16 in `data`, so every tap,
     // monitor, meter and the Opus encoder below are untouched by this branch.
     const bool voiceProcessed = capturedFloat32
