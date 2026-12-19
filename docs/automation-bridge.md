@@ -1388,8 +1388,11 @@ The `rf` and `meter-scale` stages key with a 1 kHz test tone at −20 dBFS;
 keeps −20. The run never raises the level or the drive by itself, and the
 `AETHER_AUTOMATION_TX_MAX_POWER` ceiling still clamps drive; the report's
 `radio.txPowerCeilingPercent` is that ceiling, `rfPowerClampedFromPercent` the
-operator setting it lowered. Where a backend withholds SWR below its own forward
-gate (the health keys `forwardPowerSwrGateCounts` and `forwardPowerSwrGateClears`), `rf`
+operator setting it lowered. The ceiling applies to phases that can transmit on
+the connected backend. Cleanup restores the previous RF power only while the
+same session still holds the diagnostic's setpoint. Where a backend withholds
+SWR below its own forward gate (the health keys `forwardPowerSwrGateCounts`
+and `forwardPowerSwrGateClears`), `rf`
 reports `swrResult: gate-not-reached` with the gate, the key's forward peak, the
 tone and the drive, instead of "no SWR reading".
 `meter-scale` publishes `swr` and `micPeakDbfs` only from a confirmed key and a
@@ -1418,7 +1421,17 @@ key. Missing readings are reported as `null`. The lifecycle stage records the
 peak sample amplitude across the output channels during transmit, including
 zero for a continuing stream of digital silence. Icom MONI returns transmitter
 monitor audio. The sideband stage on Icom leaves MONI alone and requests
-verification on a separate receiver.
+verification on a separate receiver. Receive-only backends cannot establish
+TX/RX agreement and report an inconclusive result when the probe runs.
+
+RadioCert treats the initial dial and each frequency it requests as possible
+radio echoes. A radio-side return to one of those frequencies can therefore
+look like a delayed reply. An independent local tuning command, an unrelated
+dial report, a superseding mode change or loss of the original slice or session
+blocks subsequent keys. Each key also checks the current RF power setpoint.
+Above the automation ceiling the diagnostic refuses to key and reports
+`diagnosticKeyRefusal`. Cleanup respects newer operator power commands,
+including commands that select the ceiling again.
 
 ### `radiocert meters`: control readback, interlock and the SQL line
 
@@ -1462,6 +1475,13 @@ Together the three stages add about 1.5–2 minutes of nested event loops to eve
 and the noise gate is searched too. A two-minute `meters` run is not a hang. Use a steady
 groundwave carrier below S9, or the attenuator in front of a strong one. Each stage
 restores the slice, squelch, processor and front end it changed.
+
+### Slice state during `radiocert`
+
+The diagnostic restores frequency and mode independently on the original slice
+and session. Operator changes take priority over the diagnostic's remaining
+tuning and mode probes. The `restore` stage reports the controls it requested
+back to their original values and gives a reason for any skipped writes.
 
 ### `radiocert persist`
 
