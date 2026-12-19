@@ -359,8 +359,9 @@ persist client identity; restore is fenced by session, ownership and newer edits
 MOX, TUNE and ATU start/stop still use the existing operation-fenced TX path;
 host TUNE-power edits additionally require a live locally admitted carrier.
 HL2 host-keyer, sidetone and compressor settings return local-only receipts;
-their existing local consumers still apply them (#6153). Icom CW controls retain
-the current keyer capability gate; its replacement belongs to #6110.
+their existing local consumers still apply them (#6153). Icom pitch uses
+`receiveCwPitchControl`. Speed and break-in require `cwKeyerControl` on a
+transmit-qualified profile. `hasRadioSideCwKeyer` gates CW text separately.
 
 Audio stream create/remove and IQ-rate intents use `AudioStreamRequest`;
 graphic EQ uses `GraphicEqRequest`, and pan IQ binding extends the typed display
