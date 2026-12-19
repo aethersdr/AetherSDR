@@ -197,7 +197,7 @@ On source builds for Ubuntu or Linux Mint whose device lists show only "Dummy Ou
 
 In hands-free mode (HFP/HSP, the profile that also carries the headset's microphone), the headset's output is mono, often at 16 kHz. AetherSDR plays receive audio on it in mono, mixing the left and right channels at equal level, so a slice panned hard to one side is quieter than on a stereo output. For stereo receive audio, switch the headset to its A2DP profile and use another microphone.
 
-CW sidetone, Quindar, QSO recording playback, the Pudu monitor, the WAV player and the WFM audio output also play on a mono-only output. Stereo recordings are mixed at equal level, and the CW sidetone pan is applied first, so sidetone panned hard to one side is quieter than centered sidetone.
+CW sidetone, Quindar, QSO recording playback, the Pudu monitor and the WAV player also play on a mono-only output. The [WFM audio output](./dax-iq-streaming.md#wfm-demodulator-satellite-data) does too, but only if the device also accepts 48 kHz Float audio. Stereo recordings are mixed at equal level, and the CW sidetone pan is applied first, so sidetone panned hard to one side is quieter than centered sidetone.
 
 If receive audio could not open on an output, it opens without a restart once you choose another output, or, if AetherSDR follows the system default, once the system default changes.
 
