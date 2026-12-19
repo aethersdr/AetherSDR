@@ -11,6 +11,10 @@
 #include "TxTestAuthority.h"
 
 #include <QCoreApplication>
+#include <QString>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1103,6 +1107,48 @@ int main(int argc, char** argv)
         idle.disconnectRadio();
         Access::prepareSession(idle, *model);
         check(Access::pollsTuner(idle), "disconnect clears the previous session's backoff");
+    }
+    {
+        const auto rangeOf = [](const QVariantList& rows, const QString& id) {
+            for (const QVariant& row : rows) {
+                const QVariantMap map = row.toMap();
+                if (map.value(QStringLiteral("id")).toString() == id) {
+                    return map.value(QStringLiteral("neutralRange")).toString();
+                }
+            }
+            return QString();
+        };
+        IcomCivBackend backend;
+        check(rangeOf(backend.controlMap(), QStringLiteral("freq")) == QStringLiteral("0..0 Hz"),
+              "the controls map publishes no frequency range before the radio identifies itself");
+        const IcomModel* ic905 = modelForId(0xAC);
+        const IcomModel* ic9700 = modelForId(0xA2);
+        const IcomModel* euIc7110 = modelForId(0xBA, "EU");
+        check(ic905 && ic9700 && euIc7110, "the IC-905, IC-9700 and European IC-7110 resolve");
+        if (ic905 && ic9700 && euIc7110) {
+            IcomCivBackendTestAccess::selectModel(backend, *ic905);
+            check(rangeOf(backend.controlMap(), QStringLiteral("freq"))
+                      == QStringLiteral("144000000..10500000000 Hz"),
+                  "the IC-905 controls map reaches the CX-10G's 10.5 GHz without truncation");
+            IcomCivBackendTestAccess::selectModel(backend, *ic9700);
+            const QVariantList ic9700Rows = backend.controlMap();
+            check(rangeOf(ic9700Rows, QStringLiteral("freq")) == QStringLiteral("144000000..1300000000 Hz")
+                      && rangeOf(ic9700Rows, QStringLiteral("repeater.tx.frequency"))
+                             == QStringLiteral("0..0 Hz"),
+                  "the IC-9700 controls map publishes its receive span and leaves the TX frequency row alone");
+            check(rangeOf(ic9700Rows, QStringLiteral("comp.level")) == QStringLiteral("0..100 %"),
+                  "the IC-9700 controls map publishes compressor level as a percentage");
+            IcomCivBackendTestAccess::selectModel(backend, *euIc7110);
+            check(rangeOf(backend.controlMap(), QStringLiteral("freq")) == QStringLiteral("30000..450000000 Hz"),
+                  "a European IC-7110 publishes the readback envelope across all regions");
+        }
+        const IcomModel* ic7851 = modelForName("IC-7851");
+        check(ic7851 != nullptr, "the IC-7851 resolves for compressor controls");
+        if (ic7851) {
+            IcomCivBackendTestAccess::selectModel(backend, *ic7851);
+            check(rangeOf(backend.controlMap(), QStringLiteral("comp.level")) == QStringLiteral("0..10 step"),
+                  "the IC-7851 controls map publishes its native compressor steps");
+        }
     }
     return g_failures ? 1 : 0;
 }

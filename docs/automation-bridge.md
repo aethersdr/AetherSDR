@@ -5169,6 +5169,26 @@ at once.
 **`controls map`** — every CI-V message the backend names, with its wire address,
 raw and seam ranges, the seam verb it maps to, the UI control that drives it, and
 what it has actually done this session. Read-only; works with no radio attached.
+
+The `freq` row's `neutralRange` is the identified model's tuning envelope from
+the model table: the span of that model's published receive ranges across every
+version, gaps included. It reads `0..0 Hz` until the radio identifies itself as
+one of these models, and stays there for a CI-V model ID the table doesn't know.
+
+| Model | `freq` range |
+|---|---|
+| IC-705 | 30 kHz–470 MHz |
+| IC-7110 | 30 kHz–450 MHz (readback envelope across all regions) |
+| IC-7300, IC-7300MK2 | 30 kHz–74.8 MHz |
+| IC-7610, IC-7760, IC-7850/7851 | 30 kHz–60 MHz |
+| IC-9700 | 144 MHz–1.3 GHz |
+| IC-905 | 144 MHz–10.5 GHz (10 GHz needs the CX-10G) |
+
+The IC-7110's 450 MHz top comes from its US profile and is not
+hardware-confirmed. On the IC-7110, the selected region's profile limits tuning.
+Other rows, including the transmit frequency readback, keep their declared
+ranges.
+
 For Icom, `supported`, `profileFeature`, `profileEvidence`, and `profileSource`
 describe the effective active-model row; an unsupported row is declaration
 inventory, not a claim that the radio accepts it. Core controls and scope on a

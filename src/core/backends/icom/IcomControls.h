@@ -54,8 +54,8 @@ struct ControlSpec {
     int rawHigh = 0;
 
     std::string_view neutralUnit;
-    int neutralLow = 0;
-    int neutralHigh = 0;
+    std::int64_t neutralLow = 0;
+    std::int64_t neutralHigh = 0;
 
     std::string_view seamVerb;
 
@@ -68,7 +68,16 @@ struct ControlSpec {
     IcomFeature requiredFeature = IcomFeature::Core;
 };
 
+struct NeutralRange {
+    std::int64_t low = 0;
+    std::int64_t high = 0;
+};
+
 [[nodiscard]] std::span<const ControlSpec> controlSpecs(const IcomModelProfile& profile = {});
+// The "freq" row publishes the span of the model's published receive ranges
+// (every region's, for the IC-7110). Every other row, and an unidentified
+// radio, publishes the row's declared range.
+[[nodiscard]] NeutralRange publishedNeutralRange(const IcomModel& model, const ControlSpec& spec);
 [[nodiscard]] bool controlSupported(const IcomModel& model,
                                     const IcomModelProfile& profile,
                                     const ControlSpec& spec) noexcept;
