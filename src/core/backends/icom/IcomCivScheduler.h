@@ -37,6 +37,8 @@ public:
         std::vector<std::uint8_t> replyDataPrefix;
         bool supersedes = false;
         bool coalesce = true;
+        bool isWrite = false;
+        bool allowDuringTx = false;
         std::int64_t notBeforeMs = 0;
         std::optional<int> requiredTxReceiver;
         std::optional<TxCoordinator::Command> txCommand;
@@ -88,6 +90,8 @@ public:
         std::uint64_t lateReplies = 0;
         std::uint64_t unmatchedFrames = 0;
         std::uint64_t timeouts = 0;
+        std::uint64_t refusals = 0;
+        std::uint64_t txDeferredRequeues = 0;
         std::uint64_t responseSamples = 0;
         std::int64_t totalResponseMs = 0;
         std::int64_t lastResponseMs = -1;
@@ -96,10 +100,13 @@ public:
         std::string lastCompletedKey;
         std::uint8_t lastCompletedCmd = 0;
         std::string lastTimeoutKey;
+        std::string lastRefusedKey;
         std::size_t queueDepth = 0;
         bool readInFlight = false;
+        std::size_t inFlightCount = 0;
         std::string inFlightKey;
         std::int64_t lastDispatchMs = 0;
+        int readTimeoutMs = 350;
     };
 
     enum class TerminalOutcome : std::uint8_t {
@@ -123,6 +130,22 @@ public:
     [[nodiscard]] const Request* replayableWrite(std::uint64_t sequence, std::int64_t nowMs) const;
     [[nodiscard]] Observation observe(const CivFrame& frame, std::int64_t nowMs);
 
+    void setLinkMetrics(int rttMs, int jitterMs) noexcept;
+    [[nodiscard]] int readTimeoutMs() const noexcept { return m_readTimeoutMs; }
+    [[nodiscard]] int pipelinedReadGapMs() const noexcept;
+    [[nodiscard]] int pipelinedReadGapMs(Priority priority) const noexcept;
+    // Zero means ready now. -1 means there is no timed wakeup until state changes.
+    [[nodiscard]] std::int64_t nextDispatchDelayMs(std::int64_t nowMs) const noexcept;
+    void setMaxReadInFlight(std::size_t maxReads) noexcept;
+    [[nodiscard]] std::size_t maxReadInFlight() const noexcept { return m_maxReadInFlight; }
+    void setInteractiveQuietUntil(std::int64_t nowMs, std::int64_t durationMs) noexcept;
+    [[nodiscard]] bool isInteractiveQuiet(std::int64_t nowMs) const noexcept;
+    void setTxActive(bool active) noexcept;
+    [[nodiscard]] bool isTxActive() const noexcept { return m_txActive; }
+
+    // Return every request removed by reset with its terminal disposition.
+    // Dispatch policy is deliberately unchanged; this is lifecycle accounting
+    // for callers that must distinguish teardown cancellation from link failure.
     [[nodiscard]] ResetResult reset(
         TerminalOutcome outcome = TerminalOutcome::Cancelled) noexcept;
     [[nodiscard]] Stats stats() const;
@@ -131,11 +154,12 @@ public:
         return m_recentTransactions;
     }
     void clearTransactionHistory() noexcept { m_recentTransactions.clear(); }
-    [[nodiscard]] bool idle() const noexcept { return m_queue.empty() && !m_inFlight; }
+    [[nodiscard]] bool idle() const noexcept { return m_queue.empty() && m_inFlight.empty(); }
+    // A headerless refusal can be attributed only with a single outstanding read.
     [[nodiscard]] bool awaitingRead(std::string_view key) const noexcept
     {
-        return m_inFlight && m_inFlight->request.key == key
-            && !m_inFlight->request.acceptsGenericReply;
+        return m_inFlight.size() == 1 && m_inFlight.front().request.key == key
+            && !isWriteRequest(m_inFlight.front().request);
     }
     [[nodiscard]] bool hasPendingKeyPrefix(
         std::string_view prefix, std::int64_t nowMs) const noexcept;
@@ -144,7 +168,15 @@ public:
     [[nodiscard]] bool hasQueuedOrInFlight(std::string_view key) const noexcept;
 
     static constexpr int kSlotMs = 25;
+    static constexpr int kMinPipelinedReadGapLanMs = 15;
+    static constexpr int kMinPipelinedReadGapWanMs = 20;
+    static constexpr int kMinTxMeterPipelinedGapMs = 12;
+    static constexpr int kMinTxMeterPipelinedGapWanMs = 18;
+    static constexpr int kTxPipelineWanRttThresholdMs = 50;
+    static constexpr int kWanRttThresholdMs = 60;
     static constexpr int kReadTimeoutMs = 350;
+    static constexpr int kMaxReadTimeoutMs = 2500;
+    static constexpr std::size_t kMaxReadInFlightLimit = 3;
     static constexpr int kPriorityAgingMs = 1000;
     static constexpr int kMeterQueueBudgetMs = 100;
     static constexpr int kBackgroundStarvationCeilingMs = 1500;
@@ -166,13 +198,23 @@ private:
         std::int64_t forgetAtMs = 0;
     };
 
+    struct QueuePriorities {
+        std::optional<Priority> bestReadyWrite;
+        bool yieldToMeters;
+    };
+    [[nodiscard]] QueuePriorities queuePriorities(std::int64_t nowMs) const noexcept;
+    [[nodiscard]] static bool isWriteRequest(const Request& request) noexcept;
     [[nodiscard]] static bool sameReplyShape(const Request& a, const Request& b) noexcept;
+    [[nodiscard]] bool isPausedBackgroundRead(const Request& request,
+                                              std::int64_t nowMs) const noexcept;
+    [[nodiscard]] bool hasWriteInFlight() const noexcept;
     [[nodiscard]] bool matches(const CivFrame& frame, const Queued& request) const noexcept;
     [[nodiscard]] Priority effectivePriority(const Queued& request,
                                              std::int64_t nowMs,
                                              bool yieldToMeters) const noexcept;
     void expireRead(std::int64_t nowMs);
     void dropStaleExpired(std::int64_t nowMs);
+    void syncInFlightStats();
     void recordTransaction(const Queued& request, Completion completion,
                            std::int64_t completedAtMs, std::int64_t responseMs = -1);
     void noteResponse(const Queued& request, std::int64_t nowMs);
@@ -181,12 +223,19 @@ private:
     static constexpr std::size_t kTransactionHistoryMax = 128;
 
     std::deque<Queued> m_queue;
-    std::optional<Queued> m_inFlight;
+    std::vector<Queued> m_inFlight;
     std::deque<Expired> m_expired;
     std::unordered_map<std::string, std::uint64_t> m_generations;
     std::uint64_t m_sequence = 0;
-    std::int64_t m_lastDispatchMs = 0;
-    std::int64_t m_inFlightAtMs = 0;
+    std::int64_t m_lastDispatchMs = -1;
+    std::int64_t m_lastReplyAtMs = -1;
+    std::int64_t m_interactiveQuietUntilMs = 0;
+    int m_lastRttMs = -1;
+    int m_readTimeoutMs = kReadTimeoutMs;
+    std::size_t m_maxReadInFlight = 1;
+    bool m_txActive = false;
+    // Background aging may win one meter-band slot, then yields until an
+    // actual meter is dispatched. PTT/operator traffic does not reset it.
     bool m_backgroundSinceMeter = false;
     std::int64_t m_lastBackgroundDispatchMs = 0;
     Stats m_stats;

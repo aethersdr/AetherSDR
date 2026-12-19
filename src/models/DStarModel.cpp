@@ -580,9 +580,11 @@ DStarSerialDevice DStarModel::classifySerialDevice(
     const QString details = detailParts.join(QStringLiteral(", "));
     const bool namedThumbDv = path.contains(QStringLiteral("thumbdv"), Qt::CaseInsensitive)
         || path.contains(QStringLiteral("dv3000"), Qt::CaseInsensitive)
+        || path.contains(QStringLiteral("usb-3000"), Qt::CaseInsensitive)
         || details.contains(QStringLiteral("thumbdv"), Qt::CaseInsensitive)
-        || details.contains(QStringLiteral("dv3000"), Qt::CaseInsensitive);
-    const bool thumbDvUsbBridge = metadata.vendorIdentifier == 0x0403
+        || details.contains(QStringLiteral("dv3000"), Qt::CaseInsensitive)
+        || details.contains(QStringLiteral("usb-3000"), Qt::CaseInsensitive);
+    const bool ftdiXSeries = metadata.vendorIdentifier == 0x0403
         && metadata.productIdentifier == 0x6015;
 
     int score = serialPathScore(path);
@@ -595,7 +597,7 @@ DStarSerialDevice DStarModel::classifySerialDevice(
     if (metadata.vendorIdentifier == 0x0403) {
         score += 40;
     }
-    if (thumbDvUsbBridge) {
+    if (ftdiXSeries) {
         score += 80;
     }
     if (metadata.stablePath) {
@@ -607,11 +609,6 @@ DStarSerialDevice DStarModel::classifySerialDevice(
         label = metadata.serialNumber.trimmed().isEmpty()
             ? QStringLiteral("ThumbDV / DV3000")
             : QStringLiteral("ThumbDV (%1)").arg(metadata.serialNumber.trimmed());
-    } else if (thumbDvUsbBridge) {
-        label = metadata.serialNumber.trimmed().isEmpty()
-            ? QStringLiteral("ThumbDV-compatible serial device")
-            : QStringLiteral("ThumbDV-compatible device (%1)")
-                  .arg(metadata.serialNumber.trimmed());
     } else if (!details.isEmpty()) {
         label = details;
     } else {
@@ -622,7 +619,9 @@ DStarSerialDevice DStarModel::classifySerialDevice(
     device.path = path;
     device.label = label;
     device.score = score;
-    device.highConfidence = namedThumbDv || thumbDvUsbBridge;
+    // FTDI's factory USB IDs identify the UART bridge, so automatic probing
+    // requires a ThumbDV, DV3000 or USB-3000 description or device name.
+    device.highConfidence = namedThumbDv;
     device.present = metadata.present;
     if (!metadata.present) {
         device.verification = DStarSerialDevice::Verification::Unavailable;
@@ -630,7 +629,7 @@ DStarSerialDevice DStarModel::classifySerialDevice(
     } else if (sameSerialDevice(path, configuredPort)) {
         device.detail = QStringLiteral("Configured device; DV3000 verification pending.");
     } else if (device.highConfidence) {
-        device.detail = QStringLiteral("USB identity matches a ThumbDV-compatible device; verification pending.");
+        device.detail = QStringLiteral("Device name suggests a ThumbDV, DV3000 or USB-3000; verification pending.");
     } else {
         device.detail = QStringLiteral("Possible serial device; select it to verify that it is a DV3000.");
     }

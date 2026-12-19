@@ -162,7 +162,11 @@ The selection count is shown beside the buttons.
   memory group first). The imported channels join the shared computer-side
   bank. Editing that bank does not write channels back to the Icom radio;
   Sync updates tuning data while preserving your name, owner and group annotations.
-  Memories saved with Split enabled are display-only.
+  Memories saved with Split enabled are display-only. Because Icom memory
+  channels do not store a per-channel squelch setting, recalling a synced Icom
+  memory leaves your live slice squelch unchanged. If you edit **Squelch** or
+  **Squelch Level** on that entry, recall applies your saved setting, including
+  Off at level 0, even after you restart AetherSDR.
 
 Computer-side changes are coalesced before writing to `AetherSDR.db` and flushed on disconnect or exit. A storage failure is reported; seeing a row in the current list alone does not prove it was saved to disk.
 

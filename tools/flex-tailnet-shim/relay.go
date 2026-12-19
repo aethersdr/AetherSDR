@@ -43,6 +43,9 @@ type Relay struct {
 	ClientTX    net.PacketConn
 	ClientPrime net.PacketConn
 	ClientOut   net.PacketConn
+	// The same three on the node's IPv6 tailnet address, for clients that
+	// connect over IPv6; nil when the node has none.
+	ClientTX6, ClientPrime6, ClientOut6 net.PacketConn
 	// Inject, when set, sends radio -> client datagrams straight to the
 	// tailnet device as packets from InjectSrc (udp4.go); ClientOut stays
 	// the path for anything that doesn't fit the tailnet MTU.
@@ -88,6 +91,35 @@ type Relay struct {
 	verbs    verbLog
 }
 
+// hostConn is a session's UDP socket in the radio's network namespace
+// (*net.UDPConn from HostUDP).
+type hostConn interface {
+	ReadFromUDPAddrPort(b []byte) (int, netip.AddrPort, error)
+	WriteToUDP(b []byte, addr *net.UDPAddr) (int, error)
+	LocalAddr() net.Addr
+	Close() error
+}
+
+var errNoIPv6 = errors.New("no tailnet IPv6 address for an IPv6 client")
+
+// openIPv6UDP opens the client ports (TX, primes, VITA-49 out) on the node's
+// IPv6 address. On any failure it closes what it opened and returns none, so
+// trouble on IPv6 never stops the IPv4 relay.
+func openIPv6UDP(listen func(port int) (net.PacketConn, error)) (tx, prime, out net.PacketConn, err error) {
+	var opened []net.PacketConn
+	for _, port := range []int{radioVitaInPort, radioPrimePort, 4993} {
+		pc, err := listen(port)
+		if err != nil {
+			for _, o := range opened {
+				o.Close()
+			}
+			return nil, nil, nil, err
+		}
+		opened = append(opened, pc)
+	}
+	return opened[0], opened[1], opened[2], nil
+}
+
 // Session is one AetherSDR control connection relayed to the radio.
 type Session struct {
 	id        uint64
@@ -96,7 +128,7 @@ type Session struct {
 	peer      string
 	client    net.Conn
 	radio     net.Conn
-	host      *net.UDPConn
+	host      hostConn
 	clientIP  netip.Addr
 	udpClient atomic.Pointer[netip.AddrPort] // where VITA-49 goes on the tailnet
 	closeOnce sync.Once
@@ -148,6 +180,8 @@ func (r *Relay) Serve(l net.Listener) error {
 	}
 	go r.pumpClientUDP(r.ClientTX, r.RadioTXPort, true)
 	go r.pumpClientUDP(r.ClientPrime, r.RadioPrimePort, false)
+	go r.pumpClientUDP(r.ClientTX6, r.RadioTXPort, true)
+	go r.pumpClientUDP(r.ClientPrime6, r.RadioPrimePort, false)
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -623,10 +657,18 @@ func (s *Session) radioToClientUDP() {
 	}
 }
 
-// toClient sends one radio datagram to the client: injected into the tailnet
-// device when the relay can (udp4.go), otherwise through ClientOut.
+// toClient sends one radio datagram to the client. An IPv4 client's is
+// injected into the tailnet device when the relay can (udp4.go), otherwise
+// sent through ClientOut; an IPv6 client's goes through ClientOut6.
 func (r *Relay) toClient(p []byte, dst netip.AddrPort) error {
-	if r.Inject != nil && r.InjectSrc.Addr().Is4() && dst.Addr().Is4() && 28+len(p) <= injectMaxPacket {
+	if !dst.Addr().Is4() {
+		if r.ClientOut6 == nil {
+			return errNoIPv6
+		}
+		_, err := r.ClientOut6.WriteTo(p, net.UDPAddrFromAddrPort(dst))
+		return err
+	}
+	if r.Inject != nil && r.InjectSrc.Addr().Is4() && 28+len(p) <= injectMaxPacket {
 		if err := r.Inject(buildUDP4(r.InjectSrc, dst, p)); err == nil {
 			return nil
 		}

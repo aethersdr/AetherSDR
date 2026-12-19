@@ -58,16 +58,6 @@ typedef struct _gmsk_mod {
     FIR_FILTER filter;
 } gmsk_mod, * GMSK_MOD;
 
-void gmsk_testBitsAndEncodeDecode( void );
-
-void gmsk_bitsToByte( BOOL * bits, unsigned char * byte );
-void gmsk_bitsToBytes( BOOL * bits, unsigned char * bytes, uint32 num_of_bits );
-void gmsk_byteToBits( unsigned char byte, BOOL * bits, uint32 num_bits );
-void gmsk_bytesToBits( unsigned char * bytes, BOOL * bits, uint32 num_bits );
-
-BOOL gmsk_encodeBuffer( GMSK_MOD mod, unsigned char * bytes, uint32 num_bits, float * buffer, uint32 buf_len );
-void gmsk_decodeBuffer( GMSK_DEMOD demod, float * buffer, uint32 buf_len, unsigned char * bytes, uint32 num_bits );
-
 void gmsk_resetMODFilter( GMSK_MOD mod );
 
 uint32 gmsk_encode( GMSK_MOD mod, BOOL bit, float * buffer, unsigned int length );

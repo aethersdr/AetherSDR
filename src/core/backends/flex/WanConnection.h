@@ -56,8 +56,8 @@ public:
                         const QString& wanHandle);
     void disconnectFromRadio();
 
-    // Same command interface as RadioConnection
     using ResponseCallback = std::function<void(int resultCode, const QString& body)>;
+    // Admission can reject synchronously through the callback and return zero.
     quint32 sendCommand(const QString& command,
                         ResponseCallback callback = nullptr);
     quint64 commandSessionGeneration() const { return m_sessionGeneration; }

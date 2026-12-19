@@ -98,6 +98,7 @@ public:
     std::vector<Toggle> nb;
     std::vector<Toggle> nr;
     std::vector<Toggle> anf;
+    std::vector<Toggle> apf;
     std::vector<Toggle> filter;   // on unused; level = low, stored twice below
     std::vector<int> filterHigh;
 
@@ -162,6 +163,7 @@ public:
             setSliceNoiseBlanker(s, r.requestedBlanker(), r.level, r.fill); break;
         case SliceDspRequest::Feature::Nr: setSliceNoiseReduction(s, r.enabled, r.level); break;
         case SliceDspRequest::Feature::Anf: setSliceAutoNotch(s, r.enabled); break;
+        case SliceDspRequest::Feature::Apf: apf.push_back({s, r.enabled, r.level}); break;
         default: return ReceiveDispatch::Unsupported;
         }
         return ReceiveDispatch::Dispatched;
@@ -419,6 +421,119 @@ void testRemoteSurfacesStillReachRadioNrWhereItExists()
           "remote/icom: NR reaches setSliceNoiseReduction");
     check(f.slice->anfOn() && !f.backend->anf.empty() && f.backend->anf.back().on,
           "remote/icom: ANF reaches setSliceAutoNotch");
+}
+
+// ── APF on rigctld and TCI: the APF control actions' rule ───────────────────
+// APF ON, and a rigctld APF level, need the radio's peaking filter and a CW
+// slice. A refusal leaves the slice alone: rigctld answers RIG_ENAVAIL, TCI
+// tells peers the slice's real state. OFF is accepted everywhere.
+
+void setMode(Fixture& f, const char* mode)
+{
+    SliceDelta delta;
+    delta.mode = QString::fromLatin1(mode);
+    emit f.backend->sliceChanged(0, delta);
+    if (f.slice->mode() != delta.mode) {
+        std::fprintf(stderr, "FATAL: the slice did not take mode %s\n", mode);
+        std::exit(2);
+    }
+}
+
+void expectApfRefused(Fixture& f, const char* label)
+{
+    const QString l = QString::fromLatin1(label);
+    const int level = f.slice->apfLevel();
+    RigctlProtocol rig(&f.radio);
+    rig.setSliceIndex(0);
+    check(rig.handleLine(QStringLiteral("\\set_func APF 1")).trimmed() == QLatin1String("RPRT -11"),
+          qPrintable(l + QStringLiteral(": rigctl set_func APF 1 answers RIG_ENAVAIL")));
+    check(rig.handleLine(QStringLiteral("\\set_level APF 0.8")).trimmed() == QLatin1String("RPRT -11"),
+          qPrintable(l + QStringLiteral(": rigctl set_level APF answers RIG_ENAVAIL")));
+    TciProtocol tci(&f.radio);
+    (void)tci.handleCommand(QStringLiteral("rx_apf_enable:0,true"));
+    check(tci.pendingNotification() == QLatin1String("rx_apf_enable:0,false;"),
+          qPrintable(l + QStringLiteral(": TCI rx_apf_enable true is answered with the real state, false")));
+    QCoreApplication::processEvents();   // rigctl/TCI apply on a queued hop
+    check(!f.slice->apfOn() && f.slice->apfLevel() == level && f.backend->apf.empty(),
+          qPrintable(l + QStringLiteral(": APF stays off at its level, nothing reached the seam")));
+    check(rig.handleLine(QStringLiteral("\\set_func APF 0")).trimmed() == QLatin1String("RPRT 0"),
+          qPrintable(l + QStringLiteral(": rigctl set_func APF 0 is still answered RPRT 0")));
+    (void)tci.handleCommand(QStringLiteral("rx_apf_enable:0,false"));
+    check(tci.pendingNotification() == QLatin1String("rx_apf_enable:0,false;"),
+          qPrintable(l + QStringLiteral(": TCI rx_apf_enable false is still accepted")));
+}
+
+void testRemoteSurfacesRefuseApfWhereUnavailable()
+{
+    Fixture noFilter;   // Icom's and the demo's shape: no peaking filter
+    setMode(noFilter, "CW");
+    expectApfRefused(noFilter, "APF/no filter, CW");
+
+    Fixture notCw([](RadioCapabilities& c) { c.hasAudioPeakingFilter = true; });
+    expectApfRefused(notCw, "APF/filter, USB");
+}
+
+void testRemoteSurfacesReachApfInCw()
+{
+    Fixture f([](RadioCapabilities& c) { c.hasAudioPeakingFilter = true; });
+    setMode(f, "CW");
+    RigctlProtocol rig(&f.radio);
+    rig.setSliceIndex(0);
+    check(rig.handleLine(QStringLiteral("\\set_func APF 1")).trimmed() == QLatin1String("RPRT 0"),
+          "APF/CW: rigctl set_func APF 1 accepted");
+    check(rig.handleLine(QStringLiteral("\\set_level APF 0.8")).trimmed() == QLatin1String("RPRT 0"),
+          "APF/CW: rigctl set_level APF accepted");
+    QCoreApplication::processEvents();
+    check(f.slice->apfOn() && f.slice->apfLevel() == 80
+              && !f.backend->apf.empty() && f.backend->apf.back().on,
+          "APF/CW: on at level 80, and the intent reached the seam");
+    TciProtocol tci(&f.radio);
+    (void)tci.handleCommand(QStringLiteral("rx_apf_enable:0,true"));
+    check(tci.pendingNotification() == QLatin1String("rx_apf_enable:0,true;"),
+          "APF/CW: TCI rx_apf_enable true accepted as before");
+
+    // Leaving CW keeps the slice's APF state; a refused ON reports it as it is.
+    QCoreApplication::processEvents();
+    const std::size_t sent = f.backend->apf.size();
+    setMode(f, "USB");
+    (void)tci.handleCommand(QStringLiteral("rx_apf_enable:0,true"));
+    check(tci.pendingNotification() == QLatin1String("rx_apf_enable:0,true;"),
+          "APF/USB: a refused TCI ON reports the slice's real state, still on");
+    check(rig.handleLine(QStringLiteral("\\set_func APF 1")).trimmed() == QLatin1String("RPRT -11"),
+          "APF/USB: rigctl set_func APF 1 answers RIG_ENAVAIL");
+    QCoreApplication::processEvents();
+    check(f.backend->apf.size() == sent, "APF/USB: nothing more reached the seam");
+}
+
+// MainWindow cannot be built here, so its controller paths are pinned from
+// source: each HID/FlexControl APF branch asks the rule before it writes.
+void testControllerApfBranchesAskTheRule()
+{
+    QFile file(QStringLiteral(AETHER_SOURCE_DIR "/src/gui/MainWindow_Controllers.cpp"));
+    const bool opened = file.open(QIODevice::ReadOnly | QIODevice::Text);
+    check(opened, "controllers: MainWindow_Controllers.cpp is readable");
+    const QString text = opened ? QString::fromUtf8(file.readAll()) : QString();
+    int branches = 0;
+    int gated = 0;
+    for (const QString& marker : {QStringLiteral("== \"ToggleApf\""),
+                                  QStringLiteral("== \"WheelApf\"")}) {
+        for (qsizetype at = text.indexOf(marker); at >= 0;
+             at = text.indexOf(marker, at + marker.size())) {
+            const qsizetype end = text.indexOf(QStringLiteral("} else if ("), at);
+            const QString body = text.mid(at, end < 0 ? -1 : end - at);
+            const qsizetype gate = body.indexOf(QStringLiteral("apfActionAvailable("));
+            const qsizetype write = body.indexOf(QStringLiteral("->setApf"));
+            ++branches;
+            if (gate >= 0 && write > gate) {
+                ++gated;
+            } else {
+                std::printf("       ungated APF branch at offset %lld\n",
+                            static_cast<long long>(at));
+            }
+        }
+    }
+    check(branches == 3, "controllers: the three APF dispatch branches are found");
+    check(gated == branches, "controllers: each asks apfActionAvailable before writing APF");
 }
 
 // TCI sql_enable and sql_level each send the pair, applied on a queued hop. A
@@ -711,6 +826,9 @@ int main(int argc, char** argv)
     testAnfStillReachesTheDemoCommandPlane();
     testRemoteSurfacesRefuseRadioNrAndAnfWithoutRadioDsp();
     testRemoteSurfacesStillReachRadioNrWhereItExists();
+    testRemoteSurfacesRefuseApfWhereUnavailable();
+    testRemoteSurfacesReachApfInCw();
+    testControllerApfBranchesAskTheRule();
     testTciSquelchBurstKeepsBothHalves();
     testAmCarrierFollowsTheCapability();
     testGraphicEqIsNotReportedAsUnsupported();

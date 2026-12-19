@@ -1,5 +1,7 @@
 #include "TestSettingsProfile.h"
+#include "TestWindowActivation.h"
 #include "core/AppSettings.h"
+#include "core/PgxlConnection.h"
 #include "core/ThemeManager.h"
 #include "gui/AmpApplet.h"
 #include "models/AmpModel.h"
@@ -9,6 +11,7 @@
 #include "gui/HGauge.h"
 
 #include <QAbstractItemView>
+#include <QAccessible>
 #include <QApplication>
 #include <QByteArray>
 #include <QComboBox>
@@ -22,6 +25,7 @@
 #include <QStyleOptionComboBox>
 #include <QLabel>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -48,6 +52,138 @@ void report(const char* name, bool ok, const QString& detail = QString())
                 name,
                 qPrintable(detail));
     if (!ok) ++g_failed;
+}
+
+using Politeness = QAccessible::AnnouncementPoliteness;
+QList<QPair<QString, Politeness>> ampAnnouncements;
+
+QObject* ampAnnouncementTarget = nullptr;
+
+void recordAmpAnnouncement(QAccessibleEvent* event)
+{
+    if (event->type() == QAccessible::Announcement) {
+        const auto* value = static_cast<const QAccessibleAnnouncementEvent*>(event);
+        ampAnnouncementTarget = event->object();
+        ampAnnouncements.append({value->message(), value->politeness()});
+    }
+}
+
+void testStateAndFaultAnnouncements()
+{
+    const bool wasActive = QAccessible::isActive();
+    const auto oldHandler = QAccessible::installUpdateHandler(recordAmpAnnouncement);
+    const auto restoreAccessibility = qScopeGuard([&] {
+        QAccessible::installUpdateHandler(oldHandler);
+        QAccessible::setActive(wasActive);
+    });
+    QAccessible::setActive(true);
+    if (!QAccessible::isActive()) {
+        std::printf("[SKIP] amplifier announcements require an accessibility backend\n");
+        return;
+    }
+
+    PgxlConnection connection;
+    AmpModel model;
+    model.setDirectConnection(&connection);
+    QWidget host;
+    QPushButton editor(QStringLiteral("Other control"), &host);
+    QWidget floating(&host, Qt::Window);
+    AmpApplet applet(&floating);
+    applet.setAmpModel(&model);
+    applet.hide();
+    host.show();
+    activateForTest(host);
+    editor.setFocus();
+    ampAnnouncements.clear();
+
+    AmpDelta status;
+    status.handle = QStringLiteral("amp0");
+    status.detectedModel = QStringLiteral("PowerGeniusXL");
+    auto reportState = [&](const QString& state) {
+        status.telemetry.insert(QStringLiteral("state"), state);
+        model.applyChanges(status);
+    };
+    reportState(QStringLiteral("IDLE"));
+    QTest::qWait(150);
+    reportState(QStringLiteral("OPERATE"));
+    QTest::qWait(600);
+    report("idle and operate share one polite announcement",
+           ampAnnouncements == decltype(ampAnnouncements){
+               {QStringLiteral("Amplifier operating"), Politeness::Polite}});
+
+    for (int i = 0; i < 3; ++i) {
+        reportState(QStringLiteral("TRANSMIT_A"));
+        QTest::qWait(150);
+        reportState(QStringLiteral("OPERATE"));
+        QTest::qWait(150);
+    }
+    QTest::qWait(450);
+    report("short CW transitions stay quiet", ampAnnouncements.size() == 1);
+
+    reportState(QStringLiteral("TRANSMIT_B"));
+    QTest::qWait(600);
+    report("the transmitted port is announced",
+           ampAnnouncements.size() == 2 && ampAnnouncements.constLast() ==
+               qMakePair(QStringLiteral("Amplifier transmitting on port B"), Politeness::Polite));
+
+    QApplication::setActiveWindow(nullptr);
+    reportState(QStringLiteral("FAULT"));
+    emit connection.alertChanged(QStringLiteral("SWR protection"));
+    QTest::qWait(150);
+    report("the hidden panel announces the detailed fault once without moving focus",
+           !applet.isVisible() && !QApplication::activeWindow() && ampAnnouncementTarget == &host
+               && ampAnnouncements.size() == 3
+               && ampAnnouncements.constLast() == qMakePair(
+                   QStringLiteral("Amplifier reports SWR protection"), Politeness::Assertive));
+    reportState(QStringLiteral("FAULT"));
+    emit connection.alertChanged(QStringLiteral("SWR protection"));
+    emit connection.alertChanged(QString());
+    QTest::qWait(150);
+    report("duplicate frames and clearing text during a standing fault stay quiet", ampAnnouncements.size() == 3);
+
+    for (int i = 0; i < 3; ++i) {
+        reportState(QStringLiteral("STANDBY"));
+        QTest::qWait(300);
+        reportState(QStringLiteral("FAULT"));
+        QTest::qWait(150);
+    }
+    report("a flapping fault does not announce recovery or interrupt again", ampAnnouncements.size() == 3);
+    reportState(QStringLiteral("STANDBY"));
+    QTest::qWait(600);
+    reportState(QStringLiteral("FAULT"));
+    QTest::qWait(150);
+    report("a later fault without alert text still announces the fault word",
+           ampAnnouncements.size() == 5
+               && ampAnnouncements.at(3) == qMakePair(QStringLiteral("Amplifier standby"), Politeness::Polite)
+               && ampAnnouncements.constLast() == qMakePair(QStringLiteral("Amplifier fault"), Politeness::Assertive));
+
+    reportState(QStringLiteral("IDLE"));
+    QTest::qWait(150);
+    AmpDelta removal;
+    removal.handle = status.handle;
+    removal.removed = true;
+    model.applyChanges(removal);
+    report("removal forgets the old state", model.stateText().isEmpty());
+    ampAnnouncements.clear();
+    reportState(QStringLiteral("IDLE"));
+    QTest::qWait(600);
+    report("returning with the same state is announced", ampAnnouncements.size() == 1);
+    emit connection.alertChanged(QStringLiteral("High temperature"));
+    QTest::qWait(150);
+    report("an alert on its own interrupts speech", ampAnnouncements.size() == 2
+        && ampAnnouncements.constLast() == qMakePair(
+            QStringLiteral("Amplifier reports High temperature"), Politeness::Assertive));
+    emit connection.alertChanged(QString());
+    QTest::qWait(150);
+    report("a cleared alert does not claim recovery", ampAnnouncements.size() == 2);
+    emit connection.alertChanged(QStringLiteral("High temperature"));
+    QTest::qWait(150);
+    report("a repeated alert before settled recovery stays quiet", ampAnnouncements.size() == 2);
+    emit connection.alertChanged(QStringLiteral("SWR protection"));
+    QTest::qWait(150);
+    report("a different protection fault interrupts promptly", ampAnnouncements.size() == 3
+        && ampAnnouncements.constLast() == qMakePair(
+            QStringLiteral("Amplifier reports SWR protection"), Politeness::Assertive));
 }
 
 QPushButton* tempButton(AmpApplet& applet)
@@ -82,6 +218,7 @@ void testDefaultPlaceholder()
 
     AmpApplet applet;
     auto* button = tempButton(applet);
+    report("no operate shortcut before status", !applet.toggleOperate());
     report("temperature button exists", button != nullptr);
     if (!button) return;
 
@@ -1125,6 +1262,7 @@ int main(int argc, char** argv)
     testWithdrawnDriveHidesTheRow();
     testFanControlStaysOperableWithoutTheSetupGroup();
     testPeakMarkerUsesTheSlidingWindow();
+    testStateAndFaultAnnouncements();
 
     std::printf("\n%s\n",
                 g_failed == 0

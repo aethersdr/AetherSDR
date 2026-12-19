@@ -34,7 +34,7 @@ public:
     static void installSink(
         QsoRecorder& recorder,
         std::function<QAudio::Error(QIODevice&, const QAudioFormat&)> start,
-        std::function<void(bool)> release)
+        std::function<void(bool, bool)> release)
     {
         recorder.m_startPlaybackSinkForTest = std::move(start);
         recorder.m_releasePlaybackSinkForTest = std::move(release);
@@ -139,6 +139,9 @@ struct SinkObservation {
     QAudioFormat format;
     int starts{0};
     int releases{0};
+    // One entry per halting release: true when playback ran to its end, so the
+    // sink may drain; false when an explicit stop must discard the queue.
+    QList<bool> playedToEnd;
     QAudio::Error startError{QAudio::NoError};
     bool signalFailureDuringStart{false};
 };
@@ -160,10 +163,14 @@ void observePlayback(QsoRecorder& recorder, SinkObservation& observation)
             }
             return observation.startError;
         },
-        [&recorder, &observation](bool stop) {
+        [&recorder, &observation](bool stop, bool playedToEnd) {
             CHECK(!recorder.isPlaying());
             CHECK(QsoRecorderPlaybackTestAccess::bufferIsOpen(recorder));
+            CHECK(stop || !playedToEnd);
             ++observation.releases;
+            if (stop) {
+                observation.playedToEnd.append(playedToEnd);
+            }
             observation.events.append(stop ? QStringLiteral("sink.stop")
                                            : QStringLiteral("sink.release"));
             // Native QAudioSink::stop may synchronously emit StoppedState.
@@ -270,6 +277,9 @@ void testCompletionCancellationAndReplay()
     }
     CHECK(observation.starts == 3);
     CHECK(observation.releases == 3);
+    // Only a recording that ran to its end (IdleState) may drain the sink; a
+    // StoppedState or an explicit stop discards its queue (#7617).
+    CHECK(observation.playedToEnd == QList<bool>({true, false, false}));
 }
 
 void testStartFailureLeavesRxLiveAndAllowsRetry()

@@ -21,6 +21,8 @@
 #include "core/KiwiSdrProtocol.h"
 #include "core/LogManager.h"
 #include "core/MidiSettings.h"
+#include "core/PeripheralSettings.h"
+#include "core/SerialOpenError.h"
 #include "core/UlanziDialBackend.h"
 #include "core/UlanziDialMappings.h"
 #include "AppletPanel.h"
@@ -38,6 +40,7 @@
 #include "SpectrumWidget.h"
 #include "PanadapterMessageOverlay.h"
 #include "TitleBar.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "FirmwareInstallDialog.h"
 #include "Ctr2AudioSpectrumFeeder.h"
@@ -216,6 +219,14 @@ static bool isCwMomentaryActionId(const QString& id)
     return id == QLatin1String(kCwStraightKeyActionId)
         || id == QLatin1String(kCwLeftPaddleActionId)
         || id == QLatin1String(kCwRightPaddleActionId);
+}
+
+// The APF control actions' rule, for the controller paths outside the registry.
+static bool apfActionAvailable(const RadioModel& radio, const SliceModel& slice)
+{
+    return radio.isConnected()
+        && receiveDspActionAvailable(radio.backendCapabilities(),
+                                     ReceiveDspControl::Feature::Apf, slice.mode());
 }
 
 
@@ -533,7 +544,12 @@ void MainWindow::handleFlexControlButton(int button, int action,
     } else if (actionName == "ClearXit") {
         if (auto* s = activeSlice()) s->setXit(s->xitOn(), 0);
     } else if (actionName == "ToggleApf") {
-        if (auto* s = activeSlice()) s->setApf(!s->apfOn());
+        if (auto* s = activeSlice()) {
+            if (apfActionAvailable(m_radioModel, *s))
+                s->setApf(!s->apfOn());
+            else
+                refuseControlAction(QStringLiteral("APF"), false);
+        }
     } else if (actionName == "BandZoom") {
         // Radio-authoritative per-pan toggle shared by all entry points (#4057).
         togglePanZoomMode(/*segmentZoom=*/false);
@@ -1131,6 +1147,10 @@ void MainWindow::dispatchHidAction(const QString& actionName,
         }
     } else if (actionName == "ToggleApf") {
         if (auto* s = activeSlice()) {
+            if (!apfActionAvailable(m_radioModel, *s)) {
+                refuseControlAction(QStringLiteral("APF"), false);
+                return;
+            }
             const bool next = !s->apfOn();
             s->setApf(next);
 #ifdef HAVE_HIDAPI
@@ -1624,9 +1644,9 @@ void MainWindow::applyFlexControlWheelAction(const QString& actionId, int steps)
             // off this is a no-op plus a notice explaining why, shown as a
             // transient card on the slice's pan (status bar only if there is no
             // pan; its temporary messages hide the permanent widgets, #4649).
-            // TMate 2 also shows it on its display. APF is CW-only, so stay
-            // silent in other modes.
-            if (!isCwMode(s->mode()))
+            // TMate 2 also shows it on its display. Where APF is unavailable
+            // (outside CW, or a radio without it), stay silent.
+            if (!apfActionAvailable(m_radioModel, *s))
                 return;
             if (!s->apfOn()) {
                 // One notice per window, not one per detent: a timed card is
@@ -2765,6 +2785,15 @@ void MainWindow::wireExternalControllers()
     m_extCtrlThread = new QThread(this);
     m_extCtrlThread->setObjectName("ExtControllers");
 
+    // The LP-500 / LP-700 meter's HID I/O shares this thread with the other
+    // HID controllers (#5488). Its signals are wired in wireMeters(); the
+    // saved-connection trigger waits until the thread exists. The open is
+    // queued and runs once the thread starts below.
+    m_lp500Conn.setIoThread(m_extCtrlThread);
+    if (PeripheralSettings::deviceInt("Lp500", "Enabled", 0) != 0) {
+        m_lp500Conn.connectDevice(PeripheralSettings::deviceString("Lp500", "UsbSerial"));
+    }
+
     // Shared FlexControl coalescing for the USB device and the virtual
     // FlexControl dialog. The timer stays on the main thread because it
     // reads the active slice and updates UI state.
@@ -3528,6 +3557,9 @@ void MainWindow::handleSerialConnectionState(bool open, const QString& device,
                                              SerialOpenOrigin origin)
 {
     const auto kind = static_cast<SerialOpenFailureKind>(failureKind);
+    // A failed open() always follows the close of any open port, so a failure
+    // arriving while the port shows open is a device loss.
+    const bool wasOpen = m_serialPortOpen;
     m_serialPortOpen = open;
     m_serialPortDevice = device;
     if (open || kind == SerialOpenFailureKind::None) {
@@ -3545,20 +3577,22 @@ void MainWindow::handleSerialConnectionState(bool open, const QString& device,
         failure.error = error;
         failure.nativeCode = nativeCode;
         failure.group = group;
-        m_serialPortError = serialOpenFailureSummary(failure);
+        const SerialFailureText text = serialFailureText(failure, wasOpen);
+        m_serialPortError = text.summary;
         m_serialPortErrorCode = nativeCode;
         m_serialPortFailureKind = failureKind;
         m_serialPortGroup = group;
 
         if (!device.isEmpty() && serialOpenFailureShowsDialog(kind, origin)) {
-            showSerialOpenError(failure);
+            showSerialOpenError(failure, text.title, text.summary);
         }
     }
     if (m_radioSetupDialog)
         m_radioSetupDialog->setSerialPortConnectionStatus(open, device, m_serialPortError);
 }
 
-void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
+void MainWindow::showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                                     const QString& summary)
 {
     // Replace, never stack: two queued loadSettings() can both fail before
     // the withdrawn request reaches the worker.
@@ -3567,7 +3601,6 @@ void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
 
     QWidget* parent = (m_radioSetupDialog && m_radioSetupDialog->isVisible())
         ? static_cast<QWidget*>(m_radioSetupDialog.data()) : this;
-    const QString title = QStringLiteral("Serial Port Open Failed");
     auto* box = new FramelessMessageBox(parent);
     box->setObjectName(QStringLiteral("serialOpenErrorDialog"));
     box->setAttribute(Qt::WA_DeleteOnClose);
@@ -3575,12 +3608,11 @@ void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
     box->setWindowTitle(title);
     // Plain text: the error and device path come from the OS, not from us.
     box->setTextFormat(Qt::PlainText);
-    box->setText(serialOpenFailureSummary(failure) + QStringLiteral("\n\n")
-                 + serialOpenFailureAdvice(failure));
+    box->setText(summary + QStringLiteral("\n\n") + serialOpenFailureAdvice(failure));
     // Selectable so the commands can be copied. They are only shown, never run.
     box->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     box->setAccessibleName(title);
-    box->setAccessibleDescription(serialOpenFailureSummary(failure));
+    box->setAccessibleDescription(summary);
     box->setStandardButtons(QMessageBox::Ok);
     box->setDefaultButton(QMessageBox::Ok);
     m_serialOpenErrorBox = box;

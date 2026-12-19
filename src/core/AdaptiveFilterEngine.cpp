@@ -170,6 +170,10 @@ void AdaptiveFilterEngine::processFrame(SliceModel* slice, double centerMhz,
                                         qint64 emittedNs)
 {
     if (!slice) return;
+    if (!slice->adaptiveFilterAvailable()) {
+        resetSlice(slice->sliceId());
+        return;
+    }
 
     // emittedNs is 0 in production (only stamped under perf-telemetry logging);
     // substitute a monotonic engine clock so the wall-clock gates below aren't

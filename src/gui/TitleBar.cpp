@@ -16,7 +16,9 @@
 
 #include <QAbstractButton>
 #include <QAbstractSlider>
+#include <QFileInfo>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QPainter>
@@ -870,14 +872,12 @@ bool TitleBar::startWindowMove(QMouseEvent* ev)
     if (!w)
         return false;
 
-    // startSystemMove() reports success on xcb but the WM-driven drag it
-    // hands off to is unreliable there (QTBUG-69716) — under Mutter/
-    // XWayland (the common case for `QT_QPA_PLATFORM=xcb` on a Wayland
-    // desktop) the press is swallowed and the window never follows the
-    // pointer (#4827).  Only the Linux frameless fallback reaches this:
-    // Cocoa and Windows draw native captions.  Same rule Qt's own
-    // QSizeGrip::usePlatformSizeGrip() applies.
-    if (!FramelessMoveHelper::systemMoveResizeUnreliable(w)) {
+    // Sway ignores a managed XWayland client's requested position. Use its
+    // compositor-driven move when the session exposes Sway's IPC socket.
+    // Other xcb sessions keep the manual fallback for #4827.
+    const bool swayXwayland = QGuiApplication::platformName() == QLatin1String("xcb")
+        && QFileInfo::exists(qEnvironmentVariable("SWAYSOCK"));
+    if (swayXwayland || !FramelessMoveHelper::systemMoveResizeUnreliable(w)) {
         if (QWindow* handle = w->windowHandle(); handle && handle->startSystemMove()) {
             m_windowMoveActive = true;
             m_windowMoveUsesSystem = true;

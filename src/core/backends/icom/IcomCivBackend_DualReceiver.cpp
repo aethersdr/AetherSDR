@@ -76,6 +76,9 @@ void IcomCivBackend::pollSelectedBandRadio()
     read(cmd::kScope, scope::kMainSub);
     read(0x25, vfoMode::kSelected);
     read(cmd::kVfoMode, vfoMode::kSelected);
+    if (profileFor(*m_model).supports(IcomFeature::CwKeyerControls)) {
+        read(cmd::kLevel, level::kCwPitch);
+    }
     if (const auto item = profileFor(*m_model).networkAfIfItem) {
         const auto frame = cmdReadSetting(address, *item);
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
@@ -92,6 +95,17 @@ bool IcomCivBackend::selectedBandCommandAllowed(const CivFrame& frame, bool writ
         return !writing && frame.sub == 0xd2;
     case cmd::kFunction:
         return frame.sub == 0x59;
+    case cmd::kLevel: {
+        if (frame.sub != level::kCwPitch
+            || !profileFor(*m_model).supports(IcomFeature::CwKeyerControls)) {
+            return false;
+        }
+        if (frame.data.size() != 2) {
+            return !writing && frame.data.empty();
+        }
+        const auto raw = decodeLevel(frame.data);
+        return raw && *raw <= 255;
+    }
     case 0x25:
     case cmd::kVfoMode:
         return frame.sub == vfoMode::kSelected;
@@ -142,6 +156,8 @@ bool IcomCivBackend::validSelectedBandReply(const CivFrame& frame) const
     }
     case cmd::kSetting:
         return frame.data.size() == 3 && frame.data[2] <= 1 && selectedBandCommandAllowed(frame, false);
+    case cmd::kLevel:
+        return !frame.data.empty() && selectedBandCommandAllowed(frame, false);
     case cmd::kVfoControl:
     case cmd::kFunction:
     case cmd::kControl:

@@ -89,6 +89,7 @@ public:
     bool isPausedByUser() const { return m_paused; }
     bool isTransmitSource() const { return m_transmitting; }
     int activeSampleRate() const;
+    QString accessibleSummary() const;
 
 public slots:
     void appendScopeSamples(const QByteArray& monoFloat32Pcm, int sampleRate, bool tx);
@@ -113,6 +114,7 @@ private:
     WaveformScopeModel& activeModel();
     const WaveformScopeModel& activeModel() const;
     const WaveformScopeModel& displayModel() const;
+    bool audioIsStale() const;
     void setPaused(bool paused);
     QRectF plotArea() const;
     void ensureGridCache(int kind, const QRectF& plotRect);
@@ -125,6 +127,7 @@ private:
     void drawNoAudio(QPainter& painter, const QRectF& plotRect, const QString& source) const;
     void drawPausedBadge(QPainter& painter, const QRectF& footerRect) const;
     void scheduleRepaint();
+    void scheduleAccessibleUpdate();
 
     int sanitizeWindowMs(int windowMs) const;
     int sanitizeRefreshRateHz(int hz) const;
@@ -190,6 +193,8 @@ private:
     int m_headerTick{0};            // full-widget repaint divider (~5 Hz text)
 
     QTimer m_clickTimer;
+    QTimer m_accessibleUpdateTimer;
+    QString m_lastAccessibleValue;
     QElapsedTimer m_repaintThrottle;
     bool m_ignoreNextRelease{false};
     bool m_paused{false};

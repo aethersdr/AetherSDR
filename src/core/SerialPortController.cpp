@@ -2,6 +2,10 @@
 #include "AppSettings.h"
 #include "LogManager.h"
 
+#include <QMetaObject>
+
+#include <utility>
+
 #ifndef Q_OS_WIN
 #ifdef HAVE_SERIALPORT
 #include <cerrno>
@@ -17,7 +21,6 @@
 #endif
 #include <windows.h>
 #include <QThread>
-#include <QMetaObject>
 #endif
 
 namespace AetherSDR {
@@ -32,8 +35,31 @@ SerialPortController::SerialPortController(QObject* parent)
     m_port.setParent(this);
     m_pollTimer.setParent(this);
     connect(&m_pollTimer, &QTimer::timeout, this, &SerialPortController::pollInputPins);
+    connect(&m_port, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError error) {
+        handlePortError(error, m_port.errorString());
+    });
 #endif
 }
+
+#if defined(HAVE_SERIALPORT) && !defined(Q_OS_WIN)
+void SerialPortController::handlePortError(QSerialPort::SerialPortError error,
+                                           const QString& errorText)
+{
+    // Qt reports a device that goes away while open as ResourceError (EIO,
+    // or a read of 0 after a hangup) or DeviceNotFoundError (ENODEV). Any
+    // other error only skips a poll sample.
+    if ((error != QSerialPort::ResourceError && error != QSerialPort::DeviceNotFoundError)
+        || !m_port.isOpen()) {
+        return;
+    }
+    const SerialPortLoss loss = classifySerialPortError(errorText);
+    SerialOpenFailure failure;
+    failure.kind = loss.kind;
+    failure.nativeCode = loss.nativeCode;
+    failure.error = errorText;
+    queuePortLoss(m_inputPortEpoch.load(std::memory_order_acquire), std::move(failure));
+}
+#endif
 
 SerialPortController::~SerialPortController()
 {
@@ -68,9 +94,9 @@ void SerialPortController::publishPaddleInput(bool dit, bool dah, const TxCoordi
     emit cwPaddleChanged(dit, dah, m_paddleInput, m_paddleKeyInput);
 }
 
-void SerialPortController::reportOpenFailure(const SerialOpenFailure& failure)
+void SerialPortController::reportOpenFailure(const SerialOpenFailure& failure, bool lost)
 {
-    const QString summary = serialOpenFailureSummary(failure);
+    const QString summary = serialFailureText(failure, lost).summary;
     qCWarning(lcDevices) << "SerialPortController:" << summary
                          << "kind=" << static_cast<int>(failure.kind)
                          << "group=" << failure.group;
@@ -78,6 +104,46 @@ void SerialPortController::reportOpenFailure(const SerialOpenFailure& failure)
     emit connectionStateChanged(false, failure.device, failure.error,
                                 failure.nativeCode, static_cast<int>(failure.kind),
                                 failure.group, failure.origin);
+}
+
+void SerialPortController::close()
+{
+    closePort({});
+}
+
+void SerialPortController::queuePortLoss(quint64 portEpoch, SerialOpenFailure failure)
+{
+    // Close on the controller thread, outside Qt's error callback and the
+    // Windows watcher. An earlier port's error cannot close its replacement.
+    QMetaObject::invokeMethod(this, [this, portEpoch, failure = std::move(failure)] {
+        if (portEpoch == m_inputPortEpoch.load(std::memory_order_acquire) && isOpen()) {
+            withdrawOpenRequest();
+            closePort(failure);
+            // Persisted only after closePort() has released the inputs.
+            AppSettings::instance().save();
+        }
+    }, Qt::QueuedConnection);
+}
+
+void SerialPortController::withdrawOpenRequest()
+{
+    // A lost device withdraws this session's Open request, as a failed open
+    // does. It is withdrawn here, before the closed state is published, so a
+    // reload already queued behind the loss finds no request and cannot reopen
+    // the port. Open is enabled only once that state arrives, so no newer
+    // request can be cancelled.
+    AppSettings::instance().setValue("SerialPortOpen", "False");
+}
+
+void SerialPortController::publishPortClosed(const QString& device, SerialOpenFailure failure)
+{
+    if (failure.kind != SerialOpenFailureKind::None) {
+        failure.device = device;
+        reportOpenFailure(failure, true);
+        return;
+    }
+    emit connectionStateChanged(false, device, {}, 0,
+                                static_cast<int>(SerialOpenFailureKind::None), {});
 }
 
 void SerialPortController::retireTxInputs()
@@ -112,7 +178,10 @@ void SerialPortController::releaseHeldTxInputs()
 bool SerialPortController::open(const QString& portName, int baudRate,
                                  int dataBits, int parity, int stopBits, SerialOpenOrigin origin)
 {
-    if (isOpen()) close();
+    if (isOpen()) {
+        close();
+    }
+    ++m_inputPortEpoch;
 
     // Prepend "\\.\" so COMxx > COM9 open correctly
     QString devPath = portName.startsWith("COM", Qt::CaseInsensitive)
@@ -197,11 +266,16 @@ bool SerialPortController::open(const QString& portName, int baudRate,
         ::EscapeCommFunction(hPort, m_rtsActiveHigh ? CLRRTS : SETRTS);
 
     // Sample initial pin state
+    RawLines lines = heldLines();
     DWORD modemStat = 0;
-    ::GetCommModemStatus(hPort, &modemStat);
-    bool cts = (modemStat & MS_CTS_ON)  != 0;
-    bool dsr = (modemStat & MS_DSR_ON)  != 0;
-    bool dcd = (modemStat & MS_RLSD_ON) != 0;   // RLSD = Receive Line Signal Detect = DCD
+    if (::GetCommModemStatus(hPort, &modemStat)) {
+        // RLSD = Receive Line Signal Detect = DCD
+        lines = {(modemStat & MS_CTS_ON) != 0, (modemStat & MS_DSR_ON) != 0,
+                 (modemStat & MS_RLSD_ON) != 0};
+    }
+    const bool cts = lines.cts;
+    const bool dsr = lines.dsr;
+    const bool dcd = lines.dcd;
     baselineInputs(cts, dsr, dcd);
     m_debounceTimer.start();
 
@@ -226,7 +300,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
     return true;
 }
 
-void SerialPortController::close()
+void SerialPortController::closePort(SerialOpenFailure failure)
 {
     if (!isOpen()) return;
     retireTxInputs();
@@ -262,8 +336,7 @@ void SerialPortController::close()
     m_winBaudRate = 0;
 
     qCDebug(lcDevices) << "SerialPortController: closed (Win32)";
-    emit connectionStateChanged(false, closedPort, {}, 0,
-                                static_cast<int>(SerialOpenFailureKind::None), {});
+    publishPortClosed(closedPort, std::move(failure));
 }
 
 bool SerialPortController::isOpen() const
@@ -295,10 +368,36 @@ void SerialPortController::updatePolling()
     // No-op on Windows: detection is event-driven via runWinWatcher()
 }
 
+static bool isWin32SerialDeviceLoss(DWORD error)
+{
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_INVALID_HANDLE:
+    case ERROR_DEV_NOT_EXIST:
+    case ERROR_OPERATION_ABORTED:
+    case ERROR_DEVICE_NOT_CONNECTED:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void SerialPortController::runWinWatcher()
 {
     HANDLE hPort = static_cast<HANDLE>(m_hWin);
     const quint64 portEpoch = m_inputPortEpoch.load(std::memory_order_acquire);
+    const auto reportWatcherFailure = [this, portEpoch](DWORD error) {
+        if (m_stopWinWatch.load()) {
+            return;
+        }
+        SerialOpenFailure failure;
+        failure.kind = isWin32SerialDeviceLoss(error) ? SerialOpenFailureKind::NotFound
+                                                    : SerialOpenFailureKind::Other;
+        failure.nativeCode = static_cast<int>(error);
+        failure.error = qt_error_string(failure.nativeCode).trimmed();
+        queuePortLoss(portEpoch, std::move(failure));
+    };
 
     qCDebug(lcDevices) << "SerialPortController: watcher thread started";
 
@@ -306,9 +405,7 @@ void SerialPortController::runWinWatcher()
         DWORD evtMask = 0;
         // Synchronous blocking call — returns when a pin changes or SetCommMask(0) aborts it
         if (!::WaitCommEvent(hPort, &evtMask, nullptr)) {
-            DWORD err = ::GetLastError();
-            if (err == ERROR_OPERATION_ABORTED || err == ERROR_INVALID_HANDLE) break;
-            qCWarning(lcDevices) << "SerialPortController: WaitCommEvent error" << err;
+            reportWatcherFailure(::GetLastError());
             break;
         }
 
@@ -317,7 +414,12 @@ void SerialPortController::runWinWatcher()
         // Read pin state immediately after the event — FTDI only refreshes
         // GetCommModemStatus in the context of a WaitCommEvent completion.
         DWORD modemStat = 0;
-        ::GetCommModemStatus(hPort, &modemStat);
+        if (!::GetCommModemStatus(hPort, &modemStat)) {
+            // The wait consumed this event, so skipping the read could drop a
+            // release: close and retire the inputs instead.
+            reportWatcherFailure(::GetLastError());
+            break;
+        }
         bool dsr = (modemStat & MS_DSR_ON)  != 0;
         bool cts = (modemStat & MS_CTS_ON)  != 0;
         bool dcd = (modemStat & MS_RLSD_ON) != 0;
@@ -364,7 +466,10 @@ bool SerialPortController::open(const QString& portName, int baudRate,
                                  int dataBits, int parity, int stopBits, SerialOpenOrigin origin)
 {
 #ifdef HAVE_SERIALPORT
-    if (m_port.isOpen()) close();
+    if (m_port.isOpen()) {
+        close();
+    }
+    ++m_inputPortEpoch;
 
     m_port.setPortName(portName);
     m_port.setBaudRate(baudRate);
@@ -421,10 +526,19 @@ bool SerialPortController::open(const QString& portName, int baudRate,
 
     // Sample actual pin state so the first poll doesn't fire a spurious PTT event
     {
+        if (m_port.error() != QSerialPort::NoError) {
+            m_port.clearError();
+        }
         auto pinState = m_port.pinoutSignals();
-        bool cts = pinState.testFlag(QSerialPort::ClearToSendSignal);
-        bool dsr = pinState.testFlag(QSerialPort::DataSetReadySignal);
-        bool dcd = pinState.testFlag(QSerialPort::DataCarrierDetectSignal);
+        RawLines lines = heldLines();
+        if (m_port.error() == QSerialPort::NoError) {
+            lines = {pinState.testFlag(QSerialPort::ClearToSendSignal),
+                     pinState.testFlag(QSerialPort::DataSetReadySignal),
+                     pinState.testFlag(QSerialPort::DataCarrierDetectSignal)};
+        }
+        const bool cts = lines.cts;
+        const bool dsr = lines.dsr;
+        const bool dcd = lines.dcd;
         baselineInputs(cts, dsr, dcd);
         m_debounceTimer.start();
         qCDebug(lcDevices) << "SerialPortController: open() initial pin sample —"
@@ -438,6 +552,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
                            << "lastDcdActive=" << m_lastDcdActive;
     }
     m_pollLogged = false;
+    m_lastPollError = QSerialPort::NoError;
 
     updatePolling();
 
@@ -456,7 +571,7 @@ bool SerialPortController::open(const QString& portName, int baudRate,
 #endif
 }
 
-void SerialPortController::close()
+void SerialPortController::closePort(SerialOpenFailure failure)
 {
 #ifdef HAVE_SERIALPORT
     m_pollTimer.stop();
@@ -474,9 +589,10 @@ void SerialPortController::close()
             m_port.setRequestToSend(!m_rtsActiveHigh);
         m_port.close();
         qCDebug(lcDevices) << "SerialPortController: closed";
-        emit connectionStateChanged(false, systemLocationFor(m_port.portName()), {}, 0,
-                                    static_cast<int>(SerialOpenFailureKind::None), {});
+        publishPortClosed(systemLocationFor(m_port.portName()), std::move(failure));
     }
+#else
+    Q_UNUSED(failure);
 #endif
 }
 
@@ -535,13 +651,26 @@ void SerialPortController::pollInputPins()
     if (!m_port.isOpen()) return;
     const TxCoordinator::Request input = m_txProducer.request();
 
+    // Judge this read alone. Qt keeps an error until it is cleared, so one
+    // failed call would otherwise skip every later sample and leave a held
+    // input keyed after the line is released.
+    if (m_port.error() != QSerialPort::NoError) {
+        m_port.clearError();
+    }
     auto pinState = m_port.pinoutSignals();
 
-    if (m_port.error() != QSerialPort::NoError) {
-        qCWarning(lcDevices) << "SerialPortController: pinoutSignals() error:"
-                             << m_port.errorString();
+    const QSerialPort::SerialPortError pollError = m_port.error();
+    if (pollError != QSerialPort::NoError) {
+        // Once per change: a port whose driver cannot read the lines fails
+        // every poll.
+        if (pollError != m_lastPollError) {
+            qCWarning(lcDevices) << "SerialPortController: pinoutSignals() error:"
+                                 << m_port.errorString();
+        }
+        m_lastPollError = pollError;
         return;
     }
+    m_lastPollError = QSerialPort::NoError;
 
     bool cts = pinState.testFlag(QSerialPort::ClearToSendSignal);
     bool dsr = pinState.testFlag(QSerialPort::DataSetReadySignal);
@@ -612,6 +741,11 @@ SerialPortController::CwLines SerialPortController::cwLines(bool ctsActive, bool
         std::swap(lines.dit, lines.dah);
     }
     return lines;
+}
+
+SerialPortController::RawLines SerialPortController::heldLines() const
+{
+    return {m_ctsActiveHigh, m_dsrActiveHigh, m_dcdActiveHigh};
 }
 
 void SerialPortController::baselineInputs(bool ctsRaw, bool dsrRaw, bool dcdRaw)
@@ -855,7 +989,10 @@ bool SerialPortController::loadSettings(SerialOpenOrigin origin)
 #else
         bool samePort = false;
 #  ifdef HAVE_SERIALPORT
-        samePort = isOpen() && m_port.portName() == port && m_port.baudRate() == baud;
+        // Compare devices, not spellings: Qt reports /dev/ttyr0 as ttyr0, and
+        // a reopen pulses DTR/RTS.
+        samePort = isOpen() && systemLocationFor(m_port.portName()) == systemLocationFor(port)
+                && m_port.baudRate() == baud;
 #  endif
 #endif
 
@@ -866,21 +1003,28 @@ bool SerialPortController::loadSettings(SerialOpenOrigin origin)
             qCDebug(lcDevices) << "SerialPortController::loadSettings: in-place update (no reopen)";
 #ifdef Q_OS_WIN
             {
+                RawLines lines = heldLines();
                 DWORD modemStat = 0;
-                ::GetCommModemStatus(static_cast<HANDLE>(m_hWin), &modemStat);
-                bool cts = (modemStat & MS_CTS_ON)  != 0;
-                bool dsr = (modemStat & MS_DSR_ON)  != 0;
-                bool dcd = (modemStat & MS_RLSD_ON) != 0;
-                rebaselineInPlace(cts, dsr, dcd);
+                if (::GetCommModemStatus(static_cast<HANDLE>(m_hWin), &modemStat)) {
+                    lines = {(modemStat & MS_CTS_ON) != 0, (modemStat & MS_DSR_ON) != 0,
+                             (modemStat & MS_RLSD_ON) != 0};
+                }
+                rebaselineInPlace(lines.cts, lines.dsr, lines.dcd);
             }
 #else
 #  ifdef HAVE_SERIALPORT
             {
-                auto pinState = m_port.pinoutSignals();
-                bool cts = pinState.testFlag(QSerialPort::ClearToSendSignal);
-                bool dsr = pinState.testFlag(QSerialPort::DataSetReadySignal);
-                bool dcd = pinState.testFlag(QSerialPort::DataCarrierDetectSignal);
-                rebaselineInPlace(cts, dsr, dcd);
+                if (m_port.error() != QSerialPort::NoError) {
+                    m_port.clearError();
+                }
+                const auto pinState = m_port.pinoutSignals();
+                RawLines lines = heldLines();
+                if (m_port.error() == QSerialPort::NoError) {
+                    lines = {pinState.testFlag(QSerialPort::ClearToSendSignal),
+                             pinState.testFlag(QSerialPort::DataSetReadySignal),
+                             pinState.testFlag(QSerialPort::DataCarrierDetectSignal)};
+                }
+                rebaselineInPlace(lines.cts, lines.dsr, lines.dcd);
             }
             updatePolling();
 #  endif

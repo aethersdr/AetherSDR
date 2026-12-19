@@ -45,7 +45,6 @@ int thumbDV_probeConfiguredSerial( void );
 const char * thumbDV_lastError( void );
 int thumbDV_processSerial( FT_HANDLE handle );
 
-int thumbDV_encode( FT_HANDLE handle, short * speech_in, unsigned char * packet_out, uint8 num_of_samples );
 BOOL thumbDV_submitEncode( FT_HANDLE handle,
                            const short * speech_in,
                            uint8 num_of_samples,
@@ -54,19 +53,19 @@ int thumbDV_takeEncoded( unsigned char * packet_out,
                          uint8 packet_capacity,
                          uint64 * correlation_id );
 uint32 thumbDV_pendingEncodeRequests( void );
-uint32 thumbDV_availableEncodedResponses( void );
 uint32 thumbDV_encodeOutstanding( void );
 void thumbDV_decode( FT_HANDLE handle, unsigned char * packet_in, uint8 bytes_in_packet );
 
 void thumbDV_dump( char * text, unsigned char * data, unsigned int length );
 void thumbDV_flushLists(void);
 
-BOOL thumbDV_getDecodeListBuffering(void);
 int thumbDV_unlinkAudio(short * speech_out);
 
 #ifdef AETHER_DSTAR_TESTING
+BOOL thumbDV_testInitializeSerial( FT_HANDLE handle );
 void thumbDV_testReportSerialFault(const char * detail);
 BOOL thumbDV_testTakeSerialFault(char * detail, uint32 detail_size);
+BOOL thumbDV_testHasAmbe3000ProductId(const unsigned char *data, uint32 length);
 void thumbDV_testInitializeQueues(void);
 void thumbDV_testQueueEncodedFrames(uint32 count);
 void thumbDV_testQueueDecodedFrames(uint32 count);
@@ -78,6 +77,7 @@ BOOL thumbDV_testConsumeDecodedResponse(void);
 BOOL thumbDV_testQueueEncodedResponse(void);
 BOOL thumbDV_testQueueDecodedResponse(void);
 uint64 thumbDV_testEncodedHeadCorrelation(void);
+uint64 thumbDV_testRefusedDecodes(void);
 uint32 thumbDV_testPendingEncodedRequests(void);
 uint32 thumbDV_testEncodeOutstanding(void);
 uint32 thumbDV_testEncodedFrameCount(void);
