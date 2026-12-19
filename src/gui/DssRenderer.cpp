@@ -251,6 +251,110 @@ std::array<float, DssRenderer::kCols> smoothDssRow(
 
 } // namespace
 
+DssRenderer::DssRenderer(const DssRenderer& other)
+    : m_live(other.m_live ? std::make_unique<LiveStorage>(*other.m_live) : nullptr),
+      m_head(other.m_head),
+      m_count(other.m_count),
+      m_dirty(other.m_dirty),
+      m_generation(other.m_generation),
+      m_rowGeneration(other.m_rowGeneration),
+      m_rawHistCount(other.m_rawHistCount),
+      m_supplementalRawHistCount(other.m_supplementalRawHistCount),
+      m_skipLiveTemporalBlendOnce(other.m_skipLiveTemporalBlendOnce),
+      m_skipSupplementalTemporalBlendOnce(other.m_skipSupplementalTemporalBlendOnce),
+      m_skipHistoryTemporalBlendOnce(other.m_skipHistoryTemporalBlendOnce),
+      m_historyChunks(other.m_historyChunks),
+      m_historySupplementalChunks(other.m_historySupplementalChunks),
+      m_historyCapacityRows(other.m_historyCapacityRows),
+      m_historyWriteRow(other.m_historyWriteRow),
+      m_historyRowCount(other.m_historyRowCount),
+      m_historySmoothing(other.m_historySmoothing
+          ? std::make_unique<HistorySmoothingState>(*other.m_historySmoothing)
+          : nullptr),
+      m_historyRawHistCount(other.m_historyRawHistCount),
+      m_cache(other.m_cache),
+      m_cacheSize(other.m_cacheSize),
+      m_cacheScaleStrip(other.m_cacheScaleStrip),
+      m_cacheFloor(other.m_cacheFloor),
+      m_cacheRange(other.m_cacheRange),
+      m_cacheZCurve(other.m_cacheZCurve),
+      m_cachePaletteToken(other.m_cachePaletteToken)
+{
+}
+
+DssRenderer& DssRenderer::operator=(const DssRenderer& other)
+{
+    if (this == &other) {
+        return *this;
+    }
+    DssRenderer copy(other);
+    *this = std::move(copy);
+    return *this;
+}
+
+int DssRenderer::historyChunkCount(int capacityRows)
+{
+    return capacityRows > 0
+        ? (capacityRows + kHistoryChunkRows - 1) / kHistoryChunkRows
+        : 0;
+}
+
+int DssRenderer::historyChunkRowCount(int chunkIndex) const
+{
+    const int startRow = chunkIndex * kHistoryChunkRows;
+    return std::clamp(m_historyCapacityRows - startRow, 0, kHistoryChunkRows);
+}
+
+DssRenderer::LiveStorage& DssRenderer::ensureLive()
+{
+    if (!m_live) {
+        m_live = std::make_unique<LiveStorage>();
+    }
+    return *m_live;
+}
+
+DssRenderer::HistorySmoothingState& DssRenderer::ensureHistorySmoothing()
+{
+    if (!m_historySmoothing) {
+        m_historySmoothing = std::make_unique<HistorySmoothingState>();
+    }
+    return *m_historySmoothing;
+}
+
+const float* DssRenderer::rowDataRing(int ringIndex) const
+{
+    static const std::array<float, kCols> kEmptyRow = [] {
+        std::array<float, kCols> r;
+        r.fill(-200.0f);
+        return r;
+    }();
+    return m_live ? m_live->rows[ringIndex].data() : kEmptyRow.data();
+}
+
+const quint8* DssRenderer::rowCoverageRing(int ringIndex) const
+{
+    static const std::array<quint8, kCols> kEmptyCoverage{};
+    return m_live ? m_live->rowCoverage[ringIndex].data() : kEmptyCoverage.data();
+}
+
+const float* DssRenderer::rowSupplementalDataRing(int ringIndex) const
+{
+    static const std::array<float, kCols> kEmptyRow = [] {
+        std::array<float, kCols> r;
+        r.fill(-200.0f);
+        return r;
+    }();
+    return m_live ? m_live->rowSupplemental[ringIndex].data() : kEmptyRow.data();
+}
+
+const quint8* DssRenderer::rowSupplementalCoverageRing(int ringIndex) const
+{
+    static const std::array<quint8, kCols> kEmptyCoverage{};
+    return m_live
+        ? m_live->rowSupplementalCoverage[ringIndex].data()
+        : kEmptyCoverage.data();
+}
+
 void DssRenderer::resetInputSmoothing()
 {
     m_rawHistCount = 0;
@@ -270,14 +374,10 @@ void DssRenderer::clear()
 {
     m_head  = 0;
     m_count = 0;
-    m_rowCenterMhz.fill(0.0);
-    m_rowBandwidthMhz.fill(0.0);
-    m_rowSupplementalCenterMhz.fill(0.0);
-    m_rowSupplementalBandwidthMhz.fill(0.0);
-    m_preserveSupplementalFrame.fill(false);
-    for (CoverageRow& coverage : m_rowSupplementalCoverage) {
-        coverage.fill(0);
-    }
+    m_live.reset();
+    m_cache = QImage();
+    m_cacheSize = QSize();
+    m_cacheScaleStrip = -1;
     m_dirty = true;
     m_historyWriteRow = 0;
     m_historyRowCount = 0;
@@ -286,26 +386,29 @@ void DssRenderer::clear()
 
 quint64 DssRenderer::fixedStorageBytes() const
 {
-    return sizeof(m_rows) + sizeof(m_rowCoverage)
-        + sizeof(m_rowSupplemental) + sizeof(m_rowSupplementalCoverage)
-        + sizeof(m_rowCenterMhz) + sizeof(m_rowBandwidthMhz)
-        + sizeof(m_rowSupplementalCenterMhz)
-        + sizeof(m_rowSupplementalBandwidthMhz)
-        + sizeof(m_preserveSupplementalFrame)
-        + sizeof(m_rawPrev1) + sizeof(m_rawPrev2)
-        + sizeof(m_supplementalRawPrev1)
-        + sizeof(m_supplementalRawPrev2)
-        + sizeof(m_historyRawPrev1) + sizeof(m_historyRawPrev2);
+    quint64 bytes = 0;
+    if (m_live) {
+        bytes += sizeof(LiveStorage);
+    }
+    if (m_historySmoothing) {
+        bytes += sizeof(HistorySmoothingState);
+    }
+    return bytes;
 }
 
 quint64 DssRenderer::historyStorageBytes() const
 {
-    return static_cast<quint64>(m_historyRows.capacity()) * sizeof(qfloat16)
-        + static_cast<quint64>(m_historyRowCenterMhz.capacity()) * sizeof(double)
-        + static_cast<quint64>(m_historyRowBandwidthMhz.capacity()) * sizeof(double)
-        + static_cast<quint64>(m_historySupplementalRows.capacity()) * sizeof(qfloat16)
-        + static_cast<quint64>(m_historySupplementalCenterMhz.capacity()) * sizeof(double)
-        + static_cast<quint64>(m_historySupplementalBandwidthMhz.capacity()) * sizeof(double);
+    quint64 bytes = 0;
+    const auto addChunks = [&bytes](const QVector<HistoryChunk>& chunks) {
+        for (const HistoryChunk& chunk : chunks) {
+            bytes += static_cast<quint64>(chunk.rows.capacity()) * sizeof(qfloat16)
+                + static_cast<quint64>(chunk.centerMhz.capacity()) * sizeof(double)
+                + static_cast<quint64>(chunk.bandwidthMhz.capacity()) * sizeof(double);
+        }
+    };
+    addChunks(m_historyChunks);
+    addChunks(m_historySupplementalChunks);
+    return bytes;
 }
 
 quint64 DssRenderer::cacheStorageBytes() const
@@ -321,8 +424,16 @@ quint64 DssRenderer::allocatedBytes() const
 const std::array<float, DssRenderer::kCols>&
 DssRenderer::rowAt(int age) const
 {
+    static const std::array<float, kCols> kEmptyRow = [] {
+        std::array<float, kCols> r;
+        r.fill(-200.0f);
+        return r;
+    }();
+    if (!m_live) {
+        return kEmptyRow;
+    }
     const int idx = (m_head + age) % kRows;
-    return m_rows[idx];
+    return m_live->rows[idx];
 }
 
 double DssRenderer::newestSupplementalBandwidthMhz(
@@ -408,11 +519,12 @@ void DssRenderer::pushRowWithSupplemental(
     double supplementalCenterMhz,
     double supplementalBandwidthMhz, bool preserveInput)
 {
+    LiveStorage& live = ensureLive();
     const std::array<float, kCols> raw = resampledRawRow(binsDbm, -200.0f);
     const bool sameFrameAsPrevious =
         m_count > 0
         && frequencyFramesMatch(
-            m_rowCenterMhz[m_head], m_rowBandwidthMhz[m_head],
+            live.rowCenterMhz[m_head], live.rowBandwidthMhz[m_head],
             centerMhz, bandwidthMhz);
     if (m_count > 0 && !sameFrameAsPrevious) {
         // Adjacent bin indices no longer represent the same frequencies.
@@ -421,21 +533,21 @@ void DssRenderer::pushRowWithSupplemental(
     }
     const std::array<float, kCols>* previous =
         (sameFrameAsPrevious && !m_skipLiveTemporalBlendOnce)
-            ? &m_rows[m_head]
+            ? &live.rows[m_head]
             : nullptr;
     m_skipLiveTemporalBlendOnce = false;
     const std::array<float, kCols> nr = preserveInput ? raw
-        : smoothDssRow(raw, m_rawPrev1, m_rawPrev2, m_rawHistCount, previous);
+        : smoothDssRow(raw, live.rawPrev1, live.rawPrev2, m_rawHistCount, previous);
     if (preserveInput) {
         m_rawHistCount = 0;
         m_skipLiveTemporalBlendOnce = true;
     }
 
     m_head = (m_head - 1 + kRows) % kRows;
-    m_rows[m_head] = nr;
-    m_rowCoverage[m_head].fill(1);
-    m_rowCenterMhz[m_head] = centerMhz;
-    m_rowBandwidthMhz[m_head] = bandwidthMhz;
+    live.rows[m_head] = nr;
+    live.rowCoverage[m_head].fill(1);
+    live.rowCenterMhz[m_head] = centerMhz;
+    live.rowBandwidthMhz[m_head] = bandwidthMhz;
     const bool supplementalValid =
         !supplementalBinsDbm.isEmpty()
         && std::isfinite(supplementalCenterMhz)
@@ -449,8 +561,8 @@ void DssRenderer::pushRowWithSupplemental(
         const bool sameSupplementalFrameAsPrevious =
             m_count > 0
             && frequencyFramesMatch(
-                m_rowSupplementalCenterMhz[previousRing],
-                m_rowSupplementalBandwidthMhz[previousRing],
+                live.rowSupplementalCenterMhz[previousRing],
+                live.rowSupplementalBandwidthMhz[previousRing],
                 supplementalCenterMhz, supplementalBandwidthMhz);
         if (m_count > 0 && !sameSupplementalFrameAsPrevious) {
             m_supplementalRawHistCount = 0;
@@ -458,31 +570,31 @@ void DssRenderer::pushRowWithSupplemental(
         const std::array<float, kCols>* supplementalPrevious =
             (sameSupplementalFrameAsPrevious
              && !m_skipSupplementalTemporalBlendOnce)
-                ? &m_rowSupplemental[previousRing]
+                ? &live.rowSupplemental[previousRing]
                 : nullptr;
         m_skipSupplementalTemporalBlendOnce = false;
-        m_rowSupplemental[m_head] = preserveInput ? supplementalRaw : smoothDssRow(
+        live.rowSupplemental[m_head] = preserveInput ? supplementalRaw : smoothDssRow(
             supplementalRaw,
-            m_supplementalRawPrev1,
-            m_supplementalRawPrev2,
+            live.supplementalRawPrev1,
+            live.supplementalRawPrev2,
             m_supplementalRawHistCount,
             supplementalPrevious);
         if (preserveInput) {
             m_supplementalRawHistCount = 0;
             m_skipSupplementalTemporalBlendOnce = true;
         }
-        m_rowSupplementalCoverage[m_head].fill(1);
-        m_rowSupplementalCenterMhz[m_head] = supplementalCenterMhz;
-        m_rowSupplementalBandwidthMhz[m_head] =
+        live.rowSupplementalCoverage[m_head].fill(1);
+        live.rowSupplementalCenterMhz[m_head] = supplementalCenterMhz;
+        live.rowSupplementalBandwidthMhz[m_head] =
             supplementalBandwidthMhz;
     } else {
-        m_rowSupplemental[m_head].fill(-200.0f);
-        m_rowSupplementalCoverage[m_head].fill(0);
-        m_rowSupplementalCenterMhz[m_head] = 0.0;
-        m_rowSupplementalBandwidthMhz[m_head] = 0.0;
+        live.rowSupplemental[m_head].fill(-200.0f);
+        live.rowSupplementalCoverage[m_head].fill(0);
+        live.rowSupplementalCenterMhz[m_head] = 0.0;
+        live.rowSupplementalBandwidthMhz[m_head] = 0.0;
         m_supplementalRawHistCount = 0;
     }
-    m_preserveSupplementalFrame[m_head] = preserveInput && supplementalValid;
+    live.preserveSupplementalFrame[m_head] = preserveInput && supplementalValid;
     m_count = std::min(m_count + 1, kRows);
     m_dirty = true;
     ++m_rowGeneration;
@@ -496,34 +608,31 @@ void DssRenderer::setHistoryCapacityRows(int rows)
     }
 
     m_historyCapacityRows = rows;
-    const int expectedSampleCount = rows * kCols;
-    m_historyRows = QVector<qfloat16>(expectedSampleCount);
-    m_historyRowCenterMhz = QVector<double>(rows, 0.0);
-    m_historyRowBandwidthMhz = QVector<double>(rows, 0.0);
-    m_historySupplementalRows = QVector<qfloat16>();
-    m_historySupplementalCenterMhz = QVector<double>();
-    m_historySupplementalBandwidthMhz = QVector<double>();
+    const int chunkCount = historyChunkCount(rows);
+    m_historyChunks = QVector<HistoryChunk>(chunkCount);
+    QVector<HistoryChunk>().swap(m_historySupplementalChunks);
     m_historyWriteRow = 0;
     m_historyRowCount = 0;
+    if (rows == 0) {
+        m_historySmoothing.reset();
+    }
     resetHistorySmoothing();
 }
 
 bool DssRenderer::historyStorageMatchesCapacity() const
 {
-    const int expectedSampleCount = m_historyCapacityRows * kCols;
-    return m_historyRows.size() == expectedSampleCount
-        && m_historyRowCenterMhz.size() == m_historyCapacityRows
-        && m_historyRowBandwidthMhz.size() == m_historyCapacityRows
-        && (m_historySupplementalRows.isEmpty()
-            || (m_historySupplementalRows.size() == expectedSampleCount
-                && m_historySupplementalCenterMhz.size() == m_historyCapacityRows
-                && m_historySupplementalBandwidthMhz.size() == m_historyCapacityRows));
+    const int expectedChunks = historyChunkCount(m_historyCapacityRows);
+    return m_historyChunks.size() == expectedChunks
+        && (m_historySupplementalChunks.isEmpty()
+            || m_historySupplementalChunks.size() == expectedChunks);
 }
 
 void DssRenderer::resetHistorySmoothing()
 {
-    m_historyRawPrev1 = {};
-    m_historyRawPrev2 = {};
+    if (m_historySmoothing) {
+        m_historySmoothing->rawPrev1 = {};
+        m_historySmoothing->rawPrev2 = {};
+    }
     m_historyRawHistCount = 0;
 }
 
@@ -546,84 +655,115 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
     std::array<float, kCols> previousRow;
     const std::array<float, kCols>* previous = nullptr;
     if (m_historyRowCount > 0 && !m_skipHistoryTemporalBlendOnce) {
-        const double previousCenterMhz =
-            m_historyRowCenterMhz.value(m_historyWriteRow, 0.0);
-        const double previousBandwidthMhz =
-            m_historyRowBandwidthMhz.value(m_historyWriteRow, 0.0);
-        if (frequencyFramesMatch(
-                previousCenterMhz, previousBandwidthMhz,
-                centerMhz, bandwidthMhz)) {
-            const qfloat16* src =
-                m_historyRows.constData() + m_historyWriteRow * kCols;
-            for (int c = 0; c < kCols; ++c) {
-                previousRow[c] = static_cast<float>(src[c]);
+        const int prevChunkIdx = m_historyWriteRow / kHistoryChunkRows;
+        const int prevRowInChunk = m_historyWriteRow % kHistoryChunkRows;
+        const HistoryChunk& prevChunk = m_historyChunks[prevChunkIdx];
+        if (prevChunk.isAllocated()) {
+            const double previousCenterMhz = prevChunk.centerMhz.value(prevRowInChunk, 0.0);
+            const double previousBandwidthMhz = prevChunk.bandwidthMhz.value(prevRowInChunk, 0.0);
+            if (frequencyFramesMatch(
+                    previousCenterMhz, previousBandwidthMhz,
+                    centerMhz, bandwidthMhz)) {
+                const qfloat16* src =
+                    prevChunk.rows.constData() + prevRowInChunk * kCols;
+                for (int c = 0; c < kCols; ++c) {
+                    previousRow[c] = static_cast<float>(src[c]);
+                }
+                previous = &previousRow;
+            } else {
+                // Adjacent bin indices represent different frequencies across a
+                // zoom or band change. Blending them creates a synthetic low row at
+                // the frame boundary that later appears to rise from the floor.
+                resetHistorySmoothing();
             }
-            previous = &previousRow;
-        } else {
-            // Adjacent bin indices represent different frequencies across a
-            // zoom or band change. Blending them creates a synthetic low row at
-            // the frame boundary that later appears to rise from the floor.
-            resetHistorySmoothing();
         }
     }
     m_skipHistoryTemporalBlendOnce = false;
-    const std::array<float, kCols> row = preserveInput ? raw
-        : smoothDssRow(raw, m_historyRawPrev1, m_historyRawPrev2,
-                     m_historyRawHistCount, previous);
+    std::array<float, kCols> row;
     if (preserveInput) {
+        row = raw;
         resetHistorySmoothing();
         m_skipHistoryTemporalBlendOnce = true;
+    } else {
+        HistorySmoothingState& smooth = ensureHistorySmoothing();
+        row = smoothDssRow(raw, smooth.rawPrev1, smooth.rawPrev2,
+                           m_historyRawHistCount, previous);
     }
     m_historyWriteRow =
         (m_historyWriteRow - 1 + m_historyCapacityRows) % m_historyCapacityRows;
-    qfloat16* dst = m_historyRows.data() + m_historyWriteRow * kCols;
+    const int chunkIdx = m_historyWriteRow / kHistoryChunkRows;
+    const int rowInChunk = m_historyWriteRow % kHistoryChunkRows;
+    HistoryChunk& chunk = m_historyChunks[chunkIdx];
+    if (!chunk.isAllocated()) {
+        const int rowsInChunk = historyChunkRowCount(chunkIdx);
+        chunk.rows = QVector<qfloat16>(rowsInChunk * kCols);
+        chunk.centerMhz = QVector<double>(rowsInChunk, 0.0);
+        chunk.bandwidthMhz = QVector<double>(rowsInChunk, 0.0);
+    }
+    qfloat16* dst = chunk.rows.data() + rowInChunk * kCols;
     for (int c = 0; c < kCols; ++c) {
         dst[c] = qfloat16(row[c]);
     }
-    m_historyRowCenterMhz[m_historyWriteRow] = centerMhz;
-    m_historyRowBandwidthMhz[m_historyWriteRow] = bandwidthMhz;
+    chunk.centerMhz[rowInChunk] = centerMhz;
+    chunk.bandwidthMhz[rowInChunk] = bandwidthMhz;
     const bool haveSupplemental = !supplementalBinsDbm.isEmpty()
         && std::isfinite(supplementalCenterMhz) && supplementalCenterMhz > 0
         && std::isfinite(supplementalBandwidthMhz) && supplementalBandwidthMhz > 0;
     if (haveSupplemental) {
-        if (m_historySupplementalRows.isEmpty()) {
-            // Sized construction avoids QVector's growth spare capacity: this
-            // bank's bounded size is already known and will never append.
-            m_historySupplementalRows = QVector<qfloat16>(m_historyCapacityRows * kCols);
-            m_historySupplementalCenterMhz = QVector<double>(m_historyCapacityRows, 0);
-            m_historySupplementalBandwidthMhz = QVector<double>(m_historyCapacityRows, 0);
+        if (m_historySupplementalChunks.isEmpty()) {
+            m_historySupplementalChunks = QVector<HistoryChunk>(m_historyChunks.size());
+        }
+        HistoryChunk& suppChunk = m_historySupplementalChunks[chunkIdx];
+        if (!suppChunk.isAllocated()) {
+            const int rowsInChunk = historyChunkRowCount(chunkIdx);
+            suppChunk.rows = QVector<qfloat16>(rowsInChunk * kCols);
+            suppChunk.centerMhz = QVector<double>(rowsInChunk, 0.0);
+            suppChunk.bandwidthMhz = QVector<double>(rowsInChunk, 0.0);
         }
         const std::array<float, kCols> supplemental = resampledRawRow(supplementalBinsDbm, fallbackDbm);
-        qfloat16* supplementalDst = m_historySupplementalRows.data() + m_historyWriteRow * kCols;
+        qfloat16* supplementalDst = suppChunk.rows.data() + rowInChunk * kCols;
         for (int c = 0; c < kCols; ++c) {
             supplementalDst[c] = qfloat16(supplemental[c]);
         }
-        m_historySupplementalCenterMhz[m_historyWriteRow] = supplementalCenterMhz;
-        m_historySupplementalBandwidthMhz[m_historyWriteRow] = supplementalBandwidthMhz;
-    } else if (!m_historySupplementalRows.isEmpty()) {
+        suppChunk.centerMhz[rowInChunk] = supplementalCenterMhz;
+        suppChunk.bandwidthMhz[rowInChunk] = supplementalBandwidthMhz;
+    } else if (chunkIdx < m_historySupplementalChunks.size()
+               && m_historySupplementalChunks[chunkIdx].isAllocated()) {
         // A recycled ring slot must not advertise an older capture's data.
-        m_historySupplementalCenterMhz[m_historyWriteRow] = 0;
-        m_historySupplementalBandwidthMhz[m_historyWriteRow] = 0;
+        m_historySupplementalChunks[chunkIdx].centerMhz[rowInChunk] = 0.0;
+        m_historySupplementalChunks[chunkIdx].bandwidthMhz[rowInChunk] = 0.0;
     }
     m_historyRowCount = std::min(m_historyRowCount + 1, m_historyCapacityRows);
 }
 
 void DssRenderer::restoreHistorySupplemental(int historyRing, int visibleRing)
 {
-    const double center = m_historySupplementalCenterMhz.value(historyRing, 0);
-    const double bandwidth = m_historySupplementalBandwidthMhz.value(historyRing, 0);
-    const bool present = !m_historySupplementalRows.isEmpty() && center > 0 && bandwidth > 0;
-    m_preserveSupplementalFrame[visibleRing] = present;
-    m_rowSupplementalCenterMhz[visibleRing] = present ? center : 0;
-    m_rowSupplementalBandwidthMhz[visibleRing] = present ? bandwidth : 0;
-    m_rowSupplementalCoverage[visibleRing].fill(present ? 1 : 0);
+    LiveStorage& live = ensureLive();
+    const int chunkIdx = historyRing / kHistoryChunkRows;
+    const int rowInChunk = historyRing % kHistoryChunkRows;
+    double center = 0.0;
+    double bandwidth = 0.0;
+    const qfloat16* source = nullptr;
+    if (chunkIdx < m_historySupplementalChunks.size()
+        && m_historySupplementalChunks[chunkIdx].isAllocated()) {
+        const HistoryChunk& suppChunk = m_historySupplementalChunks[chunkIdx];
+        center = suppChunk.centerMhz.value(rowInChunk, 0.0);
+        bandwidth = suppChunk.bandwidthMhz.value(rowInChunk, 0.0);
+        if (center > 0.0 && bandwidth > 0.0) {
+            source = suppChunk.rows.constData() + rowInChunk * kCols;
+        }
+    }
+    const bool present = (source != nullptr);
+    live.preserveSupplementalFrame[visibleRing] = present;
+    live.rowSupplementalCenterMhz[visibleRing] = present ? center : 0.0;
+    live.rowSupplementalBandwidthMhz[visibleRing] = present ? bandwidth : 0.0;
+    live.rowSupplementalCoverage[visibleRing].fill(present ? 1 : 0);
     if (present) {
-        const qfloat16* source = m_historySupplementalRows.constData() + historyRing * kCols;
         for (int c = 0; c < kCols; ++c) {
-            m_rowSupplemental[visibleRing][c] = float(source[c]);
+            live.rowSupplemental[visibleRing][c] = float(source[c]);
         }
     } else {
-        m_rowSupplemental[visibleRing].fill(-200.0f);
+        live.rowSupplemental[visibleRing].fill(-200.0f);
     }
 }
 
@@ -646,6 +786,7 @@ void DssRenderer::rebuildVisibleFromHistory(int offsetRows,
         return;
     }
 
+    LiveStorage& live = ensureLive();
     offsetRows = std::clamp(offsetRows, 0, m_historyRowCount - 1);
     const int rowsToCopy = std::min(kRows, m_historyRowCount - offsetRows);
     m_head = 0;
@@ -655,17 +796,26 @@ void DssRenderer::rebuildVisibleFromHistory(int offsetRows,
         const int historyAge = offsetRows + age;
         const int historyRing =
             (m_historyWriteRow + historyAge) % m_historyCapacityRows;
-        const qfloat16* src = m_historyRows.constData() + historyRing * kCols;
+        const int chunkIdx = historyRing / kHistoryChunkRows;
+        const int rowInChunk = historyRing % kHistoryChunkRows;
+        const HistoryChunk& chunk = m_historyChunks[chunkIdx];
         std::array<float, kCols> row;
         CoverageRow coverage;
-        coverage.fill(1);
-        for (int c = 0; c < kCols; ++c) {
-            row[c] = static_cast<float>(src[c]);
+        double rowCenterMhz = 0.0;
+        double rowBandwidthMhz = 0.0;
+        if (chunk.isAllocated()) {
+            const qfloat16* src = chunk.rows.constData() + rowInChunk * kCols;
+            coverage.fill(1);
+            for (int c = 0; c < kCols; ++c) {
+                row[c] = static_cast<float>(src[c]);
+            }
+            rowCenterMhz = chunk.centerMhz.value(rowInChunk, 0.0);
+            rowBandwidthMhz = chunk.bandwidthMhz.value(rowInChunk, 0.0);
+        } else {
+            row.fill(fallbackDbm);
+            coverage.fill(0);
         }
 
-        const double rowCenterMhz = m_historyRowCenterMhz.value(historyRing, 0.0);
-        const double rowBandwidthMhz =
-            m_historyRowBandwidthMhz.value(historyRing, 0.0);
         if (rowCenterMhz > 0.0 && rowBandwidthMhz > 0.0
             && centerMhz > 0.0 && bandwidthMhz > 0.0
             && (rowCenterMhz != centerMhz || rowBandwidthMhz != bandwidthMhz)) {
@@ -679,10 +829,10 @@ void DssRenderer::rebuildVisibleFromHistory(int offsetRows,
             coverage = remapped.coverage;
         }
 
-        m_rows[age] = row;
-        m_rowCoverage[age] = coverage;
-        m_rowCenterMhz[age] = centerMhz;
-        m_rowBandwidthMhz[age] = bandwidthMhz;
+        live.rows[age] = row;
+        live.rowCoverage[age] = coverage;
+        live.rowCenterMhz[age] = centerMhz;
+        live.rowBandwidthMhz[age] = bandwidthMhz;
         restoreHistorySupplemental(historyRing, age);
     }
 
@@ -698,6 +848,10 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
                                           float fallbackDbm,
                                           bool refreshFromRetainedHistory)
 {
+    if (!m_live || m_count <= 0) {
+        return;
+    }
+    LiveStorage& live = *m_live;
     // The compact visible ring is already resampled to kCols. Reprojecting it
     // repeatedly across large zoom changes compounds that loss: zooming far
     // out can collapse a signal into one column, and zooming back in expands
@@ -711,19 +865,26 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
         for (int age = 0; age < m_count; ++age) {
             const int historyRing =
                 (m_historyWriteRow + age) % m_historyCapacityRows;
-            const qfloat16* src =
-                m_historyRows.constData() + historyRing * kCols;
+            const int chunkIdx = historyRing / kHistoryChunkRows;
+            const int rowInChunk = historyRing % kHistoryChunkRows;
+            const HistoryChunk& chunk = m_historyChunks[chunkIdx];
             std::array<float, kCols> row;
             CoverageRow coverage;
-            coverage.fill(1);
-            for (int c = 0; c < kCols; ++c) {
-                row[c] = static_cast<float>(src[c]);
+            double rowCenterMhz = 0.0;
+            double rowBandwidthMhz = 0.0;
+            if (chunk.isAllocated()) {
+                const qfloat16* src =
+                    chunk.rows.constData() + rowInChunk * kCols;
+                coverage.fill(1);
+                for (int c = 0; c < kCols; ++c) {
+                    row[c] = static_cast<float>(src[c]);
+                }
+                rowCenterMhz = chunk.centerMhz.value(rowInChunk, 0.0);
+                rowBandwidthMhz = chunk.bandwidthMhz.value(rowInChunk, 0.0);
+            } else {
+                row.fill(fallbackDbm);
+                coverage.fill(0);
             }
-
-            const double rowCenterMhz =
-                m_historyRowCenterMhz.value(historyRing, 0.0);
-            const double rowBandwidthMhz =
-                m_historyRowBandwidthMhz.value(historyRing, 0.0);
             if (rowCenterMhz > 0.0 && rowBandwidthMhz > 0.0
                 && newCenterMhz > 0.0 && newBandwidthMhz > 0.0
                 && (rowCenterMhz != newCenterMhz
@@ -739,10 +900,10 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
             }
 
             const int visibleRing = (m_head + age) % kRows;
-            m_rows[visibleRing] = row;
-            m_rowCoverage[visibleRing] = coverage;
-            m_rowCenterMhz[visibleRing] = newCenterMhz;
-            m_rowBandwidthMhz[visibleRing] = newBandwidthMhz;
+            live.rows[visibleRing] = row;
+            live.rowCoverage[visibleRing] = coverage;
+            live.rowCenterMhz[visibleRing] = newCenterMhz;
+            live.rowBandwidthMhz[visibleRing] = newBandwidthMhz;
             restoreHistorySupplemental(historyRing, visibleRing);
         }
         m_dirty = true;
@@ -761,21 +922,21 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
     for (int age = 0; age < m_count; ++age) {
         const int ring = (m_head + age) % kRows;
         const ReprojectedRow remapped = reprojectRow(
-            m_rows[ring],
-            &m_rowCoverage[ring],
-            m_preserveSupplementalFrame[ring] ? m_rowCenterMhz[ring] : oldCenterMhz,
-            m_preserveSupplementalFrame[ring] ? m_rowBandwidthMhz[ring] : oldBandwidthMhz,
+            live.rows[ring],
+            &live.rowCoverage[ring],
+            live.preserveSupplementalFrame[ring] ? live.rowCenterMhz[ring] : oldCenterMhz,
+            live.preserveSupplementalFrame[ring] ? live.rowBandwidthMhz[ring] : oldBandwidthMhz,
             newCenterMhz, newBandwidthMhz,
             fallbackDbm);
-        m_rows[ring] = remapped.values;
-        m_rowCoverage[ring] = remapped.coverage;
-        m_rowCenterMhz[ring] = newCenterMhz;
-        m_rowBandwidthMhz[ring] = newBandwidthMhz;
-        if (!m_preserveSupplementalFrame[ring]) {
-            m_rowSupplemental[ring].fill(-200.0f);
-            m_rowSupplementalCoverage[ring].fill(0);
-            m_rowSupplementalCenterMhz[ring] = 0.0;
-            m_rowSupplementalBandwidthMhz[ring] = 0.0;
+        live.rows[ring] = remapped.values;
+        live.rowCoverage[ring] = remapped.coverage;
+        live.rowCenterMhz[ring] = newCenterMhz;
+        live.rowBandwidthMhz[ring] = newBandwidthMhz;
+        if (!live.preserveSupplementalFrame[ring]) {
+            live.rowSupplemental[ring].fill(-200.0f);
+            live.rowSupplementalCoverage[ring].fill(0);
+            live.rowSupplementalCenterMhz[ring] = 0.0;
+            live.rowSupplementalBandwidthMhz[ring] = 0.0;
         }
     }
     m_dirty = true;
@@ -788,34 +949,34 @@ void DssRenderer::reprojectFrequencyFrame(double oldCenterMhz,
 
 double DssRenderer::rowCenterMhzAtAge(int age) const
 {
-    if (age < 0 || age >= m_count) {
+    if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_rowCenterMhz[(m_head + age) % kRows];
+    return m_live->rowCenterMhz[(m_head + age) % kRows];
 }
 
 double DssRenderer::rowBandwidthMhzAtAge(int age) const
 {
-    if (age < 0 || age >= m_count) {
+    if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_rowBandwidthMhz[(m_head + age) % kRows];
+    return m_live->rowBandwidthMhz[(m_head + age) % kRows];
 }
 
 double DssRenderer::rowSupplementalCenterMhzAtAge(int age) const
 {
-    if (age < 0 || age >= m_count) {
+    if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_rowSupplementalCenterMhz[(m_head + age) % kRows];
+    return m_live->rowSupplementalCenterMhz[(m_head + age) % kRows];
 }
 
 double DssRenderer::rowSupplementalBandwidthMhzAtAge(int age) const
 {
-    if (age < 0 || age >= m_count) {
+    if (!m_live || age < 0 || age >= m_count) {
         return 0.0;
     }
-    return m_rowSupplementalBandwidthMhz[(m_head + age) % kRows];
+    return m_live->rowSupplementalBandwidthMhz[(m_head + age) % kRows];
 }
 
 const QImage& DssRenderer::image(const QSize& px, int scaleStripPx,
@@ -868,7 +1029,7 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
     QPainter p(&m_cache);
     p.fillRect(QRectF(0, 0, W, H), bgFill);
 
-    if (m_count <= 0 || !palette || rangeDb <= 0.0f) {
+    if (!m_live || m_count <= 0 || !palette || rangeDb <= 0.0f) {
         return;
     }
 
@@ -903,7 +1064,7 @@ void DssRenderer::rebuild(const QSize& px, int scaleStripPx, float floorDbm,
 
         const auto& row = rowAt(age);
         const int ring = (m_head + age) % kRows;
-        const auto& coverage = m_rowCoverage[ring];
+        const auto& coverage = m_live->rowCoverage[ring];
         // Pass 1: geometry — noise-floor-anchored ridge heights, with the same
         // pow(s, zCurve) floor-lift the GPU shader applies.
         for (int c = 0; c < kCols; ++c) {
