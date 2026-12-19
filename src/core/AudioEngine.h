@@ -1596,11 +1596,12 @@ private:
     QElapsedTimer m_lastAudioFeedTime;
     static constexpr qint64 kAudioLivenessTimeoutMs = 15000;
 
-    // TCI client active-audio gate: started on every admitted feedTciTxAudio()
-    // or feedDaxTxAudio() frame
-    // so onTxAudioReady() can step the local mic capture aside while a TCI
-    // client is feeding TX audio. Otherwise both paths emit txPacketReady
-    // concurrently and the higher-rate mic stream drowns out the TCI tone
+    // External TX-audio gate: started by a feedTciTxAudio() or feedDaxTxAudio()
+    // frame that passes the stream permit and that its over admits (a bridge
+    // block dropped as tci_active never gets that far), so onTxAudioReady()
+    // can step the local mic capture aside while TCI or DAX audio is feeding.
+    // Otherwise both paths emit txPacketReady concurrently and the higher-rate
+    // mic stream drowns out the TCI tone
     // — most visible on macOS, where the default CoreAudio input is a real
     // webcam mic that produces continuous ambient packets.
     QElapsedTimer m_tciAudioTimer;

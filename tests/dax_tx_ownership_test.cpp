@@ -1296,6 +1296,38 @@ void tciFrameWithoutAnOverDoesNotHoldTheBridge()
     check(tciActive == 0, "a TCI frame its over did not admit does not hold the bridge off");
 }
 
+// A TCI frame the WSPR beacon refuses is not TCI audio reaching the radio, so
+// it must not open the tci_active window either: once the beacon's frame ends,
+// bridge audio goes out at once rather than 200 ms later (#7827).
+void tciFrameDuringWsprDoesNotHoldTheBridge()
+{
+    Fixture f;
+    TxCoordinator coordinator([](const auto&, auto) {});
+    const TxCoordinator::Actor actor = coordinator.registerActor({true, 0});
+    const TxCoordinator::Producer tci = coordinator.registerProducer();
+    const TxCoordinator::Producer bridge = coordinator.registerProducer();
+    const TxCoordinator::Operation operation = coordinator.acquire(actor, TxCoordinator::monotonicMs()).operation;
+    const TxCoordinator::Context tciContext = coordinator.mediaContext(tci, operation);
+    const TxCoordinator::Context bridgeContext = coordinator.mediaContext(bridge, operation);
+    const QByteArray pcm(128 * 2 * sizeof(float), '\0');
+    const auto dropped = [&](const char* reason) {
+        return f.audio.daxTxFeedDiagnostics().value("dropped").toObject().value(QLatin1String(reason)).toInt();
+    };
+    f.stream(false);
+    f.action(QStringLiteral("take")); f.reply(0); f.stream(true);
+    f.audio.setRadioTransmitting(true, false);
+    f.audio.wsprBeacon()->start(WsprBeacon::Symbols{}, 1500.0, -20.0f);
+    f.audio.feedTciTxAudio(pcm, tciContext);
+    f.audio.wsprBeacon()->stop();
+    const auto packetsBefore = f.packets.size();
+    f.audio.feedDaxTxAudio(pcm, bridgeContext);
+    std::printf("    TCI frame during WSPR, then a bridge block: wspr_active %d, tci_active %d, packets +%zu\n",
+                dropped("wspr_active"), dropped("tci_active"), f.packets.size() - packetsBefore);
+    check(dropped("wspr_active") == 1, "a TCI frame during the WSPR beacon's frame is counted as wspr_active");
+    check(dropped("tci_active") == 0 && f.packets.size() == packetsBefore + 1,
+          "a TCI frame the WSPR beacon refused does not hold the bridge off");
+}
+
 // The counts run from app start. One good over must not hide a failing one:
 // the audio stage is judged on the most recent block (#4640).
 void chainJudgesTheLatestAudio()
@@ -1614,6 +1646,7 @@ int main(int argc, char** argv)
     queuedBridgeGates(); chainBridgeUnderRadeBorrowsNoOutcome(); chainNamesRadeFirstWithModeOff();
     bridgeGateDropLogsAtInfo(true); bridgeGateDropLogsAtInfo(false);
     bridgeGateTciActiveLogsAtInfo(); tciFrameWithoutAnOverDoesNotHoldTheBridge();
+    tciFrameDuringWsprDoesNotHoldTheBridge();
     chainJudgesTheLatestAudio(); chainIsPublishedFromTheModel();
     return failures ? 1 : 0;
 }

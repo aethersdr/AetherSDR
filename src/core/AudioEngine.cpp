@@ -9719,8 +9719,8 @@ bool AudioEngine::txRadioHoldsCompression() const
 
 void AudioEngine::onTxAudioReady()
 {
-    // If a TCI client is actively feeding TX audio (binary frames via
-    // TciServer → feedTciTxAudio), step the local mic capture aside.
+    // If a TCI client or the DAX bridge is actively feeding TX audio
+    // (feedTciTxAudio / feedDaxTxAudio), step the local mic capture aside.
     // Both producers emit txPacketReady; the higher-rate mic stream would
     // otherwise drown out the TCI tone — particularly visible on macOS,
     // where the default CoreAudio input is a real webcam mic that
