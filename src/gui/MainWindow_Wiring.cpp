@@ -1614,6 +1614,7 @@ void MainWindow::syncActiveSliceSquelchLineToSpectrums()
         const bool eligible = DisplaySquelchRouting::scaleForSlice(owner,
             m_radioModel).has_value();
         sw->setSquelchLine(owner && eligible && owner->squelchOn()
+            && !owner->squelchAwaitingModeReport()
             && kiwiSdrProfileForPan(panId).isEmpty() && !sw->kiwiSdrWaterfallActive(),
             owner ? owner->squelchLevel() : 0);
     };
@@ -2521,7 +2522,6 @@ void MainWindow::onSliceAdded(SliceModel* s)
                 && published->controlUnavailableModes.contains(s->mode())
                 && !isCwMode(s->mode())
                 && (s->squelchOn() || s->displayAutoSquelch())) {
-                s->setRestoreManualSquelchAfterMode(true);
                 s->setSquelch(false, s->squelchLevel());
             }
             s->setDisplayAutoSquelch(false);
@@ -2531,6 +2531,9 @@ void MainWindow::onSliceAdded(SliceModel* s)
         }
         syncSquelchScaleToUi();
         syncActiveSliceAutoSquelchToSpectrums();
+        syncActiveSliceSquelchLineToSpectrums();
+    });
+    connect(s, &SliceModel::receiveModeReported, this, [this] {
         syncActiveSliceSquelchLineToSpectrums();
     });
     connect(s, &SliceModel::externalReceiveSquelchChanged,

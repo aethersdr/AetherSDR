@@ -205,6 +205,7 @@ public:
     // Display-owned Auto intent is local to this receiver's lifetime. It is
     // separate from engine-owned Auto and never replays radio state on reconnect.
     bool restoreManualSquelchAfterMode() const { return m_restoreManualSquelchAfterMode; }
+    bool squelchAwaitingModeReport() const { return m_squelchRecoveryAwaitingModeReport; }
     void setRestoreManualSquelchAfterMode(bool restore);
     void restoreManualSquelchAfterModeChange();
     bool displayAutoSquelch() const { return m_displayAutoSquelch; }
