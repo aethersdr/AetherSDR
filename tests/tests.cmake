@@ -3730,6 +3730,7 @@ foreach(APP_SETTINGS_SCENARIO
         no-reimport
         xml-changed-notice
         credential-exodus
+        credential-scrub-migrated
         corrupt-db-restore-backup
         corrupt-db-reimport-xml
         locked-db-fails-closed
