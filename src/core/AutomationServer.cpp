@@ -2645,7 +2645,9 @@ bool AutomationServer::start(const QString& serverName)
 
     qCInfo(lcAutomation).noquote()
         << "automation bridge listening on" << fullServerName()
-        << QStringLiteral("(verbs: %1)").arg(verbNamesJoined());
+        << QStringLiteral("(verbs: %1)").arg(verbNamesJoined())
+        << QStringLiteral("(get models: %1)")
+               .arg(getModelNamesJoined(QStringLiteral(", ")));
     return true;
 }
 
@@ -3065,24 +3067,28 @@ QString vjoin(const QList<QByteArray>& p, int from)
     return rest.join(QLatin1Char(' '));
 }
 
-// Model names advertised by the `get` verb's required-model error. Kept as a
-// list (not a baked string) so the error and any future introspection derive
-// from one place.
+// Canonical model names handled by doGet(). Kept as a list so the startup
+// banner, missing-model error and unknown-model error cannot drift apart.
 const QStringList& getModelNames()
 {
     static const QStringList kModels{
-        QStringLiteral("radio"),      QStringLiteral("transmit"),
-        QStringLiteral("meters"),     QStringLiteral("slice"),
-        QStringLiteral("slices"),     QStringLiteral("pan"),
-        QStringLiteral("pans"),       QStringLiteral("panstats"),
-        QStringLiteral("gps"),        QStringLiteral("clock"),
-        QStringLiteral("renderstats"), QStringLiteral("repaintstats"),
-        QStringLiteral("eqstats"),    QStringLiteral("tracedebug"),
-        QStringLiteral("display"),
-        QStringLiteral("waveforms"),
-        QStringLiteral("daxtx"),
-        QStringLiteral("ntp"),
-        QStringLiteral("kiwi"),
+        QStringLiteral("audio"),        QStringLiteral("dsp"),
+        QStringLiteral("hostnb"),       QStringLiteral("clients"),
+        QStringLiteral("dax"),          QStringLiteral("waveforms"),
+        QStringLiteral("repaintstats"), QStringLiteral("eqstats"),
+        QStringLiteral("renderstats"),  QStringLiteral("panstats"),
+        QStringLiteral("display"),      QStringLiteral("tracedebug"),
+        QStringLiteral("rhi"),          QStringLiteral("wavestats"),
+        QStringLiteral("sync"),         QStringLiteral("kiwi"),
+        QStringLiteral("txtimer"),      QStringLiteral("serial"),
+        QStringLiteral("titlebar"),     QStringLiteral("clock"),
+        QStringLiteral("radio"),        QStringLiteral("gps"),
+        QStringLiteral("daxtx"),        QStringLiteral("ntp"),
+        QStringLiteral("transmit"),     QStringLiteral("cwx"),
+        QStringLiteral("equalizer"),    QStringLiteral("meters"),
+        QStringLiteral("slices"),       QStringLiteral("pans"),
+        QStringLiteral("flags"),        QStringLiteral("slice"),
+        QStringLiteral("pan"),
     };
     return kModels;
 }
@@ -3535,7 +3541,7 @@ const std::vector<AutomationServer::VerbSpec>& AutomationServer::verbRegistry()
             [](AutomationServer& s, A& a, QLocalSocket*) -> QJsonObject {
                 if (a.model.isEmpty())
                     return err(QStringLiteral("get requires a model (")
-                               + getModelNames().join(QLatin1Char('|'))
+                               + getModelNamesJoined(QStringLiteral("|"))
                                + QLatin1Char(')'));
                 return s.doGet(a.model, a.selector, a.property);
             });
@@ -4172,6 +4178,11 @@ QString AutomationServer::verbNamesJoined()
     for (const VerbSpec& spec : verbRegistry())
         names << spec.name;
     return names.join(QStringLiteral(", "));
+}
+
+QString AutomationServer::getModelNamesJoined(const QString& separator)
+{
+    return getModelNames().join(separator);
 }
 
 QJsonObject AutomationServer::handleLine(const QByteArray& line, QLocalSocket* sock)
@@ -6228,6 +6239,14 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         // selector filters by pan index or objectName; property "reset"
         // zeroes the counters after the read so successive reads measure
         // disjoint intervals. GUI-header-free: snapshotted via meta-call.
+        if (!property.isEmpty() && property != QLatin1String("reset")) {
+            return err(QStringLiteral("unknown property '") + property
+                       + QStringLiteral("' for panstats (only 'reset')"));
+        }
+        if (selector == QLatin1String("reset") && !property.isEmpty()) {
+            return err(QStringLiteral("panstats reset must be a selector or a "
+                                      "property, not both"));
+        }
         const bool reset = property == QLatin1String("reset")
             || selector == QLatin1String("reset");
         const QString effectiveSelector = selector == QLatin1String("reset")
@@ -6280,6 +6299,10 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                                           Q_ARG(bool, true));
             }
             pans.append(QJsonObject::fromVariantMap(snap));
+        }
+        if (!effectiveSelector.isEmpty() && pans.isEmpty()) {
+            return err(QStringLiteral("no panadapter for selector '")
+                       + effectiveSelector + QLatin1Char('\''));
         }
         QJsonObject out{{QStringLiteral("ok"), true},
                         {QStringLiteral("model"), model},
@@ -6736,7 +6759,9 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
         data = panSnapshot(p, radio);
     } else {
         return err(QStringLiteral("unknown model: ") + model
-                   + QStringLiteral(" (use audio|dsp|hostnb|sync|radio|transmit|cwx|equalizer|meters|slice|slices|pan|pans|flags|panstats|renderstats|eqstats|tracedebug|display|clients|daxtx|kiwi|wavestats|clock)"));
+                   + QStringLiteral(" (use ")
+                   + getModelNamesJoined(QStringLiteral("|"))
+                   + QLatin1Char(')'));
     }
 
     // `get daxtx` also carries the DAX TX chain verdict, the block the Slice
