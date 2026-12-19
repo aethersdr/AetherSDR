@@ -41,6 +41,7 @@ Default Dark and Default Light can't be changed, renamed or deleted. When you ed
 ### Sharing theme files
 
 - Exported themes use the `.aethertheme` extension (a JSON file). **Import from file…** accepts `.aethertheme` and `.json`, and you can also drag a theme file onto the editor window.
+- If a theme contains an invalid stylesheet value, controls that use it inherit the value from a parent scope or the bundled base theme when available. The application log names the affected token.
 - Your own themes are stored in a `themes` folder inside the AetherSDR configuration folder (on Linux, `~/.config/AetherSDR/themes/`). A user theme with the same name as a built-in one is ignored, so use Save As with a new name.
 
 ## What a theme controls
