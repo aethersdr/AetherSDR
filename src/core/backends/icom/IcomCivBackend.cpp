@@ -4355,6 +4355,8 @@ void IcomCivBackend::queueEmergencyWriteNoReply(const std::vector<std::uint8_t>&
 
 void IcomCivBackend::pumpCiv(qint64 nowMs)
 {
+    // Enqueue can stamp a later millisecond than the caller sampled.
+    nowMs = std::max(nowMs, this->nowMs());
     if (!m_session || !m_connected) {
         serviceSchedulerWaiters(nowMs);
         return;
