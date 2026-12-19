@@ -3268,6 +3268,27 @@ add_test(NAME callsign_lookup_dialog_test COMMAND callsign_lookup_dialog_test)
 set_tests_properties(callsign_lookup_dialog_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# HF Propagation Dashboard: the NASA SDO credit and its layout, the keyboard
+# solar image, unclipped wrapped text and readable text in both themes.
+# Socket-free: built with FetchOnOpen::No, so it issues no request.
+add_executable(prop_dashboard_dialog_test
+    tests/prop_dashboard_dialog_test.cpp
+    src/gui/PropDashboardDialog.cpp
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(prop_dashboard_dialog_test PRIVATE src tests)
+target_link_libraries(prop_dashboard_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
+set_target_properties(prop_dashboard_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME prop_dashboard_dialog_test COMMAND prop_dashboard_dialog_test)
+set_tests_properties(prop_dashboard_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Radio Health on CanonWindow (#7027): a frameless workspace in the canon
 # scope that keeps its old geometry key and polls only while shown. No radio
 # model: the window is built with none.
