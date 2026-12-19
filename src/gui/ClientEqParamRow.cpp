@@ -95,6 +95,9 @@ public:
         m_freqEdit = new QLineEdit;
         m_gainEdit = new QLineEdit;
         m_qEdit    = new QLineEdit;
+        m_freqEdit->setAccessibleName(ClientEqParamRow::tr("Band %1 frequency").arg(bandIdx + 1));
+        m_gainEdit->setAccessibleName(ClientEqParamRow::tr("Band %1 gain").arg(bandIdx + 1));
+        m_qEdit->setAccessibleName(ClientEqParamRow::tr("Band %1 Q").arg(bandIdx + 1));
         for (auto* le : { m_freqEdit, m_gainEdit, m_qEdit }) {
             le->setAlignment(Qt::AlignCenter);
             le->setFrame(false);
@@ -345,6 +348,7 @@ private:
 
 ClientEqParamRow::ClientEqParamRow(QWidget* parent) : QWidget(parent)
 {
+    setAccessibleName(tr("Equalizer band parameters"));
     m_layout = new QHBoxLayout(this);
     // Right margin, which walks every column left by up to that much. The row
     // wants more width than a small window can give it, so it hangs over the

@@ -310,3 +310,40 @@ These are the actions you can bind in **Settings → Configure Shortcuts...**, w
 | RIT Offset Down | `rit_offset_down` |   | Repeats while held |
 | XIT Offset Up | `xit_offset_up` |   | Repeats while held |
 | XIT Offset Down | `xit_offset_down` |   | Repeats while held |
+
+## Antenna
+
+| Action | ID | Default key | Notes |
+|---|---|---|---|
+| Antenna Genius Port A Antenna 1 | `ag_a_antenna_1` |   |   |
+| Antenna Genius Port A Antenna 2 | `ag_a_antenna_2` |   |   |
+| Antenna Genius Port A Antenna 3 | `ag_a_antenna_3` |   |   |
+| Antenna Genius Port A Antenna 4 | `ag_a_antenna_4` |   |   |
+| Antenna Genius Port A Antenna 5 | `ag_a_antenna_5` |   |   |
+| Antenna Genius Port A Antenna 6 | `ag_a_antenna_6` |   |   |
+| Antenna Genius Port A Antenna 7 | `ag_a_antenna_7` |   |   |
+| Antenna Genius Port A Antenna 8 | `ag_a_antenna_8` |   |   |
+| Antenna Genius Port A Cycle Antenna | `ag_a_cycle` |   |   |
+| Antenna Genius Port A Toggle AUTO | `ag_a_auto_toggle` |   |   |
+| Antenna Genius Port B Antenna 1 | `ag_b_antenna_1` |   |   |
+| Antenna Genius Port B Antenna 2 | `ag_b_antenna_2` |   |   |
+| Antenna Genius Port B Antenna 3 | `ag_b_antenna_3` |   |   |
+| Antenna Genius Port B Antenna 4 | `ag_b_antenna_4` |   |   |
+| Antenna Genius Port B Antenna 5 | `ag_b_antenna_5` |   |   |
+| Antenna Genius Port B Antenna 6 | `ag_b_antenna_6` |   |   |
+| Antenna Genius Port B Antenna 7 | `ag_b_antenna_7` |   |   |
+| Antenna Genius Port B Antenna 8 | `ag_b_antenna_8` |   |   |
+| Antenna Genius Port B Cycle Antenna | `ag_b_cycle` |   |   |
+| Antenna Genius Port B Toggle AUTO | `ag_b_auto_toggle` |   |   |
+
+## Amplifier
+
+| Action | ID | Default key | Notes |
+|---|---|---|---|
+| Power Genius XL Toggle OPERATE / STANDBY | `pgxl_operate_toggle` |   |   |
+
+## Tuner
+
+| Action | ID | Default key | Notes |
+|---|---|---|---|
+| Tuner Genius XL Cycle OPERATE / BYPASS / STANDBY | `tgxl_operate_cycle` |   |   |

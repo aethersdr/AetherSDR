@@ -93,7 +93,9 @@ bool emitIfChanged(const QString& key, const QString& summary)
         summaries.insert(key, summary);
     }
 
-    qCInfo(lcAudioSummary).noquote() << summary;
+    for (const QString& line : summary.split(QLatin1Char('\n'))) {
+        qCInfo(lcAudioSummary).noquote() << line;
+    }
     return true;
 }
 
@@ -287,12 +289,14 @@ void logOpenFailure(const OpenFailureSummary& summary)
 
 void logTxCaptureHealth(const TxCaptureHealthSummary& summary, bool anomaly)
 {
-    const QString text = formatTxCaptureHealth(summary);
-    if (anomaly) {
-        qCWarning(lcAudioSummary).noquote() << text;
-        return;
+    const QStringList lines = formatTxCaptureHealth(summary).split(QLatin1Char('\n'));
+    for (const QString& line : lines) {
+        if (anomaly) {
+            qCWarning(lcAudioSummary).noquote() << line;
+        } else {
+            qCInfo(lcAudioSummary).noquote() << line;
+        }
     }
-    qCInfo(lcAudioSummary).noquote() << text;
 }
 
 } // namespace AetherSDR::AudioSummaryLogger

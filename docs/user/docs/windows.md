@@ -120,7 +120,7 @@ There is no DAX audio driver on Windows.
 
 ### A Bluetooth headset in hands-free mode
 
-When Windows reports a headset's hands-free (HFP) output as mono, AetherSDR plays receive audio, CW sidetone, Quindar, QSO recording playback, the Pudu monitor, the WAV player and the WFM audio output on it in mono, mixing the left and right channels at equal level, so a slice or sidetone panned hard to one side is quieter than on a stereo output.
+When Windows reports a headset's hands-free (HFP) output as mono, AetherSDR plays receive audio, CW sidetone, Quindar, QSO recording playback, the Pudu monitor and the WAV player on it in mono, mixing the left and right channels at equal level, so a slice or sidetone panned hard to one side is quieter than on a stereo output. The [WFM audio output](./dax-iq-streaming.md#wfm-demodulator-satellite-data) plays on it in mono too, but only if the device also accepts 48 kHz Float audio.
 
 ### A logging or digital-mode program cannot find AetherSDR's serial port
 

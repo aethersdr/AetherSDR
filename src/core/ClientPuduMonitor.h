@@ -81,6 +81,7 @@ private slots:
     void onPlaybackSinkState(QAudio::State state);
 
 private:
+    void endPlayback(bool playedToEnd);
     void writeWavFile();
     // Materialise the captured buffer at the sink's native rate so
     // QAudioSink's pull-mode can consume it directly.  Returns true

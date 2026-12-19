@@ -59,6 +59,7 @@
 #include "ModeVocabulary.h"
 #include <QCoreApplication>
 #include <QDebug>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -679,7 +680,8 @@ void RadioModel::handRestoredStateToBackend()
 // process-lifetime session cache primed by the connect dialog precisely so this
 // call cannot block on the keyring — see its header.
 static void populateFamilyParams(RadioConnectRequest& req, const QString& family,
-                                 const QHostAddress& sessionBindAddress = {})
+                                 const QHostAddress& sessionBindAddress = {},
+                                 const QHostAddress& probedAddress = {})
 {
     // The probe's winning local address is transport metadata, not a family
     // parameter. Keep it neutral so each backend can use the route without
@@ -719,6 +721,9 @@ static void populateFamilyParams(RadioConnectRequest& req, const QString& family
 
     if (family.compare(QLatin1String("icom"), Qt::CaseInsensitive) != 0)
         return;
+    if (!probedAddress.isNull()) {
+        req.params.insert(QStringLiteral("icom.probedAddress"), QVariant::fromValue(probedAddress));
+    }
     req.params.insert(QStringLiteral("icom.ic7110Market"), IcomSettings::ic7110Market(
         req.host, req.port ? req.port : IcomSettings::defaultBasePort()));
     req.params.insert(QStringLiteral("icom.username"), IcomSettings::username());
@@ -1077,6 +1082,7 @@ void RadioModel::setupBackend(const QString& family)
             m_backendPanCenterMhz.remove(idx);
             m_backendPanBandwidthMhz.remove(idx);
             m_backendWfLastRowNs.remove(idx);
+            m_backendNonFiniteSpectrumPans.remove(idx);
         }
         m_panadapters.remove(modelPanId);
         m_panBandTransitions.forget(modelPanId);
@@ -1258,7 +1264,7 @@ void RadioModel::setupBackend(const QString& family)
             [this](const AmpDelta& delta) {
         // A TGXL's removal also arrives on the amplifier wire.
         if (delta.removed && !delta.handle.isEmpty() && delta.handle == m_tunerModel.handle()) {
-            m_tunerModel.setHandle({});
+            m_tunerModel.removeRadioRelay();
         }
         m_amplifier.applyChanges(delta);
         // AMP meters reach the amplifier by matching its handle.
@@ -1761,8 +1767,15 @@ void RadioModel::wireBackendReceiverState()
                                     << sliceId << "from previous session";
                 m_slices.append(s);
                 s->setControlPolicy(m_backend->receiveControlPolicy());
-                s->setNrsLevelMaximum(backendCapabilities().nrsLevelControl
+                const RadioCapabilities caps = backendCapabilities();
+                s->setNrsLevelMaximum(caps.nrsLevelControl
                     .value_or(RadioCapabilities::NrsLevelControl{}).levelMaximum);
+                const QPointer<RadioModel> owner(this);
+                const QPointer<SliceModel> source(s);
+                s->setAdaptiveFilterAvailable(caps.filterControlForSlice(sliceId).presets.isEmpty());
+                if (!owner || !source || generation != m_backendReceiverGeneration || slice(sliceId) != s) {
+                    return;
+                }
                 s->applyChanges(mapped);
                 m_meterModel.setActiveTxSlice(activeTxSliceNum());
                 refreshTxPowerLimit();
@@ -1935,6 +1948,7 @@ void RadioModel::teardownBackend()
     m_backendPanIdByIndex.clear();
     m_backendPanCenterMhz.clear();
     m_backendPanBandwidthMhz.clear();
+    m_backendNonFiniteSpectrumPans.clear();
     // What the transport could measure was a fact about the backend that just
     // died, not about the app. A Flex arriving after an HL2 must not inherit
     // "this wire has no round trip to time".
@@ -2278,11 +2292,11 @@ RadioModel::RadioModel(QObject* parent)
     qRegisterMetaType<SliceAgcRequest>();
     qRegisterMetaType<AgcThresholdMode>();
     connect(this, &RadioModel::infoChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::licenseFeaturesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::capabilitiesChanged,
-            this, &RadioModel::refreshAutoAgcThresholdAvailability);
+            this, &RadioModel::refreshSliceReceiveAvailability);
     connect(this, &RadioModel::infoChanged,
             this, &RadioModel::panNoiseFloorRangeAvailabilityChanged);
     connect(this, &RadioModel::licenseFeaturesChanged,
@@ -2887,8 +2901,9 @@ RadioModel::RadioModel(QObject* parent)
         // A backend can decline a busy probe without emitting a lifecycle
         // signal. Let the next tick retry; the LAN owner deduplicates its dial.
         if (isConnected()) { return; }
-        if (!m_intentionalDisconnect && !m_lastInfo.address.isNull()) {
-            qCDebug(lcProtocol) << "RadioModel: auto-reconnecting to" << m_lastInfo.address.toString();
+        if (!m_intentionalDisconnect && m_lastInfo.hasConnectTarget()) {
+            const QString reconnectHost = m_lastInfo.connectHost();
+            qCDebug(lcProtocol) << "RadioModel: auto-reconnecting to" << reconnectHost;
             // A retry is an attempt too (#4912). This path does NOT go through
             // connectToRadio() — it re-drives the connection/backend directly —
             // so the flag has to be set here as well or an armed reconnect
@@ -2896,7 +2911,7 @@ RadioModel::RadioModel(QObject* parent)
             m_connectAttemptActive = true;
             resetGpsState();
             // Restore the limits this radio declared: onDisconnected() cleared them, and this
-            // path reconnects to m_lastInfo.address, the same radio. Not in onConnected():
+            // path reconnects to m_lastInfo, the same radio. Not in onConnected():
             // connectViaWan() never sets m_lastInfo, so re-seeding there would hand a WAN
             // session the previous radio's limits.
             m_declaredMaxSlices = m_lastInfo.maxSlices > 0 ? m_lastInfo.maxSlices : 0;
@@ -2908,7 +2923,7 @@ RadioModel::RadioModel(QObject* parent)
             clearAutomationSliceFixtures();
             if (m_backend) {
                 RadioConnectRequest req;
-                req.host   = m_lastInfo.address.toString();
+                req.host   = reconnectHost;
                 req.port   = m_lastInfo.port;
                 req.serial = m_lastInfo.serial;
                 req.version = m_lastInfo.version;
@@ -4143,7 +4158,8 @@ void RadioModel::connectToRadio(const RadioInfo& info)
     const bool lanDialOrConnected = m_connection && (isConnected() || m_connectAttemptActive);
     const bool hasLanSession = m_backend && m_backend->connectionSession().has_value();
     if (!m_wanConn && lanDialOrConnected
-        && info.address == m_lastInfo.address && info.port == m_lastInfo.port
+        && info.address == m_lastInfo.address && info.hostname == m_lastInfo.hostname
+        && info.port == m_lastInfo.port
         && info.serial == m_lastInfo.serial && info.family == m_lastInfo.family
         && info.model == m_lastInfo.model && info.version == m_lastInfo.version
         && info.maxSlices == m_lastInfo.maxSlices && info.maxPanadapters == m_lastInfo.maxPanadapters
@@ -4278,14 +4294,15 @@ void RadioModel::connectToRadio(const RadioInfo& info)
                        info.guiClientHosts);
     if (m_backend) {
         RadioConnectRequest req;
-        req.host   = info.address.toString();
+        req.host   = info.connectHost();
         req.port   = info.port;
         req.serial = info.serial;
         req.version = info.version;
         req.serialIdentity = info.serialIdentity;
         req.requireExplicitLocalBind = info.bindSettings.mode == RadioBindMode::Explicit;
         req.explicitLocalBindAddress = info.bindSettings.bindAddress;
-        populateFamilyParams(req, info.family, info.sessionBindAddress);
+        populateFamilyParams(req, info.family, info.sessionBindAddress,
+                             info.isRouted && !info.hostname.isEmpty() ? info.address : QHostAddress());
         handRestoredStateToBackend();
         m_backend->connectRadio(req);
     }
@@ -4602,7 +4619,7 @@ bool RadioModel::wakeIcomRadio(int modelId, int address, QString* error)
     // Namespace, not family (#5262 M1): this reaches for the icom `power.wake`
     // verb, so the question is whether the backend answers that namespace.
     if (m_radioWakeActive || !backendDeclaresExtension(QStringLiteral("icom"))
-        || !isConnected() || m_lastInfo.address.isNull()) {
+        || !isConnected() || !m_lastInfo.hasConnectTarget()) {
         if (error) { *error = tr("Connect to the Icom network first, and finish any active wake."); }
         return false;
     }
@@ -4645,7 +4662,7 @@ bool RadioModel::wakeIcomRadio(int modelId, int address, QString* error)
         // Own this single reconnect instead of arming the repeating retry timer.
         // Pin only this attempt to the operator's wake destination, never settings.
         RadioConnectRequest request;
-        request.host = selectedRadio.address.toString();
+        request.host = selectedRadio.connectHost();
         request.port = selectedRadio.port;
         request.serial = selectedRadio.serial;
         request.version = selectedRadio.version;
@@ -7622,6 +7639,18 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     QVector<float> bins(binCount);
     memcpy(bins.data(), frame.constData(),
            static_cast<std::size_t>(binCount) * sizeof(float));
+    // A dBm bin is finite. A NaN compares neither below nor at a threshold, so
+    // it hangs the threshold scans downstream; the frame stops here. One log
+    // line per run of dropped frames on a pan.
+    if (std::any_of(bins.cbegin(), bins.cend(), [](float v) { return !std::isfinite(v); })) {
+        if (!m_backendNonFiniteSpectrumPans.contains(panId)) {
+            m_backendNonFiniteSpectrumPans.insert(panId);
+            qCDebug(lcProtocol) << "RadioModel: dropping spectrum frames with non-finite bins"
+                                << "on backend pan" << panId;
+        }
+        return;
+    }
+    m_backendNonFiniteSpectrumPans.remove(panId);
 
     // Prefer the real pan's stream id; fall back to the neutral synthetic base only
     // when no PanadapterModel resolves. A pan claimed over a wire (the demo,
@@ -7791,8 +7820,10 @@ void RadioModel::onConnected()
     // Automatic reconnect enters through the backend and bypasses
     // connectToRadio(), so restore the selected endpoint after disconnect
     // cleared the previous session's radio-authoritative network identity.
-    if (m_ip.isEmpty() && !m_lastInfo.address.isNull()) {
-        m_ip = m_lastInfo.address.toString();
+    if (m_ip.isEmpty() && m_lastInfo.hasConnectTarget()) {
+        m_ip = !m_lastInfo.address.isNull()
+            ? m_lastInfo.address.toString()
+            : m_lastInfo.hostname;
         emit infoChanged();
     }
 
@@ -9398,7 +9429,7 @@ void RadioModel::onDisconnected()
         qCDebug(lcProtocol) << "RadioModel: WAN disconnected";
         releaseWanStatus();
         m_wanConn = nullptr;
-    } else if (!m_intentionalDisconnect && !m_radioWakeActive && !m_lastInfo.address.isNull()) {
+    } else if (!m_intentionalDisconnect && !m_radioWakeActive && m_lastInfo.hasConnectTarget()) {
         qCDebug(lcProtocol) << "RadioModel: unexpected disconnect — reconnecting in 3s";
         m_reconnectTimer.start();
     }
@@ -9409,8 +9440,9 @@ void RadioModel::onDisconnected()
     // channel described on m_sessionRadioOwnsMemories. An intentional disconnect
     // (or no address to return to) genuinely ends the session and hands the bank
     // back, which is the same state the app starts in.
-    if (m_intentionalDisconnect || m_lastInfo.address.isNull())
+    if (m_intentionalDisconnect || !m_lastInfo.hasConnectTarget()) {
         m_sessionRadioOwnsMemories = false;
+    }
     if (endingStatusSession && retiringSetupSession == controlSession()) {
         resetSetupObservations();
     }
@@ -9447,7 +9479,7 @@ void RadioModel::onConnectionError(const QString& msg)
     m_connectAttemptActive = false;
     // A refused connect may never emit disconnected, but the radio can recover
     // after expiring a stale session. Keep retrying the same discovered radio.
-    if (!m_wanConn && !m_intentionalDisconnect && !m_lastInfo.address.isNull()
+    if (!m_wanConn && !m_intentionalDisconnect && m_lastInfo.hasConnectTarget()
             && !m_reconnectTimer.isActive()) {
         qCDebug(lcProtocol) << "RadioModel: connection error — reconnecting in 5s";
         m_reconnectTimer.start();
@@ -10293,12 +10325,8 @@ bool RadioModel::recallCachedMemory(int index)
     if (memory.step > 0)
         target->applyRecalledStepHz(memory.step);
 
-    // Tune BEFORE applying the repeater configuration.  The IC-705 has a
-    // documented frequency-change quirk that can clear repeater tone, so a
-    // recall that enabled tone and tuned afterwards looked correct in the UI
-    // while the radio had silently disabled it.  The grouped seam verb below
-    // writes tone enable last and always re-applies the complete memory, even
-    // when its values happen to equal the previous channel's model snapshot.
+    // Tuning can clear the IC-705 tone enable. Reapply the active repeater
+    // settings after tuning, with tone enable last even for unchanged values.
     if (memory.freq > 0.0)
         target->setFrequency(memory.freq);
 
@@ -10330,17 +10358,27 @@ bool RadioModel::recallCachedMemory(int index)
                     << index;
                 return false;
             }
-            // Publish the optimistic repeater state only after the backend has
-            // accepted and queued the complete command plan.
+            // A native recall writes only the active registers. Preserve the
+            // other values until the radio reports a change.
+            const QString access = toneMode.trimmed().toLower();
+            const bool txTone = access == "ctcss_tx" || access == "ctcss_txrx"
+                || access == "ctcss_tx_dtcs_rx";
+            const bool rxTone = access == "ctcss_rx" || access == "ctcss_txrx"
+                || access == "dtcs_tx_ctcss_rx";
+            const bool dtcs = access == "dtcs_tx" || access == "dtcs_txrx"
+                || access == "ctcss_tx_dtcs_rx" || access == "dtcs_tx_ctcss_rx";
             target->applyRecalledFmRepeaterState(
-                direction, offsetMhz, toneMode, memory.toneValue,
-                memory.rxToneValue, memory.dtcsCode,
-                memory.dtcsTxReverse, memory.dtcsRxReverse);
+                direction, direction == "simplex" ? target->fmRepeaterOffsetFreq() : offsetMhz,
+                toneMode, txTone ? details.txToneHz : target->fmToneValue().toDouble(),
+                rxTone ? details.rxToneHz : 0.0, dtcs ? details.dtcsCode : -1,
+                details.dtcsTxReverse, details.dtcsRxReverse);
         } else {
             target->applyRecalledFmRepeater(direction, offsetMhz, toneMode, toneHz);
         }
     }
-    target->setSquelch(memory.squelch, memory.squelchLevel);
+    if (memory.storesSquelch()) {
+        target->setSquelch(memory.squelch, memory.squelchLevel);
+    }
 
     qCInfo(lcProtocol).noquote().nospace()
         << "RadioModel: recalled cached memory " << index
@@ -10475,8 +10513,14 @@ void RadioModel::applyMemoryChanges(const MemoryDelta& d, bool fromBackend)
     if (d.dtcsRxReverse)  m.dtcsRxReverse  = *d.dtcsRxReverse;
     if (d.recallable)     m.recallable     = *d.recallable;
     if (d.step)           m.step           = *d.step;
-    if (d.squelch)        m.squelch        = *d.squelch;
-    if (d.squelchLevel)   m.squelchLevel   = *d.squelchLevel;
+    if (d.squelch) {
+        m.squelch    = *d.squelch;
+        m.hasSquelch = true;
+    }
+    if (d.squelchLevel) {
+        m.squelchLevel = *d.squelchLevel;
+        m.hasSquelch   = true;
+    }
     if (d.rxFilterLow)    m.rxFilterLow    = *d.rxFilterLow;
     if (d.rxFilterHigh)   m.rxFilterHigh   = *d.rxFilterHigh;
     if (d.rttyMark)       m.rttyMark       = *d.rttyMark;
@@ -11001,7 +11045,12 @@ void RadioModel::wireSliceReceiveIntentsToBackend(SliceModel* s)
     }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> source(s);
-    s->m_autoAgcThresholdSupported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const RadioCapabilities caps = backendCapabilities();
+    s->m_autoAgcThresholdSupported = caps.autoAgcThresholdControl.has_value();
+    s->setAdaptiveFilterAvailable(caps.filterControlForSlice(s->sliceId()).presets.isEmpty());
+    if (!owner || !source) {
+        return;
+    }
     s->m_agcCalibrationAuthority = [owner, source] {
         return owner && source && owner->isConnected() && !owner->m_stagingReceiveModels
             && owner->slice(source->sliceId()) == source.data();
@@ -11147,9 +11196,11 @@ QString RadioModel::panNoiseFloorRangeUnavailableReason() const
     return {};
 }
 
-void RadioModel::refreshAutoAgcThresholdAvailability()
+void RadioModel::refreshSliceReceiveAvailability()
 {
-    const bool supported = backendCapabilities().autoAgcThresholdControl.has_value();
+    const QPointer<RadioModel> alive(this);
+    const RadioCapabilities caps = backendCapabilities();
+    const bool supported = caps.autoAgcThresholdControl.has_value();
     QList<QPointer<SliceModel>> sources;
     sources.reserve(m_slices.size());
     for (SliceModel* source : m_slices) {
@@ -11159,6 +11210,11 @@ void RadioModel::refreshAutoAgcThresholdAvailability()
         if (source && source->m_autoAgcThresholdSupported != supported) {
             source->m_autoAgcThresholdSupported = supported;
             emit source->agcThresholdModeChanged();
+            if (!alive) { return; }
+        }
+        if (source) {
+            source->setAdaptiveFilterAvailable(caps.filterControlForSlice(source->sliceId()).presets.isEmpty());
+            if (!alive) { return; }
         }
     }
     emit autoAgcThresholdAvailabilityChanged();
@@ -12472,6 +12528,14 @@ void RadioModel::applyRadioChanges(const RadioDelta& d, const std::function<bool
         changed = true;
     }
     if (d.radioOptions) { m_radioOptions = *d.radioOptions; changed = true; }
+    if (d.peerAddress && !m_lastInfo.hostname.isEmpty()) {
+        QHostAddress peer;
+        if (peer.setAddress(*d.peerAddress)) {
+            m_lastInfo.address = peer;
+            m_ip = peer.toString();
+            changed = true;
+        }
+    }
     if (d.ip) { m_ip = *d.ip; changed = true; }
     if (d.netmask) { m_netmask = *d.netmask; changed = true; }
     if (d.gateway) { m_gateway = *d.gateway; changed = true; }
@@ -13372,6 +13436,7 @@ void RadioModel::resetTransmitDaxSessionState()
     m_transmitDaxHolders = 0;
     m_transmitDaxBaseline = false;
     m_transmitDaxRestorePending = false;
+    m_transmitDaxOwnWriteMark = 0;
     m_interlockState.clear();
     m_radioTransmitting = false;
     m_transmitModel.resetDaxSessionState();
@@ -13388,6 +13453,7 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     m_transmitDaxHolders |= transmitDaxHolderBit(who);
     if (!transmitDaxEffective()) {
         m_transmitModel.setDax(true);
+        m_transmitDaxOwnWriteMark = m_transmitModel.daxWrites();
     }
 }
 
@@ -13438,11 +13504,16 @@ void RadioModel::finishTransmitDaxRelease()
         return;
     }
     m_transmitDaxRestorePending = false;
-    // Holds only ever set the flag to 1, so there is something to hand back
-    // only when it was off before and is still on now. Off now means the
-    // operator or another client already chose; on before means nothing
-    // changed. Either way no command goes out (#2315).
+    // Hand back the 0 only if the flag was off before, is on now, and the
+    // hold's own write is still the last setDax(). Any later call, same-value
+    // included (a mode change into DIGU writes 1 over our 1), is a newer
+    // choice and stands (#7822). Off now or on before: nothing to send (#2315).
     if (!m_transmitDaxBaseline && transmitDaxEffective()) {
+        if (m_transmitModel.daxWrites() != m_transmitDaxOwnWriteMark) {
+            qCInfo(lcDax) << "RadioModel: transmit dax left on at release:"
+                          << "written after the hold took it";
+            return;
+        }
         m_transmitModel.setDax(false);
     }
 }

@@ -96,7 +96,8 @@ the Tuner Genius XL.
 
 - **MEM** shows the tuner's real memory state as the radio reports it, not
   just your last click.
-- ATU tune failures are reported in the status bar.
+- ATU tune failures are reported in the status bar. Screen readers receive an
+  immediate announcement, including when the status bar is hidden.
 - After a successful match, pressing **ATU** again at the same TX frequency
   requests bypass. At a different TX frequency, it starts a new matching cycle.
 - On FlexRadio, selecting **XVTA**, **XVTB** or **XVTR** as the TX antenna dims
@@ -163,7 +164,11 @@ applet switches to keyer controls, including the APF toggle and level.
 press **Enter** or leave the value field to apply it. The field follows the
 radio's supported range.
 **Pitch** sits directly below **Speed**: use its slider or enter a frequency
-in Hz in the value field. Pitch follows the radio's supported range and step.
+in Hz in the value field. The slider normally covers 200 to 1200 Hz within
+the radio's limits. It expands to include the current pitch so the wheel and
+arrow keys step from that value. The scale stays steady during a drag and
+adjusts when you release the handle. The field accepts the radio's full
+range and step.
 Status refreshes preserve an unfinished speed or pitch entry.
 **Breakin**, **Iambic**, and **Hold Delay** share a separate row.
 **Hold Delay** re-sends your break-in delay after CW speed changes made here;
@@ -383,6 +388,10 @@ See [Aetherial Audio](./aetherial-audio.md) for the stage reference and profiles
 
 The AetherTX Final Output stage has a **QUIN** button that plays the
 Apollo-era chirp when you key and unkey: a 2525 Hz intro and a 2475 Hz outro.
+The tones require an active transmit voice processor in a phone mode. DAX
+and external audio that bypass the processor skip both tones and release
+without waiting for an outro. The QUIN indicator stays lit through the outro
+even if you release PTT during the intro.
 
 Right-click it to open the editor:
 

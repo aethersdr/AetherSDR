@@ -606,10 +606,12 @@ void CwSidetonePortAudioSink::stop()
         // (m_count, m_samplePos, m_tone, m_quietRun) that scan() writes from
         // inside the callback.  The probe belongs on this side of the barrier
         // for exactly the reason the generator pointer does.
-        Pa_StopStream(m_stream);
+        // Abort, not Pa_StopStream(): that waits for queued buffers to play,
+        // which blocks this thread for as long as a stalled output stays stalled.
+        Pa_AbortStream(m_stream);
 
         // The counters belong on this side of the barrier too: read before
-        // Pa_StopStream() they miss every callback between the load and the
+        // Pa_AbortStream() they miss every callback between the load and the
         // halt, so a run that underflowed right up to the stop could still
         // report underflows= 0. (#5200)
         const quint32 under = m_cbUnderflows.load(std::memory_order_relaxed);

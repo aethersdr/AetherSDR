@@ -56,7 +56,14 @@ permissions:
 jobs:
   check-system-libs-linux:
     runs-on: ubuntu-latest
-    container: debian:sid
+    # Match Full Suite's disk cleanup for the full build graph.
+    container:
+      image: debian:sid
+      volumes:
+        - /usr/local/lib/android:/host-unused/android
+        - /usr/share/dotnet:/host-unused/dotnet
+        - /opt/ghc:/host-unused/ghc
+        - /opt/hostedtoolcache/CodeQL:/host-unused/codeql
 
     env:
       CCACHE_DIR: /ccache
@@ -81,6 +88,12 @@ jobs:
       CCACHE_COMPILERCHECK: content
 
     steps:
+      - name: Free runner disk
+        run: |
+          df -h /__w /tmp
+          find /host-unused -mindepth 2 -maxdepth 2 -exec rm -rf {} +
+          df -h /__w /tmp
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -177,7 +190,14 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -B build -DUSE_SYSTEM_ZLIB=ON -DUSE_SYSTEM_MSPACK=ON -DUSE_SYSTEM_LIBMOSQUITTO=ON -DUSE_SYSTEM_RTMIDI=ON -DUSE_SYSTEM_LIBWHISPER=ON -DUSE_SYSTEM_SQLITE=ON -DENABLE_RADE=OFF \
+          # Share the core across test binaries and keep line-table backtraces.
+          cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DAETHER_SHARED_CORE=ON \
+            "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG" \
+            "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG" \
+            -DUSE_SYSTEM_ZLIB=ON -DUSE_SYSTEM_MSPACK=ON \
+            -DUSE_SYSTEM_LIBMOSQUITTO=ON -DUSE_SYSTEM_RTMIDI=ON \
+            -DUSE_SYSTEM_LIBWHISPER=ON -DUSE_SYSTEM_SQLITE=ON -DENABLE_RADE=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
@@ -186,7 +206,11 @@ jobs:
 
       - name: Build
         run: |
-          cmake --build build -j$(nproc)
+          df -h /__w /tmp
+          rc=0
+          cmake --build build -j$(nproc) || rc=$?
+          df -h /__w /tmp
+          exit "$rc"
 
       # Socket-free runtime guard for the one system-library substitution with
       # security behavior re-established by our wrapper rather than pkg-config.

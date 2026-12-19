@@ -37,6 +37,8 @@ Close the editor with **Close**, the round button in its top-right corner, Esc, 
 
 The editor works one key at a time, so it is easiest for single-key bindings. Cleared bindings stay cleared after a restart.
 
+The keyboard map announces the two **WIN** keys as **Left Super** and **Right Super**. These names also appear in saved shortcuts and CSV files. If a WIN shortcut shows garbled text, assign it again. Windows can intercept the key before AetherSDR receives it.
+
 ### Backing up and copying shortcuts
 
 **Export...** saves your whole shortcut setup as a CSV file (`AetherSDR_Shortcuts_<timestamp>_v<version>.csv`); **Import...** applies one, for example on another computer.
@@ -95,6 +97,9 @@ The editor lists many more actions that ship **unbound**. They are grouped by ca
 | CW | Speed ±5 WPM, iambic on/off and A/B, CW Keyer: Iambic A / Iambic B / Straight Key, break-in, sidetone, swap paddles, CWL offset, CW Decoder, Macro F1–F12 (the CWX macro in CW, the voice keyer slot in phone, as the F-keys do), Stop CWX / Macros, Show/Hide CWX Panel |
 | TX | TUNE, Two-Tone Tune, ATU Start, ATU Bypass, ATU Memories, VOX, speech processor, TX monitor, DAX TX, RF Power and Mic Level Up / Down, TX Antenna 1–4 and Next TX Antenna, ACC TX / TX1 / TX2 / TX3 output |
 | EQ | RX EQ and TX EQ toggles |
+| Antenna | Antenna Genius ports A and B, select antenna 1–8, cycle antennas or toggle AUTO |
+| Amplifier | Power Genius XL, toggle OPERATE / STANDBY |
+| Tuner | Tuner Genius XL, cycle OPERATE / BYPASS / STANDBY |
 | Display | Minimal Mode, Panadapter Zoom In/Out, Band Zoom, Segment Zoom, Select Panadapter 1–8 (in the order they appear on screen), Add / Close Panadapter, Panadapter Span 5–200 kHz, Recall Memory 1–10, Next / Previous Memory, Open Memories, Load Global Profile 1–5, Open SpotHub, Open AetherMap, Open AetherModem, Band Plan Toggle |
 
 The full list, with each action's ID, is on [Default Keyboard Shortcuts](./generated/default-shortcuts.md).

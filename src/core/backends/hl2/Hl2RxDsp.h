@@ -342,6 +342,8 @@ signals:
     void iqReady(const std::vector<float>& interleavedIq);
 
 private:
+    friend struct Hl2SpectrumRateTestAccess;
+
     void applyMinimumPhaseForMode();
     bool applyFilterTaps(int notchCount, int hysteresisFromTaps = 0);
     void pushSquelchToChannel();
@@ -349,7 +351,27 @@ private:
     void applyNoiseReduction();
     void applyAutoNotch();
     void applyAgcOffLevel();
-    bool spectrumFrameDue();
+    bool processSpectrumBlock(const std::vector<std::complex<float>>& iq,
+                              std::optional<qint64> pacedTimeMs);
+
+    // Clock is m_spectrumClock in production; tests pass a virtual clock with
+    // the same isValid()/start()/elapsed() shape.
+    template <typename Clock>
+    void paceSpectrum(const std::vector<std::complex<float>>& iq, Clock& clock)
+    {
+        std::optional<qint64> pacedTimeMs;
+        if (m_spectrumIntervalMs > 0) {
+            if (clock.isValid()) {
+                pacedTimeMs = clock.elapsed();
+            } else {
+                clock.start();
+                m_lastSpectrumMs = 0;
+            }
+        }
+        if (processSpectrumBlock(iq, pacedTimeMs) && clock.isValid()) {
+            m_lastSpectrumMs = clock.elapsed();
+        }
+    }
 
     void installChannel(RebuildResult result);
     void armMeterSettle();

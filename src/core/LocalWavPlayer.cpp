@@ -139,11 +139,22 @@ bool LocalWavPlayer::play(const QString& path, QString& error)
 
 void LocalWavPlayer::stop()
 {
+    endPlayback(false);
+}
+
+void LocalWavPlayer::endPlayback(bool playedToEnd)
+{
     if (!m_playing)
         return;
     m_playing = false;
     if (m_sink) {
-        m_sink->stop();
+        // A file that played to its end stops normally. Any other stop
+        // discards the queue: stop() keeps the backend stream until it drains,
+        // which a stalled output never does.
+        if (playedToEnd)
+            m_sink->stop();
+        else
+            m_sink->reset();
         m_sink->disconnect(this);
         m_sink->deleteLater();
         m_sink = nullptr;
@@ -156,7 +167,7 @@ void LocalWavPlayer::stop()
 void LocalWavPlayer::onSinkState(QAudio::State state)
 {
     if (state == QAudio::IdleState || state == QAudio::StoppedState)
-        stop();
+        endPlayback(state == QAudio::IdleState);
 }
 
 } // namespace AetherSDR

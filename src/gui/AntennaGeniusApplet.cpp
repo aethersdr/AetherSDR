@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QStringList>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -21,6 +22,8 @@
 #include <QTimer>
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
+
+#include <algorithm>
 
 namespace AetherSDR {
 
@@ -83,6 +86,7 @@ void AntennaGeniusApplet::buildUI()
         row->setSpacing(4);
 
         m_deviceCombo = new GuardedComboBox;
+        m_deviceCombo->setAccessibleName(tr("Antenna Genius device"));
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_deviceCombo, "QComboBox { background: {{color.background.1}}; border: 1px solid {{color.background.1}}; "
             "border-radius: 3px; padding: 2px 4px; color: {{color.text.primary}}; font-size: 10px; }"
             "QComboBox::drop-down { border: none; }"
@@ -93,6 +97,8 @@ void AntennaGeniusApplet::buildUI()
         row->addWidget(m_deviceCombo, 1);
 
         m_connectBtn = new QPushButton("Connect");
+        m_connectBtn->setAccessibleName(tr("Antenna Genius connection"));
+        m_connectBtn->setAccessibleDescription(tr("Disconnected. Activate to connect."));
         m_connectBtn->setFixedWidth(72);
         m_connectBtn->setStyleSheet(
             QString(kButtonBase) +
@@ -105,6 +111,8 @@ void AntennaGeniusApplet::buildUI()
     // Status label
     m_statusLabel = new QLabel("No device found");
     m_statusLabel->setObjectName(QStringLiteral("agConnectionStatus"));
+    m_statusLabel->setAccessibleName(tr("Antenna Genius status"));
+    m_statusLabel->setAccessibleDescription(m_statusLabel->text());
     m_statusLabel->setStyleSheet("color: #606878; font-size: 10px;");
     m_statusLabel->setAlignment(Qt::AlignCenter);
     vbox->addWidget(m_statusLabel);
@@ -119,6 +127,8 @@ void AntennaGeniusApplet::buildUI()
         row->addWidget(label);
 
         m_manualIpEdit = new QLineEdit;
+        m_manualIpEdit->setAccessibleName(tr("Antenna Genius address"));
+        m_manualIpEdit->setAccessibleDescription(tr("Enter an IPv4 or IPv6 address, or a hostname."));
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_manualIpEdit, "QLineEdit { background: {{color.background.1}}; border: 1px solid {{color.background.1}}; "
             "border-radius: 3px; padding: 2px 4px; color: {{color.text.primary}}; font-size: 10px; }");
         m_manualIpEdit->setPlaceholderText("IP address");
@@ -153,6 +163,7 @@ void AntennaGeniusApplet::buildUI()
 
     // ── Port A section ──────────────────────────────────────────────────────
     m_portASection = new QWidget;
+    m_portASection->setAccessibleName(tr("Antenna Genius Port A"));
     {
         auto* pv = new QVBoxLayout(m_portASection);
         pv->setContentsMargins(0, 2, 0, 2);
@@ -166,12 +177,14 @@ void AntennaGeniusApplet::buildUI()
         hdr->addWidget(portLabel);
 
         m_portABandLabel = new QLabel("—");
+        m_portABandLabel->setAccessibleName(tr("Port A band"));
         m_portABandLabel->setStyleSheet(kValueStyle);
         hdr->addWidget(m_portABandLabel);
 
         hdr->addStretch();
 
         m_portAAntLabel = new QLabel("—");
+        m_portAAntLabel->setAccessibleName(tr("Port A antenna selection"));
         m_portAAntLabel->setObjectName(QStringLiteral("agPortAAntennaStatus"));
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_portAAntLabel, "color: {{color.accent.success}}; font-size: 11px; font-weight: bold;");
         m_portAAntLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -207,6 +220,7 @@ void AntennaGeniusApplet::buildUI()
 
         // AUTO button
         m_portAAutoBtn = new QPushButton("AUTO");
+        m_portAAutoBtn->setAccessibleName(tr("Port A automatic antenna selection"));
         m_portAAutoBtn->setCheckable(true);
         m_portAAutoBtn->setStyleSheet(QString(kButtonBase) + kGreenActive);
         pv->addWidget(m_portAAutoBtn);
@@ -221,6 +235,7 @@ void AntennaGeniusApplet::buildUI()
 
     // ── Port B section ──────────────────────────────────────────────────────
     m_portBSection = new QWidget;
+    m_portBSection->setAccessibleName(tr("Antenna Genius Port B"));
     {
         auto* pv = new QVBoxLayout(m_portBSection);
         pv->setContentsMargins(0, 2, 0, 2);
@@ -233,12 +248,14 @@ void AntennaGeniusApplet::buildUI()
         hdr->addWidget(portLabel);
 
         m_portBBandLabel = new QLabel("—");
+        m_portBBandLabel->setAccessibleName(tr("Port B band"));
         m_portBBandLabel->setStyleSheet(kValueStyle);
         hdr->addWidget(m_portBBandLabel);
 
         hdr->addStretch();
 
         m_portBAntLabel = new QLabel("—");
+        m_portBAntLabel->setAccessibleName(tr("Port B antenna selection"));
         m_portBAntLabel->setObjectName(QStringLiteral("agPortBAntennaStatus"));
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_portBAntLabel, "color: {{color.accent.success}}; font-size: 11px; font-weight: bold;");
         m_portBAntLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -273,6 +290,7 @@ void AntennaGeniusApplet::buildUI()
         pv->addLayout(selections);
 
         m_portBAutoBtn = new QPushButton("AUTO");
+        m_portBAutoBtn->setAccessibleName(tr("Port B automatic antenna selection"));
         m_portBAutoBtn->setCheckable(true);
         m_portBAutoBtn->setStyleSheet(QString(kButtonBase) + kGreenActive);
         pv->addWidget(m_portBAutoBtn);
@@ -368,7 +386,30 @@ void AntennaGeniusApplet::setConnectionSource(bool connected)
                 connected ? Source::Direct : Source::Offline)));
 }
 
-void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
+void AntennaGeniusApplet::setConnectionStatus(const QString& text, bool announce)
+{
+    if (m_statusLabel->text() == text) {
+        return;
+    }
+    m_statusLabel->setText(text);
+    m_statusLabel->setAccessibleDescription(text);
+    // A saved address can connect before discovery reveals the panel.
+    if (announce
+        && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())) {
+        announceStatus(text);
+    }
+}
+
+void AntennaGeniusApplet::announceStatus(const QString& text)
+{
+    if (!text.isEmpty() && QAccessible::isActive()) {
+        QAccessibleAnnouncementEvent event(m_statusLabel, text);
+        event.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
+        QAccessible::updateAccessibility(&event);
+    }
+}
+
+void AntennaGeniusApplet::setModel(AntennaGeniusModel* model, Discovery discovery)
 {
     if (m_model == model) return;
     m_model = model;
@@ -390,7 +431,9 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
         }
         QString label = QString("%1 (%2)").arg(info.name, info.ip.toString());
         m_deviceCombo->addItem(label, info.serial);
-        m_statusLabel->setText("Device found");
+        if (!m_model->isConnected()) {
+            setConnectionStatus(tr("Device found"));
+        }
 
         // Auto-connect to first discovered device — but not ShackSwitch (handled by SS applet).
         if (!AntennaGeniusModel::isShackSwitch(info) && !m_model->isConnected() && m_deviceCombo->count() == 1
@@ -405,9 +448,10 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
         ++m_selectionRefusalGeneration;
         setConnectionSource(!AntennaGeniusModel::isShackSwitch(m_model->connectedDevice()));
         m_connectBtn->setText("Disconnect");
-        m_statusLabel->setText(QString("Connected — %1 v%2")
+        m_connectBtn->setAccessibleDescription(tr("Connected. Activate to disconnect."));
+        setConnectionStatus(tr("Connected — %1 v%2")
             .arg(m_model->connectedDevice().name,
-                 m_model->connectedDevice().version));
+                 m_model->connectedDevice().version), true);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_statusLabel, "color: {{color.accent}}; font-size: 10px;");
         // Port B visibility is set by the deviceInfoChanged handler below,
         // which fires after either info get parses or a beacon arrives.
@@ -424,7 +468,8 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
         ++m_selectionRefusalGeneration;
         setConnectionSource(false);
         m_connectBtn->setText("Connect");
-        m_statusLabel->setText("Disconnected");
+        m_connectBtn->setAccessibleDescription(tr("Disconnected. Activate to connect."));
+        setConnectionStatus(tr("Disconnected"), true);
         m_statusLabel->setStyleSheet("color: #606878; font-size: 10px;");
         // Remove antenna button widgets from the grid and clear the lists so the
         // display and the model are consistent while disconnected.
@@ -447,7 +492,7 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
             [this](const QString& msg) {
         ++m_selectionRefusalGeneration;
         setConnectionSource(false);
-        m_statusLabel->setText("Error: " + msg);
+        setConnectionStatus(tr("Error: %1").arg(msg), true);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_statusLabel, "color: {{color.accent.danger}}; font-size: 10px;");
     });
 
@@ -457,12 +502,12 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
         m_initializationWarning = msg;
         ++m_selectionRefusalGeneration;
         if (msg.isEmpty()) {
-            m_statusLabel->setText(QString("Connected — %1 v%2")
+            setConnectionStatus(tr("Connected — %1 v%2")
                 .arg(m_model->connectedDevice().name, m_model->connectedDevice().version));
             ThemeManager::instance().applyStyleSheet(
                 m_statusLabel, "color: {{color.accent}}; font-size: 10px;");
         } else {
-            m_statusLabel->setText(msg);
+            setConnectionStatus(msg, true);
             ThemeManager::instance().applyStyleSheet(
                 m_statusLabel, "color: {{color.accent.warning}}; font-size: 10px;");
         }
@@ -475,29 +520,25 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
             || AntennaGeniusModel::isShackSwitch(m_model->connectedDevice()))
             return;
         const quint64 generation = ++m_selectionRefusalGeneration;
-        m_statusLabel->setText(msg);
+        setConnectionStatus(msg);
         ThemeManager::instance().applyStyleSheet(
             m_statusLabel, "color: {{color.accent.warning}}; font-size: 10px;");
         // A label text change is not announced, so a screen-reader user who
         // clicked would hear nothing; announce the refusal politely, as the
         // status-bar notice does (StatusBarMessageOverlay).
-        if (QAccessible::isActive()) {
-            QAccessibleAnnouncementEvent announcement(m_statusLabel, msg);
-            announcement.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
-            QAccessible::updateAccessibility(&announcement);
-        }
+        announceStatus(msg);
         QTimer::singleShot(kSelectionRefusalMessageMs, this, [this, msg, generation] {
             if (generation != m_selectionRefusalGeneration
                 || !m_model || !m_model->isConnected() || m_statusLabel->text() != msg)
                 return;
             if (m_initializationWarning.isEmpty()) {
-                m_statusLabel->setText(QString("Connected — %1 v%2")
+                setConnectionStatus(tr("Connected — %1 v%2")
                     .arg(m_model->connectedDevice().name,
                          m_model->connectedDevice().version));
                 ThemeManager::instance().applyStyleSheet(
                     m_statusLabel, "color: {{color.accent}}; font-size: 10px;");
             } else {
-                m_statusLabel->setText(m_initializationWarning);
+                setConnectionStatus(m_initializationWarning);
                 ThemeManager::instance().applyStyleSheet(
                     m_statusLabel, "color: {{color.accent.warning}}; font-size: 10px;");
             }
@@ -510,21 +551,89 @@ void AntennaGeniusApplet::setModel(AntennaGeniusModel* model)
 
     // Port status updates — refresh both ports so "in use" exclusion stays in sync.
     connect(m_model, &AntennaGeniusModel::portStatusChanged,
-            this, [this](int /*portId*/) {
-        updatePortDisplay(1);
-        updatePortDisplay(2);
+            this, [this](int portId) {
+        updatePortDisplay(1, portId == 1);
+        updatePortDisplay(2, portId == 2);
     });
 
     // Radio band changed (from frequency) → refresh button colours / permissions.
     connect(m_model, &AntennaGeniusModel::radioBandChanged, this, [this]() {
-        updatePortDisplay(1);
-        updatePortDisplay(2);
+        updatePortDisplay(1, true);
+        updatePortDisplay(2, true);
     });
 
     // Start listening for devices.
     setConnectionSource(m_model->isConnected()
         && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice()));
-    m_model->startDiscovery();
+    if (discovery == Discovery::Start) {
+        m_model->startDiscovery();
+    }
+}
+
+bool AntennaGeniusApplet::hasShortcutPort(int portId) const
+{
+    return !m_updatingFromModel && m_model && m_model->isConnected()
+        && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())
+        && (portId == 1 || (portId == 2 && m_model->connectedDevice().radioPorts >= 2));
+}
+
+bool AntennaGeniusApplet::selectAntennaFromShortcut(int portId, int antennaId)
+{
+    if (!hasShortcutPort(portId)) {
+        return false;
+    }
+    const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
+    const auto antennas = m_model->antennas();
+    for (qsizetype i = 0; i < buttons.size() && i < antennas.size(); ++i) {
+        if (antennas[i].id == antennaId) {
+            if (buttons[i]->isChecked()) {
+                return true;
+            }
+            if (!buttons[i]->isEnabled()) {
+                return false;
+            }
+            buttons[i]->click();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AntennaGeniusApplet::cycleAntennaFromShortcut(int portId)
+{
+    if (!hasShortcutPort(portId)) {
+        return false;
+    }
+    const auto& buttons = portId == 1 ? m_portARxBtns : m_portBRxBtns;
+    const auto current = std::find_if(buttons.cbegin(), buttons.cend(),
+        [](const QPushButton* button) { return button->isChecked(); });
+    const auto start = current == buttons.cend() ? buttons.cbegin() : current + 1;
+    const auto enabled = [](const QPushButton* button) {
+        return button->isEnabled() && !button->isChecked();
+    };
+    auto next = std::find_if(start, buttons.cend(), enabled);
+    if (next == buttons.cend()) {
+        next = std::find_if(buttons.cbegin(), start, enabled);
+        if (next == start) {
+            return false;
+        }
+    }
+    (*next)->click();
+    return true;
+}
+
+bool AntennaGeniusApplet::toggleAutoFromShortcut(int portId)
+{
+    if (!hasShortcutPort(portId)) {
+        return false;
+    }
+    const AgPortStatus status = portId == 1 ? m_model->portA() : m_model->portB();
+    auto* button = portId == 1 ? m_portAAutoBtn : m_portBAutoBtn;
+    if (status.transmitting || !button || !button->isEnabled()) {
+        return false;
+    }
+    button->click();
+    return true;
 }
 
 void AntennaGeniusApplet::rebuildAntennaButtons()
@@ -557,8 +666,8 @@ void AntennaGeniusApplet::rebuildAntennaButtons()
             btn->setCheckable(true);
             btn->setStyleSheet(QString(kButtonBase) + kBlueActive);
             const QString direction = transmit ? tr("transmit") : tr("receive");
-            btn->setAccessibleName(tr("Port %1 %2 antenna %3")
-                .arg(portId).arg(direction, ant.name));
+            btn->setAccessibleName(tr("%1 %2 antenna %3")
+                .arg(portId == 1 ? tr("Port A") : tr("Port B"), direction, ant.name));
             btn->setToolTip(tr("%1 antenna %2: %3")
                 .arg(transmit ? tr("TX") : tr("RX"))
                 .arg(ant.id).arg(ant.name));
@@ -646,7 +755,7 @@ void AntennaGeniusApplet::applyAntennaSelectionMode()
     setColumnCount(m_portBRxBtnGrid, split ? 2 : 4);
 }
 
-void AntennaGeniusApplet::updatePortDisplay(int portId)
+void AntennaGeniusApplet::updatePortDisplay(int portId, bool announceChanges)
 {
     if (!m_model) return;
 
@@ -663,14 +772,27 @@ void AntennaGeniusApplet::updatePortDisplay(int portId)
     int band = m_model->effectiveBand(portId);
 
     // Band name
-    bandLabel->setText(m_model->bandName(band));
+    const QString bandName = m_model->bandName(band);
+    const bool bandChanged = bandLabel->text() != bandName;
+    if (bandChanged) {
+        bandLabel->setText(bandName);
+        bandLabel->setAccessibleDescription(bandName);
+    }
 
     // Active antenna name
     const QString rxName = m_model->antennaName(ps.rxAntenna);
     const QString txName = m_model->antennaName(ps.txAntenna);
-    antLabel->setText(ps.rxAntenna == ps.txAntenna
+    QString antennaText = ps.rxAntenna == ps.txAntenna
         ? rxName
-        : tr("RX:%1  TX:%2").arg(rxName, txName));
+        : tr("RX:%1  TX:%2").arg(rxName, txName);
+    if (ps.inhibited) {
+        antennaText += QStringLiteral(" [INHIBIT]");
+    }
+    const bool antennaChanged = antLabel->text() != antennaText;
+    if (antennaChanged) {
+        antLabel->setText(antennaText);
+        antLabel->setAccessibleDescription(antennaText);
+    }
 
     // TX indicator — highlight antenna label red when transmitting.
     if (ps.transmitting) {
@@ -771,11 +893,22 @@ void AntennaGeniusApplet::updatePortDisplay(int portId)
 
     // Inhibit indicator
     if (ps.inhibited) {
-        antLabel->setText(antLabel->text() + " [INHIBIT]");
         AetherSDR::ThemeManager::instance().applyStyleSheet(antLabel, "color: {{color.accent.warning}}; font-size: 11px; font-weight: bold;");
     }
 
     m_updatingFromModel = false;
+    if (announceChanges && bandLabel->isVisible() && m_model->isConnected()
+        && !AntennaGeniusModel::isShackSwitch(m_model->connectedDevice())) {
+        const QString port = portId == 1 ? tr("Port A") : tr("Port B");
+        QStringList changes;
+        if (bandChanged) {
+            changes.append(tr("%1 band: %2").arg(port, bandName));
+        }
+        if (antennaChanged) {
+            changes.append(tr("%1 antenna: %2").arg(port, antennaText));
+        }
+        announceStatus(changes.join(QStringLiteral(". ")));
+    }
 }
 
 void AntennaGeniusApplet::syncFromModel()

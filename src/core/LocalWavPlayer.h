@@ -37,6 +37,7 @@ signals:
 
 private:
     void onSinkState(QAudio::State state);
+    void endPlayback(bool playedToEnd);
 
     QAudioDevice m_outputDevice;
     QAudioSink*  m_sink{nullptr};

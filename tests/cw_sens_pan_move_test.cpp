@@ -2,6 +2,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "gui/PanadapterApplet.h"
+#include "gui/RangeSlider.h"
 #include "gui/RttyDecodeSettings.h"
 #include "models/CwDecodeSettings.h"
 
@@ -163,6 +164,23 @@ int main(int argc, char** argv)
     QTimer::singleShot(800, &debounceWindow, &QEventLoop::quit);
     debounceWindow.exec();
     check(RttyDecodeSettings::sensitivity() == 65, "The hidden edit's debounce writes the same value");
+
+    // #5745: the CW pitch range keeps CwDecodeSettings::kPitchMinGap between its
+    // handles, so it can never be zero wide; the WPM range has no gap.
+    RangeSlider* pitchRange = nullptr;
+    RangeSlider* speedRange = nullptr;
+    for (RangeSlider* slider : incomingPan.findChildren<RangeSlider*>()) {
+        if (slider->toolTip().contains(QLatin1String("pitch"))) { pitchRange = slider; }
+        if (slider->toolTip().contains(QLatin1String("speed"))) { speedRange = slider; }
+    }
+    check(pitchRange && pitchRange->minimumGap() == CwDecodeSettings::kPitchMinGap
+              && speedRange && speedRange->minimumGap() == 0,
+          "The CW pitch range keeps a 50 Hz gap and the WPM range none");
+    if (pitchRange) {
+        pitchRange->setHigh(pitchRange->low());
+        check(pitchRange->high() - pitchRange->low() == CwDecodeSettings::kPitchMinGap,
+              "Moving the pitch range's high handle onto low leaves 50 Hz between them");
+    }
 
     return failures == 0 ? 0 : 1;
 }

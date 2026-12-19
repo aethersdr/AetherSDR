@@ -164,8 +164,11 @@ void QuindarLocalSink::stop()
         auto* sink = m_sink;
         m_sink = nullptr;
         m_device = nullptr;
+        // reset(), not stop(): stop() keeps the backend stream until its queue
+        // drains, which a stalled output never does, and the RX watchdog
+        // reopens this sink on every restart.
         if (sink->state() != QAudio::StoppedState)
-            sink->stop();
+            sink->reset();
         delete sink;
     }
     m_tone = nullptr;

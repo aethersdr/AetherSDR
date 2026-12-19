@@ -49,6 +49,12 @@ needs you (a rejected code, a failed connection, a keychain problem) also
 shows **Needs attention**. The detail page repeats the state in a status line
 that is always visible.
 
+If a direct PGXL or TGXL connection drops, a screen reader announces whether
+control remains available through the radio. The announcement interrupts
+speech only when the device is offline. A radio report that the last relay
+has gone away also interrupts speech. Once control returns and stays available
+for one second, the screen reader announces the restored connection.
+
 **Connection Help** at the bottom of the list explains local and remote
 (VPN, SmartLink) connections in a few lines.
 
@@ -143,6 +149,10 @@ The full outcome table is in
 The **AMP** applet (title "PGXL", Amplifiers category) appears when the radio
 reports a Power Genius XL.
 
+In **Settings → Configure Shortcuts... → Amplifier**, assign **Power Genius XL
+Toggle OPERATE / STANDBY** to use the applet's operate control from the
+keyboard. It ships without a binding.
+
 Docked in the applet panel it is a compact tile:
 
 - **PWR**, **SWR** and **Id** (drain current, read from the radio's `ID`
@@ -181,6 +191,12 @@ state and switches it between OPERATE and STANDBY. Click it, or Tab to it and
 press Return or Enter. Screen readers announce it as a button with its
 state.
 
+Screen readers announce PGXL standby, operating and transmitting states
+after they stay steady for half a second. Short CW transmissions stay quiet.
+New protection messages interrupt speech even when the applet is closed.
+The same fault stays quiet until a stable return to normal operation or
+standby has been announced.
+
 ## Using the Antenna Genius applet (AG)
 
 The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
@@ -216,6 +232,16 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
   after that, the status line asks you to reconnect. Until port status arrives,
   selections that cannot be checked against the other port are blocked.
 - **AUTO** per port turns the device's own auto mode on or off for that port.
+- Screen readers can identify the antenna controls by port. While the applet
+  is visible, connection changes, connection errors and changes to a port's
+  band or selected antenna are announced.
+
+In **Settings → Configure Shortcuts... → Antenna**, you can bind antenna
+numbers 1–8, **Cycle Antenna** and **Toggle AUTO** for each port. Cycle follows
+the applet's antenna order, skips disabled buttons and wraps. In **Split RX/TX**,
+the selection and cycle shortcuts change RX only. Pressing a shortcut for
+the current antenna keeps it selected. Port B shortcuts require a two-port
+device. All of these shortcuts ship without bindings.
 
 ## Reference
 
@@ -233,6 +259,7 @@ The **AG** applet (Antennas & Switching) controls a 4O3A Antenna Genius.
 | Elecraft KPA1500 | TCP or UDP | 1500 |
 | RF-KIT Amplifier | HTTP (REST/JSON) | 8080 |
 | LP-100A Meter | Serial (115200 8N1), a ser2net host in raw mode, or the radio's USB port (Radio USB) | 2000 |
+| LP-500/700 Meter | USB HID on this computer | — |
 
 ### LP-100A diagnostics
 

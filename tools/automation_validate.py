@@ -27,6 +27,7 @@ Usage:
     AETHER_AUTOMATION=1 ./build/AetherSDR.app/Contents/MacOS/AetherSDR &
     python3 tools/automation_validate.py            # full sweep + table
     python3 tools/automation_validate.py --json out.json
+    python3 tools/automation_validate.py --a11y    # read-only accessibility audit
 """
 
 import argparse
@@ -36,6 +37,7 @@ import time
 
 sys.path.insert(0, "tools")
 from automation_probe import Bridge, discover_socket  # noqa: E402
+from audit_a11y_tree import run_audit  # noqa: E402
 
 # accessibleName -> (model, selector, property) for model-level cross-checks.
 MODEL = {
@@ -166,7 +168,11 @@ def main():
     ap = argparse.ArgumentParser(description="AetherSDR control-surface validation sweep")
     ap.add_argument("--socket", help="override bridge socket path")
     ap.add_argument("--json", help="write full results to this path")
+    ap.add_argument("--a11y", action="store_true", help="only audit accessible names in the current UI")
     args = ap.parse_args()
+
+    if args.a11y:
+        return run_audit(args.socket, args.json)
 
     sock = args.socket or discover_socket()
     if not sock:
@@ -255,4 +261,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

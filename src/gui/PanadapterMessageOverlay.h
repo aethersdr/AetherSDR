@@ -8,11 +8,22 @@
 #include <QVector>
 #include <QWidget>
 
+#include <functional>
+
+class QPushButton;
+
 namespace AetherSDR {
 
 enum class PanadapterOverlayMessageTone {
     Info,
     Warning,
+};
+
+// A button on a card. It must not be the only way to what it opens: a card too
+// narrow for it, or one that expired, does not show it. Pressing it closes the card.
+struct PanadapterOverlayAction {
+    QString label;
+    std::function<void()> trigger;
 };
 
 struct PanadapterOverlayMessage {
@@ -31,6 +42,7 @@ struct PanadapterOverlayMessage {
     // overlay per id, so owner re-assertion preserves it. (#4387)
     bool collapsible{false};
     PanadapterOverlayMessageTone tone{PanadapterOverlayMessageTone::Info};
+    QVector<PanadapterOverlayAction> actions;
 };
 
 class PanadapterMessageOverlay : public QWidget {
@@ -68,6 +80,7 @@ private:
     struct Item {
         PanadapterOverlayMessage message;
         QToolButton* closeButton{nullptr};
+        QVector<QPushButton*> actionButtons;
         QRectF currentRect;
         QRectF targetRect;
         qreal opacity{0.0};
@@ -84,6 +97,12 @@ private:
     QSize collapsedCardSizeFor(const PanadapterOverlayMessage& message) const;
     int indexOf(const QString& id) const;
     QToolButton* ensureCloseButton(Item& item);
+    QVector<QRect> actionRects(const PanadapterOverlayMessage& message, int areaWidth) const;
+    int actionsHeight(const PanadapterOverlayMessage& message, int areaWidth) const;
+    int countdownReserve(const PanadapterOverlayMessage& message) const;
+    int actionAreaWidth(const PanadapterOverlayMessage& message, int boxWidth) const;
+    void updateActionButtons(Item& item);
+    void dropActionButtons(Item& item);
     void requestRemove(const QString& id, RemoveReason reason);
     void relayout();
     void tickAnimation();
