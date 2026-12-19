@@ -3878,21 +3878,21 @@ void MainWindow::wirePanDisplayStatus(PanadapterApplet* applet,
 // authoritative values (FFT avg/FPS/weighted, line duration, color gain, black
 // level), sent as the live sliders' commands and never persisted. Kiwi targets
 // skip gain/black/rate, which mean dBm range there.
-int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
+MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
 {
     if (!source || !m_panStack) {
-        return 0;
+        return {};
     }
     SpectrumWidget* src = source->spectrumWidget();
     if (!src) {
-        return 0;
+        return {};
     }
 
     auto& settings = AppSettings::instance();
     // Whether the SOURCE pan is showing Kiwi decides what its waterfall
     // level/rate accessors actually mean — see the waterfall block below.
     const bool srcIsKiwi = kiwiSdrPanDisplaysKiwi(source->panId());
-    int cloned = 0;
+    DisplayClone result;
 
     for (PanadapterApplet* target : m_panStack->allApplets()) {
         if (!target || target == source) {
@@ -3904,6 +3904,9 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         }
         const QString targetPanId = target->panId();
         const bool targetIsKiwi = kiwiSdrPanDisplaysKiwi(targetPanId);
+        // The radio-side values wait for the target's band change to settle
+        // (applyHeldPanDisplayWrites); the rest of the clone applies now.
+        const bool hold = m_radioModel.holdsPanDisplayWrites(targetPanId);
 
         // ── PANADAPTER ────────────────────────────────────────────────────
         dst->setFftHeatMap(src->fftHeatMap());
@@ -3963,26 +3966,31 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         // `display pan set  average=0` — double space, no id — on the wire.
         // requestPanAverage()/requestPanDisplayRates() reject an empty id;
         // weighted-average still needs this guard on its raw command path.
-        if (!targetPanId.isEmpty()) {
-            if (m_radioModel.requestPanAverage(targetPanId, src->fftAverage())) {
-                scheduleClientFftAverageSave(dst->panIndex(), src->fftAverage(), src->fftWeightedAvg());
+        if (hold) {
+            m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::Average, src->fftAverage());
+            m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WeightedAverage,
+                                             src->fftWeightedAvg() ? 1 : 0);
+            m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::FrameRate, src->fftFps());
+        } else {
+            if (!targetPanId.isEmpty()) {
+                if (m_radioModel.requestPanAverage(targetPanId, src->fftAverage())) {
+                    scheduleClientFftAverageSave(dst->panIndex(), src->fftAverage(), src->fftWeightedAvg());
+                }
+                if (!m_radioModel.requestLocalPanWeightedAverage(targetPanId,
+                                                                 src->fftWeightedAvg())) {
+                    m_radioModel.requestPanDisplay(m_radioModel.panadapter(targetPanId),
+                        {PanDisplayField::WeightedAverage, src->fftWeightedAvg()});
+                }
             }
-            if (!m_radioModel.requestLocalPanWeightedAverage(targetPanId,
-                                                             src->fftWeightedAvg())) {
-                m_radioModel.requestPanDisplay(m_radioModel.panadapter(targetPanId),
-                    {PanDisplayField::WeightedAverage, src->fftWeightedAvg()});
+            dst->setFftAverage(src->fftAverage());
+            dst->setFftWeightedAvg(src->fftWeightedAvg());
+            // The widget is the restore target while the throttle holds the cap.
+            dst->setFftFps(src->fftFps());
+            scheduleClientFftFpsSave(dst->panIndex(), src->fftFps());
+            if (!m_adaptiveThrottleActive) {
+                m_radioModel.requestPanDisplayRates(targetPanId, src->fftFps(),
+                                                    /*wfMs=*/0);
             }
-        }
-        dst->setFftAverage(src->fftAverage());
-        dst->setFftWeightedAvg(src->fftWeightedAvg());
-        // Always update the widget's restore target; only ask the radio when the
-        // congestion-aware throttle isn't holding the rates down (same rule as
-        // the FPS slider — otherwise the clone fights the cap).
-        dst->setFftFps(src->fftFps());
-        scheduleClientFftFpsSave(dst->panIndex(), src->fftFps());
-        if (!m_adaptiveThrottleActive) {
-            m_radioModel.requestPanDisplayRates(targetPanId, src->fftFps(),
-                                                /*wfMs=*/0);
         }
 
         // ── Waterfall level/rate controls ─────────────────────────────────
@@ -4005,23 +4013,27 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
             // here, unlike the live handlers: those two are radio-GLOBAL, and
             // the source pan's own toggle already set them to these values.
             // Re-sending them once per target would be the same write N times.
-            dst->setWfColorGain(src->wfColorGain());
-            dst->setWfBlackLevel(src->wfBlackLevel());
-            m_radioModel.setWaterfallColorGainFor(targetPanId, src->wfColorGain(),
-                                                 dst->wfAutoBlack());
-            m_radioModel.setWaterfallBlackLevelFor(targetPanId, src->wfBlackLevel());
-            // Clamp like the slider path does (applyWaterfallLineDuration).
-            // The source value came through the same clamp today, so this is
-            // belt-and-braces — but the two paths should not disagree about
-            // what a legal rate is.
             const int wfRate = std::clamp(src->wfLineDuration(),
                                           AetherSDR::WaterfallRate::kMin,
                                           AetherSDR::WaterfallRate::kMax);
-            dst->setWfLineDuration(wfRate);
-            scheduleClientWaterfallRateSave(dst->panIndex(), wfRate);
-            if (!m_adaptiveThrottleActive) {
-                m_radioModel.requestPanDisplayRates(targetPanId, /*fps=*/0,
-                                                    wfRate);
+            if (hold) {
+                m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WaterfallColorGain,
+                                                 src->wfColorGain());
+                m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WaterfallBlackLevel,
+                                                 src->wfBlackLevel());
+                m_radioModel.holdPanDisplayWrite(targetPanId, PanDisplayField::WaterfallRate, wfRate);
+            } else {
+                dst->setWfColorGain(src->wfColorGain());
+                dst->setWfBlackLevel(src->wfBlackLevel());
+                m_radioModel.setWaterfallColorGainFor(targetPanId, src->wfColorGain(),
+                                                     dst->wfAutoBlack());
+                m_radioModel.setWaterfallBlackLevelFor(targetPanId, src->wfBlackLevel());
+                dst->setWfLineDuration(wfRate);
+                scheduleClientWaterfallRateSave(dst->panIndex(), wfRate);
+                if (!m_adaptiveThrottleActive) {
+                    m_radioModel.requestPanDisplayRates(targetPanId, /*fps=*/0,
+                                                        wfRate);
+                }
             }
         }
 
@@ -4030,19 +4042,7 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         // WF ceiling/floor/rate on a pan displaying Kiwi. The Flex sync first is
         // safe: syncDisplaySettings() blocks signals and the Kiwi dBm span is
         // re-read from the profile.
-        if (SpectrumOverlayMenu* dstMenu = dst->overlayMenu()) {
-            dstMenu->syncDisplaySettings(
-                dst->fftAverage(), dst->fftFps(),
-                static_cast<int>(dst->fftFillAlpha() * 100.0f),
-                dst->fftWeightedAvg(), dst->fftFillColor(), dst->wfColorGain(),
-                dst->wfBlackLevel(), dst->wfAutoBlack(),
-                dst->wfAutoBlackOffset(), dst->wfLineDuration(),
-                dst->noiseFloorPosition(), dst->noiseFloorEnabled(),
-                dst->fftHeatMap(), dst->wfColorScheme(), dst->showGrid(),
-                dst->fftLineWidth(), dst->wfAutoBlackRadioSide(),
-                dst->spectrumRenderMode(), dst->dssFloorDepth(),
-                dst->dssGain(), dst->fftLineColor(), dst->dssRowSpan());
-        }
+        syncDisplayPanel(dst);
         if (targetIsKiwi) {
             // Re-enter Kiwi control mode over the Flex sync above: restores the
             // dBm labels and the profile's span on WF Ceiling / WF Floor.
@@ -4057,10 +4057,11 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
                 dst->backgroundFillColor(), dst->freqScaleFontPt(),
                 dst->fftSmoothing(), dst->fftDecombHz());
         }
-        ++cloned;
+        ++result.cloned;
+        result.held += hold ? 1 : 0;
     }
 
-    if (cloned > 0) {
+    if (result.cloned > 0) {
         // The two radio-global auto-black flags, sent once after the loop: on a
         // fresh start the source restores them from AppSettings without the
         // change signals, so the radio may still hold defaults. Uses the
@@ -4071,7 +4072,92 @@ int MainWindow::cloneDisplaySettingsToAllPans(PanadapterApplet* source)
         }
         settings.save();
     }
-    return cloned;
+    return result;
+}
+
+void MainWindow::syncDisplayPanel(SpectrumWidget* sw)
+{
+    if (SpectrumOverlayMenu* menu = sw->overlayMenu()) {
+        menu->syncDisplaySettings(
+            sw->fftAverage(), sw->fftFps(),
+            static_cast<int>(sw->fftFillAlpha() * 100.0f),
+            sw->fftWeightedAvg(), sw->fftFillColor(), sw->wfColorGain(),
+            sw->wfBlackLevel(), sw->wfAutoBlack(),
+            sw->wfAutoBlackOffset(), sw->wfLineDuration(),
+            sw->noiseFloorPosition(), sw->noiseFloorEnabled(),
+            sw->fftHeatMap(), sw->wfColorScheme(), sw->showGrid(),
+            sw->fftLineWidth(), sw->wfAutoBlackRadioSide(),
+            sw->spectrumRenderMode(), sw->dssFloorDepth(),
+            sw->dssGain(), sw->fftLineColor(), sw->dssRowSpan());
+    }
+}
+
+// What Link Rates and Clone held for this pan during its band change, sent to
+// the new band as the operator's request by the live controls' rules as they
+// stand now: the model has dropped every field the operator edited on this pan
+// since, a profile load in progress is newer than all of it, and a pan that
+// shows a Kiwi waterfall keeps its own waterfall controls.
+void MainWindow::applyHeldPanDisplayWrites(const QString& panId)
+{
+    const QHash<PanDisplayField, int> held = m_radioModel.takeHeldPanDisplayWrites(panId);
+    if (held.isEmpty() || profileLoadRadioStateWritesHeld()) {
+        return;
+    }
+    PanadapterApplet* applet = m_panStack ? m_panStack->panadapter(panId) : nullptr;
+    SpectrumWidget* sw = applet ? applet->spectrumWidget() : nullptr;
+    if (!sw) {
+        return;
+    }
+    const bool kiwi = kiwiSdrPanDisplaysKiwi(panId);
+    const auto value = [&held, kiwi](PanDisplayField field) -> std::optional<int> {
+        const bool waterfall = field == PanDisplayField::WaterfallRate
+            || field == PanDisplayField::WaterfallColorGain || field == PanDisplayField::WaterfallBlackLevel;
+        if ((waterfall && kiwi) || !held.contains(field)) {
+            return std::nullopt;
+        }
+        return held.value(field);
+    };
+    const std::optional<int> fps = value(PanDisplayField::FrameRate);
+    const std::optional<int> wfRate = value(PanDisplayField::WaterfallRate);
+    if (fps) {
+        sw->setFftFps(*fps);
+        scheduleClientFftFpsSave(sw->panIndex(), *fps);
+    }
+    if (wfRate) {
+        sw->setWfLineDuration(*wfRate);
+        scheduleClientWaterfallRateSave(sw->panIndex(), *wfRate);
+    }
+    // While throttled the widget is the restore target and the cap stays on.
+    if ((fps || wfRate) && !m_adaptiveThrottleActive) {
+        m_radioModel.requestPanDisplayRates(panId, fps.value_or(0), wfRate.value_or(0));
+    }
+    if (const std::optional<int> average = value(PanDisplayField::Average)) {
+        sw->setFftAverage(*average);
+        if (m_radioModel.requestPanAverage(panId, *average)) {
+            scheduleClientFftAverageSave(sw->panIndex(), *average, sw->fftWeightedAvg());
+        }
+    }
+    if (const std::optional<int> weighted = value(PanDisplayField::WeightedAverage)) {
+        sw->setFftWeightedAvg(*weighted != 0);
+        if (!m_radioModel.requestLocalPanWeightedAverage(panId, *weighted != 0)) {
+            m_radioModel.requestPanDisplay(m_radioModel.panadapter(panId),
+                {PanDisplayField::WeightedAverage, *weighted != 0});
+        }
+    }
+    const std::optional<int> gain = value(PanDisplayField::WaterfallColorGain);
+    const std::optional<int> black = value(PanDisplayField::WaterfallBlackLevel);
+    if (gain) {
+        sw->setWfColorGain(*gain);
+        m_radioModel.setWaterfallColorGainFor(panId, *gain, sw->wfAutoBlack());
+    }
+    if (black) {
+        sw->setWfBlackLevel(*black);
+        m_radioModel.setWaterfallBlackLevelFor(panId, *black);
+    }
+    // Gain and black level do not refresh the panel themselves.
+    if (gain || black) {
+        syncDisplayPanel(sw);
+    }
 }
 
 void MainWindow::selectBand(const QString& panId, const QString& bandName, double freqMhz,
@@ -5245,6 +5331,13 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             if (!tsw) {
                 continue;
             }
+            // A linked pan changing band takes the move when the change
+            // settles; this pan's own move replaces anything held for it.
+            if (target == applet) {
+                m_radioModel.supersedeHeldPanDisplayWrite(target->panId(), PanDisplayField::FrameRate);
+            } else if (m_radioModel.holdPanDisplayWrite(target->panId(), PanDisplayField::FrameRate, v)) {
+                continue;
+            }
             tsw->setFftFps(v);  // always update restore target for when throttle lifts
             // The operator's value, saved before the throttle test: the adaptive
             // cap is transient and must not decide what is remembered.
@@ -5368,6 +5461,12 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         for (auto* target : displayRateTargets(applet)) {
             auto* tsw = target->spectrumWidget();
             if (!tsw || (target != applet && kiwiSdrPanDisplaysKiwi(target->panId()))) {
+                continue;
+            }
+            if (target == applet) {
+                m_radioModel.supersedeHeldPanDisplayWrite(target->panId(), PanDisplayField::WaterfallRate);
+            } else if (m_radioModel.holdPanDisplayWrite(target->panId(), PanDisplayField::WaterfallRate,
+                                                        clampedRate)) {
                 continue;
             }
             tsw->setWfLineDuration(clampedRate);
@@ -5544,6 +5643,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         sw->setWfLineDuration(100);
         scheduleClientWaterfallRateSave(sw->panIndex(), 100);
         scheduleClientFftFpsSave(sw->panIndex(), 25);
+        // The reset replaces rates held for this pan, throttled or not.
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::FrameRate);
+        m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallRate);
         sw->setWfBlankerEnabled(false);
         sw->setWfBlankerThreshold(1.15f);
         sw->setWfBlankerMode(0);
@@ -5634,7 +5736,7 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     });
     connect(menu, &SpectrumOverlayMenu::displaySettingsCloneRequested,
             this, [this, applet, sw] {
-        const int cloned = cloneDisplaySettingsToAllPans(applet);
+        const DisplayClone clone = cloneDisplaySettingsToAllPans(applet);
 
         // Feedback on the source pan: the operator is looking at THIS panel, and
         // with a single pan open (or every other pan floated off-screen) a silent
@@ -5643,9 +5745,14 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
         message.id = QStringLiteral("display.clone-to-all-pans");
         message.timeoutMs = 4000;
         message.dismissible = true;
-        if (cloned > 0) {
+        if (clone.cloned > 0) {
             message.title = tr("Display settings cloned");
-            message.detail = tr("Applied to %n other panadapter(s).", nullptr, cloned);
+            message.detail = tr("Applied to %n other panadapter(s).", nullptr, clone.cloned);
+            if (clone.held > 0) {
+                message.detail += QLatin1Char(' ')
+                    + tr("Radio display values wait on %n panadapter(s) until the band change "
+                         "finishes.", nullptr, clone.held);
+            }
             message.tone = PanadapterOverlayMessageTone::Info;
         } else {
             message.title = tr("Nothing to clone");

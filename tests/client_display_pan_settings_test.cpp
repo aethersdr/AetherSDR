@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <limits>
 
 using namespace AetherSDR;
@@ -66,6 +67,22 @@ static bool followsWithin(const QString& text, const char* first,
     const qsizetype a = text.indexOf(QLatin1String(first));
     const qsizetype b = a < 0 ? -1 : text.indexOf(QLatin1String(second), a);
     return a >= 0 && b > a && b - a < maxGap;
+}
+
+// The block that opens at the first '{' at or after `from`, braces included;
+// empty when there is none.
+static QString blockAt(const QString& text, qsizetype from)
+{
+    const qsizetype open = from < 0 ? -1 : text.indexOf(QLatin1Char('{'), from);
+    int depth = 0;
+    for (qsizetype i = open; open >= 0 && i < text.size(); ++i) {
+        if (text.at(i) == QLatin1Char('{')) {
+            ++depth;
+        } else if (text.at(i) == QLatin1Char('}') && --depth == 0) {
+            return text.mid(open, i - open + 1);
+        }
+    }
+    return {};
 }
 
 static bool sameRange(const std::optional<CDS::DbmRange>& got, float min, float max)
@@ -520,6 +537,116 @@ int main(int argc, char** argv)
         check(followsWithin(wiring, "const auto applyWaterfallLineDuration = [this, applet, sw](int rate) {",
                             "for (auto* target : displayRateTargets(applet)) {", 2500),
               "the waterfall rate applies to every pan displayRateTargets() returns");
+        // #7578: a write to a pan whose band change is in flight is held and
+        // applied when it settles. Each Link loop holds a non-source target
+        // before touching its widget or the radio, and the source's own move
+        // supersedes what was held for it.
+        const auto linkLoop = [&wiring](const char* handler) {
+            const QString body = blockAt(wiring, wiring.indexOf(QLatin1String(handler)));
+            return blockAt(body, body.indexOf(QLatin1String("for (auto* target : displayRateTargets(applet))")));
+        };
+        const auto holdsFirst = [](const QString& loop, const char* field, const char* value, const char* widget) {
+            const QString supersede = QStringLiteral("if (target == applet) {\n                "
+                "m_radioModel.supersedeHeldPanDisplayWrite(target->panId(), PanDisplayField::%1);").arg(QLatin1String(field));
+            const qsizetype hold = loop.indexOf(QStringLiteral("} else if (m_radioModel.holdPanDisplayWrite(target->panId(), "
+                "PanDisplayField::%1,").arg(QLatin1String(field)));
+            const qsizetype heldBlock = loop.indexOf(QLatin1String(value), hold);
+            const QString skip = blockAt(loop, heldBlock);
+            const qsizetype set = loop.indexOf(QLatin1String(widget));
+            const qsizetype request = loop.indexOf(QLatin1String("m_radioModel.requestPanDisplayRates("));
+            return loop.contains(supersede) && hold > 0 && heldBlock > hold
+                && skip.simplified() == QLatin1String("{ continue; }")
+                && hold < set && set < request;
+        };
+        check(holdsFirst(linkLoop("connect(menu, &SpectrumOverlayMenu::fftFpsChanged,"),
+                         "FrameRate", "v)) {", "tsw->setFftFps(v);"),
+              "Link Rates holds the FPS for a pan whose band change is in flight");
+        check(holdsFirst(linkLoop("const auto applyWaterfallLineDuration = [this, applet, sw](int rate) {"),
+                         "WaterfallRate", "clampedRate)) {", "tsw->setWfLineDuration(clampedRate);"),
+              "Link Rates holds the waterfall rate for a pan whose band change is in flight");
+
+        // Clone: every radio-side write sits in the live branch of one of the
+        // two `if (hold)` blocks, and the held branches only hold.
+        const QString clone = blockAt(wiring, wiring.indexOf(QLatin1String(
+            "MainWindow::DisplayClone MainWindow::cloneDisplaySettingsToAllPans(")));
+        check(clone.contains(QLatin1String("const bool hold = m_radioModel.holdsPanDisplayWrites(targetPanId);")),
+              "Clone asks the model whether the target's radio-side values must wait");
+        QString outsideLive = clone;
+        QStringList held;
+        QStringList live;
+        for (qsizetype at = clone.indexOf(QLatin1String("if (hold) {")); at >= 0;
+             at = clone.indexOf(QLatin1String("if (hold) {"), at + 1)) {
+            const QString holdBlock = blockAt(clone, at);
+            const qsizetype elseAt = clone.indexOf(holdBlock, at) + holdBlock.size();
+            const QString liveBlock = clone.mid(elseAt).trimmed().startsWith(QLatin1String("else {"))
+                ? blockAt(clone, elseAt) : QString();
+            held.append(holdBlock);
+            live.append(liveBlock);
+            if (!liveBlock.isEmpty()) {
+                outsideLive.remove(liveBlock);
+            }
+        }
+        // Code tokens only: the clone's comments name these calls too.
+        outsideLive.remove(QRegularExpression(QStringLiteral("//[^\\n]*")));
+        const auto holdsOnly = [](const QString& block, std::initializer_list<const char*> fields) {
+            bool ok = !block.isEmpty() && !block.contains(QLatin1String("request"))
+                && !block.contains(QLatin1String("setWaterfall")) && !block.contains(QLatin1String("dst->"));
+            for (const char* field : fields) {
+                ok = ok && block.contains(QStringLiteral("m_radioModel.holdPanDisplayWrite(targetPanId, "
+                    "PanDisplayField::%1,").arg(QLatin1String(field)));
+            }
+            return ok;
+        };
+        check(held.size() == 2 && live.size() == 2,
+              "Clone has two hold blocks, each with a live branch");
+        check(held.size() == 2 && holdsOnly(held.at(0), {"Average", "WeightedAverage", "FrameRate"})
+                  && holdsOnly(held.at(1), {"WaterfallColorGain", "WaterfallBlackLevel", "WaterfallRate"}),
+              "Clone holds FFT FPS, averaging, waterfall rate, gain and black level, and only holds");
+        check(live.size() == 2 && live.at(0).contains(QLatin1String("m_radioModel.requestPanAverage(targetPanId,"))
+                  && live.at(0).contains(QLatin1String("{PanDisplayField::WeightedAverage, src->fftWeightedAvg()}"))
+                  && live.at(0).contains(QLatin1String("m_radioModel.requestPanDisplayRates(targetPanId, src->fftFps(),"))
+                  && live.at(1).contains(QLatin1String("m_radioModel.setWaterfallColorGainFor(targetPanId,"))
+                  && live.at(1).contains(QLatin1String("m_radioModel.setWaterfallBlackLevelFor(targetPanId,"))
+                  && live.at(1).contains(QLatin1String("m_radioModel.requestPanDisplayRates(targetPanId, /*fps=*/0,")),
+              "Clone's live branches carry its radio-side writes");
+        check(!outsideLive.contains(QLatin1String("requestPanAverage("))
+                  && !outsideLive.contains(QLatin1String("requestPanDisplayRates("))
+                  && !outsideLive.contains(QLatin1String("PanDisplayField::WeightedAverage, src"))
+                  && !outsideLive.contains(QLatin1String("setWaterfallColorGainFor("))
+                  && !outsideLive.contains(QLatin1String("setWaterfallBlackLevelFor(")),
+              "Clone sends no radio-side value outside the live branches");
+        check(clone.contains(QLatin1String("result.held += hold ? 1 : 0;"))
+                  && followsWithin(wiring, "if (clone.held > 0) {",
+                                   "Radio display values wait on %n panadapter(s) until the band change ", 300),
+              "Clone's confirmation says how many pans are still waiting");
+
+        // The release: on settle, before the cap, by the live controls' rules.
+        const QString mainWindow = readSource("src/gui/MainWindow.cpp");
+        const QString settle = blockAt(mainWindow, mainWindow.indexOf(QLatin1String(
+            "connect(&m_radioModel, &RadioModel::panBandSettled,")));
+        check(settle.indexOf(QLatin1String("applyHeldPanDisplayWrites(panId);")) >= 0
+                  && settle.indexOf(QLatin1String("applyHeldPanDisplayWrites(panId);"))
+                      < settle.indexOf(QLatin1String("m_radioModel.sendAdaptiveCapToPan(")),
+              "a settled band change applies the held writes, then the cap");
+        const QString apply = blockAt(wiring, wiring.indexOf(QLatin1String(
+            "void MainWindow::applyHeldPanDisplayWrites(const QString& panId)")));
+        check(apply.contains(QLatin1String("m_radioModel.takeHeldPanDisplayWrites(panId)"))
+                  && apply.contains(QLatin1String("if (held.isEmpty() || profileLoadRadioStateWritesHeld()) {\n"
+                                                  "        return;"))
+                  && apply.contains(QLatin1String("if ((waterfall && kiwi) || !held.contains(field)) {"))
+                  && apply.contains(QLatin1String("if ((fps || wfRate) && !m_adaptiveThrottleActive) {\n"
+                                                  "        m_radioModel.requestPanDisplayRates(panId,"))
+                  && apply.contains(QLatin1String("m_radioModel.requestPanAverage(panId, *average)"))
+                  && apply.contains(QLatin1String("m_radioModel.setWaterfallColorGainFor(panId, *gain,"))
+                  && apply.contains(QLatin1String("m_radioModel.setWaterfallBlackLevelFor(panId, *black)")),
+              "the held writes go out under the profile-load, throttle and Kiwi rules");
+        const QString reset = blockAt(wiring, wiring.indexOf(QLatin1String(
+            "connect(menu, &SpectrumOverlayMenu::displaySettingsReset,")));
+        check(reset.contains(QLatin1String(
+                  "m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::FrameRate);"))
+                  && reset.contains(QLatin1String(
+                      "m_radioModel.supersedeHeldPanDisplayWrite(applet->panId(), PanDisplayField::WaterfallRate);")),
+              "Reset to Defaults supersedes the rates held for its pan");
 
         // The dBm range: both operator gestures adopt, both primes restore.
         check(wiring.count(QStringLiteral("adoptClientOwnedDbmRange(applet->panId()")) >= 3,

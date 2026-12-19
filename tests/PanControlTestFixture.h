@@ -30,6 +30,7 @@ public:
     static void retire(RadioModel& radio, const QString& id) { radio.retireDisplayResource(id); }
     static void settle(RadioModel& radio) { radio.settlePanCreations(); }
     static void newSession(RadioModel& radio) { ++radio.m_sessionGeneration; radio.settlePanCreations(); }
+    static void disconnected(RadioModel& radio) { radio.onDisconnected(); }
     static void resetAudio(RadioModel& radio) { radio.resetAudioControls(); }
     static int pendingAudio(const RadioModel& radio) { return radio.m_audioPending.size(); }
     static void audioTransport(RadioModel& radio, RadioConnection& connection, FlexBackend& backend,

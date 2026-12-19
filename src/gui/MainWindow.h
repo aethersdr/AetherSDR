@@ -969,11 +969,16 @@ private:
     void wirePureSignalApplet(AetherSDR::IRadioBackend* backend);
     void noteBandRecallForPan(const QString& panId);
     void wirePanadapter(PanadapterApplet* applet);
-    // Display panel → "Clone to all Pans". Copies every Display setting from
-    // `source` onto every other open panadapter (client-side appearance via the
-    // SpectrumWidget setters that persist it, radio-authoritative values via the
-    // same commands the live sliders send). Returns how many pans were written.
-    int cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Display panel → "Clone to all Pans": every Display setting from `source`
+    // onto every other open pan, radio-side values by the live sliders' commands.
+    // A pan whose band change is in flight takes its radio-side values when the
+    // change settles; `held` counts those pans among the `cloned` ones.
+    struct DisplayClone { int cloned{0}; int held{0}; };
+    DisplayClone cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Applies what Link Rates and Clone held for a pan, by the live controls'
+    // rules, once its band change settles.
+    void applyHeldPanDisplayWrites(const QString& panId);
+    void syncDisplayPanel(SpectrumWidget* sw);
     AetherSDR::DeferredSettingsWrites m_pendingDisplayWrites;
     // The waterfall rate, only where the backend declares the client the owner.
     bool clientPersistsWaterfallRate() const;
