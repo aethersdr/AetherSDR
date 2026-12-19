@@ -106,13 +106,22 @@ void testStateAndFaultAnnouncements()
     reportState(QStringLiteral("IDLE"));
     QTest::qWait(150);
     reportState(QStringLiteral("OPERATE"));
-    QTest::qWait(150);
+    QTest::qWait(600);
     report("idle and operate share one polite announcement",
            ampAnnouncements == decltype(ampAnnouncements){
                {QStringLiteral("Amplifier operating"), Politeness::Polite}});
 
+    for (int i = 0; i < 3; ++i) {
+        reportState(QStringLiteral("TRANSMIT_A"));
+        QTest::qWait(150);
+        reportState(QStringLiteral("OPERATE"));
+        QTest::qWait(150);
+    }
+    QTest::qWait(450);
+    report("short CW transitions stay quiet", ampAnnouncements.size() == 1);
+
     reportState(QStringLiteral("TRANSMIT_B"));
-    QTest::qWait(150);
+    QTest::qWait(600);
     report("the transmitted port is announced",
            ampAnnouncements.size() == 2 && ampAnnouncements.constLast() ==
                qMakePair(QStringLiteral("Amplifier transmitting on port B"), Politeness::Polite));
@@ -132,8 +141,15 @@ void testStateAndFaultAnnouncements()
     QTest::qWait(150);
     report("duplicate frames and clearing text during a standing fault stay quiet", ampAnnouncements.size() == 3);
 
+    for (int i = 0; i < 3; ++i) {
+        reportState(QStringLiteral("STANDBY"));
+        QTest::qWait(300);
+        reportState(QStringLiteral("FAULT"));
+        QTest::qWait(150);
+    }
+    report("a flapping fault does not announce recovery or interrupt again", ampAnnouncements.size() == 3);
     reportState(QStringLiteral("STANDBY"));
-    QTest::qWait(150);
+    QTest::qWait(600);
     reportState(QStringLiteral("FAULT"));
     QTest::qWait(150);
     report("a later fault without alert text still announces the fault word",
@@ -150,7 +166,7 @@ void testStateAndFaultAnnouncements()
     report("removal forgets the old state", model.stateText().isEmpty());
     ampAnnouncements.clear();
     reportState(QStringLiteral("IDLE"));
-    QTest::qWait(150);
+    QTest::qWait(600);
     report("returning with the same state is announced", ampAnnouncements.size() == 1);
     emit connection.alertChanged(QStringLiteral("High temperature"));
     QTest::qWait(150);
@@ -160,6 +176,14 @@ void testStateAndFaultAnnouncements()
     emit connection.alertChanged(QString());
     QTest::qWait(150);
     report("a cleared alert does not claim recovery", ampAnnouncements.size() == 2);
+    emit connection.alertChanged(QStringLiteral("High temperature"));
+    QTest::qWait(150);
+    report("a repeated alert before settled recovery stays quiet", ampAnnouncements.size() == 2);
+    emit connection.alertChanged(QStringLiteral("SWR protection"));
+    QTest::qWait(150);
+    report("a different protection fault interrupts promptly", ampAnnouncements.size() == 3
+        && ampAnnouncements.constLast() == qMakePair(
+            QStringLiteral("Amplifier reports SWR protection"), Politeness::Assertive));
 }
 
 QPushButton* tempButton(AmpApplet& applet)

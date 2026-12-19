@@ -556,8 +556,7 @@ void AmpApplet::buildUI()
     m_labelTimer.start();
 
     m_announcementTimer.setSingleShot(true);
-    constexpr int kAccessibilityAnnouncementIntervalMs = 100;
-    m_announcementTimer.setInterval(kAccessibilityAnnouncementIntervalMs);
+    m_announcementTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_announcementTimer, &QTimer::timeout, this, &AmpApplet::announceState);
 
 
@@ -1052,10 +1051,20 @@ void AmpApplet::setAlertText(const QString& text)
 
 void AmpApplet::scheduleStateAnnouncement()
 {
-    // The state word and its protection message can arrive separately.
-    if (QAccessible::isActive() && !m_announcementTimer.isActive()) {
-        m_announcementTimer.start();
+    m_announcementTimer.stop();
+    if (!QAccessible::isActive()) {
+        return;
     }
+    if (!m_alertOverlay->text().isEmpty()) {
+        announceState();
+        return;
+    }
+    // Allow a bare FAULT a short window for its detail. Routine speech
+    // waits for a stable state so CW keying and fault chatter stay quiet.
+    constexpr int kFaultDetailMs = 100;
+    constexpr int kSettledStateMs = 500;
+    m_announcementTimer.start(m_stateWord == QLatin1String("FAULT")
+                                  ? kFaultDetailMs : kSettledStateMs);
 }
 
 void AmpApplet::announceState()
@@ -1083,24 +1092,22 @@ void AmpApplet::announceState()
         message = tr("Amplifier operating");
     }
 
-    m_announcedFault = fault;
-    if (message == m_lastAnnouncement) {
+    if (message.isEmpty() || message == m_lastAnnouncement) {
         return;
     }
+    m_announcedFault = fault;
     m_lastAnnouncement = message;
-    if (!message.isEmpty()) {
-        QWidget* target = window();
-        while (!target->isVisible() && target->parentWidget()) {
-            target = target->parentWidget()->window();
-        }
-        if (!target->isVisible() && QApplication::activeWindow()) {
-            target = QApplication::activeWindow();
-        }
-        QAccessibleAnnouncementEvent event(target, message);
-        using Politeness = QAccessible::AnnouncementPoliteness;
-        event.setPoliteness(fault ? Politeness::Assertive : Politeness::Polite);
-        QAccessible::updateAccessibility(&event);
+    QWidget* target = window();
+    while (!target->isVisible() && target->parentWidget()) {
+        target = target->parentWidget()->window();
     }
+    if (!target->isVisible() && QApplication::activeWindow()) {
+        target = QApplication::activeWindow();
+    }
+    QAccessibleAnnouncementEvent event(target, message);
+    using Politeness = QAccessible::AnnouncementPoliteness;
+    event.setPoliteness(fault ? Politeness::Assertive : Politeness::Polite);
+    QAccessible::updateAccessibility(&event);
 }
 
 // ── Port strips ─────────────────────────────────────────────────────────────
@@ -1603,6 +1610,11 @@ void AmpApplet::setState(const QString& state)
     // hiding the cell that would have said FAULT behind the banner.
     const QString word = state.trimmed().toUpper();
     if (word == m_stateWord) return;
+    if (m_stateWord == QLatin1String("FAULT") && m_announcementTimer.isActive()) {
+        // Even a brief trip must be heard if it cleared before detail arrived.
+        m_announcementTimer.stop();
+        announceState();
+    }
     m_stateWord = word;
     m_standby = (m_stateWord == QLatin1String("STANDBY"));
     m_operating = (m_stateWord == QLatin1String("IDLE")
