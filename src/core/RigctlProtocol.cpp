@@ -836,7 +836,7 @@ QString RigctlProtocol::cmdGetFreq(const QString& vfo)
     auto* slice = takeVfoPrefix(parts);
     if (!slice) return rprt(-8);  // RIG_ENAVAIL
 
-    auto hz = static_cast<long long>(slice->frequency() * 1e6);
+    const auto hz = static_cast<long long>(std::round(slice->frequency() * 1e6));
     if (m_extended)
         return QStringLiteral("get_freq:\nFrequency: %1\n").arg(hz) + rprt(0);
     return QStringLiteral("%1\n").arg(hz);

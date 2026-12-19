@@ -9213,6 +9213,14 @@ target_link_libraries(rigctl_mode_list_rprt_test PRIVATE
     aethercore Qt6::Core Qt6::Network)
 add_test(NAME rigctl_mode_list_rprt_test COMMAND rigctl_mode_list_rprt_test)
 
+# rigctl `f` answers the nearest Hz, not the truncated one, for a slice whose
+# stepped frequency sits a hair below it. Stub backend, no socket, nothing keyed.
+add_executable(rigctl_get_freq_round_test tests/rigctl_get_freq_round_test.cpp)
+target_include_directories(rigctl_get_freq_round_test PRIVATE src tests)
+target_link_libraries(rigctl_get_freq_round_test PRIVATE
+    aethercore Qt6::Core Qt6::Network)
+add_test(NAME rigctl_get_freq_round_test COMMAND rigctl_get_freq_round_test)
+
 # MON and VOX on the rigctl and TCI roads refuse where the radio declares no
 # txMonitorControl / voxControl. Injected backend, no socket, nothing keyed.
 add_executable(mon_vox_roads_test tests/mon_vox_roads_test.cpp)
