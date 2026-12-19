@@ -38,10 +38,11 @@ public:
     {
         return stream.m_pendingRxStreams.size();
     }
-    static qsizetype historicalStreams(const PanadapterStream& stream)
+    static qsizetype trackedStreams(const PanadapterStream& stream)
     {
         return stream.m_streamStats.size();
     }
+    static constexpr int streamCapacity() { return PanadapterStream::kMaxTrackedStreams; }
 };
 }
 using namespace AetherSDR;
@@ -401,14 +402,15 @@ int main(int argc, char** argv)
     }
     {
         PanadapterStream stream;
-        for (quint32 id = 0; id < 4096; ++id) {
+        constexpr int capacity = VitaSequenceLossLogTestAccess::streamCapacity();
+        for (quint32 id = 0; id < static_cast<quint32>(capacity + 2); ++id) {
             QByteArray incoming = packet(0, 0x8002, QByteArray(4, '\0'));
             qToBigEndian<quint32>(id, reinterpret_cast<uchar*>(incoming.data()) + 4);
             VitaSequenceLossLogTestAccess::feed(stream, incoming, 0);
         }
-        check(VitaSequenceLossLogTestAccess::historicalStreams(stream) == 4096
+        check(VitaSequenceLossLogTestAccess::trackedStreams(stream) == capacity
                   && VitaSequenceLossLogTestAccess::pendingStreams(stream) == 0,
-              "historical in-order streams never enter the reorder timer work set");
+              "bounded in-order streams never enter the reorder timer work set");
         VitaSequenceLossLogTestAccess::feed(stream, packet(0, 0x0123, pcm(0, false)), 0);
         VitaSequenceLossLogTestAccess::feed(stream, packet(2, 0x0123, pcm(2, false)), 1);
         check(VitaSequenceLossLogTestAccess::pendingStreams(stream) == 1,
