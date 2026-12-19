@@ -32,16 +32,17 @@ ThumbDV units.
 
 ## Setup
 
-Open **Tools → Waveforms...** and find the **D-STAR** card under **Local Digital Voice**.
+Open **Tools → AetherModem...** and select **D-STAR**.
 
 | Control | What it does |
 |---|---|
-| **ThumbDV device** | Pick the ThumbDV's serial port, or type it (for example `COM3`, `/dev/ttyUSB0`, `/dev/cu.usbserial-…`). **Refresh** rescans. On Linux the stable `/dev/serial/by-id/…` name is preferred. |
-| **Auto-start** | Start the D-STAR service automatically. |
-| **Station and routing** | **MYCALL**, **Suffix**, **URCALL**, **RPT1**, **RPT2** and a 20-character **Message**. |
-| **Advanced** | The helper's executable path. Leave it blank to use the bundled helper. |
+| **ThumbDV device** | Pick the port for your ThumbDV. If it appears as **FT230X Basic UART** or another generic name, select it to run verification. **Refresh** rescans. On Linux the stable `/dev/serial/by-id/…` name is preferred. |
+| **Autostart at launch** | Start the D-STAR service automatically. |
+| **Station & Route** | Set **MYCALL**, **Suffix**, and the routing fields. |
+| **Advanced route details** | Set **Executable** to use a different helper. Leave it blank to use the bundled helper. |
 
-- AetherSDR automatically selects a ThumbDV after it acknowledges reset and reports an AMBE-3000 product ID. USB information helps AetherSDR find ports to check. The same reset and product-ID checks apply when you start D-STAR with a manually selected port and when the helper reconnects.
+- Automatic detection checks ports identified as ThumbDV, DV3000 or USB-3000. AetherSDR saves an automatic selection only after the device acknowledges reset and reports an AMBE-3000 product ID.
+- A port you select manually is saved immediately and then checked. If it shows **(not verified)**, select the correct port. AetherSDR checks the saved port again at each launch. The same reset and product-ID checks apply when starting D-STAR and when the helper reconnects.
 - **MYCALL** defaults to the radio's callsign. It must be 3–8 letters and digits, containing at least one of each. Suffix, routing and message fields are checked before the helper starts, so a malformed header is never transmitted.
 - The default route is **CQCQCQ / DIRECT / DIRECT** (URCALL / RPT1 / RPT2).
 
