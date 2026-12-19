@@ -61,6 +61,8 @@ public:
     // in `out` is preserved.  Returns true if any non-zero samples were
     // mixed (useful for skipping clamp work in callers).
     bool process(float* out, int frames) noexcept;
+    // Mono output receives the average of the panned left and right samples.
+    bool process(float* out, int frames, int channels) noexcept;
 
     // Reset state machine to idle (e.g., on disconnect).  Audio-thread.
     void reset() noexcept;

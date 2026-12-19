@@ -118,6 +118,10 @@ There is no DAX audio driver on Windows.
 1. Connect the program through the [TCI Server](./tci-server.md), which carries audio as well as CAT. See [WSJT-X Integration](./wsjt-x-integration.md).
 2. Or, with a FlexRadio, use FlexRadio's SmartSDR DAX.
 
+### A Bluetooth headset in hands-free mode
+
+When Windows reports a headset's hands-free (HFP) output as mono, AetherSDR plays receive audio, CW sidetone, Quindar, QSO recording playback, the Pudu monitor, the WAV player and the WFM audio output on it in mono, mixing the left and right channels at equal level, so a slice or sidetone panned hard to one side is quieter than on a stereo output.
+
 ### A logging or digital-mode program cannot find AetherSDR's serial port
 
 Windows has no CAT virtual serial ports.

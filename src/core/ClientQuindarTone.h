@@ -105,14 +105,14 @@ public:
     // Local sidetone fill.  Called from the dedicated QuindarLocalSink
     // each audio block so the operator hears the tone the moment MOX
     // is hit — Quindar must always be locally audible whenever it's
-    // overlaying the TX stream.  Writes to the stereo float32 output
+    // overlaying the TX stream.  Writes to the mono or stereo float32 output
     // buffer using independent local-rate phase state (separate from
     // process(), which runs in the fixed 48 kHz TX DSP domain).  When the
     // atomic phase is Idle or Live, leaves the buffer as zeros.  Never
     // mutates the atomic phase — the TX-path process() is the source
     // of truth for transitions; this path just mirrors them.
-    void  processSidetone(float* stereoOut, int frames,
-                          double sidetoneSampleRate) noexcept;
+    void  processSidetone(float* output, int frames,
+                          double sidetoneSampleRate, int channels) noexcept;
 
     void  reset() noexcept;
 

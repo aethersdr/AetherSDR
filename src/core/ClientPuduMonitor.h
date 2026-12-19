@@ -54,9 +54,8 @@ public:
     // UI-thread auto-stop handler once the 30-s cap is reached.
     void feedTxPostDsp(const QByteArray& int16stereo) noexcept;
 
-    // Sample-rate / channel-count assumed throughout the class.  Kept
-    // as constants so the WAV writer and playback chunk sizes can
-    // reference them directly.
+    // Layout of the recorded buffer and the WAV file.  Playback converts it
+    // to the sink's rate, channel count and sample format.
     static constexpr int kSampleRate  = 24000;
     static constexpr int kChannels    = 2;
     static constexpr int kBytesPerFrame = kChannels * 2;
@@ -108,7 +107,7 @@ private:
     // timer cadence — sink's pull-mode consumes at its native rate,
     // which means macOS/Windows CoreAudio/WASAPI glitches from
     // timer jitter go away.  m_playPcm holds the full captured
-    // buffer pre-converted to the sink's preferred rate.
+    // buffer pre-converted to the sink's rate, channels and format.
     QAudioSink*            m_playSink{nullptr};
     QPointer<QIODevice>    m_playSource;
     QByteArray             m_playPcm;

@@ -296,10 +296,13 @@ void ClientQuindarTone::reset() noexcept
     m_localCurrentPhase = Phase::Idle;
 }
 
-void ClientQuindarTone::processSidetone(float* stereoOut, int frames,
-                                         double sidetoneSampleRate) noexcept
+void ClientQuindarTone::processSidetone(float* output, int frames,
+                                      double sidetoneSampleRate, int channels) noexcept
 {
-    if (!stereoOut || frames <= 0 || sidetoneSampleRate <= 0.0) return;
+    if (!output || frames <= 0 || sidetoneSampleRate <= 0.0
+        || (channels != 1 && channels != 2)) {
+        return;
+    }
     recacheIfDirty();
     if (!m_cached.enabled) {
         m_localCurrentPhase = Phase::Idle;
@@ -425,9 +428,10 @@ void ClientQuindarTone::processSidetone(float* stereoOut, int frames,
         m_localSinePhase += phaseInc;
         if (m_localSinePhase > kTwoPi) m_localSinePhase -= kTwoPi;
 
-        // Mix additively into stereo output (same sample on both channels).
-        stereoOut[f * 2]     += sample;
-        stereoOut[f * 2 + 1] += sample;
+        output[f * channels] += sample;
+        if (channels == 2) {
+            output[f * channels + 1] += sample;
+        }
         ++m_localPhaseFrame;
     }
 }

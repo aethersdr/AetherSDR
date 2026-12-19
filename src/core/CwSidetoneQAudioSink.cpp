@@ -1,6 +1,7 @@
 #include "CwSidetoneQAudioSink.h"
 #include "AudioDeviceNegotiator.h"
 #include "CwSidetoneGenerator.h"
+#include "LocalPlaybackPcm.h"
 #include "LogManager.h"
 
 #include <QAudioFormat>
@@ -50,9 +51,10 @@ bool CwSidetoneQAudioSink::start(const QAudioDevice& device,
     const QList<QAudioFormat> ladder = AudioDeviceNegotiator::formatLadder(
         dev, AudioFormatNegotiator::Direction::Output,
         AudioFormatNegotiator::ResamplerPolicy::RegenerateAtRate);
+    const int channels = AudioDeviceNegotiator::localPlaybackChannels(dev);
     for (const QAudioFormat& cand : ladder) {
         QAudioFormat c = cand;
-        c.setChannelCount(2);
+        c.setChannelCount(channels);
         if (c.sampleFormat() != QAudioFormat::Float && c.sampleFormat() != QAudioFormat::Int16)
             continue;   // the sidetone tick only knows Float / Int16
 
@@ -75,12 +77,13 @@ bool CwSidetoneQAudioSink::start(const QAudioDevice& device,
         break;
     }
     if (chosenRate == 0) {
-        qCWarning(lcAudio) << "CwSidetoneQAudioSink: no supported float/int16-stereo rate on device"
+        qCWarning(lcAudio) << "CwSidetoneQAudioSink: no supported float/int16 rate on device"
                            << dev.description();
         return false;
     }
     m_actualRate   = chosenRate;
     m_sampleFormat = chosenFmt;
+    m_channels = channels;
     if (chosenRate != (desiredRateHz > 0 ? desiredRateHz : 48000)
         || chosenFmt != QAudioFormat::Float) {
         m_fallbackOccurred = true;
@@ -108,6 +111,7 @@ bool CwSidetoneQAudioSink::start(const QAudioDevice& device,
     qCInfo(lcAudio) << "CwSidetoneQAudioSink: started"
                     << "rate=" << chosenRate << "Hz"
                     << "format=" << (chosenFmt == QAudioFormat::Float ? "Float" : "Int16")
+                    << "channels=" << m_channels
                     << "buffer=" << m_sink->bufferSize() << "bytes (push, 2ms timer)";
     return true;
 }
@@ -118,33 +122,25 @@ void CwSidetoneQAudioSink::onTimerTick()
     const qsizetype freeBytes = m_sink->bytesFree();
     if (freeBytes <= 0) return;
     const qsizetype frameBytes = (m_sampleFormat == QAudioFormat::Float)
-                                     ? qsizetype(2 * sizeof(float))
-                                     : qsizetype(2 * sizeof(int16_t));
+                                     ? qsizetype(m_channels * sizeof(float))
+                                     : qsizetype(m_channels * sizeof(int16_t));
     const qsizetype byteCount = (freeBytes / frameBytes) * frameBytes;
     if (byteCount == 0) return;
     const int frames = static_cast<int>(byteCount / frameBytes);
 
     if (m_sampleFormat == QAudioFormat::Float) {
         QByteArray chunk(byteCount, '\0');
-        m_generator->process(reinterpret_cast<float*>(chunk.data()), frames);
-        m_edgeProbe.scan(reinterpret_cast<const float*>(chunk.constData()), frames);
+        m_generator->process(reinterpret_cast<float*>(chunk.data()), frames, m_channels);
+        m_edgeProbe.scan(reinterpret_cast<const float*>(chunk.constData()), frames, m_channels);
         m_device->write(chunk);
     } else {
-        const qsizetype scratchBytes = qsizetype(frames) * 2 * qsizetype(sizeof(float));
-        if (m_scratch.size() < scratchBytes) m_scratch.resize(scratchBytes);
-        auto* fbuf = reinterpret_cast<float*>(m_scratch.data());
-        m_generator->process(fbuf, frames);
-        m_edgeProbe.scan(fbuf, frames);
-
         QByteArray chunk(byteCount, Qt::Uninitialized);
-        auto* ibuf = reinterpret_cast<int16_t*>(chunk.data());
-        const int samples = frames * 2;
-        for (int i = 0; i < samples; ++i) {
-            float s = fbuf[i];
-            if (s >  1.0f) s =  1.0f;
-            if (s < -1.0f) s = -1.0f;
-            ibuf[i] = static_cast<int16_t>(s * 32767.0f);
-        }
+        LocalPlaybackPcm::renderFloatToInt16(
+            m_scratch, frames * m_channels, reinterpret_cast<int16_t*>(chunk.data()),
+            [this, frames](float* fbuf) {
+                m_generator->process(fbuf, frames, m_channels);
+                m_edgeProbe.scan(fbuf, frames, m_channels);
+            });
         m_device->write(chunk);
     }
 }
@@ -169,6 +165,7 @@ void CwSidetoneQAudioSink::stop()
     m_fallbackOccurred = false;
     m_fallbackReason.clear();
     m_sampleFormat = QAudioFormat::Float;
+    m_channels = 2;
     m_scratch.clear();
 }
 
