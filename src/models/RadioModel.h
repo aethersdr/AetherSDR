@@ -1111,6 +1111,12 @@ public:
     void setTxProducerAdmissionObserver(const TxCoordinator::Producer& producer,
                                         std::function<void()> observer);
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Producer& producer) const;
+    // Hands the backend the media context for its own microphone input
+    // (IRadioBackend::setRadioMicrophoneContext) at each local transmit engagement.
+    void engageRadioMicrophone();
+    // Mirrors AudioEngine's DAX TX mode to the backend, so a radio-side
+    // microphone input is off whenever the computer microphone is.
+    void setHostMicrophoneHeld(bool held);
     TxCoordinator::Context captureTxMedia(const TxCoordinator::Request& request) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Producer& producer) const;
     TxCoordinator::Context captureDaxTxMedia(const TxCoordinator::Request& request) const;
@@ -2836,6 +2842,8 @@ private:
     // radio's falling edge. m_radioPttKeyed is false when the host was already
     // keyed or the key was refused, so that path never releases another's key.
     TxCoordinator::Producer m_radioPttProducer;
+    TxCoordinator::Producer m_radioMicProducer;
+    bool                    m_hostMicHeld{false};
     TxCoordinator::Request  m_radioPttInput;
     bool                    m_radioPttKeyed{false};
     bool        m_operatorTransmitting{false}; // owned MOX/PTT/VOX (not tune/ATU/TCI/DAX)

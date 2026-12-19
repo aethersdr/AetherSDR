@@ -589,8 +589,9 @@ std::optional<std::uint32_t> ep6Seq(std::span<const std::uint8_t> pkt) noexcept
 
 namespace {
 
-template <typename Sink>
-int ep6DecodeRounds(std::span<const std::uint8_t> pkt, int numRx, Sink&& sink) noexcept
+template <typename Sink, typename MicSink>
+int ep6DecodeRounds(std::span<const std::uint8_t> pkt, int numRx, Sink&& sink,
+                    MicSink&& micSink) noexcept
 {
     if (!isEp6Header(pkt))
         return -1;
@@ -610,6 +611,8 @@ int ep6DecodeRounds(std::span<const std::uint8_t> pkt, int numRx, Sink&& sink) n
                      static_cast<float>(decode24be(s)) * kInvFullScale,
                      static_cast<float>(decode24be(s + 3)) * kInvFullScale);
             }
+            const std::uint8_t* m = payload + k + static_cast<std::size_t>(numRx) * kRxIqBytes;
+            micSink(static_cast<std::int16_t>(static_cast<std::uint16_t>((m[0] << 8) | m[1])));
             ++rounds;
         }
     }
@@ -620,7 +623,8 @@ int ep6DecodeRounds(std::span<const std::uint8_t> pkt, int numRx, Sink&& sink) n
 
 int ep6Samples(std::span<const std::uint8_t> pkt, std::vector<std::complex<float>>& out) noexcept
 {
-    return ep6DecodeRounds(pkt, 1, [&out](int, float i, float q) { out.emplace_back(i, q); });
+    return ep6DecodeRounds(pkt, 1, [&out](int, float i, float q) { out.emplace_back(i, q); },
+                           [](std::int16_t) {});
 }
 
 int ep6SamplesMulti(std::span<const std::uint8_t> pkt,
@@ -631,7 +635,19 @@ int ep6SamplesMulti(std::span<const std::uint8_t> pkt,
         return -1;
     return ep6DecodeRounds(pkt, numRx, [&out](int rx, float i, float q) {
         out[static_cast<std::size_t>(rx)].emplace_back(i, q);
-    });
+    }, [](std::int16_t) {});
+}
+
+int ep6SamplesMulti(std::span<const std::uint8_t> pkt,
+                    std::span<std::vector<std::complex<float>>> out,
+                    std::vector<std::int16_t>& mic) noexcept
+{
+    const int numRx = static_cast<int>(out.size());
+    if (numRx < 1 || numRx > kMaxReceivers)
+        return -1;
+    return ep6DecodeRounds(pkt, numRx, [&out](int rx, float i, float q) {
+        out[static_cast<std::size_t>(rx)].emplace_back(i, q);
+    }, [&mic](std::int16_t sample) { mic.push_back(sample); });
 }
 
 double Ep4Stats::peakDbfs() const noexcept

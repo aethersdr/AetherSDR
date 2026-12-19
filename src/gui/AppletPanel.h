@@ -252,7 +252,7 @@ public:
     // disconnected session keeps both, which is what the operator saw before.
     void setProfilesVisible(bool visible);
     // Capability passthrough to the Phone/CW applet — same shape as above.
-    void setSelectableMicInputs(bool selectable);
+    void setSelectableMicInputs(bool selectable, const QStringList& inputs = {});
     void setMicLevelMeterState(MicMeterSessionState session, bool available);
     void setRadioFilterWidths(const QList<int>& widthsHz);
     void setRadioFilterControl(const RxFilterControl& control);

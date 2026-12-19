@@ -19,6 +19,7 @@
 #include "core/backends/hl2/Hl2AutoGainPolicy.h"
 #include "core/backends/hl2/Hl2BandMemoryPolicy.h"
 #include "core/backends/hl2/Hl2CapabilityAnnouncer.h"
+#include "core/backends/hl2/Hl2CodecMic.h"
 #include "core/backends/hl2/Hl2DbReference.h"
 #include "core/backends/hl2/Hl2HardwareOptions.h"
 #include "core/backends/hl2/Hl2IoBoardPolicy.h"
@@ -138,6 +139,8 @@ public:
                             TxAudioSource source,
                             const TxCoordinator::Context& context,
                             const TxStripFacts& strip) override;
+    void setRadioMicrophoneContext(const TxCoordinator::Context& context) override;
+    void setHostMicrophoneHeld(bool held) override;
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     void setTxFilter(int lowHz, int highHz) override;
@@ -228,6 +231,7 @@ private:
     friend struct Hl2MixHeadroomTestAccess;
     friend struct Hl2RxAntennaTestAccess;
     friend struct Hl2TxGateTestAccess;
+    friend struct Hl2CodecMicTestAccess;
     friend struct Hl2TxStageMeterTestAccess;
     friend struct Hl2UnkeyHoldTestAccess;
     friend struct Hl2TxProcessingVerbTestAccess;
@@ -729,6 +733,14 @@ private:
     quint64 m_sessionSwrGateClears = 0;
 
     int m_micLevel = hl2::kMicLevelDefaultPercent;
+    hl2::MicSource m_micSource = hl2::MicSource::Pc;
+    TxCoordinator::Context m_radioMicContext;
+    std::unique_ptr<hl2::CodecMicResampler> m_codecMicResampler;
+    bool m_codecMicResamplerPrimed = false;
+    qint64 m_otherTxAudioMs = -1;
+    bool m_hostMicHeld = false;
+    void selectMicSource(hl2::MicSource source);
+    void onCodecMic(const std::vector<float>& mono48);
 
     int m_restoredMicLevel = -1;
 

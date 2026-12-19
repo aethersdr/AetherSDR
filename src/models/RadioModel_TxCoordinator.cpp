@@ -92,6 +92,28 @@ TxCoordinator::Context RadioModel::captureTxMedia(const TxCoordinator::Producer&
     return m_txCoordinator.mediaContext(producer, m_txOperation);
 }
 
+void RadioModel::setHostMicrophoneHeld(bool held)
+{
+    m_hostMicHeld = held;
+    if (m_backend) {
+        m_backend->setHostMicrophoneHeld(held);
+    }
+}
+
+void RadioModel::engageRadioMicrophone()
+{
+    if (!m_backend) {
+        return;
+    }
+    m_backend->setHostMicrophoneHeld(m_hostMicHeld);
+    if (!m_radioMicProducer.valid()) {
+        m_radioMicProducer = registerTxProducer(m_backend.get());
+    }
+    if (m_radioMicProducer.valid()) {
+        m_backend->setRadioMicrophoneContext(captureTxMedia(m_radioMicProducer));
+    }
+}
+
 bool RadioModel::beginLocalTxActivity(TxActivity activity)
 {
     return beginTxActivity(activity, nullptr);

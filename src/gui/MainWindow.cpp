@@ -8257,7 +8257,9 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         }
         m_appletPanel->meterApplet()->setMainFanTelemetryState(
             connected, caps.hasMainFanTelemetry);
-        m_appletPanel->setSelectableMicInputs(!connected || caps.hasSelectableMicInputs);
+        m_appletPanel->setSelectableMicInputs(
+            !connected || caps.hasSelectableMicInputs,
+            connected && caps.micInputSet ? caps.micInputSet->inputs : QStringList{});
         m_appletPanel->phoneCwApplet()->setMonitorAvailable(
             !connected || caps.txMonitorControl.has_value());
         m_appletPanel->meterApplet()->setPaInstrumentTelemetryState(

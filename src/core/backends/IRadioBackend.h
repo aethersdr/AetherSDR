@@ -1159,6 +1159,22 @@ public:
         submitTxAudio(int16Stereo, sampleRateHz, source, context);
     }
 
+    // The media context for transmit audio a backend takes from the radio's own
+    // microphone input (the HL2 AK4951 codec), captured each time this client
+    // engages transmit. A backend with no such input ignores it.
+    virtual void setRadioMicrophoneContext(const TxCoordinator::Context& context)
+    {
+        Q_UNUSED(context);
+    }
+
+    // True while AudioEngine's DAX TX mode holds the computer microphone off
+    // because another host source owns transmit audio. A radio-side microphone
+    // input stays off for the same time. A backend with none ignores it.
+    virtual void setHostMicrophoneHeld(bool held)
+    {
+        Q_UNUSED(held);
+    }
+
     // Finish a finite processed-audio stream before its caller starts the PTT
     // drain timer. Stateful converters may emit delayed tail samples here;
     // streaming/no-op backends have nothing to do.

@@ -917,6 +917,13 @@ struct RadioCapabilities {
     // (MOD Input > DATA MOD), an HL2 modulates on the host. Offering MIC there would
     // key a transmission with no modulation.
     bool hasSelectableMicInputs = false;
+    // With hasSelectableMicInputs, the inputs when they are not the Flex connectors:
+    // exactly these names, in order, with no accessory mix (an HL2 with the AK4951
+    // codec: PC and the codec's MIC jack). Absent: MIC/BAL/LINE/ACC/PC.
+    struct MicInputSet {
+        QStringList inputs;
+    };
+    std::optional<MicInputSet> micInputSet;
 
     // Whether the radio implements the downward-expander control surfaced as
     // DEXP in the Phone applet. This is deliberately narrower than

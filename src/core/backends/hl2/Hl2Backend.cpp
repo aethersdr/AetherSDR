@@ -234,6 +234,7 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
 
     m_metis = new MetisClient(nullptr);
     m_txDsp = new Hl2TxDsp(nullptr);
+    m_codecMicResampler = std::make_unique<hl2::CodecMicResampler>();
     m_ids.reset(1);
     m_rx.assign(1, Receiver{});
 
@@ -313,6 +314,8 @@ Hl2Backend::Hl2Backend(QObject* parent) : IRadioBackend(parent)
         const TxCoordinator::Completion completion = std::exchange(m_cwHangCompletion, {});
         applyKeying(false, m_cwHangOperation, completion, true);
     });
+
+    connect(m_metis, &MetisClient::codecMicReady, this, &Hl2Backend::onCodecMic);
 
     connect(m_metis, &MetisClient::iqBlocksReady, this,
             [this](const std::vector<std::vector<std::complex<float>>>& blocks) {
@@ -2065,7 +2068,10 @@ RadioCapabilities Hl2Backend::capabilities() const
     if (m_connected)
         c.widebandConverterView = widebandConverterViewRecord();
     c.hasProfiles = false;
-    c.hasSelectableMicInputs = false;
+    c.hasSelectableMicInputs = m_hw.hasCodecMicInput();
+    if (m_hw.hasCodecMicInput()) {
+        c.micInputSet = RadioCapabilities::MicInputSet{hl2::micInputNames(true)};
+    }
     c.hasDownwardExpander = false;
     c.hasAgcThreshold = true;
 
@@ -2999,9 +3005,15 @@ ReceiveDispatch Hl2Backend::requestTransmitControl(const TransmitControlRequest&
     case Field::ProcessorEnabled: case Field::ProcessorLevel:
     case Field::CwBreakIn: case Field::CwDelay: case Field::CwMonitorPan:
         return ReceiveDispatch::LocalOnly;
-    case Field::MicInput:
-        return std::get<QString>(request.value) == QLatin1String("PC")
-            ? ReceiveDispatch::LocalOnly : ReceiveDispatch::Unsupported;
+    case Field::MicInput: {
+        const std::optional<hl2::MicSource> next =
+            hl2::micSourceFor(std::get<QString>(request.value), m_hw.hasCodecMicInput());
+        if (!next) {
+            return ReceiveDispatch::Unsupported;
+        }
+        selectMicSource(*next);
+        return ReceiveDispatch::LocalOnly;
+    }
     case Field::TuneMode: case Field::MicAccessory: case Field::Dax:
     case Field::MonitorEnabled: case Field::MonitorLevel: case Field::VoxEnabled:
     case Field::VoxLevel: case Field::VoxDelay: case Field::MicBoost:
@@ -4434,6 +4446,17 @@ void Hl2Backend::applyHardwareOptions(const Hl2HardwareOptions& next, bool persi
     if (m_hw.hasGatewareKeyer() != before.hasGatewareKeyer()) {
         pushGatewareKeyer();
     }
+    if (m_hw.hasCodecMicInput() != before.hasCodecMicInput()) {
+        if (!m_hw.hasCodecMicInput() && m_micSource == hl2::MicSource::Codec) {
+            selectMicSource(hl2::MicSource::Pc);
+            TransmitDelta delta;
+            delta.micSelection = QStringLiteral("PC");
+            emit transmitChanged(delta);
+        }
+        if (m_connected) {
+            emit capabilitiesChanged();
+        }
+    }
     if (m_hw.hasLocalCodec() != before.hasLocalCodec()) {
         m_codecHavePrev = false;
         QMetaObject::invokeMethod(m_metis, "setLocalCodec", Qt::QueuedConnection,
@@ -4532,6 +4555,12 @@ void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRat
     }
     if (!m_txDsp || !m_keyed || int16Stereo.isEmpty())
         return;
+    if (!hl2::hostBlockPasses(m_micSource, source, strip.passesStrip)) {
+        return;
+    }
+    if (m_micSource == hl2::MicSource::Codec) {
+        m_otherTxAudioMs = TxCoordinator::monotonicMs();
+    }
     m_txAudioClientLeveled =
         m_txAudioClientLeveled || (source == TxAudioSource::ClientLeveled);
     m_txAudioEngineGenerated =
@@ -4557,6 +4586,57 @@ void Hl2Backend::submitTxAudioBlock(const QByteArray& int16Stereo, int sampleRat
     QMetaObject::invokeMethod(m_txDsp,
                               [dsp = m_txDsp, mono = std::move(mono), source, context, strip] {
         dsp->processAudioBlock(mono, source, context, strip);
+    }, Qt::QueuedConnection);
+}
+
+void Hl2Backend::setRadioMicrophoneContext(const TxCoordinator::Context& context)
+{
+    m_radioMicContext = context;
+}
+
+void Hl2Backend::setHostMicrophoneHeld(bool held)
+{
+    m_hostMicHeld = held;
+}
+
+void Hl2Backend::selectMicSource(hl2::MicSource source)
+{
+    const hl2::MicSource next = m_hw.hasCodecMicInput() ? source : hl2::MicSource::Pc;
+    if (next != m_micSource) {
+        m_micSource = next;
+        m_otherTxAudioMs = -1;
+        qCInfo(lcHl2) << "HL2: microphone input"
+                      << (next == hl2::MicSource::Codec ? "MIC (AK4951 codec)" : "PC");
+    }
+    if (m_metis) {
+        QMetaObject::invokeMethod(m_metis, "setCodecMicCapture", Qt::QueuedConnection,
+                                  Q_ARG(bool, m_micSource == hl2::MicSource::Codec));
+    }
+}
+
+void Hl2Backend::onCodecMic(const std::vector<float>& mono48)
+{
+    const qint64 now = TxCoordinator::monotonicMs();
+    if (!hl2::codecMicFeeds(m_micSource, m_keyed, m_hostMicHeld, now, m_otherTxAudioMs)
+        || !m_txDsp
+        || !m_radioMicContext.permitsDispatch(now)) {
+        if (m_codecMicResamplerPrimed) {
+            m_codecMicResampler->reset();
+            m_codecMicResamplerPrimed = false;
+        }
+        return;
+    }
+    m_codecMicResamplerPrimed = true;
+    std::vector<float> mono24 =
+        m_codecMicResampler->process(mono48, hl2::codecMicGain(m_micLevel));
+    if (mono24.empty()) {
+        return;
+    }
+    QMetaObject::invokeMethod(m_txDsp,
+                              [dsp = m_txDsp, mono = std::move(mono24),
+                               context = m_radioMicContext] {
+        dsp->processAudioBlock(mono, TxAudioSource::Microphone, context,
+                               TxStripFacts::assumedFor(TxAudioSource::Microphone));
     }, Qt::QueuedConnection);
 }
 
@@ -5627,6 +5707,8 @@ IRadioBackend::HealthSnapshot Hl2Backend::healthSnapshot(std::int64_t nowNs) con
                 return QVariant();
             return carried.join(QStringLiteral(" + "));
         }());
+    put("micInput", QStringLiteral("Microphone input (PC, or MIC on the AK4951 codec)"),
+        m_micSource == hl2::MicSource::Codec ? QStringLiteral("MIC") : QStringLiteral("PC"));
     put("txMicPeakDbfs", QStringLiteral("Mic peak this over (dBFS)"),
         m_txMicPeakMaxDbfs > -139.0f ? QVariant(m_txMicPeakMaxDbfs) : QVariant());
     put("alcTargetPeak",
@@ -6827,6 +6909,12 @@ void Hl2Backend::pushInitialState()
         delta.micLevel = restoredMicLevel;
         emit transmitChanged(delta);
         qCInfo(lcHl2) << "HL2: restored mic level" << restoredMicLevel;
+    }
+    selectMicSource(hl2::MicSource::Pc);
+    {
+        TransmitDelta delta;
+        delta.micSelection = QStringLiteral("PC");
+        emit transmitChanged(delta);
     }
     const int running = m_ids.empty() ? 1 : m_ids.size();
     int widestHz = kIqSampleRatesHz[0];
