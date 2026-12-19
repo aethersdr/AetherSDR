@@ -84,6 +84,7 @@
 #include <QSlider>
 #include <QComboBox>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QDoubleValidator>
 #include <QTimer>
@@ -133,6 +134,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include "core/ThemeManager.h"
 #include "RadioSetupDialogCommon.h"
@@ -1333,7 +1335,8 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
     // its own oscillator" is the question, and a Flex answers it on the Receive
     // page with its own hardware calibration.
     QTreeWidgetItem* calItem = addPage(radioCategory, QStringLiteral("Calibration"),
-        QStringLiteral("frequency calibration ppb ppm oscillator crystal clock error wwv gpsdo zero beat"),
+        QStringLiteral("frequency calibration ppb ppm oscillator crystal clock error wwv gpsdo zero beat "
+                       "level s-meter dbm signal generator"),
         [this] { return buildCalibrationTab(); });
     m_calibrationPageIndex = m_pageIndexes.value(QStringLiteral("Calibration"));
     setNavigationItemHidden(calItem, !m_model->backendCapabilities().hostFrequencyCalibration);
@@ -4319,8 +4322,209 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
     };
     m_calibrationReseed();
 
+    // RX level (S-meter and panadapter dBm), per radio, through the hl2
+    // levelcal.* verbs (#7842). The backend owns the arithmetic and the store.
+    auto levelReseed = buildLevelCalibrationGroup(vbox);
+    m_calibrationReseed = [frequencyReseed = std::move(m_calibrationReseed), levelReseed] {
+        frequencyReseed();
+        levelReseed();
+    };
+    levelReseed();
+
     vbox->addStretch(1);
     return page;
+}
+
+std::function<void()> RadioSetupDialog::buildLevelCalibrationGroup(QVBoxLayout* vbox)
+{
+    auto* group = new QGroupBox("Receive Level Calibration");
+    auto* gvb = new QVBoxLayout(group);
+    gvb->setSpacing(8);
+
+    auto* intro = new QLabel(
+        "Feed a signal of known level into the antenna input (a signal generator, or "
+        "one through a known attenuator), tune the active slice so the signal is inside "
+        "the receive filter (CW or AM, or offset the dial in SSB), let the S-meter "
+        "settle, enter its level and press Calibrate. This sets the S-meter and the panadapter dBm scale at "
+        "every RF gain; it does not change what you hear.");
+    applyLabelStyle(intro);
+    intro->setWordWrap(true);
+    gvb->addWidget(intro);
+
+    auto* row = new QHBoxLayout;
+    row->setSpacing(8);
+    auto* knownLbl = new QLabel("Known level:");
+    applyLabelStyle(knownLbl);
+    row->addWidget(knownLbl);
+
+    auto* knownSpin = new QDoubleSpinBox;
+    knownSpin->setObjectName(QStringLiteral("hl2LevelCalKnownDbm"));
+    knownSpin->setRange(-140.0, 0.0);
+    knownSpin->setDecimals(1);
+    knownSpin->setSingleStep(1.0);
+    knownSpin->setSuffix(QStringLiteral(" dBm"));
+    knownSpin->setValue(-73.0);   // S9 on HF
+    knownSpin->setFixedWidth(120);
+    knownSpin->setAccessibleName(QStringLiteral("Known signal level"));
+    knownSpin->setAccessibleDescription(
+        QStringLiteral("The level of the test signal at the antenna input, in dBm, "
+                       "-140 to 0. -73 dBm is S9 on HF."));
+    knownLbl->setBuddy(knownSpin);
+    row->addWidget(knownSpin);
+
+    auto* calBtn = new QPushButton("Calibrate to Signal");
+    calBtn->setObjectName(QStringLiteral("hl2LevelCalCapture"));
+    calBtn->setAccessibleDescription(
+        QStringLiteral("Reads the active slice's S-meter and stores the correction "
+                       "for this radio."));
+    row->addWidget(calBtn);
+
+    auto* resetBtn = new QPushButton("Reset to Default");
+    resetBtn->setObjectName(QStringLiteral("hl2LevelCalReset"));
+    resetBtn->setAccessibleDescription(
+        QStringLiteral("Returns this radio to the uncalibrated, datasheet-derived level."));
+    row->addWidget(resetBtn);
+    row->addStretch(1);
+    gvb->addLayout(row);
+
+    auto* readout = new QLabel;
+    readout->setObjectName(QStringLiteral("hl2LevelCalReadout"));
+    readout->setWordWrap(true);
+    setTone(readout, Tone::Value);
+    gvb->addWidget(readout);
+
+    auto* status = new QLabel;
+    status->setObjectName(QStringLiteral("hl2LevelCalStatus"));
+    status->setWordWrap(true);
+    gvb->addWidget(status);
+    vbox->addWidget(group);
+
+    auto showReport = [readout](const QVariantMap& m) {
+        const bool calibrated = m.value(QStringLiteral("calibrated")).toBool();
+        readout->setText(
+            QStringLiteral("Full scale %1 dBm at 0 dB RF gain — %2")
+                .arg(m.value(QStringLiteral("fullScaleDbm")).toDouble(), 0, 'f', 1)
+                .arg(calibrated ? QStringLiteral("measured on this radio")
+                                : QStringLiteral("datasheet default, not measured")));
+    };
+    auto setStatus = [status](const QString& text, Tone tone) {
+        status->setText(text);
+        setTone(status, tone);
+        if (!text.isEmpty()) {
+            QAccessibleEvent ev(status, QAccessible::NameChanged);
+            QAccessible::updateAccessibility(&ev);
+        }
+    };
+
+    // Replies arrive synchronously today; the guard keeps an async one safe.
+    QPointer<QLabel> statusGuard(status);
+    auto send = [this, showReport, setStatus, statusGuard](const QString& verb,
+                                                           const QVariant& arg,
+                                                           bool announce) {
+        IRadioBackend* backend = m_model ? m_model->backend() : nullptr;
+        if (!backend || !m_model->backendDeclaresExtension(QStringLiteral("hl2"))) {
+            return false;
+        }
+        constexpr quint64 kLevelCalRequestIdBase = 0x0A00000000000000ull;
+        static quint64 nextId = kLevelCalRequestIdBase;
+        const quint64 requestId = nextId++;
+        auto* guard = new QObject(this);
+        connect(backend, &IRadioBackend::extensionResult, guard,
+                [guard, requestId, showReport, setStatus, statusGuard, verb,
+                 announce](quint64 id, const QVariant& result) {
+            if (id != requestId) {
+                return;
+            }
+            guard->deleteLater();
+            if (!statusGuard) {
+                return;
+            }
+            const QVariantMap m = result.toMap();
+            showReport(m);
+            if (!announce) {
+                return;
+            }
+            if (verb == QLatin1String("levelcal.calibrate")) {
+                setStatus(QStringLiteral("Calibrated: the slice read %1 dBm; full scale is "
+                                         "now %2 dBm.")
+                              .arg(m.value(QStringLiteral("readDbm")).toDouble(), 0, 'f', 1)
+                              .arg(m.value(QStringLiteral("fullScaleDbm")).toDouble(), 0,
+                                   'f', 1),
+                          Tone::Ok);
+            } else {
+                setStatus(QStringLiteral("Reset to the datasheet default."), Tone::Ok);
+            }
+        });
+        connect(backend, &IRadioBackend::extensionError, guard,
+                [guard, requestId, setStatus, statusGuard](quint64 id, const QString& reason) {
+            if (id != requestId) {
+                return;
+            }
+            guard->deleteLater();
+            if (statusGuard) {
+                setStatus(reason, Tone::Error);
+            }
+        });
+        m_model->invokeBackendExtension(QStringLiteral("hl2"), verb, requestId, arg);
+        return true;
+    };
+
+    connect(calBtn, &QPushButton::clicked, this, [this, send, knownSpin, setStatus] {
+        int sliceId = -1;
+        for (SliceModel* s : m_model->slices()) {
+            if (s && s->isActive()) {
+                sliceId = s->sliceId();
+                break;
+            }
+        }
+        if (sliceId < 0) {
+            setStatus(QStringLiteral("No active slice to read."), Tone::Warn);
+            return;
+        }
+        send(QStringLiteral("levelcal.calibrate"),
+             QVariantMap{{QStringLiteral("knownDbm"), knownSpin->value()},
+                         {QStringLiteral("slice"), sliceId}},
+             true);
+    });
+    connect(resetBtn, &QPushButton::clicked, this,
+            [send] { send(QStringLiteral("levelcal.reset"), {}, true); });
+
+    // Same identity rule as the frequency group: no radio, nothing to store against.
+    const QList<QPair<QPointer<QWidget>, QString>> controls{
+        {knownSpin, knownSpin->accessibleDescription()},
+        {calBtn, calBtn->accessibleDescription()},
+        {resetBtn, resetBtn->accessibleDescription()},
+    };
+    // The status line is cleared only when the radio changes, not on every reseed:
+    // unrelated pages reseed this group too.
+    auto lastRadioId = std::make_shared<std::optional<QString>>();
+    return [this, send, controls, readout = QPointer<QLabel>(readout), setStatus,
+            lastRadioId] {
+        if (!readout) {
+            return;
+        }
+        const QString radioId = m_model->settingsScope().radioId();
+        const bool haveRadio = !radioId.isEmpty();
+        const bool offered = haveRadio && send(QStringLiteral("levelcal.get"), {}, false);
+        const QString reason = haveRadio
+            ? QStringLiteral("Unavailable: this radio does not offer a receive level "
+                             "calibration.")
+            : QStringLiteral("Unavailable: connect the radio first.");
+        for (const auto& [w, description] : controls) {
+            if (w) {
+                w->setEnabled(offered);
+                w->setAccessibleDescription(offered ? description : reason);
+                w->setToolTip(offered ? QString() : reason);
+            }
+        }
+        if (!offered) {
+            readout->setText(reason);
+        }
+        if (*lastRadioId != radioId) {
+            *lastRadioId = radioId;
+            setStatus(QString(), Tone::Value);
+        }
+    };
 }
 
 namespace {
