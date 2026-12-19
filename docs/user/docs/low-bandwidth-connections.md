@@ -194,7 +194,7 @@ Packets from the radio can be lost or arrive out of order on the way to the comp
 
 The 4-bit counter cannot uniquely identify arbitrary long loss or reordering. A PCM count reused within 30 ms of its last delivery or expiry is indistinguishable from a late copy; losses spanning a complete counter cycle are also ambiguous. Opus timestamps and display frame positions provide additional ordering information. Opus reception resumes after a backward timestamp jump greater than 60 seconds; display loss accounting resumes after a counter restart beyond its eight-frame late-packet window.
 
-During sustained loss the log allows up to eight detailed sequence warnings per window across all streams. After two consecutive full windows, the duration grows from 10 seconds to 20, 40 and at most 60 seconds as each window fills. A window below the limit or a skipped window restores the 10-second cadence.
+During sustained loss the log allows up to eight detailed sequence warnings per window across all streams. After two consecutive full windows, the duration grows from 10 seconds to 20, 40 and at most 60 seconds as each window fills. A window below the limit or a skipped window restores the 10-second cadence. The limit is eight warnings at every window length, so after a burst, moderate loss that still produces eight warnings in 60 seconds keeps the 60-second window active.
 
 1. Open **Tools → Network Diagnostics...** to see which streams lose packets.
 2. Connect the computer to the network by cable instead of Wi-Fi.
