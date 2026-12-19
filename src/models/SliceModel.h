@@ -438,7 +438,7 @@ public:
     static double txOffsetForDirection(const QString& dir, double magnitudeMhz);
     // The offset the radio actually adds to the transmit frequency. In FM it is
     // txOffsetFreq. Outside FM it is zero, unless the radio's duplex is VFO-wide
-    // (RadioCapabilities::repeaterDuplexAppliesInAllModes) and still set: then
+    // (RadioCapabilities::vfoWideRepeaterDuplex) and still set: then
     // an IC-705 left on DUP+ from a repeater transmits 14.200 USB on 14.700 (#7702).
     static double effectiveTxOffsetMhz(const QString& mode, const QString& repeaterDir,
                                        double txOffsetMhz, bool duplexAppliesInAllModes);

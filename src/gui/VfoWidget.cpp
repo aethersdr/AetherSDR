@@ -5659,7 +5659,7 @@ void VfoWidget::updateDuplexBadge()
     const bool connected = m_radioModel && m_radioModel->isConnected();
     const QString dir = m_slice ? m_slice->repeaterOffsetDir() : QString();
     const bool show = m_slice && connected
-        && m_radioModel->backendCapabilities().repeaterDuplexAppliesInAllModes
+        && m_radioModel->backendCapabilities().vfoWideRepeaterDuplex.has_value()
         && !isFmRfMode(m_slice->mode())
         && (dir == QLatin1String("up") || dir == QLatin1String("down"));
     if (!show) {

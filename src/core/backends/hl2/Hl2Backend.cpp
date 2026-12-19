@@ -1921,7 +1921,7 @@ RadioCapabilities Hl2Backend::capabilities() const
         c.boardIdentity = std::nullopt;
     }
     c.hasFmRepeaterOffset = false;
-    c.repeaterDuplexAppliesInAllModes = false;
+    c.vfoWideRepeaterDuplex = std::nullopt;
     c.fmTonePresentation = FmTonePresentation::Hidden;
     c.fmDtcsCodes = {};
     const int ceiling = m_connected ? receiverCeiling()

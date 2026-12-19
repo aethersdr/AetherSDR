@@ -3210,7 +3210,7 @@ QJsonObject RadioCertification::run(const Options& o)
         if (auto* slice = m_radio->slice(0)) {
             const bool fmStage = o.mode == QLatin1String("FM") || o.mode == QLatin1String("NFM");
             duplexToRestore = clearLingeringDuplex(slice,
-                m_radio->backendCapabilities().repeaterDuplexAppliesInAllModes || fmStage);
+                m_radio->backendCapabilities().vfoWideRepeaterDuplex.has_value() || fmStage);
         }
     }
 

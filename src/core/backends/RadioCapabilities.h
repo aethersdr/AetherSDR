@@ -646,9 +646,15 @@ struct RadioCapabilities {
     // FM slice: the radio keeps DUP+/DUP- after a change to SSB, data or CW and
     // shifts the transmit frequency there too (Icom CI-V 0F on the IC-705, #7702).
     // The GUI then shows a lingering duplex outside FM and amplifier/tuner
-    // follow adds the offset in every mode. False = the Flex shape, where the
-    // offset applies only in FM.
-    bool repeaterDuplexAppliesInAllModes = false;
+    // follow adds the offset in every mode. Absent = the Flex shape, where the
+    // offset applies only in FM. A record, not a bool (#5262 M2): an absent
+    // optional is "not declared", never a considered "no".
+    struct VfoWideRepeaterDuplex {
+        // The command that reads and sets that duplex (Icom "CI-V 0F").
+        // Diagnostic: nothing branches on the string.
+        QString command;
+    };
+    std::optional<VfoWideRepeaterDuplex> vfoWideRepeaterDuplex;
     // Some audio-tone tune implementations cannot key a CW carrier.
     bool hasCwTune = true;
 

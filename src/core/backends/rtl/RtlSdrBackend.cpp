@@ -234,7 +234,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.radioPttObservation = std::nullopt;
     c.txSliceControl = std::nullopt;
     c.hasFmRepeaterOffset = false;
-    c.repeaterDuplexAppliesInAllModes = false;
+    c.vfoWideRepeaterDuplex = std::nullopt;
     c.hasCwTune = false;
     c.twoToneGenerator = std::nullopt;
     c.boardIdentity = std::nullopt;

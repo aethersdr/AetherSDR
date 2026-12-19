@@ -2055,7 +2055,7 @@ void MainWindow::refreshTunerPortFrequency()
     QString kpaSource;
     // Repeater duplex left set outside FM still moves the TX frequency (#7702).
     const bool duplexAllModes = kpaTx
-        && m_radioModel.backendCapabilities().repeaterDuplexAppliesInAllModes;
+        && m_radioModel.backendCapabilities().vfoWideRepeaterDuplex.has_value();
     if (kpaTx && m_bandPlanMgr) {
         const double mhz = kpaTx->frequency()
             + kpaTx->effectiveTxOffsetMhz(duplexAllModes)
