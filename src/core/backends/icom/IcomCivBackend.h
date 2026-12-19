@@ -304,6 +304,15 @@ private:
     void flushDualScopeWindow(int receiver);
     bool restoreDualScopePresetsConfirmed();
     bool handleDualScopePreset(const CivFrame& frame);
+    struct ScopeEdgeOnWire {
+        ScopeEdgeWindow window;
+        qint64 answeredByMs = 0;
+    };
+    static void noteSweepOnWire(std::vector<ScopeEdgeOnWire>& onWire, std::int64_t startHz,
+                                std::int64_t endHz, std::int64_t toleranceHz, qint64 nowMs);
+    [[nodiscard]] static bool earlierWriteOnWire(const std::vector<ScopeEdgeOnWire>& onWire,
+                                                 const ScopeEdgeWindow& target);
+    void noteScopeEdgeDispatched(const IcomCivScheduler::Dispatch& dispatch, qint64 nowMs);
     struct ReceiverState {
         std::uint64_t frequencyHz = 0;
         std::optional<std::uint64_t> commandedFrequencyHz;
@@ -342,6 +351,7 @@ private:
         bool windowFlushScheduled = false;
         std::uint64_t windowEpoch = 0;
         qint64 windowHoldUntilMs = 0;
+        std::vector<ScopeEdgeOnWire> edgesOnWire;
         std::unique_ptr<Resampler> audio;
     };
     std::array<ReceiverState, 2> m_receivers;
@@ -601,6 +611,7 @@ private:
     int m_scopeEdgeTargetRange = 0;
     int m_scopeEdgeWrittenRange = 0;
     qint64 m_scopeEdgeHoldUntilMs = 0;
+    std::vector<ScopeEdgeOnWire> m_scopeEdgesOnWire;
     std::optional<qint64> m_scopeLastEdgeWriteMs;
     qint64 m_scopeBlankSweepUntilMs = 0;
     QTimer* m_scopeEdgeWriteTimer = nullptr;
