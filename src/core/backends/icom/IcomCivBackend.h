@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHostAddress>
 #include <QMap>
 
 #include <QByteArray>
@@ -12,6 +13,7 @@
 
 #include <array>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <map>
 #include <set>
@@ -32,6 +34,7 @@
 #include "core/backends/icom/IcomScope.h"
 #include "core/backends/icom/IcomSession.h"
 
+class QHostInfo;
 class QTimer;
 
 namespace AetherSDR {
@@ -156,6 +159,8 @@ private:
     friend struct IcomCivBackendTestAccess;
 
     void sendDisconnectSafetyWrites(bool abortCw);
+    void startSession(const IcomSession::Params& params, std::uint64_t sessionGeneration);
+    void cancelPendingHostLookup();
     void sendStandbyCiv(const std::vector<std::uint8_t>& frame);
     void handleStandbyCivFrame(const CivFrame& frame);
     void finishStandbyDisconnect(const QString& message);
@@ -172,7 +177,7 @@ private:
     bool queueTunerReadIfSupported(std::uint8_t address,
                                    IcomCivScheduler::Priority priority);
     void publishCapabilities();
-    void publishIdentity();
+    void publishIdentity(const QHostAddress& peer = {});
     void publishScopeDbmRange();
     void startNtpAccess(qint64 now);
     void publishNtpAccessResult(std::uint8_t result);
@@ -299,6 +304,15 @@ private:
     void flushDualScopeWindow(int receiver);
     bool restoreDualScopePresetsConfirmed();
     bool handleDualScopePreset(const CivFrame& frame);
+    struct ScopeEdgeOnWire {
+        ScopeEdgeWindow window;
+        qint64 answeredByMs = 0;
+    };
+    static void noteSweepOnWire(std::vector<ScopeEdgeOnWire>& onWire, std::int64_t startHz,
+                                std::int64_t endHz, std::int64_t toleranceHz, qint64 nowMs);
+    [[nodiscard]] static bool earlierWriteOnWire(const std::vector<ScopeEdgeOnWire>& onWire,
+                                                 const ScopeEdgeWindow& target);
+    void noteScopeEdgeDispatched(const IcomCivScheduler::Dispatch& dispatch, qint64 nowMs);
     struct ReceiverState {
         std::uint64_t frequencyHz = 0;
         std::optional<std::uint64_t> commandedFrequencyHz;
@@ -337,6 +351,7 @@ private:
         bool windowFlushScheduled = false;
         std::uint64_t windowEpoch = 0;
         qint64 windowHoldUntilMs = 0;
+        std::vector<ScopeEdgeOnWire> edgesOnWire;
         std::unique_ptr<Resampler> audio;
     };
     std::array<ReceiverState, 2> m_receivers;
@@ -376,6 +391,10 @@ private:
     std::optional<qint64> m_lastScopeRejectionWarningAt;
 
     std::unique_ptr<IcomSession> m_session;
+    using HostReply = std::function<void(const QHostInfo&)>;
+    std::function<int(const QString&, HostReply)> m_lookupHost;
+    std::function<void(int)> m_abortHostLookup;
+    int m_pendingHostLookupId = -1;
     std::uint64_t m_sessionGeneration = 0;
     const IcomModel* m_model = nullptr;
     std::string m_ic7110Market;
@@ -592,6 +611,7 @@ private:
     int m_scopeEdgeTargetRange = 0;
     int m_scopeEdgeWrittenRange = 0;
     qint64 m_scopeEdgeHoldUntilMs = 0;
+    std::vector<ScopeEdgeOnWire> m_scopeEdgesOnWire;
     std::optional<qint64> m_scopeLastEdgeWriteMs;
     qint64 m_scopeBlankSweepUntilMs = 0;
     QTimer* m_scopeEdgeWriteTimer = nullptr;

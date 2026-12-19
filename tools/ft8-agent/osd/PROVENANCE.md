@@ -58,6 +58,10 @@ nowhere else today. So `build_generator()` reads it directly:
   routine usually go wrong.
 - **`g2` (the transpose of `genmrb`) is never materialised.** `mrbencode91` indexes
   `genmrb` the other way round instead.
+- **Rule 1 reuses candidate codewords.** Each test pattern starts from the
+  order-0 codeword and XORs the generator rows for its flipped bits. The
+  variants each add one more row. Reliability scores, search order and CRC
+  checks follow the same path for those candidates.
 - **`indexx`** is a local insertion sort rather than the shared WSJT-X heapsort.
   Only the ordering matters, and 174 elements sort in microseconds.
 - **The box tables** (`boxit91`/`fetchit91`, preprocessing rule 2) are a Fortran

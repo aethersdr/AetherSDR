@@ -33,8 +33,8 @@ public:
 
     DssRenderer() = default;
     ~DssRenderer() = default;
-    DssRenderer(const DssRenderer& other);
-    DssRenderer& operator=(const DssRenderer& other);
+    DssRenderer(const DssRenderer&) = default;
+    DssRenderer& operator=(const DssRenderer&) = default;
     DssRenderer(DssRenderer&&) noexcept = default;
     DssRenderer& operator=(DssRenderer&&) noexcept = default;
 
@@ -347,9 +347,41 @@ private:
     // Returns the dBm row at the given age (0 = newest/front).
     const std::array<float, kCols>& rowAt(int age) const;
 
+    // Parked waterfall states have value semantics even when a row store
+    // has been allocated. Keep copying local to the owning pointer.
+    template<typename T>
+    class LazyStorage {
+    public:
+        LazyStorage() = default;
+        LazyStorage(LazyStorage&&) noexcept = default;
+        LazyStorage& operator=(LazyStorage&&) noexcept = default;
+        LazyStorage(const LazyStorage& other)
+            : m_data(other ? std::make_unique<T>(*other) : nullptr) {}
+        LazyStorage& operator=(const LazyStorage& other) {
+            if (this != &other) {
+                m_data = other ? std::make_unique<T>(*other) : nullptr;
+            }
+            return *this;
+        }
+        T& ensure() {
+            if (!m_data) {
+                m_data = std::make_unique<T>();
+            }
+            return *m_data;
+        }
+        void reset() { m_data.reset(); }
+        explicit operator bool() const { return bool(m_data); }
+        T& operator*() { return *m_data; }
+        const T& operator*() const { return *m_data; }
+        T* operator->() { return m_data.get(); }
+        const T* operator->() const { return m_data.get(); }
+    private:
+        std::unique_ptr<T> m_data;
+    };
+
     // Heap-allocated lazily on first 3DSS row push and freed on clear(), so
     // idle 2D panadapters and parked stream states pay zero for 3DSS rings.
-    std::unique_ptr<LiveStorage> m_live;
+    LazyStorage<LiveStorage> m_live;
     int     m_head  = 0;         // index of the newest row
     int     m_count = 0;         // number of valid rows (0..kRows)
     bool    m_dirty = true;
@@ -376,7 +408,7 @@ private:
     int m_historyCapacityRows = 0;
     int m_historyWriteRow = 0;            // ring index of newest retained row
     int m_historyRowCount = 0;
-    std::unique_ptr<HistorySmoothingState> m_historySmoothing;
+    LazyStorage<HistorySmoothingState> m_historySmoothing;
     int m_historyRawHistCount = 0;
 
     // Cache + the parameters it was built for (rebuild on any change).

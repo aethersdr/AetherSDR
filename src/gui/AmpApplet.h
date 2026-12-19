@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PeripheralLossAnnouncement.h"
+
 #include <QElapsedTimer>
 #include <QWidget>
 #include <QPushButton>
@@ -35,6 +37,7 @@ class AmpApplet : public QWidget {
     Q_OBJECT
 public:
     explicit AmpApplet(QWidget* parent = nullptr);
+    bool toggleOperate();
 
     // Attach to an AmpModel (connects signals/slots). Supplies the per-port
     // block, the state word, the antenna map and the alert channel.
@@ -183,6 +186,8 @@ private:
     void updateDriveLabel();
 
     void setAlertText(const QString& text);
+    void scheduleStateAnnouncement();
+    void announceState();
     void applyAlertStyle();
     void layOutAlertOverlay();
 
@@ -210,6 +215,7 @@ private:
     QLabel*  m_sourceLabel{nullptr}; // bottom-right connection source
     bool     m_directConnected{false};
     QString  m_directFailureReason;
+    PeripheralLossAnnouncement m_lossAnnouncement;
     bool     m_radioConnected{false};
 
     QWidget*     m_telemetryBox{nullptr};
@@ -300,6 +306,9 @@ private:
 
     // 100 ms timer — updates label text independently of gauge fill rate
     QTimer   m_labelTimer;
+    QTimer   m_announcementTimer;
+    QString  m_lastAnnouncement;
+    bool     m_announcedFault{false};
 
     // When the radio relay last delivered a power/SWR sample. See
     // setDeviceMeters() for the rule it decides. Monotonic on purpose: an

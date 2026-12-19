@@ -96,6 +96,11 @@ On a radio without transmit-monitor control, `mon_enable` ON and
 `mon_enable` OFF remains accepted, including to clear a monitor state left by a
 previous radio. Radios that expose monitor control keep their normal behavior.
 
+`rx_apf_enable` ON works in CW modes on radios that provide an audio peaking
+filter for the slice. Anywhere else it leaves the slice unchanged and notifies
+other clients of the slice's current APF state. `rx_apf_enable` OFF is always
+accepted.
+
 ### WSJT-X
 
 Use a WSJT-X build with TCI support (WSJT-X Improved, or WSJT-X 3.x).
@@ -173,12 +178,15 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 
 TCI audio is sent and received as binary frames on the same WebSocket.
 
+TCI 2.1 clients can use the packet counter in the stream header to detect missing or out-of-order RX audio and TX timing packets. Each client has its own sequence for each receiver, and TX timing has a separate sequence. Every sequence starts at 0. A receiver's sequence starts again at 0 when the client stops and restarts its audio or asks for a different receiver, and TX timing starts again at 0 with each transmission. All sequences start again at 0 whenever the radio switches between receive and transmit, including brief switches that AetherSDR does not report with `trx:`, so treat a count of 0 as the start of a new sequence, not as lost packets. The count wraps modulo 2^32, so 0 is also the normal next value after the maximum, 4294967295.
+
 - **Audio doesn't flow until the client asks for it** with `audio_start:<receiver>;`.
 - **PC Audio does not need to be on.** On a FlexRadio, TCI receive audio comes from DAX channels that the TCI server claims for itself; your speaker volume and mute don't affect it. On other radios it comes straight from the slice.
 - RTL-SDR receive audio follows the stable receiver map and remains independent of speaker gain and mute; receiver squelch still applies. Normal launches offer one RTL receiver. Extra receivers belong to the [process-only evaluation](./rtl-sdr.md#multi-receiver-evaluation), not a higher production limit. RTL has no transmit or IQ export.
 - If a client reconnects more than 10 seconds later, its receive audio is re-bound to the right DAX channels automatically.
 - TX audio from a client is resampled from the rate the client declares, so 8, 12 and 24 kHz programs are not mis-pitched.
 - **DAX goes back the way it was after each transmission.** On a FlexRadio, TCI turns on the radio's DAX transmit input while a client transmits, then restores it once the radio is back in receive, so your next microphone transmission is not silent. Disconnecting or switching radios discards the previous session's DAX hold.
+- **While a TCI client sends transmit audio, audio played into the DAX TX device is not sent.** It is sent again about 200 ms after the TCI client's audio stops, and it shows up as `tci_active` in **Help → Slice Troubleshooting…**.
 
 ### Sample rate and format
 
@@ -728,6 +736,12 @@ aethersdr_tx_power_max:0;         # the same, naming the transmitting receiver
 ## Troubleshooting
 
 The **TCI / CAT / rigctld** category in **Help → Support & Diagnostics...** logs the TCI server. See [Support and Logging](./support-and-logging.md).
+
+For a headless capture from the TCI WebSocket listener, an enabled agent
+automation bridge can run `tci monitor start`, inspect recent commands with
+`tci monitor status 50`, and stop and export the capture with
+`tci monitor stop` and `tci monitor export <path>`. The export identifies
+the peer and direction for each captured command and reply.
 
 ### The server won't start because port 50001 is in use
 

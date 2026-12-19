@@ -355,6 +355,14 @@ int main(int argc, char** argv)
         check(!c.radioOwnsDbmScale, "client computes the dBm scale");
         check(!c.hasTuner && !c.hasTunerMemories,
               "ANAN explicitly declares tuner matching and tuner memories absent");
+        check(!c.hasProfiles && !c.hasDaxStreams,
+              "ANAN has no profile store or radio-owned DAX streams");
+        check(c.hasHostNoiseBlanker && !c.hasRadioSideDsp && !c.hasExtendedDsp,
+              "ANAN exposes host noise blanking while declaring firmware DSP absent");
+        check(!c.hasPaTemperatureTelemetry && !c.hasMainFanTelemetry,
+              "ANAN does not declare PA temperature or fan telemetry");
+        check(!c.hasVoiceKeyer && !c.hasFullDuplex,
+              "ANAN does not expose voice keying or full duplex");
         check(c.hasDdcPanEdgeRolloff,
               "hasDdcPanEdgeRolloff true -- ANAN's DDC has a real edge roll-off");
         check(!c.panViewHold.has_value(),

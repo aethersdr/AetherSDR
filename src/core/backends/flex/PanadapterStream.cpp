@@ -188,13 +188,21 @@ void PanadapterStream::applyReceiveBufferSize()
     const int granted =
         m_socket->socketOption(QAbstractSocket::ReceiveBufferSizeSocketOption).toInt();
     m_grantedRcvBufBytes.store(granted);
+    const int comparable = NetworkSettings::vitaReceiveBufferGrant(granted);
+    QString capNote;
+    if (comparable > 0 && comparable < requested) {
+#ifdef Q_OS_LINUX
+        capNote = QStringLiteral("(capped by net.core.rmem_max — raise it for more headroom)");
+#else
+        capNote = QStringLiteral("(below request)");
+#endif
+    }
     qCInfo(lcVita49).noquote()
         << "PanadapterStream: VITA UDP receive buffer"
         << QStringLiteral("requested=%1").arg(requested)
         << QStringLiteral("granted=%1").arg(granted)
-        << (granted < requested
-                ? QStringLiteral("(capped by net.core.rmem_max — raise it for more headroom)")
-                : QString());
+        << QStringLiteral("effective=%1").arg(comparable)
+        << capNote;
     emit receiveBufferApplied(requested, granted);
 }
 
@@ -579,6 +587,7 @@ void PanadapterStream::stop()
     if (m_socket) {
         m_socket->close();
     }
+    m_grantedRcvBufBytes.store(0);
     m_radioAddress = QHostAddress();
     m_radioPort = 0;
     m_localAddress = QHostAddress();
@@ -668,9 +677,33 @@ void PanadapterStream::restartStreamLocked(quint32 streamId, StreamStats& stats)
     m_pendingRxStreams.remove(streamId);
     m_queuedAudioBytes -= stats.reorder.queuedBytes();
     stats.reorder.reset();
-    ++stats.generation;
+    stats.generation = ++m_streamOrdinal;
     stats.lastSeq = -1;
     stats.started = false;
+}
+
+PanadapterStream::StreamStats& PanadapterStream::streamStatsForPacketLocked(quint32 streamId)
+{
+    const quint64 use = ++m_streamOrdinal;
+    auto current = m_streamStats.find(streamId);
+    if (current == m_streamStats.end()) {
+        if (m_streamStats.size() >= kMaxTrackedStreams) {
+            auto oldest = std::min_element(m_streamStats.begin(), m_streamStats.end(),
+                [](const StreamStats& a, const StreamStats& b) { return a.lastUse < b.lastUse; });
+            const quint32 retiredId = oldest.key();
+            m_pendingRxStreams.remove(retiredId);
+            m_queuedAudioBytes -= oldest->reorder.queuedBytes();
+            m_audioStreamStats.remove(retiredId);
+            m_audioPlc.remove(retiredId);
+            m_audioPlcGenerations.remove(retiredId);
+            m_opusCodecs.erase(retiredId);
+            m_streamStats.erase(oldest);
+        }
+        current = m_streamStats.insert(streamId, StreamStats{});
+        current->generation = use;
+    }
+    current->lastUse = use;
+    return current.value();
 }
 
 void PanadapterStream::restartStreamSequence(quint32 streamId)
@@ -995,7 +1028,7 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         QMutexLocker statsLock(&m_statsMutex);
         m_catStats[cat].bytes += data.size();
         m_catStats[cat].packets++;
-        auto& stats = m_streamStats[streamId];
+        StreamStats& stats = streamStatsForPacketLocked(streamId);
         if (stats.packetClassCode != 0
             && (stats.packetClassCode != pcc || stats.category != cat)) {
             m_audioStreamStats.remove(streamId);
@@ -1201,7 +1234,6 @@ void PanadapterStream::recordRxLossLocked(StreamStats& stats, quint32 streamId,
     }
     const StreamCategory category = static_cast<StreamCategory>(stats.category);
     stats.errorCount += lost;
-    stats.breakCount += breaks;
     m_catStats[category].errors += lost;
     m_catStats[category].breaks += breaks;
     if (category == CatAudio) {
@@ -1932,8 +1964,9 @@ int PanadapterStream::packetErrorCount() const
 {
     QMutexLocker lock(&m_statsMutex);
     int total = 0;
-    for (auto it = m_streamStats.constBegin(); it != m_streamStats.constEnd(); ++it)
-        total += it->errorCount;
+    for (const CategoryStats& stats : m_catStats) {
+        total += stats.errors;
+    }
     return total;
 }
 
@@ -1941,8 +1974,8 @@ int PanadapterStream::packetSequenceBreakCount() const
 {
     QMutexLocker lock(&m_statsMutex);
     int total = 0;
-    for (auto it = m_streamStats.constBegin(); it != m_streamStats.constEnd(); ++it) {
-        total += it->breakCount;
+    for (const CategoryStats& stats : m_catStats) {
+        total += stats.breaks;
     }
     return total;
 }
@@ -1951,8 +1984,9 @@ int PanadapterStream::packetTotalCount() const
 {
     QMutexLocker lock(&m_statsMutex);
     int total = 0;
-    for (auto it = m_streamStats.constBegin(); it != m_streamStats.constEnd(); ++it)
-        total += it->totalCount;
+    for (const CategoryStats& stats : m_catStats) {
+        total += stats.packets;
+    }
     return total;
 }
 
@@ -2073,9 +2107,6 @@ void PanadapterStream::unregisterDaxStream(quint32 streamId)
         m_daxPcm.erase(streamId);
         m_daxStreamIds.remove(streamId);
         m_loggedDaxPacketStreams.remove(streamId);
-        // DAX audio streams use the PLC path too; drop the per-stream PLC
-        // entry so it doesn't outlive the stream itself (#2738).
-        m_audioPlc.remove(streamId);
         // Ownership table (#3305): if the radio tore the stream down while
         // consumers still hold the channel (profile load / slice teardown),
         // schedule a re-create. Our own removals erase the entry first, so

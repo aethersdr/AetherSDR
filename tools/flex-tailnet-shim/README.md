@@ -11,6 +11,9 @@ traffic goes through Tailscale's DERP relays.
 
 Remote connections need no new AetherSDR code: run Tailscale on the operator's
 machine and use the existing manual/routed connect with the shim's tailnet IP.
+AetherSDR works over either of its tailnet addresses, IPv4 (100.x) or IPv6
+(fd7a:…). SmartSDR for Mac needs the IPv4 one: it reconnects to the address
+the `info` reply names, and the shim rewrites that only for IPv4 clients.
 AetherSDR's only addition is the Configure… dialog that provisions the
 container over the LAN (see "Setup from AetherSDR").
 
@@ -41,6 +44,12 @@ AetherSDR (tailnet peer)                       radio container (host network nam
   - So P also relays only datagrams from the radio: `SSDR_RADIO_ADDRESS` or
     another of the host's own addresses. Others are dropped and counted (see
     Link telemetry).
+  - The tailnet ports 4991 (TX in), 4992 (primes in) and 4993 (VITA-49 out)
+    are open on both of the node's addresses, and each client's UDP uses the
+    family it connected over. VITA-49 to an IPv4 client is injected into the
+    tailnet device (`udp4.go`); to an IPv6 client it goes through the
+    netstack's IPv6 socket. The IPv6 paths are tested on an in-memory gVisor
+    stack (`ipv6_test.go`), not against a real tailnet.
 - **Identity:** every connection is checked with Tailscale `WhoIs`. `-allow`
   limits access to listed logins or tags, on the radio, station devices and
   side channels alike. Each announced side channel admits one connection,
@@ -221,9 +230,10 @@ toolchain: gzip output differs between zlib builds, so the pinned hash was made
 with Go 1.27.1 (from `go.mod`) and CPython 3.14 with zlib 1.3.2. The image's
 `diff_id`, the SHA-256 of the uncompressed layer, does not depend on zlib.
 
-The image is `FROM scratch`: the static binary, the `LICENSES` bundle and the
+The image is `FROM scratch`: the static binary, the `LICENSES` bundle, the
 two radio labels (`com.flexradio.waveform.name`,
-`com.flexradio.waveform.version`). It has no shell and no BusyBox, so it
+`com.flexradio.waveform.version`) and `TS_NO_LOGS_NO_SUPPORT=true` (see
+Configuration). It has no shell and no BusyBox, so it
 carries no GPLv2 source obligation, and it has no CA bundle, because the
 Mozilla roots are compiled in. It is about 8 MB compressed.
 
@@ -234,17 +244,23 @@ looks from the radio side: `GET /v1/session` on the shim's tailnet address,
 TCP 48993. This listener is on the tailnet only, applies the same allowlist
 as the relay (403 otherwise), and answers each caller with only its own
 sessions. AetherSDR polls it every 2 s for the Network Diagnostics window.
+Each authorized read keeps sampling at 2 s and disco pings at 4 s for
+10 s. When idle, the shim samples every 30 s and pings every 60 s. Pings
+go to one session peer at a time with a 3 s timeout, so these intervals
+stretch while two or more peers fail to answer. The first read after an
+idle spell can return a sample up to 30 s old, or a ping up to 60 s old
+when the peer is reachable.
 
 | Field | Meaning |
 |---|---|
 | `path`, `endpoint`, `relay` | `direct` (with the client's address), `peer-relay`, `relay` (with the DERP region) or `unknown` |
 | `path_changes`, `path_since_s` | How often the path has changed, and how long it has held |
-| `rtt_ms`, `rtt_via`, `rtt_age_s` | The shim's own disco ping to the client, every 4 s; `-1` until one succeeds |
+| `rtt_ms`, `rtt_via`, `rtt_age_s` | RTT, path and age of the last successful shim-to-client disco ping. RTT is `-1` until a ping succeeds. |
 | `to_client_kbps`, `from_client_kbps`, `last_handshake_s` | WireGuard throughput and handshake age for this peer |
 | `shim_cpu_pct`, `shim_rss_kb`, `mtu_clamp` | The container's own load, and the `network_mtu` it injects |
 | `sessions[].streams[]` | Per VITA-49 stream, counted as datagrams leave the radio, before the tunnel: `packets`, `gaps` (missed packets) and `breaks` (sequence discontinuities, the unit AetherSDR's own stream counters use) |
 | `sessions[].to_client_failures` | Datagrams the shim could not send into the tunnel |
-| `sessions[].from_other_sources` | Datagrams that reached the session's radio-side socket from anything but the radio, dropped. Nonzero on a session with no VITA-49 means the radio's own source address went unrecognised. AetherSDR doesn't display it; read it from this report or `/v1/status`, which on the LAN also names a recent sender (`last_rejected_source`) |
+| `sessions[].from_other_sources` | Datagrams that reached the session's radio-side socket from anything but the radio, dropped. Nonzero on a session with no VITA-49 means the radio's own source address went unrecognized. AetherSDR doesn't display it; read it from this report or `/v1/status`, which on the LAN also names a recent sender (`last_rejected_source`) |
 
 AetherSDR subtracts the radio-side break rate from the rate it sees itself,
 so the remainder is what the tunnel added.
@@ -255,13 +271,14 @@ so the remainder is what the tunnel added.
 |---|---|---|
 | `-state` / `SHIM_STATE_DIR` | `/var/lib/flex-tailnet-shim` | Settings, token hash and tsnet state; survives reboots, lost on reinstall |
 | `-api` / `SHIM_API_ADDR` | `:48992` | Provisioning API listen address |
-| `-max-mtu` | 1200 | Clamp for `network_mtu=` |
+| `-max-mtu` | 1200 | Clamp for `network_mtu=`. The default keeps VITA-49 within the 1280-byte tailnet MTU for IPv4 and IPv6 clients alike; IPv6's header is 20 bytes longer. |
 | `SSDR_RADIO_ADDRESS` | set by the radio | Radio API address, normally 172.30.1.1 |
 | `SHIM_LOG_URL` | unset | Development only: POST recent log lines to a listener every 15 s (the radio gives containers no log channel) |
+| `TS_NO_LOGS_NO_SUPPORT` | `true` in the container image and the native launcher | Turns off Tailscale's log uploads. A tailnet whose policy requires network flow logs refuses the node: Tailscale stops it with a health warning. |
 
 ## Open items
 
-- Behaviour with two simultaneous AetherSDR clients, which uses both of the
+- Behavior with two simultaneous AetherSDR clients, which uses both of the
   radio's GUI slots.
 - FLEX-8400 and Aurora have not been tested.
 

@@ -565,18 +565,20 @@ void remainingModelControls()
     using Access = icom::IcomCivBackendTestAccess;
     const std::array<TransmitControlRequest, 3> cwRequests{{
         {TF::CwPitch, 700}, {TF::CwSpeed, 25}, {TF::CwBreakIn, true}}};
-    // The IC-9700 supports CWK. The IC-7110 documents the keyer but remains receive-only.
+    // The IC-9700 supports CWK. The receive-only IC-7110 takes only the pitch,
+    // which is a receive setting; speed, break-in and text need transmit.
     for (const int modelId : {0xA4, 0xB6, 0xA2, 0xBA}) {
-        const bool supported = modelId != 0xBA;
+        const bool transmits = modelId != 0xBA;
         for (const TransmitControlRequest& request : cwRequests) {
+            const bool supported = transmits || request.field == TF::CwPitch;
             icom::IcomCivBackend backend;
             Access::prepare(backend);
             Access::selectModel(backend, *icom::modelForId(modelId));
-            check(backend.capabilities().hasRadioSideCwKeyer == supported,
+            check(backend.capabilities().hasRadioSideCwKeyer == transmits,
                   "Icom CWK availability matches the model's transmit qualification");
             check(backend.requestTransmitControl(request)
                       == (supported ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported),
-                  "Icom CW settings preserve the declared keyer capability gate");
+                  "Icom CW settings follow the declared pitch and keyer capabilities");
             check((Access::queuedCount(backend) != 0) == supported,
                   "Icom CW settings queue CI-V writes only on supported models");
         }

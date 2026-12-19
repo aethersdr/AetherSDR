@@ -62,8 +62,6 @@ struct IcomCivBackendTestAccess {
 
     static void pump(IcomCivBackend& backend)
     {
-        // sendUserCommand can enqueue after its captured pump timestamp.
-        // Drive the next tick, but do not assume it is the first dispatch.
         backend.pumpCiv(backend.nowMs());
     }
 

@@ -598,6 +598,20 @@ int main()
     report("resamplerKindFor 8k Regen == None",
            resamplerKindFor(8000, Regen) == ResamplerKind::None);
 
+    // -- Local playback channels: mono only on a mono-only output, never on macOS.
+    report("local playback: mono-only Linux output opens 1 channel",
+           localPlaybackChannels(1, TargetOs::Linux) == 1);
+    report("local playback: mono-only Windows output opens 1 channel",
+           localPlaybackChannels(1, TargetOs::Windows) == 1);
+    report("local playback: mono-only macOS output keeps stereo (#1705)",
+           localPlaybackChannels(1, TargetOs::MacOS) == 2);
+    report("local playback: stereo and multichannel outputs keep stereo",
+           localPlaybackChannels(2, TargetOs::Linux) == 2
+               && localPlaybackChannels(8, TargetOs::Windows) == 2);
+    report("local playback: an unreported channel count keeps stereo",
+           localPlaybackChannels(0, TargetOs::Linux) == 2
+               && localPlaybackChannels(0, TargetOs::Windows) == 2);
+
     std::printf("\n%d/%d checks passed\n", g_total - g_failed, g_total);
     return g_failed == 0 ? 0 : 1;
 }

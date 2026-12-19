@@ -46,6 +46,8 @@ public:
     static QByteArray encodeWav16(const std::vector<float>& pcm16k, int sampleRate = 16000);
 
 private:
+    friend class RemoteAsrBackendTestAccess;
+
     RemoteAsrConfig m_config;
     std::unique_ptr<QNetworkAccessManager> m_nam;
     bool m_loaded = false;

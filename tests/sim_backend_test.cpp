@@ -106,6 +106,17 @@ void testCapabilitiesAreReceiveOnly()
     report("a demo radio cannot transmit (Principle VI)", !caps.canTransmit);
     report("TX power is zero when RX-only", caps.txPowerMaxWatts == 0.0);
     report("advertises at least one slice", caps.maxSlices >= 1);
+    report("demo declares the noise controls namespace",
+           caps.extensionNamespaces == QVector<QString>{QStringLiteral("sim")});
+    report("demo has no profile store or radio-owned DAX streams",
+           !caps.hasProfiles && !caps.hasDaxStreams);
+    report("demo has no firmware DSP, extended DSP or host blanker",
+           !caps.hasRadioSideDsp && !caps.hasExtendedDsp && !caps.hasHostNoiseBlanker);
+    report("demo has no PA rail, temperature or fan telemetry",
+           !caps.hasSupplyVoltageTelemetry && !caps.hasPaTemperatureTelemetry
+               && !caps.hasMainFanTelemetry);
+    report("demo does not expose voice keying or full duplex",
+           !caps.hasVoiceKeyer && !caps.hasFullDuplex);
 }
 
 void testSecondConnectIsIdempotent()

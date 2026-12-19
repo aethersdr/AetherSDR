@@ -34,10 +34,15 @@ public:
     explicit Hl2TxDsp(QObject* parent = nullptr);
     ~Hl2TxDsp() override;
 
+    static constexpr int kDefaultInputSampleRateHz = 24000;
+    static constexpr int kDefaultOutputSampleRateHz = 48000;
+    static constexpr int kDefaultDspBlockSize = 256;
+    static constexpr double kDefaultAlcTargetPeak = 0.95;
+
     struct Config {
-        int inputSampleRateHz = 24000;
-        int outputSampleRateHz = 48000;
-        int dspBlockSize = 256;
+        int inputSampleRateHz = kDefaultInputSampleRateHz;
+        int outputSampleRateHz = kDefaultOutputSampleRateHz;
+        int dspBlockSize = kDefaultDspBlockSize;
         WdspChannel::Mode mode = WdspChannel::Mode::Usb;
         double filterLowHz = 300.0;
         double filterHighHz = 2700.0;
@@ -45,7 +50,7 @@ public:
         double fmDeviationHz = kTxFmDeviationHz;
 
         bool alcEnabled = true;
-        double alcTargetPeak = 0.95;
+        double alcTargetPeak = kDefaultAlcTargetPeak;
         double alcReleaseSec = 0.500;
 
         WdspChannel::TxVoiceStages txStages;

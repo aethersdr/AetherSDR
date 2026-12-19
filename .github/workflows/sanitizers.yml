@@ -21,7 +21,8 @@ jobs:
   sanitize:
     name: ${{ matrix.sanitizer.label }}
     # Pinned, not ubuntu-latest: the 26.04 runner image's host vm.mmap_rnd_bits
-    # is higher than the GCC 13 TSan runtime in the 24.04 containers supports,
+    # is higher than the TSan runtime in the 24.04 containers supported when
+    # it was GCC 13's (GCC 16's since; not re-measured),
     # so every instrumented binary (rcc first) dies with "ThreadSanitizer:
     # unexpected memory mapping" before the build finishes (#6911). The sysctl
     # is host-wide, not per container; if a 24.04 image ever raises it, this

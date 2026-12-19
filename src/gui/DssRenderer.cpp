@@ -251,47 +251,6 @@ std::array<float, DssRenderer::kCols> smoothDssRow(
 
 } // namespace
 
-DssRenderer::DssRenderer(const DssRenderer& other)
-    : m_live(other.m_live ? std::make_unique<LiveStorage>(*other.m_live) : nullptr),
-      m_head(other.m_head),
-      m_count(other.m_count),
-      m_dirty(other.m_dirty),
-      m_generation(other.m_generation),
-      m_rowGeneration(other.m_rowGeneration),
-      m_rawHistCount(other.m_rawHistCount),
-      m_supplementalRawHistCount(other.m_supplementalRawHistCount),
-      m_skipLiveTemporalBlendOnce(other.m_skipLiveTemporalBlendOnce),
-      m_skipSupplementalTemporalBlendOnce(other.m_skipSupplementalTemporalBlendOnce),
-      m_skipHistoryTemporalBlendOnce(other.m_skipHistoryTemporalBlendOnce),
-      m_historyChunks(other.m_historyChunks),
-      m_historySupplementalChunks(other.m_historySupplementalChunks),
-      m_historyCapacityRows(other.m_historyCapacityRows),
-      m_historyWriteRow(other.m_historyWriteRow),
-      m_historyRowCount(other.m_historyRowCount),
-      m_historySmoothing(other.m_historySmoothing
-          ? std::make_unique<HistorySmoothingState>(*other.m_historySmoothing)
-          : nullptr),
-      m_historyRawHistCount(other.m_historyRawHistCount),
-      m_cache(other.m_cache),
-      m_cacheSize(other.m_cacheSize),
-      m_cacheScaleStrip(other.m_cacheScaleStrip),
-      m_cacheFloor(other.m_cacheFloor),
-      m_cacheRange(other.m_cacheRange),
-      m_cacheZCurve(other.m_cacheZCurve),
-      m_cachePaletteToken(other.m_cachePaletteToken)
-{
-}
-
-DssRenderer& DssRenderer::operator=(const DssRenderer& other)
-{
-    if (this == &other) {
-        return *this;
-    }
-    DssRenderer copy(other);
-    *this = std::move(copy);
-    return *this;
-}
-
 int DssRenderer::historyChunkCount(int capacityRows)
 {
     return capacityRows > 0
@@ -307,18 +266,12 @@ int DssRenderer::historyChunkRowCount(int chunkIndex) const
 
 DssRenderer::LiveStorage& DssRenderer::ensureLive()
 {
-    if (!m_live) {
-        m_live = std::make_unique<LiveStorage>();
-    }
-    return *m_live;
+    return m_live.ensure();
 }
 
 DssRenderer::HistorySmoothingState& DssRenderer::ensureHistorySmoothing()
 {
-    if (!m_historySmoothing) {
-        m_historySmoothing = std::make_unique<HistorySmoothingState>();
-    }
-    return *m_historySmoothing;
+    return m_historySmoothing.ensure();
 }
 
 const float* DssRenderer::rowDataRing(int ringIndex) const

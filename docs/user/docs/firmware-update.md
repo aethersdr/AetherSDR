@@ -24,6 +24,8 @@ AetherSDR can update a FlexRadio's firmware on Linux, macOS and Windows from the
 ## Setup
 
 Open **File → Update...**. Below the AetherSDR section, the **YOUR RADIO** section names the connected radio and its firmware version, and a status badge says whether the radio is **Current** or **Behind** the newest release in its own line. When the status bar shows an out-of-date firmware version, clicking it opens the window at this section.
+You can also focus the out-of-date version with **Tab** and open the update
+window with **Enter**.
 
 The radio's firmware version is also shown, read-only, as **FW Version** in **Settings → Radio Setup...** → **Radio** → **Radio Information**.
 

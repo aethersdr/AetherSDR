@@ -209,6 +209,10 @@ int walkTxOpen(TxOpenCursor& cursor,
 // wrapper passes this; tests pass an explicit value.
 TargetOs hostTargetOs();
 
+// Channels a local playback sink opens: one on a mono-only output, otherwise
+// stereo. macOS keeps stereo for its telephony-route policy (#1705), as RX does.
+int localPlaybackChannels(int maximumChannelCount, TargetOs os);
+
 const char* toString(SampleFmt f);
 const char* toString(ResamplerKind k);
 const char* toString(TargetOs os);

@@ -76,6 +76,9 @@ void IcomCivBackend::pollSelectedBandRadio()
     read(cmd::kScope, scope::kMainSub);
     read(0x25, vfoMode::kSelected);
     read(cmd::kVfoMode, vfoMode::kSelected);
+    if (profileFor(*m_model).supports(IcomFeature::CwKeyerControls)) {
+        read(cmd::kLevel, level::kCwPitch);
+    }
     if (const auto item = profileFor(*m_model).networkAfIfItem) {
         const auto frame = cmdReadSetting(address, *item);
         queueRead(frame, semanticKey(frame), IcomCivScheduler::Priority::Control);
@@ -92,6 +95,17 @@ bool IcomCivBackend::selectedBandCommandAllowed(const CivFrame& frame, bool writ
         return !writing && frame.sub == 0xd2;
     case cmd::kFunction:
         return frame.sub == 0x59;
+    case cmd::kLevel: {
+        if (frame.sub != level::kCwPitch
+            || !profileFor(*m_model).supports(IcomFeature::CwKeyerControls)) {
+            return false;
+        }
+        if (frame.data.size() != 2) {
+            return !writing && frame.data.empty();
+        }
+        const auto raw = decodeLevel(frame.data);
+        return raw && *raw <= 255;
+    }
     case 0x25:
     case cmd::kVfoMode:
         return frame.sub == vfoMode::kSelected;
@@ -142,6 +156,8 @@ bool IcomCivBackend::validSelectedBandReply(const CivFrame& frame) const
     }
     case cmd::kSetting:
         return frame.data.size() == 3 && frame.data[2] <= 1 && selectedBandCommandAllowed(frame, false);
+    case cmd::kLevel:
+        return !frame.data.empty() && selectedBandCommandAllowed(frame, false);
     case cmd::kVfoControl:
     case cmd::kFunction:
     case cmd::kControl:
@@ -626,9 +642,17 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         if (!sweep || sweep->bandwidthHz() <= 0) { return true; }
         ++state.scopeFrames;
         state.lastScopeAtMs = nowMs();
+        if (state.scopeMode != sweep->mode) { state.edgesOnWire.clear(); }
+        noteSweepOnWire(state.edgesOnWire, sweep->startHz, sweep->endHz, 0, nowMs());
         if (state.windowTarget) {
             const auto target = *state.windowTarget;
-            const bool matched = sweep->startHz == static_cast<std::int64_t>(target.lowerHz)
+            // A matching sweep can predate a different write, queued or on the
+            // wire, that can still move the radio after it.
+            const auto written = m_dualWrittenPresets.find({state.windowRange, state.borrowedSlot});
+            const bool otherWrite = written != m_dualWrittenPresets.end()
+                && (written->second.lowerHz != target.lowerHz || written->second.upperHz != target.upperHz);
+            const bool matched = !otherWrite && !earlierWriteOnWire(state.edgesOnWire, target)
+                && sweep->startHz == static_cast<std::int64_t>(target.lowerHz)
                 && sweep->endHz == static_cast<std::int64_t>(target.upperHz);
             if (!matched && nowMs() < state.windowHoldUntilMs) { return true; }
             if (matched || nowMs() >= state.windowHoldUntilMs) { state.windowTarget.reset(); }
@@ -646,6 +670,8 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         }
         settleDualPanLifecycle();
         if (!state.visible) { return true; }
+        // The deferred center request owns the displayed geometry until it runs.
+        if (state.pendingCenterHz && state.scopeMode != ScopeMode::Centre) { return true; }
         const std::vector<float> bins = toDbm(*sweep, state.scope.geometry(), state.calibration);
         emit panCenterBandwidthChanged(QString::number(receiver), sweep->centreHz() / 1e6,
                                        sweep->bandwidthHz() / 1e6);
@@ -767,6 +793,7 @@ bool IcomCivBackend::handleDualReceiverFrame(const CivFrame& frame)
         for (int receiver = 0; receiver < 2; ++receiver) { flushDualScopeWindow(receiver); }
     } else if (scopeState && frame.sub == scope::kMode && frame.data.size() == 2 && frame.data[1] <= 3) {
         auto& state = m_receivers[frame.data[0]];
+        if (state.scopeMode != static_cast<ScopeMode>(frame.data[1])) { state.edgesOnWire.clear(); }
         state.scopeMode = static_cast<ScopeMode>(frame.data[1]);
         if (state.visible) {
             emit panZoomPlacementChanged(QString::number(frame.data[0]), state.scopeMode == ScopeMode::Centre

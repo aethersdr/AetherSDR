@@ -1170,6 +1170,8 @@ public:
     bool setTxTimeoutSettings(const TxTimeoutSettings& settings);
     // True after an expiry until every input has released and the radio is idle.
     bool txTimeoutLatched() const { return m_txTimeout.latched(); }
+    // Prune released producers before a transmit preflight uses the latch.
+    bool refreshTxTimeoutLatch();
     // An input's explicit off (TCI trx false, CAT RX, rigctl T 0, a footswitch
     // edge): always that producer letting go of the time-out latch, whatever
     // became of its request. Any request of the producer will do. Keys nothing.
@@ -1552,6 +1554,8 @@ signals:
     // for CWX, which drive the sidetone gate themselves.
     void cwKeyDownChanged(bool down);
     void sliceAdded(SliceModel* slice);
+    // A default create reused a staged model. Its UI is already wired.
+    void defaultSliceReclaimed(SliceModel* slice);
     void sliceRemoved(int sliceId);
     // Emitted immediately before "sub slice all" is dispatched during connect
     // handshake, opening the connect-time slice enumeration window.
@@ -2524,7 +2528,7 @@ private:
     void dispatchSliceFilter(const SliceFilterRequest& request);
     void dispatchSliceAgc(const SliceAgcRequest& request);
     void dispatchSliceAgcThresholdMode(AgcThresholdMode mode);
-    void refreshAutoAgcThresholdAvailability();
+    void refreshSliceReceiveAvailability();
     void dispatchSliceDsp(const SliceDspRequest& request);
     void dispatchSliceAudio(const SliceAudioRequest& request);
     void dispatchSliceWfmForceMono(bool forceMono);
@@ -2559,6 +2563,9 @@ private:
     // WDSP-averaged; Icom: a CI-V sweep). Where rows get integrated is open in
     // RFC #5782 — do not add an accumulator here until it lands.
     QHash<int, qint64> m_backendWfLastRowNs;
+    // Backend pan indexes whose latest spectrum frame had a non-finite bin, so
+    // a run of dropped frames logs once.
+    QSet<int> m_backendNonFiniteSpectrumPans;
     // Pre-seed default only; 100 is the top of the 1..100 rate control and
     // matches SpectrumWidget's m_wfLineDuration default (#4606).
     static constexpr int kBackendDefaultWfRate = 100;
@@ -3269,6 +3276,10 @@ private:
     quint8      m_transmitDaxHolders{0};
     bool        m_transmitDaxBaseline{false};
     bool        m_transmitDaxRestorePending{false};
+    // TransmitModel::daxWrites() just after the hold's own last setDax(). Any
+    // other value at release means someone wrote the flag after the hold did,
+    // and that newer choice is not the hold's to undo (#7822).
+    quint64     m_transmitDaxOwnWriteMark{0};
     void        resetTransmitDaxSessionState();
     void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
@@ -3289,7 +3300,12 @@ private:
     quint16  m_wanUdpPort{4991};
     QSet<int>          m_ownedSliceIds;   // slice IDs that belong to our client
     QHash<int, quint32> m_foreignSliceOwners;  // slot id → owning client handle
-    QHash<int, QString> m_reservedSlices;      // slot id → on-radio program (reserveSlice)
+    struct ReservedSlice {
+        QString label;
+        QString panId;
+        double frequencyMhz{0.0};
+    };
+    QHash<int, ReservedSlice> m_reservedSlices;
     QHash<int, int>    m_reservedDax;         // reserved slot id → its DAX channel, as the radio reports
     RegistrationGate   m_registrationGate;
     QSet<int>          m_automationSliceFixtures; // disconnected bridge fixtures
@@ -3500,6 +3516,18 @@ public:
     // does not hold the new band's rates yet (see PanBandTransitions).
     bool    panBandInFlight(const QString& panId) const
     { return m_panBandTransitions.inFlight(panId); }
+    // True while another pan's display write to this one must wait for its
+    // band change: the change is in flight and the radio owns the values.
+    bool    holdsPanDisplayWrites(const QString& panId) const
+    { return !shapesDisplayRatesLocally() && panBandInFlight(panId); }
+    // Holds a Link Rates or Clone write until the band change settles; false
+    // when the pan takes it now. takeHeldPanDisplayWrites() hands back what is
+    // still held, once, after panBandSettled, in the session that held it.
+    bool    holdPanDisplayWrite(const QString& panId, PanDisplayField field, int value);
+    QHash<PanDisplayField, int> takeHeldPanDisplayWrites(const QString& panId);
+    // A newer write of the field on that pan, sent or not, replaces the held one.
+    void    supersedeHeldPanDisplayWrite(const QString& panId, PanDisplayField field)
+    { m_panBandTransitions.supersede(panId, field); }
     QString networkQuality()   const;
     int     packetLossWindowSeconds() const { return NETWORK_LOSS_WINDOW_SAMPLES; }
     int     packetLossWindowDrops() const { return m_packetLossWindowErrors; }
