@@ -343,7 +343,7 @@ jobs:
 
       # ── The per-PR test gate in ci.yml is FROZEN. ci.yml runs no Linux tests
       # and a short allow-list of platform-toolchain tests behind `ctest -R`
-      # steps; the full suite runs unfiltered on every push to main
+      # steps; the full suite runs unfiltered post-merge on main
       # (full-suite.yml) and again weekly under the sanitizers
       # (sanitizers.yml), and every add_test() in tests/tests.cmake that the
       # default configure builds joins both the moment it is declared. This
