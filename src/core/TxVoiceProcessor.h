@@ -73,7 +73,10 @@ public:
         void* eqTapContext{nullptr};
     };
 
-    TxVoiceProcessor();
+    // Captured mic audio stays duplicated through the voice strip.
+    enum class Egress { Stereo, DuplicatedMono };
+
+    explicit TxVoiceProcessor(Egress egress = Egress::Stereo);
     ~TxVoiceProcessor();
 
     TxVoiceProcessor(const TxVoiceProcessor&) = delete;
@@ -114,8 +117,8 @@ public:
     bool processCapturedFloat32(QByteArray& canonicalInputOutput);
 
     // Offline/test entry point for audio already in the canonical DSP domain.
-    // Input is interleaved stereo float32 at exactly 48 kHz. The caller owns
-    // the returned 24 kHz stereo int16 transport block.
+    // Requires stereo egress. Input is interleaved stereo float32 at 48 kHz.
+    // The caller owns the returned 24 kHz stereo int16 transport block.
     bool processFloat48(const float* interleavedStereo,
                         int frames,
                         QByteArray& transportInt16Output);
@@ -157,8 +160,8 @@ public:
 
     // Configured-path delay expressed in 48 kHz DSP frames. Includes exact
     // serial ingress/egress SRC group delay, RNNoise's nominal one-frame delay,
-    // and the final limiter's look-ahead while it is enabled. The matched L/R egress SRCs run in parallel
-    // and therefore contribute one delay. RNNoise's callback-sized streaming
+    // and the final limiter's look-ahead while it is enabled. Egress adds
+    // one delay in either layout. RNNoise's callback-sized streaming
     // adapter can add startup silence for irregular block partitions, so its
     // term is not an exact wall-clock guarantee. Reverb pre-delay is an
     // artistic wet-path parameter rather than whole-signal latency.
@@ -181,6 +184,7 @@ private:
     static int16_t quantizeTransportSample(
         float sample, float ditherLsb) noexcept;
 
+    const Egress m_egress;
     int m_inputRate{kDspRate};
     int m_maxInputFrames{0};
     int m_maxDspFrames{0};

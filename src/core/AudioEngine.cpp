@@ -1838,7 +1838,7 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientTxTestTone(std::make_unique<ClientTxTestTone>())
     , m_wsprBeacon(std::make_unique<WsprBeacon>())
     , m_clientQuindarTone(std::make_unique<ClientQuindarTone>())
-    , m_txVoiceProcessor(std::make_unique<TxVoiceProcessor>())
+    , m_txVoiceProcessor(std::make_unique<TxVoiceProcessor>(TxVoiceProcessor::Egress::DuplicatedMono))
 {
     // Recorder-sidetone generator: always enabled at a fixed, audible level and
     // centre pan so a Client-Side QSO recording captures the operator's sent
@@ -9952,9 +9952,9 @@ void AudioEngine::onTxAudioReady()
     // ── Fixed-rate TX voice processor ───────────────────────────────────
     // Canonical mic input enters this seam at the negotiated device rate,
     // becomes float once, and stays float through RN2, the user-orderable
-    // channel strip, mic gain, Quindar, and the final limiter. A matched
-    // stereo r8brain pair performs the sole 48 -> 24 kHz conversion inside
-    // this voice processor; quantization happens once at its 24 kHz output
+    // channel strip, mic gain, Quindar, and the final limiter. One r8brain
+    // resampler converts the duplicated mono from 48 to 24 kHz.
+    // Quantization happens once at the 24 kHz output
     // boundary. That is final for Flex Opus/VITA. Host-modulating backends
     // currently consume the same Int16 seam and may convert onward.
     // Radio-authoritative mode/passband filtering remains downstream.

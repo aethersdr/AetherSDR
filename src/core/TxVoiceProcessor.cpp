@@ -22,7 +22,10 @@ namespace {
 Q_LOGGING_CATEGORY(lcTxVoiceProcessor, "aether.audio.tx.voice")
 }
 
-TxVoiceProcessor::TxVoiceProcessor() = default;
+TxVoiceProcessor::TxVoiceProcessor(Egress egress)
+    : m_egress(egress)
+{
+}
 TxVoiceProcessor::~TxVoiceProcessor() = default;
 
 bool TxVoiceProcessor::prepare(int inputRate, int maxInputFrames)
@@ -50,19 +53,18 @@ bool TxVoiceProcessor::prepare(int inputRate, int maxInputFrames)
         kTransportRate,
         m_maxDspFrames,
         kVoiceSrcTransitionBandPercent);
-    m_outputRightResampler = std::make_unique<Resampler>(
-        kDspRate,
-        kTransportRate,
-        m_maxDspFrames,
-        kVoiceSrcTransitionBandPercent);
+    if (m_egress == Egress::Stereo) {
+        m_outputRightResampler = std::make_unique<Resampler>(
+            kDspRate, kTransportRate, m_maxDspFrames, kVoiceSrcTransitionBandPercent);
+        m_outputRight.reserve(static_cast<size_t>(m_maxDspFrames));
+        m_resampledRight24.reserve(
+            (m_maxDspFrames / 2 + 32) * static_cast<int>(sizeof(float)));
+    }
 
     m_inputMono.reserve(static_cast<size_t>(maxInputFrames));
     m_outputLeft.reserve(static_cast<size_t>(m_maxDspFrames));
-    m_outputRight.reserve(static_cast<size_t>(m_maxDspFrames));
     m_resampledMono48.reserve(m_maxDspFrames * static_cast<int>(sizeof(float)));
     m_resampledLeft24.reserve(
-        (m_maxDspFrames / 2 + 32) * static_cast<int>(sizeof(float)));
-    m_resampledRight24.reserve(
         (m_maxDspFrames / 2 + 32) * static_cast<int>(sizeof(float)));
     m_rnnoiseOutput48.reserve(
         m_maxDspFrames * kChannels * static_cast<int>(sizeof(float)));
@@ -277,8 +279,8 @@ bool TxVoiceProcessor::processFloat48(const float* interleavedStereo,
                                       int frames,
                                       QByteArray& transportInt16Output)
 {
-    if (!m_prepared || !interleavedStereo || frames <= 0
-        || frames > m_maxDspFrames) {
+    if (m_egress != Egress::Stereo || !m_prepared || !interleavedStereo
+        || frames <= 0 || frames > m_maxDspFrames) {
         return false;
     }
     m_work48.resize(frames * kChannels * static_cast<int>(sizeof(float)));
@@ -336,17 +338,20 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     }
 
     m_outputLeft.resize(static_cast<size_t>(frames48));
-    m_outputRight.resize(static_cast<size_t>(frames48));
     for (int frame = 0; frame < frames48; ++frame) {
         m_outputLeft[static_cast<size_t>(frame)] = work[frame * 2];
-        m_outputRight[static_cast<size_t>(frame)] = work[frame * 2 + 1];
     }
-    const int leftOutputFrames = m_outputLeftResampler->process(
+    int outputFrames = m_outputLeftResampler->process(
         m_outputLeft.data(), frames48, m_resampledLeft24);
-    const int rightOutputFrames = m_outputRightResampler->process(
-        m_outputRight.data(), frames48, m_resampledRight24);
-    const int outputFrames = reconcileEgressFrameCounts(
-        leftOutputFrames, rightOutputFrames);
+    if (m_outputRightResampler) {
+        m_outputRight.resize(static_cast<size_t>(frames48));
+        for (int frame = 0; frame < frames48; ++frame) {
+            m_outputRight[static_cast<size_t>(frame)] = work[frame * 2 + 1];
+        }
+        const int rightOutputFrames = m_outputRightResampler->process(
+            m_outputRight.data(), frames48, m_resampledRight24);
+        outputFrames = reconcileEgressFrameCounts(outputFrames, rightOutputFrames);
+    }
     if (outputFrames <= 0) {
         m_transportFloat.resize(0);
         transportInt16Output.resize(0);
@@ -361,7 +366,8 @@ bool TxVoiceProcessor::processWorkBuffer(int frames48,
     auto* outputInt16 = reinterpret_cast<int16_t*>(
         transportInt16Output.data());
     const auto* left = reinterpret_cast<const float*>(m_resampledLeft24.constData());
-    const auto* right = reinterpret_cast<const float*>(m_resampledRight24.constData());
+    const auto* right = m_outputRightResampler
+        ? reinterpret_cast<const float*>(m_resampledRight24.constData()) : left;
     for (int frame = 0; frame < outputFrames; ++frame) {
         outputFloat[frame * 2] = left[frame];
         outputFloat[frame * 2 + 1] = right[frame];
