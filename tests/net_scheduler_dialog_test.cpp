@@ -6,6 +6,7 @@
 #include "core/ThemeManager.h"
 #include "gui/CanonMessageBox.h"
 #include "gui/CanonWindow.h"
+#include "gui/NetReminderBanner.h"
 #include "gui/NetSchedulerDialog.h"
 #include "gui/NetReminderBanner.h"
 #include "gui/ScopedChildWidget.h"
@@ -26,10 +27,12 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTimeZone>
 #include <QtTest>
 
 #include <functional>
@@ -530,6 +533,132 @@ private slots:
         QVERIFY(sawEditor);
         QVERIFY(okDefault);
         QCOMPARE(dlg.entries().size(), 2);
+    }
+
+    // A new net defaults to the system zone, or to Etc/UTC when the system
+    // zone is a name for UTC or one the schedule cannot save. The list starts
+    // with that default, then Etc/UTC; every zone is listed once, and every
+    // open lists the same zones. TZ steers the system zone only on Linux.
+    void editorZoneListStartsWithTheDefault_data()
+    {
+        QTest::addColumn<QByteArray>("tz");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("inherited") << QByteArray() << QString();
+        QTest::newRow("local zone") << QByteArray("America/Chicago")
+                                    << QStringLiteral("America/Chicago");
+        QTest::newRow("Etc/UTC") << QByteArray("Etc/UTC") << QStringLiteral("Etc/UTC");
+        QTest::newRow("UTC") << QByteArray("UTC") << QStringLiteral("Etc/UTC");
+        QTest::newRow("unsaveable") << QByteArray("Nowhere/Invalid") << QStringLiteral("Etc/UTC");
+    }
+
+    void editorZoneListStartsWithTheDefault()
+    {
+        QFETCH(QByteArray, tz);
+        QFETCH(QString, expected);
+#ifndef Q_OS_LINUX
+        if (!tz.isEmpty())
+            QSKIP("TZ selects the system zone only on Linux");
+#endif
+        const bool hadTz = qEnvironmentVariableIsSet("TZ");
+        const QByteArray oldTz = qgetenv("TZ");
+        const auto restoreTz = qScopeGuard([hadTz, oldTz] {
+            if (hadTz)
+                qputenv("TZ", oldTz);
+            else
+                qunsetenv("TZ");
+        });
+        if (!tz.isEmpty())
+            qputenv("TZ", tz);
+
+        const QByteArray systemId = QTimeZone::systemTimeZoneId();
+        const QString utc = QStringLiteral("Etc/UTC");
+        if (expected.isEmpty()) {
+            expected = QTimeZone::isTimeZoneIdAvailable(systemId)
+                    && !QTimeZone(systemId).hasAlternativeName("Etc/UTC")
+                ? QString::fromUtf8(systemId) : utc;
+        }
+
+        TestSchedule store;
+        NetSchedulerDialog dlg(store.service, [] { return MemoryEntry{}; });
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        QPushButton* add = buttonByText(dlg, QStringLiteral("Add…"));
+        QVERIFY(add);
+
+        QList<QStringList> opens;
+        QStringList selected;
+        for (int i = 0; i < 2; ++i) {
+            const bool accept = i == 1;
+            onNextModal([&](QWidget* modal) {
+                auto* zone = modal->findChild<QComboBox*>(QStringLiteral("netEditorTimeZone"));
+                if (!zone)
+                    return;
+                QStringList rows;
+                for (int row = 0; row < zone->count(); ++row)
+                    rows << zone->itemText(row);
+                opens << rows;
+                selected << zone->currentText();
+                if (accept) {
+                    if (QPushButton* ok = buttonByText(*modal, QStringLiteral("OK")))
+                        ok->click();
+                }
+            });
+            add->click();
+        }
+
+        QCOMPARE(opens.size(), 2);
+        const QStringList& rows = opens.first();
+        QVERIFY(rows.size() > 2);
+        QCOMPARE(rows.at(0), expected);
+        if (expected != utc)
+            QCOMPARE(rows.at(1), utc);
+        QCOMPARE(QSet<QString>(rows.cbegin(), rows.cend()).size(), rows.size());
+        if (expected == utc && !systemId.isEmpty() && systemId != "Etc/UTC")
+            QVERIFY(!rows.mid(0, 2).contains(QString::fromUtf8(systemId)));
+        QCOMPARE(opens.at(1), rows);
+        QCOMPARE(selected, QStringList({expected, expected}));
+
+        QString savedZone;
+        for (const NetEntry& entry : store.service.entries()) {
+            if (entry.name == QStringLiteral("Unnamed Net"))
+                savedZone = entry.timezone;
+        }
+        QCOMPARE(savedZone, expected);
+    }
+
+    // Dismiss closes the reminder without tuning, and a disabled Tune Now
+    // gives its reason on the accessible channel as well as the tooltip.
+    void reminderBannerTuneReasonAndDismiss()
+    {
+        QWidget host;
+        host.resize(800, 600);
+        host.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host));
+        NetReminderBanner banner(&host);
+        QSignalSpy tune(&banner, &NetReminderBanner::tuneRequested);
+
+        banner.showReminder(QStringLiteral("net-a"), QStringLiteral("Net starts in 10 min"),
+                            QStringLiteral("14.250 MHz · USB"), false);
+        auto* tuneButton = banner.findChild<QPushButton*>(QStringLiteral("NetReminderTune"));
+        QVERIFY(tuneButton);
+        QVERIFY(!tuneButton->isEnabled());
+        QVERIFY(!tuneButton->toolTip().isEmpty());
+        QCOMPARE(tuneButton->accessibleDescription(), tuneButton->toolTip());
+        QPushButton* dismiss = buttonByText(banner, QStringLiteral("Dismiss"));
+        QVERIFY(dismiss);
+        dismiss->click();
+        QVERIFY(!banner.isVisible());
+        QCOMPARE(tune.count(), 0);
+
+        banner.showReminder(QStringLiteral("net-b"), QStringLiteral("Net starts now"),
+                            QStringLiteral("14.250 MHz · USB"), true);
+        QVERIFY(tuneButton->isEnabled());
+        QVERIFY(tuneButton->toolTip().isEmpty());
+        QVERIFY(tuneButton->accessibleDescription().isEmpty());
+        tuneButton->click();
+        QVERIFY(!banner.isVisible());
+        QCOMPARE(tune.count(), 1);
+        QCOMPARE(tune.at(0).at(0).toString(), QStringLiteral("net-b"));
     }
 
     // A spin box's text sits as far in from its border as a line edit's does.

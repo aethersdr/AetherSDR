@@ -527,6 +527,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Lp500Connection.h": {
+  "tag": "peripheral(lp500)",
+  "note": "USB HID client for the TelePost LP-500 / LP-700 station monitor, a standalone instrument with no FlexRadio awareness, same precedent as core/LpMeterConnection.h. Poll-only (the meter answers 0x30 polls), hidapi I/O on the shared ExtControllers thread behind an injectable port. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/lp-500-wattmeter-design.md.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/MacMicPermission.h": {
   "tag": "ui-support",
   "note": "macOS mic permission dialog at app startup; OS permission plumbing, no radio state \u2014 belongs in the client app",
@@ -776,6 +782,12 @@
  "core/RttyDecoder.h": {
   "tag": "universal",
   "note": "Radio-agnostic RTTY (Baudot) DSP decoder over generic 24 kHz PCM; engine-side digital-mode decode feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/SerialOpenError.h": {
+  "tag": "ui-support",
+  "note": "Serial PTT/CW port failure classification and its operator wording (open failure vs. device lost while open, advice text); pure logic beside SerialPortController, no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -1355,6 +1367,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/SettingsCli.h": {
+  "tag": "ui-support",
+  "note": "The `AetherSDR --config` command line (RFC #4603): reads, changes, deletes and exports the client settings store without the GUI. Client recovery plumbing.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/SettingsCredentialPolicy.h": {
   "tag": "ui-support",
   "note": "The single source of truth for which settings names are credentials (RFC #4603 proposal E \u2014 credentials live only in QtKeychain, never in the settings store). Client security plumbing.",
@@ -1604,6 +1622,12 @@
  "core/LpMeterProtocol.h": {
   "tag": "peripheral(lp100a)",
   "note": "TelePost LP-100A serial protocol codec for a standalone external wattmeter. Accessory wire code outside the radio-family seam.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/Lp500Protocol.h": {
+  "tag": "peripheral(lp500)",
+  "note": "TelePost LP-500 / LP-700 USB HID report codec for a standalone external station monitor. Accessory peripheral, not radio-family wire. See docs/architecture/lp-500-wattmeter-design.md.",
   "split": "",
   "confidence": "high"
  },

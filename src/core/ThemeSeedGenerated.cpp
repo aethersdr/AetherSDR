@@ -84,6 +84,7 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.canon.category.violet", QString("#c4a1ff"));
     m_tokens.insert("color.canon.control", QString("#12233a"));
     m_tokens.insert("color.canon.cyan", QString("#5de3ff"));
+    m_tokens.insert("color.canon.danger", QString("#ff4d4d"));
     m_tokens.insert("color.canon.grid", QString("#0978aad2"));
     m_tokens.insert("color.canon.ground", QString("#060b13"));
     m_tokens.insert("color.canon.ink", QString("#eaf2fb"));
@@ -250,7 +251,7 @@ void ThemeManager::seedGeneratedDefaults()
     m_tokens.insert("color.toggle.footer.warning.background.hover", QString("#46ffb84d"));
     m_tokens.insert("color.toggle.foreground", QString("#c8d8e8"));
     m_tokens.insert("color.toggle.foreground.disabled", QString("#3a4a5a"));
-    m_tokens.insert("color.toggle.success.background.checked", QString("#006040"));
+    m_tokens.insert("color.toggle.success.background.checked", QString("#004a33"));
     m_tokens.insert("color.toggle.success.border.checked", QString("#4dd87a"));
     m_tokens.insert("color.toggle.success.foreground.checked", QString("#4dd87a"));
     m_tokens.insert("color.toggle.warning.background.checked", QString("#5a3a0a"));

@@ -13,6 +13,7 @@
 #include "models/CwDecodeSettings.h"
 #include "RttyDecodeSettings.h"
 #include "ScopedChildWidget.h"
+#include "CanonMessageBox.h"
 #include "GuardedSlider.h"
 #include "MixerControlAvailability.h"
 #include "ComboStyle.h"
@@ -1005,11 +1006,15 @@ QPushButton[rsButton="select"]:checked {
     background: {{color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
-QPushButton[rsButton="mute"]:checked,
-QPushButton[rsButton="danger"] {
+QPushButton[rsButton="mute"]:checked {
     color: {{color.accent.danger}};
     background: {{color.toggle.footer.danger.background.checked}};
     border-color: {{color.accent.danger}};
+}
+QPushButton[rsButton="danger"] {
+    color: {{color.canon.danger}};
+    background: {{color.toggle.footer.danger.background.checked}};
+    border-color: {{color.canon.danger}};
 }
 QPushButton[rsButton="danger"]:hover {
     background: {{color.toggle.footer.danger.background.hover}};
@@ -1190,13 +1195,14 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
                                    QWidget* parent,
                                    Kat500Model* kat500, Kxpa100Model* kxpa100,
                                    RfkitConnection* rfkit,
-                                   MicrohamTrioModel* trio)
+                                   MicrohamTrioModel* trio,
+                                   Lp500Connection* lp500)
     : CanonWindow(QStringLiteral("Radio Setup"), parent, Kind::Workspace),
       m_model(model), m_audio(audio),
       m_tgxl(tgxl), m_pgxl(pgxl), m_ag(ag),
       m_kiwiSdrManager(kiwiSdrManager), m_acom(acom), m_spe(spe), m_vkamp(vkamp), m_lpMeter(lpMeter),
       m_kpa1500(kpa1500), m_rfkit(rfkit), m_kpa500(kpa500), m_kat500(kat500), m_kxpa100(kxpa100),
-      m_trio(trio)
+      m_trio(trio), m_lp500(lp500)
 {
     theme::setContainer(this, QStringLiteral("canon/radioSetup"));
     // Size and position persist under the key it used as a PersistentDialog,
@@ -1900,7 +1906,6 @@ QWidget* RadioSetupDialog::buildRadioTab()
         grid->addWidget(m_multiFlexInfoField, 3, 1);
 
         auto* rebootBtn = new QPushButton(QStringLiteral("Reboot Radio"));
-        setButtonRole(rebootBtn, ButtonRole::Danger);
         // Only enable when actually connected; subscribe so disconnect/reconnect
         // disables/re-enables the button without the user having to reopen the
         // dialog. rebootRadio() also early-returns on disconnected, but the
@@ -1926,13 +1931,16 @@ QWidget* RadioSetupDialog::buildRadioTab()
                                  "once the radio finishes booting.");
             const QPointer<RadioSetupDialog> self(this);
             const QPointer<RadioModel> model(m_model);
-            ScopedChildWidget<QMessageBox> boxOwner(
-                QMessageBox::Warning, QStringLiteral("Reboot Radio"), body,
-                QMessageBox::Ok | QMessageBox::Cancel, this);
-            boxOwner.get()->setDefaultButton(QMessageBox::Cancel);
-            const int ret = boxOwner.get()->exec();
+            ScopedChildWidget<CanonMessageBox> boxOwner(QStringLiteral("Reboot Radio"), body, this);
+            boxOwner.get()->setObjectName(QStringLiteral("rebootRadioConfirmation"));
+            QPushButton* cancel =
+                boxOwner.get()->addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject);
+            QPushButton* go =
+                boxOwner.get()->addButton(QStringLiteral("OK"), CanonMessageBox::Role::Destructive);
+            boxOwner.get()->setDefaultButton(cancel);
+            boxOwner.get()->exec();
             if (!self || !boxOwner || !model || self->m_model != model.data()
-                || ret != QMessageBox::Ok) {
+                || boxOwner.get()->clickedButton() != go) {
                 return;
             }
             if (model->rebootRadio(rebootSession)) { self->close(); }
@@ -2526,9 +2534,7 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         grid->addWidget(mtuSpin, 5, 1, Qt::AlignLeft);
 
         // VITA-49 UDP receive buffer (SO_RCVBUF). Snap-to-preset slider; the
-        // kernel clamps the grant at net.core.rmem_max, so we show the granted
-        // size live (PanadapterStream::receiveBufferApplied) — the slider never
-        // claims more than the system actually gives. (#3810)
+        // live grant is displayed in the same units as the persisted request.
         static const int kRcvBufPresets[] = {
             256 * 1024, 512 * 1024, 1024 * 1024, 2 * 1024 * 1024, 4 * 1024 * 1024
         };
@@ -2538,6 +2544,21 @@ QWidget* RadioSetupDialog::buildNetworkTab()
                 return QStringLiteral("%1 MB").arg(
                     QString::number(b / (1024.0 * 1024.0), 'g', 3));
             return QStringLiteral("%1 KB").arg(b / 1024);
+        };
+        const auto formatGrant = [fmtBytes](int requested, int kernelBytes) {
+            const int granted = NetworkSettings::vitaReceiveBufferGrant(kernelBytes);
+            if (granted <= 0) {
+                return QStringLiteral("granted: — (applies on connect)");
+            }
+            QString text = QStringLiteral("granted: %1").arg(fmtBytes(granted));
+            if (granted < requested) {
+#ifdef Q_OS_LINUX
+                text += QStringLiteral("  (capped by net.core.rmem_max)");
+#else
+                text += QStringLiteral("  (below request)");
+#endif
+            }
+            return text;
         };
 
         m_vitaReceiveBufferLabel = new QLabel("VITA-49 RX buffer:");
@@ -2556,13 +2577,13 @@ QWidget* RadioSetupDialog::buildNetworkTab()
             "Kernel receive buffer for the VITA-49 stream socket.\n"
             "Larger absorbs panadapter/waterfall bursts so they aren't dropped\n"
             "(dropped packets look like network-stat dips). Default 4 MB.\n"
-            "The system caps this at net.core.rmem_max — see the granted size.");
+            "The granted size accounts for any operating system limit.");
+        const int savedRequest = NetworkSettings::vitaReceiveBufferBytes();
         // Initial position: smallest preset >= the persisted request.
         {
-            const int cur = AetherSDR::NetworkSettings::vitaReceiveBufferBytes();
             int idx = kRcvBufPresetCount - 1;
             for (int i = 0; i < kRcvBufPresetCount; ++i)
-                if (kRcvBufPresets[i] >= cur) { idx = i; break; }
+                if (kRcvBufPresets[i] >= savedRequest) { idx = i; break; }
             bufSlider->setValue(idx);
         }
         auto* bufValLabel = new QLabel(fmtBytes(kRcvBufPresets[bufSlider->value()]));
@@ -2573,10 +2594,10 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         grid->addWidget(bufRow, 6, 1);
 
         auto* bufGrantedLabel = new QLabel;
+        bufGrantedLabel->setObjectName(QStringLiteral("vitaReceiveBufferGranted"));
         if (m_model && m_model->panStream()) {
-            const int g = m_model->panStream()->grantedReceiveBufferBytes();
-            bufGrantedLabel->setText(g > 0 ? QString("granted: %1").arg(fmtBytes(g))
-                                           : QStringLiteral("granted: — (applies on connect)"));
+            bufGrantedLabel->setText(formatGrant(savedRequest,
+                m_model->panStream()->grantedReceiveBufferBytes()));
         }
         m_vitaReceiveBufferStatus = bufGrantedLabel;
         grid->addWidget(bufGrantedLabel, 7, 1);
@@ -2598,11 +2619,8 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         // Live granted-size feedback (cross-thread → queued).
         if (m_model && m_model->panStream()) {
             connect(m_model->panStream(), &PanadapterStream::receiveBufferApplied, this,
-                    [bufGrantedLabel, fmtBytes](int requested, int granted) {
-                QString t = QString("granted: %1").arg(fmtBytes(granted));
-                if (granted < requested)
-                    t += QStringLiteral("  (capped by net.core.rmem_max)");
-                bufGrantedLabel->setText(t);
+                    [bufGrantedLabel, formatGrant](int requested, int kernelBytes) {
+                bufGrantedLabel->setText(formatGrant(requested, kernelBytes));
             });
         }
 

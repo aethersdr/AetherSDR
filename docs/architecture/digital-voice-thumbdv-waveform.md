@@ -82,6 +82,11 @@ paired `/dev/tty.*` endpoint. The helper verifies both custom baud-rate changes
 through `IOSSIOSPEED`; the native serial API's lack of an FTDI latency-timer
 control is reported once and treated as nonfatal.
 
+Automatic probing opens candidates named ThumbDV, DV3000 or USB-3000 in the
+device description or path. The FT230X factory USB IDs `0403:6015` also identify
+generic adapters. NW Digital Radio's AMBEserver rule matches the product
+string `ThumbDV`. [FTDI FT230X datasheet, table 8.1](https://ftdichip.com/wp-content/uploads/2024/05/DS_FT230X.pdf#page=29) · [NW Digital Radio discovery rule](https://raw.githubusercontent.com/nwdigitalradio/ambeserver-install/master/etc/udev/rules.d/99-thumbdv.rules)
+
 AetherSDR starts the helper with the radio address, configured ThumbDV serial
 device, and the validated D-STAR station/routing fields:
 
@@ -183,6 +188,11 @@ then dispatches packets by the registered stream map rather than inferring RX/TX
 from an ID's numeric pattern. With the reference radio,
 the assigned D-STAR streams were `0x81000001` (TX input), `0x81000000` (RX input),
 `0x01000001` (TX output), and `0x01000000` (RX output).
+
+The helper publishes a ThumbDV connection once its serial reader and connection
+monitor are running. The scheduler has no ThumbDV handle while reconnect waits
+for a replacement reader. A failed attempt closes the candidate port before the
+next retry.
 
 ## Station And Routing Configuration
 

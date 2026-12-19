@@ -20,6 +20,8 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 The change applies immediately across the whole application.
 
+In both built-in themes, checked green toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
+
 ## Using the Theme Editor
 
 **View → Theme Editor…** opens the editor for the active theme. It is a window of its own, so you can keep it open while you look at the result, and choosing **Theme Editor…** again brings it to the front. Close it with the round **✕** in its top-right corner, **Esc**, or **⌘W** (**Ctrl+W** on Windows and Linux). The controls are listed under [Reference](#reference).
@@ -39,6 +41,7 @@ Default Dark and Default Light can't be changed, renamed or deleted. When you ed
 ### Sharing theme files
 
 - Exported themes use the `.aethertheme` extension (a JSON file). **Import from file…** accepts `.aethertheme` and `.json`, and you can also drag a theme file onto the editor window.
+- If a theme contains an invalid stylesheet value, controls that use it inherit the value from a parent scope or the bundled base theme when available. The application log names the affected token.
 - Your own themes are stored in a `themes` folder inside the AetherSDR configuration folder (on Linux, `~/.config/AetherSDR/themes/`). A user theme with the same name as a built-in one is ignored, so use Save As with a new name.
 
 ## What a theme controls

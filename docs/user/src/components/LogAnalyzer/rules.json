@@ -232,7 +232,7 @@
         },
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
-          "line": 267,
+          "line": 275,
           "text": "PanadapterStream: failed to bind UDP socket:"
         },
         {
@@ -254,7 +254,7 @@
       "source": [
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
-          "line": 196,
+          "line": 195,
           "text": "capped by net.core.rmem_max"
         }
       ]
@@ -354,12 +354,12 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 4363,
+          "line": 4364,
           "text": "AudioEngine: failed to open RX audio sink on any negotiated format"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 4399,
+          "line": 4400,
           "text": "AudioEngine: QAudioSink stopped with error, not auto-restarting RX"
         }
       ]
@@ -376,17 +376,17 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9138,
+          "line": 9152,
           "text": "AudioEngine: no audio input device available"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9369,
+          "line": 9383,
           "text": "AudioEngine: failed to open audio source at"
         },
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 9421,
+          "line": 9435,
           "text": "AudioEngine: all TX source formats failed"
         }
       ]
@@ -457,7 +457,7 @@
         },
         {
           "file": "src/core/backends/flex/PanadapterStream.cpp",
-          "line": 2227,
+          "line": 2233,
           "text": "stream create failed/dropped"
         }
       ]
@@ -530,7 +530,7 @@
       "source": [
         {
           "file": "src/core/TciIoWorker.cpp",
-          "line": 146,
+          "line": 147,
           "text": "TciServer: listen failed"
         }
       ]
@@ -713,7 +713,7 @@
       "source": [
         {
           "file": "src/core/AudioEngine.cpp",
-          "line": 7970,
+          "line": 7976,
           "text": "AudioEngine: NR2 FFTW wisdom unavailable on enable;"
         }
       ]

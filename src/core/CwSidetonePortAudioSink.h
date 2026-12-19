@@ -28,6 +28,7 @@ public:
     void stop() override;
     bool isRunning() const override { return m_stream != nullptr; }
     int  actualRateHz() const override { return m_actualRate; }
+    int  channelCount() const override { return m_channels; }
     const char* name() const override { return "PortAudio"; }
     QString deviceDescription() const override { return m_deviceDescription; }
     bool fallbackOccurred() const override { return m_fallbackOccurred; }
@@ -67,6 +68,7 @@ private:
     bool                               m_fallbackOccurred{false};
     QString                            m_fallbackReason;
     bool                               m_paInitialized{false};
+    int                                m_channels{2};
 };
 
 } // namespace AetherSDR

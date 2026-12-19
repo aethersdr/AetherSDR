@@ -21,6 +21,7 @@ namespace AetherSDR {
 
 class RadioModel;
 class AudioEngine;
+class SliceModel;
 
 // Transmit bring-up instrument: drives the whole TX chain against one radio
 // (no simulator, no second receiver) and reports what every stage did.
@@ -112,6 +113,16 @@ public:
 
 private:
     friend class RadioCertificationTestAccess;
+    // Repeater duplex that would move every keyed stage off its frequency (#7702).
+    struct LingeringDuplex {
+        QString direction;        // "up" or "down", as SliceModel holds it
+        double txOffsetMhz = 0.0; // the slice's signed TX offset before the run
+    };
+    // Sets simplex and returns what to restore, or nullopt when nothing moves
+    // the keyed stages: simplex already, or duplex that does not apply here.
+    static std::optional<LingeringDuplex> clearLingeringDuplex(SliceModel* slice,
+                                                               bool duplexMovesTx);
+    static void restoreLingeringDuplex(SliceModel* slice, const LingeringDuplex& held);
     // One measurement, recorded whether healthy or not. `concern` names a
     // suspicion when a value falls outside previously observed behaviour (never a
     // verdict); `reference` carries an optional short label. `meterDependent`
@@ -126,6 +137,12 @@ private:
     // ---- control-plane stages (no DSP, no meters) ----
     void stageModeMap();
     void stageTuning(const Options& o);
+    QString interruption() const;
+    void setDiagnosticPower(int percent);
+    SliceModel* diagnosticSlice() const;
+    bool setDiagnosticFrequency(double mhz);
+    bool setDiagnosticMode(const QString& mode);
+    void restoreDiagnosticSlice();
 
     // ---- meter stages, LAST ----
     void stageMeterInventory();
@@ -166,6 +183,7 @@ private:
     // refuse keying (band limits, interlocks) and requestPttOn returns void.
     bool keyViaOperatorPath(bool on);
     bool keyedNow() const;
+    void restoreRfPower(const RadioControlSession& session, int probePower, int originalPower);
 
     // The backend's own SWR gate as its health snapshot publishes it right now
     // (#7063): the forward counts it requires, how many windows of the current
@@ -273,6 +291,9 @@ private:
     KeyObserver m_onKey;
     int m_keyRefusals = 0;   // keys the radio refused; reported, never ignored
     QJsonArray m_stages;
+
+    struct SliceRunState;
+    SliceRunState* m_sliceRun = nullptr;
 
     // ---- keyed-RF evidence, accumulated across every stage that keys ----
     //

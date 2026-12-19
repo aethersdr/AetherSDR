@@ -25,6 +25,8 @@ class QWebSocket;
 class QWebSocketServer;
 
 namespace AetherSDR {
+
+class TciTextTrace;
 class Resampler;
 
 struct TciRxBinding {
@@ -76,6 +78,7 @@ public:
     void activate(quint64 id, const TxCoordinator::Producer& producer);
     void acknowledgeText(quint64 id);
     void sendText(quint64 id, const QString& message);
+    std::shared_ptr<TciTextTrace> textMonitor() const { return m_textMonitor; }
     qint64 sendBinary(quint64 id, const QByteArray& message);
     qint64 sendStreamFrame(quint64 id, const QByteArray& message);
     void closeClient(quint64 id, QWebSocketProtocol::CloseCode code, const QString& reason);
@@ -91,6 +94,7 @@ public:
     void receivePcm(quint64 key, const PcmFrame& frame);
     void retireRxRoute(quint64 key);
     void setRxGain(int channel, float gain);
+    void resetStreamPacketCounts();
     void setTxGain(float gain, int overflowMode);
     void setDaxTxAudioPermit(const DaxTxAudioPermit& permit);
     void prepareTx(quint64 id, const TxCoordinator::Context& context);
@@ -148,6 +152,7 @@ private:
     struct RxClient {
         TciStreamConfig config;
         QHash<quint64, std::shared_ptr<TciRxConverter>> converters;
+        QHash<int, quint32> packetCounts;
     };
     struct RxRoute {
         std::optional<PcmFrame> pin;
@@ -203,7 +208,8 @@ private:
     bool m_rxProcessing{false};
     // Every text frame's last step; socket-free tests read the bytes here.
     std::function<void(quint64, const QString&)> m_textSend;
-    std::function<qint64(quint64, const QByteArray&)> m_rxSend;
+    const std::shared_ptr<TciTextTrace> m_textMonitor;
+    std::function<qint64(quint64, const QByteArray&)> m_audioSend;
     std::function<qint64(quint64)> m_rxBacklog;
     std::function<void(quint64, QWebSocketProtocol::CloseCode, const QString&)> m_rxClose;
     static constexpr qint64 kMaxRxBacklogBytes = 256 * 1024;
@@ -233,6 +239,7 @@ private:
     void noteTxAudioDrop(TciTxAudioDrop drop);
     std::shared_ptr<TciTxAudioCounters> m_txAudio{std::make_shared<TciTxAudioCounters>()};
     int m_txChronoTrx{0};
+    quint32 m_txChronoPacketCount{0};
     TxCoordinator::Context m_tciTxContext;
     DaxTxAudioPermit m_daxTxAudioPermit{DaxTxAudioPermit::blocked()};
     std::unique_ptr<Resampler> m_txResampler;

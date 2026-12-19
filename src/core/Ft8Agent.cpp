@@ -109,6 +109,10 @@ std::optional<Ft8Status> parseStatus(const QByteArray& json)
     s.sliceIndex = s.slice && inRange(root->value(QLatin1String("slice_index")), 0, 63)
         ? root->value(QLatin1String("slice_index")).toInt(-1) : -1;
     s.audio = root->value(QLatin1String("audio")).toBool();
+    // 0 is "not bound yet"; and the receiver keeps its last value after
+    // losing the slice, so it counts only while audio flows.
+    s.daxChannelBound = s.audio && inRange(root->value(QLatin1String("dax_channel_bound")), 1, 8)
+        ? root->value(QLatin1String("dax_channel_bound")).toInt(-1) : -1;
     const QJsonValue skipped = root->value(QLatin1String("skipped_cycles"));
     s.skippedCycles = qMax<qint64>(-1, skipped.toInteger(-1));
 
@@ -228,15 +232,6 @@ QStringList antennaChoices(const QStringList& radioAntennas, const QString& sele
     QStringList out = radioAntennas;
     if (!selected.isEmpty() && !out.contains(selected)) {
         out.append(selected);
-    }
-    return out;
-}
-
-QList<int> daxChoices(int savedChannel)
-{
-    QList<int> out{1, 2, 3, 4};
-    if (savedChannel >= 5 && savedChannel <= 8) {
-        out.append(savedChannel);
     }
     return out;
 }

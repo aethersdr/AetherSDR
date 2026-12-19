@@ -45,6 +45,7 @@ class Kpa500Connection;
 class Kat500Model;
 class Kxpa100Model;
 class LpMeterConnection;
+class Lp500Connection;
 class MicrohamTrioModel;
 struct PeripheralDeviceUi;
 
@@ -69,7 +70,8 @@ public:
                               Kat500Model* kat500 = nullptr,
                               Kxpa100Model* kxpa100 = nullptr,
                               RfkitConnection* rfkit = nullptr,
-                              MicrohamTrioModel* trio = nullptr);
+                              MicrohamTrioModel* trio = nullptr,
+                              Lp500Connection* lp500 = nullptr);
     void selectTab(const QString& tabName);
     void done(int result) override;
     // Like selectTab("Serial & Controllers"), but also scrolls the page so
@@ -247,6 +249,8 @@ private:
                           const std::function<void()>& refresh);
     void buildTrioDevice(PeripheralDeviceUi& ui, QWidget* stackParent,
                          const std::function<void()>& refresh);
+    void buildLp500Device(PeripheralDeviceUi& ui, QWidget* stackParent,
+                          const std::function<void()>& refresh);
     PeripheralDeviceUi* peripheralDevice(const QString& id) const;
     QWidget* buildUiEnhancementsTab();
     // Phase 2 of GHSA-wfx7-w6p8-4jr2 (#2951) — Pinned Certificates list
@@ -286,6 +290,7 @@ private:
     SpeConnection* m_spe{nullptr};
     VkampConnection* m_vkamp{nullptr};
     LpMeterConnection* m_lpMeter{nullptr};
+    Lp500Connection* m_lp500{nullptr};
     Kpa1500Connection* m_kpa1500{nullptr};
     RfkitConnection* m_rfkit{nullptr};
     Kpa500Connection* m_kpa500{nullptr};

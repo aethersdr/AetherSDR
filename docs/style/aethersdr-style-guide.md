@@ -34,7 +34,12 @@ The first implementation is the **About window** (#6227):
   their existing amber and orange tokens (`color.background.tx`,
   `color.tx.mox.*`). Errors, faults and destructive actions keep
   `color.accent.danger` (red) as `theme-style-guide.md` maps them, always
-  with a word or icon and never as a window or panel background.
+  with a word or icon and never as a window or panel background. The one
+  exception is a canon window's destructive button, which takes
+  `color.canon.danger`. The #7044 ruling named `color.accent.danger`, but
+  Default Light's `accent.danger` reads only 3.95:1 on the canon button
+  fill, and darkening it would dim red on the always-dark panadapter. The
+  maintainer chose a canon token for this one role (#7120).
   Instrument faces (SmartMTR, the analog meter faces) keep their own
   palettes exactly.
 
@@ -60,6 +65,7 @@ live in the `color.canon.*` token group of
 | Text on accent | `color.canon.onAccent` | `#041019` |
 | Spark tip (cyan) | `color.canon.sparkHot` | `#e6fdff` |
 | Recognition gold / its tip | `color.canon.sparkGold` / `sparkGoldHot` | `#ffd970` / `#fff6d8` |
+| Destructive button text | `color.canon.danger` | `#ff4d4d` (light `#b31616`) |
 | Blooms | `color.canon.bloom.blue` / `bloom.teal` | blue 16 % top-right, teal 10 % top-left |
 | Grid | `color.canon.grid` | 64 px grid at 3.5 %, fading out |
 | Brand gradient | `color.brand.gradient` | `#3aa7ff → #5de3ff → #8ef7e6` at 100° |
@@ -72,7 +78,9 @@ The theme JSON writes alpha colours in Qt's `#AARRGGBB` order
 light-mode values are AI-generated and not managed by humans.
 `tests/theme_manager_test.cpp` checks that every canon token resolves in
 both themes and that the About pairs it lists (link, button, card and
-focus-ring colours) meet the `docs/a11y.md` contrast floors. It also
+focus-ring colours) meet the `docs/a11y.md` contrast floors, as does a
+destructive button's `color.canon.danger` text on `color.canon.control` and
+`color.canon.nested` (4.5:1 in both themes). It also
 checks the primary action on every brand-gradient stop: 4.5:1 in dark, and
 the 3.0:1 recorded for light's accepted exception (see below). Unlike dark,
 several light canon tokens (`ground`, `ink`, `muted`, `line`, `nested`, `control`,

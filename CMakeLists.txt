@@ -1026,6 +1026,7 @@ set(CORE_SOURCES
     src/core/backends/rtl/RtlRfExtractor.cpp
     src/core/backends/rtl/RtlReceiverRegistry.cpp # RFC #5468 prepared receiver ownership; no USB dependency
     ${AETHER_SETTINGS_SOURCES}
+    src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
     src/core/RtlSliceSettings.cpp   # RFC #5468 persistence foundation
     src/core/RtlDeviceSettings.cpp  # accepted per-device calibration and IQ controls
@@ -1195,6 +1196,8 @@ set(CORE_SOURCES
     src/core/RfkitConnection.cpp
     src/core/LpMeterProtocol.cpp
     src/core/LpMeterConnection.cpp
+    src/core/Lp500Protocol.cpp
+    src/core/Lp500Connection.cpp
     src/core/FirmwareUploader.cpp
     src/core/WaveformInstaller.cpp
     src/core/TailnetShimClient.cpp    # in-radio tailnet shim provisioning API (prototype)
@@ -1540,6 +1543,7 @@ set(GUI_SOURCES
     src/gui/TailnetShimDialog.cpp
     src/gui/WsprConfigureWindow.cpp
     src/gui/Ft8ConfigureWindow.cpp
+    src/gui/ReceiverDaxCombo.cpp
     src/gui/QrCodeImage.cpp
     src/gui/ClientRxDspApplet.cpp
     src/gui/DragValuePopup.cpp
@@ -1569,6 +1573,7 @@ set(GUI_SOURCES
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
     src/gui/LpMeterApplet.cpp
+    src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp
     src/gui/FirmwareInstallDialog.cpp
     src/gui/MeterApplet.cpp
@@ -1592,6 +1597,7 @@ set(GUI_SOURCES
     src/gui/MiniPanApplet.cpp
     src/gui/RangeSlider.cpp
     src/gui/PanadapterStack.cpp
+    src/gui/FloatingRestoreMarkers.cpp
     src/gui/PanLayoutDialog.cpp
     src/gui/AppletPanel.cpp
     src/gui/KiwiSdrApplet.cpp

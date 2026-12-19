@@ -80,6 +80,11 @@ single-use colours snap to the nearest canonical neighbour.
 | `color.accent.warning` | `#ffb84d` | `#f2c14e` (81), `#ffd070` (9), `#e8a540` (9), `#e8b977` (7), `#ff8c00` (6), `#ffff00` (8) ≈ 120 refs |
 | `color.accent.danger` | `#ff4d4d` | `#ff4444` (12), `#ff4040` (11), `#ff6b6b` (10), `#c03030` (9), `#ff8080` (8) ≈ 50 refs |
 
+Default Light darkens `color.accent.warning` to `#a85a00` in the two scopes where it
+draws a propagation reading's border, which must clear 3:1 against the panel:
+`dialog/propDashboard` (the HF Propagation Dashboard) and
+`canon/aetherMap/bandConditions` (AetherMap's band conditions).
+
 ### SWR meter zones
 
 | Token | Default dark | Default light | Purpose |

@@ -1082,6 +1082,7 @@ void RadioModel::setupBackend(const QString& family)
             m_backendPanCenterMhz.remove(idx);
             m_backendPanBandwidthMhz.remove(idx);
             m_backendWfLastRowNs.remove(idx);
+            m_backendNonFiniteSpectrumPans.remove(idx);
         }
         m_panadapters.remove(modelPanId);
         m_panBandTransitions.forget(modelPanId);
@@ -1263,7 +1264,7 @@ void RadioModel::setupBackend(const QString& family)
             [this](const AmpDelta& delta) {
         // A TGXL's removal also arrives on the amplifier wire.
         if (delta.removed && !delta.handle.isEmpty() && delta.handle == m_tunerModel.handle()) {
-            m_tunerModel.setHandle({});
+            m_tunerModel.removeRadioRelay();
         }
         m_amplifier.applyChanges(delta);
         // AMP meters reach the amplifier by matching its handle.
@@ -1947,6 +1948,7 @@ void RadioModel::teardownBackend()
     m_backendPanIdByIndex.clear();
     m_backendPanCenterMhz.clear();
     m_backendPanBandwidthMhz.clear();
+    m_backendNonFiniteSpectrumPans.clear();
     // What the transport could measure was a fact about the backend that just
     // died, not about the app. A Flex arriving after an HL2 must not inherit
     // "this wire has no round trip to time".
@@ -7323,6 +7325,19 @@ bool RadioModel::dispatchPanBand(const QString& panId, const QString& bandKey)
     return true;
 }
 
+bool RadioModel::holdPanDisplayWrite(const QString& panId, PanDisplayField field, int value)
+{
+    return holdsPanDisplayWrites(panId) && m_panBandTransitions.hold(panId, controlSession(), field, value);
+}
+
+QHash<PanDisplayField, int> RadioModel::takeHeldPanDisplayWrites(const QString& panId)
+{
+    // A disconnect or session change can settle the band change before the
+    // transitions are cleared; what it held belongs to the session that ended.
+    const PanBandTransitions::HeldWrites held = m_panBandTransitions.release(panId);
+    return controlSessionCurrent(held.session) ? held.values : QHash<PanDisplayField, int>{};
+}
+
 void RadioModel::armProfileLoadPanWriteFlush()
 {
     // Re-arm for exactly when the hold lifts. The hold can be EXTENDED after we
@@ -7637,6 +7652,18 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
     QVector<float> bins(binCount);
     memcpy(bins.data(), frame.constData(),
            static_cast<std::size_t>(binCount) * sizeof(float));
+    // A dBm bin is finite. A NaN compares neither below nor at a threshold, so
+    // it hangs the threshold scans downstream; the frame stops here. One log
+    // line per run of dropped frames on a pan.
+    if (std::any_of(bins.cbegin(), bins.cend(), [](float v) { return !std::isfinite(v); })) {
+        if (!m_backendNonFiniteSpectrumPans.contains(panId)) {
+            m_backendNonFiniteSpectrumPans.insert(panId);
+            qCDebug(lcProtocol) << "RadioModel: dropping spectrum frames with non-finite bins"
+                                << "on backend pan" << panId;
+        }
+        return;
+    }
+    m_backendNonFiniteSpectrumPans.remove(panId);
 
     // Prefer the real pan's stream id; fall back to the neutral synthetic base only
     // when no PanadapterModel resolves. A pan claimed over a wire (the demo,
@@ -13422,6 +13449,7 @@ void RadioModel::resetTransmitDaxSessionState()
     m_transmitDaxHolders = 0;
     m_transmitDaxBaseline = false;
     m_transmitDaxRestorePending = false;
+    m_transmitDaxOwnWriteMark = 0;
     m_interlockState.clear();
     m_radioTransmitting = false;
     m_transmitModel.resetDaxSessionState();
@@ -13438,6 +13466,7 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     m_transmitDaxHolders |= transmitDaxHolderBit(who);
     if (!transmitDaxEffective()) {
         m_transmitModel.setDax(true);
+        m_transmitDaxOwnWriteMark = m_transmitModel.daxWrites();
     }
 }
 
@@ -13488,11 +13517,16 @@ void RadioModel::finishTransmitDaxRelease()
         return;
     }
     m_transmitDaxRestorePending = false;
-    // Holds only ever set the flag to 1, so there is something to hand back
-    // only when it was off before and is still on now. Off now means the
-    // operator or another client already chose; on before means nothing
-    // changed. Either way no command goes out (#2315).
+    // Hand back the 0 only if the flag was off before, is on now, and the
+    // hold's own write is still the last setDax(). Any later call, same-value
+    // included (a mode change into DIGU writes 1 over our 1), is a newer
+    // choice and stands (#7822). Off now or on before: nothing to send (#2315).
     if (!m_transmitDaxBaseline && transmitDaxEffective()) {
+        if (m_transmitModel.daxWrites() != m_transmitDaxOwnWriteMark) {
+            qCInfo(lcDax) << "RadioModel: transmit dax left on at release:"
+                          << "written after the hold took it";
+            return;
+        }
         m_transmitModel.setDax(false);
     }
 }

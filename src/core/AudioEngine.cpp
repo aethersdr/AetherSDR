@@ -2971,7 +2971,7 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
     sidetone["state"] = sidetoneRunning ? QStringLiteral("Active") : QStringLiteral("Stopped");
     sidetone["error"] = QStringLiteral("NoError");
     sidetone["sample_rate_hz"] = sidetoneRunning ? QJsonValue(m_sidetoneSink->actualRateHz()) : QJsonValue();
-    sidetone["channel_count"] = sidetoneRunning ? QJsonValue(2) : QJsonValue();
+    sidetone["channel_count"] = sidetoneRunning ? QJsonValue(m_sidetoneSink->channelCount()) : QJsonValue();
     sidetone["sample_format"] = QString();
     sidetone["resampling_active"] = QJsonValue();
     sidetone["note"] = m_sidetoneSink && m_sidetoneSink->fallbackOccurred()
@@ -2992,7 +2992,7 @@ QJsonArray AudioEngine::audioEndpointDiagnostics() const
     quindar["state"] = quindarRunning ? QStringLiteral("Active") : QStringLiteral("Stopped");
     quindar["error"] = QStringLiteral("NoError");
     quindar["sample_rate_hz"] = quindarRunning ? QJsonValue(m_quindarLocalSink->actualRateHz()) : QJsonValue();
-    quindar["channel_count"] = quindarRunning ? QJsonValue(2) : QJsonValue();
+    quindar["channel_count"] = quindarRunning ? QJsonValue(m_quindarLocalSink->channelCount()) : QJsonValue();
     quindar["sample_format"] = quindarRunning ? QStringLiteral("Float") : QString();
     quindar["resampling_active"] = quindarRunning
         ? QJsonValue(m_quindarLocalSink->actualRateHz() != 48000)
@@ -4559,17 +4559,17 @@ void AudioEngine::closeRxSink()
     m_rxDeviceChannels.store(2);
     m_rxPlaybackQueuedMs.store(0, std::memory_order_relaxed);
     if (m_audioSink) {
-        // Null out m_audioSink BEFORE stopping so that the stateChanged
-        // handler's generation/sink guard prevents a cascading
-        // restart loop.  Without this, stop() emits stateChanged(StoppedState)
-        // synchronously while m_audioSink is still non-null, causing the
-        // handler to queue another stopRx+startRx — which repeats
-        // indefinitely and prevents audio from ever playing. (#1441)
+        // reset() emits stateChanged(StoppedState) synchronously. Null
+        // m_audioSink first so the stateChanged handler reads it as an
+        // intentional stop and does not queue another stopRx+startRx (#1441).
         auto* sink = m_audioSink;
         m_audioSink   = nullptr;
         // Guard: same stale-device-handle crash can occur on the RX side (#1059).
         if (sink->state() != QAudio::StoppedState) {
-            sink->stop();
+            // Every close discards the queued tail. stop() keeps the backend
+            // stream until its queue drains, which a stalled output never
+            // does, so each watchdog reopen would leave one stream behind.
+            sink->reset();
         }
         delete sink;
     }
@@ -4669,8 +4669,8 @@ bool AudioEngine::startSidetoneStream()
     bool sidetoneFallbackOccurred = false;
     QStringList sidetoneFallbackReasons;
     QStringList sidetoneAttempts;
-    const QString portAudioAttempt = QStringLiteral("PortAudio 48000Hz 2ch Float, native-rate fallback if needed");
-    const QString qAudioSinkAttempt = QStringLiteral("QAudioSink 48000Hz/44100Hz/24000Hz 2ch Float, then Int16");
+    const QString portAudioAttempt = QStringLiteral("PortAudio 48000Hz Float, native-rate fallback if needed");
+    const QString qAudioSinkAttempt = QStringLiteral("QAudioSink 48000Hz/44100Hz/24000Hz Float, then Int16");
     sidetoneAttempts << (sidetoneOnPortAudio ? portAudioAttempt : qAudioSinkAttempt);
     if (!m_sidetoneSink->start(startDev, 48000, m_cwSidetone.get())) {
         // Backend failed — try the other one before giving up.  Most likely
@@ -4726,6 +4726,7 @@ bool AudioEngine::startSidetoneStream()
     summary.backend = QString::fromLatin1(m_sidetoneSink->name());
     summary.deviceDescription = m_sidetoneSink->deviceDescription();
     summary.sampleRate = m_sidetoneSink->actualRateHz();
+    summary.channelCount = m_sidetoneSink->channelCount();
     // Name the timing consequence, not just the backend: pull = the audio
     // system drains the generator on demand (PortAudio callback), push = the
     // 2 ms-timer block writer QAudioSink uses (#4890's timing-race host).
@@ -6494,7 +6495,7 @@ void AudioEngine::setTxChainStages(const QVector<TxChainStage>& stages)
     const uint64_t packed = packChain(TxChainLayout::withMissingAppended(
         withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
         defaultChain()));
-    m_txChainPacked.store(packed, std::memory_order_release);
+    m_txVoiceProcessor->setStageOrder(packed);
     QStringList names;
     for (auto s : unpackChain(packed)) {
         const QString n = stageName(s);
@@ -6506,7 +6507,12 @@ void AudioEngine::setTxChainStages(const QVector<TxChainStage>& stages)
 
 QVector<AudioEngine::TxChainStage> AudioEngine::txChainStages() const
 {
-    return unpackChain(m_txChainPacked.load(std::memory_order_acquire));
+    return unpackChain(m_txVoiceProcessor->stageOrder());
+}
+
+uint64_t AudioEngine::txChainPackedForTest() const noexcept
+{
+    return m_txVoiceProcessor->stageOrder();
 }
 
 bool AudioEngine::isTxBypassed() const
@@ -6596,7 +6602,7 @@ void AudioEngine::setTxBypassed(bool on)
         // visible stage is off, which makes BYPASS appear to almost
         // work — voice passes (RN2 was trained on it) but other audio
         // is suppressed.  See #3054.
-        m_txBypassSnapshotRn2 = m_rn2TxEnabled.load();
+        m_txBypassSnapshotRn2 = rn2TxEnabled();
         if (m_txBypassSnapshotRn2) setRn2TxEnabled(false);
     } else {
         for (auto s : m_txBypassSnapshot) setStageEnabled(s, true);
@@ -6998,7 +7004,7 @@ void AudioEngine::loadClientCompSettings()
         withoutRetiredTxStages(TxChainLayout::withoutDuplicates(stages)),
         defaultChain());
 
-    m_txChainPacked.store(packChain(stages), std::memory_order_release);
+    m_txVoiceProcessor->setStageOrder(packChain(stages));
 }
 
 void AudioEngine::saveClientCompSettings() const
@@ -7085,9 +7091,9 @@ void AudioEngine::migrateRetiredTxStages()
         return;
     }
     const bool gateWasOn = s.value(key, "False").toString() == "True";
-    if (gateWasOn && !m_rn2TxEnabled.load()) {
+    if (gateWasOn && !rn2TxEnabled()) {
         setRn2TxEnabled(true);  // persists through AetherialTubePreampTx
-        if (!m_rn2TxEnabled.load()) {
+        if (!rn2TxEnabled()) {
             qCWarning(lcAudio) << "AudioEngine: the TX gate is retired and RN2 could not "
                                   "start; keeping the gate's setting to try again";
             return;
@@ -7519,7 +7525,7 @@ void AudioEngine::loadAetherialTubePreampTxSettings()
 void AudioEngine::saveAetherialTubePreampTxSettings() const
 {
     QJsonObject obj;
-    obj["rn2"] = m_rn2TxEnabled.load();
+    obj["rn2"] = rn2TxEnabled();
     const QString raw = QString::fromUtf8(
         QJsonDocument(obj).toJson(QJsonDocument::Compact));
     auto& s = AppSettings::instance();
@@ -8507,14 +8513,20 @@ void AudioEngine::setNnrModel(int slot)
 }
 
 // ─── RN2 — TX path (mic pre-amp) ──────────────────────────────────────────────
-// Mirrors the RX RN2 setter above (lazy-alloc under m_dspMutex, atomic guard
-// for the audio-thread read).  No mutual-exclusion with other TX-side NR
-// because there is none — RN2 is the only neural denoiser on the mic path
-// today.  Persistence is via the AetherialTubePreampTx nested-JSON key.
+// The filter is constructed under m_dspMutex on the first enable and kept for
+// the engine's lifetime; TxVoiceProcessor holds the enable flag and the
+// published pointer.  No mutual-exclusion with other TX-side NR because there
+// is none — RN2 is the only neural denoiser on the mic path today.
+// Persistence is via the AetherialTubePreampTx nested-JSON key.
+
+bool AudioEngine::rn2TxEnabled() const
+{
+    return m_txVoiceProcessor->rnnoiseEnabled();
+}
 
 void AudioEngine::setRn2TxEnabled(bool on)
 {
-    if (m_rn2TxEnabled.load() == on) return;
+    if (rn2TxEnabled() == on) return;
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
     if (on) {
         // Construct once and retain for this engine's lifetime. Publishing a
@@ -8538,13 +8550,15 @@ void AudioEngine::setRn2TxEnabled(bool on)
             emit rn2TxEnabledChanged(false);
             return;
         }
-        // A retained filter still holds the previous session's frame
-        // accumulator, so start each enable from a defined state.
-        m_rn2Tx->reset();
+        // Each enable starts from a defined state, but not by resetting the
+        // filter here: after a quick off/on, a block that loaded the pointer
+        // before the disable can still be inside it. The voice processor
+        // clears it on its own thread before the next block uses it.
+        m_txVoiceProcessor->requestRnnoiseReset();
         m_txVoiceProcessor->setRnnoise(m_rn2Tx.get());
-        m_rn2TxEnabled.store(true);
+        m_txVoiceProcessor->setRnnoiseEnabled(true);
     } else {
-        m_rn2TxEnabled.store(false);
+        m_txVoiceProcessor->setRnnoiseEnabled(false);
         // Unpublish only; the filter stays alive. An audio block racing this
         // either sees nullptr and skips RN2, or sees the old pointer and runs
         // through a filter that is still valid. Neither can touch freed memory.
@@ -9523,8 +9537,15 @@ bool AudioEngine::startTxStream(const QHostAddress& radioAddress, quint16 radioP
     return true;
 }
 
+bool AudioEngine::voiceProcessorRunning() const
+{
+    return !isDaxTxMode() && !isRadeMode()
+        && TxCoordinator::monotonicMs() < m_voiceActiveUntil.load();
+}
+
 void AudioEngine::stopTxStream()
 {
+    m_voiceActiveUntil.store(0);
     if (m_audioSource) {
         logTxCaptureHealthSummary(QStringLiteral("source lifecycle ended"), false);
     }
@@ -9709,10 +9730,20 @@ bool AudioEngine::txRadioHoldsCompression() const
     return (m_txVoiceProcessor->radioHeldFunctions() >> txIndex(TxVoiceFunction::Compressor)) & 1u;
 }
 
+void AudioEngine::setPcMicGain(int level)
+{
+    m_txVoiceProcessor->setMicGain(qBound(0, level, 100) / 100.0f);
+}
+
+int AudioEngine::pcMicGain() const
+{
+    return qRound(m_txVoiceProcessor->micGain() * 100.0f);
+}
+
 void AudioEngine::onTxAudioReady()
 {
-    // If a TCI client is actively feeding TX audio (binary frames via
-    // TciServer → feedDaxTxAudio), step the local mic capture aside.
+    // If a TCI client or the DAX bridge is actively feeding TX audio
+    // (feedTciTxAudio / feedDaxTxAudio), step the local mic capture aside.
     // Both producers emit txPacketReady; the higher-rate mic stream would
     // otherwise drown out the TCI tone — particularly visible on macOS,
     // where the default CoreAudio input is a real webcam mic that
@@ -9769,6 +9800,7 @@ void AudioEngine::onTxAudioReady()
             observeTxCaptureState(m_audioSource->state(), bufferedBeforeDrain);
         }
         // TCI owns TX audio: the voice processor is not on the path.
+        m_voiceActiveUntil.store(0);
         TxChainLatency::publishVoiceProcessorFrames(-1);
         return;
     }
@@ -9910,7 +9942,7 @@ void AudioEngine::onTxAudioReady()
     // RADE mode: apply client-side gain + meter, then convert int16 → float32
     if (radeMode) {
         // Apply client-side mic gain (same int16 gain path as SSB below)
-        const float gain = m_pcMicGain.load();
+        const float gain = m_txVoiceProcessor->micGain();
         if (gain < 0.999f) {
             auto* pcm = reinterpret_cast<int16_t*>(data.data());
             int sampleCount = data.size() / static_cast<int>(sizeof(int16_t));
@@ -9941,6 +9973,7 @@ void AudioEngine::onTxAudioReady()
     if (m_daxTxMode) {
         // The voice processor is not on the transmit path now, so its latency
         // is not part of the key-down budget. See TxChainLatency.h.
+        m_voiceActiveUntil.store(0);
         TxChainLatency::publishVoiceProcessorFrames(-1);
         return;
     }
@@ -9952,16 +9985,12 @@ void AudioEngine::onTxAudioReady()
     // ── Fixed-rate TX voice processor ───────────────────────────────────
     // Canonical mic input enters this seam at the negotiated device rate,
     // becomes float once, and stays float through RN2, the user-orderable
-    // channel strip, mic gain, Quindar, and the final limiter. A matched
-    // stereo r8brain pair performs the sole 48 -> 24 kHz conversion inside
-    // this voice processor; quantization happens once at its 24 kHz output
+    // channel strip, mic gain, Quindar, and the final limiter. One r8brain
+    // resampler converts the voice from 48 to 24 kHz inside this voice
+    // processor; quantization happens once at its 24 kHz output
     // boundary. That is final for Flex Opus/VITA. Host-modulating backends
     // currently consume the same Int16 seam and may convert onward.
     // Radio-authoritative mode/passband filtering remains downstream.
-    m_txVoiceProcessor->setStageOrder(
-        m_txChainPacked.load(std::memory_order_acquire));
-    m_txVoiceProcessor->setMicGain(m_pcMicGain.load());
-    m_txVoiceProcessor->setRnnoiseEnabled(m_rn2TxEnabled.load());
     // Both routes return the same transport Int16 in `data`, so every tap,
     // monitor, meter and the Opus encoder below are untouched by this branch.
     const bool voiceProcessed = capturedFloat32
@@ -9969,23 +9998,10 @@ void AudioEngine::onTxAudioReady()
         : m_txVoiceProcessor->processCapturedInt16(data);
     // Per block: RNNoise and the gate can be toggled mid-over. See
     // TxChainLatency.h.
+    // Publish per engine. A disconnected or stalled input must age out
+    // even when no further callbacks arrive to announce a bypass.
+    m_voiceActiveUntil.store(voiceProcessed ? TxCoordinator::monotonicMs() + kTciAudioActiveWindowMs : 0);
     TxChainLatency::publishVoiceProcessorFrames(m_txVoiceProcessor->latencyFrames());
-    if (m_txVoiceProcessor->egressRecoveryPending()
-        && !m_txVoiceEgressRecoveryQueued) {
-        m_txVoiceEgressRecoveryQueued = true;
-        const bool queued = QMetaObject::invokeMethod(
-            this,
-            [this]() {
-                m_txVoiceProcessor->recoverEgressAfterMismatch();
-                m_txVoiceEgressRecoveryQueued = false;
-            },
-            Qt::QueuedConnection);
-        if (!queued) {
-            m_txVoiceEgressRecoveryQueued = false;
-            qCWarning(lcAudio)
-                << "AudioEngine: failed to queue TX egress SRC recovery";
-        }
-    }
     if (!voiceProcessed) {
         return;
     }
@@ -10642,7 +10658,35 @@ void AudioEngine::feedDaxBridgeTxAudio(const QByteArray& inPcm, const TxCoordina
     });
 }
 
+void AudioEngine::feedTciTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    // Only a frame its over admits opens the window, the same rule as
+    // m_tciAudioTimer: a frame still queued after its over closed is dropped
+    // downstream as no_tx_context and must not hold the bridge off.
+    if (!inPcm.isEmpty() && !(m_wsprBeacon && m_wsprBeacon->isActive())
+        && context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        m_tciTxSourceTimer.start();
+    }
+    feedExternalTxAudio(inPcm, context);
+}
+
 void AudioEngine::feedDaxTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
+{
+    // A TCI client feeding this over owns the TX stream. Audio from the DAX
+    // bridge meanwhile (on Linux, AetherSDR's own receive audio when its RX
+    // output is the aethersdr-tx device) would otherwise be packetized in
+    // between the TCI frames, and the radio plays both in turn (#7827).
+    if (m_tciTxSourceTimer.isValid() && m_tciTxSourceTimer.elapsed() < kTciAudioActiveWindowMs) {
+        if (!inPcm.isEmpty()) {
+            m_daxTxFeed.noteBlock();
+            noteDaxTxFeedDrop(DaxTxFeedDrop::TciActive);
+        }
+        return;
+    }
+    feedExternalTxAudio(inPcm, context);
+}
+
+void AudioEngine::feedExternalTxAudio(const QByteArray& inPcm, const TxCoordinator::Context& context)
 {
     // The built-in WSPR source owns the DAX TX stream for its one-shot frame.
     // Ignore concurrent external DAX/TCI samples instead of interleaving two
@@ -10678,6 +10722,7 @@ void AudioEngine::feedDaxTxAudioInternal(const QByteArray& inPcm,
     // onTxAudioReady() suppresses the local mic capture path so the two
     // packet producers don't collide on the same UDP path to the radio.
     if (markExternalSource && context.permitsDispatch(TxCoordinator::monotonicMs())) {
+        m_voiceActiveUntil.store(0);
         m_tciAudioTimer.start();
     }
 

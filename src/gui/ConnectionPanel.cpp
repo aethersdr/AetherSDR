@@ -22,6 +22,7 @@
 #include "core/RemoteSession.h"
 #include "ComboStyle.h"   // shared themed combo look (painted arrow)
 #include "FramelessResizer.h"
+#include "CanonDestructiveStyle.h"
 #include "CanonIndicators.h"
 
 #include <algorithm>
@@ -1421,7 +1422,7 @@ ConnectionPanel::ConnectionPanel(QWidget* parent, RemoteDiscovery remoteDiscover
     standbyOnDisconnect->setObjectName(QStringLiteral("connectionStandbyOnDisconnect"));
     standbyOnDisconnect->setAccessibleName(standbyOnDisconnect->text());
     const QString standbyHelp = tr(
-        "Requests standby when you disconnect an idle IC-705 or IC-7300MK2 "
+        "Requests standby when you disconnect an idle IC-705, IC-7300MK2, or IC-9700 "
         "with its Power OFF Setting (for Remote Control) set to Standby/Shutdown.");
     standbyOnDisconnect->setAccessibleDescription(standbyHelp);
     standbyOnDisconnect->setToolTip(standbyHelp);
@@ -6137,7 +6138,9 @@ void ConnectionPanel::removeWorkspaceProfile(const QString& collection, const QS
         auto* dialog = new CanonWindow(tr("Confirm removal"), this);
         dialog->setObjectName(QStringLiteral("connectionRemoveConfirmation"));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        applyCanonSheet(dialog->bodyWidget(), [] { return QString::fromLatin1(kConnectionStyle); });
+        applyCanonSheet(dialog->bodyWidget(), [] {
+            return QString::fromLatin1(kConnectionStyle) + canonDestructiveButtonRules();
+        });
         auto* layout = new QVBoxLayout(dialog->bodyWidget());
         layout->setContentsMargins(18, 14, 18, 14);
         layout->setSpacing(12);
@@ -6152,6 +6155,7 @@ void ConnectionPanel::removeWorkspaceProfile(const QString& collection, const QS
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
         auto* remove = buttons->addButton(tr("Remove"), QDialogButtonBox::DestructiveRole);
         remove->setObjectName(QStringLiteral("connectionConfirmRemove"));
+        markCanonDestructive(remove);
         remove->setAutoDefault(false);
         buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
         layout->addWidget(buttons);

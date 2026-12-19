@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -63,6 +64,10 @@ Q_LOGGING_CATEGORY(lcIcomCiv, "aether.icom.civ")
 constexpr int kMeterTickMs = 10;
 constexpr int kLinkTickMs = 1000;
 constexpr qint64 kStateFreshMs = 5000;
+constexpr RadioCapabilities::CwKeyerControl kIcomCwLimits{
+    .minimumWpm = 6, .maximumWpm = 48, .minimumPitchHz = 300, .maximumPitchHz = 900};
+constexpr int kIcomCwSpeedSpan = kIcomCwLimits.maximumWpm - kIcomCwLimits.minimumWpm;
+constexpr int kIcomCwPitchSpan = kIcomCwLimits.maximumPitchHz - kIcomCwLimits.minimumPitchHz;
 constexpr int kTunerRetrySlots = 20;
 constexpr double kPanDragDeadZoneFraction = 0.01;
 constexpr int kScopeEdgeHoldMs = 1000;
@@ -375,11 +380,23 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.cwTextKeyerName = QStringLiteral("CWK");
     c.cwTextMinWpm = profile.cwTextKeyer ? profile.cwTextKeyer->minWpm : 6;
     c.cwTextMaxWpm = profile.cwTextKeyer ? profile.cwTextKeyer->maxWpm : 48;
-    c.cwSpeedMinWpm = 6;
-    c.cwSpeedMaxWpm = 48;
-    c.cwPitchMinHz = 300;
-    c.cwPitchMaxHz = 900;
-    c.cwPitchStepHz = profile.cwPitchStepHz > 1 ? profile.cwPitchStepHz : 10;
+    RadioCapabilities::CwKeyerControl cw = kIcomCwLimits;
+    if (profile.cwPitchStepHz > 1) {
+        cw.pitchStepHz = profile.cwPitchStepHz;
+    }
+    c.cwSpeedMinWpm = cw.minimumWpm;
+    c.cwSpeedMaxWpm = cw.maximumWpm;
+    c.cwPitchMinHz = cw.minimumPitchHz;
+    c.cwPitchMaxHz = cw.maximumPitchHz;
+    c.cwPitchStepHz = cw.pitchStepHz;
+    if (profile.supports(IcomFeature::CwKeyerControls)) {
+        c.receiveCwPitchControl = ReceiveCwPitchControl{
+            SliceFrequencyControl::Authority::Unknown, cw.minimumPitchHz,
+            cw.maximumPitchHz, cw.pitchStepHz};
+        if (c.canTransmit) {
+            c.cwKeyerControl = cw;
+        }
+    }
     c.cwTextMaxMessageChars = profile.cwTextKeyer
         ? profile.cwTextKeyer->maxMessageChars : 30;
     c.cwTextAllowedCharacters =
@@ -420,6 +437,11 @@ RadioCapabilities IcomCivBackend::capabilities() const
     }
     const FmRepeaterProfile* repeaterProfile = basicFmProfileFor(m_model);
     c.hasFmRepeaterOffset = repeaterProfile && repeaterProfile->hasDuplex;
+    // CI-V 0F is read in every mode and the radio applies it in every mode (#7702).
+    c.vfoWideRepeaterDuplex = c.hasFmRepeaterOffset
+        ? std::optional<RadioCapabilities::VfoWideRepeaterDuplex>(
+              RadioCapabilities::VfoWideRepeaterDuplex{QStringLiteral("CI-V 0F")})
+        : std::nullopt;
     if (ctcssRxProfileFor(m_model)) {
         c.fmTonePresentation = FmTonePresentation::Ctcss;
         const FmRepeaterProfile* fm = extendedFmReadbackProfileFor(m_model);
@@ -893,8 +915,13 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
 
 void IcomCivBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+    if (!request.requestStandby || !m_connected) {
+        disconnectRadio();
+        return;
+    }
     const auto standbyItem = profileFor(*m_model).remoteStandbyItem;
-    if (!request.requestStandby || !m_connected || !standbyItem) {
+    if (!standbyItem) {
+        emit disconnectStatus(tr("Icom standby skipped. Remote standby is not supported on this model."));
         disconnectRadio();
         return;
     }
@@ -2094,6 +2121,9 @@ void IcomCivBackend::noteSweepScopeMode(ScopeMode mode)
         }
     }
     initialiseScopeMode(mode);
+    if (changed) {
+        m_scopeEdgesOnWire.clear();
+    }
     if (changed && !scopeWindowIsEdgeDriven()) {
         resetScopeEdgeState();
     }
@@ -2299,6 +2329,7 @@ void IcomCivBackend::resetScopeEdgeState()
     m_scopeEdgeTargetRange = 0;
     m_scopeEdgeWrittenRange = 0;
     m_scopeEdgeHoldUntilMs = 0;
+    m_scopeEdgesOnWire.clear();
     m_scopePendingCentreHz.reset();
     if (m_scopeEdgeWriteTimer) {
         m_scopeEdgeWriteTimer->stop();
@@ -2422,6 +2453,67 @@ void IcomCivBackend::writeScopeEdgeWindow(int rangeNumber, const ScopeEdgeWindow
     m_scopeLastEdgeWriteMs = now;
 }
 
+// A dispatched 27 1E is answered within kScopeBlankSweepMs. Until a sweep shows
+// it, or that time passes, the radio can still move to its window.
+void IcomCivBackend::noteScopeEdgeDispatched(const IcomCivScheduler::Dispatch& dispatch,
+                                             qint64 nowMs)
+{
+    const bool single = dispatch.key == "scope.edgewin";
+    if (!single && (!hasDualReceivers() || m_dualRestoring)) {
+        return;
+    }
+    if (dispatch.frame.size() < 6 || dispatch.frame[4] != cmd::kScope
+        || dispatch.frame[5] != scope::kFixedEdge) {
+        return;
+    }
+    const auto frame = parseFrame(dispatch.frame);
+    if (!frame || frame->cmd != cmd::kScope || !frame->hasSub || frame->sub != scope::kFixedEdge
+        || frame->data.size() != 12) {
+        return;
+    }
+    const auto lower = decodeFreq(std::span<const std::uint8_t>(frame->data).subspan(2, 5));
+    const auto upper = decodeFreq(std::span<const std::uint8_t>(frame->data).subspan(7, 5));
+    if (!lower || !upper) {
+        return;
+    }
+    const ScopeEdgeOnWire sent{ScopeEdgeWindow{*lower, *upper}, nowMs + kScopeBlankSweepMs};
+    const auto expired = [nowMs](const ScopeEdgeOnWire& e) { return nowMs >= e.answeredByMs; };
+    if (single) {
+        std::erase_if(m_scopeEdgesOnWire, expired);
+        m_scopeEdgesOnWire.push_back(sent);
+        return;
+    }
+    const int range = decodeBcdByte(frame->data[0]);
+    const int slot = decodeBcdByte(frame->data[1]);
+    for (ReceiverState& state : m_receivers) {
+        if (state.windowTarget && state.windowRange == range && state.borrowedSlot == slot) {
+            std::erase_if(state.edgesOnWire, expired);
+            state.edgesOnWire.push_back(sent);
+        }
+    }
+}
+
+// The radio applies edge writes in order, so a sweep showing the oldest one
+// retires it, and nothing newer.
+void IcomCivBackend::noteSweepOnWire(std::vector<ScopeEdgeOnWire>& onWire, std::int64_t startHz,
+                                     std::int64_t endHz, std::int64_t toleranceHz, qint64 nowMs)
+{
+    std::erase_if(onWire, [nowMs](const ScopeEdgeOnWire& e) { return nowMs >= e.answeredByMs; });
+    if (!onWire.empty()
+        && std::llabs(startHz - static_cast<std::int64_t>(onWire.front().window.lowerHz)) <= toleranceHz
+        && std::llabs(endHz - static_cast<std::int64_t>(onWire.front().window.upperHz)) <= toleranceHz) {
+        onWire.erase(onWire.begin());
+    }
+}
+
+bool IcomCivBackend::earlierWriteOnWire(const std::vector<ScopeEdgeOnWire>& onWire,
+                                        const ScopeEdgeWindow& target)
+{
+    return std::ranges::any_of(onWire, [&target](const ScopeEdgeOnWire& e) {
+        return e.window.lowerHz != target.lowerHz || e.window.upperHz != target.upperHz;
+    });
+}
+
 void IcomCivBackend::onScopeSelectorChanged(std::uint8_t selector)
 {
     qCInfo(lcIcomPan) << "radio now streams scope" << (selector == 0 ? "MAIN" : "SUB");
@@ -2531,6 +2623,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             onScopeSelectorChanged(sweep->selector);
         }
         m_scopeSelectorSeenAtMs = nowMs();
+        if (!sweep->outOfRange && sweep->bandwidthHz() > 0) {
+            noteSweepOnWire(m_scopeEdgesOnWire, sweep->startHz, sweep->endHz, kScopeEdgeMatchHz,
+                            nowMs());
+        }
         if (m_scopeBlankSweepUntilMs > 0 && nowMs() < m_scopeBlankSweepUntilMs
             && !sweep->outOfRange && !sweep->raw.empty()
             && std::ranges::all_of(sweep->raw, [](std::uint8_t v) { return v == 0; })) {
@@ -2552,14 +2648,26 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             m_scopeLowerHz  = sweep->startHz;
             m_scopeUpperHz  = sweep->endHz;
         }
+        // The deferred center request still owns the displayed geometry.
+        // The latest sweep remains available to size its window.
+        const bool edgeDriven = scopeWindowIsEdgeDriven();
+        if (edgeDriven && m_scopePendingCentreHz) {
+            return;
+        }
         std::vector<float> dbm = toDbm(*sweep, geom, m_scopeCal);
 
         if (m_scopeEdgeTarget && m_scopeEdgeHoldUntilMs > 0) {
             const ScopeEdgeWindow t = *m_scopeEdgeTarget;
-            const bool arrived =
-                std::llabs(sweep->startHz - static_cast<std::int64_t>(t.lowerHz)) <= kScopeEdgeMatchHz
+            // A matching sweep can predate a different write, queued or on the
+            // wire, that can still move the radio after it.
+            const bool otherWrite = m_scopeEdgeWritten
+                && (m_scopeEdgeWrittenRange != m_scopeEdgeTargetRange
+                    || m_scopeEdgeWritten->lowerHz != t.lowerHz
+                    || m_scopeEdgeWritten->upperHz != t.upperHz);
+            const bool arrived = !otherWrite && !earlierWriteOnWire(m_scopeEdgesOnWire, t)
+                && std::llabs(sweep->startHz - static_cast<std::int64_t>(t.lowerHz)) <= kScopeEdgeMatchHz
                 && std::llabs(sweep->endHz - static_cast<std::int64_t>(t.upperHz)) <= kScopeEdgeMatchHz;
-            const bool holding = scopeWindowIsEdgeDriven() && nowMs() < m_scopeEdgeHoldUntilMs;
+            const bool holding = edgeDriven && nowMs() < m_scopeEdgeHoldUntilMs;
             if (!arrived && holding) {
                 if (sweep->bandwidthHz() > 0) {
                     const float fill =
@@ -3106,14 +3214,15 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         case level::kCwPitch: {
             TransmitDelta t;
             const int step = profileFor(*m_model).cwPitchStepHz;
-            t.cwPitch = 300 + step * std::lround(
-                static_cast<double>(*raw) * 600.0 / (255.0 * step));
+            t.cwPitch = kIcomCwLimits.minimumPitchHz + step * std::lround(
+                static_cast<double>(*raw) * kIcomCwPitchSpan / (255.0 * step));
             emit transmitChanged(t);
             return;
         }
         case level::kKeySpeed: {
             TransmitDelta t;
-            t.cwSpeed = 6 + std::lround(static_cast<double>(*raw) * 42.0 / 255.0);
+            t.cwSpeed = kIcomCwLimits.minimumWpm
+                + std::lround(static_cast<double>(*raw) * kIcomCwSpeedSpan / 255.0);
             emit transmitChanged(t);
             return;
         }
@@ -4356,6 +4465,8 @@ void IcomCivBackend::queueEmergencyWriteNoReply(const std::vector<std::uint8_t>&
 
 void IcomCivBackend::pumpCiv(qint64 nowMs)
 {
+    // Enqueue can stamp a later millisecond than the caller sampled.
+    nowMs = std::max(nowMs, this->nowMs());
     if (!m_session || !m_connected) {
         serviceSchedulerWaiters(nowMs);
         return;
@@ -4416,6 +4527,7 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         m_scopeEdgeHoldUntilMs = nowMs + kScopeEdgeHoldMs;
         m_scopeBlankSweepUntilMs = nowMs + kScopeBlankSweepMs;
     }
+    noteScopeEdgeDispatched(*dispatch, nowMs);
     serviceSchedulerWaiters(nowMs);
 }
 
@@ -5396,11 +5508,17 @@ ReceiveDispatch IcomCivBackend::requestTransmitControl(const TransmitControlRequ
         }
         setTunePower(std::get<int>(request.value)); break;
     case Field::MicGain: setMicGain(std::get<int>(request.value)); break;
-    case Field::CwPitch: case Field::CwSpeed: case Field::CwBreakIn:
-        if (!caps.hasRadioSideCwKeyer) { return ReceiveDispatch::Unsupported; }
-        if (request.field == Field::CwPitch) { setCwPitch(std::get<int>(request.value)); }
-        else if (request.field == Field::CwSpeed) { setCwSpeed(std::get<int>(request.value)); }
-        else { setCwBreakIn(std::get<bool>(request.value)); }
+    case Field::CwPitch:
+        if (!caps.receiveCwPitchControl) { return ReceiveDispatch::Unsupported; }
+        setCwPitch(std::get<int>(request.value));
+        break;
+    case Field::CwSpeed:
+        if (!caps.cwKeyerControl) { return ReceiveDispatch::Unsupported; }
+        setCwSpeed(std::get<int>(request.value));
+        break;
+    case Field::CwBreakIn:
+        if (!caps.cwKeyerControl) { return ReceiveDispatch::Unsupported; }
+        setCwBreakIn(std::get<bool>(request.value));
         break;
     case Field::Filter: {
         if (!caps.hasTxFilterControls || activeTxBandwidthItem() < 0) {
@@ -6273,8 +6391,9 @@ void IcomCivBackend::abortCwText(const TxCoordinator::Operation& operation, cons
 
 void IcomCivBackend::setCwSpeed(int wpm)
 {
-    const int clamped = std::clamp(wpm, 6, 48);
-    const int raw = std::lround(static_cast<double>(clamped - 6) * 255.0 / 42.0);
+    const int clamped = std::clamp(wpm, kIcomCwLimits.minimumWpm, kIcomCwLimits.maximumWpm);
+    const int raw = std::lround(static_cast<double>(clamped - kIcomCwLimits.minimumWpm)
+                                * 255.0 / kIcomCwSpeedSpan);
     sendUserCommand(cmdSetLevel(m_session ? m_session->civAddress() : 0xA4,
                                 level::kKeySpeed, raw));
 }
@@ -6282,9 +6401,10 @@ void IcomCivBackend::setCwSpeed(int wpm)
 void IcomCivBackend::setCwPitch(int hz)
 {
     const int step = profileFor(*m_model).cwPitchStepHz;
-    const int clamped = std::clamp(hz, 300, 900);
-    const int snapped = 300 + step * std::lround(static_cast<double>(clamped - 300) / step);
-    const double scaled = static_cast<double>(snapped - 300) * 255.0 / 600.0;
+    const int clamped = std::clamp(hz, kIcomCwLimits.minimumPitchHz, kIcomCwLimits.maximumPitchHz);
+    const int offset = clamped - kIcomCwLimits.minimumPitchHz;
+    const int snapped = step * std::lround(static_cast<double>(offset) / step);
+    const double scaled = static_cast<double>(snapped) * 255.0 / kIcomCwPitchSpan;
     const int raw = step > 1 ? static_cast<int>(std::ceil(scaled)) : std::lround(scaled);
     sendUserCommand(cmdSetLevel(m_session ? m_session->civAddress() : 0xA4,
                                 level::kCwPitch, raw));
@@ -6387,13 +6507,17 @@ QVariantList IcomCivBackend::controlMap() const
         m.insert(QStringLiteral("wiring"), sv(icom::wiringName(c.wiring)));
         m.insert(QStringLiteral("rawRange"),
                  QStringLiteral("%1..%2").arg(c.rawLow).arg(c.rawHigh));
+        const icom::NeutralRange neutral = icom::publishedNeutralRange(*m_model, c);
         const bool compressor = c.id == "comp.level";
-        const int neutralHigh = compressor ? profile.speechProcessorLevelMaximum : c.neutralHigh;
+        const std::int64_t neutralHigh = compressor ? profile.speechProcessorLevelMaximum : neutral.high;
         const QString unit = compressor && neutralHigh == 100 ? QStringLiteral("%") : sv(c.neutralUnit);
         m.insert(QStringLiteral("neutralRange"),
                  unit.isEmpty()
                      ? QString()
-                     : QStringLiteral("%1..%2 %3").arg(c.neutralLow).arg(neutralHigh).arg(unit));
+                     : QStringLiteral("%1..%2 %3")
+                           .arg(static_cast<qlonglong>(neutral.low))
+                           .arg(static_cast<qlonglong>(neutralHigh))
+                           .arg(unit));
         m.insert(QStringLiteral("seamVerb"), sv(c.seamVerb));
         m.insert(QStringLiteral("uiTarget"), sv(c.uiTarget));
         m.insert(QStringLiteral("readAtConnect"), c.readAtConnect);

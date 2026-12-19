@@ -54,7 +54,7 @@ The VFO selectors list one letter per receiver the connected radio offers, up to
 
 Switching a port between a single-VFO and a dual-VFO dialect keeps your VFO B choice; it reappears when you switch back.
 
-The rigctld dialect follows the Hamlib NET rigctl command set: frequency, mode and passband, VFO, split, PTT, levels, functions, CTCSS/FM tones, `dump_state` and the long `\` forms. See the [Hamlib documentation](https://hamlib.github.io/) for the commands themselves.
+The rigctld dialect follows the Hamlib NET rigctl command set: frequency, mode and passband, VFO, split, PTT, levels, functions, CTCSS/FM tones, `dump_state` and the long `\` forms. See the [Hamlib documentation](https://hamlib.github.io/) for the commands themselves. `f` / `get_freq` reports the slice frequency in whole Hz, rounded to the nearest Hz.
 
 ### OTRSP for two-slice contesting
 

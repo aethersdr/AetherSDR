@@ -5,6 +5,7 @@
 
 namespace AetherSDR {
 
+class AudioEngine;
 class RadioModel;
 class LogManager;
 
@@ -91,7 +92,8 @@ public:
 
     // Create a timestamped support bundle archive.
     // Returns the full path to the archive, or empty string on failure.
-    static QString createBundle(const RadioInfo& radio);
+    static QString createBundle(const RadioInfo& radio, const QJsonObject& radioSnapshot = {},
+                                const AudioEngine* audio = nullptr);
 
     // Flush the log pipeline and return the last `lines` lines of the most
     // recent on-disk log (#3705).  The on-disk log is already secret-redacted

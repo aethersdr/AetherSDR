@@ -2389,11 +2389,39 @@ bool checkAgAntennaSelectionMode()
         && politeAnnouncements
             == QStringList{QStringLiteral("Antenna can't change while transmitting.")};
 
+    commands.clear();
+    if (applet.toggleAutoFromShortcut(1) || applet.selectAntennaFromShortcut(1, 99)
+        || applet.cycleAntennaFromShortcut(3)) {
+        return false;
+    }
+    applet.selectAntennaFromShortcut(1, 3);
+    if (!commands.isEmpty()) {
+        return false;
+    }
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 2 auto=1 source=MANUAL band=5 rxant=1 txant=1 tx=0"));
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=1 source=MANUAL band=5 rxant=3 txant=2 tx=0"));
+    if (!applet.selectAntennaFromShortcut(1, 3) || !applet.cycleAntennaFromShortcut(1)) {
+        return false;
+    }
+    if (commands.size() != 1 || !commands.constLast().contains("port set 1 rxant=2 txant=2")) {
+        return false;
+    }
+    AntennaGeniusModelTestAccess::processStatus(
+        model, QStringLiteral("port 1 auto=1 source=MANUAL band=5 rxant=2 txant=2 tx=0"));
+    applet.selectAntennaFromShortcut(2, 3);
+    applet.toggleAutoFromShortcut(2);
+    const bool shortcutsUsePortAndPreserveTx = commands.size() == 3
+        && commands[1].contains("port set 2 rxant=3 txant=1")
+        && commands[2].contains("port set 2 auto=0");
+
     return initializedFromModel && pendingSelectionNotShown && rxOnlyDefaultSelection
         && pendingClearNotShown && clearsByRx
         && pendingCoupledSelectionNotShown && coupled && splitEnabled
         && splitGridLayout && pendingSplitSelectionNotShown && splitSelection
-        && unknownBandTxBlocked && keyedPickRefused && disabledReasonDescribed;
+        && unknownBandTxBlocked && keyedPickRefused && disabledReasonDescribed
+        && shortcutsUsePortAndPreserveTx;
 }
 
 // A ShackSwitch shows and announces a refused pick on its own status line, and

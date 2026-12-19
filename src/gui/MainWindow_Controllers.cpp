@@ -21,6 +21,8 @@
 #include "core/KiwiSdrProtocol.h"
 #include "core/LogManager.h"
 #include "core/MidiSettings.h"
+#include "core/PeripheralSettings.h"
+#include "core/SerialOpenError.h"
 #include "core/UlanziDialBackend.h"
 #include "core/UlanziDialMappings.h"
 #include "AppletPanel.h"
@@ -2783,6 +2785,15 @@ void MainWindow::wireExternalControllers()
     m_extCtrlThread = new QThread(this);
     m_extCtrlThread->setObjectName("ExtControllers");
 
+    // The LP-500 / LP-700 meter's HID I/O shares this thread with the other
+    // HID controllers (#5488). Its signals are wired in wireMeters(); the
+    // saved-connection trigger waits until the thread exists. The open is
+    // queued and runs once the thread starts below.
+    m_lp500Conn.setIoThread(m_extCtrlThread);
+    if (PeripheralSettings::deviceInt("Lp500", "Enabled", 0) != 0) {
+        m_lp500Conn.connectDevice(PeripheralSettings::deviceString("Lp500", "UsbSerial"));
+    }
+
     // Shared FlexControl coalescing for the USB device and the virtual
     // FlexControl dialog. The timer stays on the main thread because it
     // reads the active slice and updates UI state.
@@ -3448,7 +3459,7 @@ void MainWindow::wireExternalControllers()
     // Init that must happen on the worker thread (serial port open, etc.)
 #ifdef HAVE_SERIALPORT
     SerialPortController::seedStartupSettings();
-    queueSerialPortSettings();
+    queueSerialPortSettings(SerialOpenOrigin::Startup);
     m_flexControl->setInvertDirection(
         AppSettings::instance().value("FlexControlInvertDir", "False").toString() == "True");
     if (AppSettings::instance().value("FlexControlAutoDetect", "True").toString() == "True") {
@@ -3522,11 +3533,11 @@ void MainWindow::wireExternalControllers()
 }
 
 #ifdef HAVE_SERIALPORT
-void MainWindow::queueSerialPortSettings()
+void MainWindow::queueSerialPortSettings(SerialOpenOrigin origin)
 {
     const quint64 revision = ++m_serialSettingsRevision;
-    QMetaObject::invokeMethod(m_serialPort, [this, revision] {
-        if (m_serialPort->loadSettings()) {
+    QMetaObject::invokeMethod(m_serialPort, [this, revision, origin] {
+        if (m_serialPort->loadSettings(origin)) {
             return;
         }
         QMetaObject::invokeMethod(this, [this, revision] {
@@ -3542,9 +3553,13 @@ void MainWindow::queueSerialPortSettings()
 
 void MainWindow::handleSerialConnectionState(bool open, const QString& device,
                                              const QString& error, int nativeCode,
-                                             int failureKind, const QString& group)
+                                             int failureKind, const QString& group,
+                                             SerialOpenOrigin origin)
 {
     const auto kind = static_cast<SerialOpenFailureKind>(failureKind);
+    // A failed open() always follows the close of any open port, so a failure
+    // arriving while the port shows open is a device loss.
+    const bool wasOpen = m_serialPortOpen;
     m_serialPortOpen = open;
     m_serialPortDevice = device;
     if (open || kind == SerialOpenFailureKind::None) {
@@ -3562,19 +3577,22 @@ void MainWindow::handleSerialConnectionState(bool open, const QString& device,
         failure.error = error;
         failure.nativeCode = nativeCode;
         failure.group = group;
-        m_serialPortError = serialOpenFailureSummary(failure);
+        const SerialFailureText text = serialFailureText(failure, wasOpen);
+        m_serialPortError = text.summary;
         m_serialPortErrorCode = nativeCode;
         m_serialPortFailureKind = failureKind;
         m_serialPortGroup = group;
 
-        if (!device.isEmpty())
-            showSerialOpenError(failure);
+        if (!device.isEmpty() && serialOpenFailureShowsDialog(kind, origin)) {
+            showSerialOpenError(failure, text.title, text.summary);
+        }
     }
     if (m_radioSetupDialog)
         m_radioSetupDialog->setSerialPortConnectionStatus(open, device, m_serialPortError);
 }
 
-void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
+void MainWindow::showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                                     const QString& summary)
 {
     // Replace, never stack: two queued loadSettings() can both fail before
     // the withdrawn request reaches the worker.
@@ -3583,7 +3601,6 @@ void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
 
     QWidget* parent = (m_radioSetupDialog && m_radioSetupDialog->isVisible())
         ? static_cast<QWidget*>(m_radioSetupDialog.data()) : this;
-    const QString title = QStringLiteral("Serial Port Open Failed");
     auto* box = new FramelessMessageBox(parent);
     box->setObjectName(QStringLiteral("serialOpenErrorDialog"));
     box->setAttribute(Qt::WA_DeleteOnClose);
@@ -3591,12 +3608,11 @@ void MainWindow::showSerialOpenError(const SerialOpenFailure& failure)
     box->setWindowTitle(title);
     // Plain text: the error and device path come from the OS, not from us.
     box->setTextFormat(Qt::PlainText);
-    box->setText(serialOpenFailureSummary(failure) + QStringLiteral("\n\n")
-                 + serialOpenFailureAdvice(failure));
+    box->setText(summary + QStringLiteral("\n\n") + serialOpenFailureAdvice(failure));
     // Selectable so the commands can be copied. They are only shown, never run.
     box->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     box->setAccessibleName(title);
-    box->setAccessibleDescription(serialOpenFailureSummary(failure));
+    box->setAccessibleDescription(summary);
     box->setStandardButtons(QMessageBox::Ok);
     box->setDefaultButton(QMessageBox::Ok);
     m_serialOpenErrorBox = box;

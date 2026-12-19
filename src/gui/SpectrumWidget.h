@@ -529,9 +529,13 @@ public:
     // exactly what the constructor built: enabled, no tooltip, no description.
     void setSpanControlPlacement(bool live, bool radioWide, bool spanFixed = false)
     {
+        const bool becameFixed = spanFixed && !m_spanControlFixed;
         m_spanControlLive = live;
         m_spanControlRadioWide = radioWide;
         m_spanControlFixed = spanFixed;
+        if (becameFixed) {
+            discardSpanGesture();
+        }
         QString outTip;
         QString inTip;
         QString desc;
@@ -953,6 +957,10 @@ public:
 
     // Mark two slices as a split pair (RX + TX). Pass -1 to clear.
     void setSplitPair(int rxSliceId, int txSliceId);
+    // What this spectrum presents for the slice, for `get flags`: split
+    // partner (-1 when none), marker width, hidden filter edges and the
+    // adaptive-filter markers. Empty when it holds no overlay for the slice.
+    Q_INVOKABLE QVariantMap automationSliceOverlay(int sliceId) const;
 
     // ── TNF overlay ─────────────────────────────────────────────────────
     struct TnfMarker {
@@ -1372,6 +1380,7 @@ private:
     void beginPanDrag(const QMouseEvent& press);
     void endPanDrag();
     void endBandwidthDrag();
+    void discardSpanGesture();
     void schedulePanDragDeferredUpdate();
     void schedulePanDragSettleUpdate();
     void scheduleFrequencyRangeSettleUpdate(double centerMhz, double bandwidthMhz);

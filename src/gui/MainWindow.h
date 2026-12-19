@@ -97,6 +97,7 @@
 #include "core/PgxlConnection.h"
 #include "core/AcomConnection.h"
 #include "core/LpMeterConnection.h"
+#include "core/Lp500Connection.h"
 #include "core/SpeConnection.h"
 #include "core/VkampConnection.h"
 #include "core/Kpa500Connection.h"
@@ -171,6 +172,7 @@ class WorkspaceCanvas;
 class WorkspaceController;
 class WorkspaceWindow;
 class AdaptiveFilterEngine;
+class VoiceSignalDetector;
 class AppletPanel;
 class BandPlanManager;
 class NetworkDiagnosticsHistory;
@@ -969,11 +971,16 @@ private:
     void wirePureSignalApplet(AetherSDR::IRadioBackend* backend);
     void noteBandRecallForPan(const QString& panId);
     void wirePanadapter(PanadapterApplet* applet);
-    // Display panel → "Clone to all Pans". Copies every Display setting from
-    // `source` onto every other open panadapter (client-side appearance via the
-    // SpectrumWidget setters that persist it, radio-authoritative values via the
-    // same commands the live sliders send). Returns how many pans were written.
-    int cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Display panel → "Clone to all Pans": every Display setting from `source`
+    // onto every other open pan, radio-side values by the live sliders' commands.
+    // A pan whose band change is in flight takes its radio-side values when the
+    // change settles; `held` counts those pans among the `cloned` ones.
+    struct DisplayClone { int cloned{0}; int held{0}; };
+    DisplayClone cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Applies what Link Rates and Clone held for a pan, by the live controls'
+    // rules, once its band change settles.
+    void applyHeldPanDisplayWrites(const QString& panId);
+    void syncDisplayPanel(SpectrumWidget* sw);
     AetherSDR::DeferredSettingsWrites m_pendingDisplayWrites;
     // The waterfall rate, only where the backend declares the client the owner.
     bool clientPersistsWaterfallRate() const;
@@ -1012,6 +1019,7 @@ private:
     // Feeds the tuning indicator's reading to the active slice's VFO flag and
     // blanks the bar it was on before (#1494).
     void applyTuningIndicator();
+    void applyZeroBeatAvailability();
     // Show a decoder panel on exactly one applet — the current decoder target —
     // and hide it on every other pan, so a moved target can't leave a stale
     // dock (#4409). `setter` is setCwPanelVisible or setRttyPanelVisible.
@@ -1501,6 +1509,7 @@ private:
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
     AcomConnection    m_acomConn;        // ACOM S-series amplifier, serial or ser2net
     LpMeterConnection m_lpMeterConn;    // TelePost LP-100A wattmeter, serial or ser2net
+    Lp500Connection m_lp500Conn;        // TelePost LP-500 / LP-700 station monitor, USB HID
     SpeConnection     m_speConn;         // SPE Expert amplifier, serial or ser2net
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
@@ -1525,6 +1534,7 @@ private:
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
     QPointer<TuningIndicatorBar> m_tuningBarShown;
+    QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
@@ -1613,6 +1623,7 @@ private:
         qint64 suppressUntilMs{0};
         qint64 lastFrameMs{0};
         float  fpsEwma{25.0f};  // EWMA of observed frames/sec; starts at 25 fps
+        std::shared_ptr<VoiceSignalDetector> detector;
     };
     QHash<QString, QVector<SHistoryEntry>> m_sHistoryData;  // panId → entries
     QHash<QString, SHistoryPanState> m_sHistoryPanState;
@@ -1668,17 +1679,18 @@ private:
     // SerialPortOpen request setting.
     bool                  m_serialPortOpen{false};
     QString               m_serialPortDevice;
-    QString               m_serialPortError;      // empty unless the last open failed
+    QString               m_serialPortError;      // empty unless the last open failed or the device was lost
     int                   m_serialPortErrorCode{0};
     int                   m_serialPortFailureKind{0};  // SerialOpenFailureKind
     QString               m_serialPortGroup;
     QPointer<QMessageBox> m_serialOpenErrorBox;   // one at a time, never stacked
     quint64               m_serialSettingsRevision{0};
-    void queueSerialPortSettings();
+    void queueSerialPortSettings(SerialOpenOrigin origin = SerialOpenOrigin::Requested);
     void handleSerialConnectionState(bool open, const QString& device,
                                      const QString& error, int nativeCode,
-                                     int failureKind, const QString& group);
-    void showSerialOpenError(const SerialOpenFailure& failure);
+                                     int failureKind, const QString& group, SerialOpenOrigin origin);
+    void showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                             const QString& summary);
 #endif
     QTimer               m_flexCoalesceTimer;
     double               m_flexTargetMhz{-1.0};

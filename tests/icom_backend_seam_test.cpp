@@ -1,7 +1,7 @@
 // Socket-free IcomCivBackend seam policy. An unstarted IcomSession stands in
 // for the transport: setters enqueue on the production CI-V scheduler, the
-// dispatched frames are read back from the backend's own trace, and radio
-// replies enter onCivFrame directly. No socket, peer, or event-loop wait.
+// dispatched frames are captured through the recording serial writer or the
+// backend's trace, and radio replies enter onCivFrame directly.
 #include "core/backends/RadioDelta.h"
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
@@ -10,6 +10,7 @@
 #include "core/backends/icom/IcomProtocol.h"
 #include "core/backends/icom/IcomSettings.h"
 #include "models/RadioModel.h"
+#include "models/SliceModel.h"
 #include "TxTestAuthority.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -200,6 +201,34 @@ struct IcomCivBackendTestAccess {
     {
         return b.m_scopeEdgeHoldUntilMs - b.nowMs();
     }
+    static std::size_t edgesOnWire(const IcomCivBackend& b) { return b.m_scopeEdgesOnWire.size(); }
+    static qint64 newestEdgeAnswerAfterDispatchMs(const IcomCivBackend& b)
+    {
+        return b.m_scopeEdgesOnWire.empty() ? -1
+            : b.m_scopeEdgesOnWire.back().answeredByMs - b.m_civScheduler.stats().lastDispatchMs;
+    }
+    // The radio acknowledges the command in flight; the next one goes out in its slot.
+    static void acceptAndDispatchNext(IcomCivBackend& b)
+    {
+        CivFrame ok;
+        ok.cmd = kCivOk;
+        deliver(b, ok);
+        b.pumpCiv(std::max<qint64>(b.nowMs(), b.m_civScheduler.stats().lastDispatchMs
+                                                  + IcomCivScheduler::kSlotMs));
+    }
+    // The radio has not answered the writes on the wire, however long the test took.
+    static void radioStillApplying(IcomCivBackend& b)
+    {
+        for (auto& sent : b.m_scopeEdgesOnWire) {
+            sent.answeredByMs = b.nowMs() + 60'000;
+        }
+    }
+    static void radioAnswerTimePassed(IcomCivBackend& b)
+    {
+        for (auto& sent : b.m_scopeEdgesOnWire) {
+            sent.answeredByMs = b.nowMs();
+        }
+    }
     static void refuse(IcomCivBackend& b, const char* key) { b.handleScopeRefusal(key); }
     static bool scopeModesOffered(const IcomCivBackend& b) { return b.scopeModesOffered(); }
     static void scopeStartup(IcomCivBackend& b) { b.applyScopeStartup(); }
@@ -249,6 +278,13 @@ struct IcomCivBackendTestAccess {
     {
         const auto frame = cmdReadMeter(b.m_session->civAddress(), meter::kSMeter);
         b.queueRead(frame, b.semanticKey(frame), IcomCivScheduler::Priority::ActiveMeter);
+    }
+    static void enqueueWithStalePumpTime(IcomCivBackend& b)
+    {
+        const qint64 beforeEnqueue = b.nowMs() - 1;
+        const auto wire = cmdSetFunction(b.m_session->civAddress(), func::kDialLock, 1);
+        b.queueWrite(wire, b.semanticKey(wire), IcomCivScheduler::Priority::Operator);
+        b.pumpCiv(beforeEnqueue);
     }
     static void pumpNextSlot(IcomCivBackend& b)
     {
@@ -724,6 +760,94 @@ void testCapabilityFlags()
     check(mk2Result.count() == 1
               && !mk2Result.first().at(1).toMap().contains(QStringLiteral("gps")),
           "profile.show has no GPS block for a model without GPS");
+}
+
+void testDialLockWireAndReadback()
+{
+    {
+        IcomStreamTestAccess::Frames sent;
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-705");
+        Access::ownStream(backend, &sent);
+        Access::enqueueWithStalePumpTime(backend);
+        check(sent.size() == 1, "a pre-enqueue pump timestamp cannot defer an eligible write");
+    }
+    constexpr struct {
+        const char* name;
+        std::uint8_t address;
+    } models[] = {{"IC-705", 0xA4}, {"IC-7300MK2", 0xB6}, {"IC-9700", 0xA2}};
+    for (const auto& model : models) {
+        for (const bool locked : {true, false}) {
+            IcomStreamTestAccess::Frames sent;
+            IcomCivBackend backend;
+            Access::prepare(backend, model.name);
+            Access::ownStream(backend, &sent);
+            QSignalSpy changes(&backend, &IRadioBackend::radioDialLockChanged);
+            check(backend.requestSliceLock(0, locked) == ReceiveDispatch::Dispatched,
+                  "profiled Icom accepts the primary slice's dial-lock intent");
+            const std::vector<std::uint8_t> expected{
+                0xFE, 0xFE, model.address, 0xE0, 0x16, 0x50,
+                static_cast<std::uint8_t>(locked), 0xFD};
+            check(sent.size() == 1 && sent.front() == expected,
+                  (QByteArray(model.name) + (locked ? " sends 16 50 01 to its CI-V address"
+                                                   : " sends 16 50 00 to its CI-V address")).constData());
+            Access::settle(backend);
+            const std::vector<std::uint8_t> confirmation{0xFE, 0xFE, model.address, 0xE0, 0x16, 0x50, 0xFD};
+            check(sent.size() == 2 && sent.back() == confirmation,
+                  "one dial-lock write is followed by one confirmation read");
+            check(changes.isEmpty(), "a dial-lock request does not publish radio state");
+
+            CivFrame reply;
+            reply.cmd = 0x16;
+            reply.hasSub = true;
+            reply.sub = 0x50;
+            reply.data = {static_cast<std::uint8_t>(locked)};
+            Access::deliver(backend, reply);
+            check(changes.count() == 1 && changes.first().at(0).toBool() == locked,
+                  "radio dial-lock readback publishes the reported state");
+            Access::deliver(backend, reply);
+            check(changes.count() == 1, "repeated dial-lock readback leaves state alone");
+            reply.data = {static_cast<std::uint8_t>(!locked)};
+            Access::deliver(backend, reply);
+            check(changes.count() == 2 && changes.last().at(0).toBool() == !locked,
+                  "an independent front-panel change updates the reported lock");
+            reply.data = {2};
+            Access::deliver(backend, reply);
+            check(changes.count() == 2, "invalid lock readback is ignored");
+        }
+    }
+
+    IcomStreamTestAccess::Frames sent;
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-7610");
+    Access::ownStream(backend, &sent);
+    check(backend.requestSliceLock(0, true) == ReceiveDispatch::LocalOnly,
+          "an unprofiled Icom keeps its slice lock local");
+    backend.setRadioDialLock(true);
+    Access::settle(backend);
+    check(sent.empty() && Access::issued(backend).empty(),
+          "an unprofiled Icom emits no radio dial-lock write");
+    QSignalSpy changes(&backend, &IRadioBackend::radioDialLockChanged);
+    Access::deliver(backend, frame(cmd::kFunction, func::kDialLock, {1}));
+    check(changes.isEmpty(), "an unprofiled Icom ignores dial-lock reports");
+}
+
+void testDialLockReachesEverySlice()
+{
+    RadioModel radio;
+    const bool ready = radio.rebuildBackendForTest(QStringLiteral("icom"))
+        && radio.automationApplySliceFixture(0, QString())
+        && radio.automationApplySliceFixture(1, QString());
+    check(ready && radio.slice(0) && radio.slice(1), "two slices on an Icom backend");
+    if (!ready || !radio.slice(0) || !radio.slice(1)) {
+        return;
+    }
+    auto* backend = static_cast<IcomCivBackend*>(radio.backend());
+    Access::prepare(*backend, "IC-705");
+    Access::deliver(*backend, frame(cmd::kFunction, func::kDialLock, {1}));
+    check(radio.slice(0)->isLocked() && radio.slice(1)->isLocked(), "radio lock reaches both slices");
+    Access::deliver(*backend, frame(cmd::kFunction, func::kDialLock, {0}));
+    check(!radio.slice(0)->isLocked() && !radio.slice(1)->isLocked(), "front-panel unlock clears both slices");
 }
 
 // Client transverters are declared only for a model that shows one receiver
@@ -1605,6 +1729,191 @@ void testScopeFallbackCancelsQueuedScrollF()
           "the fallback to Center drops the queued SCROLL-F write");
 }
 
+struct SupersededScopeCase {
+    const char* model;
+    std::uint8_t address;
+    std::uint64_t startHz;
+    std::uint64_t targetHz;
+    std::uint64_t widthHz;
+    ScopeMode mode = ScopeMode::Fixed;
+};
+
+struct SupersededScopeMoves {
+    EdgeWrite first;
+    EdgeWrite returned;
+    EdgeWrite second;
+};
+
+void supersededSweep(IcomCivBackend& backend, const SupersededScopeCase& spec,
+                     std::uint64_t lowerHz, std::uint64_t upperHz)
+{
+    Access::deliver(backend, *scopeEdgeSweep(lowerHz, upperHz, spec.address,
+                                             static_cast<std::uint8_t>(spec.mode)));
+}
+
+void supersededSweep(IcomCivBackend& backend, const SupersededScopeCase& spec, const EdgeWrite& w)
+{
+    supersededSweep(backend, spec, w.lowerHz, w.upperHz);
+}
+
+void tuneAndCenter(IcomCivBackend& backend, std::uint64_t hz)
+{
+    backend.setSliceFrequency(0, static_cast<double>(hz));
+    backend.setPanCenter(QStringLiteral("0"), static_cast<double>(hz),
+                         IRadioBackend::PanCenterIntent::Range);
+}
+
+// Jump, return, then jump again inside the write throttle, with a sweep of the
+// first window arriving before the throttle sends the second write. The return
+// write is either on the wire or still queued behind its tune.
+std::optional<SupersededScopeMoves> moveBackAndAgain(IcomCivBackend& backend,
+                                                     const SupersededScopeCase& spec,
+                                                     QSignalSpy& view, bool returnOnWire = true)
+{
+    Access::prepare(backend, spec.model);
+    Access::scopeStartup(backend);
+    Access::deliver(backend, frequencyEcho(spec.startHz));
+    Access::deliver(backend, frame(cmd::kScope, scope::kEdgeNumber, {0x00, 0x04}));
+    Access::deliver(backend, frame(cmd::kScope, scope::kMode,
+                                   {0x00, static_cast<std::uint8_t>(spec.mode)}));
+    const std::uint64_t halfWidth = spec.widthHz / 2;
+    supersededSweep(backend, spec, spec.startHz - halfWidth, spec.startHz + halfWidth);
+    Access::forget(backend);
+    view.clear();
+
+    tuneAndCenter(backend, spec.targetHz);
+    supersededSweep(backend, spec, spec.startHz - halfWidth, spec.startHz + halfWidth);
+    check(view.isEmpty(), "an old sweep cannot publish geometry during a deferred window move");
+    Access::settleScope(backend);
+    auto edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1, "the first window move writes its window");
+    if (edges.size() != 1) {
+        return std::nullopt;
+    }
+    const EdgeWrite first = edges.front();
+    Access::ageCommandedTune(backend, 3000);
+    Access::deliver(backend, frequencyEcho(spec.targetHz));
+    supersededSweep(backend, spec, first);
+    Access::forget(backend);
+
+    tuneAndCenter(backend, spec.startHz);
+    Access::settleScope(backend);
+    edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1, "the return move writes its window");
+    if (edges.size() != 1) {
+        return std::nullopt;
+    }
+    const EdgeWrite returned = edges.front();
+    if (returnOnWire) {
+        Access::acceptAndDispatchNext(backend);
+        check(Access::edgesOnWire(backend) == 1, "the return write goes on the wire after the tune");
+        Access::radioStillApplying(backend);
+        Access::forget(backend);
+    }
+
+    Access::armThrottle(backend);
+    tuneAndCenter(backend, spec.targetHz);
+    QCoreApplication::processEvents();
+    check(Access::edgeWritePending(backend), "the second window move waits for the write throttle");
+    supersededSweep(backend, spec, first);
+    Access::settleScope(backend);
+    edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1 && edges.front().lowerHz == first.lowerHz
+              && edges.front().upperHz == first.upperHz,
+          "a sweep showing the first move cannot cancel the second window write");
+    if (edges.size() != 1) {
+        return std::nullopt;
+    }
+    if (returnOnWire) {
+        Access::acceptAndDispatchNext(backend);
+    }
+    return SupersededScopeMoves{first, returned, edges.front()};
+}
+
+// The return write never left the queue, so the second write replaces it.
+void testSupersededQueuedReturn(const SupersededScopeCase& spec)
+{
+    IcomCivBackend backend;
+    QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+    if (!moveBackAndAgain(backend, spec, view, false)) {
+        return;
+    }
+    check(Access::edgesOnWire(backend) == 0, "a return write still queued is not on the wire");
+}
+
+void testSupersededScopeSweep(const SupersededScopeCase& spec)
+{
+    IcomCivBackend backend;
+    QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+    const auto moves = moveBackAndAgain(backend, spec, view);
+    if (!moves) {
+        return;
+    }
+    view.clear();
+    supersededSweep(backend, spec, moves->first);
+    supersededSweep(backend, spec, moves->returned);
+    check(view.isEmpty(),
+          "neither an old sweep of the second window nor the return window publishes "
+          "before the radio shows the return write");
+    supersededSweep(backend, spec, moves->second);
+    check(!view.isEmpty(), "the window geometry is published once its sweep arrives");
+    if (!view.isEmpty()) {
+        const double center = view.last().at(1).toDouble() * 1e6;
+        const double span = view.last().at(2).toDouble() * 1e6;
+        check(std::abs(center - static_cast<double>(spec.targetHz)) <= span / 2.0,
+              "the final view contains the VFO");
+    }
+}
+
+// The second move holds only for the radio's answer time to the earlier write,
+// and never across a scope mode change or a disconnect.
+void testSupersededScopeHoldIsBounded()
+{
+    const SupersededScopeCase spec{"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000};
+    {
+        IcomCivBackend backend;
+        QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+        const auto moves = moveBackAndAgain(backend, spec, view);
+        if (!moves) {
+            return;
+        }
+        check(Access::edgesOnWire(backend) == 2
+                  && Access::newestEdgeAnswerAfterDispatchMs(backend) == 300,
+              "an edge write on the wire is awaited for 300 ms from its dispatch");
+        Access::radioAnswerTimePassed(backend);
+        view.clear();
+        supersededSweep(backend, spec, moves->first);
+        check(!view.isEmpty() && Access::edgesOnWire(backend) == 0,
+              "after the answer time a sweep of the latest window is believed");
+    }
+    {
+        IcomCivBackend backend;
+        QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+        const auto moves = moveBackAndAgain(backend, spec, view);
+        if (!moves) {
+            return;
+        }
+        view.clear();
+        SupersededScopeCase scrollF = spec;
+        scrollF.mode = ScopeMode::ScrollF;
+        supersededSweep(backend, scrollF, moves->first);
+        check(!view.isEmpty() && Access::edgesOnWire(backend) == 0,
+              "a scope mode change drops the edge writes awaited on the wire");
+    }
+    {
+        IcomCivBackend backend;
+        QSignalSpy view(&backend, &IRadioBackend::panCenterBandwidthChanged);
+        const auto moves = moveBackAndAgain(backend, spec, view);
+        if (!moves) {
+            return;
+        }
+        check(Access::edgesOnWire(backend) == 2, "both edge writes are awaited before the disconnect");
+        backend.disconnectRadio();
+        check(Access::edgesOnWire(backend) == 0,
+              "a disconnect drops the edge writes awaited on the wire");
+    }
+}
+
 // Fixed with the VFO dragged off screen, then Scroll-F: the seeded window must
 // hold the VFO, or the radio pages the moment SCROLL-F lands.
 void testScrollFSeedHoldsTheVfo()
@@ -2447,14 +2756,22 @@ void testCwProfileQualification()
               (name + " CWK availability and limits").c_str());
         const auto expected = enabled ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
         check(backend.requestTransmitControl({Field::CwSpeed, 28}) == expected
-                  && backend.requestTransmitControl({Field::CwPitch, 600}) == expected
                   && backend.requestTransmitControl({Field::CwBreakIn, true}) == expected,
-              (name + " CW controls follow the TX-qualified profile").c_str());
+              (name + " CW speed and break-in follow the TX-qualified profile").c_str());
+        check(backend.requestTransmitControl({Field::CwPitch, 600}) == ReceiveDispatch::Dispatched,
+              (name + " accepts the documented CW pitch control").c_str());
         if (!enabled) {
+            const auto issued = Access::issued(backend);
+            check(issued.size() == 2 && writes(issued, cmd::kLevel, level::kCwPitch).size() == 1
+                      && std::ranges::all_of(issued, [](const CivFrame& frame) {
+                          return frame.cmd == cmd::kLevel && frame.hasSub && frame.sub == level::kCwPitch;
+                      }),
+                  "the receive-only IC-7110 emits only the pitch write and readback");
+            Access::forget(backend);
             TxTestAuthority authority;
             check(!backend.sendCwText(QStringLiteral("CQ"), authority.operation).isEmpty()
                       && Access::issued(backend).empty(),
-                  "the receive-only IC-7110 refuses text and emits no CW writes");
+                  "the receive-only IC-7110 refuses CW text and emits no text command");
         }
         Access::forget(backend);
         Access::deliver(backend, frame(cmd::kReadId, 0, {0x01}));
@@ -2763,7 +3080,8 @@ void testScrubReasserts()
 void testStandbyDisconnectGuards()
 {
     using Access = IcomCivBackendTestAccess;
-    for (const auto& [model, item] : {std::pair{"IC-705", 73}, std::pair{"IC-7300MK2", 109}}) {
+    for (const auto& [model, item] : {std::pair{"IC-705", 73}, std::pair{"IC-7300MK2", 109},
+                                     std::pair{"IC-9700", 146}}) {
         IcomCivBackend b;
         Access::prepare(b, model);
         check(profileFor(b.model()).remoteStandbyItem == item, "standby uses the model's own SET item");
@@ -2777,7 +3095,17 @@ void testStandbyDisconnectGuards()
             return frame.cmd == cmd::kPower;
         }), "standby without ownership does not send power-off");
     }
-    check(!profileFor(*modelForId(0xA2)).remoteStandbyItem, "IC-9700 keeps its wake-only profile");
+
+    IcomStreamTestAccess::Frames unsupportedFrames;
+    IcomCivBackend unsupported;
+    Access::prepare(unsupported, "IC-7610");
+    Access::ownStream(unsupported, &unsupportedFrames);
+    QSignalSpy status(&unsupported, &IRadioBackend::disconnectStatus);
+    QSignalSpy disconnected(&unsupported, &IRadioBackend::disconnected);
+    unsupported.disconnectRadio({.requestStandby = true});
+    check(status.count() == 1 && status.first().first().toString().contains(QStringLiteral("not supported"))
+              && disconnected.count() == 1 && std::ranges::count(unsupportedFrames, cmdPowerOff(0x98)) == 0,
+          "an unsupported Icom reports why standby was skipped and disconnects without power-off");
 
     const auto runPreflight = [](bool standbyAllowed, bool radioTransmits) {
         IcomStreamTestAccess::Frames sent;
@@ -2912,6 +3240,36 @@ void testOwnedStandbyDisconnect()
     QCoreApplication::processEvents();
     check(sentCount(ic705, cmd::kPower, 0, {}) == 0 && ic705Disconnected.count() == 1,
           "IC-705 Shutdown only skips power-off and disconnects once");
+}
+
+void testIc9700StandbyDisconnect()
+{
+    // IC-9700 CI-V Reference Guide, p. 9: SET 0146, 00 Shutdown only, 01 Standby/Shutdown.
+    for (const bool standbyAllowed : {false, true}) {
+        IcomStreamTestAccess::Frames sent;
+        IcomCivBackend radio;
+        Access::prepare(radio, "IC-9700");
+        Access::ownStream(radio, &sent);
+        QSignalSpy disconnected(&radio, &IRadioBackend::disconnected);
+        radio.disconnectRadio({.requestStandby = true});
+        check(radio.isConnected() && std::ranges::count(sent, cmdReadSetting(0xA2, 146)) == 1,
+              "IC-9700 reads its remote power setting on Disconnect");
+        if (!radio.isConnected()) {
+            continue;
+        }
+        Access::deliver(radio, frame(cmd::kSetting, settingSub::kMenu,
+                                     {0x01, 0x46, static_cast<std::uint8_t>(standbyAllowed)}));
+        if (standbyAllowed) {
+            Access::deliver(radio, frame(cmd::kControl, control::kPtt, {0x00}));
+            check(std::ranges::count(sent, cmdPowerOff(0xA2)) == 0,
+                  "IC-9700 waits for the second directed RX reply");
+            Access::deliver(radio, frame(cmd::kControl, control::kPtt, {0x00}));
+            Access::deliver(radio, frame(kCivOk, std::nullopt, {}));
+        }
+        QCoreApplication::processEvents();
+        check(disconnected.count() == 1 && std::ranges::count(sent, cmdPowerOff(0xA2)) == (standbyAllowed ? 1 : 0),
+              "IC-9700 disconnects once and sends power-off only for Standby/Shutdown");
+    }
 }
 
 void testInterruptedStandbyOutcome()
@@ -3065,6 +3423,7 @@ int main(int argc, char** argv)
     testStaleGenerationDropped();
     testStandbyDisconnectGuards();
     testOwnedStandbyDisconnect();
+    testIc9700StandbyDisconnect();
     testInterruptedStandbyOutcome();
     testRadioModelStandbyConsent();
     testSwrMinimumHold();
@@ -3074,6 +3433,8 @@ int main(int argc, char** argv)
     testIc9700PreampWireState();
     testWaiterLifetime(app);
     testCapabilityFlags();
+    testDialLockWireAndReadback();
+    testDialLockReachesEverySlice();
     testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();
@@ -3109,6 +3470,17 @@ int main(int argc, char** argv)
     testScrollCUsesNoEdgeSlot();
     testScopeFallbackCancelsQueuedScrollF();
     testScrollFSeedHoldsTheVfo();
+    testSupersededScopeSweep({"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000});
+    testSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 192'000});
+    testSupersededScopeSweep({"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000});
+    testSupersededScopeSweep(
+        {"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000, ScopeMode::ScrollF});
+    testSupersededScopeSweep(
+        {"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000, ScopeMode::ScrollF});
+    testSupersededScopeHoldIsBounded();
+    testSupersededQueuedReturn({"IC-7300MK2", 0xB6, 14'050'000, 14'250'000, 100'000});
+    testSupersededQueuedReturn(
+        {"IC-9700", 0xA2, 147'505'000, 147'905'000, 200'000, ScopeMode::ScrollF});
     testOperatorPickEndsStartupInit();
     testViewHoldFollowsScopeMode();
     testZeroWidthSweepKeepsTheHold();

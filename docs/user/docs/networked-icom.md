@@ -70,7 +70,9 @@ For an automated login with a fresh profile, set `AETHER_ICOM_USERNAME` and `AET
 
 Open **Startup and connection preferences** near the bottom of the Connect to Radio window. **Wake Icom on connect** is off by default. When enabled, AetherSDR sends one wake request if an IC-705, IC-7300MK2, or IC-9700 in standby doesn't answer identification. This checkbox never puts the radio to sleep on disconnect. For a custom CI-V address, pick the model in **Icom CI-V:** so AetherSDR knows which radio to wake.
 
-**Enter standby on Disconnect** is a separate preference and is off by default, including after an upgrade with wake enabled. It applies to the IC-705 over Wi-Fi and the IC-7300MK2 over its built-in Ethernet. Set the radio's **Power OFF Setting (for Remote Control)** to **Standby/Shutdown**. Disconnect immediately clears buffered CW text. AetherSDR checks the power setting and verifies receive state while it still controls the radio. If another disconnect interrupts the wait for the power acknowledgement, AetherSDR reports standby as unconfirmed. If those checks fail or the radio is transmitting, disconnect completes and the status message explains why standby was skipped. Enable **Wake Icom on connect** to wake the radio on your next connection. The IC-705 must stay on Wi-Fi in standby for that wake request to reach it.
+**Enter standby on Disconnect** is a separate preference and is off by default, including after an upgrade with wake enabled. It applies to the IC-705 over Wi-Fi and the IC-7300MK2 and IC-9700 over Ethernet. Set the radio's **Power OFF Setting (for Remote Control)** to **Standby/Shutdown**. On the IC-9700, find this setting under **SET → Network**. If you select **Shutdown only**, AetherSDR disconnects and leaves the radio on.
+
+Disconnect immediately clears buffered CW text. AetherSDR checks the power setting and verifies receive state while it still controls the radio. If another disconnect interrupts the wait for the power acknowledgement, AetherSDR reports standby as unconfirmed. If those checks fail or the radio is transmitting, disconnect completes and the status message explains why standby was skipped. Enable **Wake Icom on connect** to wake the radio on your next connection. The IC-705 must stay on Wi-Fi in standby for that wake request to reach it.
 
 <img src="/img/screens/connect-icom-standby.png" width="760" alt="Startup and connection preferences with Wake Icom on connect checked and Enter standby on Disconnect unchecked." />
 
@@ -109,6 +111,8 @@ The panadapter is the radio's own scope, and the radio owns the scope mode. On t
 
 **AetherSDR's window is the radio's Fixed Edges preset 4.** In Scroll-F and in Fixed chosen from the Display panel, every pan and zoom rewrites preset 4 for the band segment you are on; presets 1–3 are never written. If the radio is in Fixed on one of presets 1–3 (chosen on its front panel), the panadapter shows that preset as it is, no Scope button is lit, and a drag or zoom is refused with the view put back; click **Fixed** to switch the radio to preset 4 with the same window, after which the window is yours to pan and zoom. In Scroll-F on one of presets 1–3, the radio stays on that preset until the window first has to move: a drag or zoom in AetherSDR, or a dial move that reaches the edge of the window, switches the radio to preset 4 and writes there. The window cannot cross one of the radio's band-segment boundaries (for example 8.000 MHz on HF), so near a boundary it shifts rather than centers.
 
+When you move the window again before the radio has shown an earlier move, the panadapter keeps showing the latest window you asked for until the radio shows it or the wait runs out. A sweep of that window is believed only after the radio has shown every earlier move AetherSDR sent, or 300 ms after the last of them was sent, because an older sweep can show the same window. In Scroll-F the radio's own scrolling is not shown while the panadapter waits. If the radio keeps showing a different window, the wait ends 1 second after the last move was sent, so a scroll can be held back that long.
+
 [Lock view](./panadapter-controls.md#lock-view) is available in Scroll-F and Fixed, and dimmed in Center.
 
 Tuning works the same way as on other radios: click, drag the tuned-frequency marker, scroll the wheel, type a frequency, or recall a memory. A tune that leaves the window brings the window with it. The original IC-7300 has Center only, and the Scope row is dimmed with that reason. On the IC-9700 the panadapter follows the scope selected on the radio. With **SUB** selected, it shows SUB's spectrum and waterfall and preserves SUB's scope mode. If the operating VFO is on another band, bringing that VFO into view leaves SUB's window in place. Tap the **MAIN/SUB** badge on the radio's spectrum scope to change the displayed receiver. In Dual scope the panadapter follows one receiver.
@@ -131,6 +135,8 @@ Click **CWK** in the status bar to open the [CWX Panel](./cwx-panel.md). The rad
 
 The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental and follows Icom's CI-V guides. It is **not hardware-confirmed** on those models. The receive-only IC-7110 has no CWK.
 
+The **Pitch**, **Speed**, and **Breakin** controls on the **P/CW** applet use the radio's CW settings. On the receive-only IC-7110, **Pitch** adjusts the receive tone from 300 to 900 Hz in 5 Hz steps.
+
 On MAIN/SUB radios, wait for the **TX** receiver, frequency and CW mode to be confirmed before sending. Changing the transmit receiver cancels text still waiting in AetherSDR. Press **Escape** to stop the radio's keyer.
 
 ### FM repeaters and XFC
@@ -144,6 +150,13 @@ On the IC-705, IC-9700 and IC-7300MK2, the automation bridge can report
 settings. In FM, the frequency check runs only after the radio confirms
 tone access is off. If a setting is still being confirmed, wait for the
 radio to update before running the check again.
+
+On radios that keep repeater duplex active across modes, **DUP+** or
+**DUP−** appears beside the VFO frequency when the FM controls are hidden.
+Hover over the badge to check the transmit frequency when the offset is
+known. Click the badge to request simplex. Changing modes alone leaves the
+radio's duplex setting alone. Amplifier and tuner frequency tracking includes
+the active shift even outside FM.
 
 Outside FM, AetherSDR checks for a held **XFC** button about once a second.
 A brief press between checks can go unseen. On the IC-705 and IC-9700, a
@@ -224,9 +237,12 @@ In Scroll-F, dragging the spectrum or waterfall background moves the native
 window while keeping the VFO inside it. Zoom changes its native width. Fixed
 mode allows moving the window away from the VFO; Center mode drag tunes the VFO.
 Window gestures temporarily borrow separate edge-preset slots for MAIN and SUB,
-reading their contents before any write. Normal disconnect waits for readback of
-the saved presets and selections before closing the transport. A lost
-connection cannot guarantee that restoration reaches the radio.
+reading their contents before any write. A second move made before the radio
+shows the first is handled as on the other models: each pan keeps the latest
+window you asked for until the radio shows it or the wait runs out. Normal
+disconnect waits for readback of the saved presets and selections before
+closing the transport. A lost connection cannot guarantee that restoration
+reaches the radio.
 
 The IC-7851 profile targets the modern 689-bin / 200-unit format documented in
 the firmware 1.40 supplement. CI-V identity does not provide an exact firmware
@@ -304,7 +320,6 @@ radio never reported as transmitting.
 ## Known issues
 
 - On the IC-7300MK2, transmit audio drops out for about a third of a second roughly every 1.2 seconds while the radio stays keyed ([#6169](https://github.com/aethersdr/AetherSDR/issues/6169)).
-- On the receive-only IC-7110, the CW pitch control has no effect ([#6110](https://github.com/aethersdr/AetherSDR/issues/6110)).
 - On the IC-9700, the panadapter trace can sit on the bottom line and look blank on a quiet band with the preamp off ([#4814](https://github.com/aethersdr/AetherSDR/issues/4814)).
 - In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
 

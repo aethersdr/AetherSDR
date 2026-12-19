@@ -436,6 +436,17 @@ public:
     // alongside them; every caller that sets duplex must send all three.
     // One copy, because three hand-rolled ones is how this drifted (#5102).
     static double txOffsetForDirection(const QString& dir, double magnitudeMhz);
+    // The offset the radio actually adds to the transmit frequency. In FM it is
+    // txOffsetFreq. Outside FM it is zero, unless the radio's duplex is VFO-wide
+    // (RadioCapabilities::vfoWideRepeaterDuplex) and still set: then
+    // an IC-705 left on DUP+ from a repeater transmits 14.200 USB on 14.700 (#7702).
+    static double effectiveTxOffsetMhz(const QString& mode, const QString& repeaterDir,
+                                       double txOffsetMhz, bool duplexAppliesInAllModes);
+    double effectiveTxOffsetMhz(bool duplexAppliesInAllModes) const
+    {
+        return effectiveTxOffsetMhz(m_mode, m_repeaterOffsetDir, m_txOffsetFreq,
+                                    duplexAppliesInAllModes);
+    }
     void setFmDeviation(int hz);
 
     // Apply a normalized, typed slice delta from the backend
@@ -600,6 +611,7 @@ signals:
     void fmToneRxValueChanged(const QString& value);
     void fmDtcsChanged(int code, bool txReverse, bool rxReverse);
     void repeaterOffsetDirChanged(const QString& dir);
+    void repeaterOffsetDirReported(const QString& dir); // radio reports only, including unchanged values
     void fmRepeaterOffsetFreqChanged(double mhz);
     void txOffsetFreqChanged(double mhz);
     void fmDeviationChanged(int hz);

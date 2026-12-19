@@ -92,7 +92,9 @@ If Tailscale runs only on routers at each end (site to site), or you reach the r
 
 The operating-system receive buffer for the radio's data stream. The slider snaps to 256 KB, 512 KB, 1 MB, 2 MB or **4 MB (default)**. A larger buffer absorbs bursts of panadapter and waterfall data so they are not dropped — dropped bursts show up as dips in the network statistics and can trigger the adaptive throttle.
 
-The **granted** label shows what the operating system actually allowed. On Linux the size is capped by `net.core.rmem_max`.
+The **granted** label shows what the operating system allowed, in the same units as the slider. On Linux, AetherSDR removes the bookkeeping factor from the kernel readback and shows a cap when `net.core.rmem_max` limits the request. [Linux socket manual](https://man7.org/linux/man-pages/man7/socket.7.html)
+
+On macOS and Windows, the label adds **(below request)** when the operating system grants less than the slider asks for. On macOS the limit is `kern.ipc.maxsockbuf`.
 
 ### Audio smoothing
 
@@ -173,9 +175,9 @@ Spectrum and waterfall packets are larger than the tunnel's MTU, so they are dro
 
 ### The VITA-49 RX buffer says it was capped
 
-On Linux, the operating system limits the buffer to `net.core.rmem_max`.
+On Linux, the operating system limits the buffer to `net.core.rmem_max`. On macOS the label says **(below request)** instead, and the limit is `kern.ipc.maxsockbuf`.
 
-1. Raise `net.core.rmem_max` to use a larger buffer.
+1. Raise `net.core.rmem_max` on Linux, or `kern.ipc.maxsockbuf` on macOS, to use a larger buffer.
 2. Check the **granted** label again.
 
 ### Audio stutters or clicks on a remote link
@@ -192,9 +194,13 @@ Packets from the radio can be lost or arrive out of order on the way to the comp
 
 **Tools → Network Diagnostics...** reports these missing packets separately from reordered arrivals. The **Session missing packets / DAX breaks** total counts individual absent audio, FFT, waterfall and meter packets, plus DAX sequence breaks. Its network-quality score retains one event per resolved gap, so a burst of several missing packets is one scoring event. Per-stream loss percentages in Network Diagnostics, the status tooltip and performance logs use received plus missing packets as the denominator. DAX remains in arrival order and reports sequence breaks.
 
+The receiver keeps sequence, reorder and audio decoder state for up to 256 recently used stream IDs. Retiring an entry keeps the session's received and missing packet totals in Network Diagnostics.
+
 The log shows `PanadapterStream: VITA-49 sequence errors on <stream> stream` at most once every 10 seconds per stream, and at most eight of these lines per 10 seconds across all streams. A `VITA-49 sequence error(s) held back` line counts the loss events that were refused a line by that shared limit. One stream can add many, so the number is neither a count of missing log lines nor a packet total. Use Network Diagnostics for packet totals.
 
 The 4-bit counter cannot uniquely identify arbitrary long loss or reordering. A PCM count reused within 30 ms of its last delivery or expiry is indistinguishable from a late copy; losses spanning a complete counter cycle are also ambiguous. Opus timestamps and display frame positions provide additional ordering information. Opus reception resumes after a backward timestamp jump greater than 60 seconds; display loss accounting resumes after a counter restart beyond its eight-frame late-packet window.
+
+During sustained loss the log allows up to eight detailed sequence warnings per window across all streams. After two consecutive full windows, the duration grows from 10 seconds to 20, 40 and at most 60 seconds as each window fills. A window below the limit or a skipped window restores the 10-second cadence. The limit is eight warnings at every window length, so after a burst, moderate loss that still produces eight warnings in 60 seconds keeps the 60-second window active.
 
 1. Open **Tools → Network Diagnostics...** to see which streams lose packets.
 2. Connect the computer to the network by cable instead of Wi-Fi.

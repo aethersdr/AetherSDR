@@ -2,7 +2,7 @@
 #
 # These stay on the macOS / Windows jobs because the claim each pins is about
 # that platform's toolchain (Metal, MSVC); most also run on the Linux lanes.
-# This list does not grow. New tests run unfiltered on every push to main
+# This list does not grow. New tests run unfiltered post-merge on main
 # (.github/workflows/full-suite.yml) and again weekly under the sanitizers
 # (.github/workflows/sanitizers.yml), from the moment they are declared in
 # tests/tests.cmake; they do not get a `ctest -R` step in ci.yml.

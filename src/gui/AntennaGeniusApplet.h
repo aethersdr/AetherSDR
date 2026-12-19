@@ -33,8 +33,12 @@ public:
 
     enum class Discovery { Start, Skip };
     void setModel(AntennaGeniusModel* model, Discovery discovery = Discovery::Start);
+    bool selectAntennaFromShortcut(int portId, int antennaId);
+    bool cycleAntennaFromShortcut(int portId);
+    bool toggleAutoFromShortcut(int portId);
 
 private:
+    bool hasShortcutPort(int portId) const;
     void buildUI();
     void tryManualConnect();
     void attemptDirectConnection(const AgDeviceInfo& info, bool force = false);

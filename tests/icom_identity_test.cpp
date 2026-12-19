@@ -179,7 +179,7 @@ int main(int argc, char** argv)
         check(nickname == (name.isEmpty() ? QStringLiteral("Unknown Icom") : name),
               "the network name remains presentation text");
         const int before = audioFrames;
-        audio.feedDaxTxAudio(pcm, context);
+        audio.feedTciTxAudio(pcm, context);
         check(audioFrames == before, "unidentified backend cannot receive TCI PCM");
         // IC-705 model ID A4 at customized bus address 94 (IC-7300's default).
         IcomCivBackendTestAccess::inject(backend, "fefee0941900a4fd");
@@ -191,11 +191,11 @@ int main(int argc, char** argv)
         check(nickname == (name.isEmpty() ? QStringLiteral("IC-705") : name),
               "identification preserves the nickname or supplies the empty-name fallback");
         check(!preamps.isEmpty(), "late identity publishes the front-end controls");
-        audio.feedDaxTxAudio(pcm, context);
+        audio.feedTciTxAudio(pcm, context);
         check(audioFrames == before + 1, "late identification enables actual TCI PCM delivery");
         // #4796: the client owns its level, so the seam must say ClientLeveled.
         check(lastSource == TxAudioSource::ClientLeveled,
-              "feedDaxTxAudio tags TCI/DAX audio ClientLeveled");
+              "feedTciTxAudio tags TCI audio ClientLeveled");
         const int published = publications;
         IcomCivBackendTestAccess::inject(backend, "fefee0941900a4fd");
         check(publications == published, "duplicate ID confirmation is inert");
@@ -204,7 +204,7 @@ int main(int argc, char** argv)
     // ---- WHICH ENTRY POINT TAGS AUDIO AS WHAT, checked by running it ----
     //
     // The tag decides whether Hl2TxDsp applies the mic slider, and a mis-tag is
-    // silent on the air. feedDaxTxAudio's ClientLeveled is asserted in the loop
+    // silent on the air. feedTciTxAudio's ClientLeveled is asserted in the loop
     // above; this is the other reachable one.
     //
     // sendModemTxAudio is the AX.25 modem's path. It must be Microphone, NOT
@@ -310,7 +310,7 @@ int main(int argc, char** argv)
               && !backend.capabilities().canTransmit && !audio.hostModulation(),
           "two responders with the SAME model ID revoke identity and the audio route");
     const int before = audioFrames;
-    audio.feedDaxTxAudio(pcm, context);
+    audio.feedTciTxAudio(pcm, context);
     check(audioFrames == before, "capability withdrawal stops TCI PCM delivery");
     IcomCivBackendTestAccess::inject(backend, "fefee0501900a4fd");
     check(!backend.capabilities().canTransmit, "late duplicate cannot undo ambiguous-bus rejection");

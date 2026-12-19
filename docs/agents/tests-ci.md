@@ -33,22 +33,23 @@ The macOS job builds those targets and its gate tests on both PRs and
 test outside the PR target list can fail to compile after merge even if the
 PR checks pass. macOS-only tests outside its gate targets need a local build.
 Every test in `tests.cmake` that the default Linux configure builds runs
-unfiltered on every push to `main`
-(`full-suite.yml`) and twice weekly under the sanitizers (`sanitizers.yml`). (A test
-behind a default-OFF option runs in neither unless that lane passes the
-option; say so in the PR.) `tools/check_ci_test_gate.py` runs in
+unfiltered post-merge on `main` (`full-suite.yml`, one run at a time, so a
+burst of merges shares a run) and twice weekly under the sanitizers
+(`sanitizers.yml`). (A test behind a default-OFF option runs in neither unless
+that lane passes the option; say so in the PR.) `tools/check_ci_test_gate.py` runs in
 `Static checks` and fails the PR if a `-R` pattern in a pull-request workflow
 resolves to a name the frozen list does not carry. Removing a test from the
 gate is fine: run the script with `--update` and commit the shorter list.
 Growing it is a hand edit to the maintainer-owned file, with the reason in the
 PR body.
 
-Every unconditional `add_executable(<name>_test …)` must have a matching
-`add_test`, or carry a `# not registered: <reason>` marker the registration
-checker recognizes (option-gated and manual targets qualify). A test that
-compiles but is never registered reads as coverage while running in no job.
-This is convention until the `check_test_registration.py` extension from
-#5254 lands.
+Every locally declared `add_executable(<name>_test …)` needs an
+`add_test` command that runs it, or a `# not registered: <reason>` marker
+on the declaration or in the adjacent comment block. Use a marker for manual,
+external-fixture, and opt-in tools that have no standalone CTest entry.
+`tools/check_test_registration.py --strict` checks this in **Static checks**.
+CTest scenario names may differ from their executable, and wrappers can refer
+to an executable with `$<TARGET_FILE:…>`.
 
 A test for a fixed bug should be mutation-checked before the PR goes up:
 break the guard on purpose, watch the test fail, restore it, and say so in the
@@ -94,11 +95,14 @@ behavioural check, or guards only a comment, is retired.
 
 ## Linux build ownership and caches
 
-`ci.yml`'s `build` job runs only for pull requests. `full-suite.yml` owns the
-single Linux CI/full-suite compilation for each main push, followed by the
-unfiltered test verdict and existing failure attribution. Keep every main
-commit's Full Suite run: do not add a concurrency group that cancels or
-replaces older commits. Windows/macOS main validation remains in `ci.yml`.
+`ci.yml`'s `build` job runs only for pull requests. `full-suite.yml` owns
+main's Linux CI/full-suite compilation, followed by the unfiltered test verdict
+and failure attribution. It runs one push at a time: never cancel a run in
+progress, and keep manual runs and re-runs out of the shared group, or a re-run
+of an old commit replaces the newest commit's waiting run. A burst of merges
+leaves some commits without a run, so the attribution walks back to the last
+finished run, and for a test failure to the last one that reached CTest.
+Windows/macOS main validation remains in `ci.yml`.
 
 Full Suite publishes `ccache-linux-full-<run_id>` and the Linux DeepFilterNet
 cache only after a successful build on a main push. The compiler cache save
