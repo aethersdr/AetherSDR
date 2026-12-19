@@ -53,7 +53,7 @@ On a touchscreen the panadapter and the rest of the app are fully operable by to
 
 While [Lock view](#lock-view) is on, dragging the spectrum or waterfall and pinching do not change the range.
 
-When the radio's span is fixed, pinching does not change the range either.
+When the radio's span is fixed, pinching does not change the range either. A pane showing KiwiSDR still zooms the KiwiSDR view.
 
 Touch-scroll works in every scrollable list and menu. The exception is the drag-to-rearrange lists — the applet panel down the left edge and the favorites picker — where a drag moves items instead of scrolling.
 
