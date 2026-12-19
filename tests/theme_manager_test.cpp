@@ -1380,6 +1380,67 @@ int main(int argc, char** argv)
         qInstallMessageHandler(s_verPrev);
     }
 
+    {
+        QTemporaryDir source;
+        EXPECT_TRUE(source.isValid());
+        const QString path = source.filePath(QStringLiteral("stylesheet-tokens.json"));
+        QFile f(path);
+        EXPECT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(R"({
+          "schemaVersion": 2,
+          "name": "Stylesheet Tokens",
+          "baseTheme": "Default Light",
+          "primitives": { "incorrect": "unknown-color", "valid": "#80112233" },
+          "scopes": { "root": {
+            "tokens": {
+              "color.accent": "{incorrect}",
+              "color.test.named": "steelblue",
+              "color.test.alpha": "{valid}",
+              "color.test.missing": "unknown-color",
+              "color.test.gradient": { "type": "linear-gradient", "angle": 45,
+                "stops": [ {"at": 0, "color": "#123456"}, {"at": 1, "color": "#abcdef"} ] },
+              "font.family.ui": { "family": "DejaVu Sans", "size": 13 },
+              "font.family.mono": "Noto Sans Mono",
+              "font.size.test": "14.5"
+            },
+            "scopes": {
+              "fixture": { "tokens": {
+                "color.accent": "#112244",
+                "font.family.ui": "Noto Sans"
+              }, "scopes": {
+                "child": { "tokens": {
+                  "color.accent": "unknown-color",
+                  "font.family.ui": { "family": "", "size": 13 }
+                } }
+              } }
+            }
+          } }
+        })");
+        f.close();
+
+        QString error;
+        EXPECT_EQ(tm.importThemeFromFile(path, &error), QString("Stylesheet Tokens"));
+        EXPECT_TRUE(error.isEmpty());
+        EXPECT_EQ(tm.cssFragment("color.accent"), QString("#0088b0"));
+        EXPECT_EQ(tm.cssFragment("color.test.named"), QString("#4682b4"));
+        EXPECT_EQ(tm.cssFragment("color.test.alpha"), QString("rgba(17, 34, 51, 0.502)"));
+        EXPECT_TRUE(tm.cssFragment("color.test.missing").isEmpty());
+        EXPECT_TRUE(tm.cssFragment("color.test.gradient").startsWith("qlineargradient("));
+        EXPECT_EQ(tm.cssFragment("font.family.ui"), QString("\"DejaVu Sans\""));
+        EXPECT_EQ(tm.cssFragment("font.family.mono"), QString("\"Noto Sans Mono\""));
+        EXPECT_EQ(tm.cssFragment("font.size.test"), QString("14.5"));
+
+        QWidget applet;
+        applet.setProperty("themeContainer", QStringLiteral("fixture/child"));
+        QLabel label(&applet);
+        tm.applyStyleSheet(&label, QStringLiteral(
+            "color: {{color.accent}}; font-family: {{font.family.ui}};"));
+        label.ensurePolished();
+        EXPECT_EQ(label.palette().color(label.foregroundRole()), QColor("#112244"));
+        EXPECT_EQ(label.font().family(), QString("Noto Sans"));
+        EXPECT_TRUE(tm.setActiveTheme("Default Dark"));
+    }
+
     // ---- reset-to-factory follows the ACTIVE theme's base (#3184) ----
     //
     // The factory snapshot was hardcoded to default-dark.json, so pressing

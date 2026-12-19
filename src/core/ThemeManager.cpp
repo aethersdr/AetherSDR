@@ -2,6 +2,7 @@
 #include "AppSettings.h"
 #include "LogManager.h"
 
+#include <QChar>
 #include <QEvent>
 #include <QStandardPaths>
 #include <QDir>
@@ -89,18 +90,17 @@ QString colorToTokenString(const QColor& c)
                             : c.name(QColor::HexArgb);
 }
 
-// Convert a stored hex string ("#rrggbb" or "#aarrggbb") to a Qt
-// stylesheet fragment.  Qt's stylesheet parser doesn't accept the 8-digit
-// "#aarrggbb" form, so we route translucent colours through rgba(...)
-// instead.  Opaque colours pass through verbatim — preserves the diffable
-// rendering output every test asserts against.
-QString colorHexToCssFragment(const QString& hex)
+QString colorCssFragment(const QColor& color)
 {
-    const QColor c(hex);
-    if (!c.isValid() || c.alpha() == 255) return hex;
+    if (!color.isValid()) {
+        return {};
+    }
+    if (color.alpha() == 255) {
+        return color.name(QColor::HexRgb);
+    }
     return QStringLiteral("rgba(%1, %2, %3, %4)")
-        .arg(c.red()).arg(c.green()).arg(c.blue())
-        .arg(c.alphaF(), 0, 'f', 3);
+        .arg(color.red()).arg(color.green()).arg(color.blue())
+        .arg(color.alphaF(), 0, 'f', 3);
 }
 
 // The single writer for the gradient JSON shape and the exact inverse of
@@ -212,12 +212,58 @@ QString gradientCssFragment(const ThemeGradient& g)
                   .arg(g.radius,     0, 'f', 4);
     }
     for (const auto& s : g.stops) {
+        const QString color = colorCssFragment(s.color);
+        if (color.isEmpty()) {
+            return {};
+        }
         out += QStringLiteral(", stop:%1 %2")
                    .arg(s.at, 0, 'f', 4)
-                   .arg(colorHexToCssFragment(colorToTokenString(s.color)));
+                   .arg(color);
     }
     out += QLatin1Char(')');
     return out;
+}
+
+QString fontFamilyCssFragment(const QString& family)
+{
+    if (family.trimmed().isEmpty()) {
+        return {};
+    }
+    for (const QChar ch : family) {
+        if (ch == QLatin1Char('"') || ch == QLatin1Char('\\')
+            || ch.category() == QChar::Other_Control
+            || ch.category() == QChar::Separator_Line
+            || ch.category() == QChar::Separator_Paragraph) {
+            return {};
+        }
+    }
+    return QLatin1Char('"') + family + QLatin1Char('"');
+}
+
+QString tokenCssFragment(const QString& token, const QVariant& value)
+{
+    const int type = value.userType();
+    if (token.startsWith(QLatin1String("font.family."))) {
+        if (type == qMetaTypeId<ThemeFont>()) {
+            return fontFamilyCssFragment(value.value<ThemeFont>().family);
+        }
+        return type == QMetaType::QString ? fontFamilyCssFragment(value.toString())
+                                          : QString();
+    }
+    if (type == qMetaTypeId<ThemeGradient>()) {
+        return gradientCssFragment(value.value<ThemeGradient>());
+    }
+    if (token.startsWith(QLatin1String("color."))) {
+        return type == QMetaType::QString ? colorCssFragment(QColor(value.toString()))
+                                          : QString();
+    }
+    if (type == QMetaType::Bool) {
+        return value.toString();
+    }
+    const QString text = value.toString().trimmed();
+    bool numeric = false;
+    const double number = text.toDouble(&numeric);
+    return numeric && std::isfinite(number) ? QVariant(number).toString() : QString();
 }
 
 } // namespace
@@ -476,8 +522,8 @@ bool ThemeManager::loadThemeFromPath(const QString& path)
     // reported again when the operator comes back to it, otherwise the one log
     // line they need has scrolled away and never reappears.
     {
-        QMutexLocker lock(&m_unknownTokenMutex);
-        m_warnedUnknownTokens.clear();
+        QMutexLocker lock(&m_stylesheetTokenMutex);
+        m_warnedStylesheetTokens.clear();
     }
     rebuildScopePathIndex();
     seedBuiltinDefaults();  // resets m_tokens (= root scope tokens) + re-seeds applet/* scope tree
@@ -1393,48 +1439,7 @@ QBrush ThemeManager::brush(const QString& token, const QRect& bounds) const
 
 QString ThemeManager::cssFragment(const QString& token) const
 {
-    // Alias-aware: lookupRaw expands `{primitive.key}` references before
-    // returning, so QSS templates referencing semantic tokens that
-    // alias-resolve through the primitives palette emit the right
-    // literal value.
-    const QVariant v = lookupRaw(QString(), token);
-    if (v.isValid()) {
-        if (v.userType() == qMetaTypeId<ThemeGradient>()) {
-            return gradientCssFragment(v.value<ThemeGradient>());
-        }
-        if (v.userType() == qMetaTypeId<ThemeFont>()) {
-            return v.value<ThemeFont>().family;
-        }
-        return colorHexToCssFragment(v.toString());
-    }
-    // Virtual lookup: `font.size.<role>` falls through to the embedded
-    // size field on `font.family.<role>` when no direct token exists.
-    // Lets QSS templates write `font-size: {{font.size.freq}}px` and have
-    // edits to the freq compound's size take effect without needing a
-    // separate scalar token namespace.
-    if (token.startsWith(QStringLiteral("font.size."))) {
-        const QString role = token.mid(QStringLiteral("font.size.").size());
-        const QVariant compound = lookupRaw(QString(),
-                                            QStringLiteral("font.family.") + role);
-        if (compound.userType() == qMetaTypeId<ThemeFont>()) {
-            const int sz = compound.value<ThemeFont>().size;
-            if (sz > 0) return QString::number(sz);
-        }
-    }
-    // Unknown token: still return "" (a placeholder would apply a wrong colour),
-    // but warn, since a typo like `{{color.acent}}` otherwise yields a silently
-    // discarded `color: ;`. Once per token: this runs on every theme change and
-    // stylesheet reapply.
-    {
-        QMutexLocker lock(&m_unknownTokenMutex);
-        if (!m_warnedUnknownTokens.contains(token)) {
-            m_warnedUnknownTokens.insert(token);
-            qCWarning(lcGui) << "ThemeManager: stylesheet references unknown token"
-                             << token << "— it resolves to an empty fragment, so the"
-                             << "declaration using it will be dropped by Qt";
-        }
-    }
-    return QString();
+    return cssFragmentAt(QString(), token);
 }
 
 QFont ThemeManager::font(const QString& token) const
@@ -2043,32 +2048,57 @@ QBrush ThemeManager::brush(const QWidget* widget, const QString& token,
 
 QString ThemeManager::cssFragment(const QWidget* widget, const QString& token) const
 {
-    // Scope-walk via the widget's container chain.  Falls back to root
-    // when no scope sets the token — keeps every QSS template valid
-    // even when the active theme has no per-container overrides yet.
-    const QVariant v = lookupRaw(containerPathFor(widget), token);
-    if (v.isValid()) {
-        if (v.userType() == qMetaTypeId<ThemeGradient>()) {
-            return gradientCssFragment(v.value<ThemeGradient>());
-        }
-        if (v.userType() == qMetaTypeId<ThemeFont>()) {
-            return v.value<ThemeFont>().family;
-        }
-        return colorHexToCssFragment(v.toString());
+    return cssFragmentAt(containerPathFor(widget), token);
+}
+
+QString ThemeManager::cssFragmentAt(const QString& path, const QString& token) const
+{
+    const ThemeScope* scope = scopeForPath(path);
+    if (!scope) {
+        scope = m_rootScope.get();
     }
-    // Virtual font.size.<role> → font.family.<role>'s embedded size,
-    // walking the widget's scope chain so the freq label can vary per
-    // applet too.
+    bool invalid = false;
+    for (; scope; scope = scope->parent) {
+        const auto it = scope->tokens.constFind(token);
+        if (it == scope->tokens.constEnd()) {
+            continue;
+        }
+        const QString fragment = tokenCssFragment(token, resolveAlias(it.value()));
+        if (!fragment.isEmpty()) {
+            return fragment;
+        }
+        invalid = true;
+        warnStylesheetToken(token, true);
+    }
+
+    // A font size can be embedded in the corresponding compound family.
     if (token.startsWith(QStringLiteral("font.size."))) {
         const QString role = token.mid(QStringLiteral("font.size.").size());
-        const QVariant compound = lookupRaw(containerPathFor(widget),
-                                            QStringLiteral("font.family.") + role);
+        const QVariant compound = lookupRaw(path, QStringLiteral("font.family.") + role);
         if (compound.userType() == qMetaTypeId<ThemeFont>()) {
-            const int sz = compound.value<ThemeFont>().size;
-            if (sz > 0) return QString::number(sz);
+            const int size = compound.value<ThemeFont>().size;
+            if (size > 0) {
+                return QString::number(size);
+            }
         }
     }
-    return cssFragment(token);
+    if (invalid) {
+        ensureFactoryLoaded();
+        return tokenCssFragment(token, m_factoryTokens.value(token));
+    }
+    warnStylesheetToken(token, false);
+    return {};
+}
+
+void ThemeManager::warnStylesheetToken(const QString& token, bool invalid) const
+{
+    QMutexLocker lock(&m_stylesheetTokenMutex);
+    if (!m_warnedStylesheetTokens.contains(token)) {
+        m_warnedStylesheetTokens.insert(token);
+        qCWarning(lcGui) << (invalid ? "ThemeManager: ignoring invalid stylesheet token"
+                                    : "ThemeManager: stylesheet references unknown token")
+                         << token;
+    }
 }
 
 ThemeGradient ThemeManager::gradient(const QWidget* widget, const QString& token) const
