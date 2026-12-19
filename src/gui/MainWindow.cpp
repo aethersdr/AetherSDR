@@ -8424,9 +8424,9 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         const RadioCapabilities cwCaps = connected ? caps : RadioCapabilities{};
         m_appletPanel->phoneCwApplet()->setCompressionMaximumDb(cwCaps.compressionMaximumDb);
         m_appletPanel->phoneCwApplet()->setAlcMeterUnit(cwCaps.alcMeterUnit);
+        const RadioCapabilities::CwKeyerControl cw = cwCaps.cwControlLimits();
         m_appletPanel->phoneCwApplet()->setCwControlLimits(
-            cwCaps.cwSpeedMinWpm, cwCaps.cwSpeedMaxWpm,
-            cwCaps.cwPitchMinHz, cwCaps.cwPitchMaxHz, cwCaps.cwPitchStepHz);
+            cw.minimumWpm, cw.maximumWpm, cw.minimumPitchHz, cw.maximumPitchHz, cw.pitchStepHz);
         m_appletPanel->phoneCwApplet()->setHasAudioPeakingFilter(
             m_radioModel.hasAudioPeakingFilter());
         // The ALC Gain gauge, on the meter EXISTING rather than on a
