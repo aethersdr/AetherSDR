@@ -8217,9 +8217,13 @@ add_test(NAME build_identity_capture_test
 
 # Socket-free pointer verbs through handleLine: double-click and click event
 # sequences, JSON x/y folding, dragAt fidelity, parented-window de-duplication
-# in dumpTree/floors, and the authenticated positional `args` form.
+# in dumpTree/floors, the authenticated positional `args` form, and the slice
+# overlay `get flags` reports. AETHER_SOURCE_DIR because SpectrumWidget links into
+# no default-lane test, so its method declaration is pinned as text.
 add_executable(automation_boundary_widgets_test tests/automation_boundary_widgets_test.cpp)
 target_include_directories(automation_boundary_widgets_test PRIVATE src tests)
+target_compile_definitions(automation_boundary_widgets_test PRIVATE
+    AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(automation_boundary_widgets_test PRIVATE aethercore Qt6::Widgets)
 add_test(NAME automation_boundary_widgets_test COMMAND automation_boundary_widgets_test)
 set_tests_properties(automation_boundary_widgets_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

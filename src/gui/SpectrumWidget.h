@@ -957,6 +957,10 @@ public:
 
     // Mark two slices as a split pair (RX + TX). Pass -1 to clear.
     void setSplitPair(int rxSliceId, int txSliceId);
+    // What this spectrum presents for the slice, for `get flags`: split
+    // partner (-1 when none), marker width, hidden filter edges and the
+    // adaptive-filter markers. Empty when it holds no overlay for the slice.
+    Q_INVOKABLE QVariantMap automationSliceOverlay(int sliceId) const;
 
     // ── TNF overlay ─────────────────────────────────────────────────────
     struct TnfMarker {

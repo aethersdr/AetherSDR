@@ -9017,6 +9017,22 @@ void SpectrumWidget::setSplitPair(int rxSliceId, int txSliceId)
     markOverlayDirty();
 }
 
+QVariantMap SpectrumWidget::automationSliceOverlay(int sliceId) const
+{
+    const int index = overlayIndex(sliceId);
+    if (index < 0) {
+        return {};
+    }
+    const SliceOverlay& overlay = m_sliceOverlays.at(index);
+    return {
+        {QStringLiteral("splitPartnerId"), overlay.splitPartnerId},
+        {QStringLiteral("markerWidth"), overlay.markerWidth},
+        {QStringLiteral("filterEdgesHidden"), overlay.filterEdgesHidden},
+        {QStringLiteral("adaptiveEnabled"), overlay.adaptiveEnabled},
+        {QStringLiteral("adaptiveActive"), overlay.adaptiveActive},
+    };
+}
+
 // ─── Legacy single-slice convenience wrappers ────────────────────────────────
 
 void SpectrumWidget::setVfoFrequency(double freqMhz)
