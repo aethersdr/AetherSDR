@@ -8884,6 +8884,7 @@ add_executable(tnc_terminal_test
     src/core/tnc/Ax25.cpp
     src/core/tnc/Ax25Connection.cpp
     src/core/tnc/HeardList.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
     src/core/tnc/TncTerminal.cpp
     # HeardList now emits qCWarning(lcAx25) on persistence failure; pull in
     # LogManager + its deps so the category symbol resolves.
@@ -8894,6 +8895,52 @@ add_executable(tnc_terminal_test
 target_include_directories(tnc_terminal_test PRIVATE src)
 target_link_libraries(tnc_terminal_test PRIVATE Qt6::Core)
 add_test(NAME tnc_terminal_test COMMAND tnc_terminal_test)
+
+add_executable(tnc_terminal_widget_test
+    tests/tnc_terminal_widget_test.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/core/tnc/AnsiTerminalBuffer.cpp
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(tnc_terminal_widget_test PRIVATE src tests)
+target_link_libraries(tnc_terminal_widget_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+add_test(NAME tnc_terminal_widget_test COMMAND tnc_terminal_widget_test)
+set_tests_properties(tnc_terminal_widget_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(ax25_conok_dialog_test
+    tests/ax25_conok_dialog_test.cpp
+    src/gui/Ax25HfPacketDecodeDialog.cpp
+    src/gui/TncTerminalWidget.cpp
+    src/gui/AprsRateGraph.cpp
+    src/gui/DStarAccessibility.cpp
+    src/gui/DStarModemPage.cpp
+    src/gui/Data2gMonitorPage.cpp
+    src/gui/HfGatewayPage.cpp
+    src/gui/AprsMessagesDialog.cpp
+    src/gui/AprsSymbolIcons.cpp
+    src/gui/CanonPrompt.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ax25_conok_dialog_test PRIVATE src tests)
+target_link_libraries(ax25_conok_dialog_test PRIVATE
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(ax25_conok_dialog_test PROPERTIES AUTOMOC ON)
+add_test(NAME ax25_conok_dialog_test COMMAND ax25_conok_dialog_test)
+set_tests_properties(ax25_conok_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 60)
 
 add_executable(cwx_speed_modifier_test
     tests/cwx_speed_modifier_test.cpp
@@ -13773,6 +13820,8 @@ set(AETHER_SETTINGS_CONSUMERS
     pms_mailbox_test
     aprs_messenger_test
     tnc_terminal_test
+    tnc_terminal_widget_test
+    ax25_conok_dialog_test
     cwx_speed_modifier_test
     cwx_drain_watch_test
     cwx_quote_test
