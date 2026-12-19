@@ -37,7 +37,7 @@ Open **Tools → AetherModem...** and select **D-STAR**.
 | **Station & Route** | Set **MYCALL**, **Suffix**, and the routing fields. |
 | **Advanced route details** | Set **Executable** to use a different helper. Leave it blank to use the bundled helper. |
 
-- A ThumbDV is only saved once it has answered with a valid DV3000 reply, so a wrong serial port is never remembered by mistake.
+- Automatic detection checks ports identified as ThumbDV, DV3000 or USB-3000 and saves a port only after a valid DV3000 reply. A port you select manually is saved immediately and then checked. If it shows **(not verified)**, select the correct port. AetherSDR checks the saved port again at each launch.
 - **MYCALL** defaults to the radio's callsign. It must be 3–8 letters and digits, containing at least one of each. Suffix, routing and message fields are checked before the helper starts, so a malformed header is never transmitted.
 - The default route is **CQCQCQ / DIRECT / DIRECT** (URCALL / RPT1 / RPT2).
 

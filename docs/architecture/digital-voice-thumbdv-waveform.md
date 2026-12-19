@@ -56,8 +56,8 @@ paired `/dev/tty.*` endpoint. The helper verifies both custom baud-rate changes
 through `IOSSIOSPEED`; the native serial API's lack of an FTDI latency-timer
 control is reported once and treated as nonfatal.
 
-Automatic probing opens candidates named ThumbDV or DV3000 in the device
-description or path. The FT230X factory USB IDs `0403:6015` also identify
+Automatic probing opens candidates named ThumbDV, DV3000 or USB-3000 in the
+device description or path. The FT230X factory USB IDs `0403:6015` also identify
 generic adapters. NW Digital Radio's AMBEserver rule matches the product
 string `ThumbDV`. [FTDI FT230X datasheet, table 8.1](https://ftdichip.com/wp-content/uploads/2024/05/DS_FT230X.pdf#page=29) · [NW Digital Radio discovery rule](https://raw.githubusercontent.com/nwdigitalradio/ambeserver-install/master/etc/udev/rules.d/99-thumbdv.rules)
 

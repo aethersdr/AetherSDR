@@ -73,6 +73,15 @@ int main(int argc, char** argv)
     report("ThumbDV product name permits automatic verification",
            DStarModel::classifySerialDevice(namedThumbDv).highConfidence);
 
+    DStarSerialPortMetadata usb3000 = genericFtdiPort;
+    usb3000.description = QStringLiteral("USB-3000");
+    report("USB-3000 product name permits automatic verification",
+           DStarModel::classifySerialDevice(usb3000).highConfidence);
+    usb3000.description.clear();
+    usb3000.path = QStringLiteral("/dev/serial/by-id/usb-FTDI_USB-3000_123-if00-port0");
+    report("USB-3000 in a stable path permits automatic verification",
+           DStarModel::classifySerialDevice(usb3000).highConfidence);
+
     DStarSerialPortMetadata unrelatedWindowsPort;
     unrelatedWindowsPort.path = QStringLiteral("COM9");
     unrelatedWindowsPort.description = QStringLiteral("Bluetooth serial port");
