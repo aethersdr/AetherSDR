@@ -388,7 +388,7 @@ flowchart TD
     K --> L["Optional 48 kHz test tone"]
     L --> M["User-ordered 48 kHz float strip<br/>Tube / EQ / Comp / PUDU / Reverb"]
     M --> N["PC mic gain -> Quindar -> final limiter<br/>48 kHz float32 stereo"]
-    N --> O["Independent L/R egress SRC<br/>48 kHz -> 24 kHz float32"]
+    N --> O["Mono egress SRC on (L+R)/2<br/>48 kHz -> 24 kHz float32, both channels"]
     O --> P["Linked TPDF dither + round-to-nearest<br/>quantize once to 24 kHz stereo Int16"]
     P --> Q["Final monitor, scopes, PC mic meter"]
     Q --> R{"Backend consumes TX audio seam?"}
@@ -551,13 +551,13 @@ After capture channel canonicalization, `onTxAudioReady()` uses this ordering:
 8. **Quindar tone**: `ClientQuindarTone::process()` inserts Quindar tones at
    48 kHz after PC mic gain and before the final limiter.
 9. **Final limiter**: `ClientFinalLimiter::process()` runs at 48 kHz after all
-   voice-strip work and Quindar insertion. Non-finite samples are replaced with
-   silence before they can enter the stateful egress SRC.
-10. **Egress SRC**: independent left and right `Resampler` instances convert
-    48 kHz float32 to 24 kHz float32, preserving the stereo representation. The
-    matched instances must return equal frame counts. If they ever diverge, the
-    common aligned prefix is retained, the mismatch is logged, and both
-    resamplers reset before the next block so the channels cannot remain offset.
+   voice-strip work and Quindar insertion.
+10. **Egress SRC**: one `Resampler` converts the channel mean `(L + R) * 0.5f`
+    from 48 kHz to 24 kHz float32, and its output feeds both transport
+    channels. The mic path reaches egress as duplicated mono, for which the
+    mean is exact (`(x + x) * 0.5f == x` for finite `|x| <= FLT_MAX / 2`). A
+    non-finite or overflowed mean is replaced with silence before it can enter
+    the stateful SRC.
 11. **Transport quantization**: one unshaped TPDF value with a 2-LSB
     peak-to-peak range is added per frame, identically to L/R so the duplicated
     mono voice representation remains exact. Samples are then rounded to the
@@ -964,7 +964,7 @@ Radio-provided taps:
 | PC mic gain | `TxVoiceProcessor::processWorkBuffer()` | float32 stereo | float32 stereo | 48 kHz | 2 | 0..100 maps to 0.0..1.0 attenuation |
 | Quindar TX insertion | `ClientQuindarTone::process()` | float32 stereo | float32 stereo | 48 kHz | 2 | Inserts tones before final limiter |
 | Final voice limiter | `ClientFinalLimiter::process()` | float32 stereo | float32 stereo | 48 kHz | 2 | DC block, output trim, linked look-ahead brickwall (0–5 ms delay) |
-| Voice egress SRC | `TxVoiceProcessor::processWorkBuffer()` | float32 stereo | float32 stereo | 48 kHz -> 24 kHz | 2 | Independent matched L/R r8brain instances preserve stereo; 12% transition profile; state persists across blocks; group delay is included by `latencyFrames()`. An impossible frame-count mismatch preserves the aligned common prefix and queues both SRC histories for reset on the audio event loop between callbacks. |
+| Voice egress SRC | `TxVoiceProcessor::processWorkBuffer()` | float32 stereo | float32 stereo | 48 kHz -> 24 kHz | 2 -> 1 -> 2 | One r8brain instance resamples the channel mean `(L+R)/2` and both channels carry its output; exact for the duplicated-mono mic path; a non-finite mean becomes silence; 12% transition profile; state persists across blocks; group delay is included by `latencyFrames()`. |
 | Voice transport quantization | `TxVoiceProcessor::processWorkBuffer()` | float32 stereo | Int16 stereo | 24 kHz | 2 | Linked unshaped TPDF (2 LSB peak-to-peak), round-to-nearest, and Int16 saturation; exact-zero frames remain digital zero while the PRNG advances |
 | Backend TX audio seam | `RadioModel::submitTxAudio()` / `IRadioBackend::submitTxAudio()` | Int16 stereo | backend-dependent | 24 kHz at seam | 2 | Used by host-modulating backends; HL2 and Icom currently convert the 24 kHz seam output to 48 kHz backend processing |
 | Opus TX packetization | `AudioEngine::onTxAudioReady()` | Int16 stereo | VITA PCC `0x8005` Opus | 24 kHz | 2 | 10 ms packets, paced queue |
@@ -1000,7 +1000,7 @@ warning before it is discarded and regenerated.
 | `TxMicChannelNormalizer`, mono input | Duplicate canonical mono | Int16 mono | Int16 stereo | Direct Int16 mono duplication at the negotiated device rate |
 | `TxMicChannelNormalizer`, stereo input | Canonicalize and duplicate | Int16 stereo | Int16 stereo | Auto Left/Right/Average avoids one-sided stereo 6.02 dB loss; retains device rate |
 | `TxVoiceProcessor`, ingress | Format conversion, resample, duplicate | canonical Int16 stereo at device rate | float32 stereo 48 kHz | Takes one canonical channel, converts to float once, uses mono `Resampler::process()` when needed, then duplicates |
-| `TxVoiceProcessor`, egress | Preserve stereo and downsample | float32 stereo 48 kHz | float32 stereo 24 kHz | Separate L/R `Resampler` instances; no downmix |
+| `TxVoiceProcessor`, egress | Downmix, resample, duplicate | float32 stereo 48 kHz | float32 stereo 24 kHz | Averages `(L+R)/2` (exact for the duplicated-mono mic path), resamples once, duplicates the result |
 | `TxVoiceProcessor`, transport boundary | Dither and quantize | float32 stereo 24 kHz | Int16 stereo 24 kHz | Single linked-channel TPDF-dithered conversion using round-to-nearest and Int16 saturation; exact-zero frames preserve digital silence |
 | `IRadioBackend::submitTxAudio()` | Backend TX handoff | Int16 stereo 24 kHz | backend-dependent | Flex does not use this seam for normal voice; HL2 and Icom currently convert the shared 24 kHz output for 48 kHz backend processing |
 | `AudioEngine::onTxAudioReady()`, RADE branch | Format conversion | Int16 stereo | float32 stereo | After PC mic gain and canonical meter |

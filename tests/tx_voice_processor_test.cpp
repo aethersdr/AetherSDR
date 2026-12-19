@@ -33,26 +33,10 @@ namespace AetherSDR {
 class TxVoiceProcessorTestAccess
 {
 public:
-    static int reconcileEgressFrameCounts(
-        TxVoiceProcessor& processor, int leftFrames, int rightFrames)
+    // The 48 kHz block exactly as egress received it on the last call.
+    static const QByteArray& preEgress48(const TxVoiceProcessor& processor)
     {
-        return processor.reconcileEgressFrameCounts(leftFrames, rightFrames);
-    }
-
-    static bool hasIndependentRightEgress(const TxVoiceProcessor& processor)
-    {
-        return bool(processor.m_outputRightResampler);
-    }
-
-    static void dirtyEgressResamplerHistories(TxVoiceProcessor& processor)
-    {
-        std::vector<float> left(480, 0.25f);
-        std::vector<float> right(960, -0.25f);
-        QByteArray discarded;
-        processor.m_outputLeftResampler->process(
-            left.data(), static_cast<int>(left.size()), discarded);
-        processor.m_outputRightResampler->process(
-            right.data(), static_cast<int>(right.size()), discarded);
+        return processor.m_work48;
     }
 };
 
@@ -496,48 +480,6 @@ void testResamplerResetRestoresFreshState()
                + " freshFrames=" + std::to_string(freshFrames));
 }
 
-void testStereoEgressMismatchSalvagesAndRealigns()
-{
-    constexpr int kFrames = 480;
-    TxVoiceProcessor recovered;
-    recovered.prepare(48000, kFrames);
-    AetherSDR::TxVoiceProcessorTestAccess::dirtyEgressResamplerHistories(
-        recovered);
-    const int commonFrames =
-        AetherSDR::TxVoiceProcessorTestAccess::reconcileEgressFrameCounts(
-            recovered, 240, 239);
-
-    report("stereo egress mismatch preserves the common aligned prefix",
-           commonFrames == 239,
-           "frames=" + std::to_string(commonFrames));
-    report("stereo egress mismatch defers expensive SRC recovery",
-           recovered.egressRecoveryPending());
-
-    // AudioEngine services this request on its event loop after the realtime
-    // callback returns. The headless test performs the same control-boundary
-    // action explicitly.
-    recovered.recoverEgressAfterMismatch();
-    report("deferred stereo egress recovery clears the request",
-           !recovered.egressRecoveryPending());
-
-    const std::vector<float> probe = makeFloatStereoTone(
-        kFrames, TxVoiceProcessor::kDspRate, 997.0f);
-    QByteArray recoveredOutput;
-    const bool recoveredProcessed = recovered.processFloat48(
-        probe.data(), kFrames, recoveredOutput);
-
-    TxVoiceProcessor fresh;
-    fresh.prepare(48000, kFrames);
-    QByteArray freshOutput;
-    const bool freshProcessed = fresh.processFloat48(
-        probe.data(), kFrames, freshOutput);
-
-    report("stereo egress mismatch resets both channels to fresh alignment",
-           recoveredProcessed && freshProcessed
-               && recovered.transportFloat32Stereo()
-                   == fresh.transportFloat32Stereo());
-}
-
 void test48kBypassAndMeasurementBoundaries()
 {
     TxVoiceProcessor processor;
@@ -567,9 +509,10 @@ void test48kBypassAndMeasurementBoundaries()
                && duplicatedStereo(transportOutput, false));
 }
 
-void testDuplicatedMonoEgressMatchesStereo()
+// Every stage keeps the captured mono duplicated up to egress, so the egress
+// mean is the voice itself and nothing is lost by resampling it once.
+void testMicPathReachesEgressAsDuplicatedMono()
 {
-    using Egress = TxVoiceProcessor::Egress;
     using Stage = TxVoiceProcessor::Stage;
 
     struct VoiceStrip {
@@ -585,9 +528,15 @@ void testDuplicatedMonoEgressMatchesStereo()
                               RNNoiseFilter::RateDomain::Native48k};
         TxVoiceProcessor processor;
 
-        explicit VoiceStrip(Egress mode) : processor(mode)
+        VoiceStrip()
         {
             eq.setEnabled(true);
+            AetherSDR::ClientEq::BandParams presence;
+            presence.freqHz = 2200.0f;
+            presence.gainDb = 7.0f;
+            presence.q = 1.4f;
+            eq.setBand(0, presence);
+            eq.setActiveBandCount(1);
             eq.setMasterGain(0.8f);
             comp.setEnabled(true);
             comp.setPhaseRotatorStages(4);
@@ -601,87 +550,133 @@ void testDuplicatedMonoEgressMatchesStereo()
             processor.setProcessors({&eq, &comp, &tube, &pudu, &reverb, &limiter, &tone, &quindar});
             processor.setRnnoise(&rnnoise);
             processor.setRnnoiseEnabled(true);
+            processor.setMicGain(0.7f);
         }
     };
 
-    for (const int rate : {24000, 44100, 48000, 96000}) {
-        VoiceStrip baseline(Egress::Stereo);
-        VoiceStrip mono(Egress::DuplicatedMono);
+    for (const int rate : {8000, 16000, 24000, 44100, 48000, 96000}) {
+        VoiceStrip strip;
         const std::vector order{Stage::Tube, Stage::Eq, Stage::Comp, Stage::Enh, Stage::Reverb};
         uint64_t stages = 0;
-        const bool ready = AetherSDR::TxChainLayout::pack(order, stages)
-            && baseline.processor.prepare(rate, 480)
-            && mono.processor.prepare(rate, 480);
-        baseline.processor.setStageOrder(stages);
-        mono.processor.setStageOrder(stages);
-        bool equal = ready;
+        bool duplicated = AetherSDR::TxChainLayout::pack(order, stages)
+            && strip.processor.prepare(rate, 480);
+        strip.processor.setStageOrder(stages);
         qsizetype bytes = 0;
 
         for (int block = 0; block < 36; ++block) {
             const int frames = block % 3 == 0 ? 701 : 321;
             const bool useFloat = block % 2 == 0;
-            QByteArray paired;
+            QByteArray io;
             if (useFloat) {
                 const auto samples = makeFloatStereoTone(frames, rate, 937.0f);
-                paired = QByteArray(reinterpret_cast<const char*>(samples.data()),
-                                    static_cast<qsizetype>(samples.size() * sizeof(float)));
+                io = QByteArray(reinterpret_cast<const char*>(samples.data()),
+                                static_cast<qsizetype>(samples.size() * sizeof(float)));
             } else {
-                paired = makeCanonicalTone(frames, rate, 937.0f);
+                io = makeCanonicalTone(frames, rate, 937.0f);
             }
-            QByteArray single = paired;
 
             if (block == 8) {
-                baseline.quindar.startIntro();
-                mono.quindar.startIntro();
+                strip.quindar.startIntro();
             }
             if (block == 18) {
-                baseline.tone.setEnabled(true);
-                mono.tone.setEnabled(true);
+                strip.tone.setEnabled(true);
             }
             if (block == 28) {
-                baseline.quindar.startOutro();
-                mono.quindar.startOutro();
+                strip.quindar.startOutro();
             }
 
-            const bool stereoOk = useFloat ? baseline.processor.processCapturedFloat32(paired)
-                                           : baseline.processor.processCapturedInt16(paired);
-            const bool monoOk = useFloat ? mono.processor.processCapturedFloat32(single)
-                                         : mono.processor.processCapturedInt16(single);
-            equal &= stereoOk == monoOk && single == paired
-                && mono.processor.transportFloat32Stereo() == baseline.processor.transportFloat32Stereo();
-            if (monoOk) {
-                bytes += single.size();
+            const bool processed = useFloat ? strip.processor.processCapturedFloat32(io)
+                                            : strip.processor.processCapturedInt16(io);
+            if (!processed) {
+                continue;
             }
+            const QByteArray& egressInput =
+                AetherSDR::TxVoiceProcessorTestAccess::preEgress48(strip.processor);
+            duplicated &= !egressInput.isEmpty() && duplicatedStereo(egressInput, true)
+                && duplicatedStereo(strip.processor.transportFloat32Stereo(), true)
+                && duplicatedStereo(io, false);
+            bytes += io.size();
         }
 
-        report("mic egress matches the independent resamplers sample for sample",
-               equal && bytes > 0, std::to_string(rate) + " Hz");
-        report("mono egress has one SRC and the same configured latency",
-               AetherSDR::TxVoiceProcessorTestAccess::hasIndependentRightEgress(baseline.processor)
-                   && !AetherSDR::TxVoiceProcessorTestAccess::hasIndependentRightEgress(mono.processor)
-                   && mono.processor.latencyFrames() == baseline.processor.latencyFrames(),
-               std::to_string(rate) + " Hz");
+        report("every voice stage keeps the mic duplicated up to egress",
+               duplicated && bytes > 0, std::to_string(rate) + " Hz");
     }
 }
 
-void testDefaultEgressPreservesStereo()
+// The single egress SRC turns duplicated mono into exactly what one
+// standalone voice SRC produces from that channel.
+void testDuplicatedMonoEgressIsExact()
 {
-    constexpr int frames = 4800;
-    std::vector<float> input = makeFloatStereoTone(frames, 48000, 750.0f);
-    for (int i = 0; i < frames; ++i) {
-        input[2 * i + 1] = -input[2 * i];
-    }
+    constexpr int kFrames = 480;
     TxVoiceProcessor processor;
-    QByteArray output;
-    const bool processed = processor.prepare(48000, frames)
-        && processor.processFloat48(input.data(), frames, output);
-    const QByteArray& stereo = processor.transportFloat32Stereo();
-    const float* samples = reinterpret_cast<const float*>(stereo.constData());
-    bool opposite = processed && leftChannelRms(stereo, 100) > 0.05;
-    for (qsizetype i = 0; i < stereo.size() / static_cast<qsizetype>(sizeof(float)); i += 2) {
-        opposite &= std::abs(samples[i] + samples[i + 1]) < 1e-6f;
+    const bool prepared = processor.prepare(TxVoiceProcessor::kDspRate, kFrames);
+    Resampler reference(TxVoiceProcessor::kDspRate, TxVoiceProcessor::kTransportRate,
+                        kFrames + 32, TxVoiceProcessor::kVoiceSrcTransitionBandPercent);
+
+    bool exact = prepared;
+    int compared = 0;
+    for (int block = 0; block < 6; ++block) {
+        const std::vector<float> input =
+            makeFloatStereoTone(kFrames, TxVoiceProcessor::kDspRate, 750.0f + 211.0f * block);
+        std::vector<float> mono(kFrames);
+        for (int frame = 0; frame < kFrames; ++frame) {
+            mono[static_cast<size_t>(frame)] = input[static_cast<size_t>(frame * 2)];
+        }
+        QByteArray output;
+        QByteArray expected;
+        exact &= processor.processFloat48(input.data(), kFrames, output);
+        const int expectedFrames = reference.process(mono.data(), kFrames, expected);
+        const QByteArray& transport = processor.transportFloat32Stereo();
+        const auto* actual = reinterpret_cast<const float*>(transport.constData());
+        const auto* wanted = reinterpret_cast<const float*>(expected.constData());
+        exact &= transport.size() == expectedFrames * 2 * static_cast<int>(sizeof(float));
+        for (int frame = 0; exact && frame < expectedFrames; ++frame) {
+            exact &= actual[frame * 2] == wanted[frame] && actual[frame * 2 + 1] == wanted[frame];
+        }
+        compared += expectedFrames;
     }
-    report("the default offline path preserves non-mono stereo at egress", opposite);
+    report("duplicated mono leaves egress bit-identical to one voice SRC",
+           exact && compared > 0, "frames=" + std::to_string(compared));
+}
+
+void testEgressSumsStereoToMono()
+{
+    constexpr int kFrames = 4800;
+    const std::vector<float> duplicated = makeFloatStereoTone(kFrames, 48000, 750.0f);
+    std::vector<float> antiPhase = duplicated;
+    std::vector<float> leftOnly = duplicated;
+    for (int i = 0; i < kFrames; ++i) {
+        antiPhase[2 * i + 1] = -antiPhase[2 * i];
+        leftOnly[2 * i + 1] = 0.0f;
+    }
+
+    const auto run = [](const std::vector<float>& input, QByteArray& transportInt16) {
+        TxVoiceProcessor processor;
+        const bool processed = processor.prepare(48000, kFrames)
+            && processor.processFloat48(input.data(), kFrames, transportInt16);
+        return processed ? processor.transportFloat32Stereo() : QByteArray();
+    };
+    QByteArray duplicatedInt16;
+    QByteArray antiPhaseInt16;
+    QByteArray leftOnlyInt16;
+    const QByteArray full = run(duplicated, duplicatedInt16);
+    const QByteArray cancelled = run(antiPhase, antiPhaseInt16);
+    const QByteArray half = run(leftOnly, leftOnlyInt16);
+
+    bool silent = !cancelled.isEmpty() && !antiPhaseInt16.isEmpty();
+    for (qsizetype i = 0; i < cancelled.size() / static_cast<qsizetype>(sizeof(float)); ++i) {
+        silent &= reinterpret_cast<const float*>(cancelled.constData())[i] == 0.0f;
+    }
+    silent &= antiPhaseInt16 == QByteArray(antiPhaseInt16.size(), '\0');
+    report("anti-phase stereo sums to digital silence at egress", silent);
+
+    bool halved = leftChannelRms(full, 100) > 0.05 && half.size() == full.size();
+    for (qsizetype i = 0; halved && i < full.size() / static_cast<qsizetype>(sizeof(float)); ++i) {
+        halved = reinterpret_cast<const float*>(half.constData())[i]
+            == 0.5f * reinterpret_cast<const float*>(full.constData())[i];
+    }
+    report("one-sided stereo egresses at half level on both channels",
+           halved && duplicatedStereo(half, true));
 }
 
 void testDeviceRateNormalization()
@@ -1366,10 +1361,10 @@ int main()
     testReusableBuffersPreserveCapacity();
     testCapturedTransportUsesCallerOwnedStorage();
     testResamplerResetRestoresFreshState();
-    testStereoEgressMismatchSalvagesAndRealigns();
     test48kBypassAndMeasurementBoundaries();
-    testDuplicatedMonoEgressMatchesStereo();
-    testDefaultEgressPreservesStereo();
+    testMicPathReachesEgressAsDuplicatedMono();
+    testDuplicatedMonoEgressIsExact();
+    testEgressSumsStereoToMono();
     testDeviceRateNormalization();
     testFloat48OfflineEntryAvoidsInputQuantization();
     testCapturedFloat32EntryAvoidsInputQuantization();

@@ -73,10 +73,7 @@ public:
         void* eqTapContext{nullptr};
     };
 
-    // Captured mic audio stays duplicated through the voice strip.
-    enum class Egress { Stereo, DuplicatedMono };
-
-    explicit TxVoiceProcessor(Egress egress = Egress::Stereo);
+    TxVoiceProcessor();
     ~TxVoiceProcessor();
 
     TxVoiceProcessor(const TxVoiceProcessor&) = delete;
@@ -117,21 +114,12 @@ public:
     bool processCapturedFloat32(QByteArray& canonicalInputOutput);
 
     // Offline/test entry point for audio already in the canonical DSP domain.
-    // Requires stereo egress. Input is interleaved stereo float32 at 48 kHz.
-    // The caller owns the returned 24 kHz stereo int16 transport block.
+    // Input is interleaved stereo float32 at exactly 48 kHz. Egress sums it to
+    // mono, so both channels of the returned 24 kHz int16 transport block carry
+    // (L + R) / 2. The caller owns that block.
     bool processFloat48(const float* interleavedStereo,
                         int frames,
                         QByteArray& transportInt16Output);
-
-    // A matched egress pair should always return equal frame counts. If it
-    // does not, processing preserves the aligned common prefix and raises this
-    // request. The owner must service it between realtime callbacks; resetting
-    // r8brain from processWorkBuffer() would violate Resampler's contract.
-    bool egressRecoveryPending() const noexcept
-    {
-        return m_egressRecoveryPending;
-    }
-    void recoverEgressAfterMismatch();
 
     const QByteArray& transportFloat32Stereo() const noexcept;
     const QByteArray& normalizedFloat48Stereo() const noexcept;
@@ -160,11 +148,11 @@ public:
 
     // Configured-path delay expressed in 48 kHz DSP frames. Includes exact
     // serial ingress/egress SRC group delay, RNNoise's nominal one-frame delay,
-    // and the final limiter's look-ahead while it is enabled. Egress adds
-    // one delay in either layout. RNNoise's callback-sized streaming
-    // adapter can add startup silence for irregular block partitions, so its
-    // term is not an exact wall-clock guarantee. Reverb pre-delay is an
-    // artistic wet-path parameter rather than whole-signal latency.
+    // and the final limiter's look-ahead while it is enabled. RNNoise's
+    // callback-sized streaming adapter can add startup silence for irregular
+    // block partitions, so its term is not an exact wall-clock guarantee.
+    // Reverb pre-delay is an artistic wet-path parameter rather than
+    // whole-signal latency.
     int latencyFrames() const noexcept;
 
 private:
@@ -177,14 +165,12 @@ private:
     bool processCapturedMono(int inputFrames, QByteArray& transportInt16Output);
     void processChannelStrip(QByteArray& float48Stereo) noexcept;
     bool processWorkBuffer(int frames48, QByteArray& transportInt16Output);
-    int reconcileEgressFrameCounts(int leftFrames, int rightFrames);
     void prepareProcessors();
     uint32_t nextDitherRandom24() noexcept;
     float nextTpdfDitherLsb() noexcept;
     static int16_t quantizeTransportSample(
         float sample, float ditherLsb) noexcept;
 
-    const Egress m_egress;
     int m_inputRate{kDspRate};
     int m_maxInputFrames{0};
     int m_maxDspFrames{0};
@@ -197,8 +183,6 @@ private:
     std::atomic<RNNoiseFilter*> m_rnnoise{nullptr};
     std::atomic<bool> m_rnnoiseEnabled{false};
     bool m_captureMeasurements{false};
-    bool m_warnedEgressFrameMismatch{false};
-    bool m_egressRecoveryPending{false};
     float m_micGain{1.0f};
     uint64_t m_packedStages{0};
     uint64_t m_ditherState{kDitherSeed};
@@ -207,14 +191,11 @@ private:
     std::atomic<std::uint8_t> m_radioHeld{0};
 
     std::unique_ptr<Resampler> m_inputResampler;
-    std::unique_ptr<Resampler> m_outputLeftResampler;
-    std::unique_ptr<Resampler> m_outputRightResampler;
+    std::unique_ptr<Resampler> m_egressResampler;
     std::vector<float> m_inputMono;
-    std::vector<float> m_outputLeft;
-    std::vector<float> m_outputRight;
+    std::vector<float> m_egressMono;
     QByteArray m_resampledMono48;
-    QByteArray m_resampledLeft24;
-    QByteArray m_resampledRight24;
+    QByteArray m_resampled24;
     QByteArray m_rnnoiseOutput48;
     QByteArray m_work48;
     QByteArray m_normalized48;

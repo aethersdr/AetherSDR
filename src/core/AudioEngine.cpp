@@ -1904,7 +1904,7 @@ AudioEngine::AudioEngine(QObject* parent)
     , m_clientTxTestTone(std::make_unique<ClientTxTestTone>())
     , m_wsprBeacon(std::make_unique<WsprBeacon>())
     , m_clientQuindarTone(std::make_unique<ClientQuindarTone>())
-    , m_txVoiceProcessor(std::make_unique<TxVoiceProcessor>(TxVoiceProcessor::Egress::DuplicatedMono))
+    , m_txVoiceProcessor(std::make_unique<TxVoiceProcessor>())
 {
     // Recorder-sidetone generator: always enabled at a fixed, audible level and
     // centre pan so a Client-Side QSO recording captures the operator's sent
@@ -9960,8 +9960,8 @@ void AudioEngine::onTxAudioReady()
     // Canonical mic input enters this seam at the negotiated device rate,
     // becomes float once, and stays float through RN2, the user-orderable
     // channel strip, mic gain, Quindar, and the final limiter. One r8brain
-    // resampler converts the duplicated mono from 48 to 24 kHz.
-    // Quantization happens once at the 24 kHz output
+    // resampler converts the voice from 48 to 24 kHz inside this voice
+    // processor; quantization happens once at its 24 kHz output
     // boundary. That is final for Flex Opus/VITA. Host-modulating backends
     // currently consume the same Int16 seam and may convert onward.
     // Radio-authoritative mode/passband filtering remains downstream.
@@ -9977,22 +9977,6 @@ void AudioEngine::onTxAudioReady()
     // Per block: RNNoise and the gate can be toggled mid-over. See
     // TxChainLatency.h.
     TxChainLatency::publishVoiceProcessorFrames(m_txVoiceProcessor->latencyFrames());
-    if (m_txVoiceProcessor->egressRecoveryPending()
-        && !m_txVoiceEgressRecoveryQueued) {
-        m_txVoiceEgressRecoveryQueued = true;
-        const bool queued = QMetaObject::invokeMethod(
-            this,
-            [this]() {
-                m_txVoiceProcessor->recoverEgressAfterMismatch();
-                m_txVoiceEgressRecoveryQueued = false;
-            },
-            Qt::QueuedConnection);
-        if (!queued) {
-            m_txVoiceEgressRecoveryQueued = false;
-            qCWarning(lcAudio)
-                << "AudioEngine: failed to queue TX egress SRC recovery";
-        }
-    }
     if (!voiceProcessed) {
         return;
     }
