@@ -1,5 +1,6 @@
 #include "AppSettings.h"
 #include "GuiClientIdentityPolicy.h"
+#include "LockFileReclaim.h"
 #include "SettingsCredentialPolicy.h"
 #include "SettingsDatabase.h"
 #include "SettingsPaths.h"
@@ -1689,17 +1690,16 @@ void AppSettings::initializeGuiClientIdentity()
         return;
     }
 
-    m_guiClientLock = std::make_unique<QLockFile>(m_filePath + QStringLiteral(".gui-client.lock"));
+    const QString guiClientLockPath = m_filePath + QStringLiteral(".gui-client.lock");
+    m_guiClientLock = std::make_unique<QLockFile>(guiClientLockPath);
     // Disable time-based staleness on purpose: QLockFile stamps the lock mtime
     // once at creation and never refreshes it while held, so a non-zero stale
     // time would let a second instance declare a *live* long-running instance's
-    // lock stale after the interval and steal the persistent ID — reintroducing
-    // the exact collision this guards against. QLockFile's same-machine
-    // PID-alive check still reclaims a crashed instance's lock; the only
-    // residual is a crashed PID later reused by an unrelated process, which
-    // leaves this install on a transient ID until the lock file is removed.
+    // lock stale after the interval and steal the persistent ID. A crashed
+    // instance's lock is reclaimed by the OS-lock test instead, which a reused
+    // PID (every launch inside a PID namespace) cannot fool.
     m_guiClientLock->setStaleLockTime(0);
-    if (m_guiClientLock->tryLock(0)) {
+    if (tryLockReclaimingDeadHolder(*m_guiClientLock, guiClientLockPath, 0)) {
         m_effectiveGuiClientId = persistent;
     } else {
         m_effectiveGuiClientId =

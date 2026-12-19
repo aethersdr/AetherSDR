@@ -3767,7 +3767,9 @@ foreach(APP_SETTINGS_SCENARIO
         display-slice-depth-default
         display-pan-menu-state
         nickname-key-roundtrip
-        browser-api)
+        browser-api
+        gui-client-lock-reused-pid
+        gui-client-lock-live-holder)
     add_test(
         NAME app_settings_safety_${APP_SETTINGS_SCENARIO}
         COMMAND app_settings_safety_test ${APP_SETTINGS_SCENARIO})
@@ -6405,6 +6407,17 @@ add_executable(floating_restore_policy_test
 )
 target_include_directories(floating_restore_policy_test PRIVATE src)
 add_test(NAME floating_restore_policy_test COMMAND floating_restore_policy_test)
+
+# Its file and lock layer (#4901): live vs abandoned pop-out markers, judged by
+# the OS lock rather than the PID in the lock file. Files only, under a
+# QTemporaryDir; no sockets.
+add_executable(floating_restore_markers_test
+    tests/floating_restore_markers_test.cpp
+    src/gui/FloatingRestoreMarkers.cpp
+)
+target_include_directories(floating_restore_markers_test PRIVATE src)
+target_link_libraries(floating_restore_markers_test PRIVATE Qt6::Core)
+add_test(NAME floating_restore_markers_test COMMAND floating_restore_markers_test)
 
 add_executable(software_opengl_request_test
     tests/software_opengl_request_test.cpp

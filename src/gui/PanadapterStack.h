@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FloatingRestoreMarkers.h"
+
 #include <QWidget>
 #include <QMap>
 #include <QSet>
@@ -144,6 +146,10 @@ public:
     // the new window all land within one event-loop turn — so this only has to
     // outlast that turn plus the deferred refreshAfterReparent().
     static constexpr int kFloatingRestoreSettleMs = 5000;
+    static constexpr int kFloatingRestoreLockWaitMs = 250;
+    // The final save at quit outlasts a lock holder blocked on the settings
+    // store's own 5 s SQLite busy timeout.
+    static constexpr int kFloatingRestoreShutdownLockWaitMs = 5000;
 
     void prepareShutdown();
 
@@ -173,9 +179,12 @@ signals:
 
 private:
     void rebuildDockedSplitter();
+    // Decide what to do with markers a previous or sibling process left.
+    void checkFloatingRestore();
+    void replayFloatingState(bool retryIfDeferred);
     // Arm / retire the persisted "a float is in flight" marker (#4617).
     void armFloatingRestoreMarker();
-    void clearFloatingRestoreMarker();
+    bool clearFloatingRestoreMarker();
     void announceAbandonedFloatingRestore();
 
     PanadapterRenderScheduler* m_renderScheduler{nullptr};
@@ -183,8 +192,10 @@ private:
     QSplitter* m_splitter{nullptr};
     QMap<QString, PanadapterApplet*> m_pans;
     QMap<QString, PanFloatingWindow*> m_floatingWindows;
-    // Preserve floating state for restored pans that were unavailable this run.
-    QSet<QString> m_seenPanIds;
+    // Pans this process floated this session. A save drops only these from the
+    // shared FloatingPanIds once docked, so it keeps pans this run never had and
+    // another running copy's pop-outs.
+    QSet<QString> m_floatedPanIds;
     // Applets on loan to the workspace canvas. Invariant: every rebuild path
     // (rebuildDockedSplitter(), rearrangeLayout()) must skip these, or it
     // reclaims canvas-hosted applets into the hidden stack. detachForCanvas
@@ -202,6 +213,9 @@ private:
     // restoreFloatingState(), which consumes it.
     int m_floatingRestoreAbandonedCount{0};
     QTimer* m_floatingRestoreSettleTimer{nullptr};
+    FloatingRestoreMarkers m_floatingRestoreMarkers;
+    bool m_floatingRestoreDeferred{false};
+    bool m_floatingRestoreRetryPending{false};
 };
 
 } // namespace AetherSDR

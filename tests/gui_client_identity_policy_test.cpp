@@ -1,6 +1,10 @@
+#include "LockFileReclaim.h"
 #include "core/GuiClientIdentityPolicy.h"
 
 #include <cstdio>
+#include <QByteArray>
+#include <QFile>
+#include <QIODevice>
 #include <QLockFile>
 #include <QTemporaryDir>
 
@@ -74,6 +78,33 @@ int main()
           "first local process claims the persistent identity lock");
     check(!second.tryLock(0),
           "second local process cannot claim the persistent identity lock");
+    check(!tryLockReclaimingDeadHolder(second, temp.filePath(QStringLiteral("gui-client.lock")), 0),
+          "a live owner's identity lock is not reclaimed");
+
+    // A crashed owner whose PID this process now has, as every relaunch inside
+    // a PID namespace does: its lock file names this PID and executable, and
+    // nothing holds it. Captured from a real lock, then released.
+    const QString reusedPath = temp.filePath(QStringLiteral("reused.gui-client.lock"));
+    QByteArray contents;
+    {
+        QLockFile capture(reusedPath);
+        capture.setStaleLockTime(0);
+        if (capture.tryLock(0)) {
+            QFile held(reusedPath);
+            if (held.open(QIODevice::ReadOnly)) {
+                contents = held.readAll();
+            }
+        }
+    }
+    QFile reused(reusedPath);
+    check(!contents.isEmpty() && reused.open(QIODevice::WriteOnly)
+              && reused.write(contents) == contents.size(),
+          "left a dead owner's identity lock naming this process's PID");
+    reused.close();
+    QLockFile next(reusedPath);
+    next.setStaleLockTime(0);
+    check(tryLockReclaimingDeadHolder(next, reusedPath, 0),
+          "the next launch reclaims a dead owner's identity lock despite the reused PID");
 
     return failures == 0 ? 0 : 1;
 }
