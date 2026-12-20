@@ -1,4 +1,5 @@
 #include "FlexCommandTestSupport.h"
+#include "FlexWanSessionTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "FlexRadioStatusTestSupport.h"
 // Socket-free production-path tests. Only an injected transport recorder is
@@ -284,6 +285,11 @@ public:
         io.m_clients[socket.id()].keepAlive = TciKeepAlive(*now);
     }
     static void tciKeepAliveTick(TciServer& server) { server.m_io->checkKeepAlive(); }
+    // The clock TCI 2.1 §3.5's 200 ms tune window is measured on.
+    static void setTciTuneClock(TciServer& server, const qint64* now)
+    {
+        server.m_tuneNow = [now] { return *now; };
+    }
     // TX audio straight into the IO worker, with the transmit holder and the
     // coordinator context set by hand: no listener, no socket.
     static void tciReceiveBinary(TciServer& server, quint64 client, const QByteArray& frame)
@@ -334,6 +340,31 @@ public:
     }
     static const TciClient* tciPttOwner(const TciServer& server) { return server.m_tciPttClient.data(); }
     static bool tciUnkeyBarrierArmed(const TciServer& server) { return server.m_tciPttCancelPending; }
+    // An owed route finish waiting on its retry timer (#7589): until it runs,
+    // every drain returns before replaying deferred PTT input. The timer is
+    // made as TciServer makes it, so a real retry still drains.
+    static void oweTciRouteRetry(TciServer& server)
+    {
+        server.m_owedRouteFinish = TciServer::OwedRouteFinish{};
+        if (!server.m_owedRouteRetryTimer) {
+            server.m_owedRouteRetryTimer = new QTimer(&server);
+            server.m_owedRouteRetryTimer->setSingleShot(true);
+            QObject::connect(server.m_owedRouteRetryTimer, &QTimer::timeout, &server,
+                             &TciServer::drainDeferredRoutingAndPtt);
+        }
+        server.m_owedRouteRetryTimer->start(60000);
+    }
+    static void settleTciOwedRoute(TciServer& server)
+    {
+        if (!server.m_owedRouteRetryTimer) {
+            qFatal("settleTciOwedRoute() called without oweTciRouteRetry() first");
+        }
+        server.m_owedRouteRetryTimer->stop();
+        server.m_owedRouteFinish.reset();
+        server.drainDeferredRoutingAndPtt();
+    }
+    static bool tciKeyUpHeldForRelease(const TciServer& server)
+    { return server.m_pendingTrxRequest && server.m_pendingTrxRequest->heldForRelease; }
 #endif
     static void stopEvidence(RadioModel& radio, const TxStopEvidence& evidence)
     {
@@ -886,6 +917,14 @@ void flexSharedProtocolEligibility()
     TxOperationIntegrationTestAccess::flexPrologue(backend, QStringLiteral("1.4.0.0"));
     backend.setIndependentTxSequenceProviderForTest({});
     check(backend.independentTxControl().activities == 0, "shared command sequence provider is still required");
+
+    RadioModel radio;
+    FlexWanSessionTestAccess::connect(radio);
+    auto& wanBackend = *static_cast<FlexBackend*>(radio.backend());
+    wanBackend.setIndependentTxSequenceProviderForTest([&sequence] { return ++sequence; });
+    TxOperationIntegrationTestAccess::flexPrologue(wanBackend, QStringLiteral("1.4.0.0"));
+    check(wanBackend.connection()->independentPttSupported(), "fixture retains an eligible LAN protocol snapshot");
+    check(wanBackend.independentTxControl().activities == 0, "the active SmartLink transport has no independent TX activity");
 }
 
 void grantedModelWireStopIdentity()
@@ -1819,15 +1858,40 @@ void quindarNormalRelease()
     tone.setDurationMs(100);
     Fixture f;
     TransmitModel& tx = f.radio.transmitModel();
-    tx.setQuindarTone(&tone);
+    bool running = false;
+    tx.setQuindarTone(&tone, [&] { return running; });
+    for (auto source : {TransmitModel::PttSource::Mox, TransmitModel::PttSource::Cat,
+                        TransmitModel::PttSource::Dax}) {
+        running = source == TransmitModel::PttSource::Dax;
+        tx.requestPttOn(source);
+        check(!tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Idle,
+              "voice bypass skips intro");
+        tx.requestPttOff(source);
+        check(f.commands == QStringList({"mox:on", "mox:off"}), "bypass releases immediately");
+        f.commands.clear();
+    }
+    running = true;
+    tone.startOutro();
     tx.requestPttOn(TransmitModel::PttSource::Mox);
+    check(tx.isQuindarActive() && tone.phase() == ClientQuindarTone::Phase::Engaging,
+          "stale outro cannot absorb a new key");
+    QEventLoop shortOver;
+    QTimer::singleShot(60, &shortOver, &QEventLoop::quit);
+    shortOver.exec();
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);
     check(f.commands == QStringList({"mox:on"}), "duplicate PTT-off does not truncate Quindar outro");
     QEventLoop loop;
-    QTimer::singleShot(180, &loop, &QEventLoop::quit);
+    QTimer::singleShot(65, &loop, &QEventLoop::quit);
     loop.exec();
-    check(f.commands == QStringList({"mox:on", "mox:off"}), "Quindar normal tail releases exactly once");
+    check(tx.isQuindarActive(), "intro timeout cannot extinguish an active outro");
+    tx.setPttPreflight([](auto) { return QStringLiteral("blocked"); });
+    tx.requestPttOn(TransmitModel::PttSource::Mox);
+    tx.setPttPreflight({});
+    QTimer::singleShot(115, &loop, &QEventLoop::quit);
+    loop.exec();
+    check(f.commands == QStringList({"mox:on", "mox:off"}) && !tx.isQuindarActive(),
+          "Quindar normal tail releases exactly once");
 
     tx.requestPttOn(TransmitModel::PttSource::Mox);
     tx.requestPttOff(TransmitModel::PttSource::Mox);
@@ -5141,6 +5205,45 @@ void tciCwMsgOwnClosureExpires()
     delete sender.data();
 }
 
+// TCI TX audio that arrives through the server's IO worker opens the
+// tci_active window, so a DAX bridge block fed right after it yields (#7827).
+// This pins TciServer::setAudioEngine()'s txPcmReady -> feedTciTxAudio wiring:
+// routed to feedDaxTxAudio instead, the frame never opens the window.
+void tciTxAudioThroughTheServerHoldsOffTheBridge()
+{
+    Fixture f;
+    f.backend->caps.hostModulates = true;
+    f.backend->caps.takesTxAudioOverSeam = true;
+    AudioEngine audio;
+    audio.setHostModulation(true);
+    TciClient client;
+    TciServer server(&f.radio);
+    server.setAudioEngine(&audio);
+    TxOperationIntegrationTestAccess::addNativeTciClient(server, client, f.radio);
+    TxOperationIntegrationTestAccess::wireTciBinary(server, client);
+    TxOperationIntegrationTestAccess::nativeTciText(server, client, QStringLiteral("trx:0,true,tci;"));
+    TciAudioHeader header{};
+    header.type = 2;
+    header.format = 3;
+    header.sampleRate = 48000;
+    header.channels = 1;
+    header.length = 1920;
+    QByteArray frame(reinterpret_cast<const char*>(&header), sizeof(header));
+    frame.append(QByteArray(1920 * static_cast<int>(sizeof(float)), '\0'));
+    TxOperationIntegrationTestAccess::sendTciBinary(client, frame);
+    for (int i = 0; i < 4; ++i) {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    }
+    const auto tciActive = [&] {
+        return audio.daxTxFeedDiagnostics().value("dropped").toObject().value("tci_active").toInt();
+    };
+    const int before = tciActive();
+    audio.feedDaxTxAudio(QByteArray(128 * 2 * sizeof(float), '\0'),
+                         TxOperationIntegrationTestAccess::tciMedia(server));
+    check(TxOperationIntegrationTestAccess::tciAudioBlocks(server) > 0 && tciActive() == before + 1,
+          "a TCI frame through the server holds the DAX bridge off as tci_active");
+}
+
 void tciHostModulationIgnoresDaxSelection()
 {
     // Exercise the HL2 capability path with the existing injected seam;
@@ -5404,6 +5507,167 @@ void tciCwTextEndsWithItsClient()
               "text sent inside a trx over still ends with its client after trx:false");
         delete client.data();
     }
+}
+
+// #7812 follow-up: a key-up sent during the owner's own unkey is held until the
+// unkey edge's drain replays it. An owed route retry (#7589) can hold that
+// drain back, so the entry outlives the release. A new over keyed by the same
+// client in that gap must take its place: the hold timer must not decline it
+// mid-over, and the drain must not replay it once that over ends.
+void tciNewOverSupersedesItsHeldKeyUp()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    // The radio reports its own PTT, as a Flex does through interlock status:
+    // the TX edges below come only from radioKeyedEdge(), so the radio can
+    // stay keyed after the release, the window this test needs.
+    f.backend->caps.hasRadioPttReadback = true;
+    TciClient socket;
+    QStringList replies;
+    socket.textSink = [&replies](const QString& message) -> qint64 {
+        replies.append(message.trimmed());
+        return message.size();
+    };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    A::tciRequest(server, socket, true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::tciRequest(server, socket, false);     // release; the radio is still keyed
+    drain();
+    A::tciRequest(server, socket, true);      // held during the owner's own unkey
+    drain();
+    A::oweTciRouteRetry(server);
+    A::radioKeyedEdge(f.radio, false);        // the unkey edge's drain is held back
+    drain();
+    check(A::tciKeyUpHeldForRelease(server),
+          "held key-up: an owed route retry leaves it held after the release ends");
+
+    f.commands.clear();
+    replies.clear();
+    A::tciRequest(server, socket, true);      // a new over by the same client
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    check(f.commands.contains(QStringLiteral("mox:on")) && !A::hasDeferredTciRequest(server),
+          "held key-up: a new over by its client keys and takes the held entry's place");
+
+    AetherTest::pumpFor(1500);                // past the hold limit
+    check(!replies.contains(QStringLiteral("trx:0,false;"))
+              && !f.commands.contains(QStringLiteral("mox:off")),
+          "held key-up: the hold timer does not decline the new over");
+
+    A::tciRequest(server, socket, false);
+    drain();
+    A::radioKeyedEdge(f.radio, false);
+    drain();
+    A::settleTciOwedRoute(server);
+    drain();
+    // A smoke check: the client's own trx:false clears its pending entry, so
+    // this holds without the drop too. tciRadioEndedOverDoesNotReplayItsHeldKeyUp
+    // pins the replay that matters.
+    check(f.commands.count(QStringLiteral("mox:on")) == 1,
+          "held key-up: the new over ends with one mox:on");
+}
+
+// The new over ends on the radio side (interlock, timeout, another station)
+// inside the hold window, with no trx:false from the client. The held key-up it
+// replaced must not be replayed by the drain that follows and key again.
+void tciRadioEndedOverDoesNotReplayItsHeldKeyUp()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    f.backend->caps.hasRadioPttReadback = true;
+    TciClient socket;
+    socket.textSink = [](const QString& message) -> qint64 { return message.size(); };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    A::tciRequest(server, socket, true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::tciRequest(server, socket, false);
+    drain();
+    A::tciRequest(server, socket, true);      // held
+    drain();
+    A::oweTciRouteRetry(server);
+    A::radioKeyedEdge(f.radio, false);        // the drain is held back
+    drain();
+    f.commands.clear();
+    A::tciRequest(server, socket, true);      // a new over
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::radioKeyedEdge(f.radio, false);        // the radio ends it, well inside 1250 ms
+    drain();
+    A::settleTciOwedRoute(server);
+    drain();
+    check(f.commands.count(QStringLiteral("mox:on")) == 1 && !A::hasDeferredTciRequest(server),
+          "held key-up: a radio-ended new over is not re-keyed by the held entry");
+}
+
+// A key-up for another receiver while the client's key-up is still held refuses
+// both, after the release as during it: neither receiver keys with the request
+// and audio source captured for the first.
+void tciOtherReceiverAfterTheReleaseRefusesBoth()
+{
+    using A = TxOperationIntegrationTestAccess;
+    Fixture f;
+    f.backend->caps.hasRadioPttReadback = true;
+    f.backend->connected = false;
+    if (!f.radio.automationApplySliceFixture(1, QStringLiteral("B")) || !f.radio.slice(1)) {
+        qFatal("Could not install the second slice fixture");
+    }
+    f.backend->connected = true;
+    TciClient socket;
+    QStringList replies;
+    socket.textSink = [&replies](const QString& message) -> qint64 {
+        replies.append(message.trimmed());
+        return message.size();
+    };
+    TciServer server(&f.radio);
+    A::addTciClient(server, socket, f.radio);
+    const auto drain = [] {
+        for (int i = 0; i != 6; ++i) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+
+    A::tciRequest(server, socket, true);
+    drain();
+    A::radioKeyedEdge(f.radio, true);
+    drain();
+    A::tciRequest(server, socket, false);
+    drain();
+    A::tciRequest(server, socket, true);      // held, receiver 0
+    drain();
+    A::oweTciRouteRetry(server);
+    A::radioKeyedEdge(f.radio, false);
+    drain();
+    f.commands.clear();
+    replies.clear();
+    A::tciRequest(server, socket, true, 1);   // receiver 1, after the release
+    drain();
+    check(replies.contains(QStringLiteral("trx:0,false;"))
+              && replies.contains(QStringLiteral("trx:1,false;"))
+              && !f.commands.contains(QStringLiteral("mox:on"))
+              && !A::hasDeferredTciRequest(server),
+          "held key-up: another receiver's key-up after the release refuses both");
+    A::settleTciOwedRoute(server);
+    drain();
 }
 
 void tciProducerLifetimes()
@@ -5875,6 +6139,155 @@ void tciKeyerDurationEndsTheElement()
     check(!radio.isRadioTransmitting(), "practice keying over TCI never transmits");
 }
 
+// #5873: a TCI client's tune:<n>,false stopped any tune. A tune another live
+// TCI client started is that client's to stop; the operator's own tune stays
+// stoppable over TCI, because an AH-4 type controller stops an SDR-started
+// tune and restarts it itself (#6200).
+void tciTuneStopsOnlyWhatItMayStop()
+{
+    Fixture f;
+    TransmitModel& tx = f.radio.transmitModel();
+    TciServer server(&f.radio);
+    TciClient owner;
+    TciClient other;
+    QStringList toOther;
+    other.textSink = [&toOther](const QString& m) {
+        toOther << m.trimmed();
+        return static_cast<qint64>(m.size());
+    };
+    qint64 now = 1000;
+    TxOperationIntegrationTestAccess::setTciTuneClock(server, &now);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, owner, f.radio);
+    TxOperationIntegrationTestAccess::addTciTextClient(server, other, f.radio);
+
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    check(f.commands == QStringList({"tune:on"}) && tx.isTuning(), "fixture: a TCI client starts a tune");
+    f.commands.clear();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning() && !f.commands.contains("tune:off"),
+          "another TCI client's tune:false never stops a client's tune");
+    check(toOther == QStringList({QStringLiteral("tune:0,true;")}),
+          "the refused stop is answered, once, with the tune still on");
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning() && !f.commands.contains("tune:off"),
+          "joining a client's tune gives no right to stop it");
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,junk;"));
+    check(tx.isTuning(), "an unparseable stop from another client leaves it on too");
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(), "the client's own tune:false stops its tune");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    tx.stopTune();
+    check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
+          "the operator still stops a client's tune");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    // The clock stands still from here on: every stop below falls inside the
+    // owner's 200 ms window, so only stale ownership could refuse it.
+    f.commands.clear();
+    tx.startTune();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
+          "once a client's tune has ended, another client still stops the operator's (#6200)");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    tx.setTuneAvailable(false);
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    tx.setTuneAvailable(true);
+    f.commands.clear();
+    tx.startTune();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands == QStringList({"tune:on", "tune:off"}) && !tx.isTuning(),
+          "a refused start gives its client no claim on the operator's next tune");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning(), "a repeated start keeps the tune its client's: another client still cannot stop it");
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,false;"));
+    check(!f.commands.isEmpty() && f.commands.constLast() == "tune:off" && !tx.isTuning(),
+          "a repeated start keeps the tune its client's to stop");
+
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    owner.lifetime->live.store(false);   // closing: its disconnect is not handled yet
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    owner.lifetime->live.store(true);
+    check(!tx.isTuning(), "another client's stop ends the tune of a client that is closing");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+
+    // TCI 2.1 §3.5: another client may take control 200 ms after the owner
+    // started the tune. Both sides of the window are pinned.
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    check(tx.isTuning(), "fixture: a client's tune is on for the window checks");
+    now += 199;
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning() && !f.commands.contains("tune:off"),
+          "199 ms after the owner's start, another client's stop is refused");
+    check(toOther == QStringList({QStringLiteral("tune:0,true;")}),
+          "a stop refused inside the window is answered with the tune still on");
+    now += 1;
+    toOther.clear();
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "200 ms after the owner's start, another client's stop applies (TCI 2.1 §3.5)");
+    check(toOther.count(QStringLiteral("tune:0,false;")) == 1 && !toOther.contains(QStringLiteral("tune:0,true;")),
+          "the accepted stop is broadcast, once, to the client that sent it");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    now += 150;
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    now += 49;
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(tx.isTuning(), "199 ms after the start, with a repeated start between, another client's stop is refused");
+    now += 1;
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "a repeated start does not restart the window: 200 ms after the start, another client's stop applies");
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    now += 1000;
+
+    // On the heap: onClientDisconnected ends in deleteLater().
+    auto* leaving = new TciClient;
+    TxOperationIntegrationTestAccess::addTciTextClient(server, *leaving, f.radio);
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(*leaving, QStringLiteral("tune:0,true;"));
+    TxOperationIntegrationTestAccess::tciText(other, QStringLiteral("tune:0,false;"));
+    check(f.commands == QStringList({"tune:on"}) && tx.isTuning(),
+          "fixture: the leaving client's tune is on and another client could not stop it");
+    emit leaving->disconnected();
+    for (int i = 0; i < 5; ++i) {
+        QCoreApplication::processEvents();
+    }
+    check(f.commands.contains("tune:off") && !tx.isTuning(),
+          "a client that disconnects mid-tune stops the tune it started");
+
+    f.commands.clear();
+    TxOperationIntegrationTestAccess::tciText(owner, QStringLiteral("tune:0,true;"));
+    check(tx.isTuning(), "fixture: a TCI tune is on before the server stops");
+    server.stop();
+    check(f.commands.contains("tune:off") && !tx.isTuning(), "stopping the TCI server stops a TCI client's tune");
+}
+
 void tciPermissionRequiresConfirmedOwnership()
 {
     QStringList sent;
@@ -6236,11 +6649,16 @@ int main(int argc, char** argv)
     tciCwMsgLeavesAnUntrackedOperatorMacro();
     tciCwMsgOwnClosureExpires();
     tciHostModulationIgnoresDaxSelection();
+    tciTxAudioThroughTheServerHoldsOffTheBridge();
     tciProducerLifetimes();
+    tciNewOverSupersedesItsHeldKeyUp();
+    tciRadioEndedOverDoesNotReplayItsHeldKeyUp();
+    tciOtherReceiverAfterTheReleaseRefusesBoth();
     tciKeyerReleasesOnlyItsOwnKey();
     tciKeyerPracticeToneKeepsItsOwner();
     tciKeyerDurationEndsTheElement();
     tciKeyerRefusedWhileAnotherClientHoldsTciPtt();
+    tciTuneStopsOnlyWhatItMayStop();
     tciKeepAliveDeadlineUnkeysThroughTheDisconnectPath();
     tciCwTextEndsWithItsClient();
     tciPermissionRequiresConfirmedOwnership();

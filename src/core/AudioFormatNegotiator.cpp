@@ -302,6 +302,11 @@ TargetOs hostTargetOs()
 #endif
 }
 
+int localPlaybackChannels(int maximumChannelCount, TargetOs os)
+{
+    return (os != TargetOs::MacOS && maximumChannelCount == 1) ? 1 : 2;
+}
+
 const char* toString(SampleFmt f)
 {
     switch (f) {

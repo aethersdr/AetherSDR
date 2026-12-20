@@ -111,6 +111,7 @@ public:
     void stop();
 
     bool isRunning() const;
+    std::shared_ptr<TciTextTrace> textMonitor() const { return m_io->textMonitor(); }
     quint16 port() const;
     int clientCount() const { return m_clientCount.load(std::memory_order_acquire); }
 
@@ -298,6 +299,8 @@ private:
     void broadcastTxPermission(SliceModel* slice);
     void broadcastTxPermissions();
     void publishActiveTrx();
+    QString activeSliceStateLine() const;
+    void registerActiveSliceGroup();
     SliceModel* sliceForPanId(const QString& panId) const;
     void broadcast(const QString& msg);
     // The extension set's one gate: nothing reaches a client that has not
@@ -783,8 +786,12 @@ private:
         DaxTxAudioPermit daxPermit{DaxTxAudioPermit::blocked()};
         bool waitingForDax{false};
         bool heldForRelease{false};
+        QDeadlineTimer releaseDeadline{QDeadlineTimer::Forever};
     };
     void queuePendingTrxRequest(PendingTrxRequest next);
+    // Refuses the pending key-up, held for an unkey or queued, with
+    // trx:<n>,false; and retires its request.
+    void declinePendingKeyUp(const char* reason);
     std::optional<PendingTrxRequest> m_pendingTrxRequest;
     quint64 m_heldKeyUpGeneration{0};
     struct PendingRouteCommand
@@ -907,6 +914,11 @@ private:
     bool m_lastTuneSent { false };   // tune state as last broadcast (#3327)
     QPointer<TciClient> m_tuneClient;  // the TCI client whose request started the tune
     int m_tuneClientTrx { 0 };
+    // TCI 2.1 §3.5: another client may stop the owner's tune once 200 ms have
+    // passed after the client started it. Monotonic; a test seam.
+    static constexpr qint64 kTuneClientHoldMs = 200;
+    qint64 m_tuneClientChangedAtMs { 0 };
+    std::function<qint64()> m_tuneNow { [] { return TxCoordinator::monotonicMs(); } };
     bool m_tuneBroadcastQueued { false };
     QList<QPair<QPointer<TciClient>, int>> m_tuneRequesters;  // owed an answer
     float             m_cachedSLevel[8]{-130,-130,-130,-130,-130,-130,-130,-130};

@@ -45,8 +45,7 @@
 #ifdef HAVE_WEBSOCKETS
 #include "core/TciServer.h"
 #endif
-#include "core/backends/flex/SmartLinkClient.h"
-#include "core/backends/flex/WanConnection.h"
+#include "models/SmartLinkAccountModel.h"
 #include "core/CwDecoder.h"
 #include "models/CwRxModel.h"
 #include "core/CwCallsignSpotter.h"
@@ -97,6 +96,7 @@
 #include "core/PgxlConnection.h"
 #include "core/AcomConnection.h"
 #include "core/LpMeterConnection.h"
+#include "core/Lp500Connection.h"
 #include "core/SpeConnection.h"
 #include "core/VkampConnection.h"
 #include "core/Kpa500Connection.h"
@@ -171,6 +171,7 @@ class WorkspaceCanvas;
 class WorkspaceController;
 class WorkspaceWindow;
 class AdaptiveFilterEngine;
+class VoiceSignalDetector;
 class AppletPanel;
 class BandPlanManager;
 class NetworkDiagnosticsHistory;
@@ -232,6 +233,7 @@ class UlanziDialBackend;
 #endif
 class CwxPanel;
 class DvkPanel;
+class MicInputLevelController;
 class VoiceKeyerController;
 #ifdef HAVE_RADE
 class RADEEngine;
@@ -428,9 +430,10 @@ private slots:
     void onConnectionStateChanged(bool connected);
     void adjustCatPortCounts(bool connected);  // called from onConnectionStateChanged
     void onConnectionError(const QString& msg);
+    void showTerminalConnectionFailure(const QString& message);
     // GHSA-wfx7-w6p8-4jr2 phase 2 (#2951): show mismatch modal and
     // forward the operator's decision back to the WanConnection.
-    void onWanCertFingerprintMismatch(const QString& host,
+    void onWanCertFingerprintMismatch(quint64 attempt, const QString& host,
                                       const QString& expectedHex,
                                       const QString& presentedHex);
     void onRadioMessage(const QString& text, MessageSeverity severity);
@@ -769,6 +772,13 @@ private:
     void refreshTxMicReadyIndicators(); // MainWindow_DspApplets.cpp
     void noticeVoiceKeyWithoutInput(); // MainWindow_DspApplets.cpp
     NoInputVoiceKeyNotice m_noInputVoiceKeyNotice;
+    void wireMicInputLevel();          // MainWindow_DspApplets.cpp
+    bool computerMicVoiceKeyed() const; // MainWindow_DspApplets.cpp
+    void showMicInputNotice(const QString& message, bool canRaise,
+                            const QByteArray& deviceId); // MainWindow_DspApplets.cpp
+    void openRaiseInputLevel(const QByteArray& forDevice = {}); // MainWindow_DspApplets.cpp
+    void openSystemSoundSettings();    // MainWindow_DspApplets.cpp
+    MicInputLevelController* m_micInputLevel{nullptr};
     // Binds the Flex-shaped voice controls — PROC and its NOR/DX/DX+ level — to
     // the client-side compressor on a backend that modulates on this host, and
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
@@ -961,11 +971,16 @@ private:
     void wirePureSignalApplet(AetherSDR::IRadioBackend* backend);
     void noteBandRecallForPan(const QString& panId);
     void wirePanadapter(PanadapterApplet* applet);
-    // Display panel → "Clone to all Pans". Copies every Display setting from
-    // `source` onto every other open panadapter (client-side appearance via the
-    // SpectrumWidget setters that persist it, radio-authoritative values via the
-    // same commands the live sliders send). Returns how many pans were written.
-    int cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Display panel → "Clone to all Pans": every Display setting from `source`
+    // onto every other open pan, radio-side values by the live sliders' commands.
+    // A pan whose band change is in flight takes its radio-side values when the
+    // change settles; `held` counts those pans among the `cloned` ones.
+    struct DisplayClone { int cloned{0}; int held{0}; };
+    DisplayClone cloneDisplaySettingsToAllPans(PanadapterApplet* source);
+    // Applies what Link Rates and Clone held for a pan, by the live controls'
+    // rules, once its band change settles.
+    void applyHeldPanDisplayWrites(const QString& panId);
+    void syncDisplayPanel(SpectrumWidget* sw);
     AetherSDR::DeferredSettingsWrites m_pendingDisplayWrites;
     // The waterfall rate, only where the backend declares the client the owner.
     bool clientPersistsWaterfallRate() const;
@@ -1004,6 +1019,7 @@ private:
     // Feeds the tuning indicator's reading to the active slice's VFO flag and
     // blanks the bar it was on before (#1494).
     void applyTuningIndicator();
+    void applyZeroBeatAvailability();
     // Show a decoder panel on exactly one applet — the current decoder target —
     // and hide it on every other pan, so a moved target can't leave a stale
     // dock (#4409). `setter` is setCwPanelVisible or setRttyPanelVisible.
@@ -1310,6 +1326,7 @@ private:
     void refreshNetworkQualityIndicators();
     void startWanRadioConnect(const WanRadioInfo& info, bool promptForClientSlots = true);
     void requestWanReconnect();
+    void endWanReconnect(const QString& reason);
     void showForcedDisconnectDialog(bool wasWan, const RadioInfo& radioInfo, const WanRadioInfo& wanInfo);
     void setPaTempDisplayUnit(bool useFahrenheit);
     void setPanadapterConnectionAnimation(bool visible, const QString& label = {});
@@ -1486,13 +1503,13 @@ private:
     TciServer* tciServer() const { return m_session->tciServer(); }
     FreeDvReporterDialog*  m_freedvReporterDialog{nullptr};
 #endif
-    SmartLinkClient   m_smartLink;
-    WanConnection     m_wanConnection;
+    SmartLinkAccountModel& m_smartLink{m_radioModel.smartLinkAccounts()};
     AntennaGeniusModel m_antennaGenius;
     TgxlConnection    m_tgxlConn;        // direct TCP 9010 to TGXL for manual relay control
     PgxlConnection    m_pgxlConn;        // direct TCP 9008 to PGXL for telemetry
     AcomConnection    m_acomConn;        // ACOM S-series amplifier, serial or ser2net
     LpMeterConnection m_lpMeterConn;    // TelePost LP-100A wattmeter, serial or ser2net
+    Lp500Connection m_lp500Conn;        // TelePost LP-500 / LP-700 station monitor, USB HID
     SpeConnection     m_speConn;         // SPE Expert amplifier, serial or ser2net
     VkampConnection   m_vkampConn;       // VK3AMP amplifier, TCP control/status + UDP telemetry
     Kat500Model      m_kat500Model;
@@ -1517,6 +1534,7 @@ private:
     std::unique_ptr<DecoderAudioModel> m_cwAudio;
     std::unique_ptr<TuningIndicatorModel> m_tuningIndicator; // #1494
     QPointer<TuningIndicatorBar> m_tuningBarShown;
+    QPointer<VfoWidget> m_zeroBeatFlag; // the active slice's flag, told why Zero Beat is dimmed
     float             m_cwLastPitchHz{0.0f};
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
@@ -1605,6 +1623,7 @@ private:
         qint64 suppressUntilMs{0};
         qint64 lastFrameMs{0};
         float  fpsEwma{25.0f};  // EWMA of observed frames/sec; starts at 25 fps
+        std::shared_ptr<VoiceSignalDetector> detector;
     };
     QHash<QString, QVector<SHistoryEntry>> m_sHistoryData;  // panId → entries
     QHash<QString, SHistoryPanState> m_sHistoryPanState;
@@ -1660,17 +1679,18 @@ private:
     // SerialPortOpen request setting.
     bool                  m_serialPortOpen{false};
     QString               m_serialPortDevice;
-    QString               m_serialPortError;      // empty unless the last open failed
+    QString               m_serialPortError;      // empty unless the last open failed or the device was lost
     int                   m_serialPortErrorCode{0};
     int                   m_serialPortFailureKind{0};  // SerialOpenFailureKind
     QString               m_serialPortGroup;
     QPointer<QMessageBox> m_serialOpenErrorBox;   // one at a time, never stacked
     quint64               m_serialSettingsRevision{0};
-    void queueSerialPortSettings();
+    void queueSerialPortSettings(SerialOpenOrigin origin = SerialOpenOrigin::Requested);
     void handleSerialConnectionState(bool open, const QString& device,
                                      const QString& error, int nativeCode,
-                                     int failureKind, const QString& group);
-    void showSerialOpenError(const SerialOpenFailure& failure);
+                                     int failureKind, const QString& group, SerialOpenOrigin origin);
+    void showSerialOpenError(const SerialOpenFailure& failure, const QString& title,
+                             const QString& summary);
 #endif
     QTimer               m_flexCoalesceTimer;
     double               m_flexTargetMhz{-1.0};
@@ -2037,8 +2057,9 @@ private:
     QHash<QString, int> m_profileLoadPendingFftYpixels;
     QHash<QString, qint64> m_profileLoadPanDimensionsSettlingUntilMs;
 
-    // Pending WAN radio (between requestConnect and connectReady)
+    // Selected WAN radio retained for explicit UI reconnect policy.
     WanRadioInfo     m_pendingWanRadio;
+    QString          m_pendingWanAccount; // account the pending radio belongs to
     QTimer           m_wanReconnectTimer;
     bool             m_wanReconnectAttemptInProgress{false};
 

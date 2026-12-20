@@ -176,6 +176,8 @@ public:
                                        WisdomCancelCb shouldCancel = nullptr);
 
 private:
+    friend class SpectralNrTestAccess;
+
     // FFTW planning and the fftw_malloc/free pairing (#5424) are not thread-safe;
     // every .cpp site that plans, allocates, frees or moves wisdom takes the
     // process-wide AetherSDR::fftwPlannerLock() (core/dsp/FftwPlannerLock.h,

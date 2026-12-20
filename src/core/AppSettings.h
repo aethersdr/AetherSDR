@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <QJsonObject>
 #include <QMap>
 #include <QMutex>
@@ -22,8 +23,8 @@ class SettingsDatabase;
 // booleans are "True"/"False". Reads/writes hit an in-memory cache and save()
 // commits dirty rows in one transaction. Accessors are thread-safe, but save()
 // does I/O: never call it from the audio callback. First launch imports the
-// legacy XML store and leaves it in place; credentials go to QtKeychain / the
-// session vault, never the database.
+// legacy XML store and keeps a credential-free downgrade snapshot. Credentials
+// go to QtKeychain or the session vault.
 class AppSettings {
 public:
     static AppSettings& instance();
@@ -34,6 +35,12 @@ public:
 
     // Commit dirty keys to the database in one transaction.
     void save();
+
+    // Replace one app-global row with edit(current file value) in a single write
+    // transaction, for a row that several processes update. The file, not this
+    // cache, supplies the current value (empty when absent). On failure the file
+    // and the cache are unchanged and nothing is left to save later.
+    bool updateAppRow(const QString& key, const std::function<QString(const QString&)>& edit);
 
     // Get/set top-level settings.
     QVariant value(const QString& key, const QVariant& defaultValue = {}) const;
@@ -103,6 +110,8 @@ public:
     // this to disable its edit affordances instead of letting writes fail
     // one save() at a time.
     bool storeWritable() const;
+    // Includes newer-schema read-only sessions; failed/unattempted loads are false.
+    bool storeReadable() const;
 
     // Evidence-over-assertion verification reads: fetch the row from the
     // database FILE, not the cache. A failed save() deliberately keeps the
@@ -110,7 +119,8 @@ public:
     // matches even when nothing was committed — only a file read proves
     // persistence (the --config set pattern; PR #4631 review). Returns
     // false when the row does not exist on disk.
-    bool readAppRowFromDisk(const QString& key, QString& value) const;
+    // readOk distinguishes an absent row (true) from a failed read.
+    bool readAppRowFromDisk(const QString& key, QString& value, bool* readOk = nullptr) const;
     bool readStationRowFromDisk(const QString& key, QString& value) const;
 
     // Path of the settings database (the store this class persists to).
@@ -179,11 +189,13 @@ private:
     bool importLegacyXml(QMap<QString, QString> settings,
                          QMap<QString, QString> stationSettings,
                          const QString& stationName,
-                         const QString& sourcePath);
+                         const QString& sourcePath,
+                         const QString& sourceHash);
     // Divert every known credential out of the parsed XML into the session
     // vault (and on to the keychain) so it never reaches the database.
     void extractCredentials(QMap<QString, QString>& settings);
     void persistVaultToKeychain();
+    void scrubLegacyXmlArtifacts();
 
     void quarantineCorruptStore();
     bool restoreNewestVerifiedBackup();

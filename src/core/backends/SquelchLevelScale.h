@@ -38,6 +38,9 @@ struct SquelchLevelScale {
     // Modes where the receiver control is unavailable, independently of the
     // pan-axis mapping. Empty retains the existing family mode policy.
     QStringList controlUnavailableModes = {};
+    // The radio restores a separate SQL state on each mode change. Without
+    // such memory the client must undo its own data-mode Off override.
+    bool perModeMemory = false;
 
     bool operator==(const SquelchLevelScale&) const = default;
 

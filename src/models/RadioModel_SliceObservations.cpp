@@ -84,9 +84,14 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
             noteSliceRetirement(id);
             emit slotOccupancyChanged(id);
             if (hadDax && current()) { emit reservedDaxChanged(); }
-        } else if (values.daxChannel && m_reservedDax.value(id, -1) != *values.daxChannel) {
-            m_reservedDax.insert(id, *values.daxChannel);
-            emit reservedDaxChanged();
+        } else {
+            ReservedSlice& receiver = m_reservedSlices[id];
+            if (values.panId) { receiver.panId = *values.panId; }
+            if (values.frequency) { receiver.frequencyMhz = *values.frequency; }
+            if (values.daxChannel && m_reservedDax.value(id, -1) != *values.daxChannel) {
+                m_reservedDax.insert(id, *values.daxChannel);
+                emit reservedDaxChanged();
+            }
         }
         if (modesRemoved && current()) { emit rawSliceModeListsChanged(); }
         return;

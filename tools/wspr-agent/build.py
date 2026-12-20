@@ -56,8 +56,8 @@ LDFLAGS = ['-static', '-s', '-Wl,--gc-sections', '-Wl,--build-id=none']
 def zig_cc(args, out, cache):
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(cache), ZIG_LOCAL_CACHE_DIR=str(cache))
     objs = []
-    # wsprd's sources are built as WSJT-X ships them, so their warnings are
-    # not ours to fix; agent.c and the two stand-ins are built strictly.
+    # Keep upstream warning suppression for the adapted wsprd sources.
+    # Build agent.c and the two stand-ins strictly.
     for n in WSPRD:
         o = out.parent / f'{out.name}-{n}.o'
         subprocess.run(['zig', 'cc', *args, *CFLAGS, '-w', '-c', '-o', str(o), str(HERE / 'wsprd' / f'{n}.c')],

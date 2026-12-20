@@ -360,6 +360,7 @@ void testDisconnectAndReclaim()
         if (sameRadio) {
             check(removed.isEmpty() && !originalPan->centerKnown(),
                   "same-radio staging preserves reclaim candidates but resets center authority");
+            backend->caps.sliceFilterControls[1].presets.append({1, QStringLiteral("FIL1"), 2400});
             emit backend->panCenterBandwidthChanged(opaquePan, 14.25, 0.1);
             emit backend->sliceChanged(0, fullDelta(opaquePan, 14.25));
             emit backend->sliceChanged(1, fullDelta(opaquePan, 14.35));
@@ -370,6 +371,8 @@ void testDisconnectAndReclaim()
             check(original->frequency() == 14.25 && sibling->frequency() == 14.35
                       && originalPan->centerKnown() && originalPan->centerMhz() == 14.25,
                   "reclaim refreshes slice and pan state from the new session");
+            check(original->adaptiveFilterAvailable() && !sibling->adaptiveFilterAvailable(),
+                  "reclaim refreshes adaptive fitting from each receiver's saved filter slots");
             original->setFrequency(14.26);
             check(backend->frequencyCalls == 1 && backend->createCalls == 1
                       && backend->removeCalls == 1,

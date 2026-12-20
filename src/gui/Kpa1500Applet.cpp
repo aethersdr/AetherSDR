@@ -155,7 +155,7 @@ Kpa1500Applet::Kpa1500Applet(QWidget* parent)
     // ── PWR / REF / SWR gauges ───────────────────────────────────────────
     m_pwrLabel = makeValueLabel(this);
     m_pwrLabel->setText(QStringLiteral("PWR"));
-    m_pwrGauge = new HGauge(0.0f, kMeterFullScaleWatts, kRatedWatts, QString(), QString(),
+    m_pwrGauge = new HGauge(0.0f, kMeterFullScaleWatts, kRatedWatts, QString(), QStringLiteral("W"),
                             evenTicks(kMeterFullScaleWatts), this);
     m_pwrGauge->setWindowPeakEnabled(true);
     m_pwrGauge->setAccessibleName(tr("Forward power"));
@@ -168,7 +168,7 @@ Kpa1500Applet::Kpa1500Applet(QWidget* parent)
     m_refLabel = makeValueLabel(this);
     m_refLabel->setText(QStringLiteral("REF"));
     m_refGauge = new HGauge(0.0f, kReflectedFullScaleWatts, kReflectedFullScaleWatts / 2.0f,
-                            QString(), QString(), evenTicks(kReflectedFullScaleWatts), this);
+                            QString(), QStringLiteral("W"), evenTicks(kReflectedFullScaleWatts), this);
     m_refGauge->setAccessibleName(tr("Reflected power"));
     auto* refRow = new QHBoxLayout;
     refRow->setSpacing(4);

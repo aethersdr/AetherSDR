@@ -52,12 +52,10 @@ public slots:
 
 signals:
     // TX path: a client sent a KISS data frame; payload is the raw AX.25 frame
-    // (no FCS) to key onto the air.
+    // (no FCS) to key onto the air, with the parameters that client has set.
     void ax25FrameFromClient(const QByteArray& ax25NoFcs,
-                             const AetherSDR::TxCoordinator::Request& input);
-
-    // A non-data KISS command (TXDELAY, persistence, etc.) arrived.
-    void kissParameterReceived(quint8 command, const QByteArray& value);
+                             const AetherSDR::TxCoordinator::Request& input,
+                             const AetherSDR::kiss::TxParameters& params);
 
     void listeningChanged(bool listening);
     void clientCountChanged(int count);
@@ -74,6 +72,7 @@ private slots:
 private:
     struct Client {
         kiss::Decoder decoder;
+        kiss::TxParameters txParams;
         QElapsedTimer lastActivity;
         QString peer;
         std::shared_ptr<TxController> controller;

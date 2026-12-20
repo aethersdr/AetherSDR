@@ -1,4 +1,5 @@
 #include "VfoWidget.h"
+#include "DspAdvancedControls.h"
 #include "AudioButtonIcon.h"
 
 #include <QList>
@@ -37,6 +38,7 @@
 #include "core/KiwiSdrProtocol.h"
 #include "core/MemoryFieldValues.h"
 #include "models/RadioModel.h"
+#include "models/ReceiveDspActionPolicy.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 #include "Theme.h"
@@ -903,6 +905,34 @@ void VfoWidget::buildUI()
                                      "margin: 0; padding: 0; }");
     hdr->addWidget(m_filterWidthLbl);
 
+    // REPEATER DUPLEX THE FM ROW CANNOT SHOW (#7702). On a radio whose duplex
+    // is VFO-wide, DUP+/DUP- survives a move from a repeater to SSB or data and
+    // shifts the transmit frequency there, while the FM row that would show it
+    // is hidden. The radio then keys off frequency (an IC-705 on 14.200 USB
+    // transmits on 14.700 and inhibits RF). Shown, never cleared silently: the
+    // click is the operator's choice of simplex.
+    m_duplexBadge = new QPushButton(QStringLiteral("DUP+"));
+    m_duplexBadge->setFlat(true);
+    m_duplexBadge->setFixedHeight(20);
+    m_duplexBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_duplexBadge->setCursor(Qt::PointingHandCursor);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_duplexBadge,
+        "QPushButton { background: {{color.accent.warning}}; color: {{color.background.0}}; "
+        "border: none; border-radius: 2px; font-size: 11px; font-weight: bold; "
+        "padding: 0px 3px; }");
+    m_duplexBadge->hide();
+    connect(m_duplexBadge, &QPushButton::clicked, this, [this] {
+        if (!m_slice) {
+            return;
+        }
+        const QPointer<SliceModel> slice(m_slice);
+        slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
+        if (slice && slice->repeaterOffsetDir() == QLatin1String("simplex")) {
+            slice->setTxOffsetFreq(0.0);
+        }
+    });
+    // Placed in the frequency row below: the header has no width to spare.
+
     hdr->addStretch(1);
 
     m_splitBadge = new QPushButton("SPLIT");
@@ -1053,7 +1083,7 @@ void VfoWidget::buildUI()
                                 " border: 1px solid rgba(255,255,255,80);"
                                 " border-radius: 3px;"
                                 " color: {{color.text.primary}}; font-size: {{font.size.freq}}px; font-weight: bold;"
-                                " font-family: \"{{font.family.freq}}\";"
+                                " font-family: {{font.family.freq}};"
                                 " padding: 0 0 0 2px; }");
     m_freqLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_freqLabel->installEventFilter(this);
@@ -1063,7 +1093,7 @@ void VfoWidget::buildUI()
     m_freqEdit = freqEdit;
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqEdit, "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
         " border-radius: 3px; color: #00e5ff; font-size: 22px;"
-        " font-family: \"{{font.family.freq}}\";"
+        " font-family: {{font.family.freq}};"
         " font-weight: bold; padding: 0 2px 0 0; }");
     m_freqEdit->setAlignment(Qt::AlignRight);
     // Size to fit "0000.000.000" at the label font size (4-digit MHz for XVTR/SHF)
@@ -1129,7 +1159,7 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [stretch] [tuning bar] [frequency] ──
+    // ── Frequency row: [RADE badge] [DUP badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
@@ -1143,6 +1173,9 @@ void VfoWidget::buildUI()
         m_radeStatusLabel->hide();
         freqRow->addWidget(m_radeStatusLabel);
 #endif
+        // Left of the readout it describes, in space the row leaves empty;
+        // in the header it squeezed the antenna and filter labels (#7702).
+        freqRow->addWidget(m_duplexBadge, 0, Qt::AlignVCenter);
         freqRow->addStretch(1);
         // Tuning indicator (#1494), left of the readout; blank until fed.
         m_tuningBar = new TuningIndicatorBar(this);
@@ -1548,6 +1581,8 @@ void VfoWidget::buildUI()
     m_filterWidthLbl->setAccessibleName("Filter width");
     m_splitBadge->setAccessibleName("Split mode");
     m_splitBadge->setAccessibleDescription("Toggle split transmit frequency");
+    m_duplexBadge->setAccessibleName("Repeater duplex outside FM");
+    m_duplexBadge->setAccessibleDescription("Set the radio to simplex");
     m_txBadge->setAccessibleName("TX slice selector");
     m_sliceBadge->setAccessibleName("Slice letter");
     m_freqLabel->setAccessibleName("Frequency display");
@@ -2171,8 +2206,6 @@ void VfoWidget::buildTabContent()
             }
             updateDspParameterResetControls();
         });
-        updateDspParameterResetControls();
-
         // Shared DSP-level row — one slider that re-targets based on which
         // leveled DSP is most recently turned on.  Hidden when the active
         // target is None (no leveled DSP on, or only RNN / ANFT / APF on).
@@ -2803,6 +2836,34 @@ void VfoWidget::buildTabContent()
             m_fmContainer->hide();
             dspVb->addWidget(m_fmContainer);
         }
+
+        m_advancedDspButton = new QPushButton(tr("Advanced DSP…"));
+        m_advancedDspButton->setObjectName(QStringLiteral("advancedDspButton"));
+        m_advancedDspButton->setAccessibleName(tr("Advanced DSP"));
+        m_advancedDspButton->setFixedHeight(22);
+        ThemeManager::instance().applyStyleSheet(m_advancedDspButton, resetStyle + QStringLiteral(
+            "QPushButton { font: bold 11px 'Inter'; }"));
+        dspVb->addWidget(m_advancedDspButton);
+        connect(m_advancedDspButton, &QPushButton::clicked, this, [this] {
+            if (!m_radioModel || !m_dspResetSlice
+                || !m_radioModel->dspParameterUnavailableReason(m_dspResetSlice,
+                        m_radioModel->receiveControlSession()).isEmpty()) {
+                return;
+            }
+            if (!m_advancedDsp) {
+                auto* panel = new DspAdvancedControls(this);
+                m_advancedDsp = panel;
+                panel->setAttribute(Qt::WA_DeleteOnClose);
+                panel->setContext(m_radioModel, m_dspResetSlice);
+                connect(panel, &QDialog::finished, this, [this, panel] {
+                    if (m_advancedDsp == panel) {
+                        m_advancedDsp.clear();
+                    }
+                });
+            }
+            m_advancedDsp->showAndActivate();
+        });
+        updateDspParameterResetControls();
 
         // Leveled DSP buttons retarget the shared slider on each toggle.
         // ON pushes onto the activation stack (most recent at top); OFF
@@ -5023,6 +5084,9 @@ void VfoWidget::setSlice(SliceModel* slice)
     m_slice = slice;
     syncAutoAgcThreshold();
     m_dspResetSlice = slice;
+    if (m_advancedDsp) {
+        m_advancedDsp->setContext(m_radioModel, slice);
+    }
     m_dspResetIntentArmed = false;
     updateDspParameterResetControls();
     setProperty("sliceId", m_slice ? m_slice->sliceId() : -1);
@@ -5062,7 +5126,10 @@ void VfoWidget::setSlice(SliceModel* slice)
             this, &VfoWidget::updateDspParameterResetControls);
 
     // Frequency
-    connect(m_slice, &SliceModel::frequencyChanged, this, [this](double) { updateFreqLabel(); });
+    connect(m_slice, &SliceModel::frequencyChanged, this, [this](double) {
+        updateFreqLabel();
+        updateDuplexBadge();
+    });
     connect(m_slice, &SliceModel::inCaptureChanged, this, [this](bool) {
         updateCaptureStatus();
     });
@@ -5187,23 +5254,24 @@ void VfoWidget::setSlice(SliceModel* slice)
         if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
         if (sqlDisabled && m_slice) {
             m_slice->setSquelchEchoIsManual(false);
-            // CW keeps native SQL untouched while Auto's manual provenance
-            // survives the unavailable visit on the slice, independent of focus.
+            // Retain the manual threshold across an interrupted Auto session.
+            // The slice owns the shared vs per-mode policy for data modes.
             if (m_slice->displayAutoSquelch()) {
                 m_slice->setRestoreManualSquelchAfterMode(true);
             }
             if ((m_slice->receiveSquelchOn() || m_slice->displayAutoSquelch())
                 && (isDig || isRtty || mode == "DFM")) {
-                m_slice->setRestoreManualSquelchAfterMode(true);
-                m_slice->setSquelch(false, m_slice->receiveSquelchLevel());
+                m_slice->suspendSquelchForDataMode();
                 QSignalBlocker sb(m_sqlBtn);
                 m_sqlBtn->setChecked(false);
             }
         } else if (!sqlDisabled && m_slice && !m_slice->externalReceiveReplacementActive()
             && m_slice->restoreManualSquelchAfterMode()) {
             m_slice->restoreManualSquelchAfterModeChange();
-            QSignalBlocker sb(m_sqlBtn);
-            m_sqlBtn->setChecked(true);
+            if (!m_slice->squelchAwaitingModeReport() && m_slice->receiveSquelchOn()) {
+                QSignalBlocker sb(m_sqlBtn);
+                m_sqlBtn->setChecked(true);
+            }
         }
         syncSqlVisuals();
         m_apfBtn->setVisible(isCw);
@@ -5479,6 +5547,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         QSignalBlocker sb(m_xitBtn);
         m_xitBtn->setChecked(on);
         m_xitLabel->setText(QString("%1%2 Hz").arg(hz >= 0 ? "+" : "").arg(hz));
+        updateDuplexBadge();
         m_updatingFromModel = false;
     });
     // FM controls
@@ -5516,7 +5585,10 @@ void VfoWidget::setSlice(SliceModel* slice)
         m_fmSimplexBtn->setChecked(dir == "simplex");
         m_fmOffsetUp->setChecked(dir == "up");
         m_updatingFromModel = false;
+        updateDuplexBadge();
     });
+    connect(m_slice, &SliceModel::txOffsetFreqChanged, this,
+            [this](double) { updateDuplexBadge(); });
     connect(m_slice, &SliceModel::fmRepeaterOffsetFreqChanged, this, [this](double mhz) {
         m_updatingFromModel = true;
         QSignalBlocker sb(m_fmOffsetSpin);
@@ -5581,6 +5653,34 @@ void VfoWidget::updateTxBadgeStyle(bool isTx)
             "border-radius: 2px; font-size: 12px; font-weight: bold; padding: 0; }"
             "QPushButton:hover { background: #606060; color: #c0c0c0; }");
     }
+}
+
+void VfoWidget::updateDuplexBadge()
+{
+    if (!m_duplexBadge) {
+        return;
+    }
+    const bool connected = m_radioModel && m_radioModel->isConnected();
+    const QString dir = m_slice ? m_slice->repeaterOffsetDir() : QString();
+    const bool show = m_slice && connected
+        && m_radioModel->backendCapabilities().vfoWideRepeaterDuplex.has_value()
+        && !isFmRfMode(m_slice->mode())
+        && (dir == QLatin1String("up") || dir == QLatin1String("down"));
+    if (!show) {
+        m_duplexBadge->hide();
+        return;
+    }
+    const bool up = dir == QLatin1String("up");
+    m_duplexBadge->setText(up ? QStringLiteral("DUP+")
+                              : QString::fromUtf8("DUP\xe2\x88\x92"));
+    const double offsetMhz = m_slice->effectiveTxOffsetMhz(true);
+    m_duplexBadge->setToolTip(offsetMhz != 0.0
+        ? tr("Repeater duplex is still on at the radio: it transmits on %1 MHz, "
+             "not on this frequency. Click to set simplex.")
+              .arg(m_slice->frequency() + offsetMhz
+                   + (m_slice->xitOn() ? m_slice->xitFreq() / 1.0e6 : 0.0), 0, 'f', 6)
+        : tr("Repeater duplex is on. No offset is reported. Click to set simplex."));
+    m_duplexBadge->show();
 }
 
 void VfoWidget::updateSplitBadge(bool isTxSlice, bool isRxSplit)
@@ -5818,6 +5918,7 @@ void VfoWidget::syncFromSlice()
     m_digContainer->setVisible(isDig && m_slice->mode() != "NT");
     m_fmContainer->setVisible(isFm);
     m_fmToneContainer->setVisible(hasToneControls);
+    updateDuplexBadge();
     // CW: radio locks squelch on at fixed level; Digital: not meaningful
     const RadioCapabilities sqlCaps = m_radioModel ? m_radioModel->backendCapabilities()
                                                : RadioCapabilities{};
@@ -6550,10 +6651,9 @@ void VfoWidget::rebuildFilterButtons()
         } else {
             m_zeroBeatBtn = new QPushButton("Zero Beat");
             m_zeroBeatBtn->setFixedHeight(26);
-#ifdef HAVE_CW_RX_BACKENDS
-            refreshCwDecoderControls();
-#endif
-            m_zeroBeatBtn->setStyleSheet(btnStyle);
+            applyZeroBeatState();
+            ThemeManager::instance().applyStyleSheet(m_zeroBeatBtn, btnStyle
+                + QStringLiteral("QPushButton:disabled { color: {{color.control.unavailable}}; }"));
             connect(m_zeroBeatBtn, &QPushButton::clicked, this, [this]() {
                 emit zeroBeatRequested();
             });
@@ -6574,15 +6674,32 @@ void VfoWidget::rebuildFilterButtons()
 #ifdef HAVE_CW_RX_BACKENDS
 void VfoWidget::refreshCwDecoderControls()
 {
+    applyZeroBeatState();
+}
+#endif
+
+void VfoWidget::setZeroBeatUnavailableReason(const QString& reason)
+{
+    if (reason == m_zeroBeatUnavailableReason) { return; }
+    m_zeroBeatUnavailableReason = reason;
+    applyZeroBeatState();
+}
+
+// A dimmed button carries its reason as tooltip and screen-reader text.
+// A neural decoder gives Zero Beat no pitch at all, so its reason wins.
+void VfoWidget::applyZeroBeatState()
+{
     if (!m_zeroBeatBtn) { return; }
-    const bool selected = CwDecodeSettings::neuralSelected();
-    m_zeroBeatBtn->setEnabled(!selected);
-    const QString reason = selected
-        ? tr("Zero Beat uses ggmorse's pitch estimate; neural decoder pitch is not used") : QString{};
+    QString reason = m_zeroBeatUnavailableReason;
+#ifdef HAVE_CW_RX_BACKENDS
+    if (CwDecodeSettings::neuralSelected()) {
+        reason = tr("Zero Beat uses ggmorse's pitch estimate; neural decoder pitch is not used");
+    }
+#endif
+    m_zeroBeatBtn->setEnabled(reason.isEmpty());
     m_zeroBeatBtn->setToolTip(reason);
     m_zeroBeatBtn->setAccessibleDescription(reason);
 }
-#endif
 
 void VfoWidget::updateFilterHighlight()
 {
@@ -7086,9 +7203,22 @@ void VfoWidget::updateDspParameterResetControls()
     if (!m_dspResetButton || !m_dspResetTarget) {
         return;
     }
-    const auto unavailableReason = [this](DspParameterResetTarget target) {
+    const RadioCapabilities caps = m_radioModel ? m_radioModel->backendCapabilities() : RadioCapabilities{};
+    if (m_advancedDspButton) {
+        const QString unavailable = m_radioModel
+            ? m_radioModel->dspParameterUnavailableReason(m_dspResetSlice, m_radioModel->receiveControlSession(),
+                                                         std::nullopt, &caps)
+            : tr("Connect to a radio to edit advanced DSP parameters");
+        const QString hint = unavailable.isEmpty()
+            ? tr("Open advanced DSP parameters for this slice") : unavailable;
+        m_advancedDspButton->setEnabled(unavailable.isEmpty());
+        m_advancedDspButton->setToolTip(hint);
+        m_advancedDspButton->setAccessibleDescription(hint);
+    }
+    const auto unavailableReason = [this, &caps](DspParameterResetTarget target) {
         return m_radioModel
-            ? m_radioModel->dspParameterResetUnavailableReason(m_dspResetSlice.data(), m_radioModel->receiveControlSession(), target)
+            ? m_radioModel->dspParameterResetUnavailableReason(m_dspResetSlice.data(),
+                                                              m_radioModel->receiveControlSession(), target, &caps)
             : tr("Connect to a radio to reset DSP parameters");
     };
     auto* targets = qobject_cast<QStandardItemModel*>(m_dspResetTarget->model());
@@ -7150,6 +7280,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
     delete m_filterAvailability;
     m_filterAvailability = nullptr;
     m_radioModel = radioModel;
+    if (m_advancedDsp) {
+        m_advancedDsp->setContext(m_radioModel, m_dspResetSlice);
+    }
     m_registeredCwOnce.clear();
     m_registeredCwLoop.clear();
     m_dspResetIntentArmed = false;
@@ -7204,12 +7337,20 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nrBtn, Feature::Nr);
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
-        registerSignalControl(m_apfBtn, Feature::Apf);
-        registerSignalControl(m_apfSlider, Feature::Apf);
+        // APF follows the control actions' rule: the radio's peaking filter and
+        // a CW slice, then any declared record.
+        const auto apfAvailable = [this](bool connected, const RadioCapabilities& caps) {
+            return !connected
+                || (m_slice && receiveDspActionAvailable(caps, Feature::Apf, m_slice->mode()));
+        };
+        const QString apfReason = tr("This receive control is unavailable for this radio or mode");
+        m_filterAvailability->registerRestriction(m_apfBtn, apfReason, apfAvailable);
+        m_filterAvailability->registerRestriction(m_apfSlider, apfReason, apfAvailable);
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
-            tr("This DSP parameter is unavailable in the current receive mode"),
+            tr("This DSP level is unavailable for the current radio or receive mode"),
             [this, signalAvailable](bool connected, const RadioCapabilities& caps) {
+                if (connected && caps.dspParameters && m_dspLevelTarget == LvlNrf) { return false; }
                 if (!connected || !caps.receiveDspControl) { return true; }
                 switch (m_dspLevelTarget) {
                 case LvlNB: return signalAvailable(connected, caps, Feature::Nb);
@@ -7218,6 +7359,18 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 case LvlMn: return signalAvailable(connected, caps, Feature::ManualNotch);
                 default: return true; // Client-chain targets have their own availability rules.
                 }
+            }, [this](const RadioCapabilities& caps) {
+                if (!caps.dspParameters || m_dspLevelTarget != LvlNrf) {
+                    return QString();
+                }
+                // Point to the editor only while its launcher is enabled;
+                // otherwise give the launcher's reason.
+                const QString unavailable = m_radioModel
+                    ? m_radioModel->dspParameterUnavailableReason(m_dspResetSlice,
+                          m_radioModel->receiveControlSession(), std::nullopt, &caps)
+                    : QString();
+                return unavailable.isEmpty()
+                    ? tr("Use Advanced DSP → NRF → Window to adjust this filter") : unavailable;
             });
         for (QWidget* widget : m_ritControls) { registerSignalControl(widget, Feature::Rit); }
 
@@ -7311,6 +7464,7 @@ void VfoWidget::configureFmToneControls()
     if (m_fmOffsetSpin) {
         m_fmOffsetSpin->setEnabled(repeaterAvailable);
     }
+    updateDuplexBadge();
     if (m_fmOffsetDown) {
         m_fmOffsetDown->setEnabled(repeaterAvailable);
     }

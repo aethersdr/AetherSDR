@@ -1,0 +1,3 @@
+[10:05:37.920] WRN aether.nvafx: NvidiaAfxPack: install failed: no manylinux x86_64 wheel for nvidia-cudnn-cu12 9.7.1 at https://example.invalid/index/
+[10:06:37.920] WRN aether.nvafx: NvidiaAfxPack: install failed: no win_amd64 wheel for nvidia-cudnn-cu12
+[10:07:37.920] WRN aether.nvafx: NvidiaAfxPack: install failed: assembled pack missing nvafx/lib/libnv_audiofx.so (staged files incomplete: delete .staging and download again)

@@ -1,8 +1,10 @@
 #include "AppSettings.h"
 #include "GuiClientIdentityPolicy.h"
+#include "LockFileReclaim.h"
 #include "SettingsCredentialPolicy.h"
 #include "SettingsDatabase.h"
 #include "SettingsPaths.h"
+#include "SettingsSanitizer.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -12,16 +14,24 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QSysInfo>
 #include <QTimer>
 #include <QUuid>
 #include <QXmlStreamReader>
+#include <QXmlStreamWriter>
+
+#include <algorithm>
+#include <memory>
+#include <optional>
 
 #ifdef HAVE_KEYCHAIN
 #include <qt6keychain/keychain.h>
@@ -58,6 +68,8 @@ QString machineBinding()
 }
 
 constexpr char kIdentityConfigKey[] = "GuiClientIdentity";
+constexpr auto kSourceHash = QLatin1String("source_sha256");
+constexpr auto kPendingScrubHash = QLatin1String("source_scrub_pending_sha256");
 
 // Credential exodus + seam guard (RFC #4603 proposal E): the known credential
 // names live in SettingsCredentialPolicy.h — ONE list shared with the
@@ -76,22 +88,21 @@ QString fileSha256(const QString& path)
     return QString::fromLatin1(hash.result().toHex());
 }
 
-bool readSettingsFile(const QString& path, QMap<QString, QString>& settings,
-                      QMap<QString, QString>& stationSettings,
-                      QString& stationName, QString& error)
+QString sha256(const QByteArray& bytes)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        error = file.errorString();
-        return false;
-    }
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
 
+bool parseLegacyXml(const QByteArray& bytes, QMap<QString, QString>& settings,
+                    QMap<QString, QString>& stationSettings,
+                    QString& stationName, QString& error)
+{
     QMap<QString, QString> parsedSettings;
     QMap<QString, QString> parsedStationSettings;
     QString parsedStationName = QStringLiteral("AetherSDR");
     QString currentStation;
     bool sawRoot = false;
-    QXmlStreamReader xml(&file);
+    QXmlStreamReader xml(bytes);
 
     while (!xml.atEnd()) {
         xml.readNext();
@@ -138,6 +149,207 @@ bool readSettingsFile(const QString& path, QMap<QString, QString>& settings,
     stationName = parsedStationName;
     error.clear();
     return true;
+}
+
+bool readSettingsFile(const QString& path, QMap<QString, QString>& settings,
+                      QMap<QString, QString>& stationSettings,
+                      QString& stationName, QString& error, QString* sourceHash = nullptr)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        error = file.errorString();
+        return false;
+    }
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        error = file.errorString();
+        return false;
+    }
+    if (!parseLegacyXml(bytes, settings, stationSettings, stationName, error)) {
+        return false;
+    }
+    if (sourceHash) {
+        *sourceHash = sha256(bytes);
+    }
+    return true;
+}
+
+bool stripLegacyCredentials(QMap<QString, QString>& settings,
+                            QMap<QString, QString>* vault = nullptr)
+{
+    bool changed = false;
+    for (auto it = settings.begin(); it != settings.end();) {
+        if (!SettingsCredentialPolicy::isScopedCredentialKey(it.key())) {
+            ++it;
+            continue;
+        }
+        if (vault && !it.value().isEmpty()) {
+            vault->insert(it.key(), it.value());
+        }
+        it = settings.erase(it);
+        changed = true;
+    }
+    for (const auto& entry : SettingsCredentialPolicy::kFlatCredentials) {
+        const auto it = settings.find(QLatin1String(entry.settingsKey));
+        if (it == settings.end()) {
+            continue;
+        }
+        if (vault && !it.value().isEmpty()) {
+            vault->insert(QLatin1String(entry.keychainKey), it.value());
+        }
+        settings.erase(it);
+        changed = true;
+    }
+    for (const auto& entry : SettingsCredentialPolicy::kDocFieldCredentials) {
+        const auto it = settings.find(QLatin1String(entry.docKey));
+        if (it == settings.end() || it.value().isEmpty()) {
+            continue;
+        }
+        const QJsonDocument document = QJsonDocument::fromJson(it.value().toUtf8());
+        if (!document.isObject()) {
+            // Preserve unrecognized values unless the document contains evidence
+            // of a credential field that could not be removed structurally.
+            static const QRegularExpression keyPattern(QStringLiteral(R"("(?:\\.|[^"\\])*"(?=\s*:))"));
+            bool hasField = it.value().contains(QLatin1String(entry.field));
+            auto keys = keyPattern.globalMatch(it.value());
+            while (!hasField && keys.hasNext()) {
+                const QByteArray key = keys.next().captured().toUtf8();
+                const QJsonArray parsed = QJsonDocument::fromJson('[' + key + ']').array();
+                hasField = !parsed.isEmpty() && parsed.first().toString() == QLatin1String(entry.field);
+            }
+            if (hasField) {
+                settings.erase(it);
+                changed = true;
+            }
+            continue;
+        }
+        QJsonObject object = document.object();
+        const QString field = QLatin1String(entry.field);
+        if (!object.contains(field)) {
+            continue;
+        }
+        const QString secret = object.take(field).toString();
+        const QString key = QLatin1String(entry.keychainKey);
+        if (vault && !secret.isEmpty() && !vault->contains(key)) {
+            vault->insert(key, secret);
+        }
+        it.value() = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+        changed = true;
+    }
+    return changed;
+}
+
+QByteArray writeLegacyXml(const QMap<QString, QString>& settings,
+                          const QMap<QString, QString>& stationSettings,
+                          const QString& stationName)
+{
+    QByteArray bytes;
+    QXmlStreamWriter xml(&bytes);
+    xml.setAutoFormatting(true);
+    xml.setAutoFormattingIndent(2);
+    xml.writeStartDocument();
+    xml.writeStartElement(QStringLiteral("Settings"));
+    for (auto it = settings.cbegin(); it != settings.cend(); ++it) {
+        xml.writeTextElement(it.key(), it.value());
+    }
+    if (!stationSettings.isEmpty()) {
+        xml.writeStartElement(stationName);
+        for (auto it = stationSettings.cbegin(); it != stationSettings.cend(); ++it) {
+            xml.writeTextElement(it.key(), it.value());
+        }
+        xml.writeEndElement();
+    }
+    xml.writeEndElement();
+    xml.writeEndDocument();
+    return bytes;
+}
+
+std::optional<QByteArray> scrubLegacyXml(const QByteArray& bytes)
+{
+    QMap<QString, QString> settings;
+    QMap<QString, QString> stationSettings;
+    QString stationName;
+    QString error;
+    if (parseLegacyXml(bytes, settings, stationSettings, stationName, error)) {
+        const bool removedApp = stripLegacyCredentials(settings);
+        const bool removedStation = stripLegacyCredentials(stationSettings);
+        if (!removedApp && !removedStation) {
+            return bytes;
+        }
+        const QByteArray output = writeLegacyXml(settings, stationSettings, stationName);
+        QMap<QString, QString> checkApp;
+        QMap<QString, QString> checkStation;
+        QString checkName;
+        if (!parseLegacyXml(output, checkApp, checkStation, checkName, error)
+            || checkApp != settings || checkStation != stationSettings || checkName != stationName) {
+            return std::nullopt;
+        }
+        return output;
+    }
+
+    // The legacy writer emitted UTF-8 and escaped all '<' inside values.
+    // On damaged copies, remove recognized fields without repairing the XML:
+    // a partial save must not become an eligible downgrade/recovery source.
+    const QString input = QString::fromUtf8(bytes);
+    static const QRegularExpression root(QStringLiteral(R"(<Settings(?:\s|>))"));
+    if (input.toUtf8() != bytes || !root.match(input).hasMatch()) {
+        return std::nullopt;
+    }
+    static const QRegularExpression fields = [] {
+        QStringList names;
+        for (const auto& entry : SettingsCredentialPolicy::kFlatCredentials) {
+            names.append(QRegularExpression::escape(QLatin1String(entry.settingsKey)));
+        }
+        for (const auto& entry : SettingsCredentialPolicy::kDocFieldCredentials) {
+            names.append(QRegularExpression::escape(QLatin1String(entry.docKey)));
+        }
+        return QRegularExpression(QStringLiteral(R"(<(?<key>%1)>(?<value>[^<]*)(?<end></\k<key>>)?)")
+                                      .arg(names.join(QLatin1Char('|'))));
+    }();
+
+    QString scrubbed;
+    qsizetype copied = 0;
+    auto matches = fields.globalMatch(input);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        const QString key = match.captured(QStringLiteral("key"));
+        const QString value = match.captured(QStringLiteral("value"));
+        const bool complete = match.hasCaptured(QStringLiteral("end"));
+        if (!complete && value.trimmed().isEmpty()) {
+            continue;
+        }
+        // Decode the same XML escaping used by writeTextElement.
+        QXmlStreamReader field(QStringLiteral("<value>") + value + QStringLiteral("</value>"));
+        if (!field.readNextStartElement()) {
+            return std::nullopt;
+        }
+        QMap<QString, QString> row{{key, field.readElementText()}};
+        if (field.hasError() && SettingsCredentialPolicy::isCredentialDocKey(key)) {
+            row[key] = value;
+        }
+        if (!stripLegacyCredentials(row)) {
+            continue;
+        }
+        scrubbed += QStringView(input).mid(copied, match.capturedStart() - copied);
+        if (row.contains(key) || !complete) {
+            // Keep the truncated tag truncated, with the credential removed.
+            scrubbed += QStringView(input).mid(match.capturedStart(),
+                match.capturedStart(QStringLiteral("value")) - match.capturedStart());
+            QString encoded;
+            QXmlStreamWriter xml(&encoded);
+            xml.writeCharacters(row.value(key));
+            scrubbed += encoded;
+            if (complete) {
+                scrubbed += match.captured(QStringLiteral("end"));
+            }
+        }
+        copied = match.capturedEnd();
+    }
+    if (copied == 0) {
+        return bytes;
+    }
+    scrubbed += QStringView(input).mid(copied);
+    return scrubbed.toUtf8();
 }
 
 } // namespace
@@ -309,6 +521,7 @@ void AppSettings::load()
         if (readSettingsFile(SettingsPaths::legacyXmlPath(), settings,
                              stationSettings, stationName, error)) {
             extractCredentials(settings);
+            stripLegacyCredentials(stationSettings);
             QWriteLocker locker(&m_lock);
             m_settings = settings;
             m_stationSettings = stationSettings;
@@ -365,16 +578,36 @@ void AppSettings::load()
             return;
         }
 
+        const QString previousHash = m_db->metaValue(kSourceHash);
+        scrubLegacyXmlArtifacts();
+        // Recovery must pair the cleaned snapshot with its finalized digest.
+        if (m_db->metaValue(kSourceHash) != previousHash
+            && !writeRollingBackup(QStringLiteral("postscrub")).isEmpty()) {
+            pruneBackups(QStringLiteral("postscrub"), 1);
+        }
+
         // Snapshot-only downgrade contract: if an older binary modified the
         // frozen XML after migration, tell the user once that those changes
         // were not carried forward (RFC #4603 proposal C).
         const QString xmlPath = SettingsPaths::legacyXmlPath();
-        const QString storedHash =
-            m_db->metaValue(QStringLiteral("source_sha256"));
+        const QString storedHash = m_db->metaValue(kSourceHash);
         if (!storedHash.isEmpty() && QFile::exists(xmlPath)
             && m_db->metaValue(QStringLiteral("xml_changed_notice_shown")).isEmpty()) {
             const QString currentHash = fileSha256(xmlPath);
-            if (!currentHash.isEmpty() && currentHash != storedHash) {
+            bool legacyEdited = !currentHash.isEmpty() && currentHash != storedHash
+                && currentHash != m_db->metaValue(kPendingScrubHash);
+            const QString sourcePath = m_db->metaValue(QStringLiteral("source_path"));
+            if (legacyEdited && !sourcePath.isEmpty()
+                && QFileInfo(sourcePath).fileName() != QFileInfo(xmlPath).fileName()) {
+                // A corrupt primary left in place when a recovery copy won the
+                // import is not a later write from a working older release.
+                QMap<QString, QString> ignoredApp;
+                QMap<QString, QString> ignoredStation;
+                QString ignoredName;
+                QString error;
+                legacyEdited = readSettingsFile(xmlPath, ignoredApp, ignoredStation, ignoredName, error);
+            }
+            if (legacyEdited && loadNotice().isEmpty()) {
                 QWriteLocker locker(&m_lock);
                 m_loadNotice = QStringLiteral(
                     "Settings changed by an older AetherSDR version were not "
@@ -411,10 +644,11 @@ void AppSettings::load()
     QString stationName;
     QString error;
     QString sourcePath;
+    QString sourceHash;
 
     if (QFile::exists(xmlPath)
         && readSettingsFile(xmlPath, settings, stationSettings, stationName,
-                            error)) {
+                            error, &sourceHash)) {
         sourcePath = xmlPath;
     } else {
         if (QFile::exists(xmlPath)) {
@@ -424,12 +658,12 @@ void AppSettings::load()
         // state after an interrupted XML-era save; else fall back to .bak.
         if (QFile::exists(tmpPath)
             && readSettingsFile(tmpPath, settings, stationSettings, stationName,
-                                error)) {
+                                error, &sourceHash)) {
             sourcePath = tmpPath;
             qDebug() << "AppSettings: importing from interrupted XML commit";
         } else if (QFile::exists(bakPath)
                    && readSettingsFile(bakPath, settings, stationSettings,
-                                       stationName, error)) {
+                                       stationName, error, &sourceHash)) {
             sourcePath = bakPath;
             qDebug() << "AppSettings: importing from XML backup";
         }
@@ -437,7 +671,7 @@ void AppSettings::load()
 
     if (!sourcePath.isEmpty()) {
         if (importLegacyXml(std::move(settings), std::move(stationSettings),
-                            stationName, sourcePath)) {
+                            stationName, sourcePath, sourceHash)) {
             return;
         }
         // Import failed: run this session read-only from the parsed XML so the
@@ -499,97 +733,159 @@ bool AppSettings::loadFromDatabase()
 
 void AppSettings::extractCredentials(QMap<QString, QString>& settings)
 {
-    for (auto it = settings.begin(); it != settings.end();) {
-        if (SettingsCredentialPolicy::isScopedCredentialKey(it.key())) {
-            if (!it.value().isEmpty()) { m_sessionCredentials.insert(it.key(), it.value()); }
-            it = settings.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (const auto& entry : SettingsCredentialPolicy::kFlatCredentials) {
-        const QString key = QString::fromLatin1(entry.settingsKey);
-        const auto it = settings.find(key);
-        if (it != settings.end()) {
-            if (!it.value().isEmpty()) {
-                m_sessionCredentials.insert(QString::fromLatin1(entry.keychainKey),
-                                            it.value());
-            }
-            settings.erase(it);
-            qDebug() << "AppSettings: diverted credential key" << key
-                     << "out of the settings store";
-        }
-    }
-    for (const auto& entry : SettingsCredentialPolicy::kDocFieldCredentials) {
-        const QString docKey = QString::fromLatin1(entry.docKey);
-        const auto it = settings.find(docKey);
-        if (it == settings.end()) {
-            continue;
-        }
-        QJsonObject obj = QJsonDocument::fromJson(it.value().toUtf8()).object();
-        const QString field = QString::fromLatin1(entry.field);
-        if (!obj.contains(field)) {
-            continue;
-        }
-        const QString secret = obj.value(field).toString();
-        if (!secret.isEmpty()
-            && !m_sessionCredentials.contains(QString::fromLatin1(entry.keychainKey))) {
-            m_sessionCredentials.insert(QString::fromLatin1(entry.keychainKey),
-                                        secret);
-        }
-        obj.remove(field);
-        it.value() = QString::fromUtf8(
-            QJsonDocument(obj).toJson(QJsonDocument::Compact));
-        qDebug() << "AppSettings: diverted credential field" << docKey << '/'
-                 << field << "out of the settings store";
-    }
+    QWriteLocker locker(&m_lock);
+    stripLegacyCredentials(settings, &m_sessionCredentials);
 }
 
 void AppSettings::persistVaultToKeychain()
 {
+    QMap<QString, QString> credentials;
+    {
+        QReadLocker locker(&m_lock);
+        credentials = m_sessionCredentials;
+    }
+    if (credentials.isEmpty()) {
+        return;
+    }
 #ifdef HAVE_KEYCHAIN
     if (QCoreApplication::instance() == nullptr) {
         qWarning() << "AppSettings: no application instance — imported"
                       " credentials stay session-only";
         return;
     }
-    for (auto it = m_sessionCredentials.cbegin();
-         it != m_sessionCredentials.cend(); ++it) {
-        auto* job = new QKeychain::WritePasswordJob(QStringLiteral("AetherSDR"));
+    for (auto it = credentials.cbegin(); it != credentials.cend(); ++it) {
+        const auto job = std::make_unique<QKeychain::WritePasswordJob>(QStringLiteral("AetherSDR"));
         job->setAutoDelete(false);
+        job->setInsecureFallback(false);
         job->setKey(it.key());
         job->setTextData(it.value());
         // The import runs during startup, before app.exec() — pump a local
         // loop, bounded, so the write is done before anything reads it back.
+        bool finished = false;
         QEventLoop loop;
-        QObject::connect(job, &QKeychain::Job::finished, &loop, &QEventLoop::quit);
+        QObject::connect(job.get(), &QKeychain::Job::finished, &loop, [&] {
+            finished = true;
+            loop.quit();
+        });
         QTimer::singleShot(3000, &loop, &QEventLoop::quit);
         job->start();
-        loop.exec();
-        if (job->error() != QKeychain::NoError) {
+        if (!finished) {
+            loop.exec();
+        }
+        if (!finished || job->error() != QKeychain::NoError) {
             qWarning() << "AppSettings: keychain write for imported credential"
-                       << it.key() << "failed:" << job->errorString()
+                       << it.key() << "failed:"
+                       << (finished ? job->errorString() : QStringLiteral("timed out"))
                        << "— kept session-only";
         }
-        delete job;
     }
 #else
-    if (!m_sessionCredentials.isEmpty()) {
-        qWarning() << "AppSettings: built without keychain support —"
-                   << m_sessionCredentials.size()
-                   << "imported credential(s) stay session-only and must be"
-                      " re-entered next launch";
-    }
+    qWarning() << "AppSettings: built without keychain support —" << credentials.size()
+               << "imported credential(s) stay session-only and must be re-entered next launch";
 #endif
+}
+
+void AppSettings::scrubLegacyXmlArtifacts()
+{
+    const QString xmlPath = SettingsPaths::legacyXmlPath();
+    const QStringList artifacts{xmlPath, xmlPath + QStringLiteral(".bak"),
+        xmlPath + QStringLiteral(".tmp"), xmlPath + QStringLiteral(".corrupt")};
+    const auto exists = [](const QString& path) {
+        const QFileInfo info(path);
+        return info.exists() || info.isSymLink();
+    };
+    if (std::none_of(artifacts.cbegin(), artifacts.cend(), exists)) {
+        return;
+    }
+
+    QLockFile lock(xmlPath + QStringLiteral(".credential-scrub.lock"));
+    if (!lock.tryLock(0)) {
+        qWarning() << "AppSettings: legacy credential cleanup deferred:" << xmlPath;
+        return;
+    }
+
+    const QString sourceFile = QFileInfo(m_db->metaValue(QStringLiteral("source_path"))).fileName();
+    const QString oldSourceHash = m_db->metaValue(kSourceHash);
+    const QString pendingSourceHash = m_db->metaValue(kPendingScrubHash);
+    constexpr auto privateMode = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+    constexpr auto modeBits = privateMode | QFileDevice::ExeOwner
+        | QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
+        | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
+
+    for (const QString& path : artifacts) {
+        if (!exists(path)) {
+            continue;
+        }
+        const QFileInfo info(path);
+        QFile file(path);
+        if (info.isSymLink() || !info.isFile() || !file.open(QIODevice::ReadOnly)) {
+            qWarning() << "AppSettings: cannot inspect legacy settings for credentials:" << path;
+            continue;
+        }
+        // Protect the original during cleanup, including an interrupted rewrite.
+        if ((file.permissions() & modeBits) != privateMode && !file.setPermissions(privateMode)) {
+            qWarning() << "AppSettings: cannot restrict legacy settings permissions:" << path;
+        }
+        const QByteArray before = file.readAll();
+        const bool readFailed = file.error() != QFileDevice::NoError;
+        file.close();
+        if (readFailed) {
+            qWarning() << "AppSettings: cannot read legacy settings for credential cleanup:" << path;
+            continue;
+        }
+
+        const auto scrubbed = scrubLegacyXml(before);
+        if (!scrubbed) {
+            qWarning() << "AppSettings: cannot safely scrub unreadable legacy settings:" << path;
+            continue;
+        }
+        const bool source = info.fileName() == sourceFile;
+        const bool changed = *scrubbed != before;
+        if (!changed && (!source || pendingSourceHash.isEmpty())) {
+            continue;
+        }
+        const QString beforeHash = sha256(before);
+        if (!changed) {
+            if (beforeHash == pendingSourceHash && m_db->setMetaValue(kSourceHash, beforeHash)) {
+                m_db->setMetaValue(kPendingScrubHash, {});
+            }
+            continue;
+        }
+
+        const bool ownRewrite = source && (beforeHash == oldSourceHash || beforeHash == pendingSourceHash);
+        const QString afterHash = ownRewrite ? sha256(*scrubbed) : QString();
+        if (ownRewrite && !m_db->setMetaValue(kPendingScrubHash, afterHash)) {
+            qWarning() << "AppSettings: cannot stage the legacy credential scrub hash:" << path;
+        }
+
+        // Stage the expected digest first so a crash after rename cannot trigger
+        // a downgrade notice on our own write. Recheck for older writers before
+        // committing the replacement.
+        QSaveFile output(path);
+        if (!output.open(QIODevice::WriteOnly)
+            || !output.setPermissions(privateMode)
+            || output.write(*scrubbed) != scrubbed->size()
+            || QFileInfo(path).isSymLink() || fileSha256(path) != beforeHash
+            || !output.commit()) {
+            qWarning() << "AppSettings: legacy credential cleanup could not replace:" << path;
+            continue;
+        }
+        if (ownRewrite && m_db->setMetaValue(kSourceHash, afterHash)) {
+            m_db->setMetaValue(kPendingScrubHash, {});
+        }
+        qInfo() << "AppSettings: removed legacy credentials from" << path;
+    }
 }
 
 bool AppSettings::importLegacyXml(QMap<QString, QString> settings,
                                   QMap<QString, QString> stationSettings,
                                   const QString& stationName,
-                                  const QString& sourcePath)
+                                  const QString& sourcePath,
+                                  const QString& sourceHash)
 {
     // Secrets never reach the database (RFC #4603 proposal E).
     extractCredentials(settings);
+    stripLegacyCredentials(stationSettings);
 
     // Make the parsed values available for this session regardless of how the
     // import itself ends — on failure the session is read-only (state Failed).
@@ -670,8 +966,7 @@ bool AppSettings::importLegacyXml(QMap<QString, QString> settings,
              && m_db->setMetaValue(QStringLiteral("source_path"), sourcePath)
              && m_db->setMetaValue(QStringLiteral("source_mtime"),
                                    sourceInfo.lastModified().toUTC().toString(Qt::ISODate))
-             && m_db->setMetaValue(QStringLiteral("source_sha256"),
-                                   fileSha256(sourcePath));
+             && m_db->setMetaValue(kSourceHash, sourceHash);
     }
 
     if (!ok) {
@@ -691,9 +986,10 @@ bool AppSettings::importLegacyXml(QMap<QString, QString> settings,
     }
     qDebug() << "AppSettings: imported" << settings.size() << "settings +"
              << stationSettings.size() << "station settings from" << sourcePath
-             << "— the file stays in place as a frozen snapshot";
+             << "— ordinary settings remain available in the legacy snapshot";
 
     persistVaultToKeychain();
+    scrubLegacyXmlArtifacts();
 
     // A verified backup immediately after migration (RFC #4603 proposal E).
     if (!writeRollingBackup(QStringLiteral("postmigration")).isEmpty()) {
@@ -959,6 +1255,12 @@ QString AppSettings::loadNotice() const
     return m_loadNotice;
 }
 
+bool AppSettings::storeReadable() const
+{
+    QReadLocker locker(&m_lock);
+    return m_loadState == LoadState::ReadyToSave || m_loadState == LoadState::ReadOnly;
+}
+
 QString AppSettings::takeSessionCredential(const QString& keychainKey)
 {
     QWriteLocker locker(&m_lock);
@@ -1068,12 +1370,8 @@ QList<QPair<QString, QString>> AppSettings::radioFeaturesForDiagnostics() const
     QList<QPair<QString, QString>> out;
     const QList<RadioFeatureEntry> rows = radioFeatureEntriesForDiagnostics();
     for (const auto& row : rows) {
-        out.append({QStringLiteral("%1/%2/%3@v%4")
-                        .arg(row.family,
-                             row.radioId.isEmpty() ? QStringLiteral("<family>")
-                                                   : row.radioId,
-                             row.feature)
-                        .arg(row.schemaVersion),
+        out.append({SettingsSanitizer::documentLabel(row.family, row.radioId, row.feature,
+                                                     row.schemaVersion),
                     row.value});
     }
     return out;
@@ -1105,9 +1403,9 @@ bool AppSettings::storeWritable() const
     return m_loadState == LoadState::ReadyToSave;
 }
 
-bool AppSettings::readAppRowFromDisk(const QString& key, QString& value) const
+bool AppSettings::readAppRowFromDisk(const QString& key, QString& value, bool* readOk) const
 {
-    return SettingsDatabase::readAppValueFromFile(m_filePath, key, value);
+    return SettingsDatabase::readAppValueFromFile(m_filePath, key, value, readOk);
 }
 
 bool AppSettings::readStationRowFromDisk(const QString& key,
@@ -1248,6 +1546,43 @@ bool AppSettings::setRadioFeature(const QString& family, const QString& radioId,
                    << m_db->lastError();
         return false;
     }
+    return true;
+}
+
+bool AppSettings::updateAppRow(const QString& key,
+                               const std::function<QString(const QString&)>& edit)
+{
+    if (SettingsCredentialPolicy::isFlatCredentialKey(key)
+        || SettingsCredentialPolicy::isCredentialDocKey(key)) {
+        qWarning() << "AppSettings: refusing direct update of credential key" << key;
+        return false;
+    }
+    const QCoreApplication* app = QCoreApplication::instance();
+    if (app && app->property("AetherSettingsResetInProgress").toBool()) {
+        return false;
+    }
+    QMutexLocker ioLocker(&m_saveMutex);
+    {
+        QReadLocker locker(&m_lock);
+        if (m_loadState != LoadState::ReadyToSave) {
+            return false;
+        }
+    }
+    if (!m_db || !m_db->isOpen() || !m_db->begin()) {
+        return false;
+    }
+    QString current;
+    bool readOk = false;
+    m_db->readApp(key, current, &readOk);
+    const QString updated = readOk ? edit(current) : QString();
+    if (!readOk || !m_db->upsertApp(key, updated) || !m_db->commit()) {
+        m_db->rollback();
+        qWarning() << "AppSettings: update failed for" << key << m_db->lastError();
+        return false;
+    }
+    QWriteLocker locker(&m_lock);
+    m_settings.insert(key, updated);
+    m_dirtyKeys.remove(key);
     return true;
 }
 
@@ -1398,17 +1733,16 @@ void AppSettings::initializeGuiClientIdentity()
         return;
     }
 
-    m_guiClientLock = std::make_unique<QLockFile>(m_filePath + QStringLiteral(".gui-client.lock"));
+    const QString guiClientLockPath = m_filePath + QStringLiteral(".gui-client.lock");
+    m_guiClientLock = std::make_unique<QLockFile>(guiClientLockPath);
     // Disable time-based staleness on purpose: QLockFile stamps the lock mtime
     // once at creation and never refreshes it while held, so a non-zero stale
     // time would let a second instance declare a *live* long-running instance's
-    // lock stale after the interval and steal the persistent ID — reintroducing
-    // the exact collision this guards against. QLockFile's same-machine
-    // PID-alive check still reclaims a crashed instance's lock; the only
-    // residual is a crashed PID later reused by an unrelated process, which
-    // leaves this install on a transient ID until the lock file is removed.
+    // lock stale after the interval and steal the persistent ID. A crashed
+    // instance's lock is reclaimed by the OS-lock test instead, which a reused
+    // PID (every launch inside a PID namespace) cannot fool.
     m_guiClientLock->setStaleLockTime(0);
-    if (m_guiClientLock->tryLock(0)) {
+    if (tryLockReclaimingDeadHolder(*m_guiClientLock, guiClientLockPath, 0)) {
         m_effectiveGuiClientId = persistent;
     } else {
         m_effectiveGuiClientId =

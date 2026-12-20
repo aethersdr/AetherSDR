@@ -260,9 +260,13 @@ void PgxlConnection::onDisconnected()
     }
     m_pollInFlight = false;
     const bool wasConnected = m_connected;
+    const bool lostConnection = wasConnected && !m_deliberateDisconnect;
     m_connected = false;
     if (wasConnected) {
         emit disconnected();
+    }
+    if (lostConnection) {
+        emit connectionLost();
     }
     if (!m_deliberateDisconnect && !m_authBlocked && reconnectAllowed() && !m_lastHost.isEmpty()) {
         m_reconnectTimer.start();

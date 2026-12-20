@@ -52,7 +52,7 @@ inline QString appStylesheetTemplate()
         QWidget {
             background-color: {{color.background.0}};
             color: {{color.text.primary}};
-            font-family: "{{font.family.ui}}", "Segoe UI", sans-serif;
+            font-family: {{font.family.ui}}, "Segoe UI", sans-serif;
             font-size: 13px;
         }
         QGroupBox {

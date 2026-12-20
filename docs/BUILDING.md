@@ -8,6 +8,7 @@ need only on a specific platform, or when something goes wrong.
 Compile-time switches, defaults and prerequisites are listed in
 [BUILD-OPTIONS.md](../BUILD-OPTIONS.md).
 
+- [Compiler: GCC 16](#compiler-gcc-16)
 - [macOS: Qt and qtkeychain](#macos-qt-and-qtkeychain)
 - [Windows 11](#windows-11)
 - [What each dependency enables](#what-each-dependency-enables)
@@ -17,6 +18,81 @@ Compile-time switches, defaults and prerequisites are listed in
 - [Wayland and XWayland](#wayland-and-xwayland)
 
 ---
+
+## Compiler: GCC 16
+
+Building from source with GNU compilers needs GCC 16 or newer, the compiler CI
+and the release AppImages build with. CMake stops at configure, and says why,
+with an older GCC, with Clang older than 23 on Linux, and with a C++ standard
+library that is libstdc++ older than GCC 16's, whichever compiler uses it. The
+prebuilt AppImages need none of this: they carry GCC 16's C++ runtime. The
+x86_64 AppImage still runs on Ubuntu 22.04; the aarch64 one needs glibc 2.38
+or newer (Ubuntu 24.04, Debian 13).
+
+| Distribution | GCC 16 |
+|--------------|--------|
+| Arch Linux | `gcc` is GCC 16 |
+| Fedora 44 and newer | `gcc` is GCC 16 |
+| Debian testing and sid | `gcc` is GCC 16 |
+| Ubuntu 26.04 and 26.10 | `sudo apt install g++-16`; the default `gcc` is 15 |
+| Ubuntu 22.04 and 24.04, Debian 13, Raspberry Pi OS (64-bit, Raspberry Pi 5) | not packaged; install the published toolchain below |
+
+Name a GCC that is not the default at configure, in a new build directory (an
+existing one keeps the compiler it was configured with):
+
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_CXX_COMPILER=g++-16
+```
+
+### The published toolchain
+
+This repository publishes the GCC that CI and the release AppImages use, for
+x86_64 and aarch64, on its
+[`gcc-16.2.0`](https://github.com/aethersdr/AetherSDR/releases/tag/gcc-16.2.0)
+prerelease. It is GCC 16.2.0 built on Ubuntu 22.04 from GNU's release source
+(attached to the same release), with the defaults Ubuntu's own GCC has (PIE,
+the stack protector, `_FORTIFY_SOURCE=3`, stack-clash protection, CET on
+x86_64, `--as-needed`, `-z now`). It runs on glibc 2.35 or newer, which covers
+Ubuntu 22.04 and 24.04, Debian 13 and Raspberry Pi OS on a Raspberry Pi 5.
+
+`fetch-gcc.sh` downloads the archive for your machine, refuses it unless its
+SHA-256 is the one pinned in
+[`.github/docker/gcc-toolchain.env`](../.github/docker/gcc-toolchain.env),
+unpacks it as `/opt/gcc-16`, and remakes the few system headers GCC keeps
+fixed copies of from your own glibc:
+
+```bash
+sudo apt install build-essential curl ca-certificates zstd
+sudo .github/docker/fetch-gcc.sh
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_C_COMPILER=/opt/gcc-16/bin/gcc -DCMAKE_CXX_COMPILER=/opt/gcc-16/bin/g++ \
+  -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,/opt/gcc-16/lib64
+```
+
+The rpath lets the built binaries find GCC 16's libstdc++, which is newer than
+the distribution's. By hand, the script does this (`uname -m` is `x86_64` or
+`aarch64`):
+
+```bash
+. .github/docker/gcc-toolchain.env
+curl -fLO "$GCC_TOOLCHAIN_URL/gcc-toolchain-$(uname -m).tar.zst"
+sha256sum gcc-toolchain-$(uname -m).tar.zst   # compare with GCC_TOOLCHAIN_SHA256_* in that file
+sudo tar -C /opt -I zstd -xf gcc-toolchain-$(uname -m).tar.zst
+sudo /opt/gcc-16/libexec/gcc/*/16.2.0/install-tools/mkheaders /opt/gcc-16
+```
+
+To build the same toolchain yourself, or for a machine it does not cover,
+[`.github/docker/build-gcc.sh`](../.github/docker/build-gcc.sh) is the script
+that built it. It checks GNU's tarball against a pinned SHA-512 and takes about
+6 minutes on a 32-core machine, much longer on a Raspberry Pi:
+
+```bash
+sudo apt install build-essential curl ca-certificates xz-utils bzip2 m4 file zstd
+.github/docker/build-gcc.sh ~/gcc-16.tar.zst
+sudo tar -C /opt -I zstd -xf ~/gcc-16.tar.zst
+sudo /opt/gcc-16/libexec/gcc/*/16.2.0/install-tools/mkheaders /opt/gcc-16
+```
 
 ## macOS: Qt and qtkeychain
 

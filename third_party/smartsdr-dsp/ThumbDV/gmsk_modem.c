@@ -24,97 +24,14 @@
  *
  * ************************************************************************** */
 
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "common.h"
 #include "gmsk_modem.h"
-#include "bit_pattern_matcher.h"
 
 /* Filters */
 
-void gmsk_bitsToByte( BOOL * bits, unsigned char * byte ) {
-    if ( bits == NULL || byte == NULL ) {
-        output( ANSI_RED "NULL Pointer in bitsToByte\n" ANSI_WHITE );
-        return;
-    }
-
-    unsigned char new_byte = 0x0;
-    uint32 i = 0;
-
-    for ( i = 0 ; i < 8; i++ ) {
-        new_byte <<= 1;
-
-        if ( bits[i] ) {
-            new_byte |= 0x01;
-        }
-    }
-
-    *byte = new_byte;
-}
-
-void gmsk_bitsToBytes( BOOL * bits, unsigned char * bytes, uint32 num_of_bits ) {
-    if ( bits == NULL || bytes == NULL ) {
-        output( ANSI_RED "NULL Pointer in bitsToBytes\n" ANSI_WHITE );
-        return;
-    }
-
-    uint32 i = 0;
-
-    for ( i = 0 ; i < num_of_bits / 8 ; i++ ) {
-        gmsk_bitsToByte( &bits[i * 8], &bytes[i] );
-    }
-
-}
-
-void gmsk_byteToBits( unsigned char byte, BOOL * bits, uint32 num_bits ) {
-    if ( bits == NULL ) {
-        output( ANSI_RED "NULL Pointer in byteToBits\n" ANSI_WHITE );
-        return;
-    }
-
-    uint32 i = 0;
-    unsigned char mask = 0x80;
-
-    for ( i = 0; i < num_bits; i++ , mask >>= 1 ) {
-        bits[i] = ( byte & mask ) ? TRUE : FALSE;
-    }
-}
-
-void gmsk_bytesToBits( unsigned char * bytes, BOOL * bits, uint32 num_bits ) {
-    if ( bytes == NULL || bits == NULL ) {
-        output( ANSI_RED "NULL pointers in bytesToBits\n" ANSI_WHITE );
-        return;
-    }
-
-    int32 bits_left = num_bits;
-    uint32 byte_idx = 0;
-
-    while ( bits_left > 0 ) {
-        gmsk_byteToBits( bytes[byte_idx], &bits[byte_idx * 8], bits_left > 8 ? 8 : bits_left );
-        byte_idx++;
-        bits_left -= 8;
-    }
-
-//
-//    uint32 i = 0;
-//    output("Bytes: ");
-//    for ( i = 0 ; i < num_bits / 8U ; i++ ) {
-//        output(" 0x%02X", bytes[i]);
-//    }
-//    output("\nBits: ");
-//    for ( i = 0 ; i < num_bits ; i++ ) {
-//        output("%s ", bits[i] ? "1":"0");
-//        if ( (i+1) % 4 == 0 ) {
-//            output("   ");
-//        }
-//    }
-//    output("\n");
-
-}
-
-float gmsk_FilterProcessSingle( FIR_FILTER filter, float val ) {
+static float gmsk_FilterProcessSingle( FIR_FILTER filter, float val ) {
     if ( filter == NULL ) {
         output( ANSI_RED "NULL FIlter object\n"ANSI_WHITE ) ;
         return val;
@@ -139,19 +56,6 @@ float gmsk_FilterProcessSingle( FIR_FILTER filter, float val ) {
     }
 
     return out;
-}
-
-void gmsk_FilterProcessBuffer( FIR_FILTER filter, float * buffer, uint32 buffer_len ) {
-    if ( filter == NULL ) {
-        output( ANSI_RED "NULL FIlter object\n"ANSI_WHITE ) ;
-        return;
-    }
-
-    uint32 i = 0;
-
-    for ( i = 0 ; i < buffer_len; i++ ) {
-        buffer[i] = gmsk_FilterProcessSingle( filter, buffer[i] );
-    }
 }
 
 /* Demod Section */
@@ -196,56 +100,6 @@ void gmskDemod_reset( GMSK_DEMOD demod ) {
     demod->m_prev = FALSE;
 }
 
-void gmsk_decodeBuffer( GMSK_DEMOD demod, float * buffer, uint32 buf_len, unsigned char * bytes, uint32 num_bits ) {
-    if ( num_bits * GMSK_SAMPLES_PER_SYMBOL != buf_len ) {
-        output( ANSI_RED "Mismatched buf_len to number of encoded bits. buf_len = %d, required %d\n" ANSI_WHITE, buf_len, num_bits * GMSK_SAMPLES_PER_SYMBOL );
-        return;
-    }
-
-    BOOL * bits = ( BOOL * )calloc( num_bits, sizeof( BOOL ) );
-    if ( bits == NULL ) {
-        output( ANSI_RED "Unable to allocate GMSK decode bit buffer\n" ANSI_WHITE );
-        return;
-    }
-    uint32 i = 0;
-    uint32 bit = 0;
-    enum DEMOD_STATE state;
-
-    for ( i = 0; i < buf_len ; i++ ) {
-        state = gmsk_decode( demod, buffer[i] );
-
-        if ( state == DEMOD_TRUE ) {
-            bits[bit] = TRUE;
-            bit++;
-        } else if ( state == DEMOD_FALSE ) {
-            bits[bit] = FALSE;
-            bit++;
-        } else {
-            //output("UNKNOWN DEMOD STATE");
-            //bits[bit] = 0x00;
-        }
-    }
-
-    for ( i = 0; i < bit; i++ ) {
-        output( "%d", bits[i] ? 1 : 0 );
-
-        if ( ( i + 1 ) % 4 == 0 ) output( "  " );
-    }
-
-    output( "\n" );
-
-//    FILE * f = fopen("gmsk_demod.dat", "w");
-//    for ( i = 0 ; i < num_bits ; i++ ) {
-//        fprintf(f,"%d %d\n", i, bits[i]);
-//    }
-//    fclose(f);
-
-    for ( i = 0 ; i < num_bits / 8 ; i++ ) {
-        gmsk_bitsToByte( &bits[i * 8], &bytes[i] );
-    }
-    free( bits );
-}
-
 /* Mod Section */
 
 
@@ -287,32 +141,6 @@ uint32 gmsk_encode( GMSK_MOD mod, BOOL bit, float * buffer, unsigned int length 
     return GMSK_SAMPLES_PER_SYMBOL;
 }
 
-BOOL gmsk_encodeBuffer( GMSK_MOD mod, unsigned char * bytes, uint32 num_bits, float * buffer, uint32 buf_len ) {
-    if ( num_bits * GMSK_SAMPLES_PER_SYMBOL != buf_len ) {
-        output( ANSI_RED "Mismatched buf_len to number of encoded bits. buf_len = %d, required %d\n" ANSI_WHITE, buf_len, num_bits * GMSK_SAMPLES_PER_SYMBOL );
-        return FALSE;
-    }
-
-    uint32 i = 0;
-    float * idx = &buffer[0];
-
-    BOOL * bits = ( BOOL * )calloc( num_bits, sizeof( BOOL ) );
-    if ( bits == NULL ) {
-        output( ANSI_RED "Unable to allocate GMSK encode bit buffer\n" ANSI_WHITE );
-        return FALSE;
-    }
-
-    gmsk_bytesToBits( bytes, bits, num_bits );
-
-    for ( i = 0 ; i < num_bits ; i++, idx += GMSK_SAMPLES_PER_SYMBOL ) {
-        gmsk_encode( mod, bits[i], idx, GMSK_SAMPLES_PER_SYMBOL );
-    }
-
-    free( bits );
-    return TRUE;
-}
-
-
 /* Init */
 
 void gmsk_resetMODFilter( GMSK_MOD mod ) {
@@ -323,7 +151,7 @@ void gmsk_resetMODFilter( GMSK_MOD mod ) {
     mod->filter->pointer = mod->filter->length;
 }
 
-FIR_FILTER gmsk_createFilter( const float * taps, uint32 length ) {
+static FIR_FILTER gmsk_createFilter( const float * taps, uint32 length ) {
     FIR_FILTER filter = ( FIR_FILTER ) safe_malloc( sizeof( fir_filter ) );
     memset( filter, 0, sizeof( fir_filter ) );
 
@@ -339,7 +167,7 @@ FIR_FILTER gmsk_createFilter( const float * taps, uint32 length ) {
     return filter;
 }
 
-void gmsk_destroyFilter( FIR_FILTER filter ) {
+static void gmsk_destroyFilter( FIR_FILTER filter ) {
     if ( filter == NULL ) {
         output( ANSI_RED "NULL FIlter object\n"ANSI_WHITE ) ;
         return;
@@ -388,70 +216,5 @@ void gmsk_destroyModulator( GMSK_MOD mod ) {
 
     gmsk_destroyFilter( mod->filter );
     safe_free( mod );
-
-}
-
-void gmsk_testBitsAndEncodeDecode( void ) {
-    GMSK_DEMOD _gmsk_demod = gmsk_createDemodulator();
-    GMSK_MOD _gmsk_mod = gmsk_createModulator();
-
-    unsigned char pattern[1] = {0xAA};
-    BOOL pattern_bits[8] = {0};
-    gmsk_bytesToBits( pattern, pattern_bits, 8 );
-
-    BIT_PM _bit_pm  = bitPM_create( pattern_bits, 8 );
-
-    float test_buffer[160 * 2];
-    unsigned char test_coded[8] =  {0xAA, 0xAA, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00};
-    unsigned char output_bytes[8] = {0};
-    uint32 i = 0;
-
-
-    BOOL bits[64] = {0};
-    gmsk_bytesToBits( test_coded, bits, 32 );
-    gmsk_byteToBits( 0xF0, bits, 8 );
-    output( "0xF0 = " );
-
-    for ( i = 0 ; i < 8; i++ ) {
-        output( "%d ", bits[i] );
-    }
-
-    output( "\n" );
-    unsigned char test[4] = {0xAA, 0xAA, 0xAA, 0xAA};
-    gmsk_bytesToBits( test, bits, 32 );
-
-    for ( i = 0 ; i < 32 / 8 ; i++ ) {
-        gmsk_bitsToByte( &bits[i * 8], &output_bytes[i] );
-        output( "Byte = 0x%02X\n", output_bytes[i] );
-    }
-
-    gmsk_encodeBuffer( _gmsk_mod, test_coded, 32 * 2, test_buffer, 160 * 2 );
-    FILE * dat = fopen( "gmsk.dat", "w" );
-
-    for ( i = 0 ; i < 160 * 2 ; i++ ) {
-        fprintf( dat, "%d %.12f\n", i, test_buffer[i] );
-        //output("%.12f,", test_buffer[i]);
-    }
-
-    fclose( dat );
-
-    gmsk_decodeBuffer( _gmsk_demod, test_buffer, 160 * 2, output_bytes, 32 * 2 );
-
-    gmsk_bytesToBits( output_bytes, bits, 32 * 2 );
-    output( "STARTING PATTERN MATCH TEST \n" );
-
-    for ( i = 0 ; i < 32 * 2; i++ ) {
-        output( "%d ", bits[i] );
-
-        if ( bitPM_addBit( _bit_pm, bits[i] ) ) {
-            output( "MATCH!\n" );
-            bitPM_reset( _bit_pm );
-        }
-
-    }
-
-    bitPM_destroy( _bit_pm );
-    gmsk_destroyDemodulator( _gmsk_demod );
-    gmsk_destroyModulator( _gmsk_mod );
 
 }

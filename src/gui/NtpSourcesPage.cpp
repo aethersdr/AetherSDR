@@ -260,7 +260,6 @@ NtpSourcesPage::NtpSourcesPage(RadioModel& model, QWidget* parent)
     m_enabled->setAccessibleName(tr("Enable the selected NTP source on the radio"));
     m_remove->setObjectName(QStringLiteral("ntpRemoveSource"));
     m_remove->setAccessibleName(tr("Remove the selected NTP source"));
-    setButtonRole(m_remove, ButtonRole::Danger);
     auto* sourceActions = new QHBoxLayout;
     sourceActions->addWidget(m_enabled);
     sourceActions->addStretch();

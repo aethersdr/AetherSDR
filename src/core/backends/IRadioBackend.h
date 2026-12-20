@@ -2,6 +2,7 @@
 
 #include "RadioStatusObservation.h"
 #include "ConnectionSession.h"
+#include "RemoteRadioAccount.h"
 #include "core/ReceiveData.h"
 #include "SetupStatusObservation.h"
 
@@ -90,6 +91,7 @@ struct RadioConnectRequest {
     // an automatically discovered preference for existing backends.
     QHostAddress explicitLocalBindAddress;
     bool requireExplicitLocalBind{false};
+    std::optional<RemoteRadioRequest> remote;
 };
 
 // Complete radio-owned memory state applied after the common frequency/mode
@@ -98,7 +100,8 @@ struct RadioConnectRequest {
 struct MemoryRecallDetails {
     int sliceId = -1;
     int filterPreset = 0;
-    bool dataMode = false;
+    int dataMode = 0; // 0 is off. A native memory can distinguish DATA 1, 2 and 3.
+    QString mode; // explicit because a receiver may still report the previous mode
     QString direction;
     double offsetHz = 0.0;
     QString toneMode;
@@ -414,6 +417,8 @@ public:
     virtual RestoredRadioState currentOperatingState() const { return {}; }
     virtual void disconnectRadio() = 0;
     virtual void disconnectRadio(const RadioDisconnectRequest&) { disconnectRadio(); }
+    virtual bool connectionClosing() const { return false; }
+    virtual void decideConnectionCertificate(quint64, bool) {}
     virtual std::optional<ConnectionSession> connectionSession() const { return std::nullopt; }
     // Start after client registration; a port collision may request one rebind.
     virtual ReceiveTransportResult startReceiveTransport(bool rebind = false)
@@ -467,7 +472,16 @@ public:
     // receiveAudioControl record: its authorization/readback contract is
     // narrower than the existing desktop controls. Unsupported is explicit,
     // never acceptance through an inherited empty implementation hook.
-    virtual ReceiveDispatch requestDspParameterReset(int, DspParameterResetTarget)
+    virtual ReceiveDispatch requestDspParameterReset(int, DspParameterResetTarget,
+                                                     const RadioControlFence& = {},
+                                                     const RadioControlCompletion& = {})
+    { return ReceiveDispatch::Unsupported; }
+    // A radio reply that arrives once the fence no longer holds reaches the
+    // completion as Cancelled, carrying the radio's code.
+    virtual ReceiveDispatch requestDspParameter(int, const DspParameterRequest&,
+                                                const RadioControlFence& = {},
+                                                const RadioControlCompletion& = {},
+                                                const std::optional<SessionCommandGuard>& = std::nullopt)
     { return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestSliceDsp(int, const SliceDspRequest&)
     { return ReceiveDispatch::Unsupported; }
@@ -1068,7 +1082,7 @@ public:
     }
     virtual bool applyMemoryRecallDetails(const MemoryRecallDetails& details)
     {
-        Q_UNUSED(details.filterPreset); Q_UNUSED(details.dataMode);
+        Q_UNUSED(details.filterPreset); Q_UNUSED(details.dataMode); Q_UNUSED(details.mode);
         Q_UNUSED(details.rxToneHz); Q_UNUSED(details.dtcsCode);
         Q_UNUSED(details.dtcsTxReverse); Q_UNUSED(details.dtcsRxReverse);
         setSliceFmRepeater(details.sliceId, details.direction, details.offsetHz,
@@ -1087,7 +1101,8 @@ public:
     // Receive and transmit incremental tuning, Hz relative to the slice's VFO. Per
     // slice, as FlexLib's Slice.RITOn/RITFreq/XITOn/XITFreq: each slice keeps its own
     // pair and XIT applies when that slice transmits. A radio with one receiver may
-    // ignore the id. A radio without RIT does not implement these.
+    // ignore the id. If there is only one shared register, expose it on
+    // MAIN alone. A radio without RIT does not implement these.
     virtual void setSliceRitEnabled(int sliceId, bool on) { Q_UNUSED(sliceId); Q_UNUSED(on); }
     virtual void setSliceXitEnabled(int sliceId, bool on) { Q_UNUSED(sliceId); Q_UNUSED(on); }
     virtual void setSliceRitOffset(int sliceId, int hz) { Q_UNUSED(sliceId); Q_UNUSED(hz); }
@@ -1303,10 +1318,16 @@ signals:
     // Opens observation delivery before the transport may publish any status.
     void connectionSessionStarting(quint64 epoch);
     void connectionVersionReceived(const QString& version);
+    void connectionCertificateRequired(quint64 attempt, const QString& host,
+                                       const QString& expected, const QString& presented);
+    void connectionPingMeasured(int milliseconds);
     void connected();
     void disconnected();
     void disconnectStatus(const QString& message);
     void connectionError(const QString& reason);
+    // Emitted just before connectionError when automatic retry cannot help, such
+    // as a refused certificate.
+    void connectionRefused(const QString& reason);
 
     // A RADIO-CONFIGURATION problem the operator should fix that does not end the
     // session. connectionError is fatal (RadioModel always starts its reconnect timer

@@ -19,8 +19,9 @@ namespace AetherSDR {
 // store contains (app keys, station section, radio-scoped feature documents).
 // All edits go through the AppSettings API, never raw SQL, so the cache stays
 // coherent and credential / newer-schema refusals apply. Credential rows are
-// redacted read-only; raw JSON edits must parse as an object; a newer-schema
-// store disables all edits; meta is not shown; Export is diagnostic, not a backup.
+// redacted read-only, and an edit it would redact is refused; raw JSON edits
+// must parse as an object; a newer-schema store disables all edits; meta is
+// not shown; Export is diagnostic, not a backup.
 // Settings → Settings Browser: every row in the settings store, by scope, in
 // a canon workspace (RFC #6226, #7055). Its sub-dialogs and questions are
 // canon too; the store logic (redaction, corrupt-document refusal, on-disk

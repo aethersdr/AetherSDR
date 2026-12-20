@@ -111,6 +111,11 @@ from the samples on either side instead of silencing it, and while it runs an
 **NB2** fill row appears: **Zero**, **Sample hold**, **Mean hold**,
 **Hold sample** or **Interpolate**.
 
+**Advanced DSP…** opens a separate window for this slice. You can keep it open while tuning.
+The button stays visible when editing is unavailable. The tooltip and screen reader description
+explain why. See [Advanced parameters](./dsp-noise-mitigation.md#advanced-parameters)
+for the controls, supported radios and firmware requirements.
+
 The **Parameters:** selector and **Reset** button restore radio DSP parameters to firmware defaults. Choose a target, then press **Reset**; selecting alone does nothing. **All** includes NB and APF levels and preserves every algorithm's on/off state. Reset requires supported firmware, mode, slice ownership and, for advanced targets, entitlement. Unavailable targets stay visible and dimmed with reasons; if the selected target becomes unavailable, Reset is also dimmed and explains the restriction. See [Resetting radio DSP parameters](./dsp-noise-mitigation.md#resetting-radio-dsp-parameters) for requirements and scope.
 
 The same tab has the **AetherRX** and **AetherTX** launchers, always the same width, which open AetherSDR's own receive and transmit audio chains. The client-side noise reduction methods (NR2, RN2, NR4, NNR, DFNR, BNR, MNR) live in **AetherRX**, not on this tab; see [Aetherial Audio](./aetherial-audio.md) and [DSP Noise Mitigation](./dsp-noise-mitigation.md).
@@ -119,9 +124,9 @@ The **DSP** tab label is color-coded: green when any radio DSP or client noise r
 
 On FM, NFM, DFM and DSTR the tab becomes **OPT** (repeater offset and direction, simplex and reverse; CTCSS tones on FM, NFM and DFM only).
 
-<img src="/img/screens/vfo-dsp-tab.png" width="316" alt="VFO flag with the DSP tab open below the frequency. A grid of toggle buttons reads NR, NB, ANF, NRL, NRS, RNN, NRF, ANFL, ANFT, and two launcher buttons, AetherRX and AetherTX." />
+<img src="/img/screens/vfo-dsp-tab.png" width="252" alt="Slice A with NR enabled, the NR slider at 73 and Advanced DSP below it." />
 
-*The VFO flag with the DSP tab open on a FlexRadio: the radio's noise filters plus the AetherRX and AetherTX launchers.*
+*The DSP tab keeps the level slider above the Advanced DSP button.*
 
 #### Mode tab
 
@@ -140,6 +145,7 @@ In NT (NAVTEX) mode, the factory presets keep the low cut at 95 Hz. The **100** 
 ##### Adaptive RX filter (USB and LSB)
 
 Under the filter presets in USB and LSB, **Adaptive RX filter** automatically fits the receive passband to the width of the signal you are hearing.
+The checkbox is unavailable on Icom receivers with saved FIL slots to protect their stored widths.
 
 | Control | Choices |
 |---------|---------|
@@ -151,6 +157,8 @@ Under the filter presets in USB and LSB, **Adaptive RX filter** automatically fi
 | **Het** | Off (default) / On — narrows away from a strong heterodyne at the passband edge |
 
 While a fit is applied, the filter readout shows **AUTO**. Adaptive fitting pauses while you transmit.
+
+On the panadapter spectrum display, screen readers can read each adaptive filter's slice name, whether **AUTO** is engaged or idle, and its current audio low and high cuts. The active slice is read first when it has an adaptive filter.
 
 #### X/RIT
 

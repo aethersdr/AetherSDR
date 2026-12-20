@@ -19,6 +19,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSlider>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -237,6 +238,55 @@ private slots:
         QTest::newRow("absent") << 0;
         QTest::newRow("legacy-all-modes") << 1;
         QTest::newRow("line-modes-not-exclusive") << 2;
+    }
+
+    void vfoApfFollowsTheControlActionRule()
+    {
+        // The VFO's APF button and level slider use the APF control actions'
+        // rule: the radio's peaking filter and a CW slice, then any record.
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceModel slice(0);
+        setMode(slice, QStringLiteral("CW"));
+        SliceDelta on;
+        on.apf = true;   // the level row is enabled only while APF is on
+        slice.applyChanges(on);
+        VfoWidget vfo;
+        vfo.setSlice(&slice);
+        vfo.setRadioModel(&model);
+        auto* apf = vfo.findChild<QPushButton*>(QStringLiteral("dspAPFBtn"));
+        QSlider* level = nullptr;
+        for (QSlider* candidate : vfo.findChildren<QSlider*>()) {
+            if (candidate->accessibleName() == QLatin1String("APF bandwidth")) {
+                level = candidate;
+            }
+        }
+        QVERIFY(apf && level);
+        const auto refresh = [&] { emit model.capabilitiesChanged(true, source->caps); };
+
+        refresh();   // no peaking filter (Icom, the demo)
+        QVERIFY(!apf->isEnabled() && !level->isEnabled());
+        source->caps.hasAudioPeakingFilter = true;
+        refresh();
+        QVERIFY(apf->isEnabled() && level->isEnabled());
+        setMode(slice, QStringLiteral("USB"));
+        QVERIFY(!apf->isEnabled() && !level->isEnabled());
+        setMode(slice, QStringLiteral("CWL"));
+        QVERIFY(apf->isEnabled() && level->isEnabled());
+
+        // A declared record still narrows it (RTL's shape: APF in CW and CWR).
+        ReceiveDspControl record;
+        record.modes = {QStringLiteral("CW"), QStringLiteral("CWR"), QStringLiteral("CWL")};
+        record.features = {ReceiveDspControl::Feature::Apf};
+        record.featureModes.insert(ReceiveDspControl::Feature::Apf,
+                                   {QStringLiteral("CW"), QStringLiteral("CWR")});
+        source->caps.receiveDspControl = record;
+        refresh();
+        QVERIFY(!apf->isEnabled() && !level->isEnabled());
+        setMode(slice, QStringLiteral("CWR"));
+        QVERIFY(apf->isEnabled() && level->isEnabled());
     }
 
     void squelchFollowsModeRuleWithoutDeclaredModel()

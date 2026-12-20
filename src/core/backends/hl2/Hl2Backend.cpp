@@ -52,7 +52,7 @@
 #include <tuple>
 #include <utility>
 
-static_assert(AetherSDR::hl2::Hl2TxDsp::Config{}.alcTargetPeak == 0.95,
+static_assert(AetherSDR::hl2::Hl2TxDsp::kDefaultAlcTargetPeak == 0.95,
               "Hl2Backend.h seeds m_alcTargetPeak with this value — keep them equal");
 
 namespace AetherSDR::hl2 {
@@ -1921,6 +1921,7 @@ RadioCapabilities Hl2Backend::capabilities() const
         c.boardIdentity = std::nullopt;
     }
     c.hasFmRepeaterOffset = false;
+    c.vfoWideRepeaterDuplex = std::nullopt;
     c.fmTonePresentation = FmTonePresentation::Hidden;
     c.fmDtcsCodes = {};
     const int ceiling = m_connected ? receiverCeiling()
@@ -1995,6 +1996,7 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.receiveAudioExport = std::nullopt;
     c.receiveAudioPlayout = std::nullopt;
     c.dspParameterReset = std::nullopt;
+    c.dspParameters = std::nullopt;
     c.receivePanCenterControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
         static_cast<qint64>(kTuningMinHz), static_cast<qint64>(kTuningMaxHz)};
     c.receivePanBandwidthControl = std::nullopt;

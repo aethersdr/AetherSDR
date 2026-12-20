@@ -205,6 +205,19 @@ int main(int argc, char** argv)
               && !wspr::reachableRadio(true, QHostAddress("192.168.50.100")),
           "over SmartLink the stale LAN address is not tried");
 
+    // ── DAX CHANNEL in the receivers' Configure windows ───────────────────
+    check(wspr::daxChoices(3) == QList<int>({1, 2, 3, 4}), "a saved channel 1 to 4 is already offered");
+    check(wspr::daxChoices(6) == QList<int>({1, 2, 3, 4, 6}), "a saved channel 5 to 8 is added");
+    check(wspr::daxChoices(0) == QList<int>({1, 2, 3, 4}) && wspr::daxChoices(9) == QList<int>({1, 2, 3, 4}),
+          "a channel the receivers refuse is not");
+    check(wspr::daxChoices(3, 2) == QList<int>({1, 2}) && wspr::daxChoices(6, 2) == QList<int>({1, 2}),
+          "a two-channel radio offers only channels 1 and 2 even with a higher saved setting");
+    check(wspr::daxChoices(1, 1) == QList<int>({1}), "a single-channel radio offers only channel 1");
+    check(wspr::daxChoices(6, 8) == QList<int>({1, 2, 3, 4, 6}), "a saved channel the radio has stays offered");
+    check(wspr::daxChoices(6, 4) == QList<int>({1, 2, 3, 4}), "one above the radio's count is not");
+    check(wspr::daxChoices(8, 12) == QList<int>({1, 2, 3, 4, 8}) && wspr::daxChoices(9, 12).size() == 4,
+          "a count above 8 is held to the receivers' 8");
+
     // ── the bundled package ───────────────────────────────────────────────
     check(isWsprWaveform(QStringLiteral("AetherWSPR")) && !isWsprWaveform(QStringLiteral("AetherHealth")),
           "the receiver's row is recognized, and nothing else is");
