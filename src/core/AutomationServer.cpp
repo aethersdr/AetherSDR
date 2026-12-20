@@ -2398,7 +2398,7 @@ QJsonObject metersSnapshot(MeterModel* m, const QString& radioModel)
     return QJsonObject{
         {QStringLiteral("temperature"), temperature},
         {QStringLiteral("voltage"), voltage},
-        {QStringLiteral("fwdPower"),        m->fwdPower()},           // Watts (smoothed)
+        {QStringLiteral("fwdPower"),        m->fwdPower()},           // Display watts, direct at slow cadence
         {QStringLiteral("fwdPowerInstant"), m->fwdPowerInstant()},    // Watts (peak)
         {QStringLiteral("fwdPowerAgeMs"),   age(m->fwdPowerUpdatedAtMs())},
         {QStringLiteral("reflectedPower"),  m->reflectedPower()},
