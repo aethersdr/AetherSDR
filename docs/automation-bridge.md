@@ -1332,8 +1332,9 @@ selector, the reply carries that pan's last decoded frame instead of statistics:
   are the dBm range that frame was decoded with (the stream's decode scale
   when it reports one, else the widget's encoder range as the frame arrived),
   and `encoderYPixels` is the y-pixel count the widget held as it arrived.
-  On HL2 they come from a host-side FFT, absolute only once a full-scale
-  reference has been measured (`Hl2DbReference::isCalibrated()`).
+  On HL2 they come from a host-side FFT and are not calibrated dBm. The receive
+  level calibration sets the S-meter; the bins move by the same correction but
+  show a steady carrier about 6 dB above its S-meter reading.
 - When `kiwiWaterfallActive` is true, the pan is showing a KiwiSDR source and
   `bins` is still the radio's frame, not the trace on screen.
 - A selector is required: `bins` without one is an error, and so is a selector

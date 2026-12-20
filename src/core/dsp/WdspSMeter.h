@@ -150,6 +150,8 @@ public:
 
     // The smoothed value itself, whether or not the tick has come round.
     [[nodiscard]] double value() const noexcept { return m_dbm; }
+    // False until the first reading since construction or reset().
+    [[nodiscard]] bool hasValue() const noexcept { return m_have; }
 
 private:
     QElapsedTimer m_clock;

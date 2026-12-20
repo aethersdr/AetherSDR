@@ -242,6 +242,7 @@ private:
     friend struct Hl2RxOnlyTxChainTestAccess;
     friend struct Hl2AutoGainLawTestAccess;
     friend struct Hl2SessionMemoryTestAccess;
+    friend struct Hl2LevelCalTestAccess;
     friend struct Hl2PureSignalBackendTestAccess;
     friend struct Hl2PersistTestAccess;
     friend struct Hl2HardwarePttTestAccess;
@@ -379,6 +380,9 @@ private:
     [[nodiscard]] double dspShiftHz(double sliceTrueHz, double ncoTrueHz) const noexcept;
     void repushAllFrequencies();
     void applyFreqCalPpb(int ppb, bool persist);
+    QString applyRxFullScaleDbm(std::optional<double> fullScaleDbm);
+    void invokeLevelCal(const QString& verb, quint64 requestId, const QVariant& arg);
+    [[nodiscard]] QVariantMap levelCalReport() const;
     bool normalizeCl1Calibration(const char* why);
     std::optional<std::pair<bool, std::uint32_t>> pendingCl1ReferenceForTest() const;
 
